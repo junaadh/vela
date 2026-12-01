@@ -1,0 +1,494 @@
+//! Versioned, register-based IR for Vela.
+//!
+//! Registers are local to a basic block. Values cross block boundaries only as
+//! block arguments, so the verifier needs no global dominance analysis.
+
+use std::collections::HashMap;
+use std::fmt;
+
+pub mod text;
+
+pub const IR_VERSION: u16 = 1;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Reg(pub u32);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct BlockId(pub u32);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Type {
+    /// Any JavaScript value, including values that contradict TS annotations.
+    Value,
+    Number,
+    String,
+    Boolean,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Evidence {
+    Annotation,
+    LocalInference,
+    RuntimeCheck,
+    HostConversion,
+    Observation,
+}
+
+/// Advisory type information. It never changes the runtime contract by itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TypeSlot {
+    pub block: BlockId,
+    pub reg: Reg,
+    pub proposed: Type,
+    pub evidence: Evidence,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Module {
+    pub version: u16,
+    pub functions: Vec<Function>,
+}
+
+impl Default for Module {
+    fn default() -> Self {
+        Self {
+            version: IR_VERSION,
+            functions: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Function {
+    pub name: String,
+    pub locals: u32,
+    pub captures: u32,
+    pub blocks: Vec<Block>,
+    pub type_slots: Vec<TypeSlot>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Block {
+    pub id: BlockId,
+    pub params: Vec<(Reg, Type)>,
+    pub instructions: Vec<Instruction>,
+    pub terminator: Terminator,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Instruction {
+    pub dst: Reg,
+    pub op: Op,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Op {
+    ConstNumber(f64),
+    ConstString(Vec<u16>),
+    Undefined,
+    Null,
+    ConstBoolean(bool),
+    /// Box a specialized value for a general JavaScript operation or return.
+    ToValue(Reg),
+    /// Full ECMAScript addition; the VM must implement ToPrimitive and coercion.
+    JsAdd(Reg, Reg),
+    /// Raw numeric addition; operands must already have passed a guard.
+    NumberAdd(Reg, Reg),
+    StringAdd(Reg, Reg),
+    JsSub(Reg, Reg),
+    JsMul(Reg, Reg),
+    JsDiv(Reg, Reg),
+    JsLess(Reg, Reg),
+    Truthy(Reg),
+    JsNeg(Reg),
+    LocalDeclare(u32),
+    LocalInit(u32, Reg),
+    LocalSet(u32, Reg),
+    LocalGet(u32),
+    Closure {
+        function: String,
+        captures: Vec<u32>,
+    },
+    CallValue {
+        callee: Reg,
+        args: Vec<Reg>,
+    },
+    Call {
+        function: String,
+        args: Vec<Reg>,
+    },
+    HostCall {
+        module: String,
+        export: String,
+        args: Vec<Reg>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Target {
+    pub block: BlockId,
+    pub args: Vec<Reg>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Terminator {
+    Return(Reg),
+    Jump(Target),
+    Branch {
+        condition: Reg,
+        on_true: Target,
+        on_false: Target,
+    },
+    /// On success, the leading arguments must match `values` in order.
+    /// The checked arguments are refined to `ty`. Other arguments retain their types.
+    Guard {
+        ty: Type,
+        values: Vec<Reg>,
+        on_match: Target,
+        on_other: Target,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerifyError {
+    pub function: String,
+    pub block: Option<BlockId>,
+    pub message: String,
+}
+
+impl fmt::Display for VerifyError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.block {
+            Some(id) => write!(f, "{}: block {}: {}", self.function, id.0, self.message),
+            None => write!(f, "{}: {}", self.function, self.message),
+        }
+    }
+}
+
+impl std::error::Error for VerifyError {}
+
+pub fn verify(module: &Module) -> Result<(), Vec<VerifyError>> {
+    let mut errors = Vec::new();
+    if module.version != IR_VERSION {
+        errors.push(VerifyError {
+            function: "<module>".into(),
+            block: None,
+            message: format!(
+                "unsupported IR version {}; expected {IR_VERSION}",
+                module.version
+            ),
+        });
+    }
+    let mut names = HashMap::new();
+    for function in &module.functions {
+        if names
+            .insert(function.name.as_str(), function.captures)
+            .is_some()
+        {
+            errors.push(error(function, None, "duplicate function name"));
+        }
+    }
+    for function in &module.functions {
+        verify_function(function, &names, &mut errors);
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}
+
+fn error(function: &Function, block: Option<BlockId>, message: impl Into<String>) -> VerifyError {
+    VerifyError {
+        function: function.name.clone(),
+        block,
+        message: message.into(),
+    }
+}
+
+fn verify_function(function: &Function, names: &HashMap<&str, u32>, errors: &mut Vec<VerifyError>) {
+    if function.blocks.is_empty() {
+        errors.push(error(function, None, "function has no entry block"));
+        return;
+    }
+    if function.captures > function.locals {
+        errors.push(error(function, None, "more captures than local slots"));
+    }
+    if function.blocks[0]
+        .params
+        .iter()
+        .any(|(_, ty)| *ty != Type::Value)
+    {
+        errors.push(error(
+            function,
+            Some(function.blocks[0].id),
+            "entry parameters must be JS values",
+        ));
+    }
+    let mut blocks = HashMap::new();
+    for block in &function.blocks {
+        if blocks.insert(block.id, block).is_some() {
+            errors.push(error(function, Some(block.id), "duplicate block ID"));
+        }
+    }
+    for block in &function.blocks {
+        let at = Some(block.id);
+        let mut regs = HashMap::new();
+        for &(reg, ty) in &block.params {
+            if regs.insert(reg, ty).is_some() {
+                errors.push(error(
+                    function,
+                    at,
+                    format!("register %{} defined twice", reg.0),
+                ));
+            }
+        }
+        for instruction in &block.instructions {
+            let slots = match &instruction.op {
+                Op::LocalDeclare(slot)
+                | Op::LocalInit(slot, _)
+                | Op::LocalSet(slot, _)
+                | Op::LocalGet(slot) => std::slice::from_ref(slot),
+                Op::Closure { captures, .. } => captures.as_slice(),
+                _ => &[],
+            };
+            for slot in slots {
+                if *slot >= function.locals {
+                    errors.push(error(
+                        function,
+                        at,
+                        format!("local slot {slot} does not exist"),
+                    ));
+                }
+            }
+            if matches!(&instruction.op, Op::LocalDeclare(slot) if *slot < function.captures) {
+                errors.push(error(function, at, "cannot redeclare a capture slot"));
+            }
+            let (operands, operand_type, result_type): (Vec<Reg>, Option<Type>, Type) =
+                match &instruction.op {
+                    Op::ConstNumber(_) => (vec![], None, Type::Number),
+                    Op::ConstString(_) => (vec![], None, Type::String),
+                    Op::ConstBoolean(_) => (vec![], None, Type::Boolean),
+                    Op::Undefined | Op::Null => (vec![], None, Type::Value),
+                    Op::ToValue(src) => (vec![*src], None, Type::Value),
+                    Op::Truthy(src) => (vec![*src], Some(Type::Value), Type::Boolean),
+                    Op::JsNeg(src) => (vec![*src], Some(Type::Value), Type::Value),
+                    Op::LocalDeclare(_) | Op::LocalGet(_) => (vec![], None, Type::Value),
+                    Op::LocalInit(_, src) | Op::LocalSet(_, src) => {
+                        (vec![*src], Some(Type::Value), Type::Value)
+                    }
+                    Op::Closure {
+                        function: callee,
+                        captures,
+                    } => {
+                        if names
+                            .get(callee.as_str())
+                            .copied()
+                            .map(|count| count as usize)
+                            != Some(captures.len())
+                        {
+                            errors.push(error(
+                                function,
+                                at,
+                                format!("invalid closure target or capture count for {callee}"),
+                            ));
+                        }
+                        (vec![], None, Type::Value)
+                    }
+                    Op::CallValue { callee, args } => {
+                        let mut operands = vec![*callee];
+                        operands.extend(args);
+                        (operands, Some(Type::Value), Type::Value)
+                    }
+                    Op::JsAdd(a, b)
+                    | Op::JsSub(a, b)
+                    | Op::JsMul(a, b)
+                    | Op::JsDiv(a, b)
+                    | Op::JsLess(a, b) => (vec![*a, *b], Some(Type::Value), Type::Value),
+                    Op::NumberAdd(a, b) => (vec![*a, *b], Some(Type::Number), Type::Number),
+                    Op::StringAdd(a, b) => (vec![*a, *b], Some(Type::String), Type::String),
+                    Op::Call {
+                        function: callee,
+                        args,
+                    } => {
+                        if names.get(callee.as_str()) != Some(&0) {
+                            errors.push(error(
+                                function,
+                                at,
+                                format!(
+                                    "unknown function or direct call to a closure body: {callee}"
+                                ),
+                            ));
+                        }
+                        (args.clone(), Some(Type::Value), Type::Value)
+                    }
+                    Op::HostCall { args, .. } => (args.clone(), Some(Type::Value), Type::Value),
+                };
+            for operand in operands {
+                check_reg(function, at, &regs, operand, operand_type, errors);
+            }
+            if regs.insert(instruction.dst, result_type).is_some() {
+                errors.push(error(
+                    function,
+                    at,
+                    format!("register %{} defined twice", instruction.dst.0),
+                ));
+            }
+        }
+
+        match &block.terminator {
+            Terminator::Return(reg) => {
+                check_reg(function, at, &regs, *reg, Some(Type::Value), errors);
+            }
+            Terminator::Jump(target) => {
+                check_target(function, at, &regs, &blocks, target, None, errors)
+            }
+            Terminator::Branch {
+                condition,
+                on_true,
+                on_false,
+            } => {
+                check_reg(function, at, &regs, *condition, Some(Type::Boolean), errors);
+                check_target(function, at, &regs, &blocks, on_true, None, errors);
+                check_target(function, at, &regs, &blocks, on_false, None, errors);
+            }
+            Terminator::Guard {
+                ty,
+                values,
+                on_match,
+                on_other,
+            } => {
+                if *ty == Type::Value || values.is_empty() || !on_match.args.starts_with(values) {
+                    errors.push(error(
+                        function,
+                        at,
+                        "guard requires a concrete type and must pass all checked values first",
+                    ));
+                }
+                for &value in values {
+                    check_reg(function, at, &regs, value, Some(Type::Value), errors);
+                }
+                check_target(
+                    function,
+                    at,
+                    &regs,
+                    &blocks,
+                    on_match,
+                    Some((*ty, values.len())),
+                    errors,
+                );
+                check_target(function, at, &regs, &blocks, on_other, None, errors);
+            }
+        }
+        for slot in function
+            .type_slots
+            .iter()
+            .filter(|slot| slot.block == block.id)
+        {
+            if let Some(actual) = regs.get(&slot.reg) {
+                if *actual != Type::Value && *actual != slot.proposed {
+                    errors.push(error(
+                        function,
+                        at,
+                        format!("type slot for %{} conflicts with IR type", slot.reg.0),
+                    ));
+                }
+            } else {
+                errors.push(error(
+                    function,
+                    at,
+                    format!("type slot refers to undefined register %{}", slot.reg.0),
+                ));
+            }
+        }
+    }
+    for slot in &function.type_slots {
+        if !blocks.contains_key(&slot.block) {
+            errors.push(error(
+                function,
+                None,
+                format!("type slot refers to missing block {}", slot.block.0),
+            ));
+        }
+    }
+}
+
+fn check_reg(
+    function: &Function,
+    at: Option<BlockId>,
+    regs: &HashMap<Reg, Type>,
+    reg: Reg,
+    expected: Option<Type>,
+    errors: &mut Vec<VerifyError>,
+) {
+    match regs.get(&reg) {
+        None => errors.push(error(
+            function,
+            at,
+            format!("use of undefined register %{}", reg.0),
+        )),
+        Some(actual) if expected.is_some_and(|ty| ty != *actual) => errors.push(error(
+            function,
+            at,
+            format!(
+                "register %{} has type {actual:?}; expected {:?}",
+                reg.0,
+                expected.unwrap()
+            ),
+        )),
+        _ => {}
+    }
+}
+
+fn check_target(
+    function: &Function,
+    at: Option<BlockId>,
+    regs: &HashMap<Reg, Type>,
+    blocks: &HashMap<BlockId, &Block>,
+    target: &Target,
+    refinement: Option<(Type, usize)>,
+    errors: &mut Vec<VerifyError>,
+) {
+    let Some(dest) = blocks.get(&target.block) else {
+        errors.push(error(
+            function,
+            at,
+            format!("target block {} does not exist", target.block.0),
+        ));
+        return;
+    };
+    if target.args.len() != dest.params.len() {
+        errors.push(error(
+            function,
+            at,
+            format!(
+                "target block {} takes {} arguments; got {}",
+                target.block.0,
+                dest.params.len(),
+                target.args.len(),
+            ),
+        ));
+    }
+    for (index, (arg, (_, expected))) in target.args.iter().zip(&dest.params).enumerate() {
+        let actual = refinement
+            .filter(|(_, count)| index < *count)
+            .map(|(ty, _)| ty)
+            .or_else(|| regs.get(arg).copied());
+        match actual {
+            None => errors.push(error(
+                function,
+                at,
+                format!("use of undefined register %{}", arg.0),
+            )),
+            Some(actual) if actual != *expected => errors.push(error(
+                function,
+                at,
+                format!(
+                    "target block {} argument {} has type {actual:?}; expected {expected:?}",
+                    target.block.0, index,
+                ),
+            )),
+            _ => {}
+        }
+    }
+}

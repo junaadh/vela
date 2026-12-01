@@ -1,0 +1,552 @@
+//! Readable assembly for the versioned Vela IR.
+
+use std::fmt::{self, Write};
+
+use super::*;
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct ParseError {
+    pub line: usize,
+    pub message: String,
+}
+
+impl fmt::Display for ParseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "line {}: {}", self.line, self.message)
+    }
+}
+
+impl std::error::Error for ParseError {}
+
+/// Parsing is separate from verification. Call [verify] before executing.
+pub fn parse(source: &str) -> Result<Module, ParseError> {
+    let mut current_line = 1;
+    let mut lines = source
+        .lines()
+        .enumerate()
+        .map(|(index, line)| (index + 1, line.trim()))
+        .filter(|(_, line)| !line.is_empty() && !line.starts_with('#'))
+        .map(|(line_number, line)| {
+            current_line = line_number;
+            line
+        });
+    let result = (|| -> Result<Module, String> {
+        let header = lines.next().ok_or("expected IR header")?;
+        let mut header = tokens(header)?.into_iter();
+        expect(&mut header, "vela-ir")?;
+        let version = number(required(&mut header)?)?;
+        end(header)?;
+        let mut module = Module {
+            version,
+            functions: vec![],
+        };
+        while let Some(line) = lines.next() {
+            let mut parts = tokens(line)?.into_iter();
+            expect(&mut parts, "fn")?;
+            let name = name(required(&mut parts)?)?;
+            let (locals, captures) = if parts.as_slice().is_empty() {
+                (0, 0)
+            } else {
+                expect(&mut parts, "locals")?;
+                let locals = number(required(&mut parts)?)?;
+                expect(&mut parts, "captures")?;
+                (locals, number(required(&mut parts)?)?)
+            };
+            end(parts)?;
+            let mut function = Function {
+                name,
+                locals,
+                captures,
+                blocks: vec![],
+                type_slots: vec![],
+            };
+            loop {
+                let line = lines.next().ok_or("expected end")?;
+                let mut parts = tokens(line)?.into_iter();
+                match required(&mut parts)? {
+                    "end" => {
+                        end(parts)?;
+                        break;
+                    }
+                    "slot" => {
+                        let block = block_id(required(&mut parts)?)?;
+                        let reg = reg(required(&mut parts)?)?;
+                        let proposed = ty(required(&mut parts)?)?;
+                        let evidence = match required(&mut parts)? {
+                            "annotation" => Evidence::Annotation,
+                            "inference" => Evidence::LocalInference,
+                            "check" => Evidence::RuntimeCheck,
+                            "host" => Evidence::HostConversion,
+                            "observation" => Evidence::Observation,
+                            _ => return Err("unknown type evidence".into()),
+                        };
+                        end(parts)?;
+                        function.type_slots.push(TypeSlot {
+                            block,
+                            reg,
+                            proposed,
+                            evidence,
+                        });
+                    }
+                    "block" => {
+                        let id = block_id(required(&mut parts)?)?;
+                        let mut params = Vec::new();
+                        while let Some(register) = parts.next() {
+                            params.push((reg(register)?, ty(required(&mut parts)?)?));
+                        }
+                        let mut instructions = Vec::new();
+                        let terminator = loop {
+                            let line = lines.next().ok_or("expected block terminator")?;
+                            let mut parts = tokens(line)?.into_iter();
+                            let command = required(&mut parts)?;
+                            if command.starts_with('%') {
+                                let dst = reg(command)?;
+                                expect(&mut parts, "=")?;
+                                instructions.push(Instruction {
+                                    dst,
+                                    op: parse_op(parts)?,
+                                });
+                            } else {
+                                break parse_terminator(command, parts)?;
+                            }
+                        };
+                        function.blocks.push(Block {
+                            id,
+                            params,
+                            instructions,
+                            terminator,
+                        });
+                    }
+                    _ => return Err("expected block, slot or end".into()),
+                }
+            }
+            module.functions.push(function);
+        }
+        Ok(module)
+    })();
+    result.map_err(|message| ParseError {
+        line: current_line,
+        message,
+    })
+}
+
+fn tokens(line: &str) -> Result<Vec<&str>, String> {
+    let mut parts = Vec::new();
+    let mut rest = line.trim_start();
+    while !rest.is_empty() {
+        let end = if let Some(quoted) = rest.strip_prefix('"') {
+            let mut escaped = false;
+            let mut end = None;
+            for (index, ch) in quoted.char_indices() {
+                if escaped {
+                    escaped = false;
+                } else if ch == '\\' {
+                    escaped = true;
+                } else if ch == '"' {
+                    end = Some(index + 2);
+                    break;
+                }
+            }
+            let end = end.ok_or("unterminated string")?;
+            if rest[end..].starts_with(|ch: char| !ch.is_whitespace()) {
+                return Err("expected whitespace after string".into());
+            }
+            end
+        } else {
+            rest.find(char::is_whitespace).unwrap_or(rest.len())
+        };
+        parts.push(&rest[..end]);
+        rest = rest[end..].trim_start();
+    }
+    Ok(parts)
+}
+
+type Parts<'a> = std::vec::IntoIter<&'a str>;
+
+fn required<'a>(parts: &mut Parts<'a>) -> Result<&'a str, String> {
+    parts.next().ok_or_else(|| "missing operand".into())
+}
+
+fn expect(parts: &mut Parts<'_>, expected: &str) -> Result<(), String> {
+    if required(parts)? == expected {
+        Ok(())
+    } else {
+        Err(format!("expected {expected}"))
+    }
+}
+
+fn end(mut parts: Parts<'_>) -> Result<(), String> {
+    if parts.next().is_none() {
+        Ok(())
+    } else {
+        Err("unexpected extra operand".into())
+    }
+}
+
+fn number<T: std::str::FromStr>(value: &str) -> Result<T, String> {
+    value.parse().map_err(|_| format!("invalid number {value}"))
+}
+
+fn reg(value: &str) -> Result<Reg, String> {
+    Ok(Reg(number(
+        value.strip_prefix('%').ok_or("expected %register")?,
+    )?))
+}
+
+fn block_id(value: &str) -> Result<BlockId, String> {
+    Ok(BlockId(number(
+        value.strip_prefix('^').ok_or("expected ^block")?,
+    )?))
+}
+
+fn ty(value: &str) -> Result<Type, String> {
+    match value {
+        "value" => Ok(Type::Value),
+        "number" => Ok(Type::Number),
+        "string" => Ok(Type::String),
+        "boolean" => Ok(Type::Boolean),
+        _ => Err(format!("unknown type {value}")),
+    }
+}
+
+fn string(value: &str) -> Result<Vec<u16>, String> {
+    let mut chars = value
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .ok_or("expected quoted string")?
+        .chars();
+    let mut units = Vec::new();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            match chars.next() {
+                Some('n') => units.push(10),
+                Some('r') => units.push(13),
+                Some('t') => units.push(9),
+                Some(ch @ ('"' | '\\')) => units.push(ch as u16),
+                Some('u') => {
+                    let mut unit = 0;
+                    for _ in 0..4 {
+                        let digit = chars
+                            .next()
+                            .and_then(|c| c.to_digit(16))
+                            .ok_or("expected four hex digits")?;
+                        unit = (unit << 4) | digit as u16;
+                    }
+                    units.push(unit);
+                }
+                _ => return Err("invalid string escape".into()),
+            }
+        } else {
+            units.extend_from_slice(ch.encode_utf16(&mut [0; 2]));
+        }
+    }
+    Ok(units)
+}
+
+fn name(value: &str) -> Result<String, String> {
+    String::from_utf16(&string(value)?).map_err(|_| "name must be valid Unicode".into())
+}
+
+fn parse_op(mut parts: Parts<'_>) -> Result<Op, String> {
+    let opcode = required(&mut parts)?;
+    let op = match opcode {
+        "number" => {
+            let value = required(&mut parts)?;
+            let value = match value.strip_prefix("0x") {
+                Some(hex) if hex.len() == 16 => {
+                    f64::from_bits(u64::from_str_radix(hex, 16).map_err(|_| "invalid number bits")?)
+                }
+                _ => number(value)?,
+            };
+            Op::ConstNumber(value)
+        }
+        "string" => Op::ConstString(string(required(&mut parts)?)?),
+        "boolean" => Op::ConstBoolean(
+            required(&mut parts)?
+                .parse()
+                .map_err(|_| "expected true or false")?,
+        ),
+        "undefined" => Op::Undefined,
+        "null" => Op::Null,
+        "box" => Op::ToValue(reg(required(&mut parts)?)?),
+        "truthy" => Op::Truthy(reg(required(&mut parts)?)?),
+        "js_neg" => Op::JsNeg(reg(required(&mut parts)?)?),
+        "local_declare" => Op::LocalDeclare(number(required(&mut parts)?)?),
+        "local_get" => Op::LocalGet(number(required(&mut parts)?)?),
+        "local_init" => Op::LocalInit(number(required(&mut parts)?)?, reg(required(&mut parts)?)?),
+        "local_set" => Op::LocalSet(number(required(&mut parts)?)?, reg(required(&mut parts)?)?),
+        "closure" => {
+            return Ok(Op::Closure {
+                function: name(required(&mut parts)?)?,
+                captures: parts.map(number).collect::<Result<_, _>>()?,
+            });
+        }
+        "call_value" => {
+            return Ok(Op::CallValue {
+                callee: reg(required(&mut parts)?)?,
+                args: parts.map(reg).collect::<Result<_, _>>()?,
+            });
+        }
+        "call" => {
+            return Ok(Op::Call {
+                function: name(required(&mut parts)?)?,
+                args: parts.map(reg).collect::<Result<_, _>>()?,
+            });
+        }
+        "host_call" => {
+            return Ok(Op::HostCall {
+                module: name(required(&mut parts)?)?,
+                export: name(required(&mut parts)?)?,
+                args: parts.map(reg).collect::<Result<_, _>>()?,
+            });
+        }
+        "js_add" | "js_sub" | "js_mul" | "js_div" | "js_less" | "number_add" | "string_add" => {
+            let a = reg(required(&mut parts)?)?;
+            let b = reg(required(&mut parts)?)?;
+            match opcode {
+                "js_add" => Op::JsAdd(a, b),
+                "js_sub" => Op::JsSub(a, b),
+                "js_mul" => Op::JsMul(a, b),
+                "js_div" => Op::JsDiv(a, b),
+                "js_less" => Op::JsLess(a, b),
+                "number_add" => Op::NumberAdd(a, b),
+                _ => Op::StringAdd(a, b),
+            }
+        }
+        _ => return Err(format!("unknown operation {opcode}")),
+    };
+    end(parts)?;
+    Ok(op)
+}
+
+fn target(tokens: &[&str]) -> Result<Target, String> {
+    let (block, args) = tokens.split_first().ok_or("expected branch target")?;
+    Ok(Target {
+        block: block_id(block)?,
+        args: args.iter().copied().map(reg).collect::<Result<_, _>>()?,
+    })
+}
+
+fn split<'a, 'b>(
+    tokens: &'b [&'a str],
+    delimiter: &str,
+) -> Result<(&'b [&'a str], &'b [&'a str]), String> {
+    let index = tokens
+        .iter()
+        .position(|&token| token == delimiter)
+        .ok_or_else(|| format!("expected {delimiter}"))?;
+    Ok((&tokens[..index], &tokens[index + 1..]))
+}
+
+fn parse_terminator(command: &str, mut parts: Parts<'_>) -> Result<Terminator, String> {
+    match command {
+        "return" => {
+            let register = reg(required(&mut parts)?)?;
+            end(parts)?;
+            Ok(Terminator::Return(register))
+        }
+        "jump" => Ok(Terminator::Jump(target(parts.as_slice())?)),
+        "branch" => {
+            let condition = reg(required(&mut parts)?)?;
+            let (on_true, on_false) = split(parts.as_slice(), "else")?;
+            Ok(Terminator::Branch {
+                condition,
+                on_true: target(on_true)?,
+                on_false: target(on_false)?,
+            })
+        }
+        "guard" => {
+            let ty = ty(required(&mut parts)?)?;
+            let (values, edges) = split(parts.as_slice(), "then")?;
+            let (on_match, on_other) = split(edges, "else")?;
+            Ok(Terminator::Guard {
+                ty,
+                values: values.iter().copied().map(reg).collect::<Result<_, _>>()?,
+                on_match: target(on_match)?,
+                on_other: target(on_other)?,
+            })
+        }
+        _ => Err(format!("unknown terminator {command}")),
+    }
+}
+
+fn type_name(ty: Type) -> &'static str {
+    match ty {
+        Type::Value => "value",
+        Type::Number => "number",
+        Type::String => "string",
+        Type::Boolean => "boolean",
+    }
+}
+
+fn quote(units: impl IntoIterator<Item = u16>) -> String {
+    let mut output = String::from("\"");
+    for unit in units {
+        match char::from_u32(u32::from(unit)) {
+            Some(ch @ ('"' | '\\')) => {
+                output.push('\\');
+                output.push(ch);
+            }
+            Some(ch) if !ch.is_control() && !matches!(ch, '\u{2028}' | '\u{2029}') => {
+                output.push(ch)
+            }
+            _ => write!(output, "\\u{unit:04x}").unwrap(),
+        }
+    }
+    output.push('"');
+    output
+}
+
+fn write_regs(out: &mut String, args: &[Reg]) {
+    for arg in args {
+        write!(out, " %{}", arg.0).unwrap();
+    }
+}
+
+fn write_target(out: &mut String, target: &Target) {
+    write!(out, " ^{}", target.block.0).unwrap();
+    write_regs(out, &target.args);
+}
+
+fn write_op(out: &mut String, op: &Op) {
+    let (opcode, a, b) = match op {
+        Op::JsAdd(a, b) => ("js_add", a, b),
+        Op::JsSub(a, b) => ("js_sub", a, b),
+        Op::JsMul(a, b) => ("js_mul", a, b),
+        Op::JsDiv(a, b) => ("js_div", a, b),
+        Op::JsLess(a, b) => ("js_less", a, b),
+        Op::NumberAdd(a, b) => ("number_add", a, b),
+        Op::StringAdd(a, b) => ("string_add", a, b),
+        other => {
+            match other {
+                Op::ConstNumber(value) if !value.is_finite() => {
+                    write!(out, "number 0x{:016x}", value.to_bits()).unwrap()
+                }
+                Op::ConstNumber(value) => write!(out, "number {value:?}").unwrap(),
+                Op::ConstString(value) => {
+                    write!(out, "string {}", quote(value.iter().copied())).unwrap()
+                }
+                Op::ConstBoolean(value) => write!(out, "boolean {value}").unwrap(),
+                Op::Undefined => out.push_str("undefined"),
+                Op::Null => out.push_str("null"),
+                Op::ToValue(reg) => write!(out, "box %{}", reg.0).unwrap(),
+                Op::Truthy(reg) => write!(out, "truthy %{}", reg.0).unwrap(),
+                Op::JsNeg(reg) => write!(out, "js_neg %{}", reg.0).unwrap(),
+                Op::LocalDeclare(slot) => write!(out, "local_declare {slot}").unwrap(),
+                Op::LocalGet(slot) => write!(out, "local_get {slot}").unwrap(),
+                Op::LocalInit(slot, reg) => write!(out, "local_init {slot} %{}", reg.0).unwrap(),
+                Op::LocalSet(slot, reg) => write!(out, "local_set {slot} %{}", reg.0).unwrap(),
+                Op::Closure { function, captures } => {
+                    write!(out, "closure {}", quote(function.encode_utf16())).unwrap();
+                    for slot in captures {
+                        write!(out, " {slot}").unwrap();
+                    }
+                }
+                Op::CallValue { callee, args } => {
+                    write!(out, "call_value %{}", callee.0).unwrap();
+                    write_regs(out, args);
+                }
+                Op::Call { function, args } => {
+                    write!(out, "call {}", quote(function.encode_utf16())).unwrap();
+                    write_regs(out, args);
+                }
+                Op::HostCall {
+                    module,
+                    export,
+                    args,
+                } => {
+                    write!(
+                        out,
+                        "host_call {} {}",
+                        quote(module.encode_utf16()),
+                        quote(export.encode_utf16())
+                    )
+                    .unwrap();
+                    write_regs(out, args);
+                }
+                _ => unreachable!(),
+            }
+            return;
+        }
+    };
+    write!(out, "{opcode} %{} %{}", a.0, b.0).unwrap();
+}
+
+pub fn print(module: &Module) -> String {
+    let mut out = format!("vela-ir {}\n", module.version);
+    for function in &module.functions {
+        write!(out, "\nfn {}", quote(function.name.encode_utf16())).unwrap();
+        if function.locals != 0 || function.captures != 0 {
+            write!(
+                out,
+                " locals {} captures {}",
+                function.locals, function.captures
+            )
+            .unwrap();
+        }
+        out.push('\n');
+        for slot in &function.type_slots {
+            let evidence = match slot.evidence {
+                Evidence::Annotation => "annotation",
+                Evidence::LocalInference => "inference",
+                Evidence::RuntimeCheck => "check",
+                Evidence::HostConversion => "host",
+                Evidence::Observation => "observation",
+            };
+            writeln!(
+                out,
+                "  slot ^{} %{} {} {evidence}",
+                slot.block.0,
+                slot.reg.0,
+                type_name(slot.proposed)
+            )
+            .unwrap();
+        }
+        for block in &function.blocks {
+            write!(out, "  block ^{}", block.id.0).unwrap();
+            for (register, ty) in &block.params {
+                write!(out, " %{} {}", register.0, type_name(*ty)).unwrap();
+            }
+            out.push('\n');
+            for instruction in &block.instructions {
+                write!(out, "    %{} = ", instruction.dst.0).unwrap();
+                write_op(&mut out, &instruction.op);
+                out.push('\n');
+            }
+            out.push_str("    ");
+            match &block.terminator {
+                Terminator::Return(reg) => write!(out, "return %{}", reg.0).unwrap(),
+                Terminator::Jump(target) => {
+                    out.push_str("jump");
+                    write_target(&mut out, target);
+                }
+                Terminator::Branch {
+                    condition,
+                    on_true,
+                    on_false,
+                } => {
+                    write!(out, "branch %{}", condition.0).unwrap();
+                    write_target(&mut out, on_true);
+                    out.push_str(" else");
+                    write_target(&mut out, on_false);
+                }
+                Terminator::Guard {
+                    ty,
+                    values,
+                    on_match,
+                    on_other,
+                } => {
+                    write!(out, "guard {}", type_name(*ty)).unwrap();
+                    write_regs(&mut out, values);
+                    out.push_str(" then");
+                    write_target(&mut out, on_match);
+                    out.push_str(" else");
+                    write_target(&mut out, on_other);
+                }
+            }
+            out.push('\n');
+        }
+        out.push_str("end\n");
+    }
+    out
+}
