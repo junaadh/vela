@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write;
-use vela_vm::{Host, Value};
+use vela_vm::{Args, Host, Value, ValueRef};
 
 pub trait IntoJs {
     const TS_TYPE: &'static str;
@@ -37,7 +37,7 @@ impl IntoJs for String {
     }
 }
 
-type Callback = dyn Fn(&[Value]) -> Result<Value, String>;
+type Callback = dyn Fn(Args<'_>) -> Result<Value, String>;
 
 struct Export {
     call: Box<Callback>,
@@ -46,11 +46,13 @@ struct Export {
 
 #[derive(Default)]
 pub struct Registry {
-    modules: BTreeMap<String, BTreeMap<String, Export>>,
+    modules: BTreeMap<String, BTreeMap<String, u32>>,
+    exports: Vec<Export>,
 }
 
 pub struct Module<'a> {
-    exports: &'a mut BTreeMap<String, Export>,
+    names: &'a mut BTreeMap<String, u32>,
+    exports: &'a mut Vec<Export>,
 }
 
 #[derive(Debug)]
@@ -67,18 +69,19 @@ impl std::error::Error for RegistrationError {}
 impl Registry {
     pub fn module(&mut self, name: impl Into<String>) -> Module<'_> {
         Module {
-            exports: self.modules.entry(name.into()).or_default(),
+            names: self.modules.entry(name.into()).or_default(),
+            exports: &mut self.exports,
         }
     }
 
     pub fn declaration(&self, name: &str) -> Option<String> {
         let exports = self.modules.get(name)?;
         let mut output = format!("declare module {} {{\n", quote(name));
-        for (index, (name, export)) in exports.iter().enumerate() {
+        for (index, (name, &id)) in exports.iter().enumerate() {
             writeln!(
                 output,
                 "  function __vela_{index}(arg: string): {};",
-                export.result
+                self.exports[id as usize].result
             )
             .unwrap();
             writeln!(output, "  export {{ __vela_{index} as {} }};", quote(name)).unwrap();
@@ -106,6 +109,22 @@ fn quote(text: &str) -> String {
     output
 }
 
+/// Decodes UTF-16 for a callback. Strings up to 256 UTF-8 bytes are decoded on the
+/// stack. Returns `None` for lone surrogates.
+fn with_utf8<R>(units: &[u16], f: impl FnOnce(&str) -> R) -> Option<R> {
+    let mut buffer = [0u8; 256];
+    let mut len = 0;
+    for ch in char::decode_utf16(units.iter().copied()) {
+        let ch = ch.ok()?;
+        if len + ch.len_utf8() > buffer.len() {
+            let owned = String::from_utf16(units).ok()?;
+            return Some(f(&owned));
+        }
+        len += ch.encode_utf8(&mut buffer[len..]).len();
+    }
+    Some(f(std::str::from_utf8(&buffer[..len]).expect("valid UTF-8")))
+}
+
 impl Module<'_> {
     /// Registers a native function accepting one string. The conversion rejects
     /// missing arguments, non-strings, and strings containing lone surrogates.
@@ -116,21 +135,21 @@ impl Module<'_> {
         callback: impl Fn(&str) -> R + 'static,
     ) -> Result<(), RegistrationError> {
         let name = name.into();
-        match self.exports.entry(name) {
+        match self.names.entry(name) {
             std::collections::btree_map::Entry::Occupied(entry) => Err(RegistrationError(format!(
                 "host export {} already registered",
                 entry.key()
             ))),
             std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(Export {
+                entry.insert(self.exports.len() as u32);
+                self.exports.push(Export {
                     result: R::TS_TYPE,
                     call: Box::new(move |args| {
-                        let Some(Value::String(value)) = args.first() else {
+                        let Some(ValueRef::String(units)) = args.get(0) else {
                             return Err("expected a string argument".into());
                         };
-                        let value = String::from_utf16(value)
-                            .map_err(|_| "string contains a lone surrogate")?;
-                        Ok(callback(&value).into_js())
+                        with_utf8(units, |value| callback(value).into_js())
+                            .ok_or_else(|| "string contains a lone surrogate".into())
                     }),
                 });
                 Ok(())
@@ -140,12 +159,11 @@ impl Module<'_> {
 }
 
 impl Host for Registry {
-    fn call(&self, module: &str, export: &str, args: &[Value]) -> Result<Value, String> {
-        let function = self
-            .modules
-            .get(module)
-            .and_then(|exports| exports.get(export))
-            .ok_or_else(|| "unknown host export".to_owned())?;
-        (function.call)(args)
+    fn resolve(&self, module: &str, export: &str) -> Option<u32> {
+        self.modules.get(module)?.get(export).copied()
+    }
+
+    fn call(&self, id: u32, args: Args<'_>) -> Result<Value, String> {
+        (self.exports[id as usize].call)(args)
     }
 }

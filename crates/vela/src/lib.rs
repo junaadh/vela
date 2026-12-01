@@ -1,11 +1,12 @@
 //! Embedding API for the Vela prototype.
 
+use std::cell::RefCell;
 use std::path::Path;
 use vela_host::{Module, Registry};
-use vela_vm::{Limits, Program};
+pub use vela_vm::{Limits, Program, Vm};
 
 pub use vela_front::Options;
-pub use vela_vm::Value;
+pub use vela_vm::{Value, ValueRef};
 
 pub type Error = Box<dyn std::error::Error>;
 
@@ -13,6 +14,7 @@ pub struct Rt {
     host: Registry,
     options: Options,
     limits: Limits,
+    vm: RefCell<Vm>,
 }
 
 impl Default for Rt {
@@ -29,6 +31,7 @@ impl Rt {
                 use_type_evidence: true,
             },
             limits: Limits::default(),
+            vm: RefCell::new(Vm::new()),
         }
     }
 
@@ -69,6 +72,10 @@ impl Rt {
     }
 
     pub fn call(&self, program: &Program, entry: &str, args: &[Value]) -> Result<Value, Error> {
-        Ok(program.call(entry, args, &self.host, self.limits)?)
+        let mut vm = self
+            .vm
+            .try_borrow_mut()
+            .map_err(|_| "re-entrant calls into the runtime are not supported")?;
+        Ok(vm.call(program, entry, args, &self.host, self.limits)?)
     }
 }

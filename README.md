@@ -52,13 +52,16 @@ The assembly uses numbered registers and blocks. Registers are local to their bl
 
 The prototype supports primitive values, `let` and `const`, assignment, arithmetic and comparisons, `if`, `while`, calls, and closures over function locals. Closures share captured bindings within one execution. First class function values are scoped to that execution. Module imports support named function exports and named host imports. The current subset excludes top-level lexical captures by exported function declarations, shadowing, objects, exceptions, async, and cyclic imports. Unsupported syntax produces an error with its source location. Function coercion is a runtime error in this prototype.
 
-The interpreter uses an arena for closure environments and a text IR loader. Compact bytecode, garbage collection, a stable C ABI, and a wider JavaScript subset are future work.
+`Program::new` verifies the IR and lowers it once to flat bytecode: registers and locals get dense frame slots, block arguments become sequentialized moves, and calls and jumps are resolved to indices. Locals that no closure captures live in the frame; only captured locals get cells. Values are 16-byte `Copy` data with no reference counting: strings, cells and closures are indices into per-execution arenas. A `Vm` keeps its register stack, frame stack and arenas between calls, so a warmed-up runtime executes numeric, call, closure and host-call code without allocating (`tests/alloc.rs` enforces this). Calls use an explicit frame stack bounded by `Limits::call_depth`; the step budget is charged per call and per backward jump.
+
+Arenas are cleared after each top-level call rather than collected, so one long execution that creates many strings or closures grows until it returns. Garbage collection, a stable C ABI, and a wider JavaScript subset are future work.
 
 ## Tests and benchmark
 
 ```sh
 cargo test --workspace
-cargo run --release -p vela --example fib
+cargo run --release -p vela --example bench   # throughput, ns per iteration
+cargo run --release -p vela --example fib     # startup and host-call cost
 ```
 
-The benchmark compiles the same TypeScript program with evidence enabled and disabled. It reports compile and verify time, execution time for a prepared program, guarded addition sites, and a small host-call workload. It is a first measurement for the interpreter, using one program and no inline cache baseline.
+`bench` runs each workload long enough that per-call setup is noise and reports the best of five runs, with type evidence disabled and enabled. With evidence enabled the interpreter is currently slower: guards split blocks and every specialized result is boxed back into a local. Making evidence remove work is the next phase.
