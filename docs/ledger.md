@@ -210,6 +210,9 @@ The fallback is what makes specialization safe to try. Without it, a compiler ca
 - `Insn` is a 16-byte, fixed-width enum, decoded once at load time. Its fields sit at fixed offsets, so it is already "fixed width, decoded in the handler".
 - Dispatch is one Rust `match` loop.
 - Compare-and-branch is fused into one instruction.
+- Threaded handlers exist behind the `threaded` feature. Instructions without a handler run in the `match` loop, which hands control back at the next instruction that has one (`Exit::Handback`).
+  - With the whole typed loop of `num_loop` threaded, it went from 5.58 to 4.60 ns per iteration (about 18%).
+  - Partly threaded paths are slower than unthreaded ones. Each crossing between the two interpreters costs about 1–1.5 ns, more than threading saves on a few instructions. Typed `fib_rec` went from 13.6 to 17.9 ns while `call` and `return` had no handlers. Port whole hot paths, not single instructions.
 
 **Do:**
 1. **Threaded handlers via tail calls (`become`, nightly).** Keep the `match` loop as the stable reference, and run every test on both.
@@ -223,13 +226,42 @@ The fallback is what makes specialization safe to try. Without it, a compiler ca
 
 ---
 
+## 13. Tiering: start interpreted, compile what gets hot
+
+**Why it works:** most code runs a few times and most time is spent in a little of it. A tiered runtime starts everything in a cheap tier and spends compile time only on code that has proven hot. V8 runs Ignition (interpreter), then Sparkplug (a baseline compiler that translates bytecode almost one-to-one, with no analysis), then Maglev and TurboFan (optimizing) ([Sparkplug](https://v8.dev/blog/sparkplug), [Maglev](https://v8.dev/blog/maglev)). LuaJIT compiles a loop after 56 iterations by default (`hotloop`, [running LuaJIT](https://luajit.org/running.html)). The optimizing tiers speculate on observed types, guard the speculation, and deoptimize back to the interpreter when a guard fails.
+
+**Why AOT alone is not the plan:** compiling ahead of time covers only code that exists at build time and pays compile cost for cold code. Vela keeps the interpreter as the tier every program starts in, and compiles at run time where the platform allows it.
+
+**What makes this cheap in Vela:**
+- **One frame layout for every tier.** Compiled code reads and writes the same `vm.regs` frame, with the same register numbers, as the interpreter. Switching tiers in either direction is then "continue at pc N with this frame", with nothing to translate. Deoptimization, the hardest part of V8's design, reduces to what the threaded interpreter already does.
+- **Leaving native code is a handback.** The threaded interpreter's fallback returns `Exit::Handback { pc, base, top, steps }` when the `match` loop reaches an instruction with a threaded handler. A compiled function leaves the same way: at an instruction boundary, with the frame already in place. Every tier speaks `Exit`.
+- **On-stack replacement at the backward jump.** A long-running loop has to switch to native code mid-function. Backward jumps already spend a step (`jump!` in the threaded handlers, `tick!` in the `match` loop); the loop's hotness counter goes at the same place. When it crosses the threshold: compile, then jump to the native loop header with the current frame.
+- **Types without warm-up.** V8 must collect feedback before it can specialize. Vela's typed copy is specialized before the first run, so the first compile can already turn `add.num` into one floating-point add. The threshold only keeps compile time off cold code.
+- **The IR already has Cranelift's shape.** Vela's IR passes values to blocks as block arguments; so does Cranelift's ([cranelift.dev](https://cranelift.dev)), the Rust code generator used by Wasmtime. Lowering is close to one-to-one.
+
+**What stays in the runtime library:** generic JavaScript operations (`js_add` on unknown values, string concatenation, closures, cells) become calls into the same Rust functions the interpreter uses (`Heap::concat`, `to_number`). The gain is large in typed code and small in generic code, the same split the benchmarks show today with a bigger gap.
+
+**Host functions:** a native call site can call a Rust or C host function directly. With a typed host signature, `number` arguments pass as raw `f64` with no boxing and no guard. A C API passes numbers and booleans directly and everything else as handles, never `Val`, so the internal representation stays free to change.
+
+**Constraints:**
+- **Platforms.** Apple silicon needs JIT memory mapped with `MAP_JIT`, a write/execute toggle around each write, and an entitlement for hardened apps ([Apple](https://developer.apple.com/documentation/apple-silicon/porting-just-in-time-compilers-to-apple-silicon)). iOS and consoles do not allow it at all. So the JIT is optional at build time and switchable at run time, like V8's `--jitless` ([V8](https://v8.dev/blog/jitless)), and the interpreter is the guaranteed tier everywhere.
+- **Safety.** Generated code is outside Rust's guarantees and outside Miri's reach. It is the one deliberate exception to §8's fully safe VM, kept behind a feature. The defence is differential testing: every test runs with the JIT off and with a threshold of 0 (compile everything on first call), and the results must agree. This is the same discipline as running every test with `threaded` on and off. Fuzzing follows.
+
+**Do, in order:**
+1. **Finish the threaded interpreter.** It is tier 0 and the landing place for every exit; a JIT over a half-threaded interpreter inherits today's crossings.
+2. **Hotness counters:** calls per function, backward jumps per loop, in the places above. Thresholds configurable; start around 1,000 calls or 10,000 backward jumps and tune by measurement.
+3. **Baseline tier:** each bytecode instruction becomes its handler's code inline, registers left in `vm.regs`. Removes dispatch entirely; simple, because it is the threaded handlers without `become`.
+4. **Optimizing tier:** within a block, keep values in machine registers and write them back to the frame only at exits.
+
+---
+
 ## What does not transfer, and why
 
 | Technique | Why it doesn't fit Vela |
 |---|---|
 | Sound static types with no runtime checks | JavaScript values can be anything at runtime. Vela can only prove types locally, and must guard the rest. |
 | Reference counting with no cycle collector | Works only for immutable data. JavaScript objects can form cycles. |
-| Native code generation with LLVM | Vela is an interpreter, by design, for embedding and startup. The gains here have to come from fewer and cheaper instructions. |
+| Native code generation with LLVM | Too slow to compile for a runtime tier, and too large a dependency for an embeddable VM. Run-time compilation goes through Cranelift instead (§13), and the interpreter stays the tier every program starts in. |
 | Unsafe removal of checks for speed | Vela's goal is a fully safe Rust VM (§8). |
 
 ## Roadmap, in order
@@ -246,10 +278,12 @@ The fallback is what makes specialization safe to try. Without it, a compiler ca
 | 8 | Cached verified bytecode | §10 | faster startup | medium |
 | 9 | Tail-call threaded handlers (nightly feature), `match` loop kept as the reference | §12 | dispatch cost; measured against the `match` loop | large |
 | 10 | 8-byte instructions: `u16` slots, constant pool | §12 | cache footprint; wasmi's sweet spot | medium |
+| 11 | Tiered JIT: hotness counters, Cranelift baseline tier, OSR at backward jumps, exits as handbacks, differential tests | §13 | removes dispatch in hot code; large gains in typed code | large |
 
 ## Sources
 
 - **Roc:** [fast](https://www.roc-lang.org/fast), [friendly](https://www.roc-lang.org/friendly), [functional](https://www.roc-lang.org/functional), [Feldman, "How Our Rust-to-Zig Rewrite is Going"](https://rtfeldman.com/rust-to-zig), [Perceus](https://microsoft.com/en-us/research/uploads/prod/2020/11/perceus-tr-v4.pdf), [Reference Counting with Reuse in Roc (Utrecht)](https://studenttheses.uu.nl/handle/20.500.12932/44634).
 - **Go:** [GC guide](https://go.dev/doc/gc-guide), [Green Tea GC](https://go.dev/blog/greenteagc), [Go 1.26 notes](https://go.dev/doc/go1.26), [Go 1.17 notes](https://go.dev/doc/go1.17), [PGO](https://go.dev/blog/pgo-preview), [PGO devirtualization issue](https://github.com/golang/go/issues/62463), [Uber on PGO](https://www.uber.com/us/en/blog/automating-efficiency-of-go-programs-with-pgo), [Swiss Tables](https://go.dev/blog/swisstable), [Datadog on Swiss Tables](https://www.datadoghq.com/blog/engineering/go-swiss-tables), [Go FAQ](https://stuff.mit.edu/afs/sipb/project/golang/arch/go1.2.1-linux-amd64/doc/go_faq.html), [Pike on compile speed](https://groups.google.com/g/golang-dev/c/iDn0FORlAow/m/Qq0wWqFMFwAJ).
 - **Interpreters:** [Huffman-compressed bytecode](https://www.researchgate.net/publication/2910081_Generation_of_Fast_Interpreters_for_Huffman_Compressed_Bytecode), [When are Bytecodes Faster than Direct Execution?](https://www.researchgate.net/publication/2749121_When_are_Bytecodes_Faster_than_Direct_Execution), [wasmi changelog](https://www.github.com/wasmi-labs/wasmi/blob/master/CHANGELOG.md), [wasmi v0.32](https://wasmi-labs.github.io/blog/posts/wasmi-v0.32), [Virtual Machine Showdown](https://mural.maynoothuniversity.ie/10185/1/KC-Virtual-2008.pdf), [In-place Wasm interpreter](https://arxiv.org/abs/2205.01183), [Deegen](https://arxiv.org/abs/2411.11469), [Context threading](https://cdp-workshop.github.io/CDP/previous/CDP05/slides/CDP05-berndl.pdf), [Zaleski thesis](https://www.eecg.utoronto.ca/~stumm/Theses/Zaleski-PhD08.pdf), [Don't Trust Folklore](https://researchr.org/publication/RohouSS15), [Zheng and Sasaki, indirect branch prediction co-design](https://arxiv.org/abs/2609.34263), [CPython tail-call correction](https://fidget-spinner.github.io/posts/apology-tail-call.html), [Elhage on CPython tail calls](https://blog.nelhage.com/post/cpython-tail-call/).
+- **Tiering and JITs:** [V8 Sparkplug](https://v8.dev/blog/sparkplug), [V8 Maglev](https://v8.dev/blog/maglev), [V8 jitless](https://v8.dev/blog/jitless), [running LuaJIT](https://luajit.org/running.html), [Cranelift](https://cranelift.dev), [Apple: porting JIT compilers to Apple silicon](https://developer.apple.com/documentation/apple-silicon/porting-just-in-time-compilers-to-apple-silicon).
 - **Swift:** [Optimization tips](https://github.com/swiftlang/swift/blob/main/docs/OptimizationTips.rst), [Implementing Swift Generics](https://llvm.org/devmtg/2017-10/slides/Pestov-McCall-ImplementingGenerics.pdf), [generics runtime representation](https://sources.debian.org/src/swiftlang/6.0.3-2/swift/docs/Generics/chapters/runtime-representation.tex), [swift_getGenericMetadata cost](https://forums.swift.org/t/what-is-swift-getgenericmetadata/27946), [UTF-8 String](https://swift.org/blog/utf8-string/), [String's ABI and UTF-8](https://forums.swift.org/t/string-s-abi-and-utf-8/17676), [WWDC25 session 312](https://developer.apple.com/videos/play/wwdc2025/312/), [InlineArray](https://developer.apple.com/documentation/swift/inlinearray), [~Copyable discussion](https://forums.swift.org/t/what-is-copyable-for/84437/20).
