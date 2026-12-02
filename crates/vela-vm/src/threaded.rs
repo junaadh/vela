@@ -49,7 +49,10 @@ handlers! {
     Insn::Num { dst: 0, value: 0.0 } => op_num,
     Insn::Move { dst: 0, src: 0 } => op_move,
     Insn::AddNum { dst: 0, a: 0, b: 0 } => op_add_num,
+    Insn::SubNum { dst: 0, a: 0, b: 0 } => op_sub_num,
     Insn::MulNum { dst: 0, a: 0, b: 0 } => op_mul_num,
+    Insn::DivNum { dst: 0, a: 0, b: 0 } => op_div_num,
+    Insn::LessNum { dst: 0, a: 0, b: 0 } => op_less_num,
     Insn::Jump { target: 0 } => op_jump,
     Insn::JumpIfNotLessNum { a: 0, b: 0, target: 0 } => op_jnl_num,
     Insn::GuardOne { ty: Type::Value, val: 0, on_match: 0, on_other: 0 } => op_guard_one,
@@ -120,6 +123,42 @@ macro_rules! jump {
     }};
 }
 
+/// A handler for `dst = f(a, b)` on two numbers: checks the three registers,
+/// reads two `Num`s, writes the result, continues with the next instruction.
+macro_rules! num_binary {
+    ($name:ident, $variant:ident, |$x:ident, $y:ident| $result:expr) => {
+        extern "rust-preserve-none" fn $name(
+            code: &[Insn],
+            pc: usize,
+            regs: *mut Val,
+            len: usize,
+            cx: &mut Cx<'_>,
+        ) {
+            let Insn::$variant { dst, a, b } = code[pc] else {
+                unreachable!("TABLE sent a non-{} here", stringify!($variant))
+            };
+            let (dst, a, b) = (dst as usize, a as usize, b as usize);
+            if dst >= len || a >= len || b >= len {
+                return out_of_frame(cx);
+            }
+            // SAFETY: `regs` points at a frame of `len` registers; a, b < len was checked above.
+            let (Val::Num($x), Val::Num($y)) = (unsafe { (*regs.add(a), *regs.add(b)) }) else {
+                cx.outcome = Some(Err(crate::type_violation()));
+                return;
+            };
+            // SAFETY: as above, dst < len.
+            unsafe { *regs.add(dst) = $result };
+            next!(code, pc + 1, regs, len, cx)
+        }
+    };
+}
+
+num_binary!(op_add_num, AddNum, |x, y| Val::Num(x + y));
+num_binary!(op_sub_num, SubNum, |x, y| Val::Num(x - y));
+num_binary!(op_mul_num, MulNum, |x, y| Val::Num(x * y));
+num_binary!(op_div_num, DivNum, |x, y| Val::Num(x / y));
+num_binary!(op_less_num, LessNum, |x, y| Val::Bool(x < y));
+
 extern "rust-preserve-none" fn fallback(
     code: &[Insn],
     pc: usize,
@@ -148,68 +187,6 @@ extern "rust-preserve-none" fn fallback(
             next!(code, pc, regs, top - base, cx)
         }
     }
-}
-
-extern "rust-preserve-none" fn op_add_num(
-    code: &[Insn],
-    pc: usize,
-    regs: *mut Val,
-    len: usize,
-    cx: &mut Cx<'_>,
-) {
-    let Insn::AddNum { dst, a, b } = code[pc] else {
-        unreachable!("TABLE sent a non-AddNum here")
-    };
-    let (dst, a, b) = (dst as usize, a as usize, b as usize);
-
-    if dst >= len || a >= len || b >= len {
-        return out_of_frame(cx);
-    }
-
-    // SAFETY: `regs` points at a frame of `len` registers inside `vm.regs`, and
-    // a, b < len was checked above
-    let (x, y) = unsafe { (*regs.add(a), *regs.add(b)) };
-
-    let (Val::Num(x), Val::Num(y)) = (x, y) else {
-        cx.outcome = Some(Err(crate::type_violation()));
-        return;
-    };
-
-    // SAFETY: as above, dst < len
-    unsafe { *regs.add(dst) = Val::Num(x + y) };
-
-    next!(code, pc + 1, regs, len, cx)
-}
-
-extern "rust-preserve-none" fn op_mul_num(
-    code: &[Insn],
-    pc: usize,
-    regs: *mut Val,
-    len: usize,
-    cx: &mut Cx<'_>,
-) {
-    let Insn::MulNum { dst, a, b } = code[pc] else {
-        unreachable!("TABLE sent a non-MulNum here")
-    };
-    let (dst, a, b) = (dst as usize, a as usize, b as usize);
-
-    if dst >= len || a >= len || b >= len {
-        return out_of_frame(cx);
-    }
-
-    // SAFETY: `regs` points at a frame of `len` registers inside `vm.regs`, and
-    // a, b < len was checked above
-    let (x, y) = unsafe { (*regs.add(a), *regs.add(b)) };
-
-    let (Val::Num(x), Val::Num(y)) = (x, y) else {
-        cx.outcome = Some(Err(crate::type_violation()));
-        return;
-    };
-
-    // SAFETY: as above, dst < len
-    unsafe { *regs.add(dst) = Val::Num(x * y) };
-
-    next!(code, pc + 1, regs, len, cx)
 }
 
 extern "rust-preserve-none" fn op_jnl_num(
