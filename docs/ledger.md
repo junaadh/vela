@@ -1,0 +1,210 @@
+# Performance ledger
+
+This document collects what other runtimes do to be fast, sorted by technique rather than by language. For each technique it covers why it works, where Vela stands, and what to do next. It replaces the per-language notes on Roc, Go and Swift, whose sources are listed at the end. Researched 2026-12-02.
+
+## Where Vela stands
+
+Measured with `cargo run --release -p vela-bench` on Apple Silicon, in ns per iteration (per call for `fib_rec`):
+
+| Workload | No types | Inferred | Types | QuickJS | node --jitless | Bottleneck the counters show |
+|---|---:|---:|---:|---:|---:|---|
+| `num_loop` | 13.1 | 6.0 | 5.9 | 13.4 | 7.8 | none: 5 instructions per iteration, no guards |
+| `fib_rec` | 16.4 | 16.6 | 16.0 | 16.8 | 14.0 | 1 guard per call; call results are untyped |
+| `closure_call` | 21.0 | 18.6 | 17.4 | 20.5 | 12.7 | indirect call through `CallValue` |
+| `str_concat` | 41.1 | 32.9 | 31.4 | 40.8 | 16.5 | copying in concat, number formatting |
+| `ts_calls_js` | 23.8 | 20.6 | 19.2 | 25.0 | 16.0 | 1 guard per iteration on a call result |
+
+Two findings shape everything below:
+1. **Inference gives most of the speedup.** Annotations add 2–8% on top of it.
+2. **What's left is in calls, closures and strings.** Arithmetic is already fast.
+
+---
+
+## 1. Decide types before the code runs
+
+**Why it works:** an operation whose operand types are known compiles to one machine operation, or to one VM instruction with no type dispatch. Every fast runtime gets there either by a static type system or by proving types. Unknown types cost a branch, or a call into a generic runtime path, on every operation.
+
+**The pattern that works:**
+- Keep one generic path that is always correct.
+- Add specialized paths used only where types are proven.
+- Fall back to the generic path when a proof fails.
+
+The fallback is what makes specialization safe to try. Without it, a compiler can only specialize what it can prove up front.
+
+**In Vela, done in Phase B:**
+- Each function gets a generic copy and a typed copy.
+- Writes to typed local slots are guarded, unless the value's type is already proven.
+- A failed guard resumes the generic copy at the same point. Resume points that no guard targets are merged away, so a wrong annotation costs the same per iteration as untyped code.
+- Local inference (`let i = 0`) does most of the work.
+
+**Next:**
+- **Type function return values.** This is the biggest remaining gap. `fib(n-1) + fib(n-2)` and `total + scale(i)` stay generic only because call results are untyped. To fix it, infer each function's return type, and have the callee's typed copy return a proven type. The caller can then skip the guard when the callee is known statically, and guard the result otherwise.
+- **Treat annotations as hints.** Spend effort on inference, not annotations. Vela can't make JavaScript types sound, so guards stay, but inference is where the gains are.
+
+## 2. Specialize at the call site
+
+**Why it works:** a check that the caller has already proven is wasted work. Runtimes that specialize generic code at call sites remove per-call type checks wherever the caller's types are visible.
+
+**In Vela today:** every call to a typed function runs its parameter guard, even when the caller passes proven values. `fib_rec` pays 1 guard per call for this reason.
+
+**Do:**
+- Give each typed function a second entry: the block just after its parameter guards.
+- In the front end, when a call's argument types match the callee's typed parameters, call that entry directly.
+- `fib(n - 1)` passes a `number_sub` result, which is proven, so the guard count drops to 0.
+- This is small: the IR needs a call variant (or a flag) that names the unchecked entry, and the loader records a second entry pc.
+
+## 3. Keep values unboxed and inline
+
+**Why it works:**
+- An inline value has a fixed layout, so reading it is one load.
+- A boxed value costs an allocation, an indirection and work for the collector.
+- Fast runtimes keep integers, floats, small structs and short strings inline wherever they can.
+
+**In Vela today:** `Val` is a 16-byte `Copy` enum with numbers inline. Strings, closures and cells are arena indices, never pointers. There is no reference counting and no steady-state allocation; `tests/alloc.rs` enforces that.
+
+**Do: inline small strings.**
+- `Val` has room for about 14 bytes of payload.
+- A `Val::SmallStr` with up to 14 one-byte (Latin-1) characters would cover keys, labels and number-to-string results without touching the arena. `"item-123456"` fits.
+- This is a large change: every string operation needs an inline branch, and Vela's strings are UTF-16. Do it after §5, and only if `str_concat`-style workloads still matter.
+
+## 4. Keep short-lived data off the shared heap
+
+**Why it works:**
+- Memory whose lifetime the compiler can prove never needs collecting. It goes on the stack, or into an arena freed all at once.
+- The less that reaches the shared heap, the simpler and cheaper the collector can be.
+- Runtimes that keep most values inline or on the stack get away with a simple collector that doesn't move objects.
+
+**In Vela today:**
+- Locals that no closure captures live in the frame; only captured locals get cells.
+- All per-execution data goes in arenas that are cleared, not freed, after each top-level call.
+- Closures capture only the bindings they mention.
+
+**Do:**
+- **Use escape analysis for string temporaries.** A concatenation whose result is used only within its statement could use scratch space and never reach the arena.
+- **Plan for long calls.** Clearing per call is already a "one arena per request" policy. A call that runs long grows without bound; see §9.
+
+## 5. Reuse memory in place when no one else can see it
+
+**Why it works:** a "copy" whose original nobody else can observe can be done as a mutation instead. Value-semantics runtimes check uniqueness (a reference count of 1) at run time and mutate in place. That turns a functional-style `append` in a loop from O(n) into amortized O(1).
+
+**In Vela, this comes almost free.**
+- Strings are `(start, len)` slices into an append-only `Vec<u16>` (`crates/vela-vm/src/value.rs`). A slice never changes once it is made.
+- So if `a` ends exactly at the arena's tail, extending the arena past it can't change what any holder of `a` sees: they still see the old length.
+- No reference count is needed.
+
+**Do:**
+- In `Heap::concat`, when `a` is a heap string with `a.start + a.len == strings.len()`, append only `b` and return `(a.start, a.len + b.len)`. Today it copies `a` every time.
+- `s = s + x` in a loop then costs O(len x) instead of O(len s).
+- This is a small, local change to `Heap::concat`.
+- Add a `str_build` workload (`s = s + "x"` in a loop) so the gain is measured.
+- Also add an integer fast path for number-to-string, alongside `ryu_js`, for `"item-" + i`.
+
+## 6. Call directly when the target is known
+
+**Why it works:**
+- An indirect call has to load the target, check that it is callable, set up its captures and then jump.
+- A direct call can be inlined, and inlining exposes more of §1 and §4.
+- Fast compilers prove the single target when they can see enough: a `final` method, a non-escaping closure, a set of functions computed at compile time.
+- Otherwise they guess the dominant target from a profile, check it, and call directly.
+
+**In Vela today:** named function declarations compile to direct `Call`. Function values go through `CallValue`, which checks the tag, looks up the closure record and copies the captures.
+
+**Do:**
+- **Statically:** a `const` binding initialized with an arrow function and never reassigned has exactly one target. Calls through it can become direct calls that pass the captures, with no closure record lookup. This covers `closure_call`.
+- **With feedback (§7):** at a `CallValue` site, record the targets seen. Then specialize with a guard on the dominant target, falling back to `CallValue`. Vela's guard and deopt machinery already does the guarding.
+- **Later, compile-time sets of targets:** compute the set of functions that can reach each call site, and switch over them directly. This is powerful, but it's the hardest piece to get right; one compiler was rewritten largely because of it.
+
+## 7. Specialize from runtime feedback
+
+**Why it works:** static analysis can't see what a program actually does. A recorded profile can: hot call targets, observed types, branch frequencies. Feeding it back into an ahead-of-time compile captures much of a JIT's benefit, without a JIT. Profile-guided inlining alone has measured 12% on a real library, and over 20% on microbenchmarks.
+
+**In Vela today:** the `Stats` counters (`Vm::set_counting`) count operations, guards and calls. They do this in a separately compiled interpreter loop, so normal runs pay nothing. They don't yet record *what* each site saw.
+
+**Do:**
+- Extend counting to record a few things per site: the observed type at each guarded write, and the target at each `CallValue`.
+- Save these as a profile. A second compile then uses them to type slots that inference couldn't, and to devirtualize calls (§6).
+- This is also the "runtime feedback baseline" the README lists as pending. It answers whether annotations add anything beyond inference plus feedback.
+
+## 8. Keep safety checks, but make them cheap
+
+**Why it works:** safe runtimes keep bounds, overflow and tag checks, but hoist or remove the ones that are proven redundant. Removing checks without proof trades safety for speed; hoisting them gets the speed and keeps the safety.
+
+**In Vela today:** every `number_*` instruction re-checks its operands' tags and returns an error on a mismatch. The VM stays fully safe Rust. A typed loop runs 5 instructions per iteration, and the checks are well-predicted branches.
+
+**Do:** nothing yet. If profiling ever shows tag checks matter, check once per block, or once at loop entry, for slots the loop writes only with proven values. Never remove them.
+
+## 9. Reclaiming memory: policy first, collector second
+
+**Why it works:**
+- **Reference counting** frees memory promptly and allows in-place reuse (§5). Its cost is counting traffic, and it can't free cycles.
+  - It works on its own only when cycles are impossible, which immutable values guarantee.
+  - Shared across threads, the counts need atomic operations.
+- **A tracing collector** handles cycles. It is cheap when most values never reach the heap (§3, §4).
+  - What has worked in practice: concurrent marking, not moving objects, and a "pacer" that triggers collection with a memory/CPU knob plus a soft memory limit.
+  - Recent work scans memory in cache-friendly page-sized spans, cutting GC overhead by 10–40% in programs that collect heavily.
+- **The host should own the policy.** A CLI can skip freeing altogether, and a server can reset an arena per request.
+
+**In Vela today:** arenas are cleared per top-level call, and there is no collector. That's correct and fast for short calls. Memory grows without bound within one long call.
+
+**Do:**
+- Keep the per-call arena as the default. Make the policy part of the host API, next to `Limits`: for example, a memory limit at which a long call errors, and later at which it collects.
+- **Don't adopt reference counting.** JavaScript objects, once Vela supports them, can form cycles. The collector should be tracing, and should not move objects, so that the index-based `Val` stays valid. It also stays simple if §3 and §4 keep most values out of the heap.
+
+## 10. Treat compile time as part of performance
+
+**Why it works:** an embedded VM compiles at startup, so compile time is latency the user sees. Runtimes known for fast builds achieve it by design:
+- dependencies form an acyclic graph, and each module is compiled once;
+- compiled results are cached in a format that loads without parsing;
+- the optimizer is deliberately simpler.
+
+**In Vela today:**
+- Compiling twice (the generic and typed copies) raised compile+verify for `fib` from about 10 µs to 19 µs.
+- The telemetry host app starts in about 260 µs, against 194 µs for QuickJS.
+- Imports must be acyclic.
+
+**Do:**
+- Track startup in `vela-bench` next to throughput.
+- Skip the typed copy when inference finds nothing to type; this is already done.
+- Later, cache verified IR (or bytecode) per source hash in a format that loads without parsing. IR text already exists, but it is parsed on load.
+
+## 11. Fast data structures for when objects arrive
+
+**Why it works:**
+- Hash tables that probe a group of slots at once using control bytes ("Swiss Tables") use CPU caches better.
+- Splitting a map into bounded tables avoids one huge resize. Such a rewrite cut map memory by up to 70% in a large deployment.
+- Small maps need a separate fast path, or they can get slower.
+
+**In Vela:** not applicable until Vela has objects. When it does:
+- give objects with a fixed set of properties a fixed layout, so property access is an index;
+- use a Swiss-style table only for dictionary-like objects;
+- keep the index-based `Val`.
+
+---
+
+## What does not transfer, and why
+
+| Technique | Why it doesn't fit Vela |
+|---|---|
+| Sound static types with no runtime checks | JavaScript values can be anything at runtime. Vela can only prove types locally, and must guard the rest. |
+| Reference counting with no cycle collector | Works only for immutable data. JavaScript objects can form cycles. |
+| Native code generation with LLVM | Vela is an interpreter, by design, for embedding and startup. The gains here have to come from fewer and cheaper instructions. |
+| Unsafe removal of checks for speed | Vela's goal is a fully safe Rust VM (§8). |
+
+## Roadmap, in order
+
+| # | Change | Section | Expected effect | Size |
+|---|---|---|---|---|
+| 1 | Append in place at the arena tail, plus a `str_build` workload and an integer formatting fast path | §5 | `s = s + x` from O(n) to O(1) amortized; faster `str_concat` | small |
+| 2 | Unguarded entry for callers with proven argument types | §2 | `fib_rec` guards 1 → 0 per call | small |
+| 3 | Return-type inference with guarded call results | §1 | `fib_rec` and `ts_calls_js` addition becomes typed | medium |
+| 4 | Direct calls through `const` closures | §6 | `closure_call` approaches a plain `Call` | medium |
+| 5 | Per-site profile and a feedback-guided recompile | §7 | measures annotations against inference plus feedback | medium |
+| 6 | Host memory policy (limit, then collection) | §9 | bounded memory for long calls | medium |
+| 7 | Inline small strings | §3 | fewer arena writes for short strings | large |
+| 8 | Cached verified bytecode | §10 | faster startup | medium |
+
+## Sources
+
+- **Roc:** [fast](https://www.roc-lang.org/fast), [friendly](https://www.roc-lang.org/friendly), [functional](https://www.roc-lang.org/functional), [Feldman, "How Our Rust-to-Zig Rewrite is Going"](https://rtfeldman.com/rust-to-zig), [Perceus](https://microsoft.com/en-us/research/uploads/prod/2020/11/perceus-tr-v4.pdf), [Reference Counting with Reuse in Roc (Utrecht)](https://studenttheses.uu.nl/handle/20.500.12932/44634).
+- **Go:** [GC guide](https://go.dev/doc/gc-guide), [Green Tea GC](https://go.dev/blog/greenteagc), [Go 1.26 notes](https://go.dev/doc/go1.26), [Go 1.17 notes](https://go.dev/doc/go1.17), [PGO](https://go.dev/blog/pgo-preview), [PGO devirtualization issue](https://github.com/golang/go/issues/62463), [Uber on PGO](https://www.uber.com/us/en/blog/automating-efficiency-of-go-programs-with-pgo), [Swiss Tables](https://go.dev/blog/swisstable), [Datadog on Swiss Tables](https://www.datadoghq.com/blog/engineering/go-swiss-tables), [Go FAQ](https://stuff.mit.edu/afs/sipb/project/golang/arch/go1.2.1-linux-amd64/doc/go_faq.html), [Pike on compile speed](https://groups.google.com/g/golang-dev/c/iDn0FORlAow/m/Qq0wWqFMFwAJ).
+- **Swift:** [Optimization tips](https://github.com/swiftlang/swift/blob/main/docs/OptimizationTips.rst), [Implementing Swift Generics](https://llvm.org/devmtg/2017-10/slides/Pestov-McCall-ImplementingGenerics.pdf), [generics runtime representation](https://sources.debian.org/src/swiftlang/6.0.3-2/swift/docs/Generics/chapters/runtime-representation.tex), [swift_getGenericMetadata cost](https://forums.swift.org/t/what-is-swift-getgenericmetadata/27946), [UTF-8 String](https://swift.org/blog/utf8-string/), [String's ABI and UTF-8](https://forums.swift.org/t/string-s-abi-and-utf-8/17676), [WWDC25 session 312](https://developer.apple.com/videos/play/wwdc2025/312/), [InlineArray](https://developer.apple.com/documentation/swift/inlinearray), [~Copyable discussion](https://forums.swift.org/t/what-is-copyable-for/84437/20).
