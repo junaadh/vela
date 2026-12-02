@@ -71,6 +71,14 @@ const WORKLOADS: &[Workload] = &[
         call: "run(2000000)",
         wrong: &[("run(n: number)", "run(n: string)")],
     },
+    Workload {
+        name: "str_build",
+        count: 10_000,
+        main: include_str!("../workloads/str_build.ts"),
+        deps: &[],
+        call: "run(10000)",
+        wrong: &[("run(n: number)", "run(n: string)")],
+    },
 ];
 
 #[derive(Clone, Copy, PartialEq)]
