@@ -46,10 +46,12 @@ macro_rules! handlers {
 }
 
 handlers! {
+    Insn::Num { dst: 0, value: 0.0 } => op_num,
+    Insn::Move { dst: 0, src: 0 } => op_move,
     Insn::AddNum { dst: 0, a: 0, b: 0 } => op_add_num,
     Insn::MulNum { dst: 0, a: 0, b: 0 } => op_mul_num,
-    Insn::JumpIfNotLessNum { a: 0, b: 0, target: 0 } => op_jnl_num,
     Insn::Jump { target: 0 } => op_jump,
+    Insn::JumpIfNotLessNum { a: 0, b: 0, target: 0 } => op_jnl_num,
     Insn::GuardOne { ty: Type::Value, val: 0, on_match: 0, on_other: 0 } => op_guard_one,
 }
 
@@ -296,4 +298,48 @@ extern "rust-preserve-none" fn op_guard_one(
         len,
         cx
     )
+}
+
+extern "rust-preserve-none" fn op_num(
+    code: &[Insn],
+    pc: usize,
+    regs: *mut Val,
+    len: usize,
+    cx: &mut Cx<'_>,
+) {
+    let Insn::Num { dst, value } = code[pc] else {
+        unreachable!("TABLE sent a non-Num here")
+    };
+
+    let dst = dst as usize;
+    if dst >= len {
+        return out_of_frame(cx);
+    }
+
+    // SAFETY: `regs` points at a frame of `len` registers, and dst < len was checked above
+    unsafe { *regs.add(dst) = Val::Num(value) };
+
+    next!(code, pc + 1, regs, len, cx)
+}
+
+extern "rust-preserve-none" fn op_move(
+    code: &[Insn],
+    pc: usize,
+    regs: *mut Val,
+    len: usize,
+    cx: &mut Cx<'_>,
+) {
+    let Insn::Move { dst, src } = code[pc] else {
+        unreachable!("TABLE sent a non-Move here")
+    };
+
+    let (dst, src) = (dst as usize, src as usize);
+    if dst >= len || src >= len {
+        return out_of_frame(cx);
+    }
+
+    // SAFETY: `regs` points at a frame of `len` registers, and dst, src < len was checked above
+    unsafe { *regs.add(dst) = *regs.add(src) };
+
+    next!(code, pc + 1, regs, len, cx)
 }
