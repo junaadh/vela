@@ -47,6 +47,9 @@ macro_rules! handlers {
 
 handlers! {
     Insn::AddNum { dst: 0, a: 0, b: 0 } => op_add_num,
+    Insn::MulNum { dst: 0, a: 0, b: 0 } => op_mul_num,
+    Insn::JumpIfNotLessNum { a: 0, b: 0, target: 0 } => op_jnl_num,
+    Insn::Jump { target: 0 } => op_jump,
     Insn::GuardOne { ty: Type::Value, val: 0, on_match: 0, on_other: 0 } => op_guard_one,
 }
 
@@ -174,6 +177,82 @@ extern "rust-preserve-none" fn op_add_num(
     unsafe { *regs.add(dst) = Val::Num(x + y) };
 
     next!(code, pc + 1, regs, len, cx)
+}
+
+extern "rust-preserve-none" fn op_mul_num(
+    code: &[Insn],
+    pc: usize,
+    regs: *mut Val,
+    len: usize,
+    cx: &mut Cx<'_>,
+) {
+    let Insn::MulNum { dst, a, b } = code[pc] else {
+        unreachable!("TABLE sent a non-MulNum here")
+    };
+    let (dst, a, b) = (dst as usize, a as usize, b as usize);
+
+    if dst >= len || a >= len || b >= len {
+        return out_of_frame(cx);
+    }
+
+    // SAFETY: `regs` points at a frame of `len` registers inside `vm.regs`, and
+    // a, b < len was checked above
+    let (x, y) = unsafe { (*regs.add(a), *regs.add(b)) };
+
+    let (Val::Num(x), Val::Num(y)) = (x, y) else {
+        cx.outcome = Some(Err(crate::type_violation()));
+        return;
+    };
+
+    // SAFETY: as above, dst < len
+    unsafe { *regs.add(dst) = Val::Num(x * y) };
+
+    next!(code, pc + 1, regs, len, cx)
+}
+
+extern "rust-preserve-none" fn op_jnl_num(
+    code: &[Insn],
+    pc: usize,
+    regs: *mut Val,
+    len: usize,
+    cx: &mut Cx<'_>,
+) {
+    let Insn::JumpIfNotLessNum { a, b, target } = code[pc] else {
+        unreachable!("TABLE sent a non-JumpIfNotLessNum here")
+    };
+    let (a, b) = (a as usize, b as usize);
+
+    if a >= len || b >= len {
+        return out_of_frame(cx);
+    }
+
+    // SAFETY: `regs` points at a frame of `len` registers inside `vm.regs`, and
+    // a, b < len was checked above
+    let (x, y) = unsafe { (*regs.add(a), *regs.add(b)) };
+
+    let (Val::Num(x), Val::Num(y)) = (x, y) else {
+        cx.outcome = Some(Err(crate::type_violation()));
+        return;
+    };
+
+    if x.partial_cmp(&y) != Some(std::cmp::Ordering::Less) {
+        jump!(code, pc, target, regs, len, cx)
+    } else {
+        next!(code, pc + 1, regs, len, cx)
+    }
+}
+
+extern "rust-preserve-none" fn op_jump(
+    code: &[Insn],
+    pc: usize,
+    regs: *mut Val,
+    len: usize,
+    cx: &mut Cx<'_>,
+) {
+    let Insn::Jump { target } = code[pc] else {
+        unreachable!("TABLE sent a non-Jump here")
+    };
+    jump!(code, pc, target, regs, len, cx)
 }
 
 extern "rust-preserve-none" fn op_guard_one(

@@ -247,6 +247,7 @@ pub(crate) enum Exit {
     /// The outermost function returned
     Return(Val),
     /// Stopped before an instruction the threaded interpreter handles: continue there.
+    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
     Handback {
         pc: usize,
         base: usize,
