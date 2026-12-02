@@ -21,6 +21,7 @@ use crate::value::{HEAP_BIT, Str};
 /// One bytecode instruction. Operands are frame-relative slot indices. Variable-length
 /// operand lists (call arguments, captures, guarded values) live in `Program::operands`
 /// as `[len, items...]`, referenced by their start index.
+#[repr(u8)]
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Insn {
     Undef {
@@ -204,6 +205,15 @@ pub(crate) enum Insn {
     Return {
         src: u32,
     },
+}
+
+impl Insn {
+    /// The variant's number : the first byte of the instruction
+    #[inline(always)]
+    pub(crate) fn tag(&self) -> u8 {
+        // SAFETY: `#[repr(u8)]` puts the discriminant in the first byte of every `Insn`
+        unsafe { *(self as *const Insn as *const u8) }
+    }
 }
 
 const _: () = assert!(std::mem::size_of::<Insn>() == 16);

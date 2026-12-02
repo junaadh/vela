@@ -3,6 +3,9 @@ name = "vela-vm"
 version = "0.1.0"
 edition.workspace = true
 
+[features]
+threaded = []
+
 [dependencies]
-vela-ir = { path = "../vela-ir" }
 ryu-js = "1"
+vela-ir = { path = "../vela-ir" }

@@ -1,3 +1,9 @@
+#![cfg_attr(
+    feature = "threaded",
+    feature(explicit_tail_calls, rust_preserve_none_cc)
+)]
+#![cfg_attr(feature = "threaded", allow(incomplete_features))]
+
 //! Interpreter for verified Vela IR.
 //!
 //! [Program::new] verifies a module and lowers it to flat bytecode once. A [Vm] owns the
@@ -402,13 +408,33 @@ impl Vm {
         host: &impl Host,
         limits: Limits,
     ) -> Result<Val, RunError> {
+        let info = &program.funcs[func as usize];
+        self.run_from::<COUNT>(
+            program,
+            host,
+            limits,
+            info.entry as usize,
+            0,
+            info.frame as usize,
+            limits.steps,
+        )
+    }
+
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    fn run_from<const COUNT: bool>(
+        &mut self,
+        program: &Program,
+        host: &impl Host,
+        limits: Limits,
+        mut pc: usize,
+        mut base: usize,
+        mut top: usize,
+        mut steps: u64,
+    ) -> Result<Val, RunError> {
         let code = &program.code[..];
         let ops = &program.operands[..];
         let pool = &program.pool[..];
-        let mut steps = limits.steps;
-        let mut pc = program.funcs[func as usize].entry as usize;
-        let mut base = 0usize;
-        let mut top = program.funcs[func as usize].frame as usize;
 
         macro_rules! r {
             ($slot:expr) => {
