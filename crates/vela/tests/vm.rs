@@ -94,3 +94,21 @@ fn reading_a_local_before_initialization_is_an_error() {
         "{error}"
     );
 }
+
+#[test]
+fn appending_in_place_does_not_change_earlier_strings() {
+    let source = r#"
+function run(n: number, s: string) {
+    s = s + "!";
+    let t = s;
+    let i = 0;
+    while (i < n) { s = s + "x"; i = i + 1; }
+    return t + "|" + s;
+}        
+run(5, "Hello ");
+"#;
+    let result = Rt::new()
+        .run_source(Path::new("append.ts"), source)
+        .unwrap();
+    assert_eq!(result, Value::from("Hello !|Hello !xxxxx"));
+}

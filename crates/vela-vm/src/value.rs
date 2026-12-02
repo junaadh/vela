@@ -98,8 +98,21 @@ impl Heap {
         if a.is_function() || b.is_function() {
             return Err(coercion());
         }
-        let start = self.strings.len();
-        self.append(pool, a);
+
+        let start = match a {
+            Val::Str(s)
+                if s.start & HEAP_BIT != 0
+                    && (s.start & !HEAP_BIT) as usize + s.len as usize == self.strings.len() =>
+            {
+                (s.start & !HEAP_BIT) as usize
+            }
+            _ => {
+                let start = self.strings.len();
+                self.append(pool, a);
+                start
+            }
+        };
+
         self.append(pool, b);
         self.finish_str(start)
     }
