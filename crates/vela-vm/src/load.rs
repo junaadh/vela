@@ -4,9 +4,16 @@
 //! `[locals][entry params][other registers][move temp]`. Block arguments become
 //! sequentialized moves on the edge, so the interpreter never sees block parameters.
 //! Locals that no closure captures stay in the frame; only captured locals use cells.
+//!
+//! A few peepholes remove instructions from typed code:
+//! - constants are hoisted to the function entry and run once per call;
+//! - a `typed_get` whose value is consumed before the next write to its local reads the
+//!   local's slot directly;
+//! - an operation whose only use is the `typed_set` right after it writes the local itself;
+//! - a comparison that only feeds a branch becomes one compare-and-jump instruction.
 
-use std::collections::HashMap;
-use vela_ir::{Block, Function, Module, Op, Reg, Target, Terminator, Type};
+use std::collections::{HashMap, HashSet};
+use vela_ir::{Block, Function, Instruction, Module, Op, Reg, Target, Terminator, Type};
 
 use crate::RunError;
 use crate::value::{HEAP_BIT, Str};
@@ -16,40 +23,187 @@ use crate::value::{HEAP_BIT, Str};
 /// as `[len, items...]`, referenced by their start index.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Insn {
-    Undef { dst: u32 },
-    Null { dst: u32 },
-    Bool { dst: u32, value: bool },
-    Num { dst: u32, value: f64 },
-    Str { dst: u32, value: Str },
-    Fn { dst: u32, func: u32 },
-    Move { dst: u32, src: u32 },
-    Add { dst: u32, a: u32, b: u32 },
-    AddNum { dst: u32, a: u32, b: u32 },
-    AddStr { dst: u32, a: u32, b: u32 },
-    Sub { dst: u32, a: u32, b: u32 },
-    Mul { dst: u32, a: u32, b: u32 },
-    Div { dst: u32, a: u32, b: u32 },
-    Less { dst: u32, a: u32, b: u32 },
-    Neg { dst: u32, src: u32 },
-    Truthy { dst: u32, src: u32 },
+    Undef {
+        dst: u32,
+    },
+    Null {
+        dst: u32,
+    },
+    Bool {
+        dst: u32,
+        value: bool,
+    },
+    Num {
+        dst: u32,
+        value: f64,
+    },
+    Str {
+        dst: u32,
+        value: Str,
+    },
+    Fn {
+        dst: u32,
+        func: u32,
+    },
+    Move {
+        dst: u32,
+        src: u32,
+    },
+    Add {
+        dst: u32,
+        a: u32,
+        b: u32,
+    },
+    AddNum {
+        dst: u32,
+        a: u32,
+        b: u32,
+    },
+    AddStr {
+        dst: u32,
+        a: u32,
+        b: u32,
+    },
+    SubNum {
+        dst: u32,
+        a: u32,
+        b: u32,
+    },
+    MulNum {
+        dst: u32,
+        a: u32,
+        b: u32,
+    },
+    DivNum {
+        dst: u32,
+        a: u32,
+        b: u32,
+    },
+    LessNum {
+        dst: u32,
+        a: u32,
+        b: u32,
+    },
+    NegNum {
+        dst: u32,
+        src: u32,
+    },
+    Sub {
+        dst: u32,
+        a: u32,
+        b: u32,
+    },
+    Mul {
+        dst: u32,
+        a: u32,
+        b: u32,
+    },
+    Div {
+        dst: u32,
+        a: u32,
+        b: u32,
+    },
+    Less {
+        dst: u32,
+        a: u32,
+        b: u32,
+    },
+    Neg {
+        dst: u32,
+        src: u32,
+    },
+    Truthy {
+        dst: u32,
+        src: u32,
+    },
     /// Declares an uncaptured local: resets it to the TDZ marker.
-    Clear { slot: u32 },
-    InitLocal { slot: u32, src: u32 },
-    SetLocal { slot: u32, src: u32 },
-    GetLocal { dst: u32, slot: u32 },
+    Clear {
+        slot: u32,
+    },
+    InitLocal {
+        slot: u32,
+        src: u32,
+    },
+    SetLocal {
+        slot: u32,
+        src: u32,
+    },
+    GetLocal {
+        dst: u32,
+        slot: u32,
+    },
     /// Declares a captured local: a fresh cell for this binding instance.
-    NewCell { slot: u32 },
-    InitCell { slot: u32, src: u32 },
-    SetCell { slot: u32, src: u32 },
-    GetCell { dst: u32, slot: u32 },
-    Closure { dst: u32, func: u32, caps: u32 },
-    Call { dst: u32, func: u32, args: u32 },
-    CallValue { dst: u32, callee: u32, args: u32 },
-    HostCall { dst: u32, import: u32, args: u32 },
-    Jump { target: u32 },
-    Branch { cond: u32, on_true: u32, on_false: u32 },
-    Guard { ty: Type, vals: u32, on_match: u32, on_other: u32 },
-    Return { src: u32 },
+    NewCell {
+        slot: u32,
+    },
+    InitCell {
+        slot: u32,
+        src: u32,
+    },
+    SetCell {
+        slot: u32,
+        src: u32,
+    },
+    GetCell {
+        dst: u32,
+        slot: u32,
+    },
+    Closure {
+        dst: u32,
+        func: u32,
+        caps: u32,
+    },
+    Call {
+        dst: u32,
+        func: u32,
+        args: u32,
+    },
+    CallValue {
+        dst: u32,
+        callee: u32,
+        args: u32,
+    },
+    HostCall {
+        dst: u32,
+        import: u32,
+        args: u32,
+    },
+    Jump {
+        target: u32,
+    },
+    Branch {
+        cond: u32,
+        on_true: u32,
+        on_false: u32,
+    },
+    /// Fused `js_less` + `branch`: jumps when `a < b` is false, falls through otherwise.
+    JumpIfNotLess {
+        a: u32,
+        b: u32,
+        target: u32,
+    },
+    /// Fused `number_less` + `branch`.
+    JumpIfNotLessNum {
+        a: u32,
+        b: u32,
+        target: u32,
+    },
+    Guard {
+        ty: Type,
+        vals: u32,
+        on_match: u32,
+        on_other: u32,
+    },
+    /// A guard on one value, the common case, without an operand list.
+    GuardOne {
+        ty: Type,
+        val: u32,
+        on_match: u32,
+        on_other: u32,
+    },
+    Return {
+        src: u32,
+    },
 }
 
 const _: () = assert!(std::mem::size_of::<Insn>() == 16);
@@ -112,7 +266,12 @@ struct FunctionLowering<'a> {
     slots: HashMap<Reg, u32>,
     temp: u32,
     captured: Vec<bool>,
-    used: std::collections::HashSet<Reg>,
+    uses: HashMap<Reg, u32>,
+    /// (block, instruction) pairs that emit nothing in place: hoisted or folded.
+    skip: HashSet<(usize, usize)>,
+    hoist: Vec<(usize, usize)>,
+    /// Per block: the last instruction is a comparison fused into the branch.
+    fuse: Vec<bool>,
     block_index: HashMap<vela_ir::BlockId, usize>,
     block_pc: Vec<u32>,
     fixups: Vec<(usize, Field, usize)>,
@@ -129,29 +288,30 @@ impl<'a> FunctionLowering<'a> {
         for flag in captured.iter_mut().take(function.captures as usize) {
             *flag = true;
         }
-        let mut used = std::collections::HashSet::new();
+        let mut uses: HashMap<Reg, u32> = HashMap::new();
+        let mut count = |reg: &Reg| *uses.entry(*reg).or_default() += 1;
+        let mut params = HashSet::new();
         for block in &function.blocks {
+            params.extend(block.params.iter().map(|&(reg, _)| reg));
             for instruction in &block.instructions {
                 if let Op::Closure { captures, .. } = &instruction.op {
                     for &slot in captures {
                         captured[slot as usize] = true;
                     }
                 }
-                used.extend(operands(&instruction.op));
+                operands(&instruction.op).iter().for_each(&mut count);
             }
             match &block.terminator {
-                Terminator::Return(reg) => {
-                    used.insert(*reg);
-                }
-                Terminator::Jump(target) => used.extend(&target.args),
+                Terminator::Return(reg) => count(reg),
+                Terminator::Jump(target) => target.args.iter().for_each(&mut count),
                 Terminator::Branch {
                     condition,
                     on_true,
                     on_false,
                 } => {
-                    used.insert(*condition);
-                    used.extend(&on_true.args);
-                    used.extend(&on_false.args);
+                    count(condition);
+                    on_true.args.iter().for_each(&mut count);
+                    on_false.args.iter().for_each(&mut count);
                 }
                 Terminator::Guard {
                     values,
@@ -159,31 +319,54 @@ impl<'a> FunctionLowering<'a> {
                     on_other,
                     ..
                 } => {
-                    used.extend(values);
-                    used.extend(&on_match.args);
-                    used.extend(&on_other.args);
+                    values.iter().for_each(&mut count);
+                    on_match.args.iter().for_each(&mut count);
+                    on_other.args.iter().for_each(&mut count);
                 }
             }
         }
 
+        let plan = plan(function, &uses, &params);
+
         // Dense slots: entry params first, so callers can copy arguments to a fixed range.
-        let mut slots = HashMap::new();
+        let mut slots = plan.alias;
         let mut next = function.locals;
-        let mut assign = |reg: Reg| {
+        let mut assign = |slots: &mut HashMap<Reg, u32>, reg: Reg| {
             slots.entry(reg).or_insert_with(|| {
                 next += 1;
                 next - 1
             });
         };
         for &(reg, _) in &function.blocks[0].params {
-            assign(reg);
+            assign(&mut slots, reg);
         }
         for block in &function.blocks {
             for &(reg, _) in &block.params {
-                assign(reg);
+                if !plan.coalesce.contains_key(&reg) {
+                    assign(&mut slots, reg);
+                }
             }
             for instruction in &block.instructions {
-                assign(instruction.dst);
+                assign(&mut slots, instruction.dst);
+            }
+        }
+        // Chains resolve because every argument is assigned or itself coalesced.
+        let mut pending: Vec<Reg> = plan.coalesce.keys().copied().collect();
+        while !pending.is_empty() {
+            let before = pending.len();
+            pending.retain(|param| match slots.get(&plan.coalesce[param]).copied() {
+                Some(slot) => {
+                    slots.insert(*param, slot);
+                    false
+                }
+                None => true,
+            });
+            if pending.len() == before {
+                // A cycle of unreachable blocks: give them slots of their own.
+                for param in pending.drain(..) {
+                    slots.insert(param, next);
+                    next += 1;
+                }
             }
         }
         let temp = next;
@@ -200,7 +383,10 @@ impl<'a> FunctionLowering<'a> {
             slots,
             temp,
             captured,
-            used,
+            uses,
+            skip: plan.skip,
+            hoist: plan.hoist,
+            fuse: plan.fuse,
             block_index,
             block_pc: vec![0; function.blocks.len()],
             fixups: Vec::new(),
@@ -209,6 +395,9 @@ impl<'a> FunctionLowering<'a> {
 
     fn run(mut self) -> Result<FuncInfo, RunError> {
         let entry = self.out.code.len() as u32;
+        for (block, index) in std::mem::take(&mut self.hoist) {
+            self.instruction(&self.function.blocks[block].instructions[index])?;
+        }
         for (index, block) in self.function.blocks.iter().enumerate() {
             self.block_pc[index] = self.out.code.len() as u32;
             self.block(index, block)?;
@@ -252,108 +441,13 @@ impl<'a> FunctionLowering<'a> {
     }
 
     fn block(&mut self, index: usize, block: &Block) -> Result<(), RunError> {
-        for instruction in &block.instructions {
-            let dst = self.slot(instruction.dst);
-            let used = self.used.contains(&instruction.dst);
-            let r = |reg: &Reg| self.slots[reg];
-            let insn = match &instruction.op {
-                Op::ConstNumber(value) => Insn::Num { dst, value: *value },
-                Op::ConstString(units) => {
-                    let start = self.out.pool.len() as u32;
-                    self.out.pool.extend_from_slice(units);
-                    Insn::Str {
-                        dst,
-                        value: Str {
-                            start,
-                            len: units.len() as u32,
-                        },
-                    }
-                }
-                Op::Undefined => Insn::Undef { dst },
-                Op::Null => Insn::Null { dst },
-                Op::ConstBoolean(value) => Insn::Bool { dst, value: *value },
-                Op::ToValue(src) => Insn::Move { dst, src: r(src) },
-                Op::JsAdd(a, b) => Insn::Add { dst, a: r(a), b: r(b) },
-                Op::NumberAdd(a, b) => Insn::AddNum { dst, a: r(a), b: r(b) },
-                Op::StringAdd(a, b) => Insn::AddStr { dst, a: r(a), b: r(b) },
-                Op::JsSub(a, b) => Insn::Sub { dst, a: r(a), b: r(b) },
-                Op::JsMul(a, b) => Insn::Mul { dst, a: r(a), b: r(b) },
-                Op::JsDiv(a, b) => Insn::Div { dst, a: r(a), b: r(b) },
-                Op::JsLess(a, b) => Insn::Less { dst, a: r(a), b: r(b) },
-                Op::Truthy(src) => Insn::Truthy { dst, src: r(src) },
-                Op::JsNeg(src) => Insn::Neg { dst, src: r(src) },
-                Op::LocalDeclare(slot) => {
-                    let slot = *slot;
-                    self.emit(if self.captured[slot as usize] {
-                        Insn::NewCell { slot }
-                    } else {
-                        Insn::Clear { slot }
-                    });
-                    if used {
-                        self.emit(Insn::Undef { dst });
-                    }
-                    continue;
-                }
-                Op::LocalInit(slot, src) | Op::LocalSet(slot, src) => {
-                    let (slot, src) = (*slot, r(src));
-                    let init = matches!(instruction.op, Op::LocalInit(..));
-                    self.emit(match (self.captured[slot as usize], init) {
-                        (true, true) => Insn::InitCell { slot, src },
-                        (true, false) => Insn::SetCell { slot, src },
-                        (false, true) => Insn::InitLocal { slot, src },
-                        (false, false) => Insn::SetLocal { slot, src },
-                    });
-                    if used {
-                        self.emit(Insn::Move { dst, src });
-                    }
-                    continue;
-                }
-                Op::LocalGet(slot) => {
-                    let slot = *slot;
-                    if self.captured[slot as usize] {
-                        Insn::GetCell { dst, slot }
-                    } else {
-                        Insn::GetLocal { dst, slot }
-                    }
-                }
-                Op::Closure { function, captures } => {
-                    let func = self.func(function)?;
-                    if captures.is_empty() {
-                        Insn::Fn { dst, func }
-                    } else {
-                        let caps = self.list(captures.iter().copied());
-                        Insn::Closure { dst, func, caps }
-                    }
-                }
-                Op::Call { function, args } => {
-                    let func = self.func(function)?;
-                    let args = args.iter().map(r).collect::<Vec<_>>();
-                    let args = self.list(args);
-                    Insn::Call { dst, func, args }
-                }
-                Op::CallValue { callee, args } => {
-                    let callee = r(callee);
-                    let args = args.iter().map(r).collect::<Vec<_>>();
-                    let args = self.list(args);
-                    Insn::CallValue { dst, callee, args }
-                }
-                Op::HostCall {
-                    module,
-                    export,
-                    args,
-                } => {
-                    let args = args.iter().map(r).collect::<Vec<_>>();
-                    let args = self.list(args);
-                    let key = (module.clone(), export.clone());
-                    let next = self.out.imports.len() as u32;
-                    let import = *self.import_ids.entry(key.clone()).or_insert_with(|| {
-                        self.out.imports.push(key);
-                        next
-                    });
-                    Insn::HostCall { dst, import, args }
-                }
-            };
-            self.emit(insn);
+        let fused = self.fuse[index];
+        let last = block.instructions.len().wrapping_sub(1);
+        for (i, instruction) in block.instructions.iter().enumerate() {
+            if self.skip.contains(&(index, i)) || (fused && i == last) {
+                continue;
+            }
+            self.instruction(instruction)?;
         }
 
         match &block.terminator {
@@ -368,6 +462,27 @@ impl<'a> FunctionLowering<'a> {
                     let pc = self.emit(Insn::Jump { target: 0 });
                     self.fixups.push((pc, Field::Jump, dest));
                 }
+            }
+            Terminator::Branch {
+                on_true, on_false, ..
+            } if fused => {
+                let (a, b) = match block.instructions[last].op {
+                    Op::NumberLess(a, b) | Op::JsLess(a, b) => (self.slot(a), self.slot(b)),
+                    _ => unreachable!("only comparisons are fused"),
+                };
+                let pc = self.emit(match block.instructions[last].op {
+                    Op::NumberLess(..) => Insn::JumpIfNotLessNum { a, b, target: 0 },
+                    _ => Insn::JumpIfNotLess { a, b, target: 0 },
+                });
+                // The true edge falls through, unless the false edge needs a move stub there.
+                let stub = !self.pending(on_false).is_empty();
+                let dest = self.block_index[&on_true.block];
+                let moved = self.moves(on_true);
+                if moved || stub || dest != index + 1 {
+                    let jump = self.emit(Insn::Jump { target: 0 });
+                    self.fixups.push((jump, Field::Jump, dest));
+                }
+                self.edge(pc, Field::False, on_false);
             }
             Terminator::Branch {
                 condition,
@@ -390,17 +505,193 @@ impl<'a> FunctionLowering<'a> {
                 on_other,
             } => {
                 let vals = values.iter().map(|reg| self.slot(*reg)).collect::<Vec<_>>();
-                let vals = self.list(vals);
-                let pc = self.emit(Insn::Guard {
-                    ty: *ty,
-                    vals,
-                    on_match: 0,
-                    on_other: 0,
-                });
+                let insn = if let [val] = vals[..] {
+                    Insn::GuardOne {
+                        ty: *ty,
+                        val,
+                        on_match: 0,
+                        on_other: 0,
+                    }
+                } else {
+                    Insn::Guard {
+                        ty: *ty,
+                        vals: self.list(vals),
+                        on_match: 0,
+                        on_other: 0,
+                    }
+                };
+                let pc = self.emit(insn);
                 self.edge(pc, Field::True, on_match);
                 self.edge(pc, Field::False, on_other);
             }
         }
+        Ok(())
+    }
+
+    fn instruction(&mut self, instruction: &Instruction) -> Result<(), RunError> {
+        let dst = self.slot(instruction.dst);
+        let used = self.uses.contains_key(&instruction.dst);
+        let r = |reg: &Reg| self.slots[reg];
+        let insn = match &instruction.op {
+            Op::ConstNumber(value) => Insn::Num { dst, value: *value },
+            Op::ConstString(units) => {
+                let start = self.out.pool.len() as u32;
+                self.out.pool.extend_from_slice(units);
+                Insn::Str {
+                    dst,
+                    value: Str {
+                        start,
+                        len: units.len() as u32,
+                    },
+                }
+            }
+            Op::Undefined => Insn::Undef { dst },
+            Op::Null => Insn::Null { dst },
+            Op::ConstBoolean(value) => Insn::Bool { dst, value: *value },
+            Op::ToValue(src) => Insn::Move { dst, src: r(src) },
+            Op::JsAdd(a, b) => Insn::Add {
+                dst,
+                a: r(a),
+                b: r(b),
+            },
+            Op::NumberAdd(a, b) => Insn::AddNum {
+                dst,
+                a: r(a),
+                b: r(b),
+            },
+            Op::NumberSub(a, b) => Insn::SubNum {
+                dst,
+                a: r(a),
+                b: r(b),
+            },
+            Op::NumberMul(a, b) => Insn::MulNum {
+                dst,
+                a: r(a),
+                b: r(b),
+            },
+            Op::NumberDiv(a, b) => Insn::DivNum {
+                dst,
+                a: r(a),
+                b: r(b),
+            },
+            Op::NumberLess(a, b) => Insn::LessNum {
+                dst,
+                a: r(a),
+                b: r(b),
+            },
+            Op::NumberNeg(src) => Insn::NegNum { dst, src: r(src) },
+            Op::StringAdd(a, b) => Insn::AddStr {
+                dst,
+                a: r(a),
+                b: r(b),
+            },
+            Op::JsSub(a, b) => Insn::Sub {
+                dst,
+                a: r(a),
+                b: r(b),
+            },
+            Op::JsMul(a, b) => Insn::Mul {
+                dst,
+                a: r(a),
+                b: r(b),
+            },
+            Op::JsDiv(a, b) => Insn::Div {
+                dst,
+                a: r(a),
+                b: r(b),
+            },
+            Op::JsLess(a, b) => Insn::Less {
+                dst,
+                a: r(a),
+                b: r(b),
+            },
+            Op::Truthy(src) => Insn::Truthy { dst, src: r(src) },
+            Op::JsNeg(src) => Insn::Neg { dst, src: r(src) },
+            Op::LocalDeclare(slot) => {
+                let slot = *slot;
+                self.emit(if self.captured[slot as usize] {
+                    Insn::NewCell { slot }
+                } else {
+                    Insn::Clear { slot }
+                });
+                if used {
+                    self.emit(Insn::Undef { dst });
+                }
+                return Ok(());
+            }
+            Op::LocalInit(slot, src) | Op::LocalSet(slot, src) => {
+                let (slot, src) = (*slot, r(src));
+                let init = matches!(instruction.op, Op::LocalInit(..));
+                self.emit(match (self.captured[slot as usize], init) {
+                    (true, true) => Insn::InitCell { slot, src },
+                    (true, false) => Insn::SetCell { slot, src },
+                    (false, true) => Insn::InitLocal { slot, src },
+                    (false, false) => Insn::SetLocal { slot, src },
+                });
+                if used {
+                    self.emit(Insn::Move { dst, src });
+                }
+                return Ok(());
+            }
+            Op::LocalGet(slot) => {
+                let slot = *slot;
+                if self.captured[slot as usize] {
+                    Insn::GetCell { dst, slot }
+                } else {
+                    Insn::GetLocal { dst, slot }
+                }
+            }
+            // An aliased read has its register mapped onto the local: nothing to emit.
+            Op::TypedGet(_, _) if !used || dst < self.function.locals => return Ok(()),
+            Op::TypedGet(slot, _) => Insn::Move { dst, src: *slot },
+            Op::TypedSet(slot, src) => {
+                let src = r(src);
+                if *slot != src {
+                    self.emit(Insn::Move { dst: *slot, src });
+                }
+                if used {
+                    self.emit(Insn::Move { dst, src });
+                }
+                return Ok(());
+            }
+            Op::Closure { function, captures } => {
+                let func = self.func(function)?;
+                if captures.is_empty() {
+                    Insn::Fn { dst, func }
+                } else {
+                    let caps = self.list(captures.iter().copied());
+                    Insn::Closure { dst, func, caps }
+                }
+            }
+            Op::Call { function, args } => {
+                let func = self.func(function)?;
+                let args = args.iter().map(r).collect::<Vec<_>>();
+                let args = self.list(args);
+                Insn::Call { dst, func, args }
+            }
+            Op::CallValue { callee, args } => {
+                let callee = r(callee);
+                let args = args.iter().map(r).collect::<Vec<_>>();
+                let args = self.list(args);
+                Insn::CallValue { dst, callee, args }
+            }
+            Op::HostCall {
+                module,
+                export,
+                args,
+            } => {
+                let args = args.iter().map(r).collect::<Vec<_>>();
+                let args = self.list(args);
+                let key = (module.clone(), export.clone());
+                let next = self.out.imports.len() as u32;
+                let import = *self.import_ids.entry(key.clone()).or_insert_with(|| {
+                    self.out.imports.push(key);
+                    next
+                });
+                Insn::HostCall { dst, import, args }
+            }
+        };
+        self.emit(insn);
         Ok(())
     }
 
@@ -417,17 +708,22 @@ impl<'a> FunctionLowering<'a> {
         }
     }
 
-    /// Emits the parallel move from edge arguments to block parameters. Returns whether
-    /// any instruction was emitted.
-    fn moves(&mut self, target: &Target) -> bool {
+    /// The (destination, source) slot pairs an edge must copy.
+    fn pending(&self, target: &Target) -> Vec<(u32, u32)> {
         let dest = &self.function.blocks[self.block_index[&target.block]];
-        let mut pending: Vec<(u32, u32)> = target
+        target
             .args
             .iter()
             .zip(&dest.params)
             .map(|(arg, (param, _))| (self.slot(*param), self.slot(*arg)))
             .filter(|(dst, src)| dst != src)
-            .collect();
+            .collect()
+    }
+
+    /// Emits the parallel move from edge arguments to block parameters. Returns whether
+    /// any instruction was emitted.
+    fn moves(&mut self, target: &Target) -> bool {
+        let mut pending = self.pending(target);
         let emitted = !pending.is_empty();
         while !pending.is_empty() {
             // A move is safe when no other pending move still reads its destination.
@@ -461,27 +757,66 @@ impl<'a> FunctionLowering<'a> {
 fn patch(insn: &mut Insn, field: Field, pc: u32) {
     match (insn, field) {
         (Insn::Jump { target }, Field::Jump) => *target = pc,
-        (Insn::Branch { on_true, .. }, Field::True) | (Insn::Guard { on_match: on_true, .. }, Field::True) => {
-            *on_true = pc
-        }
+        (Insn::Branch { on_true, .. }, Field::True)
+        | (
+            Insn::Guard {
+                on_match: on_true, ..
+            },
+            Field::True,
+        )
+        | (
+            Insn::GuardOne {
+                on_match: on_true, ..
+            },
+            Field::True,
+        ) => *on_true = pc,
         (Insn::Branch { on_false, .. }, Field::False)
-        | (Insn::Guard { on_other: on_false, .. }, Field::False) => *on_false = pc,
+        | (
+            Insn::Guard {
+                on_other: on_false, ..
+            },
+            Field::False,
+        )
+        | (
+            Insn::GuardOne {
+                on_other: on_false, ..
+            },
+            Field::False,
+        )
+        | (
+            Insn::JumpIfNotLess {
+                target: on_false, ..
+            },
+            Field::False,
+        )
+        | (
+            Insn::JumpIfNotLessNum {
+                target: on_false, ..
+            },
+            Field::False,
+        ) => *on_false = pc,
         _ => unreachable!("fixup does not match instruction"),
     }
 }
 
 fn operands(op: &Op) -> Vec<Reg> {
     match op {
-        Op::ToValue(a) | Op::Truthy(a) | Op::JsNeg(a) => vec![*a],
-        Op::LocalInit(_, a) | Op::LocalSet(_, a) => vec![*a],
+        Op::ToValue(a) | Op::Truthy(a) | Op::JsNeg(a) | Op::NumberNeg(a) => vec![*a],
+        Op::LocalInit(_, a) | Op::LocalSet(_, a) | Op::TypedSet(_, a) => vec![*a],
         Op::JsAdd(a, b)
         | Op::NumberAdd(a, b)
+        | Op::NumberSub(a, b)
+        | Op::NumberMul(a, b)
+        | Op::NumberDiv(a, b)
+        | Op::NumberLess(a, b)
         | Op::StringAdd(a, b)
         | Op::JsSub(a, b)
         | Op::JsMul(a, b)
         | Op::JsDiv(a, b)
         | Op::JsLess(a, b) => vec![*a, *b],
-        Op::CallValue { callee, args } => std::iter::once(*callee).chain(args.iter().copied()).collect(),
+        Op::CallValue { callee, args } => std::iter::once(*callee)
+            .chain(args.iter().copied())
+            .collect(),
         Op::Call { args, .. } | Op::HostCall { args, .. } => args.clone(),
         Op::ConstNumber(_)
         | Op::ConstString(_)
@@ -490,6 +825,241 @@ fn operands(op: &Op) -> Vec<Reg> {
         | Op::ConstBoolean(_)
         | Op::LocalDeclare(_)
         | Op::LocalGet(_)
+        | Op::TypedGet(..)
         | Op::Closure { .. } => vec![],
     }
+}
+
+struct Plan {
+    /// Registers that live in a local's slot instead of their own.
+    alias: HashMap<Reg, u32>,
+    skip: HashSet<(usize, usize)>,
+    hoist: Vec<(usize, usize)>,
+    fuse: Vec<bool>,
+    /// Block parameters that share the slot of their only incoming argument.
+    coalesce: HashMap<Reg, Reg>,
+}
+
+/// Chooses the peepholes. Every one is local to a block and leaves alone any register that
+/// is also a block parameter, since an edge may write a parameter's slot.
+fn plan(function: &Function, uses: &HashMap<Reg, u32>, params: &HashSet<Reg>) -> Plan {
+    let mut plan = Plan {
+        alias: HashMap::new(),
+        skip: HashSet::new(),
+        hoist: Vec::new(),
+        fuse: vec![false; function.blocks.len()],
+        coalesce: HashMap::new(),
+    };
+    let once = |reg: &Reg| uses.get(reg) == Some(&1) && !params.contains(reg);
+    let index: HashMap<_, _> = function
+        .blocks
+        .iter()
+        .enumerate()
+        .map(|(i, block)| (block.id, i))
+        .collect();
+    // Blocks are laid out in source order, so a backward edge spans a loop body.
+    let mut in_loop = vec![false; function.blocks.len()];
+    for (from, block) in function.blocks.iter().enumerate() {
+        for target in targets(&block.terminator) {
+            let to = index[&target.block];
+            if to <= from {
+                in_loop[to..=from].fill(true);
+            }
+        }
+    }
+    for (index, block) in function.blocks.iter().enumerate() {
+        let instructions = &block.instructions;
+        if let (Terminator::Branch { condition, .. }, Some(last)) =
+            (&block.terminator, instructions.last())
+        {
+            plan.fuse[index] = last.dst == *condition
+                && once(condition)
+                && matches!(last.op, Op::NumberLess(..) | Op::JsLess(..));
+        }
+
+        // Where each local is written, as (instruction index, slot).
+        let mut writes = Vec::new();
+        for (i, instruction) in instructions.iter().enumerate() {
+            match instruction.op {
+                Op::TypedSet(slot, src)
+                    if i > 0
+                        && instructions[i - 1].dst == src
+                        && once(&src)
+                        && !uses.contains_key(&instruction.dst)
+                        && foldable(&instructions[i - 1].op) =>
+                {
+                    // The producer writes the local itself, one instruction earlier.
+                    plan.alias.insert(src, slot);
+                    plan.skip.insert((index, i));
+                    writes.push((i - 1, slot));
+                }
+                Op::TypedSet(slot, _)
+                | Op::LocalDeclare(slot)
+                | Op::LocalInit(slot, _)
+                | Op::LocalSet(slot, _) => writes.push((i, slot)),
+                _ => {}
+            }
+        }
+
+        for (i, instruction) in instructions.iter().enumerate() {
+            let reg = instruction.dst;
+            match instruction.op {
+                // Declaring a local that is typed-set before anything else touches it: the
+                // TDZ marker would never be observed.
+                Op::LocalDeclare(slot)
+                    if !uses.contains_key(&reg)
+                        && instructions[i + 1..]
+                            .iter()
+                            .find(|later| touches(&later.op, slot))
+                            .is_some_and(|later| matches!(later.op, Op::TypedSet(..))) =>
+                {
+                    plan.skip.insert((index, i));
+                }
+                Op::TypedGet(slot, _) if !params.contains(&reg) && uses.contains_key(&reg) => {
+                    let next_write = writes
+                        .iter()
+                        .filter(|&&(at, written)| at > i && written == slot)
+                        .map(|&(at, _)| at)
+                        .min();
+                    let last_use = last_use(block, i, reg);
+                    if next_write.is_none_or(|at| last_use <= at) {
+                        plan.alias.insert(reg, slot);
+                    }
+                }
+                Op::ConstNumber(_)
+                | Op::ConstString(_)
+                | Op::ConstBoolean(_)
+                | Op::Undefined
+                | Op::Null
+                    if in_loop[index]
+                        && !params.contains(&reg)
+                        && uses.contains_key(&reg)
+                        && !plan.alias.contains_key(&reg) =>
+                {
+                    plan.hoist.push((index, i));
+                    plan.skip.insert((index, i));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    // A block with one incoming edge can keep its parameters in its arguments' slots:
+    // the edge then needs no moves. This is what makes a guard's refined values free.
+    let mut incoming = vec![0usize; function.blocks.len()];
+    let mut param_blocks: HashMap<Reg, usize> = HashMap::new();
+    for block in &function.blocks {
+        for target in targets(&block.terminator) {
+            incoming[index[&target.block]] += 1;
+        }
+        for &(reg, _) in &block.params {
+            *param_blocks.entry(reg).or_default() += 1;
+        }
+    }
+    let defined: HashSet<Reg> = function
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .map(|instruction| instruction.dst)
+        .collect();
+    let mut coalesce = HashMap::new();
+    for block in &function.blocks {
+        for target in targets(&block.terminator) {
+            let to = index[&target.block];
+            if to == 0 || incoming[to] != 1 {
+                continue;
+            }
+            for (&arg, &(param, _)) in target.args.iter().zip(&function.blocks[to].params) {
+                if arg != param
+                    && param_blocks[&param] == 1
+                    && !defined.contains(&param)
+                    && !plan.alias.contains_key(&arg)
+                {
+                    coalesce.insert(param, arg);
+                }
+            }
+        }
+    }
+    plan.coalesce = coalesce;
+    plan
+}
+
+fn targets(terminator: &Terminator) -> Vec<&Target> {
+    match terminator {
+        Terminator::Return(_) => vec![],
+        Terminator::Jump(target) => vec![target],
+        Terminator::Branch {
+            on_true, on_false, ..
+        } => vec![on_true, on_false],
+        Terminator::Guard {
+            on_match, on_other, ..
+        } => vec![on_match, on_other],
+    }
+}
+
+/// Whether `op` reads, writes or captures local `slot`.
+fn touches(op: &Op, slot: u32) -> bool {
+    match op {
+        Op::LocalDeclare(s)
+        | Op::LocalInit(s, _)
+        | Op::LocalSet(s, _)
+        | Op::LocalGet(s)
+        | Op::TypedGet(s, _)
+        | Op::TypedSet(s, _) => *s == slot,
+        Op::Closure { captures, .. } => captures.contains(&slot),
+        _ => false,
+    }
+}
+
+/// Single-instruction producers that read all operands before writing their destination.
+fn foldable(op: &Op) -> bool {
+    matches!(
+        op,
+        Op::NumberAdd(..)
+            | Op::NumberSub(..)
+            | Op::NumberMul(..)
+            | Op::NumberDiv(..)
+            | Op::NumberNeg(..)
+            | Op::StringAdd(..)
+            | Op::JsAdd(..)
+            | Op::JsSub(..)
+            | Op::JsMul(..)
+            | Op::JsDiv(..)
+            | Op::JsNeg(..)
+            | Op::ConstNumber(..)
+            | Op::ConstString(..)
+            | Op::ConstBoolean(..)
+    )
+}
+
+/// The index of the last instruction in `block` after `def` that reads `reg`; the
+/// terminator counts as one past the last instruction.
+fn last_use(block: &Block, def: usize, reg: Reg) -> usize {
+    let terminator = match &block.terminator {
+        Terminator::Return(r) => *r == reg,
+        Terminator::Jump(target) => target.args.contains(&reg),
+        Terminator::Branch {
+            condition,
+            on_true,
+            on_false,
+        } => *condition == reg || on_true.args.contains(&reg) || on_false.args.contains(&reg),
+        Terminator::Guard {
+            values,
+            on_match,
+            on_other,
+            ..
+        } => values.contains(&reg) || on_match.args.contains(&reg) || on_other.args.contains(&reg),
+    };
+    if terminator {
+        return block.instructions.len();
+    }
+    block
+        .instructions
+        .iter()
+        .enumerate()
+        .skip(def + 1)
+        .rev()
+        .find(|(_, instruction)| operands(&instruction.op).contains(&reg))
+        .map(|(i, _)| i)
+        .unwrap_or(def)
 }

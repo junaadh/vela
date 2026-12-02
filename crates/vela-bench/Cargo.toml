@@ -1,0 +1,10 @@
+[package]
+name = "vela-bench"
+version = "0.1.0"
+edition.workspace = true
+publish = false
+description = "Throughput benchmarks for Vela, with QuickJS (and node --jitless, when present) for comparison"
+
+[dependencies]
+vela = { path = "../vela" }
+rquickjs = "0.15"

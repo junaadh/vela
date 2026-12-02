@@ -6,7 +6,7 @@ use vela_ir::text;
 fn block_arguments_are_a_parallel_move() {
     // ^1 receives the entry parameters swapped, in the same registers: a move cycle.
     let source = r#"
-vela-ir 1
+vela-ir 2
 fn "swap"
   block ^0 %0 value %1 value %2 value
     jump ^1 %1 %2 %0
@@ -39,7 +39,9 @@ fn recursion_is_not_bounded_by_the_native_stack() {
         call_depth: 100,
         ..Limits::default()
     });
-    let error = shallow.run_source(Path::new("deep.ts"), source).unwrap_err();
+    let error = shallow
+        .run_source(Path::new("deep.ts"), source)
+        .unwrap_err();
     assert!(error.to_string().contains("call depth"), "{error}");
 }
 
@@ -51,7 +53,10 @@ fn step_budget_stops_infinite_loops() {
         ..Limits::default()
     });
     let error = rt
-        .run_source(Path::new("spin.js"), "let i = 0; while (true) { i = i + 1; }")
+        .run_source(
+            Path::new("spin.js"),
+            "let i = 0; while (true) { i = i + 1; }",
+        )
         .unwrap_err();
     assert!(error.to_string().contains("step limit"), "{error}");
 }
@@ -79,7 +84,13 @@ run(300);
 #[test]
 fn reading_a_local_before_initialization_is_an_error() {
     let error = Rt::new()
-        .run_source(Path::new("tdz.js"), "function f() { let y = x; let x = 1; return y; } f();")
+        .run_source(
+            Path::new("tdz.js"),
+            "function f() { let y = x; let x = 1; return y; } f();",
+        )
         .unwrap_err();
-    assert!(error.to_string().contains("before initialization"), "{error}");
+    assert!(
+        error.to_string().contains("before initialization"),
+        "{error}"
+    );
 }

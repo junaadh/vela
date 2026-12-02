@@ -8,7 +8,7 @@ use std::fmt;
 
 pub mod text;
 
-pub const IR_VERSION: u16 = 1;
+pub const IR_VERSION: u16 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Reg(pub u32);
@@ -94,6 +94,11 @@ pub enum Op {
     JsAdd(Reg, Reg),
     /// Raw numeric addition; operands must already have passed a guard.
     NumberAdd(Reg, Reg),
+    NumberSub(Reg, Reg),
+    NumberMul(Reg, Reg),
+    NumberDiv(Reg, Reg),
+    NumberLess(Reg, Reg),
+    NumberNeg(Reg),
     StringAdd(Reg, Reg),
     JsSub(Reg, Reg),
     JsMul(Reg, Reg),
@@ -105,6 +110,11 @@ pub enum Op {
     LocalInit(u32, Reg),
     LocalSet(u32, Reg),
     LocalGet(u32),
+    /// Reads an initialized, uncaptured local that holds a value of the given concrete type.
+    /// No TDZ or tag check: the front end proves the slot was written by `TypedSet`.
+    TypedGet(u32, Type),
+    /// Writes a concrete-typed register to an uncaptured local, without a TDZ check.
+    TypedSet(u32, Reg),
     Closure {
         function: String,
         captures: Vec<u32>,
@@ -225,6 +235,17 @@ fn verify_function(function: &Function, names: &HashMap<&str, u32>, errors: &mut
             "entry parameters must be JS values",
         ));
     }
+    let captured: std::collections::HashSet<u32> = function
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .filter_map(|instruction| match &instruction.op {
+            Op::Closure { captures, .. } => Some(captures.iter().copied()),
+            _ => None,
+        })
+        .flatten()
+        .chain(0..function.captures)
+        .collect();
     let mut blocks = HashMap::new();
     for block in &function.blocks {
         if blocks.insert(block.id, block).is_some() {
@@ -248,7 +269,9 @@ fn verify_function(function: &Function, names: &HashMap<&str, u32>, errors: &mut
                 Op::LocalDeclare(slot)
                 | Op::LocalInit(slot, _)
                 | Op::LocalSet(slot, _)
-                | Op::LocalGet(slot) => std::slice::from_ref(slot),
+                | Op::LocalGet(slot)
+                | Op::TypedGet(slot, _)
+                | Op::TypedSet(slot, _) => std::slice::from_ref(slot),
                 Op::Closure { captures, .. } => captures.as_slice(),
                 _ => &[],
             };
@@ -264,15 +287,46 @@ fn verify_function(function: &Function, names: &HashMap<&str, u32>, errors: &mut
             if matches!(&instruction.op, Op::LocalDeclare(slot) if *slot < function.captures) {
                 errors.push(error(function, at, "cannot redeclare a capture slot"));
             }
+            if let Op::TypedGet(slot, _) | Op::TypedSet(slot, _) = &instruction.op
+                && captured.contains(slot)
+            {
+                errors.push(error(
+                    function,
+                    at,
+                    format!("typed access to captured local slot {slot}"),
+                ));
+            }
+            let ty_of = |reg: &Reg| regs.get(reg).copied().unwrap_or(Type::Value);
             let (operands, operand_type, result_type): (Vec<Reg>, Option<Type>, Type) =
                 match &instruction.op {
                     Op::ConstNumber(_) => (vec![], None, Type::Number),
+                    Op::TypedGet(_, ty) => {
+                        if *ty == Type::Value {
+                            errors.push(error(function, at, "typed_get requires a concrete type"));
+                        }
+                        (vec![], None, *ty)
+                    }
+                    Op::TypedSet(_, src) => {
+                        let ty = ty_of(src);
+                        if regs.contains_key(src) && ty == Type::Value {
+                            errors.push(error(
+                                function,
+                                at,
+                                format!(
+                                    "typed_set requires a concrete operand; %{} is a value",
+                                    src.0
+                                ),
+                            ));
+                        }
+                        (vec![*src], None, ty)
+                    }
+                    Op::NumberNeg(src) => (vec![*src], Some(Type::Number), Type::Number),
                     Op::ConstString(_) => (vec![], None, Type::String),
                     Op::ConstBoolean(_) => (vec![], None, Type::Boolean),
                     Op::Undefined | Op::Null => (vec![], None, Type::Value),
                     Op::ToValue(src) => (vec![*src], None, Type::Value),
                     Op::Truthy(src) => (vec![*src], Some(Type::Value), Type::Boolean),
-                    Op::JsNeg(src) => (vec![*src], Some(Type::Value), Type::Value),
+                    Op::JsNeg(src) => (vec![*src], Some(Type::Value), Type::Number),
                     Op::LocalDeclare(_) | Op::LocalGet(_) => (vec![], None, Type::Value),
                     Op::LocalInit(_, src) | Op::LocalSet(_, src) => {
                         (vec![*src], Some(Type::Value), Type::Value)
@@ -300,12 +354,24 @@ fn verify_function(function: &Function, names: &HashMap<&str, u32>, errors: &mut
                         operands.extend(args);
                         (operands, Some(Type::Value), Type::Value)
                     }
-                    Op::JsAdd(a, b)
-                    | Op::JsSub(a, b)
-                    | Op::JsMul(a, b)
-                    | Op::JsDiv(a, b)
-                    | Op::JsLess(a, b) => (vec![*a, *b], Some(Type::Value), Type::Value),
-                    Op::NumberAdd(a, b) => (vec![*a, *b], Some(Type::Number), Type::Number),
+                    // Addition with a string operand always produces a string.
+                    Op::JsAdd(a, b) => {
+                        let ty = if ty_of(a) == Type::String || ty_of(b) == Type::String {
+                            Type::String
+                        } else {
+                            Type::Value
+                        };
+                        (vec![*a, *b], Some(Type::Value), ty)
+                    }
+                    Op::JsSub(a, b) | Op::JsMul(a, b) | Op::JsDiv(a, b) => {
+                        (vec![*a, *b], Some(Type::Value), Type::Number)
+                    }
+                    Op::JsLess(a, b) => (vec![*a, *b], Some(Type::Value), Type::Boolean),
+                    Op::NumberAdd(a, b)
+                    | Op::NumberSub(a, b)
+                    | Op::NumberMul(a, b)
+                    | Op::NumberDiv(a, b) => (vec![*a, *b], Some(Type::Number), Type::Number),
+                    Op::NumberLess(a, b) => (vec![*a, *b], Some(Type::Number), Type::Boolean),
                     Op::StringAdd(a, b) => (vec![*a, *b], Some(Type::String), Type::String),
                     Op::Call {
                         function: callee,
@@ -413,6 +479,11 @@ fn verify_function(function: &Function, names: &HashMap<&str, u32>, errors: &mut
     }
 }
 
+/// Every concrete type is a JS value, so a typed register may flow where a value is expected.
+pub fn assignable(actual: Type, expected: Type) -> bool {
+    actual == expected || expected == Type::Value
+}
+
 fn check_reg(
     function: &Function,
     at: Option<BlockId>,
@@ -427,7 +498,7 @@ fn check_reg(
             at,
             format!("use of undefined register %{}", reg.0),
         )),
-        Some(actual) if expected.is_some_and(|ty| ty != *actual) => errors.push(error(
+        Some(actual) if expected.is_some_and(|ty| !assignable(*actual, ty)) => errors.push(error(
             function,
             at,
             format!(
@@ -480,7 +551,7 @@ fn check_target(
                 at,
                 format!("use of undefined register %{}", arg.0),
             )),
-            Some(actual) if actual != *expected => errors.push(error(
+            Some(actual) if !assignable(actual, *expected) => errors.push(error(
                 function,
                 at,
                 format!(

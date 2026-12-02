@@ -152,6 +152,13 @@ impl fmt::Display for RunError {
 
 impl std::error::Error for RunError {}
 
+/// A typed instruction found a value of another type. Verified front-end IR never does this;
+/// hand-written IR can, by reading a local with `typed_get` that holds something else.
+#[cold]
+fn type_violation() -> RunError {
+    RunError::InvalidOperation("typed operation on a value of another type")
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
     /// Budget charged once per call and once per backward jump (loop iteration).
@@ -222,11 +229,45 @@ pub struct Vm {
     heap: Heap,
     links: Vec<Option<u32>>,
     host_args: Vec<Val>,
+    counting: bool,
+    stats: Stats,
+}
+
+/// Execution counters for one top-level call, collected when [Vm::set_counting] is on.
+///
+/// Counting runs a separately compiled copy of the interpreter loop, so a VM that is not
+/// counting executes exactly the same code as a build without counters.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stats {
+    /// Bytecode instructions dispatched.
+    pub instructions: u64,
+    /// Number and string operations that skip type dispatch (`AddNum`, `JumpIfNotLessNum`, ...).
+    pub typed_ops: u64,
+    /// Operations that dispatch on their operands' types (`Add`, `Less`, `Truthy`, ...).
+    pub generic_ops: u64,
+    /// Type guards evaluated: parameter checks at entry and checked writes to typed locals.
+    pub guards: u64,
+    /// Guards that failed and moved execution into the generic copy of a function.
+    pub guard_failures: u64,
+    /// JS calls (direct and through function values).
+    pub calls: u64,
+    /// Calls into host functions.
+    pub host_calls: u64,
 }
 
 impl Vm {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Turns execution counters on or off for later calls. See [Stats].
+    pub fn set_counting(&mut self, on: bool) {
+        self.counting = on;
+    }
+
+    /// Counters of the most recent call made while counting was on.
+    pub fn stats(&self) -> Stats {
+        self.stats
     }
 
     pub fn call(
@@ -268,7 +309,12 @@ impl Vm {
             };
             self.regs[info.locals as usize + i] = value;
         }
-        let result = self.run(program, func, host, limits)?;
+        let result = if self.counting {
+            self.stats = Stats::default();
+            self.run::<true>(program, func, host, limits)?
+        } else {
+            self.run::<false>(program, func, host, limits)?
+        };
         Ok(self.export(program, result))
     }
 
@@ -349,7 +395,7 @@ impl Vm {
         Ok((new_base, new_top, info.entry as usize))
     }
 
-    fn run(
+    fn run<const COUNT: bool>(
         &mut self,
         program: &Program,
         func: u32,
@@ -391,6 +437,33 @@ impl Vm {
                 r!($dst) = Val::Num(value);
             }};
         }
+        macro_rules! nums {
+            ($a:expr, $b:expr) => {
+                match (r!($a), r!($b)) {
+                    (Val::Num(a), Val::Num(b)) => (a, b),
+                    _ => return Err(type_violation()),
+                }
+            };
+        }
+        macro_rules! less {
+            ($a:expr, $b:expr) => {
+                match (r!($a), r!($b)) {
+                    (Val::Num(a), Val::Num(b)) => a < b,
+                    (Val::Str(a), Val::Str(b)) => {
+                        let heap = &self.heap.strings;
+                        slice(pool, heap, a) < slice(pool, heap, b)
+                    }
+                    (a, b) => num!(a) < num!(b),
+                }
+            };
+        }
+        macro_rules! count {
+            ($field:ident) => {
+                if COUNT {
+                    self.stats.$field += 1;
+                }
+            };
+        }
         macro_rules! jump {
             ($target:expr) => {{
                 let target = $target as usize;
@@ -404,6 +477,7 @@ impl Vm {
         loop {
             let insn = code[pc];
             pc += 1;
+            count!(instructions);
             match insn {
                 Insn::Undef { dst } => r!(dst) = Val::Undefined,
                 Insn::Null { dst } => r!(dst) = Val::Null,
@@ -413,6 +487,7 @@ impl Vm {
                 Insn::Fn { dst, func } => r!(dst) = Val::Fn(func),
                 Insn::Move { dst, src } => r!(dst) = r!(src),
                 Insn::Add { dst, a, b } => {
+                    count!(generic_ops);
                     r!(dst) = match (r!(a), r!(b)) {
                         (Val::Num(a), Val::Num(b)) => Val::Num(a + b),
                         (a @ Val::Str(_), b) | (a, b @ Val::Str(_)) => {
@@ -422,30 +497,65 @@ impl Vm {
                     }
                 }
                 Insn::AddNum { dst, a, b } => {
-                    let (Val::Num(a), Val::Num(b)) = (r!(a), r!(b)) else {
-                        unreachable!("verified number operands")
-                    };
+                    count!(typed_ops);
+                    let (a, b) = nums!(a, b);
                     r!(dst) = Val::Num(a + b);
                 }
+                Insn::SubNum { dst, a, b } => {
+                    count!(typed_ops);
+                    let (a, b) = nums!(a, b);
+                    r!(dst) = Val::Num(a - b);
+                }
+                Insn::MulNum { dst, a, b } => {
+                    count!(typed_ops);
+                    let (a, b) = nums!(a, b);
+                    r!(dst) = Val::Num(a * b);
+                }
+                Insn::DivNum { dst, a, b } => {
+                    count!(typed_ops);
+                    let (a, b) = nums!(a, b);
+                    r!(dst) = Val::Num(a / b);
+                }
+                Insn::LessNum { dst, a, b } => {
+                    count!(typed_ops);
+                    let (a, b) = nums!(a, b);
+                    r!(dst) = Val::Bool(a < b);
+                }
+                Insn::NegNum { dst, src } => {
+                    count!(typed_ops);
+                    let Val::Num(n) = r!(src) else {
+                        return Err(type_violation());
+                    };
+                    r!(dst) = Val::Num(-n);
+                }
                 Insn::AddStr { dst, a, b } => {
+                    count!(typed_ops);
                     r!(dst) = self.heap.concat(pool, r!(a), r!(b))?;
                 }
-                Insn::Sub { dst, a, b } => arith!(dst, a, b, -),
-                Insn::Mul { dst, a, b } => arith!(dst, a, b, *),
-                Insn::Div { dst, a, b } => arith!(dst, a, b, /),
-                Insn::Less { dst, a, b } => {
-                    let less = match (r!(a), r!(b)) {
-                        (Val::Num(a), Val::Num(b)) => a < b,
-                        (Val::Str(a), Val::Str(b)) => {
-                            let heap = &self.heap.strings;
-                            slice(pool, heap, a) < slice(pool, heap, b)
-                        }
-                        (a, b) => num!(a) < num!(b),
-                    };
-                    r!(dst) = Val::Bool(less);
+                Insn::Sub { dst, a, b } => {
+                    count!(generic_ops);
+                    arith!(dst, a, b, -)
                 }
-                Insn::Neg { dst, src } => r!(dst) = Val::Num(-num!(r!(src))),
-                Insn::Truthy { dst, src } => r!(dst) = Val::Bool(r!(src).truthy()),
+                Insn::Mul { dst, a, b } => {
+                    count!(generic_ops);
+                    arith!(dst, a, b, *)
+                }
+                Insn::Div { dst, a, b } => {
+                    count!(generic_ops);
+                    arith!(dst, a, b, /)
+                }
+                Insn::Less { dst, a, b } => {
+                    count!(generic_ops);
+                    r!(dst) = Val::Bool(less!(a, b));
+                }
+                Insn::Neg { dst, src } => {
+                    count!(generic_ops);
+                    r!(dst) = Val::Num(-num!(r!(src)));
+                }
+                Insn::Truthy { dst, src } => {
+                    count!(generic_ops);
+                    r!(dst) = Val::Bool(r!(src).truthy());
+                }
                 Insn::Clear { slot } => r!(slot) = Val::Uninit,
                 Insn::InitLocal { slot, src } => {
                     if !matches!(r!(slot), Val::Uninit) {
@@ -526,11 +636,13 @@ impl Vm {
                 }
                 Insn::Call { dst, func, args } => {
                     tick!();
+                    count!(calls);
                     (base, top, pc) =
                         self.enter(program, func, None, args, base, top, pc, dst, &limits)?;
                 }
                 Insn::CallValue { dst, callee, args } => {
                     tick!();
+                    count!(calls);
                     let (func, captures) = match r!(callee) {
                         Val::Fn(func) => (func, None),
                         Val::Closure(index) => {
@@ -543,6 +655,7 @@ impl Vm {
                         self.enter(program, func, captures, args, base, top, pc, dst, &limits)?;
                 }
                 Insn::HostCall { dst, import, args } => {
+                    count!(host_calls);
                     let argc = ops[args as usize] as usize;
                     self.host_args.clear();
                     for &slot in &ops[args as usize + 1..args as usize + 1 + argc] {
@@ -568,11 +681,44 @@ impl Vm {
                     r!(dst) = self.import(&result)?;
                 }
                 Insn::Jump { target } => jump!(target),
+                Insn::JumpIfNotLess { a, b, target } => {
+                    count!(generic_ops);
+                    if !less!(a, b) {
+                        jump!(target);
+                    }
+                }
+                Insn::JumpIfNotLessNum { a, b, target } => {
+                    count!(typed_ops);
+                    let (a, b) = nums!(a, b);
+                    // Written as a partial comparison so NaN takes the jump.
+                    if a.partial_cmp(&b) != Some(std::cmp::Ordering::Less) {
+                        jump!(target);
+                    }
+                }
                 Insn::Branch {
                     cond,
                     on_true,
                     on_false,
                 } => jump!(if r!(cond).truthy() { on_true } else { on_false }),
+                Insn::GuardOne {
+                    ty,
+                    val,
+                    on_match,
+                    on_other,
+                } => {
+                    let matched = matches!(
+                        (r!(val), ty),
+                        (_, Type::Value)
+                            | (Val::Num(_), Type::Number)
+                            | (Val::Str(_), Type::String)
+                            | (Val::Bool(_), Type::Boolean)
+                    );
+                    count!(guards);
+                    if !matched {
+                        count!(guard_failures);
+                    }
+                    jump!(if matched { on_match } else { on_other });
+                }
                 Insn::Guard {
                     ty,
                     vals,
@@ -580,17 +726,22 @@ impl Vm {
                     on_other,
                 } => {
                     let len = ops[vals as usize] as usize;
-                    let matched = ops[vals as usize + 1..vals as usize + 1 + len]
-                        .iter()
-                        .all(|&slot| {
-                            matches!(
-                                (self.regs[base + slot as usize], ty),
-                                (_, Type::Value)
-                                    | (Val::Num(_), Type::Number)
-                                    | (Val::Str(_), Type::String)
-                                    | (Val::Bool(_), Type::Boolean)
-                            )
-                        });
+                    let matched =
+                        ops[vals as usize + 1..vals as usize + 1 + len]
+                            .iter()
+                            .all(|&slot| {
+                                matches!(
+                                    (self.regs[base + slot as usize], ty),
+                                    (_, Type::Value)
+                                        | (Val::Num(_), Type::Number)
+                                        | (Val::Str(_), Type::String)
+                                        | (Val::Bool(_), Type::Boolean)
+                                )
+                            });
+                    count!(guards);
+                    if !matched {
+                        count!(guard_failures);
+                    }
                     jump!(if matched { on_match } else { on_other });
                 }
                 Insn::Return { src } => {

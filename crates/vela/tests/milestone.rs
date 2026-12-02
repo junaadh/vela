@@ -114,7 +114,7 @@ fn closures_share_mutable_cells_and_keep_loop_iterations_distinct() {
 #[test]
 fn verifier_rejects_a_wrong_fallback_type_and_unproven_number_operand() {
     let source = r#"
-vela-ir 1
+vela-ir 2
 fn "add"
   slot ^0 %0 number annotation
   block ^0 %0 value

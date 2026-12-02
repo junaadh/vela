@@ -271,6 +271,9 @@ fn parse_op(mut parts: Parts<'_>) -> Result<Op, String> {
         "box" => Op::ToValue(reg(required(&mut parts)?)?),
         "truthy" => Op::Truthy(reg(required(&mut parts)?)?),
         "js_neg" => Op::JsNeg(reg(required(&mut parts)?)?),
+        "number_neg" => Op::NumberNeg(reg(required(&mut parts)?)?),
+        "typed_get" => Op::TypedGet(number(required(&mut parts)?)?, ty(required(&mut parts)?)?),
+        "typed_set" => Op::TypedSet(number(required(&mut parts)?)?, reg(required(&mut parts)?)?),
         "local_declare" => Op::LocalDeclare(number(required(&mut parts)?)?),
         "local_get" => Op::LocalGet(number(required(&mut parts)?)?),
         "local_init" => Op::LocalInit(number(required(&mut parts)?)?, reg(required(&mut parts)?)?),
@@ -300,7 +303,8 @@ fn parse_op(mut parts: Parts<'_>) -> Result<Op, String> {
                 args: parts.map(reg).collect::<Result<_, _>>()?,
             });
         }
-        "js_add" | "js_sub" | "js_mul" | "js_div" | "js_less" | "number_add" | "string_add" => {
+        "js_add" | "js_sub" | "js_mul" | "js_div" | "js_less" | "number_add" | "number_sub"
+        | "number_mul" | "number_div" | "number_less" | "string_add" => {
             let a = reg(required(&mut parts)?)?;
             let b = reg(required(&mut parts)?)?;
             match opcode {
@@ -310,6 +314,10 @@ fn parse_op(mut parts: Parts<'_>) -> Result<Op, String> {
                 "js_div" => Op::JsDiv(a, b),
                 "js_less" => Op::JsLess(a, b),
                 "number_add" => Op::NumberAdd(a, b),
+                "number_sub" => Op::NumberSub(a, b),
+                "number_mul" => Op::NumberMul(a, b),
+                "number_div" => Op::NumberDiv(a, b),
+                "number_less" => Op::NumberLess(a, b),
                 _ => Op::StringAdd(a, b),
             }
         }
@@ -416,6 +424,10 @@ fn write_op(out: &mut String, op: &Op) {
         Op::JsDiv(a, b) => ("js_div", a, b),
         Op::JsLess(a, b) => ("js_less", a, b),
         Op::NumberAdd(a, b) => ("number_add", a, b),
+        Op::NumberSub(a, b) => ("number_sub", a, b),
+        Op::NumberMul(a, b) => ("number_mul", a, b),
+        Op::NumberDiv(a, b) => ("number_div", a, b),
+        Op::NumberLess(a, b) => ("number_less", a, b),
         Op::StringAdd(a, b) => ("string_add", a, b),
         other => {
             match other {
@@ -432,6 +444,11 @@ fn write_op(out: &mut String, op: &Op) {
                 Op::ToValue(reg) => write!(out, "box %{}", reg.0).unwrap(),
                 Op::Truthy(reg) => write!(out, "truthy %{}", reg.0).unwrap(),
                 Op::JsNeg(reg) => write!(out, "js_neg %{}", reg.0).unwrap(),
+                Op::NumberNeg(reg) => write!(out, "number_neg %{}", reg.0).unwrap(),
+                Op::TypedGet(slot, ty) => {
+                    write!(out, "typed_get {slot} {}", type_name(*ty)).unwrap()
+                }
+                Op::TypedSet(slot, reg) => write!(out, "typed_set {slot} %{}", reg.0).unwrap(),
                 Op::LocalDeclare(slot) => write!(out, "local_declare {slot}").unwrap(),
                 Op::LocalGet(slot) => write!(out, "local_get {slot}").unwrap(),
                 Op::LocalInit(slot, reg) => write!(out, "local_init {slot} %{}", reg.0).unwrap(),

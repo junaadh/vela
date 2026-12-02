@@ -64,7 +64,7 @@ fn main() -> Result<(), vela::Error> {
         });
         let throughput = 1.0 / steady.as_secs_f64();
         println!(
-            "evidence={use_type_evidence} compile+verify={startup:?} run={steady:?} ({throughput:.0}/s) guarded additions={guards}/{addition_sites}"
+            "evidence={use_type_evidence} compile+verify={startup:?} run={steady:?} ({throughput:.0}/s) guards={guards} js_add sites={addition_sites}"
         );
     }
 

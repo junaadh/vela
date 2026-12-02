@@ -3,9 +3,9 @@
 use std::cell::RefCell;
 use std::path::Path;
 use vela_host::{Module, Registry};
-pub use vela_vm::{Limits, Program, Vm};
+pub use vela_vm::{Limits, Program, Stats, Vm};
 
-pub use vela_front::Options;
+pub use vela_front::{ENTRY, Options};
 pub use vela_vm::{Value, ValueRef};
 
 pub type Error = Box<dyn std::error::Error>;
@@ -69,6 +69,16 @@ impl Rt {
     pub fn run_ir(&self, module: vela_ir::Module, entry: &str) -> Result<Value, Error> {
         let program = Program::new(module)?;
         self.call(&program, entry, &[])
+    }
+
+    /// Turns execution counters on or off for later calls. See [Stats].
+    pub fn set_counting(&self, on: bool) {
+        self.vm.borrow_mut().set_counting(on);
+    }
+
+    /// Counters of the most recent call made while counting was on.
+    pub fn stats(&self) -> Stats {
+        self.vm.borrow().stats()
     }
 
     pub fn call(&self, program: &Program, entry: &str, args: &[Value]) -> Result<Value, Error> {
