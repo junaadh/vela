@@ -3,7 +3,7 @@
 
 use vela_ir::Type;
 
-use crate::{Host, Limits, Program, RunError, Vm, load::Insn, value::Val};
+use crate::{Exit, Host, Limits, Program, RunError, Vm, load::Insn, value::Val};
 
 pub(crate) type Handler = for<'c, 'x, 'a> extern "rust-preserve-none" fn(
     &'c [Insn],     // code,
@@ -28,35 +28,27 @@ pub(crate) struct Cx<'a> {
     pub outcome: Option<Result<Val, RunError>>,
 }
 
-extern "rust-preserve-none" fn fallback(
-    _code: &[Insn],
-    pc: usize,
-    _regs: *mut Val,
-    _lens: usize,
-    cx: &mut Cx<'_>,
-) {
-    let result = cx.vm.run_from::<_, false>(
-        cx.program, cx.host, cx.limits, pc, cx.base, cx.top, cx.steps,
-    );
-    cx.outcome = Some(result);
+/// Each handler, listed once. Builds `TABLE` (who runs each tag) and `THREADED` (which
+/// tags have a real handler, so the `match` loop knows when to hand control back).
+macro_rules! handlers {
+    ($($insn:expr => $handler:ident),* $(,)?) => {
+        static TABLE: [Handler; 256] = {
+            let mut table = [fallback as Handler; 256];
+            $( table[$insn.tag() as usize] = $handler; )*
+            table
+        };
+        pub(crate) static THREADED: [bool; 256] = {
+            let mut threaded = [false; 256];
+            $( threaded[$insn.tag() as usize] = true; )*
+            threaded
+        };
+    };
 }
 
-/// Handler for each instruction tag. Every slot starts as `fallback`; real
-/// handlers replace their own slot as they are written
-static TABLE: [Handler; 256] = {
-    let mut table = [fallback as Handler; 256];
-
-    table[Insn::AddNum { dst: 0, a: 0, b: 0 }.tag() as usize] = op_add_num;
-    table[Insn::GuardOne {
-        ty: vela_ir::Type::Value,
-        val: 0,
-        on_match: 0,
-        on_other: 0,
-    }
-    .tag() as usize] = op_guard_one;
-
-    table
-};
+handlers! {
+    Insn::AddNum { dst: 0, a: 0, b: 0 } => op_add_num,
+    Insn::GuardOne { ty: Type::Value, val: 0, on_match: 0, on_other: 0 } => op_guard_one,
+}
 
 #[inline(always)]
 pub(crate) fn run_threaded(
@@ -121,6 +113,36 @@ macro_rules! jump {
         }
         next!($code, target, $regs, $len, $cx)
     }};
+}
+
+extern "rust-preserve-none" fn fallback(
+    code: &[Insn],
+    pc: usize,
+    _regs: *mut Val,
+    _lens: usize,
+    cx: &mut Cx<'_>,
+) {
+    let exit = cx.vm.run_from::<_, false, true>(
+        cx.program, cx.host, cx.limits, pc, cx.base, cx.top, cx.steps,
+    );
+
+    match exit {
+        Err(error) => cx.outcome = Some(Err(error)),
+        Ok(Exit::Return(value)) => cx.outcome = Some(Ok(value)),
+        Ok(Exit::Handback {
+            pc,
+            base,
+            top,
+            steps,
+        }) => {
+            cx.base = base;
+            cx.top = top;
+            cx.steps = steps;
+            // SAFETY: base..top is the cur frame, inside `vm.regs`
+            let regs = unsafe { cx.vm.regs.as_mut_ptr().add(base) };
+            next!(code, pc, regs, top - base, cx)
+        }
+    }
 }
 
 extern "rust-preserve-none" fn op_add_num(

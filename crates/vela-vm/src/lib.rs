@@ -242,6 +242,19 @@ pub struct Vm {
     stats: Stats,
 }
 
+/// `run_from` stopped
+pub(crate) enum Exit {
+    /// The outermost function returned
+    Return(Val),
+    /// Stopped before an instruction the threaded interpreter handles: continue there.
+    Handback {
+        pc: usize,
+        base: usize,
+        top: usize,
+        steps: u64,
+    },
+}
+
 /// Execution counters for one top-level call, collected when [Vm::set_counting] is on.
 ///
 /// Counting runs a separately compiled copy of the interpreter loop, so a VM that is not
@@ -420,7 +433,7 @@ impl Vm {
         limits: Limits,
     ) -> Result<Val, RunError> {
         let info = &program.funcs[func as usize];
-        self.run_from::<_, COUNT>(
+        match self.run_from::<_, COUNT, false>(
             program,
             host,
             limits,
@@ -428,12 +441,15 @@ impl Vm {
             0,
             info.frame as usize,
             limits.steps,
-        )
+        )? {
+            Exit::Return(val) => Ok(val),
+            Exit::Handback { .. } => unreachable!("HANDBACK is off"),
+        }
     }
 
     #[inline(always)]
     #[allow(clippy::too_many_arguments)]
-    fn run_from<H: Host + ?Sized, const COUNT: bool>(
+    fn run_from<H: Host + ?Sized, const COUNT: bool, const HANDBACK: bool>(
         &mut self,
         program: &Program,
         host: &H,
@@ -442,7 +458,7 @@ impl Vm {
         mut base: usize,
         mut top: usize,
         mut steps: u64,
-    ) -> Result<Val, RunError> {
+    ) -> Result<Exit, RunError> {
         let code = &program.code[..];
         let ops = &program.operands[..];
         let pool = &program.pool[..];
@@ -512,6 +528,16 @@ impl Vm {
         }
 
         loop {
+            #[cfg(feature = "threaded")]
+            if HANDBACK && threaded::THREADED[code[pc].tag() as usize] {
+                return Ok(Exit::Handback {
+                    pc,
+                    base,
+                    top,
+                    steps,
+                });
+            }
+
             let insn = code[pc];
             pc += 1;
             count!(instructions);
@@ -784,7 +810,7 @@ impl Vm {
                 Insn::Return { src } => {
                     let value = r!(src);
                     match self.frames.pop() {
-                        None => return Ok(value),
+                        None => return Ok(Exit::Return(value)),
                         Some(frame) => {
                             pc = frame.ret_pc as usize;
                             base = frame.base as usize;
