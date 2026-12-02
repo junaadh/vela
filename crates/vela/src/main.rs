@@ -12,7 +12,7 @@ fn main() -> std::process::ExitCode {
 }
 
 fn run() -> Result<(), Error> {
-    let usage = "usage: vela run [--no-types] <file.js|file.ts>\n       vela emit-ir [--no-types] <file.js|file.ts>\n       vela run-ir <file.vir> [entry]";
+    let usage = "usage: vela run [--no-types] <file.js|file.ts>\n       vela emit-ir [--no-types] <file.js|file.ts>\n       vela dis [--no-types] <file.js|file.ts>\n       vela run-ir <file.vir> [entry]";
     let mut args = std::env::args_os().skip(1);
     let command = args.next().ok_or(usage)?;
     let mut path = args.next().ok_or(usage)?;
@@ -28,6 +28,11 @@ fn run() -> Result<(), Error> {
         Some("run") if args.next().is_none() => rt.run(path)?,
         Some("emit-ir") if args.next().is_none() => {
             print!("{}", vela_ir::text::print(&rt.compile_file(path)?));
+            return Ok(());
+        }
+        Some("dis") if args.next().is_none() => {
+            let program = vela::Program::new(rt.compile_file(path)?)?;
+            print!("{}", program.disassemble());
             return Ok(());
         }
         Some("run-ir") => {

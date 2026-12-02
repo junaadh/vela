@@ -10,6 +10,7 @@
 //! register stack, frame stack and execution heap; it reuses them across calls, so a
 //! warmed-up VM runs numeric and closure code without allocating.
 
+mod dis;
 mod load;
 #[cfg(feature = "threaded")]
 mod threaded;

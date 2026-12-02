@@ -1,0 +1,280 @@
+//! Prints lowered bytecode as assembly, one function at a time.
+//!
+//! `r3` is register 3 of the frame, `l2` a local's slot (the same register file, the
+//! low end of it), `@7` the instruction at pc 7. A `;` comment shows what the listing
+//! can prove about an operand: the constant a register holds, or that a jump goes back.
+
+use std::collections::HashMap;
+use std::fmt::Write;
+use std::ops::Range;
+
+use crate::{
+    Program,
+    load::{FuncInfo, Insn},
+    value::{HEAP_BIT, Str},
+};
+
+impl Program {
+    /// The bytecode as text: each function's instructions, numbered by pc.
+    pub fn disassemble(&self) -> String {
+        let mut out = String::new();
+        for (i, info) in self.funcs.iter().enumerate() {
+            let start = info.entry as usize;
+            let end = self
+                .funcs
+                .get(i + 1)
+                .map_or(self.code.len(), |next| next.entry as usize);
+            let constants = self.constants(info, start..end);
+
+            writeln!(
+                out,
+                "fn {:?}  frame {}, locals {}, params {}",
+                self.func_name(i as u32),
+                info.frame,
+                info.locals,
+                info.params
+            )
+            .unwrap();
+            for pc in start..end {
+                let mut line = Line {
+                    program: self,
+                    constants: &constants,
+                    pc,
+                    notes: Vec::new(),
+                };
+                let text = line.insn(self.code[pc]);
+                if line.notes.is_empty() {
+                    writeln!(out, "{pc:5}  {text}").unwrap();
+                } else {
+                    writeln!(out, "{pc:5}  {text:<36} ; {}", line.notes.join(", ")).unwrap();
+                }
+            }
+            out.push('\n');
+        }
+        out
+    }
+
+    /// Registers that hold one constant for the whole function, as printable text:
+    /// written exactly once, by a constant load, and not a local or parameter (those
+    /// are written by declarations and by the call itself, which no instruction shows).
+    fn constants(&self, info: &FuncInfo, range: Range<usize>) -> HashMap<u32, String> {
+        let mut writes: HashMap<u32, u32> = HashMap::new();
+        for insn in &self.code[range.clone()] {
+            if let Some(dst) = insn.dst() {
+                *writes.entry(dst).or_default() += 1;
+            }
+        }
+        let first_free = info.locals + info.params;
+        let mut constants = HashMap::new();
+        for insn in &self.code[range] {
+            let (dst, text) = match *insn {
+                Insn::Undef { dst } => (dst, "undefined".to_owned()),
+                Insn::Null { dst } => (dst, "null".to_owned()),
+                Insn::Bool { dst, value } => (dst, value.to_string()),
+                Insn::Num { dst, value } => (dst, value.to_string()),
+                Insn::Str { dst, value } => (dst, self.string(value)),
+                Insn::Fn { dst, func } => (dst, format!("fn {:?}", self.func_name(func))),
+                _ => continue,
+            };
+            if dst >= first_free && writes[&dst] == 1 {
+                constants.insert(dst, text);
+            }
+        }
+        constants
+    }
+
+    /// A string constant from the pool, quoted and escaped.
+    fn string(&self, s: Str) -> String {
+        let start = (s.start & !HEAP_BIT) as usize;
+        let units = &self.pool[start..start + s.len as usize];
+        format!("{:?}", String::from_utf16_lossy(units))
+    }
+
+    /// A function's name, or its index if it has none (closures).
+    fn func_name(&self, func: u32) -> String {
+        self.names
+            .iter()
+            .find(|&(_, &i)| i == func)
+            .map_or_else(|| format!("#{func}"), |(name, _)| name.clone())
+    }
+}
+
+/// One instruction being printed, collecting notes for its `;` comment.
+struct Line<'p> {
+    program: &'p Program,
+    constants: &'p HashMap<u32, String>,
+    pc: usize,
+    notes: Vec<String>,
+}
+
+impl Line<'_> {
+    /// One instruction as assembly. No `_` arm: a new `Insn` variant fails the build
+    /// here until it can be printed.
+    fn insn(&mut self, insn: Insn) -> String {
+        use Insn::*;
+        let p = self.program;
+        match insn {
+            // dst only
+            Undef { dst } => op("undef", format!("r{dst}")),
+            Null { dst } => op("null", format!("r{dst}")),
+
+            // dst and a constant
+            Bool { dst, value } => op("bool", format!("r{dst}, {value}")),
+            Num { dst, value } => op("num", format!("r{dst}, {value}")),
+            Str { dst, value } => op("str", format!("r{dst}, {}", p.string(value))),
+            Fn { dst, func } => op("fn", format!("r{dst}, fn {:?}", p.func_name(func))),
+
+            // dst and one source
+            Move { dst, src } => self.un("move", dst, src),
+            NegNum { dst, src } => self.un("neg.num", dst, src),
+            Neg { dst, src } => self.un("neg", dst, src),
+            Truthy { dst, src } => self.un("truthy", dst, src),
+
+            // dst and two sources
+            Add { dst, a, b } => self.bin("add", dst, a, b),
+            AddNum { dst, a, b } => self.bin("add.num", dst, a, b),
+            AddStr { dst, a, b } => self.bin("add.str", dst, a, b),
+            Sub { dst, a, b } => self.bin("sub", dst, a, b),
+            SubNum { dst, a, b } => self.bin("sub.num", dst, a, b),
+            Mul { dst, a, b } => self.bin("mul", dst, a, b),
+            MulNum { dst, a, b } => self.bin("mul.num", dst, a, b),
+            Div { dst, a, b } => self.bin("div", dst, a, b),
+            DivNum { dst, a, b } => self.bin("div.num", dst, a, b),
+            Less { dst, a, b } => self.bin("less", dst, a, b),
+            LessNum { dst, a, b } => self.bin("less.num", dst, a, b),
+
+            // local slots and cells
+            Clear { slot } => op("clear", format!("l{slot}")),
+            NewCell { slot } => op("new.cell", format!("l{slot}")),
+            InitLocal { slot, src } => op("init.local", format!("l{slot}, {}", self.r(src))),
+            SetLocal { slot, src } => op("set.local", format!("l{slot}, {}", self.r(src))),
+            GetLocal { dst, slot } => op("get.local", format!("r{dst}, l{slot}")),
+            InitCell { slot, src } => op("init.cell", format!("l{slot}, {}", self.r(src))),
+            SetCell { slot, src } => op("set.cell", format!("l{slot}, {}", self.r(src))),
+            GetCell { dst, slot } => op("get.cell", format!("r{dst}, l{slot}")),
+
+            // calls: an operand list
+            Closure { dst, func, caps } => {
+                let caps = self.list(caps, "l");
+                op(
+                    "closure",
+                    format!("r{dst}, fn {:?} {caps}", p.func_name(func)),
+                )
+            }
+            Call { dst, func, args } => {
+                let args = self.list(args, "r");
+                op("call", format!("r{dst}, fn {:?} {args}", p.func_name(func)))
+            }
+            CallValue { dst, callee, args } => {
+                let callee = self.r(callee);
+                let args = self.list(args, "r");
+                op("call.value", format!("r{dst}, {callee} {args}"))
+            }
+            HostCall { dst, import, args } => {
+                let (module, name) = &p.imports[import as usize];
+                let args = self.list(args, "r");
+                op(
+                    "call.host",
+                    format!("r{dst}, host \"{module}.{name}\" {args}"),
+                )
+            }
+
+            // control flow
+            Jump { target } => {
+                let target = self.at(target);
+                op("jump", target)
+            }
+            Branch {
+                cond,
+                on_true,
+                on_false,
+            } => {
+                let cond = self.r(cond);
+                let (t, f) = (self.at(on_true), self.at(on_false));
+                op("br", format!("{cond} ? {t} : {f}"))
+            }
+            JumpIfNotLess { a, b, target } => self.jnl("jnl", a, b, target),
+            JumpIfNotLessNum { a, b, target } => self.jnl("jnl.num", a, b, target),
+            Guard {
+                ty,
+                vals,
+                on_match,
+                on_other,
+            } => {
+                let vals = self.list(vals, "r");
+                let (m, o) = (self.at(on_match), self.at(on_other));
+                op("guard", format!("{ty:?} {vals} ? {m} : {o}"))
+            }
+            GuardOne {
+                ty,
+                val,
+                on_match,
+                on_other,
+            } => {
+                let val = self.r(val);
+                let (m, o) = (self.at(on_match), self.at(on_other));
+                op("guard", format!("{ty:?} {val} ? {m} : {o}"))
+            }
+            Return { src } => {
+                let src = self.r(src);
+                op("return", src)
+            }
+        }
+    }
+
+    /// A source register; notes its value when it is a known constant.
+    fn r(&mut self, r: u32) -> String {
+        if let Some(value) = self.constants.get(&r) {
+            self.notes.push(format!("r{r} = {value}"));
+        }
+        format!("r{r}")
+    }
+
+    /// A jump target; notes when it goes back, which is how loops show up.
+    fn at(&mut self, target: u32) -> String {
+        if target as usize <= self.pc {
+            self.notes.push(format!("back to @{target}"));
+        }
+        format!("@{target}")
+    }
+
+    /// An operand list, stored as [count, reg, reg, ...] starting at `at`.
+    fn list(&mut self, at: u32, prefix: &str) -> String {
+        let ops = &self.program.operands;
+        let at = at as usize;
+        let count = ops[at] as usize;
+        let regs: Vec<u32> = ops[at + 1..at + 1 + count].to_vec();
+        let items: Vec<String> = regs
+            .into_iter()
+            .map(|r| {
+                if prefix == "r" {
+                    self.r(r)
+                } else {
+                    format!("{prefix}{r}")
+                }
+            })
+            .collect();
+        format!("({})", items.join(", "))
+    }
+
+    fn un(&mut self, name: &str, dst: u32, src: u32) -> String {
+        let src = self.r(src);
+        op(name, format!("r{dst}, {src}"))
+    }
+
+    fn bin(&mut self, name: &str, dst: u32, a: u32, b: u32) -> String {
+        let (a, b) = (self.r(a), self.r(b));
+        op(name, format!("r{dst}, {a}, {b}"))
+    }
+
+    fn jnl(&mut self, name: &str, a: u32, b: u32, target: u32) -> String {
+        let (a, b) = (self.r(a), self.r(b));
+        let target = self.at(target);
+        op(name, format!("{a}, {b}, {target}"))
+    }
+}
+
+/// The mnemonic, padded to a column, then the operands.
+fn op(name: &str, operands: impl AsRef<str>) -> String {
+    format!("{name:<11}{}", operands.as_ref())
+}

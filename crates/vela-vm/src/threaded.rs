@@ -1,6 +1,8 @@
 //! Tail-call threaded interpreter: one handler per instruction, each ending by
 //! jumping (`become`) straight into the next instruction's handler.
 
+use vela_ir::Type;
+
 use crate::{Host, Limits, Program, RunError, Vm, load::Insn, value::Val};
 
 pub(crate) type Handler = for<'c, 'x, 'a> extern "rust-preserve-none" fn(
@@ -42,7 +44,17 @@ extern "rust-preserve-none" fn fallback(
 /// Handler for each instruction tag. Every slot starts as `fallback`; real
 /// handlers replace their own slot as they are written
 static TABLE: [Handler; 256] = {
-    let table = [fallback as Handler; 256];
+    let mut table = [fallback as Handler; 256];
+
+    table[Insn::AddNum { dst: 0, a: 0, b: 0 }.tag() as usize] = op_add_num;
+    table[Insn::GuardOne {
+        ty: vela_ir::Type::Value,
+        val: 0,
+        on_match: 0,
+        on_other: 0,
+    }
+    .tag() as usize] = op_guard_one;
+
     table
 };
 
@@ -72,4 +84,115 @@ pub(crate) fn run_threaded(
     let regs = cx.vm.regs.as_mut_ptr();
     TABLE[code[pc].tag() as usize](code, pc, regs, len, &mut cx);
     cx.outcome.expect("every run ends by setting an outcome")
+}
+
+/// A register outside the frame: only malformed bytecode gets here.
+#[cold]
+fn out_of_frame(cx: &mut Cx<'_>) {
+    cx.outcome = Some(Err(RunError::InvalidOperation(
+        "register outside the frame",
+    )));
+}
+
+/// The step budget ran out: a loop ran too long
+#[cold]
+fn out_of_steps(cx: &mut Cx<'_>) {
+    cx.outcome = Some(Err(RunError::StepLimit));
+}
+
+/// Jump to the handler of the instruction at pc
+macro_rules! next {
+    ($code:expr, $pc:expr, $regs:expr, $len:expr, $cx:expr) => {{
+        let pc: usize = $pc;
+        let tag = $code[pc].tag();
+        become TABLE[tag as usize]($code, pc, $regs, $len, $cx)
+    }};
+}
+
+/// Continue at `target`. A backward jump spends one step.
+macro_rules! jump {
+    ($code:expr, $pc:expr, $target:expr, $regs:expr, $len:expr, $cx:expr) => {{
+        let target = $target as usize;
+        if target <= $pc {
+            match $cx.steps.checked_sub(1) {
+                Some(left) => $cx.steps = left,
+                None => return out_of_steps($cx),
+            }
+        }
+        next!($code, target, $regs, $len, $cx)
+    }};
+}
+
+extern "rust-preserve-none" fn op_add_num(
+    code: &[Insn],
+    pc: usize,
+    regs: *mut Val,
+    len: usize,
+    cx: &mut Cx<'_>,
+) {
+    let Insn::AddNum { dst, a, b } = code[pc] else {
+        unreachable!("TABLE sent a non-AddNum here")
+    };
+    let (dst, a, b) = (dst as usize, a as usize, b as usize);
+
+    if dst >= len || a >= len || b >= len {
+        return out_of_frame(cx);
+    }
+
+    // SAFETY: `regs` points at a frame of `len` registers inside `vm.regs`, and
+    // a, b < len was checked above
+    let (x, y) = unsafe { (*regs.add(a), *regs.add(b)) };
+
+    let (Val::Num(x), Val::Num(y)) = (x, y) else {
+        cx.outcome = Some(Err(crate::type_violation()));
+        return;
+    };
+
+    // SAFETY: as above, dst < len
+    unsafe { *regs.add(dst) = Val::Num(x + y) };
+
+    next!(code, pc + 1, regs, len, cx)
+}
+
+extern "rust-preserve-none" fn op_guard_one(
+    code: &[Insn],
+    pc: usize,
+    regs: *mut Val,
+    len: usize,
+    cx: &mut Cx<'_>,
+) {
+    let Insn::GuardOne {
+        ty,
+        val,
+        on_match,
+        on_other,
+    } = code[pc]
+    else {
+        unreachable!("TABLE sent a non-GuardOne here")
+    };
+
+    let (val, on_match, on_other) = (val as usize, on_match as usize, on_other as usize);
+    if val >= len {
+        return out_of_frame(cx);
+    }
+
+    // SAFETY: `regs` points at a frame of `len` registers, and val < len was checked above
+    let v = unsafe { *regs.add(val) };
+
+    let matched = matches!(
+        (v, ty),
+        (_, Type::Value)
+            | (Val::Num(_), Type::Number)
+            | (Val::Str(_), Type::String)
+            | (Val::Bool(_), Type::Boolean)
+    );
+
+    jump!(
+        code,
+        pc,
+        if matched { on_match } else { on_other },
+        regs,
+        len,
+        cx
+    )
 }

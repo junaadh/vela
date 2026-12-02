@@ -210,9 +210,57 @@ pub(crate) enum Insn {
 impl Insn {
     /// The variant's number : the first byte of the instruction
     #[inline(always)]
+    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
     pub(crate) const fn tag(&self) -> u8 {
         // SAFETY: `#[repr(u8)]` puts the discriminant in the first byte of every `Insn`
         unsafe { *(self as *const Insn as *const u8) }
+    }
+
+    /// The register this instruction writes, if any. `InitCell` and `SetCell` write
+    /// the cell on the heap, not the register that holds it.
+    pub(crate) fn dst(&self) -> Option<u32> {
+        use Insn::*;
+        match *self {
+            Undef { dst }
+            | Null { dst }
+            | Bool { dst, .. }
+            | Num { dst, .. }
+            | Str { dst, .. }
+            | Fn { dst, .. }
+            | Move { dst, .. }
+            | Add { dst, .. }
+            | AddNum { dst, .. }
+            | AddStr { dst, .. }
+            | SubNum { dst, .. }
+            | MulNum { dst, .. }
+            | DivNum { dst, .. }
+            | LessNum { dst, .. }
+            | NegNum { dst, .. }
+            | Sub { dst, .. }
+            | Mul { dst, .. }
+            | Div { dst, .. }
+            | Less { dst, .. }
+            | Neg { dst, .. }
+            | Truthy { dst, .. }
+            | GetLocal { dst, .. }
+            | GetCell { dst, .. }
+            | Closure { dst, .. }
+            | Call { dst, .. }
+            | CallValue { dst, .. }
+            | HostCall { dst, .. } => Some(dst),
+            Clear { slot } | NewCell { slot } | InitLocal { slot, .. } | SetLocal { slot, .. } => {
+                Some(slot)
+            }
+            InitCell { .. }
+            | SetCell { .. }
+            | Jump { .. }
+            | Branch { .. }
+            | JumpIfNotLess { .. }
+            | JumpIfNotLessNum { .. }
+            | Guard { .. }
+            | GuardOne { .. }
+            | Return { .. } => None,
+        }
     }
 }
 
