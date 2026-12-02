@@ -85,18 +85,59 @@ cargo run --release -p vela-bench -- fib      # only workloads whose name contai
 cargo run --release -p vela --example fib     # startup and host-call cost
 ```
 
-`vela-bench` runs each workload (`crates/vela-bench/workloads`) as one call of 10^6 to 10^7 iterations and reports the best of five runs, in ns per iteration. Vela runs in three configurations: no types, types, and wrong types, where a parameter annotation is edited to be wrong without changing what the program computes. QuickJS runs embedded through `rquickjs`, and `node --jitless` (V8's interpreter) runs when `node` is on the PATH. Every engine must return the same result. One more run with counting on prints per-iteration counters: instructions, typed and generic operations, guards, calls, and the total of guard failures.
+`vela-bench` reports the best of five timed runs in nanoseconds per iteration, or per call for recursive Fibonacci. It checks that each Vela configuration, embedded QuickJS, and `node --jitless` return the same result. The Node comparison runs when `node` is on the PATH. A separate run collects instruction, operation, guard, and call counts.
+
+| Vela configuration | What runs |
+|---|---|
+| No types | Original source with specialization disabled |
+| Inferred | Primitive annotations removed from the benchmark source, with specialization enabled |
+| Types | Original annotations with specialization enabled |
+| Wrong types | A deliberately incorrect parameter annotation with specialization enabled |
 
 Counting is off by default. `Vm::set_counting` (or `Rt::set_counting`) switches to a separately compiled copy of the interpreter loop, so code that is not counted runs exactly as it would without counters. `Vm::stats` returns the counters of the last call.
 
-Typical results on an Apple Silicon laptop (ns per iteration, noisy to about ±10%):
+Example release run on Apple Silicon, in ns per iteration. The differences on recursive Fibonacci varied between reruns.
 
-| Workload | No types | Types | Wrong types | QuickJS | node --jitless |
-|---|---|---|---|---|---|
-| `num_loop` | 13.1 | 5.9 | 13.6 | 13.6 | 7.9 |
-| `fib_rec` (per call) | 17.6 | 16.1 | 18.9 | 16.7 | 14.5 |
-| `closure_call` | 21.8 | 17.9 | 19.6 | 20.7 | 13.1 |
-| `str_concat` | 41.9 | 32.4 | 41.7 | 41.8 | 17.4 |
-| `ts_calls_js` | 25.0 | 19.7 | 25.1 | 24.3 | 16.7 |
+| Workload | No types | Inferred | Types | Wrong types | QuickJS | Node `--jitless` |
+|---|---:|---:|---:|---:|---:|---:|
+| `num_loop` | 13.57 | 6.17 | 5.78 | 13.18 | 14.21 | 8.03 |
+| `fib_rec` (per call) | 16.57 | 16.77 | 16.48 | 18.88 | 16.98 | 14.11 |
+| `closure_call` | 21.48 | 19.82 | 18.27 | 19.59 | 21.10 | 12.72 |
+| `str_concat` | 41.52 | 33.77 | 32.31 | 41.96 | 39.76 | 16.57 |
+| `ts_calls_js` | 24.57 | 21.30 | 19.84 | 25.09 | 26.08 | 16.15 |
 
-A wrong annotation falls back once at entry and then runs the same instructions as untyped code, because resume points that no guard targets are merged away. The exception is a function whose parameter annotation is wrong on every call (`fib_rec`, `closure_call`): each call pays for one failed guard. `tests/typed.rs` checks that annotated loops run without guards or generic operations. It also checks that wrong annotations, at entry, in the middle of a loop and in the middle of a statement, produce the same results as untyped execution.
+Node `--jitless` was faster than annotated Vela on four of the five workloads. Its largest lead was in string concatenation, where it took 16.57 ns per iteration versus Vela's 32.31 ns. Vela led on the numeric loop at 5.78 ns versus Node's 8.03 ns. These figures measure steady throughput with Node's JIT disabled.
+
+Across seven runs of the smaller iterative Fibonacci example, median execution went from 1.204 µs without specialization to 0.474 µs with it, a 2.54× speedup. Median compile and verify time rose from 10.26 µs to 18.70 µs. The toy host call took 53 ns end to end, versus 26 ns for its expression baseline. That comparison includes VM entry and the work in each program.
+
+### Telemetry host workload
+
+[The host application benchmark](crates/vela-bench/examples/host_app.rs) processes 10,000 batches of 32 telemetry samples. A TypeScript loop asks a Rust host module for each batch's threshold and calls a JavaScript scorer for each sample. Embedded QuickJS loads the same modules with the TypeScript annotations removed and the same Rust callback. Every result must match an independent Rust checksum.
+
+```sh
+cargo build --release -p vela-bench --example host_app
+for mode in vela-generic vela-inferred vela-typed quickjs; do
+  target/release/examples/host_app "$mode"
+done
+```
+
+Run each mode in a fresh process to compare peak RSS. Startup includes runtime setup, file loading, compilation, and module initialization. Throughput uses the median of five calls after warmup. Peak RSS covers the whole process and is reported on macOS and Linux.
+
+| Mode | Startup | Batch workload | Peak RSS |
+|---|---:|---:|---:|
+| Vela generic | 267 µs | 11.86 ms | 3.14 MiB |
+| Vela inferred | 267 µs | 10.08 ms | 3.28 MiB |
+| Vela typed | 271 µs | 9.78 ms | 3.30 MiB |
+| QuickJS | 194 µs | 12.69 ms | 3.00 MiB |
+
+These are medians from five fresh processes per mode on Apple Silicon. All runs returned the checksum `586682`. Typed Vela completed the workload sooner, and QuickJS started sooner and used less process memory. Inference captured most of the observed throughput gain. A runtime feedback baseline is still pending.
+
+## Feasibility
+
+Typed execution is viable for the current subset. In the annotated numeric loop, the interpreter goes from 12 instructions per iteration to 5, with no guard in the loop body. A wrong entry annotation falls back once and runs near generic speed. Recursive Fibonacci and the closure workload exercise the case where a guard can fail on every call. [The typed execution tests](crates/vela/tests/typed.rs) also check fallback at entry, during a loop, and partway through an expression.
+
+Local inference accounts for most of the observed gains. The numeric loop reached 6.17 ns with inference alone and 5.78 ns with annotations.
+
+The Rust host API and generated declarations give the current subset a concrete embedding use case. A general purpose runtime needs broader JavaScript semantics and a way to reclaim memory during long calls. Decide how hosts root values and how long handles remain valid before stabilizing the C ABI. The benchmark suite does not measure compatibility with real applications or demand for the product.
+
+I’d continue with one representative host application. Measure startup, throughput, and peak memory against QuickJS, and use the same workload to test how much annotations add beyond inference and runtime feedback.

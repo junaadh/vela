@@ -8,3 +8,10 @@ description = "Throughput benchmarks for Vela, with QuickJS (and node --jitless,
 [dependencies]
 vela = { path = "../vela" }
 rquickjs = "0.15"
+
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
+libc = "0.2"
+
+[[example]]
+name = "host_app"
+test = true

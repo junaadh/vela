@@ -1,5 +1,5 @@
-//! Phase C benchmark: Vela with no types, correct types and wrong types, against QuickJS
-//! (embedded through rquickjs) and, when `node` is on the PATH, V8's interpreter (`--jitless`).
+//! Vela with specialization disabled, with inference alone, and with correct or wrong
+//! annotations, against embedded QuickJS and V8's interpreter (`node --jitless`).
 //!
 //! ```sh
 //! cargo run --release -p vela-bench            # every workload
@@ -76,16 +76,23 @@ const WORKLOADS: &[Workload] = &[
 #[derive(Clone, Copy, PartialEq)]
 enum Config {
     Untyped,
+    Inferred,
     Typed,
     Wrong,
 }
 
 impl Config {
-    const ALL: [Config; 3] = [Config::Untyped, Config::Typed, Config::Wrong];
+    const ALL: [Config; 4] = [
+        Config::Untyped,
+        Config::Inferred,
+        Config::Typed,
+        Config::Wrong,
+    ];
 
     fn label(self) -> &'static str {
         match self {
             Config::Untyped => "no types",
+            Config::Inferred => "inferred",
             Config::Typed => "types",
             Config::Wrong => "wrong types",
         }
@@ -114,8 +121,8 @@ fn run_all(filter: Option<&str>, dir: &Path) -> Result<(), Error> {
     let mut counters = String::new();
     writeln!(
         times,
-        "{:<13} {:>10} {:>10} {:>12} {:>10} {:>13}",
-        "ns/iter", "no types", "types", "wrong types", "quickjs", "node jitless"
+        "{:<13} {:>10} {:>10} {:>10} {:>12} {:>10} {:>13}",
+        "ns/iter", "no types", "inferred", "types", "wrong types", "quickjs", "node jitless"
     )?;
     writeln!(
         counters,
@@ -168,11 +175,12 @@ fn run_all(filter: Option<&str>, dir: &Path) -> Result<(), Error> {
         let per = |m: &Measured| m.ns / workload.count as f64;
         writeln!(
             times,
-            "{:<13} {:>10.2} {:>10.2} {:>12.2} {:>10.2} {node}",
+            "{:<13} {:>10.2} {:>10.2} {:>10.2} {:>12.2} {:>10.2} {node}",
             workload.name,
             per(&vela[0]),
             per(&vela[1]),
             per(&vela[2]),
+            per(&vela[3]),
             per(&quickjs),
         )?;
     }
@@ -205,7 +213,11 @@ fn check(
 
 /// Writes the workload's files for `config` and returns the main file's path.
 fn write_files(workload: &Workload, config: Config, dir: &Path) -> Result<PathBuf, Error> {
-    let mut main = workload.main.to_string();
+    let mut main = if config == Config::Inferred {
+        strip_annotations(workload.main)
+    } else {
+        workload.main.to_owned()
+    };
     if config == Config::Wrong {
         for &(from, to) in workload.wrong {
             if !main.contains(from) {
@@ -276,14 +288,19 @@ fn strip(source: &str) -> String {
         if line.trim_start().starts_with("import ") {
             continue;
         }
-        let mut line = line.replacen("export ", "", 1);
-        for ty in ["number", "string", "boolean"] {
-            line = line.replace(&format!(": {ty}"), "");
-        }
+        let line = line.replacen("export ", "", 1);
         out.push_str(&line);
         out.push('\n');
     }
-    out
+    strip_annotations(&out)
+}
+
+// The benchmark fixtures only use these three primitive annotation spellings.
+fn strip_annotations(source: &str) -> String {
+    source
+        .replace(": number", "")
+        .replace(": string", "")
+        .replace(": boolean", "")
 }
 
 fn run_quickjs(workload: &Workload) -> Result<Measured, Error> {
