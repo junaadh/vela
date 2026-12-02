@@ -210,7 +210,7 @@ pub(crate) enum Insn {
 impl Insn {
     /// The variant's number : the first byte of the instruction
     #[inline(always)]
-    pub(crate) fn tag(&self) -> u8 {
+    pub(crate) const fn tag(&self) -> u8 {
         // SAFETY: `#[repr(u8)]` puts the discriminant in the first byte of every `Insn`
         unsafe { *(self as *const Insn as *const u8) }
     }

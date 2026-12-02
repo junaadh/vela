@@ -11,6 +11,8 @@
 //! warmed-up VM runs numeric and closure code without allocating.
 
 mod load;
+#[cfg(feature = "threaded")]
+mod threaded;
 mod value;
 
 use std::collections::HashMap;
@@ -317,9 +319,17 @@ impl Vm {
         }
         let result = if self.counting {
             self.stats = Stats::default();
-            self.run::<true>(program, func, host, limits)?
+            self.run::<_, true>(program, func, host, limits)?
         } else {
-            self.run::<false>(program, func, host, limits)?
+            #[cfg(feature = "threaded")]
+            {
+                threaded::run_threaded(self, program, func, host, limits)?
+            }
+
+            #[cfg(not(feature = "threaded"))]
+            {
+                self.run::<_, false>(program, func, host, limits)?
+            }
         };
         Ok(self.export(program, result))
     }
@@ -401,15 +411,15 @@ impl Vm {
         Ok((new_base, new_top, info.entry as usize))
     }
 
-    fn run<const COUNT: bool>(
+    fn run<H: Host + ?Sized, const COUNT: bool>(
         &mut self,
         program: &Program,
         func: u32,
-        host: &impl Host,
+        host: &H,
         limits: Limits,
     ) -> Result<Val, RunError> {
         let info = &program.funcs[func as usize];
-        self.run_from::<COUNT>(
+        self.run_from::<_, COUNT>(
             program,
             host,
             limits,
@@ -422,10 +432,10 @@ impl Vm {
 
     #[inline(always)]
     #[allow(clippy::too_many_arguments)]
-    fn run_from<const COUNT: bool>(
+    fn run_from<H: Host + ?Sized, const COUNT: bool>(
         &mut self,
         program: &Program,
-        host: &impl Host,
+        host: &H,
         limits: Limits,
         mut pc: usize,
         mut base: usize,
