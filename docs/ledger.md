@@ -179,6 +179,48 @@ The fallback is what makes specialization safe to try. Without it, a compiler ca
 - use a Swiss-style table only for dictionary-like objects;
 - keep the index-based `Val`.
 
+## 12. Interpreter dispatch and instruction encoding
+
+**Why it matters:** an interpreter spends much of its time between instructions: finding the next handler, decoding its operands, and recovering from mispredicted indirect branches. The literature agrees on several points, though no single paper measures every option.
+
+**What the evidence supports:**
+- **Fixed-width instructions, each decoded in its own handler.**
+  - Compressed or variable-length encodings save 40–60% of the space but cost about 9% in speed ([Huffman-compressed bytecode](https://www.researchgate.net/publication/2910081_Generation_of_Fast_Interpreters_for_Huffman_Compressed_Bytecode)).
+  - The opposite trade pays: threaded code uses about 4× the memory of plain bytecode, but costs about 3 machine instructions per dispatch instead of 7 ([When are Bytecodes Faster than Direct Execution?](https://www.researchgate.net/publication/2749121_When_are_Bytecodes_Faster_than_Direct_Execution)).
+- **There is a size sweet spot, and it was found by measuring.**
+  - wasmi, a Rust interpreter, got faster when its instructions shrank from 16 to 8 bytes. It tried 4 bytes and went back: "8 bytes per instruction word was the sweetspot" ([changelog](https://www.github.com/wasmi-labs/wasmi/blob/master/CHANGELOG.md)).
+  - Its later move from a stack machine to a register machine made it 80–100% faster, with about 30% slower compilation ([v0.32](https://wasmi-labs.github.io/blog/posts/wasmi-v0.32)).
+- **Fewer instructions beat smaller instructions.** Register-machine code is larger than stack-machine code, but runs 1.48× faster with `switch` dispatch and 1.15× faster with inline-threaded dispatch ([Virtual Machine Showdown](https://mural.maynoothuniversity.ie/10185/1/KC-Virtual-2008.pdf)). Fused instructions, like Vela's compare-and-branch, work the same way.
+- **Encoding matters less than dispatch and handler quality.**
+  - An in-place WebAssembly interpreter, which runs the original bytes with a constant-time lookup table, matches interpreters that rewrite the code ([Titzer, OOPSLA 2022](https://arxiv.org/abs/2205.01183)).
+  - Deegen generates its handlers from a description of each instruction's semantics. With register pinning, a register dedicated to type tags, and specialized instructions (quickening), its interpreter is 31% faster than LuaJIT's ([Deegen](https://arxiv.org/abs/2411.11469)).
+- **Threaded dispatch helps, by an amount that depends on the hardware.**
+  - Context threading claims to remove about 95% of dispatch mispredictions and 30–40% of execution time against plain bytecode, but only about 5% against subroutine threading ([slides](https://cdp-workshop.github.io/CDP/previous/CDP05/slides/CDP05-berndl.pdf), [Zaleski](https://www.eecg.utoronto.ca/~stumm/Theses/Zaleski-PhD08.pdf)).
+  - Modern x86 branch predictors handle one central `switch` well. ARM predictors were weaker, so threading helps more there ([Don't Trust Folklore](https://researchr.org/publication/RohouSS15), [discussion](https://www.python.org/pipermail/python-dev/2015-August/141183.html)).
+  - A tail-call-threaded interpreter in Rust measured about 1.3× faster than its `match` loop on an Apple M5, and about 2× on an M2.
+- **Dispatch mispredictions come from predictor capacity, not history length.** Zheng and Sasaki ([IEEE CAL 2026](https://arxiv.org/abs/2609.34263)) report on CPython 3.13, Intel Raptor Cove:
+  - dispatch branches cause 80.9% of indirect mispredictions;
+  - indirect-branch misprediction rates are 15–25× SPEC's;
+  - quadrupling the indirect predictor (ITTAGE) gives 5.1% more instructions per cycle, and adding entries alone gets all of it.
+
+  Their proposed hardware (a `BR.DISP` instruction plus a 1.3 KB engine that reads bytecode ahead) gives +3.2% IPC in simulation. It exists in no shipping CPU, and the paper has no numbers for software-only techniques. The lesson that transfers: handlers and dispatch sites compete for limited predictor capacity, so measure mispredictions on the target CPU instead of assuming.
+- **Measure against an honest baseline.** CPython 3.14's tail-call interpreter was announced as 9–15% faster. The real gain was about 3–5%, because a Clang 19 bug had slowed the baseline ([Ken Jin](https://fidget-spinner.github.io/posts/apology-tail-call.html), [Nelson Elhage](https://blog.nelhage.com/post/cpython-tail-call/)).
+
+**In Vela today:**
+- `Insn` is a 16-byte, fixed-width enum, decoded once at load time. Its fields sit at fixed offsets, so it is already "fixed width, decoded in the handler".
+- Dispatch is one Rust `match` loop.
+- Compare-and-branch is fused into one instruction.
+
+**Do:**
+1. **Threaded handlers via tail calls (`become`, nightly).** Keep the `match` loop as the stable reference, and run every test on both.
+   - Keep the interpreter's state in arguments.
+   - Decode operands inside each handler.
+   - Keep calls off the fast paths; faults, frame growth and the step limit go to cold handlers.
+   - Keep bounds checks as compare-and-trap: they are well predicted and cheap, and they keep malformed IR from causing undefined behaviour.
+2. **Then 16 against 8 bytes, as its own measured step.** Getting to 8 bytes means `u16` slot numbers and a constant pool for `Num`'s `f64`.
+3. **Keep fusing common instruction pairs.**
+4. **Measure honestly:** the same pinned compiler for both interpreters, runs interleaved, and branch-miss counters where the platform exposes them.
+
 ---
 
 ## What does not transfer, and why
@@ -202,9 +244,12 @@ The fallback is what makes specialization safe to try. Without it, a compiler ca
 | 6 | Host memory policy (limit, then collection) | §9 | bounded memory for long calls | medium |
 | 7 | Inline small strings | §3 | fewer arena writes for short strings | large |
 | 8 | Cached verified bytecode | §10 | faster startup | medium |
+| 9 | Tail-call threaded handlers (nightly feature), `match` loop kept as the reference | §12 | dispatch cost; measured against the `match` loop | large |
+| 10 | 8-byte instructions: `u16` slots, constant pool | §12 | cache footprint; wasmi's sweet spot | medium |
 
 ## Sources
 
 - **Roc:** [fast](https://www.roc-lang.org/fast), [friendly](https://www.roc-lang.org/friendly), [functional](https://www.roc-lang.org/functional), [Feldman, "How Our Rust-to-Zig Rewrite is Going"](https://rtfeldman.com/rust-to-zig), [Perceus](https://microsoft.com/en-us/research/uploads/prod/2020/11/perceus-tr-v4.pdf), [Reference Counting with Reuse in Roc (Utrecht)](https://studenttheses.uu.nl/handle/20.500.12932/44634).
 - **Go:** [GC guide](https://go.dev/doc/gc-guide), [Green Tea GC](https://go.dev/blog/greenteagc), [Go 1.26 notes](https://go.dev/doc/go1.26), [Go 1.17 notes](https://go.dev/doc/go1.17), [PGO](https://go.dev/blog/pgo-preview), [PGO devirtualization issue](https://github.com/golang/go/issues/62463), [Uber on PGO](https://www.uber.com/us/en/blog/automating-efficiency-of-go-programs-with-pgo), [Swiss Tables](https://go.dev/blog/swisstable), [Datadog on Swiss Tables](https://www.datadoghq.com/blog/engineering/go-swiss-tables), [Go FAQ](https://stuff.mit.edu/afs/sipb/project/golang/arch/go1.2.1-linux-amd64/doc/go_faq.html), [Pike on compile speed](https://groups.google.com/g/golang-dev/c/iDn0FORlAow/m/Qq0wWqFMFwAJ).
+- **Interpreters:** [Huffman-compressed bytecode](https://www.researchgate.net/publication/2910081_Generation_of_Fast_Interpreters_for_Huffman_Compressed_Bytecode), [When are Bytecodes Faster than Direct Execution?](https://www.researchgate.net/publication/2749121_When_are_Bytecodes_Faster_than_Direct_Execution), [wasmi changelog](https://www.github.com/wasmi-labs/wasmi/blob/master/CHANGELOG.md), [wasmi v0.32](https://wasmi-labs.github.io/blog/posts/wasmi-v0.32), [Virtual Machine Showdown](https://mural.maynoothuniversity.ie/10185/1/KC-Virtual-2008.pdf), [In-place Wasm interpreter](https://arxiv.org/abs/2205.01183), [Deegen](https://arxiv.org/abs/2411.11469), [Context threading](https://cdp-workshop.github.io/CDP/previous/CDP05/slides/CDP05-berndl.pdf), [Zaleski thesis](https://www.eecg.utoronto.ca/~stumm/Theses/Zaleski-PhD08.pdf), [Don't Trust Folklore](https://researchr.org/publication/RohouSS15), [Zheng and Sasaki, indirect branch prediction co-design](https://arxiv.org/abs/2609.34263), [CPython tail-call correction](https://fidget-spinner.github.io/posts/apology-tail-call.html), [Elhage on CPython tail calls](https://blog.nelhage.com/post/cpython-tail-call/).
 - **Swift:** [Optimization tips](https://github.com/swiftlang/swift/blob/main/docs/OptimizationTips.rst), [Implementing Swift Generics](https://llvm.org/devmtg/2017-10/slides/Pestov-McCall-ImplementingGenerics.pdf), [generics runtime representation](https://sources.debian.org/src/swiftlang/6.0.3-2/swift/docs/Generics/chapters/runtime-representation.tex), [swift_getGenericMetadata cost](https://forums.swift.org/t/what-is-swift-getgenericmetadata/27946), [UTF-8 String](https://swift.org/blog/utf8-string/), [String's ABI and UTF-8](https://forums.swift.org/t/string-s-abi-and-utf-8/17676), [WWDC25 session 312](https://developer.apple.com/videos/play/wwdc2025/312/), [InlineArray](https://developer.apple.com/documentation/swift/inlinearray), [~Copyable discussion](https://forums.swift.org/t/what-is-copyable-for/84437/20).
