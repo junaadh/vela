@@ -48,6 +48,7 @@ macro_rules! handlers {
 handlers! {
     Insn::Num { dst: 0, value: 0.0 } => op_num,
     Insn::Move { dst: 0, src: 0 } => op_move,
+    Insn::Add { dst: 0, a: 0, b: 0 } => op_add,
     Insn::AddNum { dst: 0, a: 0, b: 0 } => op_add_num,
     Insn::SubNum { dst: 0, a: 0, b: 0 } => op_sub_num,
     Insn::MulNum { dst: 0, a: 0, b: 0 } => op_mul_num,
@@ -100,6 +101,24 @@ fn out_of_frame(cx: &mut Cx<'_>) {
 #[cold]
 fn out_of_steps(cx: &mut Cx<'_>) {
     cx.outcome = Some(Err(RunError::StepLimit));
+}
+
+/// `a + b` when they are not both numbers: string concatenation if either is a
+/// string, otherwise both converted to numbers (`true + 1`, `null + 1`).
+/// Out of line, so `op_add` stays small for the number case. Not `#[cold]`: in
+/// string-heavy code this is the hot path, but its copying costs far more than the call.
+#[inline(never)]
+fn add_slow(cx: &mut Cx<'_>, a: Val, b: Val) -> Result<Val, RunError> {
+    let pool = &cx.program.pool[..];
+    let heap = &mut cx.vm.heap;
+    match (a, b) {
+        (Val::Str(_), _) | (_, Val::Str(_)) => heap.concat(pool, a, b),
+        _ => {
+            let x = crate::value::to_number(pool, &heap.strings, a)?;
+            let y = crate::value::to_number(pool, &heap.strings, b)?;
+            Ok(Val::Num(x + y))
+        }
+    }
 }
 
 /// The current frame's registers, taken fresh from `vm.regs`. Needed whenever the
@@ -169,6 +188,43 @@ num_binary!(op_sub_num, SubNum, |x, y| Val::Num(x - y));
 num_binary!(op_mul_num, MulNum, |x, y| Val::Num(x * y));
 num_binary!(op_div_num, DivNum, |x, y| Val::Num(x / y));
 num_binary!(op_less_num, LessNum, |x, y| Val::Bool(x < y));
+
+/// JavaScript `+` on any two values. Two numbers are added inline; everything else
+/// goes to `add_slow`.
+extern "rust-preserve-none" fn op_add(
+    code: &[Insn],
+    pc: usize,
+    regs: *mut Val,
+    len: usize,
+    cx: &mut Cx<'_>,
+) {
+    let Insn::Add { dst, a, b } = code[pc] else {
+        unreachable!("TABLE sent a non-Add here")
+    };
+    let (dst, a, b) = (dst as usize, a as usize, b as usize);
+    if dst >= len || a >= len || b >= len {
+        return out_of_frame(cx);
+    }
+
+    // SAFETY: `regs` points at a frame of `len` registers; a, b < len was checked above.
+    let (x, y) = unsafe { (*regs.add(a), *regs.add(b)) };
+
+    let result = match (x, y) {
+        (Val::Num(x), Val::Num(y)) => Val::Num(x + y),
+        _ => match add_slow(cx, x, y) {
+            Ok(value) => value,
+            Err(error) => {
+                cx.outcome = Some(Err(error));
+                return;
+            }
+        },
+    };
+
+    // SAFETY: as above, dst < len. `add_slow` touches `vm.heap`, never `vm.regs`,
+    // so `regs` still points at this frame.
+    unsafe { *regs.add(dst) = result };
+    next!(code, pc + 1, regs, len, cx)
+}
 
 extern "rust-preserve-none" fn fallback(
     code: &[Insn],
