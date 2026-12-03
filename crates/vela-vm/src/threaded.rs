@@ -353,8 +353,28 @@ handler! {
 }
 
 handlers! {
+    Undef { dst } => fn op_undef(code, pc, cx) {
+        w!(dst, Val::Undefined);
+        next!(pc + 1)
+    }
+    Null { dst } => fn op_null(code, pc, cx) {
+        w!(dst, Val::Null);
+        next!(pc + 1)
+    }
+    Bool { dst, value } => fn op_bool(code, pc, cx) {
+        w!(dst, Val::Bool(value));
+        next!(pc + 1)
+    }
     Num { dst, value } => fn op_num(code, pc, cx) {
         w!(dst, Val::Num(value));
+        next!(pc + 1)
+    }
+    Str { dst, value } => fn op_str(code, pc, cx) {
+        w!(dst, Val::Str(value));
+        next!(pc + 1)
+    }
+    Fn { dst, func } => fn op_fn(code, pc, cx) {
+        w!(dst, Val::Fn(func));
         next!(pc + 1)
     }
 
@@ -452,6 +472,55 @@ handlers! {
         next!(pc + 1)
     }
 
+    Call { dst, func, args } => fn op_call(code, pc, cx) {
+        // Recursion has to run out of steps the way a loop does.
+        spend!();
+        // Push the callee's frame. `pc + 1` is where its `return` comes back to.
+        let entered = cx.vm.enter(
+            cx.program, func, None, args, cx.base, cx.top, pc + 1, dst, &cx.limits,
+        );
+        let (base, top, entry) = match entered {
+            Ok(callee) => callee,
+            Err(error) => fail!(error),
+        };
+        // Switch to the callee's frame, from scratch: `enter` may have moved `vm.regs`.
+        cx.base = base;
+        cx.top = top;
+        refresh!();
+        next!(entry)
+    }
+
+    CallValue {
+        dst,
+        callee,
+        args,
+    } => fn op_call_value(code, pc, cx) {
+        check!(callee);
+        let (func, captures) = match r!(callee) {
+            Val::Fn(func) => (func, None),
+            Val::Closure(index) => {
+                let rec = cx.vm.heap.closures[index as usize];
+                (rec.func, Some(rec))
+            },
+            _ => fail!(RunError::InvalidOperation("value is not a function")),
+        };
+
+        spend!();
+        let entered = cx.vm.enter(
+            cx.program, func, captures, args, cx.base, cx.top, pc + 1, dst, &cx.limits
+        );
+
+        let (base, top, entry) = match entered {
+            Ok(callee) => callee,
+            Err(error) => fail!(error)
+        };
+
+        cx.base = base;
+        cx.top = top;
+        refresh!();
+        next!(entry);
+    }
+
     JumpIfNotLess { a, b, target } => fn op_jnl(code, pc, cx) {
         check!(a, b);
         let less = match (r!(a), r!(b)) {
@@ -496,24 +565,6 @@ handlers! {
                 | (Val::Bool(_), Type::Boolean)
         );
         jump!(if matched { on_match } else { on_other })
-    }
-
-    Call { dst, func, args } => fn op_call(code, pc, cx) {
-        // Recursion has to run out of steps the way a loop does.
-        spend!();
-        // Push the callee's frame. `pc + 1` is where its `return` comes back to.
-        let entered = cx.vm.enter(
-            cx.program, func, None, args, cx.base, cx.top, pc + 1, dst, &cx.limits,
-        );
-        let (base, top, entry) = match entered {
-            Ok(callee) => callee,
-            Err(error) => fail!(error),
-        };
-        // Switch to the callee's frame, from scratch: `enter` may have moved `vm.regs`.
-        cx.base = base;
-        cx.top = top;
-        refresh!();
-        next!(entry)
     }
 
     Return { src } => fn op_return(code, pc, cx) {
