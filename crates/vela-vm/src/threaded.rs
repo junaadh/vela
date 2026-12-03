@@ -3,7 +3,11 @@
 
 use vela_ir::Type;
 
-use crate::{Exit, Host, Limits, Program, RunError, Vm, load::Insn, value::Val};
+use crate::{
+    Exit, Host, Limits, Program, RunError, Vm,
+    load::Insn,
+    value::{Str, Val},
+};
 
 pub(crate) type Handler = for<'c, 'x, 'a> extern "rust-preserve-none" fn(
     &'c [Insn],     // code,
@@ -26,39 +30,6 @@ pub(crate) struct Cx<'a> {
     pub steps: u64,
     /// Set by whichever handler ends the run: a final `Return`, or an error.
     pub outcome: Option<Result<Val, RunError>>,
-}
-
-/// Each handler, listed once. Builds `TABLE` (who runs each tag) and `THREADED` (which
-/// tags have a real handler, so the `match` loop knows when to hand control back).
-macro_rules! handlers {
-    ($($insn:expr => $handler:ident),* $(,)?) => {
-        static TABLE: [Handler; 256] = {
-            let mut table = [fallback as Handler; 256];
-            $( table[$insn.tag() as usize] = $handler; )*
-            table
-        };
-        pub(crate) static THREADED: [bool; 256] = {
-            let mut threaded = [false; 256];
-            $( threaded[$insn.tag() as usize] = true; )*
-            threaded
-        };
-    };
-}
-
-handlers! {
-    Insn::Num { dst: 0, value: 0.0 } => op_num,
-    Insn::Move { dst: 0, src: 0 } => op_move,
-    Insn::Add { dst: 0, a: 0, b: 0 } => op_add,
-    Insn::AddNum { dst: 0, a: 0, b: 0 } => op_add_num,
-    Insn::SubNum { dst: 0, a: 0, b: 0 } => op_sub_num,
-    Insn::MulNum { dst: 0, a: 0, b: 0 } => op_mul_num,
-    Insn::DivNum { dst: 0, a: 0, b: 0 } => op_div_num,
-    Insn::LessNum { dst: 0, a: 0, b: 0 } => op_less_num,
-    Insn::Call { dst: 0, func: 0, args: 0 } => op_call,
-    Insn::Jump { target: 0 } => op_jump,
-    Insn::JumpIfNotLessNum { a: 0, b: 0, target: 0 } => op_jnl_num,
-    Insn::GuardOne { ty: Type::Value, val: 0, on_match: 0, on_other: 0 } => op_guard_one,
-    Insn::Return { src: 0 } => op_return,
 }
 
 #[inline(always)]
@@ -241,28 +212,81 @@ macro_rules! handler {
     };
 }
 
-/// A handler for `dst = f(a, b)` on two numbers.
-macro_rules! num_binary {
-    ($name:ident, $variant:ident, |$x:ident, $y:ident| $result:expr) => {
-        handler! {
-            fn $name(code, pc, cx) {
-                decode!(Insn::$variant { dst, a, b });
-                check!(dst, a, b);
-                let (Val::Num($x), Val::Num($y)) = (r!(a), r!(b)) else {
-                    fail!(crate::type_violation())
-                };
-                w!(dst, $result);
-                next!(pc + 1)
+/// Every handler, each written once: `Variant { fields } => fn name(code, pc, cx) { body }`.
+///
+/// Defines each handler with `handler!`, with its operands already decoded into `fields`,
+/// and builds `TABLE` (who runs each tag) and `THREADED` (which tags have a handler, so the
+/// `match` loop knows when to hand control back) from the same list, so the two can't
+/// disagree. The fields must be all of the variant's fields: they are the decode pattern,
+/// and they build the example value `TABLE` takes each tag from.
+///
+/// One invocation holds them all because `macro_rules!` keeps nothing between calls:
+/// the only way to build one table from many handlers is to see them all at once.
+macro_rules! handlers {
+    ($(
+        $(#[$attr:meta])*
+        $variant:ident { $($field:ident),* $(,)? }
+            => fn $name:ident($code:ident, $pc:ident, $cx:ident) $body:block
+    )*) => {
+        $(
+            handler! {
+                $(#[$attr])*
+                fn $name($code, $pc, $cx) {
+                    decode!(Insn::$variant { $($field),* });
+                    $body
+                }
             }
-        }
+        )*
+
+        static TABLE: [Handler; 256] = {
+            let mut table = [fallback as Handler; 256];
+            $( table[Insn::$variant { $($field: zero()),* }.tag() as usize] = $name; )*
+            table
+        };
+
+        pub(crate) static THREADED: [bool; 256] = {
+            let mut threaded = [false; 256];
+            $( threaded[Insn::$variant { $($field: zero()),* }.tag() as usize] = true; )*
+            threaded
+        };
     };
 }
 
-num_binary!(op_add_num, AddNum, |x, y| Val::Num(x + y));
-num_binary!(op_sub_num, SubNum, |x, y| Val::Num(x - y));
-num_binary!(op_mul_num, MulNum, |x, y| Val::Num(x * y));
-num_binary!(op_div_num, DivNum, |x, y| Val::Num(x / y));
-num_binary!(op_less_num, LessNum, |x, y| Val::Bool(x < y));
+/// A placeholder for any operand type: `TABLE` builds an example of each variant just to
+/// read its tag, and the operand values don't matter.
+trait Zero {
+    const ZERO: Self;
+}
+impl Zero for u32 {
+    const ZERO: Self = 0;
+}
+impl Zero for f64 {
+    const ZERO: Self = 0.0;
+}
+impl Zero for bool {
+    const ZERO: Self = false;
+}
+impl Zero for Type {
+    const ZERO: Self = Type::Value;
+}
+impl Zero for Str {
+    const ZERO: Self = Str { start: 0, len: 0 };
+}
+const fn zero<T: Zero>() -> T {
+    T::ZERO
+}
+
+/// The body of a `dst = f(a, b)` handler on two numbers.
+macro_rules! num_binary {
+    ($pc:ident, $dst:ident, $a:ident, $b:ident, |$x:ident, $y:ident| $result:expr) => {{
+        check!($dst, $a, $b);
+        let (Val::Num($x), Val::Num($y)) = (r!($a), r!($b)) else {
+            fail!(crate::type_violation())
+        };
+        w!($dst, $result);
+        next!($pc + 1)
+    }};
+}
 
 handler! {
     /// Runs instructions without a handler in the `match` loop, until it reaches one
@@ -285,28 +309,21 @@ handler! {
     }
 }
 
-handler! {
-    fn op_num(code, pc, cx) {
-        decode!(Insn::Num { dst, value });
+handlers! {
+    Num { dst, value } => fn op_num(code, pc, cx) {
         w!(dst, Val::Num(value));
         next!(pc + 1)
     }
-}
 
-handler! {
-    fn op_move(code, pc, cx) {
-        decode!(Insn::Move { dst, src });
+    Move { dst, src } => fn op_move(code, pc, cx) {
         check!(dst, src);
         w!(dst, r!(src));
         next!(pc + 1)
     }
-}
 
-handler! {
     /// JavaScript `+` on any two values. Two numbers are added inline; everything else
     /// goes to `add_slow`.
-    fn op_add(code, pc, cx) {
-        decode!(Insn::Add { dst, a, b });
+    Add { dst, a, b } => fn op_add(code, pc, cx) {
         check!(dst, a, b);
         let result = match (r!(a), r!(b)) {
             (Val::Num(x), Val::Num(y)) => Val::Num(x + y),
@@ -319,11 +336,59 @@ handler! {
         w!(dst, result);
         next!(pc + 1)
     }
-}
 
-handler! {
-    fn op_jnl_num(code, pc, cx) {
-        decode!(Insn::JumpIfNotLessNum { a, b, target });
+    AddNum { dst, a, b } => fn op_add_num(code, pc, cx) {
+        num_binary!(pc, dst, a, b, |x, y| Val::Num(x + y))
+    }
+    SubNum { dst, a, b } => fn op_sub_num(code, pc, cx) {
+        num_binary!(pc, dst, a, b, |x, y| Val::Num(x - y))
+    }
+    MulNum { dst, a, b } => fn op_mul_num(code, pc, cx) {
+        num_binary!(pc, dst, a, b, |x, y| Val::Num(x * y))
+    }
+    DivNum { dst, a, b } => fn op_div_num(code, pc, cx) {
+        num_binary!(pc, dst, a, b, |x, y| Val::Num(x / y))
+    }
+    LessNum { dst, a, b } => fn op_less_num(code, pc, cx) {
+        num_binary!(pc, dst, a, b, |x, y| Val::Bool(x < y))
+    }
+
+    Clear { slot } => fn op_clear(code, pc, cx) {
+        w!(slot, Val::Uninit);
+        next!(pc + 1)
+    }
+
+    InitLocal { slot, src } => fn op_init_local(code, pc, cx) {
+        check!(src, slot);
+        let value = r!(slot);
+        if !matches!(value, Val::Uninit) {
+            fail!(RunError::InvalidOperation("invalid initialization or assignment to a local"))
+        }
+        w!(slot, r!(src));
+        next!(pc + 1)
+    }
+
+    GetLocal { dst, slot } => fn op_get_local(code, pc, cx) {
+        check!(dst, slot);
+        let value = r!(slot);
+        if matches!(value, Val::Uninit) {
+            fail!(RunError::InvalidOperation("local variable read before initialization"));
+        }
+        w!(dst, value);
+        next!(pc + 1)
+    }
+
+    SetLocal { slot, src } => fn op_set_local(code, pc, cx) {
+        check!(src, slot);
+        let value = r!(slot);
+        if matches!(value, Val::Uninit) {
+            fail!(RunError::InvalidOperation("invalid initialization or assignment to a local"))
+        }
+        w!(slot, r!(src));
+        next!(pc + 1)
+    }
+
+    JumpIfNotLessNum { a, b, target } => fn op_jnl_num(code, pc, cx) {
         check!(a, b);
         let (Val::Num(x), Val::Num(y)) = (r!(a), r!(b)) else {
             fail!(crate::type_violation())
@@ -335,18 +400,12 @@ handler! {
             next!(pc + 1)
         }
     }
-}
 
-handler! {
-    fn op_jump(code, pc, cx) {
-        decode!(Insn::Jump { target });
+    Jump { target } => fn op_jump(code, pc, cx) {
         jump!(target)
     }
-}
 
-handler! {
-    fn op_guard_one(code, pc, cx) {
-        decode!(Insn::GuardOne { ty, val, on_match, on_other });
+    GuardOne { ty, val, on_match, on_other } => fn op_guard_one(code, pc, cx) {
         let matched = matches!(
             (r!(val), ty),
             (_, Type::Value)
@@ -356,11 +415,8 @@ handler! {
         );
         jump!(if matched { on_match } else { on_other })
     }
-}
 
-handler! {
-    fn op_call(code, pc, cx) {
-        decode!(Insn::Call { dst, func, args });
+    Call { dst, func, args } => fn op_call(code, pc, cx) {
         // Recursion has to run out of steps the way a loop does.
         spend!();
         // Push the callee's frame. `pc + 1` is where its `return` comes back to.
@@ -377,11 +433,8 @@ handler! {
         refresh!();
         next!(entry)
     }
-}
 
-handler! {
-    fn op_return(code, pc, cx) {
-        decode!(Insn::Return { src });
+    Return { src } => fn op_return(code, pc, cx) {
         let value = r!(src);
         let Some(caller) = cx.vm.frames.pop() else {
             // The outermost function returned: the run is over.
