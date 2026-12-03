@@ -6,7 +6,7 @@ use vela_ir::Type;
 use crate::{
     Exit, Host, Limits, Program, RunError, Vm,
     load::Insn,
-    value::{Str, Val, slice},
+    value::{ClosureRec, Str, Val, slice},
 };
 
 pub(crate) type Handler = for<'c, 'x, 'a> extern "rust-preserve-none" fn(
@@ -559,6 +559,24 @@ handlers! {
             fail!(RunError::InvalidOperation("local variable read before initialization"));
         }
         w!(dst, value);
+        next!(pc + 1)
+    }
+
+    /// `caps` points into `program.operands`: a count, then that many slots, each
+    /// holding the cell the closure captures.
+    Closure { dst, func, caps } => fn op_closure(code, pc, cx) {
+        // Copied out so the borrow of `operands` doesn't hold on to `cx`.
+        let program = cx.program;
+        let ops = &program.operands[..];
+        let len = ops[caps as usize];
+        let caps_start = heap!().captured.len() as u32;
+        for &slot in &ops[caps as usize + 1..][..len as usize] {
+            let cell = cell!(slot);
+            heap!().captured.push(cell as u32);
+        }
+        let index = heap!().closures.len() as u32;
+        heap!().closures.push(ClosureRec { func, caps_start, caps_len: len });
+        w!(dst, Val::Closure(index));
         next!(pc + 1)
     }
 

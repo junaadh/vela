@@ -117,3 +117,10 @@ fn branch_loops_on_a_generic_condition() {
     let source = "function f(n) { let k = 0; while (n) { n = n - 1; k = k + 2; } return k; } f(5);";
     assert_eq!(number(source), 10.0);
 }
+
+#[test]
+fn closures_share_the_cells_they_capture() {
+    // `add` captures two cells, `bump` one of the same: bump's writes show in add.
+    let source = "function f() { let a = 1; let b = 10; const add = () => a + b; const bump = () => { a = a + 1; }; bump(); bump(); return add(); } f();";
+    assert_eq!(number(source), 13.0);
+}
