@@ -130,55 +130,130 @@ fn frame(cx: &mut Cx<'_>) -> (*mut Val, usize) {
     (regs, cx.top - cx.base)
 }
 
-/// Jump to the handler of the instruction at pc
-macro_rules! next {
-    ($code:expr, $pc:expr, $regs:expr, $len:expr, $cx:expr) => {{
-        let pc: usize = $pc;
-        let tag = $code[pc].tag();
-        become TABLE[tag as usize]($code, pc, $regs, $len, $cx)
-    }};
-}
-
-/// Continue at `target`. A backward jump spends one step.
-macro_rules! jump {
-    ($code:expr, $pc:expr, $target:expr, $regs:expr, $len:expr, $cx:expr) => {{
-        let target = $target as usize;
-        if target <= $pc {
-            match $cx.steps.checked_sub(1) {
-                Some(left) => $cx.steps = left,
-                None => return out_of_steps($cx),
+/// Defines a handler. The body names the code, the pc and the context
+/// (`fn op_x(code, pc, cx) { ... }`). The frame's registers stay hidden, and are
+/// reached only through these helpers:
+///
+/// - `decode!(Insn::X { .. })`: this instruction's operands; `TABLE` only sends X here.
+/// - `check!(a, b, ..)`: check several registers against the frame with one branch.
+///   `r!` and `w!` check again, but after `check!` the compiler can prove those checks
+///   redundant and removes them. Without it, each register gets its own compare and branch.
+/// - `r!(i)`: read register `i`, checked against the frame.
+/// - `w!(i, value)`: write register `i`, checked.
+/// - `next!(pc)`: continue at `pc`, in this frame.
+/// - `jump!(target)`: the same, spending a step when the jump goes backwards.
+/// - `spend!()`: spend one step, for calls and backward jumps.
+/// - `fail!(error)`: end the run with an error.
+/// - `refresh!()`: find the frame again from `cx.base` and `cx.top`, after a call or a
+///   return changed them, or `vm.regs` may have moved.
+///
+/// The check in `r!` and `w!` is what makes their `unsafe` sound: an index outside the
+/// frame ends the run instead of touching memory the frame doesn't own.
+///
+/// The `($)` dance passes a literal `$` into the second arm, as `$d`, so the helper
+/// macros defined inside can have metavariables of their own.
+macro_rules! handler {
+    ($(#[$attr:meta])* fn $name:ident($code:ident, $pc:ident, $cx:ident) $body:block) => {
+        handler!(@ ($) [$(#[$attr])*] $name $code $pc $cx $body);
+    };
+    (@ ($d:tt) [$($attrs:tt)*] $name:ident $code:ident $pc:ident $cx:ident $body:block) => {
+        $($attrs)*
+        #[allow(unused_mut, unused_variables, unused_assignments, unused_macros)]
+        extern "rust-preserve-none" fn $name(
+            $code: &[Insn],
+            $pc: usize,
+            mut regs: *mut Val,
+            mut len: usize,
+            $cx: &mut Cx<'_>,
+        ) {
+            macro_rules! decode {
+                ($d($d pattern:tt)*) => {
+                    let $d($d pattern)* = $code[$pc] else {
+                        unreachable!(concat!("TABLE sent the wrong instruction to ", stringify!($name)))
+                    };
+                };
             }
+            macro_rules! check {
+                ($d($d i:expr),+) => {
+                    if false $d(| ($d i as usize >= len))+ {
+                        return out_of_frame($cx);
+                    }
+                };
+            }
+            macro_rules! r {
+                ($d i:expr) => {{
+                    let i = $d i as usize;
+                    if i >= len {
+                        return out_of_frame($cx);
+                    }
+                    // SAFETY: `regs` points at the `len` registers of the current frame, and i < len.
+                    unsafe { *regs.add(i) }
+                }};
+            }
+            macro_rules! w {
+                ($d i:expr, $d value:expr) => {{
+                    let i = $d i as usize;
+                    if i >= len {
+                        return out_of_frame($cx);
+                    }
+                    let value: Val = $d value;
+                    // SAFETY: as in `r!`.
+                    unsafe { *regs.add(i) = value }
+                }};
+            }
+            macro_rules! fail {
+                ($d error:expr) => {{
+                    $cx.outcome = Some(Err($d error));
+                    return;
+                }};
+            }
+            macro_rules! spend {
+                () => {
+                    match $cx.steps.checked_sub(1) {
+                        Some(left) => $cx.steps = left,
+                        None => return out_of_steps($cx),
+                    }
+                };
+            }
+            macro_rules! refresh {
+                () => {
+                    (regs, len) = frame($cx)
+                };
+            }
+            macro_rules! next {
+                ($d to:expr) => {{
+                    let to: usize = $d to;
+                    let tag = $code[to].tag();
+                    become TABLE[tag as usize]($code, to, regs, len, $cx)
+                }};
+            }
+            macro_rules! jump {
+                ($d target:expr) => {{
+                    let target = $d target as usize;
+                    if target <= $pc {
+                        spend!();
+                    }
+                    next!(target)
+                }};
+            }
+            $body
         }
-        next!($code, target, $regs, $len, $cx)
-    }};
+    };
 }
 
-/// A handler for `dst = f(a, b)` on two numbers: checks the three registers,
-/// reads two `Num`s, writes the result, continues with the next instruction.
+/// A handler for `dst = f(a, b)` on two numbers.
 macro_rules! num_binary {
     ($name:ident, $variant:ident, |$x:ident, $y:ident| $result:expr) => {
-        extern "rust-preserve-none" fn $name(
-            code: &[Insn],
-            pc: usize,
-            regs: *mut Val,
-            len: usize,
-            cx: &mut Cx<'_>,
-        ) {
-            let Insn::$variant { dst, a, b } = code[pc] else {
-                unreachable!("TABLE sent a non-{} here", stringify!($variant))
-            };
-            let (dst, a, b) = (dst as usize, a as usize, b as usize);
-            if dst >= len || a >= len || b >= len {
-                return out_of_frame(cx);
+        handler! {
+            fn $name(code, pc, cx) {
+                decode!(Insn::$variant { dst, a, b });
+                check!(dst, a, b);
+                let (Val::Num($x), Val::Num($y)) = (r!(a), r!(b)) else {
+                    fail!(crate::type_violation())
+                };
+                w!(dst, $result);
+                next!(pc + 1)
             }
-            // SAFETY: `regs` points at a frame of `len` registers; a, b < len was checked above.
-            let (Val::Num($x), Val::Num($y)) = (unsafe { (*regs.add(a), *regs.add(b)) }) else {
-                cx.outcome = Some(Err(crate::type_violation()));
-                return;
-            };
-            // SAFETY: as above, dst < len.
-            unsafe { *regs.add(dst) = $result };
-            next!(code, pc + 1, regs, len, cx)
         }
     };
 }
@@ -189,282 +264,135 @@ num_binary!(op_mul_num, MulNum, |x, y| Val::Num(x * y));
 num_binary!(op_div_num, DivNum, |x, y| Val::Num(x / y));
 num_binary!(op_less_num, LessNum, |x, y| Val::Bool(x < y));
 
-/// JavaScript `+` on any two values. Two numbers are added inline; everything else
-/// goes to `add_slow`.
-extern "rust-preserve-none" fn op_add(
-    code: &[Insn],
-    pc: usize,
-    regs: *mut Val,
-    len: usize,
-    cx: &mut Cx<'_>,
-) {
-    let Insn::Add { dst, a, b } = code[pc] else {
-        unreachable!("TABLE sent a non-Add here")
-    };
-    let (dst, a, b) = (dst as usize, a as usize, b as usize);
-    if dst >= len || a >= len || b >= len {
-        return out_of_frame(cx);
-    }
-
-    // SAFETY: `regs` points at a frame of `len` registers; a, b < len was checked above.
-    let (x, y) = unsafe { (*regs.add(a), *regs.add(b)) };
-
-    let result = match (x, y) {
-        (Val::Num(x), Val::Num(y)) => Val::Num(x + y),
-        _ => match add_slow(cx, x, y) {
-            Ok(value) => value,
-            Err(error) => {
-                cx.outcome = Some(Err(error));
-                return;
+handler! {
+    /// Runs instructions without a handler in the `match` loop, until it reaches one
+    /// that has a handler again.
+    fn fallback(code, pc, cx) {
+        let exit = cx.vm.run_from::<_, false, true>(
+            cx.program, cx.host, cx.limits, pc, cx.base, cx.top, cx.steps,
+        );
+        match exit {
+            Err(error) => fail!(error),
+            Ok(Exit::Return(value)) => cx.outcome = Some(Ok(value)),
+            Ok(Exit::Handback { pc, base, top, steps }) => {
+                cx.base = base;
+                cx.top = top;
+                cx.steps = steps;
+                refresh!();
+                next!(pc)
             }
-        },
-    };
-
-    // SAFETY: as above, dst < len. `add_slow` touches `vm.heap`, never `vm.regs`,
-    // so `regs` still points at this frame.
-    unsafe { *regs.add(dst) = result };
-    next!(code, pc + 1, regs, len, cx)
-}
-
-extern "rust-preserve-none" fn fallback(
-    code: &[Insn],
-    pc: usize,
-    _regs: *mut Val,
-    _lens: usize,
-    cx: &mut Cx<'_>,
-) {
-    let exit = cx.vm.run_from::<_, false, true>(
-        cx.program, cx.host, cx.limits, pc, cx.base, cx.top, cx.steps,
-    );
-
-    match exit {
-        Err(error) => cx.outcome = Some(Err(error)),
-        Ok(Exit::Return(value)) => cx.outcome = Some(Ok(value)),
-        Ok(Exit::Handback {
-            pc,
-            base,
-            top,
-            steps,
-        }) => {
-            cx.base = base;
-            cx.top = top;
-            cx.steps = steps;
-            let (regs, len) = frame(cx);
-            next!(code, pc, regs, len, cx)
         }
     }
 }
 
-extern "rust-preserve-none" fn op_jnl_num(
-    code: &[Insn],
-    pc: usize,
-    regs: *mut Val,
-    len: usize,
-    cx: &mut Cx<'_>,
-) {
-    let Insn::JumpIfNotLessNum { a, b, target } = code[pc] else {
-        unreachable!("TABLE sent a non-JumpIfNotLessNum here")
-    };
-    let (a, b) = (a as usize, b as usize);
-
-    if a >= len || b >= len {
-        return out_of_frame(cx);
-    }
-
-    // SAFETY: `regs` points at a frame of `len` registers inside `vm.regs`, and
-    // a, b < len was checked above
-    let (x, y) = unsafe { (*regs.add(a), *regs.add(b)) };
-
-    let (Val::Num(x), Val::Num(y)) = (x, y) else {
-        cx.outcome = Some(Err(crate::type_violation()));
-        return;
-    };
-
-    if x.partial_cmp(&y) != Some(std::cmp::Ordering::Less) {
-        jump!(code, pc, target, regs, len, cx)
-    } else {
-        next!(code, pc + 1, regs, len, cx)
+handler! {
+    fn op_num(code, pc, cx) {
+        decode!(Insn::Num { dst, value });
+        w!(dst, Val::Num(value));
+        next!(pc + 1)
     }
 }
 
-extern "rust-preserve-none" fn op_jump(
-    code: &[Insn],
-    pc: usize,
-    regs: *mut Val,
-    len: usize,
-    cx: &mut Cx<'_>,
-) {
-    let Insn::Jump { target } = code[pc] else {
-        unreachable!("TABLE sent a non-Jump here")
-    };
-    jump!(code, pc, target, regs, len, cx)
+handler! {
+    fn op_move(code, pc, cx) {
+        decode!(Insn::Move { dst, src });
+        check!(dst, src);
+        w!(dst, r!(src));
+        next!(pc + 1)
+    }
 }
 
-extern "rust-preserve-none" fn op_guard_one(
-    code: &[Insn],
-    pc: usize,
-    regs: *mut Val,
-    len: usize,
-    cx: &mut Cx<'_>,
-) {
-    let Insn::GuardOne {
-        ty,
-        val,
-        on_match,
-        on_other,
-    } = code[pc]
-    else {
-        unreachable!("TABLE sent a non-GuardOne here")
-    };
-
-    let (val, on_match, on_other) = (val as usize, on_match as usize, on_other as usize);
-    if val >= len {
-        return out_of_frame(cx);
+handler! {
+    /// JavaScript `+` on any two values. Two numbers are added inline; everything else
+    /// goes to `add_slow`.
+    fn op_add(code, pc, cx) {
+        decode!(Insn::Add { dst, a, b });
+        check!(dst, a, b);
+        let result = match (r!(a), r!(b)) {
+            (Val::Num(x), Val::Num(y)) => Val::Num(x + y),
+            (x, y) => match add_slow(cx, x, y) {
+                Ok(value) => value,
+                Err(error) => fail!(error),
+            },
+        };
+        // `add_slow` touches `vm.heap`, never `vm.regs`: the frame is where it was.
+        w!(dst, result);
+        next!(pc + 1)
     }
-
-    // SAFETY: `regs` points at a frame of `len` registers, and val < len was checked above
-    let v = unsafe { *regs.add(val) };
-
-    let matched = matches!(
-        (v, ty),
-        (_, Type::Value)
-            | (Val::Num(_), Type::Number)
-            | (Val::Str(_), Type::String)
-            | (Val::Bool(_), Type::Boolean)
-    );
-
-    jump!(
-        code,
-        pc,
-        if matched { on_match } else { on_other },
-        regs,
-        len,
-        cx
-    )
 }
 
-extern "rust-preserve-none" fn op_num(
-    code: &[Insn],
-    pc: usize,
-    regs: *mut Val,
-    len: usize,
-    cx: &mut Cx<'_>,
-) {
-    let Insn::Num { dst, value } = code[pc] else {
-        unreachable!("TABLE sent a non-Num here")
-    };
-
-    let dst = dst as usize;
-    if dst >= len {
-        return out_of_frame(cx);
+handler! {
+    fn op_jnl_num(code, pc, cx) {
+        decode!(Insn::JumpIfNotLessNum { a, b, target });
+        check!(a, b);
+        let (Val::Num(x), Val::Num(y)) = (r!(a), r!(b)) else {
+            fail!(crate::type_violation())
+        };
+        // NaN is never less, so it takes the jump, like the match loop.
+        if x.partial_cmp(&y) != Some(std::cmp::Ordering::Less) {
+            jump!(target)
+        } else {
+            next!(pc + 1)
+        }
     }
-
-    // SAFETY: `regs` points at a frame of `len` registers, and dst < len was checked above
-    unsafe { *regs.add(dst) = Val::Num(value) };
-
-    next!(code, pc + 1, regs, len, cx)
 }
 
-extern "rust-preserve-none" fn op_move(
-    code: &[Insn],
-    pc: usize,
-    regs: *mut Val,
-    len: usize,
-    cx: &mut Cx<'_>,
-) {
-    let Insn::Move { dst, src } = code[pc] else {
-        unreachable!("TABLE sent a non-Move here")
-    };
-
-    let (dst, src) = (dst as usize, src as usize);
-    if dst >= len || src >= len {
-        return out_of_frame(cx);
+handler! {
+    fn op_jump(code, pc, cx) {
+        decode!(Insn::Jump { target });
+        jump!(target)
     }
-
-    // SAFETY: `regs` points at a frame of `len` registers, and dst, src < len was checked above
-    unsafe { *regs.add(dst) = *regs.add(src) };
-
-    next!(code, pc + 1, regs, len, cx)
 }
 
-extern "rust-preserve-none" fn op_call(
-    code: &[Insn],
-    pc: usize,
-    _regs: *mut Val,
-    _len: usize,
-    cx: &mut Cx<'_>,
-) {
-    let Insn::Call { dst, func, args } = code[pc] else {
-        unreachable!("TABLE sent a non-Call here")
-    };
-
-    match cx.steps.checked_sub(1) {
-        Some(left) => cx.steps = left,
-        None => return out_of_steps(cx),
+handler! {
+    fn op_guard_one(code, pc, cx) {
+        decode!(Insn::GuardOne { ty, val, on_match, on_other });
+        let matched = matches!(
+            (r!(val), ty),
+            (_, Type::Value)
+                | (Val::Num(_), Type::Number)
+                | (Val::Str(_), Type::String)
+                | (Val::Bool(_), Type::Boolean)
+        );
+        jump!(if matched { on_match } else { on_other })
     }
+}
 
-    // 2. Push the callee's frame. `pc + 1` is where its `return` comes back to.
-    let entered = cx.vm.enter(
-        cx.program,
-        func,
-        None,
-        args,
-        cx.base,
-        cx.top,
-        pc + 1,
-        dst,
-        &cx.limits,
-    );
-    let (base, top, entry) = match entered {
-        Ok(frame) => frame,
-        Err(error) => {
-            cx.outcome = Some(Err(error));
+handler! {
+    fn op_call(code, pc, cx) {
+        decode!(Insn::Call { dst, func, args });
+        // Recursion has to run out of steps the way a loop does.
+        spend!();
+        // Push the callee's frame. `pc + 1` is where its `return` comes back to.
+        let entered = cx.vm.enter(
+            cx.program, func, None, args, cx.base, cx.top, pc + 1, dst, &cx.limits,
+        );
+        let (base, top, entry) = match entered {
+            Ok(callee) => callee,
+            Err(error) => fail!(error),
+        };
+        // Switch to the callee's frame, from scratch: `enter` may have moved `vm.regs`.
+        cx.base = base;
+        cx.top = top;
+        refresh!();
+        next!(entry)
+    }
+}
+
+handler! {
+    fn op_return(code, pc, cx) {
+        decode!(Insn::Return { src });
+        let value = r!(src);
+        let Some(caller) = cx.vm.frames.pop() else {
+            // The outermost function returned: the run is over.
+            cx.outcome = Some(Ok(value));
             return;
-        }
-    };
-
-    // 3. Switch to the callee's frame, from scratch: `enter` may have moved `vm.regs`.
-    cx.base = base;
-    cx.top = top;
-    let (regs, len) = frame(cx);
-    next!(code, entry, regs, len, cx)
-}
-
-extern "rust-preserve-none" fn op_return(
-    code: &[Insn],
-    pc: usize,
-    regs: *mut Val,
-    len: usize,
-    cx: &mut Cx<'_>,
-) {
-    let Insn::Return { src } = code[pc] else {
-        unreachable!("TABLE sent a non-Return here")
-    };
-
-    let src = src as usize;
-    if src >= len {
-        return out_of_frame(cx);
+        };
+        // Back to the caller's frame. `w!` checks `dst` against the caller's registers.
+        cx.base = caller.base as usize;
+        cx.top = caller.top as usize;
+        refresh!();
+        w!(caller.dst, value);
+        next!(caller.ret_pc as usize)
     }
-
-    // SAFETY: src < len was checked above.
-    let value = unsafe { *regs.add(src) };
-
-    let Some(caller) = cx.vm.frames.pop() else {
-        cx.outcome = Some(Ok(value));
-        return;
-    };
-
-    cx.base = caller.base as usize;
-    cx.top = caller.top as usize;
-    let (regs, len) = frame(cx);
-
-    let dst = caller.dst as usize;
-    if dst >= len {
-        return out_of_frame(cx);
-    }
-
-    // SAFETY: dst < len was checked just above.
-    unsafe { *regs.add(dst) = value };
-
-    next!(code, caller.ret_pc as usize, regs, len, cx)
 }
