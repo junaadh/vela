@@ -399,6 +399,40 @@ handlers! {
         w!(dst, result);
         next!(pc + 1)
     }
+    AddNum { dst, a, b } => fn op_add_num(code, pc, cx) {
+        num_binary!(pc, dst, a, b, |x, y| Val::Num(x + y))
+    }
+    AddStr { dst, a, b } => fn op_add_str(code, pc, cx) {
+        check!(dst, a, b);
+        let pool = &cx.program.pool[..];
+        let value = match cx.vm.heap.concat(pool, r!(a), r!(b)) {
+            Ok(value) => value,
+            Err(error) => fail!(error),
+        };
+        w!(dst, value);
+        next!(pc + 1)
+    }
+
+    SubNum { dst, a, b } => fn op_sub_num(code, pc, cx) {
+        num_binary!(pc, dst, a, b, |x, y| Val::Num(x - y))
+    }
+    MulNum { dst, a, b } => fn op_mul_num(code, pc, cx) {
+        num_binary!(pc, dst, a, b, |x, y| Val::Num(x * y))
+    }
+    DivNum { dst, a, b } => fn op_div_num(code, pc, cx) {
+        num_binary!(pc, dst, a, b, |x, y| Val::Num(x / y))
+    }
+    LessNum { dst, a, b } => fn op_less_num(code, pc, cx) {
+        num_binary!(pc, dst, a, b, |x, y| Val::Bool(x < y))
+    }
+    NegNum { dst, src } => fn op_neg_num(code, pc, cx) {
+        check!(dst, src);
+        let Val::Num(value) = r!(src) else {
+            fail!(crate::type_violation())
+        };
+        w!(dst, Val::Num(-value));
+        next!(pc + 1)
+    }
     Sub { dst, a, b } => fn op_sub(code, pc, cx) {
         arith!(dst, a, b, |x, y| x - y)
     }
@@ -421,20 +455,27 @@ handlers! {
         w!(dst, result);
         next!(pc + 1)
     }
-    AddNum { dst, a, b } => fn op_add_num(code, pc, cx) {
-        num_binary!(pc, dst, a, b, |x, y| Val::Num(x + y))
+    Neg { dst, src } => fn op_neg(code, pc, cx) {
+        check!(dst, src);
+        let value = match r!(src) {
+            Val::Num(s) => Val::Num(-s),
+            x => {
+                let pool = &cx.program.pool[..];
+                let heap = &cx.vm.heap;
+                match crate::value::to_number(pool, &heap.strings, x) {
+                    Ok(v) => Val::Num(-v),
+                    Err(err) => fail!(err)
+                }
+            }
+        };
+        w!(dst, value);
+        next!(pc + 1)
     }
-    SubNum { dst, a, b } => fn op_sub_num(code, pc, cx) {
-        num_binary!(pc, dst, a, b, |x, y| Val::Num(x - y))
-    }
-    MulNum { dst, a, b } => fn op_mul_num(code, pc, cx) {
-        num_binary!(pc, dst, a, b, |x, y| Val::Num(x * y))
-    }
-    DivNum { dst, a, b } => fn op_div_num(code, pc, cx) {
-        num_binary!(pc, dst, a, b, |x, y| Val::Num(x / y))
-    }
-    LessNum { dst, a, b } => fn op_less_num(code, pc, cx) {
-        num_binary!(pc, dst, a, b, |x, y| Val::Bool(x < y))
+
+    Truthy { dst, src } => fn op_truthy(code, pc, src) {
+        check!(dst, src);
+        w!(dst, Val::Bool(r!(src).truthy()));
+        next!(pc + 1)
     }
 
     Clear { slot } => fn op_clear(code, pc, cx) {
@@ -521,6 +562,16 @@ handlers! {
         next!(entry);
     }
 
+    Jump { target } => fn op_jump(code, pc, cx) {
+        jump!(target)
+    }
+
+    Branch { cond, on_true, on_false } => fn op_branch(code, pc, cx) {
+        check!(cond);
+        jump!(if r!(cond).truthy() { on_true } else { on_false })
+    }
+
+
     JumpIfNotLess { a, b, target } => fn op_jnl(code, pc, cx) {
         check!(a, b);
         let less = match (r!(a), r!(b)) {
@@ -550,10 +601,6 @@ handlers! {
         } else {
             next!(pc + 1)
         }
-    }
-
-    Jump { target } => fn op_jump(code, pc, cx) {
-        jump!(target)
     }
 
     GuardOne { ty, val, on_match, on_other } => fn op_guard_one(code, pc, cx) {
