@@ -6,7 +6,7 @@ use vela_ir::Type;
 use crate::{
     Exit, Host, Limits, Program, RunError, Vm,
     load::Insn,
-    value::{Str, Val},
+    value::{Str, Val, slice},
 };
 
 pub(crate) type Handler = for<'c, 'x, 'a> extern "rust-preserve-none" fn(
@@ -88,6 +88,33 @@ fn add_slow(cx: &mut Cx<'_>, a: Val, b: Val) -> Result<Val, RunError> {
             let x = crate::value::to_number(pool, &heap.strings, a)?;
             let y = crate::value::to_number(pool, &heap.strings, b)?;
             Ok(Val::Num(x + y))
+        }
+    }
+}
+
+#[inline(never)]
+fn mul_slow(cx: &mut Cx<'_>, a: Val, b: Val) -> Result<Val, RunError> {
+    let pool = &cx.program.pool[..];
+    let heap = &mut cx.vm.heap;
+    let x = crate::value::to_number(pool, &heap.strings, a)?;
+    let y = crate::value::to_number(pool, &heap.strings, b)?;
+    Ok(Val::Num(x * y))
+}
+
+/// JavaScript `a < b` when they are not both numbers: two strings compare by UTF-16 code
+/// unit, anything else is converted to numbers (NaN makes it false).
+#[inline(never)]
+fn less_slow(cx: &mut Cx<'_>, a: Val, b: Val) -> Result<bool, RunError> {
+    let pool = &cx.program.pool[..];
+    let heap = &cx.vm.heap;
+    match (a, b) {
+        (Val::Str(a), Val::Str(b)) => {
+            Ok(slice(pool, &heap.strings, a) < slice(pool, &heap.strings, b))
+        }
+        _ => {
+            let x = crate::value::to_number(pool, &heap.strings, a)?;
+            let y = crate::value::to_number(pool, &heap.strings, b)?;
+            Ok(x < y)
         }
     }
 }
@@ -337,6 +364,20 @@ handlers! {
         next!(pc + 1)
     }
 
+    Mul { dst, a, b } => fn op_mul(code, pc, cx) {
+        check!(dst, a, b);
+        let result = match (r!(a), r!(b)) {
+            (Val::Num(x), Val::Num(y)) => Val::Num(x * y),
+            (x, y) => match mul_slow(cx, x, y) {
+                Ok(value) => value,
+                Err(error) => fail!(error),
+            },
+        };
+        // `mul_slow` touches `vm.heap`, never `vm.regs`: the frame is where it was.
+        w!(dst, result);
+        next!(pc + 1)
+    }
+
     AddNum { dst, a, b } => fn op_add_num(code, pc, cx) {
         num_binary!(pc, dst, a, b, |x, y| Val::Num(x + y))
     }
@@ -386,6 +427,24 @@ handlers! {
         }
         w!(slot, r!(src));
         next!(pc + 1)
+    }
+
+    JumpIfNotLess { a, b, target } => fn op_jnl(code, pc, cx) {
+        check!(a, b);
+        let less = match (r!(a), r!(b)) {
+            (Val::Num(x), Val::Num(y)) => x < y,
+            (x, y) => match less_slow(cx, x, y) {
+                Ok(less) => less,
+                Err(error) => fail!(error),
+            },
+        };
+        // Not less, NaN included, takes the jump.
+
+        if !less {
+            jump!(target)
+        } else {
+            next!(pc + 1)
+        }
     }
 
     JumpIfNotLessNum { a, b, target } => fn op_jnl_num(code, pc, cx) {
