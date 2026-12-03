@@ -60,20 +60,6 @@ pub(crate) fn run_threaded(
     cx.outcome.expect("every run ends by setting an outcome")
 }
 
-/// A register outside the frame: only malformed bytecode gets here.
-#[cold]
-fn out_of_frame(cx: &mut Cx<'_>) {
-    cx.outcome = Some(Err(RunError::InvalidOperation(
-        "register outside the frame",
-    )));
-}
-
-/// The step budget ran out: a loop ran too long
-#[cold]
-fn out_of_steps(cx: &mut Cx<'_>) {
-    cx.outcome = Some(Err(RunError::StepLimit));
-}
-
 /// `a + b` when they are not both numbers: string concatenation if either is a
 /// string, otherwise both converted to numbers (`true + 1`, `null + 1`).
 /// Out of line, so `op_add` stays small for the number case. Not `#[cold]`: in
@@ -168,15 +154,20 @@ macro_rules! handler {
         ) {
             macro_rules! decode {
                 ($d($d pattern:tt)*) => {
-                    let $d($d pattern)* = $code[$pc] else {
-                        unreachable!(concat!("TABLE sent the wrong instruction to ", stringify!($name)))
+                    // SAFETY: whoever jumped here checked `$pc` against `code.len()` (`next!`,
+                    // or `run_threaded` for the first instruction).
+                    let insn = unsafe { *$code.get_unchecked($pc) };
+                    let $d($d pattern)* = insn else {
+                        // SAFETY: `TABLE` and the handlers come from the same list in
+                        // `handlers!`, so a handler only ever sees its own variant.
+                        unsafe { core::hint::unreachable_unchecked() }
                     };
                 };
             }
             macro_rules! check {
                 ($d($d i:expr),+) => {
                     if false $d(| ($d i as usize >= len))+ {
-                        return out_of_frame($cx);
+                        fail!(RunError::InvalidOperation("register outside the frame"));
                     }
                 };
             }
@@ -184,7 +175,7 @@ macro_rules! handler {
                 ($d i:expr) => {{
                     let i = $d i as usize;
                     if i >= len {
-                        return out_of_frame($cx);
+                        fail!(RunError::InvalidOperation("register outside the frame"));
                     }
                     // SAFETY: `regs` points at the `len` registers of the current frame, and i < len.
                     unsafe { *regs.add(i) }
@@ -194,7 +185,7 @@ macro_rules! handler {
                 ($d i:expr, $d value:expr) => {{
                     let i = $d i as usize;
                     if i >= len {
-                        return out_of_frame($cx);
+                        fail!(RunError::InvalidOperation("register outside the frame"));
                     }
                     let value: Val = $d value;
                     // SAFETY: as in `r!`.
@@ -203,7 +194,10 @@ macro_rules! handler {
             }
             macro_rules! fail {
                 ($d error:expr) => {{
-                    $cx.outcome = Some(Err($d error));
+                    // Not `outcome = Some(..)`: that drops the old value, a call, and any
+                    // call on a cold path makes LLVM give every handler a stack frame.
+                    // `outcome` is always `None` while the run goes on, so nothing leaks.
+                    core::mem::forget($cx.outcome.replace(Err($d error)));
                     return;
                 }};
             }
@@ -211,7 +205,7 @@ macro_rules! handler {
                 () => {
                     match $cx.steps.checked_sub(1) {
                         Some(left) => $cx.steps = left,
-                        None => return out_of_steps($cx),
+                        None => fail!(RunError::StepLimit),
                     }
                 };
             }
@@ -223,7 +217,12 @@ macro_rules! handler {
             macro_rules! next {
                 ($d to:expr) => {{
                     let to: usize = $d to;
-                    let tag = $code[to].tag();
+                    // A failure, not an index panic: a panic is a call (see `fail!`).
+                    if to >= $code.len() {
+                        fail!(RunError::InvalidOperation("jump outside the code"));
+                    }
+                    // SAFETY: just checked.
+                    let tag = unsafe { $code.get_unchecked(to) }.tag();
                     become TABLE[tag as usize]($code, to, regs, len, $cx)
                 }};
             }
