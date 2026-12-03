@@ -92,13 +92,15 @@ fn add_slow(cx: &mut Cx<'_>, a: Val, b: Val) -> Result<Val, RunError> {
     }
 }
 
+/// \`a op b\` for \`-\`, \`*\`, \`/\` when they are not both numbers: both are converted to
+/// numbers first (\`"6" * 2\` is 12, \`true - 1\` is 0, \`undefined * 2\` is NaN).
 #[inline(never)]
-fn mul_slow(cx: &mut Cx<'_>, a: Val, b: Val) -> Result<Val, RunError> {
+fn arith_slow(cx: &mut Cx<'_>, a: Val, b: Val, op: fn(f64, f64) -> f64) -> Result<Val, RunError> {
     let pool = &cx.program.pool[..];
-    let heap = &mut cx.vm.heap;
-    let x = crate::value::to_number(pool, &heap.strings, a)?;
-    let y = crate::value::to_number(pool, &heap.strings, b)?;
-    Ok(Val::Num(x * y))
+    let strings = &cx.vm.heap.strings;
+    let x = crate::value::to_number(pool, strings, a)?;
+    let y = crate::value::to_number(pool, strings, b)?;
+    Ok(Val::Num(op(x, y)))
 }
 
 /// JavaScript `a < b` when they are not both numbers: two strings compare by UTF-16 code
@@ -234,6 +236,20 @@ macro_rules! handler {
                     next!(target)
                 }};
             }
+            macro_rules! arith {
+                ($d dst:ident, $d a:ident, $d b:ident, |$d x:ident, $d y:ident| $d op:expr) => {{
+                    check!($d dst, $d a, $d b);
+                    let result = match (r!($d a), r!($d b)) {
+                        (Val::Num($d x), Val::Num($d y)) => Val::Num($d op),
+                        (x, y) => match arith_slow($cx, x, y, |$d x, $d y| $d op) {
+                            Ok(value) => value,
+                            Err(error) => fail!(error),
+                        },
+                    };
+                    w!($d dst, result);
+                    next!($pc + 1)
+                }};
+            }
             $body
         }
     };
@@ -363,21 +379,28 @@ handlers! {
         w!(dst, result);
         next!(pc + 1)
     }
-
+    Sub { dst, a, b } => fn op_sub(code, pc, cx) {
+        arith!(dst, a, b, |x, y| x - y)
+    }
     Mul { dst, a, b } => fn op_mul(code, pc, cx) {
+        arith!(dst, a, b, |x, y| x * y)
+    }
+    Div { dst, a, b } => fn op_div(code, pc, cx) {
+        arith!(dst, a, b, |x, y| x / y)
+    }
+    Less { dst, a, b } => fn op_less(code, pc, cx) {
         check!(dst, a, b);
         let result = match (r!(a), r!(b)) {
-            (Val::Num(x), Val::Num(y)) => Val::Num(x * y),
-            (x, y) => match mul_slow(cx, x, y) {
-                Ok(value) => value,
+            (Val::Num(x), Val::Num(y)) => Val::Bool(x < y),
+            (x, y) => match less_slow(cx, x, y) {
+                Ok(less) => Val::Bool(less),
                 Err(error) => fail!(error),
             },
         };
-        // `mul_slow` touches `vm.heap`, never `vm.regs`: the frame is where it was.
+        // `less_slow` touches `vm.heap`, never `vm.regs`: the frame is where it was.
         w!(dst, result);
         next!(pc + 1)
     }
-
     AddNum { dst, a, b } => fn op_add_num(code, pc, cx) {
         num_binary!(pc, dst, a, b, |x, y| Val::Num(x + y))
     }
