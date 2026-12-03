@@ -377,7 +377,7 @@ impl Vm {
 
     /// Pushes a frame for `callee`. Arguments are read from the caller's frame at `base`.
     #[allow(clippy::too_many_arguments)]
-    #[inline]
+    #[inline(always)]
     fn enter(
         &mut self,
         program: &Program,
