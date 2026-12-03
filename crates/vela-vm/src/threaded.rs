@@ -250,6 +250,17 @@ macro_rules! handler {
                     next!($pc + 1)
                 }};
             }
+            macro_rules! cell {
+                ($d slot:expr) => {
+                    match r!($d slot) {
+                        Val::Cell(cell) => cell as usize,
+                        _ => fail!(RunError::InvalidOperation("local slot used before declaration"))
+                    }
+                }
+            }
+            macro_rules! heap {
+                () => { $cx.vm.heap };
+            }
             $body
         }
     };
@@ -472,7 +483,7 @@ handlers! {
         next!(pc + 1)
     }
 
-    Truthy { dst, src } => fn op_truthy(code, pc, src) {
+    Truthy { dst, src } => fn op_truthy(code, pc, cx) {
         check!(dst, src);
         w!(dst, Val::Bool(r!(src).truthy()));
         next!(pc + 1)
@@ -493,6 +504,16 @@ handlers! {
         next!(pc + 1)
     }
 
+    SetLocal { slot, src } => fn op_set_local(code, pc, cx) {
+        check!(src, slot);
+        let value = r!(slot);
+        if matches!(value, Val::Uninit) {
+            fail!(RunError::InvalidOperation("invalid initialization or assignment to a local"))
+        }
+        w!(slot, r!(src));
+        next!(pc + 1)
+    }
+
     GetLocal { dst, slot } => fn op_get_local(code, pc, cx) {
         check!(dst, slot);
         let value = r!(slot);
@@ -503,13 +524,41 @@ handlers! {
         next!(pc + 1)
     }
 
-    SetLocal { slot, src } => fn op_set_local(code, pc, cx) {
-        check!(src, slot);
-        let value = r!(slot);
-        if matches!(value, Val::Uninit) {
+    NewCell { slot } => fn op_new_cell(code, pc, cx) {
+        w!(slot, Val::Cell(heap!().cells.len() as u32));
+        heap!().cells.push(Val::Uninit);
+        next!(pc + 1)
+    }
+
+    InitCell { slot, src } => fn op_init_cell(code, pc, cx) {
+        check!(slot, src);
+        let cell = cell!(slot);
+        // A declaration runs once: the cell must still be empty.
+        if !matches!(heap!().cells[cell], Val::Uninit) {
             fail!(RunError::InvalidOperation("invalid initialization or assignment to a local"))
         }
-        w!(slot, r!(src));
+        heap!().cells[cell] = r!(src);
+        next!(pc + 1)
+    }
+
+    SetCell { slot, src } => fn op_set_cell(code, pc, cx) {
+        check!(slot, src);
+        let cell = cell!(slot);
+        // An assignment needs the declaration to have run first.
+        if matches!(heap!().cells[cell], Val::Uninit) {
+            fail!(RunError::InvalidOperation("invalid initialization or assignment to a local"))
+        }
+        heap!().cells[cell] = r!(src);
+        next!(pc + 1)
+    }
+
+    GetCell { dst, slot } => fn op_get_cell(code, pc, cx) {
+        check!(dst, slot);
+        let value = heap!().cells[cell!(slot)];
+        if matches!(value, Val::Uninit) {
+            fail!(RunError::InvalidOperation("local variable read before initialization"));
+        }
+        w!(dst, value);
         next!(pc + 1)
     }
 
