@@ -29,3 +29,12 @@ fn add_num_adds_a_string() {
     let result = Rt::new().call(&program, "double", &[Value::from("x")]);
     assert_eq!(result.unwrap(), Value::from("xx"));
 }
+
+#[test]
+fn recursion_grows_the_register_file() {
+    let source = "function down(n: number): number { if (n < 1) { return 0; } return 1 + down(n - 1); } down(200);";
+    let result = vela::Rt::new()
+        .run_source(std::path::Path::new("down.ts"), source)
+        .unwrap();
+    assert_eq!(result, vela::Value::Number(200.0));
+}

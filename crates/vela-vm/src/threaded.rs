@@ -53,9 +53,11 @@ handlers! {
     Insn::MulNum { dst: 0, a: 0, b: 0 } => op_mul_num,
     Insn::DivNum { dst: 0, a: 0, b: 0 } => op_div_num,
     Insn::LessNum { dst: 0, a: 0, b: 0 } => op_less_num,
+    Insn::Call { dst: 0, func: 0, args: 0 } => op_call,
     Insn::Jump { target: 0 } => op_jump,
     Insn::JumpIfNotLessNum { a: 0, b: 0, target: 0 } => op_jnl_num,
     Insn::GuardOne { ty: Type::Value, val: 0, on_match: 0, on_other: 0 } => op_guard_one,
+    Insn::Return { src: 0 } => op_return,
 }
 
 #[inline(always)]
@@ -98,6 +100,15 @@ fn out_of_frame(cx: &mut Cx<'_>) {
 #[cold]
 fn out_of_steps(cx: &mut Cx<'_>) {
     cx.outcome = Some(Err(RunError::StepLimit));
+}
+
+/// The current frame's registers, taken fresh from `vm.regs`. Needed whenever the
+/// frame changed (call, return) or the array may have moved (`enter` can grow it).
+#[inline(always)]
+fn frame(cx: &mut Cx<'_>) -> (*mut Val, usize) {
+    // SAFETY: `enter` grows `vm.regs` to cover every frame it pushes, so base..top is inside it.
+    let regs = unsafe { cx.vm.regs.as_mut_ptr().add(cx.base) };
+    (regs, cx.top - cx.base)
 }
 
 /// Jump to the handler of the instruction at pc
@@ -182,9 +193,8 @@ extern "rust-preserve-none" fn fallback(
             cx.base = base;
             cx.top = top;
             cx.steps = steps;
-            // SAFETY: base..top is the cur frame, inside `vm.regs`
-            let regs = unsafe { cx.vm.regs.as_mut_ptr().add(base) };
-            next!(code, pc, regs, top - base, cx)
+            let (regs, len) = frame(cx);
+            next!(code, pc, regs, len, cx)
         }
     }
 }
@@ -319,4 +329,86 @@ extern "rust-preserve-none" fn op_move(
     unsafe { *regs.add(dst) = *regs.add(src) };
 
     next!(code, pc + 1, regs, len, cx)
+}
+
+extern "rust-preserve-none" fn op_call(
+    code: &[Insn],
+    pc: usize,
+    _regs: *mut Val,
+    _len: usize,
+    cx: &mut Cx<'_>,
+) {
+    let Insn::Call { dst, func, args } = code[pc] else {
+        unreachable!("TABLE sent a non-Call here")
+    };
+
+    match cx.steps.checked_sub(1) {
+        Some(left) => cx.steps = left,
+        None => return out_of_steps(cx),
+    }
+
+    // 2. Push the callee's frame. `pc + 1` is where its `return` comes back to.
+    let entered = cx.vm.enter(
+        cx.program,
+        func,
+        None,
+        args,
+        cx.base,
+        cx.top,
+        pc + 1,
+        dst,
+        &cx.limits,
+    );
+    let (base, top, entry) = match entered {
+        Ok(frame) => frame,
+        Err(error) => {
+            cx.outcome = Some(Err(error));
+            return;
+        }
+    };
+
+    // 3. Switch to the callee's frame, from scratch: `enter` may have moved `vm.regs`.
+    cx.base = base;
+    cx.top = top;
+    let (regs, len) = frame(cx);
+    next!(code, entry, regs, len, cx)
+}
+
+extern "rust-preserve-none" fn op_return(
+    code: &[Insn],
+    pc: usize,
+    regs: *mut Val,
+    len: usize,
+    cx: &mut Cx<'_>,
+) {
+    let Insn::Return { src } = code[pc] else {
+        unreachable!("TABLE sent a non-Return here")
+    };
+
+    let src = src as usize;
+    if src >= len {
+        return out_of_frame(cx);
+    }
+
+    // SAFETY: src < len was checked above.
+    let value = unsafe { *regs.add(src) };
+
+    let Some(caller) = cx.vm.frames.pop() else {
+        cx.outcome = Some(Ok(value));
+        return;
+    };
+
+    cx.base = caller.base as usize;
+    cx.top = caller.top as usize;
+    let (regs, len) = frame(cx);
+
+    let dst = caller.dst as usize;
+    if dst >= len {
+        return out_of_frame(cx);
+    }
+
+    // SAFETY: dst < len was checked just above.
+    unsafe { *regs.add(dst) = value };
+
+    next!(code, caller.ret_pc as usize, regs, len, cx)
 }
