@@ -335,6 +335,13 @@ fn parse_op(mut parts: Parts<'_>) -> Result<Op, String> {
         "iter_len" => Op::IterLen(reg(required(&mut parts)?)?),
         "this" => Op::This,
         "stack" => Op::Stack,
+        "native" => {
+            let name = name(required(&mut parts)?)?;
+            return Ok(Op::Native {
+                name,
+                args: parts.map(reg).collect::<Result<_, _>>()?,
+            });
+        }
         "copy_props" => {
             return Ok(Op::CopyProps {
                 target: reg(required(&mut parts)?)?,
@@ -346,8 +353,8 @@ fn parse_op(mut parts: Parts<'_>) -> Result<Op, String> {
         "array_extend" => {
             Op::ArrayExtend(reg(required(&mut parts)?)?, reg(required(&mut parts)?)?)
         }
-        "error_classes" => {
-            return Ok(Op::ErrorClasses(parts.map(reg).collect::<Result<_, _>>()?));
+        "intrinsics" => {
+            return Ok(Op::Intrinsics(parts.map(reg).collect::<Result<_, _>>()?));
         }
         "call_method_spread" => Op::CallMethodSpread {
             object: reg(required(&mut parts)?)?,
@@ -602,6 +609,10 @@ fn write_op(out: &mut String, op: &Op) {
                 Op::IterLen(iterable) => write!(out, "iter_len %{}", iterable.0).unwrap(),
                 Op::This => out.push_str("this"),
                 Op::Stack => out.push_str("stack"),
+                Op::Native { name, args } => {
+                    write!(out, "native {}", quote(name.encode_utf16())).unwrap();
+                    write_regs(out, args);
+                }
                 Op::CopyProps { target, src, excluded } => {
                     write!(out, "copy_props %{} %{}", target.0, src.0).unwrap();
                     for name in excluded {
@@ -614,8 +625,8 @@ fn write_op(out: &mut String, op: &Op) {
                 Op::ArrayExtend(array, value) => {
                     write!(out, "array_extend %{} %{}", array.0, value.0).unwrap()
                 }
-                Op::ErrorClasses(classes) => {
-                    out.push_str("error_classes");
+                Op::Intrinsics(classes) => {
+                    out.push_str("intrinsics");
                     write_regs(out, classes);
                 }
                 Op::CallMethodSpread { object, name, args } => write!(

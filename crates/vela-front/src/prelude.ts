@@ -1,18 +1,118 @@
-// Built-in classes, compiled into programs whose source mentions `Error` or `try`.
-// Its classes are globals every module sees unless the module declares its own.
-// Its functions are not: they stay private to the prelude.
+// The standard library: classes and objects compiled into every program ahead of its
+// own code. Its classes and constants are globals every module sees unless the module
+// declares the name itself; its functions stay private to the prelude.
+//
+// Written in the subset Vela compiles, so no local here may reuse a global's name.
+// What has to be Rust (Math, parsing, case mapping) goes through `__vela_native`.
 
 // "Name: message", as `Error.prototype.toString` gives it.
 function describe(error) {
-  const name = error.name === undefined ? "Error" : "" + error.name;
-  const message = error.message === undefined ? "" : "" + error.message;
-  if (name === "") {
-    return message;
+  const label = error.name === undefined ? "Error" : "" + error.name;
+  const text = error.message === undefined ? "" : "" + error.message;
+  if (label === "") {
+    return text;
   }
-  if (message === "") {
-    return name;
+  if (text === "") {
+    return label;
   }
-  return name + ": " + message;
+  return label + ": " + text;
+}
+
+// `Number(value)` and the conversions built on it.
+function toNumber(value) {
+  return __vela_native("toNumber", value);
+}
+
+// An integer from an optional position argument, as `slice` and `at` read them.
+function toInteger(value) {
+  const n = toNumber(value);
+  if (n !== n) {
+    return 0;
+  }
+  return __vela_native("trunc", n);
+}
+
+// A relative position: negative counts from `len`, clamped to [0, len].
+function relative(value, len, fallback) {
+  if (value === undefined) {
+    return fallback;
+  }
+  const n = toInteger(value);
+  if (n < 0) {
+    return len + n < 0 ? 0 : len + n;
+  }
+  return n > len ? len : n;
+}
+
+// What `sort` compares by default: strings, with `undefined` last.
+function defaultCompare(a, b) {
+  if (a === undefined) {
+    return b === undefined ? 0 : 1;
+  }
+  if (b === undefined) {
+    return -1;
+  }
+  const x = "" + a;
+  const y = "" + b;
+  if (x < y) {
+    return -1;
+  }
+  return x > y ? 1 : 0;
+}
+
+// A stable merge sort of `items` by `compare`, in place.
+function mergeSort(items, compare) {
+  const len = items.length;
+  let from = items.slice();
+  let to = items.slice();
+  for (let width = 1; width < len; width = width * 2) {
+    for (let start = 0; start < len; start = start + 2 * width) {
+      const middle = start + width < len ? start + width : len;
+      const end = start + 2 * width < len ? start + 2 * width : len;
+      let i = start;
+      let j = middle;
+      let k = start;
+      while (i < middle && j < end) {
+        if (compare(from[j], from[i]) < 0) {
+          to[k] = from[j];
+          j++;
+        } else {
+          to[k] = from[i];
+          i++;
+        }
+        k++;
+      }
+      while (i < middle) {
+        to[k] = from[i];
+        i++;
+        k++;
+      }
+      while (j < end) {
+        to[k] = from[j];
+        j++;
+        k++;
+      }
+    }
+    const swap = from;
+    from = to;
+    to = swap;
+  }
+  for (let i = 0; i < len; i++) {
+    items[i] = from[i];
+  }
+  return items;
+}
+
+// `array.flat(depth)` into `out`.
+function flatten(items, depth, out) {
+  for (const item of items) {
+    if (depth > 0 && __vela_native("isArray", item)) {
+      flatten(item, depth - 1, out);
+    } else {
+      out.push(item);
+    }
+  }
+  return out;
 }
 
 class Error {
@@ -42,4 +142,672 @@ ReferenceError.prototype.name = "ReferenceError";
 class SyntaxError extends Error {}
 SyntaxError.prototype.name = "SyntaxError";
 
-__vela_error_classes(Error, TypeError, RangeError, ReferenceError);
+const NaN = 0 / 0;
+const Infinity = 1 / 0;
+
+const isNaN = function (value) {
+  const n = toNumber(value);
+  return n !== n;
+};
+
+const isFinite = function (value) {
+  const n = toNumber(value);
+  return n === n && n !== Infinity && n !== -Infinity;
+};
+
+const parseInt = function (text, radix) {
+  return __vela_native("parseInt", text, radix);
+};
+
+const parseFloat = function (text) {
+  return __vela_native("parseFloat", text);
+};
+
+class Boolean {
+  constructor(value) {
+    return !!value;
+  }
+}
+
+class Number {
+  constructor(value) {
+    return value === undefined ? 0 : toNumber(value);
+  }
+  static isNaN(value) {
+    return typeof value === "number" && value !== value;
+  }
+  static isFinite(value) {
+    return typeof value === "number" && isFinite(value);
+  }
+  static isInteger(value) {
+    return typeof value === "number" && isFinite(value) && __vela_native("trunc", value) === value;
+  }
+  static isSafeInteger(value) {
+    return Number.isInteger(value) && __vela_native("abs", value) <= 9007199254740991;
+  }
+  toFixed(digits) {
+    return __vela_native("toFixed", this, digits === undefined ? 0 : digits);
+  }
+  toString(radix) {
+    return __vela_native("numberToString", this, radix);
+  }
+  valueOf() {
+    return this;
+  }
+}
+Number.MAX_SAFE_INTEGER = 9007199254740991;
+Number.MIN_SAFE_INTEGER = -9007199254740991;
+Number.MAX_VALUE = 1.7976931348623157e308;
+Number.MIN_VALUE = 5e-324;
+Number.EPSILON = 2.220446049250313e-16;
+Number.POSITIVE_INFINITY = Infinity;
+Number.NEGATIVE_INFINITY = -Infinity;
+Number.NaN = NaN;
+Number.parseInt = parseInt;
+Number.parseFloat = parseFloat;
+
+const Math = {
+  PI: 3.141592653589793,
+  E: 2.718281828459045,
+  LN2: 0.6931471805599453,
+  LN10: 2.302585092994046,
+  LOG2E: 1.4426950408889634,
+  LOG10E: 0.4342944819032518,
+  SQRT2: 1.4142135623730951,
+  SQRT1_2: 0.7071067811865476,
+  abs(x) { return __vela_native("abs", x); },
+  acos(x) { return __vela_native("acos", x); },
+  acosh(x) { return __vela_native("acosh", x); },
+  asin(x) { return __vela_native("asin", x); },
+  asinh(x) { return __vela_native("asinh", x); },
+  atan(x) { return __vela_native("atan", x); },
+  atanh(x) { return __vela_native("atanh", x); },
+  atan2(y, x) { return __vela_native("atan2", y, x); },
+  cbrt(x) { return __vela_native("cbrt", x); },
+  ceil(x) { return __vela_native("ceil", x); },
+  clz32(x) { return __vela_native("clz32", x); },
+  cos(x) { return __vela_native("cos", x); },
+  cosh(x) { return __vela_native("cosh", x); },
+  exp(x) { return __vela_native("exp", x); },
+  expm1(x) { return __vela_native("expm1", x); },
+  floor(x) { return __vela_native("floor", x); },
+  fround(x) { return __vela_native("fround", x); },
+  imul(a, b) { return __vela_native("imul", a, b); },
+  log(x) { return __vela_native("log", x); },
+  log1p(x) { return __vela_native("log1p", x); },
+  log10(x) { return __vela_native("log10", x); },
+  log2(x) { return __vela_native("log2", x); },
+  pow(x, y) { return __vela_native("pow", x, y); },
+  random() { return __vela_native("random"); },
+  round(x) { return __vela_native("round", x); },
+  sign(x) { return __vela_native("sign", x); },
+  sin(x) { return __vela_native("sin", x); },
+  sinh(x) { return __vela_native("sinh", x); },
+  sqrt(x) { return __vela_native("sqrt", x); },
+  tan(x) { return __vela_native("tan", x); },
+  tanh(x) { return __vela_native("tanh", x); },
+  trunc(x) { return __vela_native("trunc", x); },
+  max(...values) {
+    let best = -Infinity;
+    for (const value of values) {
+      best = __vela_native("max", best, value);
+    }
+    return best;
+  },
+  min(...values) {
+    let best = Infinity;
+    for (const value of values) {
+      best = __vela_native("min", best, value);
+    }
+    return best;
+  },
+  hypot(...values) {
+    let sum = 0;
+    let infinite = false;
+    for (const value of values) {
+      const n = toNumber(value);
+      if (n === Infinity || n === -Infinity) {
+        infinite = true;
+      }
+      sum += n * n;
+    }
+    return infinite ? Infinity : __vela_native("sqrt", sum);
+  },
+};
+
+class String {
+  constructor(value) {
+    return value === undefined ? "" : __vela_native("toString", value);
+  }
+  static fromCharCode(...codes) {
+    let out = "";
+    for (const code of codes) {
+      out += __vela_native("fromCharCode", code);
+    }
+    return out;
+  }
+  at(index) {
+    const len = this.length;
+    let i = toInteger(index);
+    if (i < 0) {
+      i += len;
+    }
+    return i < 0 || i >= len ? undefined : this[i];
+  }
+  charAt(index) {
+    const i = toInteger(index);
+    return i < 0 || i >= this.length ? "" : this[i];
+  }
+  charCodeAt(index) {
+    return __vela_native("charCodeAt", this, index);
+  }
+  codePointAt(index) {
+    const i = toInteger(index);
+    const first = __vela_native("charCodeAt", this, i);
+    if (first !== first || first < 0xd800 || first > 0xdbff || i + 1 >= this.length) {
+      return first !== first ? undefined : first;
+    }
+    const second = __vela_native("charCodeAt", this, i + 1);
+    if (second < 0xdc00 || second > 0xdfff) {
+      return first;
+    }
+    return (first - 0xd800) * 0x400 + (second - 0xdc00) + 0x10000;
+  }
+  concat(...parts) {
+    let out = "" + this;
+    for (const part of parts) {
+      out += part;
+    }
+    return out;
+  }
+  endsWith(search, endPosition) {
+    const text = "" + search;
+    const end = relative(endPosition, this.length, this.length);
+    const start = end - text.length;
+    return start >= 0 && this.slice(start, end) === text;
+  }
+  lastIndexOf(search, position) {
+    const text = "" + search;
+    let i = position === undefined ? this.length - text.length : toInteger(position);
+    if (i > this.length - text.length) {
+      i = this.length - text.length;
+    }
+    for (; i >= 0; i--) {
+      if (this.slice(i, i + text.length) === text) {
+        return i;
+      }
+    }
+    return -1;
+  }
+  localeCompare(other) {
+    const text = "" + other;
+    if (this < text) {
+      return -1;
+    }
+    return this > text ? 1 : 0;
+  }
+  padEnd(length, fill) {
+    return this + padding(this, length, fill);
+  }
+  padStart(length, fill) {
+    return padding(this, length, fill) + this;
+  }
+  repeat(count) {
+    const n = toInteger(count);
+    if (n < 0 || n === Infinity) {
+      throw new RangeError("Invalid count value: " + count);
+    }
+    let out = "";
+    for (let i = 0; i < n; i++) {
+      out += this;
+    }
+    return out;
+  }
+  replace(pattern, replacement) {
+    const text = "" + pattern;
+    const at = this.indexOf(text);
+    if (at < 0) {
+      return "" + this;
+    }
+    return this.slice(0, at) + replacing(replacement, text, at, this) + this.slice(at + text.length);
+  }
+  replaceAll(pattern, replacement) {
+    const text = "" + pattern;
+    let out = "";
+    let from = 0;
+    let at = this.indexOf(text);
+    while (at >= 0) {
+      out += this.slice(from, at) + replacing(replacement, text, at, this);
+      from = at + text.length;
+      at = text.length === 0 ? (at < this.length ? at + 1 : -1) : this.indexOf(text, from);
+    }
+    return out + this.slice(from);
+  }
+  split(separator, limit) {
+    return __vela_native("split", this, separator, limit);
+  }
+  startsWith(search, position) {
+    const text = "" + search;
+    const start = relative(position, this.length, 0);
+    return this.slice(start, start + text.length) === text;
+  }
+  substring(start, end) {
+    const len = this.length;
+    let a = toInteger(start);
+    let b = end === undefined ? len : toInteger(end);
+    a = a < 0 ? 0 : a > len ? len : a;
+    b = b < 0 ? 0 : b > len ? len : b;
+    return a < b ? this.slice(a, b) : this.slice(b, a);
+  }
+  substr(start, length) {
+    const a = relative(start, this.length, 0);
+    const n = length === undefined ? this.length - a : toInteger(length);
+    return n <= 0 ? "" : this.slice(a, a + n);
+  }
+  toLowerCase() {
+    return __vela_native("toLowerCase", this);
+  }
+  toUpperCase() {
+    return __vela_native("toUpperCase", this);
+  }
+  toString() {
+    return "" + this;
+  }
+  trim() {
+    return __vela_native("trim", this);
+  }
+  trimEnd() {
+    return __vela_native("trimEnd", this);
+  }
+  trimStart() {
+    return __vela_native("trimStart", this);
+  }
+  valueOf() {
+    return "" + this;
+  }
+}
+
+// What `padStart` and `padEnd` add to `text`.
+function padding(text, length, fill) {
+  const target = toInteger(length);
+  const filler = fill === undefined ? " " : "" + fill;
+  if (target <= text.length || filler === "") {
+    return "";
+  }
+  let out = "";
+  while (out.length < target - text.length) {
+    out += filler;
+  }
+  return out.slice(0, target - text.length);
+}
+
+// The text `replace` puts in place of `match` found at `at` in `text`.
+function replacing(replacement, match, at, text) {
+  if (typeof replacement === "function") {
+    return "" + replacement(match, at, text);
+  }
+  return "" + replacement;
+}
+
+class Array {
+  constructor(...items) {
+    if (items.length === 1 && typeof items[0] === "number") {
+      const out = [];
+      out.length = items[0];
+      return out;
+    }
+    return items;
+  }
+  static isArray(value) {
+    return __vela_native("isArray", value);
+  }
+  static of(...items) {
+    return items;
+  }
+  static from(source, mapper) {
+    const out = [];
+    if (source === undefined || source === null) {
+      throw new TypeError("Array.from needs an array-like or iterable");
+    }
+    if (typeof source === "string" || __vela_native("isArray", source)) {
+      for (const item of source) {
+        out.push(item);
+      }
+    } else {
+      const len = toInteger(source.length);
+      for (let i = 0; i < len; i++) {
+        out.push(source[i]);
+      }
+    }
+    if (mapper !== undefined) {
+      for (let i = 0; i < out.length; i++) {
+        out[i] = mapper(out[i], i);
+      }
+    }
+    return out;
+  }
+  at(index) {
+    const len = this.length;
+    let i = toInteger(index);
+    if (i < 0) {
+      i += len;
+    }
+    return i < 0 || i >= len ? undefined : this[i];
+  }
+  concat(...parts) {
+    const out = this.slice();
+    for (const part of parts) {
+      if (__vela_native("isArray", part)) {
+        for (const item of part) {
+          out.push(item);
+        }
+      } else {
+        out.push(part);
+      }
+    }
+    return out;
+  }
+  copyWithin(target, start, end) {
+    const len = this.length;
+    const to = relative(target, len, 0);
+    const from = relative(start, len, 0);
+    const last = relative(end, len, len);
+    const items = this.slice(from, last);
+    for (let i = 0; i < items.length && to + i < len; i++) {
+      this[to + i] = items[i];
+    }
+    return this;
+  }
+  entries() {
+    const out = [];
+    for (let i = 0; i < this.length; i++) {
+      out.push([i, this[i]]);
+    }
+    return out;
+  }
+  every(test) {
+    for (let i = 0; i < this.length; i++) {
+      if (!test(this[i], i, this)) {
+        return false;
+      }
+    }
+    return true;
+  }
+  fill(value, start, end) {
+    const len = this.length;
+    const last = relative(end, len, len);
+    for (let i = relative(start, len, 0); i < last; i++) {
+      this[i] = value;
+    }
+    return this;
+  }
+  filter(test) {
+    const out = [];
+    for (let i = 0; i < this.length; i++) {
+      const item = this[i];
+      if (test(item, i, this)) {
+        out.push(item);
+      }
+    }
+    return out;
+  }
+  find(test) {
+    for (let i = 0; i < this.length; i++) {
+      if (test(this[i], i, this)) {
+        return this[i];
+      }
+    }
+    return undefined;
+  }
+  findIndex(test) {
+    for (let i = 0; i < this.length; i++) {
+      if (test(this[i], i, this)) {
+        return i;
+      }
+    }
+    return -1;
+  }
+  findLast(test) {
+    for (let i = this.length - 1; i >= 0; i--) {
+      if (test(this[i], i, this)) {
+        return this[i];
+      }
+    }
+    return undefined;
+  }
+  findLastIndex(test) {
+    for (let i = this.length - 1; i >= 0; i--) {
+      if (test(this[i], i, this)) {
+        return i;
+      }
+    }
+    return -1;
+  }
+  flat(depth) {
+    return flatten(this, depth === undefined ? 1 : toInteger(depth), []);
+  }
+  flatMap(mapper) {
+    const out = [];
+    for (let i = 0; i < this.length; i++) {
+      const mapped = mapper(this[i], i, this);
+      if (__vela_native("isArray", mapped)) {
+        for (const item of mapped) {
+          out.push(item);
+        }
+      } else {
+        out.push(mapped);
+      }
+    }
+    return out;
+  }
+  forEach(visit) {
+    for (let i = 0; i < this.length; i++) {
+      visit(this[i], i, this);
+    }
+  }
+  keys() {
+    const out = [];
+    for (let i = 0; i < this.length; i++) {
+      out.push(i);
+    }
+    return out;
+  }
+  lastIndexOf(search, position) {
+    let i = position === undefined ? this.length - 1 : toInteger(position);
+    if (i < 0) {
+      i += this.length;
+    }
+    if (i >= this.length) {
+      i = this.length - 1;
+    }
+    for (; i >= 0; i--) {
+      if (this[i] === search) {
+        return i;
+      }
+    }
+    return -1;
+  }
+  map(mapper) {
+    const out = [];
+    for (let i = 0; i < this.length; i++) {
+      out.push(mapper(this[i], i, this));
+    }
+    return out;
+  }
+  reduce(reducer, ...initial) {
+    let i = 0;
+    let acc;
+    if (initial.length > 0) {
+      acc = initial[0];
+    } else {
+      if (this.length === 0) {
+        throw new TypeError("Reduce of empty array with no initial value");
+      }
+      acc = this[0];
+      i = 1;
+    }
+    for (; i < this.length; i++) {
+      acc = reducer(acc, this[i], i, this);
+    }
+    return acc;
+  }
+  reduceRight(reducer, ...initial) {
+    let i = this.length - 1;
+    let acc;
+    if (initial.length > 0) {
+      acc = initial[0];
+    } else {
+      if (this.length === 0) {
+        throw new TypeError("Reduce of empty array with no initial value");
+      }
+      acc = this[i];
+      i--;
+    }
+    for (; i >= 0; i--) {
+      acc = reducer(acc, this[i], i, this);
+    }
+    return acc;
+  }
+  reverse() {
+    for (let i = 0, j = this.length - 1; i < j; i++, j--) {
+      const swap = this[i];
+      this[i] = this[j];
+      this[j] = swap;
+    }
+    return this;
+  }
+  shift() {
+    if (this.length === 0) {
+      return undefined;
+    }
+    const first = this[0];
+    for (let i = 1; i < this.length; i++) {
+      this[i - 1] = this[i];
+    }
+    this.length = this.length - 1;
+    return first;
+  }
+  some(test) {
+    for (let i = 0; i < this.length; i++) {
+      if (test(this[i], i, this)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  sort(compare) {
+    return mergeSort(this, compare === undefined ? defaultCompare : compare);
+  }
+  splice(start, deleteCount, ...items) {
+    const len = this.length;
+    const from = relative(start, len, 0);
+    let count = deleteCount === undefined ? len - from : toInteger(deleteCount);
+    if (count < 0) {
+      count = 0;
+    }
+    if (count > len - from) {
+      count = len - from;
+    }
+    const removed = this.slice(from, from + count);
+    const tail = this.slice(from + count);
+    this.length = from;
+    for (const item of items) {
+      this.push(item);
+    }
+    for (const item of tail) {
+      this.push(item);
+    }
+    return removed;
+  }
+  toReversed() {
+    return this.slice().reverse();
+  }
+  toSorted(compare) {
+    return this.slice().sort(compare);
+  }
+  toSpliced(start, deleteCount, ...items) {
+    const copy = this.slice();
+    copy.splice(start, deleteCount === undefined ? copy.length : deleteCount, ...items);
+    return copy;
+  }
+  toString() {
+    return this.join(",");
+  }
+  unshift(...items) {
+    const rest = this.slice();
+    this.length = 0;
+    for (const item of items) {
+      this.push(item);
+    }
+    for (const item of rest) {
+      this.push(item);
+    }
+    return this.length;
+  }
+  values() {
+    return this.slice();
+  }
+  with(index, value) {
+    const len = this.length;
+    let i = toInteger(index);
+    if (i < 0) {
+      i += len;
+    }
+    if (i < 0 || i >= len) {
+      throw new RangeError("Invalid index : " + index);
+    }
+    const copy = this.slice();
+    copy[i] = value;
+    return copy;
+  }
+}
+
+class Object {
+  static assign(target, ...sources) {
+    for (const source of sources) {
+      if (source !== undefined && source !== null) {
+        for (const key of __vela_native("keys", source)) {
+          target[key] = source[key];
+        }
+      }
+    }
+    return target;
+  }
+  static entries(value) {
+    const out = [];
+    for (const key of __vela_native("keys", value)) {
+      out.push([key, value[key]]);
+    }
+    return out;
+  }
+  static freeze(value) {
+    return value;
+  }
+  static fromEntries(entries) {
+    const out = {};
+    for (const entry of entries) {
+      out[entry[0]] = entry[1];
+    }
+    return out;
+  }
+  static keys(value) {
+    return __vela_native("keys", value);
+  }
+  static values(value) {
+    const out = [];
+    for (const key of __vela_native("keys", value)) {
+      out.push(value[key]);
+    }
+    return out;
+  }
+}
+
+__vela_intrinsics(
+  Error,
+  TypeError,
+  RangeError,
+  ReferenceError,
+  Array.prototype,
+  String.prototype,
+  Number.prototype,
+);

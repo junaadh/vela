@@ -243,7 +243,14 @@ pub(crate) struct ObjectRec {
 /// No structure.
 const NO_SHAPE: u32 = u32::MAX;
 
-/// The error classes the VM instantiates, indexing `Heap::error_classes`.
+/// What the prelude registers, by position in `Heap::intrinsics`: the error classes
+/// (by [`ErrorKind`]), then the prototypes of arrays, strings and numbers.
+pub(crate) const ARRAY_PROTO: usize = 4;
+pub(crate) const STRING_PROTO: usize = 5;
+pub(crate) const NUMBER_PROTO: usize = 6;
+const INTRINSICS: usize = 7;
+
+/// The error classes the VM instantiates, indexing `Heap::intrinsics`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum ErrorKind {
     Error = 0,
@@ -369,9 +376,10 @@ pub(crate) struct ClosureRec {
 /// capacity, so a warmed-up VM does not allocate.
 #[derive(Default)]
 pub(crate) struct Heap {
-    /// The classes of the errors the VM raises, by [`ErrorKind`], once the prelude
-    /// registered them; `undefined` before. Roots.
-    pub(crate) error_classes: [Val; 4],
+    /// What the prelude registered (see [`ARRAY_PROTO`]); `undefined` before. Roots.
+    pub(crate) intrinsics: [Val; INTRINSICS],
+    /// `Math.random`'s state.
+    rng: u64,
     pub(crate) units: Chunks<u16>,
     pub(crate) blocks: Slab<Block>,
     pub(crate) cells: Slab<Val>,
@@ -400,7 +408,7 @@ pub(crate) struct Heap {
 impl Heap {
     /// Empties the heap for a new top-level call and creates `globals` uninitialized cells.
     pub(crate) fn reset(&mut self, globals: u32) {
-        self.error_classes = [Val::UNDEFINED; 4];
+        self.intrinsics = [Val::UNDEFINED; INTRINSICS];
         self.units.clear();
         self.blocks.clear();
         self.cells.clear();
@@ -663,7 +671,7 @@ impl Heap {
         work.extend_from_slice(roots);
         work.extend((0..self.globals).map(Val::cell));
         work.extend(self.shapes.protos().map(Val::object));
-        work.extend(self.error_classes);
+        work.extend(self.intrinsics);
         while let Some(value) = work.pop() {
             match value.unpack() {
                 V::Str(S::Heap { block, .. }) => {
@@ -868,9 +876,14 @@ impl Heap {
                 if atom == LENGTH {
                     return Ok((Val::num(f64::from(rec.len)), None));
                 }
-                let value = index_name(self.atoms.name(pool, atom))
-                    .filter(|&i| i < rec.len)
-                    .map_or(Val::UNDEFINED, |i| self.slots.data[(rec.start + i) as usize]);
+                let Some(i) = index_name(self.atoms.name(pool, atom)) else {
+                    return self.inherited_from(pool, ARRAY_PROTO, atom);
+                };
+                let value = if i < rec.len {
+                    self.slots.data[(rec.start + i) as usize]
+                } else {
+                    Val::UNDEFINED
+                };
                 Ok((value, None))
             }
             V::Str(s) if atom == LENGTH => {
@@ -879,13 +892,34 @@ impl Heap {
             }
             V::Str(s) => match index_name(self.atoms.name(pool, atom)) {
                 Some(i) => Ok((self.char_at(pool, s, i)?, None)),
-                None => Ok((Val::UNDEFINED, None)),
+                None => self.inherited_from(pool, STRING_PROTO, atom),
             },
+            V::Num(_) => self.inherited_from(pool, NUMBER_PROTO, atom),
             V::Undefined | V::Null | V::Uninit | V::Cell(_) => Err(RunError::InvalidOperation(
                 "cannot read properties of undefined or null",
             )),
             _ => Ok((Val::UNDEFINED, None)),
         }
+    }
+
+    /// A primitive's or an array's property `atom` from the prototype the prelude
+    /// registered at `intrinsic`. Not cached: the caches key on object structures.
+    fn inherited_from(
+        &mut self,
+        pool: Pool<'_>,
+        intrinsic: usize,
+        atom: u32,
+    ) -> Result<(Val, Option<Ic>), RunError> {
+        let proto = self.intrinsics[intrinsic];
+        if !matches!(proto.unpack(), V::Object(_)) {
+            return Ok((Val::UNDEFINED, None));
+        }
+        Ok((self.get(pool, proto, atom)?.0, None))
+    }
+
+    /// Whether the prelude registered intrinsic `intrinsic`.
+    fn registered(&self, intrinsic: usize) -> bool {
+        matches!(self.intrinsics[intrinsic].unpack(), V::Object(_))
     }
 
     /// `target[atom] = value`, and the cache entry that would repeat it.
@@ -1261,6 +1295,8 @@ impl Heap {
                         let items = self.elements(index)[start..end.max(start)].to_vec();
                         self.new_array(items.into_iter())?
                     }
+                    // Not built in: the prelude's `Array.prototype`, when there is one.
+                    _ if self.registered(ARRAY_PROTO) => return Ok(None),
                     _ => return Err(RunError::InvalidOperation("unsupported array method")),
                 }))
             }
@@ -1287,6 +1323,7 @@ impl Heap {
                         };
                         self.alloc_str(&text[start..end.max(start)])?
                     }
+                    _ if self.registered(STRING_PROTO) => return Ok(None),
                     _ => return Err(RunError::InvalidOperation("unsupported string method")),
                 }))
             }
@@ -1384,6 +1421,51 @@ impl Heap {
 
     /// Copies `src`'s own properties onto `target`, in order, except the atoms in
     /// `excluded`. Arrays and strings have index properties; other primitives none.
+    /// `Object.keys(value)`: own property names, in the order they were added; indexes
+    /// for arrays and strings.
+    pub(crate) fn own_keys(&mut self, pool: Pool<'_>, value: Val) -> Result<Vec<Val>, RunError> {
+        let mut keys = Vec::new();
+        match value.unpack() {
+            V::Object(index) => {
+                let rec = self.object(index)?;
+                for atom in self.shapes.names(rec.shape) {
+                    let name = self.atoms.name(pool, atom).to_vec();
+                    keys.push(self.alloc_str(&name)?);
+                }
+            }
+            V::Array(_) | V::Str(_) => {
+                let len = match value.unpack() {
+                    V::Array(index) => self.elements(index).len(),
+                    V::Str(s) => units(pool, self, s).len(),
+                    _ => 0,
+                };
+                for i in 0..len {
+                    let mut name = Vec::new();
+                    number_units(i as f64, &mut name);
+                    keys.push(self.alloc_str(&name)?);
+                }
+            }
+            V::Undefined | V::Null => {
+                return Err(RunError::InvalidOperation(
+                    "cannot convert undefined or null to object",
+                ));
+            }
+            _ => {}
+        }
+        Ok(keys)
+    }
+
+    /// A number in [0, 1) from a generator seeded the same way for every heap.
+    pub(crate) fn random(&mut self) -> f64 {
+        // SplitMix64.
+        self.rng = self.rng.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.rng;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^= z >> 31;
+        (z >> 11) as f64 / (1u64 << 53) as f64
+    }
+
     pub(crate) fn copy_props(
         &mut self,
         pool: Pool<'_>,
@@ -1426,7 +1508,7 @@ impl Heap {
         kind: ErrorKind,
         message: &str,
     ) -> Result<Val, RunError> {
-        let class = self.error_classes[kind as usize];
+        let class = self.intrinsics[kind as usize];
         let object = if self.constructor(class).is_some() {
             let prototype = self.get(pool, class, PROTOTYPE)?.0;
             self.new_object_proto(prototype)?
@@ -1446,7 +1528,7 @@ impl Heap {
         pool: Pool<'_>,
         value: Val,
     ) -> Result<Option<String>, RunError> {
-        let class = self.error_classes[ErrorKind::Error as usize];
+        let class = self.intrinsics[ErrorKind::Error as usize];
         if !matches!(value.unpack(), V::Object(_))
             || self.constructor(class).is_none()
             || !self.instance_of(pool, value, class)?

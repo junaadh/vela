@@ -131,6 +131,8 @@ pub(crate) enum Insn {
     IterLen { dst: u16, src: u16 },
     This { dst: u16 },
     Stack { dst: u16 },
+    /// `args`: `[native, len, slots...]`, `native` indexing `native::NATIVES`.
+    Native { dst: u16, args: u32 },
     NewObjectProto { dst: u16, proto: u16 },
     MakeClass { dst: u16, ctor: u16 },
     /// `args`: `[callee slot, this slot, len, slots...]`.
@@ -147,7 +149,7 @@ pub(crate) enum Insn {
     /// `args`: `[site, array slot, 0]`.
     CallMethodSpread { dst: u16, args: u32 },
     /// `args`: `[len, slots...]`.
-    ErrorClasses { dst: u16, args: u32 },
+    Intrinsics { dst: u16, args: u32 },
 }
 
 impl Insn {
@@ -244,6 +246,7 @@ impl Insn {
             | IterLen { dst, .. }
             | This { dst }
             | Stack { dst }
+            | Native { dst, .. }
             | NewObjectProto { dst, .. }
             | MakeClass { dst, .. }
             | CallThis { dst, .. }
@@ -254,7 +257,7 @@ impl Insn {
             | ArrayExtend { dst, .. }
             | CallSpread { dst, .. }
             | CallMethodSpread { dst, .. }
-            | ErrorClasses { dst, .. } => Some(dst),
+            | Intrinsics { dst, .. } => Some(dst),
             Clear { slot } | NewCell { slot } | InitLocal { slot, .. } | SetLocal { slot, .. } => {
                 Some(slot)
             }
@@ -1062,6 +1065,15 @@ impl<'a> FunctionLowering<'a> {
             },
             Op::This => Insn::This { dst },
             Op::Stack => Insn::Stack { dst },
+            Op::Native { name, args } => {
+                let native = crate::native::lookup(name)
+                    .ok_or(RunError::InvalidOperation("unknown native function"))?;
+                let slots: Vec<u32> = args.iter().map(|arg| u32::from(r(arg))).collect();
+                let start = self.out.operands.len() as u32;
+                self.out.operands.push(native);
+                self.list(slots);
+                Insn::Native { dst, args: start }
+            }
             Op::NewObjectProto(proto) => Insn::NewObjectProto {
                 dst,
                 proto: r(proto),
@@ -1110,9 +1122,9 @@ impl<'a> FunctionLowering<'a> {
                 ]);
                 Insn::CallSpread { dst, args: start }
             }
-            Op::ErrorClasses(classes) => {
+            Op::Intrinsics(classes) => {
                 let slots = classes.iter().map(|class| u32::from(r(class))).collect::<Vec<_>>();
-                Insn::ErrorClasses {
+                Insn::Intrinsics {
                     dst,
                     args: self.list(slots),
                 }
@@ -1265,7 +1277,8 @@ fn operands(op: &Op) -> Vec<Reg> {
         } => vec![*a, *b],
         Op::CallSpread { callee, this, args } => vec![*callee, *this, *args],
         Op::CallMethodSpread { object, args, .. } => vec![*object, *args],
-        Op::ErrorClasses(classes) => classes.clone(),
+        Op::Intrinsics(classes) => classes.clone(),
+        Op::Native { args, .. } => args.clone(),
         Op::CallThis { callee, this, args } => [*callee, *this]
             .into_iter()
             .chain(args.iter().copied())

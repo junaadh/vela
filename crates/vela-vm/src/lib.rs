@@ -18,6 +18,7 @@
 
 mod dis;
 mod load;
+mod native;
 #[cfg(feature = "threaded")]
 mod threaded;
 mod heap;
@@ -381,12 +382,15 @@ fn catchable(error: &RunError) -> Option<ErrorKind> {
             | "global read before initialization"
             | "invalid initialization or assignment to a local"
             | "invalid initialization or assignment to a global" => Some(ErrorKind::ReferenceError),
-            "invalid array length" | "array too long" | "string too long" => {
-                Some(ErrorKind::RangeError)
-            }
+            "invalid array length"
+            | "array too long"
+            | "string too long"
+            | "toFixed() digits out of range"
+            | "toString() radix must be between 2 and 36" => Some(ErrorKind::RangeError),
             "'in' needs an object on the right"
             | "cannot read properties of undefined or null"
             | "cannot set properties of undefined or null"
+            | "cannot convert undefined or null to object"
             | "cannot create a property on a primitive"
             | "function coercion is outside the prototype"
             | "named properties on arrays are unsupported"
@@ -875,8 +879,13 @@ impl Vm {
                 let object = show(reg(site.obj.into()));
                 format!("{object} has no method '{}'", name(site))
             }
-            ("unsupported array method" | "unsupported string method", Insn::CallMethod { args, .. }) => {
-                format!("{plain} '{}'", name(site(op(args))?))
+            (
+                "unsupported array method" | "unsupported string method",
+                Insn::CallMethod { args, .. },
+            ) => {
+                let site = site(op(args))?;
+                let object = show(reg(site.obj.into()));
+                format!("{object} has no method '{}'", name(site))
             }
             ("value is not iterable", Insn::IterLen { src, .. } | Insn::ArrayExtend { src, .. }) => {
                 format!("{} is not iterable", show(reg(src.into())))
@@ -1273,7 +1282,11 @@ impl Vm {
                     let args = args + 1;
                     tick!();
                     count!(calls);
-                    let (func, captures) = match r!(callee).unpack() {
+                    // A class called without `new` runs its constructor with no `this`:
+                    // what the prelude's `String(x)` and `Number(x)` are.
+                    let value = r!(callee);
+                    let class = self.heap.constructor(value);
+                    let (func, captures) = match class.unwrap_or(value).unpack() {
                         V::Fn(func) => (func, None),
                         V::Closure(index) => {
                             let rec = self
@@ -1287,6 +1300,9 @@ impl Vm {
                     (base, top, pc) = self.enter(
                         program, func, captures, args, base, top, pc, dst.into(), &limits,
                     )?;
+                    if class.is_some() {
+                        self.this_arg = Val::UNDEFINED;
+                    }
                 }
                 Insn::HostCall { dst, args } => {
                     // `[import, len, slots...]`
@@ -1432,17 +1448,30 @@ impl Vm {
                     self.this_arg = this;
                 }
                 Insn::This { dst } => r!(dst) = self.this_arg,
+                Insn::Native { dst, args } => {
+                    // `[native, len, slots...]`
+                    let at = args as usize;
+                    let len = ops[at + 1] as usize;
+                    self.native_args.clear();
+                    for &slot in &ops[at + 2..at + 2 + len] {
+                        self.native_args.push(self.regs[base + slot as usize]);
+                    }
+                    let args = std::mem::take(&mut self.native_args);
+                    let value = native::call(&mut self.heap, pool, ops[at], &args);
+                    self.native_args = args;
+                    r!(dst) = value?;
+                }
                 Insn::Stack { dst } => {
                     let text = stack_text("", &self.trace(program, here));
                     let units: Vec<u16> = text.encode_utf16().collect();
                     r!(dst) = self.heap.alloc_str(&units)?;
                 }
-                Insn::ErrorClasses { dst, args } => {
+                Insn::Intrinsics { dst, args } => {
                     // `[len, slots...]`
                     let at = args as usize;
-                    let len = (ops[at] as usize).min(self.heap.error_classes.len());
+                    let len = (ops[at] as usize).min(self.heap.intrinsics.len());
                     for i in 0..len {
-                        self.heap.error_classes[i] = r!(ops[at + 1 + i]);
+                        self.heap.intrinsics[i] = r!(ops[at + 1 + i]);
                     }
                     r!(dst) = Val::UNDEFINED;
                 }

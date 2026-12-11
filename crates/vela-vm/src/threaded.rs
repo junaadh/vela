@@ -701,7 +701,14 @@ handler! {
         decode!(Insn::CallValue { dst, args });
         // `[callee, len, slots...]`
         let callee = cx.program.operands[args as usize];
-        let (func, captures) = match r!(callee).unpack() {
+        // A class called without `new` (the prelude's `String(x)`): its constructor, with
+        // no `this`. `op_call_value` sent it here before spending the step.
+        let value = r!(callee);
+        let class = cx.vm.heap.constructor(value);
+        if class.is_some() {
+            spend!();
+        }
+        let (func, captures) = match class.unwrap_or(value).unpack() {
             V::Fn(func) => (func, None),
             V::Closure(index) => match cx.vm.heap.closure(index) {
                 Some(rec) => (rec.func, Some(rec)),
@@ -712,6 +719,9 @@ handler! {
         let entered = cx.vm.enter(
             cx.program, func, captures, args + 1, cx.base, cx.top, pc + 1, dst.into(), &cx.limits,
         );
+        if class.is_some() {
+            cx.vm.this_arg = Val::UNDEFINED;
+        }
         let (base, top, entry) = match entered {
             Ok(callee) => callee,
             Err(error) => fail!(error),
@@ -1502,7 +1512,8 @@ handlers! {
                 Some(rec) => (rec.func, Some(rec)),
                 None => fail!(RunError::InvalidOperation("closure out of range")),
             },
-            _ => fail!(RunError::InvalidOperation("value is not a function")),
+            // A class, or not a function: the slow path tells them apart.
+            _ => slow!(op_call_value_slow),
         };
         spend!();
         let Some(entry) = enter_fast(cx, func, captures, args + 1, pc + 1, dst.into()) else {

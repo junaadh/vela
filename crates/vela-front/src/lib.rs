@@ -89,7 +89,7 @@ impl Source {
             text: Arc::from(content.as_str()),
             start: BytePos(0),
             body: Vec::new(),
-            wants_prelude: content.contains("Error") || content.contains("try"),
+            wants_prelude: mentions_prelude(&content),
         };
         let syntax = match path.extension().and_then(|ext| ext.to_str()) {
             Some("ts") => Syntax::Typescript(Default::default()),
@@ -174,6 +174,59 @@ struct Compiler {
     options: Options,
     /// The prelude's globals, once a module needed it.
     prelude_globals: Option<Globals>,
+}
+
+/// Whether `text` names something the prelude defines: one of its globals, a method of
+/// its classes (`.map`, `.toFixed`), or `try` (whose `catch` receives its errors).
+/// Matching words, not code: a mention in a comment includes the prelude for nothing.
+fn mentions_prelude(text: &str) -> bool {
+    static NAMES: std::sync::OnceLock<HashSet<String>> = std::sync::OnceLock::new();
+    let names = NAMES.get_or_init(prelude_names);
+    text.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+        .any(|word| names.contains(word))
+}
+
+/// The prelude's globals and its classes' method names.
+fn prelude_names() -> HashSet<String> {
+    let mut names: HashSet<String> = HashSet::from(["try".to_string()]);
+    let map = SourceMap::default();
+    let file = map.new_source_file(
+        FileName::Custom("prelude.ts".into()).into(),
+        PRELUDE_SOURCE.to_string(),
+    );
+    let module = parse_file_as_module(
+        &file,
+        Syntax::Typescript(Default::default()),
+        ast::EsVersion::latest(),
+        None,
+        &mut Vec::new(),
+    )
+    .expect("the prelude parses");
+    for item in &module.body {
+        match item {
+            ast::ModuleItem::Stmt(ast::Stmt::Decl(ast::Decl::Class(class))) => {
+                names.insert(class.ident.sym.to_string());
+                for member in &class.class.body {
+                    // Static methods are reached through the class's name.
+                    if let ast::ClassMember::Method(method) = member
+                        && !method.is_static
+                        && let ast::PropName::Ident(name) = &method.key
+                    {
+                        names.insert(name.sym.to_string());
+                    }
+                }
+            }
+            ast::ModuleItem::Stmt(ast::Stmt::Decl(ast::Decl::Var(declaration))) => {
+                for declarator in &declaration.decls {
+                    if let ast::Pat::Ident(binding) = &declarator.name {
+                        names.insert(binding.id.sym.to_string());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    names
 }
 
 /// The prelude's module name, in place of a number.
@@ -496,7 +549,7 @@ struct Context<'a> {
     symbols: &'a HashMap<String, Callee>,
     globals: &'a Globals,
     options: Options,
-    /// Compiling the prelude, where `__vela_error_classes` is an intrinsic.
+    /// Compiling the prelude, where `__vela_intrinsics` is an intrinsic.
     prelude: bool,
 }
 
@@ -3040,11 +3093,22 @@ impl<'a> Builder<'a> {
                     Type::Value,
                 ))
             }
-            "__vela_error_classes" => {
+            "__vela_intrinsics" => {
                 let classes = self.arguments(args)?;
-                Ok(self.value(Op::ErrorClasses(classes), Type::Value))
+                Ok(self.value(Op::Intrinsics(classes), Type::Value))
             }
             "__vela_stack" => Ok(self.value(Op::Stack, Type::String)),
+            "__vela_native" => {
+                let Some((first, rest)) = args.split_first() else {
+                    return Err(self.error(name, "__vela_native needs a name"));
+                };
+                let ast::Expr::Lit(ast::Lit::Str(native)) = &*first.expr else {
+                    return Err(self.error(name, "__vela_native needs a literal name"));
+                };
+                let native = native.value.to_string_lossy().into_owned();
+                let args = self.arguments(rest)?;
+                Ok(self.value(Op::Native { name: native, args }, Type::Value))
+            }
             _ => Err(self.error(name, "unknown name")),
         }
     }
@@ -3298,6 +3362,8 @@ impl<'a> Builder<'a> {
             ast::Expr::Array(literal) => return self.array_literal(literal),
             ast::Expr::This(_) => {
                 let this = self.this_value();
+                // Live like any value, so a later `?:` or `&&` in the statement carries it.
+                self.live.push((this, Type::Value));
                 return Ok(ExprValue {
                     reg: this,
                     ty: Type::Value,
@@ -3305,6 +3371,7 @@ impl<'a> Builder<'a> {
             }
             ast::Expr::SuperProp(member) => {
                 let value = self.super_get(member)?;
+                self.live.push((value, Type::Value));
                 return Ok(ExprValue {
                     reg: value,
                     ty: Type::Value,

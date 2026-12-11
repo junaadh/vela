@@ -235,8 +235,8 @@ fn cyclic_arrays_fail_to_cross() {
 #[test]
 fn array_errors() {
     fails("const a = [1, , 2];", "array holes are unsupported");
-    fails("[1].map((x) => x);", "unsupported array method");
-    fails("\"abc\".toUpperCase();", "unsupported string method");
+    fails("[1].frobnicate();", "an array has no method 'frobnicate'");
+    fails("\"abc\".frobnicate();", "\"abc\" has no method 'frobnicate'");
     fails(
         "const a = []; a.name = 1;",
         "named properties on arrays are unsupported",

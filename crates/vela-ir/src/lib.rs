@@ -293,9 +293,13 @@ pub enum Op {
     /// Calls `callee` (a function, or a class's constructor) with receiver `this` and the
     /// elements of array `args` as arguments: `f(...xs)`.
     CallSpread { callee: Reg, this: Reg, args: Reg },
-    /// Registers the classes the VM instantiates for its own errors, in order: `Error`,
-    /// `TypeError`, `RangeError`, `ReferenceError`. Run once, by the prelude.
-    ErrorClasses(Vec<Reg>),
+    /// Registers what the VM itself uses, in order: the classes it instantiates for its
+    /// own errors (`Error`, `TypeError`, `RangeError`, `ReferenceError`), the
+    /// prototypes of arrays, strings and numbers. Run once, by the prelude.
+    Intrinsics(Vec<Reg>),
+    /// Built-in function `name` (a Rust one: `floor`, `keys`, ...) on `args`. Only
+    /// the prelude emits it.
+    Native { name: String, args: Vec<Reg> },
     /// The JavaScript stack trace here, one `    at name (file:line:column)` line per
     /// frame, innermost first, without the prelude's frames. For `Error`'s `stack`.
     Stack,
@@ -616,6 +620,7 @@ fn verify_function(function: &Function, names: &HashMap<&str, u32>, errors: &mut
                     Op::IterLen(iterable) => (vec![*iterable], Some(Type::Value), Type::Number),
                     Op::This => (vec![], None, Type::Value),
                     Op::Stack => (vec![], None, Type::String),
+                    Op::Native { args, .. } => (args.clone(), Some(Type::Value), Type::Value),
                     Op::NewObjectProto(a) | Op::MakeClass(a) => {
                         (vec![*a], Some(Type::Value), Type::Value)
                     }
@@ -635,7 +640,7 @@ fn verify_function(function: &Function, names: &HashMap<&str, u32>, errors: &mut
                     Op::CallSpread { callee, this, args } => {
                         (vec![*callee, *this, *args], Some(Type::Value), Type::Value)
                     }
-                    Op::ErrorClasses(classes) => (classes.clone(), Some(Type::Value), Type::Value),
+                    Op::Intrinsics(classes) => (classes.clone(), Some(Type::Value), Type::Value),
                     Op::CallMethodSpread { object, args, .. } => {
                         (vec![*object, *args], Some(Type::Value), Type::Value)
                     }

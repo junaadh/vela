@@ -185,6 +185,13 @@ impl Line<'_> {
             IterLen { dst, src } => op("iter.len", format!("r{dst}, r{src}")),
             This { dst } => op("this", format!("r{dst}")),
             Stack { dst } => op("stack", format!("r{dst}")),
+            Native { dst, args } => {
+                let name = crate::native::NATIVES
+                    .get(self.program.operands[args as usize] as usize)
+                    .copied()
+                    .unwrap_or("?");
+                op("native", format!("r{dst}, {name}, {}", self.list(args + 1, "r")))
+            }
             CopyProps { dst, args } => {
                 let target = self.r(p.operands[args as usize]);
                 let src = self.r(p.operands[args as usize + 1]);
@@ -195,7 +202,7 @@ impl Line<'_> {
             ArrayExtend { dst, array, src } => {
                 op("array.extend", format!("r{dst}, r{array}, ...r{src}"))
             }
-            ErrorClasses { dst, args } => op("error.classes", format!("r{dst}, {}", self.list(args, "r"))),
+            Intrinsics { dst, args } => op("intrinsics", format!("r{dst}, {}", self.list(args, "r"))),
             CallMethodSpread { dst, args } => {
                 let site = p.sites[p.operands[args as usize] as usize];
                 let array = self.r(p.operands[args as usize + 1]);

@@ -219,10 +219,13 @@ fn messages_say_what_the_operation_was_about() {
             "const u = undefined; u.go();",
             "cannot read properties of undefined (reading 'go')",
         ),
-        ("[1, 2].forEach(1);", "unsupported array method 'forEach'"),
         (
-            "\"abc\".padStart(5);",
-            "unsupported string method 'padStart'",
+            "[1, 2].frobnicate(1);",
+            "an array has no method 'frobnicate'",
+        ),
+        (
+            "\"abc\".frobnicate(5);",
+            "\"abc\" has no method 'frobnicate'",
         ),
         ("const [x] = 7;", "7 is not iterable"),
         ("for (const v of null) {}", "null is not iterable"),
@@ -244,7 +247,7 @@ fn caught_errors_have_the_detailed_message() {
 
 #[test]
 fn runtime_errors_suggest_a_way_out() {
-    assert!(rendered("[1].forEach(1);").contains("= help: Vela does not have this built-in yet"));
+    assert!(rendered("[1].frobnicate();").contains("= help: Vela does not have this built-in yet"));
     assert!(
         rendered("function f() { return f(); }\nf();").contains("recursion without a base case?")
     );
