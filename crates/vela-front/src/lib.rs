@@ -1882,8 +1882,13 @@ impl<'a> Builder<'a> {
         self.live.clear();
         let iterable = self.expr(&statement.right)?.reg;
         let iterable = self.hidden_local(iterable);
+        // The index is always a number: a typed local, so the loop test and increment
+        // are numeric instructions in both copies.
         let zero = self.emit(Op::ConstNumber(0.0));
-        let index = self.hidden_local(zero);
+        let index = self.locals;
+        self.locals += 1;
+        self.emit(Op::LocalDeclare(index));
+        self.emit(Op::TypedSet(index, zero));
         let header = self.block();
         let body = self.block();
         let next = self.block();
@@ -1892,8 +1897,8 @@ impl<'a> Builder<'a> {
         self.open(header);
         let target = self.emit(Op::LocalGet(iterable));
         let len = self.emit(Op::IterLen(target));
-        let i = self.emit(Op::LocalGet(index));
-        let more = self.emit(Op::JsLess(i, len));
+        let i = self.emit(Op::TypedGet(index, Type::Number));
+        let more = self.emit(Op::NumberLess(i, len));
         self.seal(Terminator::Branch {
             condition: more,
             on_true: Target {
@@ -1912,10 +1917,10 @@ impl<'a> Builder<'a> {
         result?;
         self.jump_if_reachable(next);
         self.open(next);
-        let i = self.emit(Op::LocalGet(index));
+        let i = self.emit(Op::TypedGet(index, Type::Number));
         let one = self.emit(Op::ConstNumber(1.0));
-        let i = self.emit(Op::JsAdd(i, one));
-        self.emit(Op::LocalSet(index, i));
+        let i = self.emit(Op::NumberAdd(i, one));
+        self.emit(Op::TypedSet(index, i));
         self.jump_if_reachable(header);
         self.completion = None;
         self.open(exit);
@@ -1932,7 +1937,7 @@ impl<'a> Builder<'a> {
         next: BlockId,
     ) -> Result<()> {
         let target = self.emit(Op::LocalGet(iterable));
-        let i = self.emit(Op::LocalGet(index));
+        let i = self.emit(Op::TypedGet(index, Type::Number));
         let element = self.value(Op::GetIndex(target, i), Type::Value);
         match &statement.left {
             ast::ForHead::VarDecl(declaration) => {

@@ -1568,8 +1568,25 @@ handlers! {
         slow!(op_new_array_slow)
     }
 
+    /// `a.push(x)` on an array with room: a store and a length bump. Every other method
+    /// call takes the slow path.
     CallMethod { dst, args } => fn op_call_method(code, pc, cx) {
-        let _ = (dst, args);
-        slow!(op_call_method_slow)
+        check!(dst);
+        // `[site, len, slots...]`
+        let ops = &cx.program.operands;
+        let at = args as usize;
+        let (Some(&site), Some(&1), Some(&slot)) = (ops.get(at), ops.get(at + 1), ops.get(at + 2))
+        else {
+            slow!(op_call_method_slow)
+        };
+        let Some(&s) = cx.vm.sites.get(site as usize) else { slow!(op_call_method_slow) };
+        if s.atom != crate::value::PUSH {
+            slow!(op_call_method_slow)
+        }
+        let Some(len) = cx.vm.heap.push_fast(r!(s.obj), r!(slot)) else {
+            slow!(op_call_method_slow)
+        };
+        w!(dst, Val::num(f64::from(len)));
+        next!(pc + 1)
     }
 }

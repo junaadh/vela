@@ -1244,6 +1244,23 @@ impl Heap {
         Some(Val::num(f64::from(self.arrays.get(index)?.len)))
     }
 
+    /// `array.push(value)` with room: the new length, or `None` for anything else. No
+    /// calls.
+    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
+    #[inline(always)]
+    pub(crate) fn push_fast(&mut self, target: Val, value: Val) -> Option<u32> {
+        let V::Array(index) = target.unpack() else {
+            return None;
+        };
+        let rec = self.arrays.get_mut(index)?;
+        if rec.len >= rec.capacity {
+            return None;
+        }
+        *self.slots.data.get_mut((rec.start + rec.len) as usize)? = value;
+        rec.len += 1;
+        Some(rec.len)
+    }
+
     /// `array[i]` for an index in range; `None` for anything else. No calls.
     #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
     #[inline(always)]

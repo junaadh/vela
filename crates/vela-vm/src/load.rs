@@ -383,6 +383,8 @@ struct FunctionLowering<'a> {
     uses: HashMap<Reg, u32>,
     /// (block, instruction) pairs that emit nothing in place: hoisted or folded.
     skip: HashSet<(usize, usize)>,
+    /// `local_init`s whose declaration was skipped: plain stores, with no TDZ check.
+    stores: HashSet<(usize, usize)>,
     hoist: Vec<(usize, usize)>,
     /// Per block: the last instruction is a comparison fused into the branch.
     fuse: Vec<bool>,
@@ -440,7 +442,7 @@ impl<'a> FunctionLowering<'a> {
             }
         }
 
-        let plan = plan(function, &uses, &params);
+        let plan = plan(function, &uses, &params, &captured);
 
         // Dense slots: entry params first, so callers can copy arguments to a fixed range.
         let mut slots = plan.alias;
@@ -499,6 +501,7 @@ impl<'a> FunctionLowering<'a> {
             captured,
             uses,
             skip: plan.skip,
+            stores: plan.stores,
             hoist: plan.hoist,
             fuse: plan.fuse,
             block_index,
@@ -574,6 +577,16 @@ impl<'a> FunctionLowering<'a> {
         let last = block.instructions.len().wrapping_sub(1);
         for (i, instruction) in block.instructions.iter().enumerate() {
             if self.skip.contains(&(index, i)) || (fused && i == last) {
+                continue;
+            }
+            if let (true, Op::LocalInit(slot, src)) =
+                (self.stores.contains(&(index, i)), &instruction.op)
+            {
+                let store = Instruction {
+                    op: Op::TypedSet(*slot, *src),
+                    ..instruction.clone()
+                };
+                self.instruction(&store)?;
                 continue;
             }
             self.instruction(instruction)?;
@@ -1107,6 +1120,7 @@ struct Plan {
     /// Registers that live in a local's slot instead of their own.
     alias: HashMap<Reg, u32>,
     skip: HashSet<(usize, usize)>,
+    stores: HashSet<(usize, usize)>,
     hoist: Vec<(usize, usize)>,
     fuse: Vec<bool>,
     /// Block parameters that share the slot of their only incoming argument.
@@ -1115,10 +1129,16 @@ struct Plan {
 
 /// Chooses the peepholes. Every one is local to a block and leaves alone any register that
 /// is also a block parameter, since an edge may write a parameter's slot.
-fn plan(function: &Function, uses: &HashMap<Reg, u32>, params: &HashSet<Reg>) -> Plan {
+fn plan(
+    function: &Function,
+    uses: &HashMap<Reg, u32>,
+    params: &HashSet<Reg>,
+    captured: &[bool],
+) -> Plan {
     let mut plan = Plan {
         alias: HashMap::new(),
         skip: HashSet::new(),
+        stores: HashSet::new(),
         hoist: Vec::new(),
         fuse: vec![false; function.blocks.len()],
         coalesce: HashMap::new(),
@@ -1177,16 +1197,26 @@ fn plan(function: &Function, uses: &HashMap<Reg, u32>, params: &HashSet<Reg>) ->
         for (i, instruction) in instructions.iter().enumerate() {
             let reg = instruction.dst;
             match instruction.op {
-                // Declaring a local that is typed-set before anything else touches it: the
-                // TDZ marker would never be observed.
-                Op::LocalDeclare(slot)
-                    if !uses.contains_key(&reg)
-                        && instructions[i + 1..]
-                            .iter()
-                            .find(|later| touches(&later.op, slot))
-                            .is_some_and(|later| matches!(later.op, Op::TypedSet(..))) =>
-                {
-                    plan.skip.insert((index, i));
+                // Declaring a local that is written before anything else touches it: the
+                // TDZ marker would never be observed. A captured local keeps its
+                // declaration, which makes the binding's fresh cell.
+                Op::LocalDeclare(slot) if !uses.contains_key(&reg) => {
+                    let next = instructions[i + 1..]
+                        .iter()
+                        .position(|later| touches(&later.op, slot))
+                        .map(|at| (i + 1 + at, &instructions[i + 1 + at].op));
+                    match next {
+                        Some((_, Op::TypedSet(..))) => {
+                            plan.skip.insert((index, i));
+                        }
+                        // The initialization becomes a plain store: nothing could have
+                        // seen the slot in between.
+                        Some((at, Op::LocalInit(..))) if !captured[slot as usize] => {
+                            plan.skip.insert((index, i));
+                            plan.stores.insert((index, at));
+                        }
+                        _ => {}
+                    }
                 }
                 Op::TypedGet(slot, _) if !params.contains(&reg) && uses.contains_key(&reg) => {
                     let next_write = writes

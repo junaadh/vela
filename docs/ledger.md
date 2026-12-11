@@ -15,7 +15,7 @@ Measured 2026-12-12 with `cargo run --release -p vela-bench` (threaded interpret
 | `ts_calls_js` | 14.3 | 12.7 | 12.2 | 24.4 | 15.8 | 1 guard per iteration on a call result |
 | `str_build` | 11.0 | 5.6 | 5.1 | 71.3 | 8.7 | none: appends in place |
 | `objects` | 23.8 | 20.7 | 20.1 | 67.8 | 19.9 | inline-cached gets and sets; allocation |
-| `arrays` | 50.9 | 43.9 | 43.9 | 53.3 | 38.7 | `push` through the method-call slow path; generic `for...of` index |
+| `arrays` | 25.9 | 22.0 | 21.5 | 52.6 | 39.1 | elements are untyped: a guard per `total + x` |
 
 Two findings shape everything below:
 1. **Inference gives most of the speedup.** Annotations add 2–8% on top of it.
@@ -193,12 +193,12 @@ Measured against the 16-byte enum, best of 3 alternating runs: untyped and wrong
 - **Inline caches**: each named access site (`o.x`, `o.x = v`, `o["x"]`) has an entry `{structure, slot, next}` in a per-call copy of the program's site table. A get hits when the object's structure matches: one load. A set hits on the same test and either stores (an existing property) or stores and moves the object to the cached next structure (adding one, when there is room). The threaded hit paths have no stack frame. A miss runs the generic lookup and refills the cache.
 - `objects` workload (allocate `{x, y}`, one write, three reads per iteration), Apple Silicon, ns per iteration, best of 5: 23.76 untyped, 20.68 inferred, 20.11 annotated, against QuickJS 67.76 and node --jitless 19.9. About 3× faster than QuickJS, level with V8's interpreter.
 
-- **Arrays** (2026-12-12): a slab record `{start, len, capacity}` with elements in the same chunks as object slots, grown by doubling. They share the object tag, told apart by payload bit 47. A number key that is an array index skips interning entirely: the threaded `get.index`/`set.index` handlers load or store an element in range (or append one with room) with no stack frame, and `a.length` is answered in `get.prop` without a cache entry. Built-in methods run behind `call.method`, which the arrays and strings answer before any property lookup. `arrays` workload (push, `for...of`, index loop over 10^6 elements), ns per element, best of 3: 50.85 untyped, 43.92 annotated, against QuickJS 53.3 and node --jitless 38.74.
+- **Arrays** (2026-12-12): a slab record `{start, len, capacity}` with elements in the same chunks as object slots, grown by doubling. They share the object tag, told apart by payload bit 47. A number key that is an array index skips interning entirely: the threaded `get.index`/`set.index` handlers load or store an element in range (or append one with room) with no stack frame, and `a.length` is answered in `get.prop` without a cache entry. Built-in methods run behind `call.method`, which the arrays and strings answer before any property lookup. `arrays` workload (push, `for...of`, index loop over 10^6 elements), ns per element, best of 3: 25.87 untyped, 21.48 annotated, against QuickJS 52.58 and node --jitless 39.15 (43.9 annotated before the fixes below).
 
 **Do:**
 - **Computed keys** with string values hash on every access. A per-site cache of the last key would cover string keys in loops.
-- **`for...of`** keeps its index in a hidden local as a generic value, so each iteration does a generic `<` and `+` (about 13 instructions of overhead). Typing the hidden index as a number would make it a typed counted loop.
-- **`push`** goes through `op_call_method_slow`, a framed handler. A per-site cache saying "array, push" would let a frameless handler append with room.
+- **Done (2026-12-12):** `for...of` keeps its index in a typed local, so the loop test and increment are `jnl.num`/`add.num` in both copies. A declaration whose next touch is its initialization, in an uncaptured local, now lowers to one plain store instead of `clear` + `init.local` (every per-iteration `const x`, and any `let x = ...` declared where it is initialized). `a.push(x)` with room runs in the frameless `call.method` handler: a store and a length bump. The `for...of` loop went from 22 to 17 instructions per element, the workload from 43.9 to 21.48 ns.
+- **Element reads are untyped**, so `total + x` is a generic add and a guard. Element kinds (below) would fix it.
 - **Layout noise**: after this change, untyped `num_loop` measured about 20% slower in `vela-bench`, with byte-identical bytecode and hot handlers. A standalone harness running the same loop showed no difference. Code placement in the bench binary moves untyped numbers by this much, so treat single-workload swings under about 20% on the untyped columns as layout until a profile says otherwise.
 - **Element kinds** (V8's packed SMI/double/elements): not needed while every element is a `Val`, but a numbers-only array could skip the NaN-box checks.
 - **Dictionary mode**: an object used as a map (many computed keys) builds a long structure chain. Switch such an object to its own Swiss-style table past a threshold, as JSC and V8 do.
