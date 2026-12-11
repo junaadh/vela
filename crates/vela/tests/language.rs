@@ -1,6 +1,7 @@
 //! Operators and statements beyond the first subset: comparisons, equality, `%`,
 //! `&&`/`||`/`??`, `?:`, `typeof`, `!`, updates, compound assignment, `for`,
-//! `do...while`, `break` and `continue`. Expected values come from Node.
+//! `do...while`, `switch`, `break` and `continue`, the comma operator. Expected values
+//! come from Node. docs/language.md lists what is supported and what isn't.
 
 use std::path::Path;
 use vela::{Options, Rt, Value};
@@ -303,4 +304,171 @@ fn unsupported_forms_report_errors() {
     rejects("function f() { let x = 1; x **= 2; return x; } f();", "unsupported assignment operator");
     rejects("function f() { const x = 1; x++; return x; } f();", "assignment to const");
     rejects("function f() { let x = 1; return ~x; } f();", "unsupported unary operator");
+}
+
+/// Fallthrough, `default` in the middle, no match without `default`, and `===` (`"1"` is not `1`).
+#[test]
+fn switch_matches_falls_through_and_defaults() {
+    agree(
+        r#"
+        function name(n) {
+          switch (n) {
+            case 1: return "one";
+            case 2:
+            case 3: return "two-three";
+            default: return "other";
+            case 4: return "four";
+          }
+        }
+        function fall(n) {
+          let s = "";
+          switch (n) {
+            case 0: s += "a";
+            case 1: s += "b"; break;
+            default: s += "d";
+            case 2: s += "c";
+          }
+          return s;
+        }
+        function nodef(n) { let s = "x"; switch (n) { case 1: s = "y"; } return s; }
+        function run() { return name(1) + name(2) + name(3) + name(4) + name(9) + name("1") + "|" + fall(0) + fall(1) + fall(2) + fall(7) + "|" + nodef(1) + nodef(2); }
+        run();
+    "#,
+        "onetwo-threetwo-threefourotherother|abbcdc|yx",
+    );
+}
+
+/// Case tests run in order and stop at the first match; `default` runs only after every test fails; NaN matches nothing.
+#[test]
+fn switch_tests_cases_lazily_in_order() {
+    agree(
+        r#"
+        function run() {
+          let log = "";
+          const t = (v) => { log += v; return v; };
+          let r = "";
+          switch (t(2)) { case t(1): r = "one"; break; case t(2): r = "two"; break; case t(3): r = "three"; break; }
+          let m = "";
+          switch (5) { default: m += "d"; break; case t(4): m += "4"; }
+          return r + "|" + log + "|" + m + "|" + (0 === -0) + (switchNaN());
+        }
+        function switchNaN() { let s = "none"; const nan = 0 / 0; switch (nan) { case nan: s = "nan"; } return s; }
+        run();
+    "#,
+        "two|2124|d|truenone",
+    );
+}
+
+/// `break` leaves the switch, `continue` passes through it to the loop; nested switches.
+#[test]
+fn switch_break_and_continue_inside_loops() {
+    agree(
+        r#"
+        function run() {
+          let s = "";
+          for (let i = 0; i < 6; i++) {
+            switch (i % 3) {
+              case 0: continue;
+              case 1: s += "o"; break;
+              default:
+                switch (i) { case 2: s += "T"; break; default: s += "t"; }
+            }
+            s += i;
+          }
+          let k = 0;
+          while (true) { switch (k) { case 3: break; default: k++; continue; } break; }
+          return s + "|" + k;
+        }
+        run();
+    "#,
+        "o1T2o4t5|3",
+    );
+}
+
+/// A `let` in one case is visible in the next; a closure sees a case binding once initialized.
+#[test]
+fn switch_cases_share_one_scope() {
+    agree(
+        r#"
+        function run(n) {
+          let out = "";
+          switch (n) {
+            case 1: let x = "one"; out = x;
+            case 2: x = "set"; out += x; break;
+            default: const f = () => y; let y = "late"; out = f();
+          }
+          return out;
+        }
+        run(1) + "," + run(3);
+    "#,
+        "oneset,late",
+    );
+}
+
+#[test]
+fn switch_on_typed_numbers() {
+    agree(
+        r#"
+        function kind(n: number): string {
+          let r = "";
+          switch (n % 4) {
+            case 0: r = "zero"; break;
+            case 1 + 0: r = "one"; break;
+            case n > 100 ? 2 : 3: r = "big-or-three"; break;
+            default: r = "two";
+          }
+          return r;
+        }
+        function count(n: number): number {
+          let c = 0;
+          for (let i = 0; i < n; i++) { switch (i % 3) { case 0: c += 1; break; case 1: c += 10; break; default: c += 100; } }
+          return c;
+        }
+        kind(4) + kind(5) + kind(6) + kind(7) + kind(102) + kind("5" as any) + "|" + count(10);
+    "#,
+        "zeroonetwobig-or-threebig-or-threeone|334",
+    );
+}
+
+/// Also covers the comma operator.
+#[test]
+fn a_guard_failing_in_a_case_test_resumes_the_generic_copy() {
+    agree(
+        r#"
+        function f(n: number): string {
+          let x = 0; let s = "";
+          for (let i = 0; i < n; i++) {
+            switch (i) {
+              case (x = i == 2 ? "s" : x + 1, 99): s += "never"; break;
+              default: s += x; s += ",";
+            }
+          }
+          return s;
+        }
+        f(4);
+    "#,
+        "1,2,s,s1,",
+    );
+}
+
+/// Entering a case past another case's `let` leaves it in its dead zone, in the typed copy
+/// too: bindings declared in a `switch` are never typed.
+#[test]
+fn switch_bindings_keep_their_dead_zone() {
+    let source = r#"
+        function run(n) {
+          let out = "";
+          switch (n) {
+            case 1: let x = "one"; out = x;
+            case 2: x = "set"; out += x; break;
+            default: const f = () => y; let y = "late"; out = f();
+          }
+          return out;
+        }
+        run(2);
+    "#;
+    for typed in [false, true] {
+        let error = run(source, typed).unwrap_err();
+        assert!(error.contains("invalid initialization or assignment"), "{error}");
+    }
 }

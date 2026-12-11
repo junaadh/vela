@@ -419,14 +419,19 @@ struct Builder<'a> {
     broken: bool,
     /// Closure bodies are compiled by the first pass over a function only.
     compile_children: bool,
-    /// Enclosing loops, innermost last: where `break` and `continue` go.
+    /// Enclosing loops and `switch`es, innermost last: where `break` and `continue` go.
     loops: Vec<Loop>,
+    /// Slots never typed although nothing captures them: a typed slot has no TDZ check,
+    /// which is only sound when every use runs after the initializer.
+    generic_slots: HashSet<u32>,
 }
 
 #[derive(Clone, Copy)]
 struct Loop {
+    /// Where `break` goes.
     exit: BlockId,
-    next: BlockId,
+    /// Where `continue` goes; none for a `switch`, which `continue` passes through.
+    next: Option<BlockId>,
 }
 
 type Body<'s, 'a> = &'s dyn Fn(&mut Builder<'a>) -> Result<()>;
@@ -583,6 +588,7 @@ impl<'a> Builder<'a> {
             broken: false,
             compile_children: true,
             loops: vec![],
+            generic_slots: HashSet::new(),
         }
     }
 
@@ -857,7 +863,7 @@ impl<'a> Builder<'a> {
         };
         let target = if !init {
             binding.typed
-        } else if captured.contains(&slot) {
+        } else if captured.contains(&slot) || self.generic_slots.contains(&slot) {
             None
         } else {
             match (binding.annotation, value.ty) {
@@ -922,7 +928,14 @@ impl<'a> Builder<'a> {
         statements: impl IntoIterator<Item = &'b ast::Stmt>,
     ) -> Result<()> {
         let statements: Vec<_> = statements.into_iter().collect();
-        for statement in &statements {
+        self.hoist(&statements)?;
+        self.statement_list(statements)
+    }
+
+    /// Declares the `let`, `const` and function bindings of one scope's statements and
+    /// initializes the functions, before any statement runs.
+    fn hoist(&mut self, statements: &[&ast::Stmt]) -> Result<()> {
+        for statement in statements {
             match statement {
                 ast::Stmt::Decl(ast::Decl::Var(declaration))
                     if declaration.kind != ast::VarDeclKind::Var && !declaration.declare =>
@@ -944,13 +957,18 @@ impl<'a> Builder<'a> {
                 _ => {}
             }
         }
-        for statement in &statements {
+        for statement in statements {
             if let ast::Stmt::Decl(ast::Decl::Fn(declaration)) = statement {
                 let closure = self.function_expr(&declaration.function)?;
                 let binding = self.binding(declaration.ident.sym.as_str()).unwrap();
                 self.emit(Op::LocalInit(binding.slot, closure.reg));
             }
         }
+        Ok(())
+    }
+
+    /// Lowers statements whose bindings are already hoisted.
+    fn statement_list(&mut self, statements: Vec<&ast::Stmt>) -> Result<()> {
         let mut detached = false;
         for statement in statements {
             self.live.clear();
@@ -1081,6 +1099,7 @@ impl<'a> Builder<'a> {
             ast::Stmt::While(statement) => self.while_statement(statement)?,
             ast::Stmt::DoWhile(statement) => self.do_while_statement(statement)?,
             ast::Stmt::For(statement) => self.for_statement(statement)?,
+            ast::Stmt::Switch(statement) => self.switch_statement(statement)?,
             ast::Stmt::Break(statement) => {
                 if statement.label.is_some() {
                     return Err(self.error(statement, "labeled break is unsupported"));
@@ -1094,10 +1113,10 @@ impl<'a> Builder<'a> {
                 if statement.label.is_some() {
                     return Err(self.error(statement, "labeled continue is unsupported"));
                 }
-                let Some(target) = self.loops.last() else {
+                let Some(next) = self.loops.iter().rev().find_map(|target| target.next) else {
                     return Err(self.error(statement, "continue outside a loop"));
                 };
-                self.jump_if_reachable(target.next);
+                self.jump_if_reachable(next);
             }
             _ => return Err(self.error(statement, "unsupported statement")),
         }
@@ -1184,10 +1203,79 @@ impl<'a> Builder<'a> {
 
     /// Lowers a loop body, with `break` going to `exit` and `continue` to `next`.
     fn loop_body(&mut self, exit: BlockId, next: BlockId, body: &ast::Stmt) -> Result<()> {
-        self.loops.push(Loop { exit, next });
+        self.loops.push(Loop {
+            exit,
+            next: Some(next),
+        });
         let result = self.scoped(body);
         self.loops.pop();
         result
+    }
+
+    /// `switch`: the discriminant is compared with `===` to each `case` in order, each
+    /// test evaluated only if the ones before it failed. With no match, control goes to
+    /// `default` wherever it stands. Bodies fall through in source order, and all cases
+    /// share one scope.
+    fn switch_statement(&mut self, statement: &ast::SwitchStmt) -> Result<()> {
+        self.scopes.push(Scope::new());
+        let all: Vec<&ast::Stmt> = statement.cases.iter().flat_map(|case| &case.cons).collect();
+        self.hoist(&all)?;
+        // A case can be entered past another case's `let`, so its bindings keep the checks.
+        let declared: Vec<u32> = self.scopes.last().unwrap().values().map(|b| b.slot).collect();
+        self.generic_slots.extend(declared);
+        self.live.clear();
+        let discriminant = self.expr(&statement.discriminant)?;
+        let bodies: Vec<BlockId> = statement.cases.iter().map(|_| self.block()).collect();
+        let exit = self.block();
+        let default = statement
+            .cases
+            .iter()
+            .position(|case| case.test.is_none())
+            .map_or(exit, |i| bodies[i]);
+        // The discriminant is the only value carried from test to test.
+        let carried = vec![(discriminant.reg, discriminant.ty)];
+        for (case, &body) in statement.cases.iter().zip(&bodies) {
+            let Some(test) = &case.test else {
+                continue;
+            };
+            let value = self.expr(test)?;
+            let matched = self.emit(Op::StrictEq(discriminant.reg, value.reg));
+            let next = self.block();
+            self.seal(Terminator::Branch {
+                condition: matched,
+                on_true: Target {
+                    block: body,
+                    args: vec![],
+                },
+                on_false: Target {
+                    block: next,
+                    args: vec![discriminant.reg],
+                },
+            });
+            self.open_with(next, carried.clone());
+            self.live = carried.clone();
+        }
+        self.seal(Terminator::Jump(Target {
+            block: default,
+            args: vec![],
+        }));
+        self.loops.push(Loop { exit, next: None });
+        for (i, case) in statement.cases.iter().enumerate() {
+            self.open(bodies[i]);
+            let result = self.statement_list(case.cons.iter().collect());
+            if result.is_err() {
+                self.loops.pop();
+                self.scopes.pop();
+                return result;
+            }
+            // Fall through into the next body.
+            self.jump_if_reachable(bodies.get(i + 1).copied().unwrap_or(exit));
+        }
+        self.loops.pop();
+        self.completion = None;
+        self.open(exit);
+        self.scopes.pop();
+        Ok(())
     }
 
     fn do_while_statement(&mut self, statement: &ast::DoWhileStmt) -> Result<()> {
@@ -1605,6 +1693,14 @@ impl<'a> Builder<'a> {
                 }
             }
             ast::Expr::Cond(conditional) => return self.conditional(conditional),
+            // `a, b`: evaluates both, the value is `b`.
+            ast::Expr::Seq(sequence) => {
+                let mut last = None;
+                for expression in &sequence.exprs {
+                    last = Some(self.expr(expression)?);
+                }
+                return Ok(last.expect("a sequence has at least one expression"));
+            }
             ast::Expr::Update(update) => return self.update(update),
             ast::Expr::Arrow(arrow) if !arrow.is_async && !arrow.is_generator => {
                 let params: Vec<_> = arrow.params.iter().collect();
@@ -1785,6 +1881,11 @@ impl Mentions {
                 self.expr(&assignment.right)?;
             }
             ast::Expr::Update(update) => self.expr(&update.arg)?,
+            ast::Expr::Seq(sequence) => {
+                for expression in &sequence.exprs {
+                    self.expr(expression)?;
+                }
+            }
             ast::Expr::Cond(conditional) => {
                 self.expr(&conditional.test)?;
                 self.expr(&conditional.cons)?;
@@ -1854,6 +1955,15 @@ impl Mentions {
                 self.expr(&statement.test)?;
             }
             ast::Stmt::For(statement) => self.for_stmt(statement)?,
+            ast::Stmt::Switch(statement) => {
+                self.expr(&statement.discriminant)?;
+                for case in &statement.cases {
+                    if let Some(test) = &case.test {
+                        self.expr(test)?;
+                    }
+                    self.stmts(&case.cons)?;
+                }
+            }
             ast::Stmt::Break(_) | ast::Stmt::Continue(_) => {}
             _ => return None,
         }
