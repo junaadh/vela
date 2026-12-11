@@ -44,19 +44,23 @@ pub fn parse(source: &str) -> Result<Module, ParseError> {
             let mut parts = tokens(line)?.into_iter();
             expect(&mut parts, "fn")?;
             let name = name(required(&mut parts)?)?;
-            let (locals, captures) = if parts.as_slice().is_empty() {
-                (0, 0)
-            } else {
-                expect(&mut parts, "locals")?;
-                let locals = number(required(&mut parts)?)?;
+            let (mut locals, mut captures) = (0, 0);
+            if parts.as_slice().first().is_some_and(|part| *part == "locals") {
+                parts.next();
+                locals = number(required(&mut parts)?)?;
                 expect(&mut parts, "captures")?;
-                (locals, number(required(&mut parts)?)?)
-            };
+                captures = number(required(&mut parts)?)?;
+            }
+            let rest = parts.as_slice().first().is_some_and(|part| *part == "rest");
+            if rest {
+                parts.next();
+            }
             end(parts)?;
             let mut function = Function {
                 name,
                 locals,
                 captures,
+                rest,
                 blocks: vec![],
                 type_slots: vec![],
             };
@@ -661,6 +665,9 @@ pub fn print(module: &Module) -> String {
                 function.locals, function.captures
             )
             .unwrap();
+        }
+        if function.rest {
+            out.push_str(" rest");
         }
         out.push('\n');
         for slot in &function.type_slots {

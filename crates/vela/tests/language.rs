@@ -318,7 +318,7 @@ fn unsupported_forms_report_errors() {
     rejects("class A { #p = 1; }", "unsupported class member");
     rejects("function f() { const x = 1; x++; return x; } f();", "assignment to const");
     rejects("function f() { let x = 1; return delete x; } f();", "unsupported unary operator");
-    rejects("function f(...rest) { return 1; } f();", "only simple parameters");
+    rejects("function f(...[a]) { return 1; } f();", "only simple parameters");
     rejects("function f() { return String.raw`x`; } f();", "unsupported expression");
 }
 

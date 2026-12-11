@@ -128,3 +128,35 @@ fn errors() {
         "object rest after a computed key",
     );
 }
+
+#[test]
+fn rest_parameters() {
+    agree(
+        "function f(a, ...rest) { return a + \":\" + rest.length + \":\" + rest.join(\",\"); }\nconst g = (...xs) => xs.length;\nclass P { v; constructor(...vs) { this.v = vs.join(\"\"); } }\nclass Q extends P { constructor(...args) { super(...args, \"!\"); } }\nfunction run() { const o = { m(...ys) { return ys.length; } }; return f(1) + \"|\" + f(1, 2, 3) + \"|\" + g() + g(1, 2) + \"|\" + o.m(...[1, 2, 3]) + \"|\" + new Q(\"a\", \"b\").v + \"|\" + f(...[7, 8, 9]); }",
+        "1:0:|1:2:2,3|02|3|ab!|7:2:8,9",
+    );
+}
+
+#[test]
+fn rest_parameters_in_closures_and_loops() {
+    agree(
+        "function run() { let total = 0; const add = (...ns) => { for (const n of ns) { total += n; } return ns; }; for (let i = 0; i < 50; i++) { add(i, i, i); } const r = add(); return total + \",\" + r.length; }",
+        "3675,0",
+    );
+}
+
+#[test]
+fn host_calls_fill_rest_parameters() {
+    let program = vela_front::compile_source(
+        Path::new("case.ts"),
+        "export function count(first, ...more) { return first + more.length; }",
+        Default::default(),
+    )
+    .unwrap();
+    let program = vela::Program::new(program).unwrap();
+    let args = [Value::Number(10.0), Value::Number(1.0), Value::Number(2.0)];
+    assert_eq!(
+        Rt::new().call(&program, "0:count", &args).unwrap(),
+        Value::Number(12.0)
+    );
+}

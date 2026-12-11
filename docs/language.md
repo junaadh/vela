@@ -95,7 +95,8 @@ collection at every safe point, on both interpreters (`cargo test` and
 | Calls with missing or extra arguments | yes | Missing are `undefined`, extra are dropped. |
 | Recursion | yes | Depth limited by `Limits::call_depth`. |
 | Default parameters | partial | Used for missing and `undefined` arguments. All parameters are bound before any default runs, so a default that reads a *later* parameter sees its argument instead of throwing. A defaulted parameter's annotation is not checked at entry. Added 2026-12-12. |
-| Rest parameters, `arguments` | no | |
+| Rest parameters `...xs` | yes | The last parameter, a plain name; an array of the remaining arguments (empty when there are none), also for calls from the host. A function with one is entered through the slower call path. Added 2026-12-12. |
+| `arguments` | no | |
 | Destructuring parameters | yes | See Destructuring. Added 2026-12-12. |
 | `this` | yes | A function's own `this`: the object of a method call, the new object in a constructor, `undefined` in a plain call (strict mode). Arrows see the enclosing function's. `undefined` at the top level. Added 2026-12-12. |
 | `new` | partial | Classes only: `new f()` on a plain function is a runtime error (`value is not a constructor`). A constructor that returns an object gives that object. No `new.target`. Added 2026-12-12. |

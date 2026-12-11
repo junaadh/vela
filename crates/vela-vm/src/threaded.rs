@@ -145,6 +145,10 @@ fn enter_fast(
         return None;
     }
     let info = program.funcs.get(func as usize)?;
+    // A rest parameter allocates: `enter` does that.
+    if info.rest {
+        return None;
+    }
     let argc = *program.operands.get(args as usize)? as usize;
     let argv = program.operands.get(args as usize + 1..)?.get(..argc)?;
     let caps = match captures {

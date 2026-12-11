@@ -437,12 +437,20 @@ impl Vm {
             self.regs.resize(frame, Val::UNDEFINED);
         }
         self.regs[..info.locals as usize].fill(Val::UNINIT);
-        for i in 0..info.params as usize {
+        let fixed = info.params as usize - usize::from(info.rest);
+        for i in 0..fixed {
             let value = match args.get(i) {
                 Some(value) => self.import(program, value, 0)?,
                 None => Val::UNDEFINED,
             };
             self.regs[info.locals as usize + i] = value;
+        }
+        if info.rest {
+            let mut rest = Vec::new();
+            for value in args.iter().skip(fixed) {
+                rest.push(self.import(program, value, 0)?);
+            }
+            self.regs[info.locals as usize + fixed] = self.heap.new_array(rest.into_iter())?;
         }
         let result = if self.counting {
             self.stats = Stats::default();
@@ -574,11 +582,20 @@ impl Vm {
         let argc = program.operands[args as usize] as usize;
         let argv = &program.operands[args as usize + 1..args as usize + 1 + argc];
         let params = new_base + locals;
-        for i in 0..info.params as usize {
+        let fixed = info.params as usize - usize::from(info.rest);
+        for i in 0..fixed {
             self.regs[params + i] = match argv.get(i) {
                 Some(&slot) => self.regs[base + slot as usize],
                 None => Val::UNDEFINED,
             };
+        }
+        if info.rest {
+            let extra = argv.get(fixed..).unwrap_or_default();
+            let regs = &self.regs;
+            let rest = self
+                .heap
+                .new_array(extra.iter().map(|&slot| regs[base + slot as usize]))?;
+            self.regs[params + fixed] = rest;
         }
         self.frames.push(Frame {
             ret_pc: ret_pc as u32,
@@ -621,8 +638,13 @@ impl Vm {
         self.this_arg = this;
         let info = &program.funcs[func as usize];
         let params = frame.0 + info.locals as usize;
-        for (i, &value) in values.iter().take(info.params as usize).enumerate() {
+        let fixed = info.params as usize - usize::from(info.rest);
+        for (i, &value) in values.iter().take(fixed).enumerate() {
             self.regs[params + i] = value;
+        }
+        if info.rest {
+            let rest = values.get(fixed..).unwrap_or_default();
+            self.regs[params + fixed] = self.heap.new_array(rest.iter().copied())?;
         }
         Ok(frame)
     }

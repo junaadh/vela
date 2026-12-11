@@ -289,6 +289,8 @@ pub(crate) struct FuncInfo {
     pub locals: u32,
     pub captures: u32,
     pub params: u32,
+    /// The last parameter collects the remaining arguments into an array.
+    pub rest: bool,
     /// Total frame slots, including the move temp.
     pub frame: u32,
 }
@@ -561,6 +563,7 @@ impl<'a> FunctionLowering<'a> {
             locals: self.function.locals,
             captures: self.function.captures,
             params: self.function.blocks[0].params.len() as u32,
+            rest: self.function.rest,
             frame: self.temp + 1,
         })
     }

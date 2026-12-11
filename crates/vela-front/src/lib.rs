@@ -371,6 +371,7 @@ impl Compiler {
             name: ENTRY.into(),
             locals: 0,
             captures: 0,
+            rest: false,
             blocks: vec![Block {
                 id: BlockId(0),
                 params: vec![],
@@ -624,6 +625,8 @@ struct Builder<'a> {
     /// In a class constructor: the instance fields, initialized at entry, or after each
     /// `super()` in a derived class.
     class_fields: Vec<ast::ClassProp>,
+    /// The last parameter is `...rest`.
+    rest: bool,
 }
 
 #[derive(Clone)]
@@ -810,6 +813,7 @@ impl<'a> Builder<'a> {
             generic_slots: HashSet::new(),
             vars_hoisted: false,
             class_fields: Vec::new(),
+            rest: false,
         }
     }
 
@@ -881,6 +885,7 @@ impl<'a> Builder<'a> {
             name: self.name,
             locals: self.locals,
             captures: self.captures,
+            rest: self.rest,
             blocks: fast,
             type_slots,
         });
@@ -968,9 +973,16 @@ impl<'a> Builder<'a> {
         let mut bindings = Vec::new();
         let mut defaults = Vec::new();
         let mut regs = Vec::new();
-        for parameter in parameters {
+        for (i, parameter) in parameters.iter().enumerate() {
             let (binding, default) = match parameter {
                 ast::Pat::Ident(binding) => (binding, None),
+                ast::Pat::Rest(rest) if i + 1 == parameters.len() => match &*rest.arg {
+                    ast::Pat::Ident(binding) => {
+                        self.rest = true;
+                        (binding, None)
+                    }
+                    _ => return Err(self.error(*parameter, "only simple parameters are supported")),
+                },
                 ast::Pat::Assign(assign) => match &*assign.left {
                     ast::Pat::Ident(binding) => (binding, Some(&*assign.right)),
                     _ => return Err(self.error(*parameter, "only simple parameters are supported")),
@@ -3434,6 +3446,7 @@ impl Mentions {
         for parameter in params {
             match parameter {
                 ast::Pat::Ident(_) => {}
+                ast::Pat::Rest(rest) if matches!(&*rest.arg, ast::Pat::Ident(_)) => {}
                 ast::Pat::Assign(assign) => self.expr(&assign.right)?,
                 _ => return None,
             }
