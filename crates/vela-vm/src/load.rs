@@ -145,6 +145,8 @@ pub(crate) enum Insn {
     CallSpread { dst: u16, args: u32 },
     /// `args`: `[site, array slot, 0]`.
     CallMethodSpread { dst: u16, args: u32 },
+    /// `args`: `[len, slots...]`.
+    ErrorClasses { dst: u16, args: u32 },
 }
 
 impl Insn {
@@ -249,7 +251,8 @@ impl Insn {
             | ArrayPush { dst, .. }
             | ArrayExtend { dst, .. }
             | CallSpread { dst, .. }
-            | CallMethodSpread { dst, .. } => Some(dst),
+            | CallMethodSpread { dst, .. }
+            | ErrorClasses { dst, .. } => Some(dst),
             Clear { slot } | NewCell { slot } | InitLocal { slot, .. } | SetLocal { slot, .. } => {
                 Some(slot)
             }
@@ -1042,6 +1045,13 @@ impl<'a> FunctionLowering<'a> {
                 ]);
                 Insn::CallSpread { dst, args: start }
             }
+            Op::ErrorClasses(classes) => {
+                let slots = classes.iter().map(|class| u32::from(r(class))).collect::<Vec<_>>();
+                Insn::ErrorClasses {
+                    dst,
+                    args: self.list(slots),
+                }
+            }
             Op::CallMethodSpread { object, name, args } => {
                 let site = self.out.site(r(object), name);
                 let start = self.out.operands.len() as u32;
@@ -1190,6 +1200,7 @@ fn operands(op: &Op) -> Vec<Reg> {
         } => vec![*a, *b],
         Op::CallSpread { callee, this, args } => vec![*callee, *this, *args],
         Op::CallMethodSpread { object, args, .. } => vec![*object, *args],
+        Op::ErrorClasses(classes) => classes.clone(),
         Op::CallThis { callee, this, args } => [*callee, *this]
             .into_iter()
             .chain(args.iter().copied())

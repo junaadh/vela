@@ -47,6 +47,9 @@ struct Source {
     name: String,
     map: SourceMap,
     body: Vec<ast::ModuleItem>,
+    /// The text mentions `Error` or `try`: the module gets the prelude's classes. A cheap
+    /// test that may say yes for nothing (`entry`), which only costs the prelude's setup.
+    wants_prelude: bool,
 }
 
 impl Source {
@@ -55,6 +58,7 @@ impl Source {
             name: path.display().to_string(),
             map: SourceMap::default(),
             body: Vec::new(),
+            wants_prelude: content.contains("Error") || content.contains("try"),
         };
         let syntax = match path.extension().and_then(|ext| ext.to_str()) {
             Some("ts") => Syntax::Typescript(Default::default()),
@@ -109,7 +113,13 @@ struct Compiler {
     /// Globals numbered so far, across modules.
     next_global: u32,
     options: Options,
+    /// The prelude's globals, once a module needed it.
+    prelude_globals: Option<Globals>,
 }
+
+/// The prelude's module name, in place of a number.
+const PRELUDE: &str = "prelude";
+const PRELUDE_SOURCE: &str = include_str!("prelude.ts");
 
 pub fn compile_source(path: &Path, content: &str, options: Options) -> Result<Module> {
     let mut compiler = Compiler {
@@ -157,8 +167,28 @@ impl Compiler {
     }
 
     fn lower(&mut self, source: Source, base: Option<&Path>) -> Result<Exports> {
-        let id = self.next_module;
+        let id = self.next_module.to_string();
         self.next_module += 1;
+        self.lower_as(source, base, id)
+    }
+
+    /// The prelude's globals, compiled the first time a module wants them.
+    fn prelude(&mut self) -> Result<Globals> {
+        if let Some(globals) = &self.prelude_globals {
+            return Ok(globals.clone());
+        }
+        let mut source = Source::parse(Path::new("prelude.ts"), PRELUDE_SOURCE.into())?;
+        source.wants_prelude = false;
+        self.lower_as(source, None, PRELUDE.into())?;
+        Ok(self.prelude_globals.clone().unwrap_or_default())
+    }
+
+    fn lower_as(&mut self, source: Source, base: Option<&Path>, id: String) -> Result<Exports> {
+        let prelude = if source.wants_prelude {
+            Some(self.prelude()?)
+        } else {
+            None
+        };
         let mut symbols = HashMap::new();
         let mut exports = HashMap::new();
         let mut functions = Vec::new();
@@ -305,11 +335,20 @@ impl Compiler {
                 declare(&binding.id, declaration.kind == ast::VarDeclKind::Let, false)?;
             }
         }
+        // The prelude's classes, unless the module declares the name itself.
+        if let Some(prelude) = &prelude {
+            for (name, global) in prelude {
+                if !symbols.contains_key(name) && !globals.contains_key(name) {
+                    globals.insert(name.clone(), *global);
+                }
+            }
+        }
         let context = Context {
             source: &source,
             symbols: &symbols,
             globals: &globals,
             options: self.options,
+            prelude: id == PRELUDE,
         };
         for (name, declaration) in functions {
             let function = &declaration.function;
@@ -347,6 +386,9 @@ impl Compiler {
             &|builder| builder.statements(statements.iter().copied()),
         )?);
         self.initializers.push(init);
+        if id == PRELUDE {
+            self.prelude_globals = Some(globals.clone());
+        }
         Ok(exports)
     }
 
@@ -389,6 +431,8 @@ struct Context<'a> {
     symbols: &'a HashMap<String, Callee>,
     globals: &'a Globals,
     options: Options,
+    /// Compiling the prelude, where `__vela_error_classes` is an intrinsic.
+    prelude: bool,
 }
 
 /// A property name in a literal or class body.
@@ -2864,6 +2908,10 @@ impl<'a> Builder<'a> {
                     Type::Value,
                 ))
             }
+            "__vela_error_classes" => {
+                let classes = self.arguments(args)?;
+                Ok(self.value(Op::ErrorClasses(classes), Type::Value))
+            }
             _ => Err(self.error(name, "unknown name")),
         }
     }
@@ -3159,7 +3207,8 @@ impl<'a> Builder<'a> {
                     return Err(self.error(call, "unsupported call target"));
                 };
                 if let ast::Expr::Ident(name) = &**callee
-                    && name.sym.starts_with('%')
+                    && (name.sym.starts_with('%')
+                        || (self.context.prelude && name.sym == "__vela_error_classes"))
                 {
                     return self.intrinsic(name, &call.args);
                 }

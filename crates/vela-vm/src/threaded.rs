@@ -59,7 +59,19 @@ pub(crate) fn run_threaded(
     // Taken after `cx` exists, from the `Vm` that `cx` now holds.
     let regs = cx.vm.regs.as_mut_ptr();
     TABLE[code[pc].tag() as usize](code, pc, regs, len, &mut cx);
-    cx.outcome.expect("every run ends by setting an outcome")
+    loop {
+        match cx.outcome.take().expect("every run ends by setting an outcome") {
+            Err(error) => {
+                // A `catch` for an error the VM raised: dispatch again from there.
+                let (pc, base, top) = cx.vm.catch(program, error)?;
+                cx.base = base;
+                cx.top = top;
+                let (regs, len) = frame(&mut cx);
+                TABLE[code[pc].tag() as usize](code, pc, regs, len, &mut cx);
+            }
+            done => return done,
+        }
+    }
 }
 
 /// `a + b` when they are not both numbers: string concatenation if either is a
@@ -483,15 +495,14 @@ handler! {
     /// that has a handler again.
     fn fallback(code, pc, cx) {
         let exit = cx.vm.run_from::<_, false, true>(
-            cx.program, cx.host, cx.limits, pc, cx.base, cx.top, cx.steps,
+            cx.program, cx.host, cx.limits, pc, cx.base, cx.top, &mut cx.steps,
         );
         match exit {
             Err(error) => fail!(error),
             Ok(Exit::Return(value)) => cx.outcome = Some(Ok(value)),
-            Ok(Exit::Handback { pc, base, top, steps }) => {
+            Ok(Exit::Handback { pc, base, top }) => {
                 cx.base = base;
                 cx.top = top;
-                cx.steps = steps;
                 refresh!();
                 next!(pc)
             }

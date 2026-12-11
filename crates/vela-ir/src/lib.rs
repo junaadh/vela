@@ -270,6 +270,9 @@ pub enum Op {
     /// Calls `callee` (a function, or a class's constructor) with receiver `this` and the
     /// elements of array `args` as arguments: `f(...xs)`.
     CallSpread { callee: Reg, this: Reg, args: Reg },
+    /// Registers the classes the VM instantiates for its own errors, in order: `Error`,
+    /// `TypeError`, `RangeError`, `ReferenceError`. Run once, by the prelude.
+    ErrorClasses(Vec<Reg>),
     /// `object.name(...xs)`: like `CallMethod` (built-in methods first), with the
     /// elements of array `args` as arguments.
     CallMethodSpread {
@@ -605,6 +608,7 @@ fn verify_function(function: &Function, names: &HashMap<&str, u32>, errors: &mut
                     Op::CallSpread { callee, this, args } => {
                         (vec![*callee, *this, *args], Some(Type::Value), Type::Value)
                     }
+                    Op::ErrorClasses(classes) => (classes.clone(), Some(Type::Value), Type::Value),
                     Op::CallMethodSpread { object, args, .. } => {
                         (vec![*object, *args], Some(Type::Value), Type::Value)
                     }

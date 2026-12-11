@@ -243,6 +243,26 @@ pub(crate) struct ObjectRec {
 /// No structure.
 const NO_SHAPE: u32 = u32::MAX;
 
+/// The error classes the VM instantiates, indexing `Heap::error_classes`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum ErrorKind {
+    Error = 0,
+    TypeError = 1,
+    RangeError = 2,
+    ReferenceError = 3,
+}
+
+impl ErrorKind {
+    fn name(self) -> &'static str {
+        match self {
+            ErrorKind::Error => "Error",
+            ErrorKind::TypeError => "TypeError",
+            ErrorKind::RangeError => "RangeError",
+            ErrorKind::ReferenceError => "ReferenceError",
+        }
+    }
+}
+
 /// An array: `len` elements in `Heap::slots` from `start`, with room for `capacity`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ArrayRec {
@@ -349,6 +369,9 @@ pub(crate) struct ClosureRec {
 /// capacity, so a warmed-up VM does not allocate.
 #[derive(Default)]
 pub(crate) struct Heap {
+    /// The classes of the errors the VM raises, by [`ErrorKind`], once the prelude
+    /// registered them; `undefined` before. Roots.
+    pub(crate) error_classes: [Val; 4],
     pub(crate) units: Chunks<u16>,
     pub(crate) blocks: Slab<Block>,
     pub(crate) cells: Slab<Val>,
@@ -377,6 +400,7 @@ pub(crate) struct Heap {
 impl Heap {
     /// Empties the heap for a new top-level call and creates `globals` uninitialized cells.
     pub(crate) fn reset(&mut self, globals: u32) {
+        self.error_classes = [Val::UNDEFINED; 4];
         self.units.clear();
         self.blocks.clear();
         self.cells.clear();
@@ -639,6 +663,7 @@ impl Heap {
         work.extend_from_slice(roots);
         work.extend((0..self.globals).map(Val::cell));
         work.extend(self.shapes.protos().map(Val::object));
+        work.extend(self.error_classes);
         while let Some(value) = work.pop() {
             match value.unpack() {
                 V::Str(S::Heap { block, .. }) => {
@@ -1389,6 +1414,38 @@ impl Heap {
                 self.set(pool, target, atom, value)?;
             }
         }
+        Ok(())
+    }
+
+    /// An instance of error class `kind` with `message`: what a `catch` receives for an
+    /// error the VM raised. Before the prelude registered the classes, a plain object
+    /// with `name` and `message`.
+    pub(crate) fn error_value(
+        &mut self,
+        pool: Pool<'_>,
+        kind: ErrorKind,
+        message: &str,
+    ) -> Result<Val, RunError> {
+        let class = self.error_classes[kind as usize];
+        let object = if self.constructor(class).is_some() {
+            let prototype = self.get(pool, class, PROTOTYPE)?.0;
+            self.new_object_proto(prototype)?
+        } else {
+            let object = self.new_object(2)?;
+            self.set_named(pool, object, "name", kind.name())?;
+            object
+        };
+        self.set_named(pool, object, "message", message)?;
+        Ok(object)
+    }
+
+    fn set_named(&mut self, pool: Pool<'_>, object: Val, name: &str, value: &str) -> Result<(), RunError> {
+        let name: Vec<u16> = name.encode_utf16().collect();
+        let name = self.alloc_str(&name)?;
+        let atom = self.key(pool, name)?;
+        let value: Vec<u16> = value.encode_utf16().collect();
+        let value = self.alloc_str(&value)?;
+        self.set(pool, object, atom, value)?;
         Ok(())
     }
 

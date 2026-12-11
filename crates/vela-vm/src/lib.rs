@@ -29,7 +29,7 @@ use std::fmt;
 use vela_ir::{Module, Type, VerifyError, verify};
 
 use load::{FuncInfo, Insn, target};
-use heap::{ClosureRec, Heap};
+use heap::{ClosureRec, ErrorKind, Heap};
 use value::{
     Pool, Str, V, Val, less_eq, loose_eq, strict_eq, to_number, type_index, units,
 };
@@ -306,6 +306,38 @@ struct Frame {
 }
 
 /// An active `try` region: where a `throw` resumes, and the frame it unwinds to.
+/// The class a `catch` sees for an error the VM raised, or `None` when JavaScript code
+/// cannot catch it: resource limits, and errors that mean the program or the VM is broken.
+fn catchable(error: &RunError) -> Option<ErrorKind> {
+    match error {
+        RunError::Host { .. } => Some(ErrorKind::Error),
+        RunError::InvalidOperation(message) => match *message {
+            "local variable read before initialization"
+            | "global read before initialization"
+            | "invalid initialization or assignment to a local"
+            | "invalid initialization or assignment to a global" => Some(ErrorKind::ReferenceError),
+            "invalid array length" | "array too long" | "string too long" => {
+                Some(ErrorKind::RangeError)
+            }
+            "'in' needs an object on the right"
+            | "cannot read properties of undefined or null"
+            | "cannot set properties of undefined or null"
+            | "cannot create a property on a primitive"
+            | "function coercion is outside the prototype"
+            | "named properties on arrays are unsupported"
+            | "right side of instanceof is not a class"
+            | "unsupported array method"
+            | "unsupported string method"
+            | "value is not a constructor"
+            | "value is not a function"
+            | "value is not an array"
+            | "value is not iterable" => Some(ErrorKind::TypeError),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Catch {
     /// `frames.len()` when the region was entered; deeper frames are dropped.
@@ -345,12 +377,7 @@ pub(crate) enum Exit {
     Return(Val),
     /// Stopped before an instruction the threaded interpreter handles: continue there.
     #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
-    Handback {
-        pc: usize,
-        base: usize,
-        top: usize,
-        steps: u64,
-    },
+    Handback { pc: usize, base: usize, top: usize },
 }
 
 /// Execution counters for one top-level call, collected when [Vm::set_counting] is on.
@@ -657,18 +684,41 @@ impl Vm {
         limits: Limits,
     ) -> Result<Val, RunError> {
         let info = &program.funcs[func as usize];
-        match self.run_from::<_, COUNT, false>(
-            program,
-            host,
-            limits,
-            info.entry as usize,
-            0,
-            info.frame as usize,
-            limits.steps,
-        )? {
-            Exit::Return(val) => Ok(val),
-            Exit::Handback { .. } => unreachable!("HANDBACK is off"),
+        let (mut pc, mut base, mut top) = (info.entry as usize, 0, info.frame as usize);
+        let mut steps = limits.steps;
+        loop {
+            match self.run_from::<_, COUNT, false>(
+                program, host, limits, pc, base, top, &mut steps,
+            ) {
+                Ok(Exit::Return(val)) => return Ok(val),
+                Ok(Exit::Handback { .. }) => unreachable!("HANDBACK is off"),
+                Err(error) => (pc, base, top) = self.catch(program, error)?,
+            }
         }
+    }
+
+    /// Resumes at the innermost `catch` after an error the VM raised itself, which
+    /// receives an Error object for it: the pc, base and top to continue from. Errors
+    /// JavaScript cannot catch (limits, broken invariants) and errors outside any `try`
+    /// end the call.
+    pub(crate) fn catch(
+        &mut self,
+        program: &Program,
+        error: RunError,
+    ) -> Result<(usize, usize, usize), RunError> {
+        let Some(kind) = catchable(&error) else {
+            return Err(error);
+        };
+        let Some(handler) = self.handlers.pop() else {
+            return Err(error);
+        };
+        let value = self
+            .heap
+            .error_value(program.pool(), kind, &error.to_string())?;
+        self.frames.truncate(handler.frames as usize);
+        let (base, top) = (handler.base as usize, handler.top as usize);
+        self.regs[base + handler.slot as usize] = value;
+        Ok((handler.pc as usize, base, top))
     }
 
     #[inline(always)]
@@ -681,7 +731,7 @@ impl Vm {
         mut pc: usize,
         mut base: usize,
         mut top: usize,
-        mut steps: u64,
+        steps: &mut u64,
     ) -> Result<Exit, RunError> {
         let code = &program.code[..];
         let ops = &program.operands[..];
@@ -694,7 +744,7 @@ impl Vm {
         }
         macro_rules! tick {
             () => {
-                steps = steps.checked_sub(1).ok_or(RunError::StepLimit)?
+                *steps = steps.checked_sub(1).ok_or(RunError::StepLimit)?
             };
         }
         macro_rules! num {
@@ -757,12 +807,7 @@ impl Vm {
             }
             #[cfg(feature = "threaded")]
             if HANDBACK && threaded::THREADED[code[pc].tag() as usize] {
-                return Ok(Exit::Handback {
-                    pc,
-                    base,
-                    top,
-                    steps,
-                });
+                return Ok(Exit::Handback { pc, base, top });
             }
 
             let insn = code[pc];
@@ -1185,6 +1230,15 @@ impl Vm {
                     self.this_arg = this;
                 }
                 Insn::This { dst } => r!(dst) = self.this_arg,
+                Insn::ErrorClasses { dst, args } => {
+                    // `[len, slots...]`
+                    let at = args as usize;
+                    let len = (ops[at] as usize).min(self.heap.error_classes.len());
+                    for i in 0..len {
+                        self.heap.error_classes[i] = r!(ops[at + 1 + i]);
+                    }
+                    r!(dst) = Val::UNDEFINED;
+                }
                 Insn::CopyProps { dst, args } => {
                     // `[target, src, count, atoms...]`
                     let at = args as usize;
@@ -1249,7 +1303,7 @@ impl Vm {
                             if let Some(ic) = ic {
                                 self.sites[index].ic = ic;
                             }
-                            steps = steps.checked_sub(1).ok_or(RunError::StepLimit)?;
+                            *steps = steps.checked_sub(1).ok_or(RunError::StepLimit)?;
                             self.enter_spread(
                                 program, callee, target, &values, args + 2, base, top, pc,
                                 dst.into(), &limits,

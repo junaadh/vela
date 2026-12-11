@@ -310,6 +310,9 @@ fn parse_op(mut parts: Parts<'_>) -> Result<Op, String> {
         "array_extend" => {
             Op::ArrayExtend(reg(required(&mut parts)?)?, reg(required(&mut parts)?)?)
         }
+        "error_classes" => {
+            return Ok(Op::ErrorClasses(parts.map(reg).collect::<Result<_, _>>()?));
+        }
         "call_method_spread" => Op::CallMethodSpread {
             object: reg(required(&mut parts)?)?,
             name: string(required(&mut parts)?)?,
@@ -573,6 +576,10 @@ fn write_op(out: &mut String, op: &Op) {
                 }
                 Op::ArrayExtend(array, value) => {
                     write!(out, "array_extend %{} %{}", array.0, value.0).unwrap()
+                }
+                Op::ErrorClasses(classes) => {
+                    out.push_str("error_classes");
+                    write_regs(out, classes);
                 }
                 Op::CallMethodSpread { object, name, args } => write!(
                     out,

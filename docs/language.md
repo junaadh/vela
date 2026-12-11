@@ -49,7 +49,7 @@ collection at every safe point, on both interpreters (`cargo test` and
 | `?:` | yes | Added 2026-12-12. |
 | Comma `a, b` | yes | Added 2026-12-12. |
 | `=` on a local | yes | |
-| Property access `o.x`, `o["x"]`, `o[k]` | yes | Computed keys go through ToPropertyKey (numbers print as JavaScript does). Reading from `undefined` or `null` is a runtime error that `catch` cannot catch yet (no `TypeError` objects). Added 2026-12-12. |
+| Property access `o.x`, `o["x"]`, `o[k]` | yes | Computed keys go through ToPropertyKey (numbers print as JavaScript does). Reading from `undefined` or `null` is a `TypeError`. Added 2026-12-12. |
 | `=`, compound and logical assignment, `++`/`--` on properties | yes | The object and key are evaluated before the right-hand side. Assigning a property of a primitive is an error, as in strict mode. Added 2026-12-12. |
 | `+=` `-=` `*=` `/=` `%=` | yes | Added 2026-12-12. |
 | `**=`, `&=` `\|=` `^=` `<<=` `>>=` `>>>=` | yes | Added 2026-12-12. |
@@ -81,7 +81,8 @@ collection at every safe point, on both interpreters (`cargo test` and
 | `switch` | yes | `===` matching, lazy in-order case tests, `default` anywhere, fallthrough, one scope for all cases. Bindings declared in a `switch` are never typed (TDZ). Added 2026-12-12. |
 | `return` | yes | |
 | `throw` | yes | Any value. Unwinds through calls. Uncaught, the call fails with `RunError::Uncaught` holding the value. Added 2026-12-12. |
-| `try`/`catch`/`finally` | partial | `catch` with or without a parameter; `finally` runs on every way out and can override with its own `return` or `throw`. Only `throw`n values are catchable: errors the VM raises itself (TDZ, function coercion, limits) end the call. A function containing `try` has no typed copy. No `Error` objects (no objects yet). Added 2026-12-12. |
+| `try`/`catch`/`finally` | partial | `catch` with or without a parameter (a pattern too); `finally` runs on every way out and can override with its own `return` or `throw`. Thrown values are caught, and so are the VM's own errors, as `TypeError` (not a function, not iterable, reading properties of `undefined`, ...), `RangeError` (invalid array length, too long) or `ReferenceError` (use before initialization); a failing host function is an `Error`. Resource limits (steps, call depth, heap) and internal errors cannot be caught. A function containing `try` has no typed copy. Added 2026-12-12; VM errors caught 2026-12-12. |
+| `Error`, `TypeError`, `RangeError`, `ReferenceError`, `SyntaxError` | partial | Classes from a small prelude compiled into programs whose source mentions `Error` or `try`: `new Error(message)`, `message`, `name` (on the prototype), `toString()`, subclassing with `extends`, `instanceof`. No `stack`, no `cause`, and no calling without `new`. A program may declare its own class with one of these names; caught VM errors still use the built-in ones. `"" + error` gives `"[object Object]"`, because objects do not convert through `toString` yet. Added 2026-12-12. |
 | `with`, `debugger` | no | |
 
 ## Functions

@@ -194,6 +194,7 @@ impl Line<'_> {
             ArrayExtend { dst, array, src } => {
                 op("array.extend", format!("r{dst}, r{array}, ...r{src}"))
             }
+            ErrorClasses { dst, args } => op("error.classes", format!("r{dst}, {}", self.list(args, "r"))),
             CallMethodSpread { dst, args } => {
                 let site = p.sites[p.operands[args as usize] as usize];
                 let array = self.r(p.operands[args as usize + 1]);
