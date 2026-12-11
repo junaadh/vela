@@ -18,193 +18,80 @@ use vela_ir::{Block, Function, Instruction, Module, Op, Reg, Target, Terminator,
 use crate::RunError;
 use crate::value::{HEAP_BIT, Str};
 
-/// One bytecode instruction. Operands are frame-relative slot indices. Variable-length
-/// operand lists (call arguments, captures, guarded values) live in `Program::operands`
-/// as `[len, items...]`, referenced by their start index.
+/// One bytecode instruction, 8 bytes: a tag byte, then operands at fixed offsets.
+///
+/// - Slots are frame-relative register numbers, `u16`: a frame has at most 65,536.
+/// - Constants that don't fit live in `Program`'s pools: `nums` for numbers, `strs` for
+///   strings, both indexed by `u32`.
+/// - `Jump` holds an absolute pc (`u32`): it is every loop's back edge, and an offset
+///   would put an add on the path to the next instruction. Branches and guards have no
+///   room for one: they hold `i16` offsets from their own pc, and a function too large
+///   for those fails to load.
+/// - Variable-length operand lists live in `Program::operands`, referenced by a `u32`
+///   start index. Calls and closures put what they call first: `[func, len, items...]`
+///   (`Call`, `Closure`), `[callee, len, args...]` (`CallValue`), `[import, len,
+///   args...]` (`HostCall`).
 #[repr(u8)]
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Insn {
-    Undef {
-        dst: u32,
-    },
-    Null {
-        dst: u32,
-    },
-    Bool {
-        dst: u32,
-        value: bool,
-    },
-    Num {
-        dst: u32,
-        value: f64,
-    },
-    Str {
-        dst: u32,
-        value: Str,
-    },
-    Fn {
-        dst: u32,
-        func: u32,
-    },
-    Move {
-        dst: u32,
-        src: u32,
-    },
-    Add {
-        dst: u32,
-        a: u32,
-        b: u32,
-    },
-    AddNum {
-        dst: u32,
-        a: u32,
-        b: u32,
-    },
-    AddStr {
-        dst: u32,
-        a: u32,
-        b: u32,
-    },
-    SubNum {
-        dst: u32,
-        a: u32,
-        b: u32,
-    },
-    MulNum {
-        dst: u32,
-        a: u32,
-        b: u32,
-    },
-    DivNum {
-        dst: u32,
-        a: u32,
-        b: u32,
-    },
-    LessNum {
-        dst: u32,
-        a: u32,
-        b: u32,
-    },
-    NegNum {
-        dst: u32,
-        src: u32,
-    },
-    Sub {
-        dst: u32,
-        a: u32,
-        b: u32,
-    },
-    Mul {
-        dst: u32,
-        a: u32,
-        b: u32,
-    },
-    Div {
-        dst: u32,
-        a: u32,
-        b: u32,
-    },
-    Less {
-        dst: u32,
-        a: u32,
-        b: u32,
-    },
-    Neg {
-        dst: u32,
-        src: u32,
-    },
-    Truthy {
-        dst: u32,
-        src: u32,
-    },
+    Undef { dst: u16 },
+    Null { dst: u16 },
+    Bool { dst: u16, value: bool },
+    /// `value` indexes `Program::nums`.
+    Num { dst: u16, value: u32 },
+    /// `value` indexes `Program::strs`.
+    Str { dst: u16, value: u32 },
+    Fn { dst: u16, func: u32 },
+    Move { dst: u16, src: u16 },
+    Add { dst: u16, a: u16, b: u16 },
+    AddNum { dst: u16, a: u16, b: u16 },
+    AddStr { dst: u16, a: u16, b: u16 },
+    SubNum { dst: u16, a: u16, b: u16 },
+    MulNum { dst: u16, a: u16, b: u16 },
+    DivNum { dst: u16, a: u16, b: u16 },
+    LessNum { dst: u16, a: u16, b: u16 },
+    NegNum { dst: u16, src: u16 },
+    Sub { dst: u16, a: u16, b: u16 },
+    Mul { dst: u16, a: u16, b: u16 },
+    Div { dst: u16, a: u16, b: u16 },
+    Less { dst: u16, a: u16, b: u16 },
+    Neg { dst: u16, src: u16 },
+    Truthy { dst: u16, src: u16 },
     /// Declares an uncaptured local: resets it to the TDZ marker.
-    Clear {
-        slot: u32,
-    },
-    InitLocal {
-        slot: u32,
-        src: u32,
-    },
-    SetLocal {
-        slot: u32,
-        src: u32,
-    },
-    GetLocal {
-        dst: u32,
-        slot: u32,
-    },
+    Clear { slot: u16 },
+    InitLocal { slot: u16, src: u16 },
+    SetLocal { slot: u16, src: u16 },
+    GetLocal { dst: u16, slot: u16 },
     /// Declares a captured local: a fresh cell for this binding instance.
-    NewCell {
-        slot: u32,
-    },
-    InitCell {
-        slot: u32,
-        src: u32,
-    },
-    SetCell {
-        slot: u32,
-        src: u32,
-    },
-    GetCell {
-        dst: u32,
-        slot: u32,
-    },
-    Closure {
-        dst: u32,
-        func: u32,
-        caps: u32,
-    },
-    Call {
-        dst: u32,
-        func: u32,
-        args: u32,
-    },
-    CallValue {
-        dst: u32,
-        callee: u32,
-        args: u32,
-    },
-    HostCall {
-        dst: u32,
-        import: u32,
-        args: u32,
-    },
-    Jump {
-        target: u32,
-    },
-    Branch {
-        cond: u32,
-        on_true: u32,
-        on_false: u32,
-    },
+    NewCell { slot: u16 },
+    InitCell { slot: u16, src: u16 },
+    SetCell { slot: u16, src: u16 },
+    GetCell { dst: u16, slot: u16 },
+    /// `caps`: `[func, len, slots...]`, each slot holding a cell the closure captures.
+    Closure { dst: u16, caps: u32 },
+    /// `args`: `[func, len, slots...]`.
+    Call { dst: u16, args: u32 },
+    /// `args`: `[callee slot, len, slots...]`.
+    CallValue { dst: u16, args: u32 },
+    /// `args`: `[import, len, slots...]`.
+    HostCall { dst: u16, args: u32 },
+    Jump { target: u32 },
+    Branch { cond: u16, on_true: i16, on_false: i16 },
     /// Fused `js_less` + `branch`: jumps when `a < b` is false, falls through otherwise.
-    JumpIfNotLess {
-        a: u32,
-        b: u32,
-        target: u32,
-    },
+    JumpIfNotLess { a: u16, b: u16, target: i16 },
     /// Fused `number_less` + `branch`.
-    JumpIfNotLessNum {
-        a: u32,
-        b: u32,
-        target: u32,
-    },
-    Guard {
-        ty: Type,
-        vals: u32,
-        on_match: u32,
-        on_other: u32,
-    },
-    /// A guard on one value, the common case, without an operand list.
-    GuardOne {
-        ty: Type,
-        val: u32,
-        on_match: u32,
-        on_other: u32,
-    },
-    Return {
-        src: u32,
-    },
+    JumpIfNotLessNum { a: u16, b: u16, target: i16 },
+    /// A type guard on one value. A guard on several values is a chain of these, each
+    /// falling through to the next on a match.
+    GuardOne { ty: Type, val: u16, on_match: i16, on_other: i16 },
+    Return { src: u16 },
+}
+
+/// The pc `offset` instructions from `pc`. A target before the start of the code wraps
+/// to a huge pc, which the interpreters reject like any other pc past the end.
+#[inline(always)]
+pub(crate) fn target(pc: usize, offset: i32) -> usize {
+    pc.wrapping_add_signed(offset as isize)
 }
 
 impl Insn {
@@ -218,7 +105,7 @@ impl Insn {
 
     /// The register this instruction writes, if any. `InitCell` and `SetCell` write
     /// the cell on the heap, not the register that holds it.
-    pub(crate) fn dst(&self) -> Option<u32> {
+    pub(crate) fn dst(&self) -> Option<u16> {
         use Insn::*;
         match *self {
             Undef { dst }
@@ -257,14 +144,14 @@ impl Insn {
             | Branch { .. }
             | JumpIfNotLess { .. }
             | JumpIfNotLessNum { .. }
-            | Guard { .. }
             | GuardOne { .. }
             | Return { .. } => None,
         }
     }
 }
 
-const _: () = assert!(std::mem::size_of::<Insn>() == 16);
+// The point of the encoding (ledger §12): 8 bytes, half a 16-byte `Val`.
+const _: () = assert!(std::mem::size_of::<Insn>() == 8);
 
 pub(crate) struct FuncInfo {
     pub entry: u32,
@@ -278,6 +165,10 @@ pub(crate) struct FuncInfo {
 pub(crate) struct Lowered {
     pub code: Vec<Insn>,
     pub operands: Vec<u32>,
+    /// Number constants, indexed by `Insn::Num`.
+    pub nums: Vec<f64>,
+    /// String constants (ranges of `pool`), indexed by `Insn::Str`.
+    pub strs: Vec<Str>,
     pub funcs: Vec<FuncInfo>,
     pub names: HashMap<String, u32>,
     pub pool: Vec<u16>,
@@ -294,6 +185,8 @@ pub(crate) fn lower(module: &Module) -> Result<Lowered, RunError> {
     let mut out = Lowered {
         code: Vec::new(),
         operands: Vec::new(),
+        nums: Vec::new(),
+        strs: Vec::new(),
         funcs: Vec::with_capacity(module.functions.len()),
         names,
         pool: Vec::new(),
@@ -452,6 +345,12 @@ impl<'a> FunctionLowering<'a> {
     }
 
     fn run(mut self) -> Result<FuncInfo, RunError> {
+        // Slots are `u16` in the instruction encoding.
+        if self.temp > u32::from(u16::MAX) {
+            return Err(RunError::InvalidOperation(
+                "function needs more than 65,536 registers",
+            ));
+        }
         let entry = self.out.code.len() as u32;
         for (block, index) in std::mem::take(&mut self.hoist) {
             self.instruction(&self.function.blocks[block].instructions[index])?;
@@ -461,8 +360,8 @@ impl<'a> FunctionLowering<'a> {
             self.block(index, block)?;
         }
         for &(pc, field, block) in &self.fixups {
-            let target = self.block_pc[block];
-            patch(&mut self.out.code[pc], field, target);
+            let target = self.block_pc[block] as usize;
+            patch(&mut self.out.code[pc], pc, field, target)?;
         }
         Ok(FuncInfo {
             entry,
@@ -473,8 +372,9 @@ impl<'a> FunctionLowering<'a> {
         })
     }
 
-    fn slot(&self, reg: Reg) -> u32 {
-        self.slots[&reg]
+    /// `reg`'s slot. In range for `u16`: `run` checked the frame size first.
+    fn slot(&self, reg: Reg) -> u16 {
+        self.slots[&reg] as u16
     }
 
     fn emit(&mut self, insn: Insn) -> usize {
@@ -488,6 +388,14 @@ impl<'a> FunctionLowering<'a> {
         self.out.operands.extend(items);
         self.out.operands[start] = (self.out.operands.len() - start - 1) as u32;
         start as u32
+    }
+
+    /// `[head, len, items...]`: an operand list led by what a call or closure calls.
+    fn headed_list(&mut self, head: u32, items: impl IntoIterator<Item = u32>) -> u32 {
+        let start = self.out.operands.len() as u32;
+        self.out.operands.push(head);
+        self.list(items);
+        start
     }
 
     fn func(&self, name: &str) -> Result<u32, RunError> {
@@ -540,7 +448,7 @@ impl<'a> FunctionLowering<'a> {
                     let jump = self.emit(Insn::Jump { target: 0 });
                     self.fixups.push((jump, Field::Jump, dest));
                 }
-                self.edge(pc, Field::False, on_false);
+                self.edge(&[pc], Field::False, on_false)?;
             }
             Terminator::Branch {
                 condition,
@@ -553,8 +461,8 @@ impl<'a> FunctionLowering<'a> {
                     on_true: 0,
                     on_false: 0,
                 });
-                self.edge(pc, Field::True, on_true);
-                self.edge(pc, Field::False, on_false);
+                self.edge(&[pc], Field::True, on_true)?;
+                self.edge(&[pc], Field::False, on_false)?;
             }
             Terminator::Guard {
                 ty,
@@ -562,25 +470,21 @@ impl<'a> FunctionLowering<'a> {
                 on_match,
                 on_other,
             } => {
-                let vals = values.iter().map(|reg| self.slot(*reg)).collect::<Vec<_>>();
-                let insn = if let [val] = vals[..] {
-                    Insn::GuardOne {
+                // One `GuardOne` per value. A match falls through to the next guard (offset
+                // 1); the last one's match and every one's mismatch are the block's edges.
+                let mut guards = Vec::with_capacity(values.len());
+                for reg in values {
+                    let val = self.slot(*reg);
+                    guards.push(self.emit(Insn::GuardOne {
                         ty: *ty,
                         val,
-                        on_match: 0,
+                        on_match: 1,
                         on_other: 0,
-                    }
-                } else {
-                    Insn::Guard {
-                        ty: *ty,
-                        vals: self.list(vals),
-                        on_match: 0,
-                        on_other: 0,
-                    }
-                };
-                let pc = self.emit(insn);
-                self.edge(pc, Field::True, on_match);
-                self.edge(pc, Field::False, on_other);
+                    }));
+                }
+                let last = *guards.last().expect("a guard has at least one value");
+                self.edge(&[last], Field::True, on_match)?;
+                self.edge(&guards, Field::False, on_other)?;
             }
         }
         Ok(())
@@ -589,18 +493,25 @@ impl<'a> FunctionLowering<'a> {
     fn instruction(&mut self, instruction: &Instruction) -> Result<(), RunError> {
         let dst = self.slot(instruction.dst);
         let used = self.uses.contains_key(&instruction.dst);
-        let r = |reg: &Reg| self.slots[reg];
+        let r = |reg: &Reg| self.slots[reg] as u16;
         let insn = match &instruction.op {
-            Op::ConstNumber(value) => Insn::Num { dst, value: *value },
+            Op::ConstNumber(value) => {
+                self.out.nums.push(*value);
+                Insn::Num {
+                    dst,
+                    value: (self.out.nums.len() - 1) as u32,
+                }
+            }
             Op::ConstString(units) => {
                 let start = self.out.pool.len() as u32;
                 self.out.pool.extend_from_slice(units);
+                self.out.strs.push(Str {
+                    start,
+                    len: units.len() as u32,
+                });
                 Insn::Str {
                     dst,
-                    value: Str {
-                        start,
-                        len: units.len() as u32,
-                    },
+                    value: (self.out.strs.len() - 1) as u32,
                 }
             }
             Op::Undefined => Insn::Undef { dst },
@@ -666,7 +577,8 @@ impl<'a> FunctionLowering<'a> {
             Op::Truthy(src) => Insn::Truthy { dst, src: r(src) },
             Op::JsNeg(src) => Insn::Neg { dst, src: r(src) },
             Op::LocalDeclare(slot) => {
-                let slot = *slot;
+                // Locals come first in the frame, so they fit too.
+                let slot = *slot as u16;
                 self.emit(if self.captured[slot as usize] {
                     Insn::NewCell { slot }
                 } else {
@@ -678,7 +590,7 @@ impl<'a> FunctionLowering<'a> {
                 return Ok(());
             }
             Op::LocalInit(slot, src) | Op::LocalSet(slot, src) => {
-                let (slot, src) = (*slot, r(src));
+                let (slot, src) = (*slot as u16, r(src));
                 let init = matches!(instruction.op, Op::LocalInit(..));
                 self.emit(match (self.captured[slot as usize], init) {
                     (true, true) => Insn::InitCell { slot, src },
@@ -692,7 +604,7 @@ impl<'a> FunctionLowering<'a> {
                 return Ok(());
             }
             Op::LocalGet(slot) => {
-                let slot = *slot;
+                let slot = *slot as u16;
                 if self.captured[slot as usize] {
                     Insn::GetCell { dst, slot }
                 } else {
@@ -700,12 +612,15 @@ impl<'a> FunctionLowering<'a> {
                 }
             }
             // An aliased read has its register mapped onto the local: nothing to emit.
-            Op::TypedGet(_, _) if !used || dst < self.function.locals => return Ok(()),
-            Op::TypedGet(slot, _) => Insn::Move { dst, src: *slot },
+            Op::TypedGet(_, _) if !used || u32::from(dst) < self.function.locals => return Ok(()),
+            Op::TypedGet(slot, _) => Insn::Move {
+                dst,
+                src: *slot as u16,
+            },
             Op::TypedSet(slot, src) => {
-                let src = r(src);
-                if *slot != src {
-                    self.emit(Insn::Move { dst: *slot, src });
+                let (slot, src) = (*slot as u16, r(src));
+                if slot != src {
+                    self.emit(Insn::Move { dst: slot, src });
                 }
                 if used {
                     self.emit(Insn::Move { dst, src });
@@ -717,57 +632,63 @@ impl<'a> FunctionLowering<'a> {
                 if captures.is_empty() {
                     Insn::Fn { dst, func }
                 } else {
-                    let caps = self.list(captures.iter().copied());
-                    Insn::Closure { dst, func, caps }
+                    let caps = self.headed_list(func, captures.iter().copied());
+                    Insn::Closure { dst, caps }
                 }
             }
             Op::Call { function, args } => {
                 let func = self.func(function)?;
-                let args = args.iter().map(r).collect::<Vec<_>>();
-                let args = self.list(args);
-                Insn::Call { dst, func, args }
+                let args = args.iter().map(|a| u32::from(r(a))).collect::<Vec<_>>();
+                let args = self.headed_list(func, args);
+                Insn::Call { dst, args }
             }
             Op::CallValue { callee, args } => {
-                let callee = r(callee);
-                let args = args.iter().map(r).collect::<Vec<_>>();
-                let args = self.list(args);
-                Insn::CallValue { dst, callee, args }
+                let callee = u32::from(r(callee));
+                let args = args.iter().map(|a| u32::from(r(a))).collect::<Vec<_>>();
+                let args = self.headed_list(callee, args);
+                Insn::CallValue { dst, args }
             }
             Op::HostCall {
                 module,
                 export,
                 args,
             } => {
-                let args = args.iter().map(r).collect::<Vec<_>>();
-                let args = self.list(args);
+                let args = args.iter().map(|a| u32::from(r(a))).collect::<Vec<_>>();
                 let key = (module.clone(), export.clone());
                 let next = self.out.imports.len() as u32;
                 let import = *self.import_ids.entry(key.clone()).or_insert_with(|| {
                     self.out.imports.push(key);
                     next
                 });
-                Insn::HostCall { dst, import, args }
+                let args = self.headed_list(import, args);
+                Insn::HostCall { dst, args }
             }
         };
         self.emit(insn);
         Ok(())
     }
 
-    /// Points a conditional edge at its block, or at a stub that performs the edge's moves.
-    fn edge(&mut self, pc: usize, field: Field, target: &Target) {
+    /// Points the `field` edge of each instruction in `pcs` at `target`'s block, or at
+    /// one stub, shared by all of them, that performs the edge's moves.
+    fn edge(&mut self, pcs: &[usize], field: Field, target: &Target) -> Result<(), RunError> {
         let dest = self.block_index[&target.block];
         let stub = self.out.code.len();
         if self.moves(target) {
-            patch(&mut self.out.code[pc], field, stub as u32);
+            for &pc in pcs {
+                patch(&mut self.out.code[pc], pc, field, stub)?;
+            }
             let jump = self.emit(Insn::Jump { target: 0 });
             self.fixups.push((jump, Field::Jump, dest));
         } else {
-            self.fixups.push((pc, field, dest));
+            for &pc in pcs {
+                self.fixups.push((pc, field, dest));
+            }
         }
+        Ok(())
     }
 
     /// The (destination, source) slot pairs an edge must copy.
-    fn pending(&self, target: &Target) -> Vec<(u32, u32)> {
+    fn pending(&self, target: &Target) -> Vec<(u16, u16)> {
         let dest = &self.function.blocks[self.block_index[&target.block]];
         target
             .args
@@ -796,13 +717,11 @@ impl<'a> FunctionLowering<'a> {
                 None => {
                     // Every destination is still needed: a cycle. Park one in the temp.
                     let (dst, _) = pending[0];
-                    self.emit(Insn::Move {
-                        dst: self.temp,
-                        src: dst,
-                    });
+                    let temp = self.temp as u16;
+                    self.emit(Insn::Move { dst: temp, src: dst });
                     for (_, src) in pending.iter_mut() {
                         if *src == dst {
-                            *src = self.temp;
+                            *src = temp;
                         }
                     }
                 }
@@ -812,49 +731,28 @@ impl<'a> FunctionLowering<'a> {
     }
 }
 
-fn patch(insn: &mut Insn, field: Field, pc: u32) {
+/// Points `field` of the instruction at `pc` at `target`: as the pc itself in `Jump`, as
+/// an offset from `pc` everywhere else.
+fn patch(insn: &mut Insn, pc: usize, field: Field, target: usize) -> Result<(), RunError> {
+    let offset = target as isize - pc as isize;
+    let short = || {
+        i16::try_from(offset)
+            .map_err(|_| RunError::InvalidOperation("function too large for a branch offset"))
+    };
     match (insn, field) {
-        (Insn::Jump { target }, Field::Jump) => *target = pc,
-        (Insn::Branch { on_true, .. }, Field::True)
-        | (
-            Insn::Guard {
-                on_match: on_true, ..
-            },
-            Field::True,
-        )
-        | (
-            Insn::GuardOne {
-                on_match: on_true, ..
-            },
-            Field::True,
-        ) => *on_true = pc,
-        (Insn::Branch { on_false, .. }, Field::False)
-        | (
-            Insn::Guard {
-                on_other: on_false, ..
-            },
-            Field::False,
-        )
-        | (
-            Insn::GuardOne {
-                on_other: on_false, ..
-            },
-            Field::False,
-        )
-        | (
-            Insn::JumpIfNotLess {
-                target: on_false, ..
-            },
-            Field::False,
-        )
-        | (
-            Insn::JumpIfNotLessNum {
-                target: on_false, ..
-            },
-            Field::False,
-        ) => *on_false = pc,
+        (Insn::Jump { target: to }, Field::Jump) => {
+            *to = u32::try_from(target)
+                .map_err(|_| RunError::InvalidOperation("program too large for a jump target"))?
+        }
+        (Insn::Branch { on_true: to, .. }, Field::True)
+        | (Insn::GuardOne { on_match: to, .. }, Field::True)
+        | (Insn::Branch { on_false: to, .. }, Field::False)
+        | (Insn::GuardOne { on_other: to, .. }, Field::False)
+        | (Insn::JumpIfNotLess { target: to, .. }, Field::False)
+        | (Insn::JumpIfNotLessNum { target: to, .. }, Field::False) => *to = short()?,
         _ => unreachable!("fixup does not match instruction"),
     }
+    Ok(())
 }
 
 fn operands(op: &Op) -> Vec<Reg> {

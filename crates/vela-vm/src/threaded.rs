@@ -6,7 +6,7 @@ use vela_ir::Type;
 use crate::{
     Exit, Host, Limits, Program, RunError, Vm,
     load::Insn,
-    value::{ClosureRec, Str, Val, slice},
+    value::{ClosureRec, Val, slice},
     Frame,
 };
 
@@ -190,7 +190,8 @@ fn enter_fast(
 /// - `r!(i)`: read register `i`, checked against the frame.
 /// - `w!(i, value)`: write register `i`, checked.
 /// - `next!(pc)`: continue at `pc`, in this frame.
-/// - `jump!(target)`: the same, spending a step when the jump goes backwards.
+/// - `jump!(target)`: the same, spending a step when the jump goes backwards. `target` is
+///   a pc: turn an instruction's offset into one with `load::target(pc, offset)`.
 /// - `spend!()`: spend one step, for calls and backward jumps.
 /// - `fail!(error)`: end the run with an error.
 /// - `refresh!()`: find the frame again from `cx.base` and `cx.top`, after a call or a
@@ -300,7 +301,9 @@ macro_rules! handler {
             }
             macro_rules! jump {
                 ($d target:expr) => {{
-                    let target = $d target as usize;
+                    // A `usize` pc, not `as usize`: an `i16` offset passed here by
+                    // mistake would otherwise compile, and jump somewhere absolute.
+                    let target: usize = $d target;
                     if target <= $pc {
                         spend!();
                     }
@@ -391,20 +394,20 @@ macro_rules! handlers {
 trait Zero {
     const ZERO: Self;
 }
-impl Zero for u32 {
+impl Zero for u16 {
     const ZERO: Self = 0;
 }
-impl Zero for f64 {
-    const ZERO: Self = 0.0;
+impl Zero for i16 {
+    const ZERO: Self = 0;
+}
+impl Zero for u32 {
+    const ZERO: Self = 0;
 }
 impl Zero for bool {
     const ZERO: Self = false;
 }
 impl Zero for Type {
     const ZERO: Self = Type::Value;
-}
-impl Zero for Str {
-    const ZERO: Self = Str { start: 0, len: 0 };
 }
 const fn zero<T: Zero>() -> T {
     T::ZERO
@@ -519,7 +522,7 @@ handler! {
             Err(error) => fail!(error),
         };
         if !less {
-            jump!(target)
+            jump!(crate::load::target(pc, target.into()))
         } else {
             next!(pc + 1)
         }
@@ -549,9 +552,11 @@ handler! {
     // Never inlined: inlined, its calls would put the stack frame back in the fast handler.
     #[inline(never)]
     fn op_call_slow(code, pc, cx) {
-        decode!(Insn::Call { dst, func, args });
+        decode!(Insn::Call { dst, args });
+        // `[func, len, slots...]`
+        let func = cx.program.operands[args as usize];
         let entered = cx.vm.enter(
-            cx.program, func, None, args, cx.base, cx.top, pc + 1, dst, &cx.limits,
+            cx.program, func, None, args + 1, cx.base, cx.top, pc + 1, dst.into(), &cx.limits,
         );
         let (base, top, entry) = match entered {
             Ok(callee) => callee,
@@ -571,7 +576,9 @@ handler! {
     // Never inlined: inlined, its calls would put the stack frame back in the fast handler.
     #[inline(never)]
     fn op_call_value_slow(code, pc, cx) {
-        decode!(Insn::CallValue { dst, callee, args });
+        decode!(Insn::CallValue { dst, args });
+        // `[callee, len, slots...]`
+        let callee = cx.program.operands[args as usize];
         let (func, captures) = match r!(callee) {
             Val::Fn(func) => (func, None),
             Val::Closure(index) => match cx.vm.heap.closures.get(index as usize) {
@@ -581,7 +588,7 @@ handler! {
             _ => fail!(RunError::InvalidOperation("value is not a function")),
         };
         let entered = cx.vm.enter(
-            cx.program, func, captures, args, cx.base, cx.top, pc + 1, dst, &cx.limits,
+            cx.program, func, captures, args + 1, cx.base, cx.top, pc + 1, dst.into(), &cx.limits,
         );
         let (base, top, entry) = match entered {
             Ok(callee) => callee,
@@ -612,9 +619,11 @@ handler! {
     // Never inlined: inlined, its calls would put the stack frame back in the fast handler.
     #[inline(never)]
     fn op_closure_slow(code, pc, cx) {
-        decode!(Insn::Closure { dst, func, caps });
+        decode!(Insn::Closure { dst, caps });
         let program = cx.program;
         let ops = &program.operands[..];
+        let func = ops[caps as usize];
+        let caps = caps + 1;
         let len = ops[caps as usize];
         let caps_start = heap!().captured.len() as u32;
         for &slot in &ops[caps as usize + 1..][..len as usize] {
@@ -641,12 +650,21 @@ handlers! {
         w!(dst, Val::Bool(value));
         next!(pc + 1)
     }
+    /// `value` indexes `program.nums`.
     Num { dst, value } => fn op_num(code, pc, cx) {
-        w!(dst, Val::Num(value));
+        // `get`, not `[]`: the panic behind `[]` is a call (see `fail!`).
+        let Some(&n) = cx.program.nums.get(value as usize) else {
+            fail!(RunError::InvalidOperation("number constant out of range"))
+        };
+        w!(dst, Val::Num(n));
         next!(pc + 1)
     }
+    /// `value` indexes `program.strs`.
     Str { dst, value } => fn op_str(code, pc, cx) {
-        w!(dst, Val::Str(value));
+        let Some(&s) = cx.program.strs.get(value as usize) else {
+            fail!(RunError::InvalidOperation("string constant out of range"))
+        };
+        w!(dst, Val::Str(s));
         next!(pc + 1)
     }
     Fn { dst, func } => fn op_fn(code, pc, cx) {
@@ -823,10 +841,13 @@ handlers! {
 
     /// `caps` points into `program.operands`: a count, then that many slots, each
     /// holding the cell the closure captures.
-    Closure { dst, func, caps } => fn op_closure(code, pc, cx) {
+    /// `caps`: `[func, len, slots...]`.
+    Closure { dst, caps } => fn op_closure(code, pc, cx) {
         // Copied out so the borrow of `operands` doesn't hold on to `cx`.
         let program = cx.program;
         let ops = &program.operands[..];
+        let Some(&func) = ops.get(caps as usize) else { slow!(op_closure_slow) };
+        let caps = caps + 1;
         // Operands out of range, or no room to push: `op_closure_slow`, which indexes
         // and grows. Both are calls here.
         let Some(&len) = ops.get(caps as usize) else { slow!(op_closure_slow) };
@@ -857,11 +878,15 @@ handlers! {
         next!(pc + 1)
     }
 
-    Call { dst, func, args } => fn op_call(code, pc, cx) {
+    /// `args`: `[func, len, slots...]`.
+    Call { dst, args } => fn op_call(code, pc, cx) {
         // Recursion has to run out of steps the way a loop does.
         spend!();
+        let Some(&func) = cx.program.operands.get(args as usize) else {
+            slow!(op_call_slow)
+        };
         // Push the callee's frame. `pc + 1` is where its `return` comes back to.
-        let Some(entry) = enter_fast(cx, func, None, args, pc + 1, dst) else {
+        let Some(entry) = enter_fast(cx, func, None, args + 1, pc + 1, dst.into()) else {
             slow!(op_call_slow)
         };
         // Switch to the callee's frame.
@@ -869,11 +894,11 @@ handlers! {
         next!(entry)
     }
 
-    CallValue {
-        dst,
-        callee,
-        args,
-    } => fn op_call_value(code, pc, cx) {
+    /// `args`: `[callee, len, slots...]`.
+    CallValue { dst, args } => fn op_call_value(code, pc, cx) {
+        let Some(&callee) = cx.program.operands.get(args as usize) else {
+            slow!(op_call_value_slow)
+        };
         let (func, captures) = match r!(callee) {
             Val::Fn(func) => (func, None),
             Val::Closure(index) => match cx.vm.heap.closures.get(index as usize) {
@@ -883,20 +908,22 @@ handlers! {
             _ => fail!(RunError::InvalidOperation("value is not a function")),
         };
         spend!();
-        let Some(entry) = enter_fast(cx, func, captures, args, pc + 1, dst) else {
+        let Some(entry) = enter_fast(cx, func, captures, args + 1, pc + 1, dst.into()) else {
             slow!(op_call_value_slow)
         };
         refresh!();
         next!(entry)
     }
 
+    /// `target` is a pc, not an offset: see `Insn`.
     Jump { target } => fn op_jump(code, pc, cx) {
-        jump!(target)
+        jump!(target as usize)
     }
 
     Branch { cond, on_true, on_false } => fn op_branch(code, pc, cx) {
         check!(cond);
-        jump!(if r!(cond).truthy() { on_true } else { on_false })
+        let offset = if r!(cond).truthy() { on_true } else { on_false };
+        jump!(crate::load::target(pc, offset.into()))
     }
 
 
@@ -908,7 +935,7 @@ handlers! {
         };
         // Not less, NaN included, takes the jump.
         if !less {
-            jump!(target)
+            jump!(crate::load::target(pc, target.into()))
         } else {
             next!(pc + 1)
         }
@@ -921,37 +948,10 @@ handlers! {
         };
         // NaN is never less, so it takes the jump, like the match loop.
         if x.partial_cmp(&y) != Some(std::cmp::Ordering::Less) {
-            jump!(target)
+            jump!(crate::load::target(pc, target.into()))
         } else {
             next!(pc + 1)
         }
-    }
-
-    /// `vals` points into `program.operands`: a count, then that many slots.
-    Guard { ty, vals, on_match, on_other } => fn op_guard(code, pc, cx) {
-        // Copied out so the borrow of `operands` doesn't hold on to `cx`.
-        let program = cx.program;
-        let ops = &program.operands[..];
-        // `get`, not `[]`: the panic behind `[]` is a call (see `fail!`).
-        let Some(slots) = ops.get(vals as usize).and_then(|&count| {
-            ops.get(vals as usize + 1..)?.get(..count as usize)
-        }) else {
-            fail!(RunError::InvalidOperation("guard operands out of range"))
-        };
-        let mut matched = true;
-        for &slot in slots {
-            if !matches!(
-                (r!(slot), ty),
-                (_, Type::Value)
-                    | (Val::Num(_), Type::Number)
-                    | (Val::Str(_), Type::String)
-                    | (Val::Bool(_), Type::Boolean)
-            ) {
-                matched = false;
-                break;
-            }
-        }
-        jump!(if matched { on_match } else { on_other })
     }
 
     GuardOne { ty, val, on_match, on_other } => fn op_guard_one(code, pc, cx) {
@@ -962,16 +962,20 @@ handlers! {
                 | (Val::Str(_), Type::String)
                 | (Val::Bool(_), Type::Boolean)
         );
-        jump!(if matched { on_match } else { on_other })
+        let offset = if matched { on_match } else { on_other };
+        jump!(crate::load::target(pc, offset.into()))
     }
 
     /// Calls into the host. The host call is the work, so this handler keeps its stack
     /// frame; it is here so that a host call doesn't cross into the `match` loop and back.
     /// `args` points into `program.operands`: a count, then that many slots.
-    HostCall { dst, import, args } => fn op_host_call(code, pc, cx) {
+    HostCall { dst, args } => fn op_host_call(code, pc, cx) {
         check!(dst);
         let program = cx.program;
         let ops = &program.operands[..];
+        // `[import, len, slots...]`
+        let import = ops[args as usize];
+        let args = args + 1;
         let argc = ops[args as usize] as usize;
         cx.vm.host_args.clear();
         for &slot in &ops[args as usize + 1..args as usize + 1 + argc] {

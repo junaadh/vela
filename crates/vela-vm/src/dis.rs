@@ -10,7 +10,7 @@ use std::ops::Range;
 
 use crate::{
     Program,
-    load::{FuncInfo, Insn},
+    load::{FuncInfo, Insn, target},
     value::{HEAP_BIT, Str},
 };
 
@@ -61,7 +61,7 @@ impl Program {
         let mut writes: HashMap<u32, u32> = HashMap::new();
         for insn in &self.code[range.clone()] {
             if let Some(dst) = insn.dst() {
-                *writes.entry(dst).or_default() += 1;
+                *writes.entry(u32::from(dst)).or_default() += 1;
             }
         }
         let first_free = info.locals + info.params;
@@ -71,11 +71,12 @@ impl Program {
                 Insn::Undef { dst } => (dst, "undefined".to_owned()),
                 Insn::Null { dst } => (dst, "null".to_owned()),
                 Insn::Bool { dst, value } => (dst, value.to_string()),
-                Insn::Num { dst, value } => (dst, value.to_string()),
-                Insn::Str { dst, value } => (dst, self.string(value)),
+                Insn::Num { dst, value } => (dst, self.nums[value as usize].to_string()),
+                Insn::Str { dst, value } => (dst, self.string(self.strs[value as usize])),
                 Insn::Fn { dst, func } => (dst, format!("fn {:?}", self.func_name(func))),
                 _ => continue,
             };
+            let dst = u32::from(dst);
             if dst >= first_free && writes[&dst] == 1 {
                 constants.insert(dst, text);
             }
@@ -120,8 +121,11 @@ impl Line<'_> {
 
             // dst and a constant
             Bool { dst, value } => op("bool", format!("r{dst}, {value}")),
-            Num { dst, value } => op("num", format!("r{dst}, {value}")),
-            Str { dst, value } => op("str", format!("r{dst}, {}", p.string(value))),
+            Num { dst, value } => op("num", format!("r{dst}, {}", p.nums[value as usize])),
+            Str { dst, value } => op(
+                "str",
+                format!("r{dst}, {}", p.string(p.strs[value as usize])),
+            ),
             Fn { dst, func } => op("fn", format!("r{dst}, fn {:?}", p.func_name(func))),
 
             // dst and one source
@@ -146,33 +150,36 @@ impl Line<'_> {
             // local slots and cells
             Clear { slot } => op("clear", format!("l{slot}")),
             NewCell { slot } => op("new.cell", format!("l{slot}")),
-            InitLocal { slot, src } => op("init.local", format!("l{slot}, {}", self.r(src))),
-            SetLocal { slot, src } => op("set.local", format!("l{slot}, {}", self.r(src))),
+            InitLocal { slot, src } => op("init.local", format!("l{slot}, {}", self.r(u32::from(src)))),
+            SetLocal { slot, src } => op("set.local", format!("l{slot}, {}", self.r(u32::from(src)))),
             GetLocal { dst, slot } => op("get.local", format!("r{dst}, l{slot}")),
-            InitCell { slot, src } => op("init.cell", format!("l{slot}, {}", self.r(src))),
-            SetCell { slot, src } => op("set.cell", format!("l{slot}, {}", self.r(src))),
+            InitCell { slot, src } => op("init.cell", format!("l{slot}, {}", self.r(u32::from(src)))),
+            SetCell { slot, src } => op("set.cell", format!("l{slot}, {}", self.r(u32::from(src)))),
             GetCell { dst, slot } => op("get.cell", format!("r{dst}, l{slot}")),
 
             // calls: an operand list
-            Closure { dst, func, caps } => {
-                let caps = self.list(caps, "l");
+            // Each list leads with what it calls: `[head, len, items...]`.
+            Closure { dst, caps } => {
+                let func = p.operands[caps as usize];
+                let caps = self.list(caps + 1, "l");
                 op(
                     "closure",
                     format!("r{dst}, fn {:?} {caps}", p.func_name(func)),
                 )
             }
-            Call { dst, func, args } => {
-                let args = self.list(args, "r");
+            Call { dst, args } => {
+                let func = p.operands[args as usize];
+                let args = self.list(args + 1, "r");
                 op("call", format!("r{dst}, fn {:?} {args}", p.func_name(func)))
             }
-            CallValue { dst, callee, args } => {
-                let callee = self.r(callee);
-                let args = self.list(args, "r");
+            CallValue { dst, args } => {
+                let callee = self.r(p.operands[args as usize]);
+                let args = self.list(args + 1, "r");
                 op("call.value", format!("r{dst}, {callee} {args}"))
             }
-            HostCall { dst, import, args } => {
-                let (module, name) = &p.imports[import as usize];
-                let args = self.list(args, "r");
+            HostCall { dst, args } => {
+                let (module, name) = &p.imports[p.operands[args as usize] as usize];
+                let args = self.list(args + 1, "r");
                 op(
                     "call.host",
                     format!("r{dst}, host \"{module}.{name}\" {args}"),
@@ -181,7 +188,7 @@ impl Line<'_> {
 
             // control flow
             Jump { target } => {
-                let target = self.at(target);
+                let target = self.at_pc(target as usize);
                 op("jump", target)
             }
             Branch {
@@ -189,34 +196,24 @@ impl Line<'_> {
                 on_true,
                 on_false,
             } => {
-                let cond = self.r(cond);
+                let cond = self.r(u32::from(cond));
                 let (t, f) = (self.at(on_true), self.at(on_false));
                 op("br", format!("{cond} ? {t} : {f}"))
             }
             JumpIfNotLess { a, b, target } => self.jnl("jnl", a, b, target),
             JumpIfNotLessNum { a, b, target } => self.jnl("jnl.num", a, b, target),
-            Guard {
-                ty,
-                vals,
-                on_match,
-                on_other,
-            } => {
-                let vals = self.list(vals, "r");
-                let (m, o) = (self.at(on_match), self.at(on_other));
-                op("guard", format!("{ty:?} {vals} ? {m} : {o}"))
-            }
             GuardOne {
                 ty,
                 val,
                 on_match,
                 on_other,
             } => {
-                let val = self.r(val);
+                let val = self.r(u32::from(val));
                 let (m, o) = (self.at(on_match), self.at(on_other));
                 op("guard", format!("{ty:?} {val} ? {m} : {o}"))
             }
             Return { src } => {
-                let src = self.r(src);
+                let src = self.r(u32::from(src));
                 op("return", src)
             }
         }
@@ -230,9 +227,15 @@ impl Line<'_> {
         format!("r{r}")
     }
 
-    /// A jump target; notes when it goes back, which is how loops show up.
-    fn at(&mut self, target: u32) -> String {
-        if target as usize <= self.pc {
+    /// A jump target, given as an offset from this instruction; notes when it goes
+    /// back, which is how loops show up.
+    fn at(&mut self, offset: impl Into<i32>) -> String {
+        self.at_pc(target(self.pc, offset.into()))
+    }
+
+    /// A jump target given as a pc.
+    fn at_pc(&mut self, target: usize) -> String {
+        if target <= self.pc {
             self.notes.push(format!("back to @{target}"));
         }
         format!("@{target}")
@@ -257,18 +260,18 @@ impl Line<'_> {
         format!("({})", items.join(", "))
     }
 
-    fn un(&mut self, name: &str, dst: u32, src: u32) -> String {
-        let src = self.r(src);
+    fn un(&mut self, name: &str, dst: u16, src: u16) -> String {
+        let src = self.r(u32::from(src));
         op(name, format!("r{dst}, {src}"))
     }
 
-    fn bin(&mut self, name: &str, dst: u32, a: u32, b: u32) -> String {
-        let (a, b) = (self.r(a), self.r(b));
+    fn bin(&mut self, name: &str, dst: u16, a: u16, b: u16) -> String {
+        let (a, b) = (self.r(u32::from(a)), self.r(u32::from(b)));
         op(name, format!("r{dst}, {a}, {b}"))
     }
 
-    fn jnl(&mut self, name: &str, a: u32, b: u32, target: u32) -> String {
-        let (a, b) = (self.r(a), self.r(b));
+    fn jnl(&mut self, name: &str, a: u16, b: u16, target: i16) -> String {
+        let (a, b) = (self.r(u32::from(a)), self.r(u32::from(b)));
         let target = self.at(target);
         op(name, format!("{a}, {b}, {target}"))
     }

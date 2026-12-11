@@ -20,8 +20,8 @@ use std::collections::HashMap;
 use std::fmt;
 use vela_ir::{Module, Type, VerifyError, verify};
 
-use load::{FuncInfo, Insn};
-use value::{ClosureRec, Heap, Val, slice, to_number};
+use load::{FuncInfo, Insn, target};
+use value::{ClosureRec, Heap, Str, Val, slice, to_number};
 
 /// An owned JavaScript value crossing the embedding boundary.
 #[derive(Clone, Debug, PartialEq)]
@@ -189,6 +189,8 @@ impl Default for Limits {
 pub struct Program {
     code: Box<[Insn]>,
     operands: Box<[u32]>,
+    nums: Box<[f64]>,
+    strs: Box<[Str]>,
     funcs: Box<[FuncInfo]>,
     names: HashMap<String, u32>,
     pool: Box<[u16]>,
@@ -202,6 +204,8 @@ impl Program {
         Ok(Self {
             code: lowered.code.into(),
             operands: lowered.operands.into(),
+            nums: lowered.nums.into(),
+            strs: lowered.strs.into(),
             funcs: lowered.funcs.into(),
             names: lowered.names,
             pool: lowered.pool.into(),
@@ -520,7 +524,8 @@ impl Vm {
         }
         macro_rules! jump {
             ($target:expr) => {{
-                let target = $target as usize;
+                // A `usize` pc, not `as usize`: see the threaded `jump!`.
+                let target: usize = $target;
                 if target < pc {
                     tick!();
                 }
@@ -540,14 +545,16 @@ impl Vm {
             }
 
             let insn = code[pc];
+            // Jump offsets count from the instruction itself.
+            let here = pc;
             pc += 1;
             count!(instructions);
             match insn {
                 Insn::Undef { dst } => r!(dst) = Val::Undefined,
                 Insn::Null { dst } => r!(dst) = Val::Null,
                 Insn::Bool { dst, value } => r!(dst) = Val::Bool(value),
-                Insn::Num { dst, value } => r!(dst) = Val::Num(value),
-                Insn::Str { dst, value } => r!(dst) = Val::Str(value),
+                Insn::Num { dst, value } => r!(dst) = Val::Num(program.nums[value as usize]),
+                Insn::Str { dst, value } => r!(dst) = Val::Str(program.strs[value as usize]),
                 Insn::Fn { dst, func } => r!(dst) = Val::Fn(func),
                 Insn::Move { dst, src } => r!(dst) = r!(src),
                 Insn::Add { dst, a, b } => {
@@ -679,7 +686,10 @@ impl Vm {
                     }
                     r!(dst) = value;
                 }
-                Insn::Closure { dst, func, caps } => {
+                Insn::Closure { dst, caps } => {
+                    // `[func, len, slots...]`
+                    let func = ops[caps as usize];
+                    let caps = caps + 1;
                     let len = ops[caps as usize];
                     let caps_start = self.heap.captured.len() as u32;
                     for &slot in &ops[caps as usize + 1..caps as usize + 1 + len as usize] {
@@ -698,13 +708,19 @@ impl Vm {
                     });
                     r!(dst) = Val::Closure(index);
                 }
-                Insn::Call { dst, func, args } => {
+                Insn::Call { dst, args } => {
                     tick!();
                     count!(calls);
-                    (base, top, pc) =
-                        self.enter(program, func, None, args, base, top, pc, dst, &limits)?;
+                    // `[func, len, slots...]`
+                    let func = ops[args as usize];
+                    (base, top, pc) = self.enter(
+                        program, func, None, args + 1, base, top, pc, dst.into(), &limits,
+                    )?;
                 }
-                Insn::CallValue { dst, callee, args } => {
+                Insn::CallValue { dst, args } => {
+                    // `[callee, len, slots...]`
+                    let callee = ops[args as usize];
+                    let args = args + 1;
                     tick!();
                     count!(calls);
                     let (func, captures) = match r!(callee) {
@@ -715,10 +731,14 @@ impl Vm {
                         }
                         _ => return Err(RunError::InvalidOperation("value is not a function")),
                     };
-                    (base, top, pc) =
-                        self.enter(program, func, captures, args, base, top, pc, dst, &limits)?;
+                    (base, top, pc) = self.enter(
+                        program, func, captures, args, base, top, pc, dst.into(), &limits,
+                    )?;
                 }
-                Insn::HostCall { dst, import, args } => {
+                Insn::HostCall { dst, args } => {
+                    // `[import, len, slots...]`
+                    let import = ops[args as usize];
+                    let args = args + 1;
                     count!(host_calls);
                     let argc = ops[args as usize] as usize;
                     self.host_args.clear();
@@ -744,26 +764,29 @@ impl Vm {
                     let result = host.call(id, args).map_err(host_error)?;
                     r!(dst) = self.import(&result)?;
                 }
-                Insn::Jump { target } => jump!(target),
-                Insn::JumpIfNotLess { a, b, target } => {
+                Insn::Jump { target } => jump!(target as usize),
+                Insn::JumpIfNotLess { a, b, target: offset } => {
                     count!(generic_ops);
                     if !less!(a, b) {
-                        jump!(target);
+                        jump!(target(here, offset.into()));
                     }
                 }
-                Insn::JumpIfNotLessNum { a, b, target } => {
+                Insn::JumpIfNotLessNum { a, b, target: offset } => {
                     count!(typed_ops);
                     let (a, b) = nums!(a, b);
                     // Written as a partial comparison so NaN takes the jump.
                     if a.partial_cmp(&b) != Some(std::cmp::Ordering::Less) {
-                        jump!(target);
+                        jump!(target(here, offset.into()));
                     }
                 }
                 Insn::Branch {
                     cond,
                     on_true,
                     on_false,
-                } => jump!(if r!(cond).truthy() { on_true } else { on_false }),
+                } => jump!(target(
+                    here,
+                    if r!(cond).truthy() { on_true } else { on_false }.into()
+                )),
                 Insn::GuardOne {
                     ty,
                     val,
@@ -781,32 +804,10 @@ impl Vm {
                     if !matched {
                         count!(guard_failures);
                     }
-                    jump!(if matched { on_match } else { on_other });
-                }
-                Insn::Guard {
-                    ty,
-                    vals,
-                    on_match,
-                    on_other,
-                } => {
-                    let len = ops[vals as usize] as usize;
-                    let matched =
-                        ops[vals as usize + 1..vals as usize + 1 + len]
-                            .iter()
-                            .all(|&slot| {
-                                matches!(
-                                    (self.regs[base + slot as usize], ty),
-                                    (_, Type::Value)
-                                        | (Val::Num(_), Type::Number)
-                                        | (Val::Str(_), Type::String)
-                                        | (Val::Bool(_), Type::Boolean)
-                                )
-                            });
-                    count!(guards);
-                    if !matched {
-                        count!(guard_failures);
-                    }
-                    jump!(if matched { on_match } else { on_other });
+                    jump!(target(
+                        here,
+                        if matched { on_match } else { on_other }.into()
+                    ));
                 }
                 Insn::Return { src } => {
                     let value = r!(src);

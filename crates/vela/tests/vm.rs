@@ -112,3 +112,35 @@ run(5, "Hello ");
         .unwrap();
     assert_eq!(result, Value::from("Hello !|Hello !xxxxx"));
 }
+
+/// The 8-byte encoding's limits (ledger §12): `i16` branch offsets and `u16` slots.
+/// Past them a program fails to load, with an error, instead of running wrong code.
+/// Written as IR: TypeScript this large takes the frontend seconds to compile.
+#[test]
+fn programs_past_the_encoding_limits_fail_to_load() {
+    // `branch` falls through into a block of `adds` instructions and jumps over it on
+    // false, so its offset is about `adds`. Each add is one register, under 65,536.
+    let far = |adds: usize| {
+        // Registers are local to a block: `x` reaches the others as a block parameter.
+        let mut ir = String::from("vela-ir 2\nfn \"far\"\n    block ^0 %0 value\n        %1 = truthy %0\n        branch %1 ^1 %0 else ^2 %0\n    block ^1 %2 value\n        %3 = js_add %2 %2\n");
+        for i in 4..adds + 3 {
+            ir.push_str(&format!("        %{i} = js_add %{} %2\n", i - 1));
+        }
+        ir.push_str(&format!("        return %{}\n    block ^2 %{} value\n        return %{}\nend\n", adds + 2, adds + 3, adds + 3));
+        vela::Program::new(vela_ir::text::parse(&ir).unwrap())
+    };
+    let error = far(33_000).err().expect("too far to branch").to_string();
+    assert!(error.contains("too large for a branch offset"), "{error}");
+    // Just under the limit still loads and runs: 1 + 1 + 1 + ...
+    let program = far(30_000).unwrap();
+    let result = Rt::new().call(&program, "far", &[Value::Number(1.0)]).unwrap();
+    assert_eq!(result, Value::Number(30_001.0));
+
+    // A frame of more than 65,536 registers.
+    let wide = "vela-ir 2\nfn \"wide\" locals 70000 captures 0\n    block ^0\n        %0 = undefined\n        return %0\nend\n";
+    let error = vela::Program::new(vela_ir::text::parse(wide).unwrap())
+        .err()
+        .expect("too many registers")
+        .to_string();
+    assert!(error.contains("65,536 registers"), "{error}");
+}
