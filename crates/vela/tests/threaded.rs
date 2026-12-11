@@ -119,6 +119,51 @@ fn branch_loops_on_a_generic_condition() {
 }
 
 #[test]
+fn arith_converts_to_numbers_first() {
+    let calc = |expr: &str| number(&format!("function f(a, b) {{ return {expr}; }} f(0, 0);"));
+    assert_eq!(calc(r#""6" * 2"#), 12.0);
+    assert_eq!(calc("true - 1"), 0.0);
+    assert_eq!(calc(r#""8" / "2""#), 4.0);
+    assert_eq!(calc(r#""5" - null"#), 5.0);
+    assert!(calc("undefined * 2").is_nan());
+    assert!(calc(r#""abc" - 1"#).is_nan());
+}
+
+#[test]
+fn arith_slow_path_on_generic_operands() {
+    // Operands arrive as arguments, so sub, mul and div see them only at run time.
+    let op = |body: &str, a: &str, b: &str| number(&format!("function f(a, b) {{ return {body}; }} f({a}, {b});"));
+    assert_eq!(op("a - b", r#""10""#, "4"), 6.0);
+    assert_eq!(op("a * b", "true", r#""3""#), 3.0);
+    assert_eq!(op("a / b", r#""9""#, r#""3""#), 3.0);
+    assert!(op("a / b", r#""x""#, "1").is_nan());
+}
+
+#[test]
+fn less_compares_strings_or_converts() {
+    let less = |a: &str, b: &str| match run(&format!("function f(a, b) {{ return a < b; }} f({a}, {b});")).unwrap() {
+        Value::Boolean(b) => b,
+        other => panic!("expected a bool, got {other:?}"),
+    };
+    assert!(less(r#""a""#, r#""b""#));
+    // Two strings compare by code unit: "10" < "9".
+    assert!(less(r#""10""#, r#""9""#));
+    // A string and a number compare as numbers.
+    assert!(!less(r#""10""#, "9"));
+    assert!(less("null", "1"));
+    assert!(!less("undefined", "1"));
+}
+
+#[test]
+fn loop_condition_converts_a_string_bound() {
+    // `i < n` with a string `n` takes the slow path of the fused compare-and-jump.
+    let source = r#"function f(n) { let i = 0; let k = 0; while (i < n) { k = k + 2; i = i + 1; } return k; } f("3");"#;
+    assert_eq!(number(source), 6.0);
+    let strings = r#"function f(a, b) { let k = 0; while (a < b) { k = k + 1; a = "z"; } return k; } f("a", "m");"#;
+    assert_eq!(number(strings), 1.0);
+}
+
+#[test]
 fn closures_share_the_cells_they_capture() {
     // `add` captures two cells, `bump` one of the same: bump's writes show in add.
     let source = "function f() { let a = 1; let b = 10; const add = () => a + b; const bump = () => { a = a + 1; }; bump(); bump(); return add(); } f();";

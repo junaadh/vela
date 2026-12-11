@@ -226,6 +226,15 @@ macro_rules! handler {
                     become TABLE[tag as usize]($code, to, regs, len, $cx)
                 }};
             }
+            // The rest of this instruction, in a handler of its own. Slow paths call out
+            // (to convert, concatenate, compare strings), and any call in a handler makes
+            // LLVM give it a stack frame on every path, the fast one included. A tail
+            // call keeps the fast handler free of calls.
+            macro_rules! slow {
+                ($d handler:ident) => {
+                    become $d handler($code, $pc, regs, len, $cx)
+                };
+            }
             macro_rules! jump {
                 ($d target:expr) => {{
                     let target = $d target as usize;
@@ -240,10 +249,7 @@ macro_rules! handler {
                     check!($d dst, $d a, $d b);
                     let result = match (r!($d a), r!($d b)) {
                         (Val::Num($d x), Val::Num($d y)) => Val::Num($d op),
-                        (x, y) => match arith_slow($cx, x, y, |$d x, $d y| $d op) {
-                            Ok(value) => value,
-                            Err(error) => fail!(error),
-                        },
+                        _ => slow!(op_arith_slow),
                     };
                     w!($d dst, result);
                     next!($pc + 1)
@@ -362,6 +368,106 @@ handler! {
     }
 }
 
+// Slow paths: the part of an instruction its fast handler leaves out, reached by
+// `slow!` at the same `pc`. Not in `TABLE`: they decode the instruction again.
+// The re-decode is a load from a line the fast handler just read.
+
+handler! {
+    /// `add` when the operands are not both numbers: concatenation or conversion.
+    // Never inlined: inlined, its calls would put the stack frame back in the fast handler.
+    #[inline(never)]
+    fn op_add_slow(code, pc, cx) {
+        decode!(Insn::Add { dst, a, b });
+        check!(dst, a, b);
+        let value = match add_slow(cx, r!(a), r!(b)) {
+            Ok(value) => value,
+            Err(error) => fail!(error),
+        };
+        // `add_slow` touches `vm.heap`, never `vm.regs`: the frame is where it was.
+        w!(dst, value);
+        next!(pc + 1)
+    }
+}
+
+handler! {
+    /// `sub`, `mul` and `div` when the operands are not both numbers.
+    // Never inlined: inlined, its calls would put the stack frame back in the fast handler.
+    #[inline(never)]
+    fn op_arith_slow(code, pc, cx) {
+        // SAFETY: as in `decode!`: `pc` was checked before the fast handler ran.
+        let (dst, a, b, op): (_, _, _, fn(f64, f64) -> f64) =
+            match unsafe { *code.get_unchecked(pc) } {
+                Insn::Sub { dst, a, b } => (dst, a, b, |x, y| x - y),
+                Insn::Mul { dst, a, b } => (dst, a, b, |x, y| x * y),
+                Insn::Div { dst, a, b } => (dst, a, b, |x, y| x / y),
+                // Only `arith!` in those three handlers jumps here. Checked, not assumed:
+                // this handler has a frame anyway, so the panic path costs nothing.
+                _ => unreachable!("op_arith_slow reached from a non-arith instruction"),
+            };
+        check!(dst, a, b);
+        let value = match arith_slow(cx, r!(a), r!(b), op) {
+            Ok(value) => value,
+            Err(error) => fail!(error),
+        };
+        // `arith_slow` touches `vm.heap`, never `vm.regs`: the frame is where it was.
+        w!(dst, value);
+        next!(pc + 1)
+    }
+}
+
+handler! {
+    /// `less` when the operands are not both numbers.
+    // Never inlined: inlined, its calls would put the stack frame back in the fast handler.
+    #[inline(never)]
+    fn op_less_slow(code, pc, cx) {
+        decode!(Insn::Less { dst, a, b });
+        check!(dst, a, b);
+        let less = match less_slow(cx, r!(a), r!(b)) {
+            Ok(less) => less,
+            Err(error) => fail!(error),
+        };
+        // `less_slow` touches `vm.heap`, never `vm.regs`: the frame is where it was.
+        w!(dst, Val::Bool(less));
+        next!(pc + 1)
+    }
+}
+
+handler! {
+    /// `jnl` when the operands are not both numbers.
+    // Never inlined: inlined, its calls would put the stack frame back in the fast handler.
+    #[inline(never)]
+    fn op_jnl_slow(code, pc, cx) {
+        decode!(Insn::JumpIfNotLess { a, b, target });
+        check!(a, b);
+        let less = match less_slow(cx, r!(a), r!(b)) {
+            Ok(less) => less,
+            Err(error) => fail!(error),
+        };
+        if !less {
+            jump!(target)
+        } else {
+            next!(pc + 1)
+        }
+    }
+}
+
+handler! {
+    /// `neg` when the operand is not a number.
+    // Never inlined: inlined, its calls would put the stack frame back in the fast handler.
+    #[inline(never)]
+    fn op_neg_slow(code, pc, cx) {
+        decode!(Insn::Neg { dst, src });
+        check!(dst, src);
+        let pool = &cx.program.pool[..];
+        let value = match crate::value::to_number(pool, &cx.vm.heap.strings, r!(src)) {
+            Ok(value) => value,
+            Err(error) => fail!(error),
+        };
+        w!(dst, Val::Num(-value));
+        next!(pc + 1)
+    }
+}
+
 handlers! {
     Undef { dst } => fn op_undef(code, pc, cx) {
         w!(dst, Val::Undefined);
@@ -400,12 +506,8 @@ handlers! {
         check!(dst, a, b);
         let result = match (r!(a), r!(b)) {
             (Val::Num(x), Val::Num(y)) => Val::Num(x + y),
-            (x, y) => match add_slow(cx, x, y) {
-                Ok(value) => value,
-                Err(error) => fail!(error),
-            },
+            _ => slow!(op_add_slow),
         };
-        // `add_slow` touches `vm.heap`, never `vm.regs`: the frame is where it was.
         w!(dst, result);
         next!(pc + 1)
     }
@@ -456,12 +558,8 @@ handlers! {
         check!(dst, a, b);
         let result = match (r!(a), r!(b)) {
             (Val::Num(x), Val::Num(y)) => Val::Bool(x < y),
-            (x, y) => match less_slow(cx, x, y) {
-                Ok(less) => Val::Bool(less),
-                Err(error) => fail!(error),
-            },
+            _ => slow!(op_less_slow),
         };
-        // `less_slow` touches `vm.heap`, never `vm.regs`: the frame is where it was.
         w!(dst, result);
         next!(pc + 1)
     }
@@ -469,14 +567,7 @@ handlers! {
         check!(dst, src);
         let value = match r!(src) {
             Val::Num(s) => Val::Num(-s),
-            x => {
-                let pool = &cx.program.pool[..];
-                let heap = &cx.vm.heap;
-                match crate::value::to_number(pool, &heap.strings, x) {
-                    Ok(v) => Val::Num(-v),
-                    Err(err) => fail!(err)
-                }
-            }
+            _ => slow!(op_neg_slow),
         };
         w!(dst, value);
         next!(pc + 1)
@@ -642,13 +733,9 @@ handlers! {
         check!(a, b);
         let less = match (r!(a), r!(b)) {
             (Val::Num(x), Val::Num(y)) => x < y,
-            (x, y) => match less_slow(cx, x, y) {
-                Ok(less) => less,
-                Err(error) => fail!(error),
-            },
+            _ => slow!(op_jnl_slow),
         };
         // Not less, NaN included, takes the jump.
-
         if !less {
             jump!(target)
         } else {
