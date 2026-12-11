@@ -28,7 +28,8 @@ use vela_ir::{Module, Type, VerifyError, verify};
 
 use load::{FuncInfo, Insn, target};
 use value::{
-    ClosureRec, Heap, Str, Val, less_eq, loose_eq, slice, strict_eq, to_number, type_index,
+    ClosureRec, Heap, Pool, Str, V, Val, less_eq, loose_eq, strict_eq, to_number, type_index,
+    units,
 };
 
 /// An owned JavaScript value crossing the embedding boundary.
@@ -97,8 +98,8 @@ pub enum ValueRef<'a> {
 #[derive(Clone, Copy)]
 pub struct Args<'a> {
     vals: &'a [Val],
-    pool: &'a [u16],
-    heap: &'a [u16],
+    pool: Pool<'a>,
+    heap: &'a Heap,
 }
 
 impl<'a> Args<'a> {
@@ -111,13 +112,13 @@ impl<'a> Args<'a> {
     }
 
     pub fn get(&self, index: usize) -> Option<ValueRef<'a>> {
-        Some(match *self.vals.get(index)? {
-            Val::Undefined | Val::Uninit | Val::Cell(_) => ValueRef::Undefined,
-            Val::Null => ValueRef::Null,
-            Val::Bool(b) => ValueRef::Boolean(b),
-            Val::Num(n) => ValueRef::Number(n),
-            Val::Str(s) => ValueRef::String(slice(self.pool, self.heap, s)),
-            Val::Fn(_) | Val::Closure(_) => ValueRef::Function,
+        Some(match self.vals.get(index)?.unpack() {
+            V::Undefined | V::Uninit | V::Cell(_) => ValueRef::Undefined,
+            V::Null => ValueRef::Null,
+            V::Bool(b) => ValueRef::Boolean(b),
+            V::Num(n) => ValueRef::Number(n),
+            V::Str(s) => ValueRef::String(units(self.pool, self.heap, s)),
+            V::Fn(_) | V::Closure(_) => ValueRef::Function,
         })
     }
 }
@@ -209,14 +210,19 @@ pub struct Program {
     funcs: Box<[FuncInfo]>,
     names: HashMap<String, u32>,
     pool: Box<[u16]>,
-    /// What `typeof` returns: `value::TYPE_NAMES`, in `pool`.
-    type_names: [Str; 6],
     imports: Box<[(String, String)]>,
     /// Module globals: the first cells of the heap at every top-level call.
     globals: u32,
 }
 
 impl Program {
+    pub(crate) fn pool(&self) -> Pool<'_> {
+        Pool {
+            units: &self.pool,
+            strs: &self.strs,
+        }
+    }
+
     pub fn new(module: Module) -> Result<Self, RunError> {
         verify(&module).map_err(RunError::InvalidIr)?;
         let lowered = load::lower(&module)?;
@@ -228,7 +234,6 @@ impl Program {
             funcs: lowered.funcs.into(),
             names: lowered.names,
             pool: lowered.pool.into(),
-            type_names: lowered.type_names,
             imports: lowered.imports.into(),
             globals: lowered.globals,
         })
@@ -351,7 +356,7 @@ impl Vm {
             ));
         }
         self.heap.clear();
-        self.heap.cells.resize(program.globals as usize, Val::Uninit);
+        self.heap.cells.resize(program.globals as usize, Val::UNINIT);
         self.handlers.clear();
         self.frames.clear();
         self.links.clear();
@@ -363,13 +368,13 @@ impl Vm {
         );
         let frame = info.frame as usize;
         if self.regs.len() < frame {
-            self.regs.resize(frame, Val::Undefined);
+            self.regs.resize(frame, Val::UNDEFINED);
         }
-        self.regs[..info.locals as usize].fill(Val::Uninit);
+        self.regs[..info.locals as usize].fill(Val::UNINIT);
         for i in 0..info.params as usize {
             let value = match args.get(i) {
                 Some(value) => self.import(value)?,
-                None => Val::Undefined,
+                None => Val::UNDEFINED,
             };
             self.regs[info.locals as usize + i] = value;
         }
@@ -392,10 +397,10 @@ impl Vm {
 
     fn import(&mut self, value: &Value) -> Result<Val, RunError> {
         Ok(match value {
-            Value::Undefined => Val::Undefined,
-            Value::Null => Val::Null,
-            Value::Boolean(b) => Val::Bool(*b),
-            Value::Number(n) => Val::Num(*n),
+            Value::Undefined => Val::UNDEFINED,
+            Value::Null => Val::NULL,
+            Value::Boolean(b) => Val::bool(*b),
+            Value::Number(n) => Val::num_canonical(*n),
             Value::String(units) => self.heap.alloc_str(units)?,
             Value::Function => {
                 return Err(RunError::InvalidOperation(
@@ -406,13 +411,13 @@ impl Vm {
     }
 
     fn export(&self, program: &Program, value: Val) -> Value {
-        match value {
-            Val::Undefined | Val::Uninit | Val::Cell(_) => Value::Undefined,
-            Val::Null => Value::Null,
-            Val::Bool(b) => Value::Boolean(b),
-            Val::Num(n) => Value::Number(n),
-            Val::Str(s) => Value::String(slice(&program.pool, &self.heap.strings, s).into()),
-            Val::Fn(_) | Val::Closure(_) => Value::Function,
+        match value.unpack() {
+            V::Undefined | V::Uninit | V::Cell(_) => Value::Undefined,
+            V::Null => Value::Null,
+            V::Bool(b) => Value::Boolean(b),
+            V::Num(n) => Value::Number(n),
+            V::Str(s) => Value::String(units(program.pool(), &self.heap, s).into()),
+            V::Fn(_) | V::Closure(_) => Value::Function,
         }
     }
 
@@ -439,14 +444,14 @@ impl Vm {
         let new_top = new_base + info.frame as usize;
         if self.regs.len() < new_top {
             let grown = new_top.max(self.regs.len() * 2);
-            self.regs.resize(grown, Val::Undefined);
+            self.regs.resize(grown, Val::UNDEFINED);
         }
         let locals = info.locals as usize;
-        self.regs[new_base..new_base + locals].fill(Val::Uninit);
+        self.regs[new_base..new_base + locals].fill(Val::UNINIT);
         if let Some(rec) = captures {
             let caps = rec.caps_start as usize..(rec.caps_start + rec.caps_len) as usize;
             for (i, &cell) in self.heap.captured[caps].iter().enumerate() {
-                self.regs[new_base + i] = Val::Cell(cell);
+                self.regs[new_base + i] = Val::cell(cell);
             }
         }
         let argc = program.operands[args as usize] as usize;
@@ -455,7 +460,7 @@ impl Vm {
         for i in 0..info.params as usize {
             self.regs[params + i] = match argv.get(i) {
                 Some(&slot) => self.regs[base + slot as usize],
-                None => Val::Undefined,
+                None => Val::UNDEFINED,
             };
         }
         self.frames.push(Frame {
@@ -503,7 +508,7 @@ impl Vm {
     ) -> Result<Exit, RunError> {
         let code = &program.code[..];
         let ops = &program.operands[..];
-        let pool = &program.pool[..];
+        let pool = program.pool();
 
         macro_rules! r {
             ($slot:expr) => {
@@ -517,40 +522,41 @@ impl Vm {
         }
         macro_rules! num {
             ($v:expr) => {
-                match $v {
-                    Val::Num(n) => n,
-                    v => to_number(pool, &self.heap.strings, v)?,
+                match $v.unpack() {
+                    V::Num(n) => n,
+                    _ => to_number(pool, &self.heap, $v)?,
                 }
             };
         }
         macro_rules! arith {
             ($dst:expr, $a:expr, $b:expr, $op:tt) => {{
-                let value = match (r!($a), r!($b)) {
-                    (Val::Num(a), Val::Num(b)) => a $op b,
-                    (a, b) => num!(a) $op num!(b),
+                let (a, b) = (r!($a), r!($b));
+                let value = match (a.unpack(), b.unpack()) {
+                    (V::Num(a), V::Num(b)) => a $op b,
+                    _ => num!(a) $op num!(b),
                 };
-                r!($dst) = Val::Num(value);
+                r!($dst) = Val::num(value);
             }};
         }
         macro_rules! nums {
             ($a:expr, $b:expr) => {
-                match (r!($a), r!($b)) {
-                    (Val::Num(a), Val::Num(b)) => (a, b),
+                match (r!($a).as_num(), r!($b).as_num()) {
+                    (Some(a), Some(b)) => (a, b),
                     _ => return Err(type_violation()),
                 }
             };
         }
         macro_rules! less {
-            ($a:expr, $b:expr) => {
-                match (r!($a), r!($b)) {
-                    (Val::Num(a), Val::Num(b)) => a < b,
-                    (Val::Str(a), Val::Str(b)) => {
-                        let heap = &self.heap.strings;
-                        slice(pool, heap, a) < slice(pool, heap, b)
+            ($a:expr, $b:expr) => {{
+                let (a, b) = (r!($a), r!($b));
+                match (a.unpack(), b.unpack()) {
+                    (V::Num(a), V::Num(b)) => a < b,
+                    (V::Str(a), V::Str(b)) => {
+                        units(pool, &self.heap, a) < units(pool, &self.heap, b)
                     }
-                    (a, b) => num!(a) < num!(b),
+                    _ => num!(a) < num!(b),
                 }
-            };
+            }};
         }
         macro_rules! count {
             ($field:ident) => {
@@ -587,54 +593,53 @@ impl Vm {
             pc += 1;
             count!(instructions);
             match insn {
-                Insn::Undef { dst } => r!(dst) = Val::Undefined,
-                Insn::Null { dst } => r!(dst) = Val::Null,
-                Insn::Bool { dst, value } => r!(dst) = Val::Bool(value),
-                Insn::Num { dst, value } => r!(dst) = Val::Num(program.nums[value as usize]),
-                Insn::Str { dst, value } => r!(dst) = Val::Str(program.strs[value as usize]),
-                Insn::Fn { dst, func } => r!(dst) = Val::Fn(func),
+                Insn::Undef { dst } => r!(dst) = Val::UNDEFINED,
+                Insn::Null { dst } => r!(dst) = Val::NULL,
+                Insn::Bool { dst, value } => r!(dst) = Val::bool(value),
+                Insn::Num { dst, value } => r!(dst) = Val::num(program.nums[value as usize]),
+                Insn::Str { dst, value } => r!(dst) = Val::str(value),
+                Insn::Fn { dst, func } => r!(dst) = Val::function(func),
                 Insn::Move { dst, src } => r!(dst) = r!(src),
                 Insn::Add { dst, a, b } => {
                     count!(generic_ops);
-                    r!(dst) = match (r!(a), r!(b)) {
-                        (Val::Num(a), Val::Num(b)) => Val::Num(a + b),
-                        (a @ Val::Str(_), b) | (a, b @ Val::Str(_)) => {
-                            self.heap.concat(pool, a, b)?
-                        }
-                        (a, b) => Val::Num(num!(a) + num!(b)),
+                    let (a, b) = (r!(a), r!(b));
+                    r!(dst) = match (a.unpack(), b.unpack()) {
+                        (V::Num(x), V::Num(y)) => Val::num(x + y),
+                        (V::Str(_), _) | (_, V::Str(_)) => self.heap.concat(pool, a, b)?,
+                        _ => Val::num(num!(a) + num!(b)),
                     }
                 }
                 Insn::AddNum { dst, a, b } => {
                     count!(typed_ops);
                     let (a, b) = nums!(a, b);
-                    r!(dst) = Val::Num(a + b);
+                    r!(dst) = Val::num(a + b);
                 }
                 Insn::SubNum { dst, a, b } => {
                     count!(typed_ops);
                     let (a, b) = nums!(a, b);
-                    r!(dst) = Val::Num(a - b);
+                    r!(dst) = Val::num(a - b);
                 }
                 Insn::MulNum { dst, a, b } => {
                     count!(typed_ops);
                     let (a, b) = nums!(a, b);
-                    r!(dst) = Val::Num(a * b);
+                    r!(dst) = Val::num(a * b);
                 }
                 Insn::DivNum { dst, a, b } => {
                     count!(typed_ops);
                     let (a, b) = nums!(a, b);
-                    r!(dst) = Val::Num(a / b);
+                    r!(dst) = Val::num(a / b);
                 }
                 Insn::LessNum { dst, a, b } => {
                     count!(typed_ops);
                     let (a, b) = nums!(a, b);
-                    r!(dst) = Val::Bool(a < b);
+                    r!(dst) = Val::bool(a < b);
                 }
                 Insn::NegNum { dst, src } => {
                     count!(typed_ops);
-                    let Val::Num(n) = r!(src) else {
+                    let Some(n) = r!(src).as_num() else {
                         return Err(type_violation());
                     };
-                    r!(dst) = Val::Num(-n);
+                    r!(dst) = Val::num(-n);
                 }
                 Insn::AddStr { dst, a, b } => {
                     count!(typed_ops);
@@ -654,32 +659,32 @@ impl Vm {
                 }
                 Insn::Less { dst, a, b } => {
                     count!(generic_ops);
-                    r!(dst) = Val::Bool(less!(a, b));
+                    r!(dst) = Val::bool(less!(a, b));
                 }
                 Insn::Neg { dst, src } => {
                     count!(generic_ops);
-                    r!(dst) = Val::Num(-num!(r!(src)));
+                    r!(dst) = Val::num(-num!(r!(src)));
                 }
                 Insn::Truthy { dst, src } => {
                     count!(generic_ops);
-                    r!(dst) = Val::Bool(r!(src).truthy());
+                    r!(dst) = Val::bool(r!(src).truthy());
                 }
                 Insn::Not { dst, src } => {
                     count!(generic_ops);
-                    r!(dst) = Val::Bool(!r!(src).truthy());
+                    r!(dst) = Val::bool(!r!(src).truthy());
                 }
                 Insn::TypeOf { dst, src } => {
                     count!(generic_ops);
-                    r!(dst) = Val::Str(program.type_names[type_index(r!(src))]);
+                    r!(dst) = Val::str(value::TYPE_NAME_IDS + type_index(r!(src)) as u32);
                 }
                 Insn::LessEq { dst, a, b } => {
                     count!(generic_ops);
-                    r!(dst) = Val::Bool(less_eq(pool, &self.heap.strings, r!(a), r!(b))?);
+                    r!(dst) = Val::bool(less_eq(pool, &self.heap, r!(a), r!(b))?);
                 }
                 Insn::LessEqNum { dst, a, b } => {
                     count!(typed_ops);
                     let (a, b) = nums!(a, b);
-                    r!(dst) = Val::Bool(a <= b);
+                    r!(dst) = Val::bool(a <= b);
                 }
                 Insn::Rem { dst, a, b } => {
                     count!(generic_ops);
@@ -688,11 +693,11 @@ impl Vm {
                 Insn::RemNum { dst, a, b } => {
                     count!(typed_ops);
                     let (a, b) = nums!(a, b);
-                    r!(dst) = Val::Num(a % b);
+                    r!(dst) = Val::num(a % b);
                 }
                 Insn::BitNot { dst, src } => {
                     count!(generic_ops);
-                    r!(dst) = Val::Num(f64::from(!value::to_int32(num!(r!(src)))));
+                    r!(dst) = Val::num(f64::from(!value::to_int32(num!(r!(src)))));
                 }
                 Insn::Pow { .. }
                 | Insn::BitAnd { .. }
@@ -704,19 +709,19 @@ impl Vm {
                     count!(generic_ops);
                     let (op, dst, a, b) = insn.numeric().expect("a numeric instruction");
                     let (a, b) = (num!(r!(a)), num!(r!(b)));
-                    r!(dst) = Val::Num(value::numeric(op, a, b));
+                    r!(dst) = Val::num(value::numeric(op, a, b));
                 }
                 Insn::StrictEq { dst, a, b } => {
                     count!(generic_ops);
-                    r!(dst) = Val::Bool(strict_eq(pool, &self.heap.strings, r!(a), r!(b)));
+                    r!(dst) = Val::bool(strict_eq(pool, &self.heap, r!(a), r!(b)));
                 }
                 Insn::LooseEq { dst, a, b } => {
                     count!(generic_ops);
-                    r!(dst) = Val::Bool(loose_eq(pool, &self.heap.strings, r!(a), r!(b))?);
+                    r!(dst) = Val::bool(loose_eq(pool, &self.heap, r!(a), r!(b))?);
                 }
-                Insn::Clear { slot } => r!(slot) = Val::Uninit,
+                Insn::Clear { slot } => r!(slot) = Val::UNINIT,
                 Insn::InitLocal { slot, src } => {
-                    if !matches!(r!(slot), Val::Uninit) {
+                    if r!(slot) != Val::UNINIT {
                         return Err(RunError::InvalidOperation(
                             "invalid initialization or assignment to a local",
                         ));
@@ -724,7 +729,7 @@ impl Vm {
                     r!(slot) = r!(src);
                 }
                 Insn::SetLocal { slot, src } => {
-                    if matches!(r!(slot), Val::Uninit) {
+                    if r!(slot) == Val::UNINIT {
                         return Err(RunError::InvalidOperation(
                             "invalid initialization or assignment to a local",
                         ));
@@ -733,7 +738,7 @@ impl Vm {
                 }
                 Insn::GetLocal { dst, slot } => {
                     let value = r!(slot);
-                    if matches!(value, Val::Uninit) {
+                    if value == Val::UNINIT {
                         return Err(RunError::InvalidOperation(
                             "local variable read before initialization",
                         ));
@@ -742,17 +747,17 @@ impl Vm {
                 }
                 Insn::NewCell { slot } => {
                     let cell = self.heap.cells.len() as u32;
-                    self.heap.cells.push(Val::Uninit);
-                    r!(slot) = Val::Cell(cell);
+                    self.heap.cells.push(Val::UNINIT);
+                    r!(slot) = Val::cell(cell);
                 }
                 Insn::InitCell { slot, src } | Insn::SetCell { slot, src } => {
-                    let Val::Cell(cell) = r!(slot) else {
+                    let V::Cell(cell) = r!(slot).unpack() else {
                         return Err(RunError::InvalidOperation(
                             "local slot used before declaration",
                         ));
                     };
                     let entry = &mut self.heap.cells[cell as usize];
-                    if matches!(insn, Insn::InitCell { .. }) != matches!(entry, Val::Uninit) {
+                    if matches!(insn, Insn::InitCell { .. }) != (*entry == Val::UNINIT) {
                         return Err(RunError::InvalidOperation(
                             "invalid initialization or assignment to a local",
                         ));
@@ -764,7 +769,7 @@ impl Vm {
                     let Some(entry) = self.heap.cells.get_mut(cell as usize) else {
                         return Err(RunError::InvalidOperation("global out of range"));
                     };
-                    if matches!(insn, Insn::InitGlobal { .. }) != matches!(entry, Val::Uninit) {
+                    if matches!(insn, Insn::InitGlobal { .. }) != (*entry == Val::UNINIT) {
                         return Err(RunError::InvalidOperation(
                             "invalid initialization or assignment to a global",
                         ));
@@ -773,7 +778,7 @@ impl Vm {
                 }
                 Insn::GetGlobal { dst, cell } => {
                     let value = match self.heap.cells.get(cell as usize) {
-                        Some(Val::Uninit) => {
+                        Some(value) if *value == Val::UNINIT => {
                             return Err(RunError::InvalidOperation(
                                 "global read before initialization",
                             ));
@@ -784,13 +789,13 @@ impl Vm {
                     r!(dst) = value;
                 }
                 Insn::GetCell { dst, slot } => {
-                    let Val::Cell(cell) = r!(slot) else {
+                    let V::Cell(cell) = r!(slot).unpack() else {
                         return Err(RunError::InvalidOperation(
                             "local slot used before declaration",
                         ));
                     };
                     let value = self.heap.cells[cell as usize];
-                    if matches!(value, Val::Uninit) {
+                    if value == Val::UNINIT {
                         return Err(RunError::InvalidOperation(
                             "local variable read before initialization",
                         ));
@@ -804,7 +809,7 @@ impl Vm {
                     let len = ops[caps as usize];
                     let caps_start = self.heap.captured.len() as u32;
                     for &slot in &ops[caps as usize + 1..caps as usize + 1 + len as usize] {
-                        let Val::Cell(cell) = r!(slot) else {
+                        let V::Cell(cell) = r!(slot).unpack() else {
                             return Err(RunError::InvalidOperation(
                                 "local slot used before declaration",
                             ));
@@ -817,7 +822,7 @@ impl Vm {
                         caps_start,
                         caps_len: len,
                     });
-                    r!(dst) = Val::Closure(index);
+                    r!(dst) = Val::closure(index);
                 }
                 Insn::Call { dst, args } => {
                     tick!();
@@ -834,9 +839,9 @@ impl Vm {
                     let args = args + 1;
                     tick!();
                     count!(calls);
-                    let (func, captures) = match r!(callee) {
-                        Val::Fn(func) => (func, None),
-                        Val::Closure(index) => {
+                    let (func, captures) = match r!(callee).unpack() {
+                        V::Fn(func) => (func, None),
+                        V::Closure(index) => {
                             let rec = self.heap.closures[index as usize];
                             (rec.func, Some(rec))
                         }
@@ -870,7 +875,7 @@ impl Vm {
                     let args = Args {
                         vals: &self.host_args,
                         pool,
-                        heap: &self.heap.strings,
+                        heap: &self.heap,
                     };
                     let result = host.call(id, args).map_err(host_error)?;
                     r!(dst) = self.import(&result)?;
@@ -905,11 +910,11 @@ impl Vm {
                     on_other,
                 } => {
                     let matched = matches!(
-                        (r!(val), ty),
+                        (r!(val).unpack(), ty),
                         (_, Type::Value)
-                            | (Val::Num(_), Type::Number)
-                            | (Val::Str(_), Type::String)
-                            | (Val::Bool(_), Type::Boolean)
+                            | (V::Num(_), Type::Number)
+                            | (V::Str(_), Type::String)
+                            | (V::Bool(_), Type::Boolean)
                     );
                     count!(guards);
                     if !matched {

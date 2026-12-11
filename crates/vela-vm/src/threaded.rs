@@ -6,7 +6,7 @@ use vela_ir::Type;
 use crate::{
     Exit, Host, Limits, Program, RunError, Vm,
     load::Insn,
-    value::{ClosureRec, Val, slice},
+    value::{ClosureRec, V, Val, units},
     Frame,
 };
 
@@ -67,14 +67,14 @@ pub(crate) fn run_threaded(
 /// string-heavy code this is the hot path, but its copying costs far more than the call.
 #[inline(never)]
 fn add_slow(cx: &mut Cx<'_>, a: Val, b: Val) -> Result<Val, RunError> {
-    let pool = &cx.program.pool[..];
+    let pool = cx.program.pool();
     let heap = &mut cx.vm.heap;
-    match (a, b) {
-        (Val::Str(_), _) | (_, Val::Str(_)) => heap.concat(pool, a, b),
+    match (a.unpack(), b.unpack()) {
+        (V::Str(_), _) | (_, V::Str(_)) => heap.concat(pool, a, b),
         _ => {
-            let x = crate::value::to_number(pool, &heap.strings, a)?;
-            let y = crate::value::to_number(pool, &heap.strings, b)?;
-            Ok(Val::Num(x + y))
+            let x = crate::value::to_number(pool, heap, a)?;
+            let y = crate::value::to_number(pool, heap, b)?;
+            Ok(Val::num(x + y))
         }
     }
 }
@@ -83,26 +83,24 @@ fn add_slow(cx: &mut Cx<'_>, a: Val, b: Val) -> Result<Val, RunError> {
 /// numbers first (\`"6" * 2\` is 12, \`true - 1\` is 0, \`undefined * 2\` is NaN).
 #[inline(never)]
 fn arith_slow(cx: &mut Cx<'_>, a: Val, b: Val, op: fn(f64, f64) -> f64) -> Result<Val, RunError> {
-    let pool = &cx.program.pool[..];
-    let strings = &cx.vm.heap.strings;
+    let pool = cx.program.pool();
+    let strings = &cx.vm.heap;
     let x = crate::value::to_number(pool, strings, a)?;
     let y = crate::value::to_number(pool, strings, b)?;
-    Ok(Val::Num(op(x, y)))
+    Ok(Val::num(op(x, y)))
 }
 
 /// JavaScript `a < b` when they are not both numbers: two strings compare by UTF-16 code
 /// unit, anything else is converted to numbers (NaN makes it false).
 #[inline(never)]
 fn less_slow(cx: &mut Cx<'_>, a: Val, b: Val) -> Result<bool, RunError> {
-    let pool = &cx.program.pool[..];
+    let pool = cx.program.pool();
     let heap = &cx.vm.heap;
-    match (a, b) {
-        (Val::Str(a), Val::Str(b)) => {
-            Ok(slice(pool, &heap.strings, a) < slice(pool, &heap.strings, b))
-        }
+    match (a.unpack(), b.unpack()) {
+        (V::Str(a), V::Str(b)) => Ok(units(pool, heap, a) < units(pool, heap, b)),
         _ => {
-            let x = crate::value::to_number(pool, &heap.strings, a)?;
-            let y = crate::value::to_number(pool, &heap.strings, b)?;
+            let x = crate::value::to_number(pool, heap, a)?;
+            let y = crate::value::to_number(pool, heap, b)?;
             Ok(x < y)
         }
     }
@@ -111,8 +109,8 @@ fn less_slow(cx: &mut Cx<'_>, a: Val, b: Val) -> Result<bool, RunError> {
 /// `<=`, `==` and `===` when the operands are not both numbers.
 #[inline(never)]
 fn compare_slow(cx: &mut Cx<'_>, insn: Insn, a: Val, b: Val) -> Result<bool, RunError> {
-    let pool = &cx.program.pool[..];
-    let strings = &cx.vm.heap.strings;
+    let pool = cx.program.pool();
+    let strings = &cx.vm.heap;
     match insn {
         Insn::LessEq { .. } => crate::value::less_eq(pool, strings, a, b),
         Insn::StrictEq { .. } => Ok(crate::value::strict_eq(pool, strings, a, b)),
@@ -175,16 +173,22 @@ fn enter_fast(
     vm.frames
         .push_within_capacity(Frame { ret_pc: ret_pc as u32, base: base as u32, top: top as u32, dst })
         .ok()?;
-    callee_locals.fill(Val::Uninit);
+    // Not `fill`: with an 8-byte `Val`, LLVM makes that a `memset_pattern16` call, and
+    // the call gives this handler a stack frame. A conditional store is no memset.
+    for reg in callee_locals.iter_mut() {
+        if *reg != Val::UNINIT {
+            *reg = Val::UNINIT;
+        }
+    }
     for (reg, &cell) in callee_locals.iter_mut().zip(caps) {
-        *reg = Val::Cell(cell);
+        *reg = Val::cell(cell);
     }
     for (i, reg) in callee_params.iter_mut().enumerate() {
         // A store in each arm, not one store of a merged value: merged, LLVM builds the
         // value on the stack. The slot is in range, checked above.
         match argv.get(i).and_then(|&slot| caller.get(slot as usize)) {
             Some(arg) => *reg = *arg,
-            None => *reg = Val::Undefined,
+            None => *reg = Val::UNDEFINED,
         }
     }
     cx.base = top;
@@ -331,8 +335,8 @@ macro_rules! handler {
             macro_rules! arith {
                 ($d dst:ident, $d a:ident, $d b:ident, |$d x:ident, $d y:ident| $d op:expr) => {{
                     check!($d dst, $d a, $d b);
-                    let result = match (r!($d a), r!($d b)) {
-                        (Val::Num($d x), Val::Num($d y)) => Val::Num($d op),
+                    let result = match (r!($d a).as_num(), r!($d b).as_num()) {
+                        (Some($d x), Some($d y)) => Val::num($d op),
                         _ => slow!(op_arith_slow),
                     };
                     w!($d dst, result);
@@ -341,8 +345,8 @@ macro_rules! handler {
             }
             macro_rules! cell {
                 ($d slot:expr) => {
-                    match r!($d slot) {
-                        Val::Cell(cell) => cell as usize,
+                    match r!($d slot).unpack() {
+                        V::Cell(cell) => cell as usize,
                         _ => fail!(RunError::InvalidOperation("local slot used before declaration"))
                     }
                 }
@@ -435,7 +439,7 @@ const fn zero<T: Zero>() -> T {
 macro_rules! num_binary {
     ($pc:ident, $dst:ident, $a:ident, $b:ident, |$x:ident, $y:ident| $result:expr) => {{
         check!($dst, $a, $b);
-        let (Val::Num($x), Val::Num($y)) = (r!($a), r!($b)) else {
+        let (Some($x), Some($y)) = (r!($a).as_num(), r!($b).as_num()) else {
             fail!(crate::type_violation())
         };
         w!($dst, $result);
@@ -448,8 +452,8 @@ macro_rules! num_binary {
 macro_rules! int_binary {
     ($pc:ident, $dst:ident, $a:ident, $b:ident, |$x:ident, $y:ident| $result:expr) => {{
         check!($dst, $a, $b);
-        let value = match (r!($a), r!($b)) {
-            (Val::Num(x), Val::Num(y))
+        let value = match (r!($a).as_num(), r!($b).as_num()) {
+            (Some(x), Some(y))
                 if crate::value::int_fast(x) && crate::value::int_fast(y) =>
             {
                 let ($x, $y) = (x as i64 as i32, y as i64 as i32);
@@ -457,7 +461,7 @@ macro_rules! int_binary {
             }
             _ => slow!(op_numeric_slow),
         };
-        w!($dst, Val::Num(value));
+        w!($dst, Val::num(value));
         next!($pc + 1)
     }};
 }
@@ -543,7 +547,7 @@ handler! {
             Err(error) => fail!(error),
         };
         // `less_slow` touches `vm.heap`, never `vm.regs`: the frame is where it was.
-        w!(dst, Val::Bool(less));
+        w!(dst, Val::bool(less));
         next!(pc + 1)
     }
 }
@@ -567,7 +571,7 @@ handler! {
             Err(error) => fail!(error),
         };
         // `compare_slow` reads `vm.heap`, never `vm.regs`: the frame is where it was.
-        w!(dst, Val::Bool(result));
+        w!(dst, Val::bool(result));
         next!(pc + 1)
     }
 }
@@ -585,8 +589,8 @@ handler! {
         };
         check!(dst, a, b);
         let (x, y) = (r!(a), r!(b));
-        let pool = &cx.program.pool[..];
-        let strings = &cx.vm.heap.strings;
+        let pool = cx.program.pool();
+        let strings = &cx.vm.heap;
         let converted = crate::value::to_number(pool, strings, x)
             .and_then(|x| Ok((x, crate::value::to_number(pool, strings, y)?)));
         let (x, y) = match converted {
@@ -597,7 +601,7 @@ handler! {
             Insn::BitNot { .. } => f64::from(!crate::value::to_int32(x)),
             _ => crate::value::numeric(op, x, y),
         };
-        w!(dst, Val::Num(value));
+        w!(dst, Val::num(value));
         next!(pc + 1)
     }
 }
@@ -628,12 +632,12 @@ handler! {
     fn op_neg_slow(code, pc, cx) {
         decode!(Insn::Neg { dst, src });
         check!(dst, src);
-        let pool = &cx.program.pool[..];
-        let value = match crate::value::to_number(pool, &cx.vm.heap.strings, r!(src)) {
+        let pool = cx.program.pool();
+        let value = match crate::value::to_number(pool, &cx.vm.heap, r!(src)) {
             Ok(value) => value,
             Err(error) => fail!(error),
         };
-        w!(dst, Val::Num(-value));
+        w!(dst, Val::num(-value));
         next!(pc + 1)
     }
 }
@@ -671,9 +675,9 @@ handler! {
         decode!(Insn::CallValue { dst, args });
         // `[callee, len, slots...]`
         let callee = cx.program.operands[args as usize];
-        let (func, captures) = match r!(callee) {
-            Val::Fn(func) => (func, None),
-            Val::Closure(index) => match cx.vm.heap.closures.get(index as usize) {
+        let (func, captures) = match r!(callee).unpack() {
+            V::Fn(func) => (func, None),
+            V::Closure(index) => match cx.vm.heap.closures.get(index as usize) {
                 Some(&rec) => (rec.func, Some(rec)),
                 None => fail!(RunError::InvalidOperation("closure out of range")),
             },
@@ -700,8 +704,8 @@ handler! {
     fn op_new_cell_slow(code, pc, cx) {
         decode!(Insn::NewCell { slot });
         check!(slot);
-        w!(slot, Val::Cell(heap!().cells.len() as u32));
-        heap!().cells.push(Val::Uninit);
+        w!(slot, Val::cell(heap!().cells.len() as u32));
+        heap!().cells.push(Val::UNINIT);
         next!(pc + 1)
     }
 }
@@ -724,22 +728,22 @@ handler! {
         }
         let index = heap!().closures.len() as u32;
         heap!().closures.push(ClosureRec { func, caps_start, caps_len: len });
-        w!(dst, Val::Closure(index));
+        w!(dst, Val::closure(index));
         next!(pc + 1)
     }
 }
 
 handlers! {
     Undef { dst } => fn op_undef(code, pc, cx) {
-        w!(dst, Val::Undefined);
+        w!(dst, Val::UNDEFINED);
         next!(pc + 1)
     }
     Null { dst } => fn op_null(code, pc, cx) {
-        w!(dst, Val::Null);
+        w!(dst, Val::NULL);
         next!(pc + 1)
     }
     Bool { dst, value } => fn op_bool(code, pc, cx) {
-        w!(dst, Val::Bool(value));
+        w!(dst, Val::bool(value));
         next!(pc + 1)
     }
     /// `value` indexes `program.nums`.
@@ -748,19 +752,19 @@ handlers! {
         let Some(&n) = cx.program.nums.get(value as usize) else {
             fail!(RunError::InvalidOperation("number constant out of range"))
         };
-        w!(dst, Val::Num(n));
+        w!(dst, Val::num(n));
         next!(pc + 1)
     }
     /// `value` indexes `program.strs`.
     Str { dst, value } => fn op_str(code, pc, cx) {
-        let Some(&s) = cx.program.strs.get(value as usize) else {
+        if value as usize >= cx.program.strs.len() {
             fail!(RunError::InvalidOperation("string constant out of range"))
-        };
-        w!(dst, Val::Str(s));
+        }
+        w!(dst, Val::str(value));
         next!(pc + 1)
     }
     Fn { dst, func } => fn op_fn(code, pc, cx) {
-        w!(dst, Val::Fn(func));
+        w!(dst, Val::function(func));
         next!(pc + 1)
     }
 
@@ -774,19 +778,19 @@ handlers! {
     /// goes to `add_slow`.
     Add { dst, a, b } => fn op_add(code, pc, cx) {
         check!(dst, a, b);
-        let result = match (r!(a), r!(b)) {
-            (Val::Num(x), Val::Num(y)) => Val::Num(x + y),
+        let result = match (r!(a).unpack(), r!(b).unpack()) {
+            (V::Num(x), V::Num(y)) => Val::num(x + y),
             _ => slow!(op_add_slow),
         };
         w!(dst, result);
         next!(pc + 1)
     }
     AddNum { dst, a, b } => fn op_add_num(code, pc, cx) {
-        num_binary!(pc, dst, a, b, |x, y| Val::Num(x + y))
+        num_binary!(pc, dst, a, b, |x, y| Val::num(x + y))
     }
     AddStr { dst, a, b } => fn op_add_str(code, pc, cx) {
         check!(dst, a, b);
-        let pool = &cx.program.pool[..];
+        let pool = cx.program.pool();
         let value = match cx.vm.heap.concat(pool, r!(a), r!(b)) {
             Ok(value) => value,
             Err(error) => fail!(error),
@@ -796,23 +800,23 @@ handlers! {
     }
 
     SubNum { dst, a, b } => fn op_sub_num(code, pc, cx) {
-        num_binary!(pc, dst, a, b, |x, y| Val::Num(x - y))
+        num_binary!(pc, dst, a, b, |x, y| Val::num(x - y))
     }
     MulNum { dst, a, b } => fn op_mul_num(code, pc, cx) {
-        num_binary!(pc, dst, a, b, |x, y| Val::Num(x * y))
+        num_binary!(pc, dst, a, b, |x, y| Val::num(x * y))
     }
     DivNum { dst, a, b } => fn op_div_num(code, pc, cx) {
-        num_binary!(pc, dst, a, b, |x, y| Val::Num(x / y))
+        num_binary!(pc, dst, a, b, |x, y| Val::num(x / y))
     }
     LessNum { dst, a, b } => fn op_less_num(code, pc, cx) {
-        num_binary!(pc, dst, a, b, |x, y| Val::Bool(x < y))
+        num_binary!(pc, dst, a, b, |x, y| Val::bool(x < y))
     }
     NegNum { dst, src } => fn op_neg_num(code, pc, cx) {
         check!(dst, src);
-        let Val::Num(value) = r!(src) else {
+        let Some(value) = r!(src).as_num() else {
             fail!(crate::type_violation())
         };
-        w!(dst, Val::Num(-value));
+        w!(dst, Val::num(-value));
         next!(pc + 1)
     }
     Sub { dst, a, b } => fn op_sub(code, pc, cx) {
@@ -826,8 +830,8 @@ handlers! {
     }
     Less { dst, a, b } => fn op_less(code, pc, cx) {
         check!(dst, a, b);
-        let result = match (r!(a), r!(b)) {
-            (Val::Num(x), Val::Num(y)) => Val::Bool(x < y),
+        let result = match (r!(a).unpack(), r!(b).unpack()) {
+            (V::Num(x), V::Num(y)) => Val::bool(x < y),
             _ => slow!(op_less_slow),
         };
         w!(dst, result);
@@ -835,8 +839,8 @@ handlers! {
     }
     Neg { dst, src } => fn op_neg(code, pc, cx) {
         check!(dst, src);
-        let value = match r!(src) {
-            Val::Num(s) => Val::Num(-s),
+        let value = match r!(src).unpack() {
+            V::Num(s) => Val::num(-s),
             _ => slow!(op_neg_slow),
         };
         w!(dst, value);
@@ -845,37 +849,28 @@ handlers! {
 
     Truthy { dst, src } => fn op_truthy(code, pc, cx) {
         check!(dst, src);
-        w!(dst, Val::Bool(r!(src).truthy()));
+        w!(dst, Val::bool(r!(src).truthy()));
         next!(pc + 1)
     }
     Not { dst, src } => fn op_not(code, pc, cx) {
         check!(dst, src);
-        w!(dst, Val::Bool(!r!(src).truthy()));
+        w!(dst, Val::bool(!r!(src).truthy()));
         next!(pc + 1)
     }
     TypeOf { dst, src } => fn op_typeof(code, pc, cx) {
         check!(dst, src);
-        let names = &cx.program.type_names;
-        // Constant indices: no bounds check, so no panic path and no frame.
-        let name = match r!(src) {
-            Val::Undefined | Val::Uninit | Val::Cell(_) => names[0],
-            Val::Null => names[1],
-            Val::Bool(_) => names[2],
-            Val::Num(_) => names[3],
-            Val::Str(_) => names[4],
-            Val::Fn(_) | Val::Closure(_) => names[5],
-        };
-        w!(dst, Val::Str(name));
+        let name = crate::value::type_index(r!(src)) as u32;
+        w!(dst, Val::str(crate::value::TYPE_NAME_IDS + name));
         next!(pc + 1)
     }
     // `**` calls `powf`, so it keeps a stack frame.
     Pow { dst, a, b } => fn op_pow(code, pc, cx) {
         check!(dst, a, b);
-        let value = match (r!(a), r!(b)) {
-            (Val::Num(x), Val::Num(y)) => crate::value::pow(x, y),
+        let value = match (r!(a).unpack(), r!(b).unpack()) {
+            (V::Num(x), V::Num(y)) => crate::value::pow(x, y),
             _ => slow!(op_numeric_slow),
         };
-        w!(dst, Val::Num(value));
+        w!(dst, Val::num(value));
         next!(pc + 1)
     }
     BitAnd { dst, a, b } => fn op_bit_and(code, pc, cx) {
@@ -898,62 +893,62 @@ handlers! {
     }
     BitNot { dst, src } => fn op_bit_not(code, pc, cx) {
         check!(dst, src);
-        let value = match r!(src) {
-            Val::Num(x) if crate::value::int_fast(x) => f64::from(!(x as i64 as i32)),
+        let value = match r!(src).unpack() {
+            V::Num(x) if crate::value::int_fast(x) => f64::from(!(x as i64 as i32)),
             _ => slow!(op_numeric_slow),
         };
-        w!(dst, Val::Num(value));
+        w!(dst, Val::num(value));
         next!(pc + 1)
     }
     LessEqNum { dst, a, b } => fn op_less_eq_num(code, pc, cx) {
-        num_binary!(pc, dst, a, b, |x, y| Val::Bool(x <= y))
+        num_binary!(pc, dst, a, b, |x, y| Val::bool(x <= y))
     }
     // `%` on doubles is a call to `fmod`, so both of these keep a stack frame.
     RemNum { dst, a, b } => fn op_rem_num(code, pc, cx) {
-        num_binary!(pc, dst, a, b, |x, y| Val::Num(x % y))
+        num_binary!(pc, dst, a, b, |x, y| Val::num(x % y))
     }
     Rem { dst, a, b } => fn op_rem(code, pc, cx) {
         arith!(dst, a, b, |x, y| x % y)
     }
     LessEq { dst, a, b } => fn op_less_eq(code, pc, cx) {
         check!(dst, a, b);
-        let result = match (r!(a), r!(b)) {
-            (Val::Num(x), Val::Num(y)) => x <= y,
+        let result = match (r!(a).unpack(), r!(b).unpack()) {
+            (V::Num(x), V::Num(y)) => x <= y,
             _ => slow!(op_compare_slow),
         };
-        w!(dst, Val::Bool(result));
+        w!(dst, Val::bool(result));
         next!(pc + 1)
     }
     StrictEq { dst, a, b } => fn op_strict_eq(code, pc, cx) {
         check!(dst, a, b);
-        let result = match (r!(a), r!(b)) {
-            (Val::Num(x), Val::Num(y)) => x == y,
-            (Val::Bool(x), Val::Bool(y)) => x == y,
+        let result = match (r!(a).unpack(), r!(b).unpack()) {
+            (V::Num(x), V::Num(y)) => x == y,
+            (V::Bool(x), V::Bool(y)) => x == y,
             _ => slow!(op_compare_slow),
         };
-        w!(dst, Val::Bool(result));
+        w!(dst, Val::bool(result));
         next!(pc + 1)
     }
     LooseEq { dst, a, b } => fn op_loose_eq(code, pc, cx) {
         check!(dst, a, b);
-        let result = match (r!(a), r!(b)) {
-            (Val::Num(x), Val::Num(y)) => x == y,
-            (Val::Bool(x), Val::Bool(y)) => x == y,
+        let result = match (r!(a).unpack(), r!(b).unpack()) {
+            (V::Num(x), V::Num(y)) => x == y,
+            (V::Bool(x), V::Bool(y)) => x == y,
             _ => slow!(op_compare_slow),
         };
-        w!(dst, Val::Bool(result));
+        w!(dst, Val::bool(result));
         next!(pc + 1)
     }
 
     Clear { slot } => fn op_clear(code, pc, cx) {
-        w!(slot, Val::Uninit);
+        w!(slot, Val::UNINIT);
         next!(pc + 1)
     }
 
     InitLocal { slot, src } => fn op_init_local(code, pc, cx) {
         check!(src, slot);
         let value = r!(slot);
-        if !matches!(value, Val::Uninit) {
+        if value != Val::UNINIT {
             fail!(RunError::InvalidOperation("invalid initialization or assignment to a local"))
         }
         w!(slot, r!(src));
@@ -963,7 +958,7 @@ handlers! {
     SetLocal { slot, src } => fn op_set_local(code, pc, cx) {
         check!(src, slot);
         let value = r!(slot);
-        if matches!(value, Val::Uninit) {
+        if value == Val::UNINIT {
             fail!(RunError::InvalidOperation("invalid initialization or assignment to a local"))
         }
         w!(slot, r!(src));
@@ -973,7 +968,7 @@ handlers! {
     GetLocal { dst, slot } => fn op_get_local(code, pc, cx) {
         check!(dst, slot);
         let value = r!(slot);
-        if matches!(value, Val::Uninit) {
+        if value == Val::UNINIT {
             fail!(RunError::InvalidOperation("local variable read before initialization"));
         }
         w!(dst, value);
@@ -984,10 +979,10 @@ handlers! {
         check!(slot);
         let cell = heap!().cells.len() as u32;
         // No room: `op_new_cell_slow` grows `cells`. Growing here is a call.
-        if heap!().cells.push_within_capacity(Val::Uninit).is_err() {
+        if heap!().cells.push_within_capacity(Val::UNINIT).is_err() {
             slow!(op_new_cell_slow)
         }
-        w!(slot, Val::Cell(cell));
+        w!(slot, Val::cell(cell));
         next!(pc + 1)
     }
 
@@ -996,7 +991,7 @@ handlers! {
         let value = r!(src);
         let entry = cell_mut!(slot);
         // A declaration runs once: the cell must still be empty.
-        if !matches!(*entry, Val::Uninit) {
+        if *entry != Val::UNINIT {
             fail!(RunError::InvalidOperation("invalid initialization or assignment to a local"))
         }
         *entry = value;
@@ -1008,7 +1003,7 @@ handlers! {
         let value = r!(src);
         let entry = cell_mut!(slot);
         // An assignment needs the declaration to have run first.
-        if matches!(*entry, Val::Uninit) {
+        if *entry == Val::UNINIT {
             fail!(RunError::InvalidOperation("invalid initialization or assignment to a local"))
         }
         *entry = value;
@@ -1021,7 +1016,7 @@ handlers! {
         let Some(entry) = heap!().cells.get_mut(cell as usize) else {
             fail!(RunError::InvalidOperation("global out of range"))
         };
-        if !matches!(*entry, Val::Uninit) {
+        if *entry != Val::UNINIT {
             fail!(RunError::InvalidOperation("invalid initialization or assignment to a global"))
         }
         *entry = value;
@@ -1034,7 +1029,7 @@ handlers! {
         let Some(entry) = heap!().cells.get_mut(cell as usize) else {
             fail!(RunError::InvalidOperation("global out of range"))
         };
-        if matches!(*entry, Val::Uninit) {
+        if *entry == Val::UNINIT {
             fail!(RunError::InvalidOperation("invalid initialization or assignment to a global"))
         }
         *entry = value;
@@ -1046,7 +1041,7 @@ handlers! {
         let Some(entry) = heap!().cells.get(cell as usize) else {
             fail!(RunError::InvalidOperation("global out of range"))
         };
-        if matches!(*entry, Val::Uninit) {
+        if *entry == Val::UNINIT {
             fail!(RunError::InvalidOperation("global read before initialization"));
         }
         let value = *entry;
@@ -1058,7 +1053,7 @@ handlers! {
         check!(dst, slot);
         let entry = cell_mut!(slot);
         // Tested in place, then copied: copied first, LLVM spills the value to test its tag.
-        if matches!(*entry, Val::Uninit) {
+        if *entry == Val::UNINIT {
             fail!(RunError::InvalidOperation("local variable read before initialization"));
         }
         let value = *entry;
@@ -1101,7 +1096,7 @@ handlers! {
         if heap!().closures.push_within_capacity(rec).is_err() {
             slow!(op_closure_slow)
         }
-        w!(dst, Val::Closure(index));
+        w!(dst, Val::closure(index));
         next!(pc + 1)
     }
 
@@ -1126,9 +1121,9 @@ handlers! {
         let Some(&callee) = cx.program.operands.get(args as usize) else {
             slow!(op_call_value_slow)
         };
-        let (func, captures) = match r!(callee) {
-            Val::Fn(func) => (func, None),
-            Val::Closure(index) => match cx.vm.heap.closures.get(index as usize) {
+        let (func, captures) = match r!(callee).unpack() {
+            V::Fn(func) => (func, None),
+            V::Closure(index) => match cx.vm.heap.closures.get(index as usize) {
                 Some(&rec) => (rec.func, Some(rec)),
                 None => fail!(RunError::InvalidOperation("closure out of range")),
             },
@@ -1156,8 +1151,8 @@ handlers! {
 
     JumpIfNotLess { a, b, target } => fn op_jnl(code, pc, cx) {
         check!(a, b);
-        let less = match (r!(a), r!(b)) {
-            (Val::Num(x), Val::Num(y)) => x < y,
+        let less = match (r!(a).unpack(), r!(b).unpack()) {
+            (V::Num(x), V::Num(y)) => x < y,
             _ => slow!(op_jnl_slow),
         };
         // Not less, NaN included, takes the jump.
@@ -1170,7 +1165,7 @@ handlers! {
 
     JumpIfNotLessNum { a, b, target } => fn op_jnl_num(code, pc, cx) {
         check!(a, b);
-        let (Val::Num(x), Val::Num(y)) = (r!(a), r!(b)) else {
+        let (Some(x), Some(y)) = (r!(a).as_num(), r!(b).as_num()) else {
             fail!(crate::type_violation())
         };
         // NaN is never less, so it takes the jump, like the match loop.
@@ -1183,11 +1178,11 @@ handlers! {
 
     GuardOne { ty, val, on_match, on_other } => fn op_guard_one(code, pc, cx) {
         let matched = matches!(
-            (r!(val), ty),
+            (r!(val).unpack(), ty),
             (_, Type::Value)
-                | (Val::Num(_), Type::Number)
-                | (Val::Str(_), Type::String)
-                | (Val::Bool(_), Type::Boolean)
+                | (V::Num(_), Type::Number)
+                | (V::Str(_), Type::String)
+                | (V::Bool(_), Type::Boolean)
         );
         let offset = if matched { on_match } else { on_other };
         jump!(crate::load::target(pc, offset.into()))
@@ -1222,8 +1217,8 @@ handlers! {
         };
         let host_args = crate::Args {
             vals: &cx.vm.host_args,
-            pool: &program.pool[..],
-            heap: &cx.vm.heap.strings,
+            pool: program.pool(),
+            heap: &cx.vm.heap,
         };
         let result = match cx.host.call(id, host_args) {
             Ok(result) => result,

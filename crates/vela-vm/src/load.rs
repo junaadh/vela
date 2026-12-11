@@ -18,7 +18,7 @@ use vela_ir::{
 };
 
 use crate::RunError;
-use crate::value::{HEAP_BIT, Str, TYPE_NAMES};
+use crate::value::{EMPTY, HEAP_BIT, Str, TYPE_NAME_IDS, TYPE_NAMES};
 
 /// One bytecode instruction, 8 bytes: a tag byte, then operands at fixed offsets.
 ///
@@ -66,7 +66,7 @@ pub(crate) enum Insn {
     StrictEq { dst: u16, a: u16, b: u16 },
     LooseEq { dst: u16, a: u16, b: u16 },
     Not { dst: u16, src: u16 },
-    /// `typeof src`: one of `Program::type_names`.
+    /// `typeof src`: one of the `TYPE_NAMES` string constants.
     TypeOf { dst: u16, src: u16 },
     Pow { dst: u16, a: u16, b: u16 },
     BitAnd { dst: u16, a: u16, b: u16 },
@@ -238,13 +238,12 @@ pub(crate) struct Lowered {
     pub operands: Vec<u32>,
     /// Number constants, indexed by `Insn::Num`.
     pub nums: Vec<f64>,
-    /// String constants (ranges of `pool`), indexed by `Insn::Str`.
+    /// String constants (ranges of `pool`), indexed by `Insn::Str`: `""` first
+    /// ([`EMPTY`]), then `TYPE_NAMES` ([`TYPE_NAME_IDS`]).
     pub strs: Vec<Str>,
     pub funcs: Vec<FuncInfo>,
     pub names: HashMap<String, u32>,
     pub pool: Vec<u16>,
-    /// `TYPE_NAMES` in the pool, for `Insn::TypeOf`.
-    pub type_names: [Str; 6],
     pub imports: Vec<(String, String)>,
     /// How many module globals the code uses.
     pub globals: u32,
@@ -265,15 +264,17 @@ pub(crate) fn lower(module: &Module) -> Result<Lowered, RunError> {
         funcs: Vec::with_capacity(module.functions.len()),
         names,
         pool: Vec::new(),
-        type_names: [Str { start: 0, len: 0 }; 6],
         imports: Vec::new(),
         globals: 0,
     };
-    for (slot, name) in out.type_names.iter_mut().zip(TYPE_NAMES) {
-        *slot = Str {
+    out.strs.push(Str { start: 0, len: 0 });
+    debug_assert_eq!(out.strs.len() as u32, EMPTY + 1);
+    debug_assert_eq!(out.strs.len() as u32, TYPE_NAME_IDS);
+    for name in TYPE_NAMES {
+        out.strs.push(Str {
             start: out.pool.len() as u32,
             len: name.len() as u32,
-        };
+        });
         out.pool.extend(name.encode_utf16());
     }
     let mut import_ids = HashMap::new();
@@ -281,7 +282,8 @@ pub(crate) fn lower(module: &Module) -> Result<Lowered, RunError> {
         let info = FunctionLowering::new(function, &mut out, &mut import_ids).run()?;
         out.funcs.push(info);
     }
-    if out.pool.len() >= HEAP_BIT as usize {
+    // Constant ids must not reach the heap bit, nor ranges overflow `u32`.
+    if out.strs.len() >= HEAP_BIT as usize || out.pool.len() > u32::MAX as usize {
         return Err(RunError::InvalidOperation("string constant pool too large"));
     }
     Ok(out)
@@ -591,12 +593,14 @@ impl<'a> FunctionLowering<'a> {
         let r = |reg: &Reg| self.slots[reg] as u16;
         let insn = match &instruction.op {
             Op::ConstNumber(value) => {
-                self.out.nums.push(*value);
+                // The VM's values need canonical NaNs; IR can carry any.
+                self.out.nums.push(if value.is_nan() { f64::NAN } else { *value });
                 Insn::Num {
                     dst,
                     value: (self.out.nums.len() - 1) as u32,
                 }
             }
+            Op::ConstString(units) if units.is_empty() => Insn::Str { dst, value: EMPTY },
             Op::ConstString(units) => {
                 let start = self.out.pool.len() as u32;
                 self.out.pool.extend_from_slice(units);

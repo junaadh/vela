@@ -60,12 +60,17 @@ The fallback is what makes specialization safe to try. Without it, a compiler ca
 - A boxed value costs an allocation, an indirection and work for the collector.
 - Fast runtimes keep integers, floats, small structs and short strings inline wherever they can.
 
-**In Vela today:** `Val` is a 16-byte `Copy` enum with numbers inline. Strings, closures and cells are arena indices, never pointers. There is no reference counting and no steady-state allocation; `tests/alloc.rs` enforces that.
+**In Vela today (2026-12-12):** `Val` is 8 bytes, NaN-boxed as in JavaScriptCore. A number is its own IEEE bits. Anything else is a tag in the top 16 bits (`0xFFF9` to `0xFFFD`) over a 48-bit payload, in NaN patterns that canonical arithmetic never produces. Values from outside (host numbers, IR constants) are canonicalized on the way in.
+- `Val` holds an `f64`, not a `u64`. Numbers load straight into floating-point registers, and "is it a number" is `x == x` first (every non-NaN number). Only NaN patterns reach the integer tag compare. With a `u64`, a typed `x + 1` chain crossed register domains on every operation (store from `d0`, reload into `x`, `fmov` back), and typed workloads were 25–65% slower.
+- Strings are 32-bit ids: constants first (`""` is id 0, so truthiness needs no lookup; the `typeof` names are 1–6), heap strings with the high bit, each a `{start, len}` record.
+- `fill(Val::UNINIT)` on a callee's locals became a `memset_pattern16` call and gave `op_call` a stack frame. The fill is now a conditional store loop, which LLVM leaves alone.
+
+Measured against the 16-byte enum, best of 3 alternating runs: untyped and wrong-annotation code 4–19% faster (`num_loop` −19%), `str_concat` 4–9% faster in every configuration, typed numeric code within ±4%. **Regression:** typed `str_build` (`s = s + "x"`) is ~35% slower, from one record push per concatenation and the constant's table lookup. Step 2 of the memory plan replaces string storage (collected strings with a length header, short strings inline), which addresses both.
 
 **Do: inline small strings.**
-- `Val` has room for about 14 bytes of payload.
-- A `Val::SmallStr` with up to 14 one-byte (Latin-1) characters would cover keys, labels and number-to-string results without touching the arena. `"item-123456"` fits.
-- This is a large change: every string operation needs an inline branch, and Vela's strings are UTF-16. Do it after §5, and only if `str_concat`-style workloads still matter.
+- The 48-bit payload holds 3 UTF-16 units, or 6 Latin-1 characters with a spare tag.
+- Covers single characters, short keys and small number-to-string results without touching the heap.
+- Every string operation needs an inline branch. Do it with the collected string heap.
 
 ## 4. Keep short-lived data off the shared heap
 
