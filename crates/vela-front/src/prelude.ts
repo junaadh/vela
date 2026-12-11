@@ -20,7 +20,50 @@ function describe(error) {
 
 // `Number(value)` and the conversions built on it.
 function toNumber(value) {
-  return __vela_native("toNumber", value);
+  return __vela_native("toNumber", toPrimitive(value, false));
+}
+
+// Whether `value` is a primitive: what a conversion method must return.
+function isPrimitive(value) {
+  return value === null || (typeof value !== "object" && typeof value !== "function");
+}
+
+// ToPrimitive: an object as the primitive its `valueOf` or `toString` gives, tried in
+// that order, or the other way round when a string is wanted. Plain objects without
+// either convert as the VM does (`"[object Object]"`).
+function toPrimitive(value, preferString) {
+  if (typeof value !== "object" || value === null || __vela_native("isArray", value)) {
+    return value;
+  }
+  const hasValueOf = typeof value.valueOf === "function";
+  const hasToString = typeof value.toString === "function";
+  if (!hasValueOf && !hasToString) {
+    return __vela_native("toString", value);
+  }
+  if (!preferString && hasValueOf) {
+    const result = value.valueOf();
+    if (isPrimitive(result)) {
+      return result;
+    }
+  }
+  if (hasToString) {
+    const result = value.toString();
+    if (isPrimitive(result)) {
+      return result;
+    }
+  }
+  if (preferString && hasValueOf) {
+    const result = value.valueOf();
+    if (isPrimitive(result)) {
+      return result;
+    }
+  }
+  throw new TypeError("Cannot convert object to primitive value");
+}
+
+// `a + b` when one of them is an object: the VM calls this instead.
+function addObjects(a, b) {
+  return toPrimitive(a, false) + toPrimitive(b, false);
 }
 
 // An integer from an optional position argument, as `slice` and `at` read them.
@@ -277,7 +320,7 @@ const Math = {
 
 class String {
   constructor(value) {
-    return value === undefined ? "" : __vela_native("toString", value);
+    return value === undefined ? "" : __vela_native("toString", toPrimitive(value, true));
   }
   static fromCharCode(...codes) {
     let out = "";
@@ -605,6 +648,21 @@ class Array {
       visit(this[i], i, this);
     }
   }
+  // The VM joins arrays itself; it calls this one when an element is an object.
+  join(separator) {
+    const glue = separator === undefined ? "," : "" + separator;
+    let out = "";
+    for (let i = 0; i < this.length; i++) {
+      if (i > 0) {
+        out += glue;
+      }
+      const item = this[i];
+      if (item !== undefined && item !== null) {
+        out += String(item);
+      }
+    }
+    return out;
+  }
   keys() {
     const out = [];
     for (let i = 0; i < this.length; i++) {
@@ -810,4 +868,5 @@ __vela_intrinsics(
   Array.prototype,
   String.prototype,
   Number.prototype,
+  addObjects,
 );

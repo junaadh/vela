@@ -523,6 +523,31 @@ handler! {
     fn op_add_slow(code, pc, cx) {
         decode!(Insn::Add { dst, a, b });
         check!(dst, a, b);
+        if let Some(helper) = cx.vm.heap.object_add(r!(a), r!(b)) {
+            // An object converts through its own methods: call the prelude's `+`.
+            spend!();
+            let values = [r!(a), r!(b)];
+            let entered = cx.vm.enter_spread(
+                cx.program,
+                helper,
+                Val::UNDEFINED,
+                &values,
+                cx.program.empty_args,
+                cx.base,
+                cx.top,
+                pc + 1,
+                dst.into(),
+                &cx.limits,
+            );
+            let (base, top, entry) = match entered {
+                Ok(callee) => callee,
+                Err(error) => fail!(error),
+            };
+            cx.base = base;
+            cx.top = top;
+            refresh!();
+            next!(entry)
+        }
         let value = match add_slow(cx, r!(a), r!(b)) {
             Ok(value) => value,
             Err(error) => fail!(error),

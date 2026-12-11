@@ -317,6 +317,7 @@ pub struct Program {
     atom_ids: HashMap<Box<[u16]>, u32>,
     sites: Box<[load::Site]>,
     debug: load::DebugInfo,
+    empty_args: u32,
 }
 
 impl Program {
@@ -346,6 +347,7 @@ impl Program {
             atom_ids: lowered.atom_ids,
             sites: lowered.sites.into(),
             debug: lowered.debug,
+            empty_args: lowered.empty_args,
         })
     }
 
@@ -1037,6 +1039,23 @@ impl Vm {
                 Insn::Add { dst, a, b } => {
                     count!(generic_ops);
                     let (a, b) = (r!(a), r!(b));
+                    if let Some(helper) = self.heap.object_add(a, b) {
+                        // An object converts through its own methods: JavaScript code.
+                        tick!();
+                        (base, top, pc) = self.enter_spread(
+                            program,
+                            helper,
+                            Val::UNDEFINED,
+                            &[a, b],
+                            program.empty_args,
+                            base,
+                            top,
+                            pc,
+                            dst.into(),
+                            &limits,
+                        )?;
+                        continue;
+                    }
                     r!(dst) = match (a.unpack(), b.unpack()) {
                         (V::Num(x), V::Num(y)) => Val::num(x + y),
                         // An object converts to a string first, so it concatenates too.

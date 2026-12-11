@@ -95,7 +95,10 @@ fn callbacks_see_closures_and_errors() {
 #[test]
 fn library_errors_are_javascript_errors() {
     fails("\"x\".repeat(-1);", "RangeError: Invalid count value: -1");
-    fails("[].reduce((a, b) => a + b);", "TypeError: Reduce of empty array with no initial value");
+    fails(
+        "[].reduce((a, b) => a + b);",
+        "TypeError: Reduce of empty array with no initial value",
+    );
     fails("(1).toFixed(101);", "toFixed() digits out of range");
     agree(
         "function run() { try { (1).toString(1); } catch (e) { return e.name; } }",
@@ -104,5 +107,17 @@ fn library_errors_are_javascript_errors() {
     agree(
         "function run() { try { Object.keys(null); } catch (e) { return e.name + \": \" + e.message; } }",
         "TypeError: cannot convert undefined or null to object",
+    );
+}
+
+#[test]
+fn objects_convert_through_value_of_and_to_string() {
+    agree(
+        "class Money { constructor(c) { this.c = c; } valueOf() { return this.c / 100; } toString() { return \"$\" + (this.c / 100).toFixed(2); } }\nclass Tag { toString() { return \"<tag>\"; } }\nfunction run() { const m = new Money(250); const e = new RangeError(\"bad\"); return [\"\" + e, e + \"!\", `${new Tag()}`, \"x\" + new Tag(), m + 1, String(m), Number(m), \"\" + {}, String(e), [1, new Tag()].join(), [new Tag()].join(\"+\")].join(\" | \"); }",
+        "RangeError: bad | RangeError: bad! | <tag> | x<tag> | 3.5 | $2.50 | 2.5 | [object Object] | RangeError: bad | 1,<tag> | <tag>",
+    );
+    fails(
+        "class Bad { toString() { return {}; } valueOf() { return []; } } \"\" + new Bad();",
+        "TypeError: Cannot convert object to primitive value",
     );
 }

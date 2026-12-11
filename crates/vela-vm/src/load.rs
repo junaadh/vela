@@ -323,6 +323,8 @@ pub(crate) struct Lowered {
     /// Named property accesses, indexed by `Insn::GetProp` and `Insn::SetProp`.
     pub sites: Vec<Site>,
     pub debug: DebugInfo,
+    /// An empty operand list, for calls whose arguments are not in one.
+    pub empty_args: u32,
 }
 
 /// Where bytecode came from, for stack traces. Never read while code runs normally.
@@ -419,6 +421,7 @@ pub(crate) fn lower(module: &Module) -> Result<Lowered, RunError> {
         atom_ids: HashMap::new(),
         sites: Vec::new(),
         debug: DebugInfo::default(),
+        empty_args: 0,
     };
     for name in ATOM_NAMES {
         let units: Vec<u16> = name.encode_utf16().collect();
@@ -450,6 +453,8 @@ pub(crate) fn lower(module: &Module) -> Result<Lowered, RunError> {
             .push((label(function), function.file.as_str().into()));
         out.funcs.push(info);
     }
+    out.empty_args = out.operands.len() as u32;
+    out.operands.push(0);
     // Constant ids and pool ranges are `u32`.
     if out.strs.len() > u32::MAX as usize || out.pool.len() > u32::MAX as usize {
         return Err(RunError::InvalidOperation("string constant pool too large"));

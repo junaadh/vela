@@ -244,11 +244,13 @@ pub(crate) struct ObjectRec {
 const NO_SHAPE: u32 = u32::MAX;
 
 /// What the prelude registers, by position in `Heap::intrinsics`: the error classes
-/// (by [`ErrorKind`]), then the prototypes of arrays, strings and numbers.
+/// (by [`ErrorKind`]), then the prototypes of arrays, strings and numbers, then the
+/// function `+` calls when an operand is an object (`ToPrimitive` in JavaScript).
 pub(crate) const ARRAY_PROTO: usize = 4;
 pub(crate) const STRING_PROTO: usize = 5;
 pub(crate) const NUMBER_PROTO: usize = 6;
-const INTRINSICS: usize = 7;
+pub(crate) const ADD_OBJECTS: usize = 7;
+const INTRINSICS: usize = 8;
 
 /// The error classes the VM instantiates, indexing `Heap::intrinsics`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -922,6 +924,15 @@ impl Heap {
         matches!(self.intrinsics[intrinsic].unpack(), V::Object(_))
     }
 
+    /// The function that adds `a` and `b` when one is an object, converting it through
+    /// its `valueOf` or `toString`; `None` when neither is, or without the prelude.
+    #[inline]
+    pub(crate) fn object_add(&self, a: Val, b: Val) -> Option<Val> {
+        let helper = self.intrinsics[ADD_OBJECTS];
+        let objects = matches!(a.unpack(), V::Object(_)) || matches!(b.unpack(), V::Object(_));
+        (objects && helper.is_function()).then_some(helper)
+    }
+
     /// `target[atom] = value`, and the cache entry that would repeat it.
     pub(crate) fn set(
         &mut self,
@@ -1261,6 +1272,15 @@ impl Heap {
                         let value = self.slots.data[(rec.start + rec.len - 1) as usize];
                         self.arrays.items[index as usize].len -= 1;
                         value
+                    }
+                    // Objects convert through their own `toString`: the prelude's `join`.
+                    JOIN if self.registered(ARRAY_PROTO)
+                        && self
+                            .elements(index)
+                            .iter()
+                            .any(|value| matches!(value.unpack(), V::Object(_))) =>
+                    {
+                        return Ok(None);
                     }
                     JOIN => {
                         let separator = match arg(0) {

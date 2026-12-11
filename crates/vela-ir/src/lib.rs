@@ -295,7 +295,8 @@ pub enum Op {
     CallSpread { callee: Reg, this: Reg, args: Reg },
     /// Registers what the VM itself uses, in order: the classes it instantiates for its
     /// own errors (`Error`, `TypeError`, `RangeError`, `ReferenceError`), the
-    /// prototypes of arrays, strings and numbers. Run once, by the prelude.
+    /// prototypes of arrays, strings and numbers, and the function `+` calls when an
+    /// operand is an object. Run once, by the prelude.
     Intrinsics(Vec<Reg>),
     /// Built-in function `name` (a Rust one: `floor`, `keys`, ...) on `args`. Only
     /// the prelude emits it.
