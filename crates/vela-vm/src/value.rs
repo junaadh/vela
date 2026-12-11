@@ -160,6 +160,67 @@ pub(crate) fn coercion() -> RunError {
     RunError::InvalidOperation("function coercion is outside the prototype")
 }
 
+/// What `typeof` returns, indexed by [`type_index`]. The loader puts these strings at the
+/// start of every program's constant pool, so `typeof` never allocates.
+pub(crate) const TYPE_NAMES: [&str; 6] =
+    ["undefined", "object", "boolean", "number", "string", "function"];
+
+/// `typeof v`, as an index into [`TYPE_NAMES`]. `null` is `"object"`.
+#[inline]
+pub(crate) fn type_index(v: Val) -> usize {
+    match v {
+        Val::Undefined | Val::Uninit | Val::Cell(_) => 0,
+        Val::Null => 1,
+        Val::Bool(_) => 2,
+        Val::Num(_) => 3,
+        Val::Str(_) => 4,
+        Val::Fn(_) | Val::Closure(_) => 5,
+    }
+}
+
+/// `a === b`. Numbers compare as IEEE doubles (`NaN` is unequal to itself, `0 === -0`),
+/// strings by their UTF-16 code units, functions by identity.
+pub(crate) fn strict_eq(pool: &[u16], heap: &[u16], a: Val, b: Val) -> bool {
+    match (a, b) {
+        (Val::Num(x), Val::Num(y)) => x == y,
+        (Val::Str(x), Val::Str(y)) => {
+            x.len == y.len && slice(pool, heap, x) == slice(pool, heap, y)
+        }
+        (Val::Bool(x), Val::Bool(y)) => x == y,
+        (Val::Undefined, Val::Undefined) | (Val::Null, Val::Null) => true,
+        (Val::Fn(x), Val::Fn(y)) | (Val::Closure(x), Val::Closure(y)) => x == y,
+        _ => false,
+    }
+}
+
+/// `a == b` (IsLooselyEqual) for the supported primitives. Comparing a function with a
+/// number or string would convert the function, which the prototype doesn't do.
+pub(crate) fn loose_eq(pool: &[u16], heap: &[u16], a: Val, b: Val) -> Result<bool, RunError> {
+    let nullish = |v: Val| matches!(v, Val::Undefined | Val::Null);
+    Ok(match (a, b) {
+        (a, b) if nullish(a) || nullish(b) => nullish(a) && nullish(b),
+        (Val::Num(x), Val::Str(s)) | (Val::Str(s), Val::Num(x)) => {
+            x == parse_number(slice(pool, heap, s))
+        }
+        (Val::Bool(x), other) | (other, Val::Bool(x)) if !matches!(other, Val::Bool(_)) => {
+            return loose_eq(pool, heap, Val::Num(f64::from(u8::from(x))), other);
+        }
+        (Val::Fn(_) | Val::Closure(_), Val::Num(_) | Val::Str(_))
+        | (Val::Num(_) | Val::Str(_), Val::Fn(_) | Val::Closure(_)) => return Err(coercion()),
+        (a, b) => strict_eq(pool, heap, a, b),
+    })
+}
+
+/// `a <= b`: two strings compare by code unit, anything else as numbers, where NaN makes
+/// it false.
+pub(crate) fn less_eq(pool: &[u16], heap: &[u16], a: Val, b: Val) -> Result<bool, RunError> {
+    Ok(match (a, b) {
+        (Val::Num(x), Val::Num(y)) => x <= y,
+        (Val::Str(x), Val::Str(y)) => slice(pool, heap, x) <= slice(pool, heap, y),
+        (a, b) => to_number(pool, heap, a)? <= to_number(pool, heap, b)?,
+    })
+}
+
 /// ToNumber for the supported primitives.
 #[inline]
 pub(crate) fn to_number(pool: &[u16], heap: &[u16], v: Val) -> Result<f64, RunError> {

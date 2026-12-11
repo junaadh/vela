@@ -133,6 +133,8 @@ impl Line<'_> {
             NegNum { dst, src } => self.un("neg.num", dst, src),
             Neg { dst, src } => self.un("neg", dst, src),
             Truthy { dst, src } => self.un("truthy", dst, src),
+            Not { dst, src } => self.un("not", dst, src),
+            TypeOf { dst, src } => self.un("typeof", dst, src),
 
             // dst and two sources
             Add { dst, a, b } => self.bin("add", dst, a, b),
@@ -146,6 +148,12 @@ impl Line<'_> {
             DivNum { dst, a, b } => self.bin("div.num", dst, a, b),
             Less { dst, a, b } => self.bin("less", dst, a, b),
             LessNum { dst, a, b } => self.bin("less.num", dst, a, b),
+            LessEq { dst, a, b } => self.bin("lte", dst, a, b),
+            LessEqNum { dst, a, b } => self.bin("lte.num", dst, a, b),
+            Rem { dst, a, b } => self.bin("rem", dst, a, b),
+            RemNum { dst, a, b } => self.bin("rem.num", dst, a, b),
+            StrictEq { dst, a, b } => self.bin("strict_eq", dst, a, b),
+            LooseEq { dst, a, b } => self.bin("loose_eq", dst, a, b),
 
             // local slots and cells
             Clear { slot } => op("clear", format!("l{slot}")),

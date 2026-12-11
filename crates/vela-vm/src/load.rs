@@ -16,7 +16,7 @@ use std::collections::{HashMap, HashSet};
 use vela_ir::{Block, Function, Instruction, Module, Op, Reg, Target, Terminator, Type};
 
 use crate::RunError;
-use crate::value::{HEAP_BIT, Str};
+use crate::value::{HEAP_BIT, Str, TYPE_NAMES};
 
 /// One bytecode instruction, 8 bytes: a tag byte, then operands at fixed offsets.
 ///
@@ -57,6 +57,15 @@ pub(crate) enum Insn {
     Less { dst: u16, a: u16, b: u16 },
     Neg { dst: u16, src: u16 },
     Truthy { dst: u16, src: u16 },
+    LessEq { dst: u16, a: u16, b: u16 },
+    LessEqNum { dst: u16, a: u16, b: u16 },
+    Rem { dst: u16, a: u16, b: u16 },
+    RemNum { dst: u16, a: u16, b: u16 },
+    StrictEq { dst: u16, a: u16, b: u16 },
+    LooseEq { dst: u16, a: u16, b: u16 },
+    Not { dst: u16, src: u16 },
+    /// `typeof src`: one of `Program::type_names`.
+    TypeOf { dst: u16, src: u16 },
     /// Declares an uncaptured local: resets it to the TDZ marker.
     Clear { slot: u16 },
     InitLocal { slot: u16, src: u16 },
@@ -129,6 +138,14 @@ impl Insn {
             | Less { dst, .. }
             | Neg { dst, .. }
             | Truthy { dst, .. }
+            | LessEq { dst, .. }
+            | LessEqNum { dst, .. }
+            | Rem { dst, .. }
+            | RemNum { dst, .. }
+            | StrictEq { dst, .. }
+            | LooseEq { dst, .. }
+            | Not { dst, .. }
+            | TypeOf { dst, .. }
             | GetLocal { dst, .. }
             | GetCell { dst, .. }
             | Closure { dst, .. }
@@ -172,6 +189,8 @@ pub(crate) struct Lowered {
     pub funcs: Vec<FuncInfo>,
     pub names: HashMap<String, u32>,
     pub pool: Vec<u16>,
+    /// `TYPE_NAMES` in the pool, for `Insn::TypeOf`.
+    pub type_names: [Str; 6],
     pub imports: Vec<(String, String)>,
 }
 
@@ -190,8 +209,16 @@ pub(crate) fn lower(module: &Module) -> Result<Lowered, RunError> {
         funcs: Vec::with_capacity(module.functions.len()),
         names,
         pool: Vec::new(),
+        type_names: [Str { start: 0, len: 0 }; 6],
         imports: Vec::new(),
     };
+    for (slot, name) in out.type_names.iter_mut().zip(TYPE_NAMES) {
+        *slot = Str {
+            start: out.pool.len() as u32,
+            len: name.len() as u32,
+        };
+        out.pool.extend(name.encode_utf16());
+    }
     let mut import_ids = HashMap::new();
     for function in &module.functions {
         let info = FunctionLowering::new(function, &mut out, &mut import_ids).run()?;
@@ -575,6 +602,38 @@ impl<'a> FunctionLowering<'a> {
                 b: r(b),
             },
             Op::Truthy(src) => Insn::Truthy { dst, src: r(src) },
+            Op::Not(src) => Insn::Not { dst, src: r(src) },
+            Op::TypeOf(src) => Insn::TypeOf { dst, src: r(src) },
+            Op::JsLessEq(a, b) => Insn::LessEq {
+                dst,
+                a: r(a),
+                b: r(b),
+            },
+            Op::NumberLessEq(a, b) => Insn::LessEqNum {
+                dst,
+                a: r(a),
+                b: r(b),
+            },
+            Op::JsRem(a, b) => Insn::Rem {
+                dst,
+                a: r(a),
+                b: r(b),
+            },
+            Op::NumberRem(a, b) => Insn::RemNum {
+                dst,
+                a: r(a),
+                b: r(b),
+            },
+            Op::StrictEq(a, b) => Insn::StrictEq {
+                dst,
+                a: r(a),
+                b: r(b),
+            },
+            Op::LooseEq(a, b) => Insn::LooseEq {
+                dst,
+                a: r(a),
+                b: r(b),
+            },
             Op::JsNeg(src) => Insn::Neg { dst, src: r(src) },
             Op::LocalDeclare(slot) => {
                 // Locals come first in the frame, so they fit too.
@@ -757,7 +816,12 @@ fn patch(insn: &mut Insn, pc: usize, field: Field, target: usize) -> Result<(), 
 
 fn operands(op: &Op) -> Vec<Reg> {
     match op {
-        Op::ToValue(a) | Op::Truthy(a) | Op::JsNeg(a) | Op::NumberNeg(a) => vec![*a],
+        Op::ToValue(a)
+        | Op::Truthy(a)
+        | Op::JsNeg(a)
+        | Op::NumberNeg(a)
+        | Op::Not(a)
+        | Op::TypeOf(a) => vec![*a],
         Op::LocalInit(_, a) | Op::LocalSet(_, a) | Op::TypedSet(_, a) => vec![*a],
         Op::JsAdd(a, b)
         | Op::NumberAdd(a, b)
@@ -769,7 +833,13 @@ fn operands(op: &Op) -> Vec<Reg> {
         | Op::JsSub(a, b)
         | Op::JsMul(a, b)
         | Op::JsDiv(a, b)
-        | Op::JsLess(a, b) => vec![*a, *b],
+        | Op::JsLess(a, b)
+        | Op::JsLessEq(a, b)
+        | Op::NumberLessEq(a, b)
+        | Op::JsRem(a, b)
+        | Op::NumberRem(a, b)
+        | Op::StrictEq(a, b)
+        | Op::LooseEq(a, b) => vec![*a, *b],
         Op::CallValue { callee, args } => std::iter::once(*callee)
             .chain(args.iter().copied())
             .collect(),
@@ -975,12 +1045,14 @@ fn foldable(op: &Op) -> bool {
             | Op::NumberSub(..)
             | Op::NumberMul(..)
             | Op::NumberDiv(..)
+            | Op::NumberRem(..)
             | Op::NumberNeg(..)
             | Op::StringAdd(..)
             | Op::JsAdd(..)
             | Op::JsSub(..)
             | Op::JsMul(..)
             | Op::JsDiv(..)
+            | Op::JsRem(..)
             | Op::JsNeg(..)
             | Op::ConstNumber(..)
             | Op::ConstString(..)

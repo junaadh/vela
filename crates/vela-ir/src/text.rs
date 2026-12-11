@@ -271,6 +271,8 @@ fn parse_op(mut parts: Parts<'_>) -> Result<Op, String> {
         "box" => Op::ToValue(reg(required(&mut parts)?)?),
         "truthy" => Op::Truthy(reg(required(&mut parts)?)?),
         "js_neg" => Op::JsNeg(reg(required(&mut parts)?)?),
+        "not" => Op::Not(reg(required(&mut parts)?)?),
+        "typeof" => Op::TypeOf(reg(required(&mut parts)?)?),
         "number_neg" => Op::NumberNeg(reg(required(&mut parts)?)?),
         "typed_get" => Op::TypedGet(number(required(&mut parts)?)?, ty(required(&mut parts)?)?),
         "typed_set" => Op::TypedSet(number(required(&mut parts)?)?, reg(required(&mut parts)?)?),
@@ -304,7 +306,8 @@ fn parse_op(mut parts: Parts<'_>) -> Result<Op, String> {
             });
         }
         "js_add" | "js_sub" | "js_mul" | "js_div" | "js_less" | "number_add" | "number_sub"
-        | "number_mul" | "number_div" | "number_less" | "string_add" => {
+        | "number_mul" | "number_div" | "number_less" | "string_add" | "js_less_eq"
+        | "number_less_eq" | "js_rem" | "number_rem" | "strict_eq" | "loose_eq" => {
             let a = reg(required(&mut parts)?)?;
             let b = reg(required(&mut parts)?)?;
             match opcode {
@@ -318,6 +321,12 @@ fn parse_op(mut parts: Parts<'_>) -> Result<Op, String> {
                 "number_mul" => Op::NumberMul(a, b),
                 "number_div" => Op::NumberDiv(a, b),
                 "number_less" => Op::NumberLess(a, b),
+                "js_less_eq" => Op::JsLessEq(a, b),
+                "number_less_eq" => Op::NumberLessEq(a, b),
+                "js_rem" => Op::JsRem(a, b),
+                "number_rem" => Op::NumberRem(a, b),
+                "strict_eq" => Op::StrictEq(a, b),
+                "loose_eq" => Op::LooseEq(a, b),
                 _ => Op::StringAdd(a, b),
             }
         }
@@ -429,6 +438,12 @@ fn write_op(out: &mut String, op: &Op) {
         Op::NumberDiv(a, b) => ("number_div", a, b),
         Op::NumberLess(a, b) => ("number_less", a, b),
         Op::StringAdd(a, b) => ("string_add", a, b),
+        Op::JsLessEq(a, b) => ("js_less_eq", a, b),
+        Op::NumberLessEq(a, b) => ("number_less_eq", a, b),
+        Op::JsRem(a, b) => ("js_rem", a, b),
+        Op::NumberRem(a, b) => ("number_rem", a, b),
+        Op::StrictEq(a, b) => ("strict_eq", a, b),
+        Op::LooseEq(a, b) => ("loose_eq", a, b),
         other => {
             match other {
                 Op::ConstNumber(value) if !value.is_finite() => {
@@ -444,6 +459,8 @@ fn write_op(out: &mut String, op: &Op) {
                 Op::ToValue(reg) => write!(out, "box %{}", reg.0).unwrap(),
                 Op::Truthy(reg) => write!(out, "truthy %{}", reg.0).unwrap(),
                 Op::JsNeg(reg) => write!(out, "js_neg %{}", reg.0).unwrap(),
+                Op::Not(reg) => write!(out, "not %{}", reg.0).unwrap(),
+                Op::TypeOf(reg) => write!(out, "typeof %{}", reg.0).unwrap(),
                 Op::NumberNeg(reg) => write!(out, "number_neg %{}", reg.0).unwrap(),
                 Op::TypedGet(slot, ty) => {
                     write!(out, "typed_get {slot} {}", type_name(*ty)).unwrap()

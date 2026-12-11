@@ -27,7 +27,9 @@ use std::fmt;
 use vela_ir::{Module, Type, VerifyError, verify};
 
 use load::{FuncInfo, Insn, target};
-use value::{ClosureRec, Heap, Str, Val, slice, to_number};
+use value::{
+    ClosureRec, Heap, Str, Val, less_eq, loose_eq, slice, strict_eq, to_number, type_index,
+};
 
 /// An owned JavaScript value crossing the embedding boundary.
 #[derive(Clone, Debug, PartialEq)]
@@ -200,6 +202,8 @@ pub struct Program {
     funcs: Box<[FuncInfo]>,
     names: HashMap<String, u32>,
     pool: Box<[u16]>,
+    /// What `typeof` returns: `value::TYPE_NAMES`, in `pool`.
+    type_names: [Str; 6],
     imports: Box<[(String, String)]>,
 }
 
@@ -215,6 +219,7 @@ impl Program {
             funcs: lowered.funcs.into(),
             names: lowered.names,
             pool: lowered.pool.into(),
+            type_names: lowered.type_names,
             imports: lowered.imports.into(),
         })
     }
@@ -632,6 +637,40 @@ impl Vm {
                 Insn::Truthy { dst, src } => {
                     count!(generic_ops);
                     r!(dst) = Val::Bool(r!(src).truthy());
+                }
+                Insn::Not { dst, src } => {
+                    count!(generic_ops);
+                    r!(dst) = Val::Bool(!r!(src).truthy());
+                }
+                Insn::TypeOf { dst, src } => {
+                    count!(generic_ops);
+                    r!(dst) = Val::Str(program.type_names[type_index(r!(src))]);
+                }
+                Insn::LessEq { dst, a, b } => {
+                    count!(generic_ops);
+                    r!(dst) = Val::Bool(less_eq(pool, &self.heap.strings, r!(a), r!(b))?);
+                }
+                Insn::LessEqNum { dst, a, b } => {
+                    count!(typed_ops);
+                    let (a, b) = nums!(a, b);
+                    r!(dst) = Val::Bool(a <= b);
+                }
+                Insn::Rem { dst, a, b } => {
+                    count!(generic_ops);
+                    arith!(dst, a, b, %)
+                }
+                Insn::RemNum { dst, a, b } => {
+                    count!(typed_ops);
+                    let (a, b) = nums!(a, b);
+                    r!(dst) = Val::Num(a % b);
+                }
+                Insn::StrictEq { dst, a, b } => {
+                    count!(generic_ops);
+                    r!(dst) = Val::Bool(strict_eq(pool, &self.heap.strings, r!(a), r!(b)));
+                }
+                Insn::LooseEq { dst, a, b } => {
+                    count!(generic_ops);
+                    r!(dst) = Val::Bool(loose_eq(pool, &self.heap.strings, r!(a), r!(b))?);
                 }
                 Insn::Clear { slot } => r!(slot) = Val::Uninit,
                 Insn::InitLocal { slot, src } => {

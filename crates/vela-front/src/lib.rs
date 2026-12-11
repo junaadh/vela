@@ -419,6 +419,14 @@ struct Builder<'a> {
     broken: bool,
     /// Closure bodies are compiled by the first pass over a function only.
     compile_children: bool,
+    /// Enclosing loops, innermost last: where `break` and `continue` go.
+    loops: Vec<Loop>,
+}
+
+#[derive(Clone, Copy)]
+struct Loop {
+    exit: BlockId,
+    next: BlockId,
 }
 
 type Body<'s, 'a> = &'s dyn Fn(&mut Builder<'a>) -> Result<()>;
@@ -574,6 +582,7 @@ impl<'a> Builder<'a> {
             typed_slots: 0,
             broken: false,
             compile_children: true,
+            loops: vec![],
         }
     }
 
@@ -1070,6 +1079,26 @@ impl<'a> Builder<'a> {
             }
             ast::Stmt::If(statement) => self.if_statement(statement)?,
             ast::Stmt::While(statement) => self.while_statement(statement)?,
+            ast::Stmt::DoWhile(statement) => self.do_while_statement(statement)?,
+            ast::Stmt::For(statement) => self.for_statement(statement)?,
+            ast::Stmt::Break(statement) => {
+                if statement.label.is_some() {
+                    return Err(self.error(statement, "labeled break is unsupported"));
+                }
+                let Some(target) = self.loops.last() else {
+                    return Err(self.error(statement, "break outside a loop"));
+                };
+                self.jump_if_reachable(target.exit);
+            }
+            ast::Stmt::Continue(statement) => {
+                if statement.label.is_some() {
+                    return Err(self.error(statement, "labeled continue is unsupported"));
+                }
+                let Some(target) = self.loops.last() else {
+                    return Err(self.error(statement, "continue outside a loop"));
+                };
+                self.jump_if_reachable(target.next);
+            }
             _ => return Err(self.error(statement, "unsupported statement")),
         }
         Ok(())
@@ -1146,42 +1175,404 @@ impl<'a> Builder<'a> {
             },
         });
         self.open(body);
-        self.scoped(&statement.body)?;
+        self.loop_body(exit, header, &statement.body)?;
         self.jump_if_reachable(header);
         self.completion = None;
         self.open(exit);
         Ok(())
     }
 
+    /// Lowers a loop body, with `break` going to `exit` and `continue` to `next`.
+    fn loop_body(&mut self, exit: BlockId, next: BlockId, body: &ast::Stmt) -> Result<()> {
+        self.loops.push(Loop { exit, next });
+        let result = self.scoped(body);
+        self.loops.pop();
+        result
+    }
+
+    fn do_while_statement(&mut self, statement: &ast::DoWhileStmt) -> Result<()> {
+        let body = self.block();
+        let test = self.block();
+        let exit = self.block();
+        self.jump_if_reachable(body);
+        self.open(body);
+        self.loop_body(exit, test, &statement.body)?;
+        self.jump_if_reachable(test);
+        self.open(test);
+        let condition = self.condition(&statement.test)?;
+        self.seal(Terminator::Branch {
+            condition,
+            on_true: Target {
+                block: body,
+                args: vec![],
+            },
+            on_false: Target {
+                block: exit,
+                args: vec![],
+            },
+        });
+        self.completion = None;
+        self.open(exit);
+        Ok(())
+    }
+
+    /// `for (init; test; update) body`. A `let` in `init` is a new binding in every
+    /// iteration, which closures can tell apart: before the first test and before each
+    /// update, a captured one is copied into a fresh cell.
+    fn for_statement(&mut self, statement: &ast::ForStmt) -> Result<()> {
+        self.scopes.push(Scope::new());
+        let mut per_iteration = Vec::new();
+        match &statement.init {
+            Some(ast::VarDeclOrExpr::VarDecl(declaration)) => {
+                if declaration.kind == ast::VarDeclKind::Var {
+                    return Err(self.error(&**declaration, "var is unsupported"));
+                }
+                let in_closures = Mentions::in_closures(|names| names.for_stmt(statement));
+                for item in &declaration.decls {
+                    if let ast::Pat::Ident(binding) = &item.name {
+                        let name = binding.id.sym.as_str();
+                        if in_closures.as_ref().is_none_or(|names| names.contains(name)) {
+                            per_iteration.push(name.to_string());
+                        }
+                    }
+                }
+                let declaration = ast::Stmt::Decl(ast::Decl::Var(declaration.clone()));
+                self.statements([&declaration])?;
+            }
+            Some(ast::VarDeclOrExpr::Expr(expression)) => {
+                self.live.clear();
+                self.expr(expression)?;
+            }
+            None => {}
+        }
+        let header = self.block();
+        let body = self.block();
+        let next = self.block();
+        let exit = self.block();
+        self.fresh_bindings(&per_iteration);
+        self.jump_if_reachable(header);
+        self.open(header);
+        match &statement.test {
+            Some(test) => {
+                let condition = self.condition(test)?;
+                self.seal(Terminator::Branch {
+                    condition,
+                    on_true: Target {
+                        block: body,
+                        args: vec![],
+                    },
+                    on_false: Target {
+                        block: exit,
+                        args: vec![],
+                    },
+                });
+            }
+            None => self.seal(Terminator::Jump(Target {
+                block: body,
+                args: vec![],
+            })),
+        }
+        self.open(body);
+        self.loop_body(exit, next, &statement.body)?;
+        self.jump_if_reachable(next);
+        self.open(next);
+        self.fresh_bindings(&per_iteration);
+        if let Some(update) = &statement.update {
+            self.expr(update)?;
+        }
+        self.jump_if_reachable(header);
+        self.completion = None;
+        self.open(exit);
+        self.scopes.pop();
+        Ok(())
+    }
+
+    /// Moves each named binding that lives in a cell into a fresh cell holding its value.
+    fn fresh_bindings(&mut self, names: &[String]) {
+        if !self.reachable {
+            return;
+        }
+        for name in names {
+            let binding = self.binding(name).expect("declared by the loop");
+            let captured = match &self.mode {
+                Mode::Typed { captured, .. } => captured.contains(&binding.slot),
+                // Known only once the body is lowered; the caller's scan stands in for it.
+                Mode::Generic { .. } => binding.typed.is_none(),
+            };
+            if !captured || binding.typed.is_some() {
+                continue;
+            }
+            let value = self.emit(Op::LocalGet(binding.slot));
+            self.emit(Op::LocalDeclare(binding.slot));
+            self.emit(Op::LocalInit(binding.slot, value));
+        }
+    }
+
+    /// The value of a name: a local, a module function, or `undefined`.
+    fn read(&mut self, ident: &ast::Ident) -> Result<(Op, Type)> {
+        Ok(if let Some(binding) = self.binding(ident.sym.as_str()) {
+            match binding.typed {
+                Some(ty) => (Op::TypedGet(binding.slot, ty), ty),
+                None => (Op::LocalGet(binding.slot), Type::Value),
+            }
+        } else if let Some(Callee::Local(function)) =
+            self.context.symbols.get(ident.sym.as_str())
+        {
+            (
+                Op::Closure {
+                    function: function.clone(),
+                    captures: vec![],
+                },
+                Type::Value,
+            )
+        } else if ident.sym == "undefined"
+            && !self.context.symbols.contains_key("undefined")
+        {
+            (Op::Undefined, Type::Value)
+        } else {
+            return Err(self.error(
+                ident,
+                format!("unsupported value or unknown binding {}", ident.sym),
+            ));
+        })
+    }
+
+    /// `left op right` once both are evaluated. Comparisons that JavaScript defines by
+    /// swapping operands (`>`, `>=`) swap them here; `!=` and `!==` negate.
+    fn binary(
+        &mut self,
+        op: ast::BinaryOp,
+        left: ExprValue,
+        right: ExprValue,
+        node: &impl Spanned,
+    ) -> Result<(Op, Type)> {
+        use ast::BinaryOp::*;
+        let (a, b) = (left.reg, right.reg);
+        let both = |ty| left.ty == ty && right.ty == ty;
+        let numeric = both(Type::Number);
+        Ok(match op {
+            Add if numeric => (Op::NumberAdd(a, b), Type::Number),
+            Add if both(Type::String) => (Op::StringAdd(a, b), Type::String),
+            Add if left.ty == Type::String || right.ty == Type::String => {
+                (Op::JsAdd(a, b), Type::String)
+            }
+            Add => (Op::JsAdd(a, b), Type::Value),
+            Sub if numeric => (Op::NumberSub(a, b), Type::Number),
+            Sub => (Op::JsSub(a, b), Type::Number),
+            Mul if numeric => (Op::NumberMul(a, b), Type::Number),
+            Mul => (Op::JsMul(a, b), Type::Number),
+            Div if numeric => (Op::NumberDiv(a, b), Type::Number),
+            Div => (Op::JsDiv(a, b), Type::Number),
+            Mod if numeric => (Op::NumberRem(a, b), Type::Number),
+            Mod => (Op::JsRem(a, b), Type::Number),
+            Lt if numeric => (Op::NumberLess(a, b), Type::Boolean),
+            Lt => (Op::JsLess(a, b), Type::Boolean),
+            Gt if numeric => (Op::NumberLess(b, a), Type::Boolean),
+            Gt => (Op::JsLess(b, a), Type::Boolean),
+            LtEq if numeric => (Op::NumberLessEq(a, b), Type::Boolean),
+            LtEq => (Op::JsLessEq(a, b), Type::Boolean),
+            GtEq if numeric => (Op::NumberLessEq(b, a), Type::Boolean),
+            GtEq => (Op::JsLessEq(b, a), Type::Boolean),
+            EqEqEq => (Op::StrictEq(a, b), Type::Boolean),
+            EqEq => (Op::LooseEq(a, b), Type::Boolean),
+            NotEqEq => (Op::Not(self.emit(Op::StrictEq(a, b))), Type::Boolean),
+            NotEq => (Op::Not(self.emit(Op::LooseEq(a, b))), Type::Boolean),
+            _ => return Err(self.error(node, "unsupported binary operator")),
+        })
+    }
+
+    /// `a && b`, `a || b` and `a ?? b`: `b` is evaluated only when it decides the result.
+    fn logical(&mut self, binary: &ast::BinExpr) -> Result<ExprValue> {
+        let left = self.expr(&binary.left)?;
+        let decide = match binary.op {
+            ast::BinaryOp::NullishCoalescing => {
+                // `== null` holds for exactly `null` and `undefined`.
+                let null = self.emit(Op::Null);
+                self.emit(Op::LooseEq(left.reg, null))
+            }
+            _ if left.ty == Type::Boolean => left.reg,
+            _ => self.emit(Op::Truthy(left.reg)),
+        };
+        // `&&` and `??` evaluate the right side when the test holds, `||` when it fails.
+        let right_on_true = binary.op != ast::BinaryOp::LogicalOr;
+        let start = self.live.clone();
+        let right_block = self.block();
+        let join = self.block();
+        let pass: Vec<Reg> = start.iter().map(|&(reg, _)| reg).collect();
+        let to_right = Target {
+            block: right_block,
+            args: pass.clone(),
+        };
+        let mut skip = pass;
+        skip.push(left.reg);
+        let to_join = Target {
+            block: join,
+            args: skip,
+        };
+        let (on_true, on_false) = if right_on_true {
+            (to_right, to_join)
+        } else {
+            (to_join, to_right)
+        };
+        self.seal(Terminator::Branch {
+            condition: decide,
+            on_true,
+            on_false,
+        });
+        self.open_with(right_block, start.clone());
+        let right = self.expr(&binary.right)?;
+        let mut arms = vec![(start, left)];
+        arms.push(self.arm_end(arms[0].0.len(), right, join));
+        Ok(self.join(join, &arms))
+    }
+
+    /// `test ? consequent : alternate`.
+    fn conditional(&mut self, conditional: &ast::CondExpr) -> Result<ExprValue> {
+        let condition = self.condition(&conditional.test)?;
+        let start = self.live.clone();
+        let pass: Vec<Reg> = start.iter().map(|&(reg, _)| reg).collect();
+        let (yes, no, join) = (self.block(), self.block(), self.block());
+        self.seal(Terminator::Branch {
+            condition,
+            on_true: Target {
+                block: yes,
+                args: pass.clone(),
+            },
+            on_false: Target {
+                block: no,
+                args: pass,
+            },
+        });
+        let mut arms = Vec::new();
+        for (block, arm) in [(yes, &conditional.cons), (no, &conditional.alt)] {
+            self.live = start.clone();
+            self.open_with(block, start.clone());
+            let value = self.expr(arm)?;
+            arms.push(self.arm_end(start.len(), value, join));
+        }
+        Ok(self.join(join, &arms))
+    }
+
+    /// Ends one arm of a conditional expression with a jump to `join`, passing the values
+    /// live at the branch and the arm's result. Returns what the arm passes, with types.
+    fn arm_end(
+        &mut self,
+        kept: usize,
+        value: ExprValue,
+        join: BlockId,
+    ) -> (Vec<(Reg, Type)>, ExprValue) {
+        let passed = self.live[..kept].to_vec();
+        let mut args: Vec<Reg> = passed.iter().map(|&(reg, _)| reg).collect();
+        args.push(value.reg);
+        self.seal(Terminator::Jump(Target { block: join, args }));
+        (passed, value)
+    }
+
+    /// Opens `join` after the arms of a conditional expression. Each parameter takes the
+    /// type every arm agrees on, `value` otherwise.
+    fn join(&mut self, join: BlockId, arms: &[(Vec<(Reg, Type)>, ExprValue)]) -> ExprValue {
+        fn agree(mut types: impl Iterator<Item = Type>) -> Type {
+            let first = types.next().expect("an arm");
+            if types.all(|ty| ty == first) {
+                first
+            } else {
+                Type::Value
+            }
+        }
+        let (first, _) = &arms[0];
+        let mut params: Vec<(Reg, Type)> = (0..first.len())
+            .map(|i| {
+                let ty = agree(arms.iter().map(|(passed, _)| passed[i].1));
+                (first[i].0, ty)
+            })
+            .collect();
+        let result = ExprValue {
+            reg: self.reg(),
+            ty: agree(arms.iter().map(|(_, value)| value.ty)),
+        };
+        params.push((result.reg, result.ty));
+        self.open_with(join, params.clone());
+        self.live = params;
+        result
+    }
+
+    /// `x op= y` on a local.
+    fn compound_assignment(&mut self, assignment: &ast::AssignExpr) -> Result<ExprValue> {
+        use ast::AssignOp::*;
+        let op = match assignment.op {
+            AddAssign => ast::BinaryOp::Add,
+            SubAssign => ast::BinaryOp::Sub,
+            MulAssign => ast::BinaryOp::Mul,
+            DivAssign => ast::BinaryOp::Div,
+            ModAssign => ast::BinaryOp::Mod,
+            _ => return Err(self.error(assignment, "unsupported assignment operator")),
+        };
+        let name = self.assignable(&assignment.left, assignment)?;
+        let (read, ty) = self.read(&name)?;
+        let current = self.value(read, ty);
+        let right = self.expr(&assignment.right)?;
+        let (op, ty) = self.binary(op, current, right, assignment)?;
+        let value = self.value(op, ty);
+        Ok(self.store(name.sym.as_str(), value, false))
+    }
+
+    /// `x++`, `x--`, `++x` and `--x` on a local. The old value is converted to a number
+    /// first; postfix returns that number.
+    fn update(&mut self, update: &ast::UpdateExpr) -> Result<ExprValue> {
+        let ast::Expr::Ident(name) = &*update.arg else {
+            return Err(self.error(update, "only local variables can be incremented"));
+        };
+        self.check_assignable(name)?;
+        // Read without a live value, so a typed number costs no conversion: each copy
+        // then pushes exactly one value for the old number, whatever its type.
+        let (read, ty) = self.read(name)?;
+        let old = self.emit(read);
+        let old = if ty == Type::Number {
+            old
+        } else {
+            let zero = self.emit(Op::ConstNumber(0.0));
+            self.emit(Op::JsSub(old, zero))
+        };
+        self.live.push((old, Type::Number));
+        let one = self.emit(Op::ConstNumber(1.0));
+        let op = match update.op {
+            ast::UpdateOp::PlusPlus => Op::NumberAdd(old, one),
+            ast::UpdateOp::MinusMinus => Op::NumberSub(old, one),
+        };
+        let new = self.value(op, Type::Number);
+        let stored = self.store(name.sym.as_str(), new, false);
+        Ok(if update.prefix {
+            stored
+        } else {
+            ExprValue {
+                reg: old,
+                ty: Type::Number,
+            }
+        })
+    }
+
+    /// The local an assignment writes, checked to be a mutable binding.
+    fn assignable(&self, left: &ast::AssignTarget, node: &impl Spanned) -> Result<ast::Ident> {
+        let ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(name)) = left else {
+            return Err(self.error(node, "only simple local assignments are supported"));
+        };
+        self.check_assignable(&name.id)?;
+        Ok(name.id.clone())
+    }
+
+    fn check_assignable(&self, name: &ast::Ident) -> Result<()> {
+        let Some(binding) = self.binding(name.sym.as_str()) else {
+            return Err(self.error(name, "assignment to unknown binding"));
+        };
+        if !binding.mutable {
+            return Err(self.error(name, "assignment to const is unsupported"));
+        }
+        Ok(())
+    }
+
     fn expr(&mut self, expression: &ast::Expr) -> Result<ExprValue> {
         let (op, ty) = match expression {
-            ast::Expr::Ident(ident) => {
-                if let Some(binding) = self.binding(ident.sym.as_str()) {
-                    match binding.typed {
-                        Some(ty) => (Op::TypedGet(binding.slot, ty), ty),
-                        None => (Op::LocalGet(binding.slot), Type::Value),
-                    }
-                } else if let Some(Callee::Local(function)) =
-                    self.context.symbols.get(ident.sym.as_str())
-                {
-                    (
-                        Op::Closure {
-                            function: function.clone(),
-                            captures: vec![],
-                        },
-                        Type::Value,
-                    )
-                } else if ident.sym == "undefined"
-                    && !self.context.symbols.contains_key("undefined")
-                {
-                    (Op::Undefined, Type::Value)
-                } else {
-                    return Err(self.error(
-                        ident,
-                        format!("unsupported value or unknown binding {}", ident.sym),
-                    ));
-                }
-            }
+            ast::Expr::Ident(ident) => self.read(ident)?,
             ast::Expr::Lit(ast::Lit::Num(value)) => (Op::ConstNumber(value.value), Type::Number),
             ast::Expr::Lit(ast::Lit::Str(value)) => (
                 Op::ConstString(value.value.as_wtf8().to_ill_formed_utf16().collect()),
@@ -1192,14 +1583,29 @@ impl<'a> Builder<'a> {
             ast::Expr::Paren(value) => return self.expr(&value.expr),
             ast::Expr::TsAs(value) => return self.expr(&value.expr),
             ast::Expr::TsNonNull(value) => return self.expr(&value.expr),
-            ast::Expr::Unary(unary) if unary.op == ast::UnaryOp::Minus => {
+            ast::Expr::Unary(unary) => {
                 let value = self.expr(&unary.arg)?;
-                if value.ty == Type::Number {
-                    (Op::NumberNeg(value.reg), Type::Number)
-                } else {
-                    (Op::JsNeg(value.reg), Type::Number)
+                let number = value.ty == Type::Number;
+                match unary.op {
+                    ast::UnaryOp::Minus if number => (Op::NumberNeg(value.reg), Type::Number),
+                    ast::UnaryOp::Minus => (Op::JsNeg(value.reg), Type::Number),
+                    // `+x` is ToNumber(x), and `x - 0` is exactly that, -0 and NaN included.
+                    ast::UnaryOp::Plus => {
+                        let zero = self.emit(Op::ConstNumber(0.0));
+                        if number {
+                            (Op::NumberSub(value.reg, zero), Type::Number)
+                        } else {
+                            (Op::JsSub(value.reg, zero), Type::Number)
+                        }
+                    }
+                    ast::UnaryOp::Bang => (Op::Not(value.reg), Type::Boolean),
+                    ast::UnaryOp::TypeOf => (Op::TypeOf(value.reg), Type::String),
+                    ast::UnaryOp::Void => (Op::Undefined, Type::Value),
+                    _ => return Err(self.error(unary, "unsupported unary operator")),
                 }
             }
+            ast::Expr::Cond(conditional) => return self.conditional(conditional),
+            ast::Expr::Update(update) => return self.update(update),
             ast::Expr::Arrow(arrow) if !arrow.is_async && !arrow.is_generator => {
                 let params: Vec<_> = arrow.params.iter().collect();
                 let mentions = Mentions::of(|names| match &*arrow.body {
@@ -1222,30 +1628,20 @@ impl<'a> Builder<'a> {
             ast::Expr::Fn(function) if function.ident.is_none() => {
                 return self.function_expr(&function.function);
             }
+            ast::Expr::Bin(binary)
+                if matches!(
+                    binary.op,
+                    ast::BinaryOp::LogicalAnd
+                        | ast::BinaryOp::LogicalOr
+                        | ast::BinaryOp::NullishCoalescing
+                ) =>
+            {
+                return self.logical(binary);
+            }
             ast::Expr::Bin(binary) => {
                 let left = self.expr(&binary.left)?;
                 let right = self.expr(&binary.right)?;
-                use ast::BinaryOp::*;
-                let (a, b) = (left.reg, right.reg);
-                let both = |ty| left.ty == ty && right.ty == ty;
-                let numeric = both(Type::Number);
-                match binary.op {
-                    Add if numeric => (Op::NumberAdd(a, b), Type::Number),
-                    Add if both(Type::String) => (Op::StringAdd(a, b), Type::String),
-                    Add if left.ty == Type::String || right.ty == Type::String => {
-                        (Op::JsAdd(a, b), Type::String)
-                    }
-                    Add => (Op::JsAdd(a, b), Type::Value),
-                    Sub if numeric => (Op::NumberSub(a, b), Type::Number),
-                    Sub => (Op::JsSub(a, b), Type::Number),
-                    Mul if numeric => (Op::NumberMul(a, b), Type::Number),
-                    Mul => (Op::JsMul(a, b), Type::Number),
-                    Div if numeric => (Op::NumberDiv(a, b), Type::Number),
-                    Div => (Op::JsDiv(a, b), Type::Number),
-                    Lt if numeric => (Op::NumberLess(a, b), Type::Boolean),
-                    Lt => (Op::JsLess(a, b), Type::Boolean),
-                    _ => return Err(self.error(binary, "unsupported binary operator")),
-                }
+                self.binary(binary.op, left, right, binary)?
             }
             ast::Expr::Assign(assignment) if assignment.op == ast::AssignOp::Assign => {
                 let ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(name)) =
@@ -1264,6 +1660,7 @@ impl<'a> Builder<'a> {
                 let value = self.expr(&assignment.right)?;
                 return Ok(self.store(name.id.sym.as_str(), value, false));
             }
+            ast::Expr::Assign(assignment) => return self.compound_assignment(assignment),
             ast::Expr::Call(call) => {
                 let ast::Callee::Expr(callee) = &call.callee else {
                     return Err(self.error(call, "unsupported call target"));
@@ -1311,19 +1708,64 @@ impl<'a> Builder<'a> {
 /// outside the closure refers to that outer binding. Each method returns None when it meets
 /// syntax this scan does not cover; the closure then captures everything.
 #[derive(Default)]
-struct Mentions(HashSet<String>);
+struct Mentions {
+    names: HashSet<String>,
+    /// How many closures the scan is inside.
+    depth: u32,
+    /// The names mentioned inside nested closures.
+    in_closures: HashSet<String>,
+}
 
 impl Mentions {
     fn of(body: impl FnOnce(&mut Self) -> Option<()>) -> Option<HashSet<String>> {
         let mut mentions = Self::default();
-        body(&mut mentions).map(|()| mentions.0)
+        body(&mut mentions).map(|()| mentions.names)
+    }
+
+    /// The names closures inside the scanned code mention: the bindings they may capture.
+    fn in_closures(body: impl FnOnce(&mut Self) -> Option<()>) -> Option<HashSet<String>> {
+        let mut mentions = Self::default();
+        body(&mut mentions).map(|()| mentions.in_closures)
+    }
+
+    fn mention(&mut self, name: &str) {
+        if self.depth > 0 {
+            self.in_closures.insert(name.to_string());
+        }
+        self.names.insert(name.to_string());
+    }
+
+    fn closure(&mut self, body: impl FnOnce(&mut Self) -> Option<()>) -> Option<()> {
+        self.depth += 1;
+        let result = body(self);
+        self.depth -= 1;
+        result
+    }
+
+    fn for_stmt(&mut self, statement: &ast::ForStmt) -> Option<()> {
+        match &statement.init {
+            Some(ast::VarDeclOrExpr::VarDecl(declaration)) => {
+                for item in &declaration.decls {
+                    if let Some(init) = &item.init {
+                        self.expr(init)?;
+                    }
+                }
+            }
+            Some(ast::VarDeclOrExpr::Expr(expression)) => self.expr(expression)?,
+            None => {}
+        }
+        if let Some(test) = &statement.test {
+            self.expr(test)?;
+        }
+        if let Some(update) = &statement.update {
+            self.expr(update)?;
+        }
+        self.stmt(&statement.body)
     }
 
     fn expr(&mut self, expression: &ast::Expr) -> Option<()> {
         match expression {
-            ast::Expr::Ident(ident) => {
-                self.0.insert(ident.sym.to_string());
-            }
+            ast::Expr::Ident(ident) => self.mention(&ident.sym),
             ast::Expr::Lit(_) => {}
             ast::Expr::Paren(value) => self.expr(&value.expr)?,
             ast::Expr::TsAs(value) => self.expr(&value.expr)?,
@@ -1339,8 +1781,14 @@ impl Mentions {
                 else {
                     return None;
                 };
-                self.0.insert(name.id.sym.to_string());
+                self.mention(&name.id.sym);
                 self.expr(&assignment.right)?;
+            }
+            ast::Expr::Update(update) => self.expr(&update.arg)?,
+            ast::Expr::Cond(conditional) => {
+                self.expr(&conditional.test)?;
+                self.expr(&conditional.cons)?;
+                self.expr(&conditional.alt)?;
             }
             ast::Expr::Call(call) => {
                 let ast::Callee::Expr(callee) = &call.callee else {
@@ -1351,10 +1799,10 @@ impl Mentions {
                     self.expr(&arg.expr)?;
                 }
             }
-            ast::Expr::Arrow(arrow) => match &*arrow.body {
-                ast::ArrowFunctionBody::FunctionBody(block) => self.stmts(&block.stmts)?,
-                ast::ArrowFunctionBody::Expr(expression) => self.expr(expression)?,
-            },
+            ast::Expr::Arrow(arrow) => self.closure(|names| match &*arrow.body {
+                ast::ArrowFunctionBody::FunctionBody(block) => names.stmts(&block.stmts),
+                ast::ArrowFunctionBody::Expr(expression) => names.expr(expression),
+            })?,
             ast::Expr::Fn(function) => self.function(&function.function)?,
             _ => return None,
         }
@@ -1362,7 +1810,8 @@ impl Mentions {
     }
 
     fn function(&mut self, function: &ast::Function) -> Option<()> {
-        self.stmts(&function.body.as_ref()?.stmts)
+        let body = function.body.as_ref()?;
+        self.closure(|names| names.stmts(&body.stmts))
     }
 
     fn stmts(&mut self, statements: &[ast::Stmt]) -> Option<()> {
@@ -1400,6 +1849,12 @@ impl Mentions {
                 self.expr(&statement.test)?;
                 self.stmt(&statement.body)?;
             }
+            ast::Stmt::DoWhile(statement) => {
+                self.stmt(&statement.body)?;
+                self.expr(&statement.test)?;
+            }
+            ast::Stmt::For(statement) => self.for_stmt(statement)?,
+            ast::Stmt::Break(_) | ast::Stmt::Continue(_) => {}
             _ => return None,
         }
         Some(())

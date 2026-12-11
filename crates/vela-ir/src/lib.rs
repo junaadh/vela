@@ -106,6 +106,21 @@ pub enum Op {
     JsLess(Reg, Reg),
     Truthy(Reg),
     JsNeg(Reg),
+    /// `a <= b`: false when either side converts to NaN, so not `!(b < a)`.
+    JsLessEq(Reg, Reg),
+    NumberLessEq(Reg, Reg),
+    /// `a % b`: the remainder takes the sign of `a`.
+    JsRem(Reg, Reg),
+    NumberRem(Reg, Reg),
+    /// `===`.
+    StrictEq(Reg, Reg),
+    /// `==`: `null` and `undefined` equal each other; numbers, strings and booleans
+    /// compare after conversion to numbers.
+    LooseEq(Reg, Reg),
+    /// `!`: the negation of `truthy`.
+    Not(Reg),
+    /// `typeof`.
+    TypeOf(Reg),
     LocalDeclare(u32),
     LocalInit(u32, Reg),
     LocalSet(u32, Reg),
@@ -327,6 +342,14 @@ fn verify_function(function: &Function, names: &HashMap<&str, u32>, errors: &mut
                     Op::ToValue(src) => (vec![*src], None, Type::Value),
                     Op::Truthy(src) => (vec![*src], Some(Type::Value), Type::Boolean),
                     Op::JsNeg(src) => (vec![*src], Some(Type::Value), Type::Number),
+                    Op::Not(src) => (vec![*src], Some(Type::Value), Type::Boolean),
+                    Op::TypeOf(src) => (vec![*src], Some(Type::Value), Type::String),
+                    Op::JsLessEq(a, b) | Op::StrictEq(a, b) | Op::LooseEq(a, b) => {
+                        (vec![*a, *b], Some(Type::Value), Type::Boolean)
+                    }
+                    Op::JsRem(a, b) => (vec![*a, *b], Some(Type::Value), Type::Number),
+                    Op::NumberLessEq(a, b) => (vec![*a, *b], Some(Type::Number), Type::Boolean),
+                    Op::NumberRem(a, b) => (vec![*a, *b], Some(Type::Number), Type::Number),
                     Op::LocalDeclare(_) | Op::LocalGet(_) => (vec![], None, Type::Value),
                     Op::LocalInit(_, src) | Op::LocalSet(_, src) => {
                         (vec![*src], Some(Type::Value), Type::Value)

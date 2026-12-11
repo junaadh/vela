@@ -108,6 +108,19 @@ fn less_slow(cx: &mut Cx<'_>, a: Val, b: Val) -> Result<bool, RunError> {
     }
 }
 
+/// `<=`, `==` and `===` when the operands are not both numbers.
+#[inline(never)]
+fn compare_slow(cx: &mut Cx<'_>, insn: Insn, a: Val, b: Val) -> Result<bool, RunError> {
+    let pool = &cx.program.pool[..];
+    let strings = &cx.vm.heap.strings;
+    match insn {
+        Insn::LessEq { .. } => crate::value::less_eq(pool, strings, a, b),
+        Insn::StrictEq { .. } => Ok(crate::value::strict_eq(pool, strings, a, b)),
+        Insn::LooseEq { .. } => crate::value::loose_eq(pool, strings, a, b),
+        _ => unreachable!("compare_slow reached from a non-comparison instruction"),
+    }
+}
+
 /// The current frame's registers, taken fresh from `vm.regs`. Needed whenever the
 /// frame changed (call, return) or the array may have moved (`enter` can grow it).
 #[inline(always)]
@@ -483,6 +496,7 @@ handler! {
                 Insn::Sub { dst, a, b } => (dst, a, b, |x, y| x - y),
                 Insn::Mul { dst, a, b } => (dst, a, b, |x, y| x * y),
                 Insn::Div { dst, a, b } => (dst, a, b, |x, y| x / y),
+                Insn::Rem { dst, a, b } => (dst, a, b, |x, y| x % y),
                 // Only `arith!` in those three handlers jumps here. Checked, not assumed:
                 // this handler has a frame anyway, so the panic path costs nothing.
                 _ => unreachable!("op_arith_slow reached from a non-arith instruction"),
@@ -511,6 +525,30 @@ handler! {
         };
         // `less_slow` touches `vm.heap`, never `vm.regs`: the frame is where it was.
         w!(dst, Val::Bool(less));
+        next!(pc + 1)
+    }
+}
+
+handler! {
+    /// `less_eq`, `strict_eq` and `loose_eq` when the operands are not both numbers.
+    // Never inlined: inlined, its calls would put the stack frame back in the fast handler.
+    #[inline(never)]
+    fn op_compare_slow(code, pc, cx) {
+        // SAFETY: as in `decode!`: `pc` was checked before the fast handler ran.
+        let insn = unsafe { *code.get_unchecked(pc) };
+        let (dst, a, b) = match insn {
+            Insn::LessEq { dst, a, b }
+            | Insn::StrictEq { dst, a, b }
+            | Insn::LooseEq { dst, a, b } => (dst, a, b),
+            _ => unreachable!("op_compare_slow reached from a non-comparison instruction"),
+        };
+        check!(dst, a, b);
+        let result = match compare_slow(cx, insn, r!(a), r!(b)) {
+            Ok(result) => result,
+            Err(error) => fail!(error),
+        };
+        // `compare_slow` reads `vm.heap`, never `vm.regs`: the frame is where it was.
+        w!(dst, Val::Bool(result));
         next!(pc + 1)
     }
 }
@@ -759,6 +797,65 @@ handlers! {
     Truthy { dst, src } => fn op_truthy(code, pc, cx) {
         check!(dst, src);
         w!(dst, Val::Bool(r!(src).truthy()));
+        next!(pc + 1)
+    }
+    Not { dst, src } => fn op_not(code, pc, cx) {
+        check!(dst, src);
+        w!(dst, Val::Bool(!r!(src).truthy()));
+        next!(pc + 1)
+    }
+    TypeOf { dst, src } => fn op_typeof(code, pc, cx) {
+        check!(dst, src);
+        let names = &cx.program.type_names;
+        // Constant indices: no bounds check, so no panic path and no frame.
+        let name = match r!(src) {
+            Val::Undefined | Val::Uninit | Val::Cell(_) => names[0],
+            Val::Null => names[1],
+            Val::Bool(_) => names[2],
+            Val::Num(_) => names[3],
+            Val::Str(_) => names[4],
+            Val::Fn(_) | Val::Closure(_) => names[5],
+        };
+        w!(dst, Val::Str(name));
+        next!(pc + 1)
+    }
+    LessEqNum { dst, a, b } => fn op_less_eq_num(code, pc, cx) {
+        num_binary!(pc, dst, a, b, |x, y| Val::Bool(x <= y))
+    }
+    // `%` on doubles is a call to `fmod`, so both of these keep a stack frame.
+    RemNum { dst, a, b } => fn op_rem_num(code, pc, cx) {
+        num_binary!(pc, dst, a, b, |x, y| Val::Num(x % y))
+    }
+    Rem { dst, a, b } => fn op_rem(code, pc, cx) {
+        arith!(dst, a, b, |x, y| x % y)
+    }
+    LessEq { dst, a, b } => fn op_less_eq(code, pc, cx) {
+        check!(dst, a, b);
+        let result = match (r!(a), r!(b)) {
+            (Val::Num(x), Val::Num(y)) => x <= y,
+            _ => slow!(op_compare_slow),
+        };
+        w!(dst, Val::Bool(result));
+        next!(pc + 1)
+    }
+    StrictEq { dst, a, b } => fn op_strict_eq(code, pc, cx) {
+        check!(dst, a, b);
+        let result = match (r!(a), r!(b)) {
+            (Val::Num(x), Val::Num(y)) => x == y,
+            (Val::Bool(x), Val::Bool(y)) => x == y,
+            _ => slow!(op_compare_slow),
+        };
+        w!(dst, Val::Bool(result));
+        next!(pc + 1)
+    }
+    LooseEq { dst, a, b } => fn op_loose_eq(code, pc, cx) {
+        check!(dst, a, b);
+        let result = match (r!(a), r!(b)) {
+            (Val::Num(x), Val::Num(y)) => x == y,
+            (Val::Bool(x), Val::Bool(y)) => x == y,
+            _ => slow!(op_compare_slow),
+        };
+        w!(dst, Val::Bool(result));
         next!(pc + 1)
     }
 
