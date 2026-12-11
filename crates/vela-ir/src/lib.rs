@@ -81,6 +81,51 @@ pub struct Instruction {
     pub op: Op,
 }
 
+/// The operators of [`Op::JsNumeric`]: both operands become numbers, and the bitwise
+/// ones then 32-bit integers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum NumericOp {
+    /// `**`
+    Pow,
+    /// `&`
+    BitAnd,
+    /// `|`
+    BitOr,
+    /// `^`
+    BitXor,
+    /// `<<`
+    Shl,
+    /// `>>`
+    Shr,
+    /// `>>>`
+    UShr,
+}
+
+impl NumericOp {
+    pub const ALL: [NumericOp; 7] = [
+        NumericOp::Pow,
+        NumericOp::BitAnd,
+        NumericOp::BitOr,
+        NumericOp::BitXor,
+        NumericOp::Shl,
+        NumericOp::Shr,
+        NumericOp::UShr,
+    ];
+
+    /// The name in the text form.
+    pub fn name(self) -> &'static str {
+        match self {
+            NumericOp::Pow => "js_pow",
+            NumericOp::BitAnd => "js_bit_and",
+            NumericOp::BitOr => "js_bit_or",
+            NumericOp::BitXor => "js_bit_xor",
+            NumericOp::Shl => "js_shl",
+            NumericOp::Shr => "js_shr",
+            NumericOp::UShr => "js_ushr",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
     ConstNumber(f64),
@@ -121,6 +166,10 @@ pub enum Op {
     Not(Reg),
     /// `typeof`.
     TypeOf(Reg),
+    /// `**` and the bitwise operators, on any values: the result is a number.
+    JsNumeric(NumericOp, Reg, Reg),
+    /// `~`.
+    JsBitNot(Reg),
     LocalDeclare(u32),
     LocalInit(u32, Reg),
     LocalSet(u32, Reg),
@@ -344,6 +393,8 @@ fn verify_function(function: &Function, names: &HashMap<&str, u32>, errors: &mut
                     Op::JsNeg(src) => (vec![*src], Some(Type::Value), Type::Number),
                     Op::Not(src) => (vec![*src], Some(Type::Value), Type::Boolean),
                     Op::TypeOf(src) => (vec![*src], Some(Type::Value), Type::String),
+                    Op::JsBitNot(src) => (vec![*src], Some(Type::Value), Type::Number),
+                    Op::JsNumeric(_, a, b) => (vec![*a, *b], Some(Type::Value), Type::Number),
                     Op::JsLessEq(a, b) | Op::StrictEq(a, b) | Op::LooseEq(a, b) => {
                         (vec![*a, *b], Some(Type::Value), Type::Boolean)
                     }

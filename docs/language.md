@@ -21,7 +21,8 @@ and without type evidence, on both interpreters (`cargo test` and
 | Functions and closures as values | partial | Scoped to one execution. A function with no captures is the same value each time it is evaluated, so two evaluations of one closure-free arrow are `===`. |
 | Objects, arrays | no | Need a memory model first: per-execution arenas today, a tracing collector planned (ledger §9). |
 | `Symbol`, `BigInt` | no | |
-| Template literals | no | |
+| Template literals | yes | Untagged. Values convert as with `+` on a string. Added 2026-12-12. |
+| Tagged templates, `String.raw` | no | |
 | Regular expressions | no | |
 | Function → primitive conversion | no | A runtime error (`function coercion is outside the prototype`), e.g. `f + 1`, `f == 1`. |
 
@@ -31,10 +32,10 @@ and without type evidence, on both interpreters (`cargo test` and
 |---|---|---|
 | `+` `-` `*` `/` | yes | |
 | `%` | yes | Sign of the dividend, as `fmod`. Added 2026-12-12. |
-| `**` | no | |
+| `**` | yes | `1 ** NaN` and `(-1) ** Infinity` are NaN, as in JavaScript (not `powf`). Added 2026-12-12. |
 | Unary `-` | yes | |
-| Unary `+`, `!`, `typeof`, `void` | yes | `typeof` of an undeclared name is a compile error, not `"undefined"`. Added 2026-12-12. |
-| `~`, `&`, `\|`, `^`, `<<`, `>>`, `>>>` | no | |
+| Unary `+`, `!`, `typeof`, `void`, `~` | yes | `typeof` of an undeclared name is a compile error, not `"undefined"`. Added 2026-12-12. |
+| `~`, `&`, `\|`, `^`, `<<`, `>>`, `>>>` | yes | ToInt32/ToUint32, shift counts mod 32. Added 2026-12-12. |
 | `delete`, `in`, `instanceof` | no | Need objects. |
 | `<` | yes | |
 | `>`, `<=`, `>=` | yes | `<=` is false on NaN, not `!(b < a)`. Added 2026-12-12. |
@@ -44,7 +45,8 @@ and without type evidence, on both interpreters (`cargo test` and
 | Comma `a, b` | yes | Added 2026-12-12. |
 | `=` on a local | yes | |
 | `+=` `-=` `*=` `/=` `%=` | yes | Added 2026-12-12. |
-| `**=`, bitwise assignments, `&&=` `\|\|=` `??=` | no | |
+| `**=`, `&=` `\|=` `^=` `<<=` `>>=` `>>>=` | yes | Added 2026-12-12. |
+| `&&=` `\|\|=` `??=` | yes | Assign only when the right side is evaluated. Assigning to a `const` is rejected at compile time even when it would not happen. Added 2026-12-12. |
 | `++`, `--` (prefix, postfix) on a local | yes | Postfix returns the old value converted to a number. Added 2026-12-12. |
 | Assignment to anything but a local | no | No properties without objects. |
 | Optional chaining `?.`, spread `...` | no | |
@@ -63,8 +65,8 @@ and without type evidence, on both interpreters (`cargo test` and
 | `do...while` | yes | Added 2026-12-12. |
 | `for (init; test; update)` | yes | A `let` in the head is a new binding per iteration, as closures observe. Added 2026-12-12. |
 | `for...of`, `for...in` | no | Need iterables and objects. |
-| `break`, `continue` | yes | Unlabeled only. Added 2026-12-12. |
-| Labels | no | |
+| `break`, `continue` | yes | Added 2026-12-12. |
+| Labels | yes | On loops, `switch` and blocks; several labels on one statement. Added 2026-12-12. |
 | `switch` | yes | `===` matching, lazy in-order case tests, `default` anywhere, fallthrough, one scope for all cases. Bindings declared in a `switch` are never typed (TDZ). Added 2026-12-12. |
 | `return` | yes | |
 | `throw`, `try`/`catch`/`finally` | no | |
@@ -80,7 +82,9 @@ and without type evidence, on both interpreters (`cargo test` and
 | Closures over enclosing locals | yes | Captured locals live in cells. |
 | Calls with missing or extra arguments | yes | Missing are `undefined`, extra are dropped. |
 | Recursion | yes | Depth limited by `Limits::call_depth`. |
-| Default, rest parameters; `arguments` | no | |
+| Default parameters | partial | Used for missing and `undefined` arguments. All parameters are bound before any default runs, so a default that reads a *later* parameter sees its argument instead of throwing. A defaulted parameter's annotation is not checked at entry. Added 2026-12-12. |
+| Rest parameters, `arguments` | no | Need arrays. |
+| Destructuring parameters | no | |
 | `this`, methods, `new`, classes | no | Need objects. |
 | Generators, `async`/`await` | no | |
 

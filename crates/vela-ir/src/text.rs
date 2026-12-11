@@ -273,6 +273,11 @@ fn parse_op(mut parts: Parts<'_>) -> Result<Op, String> {
         "js_neg" => Op::JsNeg(reg(required(&mut parts)?)?),
         "not" => Op::Not(reg(required(&mut parts)?)?),
         "typeof" => Op::TypeOf(reg(required(&mut parts)?)?),
+        "js_bit_not" => Op::JsBitNot(reg(required(&mut parts)?)?),
+        name if NumericOp::ALL.iter().any(|op| op.name() == name) => {
+            let op = *NumericOp::ALL.iter().find(|op| op.name() == name).unwrap();
+            Op::JsNumeric(op, reg(required(&mut parts)?)?, reg(required(&mut parts)?)?)
+        }
         "number_neg" => Op::NumberNeg(reg(required(&mut parts)?)?),
         "typed_get" => Op::TypedGet(number(required(&mut parts)?)?, ty(required(&mut parts)?)?),
         "typed_set" => Op::TypedSet(number(required(&mut parts)?)?, reg(required(&mut parts)?)?),
@@ -444,6 +449,7 @@ fn write_op(out: &mut String, op: &Op) {
         Op::NumberRem(a, b) => ("number_rem", a, b),
         Op::StrictEq(a, b) => ("strict_eq", a, b),
         Op::LooseEq(a, b) => ("loose_eq", a, b),
+        Op::JsNumeric(op, a, b) => (op.name(), a, b),
         other => {
             match other {
                 Op::ConstNumber(value) if !value.is_finite() => {
@@ -461,6 +467,7 @@ fn write_op(out: &mut String, op: &Op) {
                 Op::JsNeg(reg) => write!(out, "js_neg %{}", reg.0).unwrap(),
                 Op::Not(reg) => write!(out, "not %{}", reg.0).unwrap(),
                 Op::TypeOf(reg) => write!(out, "typeof %{}", reg.0).unwrap(),
+                Op::JsBitNot(reg) => write!(out, "js_bit_not %{}", reg.0).unwrap(),
                 Op::NumberNeg(reg) => write!(out, "number_neg %{}", reg.0).unwrap(),
                 Op::TypedGet(slot, ty) => {
                     write!(out, "typed_get {slot} {}", type_name(*ty)).unwrap()

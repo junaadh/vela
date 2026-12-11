@@ -1,7 +1,8 @@
 //! Operators and statements beyond the first subset: comparisons, equality, `%`,
 //! `&&`/`||`/`??`, `?:`, `typeof`, `!`, updates, compound assignment, `for`,
-//! `do...while`, `switch`, `break` and `continue`, the comma operator. Expected values
-//! come from Node. docs/language.md lists what is supported and what isn't.
+//! `do...while`, `switch`, `break` and `continue` with labels, the comma operator,
+//! template literals, `**` and the bitwise operators, logical assignment, and default
+//! parameters. Expected values come from Node. docs/language.md lists what is supported and what isn't.
 
 use std::path::Path;
 use vela::{Options, Rt, Value};
@@ -299,11 +300,11 @@ fn unsupported_forms_report_errors() {
     // The parser rejects these before lowering does.
     rejects("function f() { break; } f();", "'break' statement");
     rejects("function f() { continue; } f();", "'continue' statement");
-    rejects("function f() { a: while (true) { break a; } } f();", "unsupported statement");
     rejects("function f() { for (var i = 0; i < 1; i++) {} } f();", "var is unsupported");
-    rejects("function f() { let x = 1; x **= 2; return x; } f();", "unsupported assignment operator");
     rejects("function f() { const x = 1; x++; return x; } f();", "assignment to const");
-    rejects("function f() { let x = 1; return ~x; } f();", "unsupported unary operator");
+    rejects("function f() { let x = 1; return delete x; } f();", "unsupported unary operator");
+    rejects("function f(...rest) { return 1; } f();", "only simple parameters");
+    rejects("function f() { return String.raw`x`; } f();", "unsupported expression");
 }
 
 /// Fallthrough, `default` in the middle, no match without `default`, and `===` (`"1"` is not `1`).
@@ -471,4 +472,133 @@ fn switch_bindings_keep_their_dead_zone() {
         let error = run(source, typed).unwrap_err();
         assert!(error.contains("invalid initialization or assignment"), "{error}");
     }
+}
+
+/// Values convert as with `+` on a string; escapes are cooked; templates nest.
+#[test]
+fn template_literals_convert_and_concatenate() {
+    agree(
+        r#"
+        function run(n: number, s: string) {
+          const empty = ``;
+          const t = `n=${n}, s=${s}, sum=${n + 1}`;
+          const nested = `a${`b${n}c`}d`;
+          const kinds = `${true}|${null}|${undefined}|${1.5e21}|${-0}|${0.1 + 0.2}`;
+          const esc = `tab\tnl\nq\`\u{1F600}\x41`;
+          return empty + t + "/" + nested + "/" + kinds + "/" + esc + "/" + `${n}${s}` + typeof `${n}`;
+        }
+        run(7, "x");
+    "#,
+        "n=7, s=x, sum=8/ab7cd/true|null|undefined|1.5e+21|0|0.30000000000000004/tab\tnl\nq`\u{1f600}A/7xstring",
+    );
+}
+
+/// ToInt32 at the edges: negatives, 2^32 and above, 1e20, NaN, Infinity, strings, shift counts of 32 and up or negative.
+#[test]
+fn bitwise_operators_wrap_to_32_bits() {
+    agree(
+        r#"
+        function f(a, b) { return (a & b) + "," + (a | b) + "," + (a ^ b) + "," + (~a) + "," + (a << b) + "," + (a >> b) + "," + (a >>> b); }
+        function run() {
+          return f(5, 3) + "|" + f(-5, 1) + "|" + f(4294967301, 33) + "|" + f(1e20, -1) + "|" + f(-1e20, 31) + "|" + f(0 / 0, 1 / 0) + "|" + f("12", "2") + "|" + f(9007199254740993, 2) + "|" + f(2147483648, 0) + "|" + f(-2147483649, 32);
+        }
+        run();
+    "#,
+        "1,7,6,-6,40,0,0|1,-5,-6,4,-10,-3,2147483645|1,37,36,-6,10,2,2|1661992960,-1,-1661992961,-1661992961,0,0,0|0,-1661992929,-1661992929,1661992959,0,-1,1|0,0,0,-1,0,0,0|0,14,14,-13,48,3,3|0,2,2,-1,0,0,0|0,-2147483648,-2147483648,2147483647,-2147483648,-2147483648,2147483648|32,2147483647,2147483615,-2147483648,2147483647,2147483647,2147483647",
+    );
+}
+
+/// `**` follows JavaScript where `powf` doesn't (`1 ** NaN`, `(-1) ** Infinity`) and is right-associative.
+#[test]
+fn exponent_and_bitwise_assignments() {
+    agree(
+        r#"
+        function run() {
+          let x = 3; x **= 2; let y = 6; y &= 3; y |= 8; y ^= 1; y <<= 2; y >>= 1; let z = -16; z >>>= 28;
+          return (2 ** 10) + "," + (2 ** -1) + "," + ((-2) ** 3) + "," + (1 ** (0 / 0)) + "," + ((-1) ** (1 / 0)) + "," + ((0 / 0) ** 0) + "," + (0 ** -1) + "," + ((-0) ** -1) + "," + (2 ** 3 ** 2) + "," + ("3" ** 2) + "," + (x) + "," + (y) + "," + (z) + "," + (4 ** 0.5);
+        }
+        run();
+    "#,
+        "1024,0.5,-8,NaN,NaN,1,Infinity,-Infinity,512,9,9,22,15,2",
+    );
+}
+
+/// The right side runs only when it is assigned; on a typed local a wrong-typed value falls back.
+#[test]
+fn logical_assignment_assigns_only_when_needed() {
+    agree(
+        r#"
+        function run(seed: number) {
+          let calls = 0;
+          const next = () => { calls++; return calls; };
+          let a = 0; a ||= next(); a ||= next();
+          let b = 1; b &&= next(); b &&= 0; b &&= next();
+          let c = null; c ??= next(); c ??= next();
+          let d: number = seed; d ||= "fallback" as any;
+          let e: number = seed; e &&= e + 1;
+          return (a) + "," + (b) + "," + (c) + "," + (d) + "," + (e) + "," + (calls);
+        }
+        run(0) + "|" + run(5);
+    "#,
+        "1,0,3,fallback,0,3|1,0,3,5,6,3",
+    );
+}
+
+/// Labels on loops, `switch` and blocks; several labels on one loop; unlabeled `break` skips labeled blocks.
+#[test]
+fn labeled_break_and_continue() {
+    agree(
+        r#"
+        function run() {
+          let s = "";
+          outer: for (let i = 0; i < 4; i++) {
+            for (let j = 0; j < 4; j++) {
+              if (j == 2) continue outer;
+              if (i == 3) break outer;
+              s += i + "" + j + " ";
+            }
+          }
+          block: { s += "a"; if (s != "") { s += "b"; } if (true) break block; s += "never"; }
+          let k = 0;
+          sw: switch (1) { case 1: while (true) { k++; if (k > 2) break sw; } case 2: s += "never"; }
+          let n = 0;
+          a: b: while (n < 10) { n++; if (n == 3) continue a; if (n == 5) break b; }
+          w: while (true) { switch (k) { default: break w; } }
+          return s + "|" + k + "|" + n;
+        }
+        run();
+    "#,
+        "00 01 10 11 20 21 ab|3|5",
+    );
+}
+
+/// Used for missing and `undefined` arguments, not `null`; they see earlier parameters and captured outer bindings, and run on every call.
+#[test]
+fn default_parameters() {
+    agree(
+        r#"
+        const base = 100;
+        function f(a, b = a + 1, c = b * 2) { return a + "," + b + "," + c; }
+        function counter() { let n = 0; const g = (x = ++n) => x; return g() + "," + g(5) + "," + g() + "," + g(undefined) + "," + g(null) + "," + n; }
+        function typed(x: number = 10, label: string = "v") { return label + (x + 1); }
+        function outerCapture() { const k = 7; const h = (v = k * 2) => v; return h(); }
+        function run() { return f(1) + "|" + f(1, 5) + "|" + f(1, undefined, 3) + "|" + counter() + "|" + typed() + typed(1) + typed(2, "w") + typed("s" as any) + "|" + outerCapture(); }
+        run();
+    "#,
+        "1,2,4|1,5,10|1,2,3|1,5,2,3,null,3|v11v2w3vs1|14",
+    );
+}
+
+/// Bitwise operations on typed numbers stay on the typed path: no guard fails and the
+/// generic copy is never entered.
+#[test]
+fn typed_bitwise_loops_do_not_fall_back() {
+    let rt = Rt::new();
+    rt.set_counting(true);
+    let result = rt.run_source(
+        Path::new("case.ts"),
+        "function h(n: number): number { let x = 0; for (let i = 0; i < n; i++) { x = (x ^ (i << 3)) >>> 1; x |= i & 7; } return x; } h(1000);",
+    );
+    assert_eq!(result.unwrap(), Value::Number(2799.0));
+    assert_eq!(rt.stats().guard_failures, 0);
 }

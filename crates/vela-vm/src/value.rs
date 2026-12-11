@@ -2,6 +2,7 @@
 //! cells are indices into per-execution arenas that are cleared, not freed, between runs.
 
 use crate::RunError;
+use vela_ir::NumericOp;
 
 /// Set on `Str::start` when the string lives in the execution heap instead of the
 /// program's constant pool.
@@ -219,6 +220,52 @@ pub(crate) fn less_eq(pool: &[u16], heap: &[u16], a: Val, b: Val) -> Result<bool
         (Val::Str(x), Val::Str(y)) => slice(pool, heap, x) <= slice(pool, heap, y),
         (a, b) => to_number(pool, heap, a)? <= to_number(pool, heap, b)?,
     })
+}
+
+/// Below this magnitude `n as i64` truncates exactly, and its low 32 bits are ToInt32.
+const EXACT_I64: f64 = 9_223_372_036_854_775_808.0;
+
+/// Whether ToInt32 of `n` is just `n as i64 as i32`: false for NaN, the infinities and
+/// magnitudes from 2^63 up, which need [`to_int32`]'s slow path.
+#[inline(always)]
+pub(crate) fn int_fast(n: f64) -> bool {
+    n.abs() < EXACT_I64
+}
+
+/// ToInt32: truncate, wrap modulo 2^32. NaN and the infinities are 0.
+#[inline]
+pub(crate) fn to_int32(n: f64) -> i32 {
+    if int_fast(n) {
+        n as i64 as i32
+    } else if n.is_finite() {
+        // A double this large is a multiple of 2^11; its remainder is exact.
+        (n % 4_294_967_296.0) as i64 as i32
+    } else {
+        0
+    }
+}
+
+/// `a ** b`. Unlike `powf`, `1 ** NaN` and `(-1) ** Infinity` are NaN.
+pub(crate) fn pow(a: f64, b: f64) -> f64 {
+    if b.is_nan() || (a.abs() == 1.0 && b.is_infinite()) {
+        f64::NAN
+    } else {
+        a.powf(b)
+    }
+}
+
+/// `a op b` for the operators of [`NumericOp`], on numbers.
+pub(crate) fn numeric(op: NumericOp, a: f64, b: f64) -> f64 {
+    let count = || (to_int32(b) as u32) & 31;
+    match op {
+        NumericOp::Pow => pow(a, b),
+        NumericOp::BitAnd => f64::from(to_int32(a) & to_int32(b)),
+        NumericOp::BitOr => f64::from(to_int32(a) | to_int32(b)),
+        NumericOp::BitXor => f64::from(to_int32(a) ^ to_int32(b)),
+        NumericOp::Shl => f64::from(to_int32(a) << count()),
+        NumericOp::Shr => f64::from(to_int32(a) >> count()),
+        NumericOp::UShr => f64::from((to_int32(a) as u32) >> count()),
+    }
 }
 
 /// ToNumber for the supported primitives.

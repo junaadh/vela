@@ -135,6 +135,14 @@ impl Line<'_> {
             Truthy { dst, src } => self.un("truthy", dst, src),
             Not { dst, src } => self.un("not", dst, src),
             TypeOf { dst, src } => self.un("typeof", dst, src),
+            BitNot { dst, src } => self.un("bit.not", dst, src),
+            Pow { dst, a, b } => self.bin("pow", dst, a, b),
+            BitAnd { dst, a, b } => self.bin("bit.and", dst, a, b),
+            BitOr { dst, a, b } => self.bin("bit.or", dst, a, b),
+            BitXor { dst, a, b } => self.bin("bit.xor", dst, a, b),
+            Shl { dst, a, b } => self.bin("shl", dst, a, b),
+            Shr { dst, a, b } => self.bin("shr", dst, a, b),
+            UShr { dst, a, b } => self.bin("ushr", dst, a, b),
 
             // dst and two sources
             Add { dst, a, b } => self.bin("add", dst, a, b),

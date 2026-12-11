@@ -443,6 +443,25 @@ macro_rules! num_binary {
     }};
 }
 
+/// The body of a bitwise handler: on two numbers whose ToInt32 is a truncating cast, the
+/// closure gets them as `i32`; anything else takes `op_numeric_slow`.
+macro_rules! int_binary {
+    ($pc:ident, $dst:ident, $a:ident, $b:ident, |$x:ident, $y:ident| $result:expr) => {{
+        check!($dst, $a, $b);
+        let value = match (r!($a), r!($b)) {
+            (Val::Num(x), Val::Num(y))
+                if crate::value::int_fast(x) && crate::value::int_fast(y) =>
+            {
+                let ($x, $y) = (x as i64 as i32, y as i64 as i32);
+                f64::from($result)
+            }
+            _ => slow!(op_numeric_slow),
+        };
+        w!($dst, Val::Num(value));
+        next!($pc + 1)
+    }};
+}
+
 handler! {
     /// Runs instructions without a handler in the `match` loop, until it reaches one
     /// that has a handler again.
@@ -549,6 +568,36 @@ handler! {
         };
         // `compare_slow` reads `vm.heap`, never `vm.regs`: the frame is where it was.
         w!(dst, Val::Bool(result));
+        next!(pc + 1)
+    }
+}
+
+handler! {
+    /// `**`, the bitwise operators and `~` off their fast paths: operands that are not
+    /// numbers, or numbers whose ToInt32 needs more than a truncating cast.
+    // Never inlined: inlined, its calls would put the stack frame back in the fast handler.
+    #[inline(never)]
+    fn op_numeric_slow(code, pc, cx) {
+        // SAFETY: as in `decode!`: `pc` was checked before the fast handler ran.
+        let insn = unsafe { *code.get_unchecked(pc) };
+        let Some((op, dst, a, b)) = insn.numeric() else {
+            unreachable!("op_numeric_slow reached from a non-numeric instruction")
+        };
+        check!(dst, a, b);
+        let (x, y) = (r!(a), r!(b));
+        let pool = &cx.program.pool[..];
+        let strings = &cx.vm.heap.strings;
+        let converted = crate::value::to_number(pool, strings, x)
+            .and_then(|x| Ok((x, crate::value::to_number(pool, strings, y)?)));
+        let (x, y) = match converted {
+            Ok(pair) => pair,
+            Err(error) => fail!(error),
+        };
+        let value = match insn {
+            Insn::BitNot { .. } => f64::from(!crate::value::to_int32(x)),
+            _ => crate::value::numeric(op, x, y),
+        };
+        w!(dst, Val::Num(value));
         next!(pc + 1)
     }
 }
@@ -817,6 +866,43 @@ handlers! {
             Val::Fn(_) | Val::Closure(_) => names[5],
         };
         w!(dst, Val::Str(name));
+        next!(pc + 1)
+    }
+    // `**` calls `powf`, so it keeps a stack frame.
+    Pow { dst, a, b } => fn op_pow(code, pc, cx) {
+        check!(dst, a, b);
+        let value = match (r!(a), r!(b)) {
+            (Val::Num(x), Val::Num(y)) => crate::value::pow(x, y),
+            _ => slow!(op_numeric_slow),
+        };
+        w!(dst, Val::Num(value));
+        next!(pc + 1)
+    }
+    BitAnd { dst, a, b } => fn op_bit_and(code, pc, cx) {
+        int_binary!(pc, dst, a, b, |x, y| x & y)
+    }
+    BitOr { dst, a, b } => fn op_bit_or(code, pc, cx) {
+        int_binary!(pc, dst, a, b, |x, y| x | y)
+    }
+    BitXor { dst, a, b } => fn op_bit_xor(code, pc, cx) {
+        int_binary!(pc, dst, a, b, |x, y| x ^ y)
+    }
+    Shl { dst, a, b } => fn op_shl(code, pc, cx) {
+        int_binary!(pc, dst, a, b, |x, y| x << (y as u32 & 31))
+    }
+    Shr { dst, a, b } => fn op_shr(code, pc, cx) {
+        int_binary!(pc, dst, a, b, |x, y| x >> (y as u32 & 31))
+    }
+    UShr { dst, a, b } => fn op_ushr(code, pc, cx) {
+        int_binary!(pc, dst, a, b, |x, y| (x as u32 >> (y as u32 & 31)) as f64)
+    }
+    BitNot { dst, src } => fn op_bit_not(code, pc, cx) {
+        check!(dst, src);
+        let value = match r!(src) {
+            Val::Num(x) if crate::value::int_fast(x) => f64::from(!(x as i64 as i32)),
+            _ => slow!(op_numeric_slow),
+        };
+        w!(dst, Val::Num(value));
         next!(pc + 1)
     }
     LessEqNum { dst, a, b } => fn op_less_eq_num(code, pc, cx) {

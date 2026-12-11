@@ -664,6 +664,22 @@ impl Vm {
                     let (a, b) = nums!(a, b);
                     r!(dst) = Val::Num(a % b);
                 }
+                Insn::BitNot { dst, src } => {
+                    count!(generic_ops);
+                    r!(dst) = Val::Num(f64::from(!value::to_int32(num!(r!(src)))));
+                }
+                Insn::Pow { .. }
+                | Insn::BitAnd { .. }
+                | Insn::BitOr { .. }
+                | Insn::BitXor { .. }
+                | Insn::Shl { .. }
+                | Insn::Shr { .. }
+                | Insn::UShr { .. } => {
+                    count!(generic_ops);
+                    let (op, dst, a, b) = insn.numeric().expect("a numeric instruction");
+                    let (a, b) = (num!(r!(a)), num!(r!(b)));
+                    r!(dst) = Val::Num(value::numeric(op, a, b));
+                }
                 Insn::StrictEq { dst, a, b } => {
                     count!(generic_ops);
                     r!(dst) = Val::Bool(strict_eq(pool, &self.heap.strings, r!(a), r!(b)));

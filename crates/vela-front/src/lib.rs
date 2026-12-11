@@ -421,17 +421,24 @@ struct Builder<'a> {
     compile_children: bool,
     /// Enclosing loops and `switch`es, innermost last: where `break` and `continue` go.
     loops: Vec<Loop>,
+    /// Labels for the loop or `switch` about to be lowered.
+    pending_labels: Vec<String>,
     /// Slots never typed although nothing captures them: a typed slot has no TDZ check,
     /// which is only sound when every use runs after the initializer.
     generic_slots: HashSet<u32>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Loop {
     /// Where `break` goes.
     exit: BlockId,
-    /// Where `continue` goes; none for a `switch`, which `continue` passes through.
+    /// Where `continue` goes; none for a `switch` or a labeled block, which `continue`
+    /// passes through.
     next: Option<BlockId>,
+    /// The labels on the statement, for `break label` and `continue label`.
+    labels: Vec<String>,
+    /// Whether an unlabeled `break` stops here: loops and `switch` yes, labeled blocks no.
+    breakable: bool,
 }
 
 type Body<'s, 'a> = &'s dyn Fn(&mut Builder<'a>) -> Result<()>;
@@ -588,6 +595,7 @@ impl<'a> Builder<'a> {
             broken: false,
             compile_children: true,
             loops: vec![],
+            pending_labels: vec![],
             generic_slots: HashSet::new(),
         }
     }
@@ -733,10 +741,16 @@ impl<'a> Builder<'a> {
 
     fn parameters(&mut self, parameters: &[&ast::Pat]) -> Result<()> {
         let mut bindings = Vec::new();
+        let mut defaults = Vec::new();
         let mut regs = Vec::new();
         for parameter in parameters {
-            let ast::Pat::Ident(binding) = parameter else {
-                return Err(self.error(*parameter, "only simple parameters are supported"));
+            let (binding, default) = match parameter {
+                ast::Pat::Ident(binding) => (binding, None),
+                ast::Pat::Assign(assign) => match &*assign.left {
+                    ast::Pat::Ident(binding) => (binding, Some(&*assign.right)),
+                    _ => return Err(self.error(*parameter, "only simple parameters are supported")),
+                },
+                _ => return Err(self.error(*parameter, "only simple parameters are supported")),
             };
             if binding.id.sym == "this" {
                 return Err(self.error(binding, "TypeScript this parameters are unsupported"));
@@ -745,6 +759,7 @@ impl<'a> Builder<'a> {
             self.current.params.push((reg, Type::Value));
             regs.push((reg, Type::Value));
             bindings.push(binding);
+            defaults.push(default);
         }
         if let Mode::Typed {
             entry, captured, ..
@@ -756,12 +771,16 @@ impl<'a> Builder<'a> {
                 .iter()
                 .enumerate()
                 .map(|(i, binding)| {
-                    annotation(binding).filter(|_| !captured.contains(&(self.locals + i as u32)))
+                    // A defaulted parameter is often `undefined`: checking it at entry would
+                    // send those calls to the generic copy. It stays generic instead.
+                    annotation(binding).filter(|_| {
+                        !captured.contains(&(self.locals + i as u32)) && defaults[i].is_none()
+                    })
                 })
                 .collect();
             self.guard_parameters(entry, &wanted, &mut regs);
         }
-        for (binding, (reg, ty)) in bindings.into_iter().zip(regs) {
+        for (&binding, (reg, ty)) in bindings.iter().zip(regs) {
             let slot = self.declare(&binding.id, annotation(binding), true)?;
             if ty == Type::Value {
                 self.emit(Op::LocalInit(slot, reg));
@@ -770,6 +789,39 @@ impl<'a> Builder<'a> {
                 self.binding_mut(binding.id.sym.as_str()).typed = Some(ty);
             }
         }
+        for (binding, default) in bindings.iter().zip(&defaults) {
+            if let Some(default) = default {
+                self.default_parameter(binding.id.sym.as_str(), default)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// `name = default` in a parameter list: when the argument is `undefined`, the
+    /// default is evaluated and stored, after every parameter is bound.
+    fn default_parameter(&mut self, name: &str, default: &ast::Expr) -> Result<()> {
+        self.live.clear();
+        let slot = self.binding(name).expect("declared parameter").slot;
+        let current = self.emit(Op::LocalGet(slot));
+        let undefined = self.emit(Op::Undefined);
+        let missing = self.emit(Op::StrictEq(current, undefined));
+        let (set, join) = (self.block(), self.block());
+        self.seal(Terminator::Branch {
+            condition: missing,
+            on_true: Target {
+                block: set,
+                args: vec![],
+            },
+            on_false: Target {
+                block: join,
+                args: vec![],
+            },
+        });
+        self.open(set);
+        let value = self.expr(default)?;
+        self.store(name, value, false);
+        self.jump_if_reachable(join);
+        self.open(join);
         Ok(())
     }
 
@@ -1101,23 +1153,31 @@ impl<'a> Builder<'a> {
             ast::Stmt::For(statement) => self.for_statement(statement)?,
             ast::Stmt::Switch(statement) => self.switch_statement(statement)?,
             ast::Stmt::Break(statement) => {
-                if statement.label.is_some() {
-                    return Err(self.error(statement, "labeled break is unsupported"));
-                }
-                let Some(target) = self.loops.last() else {
-                    return Err(self.error(statement, "break outside a loop"));
+                let target = self.loops.iter().rev().find(|target| match &statement.label {
+                    Some(label) => target.labels.iter().any(|name| *name == *label.sym),
+                    None => target.breakable,
+                });
+                let Some(exit) = target.map(|target| target.exit) else {
+                    return Err(self.error(statement, "break outside a loop or label"));
                 };
-                self.jump_if_reachable(target.exit);
+                self.jump_if_reachable(exit);
             }
             ast::Stmt::Continue(statement) => {
-                if statement.label.is_some() {
-                    return Err(self.error(statement, "labeled continue is unsupported"));
-                }
-                let Some(next) = self.loops.iter().rev().find_map(|target| target.next) else {
+                let next = match &statement.label {
+                    Some(label) => self
+                        .loops
+                        .iter()
+                        .rev()
+                        .find(|target| target.labels.iter().any(|name| *name == *label.sym))
+                        .and_then(|target| target.next),
+                    None => self.loops.iter().rev().find_map(|target| target.next),
+                };
+                let Some(next) = next else {
                     return Err(self.error(statement, "continue outside a loop"));
                 };
                 self.jump_if_reachable(next);
             }
+            ast::Stmt::Labeled(statement) => self.labeled_statement(statement)?,
             _ => return Err(self.error(statement, "unsupported statement")),
         }
         Ok(())
@@ -1201,11 +1261,46 @@ impl<'a> Builder<'a> {
         Ok(())
     }
 
+    /// `label: statement`. On a loop or `switch` the labels go to it; on anything else
+    /// they name a block that `break label` leaves.
+    fn labeled_statement(&mut self, statement: &ast::LabeledStmt) -> Result<()> {
+        let mut labels = vec![statement.label.sym.to_string()];
+        let mut body = &*statement.body;
+        while let ast::Stmt::Labeled(inner) = body {
+            labels.push(inner.label.sym.to_string());
+            body = &inner.body;
+        }
+        if matches!(
+            body,
+            ast::Stmt::While(_) | ast::Stmt::DoWhile(_) | ast::Stmt::For(_) | ast::Stmt::Switch(_)
+        ) {
+            self.pending_labels = labels;
+            return self.statement(body);
+        }
+        let exit = self.block();
+        self.loops.push(Loop {
+            exit,
+            next: None,
+            labels,
+            breakable: false,
+        });
+        let result = self.scoped(body);
+        self.loops.pop();
+        result?;
+        self.jump_if_reachable(exit);
+        self.completion = None;
+        self.open(exit);
+        Ok(())
+    }
+
     /// Lowers a loop body, with `break` going to `exit` and `continue` to `next`.
     fn loop_body(&mut self, exit: BlockId, next: BlockId, body: &ast::Stmt) -> Result<()> {
+        let labels = std::mem::take(&mut self.pending_labels);
         self.loops.push(Loop {
             exit,
             next: Some(next),
+            labels,
+            breakable: true,
         });
         let result = self.scoped(body);
         self.loops.pop();
@@ -1259,7 +1354,13 @@ impl<'a> Builder<'a> {
             block: default,
             args: vec![],
         }));
-        self.loops.push(Loop { exit, next: None });
+        let labels = std::mem::take(&mut self.pending_labels);
+        self.loops.push(Loop {
+            exit,
+            next: None,
+            labels,
+            breakable: true,
+        });
         for (i, case) in statement.cases.iter().enumerate() {
             self.open(bodies[i]);
             let result = self.statement_list(case.cons.iter().collect());
@@ -1465,6 +1566,13 @@ impl<'a> Builder<'a> {
             EqEq => (Op::LooseEq(a, b), Type::Boolean),
             NotEqEq => (Op::Not(self.emit(Op::StrictEq(a, b))), Type::Boolean),
             NotEq => (Op::Not(self.emit(Op::LooseEq(a, b))), Type::Boolean),
+            Exp => (Op::JsNumeric(NumericOp::Pow, a, b), Type::Number),
+            BitAnd => (Op::JsNumeric(NumericOp::BitAnd, a, b), Type::Number),
+            BitOr => (Op::JsNumeric(NumericOp::BitOr, a, b), Type::Number),
+            BitXor => (Op::JsNumeric(NumericOp::BitXor, a, b), Type::Number),
+            LShift => (Op::JsNumeric(NumericOp::Shl, a, b), Type::Number),
+            RShift => (Op::JsNumeric(NumericOp::Shr, a, b), Type::Number),
+            ZeroFillRShift => (Op::JsNumeric(NumericOp::UShr, a, b), Type::Number),
             _ => return Err(self.error(node, "unsupported binary operator")),
         })
     }
@@ -1472,7 +1580,35 @@ impl<'a> Builder<'a> {
     /// `a && b`, `a || b` and `a ?? b`: `b` is evaluated only when it decides the result.
     fn logical(&mut self, binary: &ast::BinExpr) -> Result<ExprValue> {
         let left = self.expr(&binary.left)?;
-        let decide = match binary.op {
+        self.short_circuit(binary.op, left, |this| this.expr(&binary.right))
+    }
+
+    /// `x &&= y`, `x ||= y` and `x ??= y`: assigns only when `x && y` (and so on) would
+    /// evaluate `y`.
+    fn logical_assignment(&mut self, assignment: &ast::AssignExpr) -> Result<ExprValue> {
+        let op = match assignment.op {
+            ast::AssignOp::AndAssign => ast::BinaryOp::LogicalAnd,
+            ast::AssignOp::OrAssign => ast::BinaryOp::LogicalOr,
+            _ => ast::BinaryOp::NullishCoalescing,
+        };
+        let name = self.assignable(&assignment.left, assignment)?;
+        let (read, ty) = self.read(&name)?;
+        let current = self.value(read, ty);
+        self.short_circuit(op, current, |this| {
+            let value = this.expr(&assignment.right)?;
+            Ok(this.store(name.sym.as_str(), value, false))
+        })
+    }
+
+    /// Branches on `left` for `op` (`&&`, `||` or `??`): `right` lowers the other operand
+    /// on the path that needs it, and the result is whichever was taken.
+    fn short_circuit(
+        &mut self,
+        op: ast::BinaryOp,
+        left: ExprValue,
+        right: impl FnOnce(&mut Self) -> Result<ExprValue>,
+    ) -> Result<ExprValue> {
+        let decide = match op {
             ast::BinaryOp::NullishCoalescing => {
                 // `== null` holds for exactly `null` and `undefined`.
                 let null = self.emit(Op::Null);
@@ -1482,7 +1618,7 @@ impl<'a> Builder<'a> {
             _ => self.emit(Op::Truthy(left.reg)),
         };
         // `&&` and `??` evaluate the right side when the test holds, `||` when it fails.
-        let right_on_true = binary.op != ast::BinaryOp::LogicalOr;
+        let right_on_true = op != ast::BinaryOp::LogicalOr;
         let start = self.live.clone();
         let right_block = self.block();
         let join = self.block();
@@ -1508,7 +1644,7 @@ impl<'a> Builder<'a> {
             on_false,
         });
         self.open_with(right_block, start.clone());
-        let right = self.expr(&binary.right)?;
+        let right = right(self)?;
         let mut arms = vec![(start, left)];
         arms.push(self.arm_end(arms[0].0.len(), right, join));
         Ok(self.join(join, &arms))
@@ -1584,6 +1720,32 @@ impl<'a> Builder<'a> {
         result
     }
 
+    /// An untagged template literal: the strings and the values converted to strings,
+    /// concatenated left to right.
+    fn template(&mut self, template: &ast::Tpl) -> Result<ExprValue> {
+        let text = |this: &Self, element: &ast::TplElement| -> Result<Vec<u16>> {
+            let cooked = element
+                .cooked
+                .as_ref()
+                .ok_or_else(|| this.error(element, "invalid escape in a template literal"))?;
+            Ok(cooked.to_ill_formed_utf16().collect())
+        };
+        let first = text(self, &template.quasis[0])?;
+        let mut result = self.value(Op::ConstString(first), Type::String);
+        for (expression, element) in template.exprs.iter().zip(&template.quasis[1..]) {
+            let value = self.expr(expression)?;
+            let (op, ty) = self.binary(ast::BinaryOp::Add, result, value, template)?;
+            result = self.value(op, ty);
+            let units = text(self, element)?;
+            if !units.is_empty() {
+                let part = self.value(Op::ConstString(units), Type::String);
+                let (op, ty) = self.binary(ast::BinaryOp::Add, result, part, template)?;
+                result = self.value(op, ty);
+            }
+        }
+        Ok(result)
+    }
+
     /// `x op= y` on a local.
     fn compound_assignment(&mut self, assignment: &ast::AssignExpr) -> Result<ExprValue> {
         use ast::AssignOp::*;
@@ -1593,7 +1755,17 @@ impl<'a> Builder<'a> {
             MulAssign => ast::BinaryOp::Mul,
             DivAssign => ast::BinaryOp::Div,
             ModAssign => ast::BinaryOp::Mod,
-            _ => return Err(self.error(assignment, "unsupported assignment operator")),
+            ExpAssign => ast::BinaryOp::Exp,
+            BitAndAssign => ast::BinaryOp::BitAnd,
+            BitOrAssign => ast::BinaryOp::BitOr,
+            BitXorAssign => ast::BinaryOp::BitXor,
+            LShiftAssign => ast::BinaryOp::LShift,
+            RShiftAssign => ast::BinaryOp::RShift,
+            ZeroFillRShiftAssign => ast::BinaryOp::ZeroFillRShift,
+            AndAssign | OrAssign | NullishAssign => {
+                return self.logical_assignment(assignment);
+            }
+            Assign => unreachable!("plain assignment is lowered by `expr`"),
         };
         let name = self.assignable(&assignment.left, assignment)?;
         let (read, ty) = self.read(&name)?;
@@ -1689,10 +1861,12 @@ impl<'a> Builder<'a> {
                     ast::UnaryOp::Bang => (Op::Not(value.reg), Type::Boolean),
                     ast::UnaryOp::TypeOf => (Op::TypeOf(value.reg), Type::String),
                     ast::UnaryOp::Void => (Op::Undefined, Type::Value),
+                    ast::UnaryOp::Tilde => (Op::JsBitNot(value.reg), Type::Number),
                     _ => return Err(self.error(unary, "unsupported unary operator")),
                 }
             }
             ast::Expr::Cond(conditional) => return self.conditional(conditional),
+            ast::Expr::Tpl(template) => return self.template(template),
             // `a, b`: evaluates both, the value is `b`.
             ast::Expr::Seq(sequence) => {
                 let mut last = None;
@@ -1704,9 +1878,12 @@ impl<'a> Builder<'a> {
             ast::Expr::Update(update) => return self.update(update),
             ast::Expr::Arrow(arrow) if !arrow.is_async && !arrow.is_generator => {
                 let params: Vec<_> = arrow.params.iter().collect();
-                let mentions = Mentions::of(|names| match &*arrow.body {
-                    ast::ArrowFunctionBody::FunctionBody(block) => names.stmts(&block.stmts),
-                    ast::ArrowFunctionBody::Expr(expression) => names.expr(expression),
+                let mentions = Mentions::of(|names| {
+                    names.params(arrow.params.iter())?;
+                    match &*arrow.body {
+                        ast::ArrowFunctionBody::FunctionBody(block) => names.stmts(&block.stmts),
+                        ast::ArrowFunctionBody::Expr(expression) => names.expr(expression),
+                    }
                 });
                 return self.closure(&params, mentions, &|child| {
                     match &*arrow.body {
@@ -1900,10 +2077,18 @@ impl Mentions {
                     self.expr(&arg.expr)?;
                 }
             }
-            ast::Expr::Arrow(arrow) => self.closure(|names| match &*arrow.body {
-                ast::ArrowFunctionBody::FunctionBody(block) => names.stmts(&block.stmts),
-                ast::ArrowFunctionBody::Expr(expression) => names.expr(expression),
+            ast::Expr::Arrow(arrow) => self.closure(|names| {
+                names.params(arrow.params.iter())?;
+                match &*arrow.body {
+                    ast::ArrowFunctionBody::FunctionBody(block) => names.stmts(&block.stmts),
+                    ast::ArrowFunctionBody::Expr(expression) => names.expr(expression),
+                }
             })?,
+            ast::Expr::Tpl(template) => {
+                for expression in &template.exprs {
+                    self.expr(expression)?;
+                }
+            }
             ast::Expr::Fn(function) => self.function(&function.function)?,
             _ => return None,
         }
@@ -1912,7 +2097,22 @@ impl Mentions {
 
     fn function(&mut self, function: &ast::Function) -> Option<()> {
         let body = function.body.as_ref()?;
-        self.closure(|names| names.stmts(&body.stmts))
+        self.closure(|names| {
+            names.params(function.params.iter().map(|parameter| &parameter.pat))?;
+            names.stmts(&body.stmts)
+        })
+    }
+
+    /// Default values in a parameter list.
+    fn params<'p>(&mut self, params: impl IntoIterator<Item = &'p ast::Pat>) -> Option<()> {
+        for parameter in params {
+            match parameter {
+                ast::Pat::Ident(_) => {}
+                ast::Pat::Assign(assign) => self.expr(&assign.right)?,
+                _ => return None,
+            }
+        }
+        Some(())
     }
 
     fn stmts(&mut self, statements: &[ast::Stmt]) -> Option<()> {
@@ -1965,6 +2165,7 @@ impl Mentions {
                 }
             }
             ast::Stmt::Break(_) | ast::Stmt::Continue(_) => {}
+            ast::Stmt::Labeled(statement) => self.stmt(&statement.body)?,
             _ => return None,
         }
         Some(())

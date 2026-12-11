@@ -13,7 +13,9 @@
 //! - a comparison that only feeds a branch becomes one compare-and-jump instruction.
 
 use std::collections::{HashMap, HashSet};
-use vela_ir::{Block, Function, Instruction, Module, Op, Reg, Target, Terminator, Type};
+use vela_ir::{
+    Block, Function, Instruction, Module, NumericOp, Op, Reg, Target, Terminator, Type,
+};
 
 use crate::RunError;
 use crate::value::{HEAP_BIT, Str, TYPE_NAMES};
@@ -66,6 +68,14 @@ pub(crate) enum Insn {
     Not { dst: u16, src: u16 },
     /// `typeof src`: one of `Program::type_names`.
     TypeOf { dst: u16, src: u16 },
+    Pow { dst: u16, a: u16, b: u16 },
+    BitAnd { dst: u16, a: u16, b: u16 },
+    BitOr { dst: u16, a: u16, b: u16 },
+    BitXor { dst: u16, a: u16, b: u16 },
+    Shl { dst: u16, a: u16, b: u16 },
+    Shr { dst: u16, a: u16, b: u16 },
+    UShr { dst: u16, a: u16, b: u16 },
+    BitNot { dst: u16, src: u16 },
     /// Declares an uncaptured local: resets it to the TDZ marker.
     Clear { slot: u16 },
     InitLocal { slot: u16, src: u16 },
@@ -94,6 +104,26 @@ pub(crate) enum Insn {
     /// falling through to the next on a match.
     GuardOne { ty: Type, val: u16, on_match: i16, on_other: i16 },
     Return { src: u16 },
+}
+
+impl Insn {
+    /// The operator, destination and operands of `**`, a bitwise operator, or `~` (whose
+    /// `b` is unused).
+    #[inline(always)]
+    pub(crate) fn numeric(self) -> Option<(NumericOp, u16, u16, u16)> {
+        Some(match self {
+            Insn::Pow { dst, a, b } => (NumericOp::Pow, dst, a, b),
+            Insn::BitAnd { dst, a, b } => (NumericOp::BitAnd, dst, a, b),
+            Insn::BitOr { dst, a, b } => (NumericOp::BitOr, dst, a, b),
+            Insn::BitXor { dst, a, b } => (NumericOp::BitXor, dst, a, b),
+            Insn::Shl { dst, a, b } => (NumericOp::Shl, dst, a, b),
+            Insn::Shr { dst, a, b } => (NumericOp::Shr, dst, a, b),
+            Insn::UShr { dst, a, b } => (NumericOp::UShr, dst, a, b),
+            // `~a` is `a ^ -1`; the slow paths use that, with `a` twice.
+            Insn::BitNot { dst, src } => (NumericOp::BitXor, dst, src, src),
+            _ => return None,
+        })
+    }
 }
 
 /// The pc `offset` instructions from `pc`. A target before the start of the code wraps
@@ -146,6 +176,14 @@ impl Insn {
             | LooseEq { dst, .. }
             | Not { dst, .. }
             | TypeOf { dst, .. }
+            | Pow { dst, .. }
+            | BitAnd { dst, .. }
+            | BitOr { dst, .. }
+            | BitXor { dst, .. }
+            | Shl { dst, .. }
+            | Shr { dst, .. }
+            | UShr { dst, .. }
+            | BitNot { dst, .. }
             | GetLocal { dst, .. }
             | GetCell { dst, .. }
             | Closure { dst, .. }
@@ -604,6 +642,19 @@ impl<'a> FunctionLowering<'a> {
             Op::Truthy(src) => Insn::Truthy { dst, src: r(src) },
             Op::Not(src) => Insn::Not { dst, src: r(src) },
             Op::TypeOf(src) => Insn::TypeOf { dst, src: r(src) },
+            Op::JsBitNot(src) => Insn::BitNot { dst, src: r(src) },
+            Op::JsNumeric(op, a, b) => {
+                let (a, b) = (r(a), r(b));
+                match op {
+                    NumericOp::Pow => Insn::Pow { dst, a, b },
+                    NumericOp::BitAnd => Insn::BitAnd { dst, a, b },
+                    NumericOp::BitOr => Insn::BitOr { dst, a, b },
+                    NumericOp::BitXor => Insn::BitXor { dst, a, b },
+                    NumericOp::Shl => Insn::Shl { dst, a, b },
+                    NumericOp::Shr => Insn::Shr { dst, a, b },
+                    NumericOp::UShr => Insn::UShr { dst, a, b },
+                }
+            }
             Op::JsLessEq(a, b) => Insn::LessEq {
                 dst,
                 a: r(a),
@@ -821,7 +872,8 @@ fn operands(op: &Op) -> Vec<Reg> {
         | Op::JsNeg(a)
         | Op::NumberNeg(a)
         | Op::Not(a)
-        | Op::TypeOf(a) => vec![*a],
+        | Op::TypeOf(a)
+        | Op::JsBitNot(a) => vec![*a],
         Op::LocalInit(_, a) | Op::LocalSet(_, a) | Op::TypedSet(_, a) => vec![*a],
         Op::JsAdd(a, b)
         | Op::NumberAdd(a, b)
@@ -839,7 +891,8 @@ fn operands(op: &Op) -> Vec<Reg> {
         | Op::JsRem(a, b)
         | Op::NumberRem(a, b)
         | Op::StrictEq(a, b)
-        | Op::LooseEq(a, b) => vec![*a, *b],
+        | Op::LooseEq(a, b)
+        | Op::JsNumeric(_, a, b) => vec![*a, *b],
         Op::CallValue { callee, args } => std::iter::once(*callee)
             .chain(args.iter().copied())
             .collect(),
@@ -1053,6 +1106,8 @@ fn foldable(op: &Op) -> bool {
             | Op::JsMul(..)
             | Op::JsDiv(..)
             | Op::JsRem(..)
+            | Op::JsNumeric(..)
+            | Op::JsBitNot(..)
             | Op::JsNeg(..)
             | Op::ConstNumber(..)
             | Op::ConstString(..)
