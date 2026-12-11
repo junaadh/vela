@@ -83,10 +83,15 @@ cargo test --workspace                          # threaded interpreter (the defa
 cargo test --workspace --no-default-features    # the `match` loop, the reference
 cargo run --release -p vela-bench             # throughput against QuickJS and node --jitless
 cargo run --release -p vela-bench -- fib      # only workloads whose name contains "fib"
+cargo bench -p vela-bench                       # Criterion: Vela's configurations and QuickJS
+cargo bench -p vela-bench -- --save-baseline before   # then, after a change:
+cargo bench -p vela-bench -- --baseline before        # what changed, with confidence intervals
 cargo run --release -p vela --example fib     # startup and host-call cost
 ```
 
 The interpreter dispatches by tail calls between instruction handlers (`become`, so the pinned nightly toolchain is required). The `match` loop it replaced stays as the reference: every test runs on both, and `--no-default-features` selects it, for tests and for `vela-bench`.
+
+Use the Criterion bench to judge a change: it samples each workload many times, reports confidence intervals, and compares against a saved baseline. Its times are per entry call; divide by the workload's iteration count (the `count` in `crates/vela-bench/src/lib.rs`) for time per iteration. The `vela-bench` binary gives the cross-engine table and the counters.
 
 `vela-bench` reports the best of five timed runs in nanoseconds per iteration, or per call for recursive Fibonacci. It checks that each Vela configuration, embedded QuickJS, and `node --jitless` return the same result. The Node comparison runs when `node` is on the PATH. A separate run collects instruction, operation, guard, and call counts.
 
