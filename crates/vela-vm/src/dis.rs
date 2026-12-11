@@ -91,6 +91,11 @@ impl Program {
         format!("{:?}", String::from_utf16_lossy(units))
     }
 
+    /// A property name.
+    fn atom(&self, atom: u32) -> String {
+        String::from_utf16_lossy(&self.atoms[atom as usize])
+    }
+
     /// A function's name, or its index if it has none (closures).
     fn func_name(&self, func: u32) -> String {
         self.names
@@ -162,6 +167,20 @@ impl Line<'_> {
             RemNum { dst, a, b } => self.bin("rem.num", dst, a, b),
             StrictEq { dst, a, b } => self.bin("strict_eq", dst, a, b),
             LooseEq { dst, a, b } => self.bin("loose_eq", dst, a, b),
+
+            // objects
+            NewObject { dst } => op("new.object", format!("r{dst}")),
+            GetProp { dst, site } => {
+                let site = p.sites[site as usize];
+                op("get.prop", format!("r{dst}, r{}.{}", site.obj, p.atom(site.atom)))
+            }
+            SetProp { src, site } => {
+                let site = p.sites[site as usize];
+                op("set.prop", format!("r{}.{}, {}", site.obj, p.atom(site.atom), self.r(u32::from(src))))
+            }
+            GetIndex { dst, obj, key } => op("get.index", format!("r{dst}, r{obj}[r{key}]")),
+            SetIndex { obj, key, src } => op("set.index", format!("r{obj}[r{key}], r{src}")),
+            HasProp { dst, key, obj } => op("in", format!("r{dst}, r{key}, r{obj}")),
 
             // local slots and cells
             Clear { slot } => op("clear", format!("l{slot}")),

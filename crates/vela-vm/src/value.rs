@@ -5,6 +5,7 @@
 
 use crate::RunError;
 use crate::heap::Heap;
+use std::collections::HashMap;
 use vela_ir::NumericOp;
 
 /// A string constant's code units: a range of the program's pool.
@@ -19,6 +20,11 @@ pub(crate) struct Str {
 pub(crate) const EMPTY: u32 = 0;
 /// The ids of `TYPE_NAMES`, which follow `""`.
 pub(crate) const TYPE_NAME_IDS: u32 = 1;
+/// `"[object Object]"`, after the `TYPE_NAMES`: what an object converts to.
+pub(crate) const OBJECT_STRING: u32 = TYPE_NAME_IDS + TYPE_NAMES.len() as u32;
+/// Interned property names the VM itself uses, first in every program's table.
+pub(crate) const LENGTH: u32 = 0;
+pub(crate) const ATOM_NAMES: [&str; 1] = ["length"];
 
 /// The largest number bits. Arithmetic on canonical NaNs only makes canonical NaNs (on
 /// x86-64 `0xFFF8…`, on AArch64 `0x7FF8…`), so every number is at most this; values from
@@ -34,6 +40,8 @@ const TAG_CLOSURE: u64 = 0xFFFC;
 const TAG_CELL: u64 = 0xFFFD;
 /// A heap string: its block in the high 24 payload bits, its length in the low 24.
 const TAG_HEAP_STR: u64 = 0xFFFE;
+/// An object, by index in the heap's object slab.
+const TAG_OBJECT: u64 = 0xFFFF;
 
 /// Held as an `f64` so numbers load straight into floating-point registers: a typed
 /// `x + 1` chain stays in that domain, and the tag check is the side branch.
@@ -50,6 +58,12 @@ impl PartialEq for Val {
 }
 
 impl Eq for Val {}
+
+impl Default for Val {
+    fn default() -> Self {
+        Val::UNDEFINED
+    }
+}
 
 const _: () = assert!(std::mem::size_of::<Val>() == 8);
 
@@ -76,6 +90,8 @@ pub(crate) enum V {
     Uninit,
     /// A frame slot holding a captured binding stored in the cell arena.
     Cell(u32),
+    /// An object in the heap.
+    Object(u32),
 }
 
 impl Val {
@@ -141,6 +157,11 @@ impl Val {
         Val::tagged(TAG_CELL, u64::from(index))
     }
 
+    #[inline(always)]
+    pub(crate) fn object(index: u32) -> Val {
+        Val::tagged(TAG_OBJECT, u64::from(index))
+    }
+
     /// Whether this is a number. Every number but NaN equals itself, a test that stays in
     /// floating-point registers; only NaN bit patterns, a NaN number or a tagged value,
     /// need the integer compare.
@@ -171,6 +192,7 @@ impl Val {
             TAG_FN => V::Fn(payload as u32),
             TAG_CLOSURE => V::Closure(payload as u32),
             TAG_CELL => V::Cell(payload as u32),
+            TAG_OBJECT => V::Object(payload as u32),
             _ => match payload {
                 0 => V::Undefined,
                 1 => V::Null,
@@ -188,7 +210,7 @@ impl Val {
             V::Num(n) => n != 0.0 && !n.is_nan(),
             V::Str(S::Const(id)) => id != EMPTY,
             V::Str(S::Heap { len, .. }) => len != 0,
-            V::Fn(_) | V::Closure(_) => true,
+            V::Fn(_) | V::Closure(_) | V::Object(_) => true,
             V::Undefined | V::Null | V::Uninit | V::Cell(_) => false,
         }
     }
@@ -205,11 +227,14 @@ impl std::fmt::Debug for Val {
     }
 }
 
-/// A program's string constants: `strs` are ranges of `units`.
+/// A program's string constants (`strs` are ranges of `units`) and interned property
+/// names.
 #[derive(Clone, Copy)]
 pub(crate) struct Pool<'a> {
     pub units: &'a [u16],
     pub strs: &'a [Str],
+    pub atoms: &'a [Box<[u16]>],
+    pub atom_ids: &'a HashMap<Box<[u16]>, u32>,
 }
 
 impl<'a> Pool<'a> {
@@ -249,6 +274,7 @@ pub(crate) fn type_index(v: Val) -> usize {
         V::Num(_) => 3,
         V::Str(_) => 4,
         V::Fn(_) | V::Closure(_) => 5,
+        V::Object(_) => 1,
     }
 }
 
@@ -260,6 +286,16 @@ pub(crate) fn strict_eq(pool: Pool<'_>, heap: &Heap, a: Val, b: Val) -> bool {
         (V::Str(x), V::Str(y)) => x == y || units(pool, heap, x) == units(pool, heap, y),
         // The rest are equal exactly when their bits are.
         _ => a == b,
+    }
+}
+
+/// ToPrimitive: an object becomes `"[object Object]"` (no `valueOf` or `toString` yet);
+/// anything else is already primitive.
+#[inline]
+pub(crate) fn primitive(v: Val) -> Val {
+    match v.unpack() {
+        V::Object(_) => Val::str(OBJECT_STRING),
+        _ => v,
     }
 }
 
@@ -280,6 +316,11 @@ pub(crate) fn loose_eq(pool: Pool<'_>, heap: &Heap, a: Val, b: Val) -> Result<bo
         }
         (V::Fn(_) | V::Closure(_), V::Num(_) | V::Str(_))
         | (V::Num(_) | V::Str(_), V::Fn(_) | V::Closure(_)) => return Err(coercion()),
+        // Two objects compare by identity (below); an object and a primitive compare
+        // after the object is converted.
+        (V::Object(_), V::Num(_) | V::Str(_)) | (V::Num(_) | V::Str(_), V::Object(_)) => {
+            return loose_eq(pool, heap, primitive(a), primitive(b));
+        }
         _ => strict_eq(pool, heap, a, b),
     })
 }
@@ -287,6 +328,7 @@ pub(crate) fn loose_eq(pool: Pool<'_>, heap: &Heap, a: Val, b: Val) -> Result<bo
 /// `a <= b`: two strings compare by code unit, anything else as numbers, where NaN makes
 /// it false.
 pub(crate) fn less_eq(pool: Pool<'_>, heap: &Heap, a: Val, b: Val) -> Result<bool, RunError> {
+    let (a, b) = (primitive(a), primitive(b));
     Ok(match (a.unpack(), b.unpack()) {
         (V::Num(x), V::Num(y)) => x <= y,
         (V::Str(x), V::Str(y)) => units(pool, heap, x) <= units(pool, heap, y),
@@ -349,6 +391,8 @@ pub(crate) fn to_number(pool: Pool<'_>, heap: &Heap, v: Val) -> Result<f64, RunE
         V::Null => 0.0,
         V::Undefined => f64::NAN,
         V::Str(s) => parse_number(units(pool, heap, s)),
+        // `"[object Object]"` is not a number.
+        V::Object(_) => f64::NAN,
         V::Fn(_) | V::Closure(_) => return Err(coercion()),
         V::Uninit | V::Cell(_) => {
             return Err(RunError::InvalidOperation("internal slot used as a value"));

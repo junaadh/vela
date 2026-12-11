@@ -21,6 +21,7 @@ mod load;
 #[cfg(feature = "threaded")]
 mod threaded;
 mod heap;
+mod shape;
 mod value;
 
 use std::collections::HashMap;
@@ -43,6 +44,8 @@ pub enum Value {
     String(Box<[u16]>),
     /// An opaque function. Function values do not outlive the execution that made them.
     Function,
+    /// An object's own properties in order, copied out (or in) recursively.
+    Object(Vec<(Box<[u16]>, Value)>),
 }
 
 impl From<&str> for Value {
@@ -79,6 +82,7 @@ impl Value {
             Self::Function => ascii("[Function]"),
             Self::Undefined => ascii("undefined"),
             Self::Null => ascii("null"),
+            Self::Object(_) => ascii("[object Object]"),
             Self::Boolean(b) => ascii(if *b { "true" } else { "false" }),
         }
     }
@@ -93,6 +97,8 @@ pub enum ValueRef<'a> {
     Number(f64),
     String(&'a [u16]),
     Function,
+    /// An object, opaque for now.
+    Object,
 }
 
 /// Arguments passed to a host function. Borrowing avoids copying strings out of the VM.
@@ -120,6 +126,7 @@ impl<'a> Args<'a> {
             V::Num(n) => ValueRef::Number(n),
             V::Str(s) => ValueRef::String(units(self.pool, self.heap, s)),
             V::Fn(_) | V::Closure(_) => ValueRef::Function,
+            V::Object(_) => ValueRef::Object,
         })
     }
 }
@@ -209,6 +216,10 @@ impl Default for Limits {
     }
 }
 
+/// How deeply objects may nest when they cross the embedding boundary. Deeper (or
+/// cyclic) objects fail the conversion.
+const MAX_DEPTH: usize = 64;
+
 /// A verified module lowered to bytecode. Immutable and reusable across executions.
 pub struct Program {
     code: Box<[Insn]>,
@@ -221,6 +232,9 @@ pub struct Program {
     imports: Box<[(String, String)]>,
     /// Module globals: the first cells of the heap at every top-level call.
     globals: u32,
+    atoms: Box<[Box<[u16]>]>,
+    atom_ids: HashMap<Box<[u16]>, u32>,
+    sites: Box<[load::Site]>,
 }
 
 impl Program {
@@ -228,6 +242,8 @@ impl Program {
         Pool {
             units: &self.pool,
             strs: &self.strs,
+            atoms: &self.atoms,
+            atom_ids: &self.atom_ids,
         }
     }
 
@@ -244,6 +260,9 @@ impl Program {
             pool: lowered.pool.into(),
             imports: lowered.imports.into(),
             globals: lowered.globals,
+            atoms: lowered.atoms.into(),
+            atom_ids: lowered.atom_ids,
+            sites: lowered.sites.into(),
         })
     }
 
@@ -289,6 +308,8 @@ pub struct Vm {
     handlers: Vec<Catch>,
     /// Reused buffer for a closure's captured cells.
     scratch: Vec<u32>,
+    /// The program's named property sites with this call's inline caches.
+    sites: Vec<load::Site>,
     heap: Heap,
     links: Vec<Option<u32>>,
     host_args: Vec<Val>,
@@ -377,6 +398,9 @@ impl Vm {
             ));
         }
         self.heap.reset(program.globals);
+        // Cached structures die with the heap: start from the program's empty caches.
+        self.sites.clear();
+        self.sites.extend_from_slice(&program.sites);
         self.handlers.clear();
         self.frames.clear();
         self.links.clear();
@@ -393,7 +417,7 @@ impl Vm {
         self.regs[..info.locals as usize].fill(Val::UNINIT);
         for i in 0..info.params as usize {
             let value = match args.get(i) {
-                Some(value) => self.import(value)?,
+                Some(value) => self.import(program, value, 0)?,
                 None => Val::UNDEFINED,
             };
             self.regs[info.locals as usize + i] = value;
@@ -412,11 +436,24 @@ impl Vm {
                 self.run::<_, false>(program, func, host, limits)?
             }
         };
-        Ok(self.export(program, result))
+        self.export(program, result, 0)
     }
 
-    fn import(&mut self, value: &Value) -> Result<Val, RunError> {
+    fn import(&mut self, program: &Program, value: &Value, depth: usize) -> Result<Val, RunError> {
         Ok(match value {
+            Value::Object(properties) => {
+                if depth > MAX_DEPTH {
+                    return Err(RunError::InvalidOperation("object nested too deeply"));
+                }
+                let object = self.heap.new_object(properties.len())?;
+                for (name, value) in properties {
+                    let value = self.import(program, value, depth + 1)?;
+                    let name = self.heap.alloc_str(name)?;
+                    let atom = self.heap.key(program.pool(), name)?;
+                    self.heap.set(object, atom, value)?;
+                }
+                object
+            }
             Value::Undefined => Val::UNDEFINED,
             Value::Null => Val::NULL,
             Value::Boolean(b) => Val::bool(*b),
@@ -430,15 +467,27 @@ impl Vm {
         })
     }
 
-    fn export(&self, program: &Program, value: Val) -> Value {
-        match value.unpack() {
+    fn export(&self, program: &Program, value: Val, depth: usize) -> Result<Value, RunError> {
+        Ok(match value.unpack() {
+            V::Object(index) => {
+                if depth > MAX_DEPTH {
+                    return Err(RunError::InvalidOperation("object nested too deeply or cyclic"));
+                }
+                let pool = program.pool();
+                let mut properties = Vec::new();
+                for (atom, value) in self.heap.properties(index) {
+                    let name = self.heap.atoms.name(pool, atom).into();
+                    properties.push((name, self.export(program, value, depth + 1)?));
+                }
+                Value::Object(properties)
+            }
             V::Undefined | V::Uninit | V::Cell(_) => Value::Undefined,
             V::Null => Value::Null,
             V::Bool(b) => Value::Boolean(b),
             V::Num(n) => Value::Number(n),
             V::Str(s) => Value::String(units(program.pool(), &self.heap, s).into()),
             V::Fn(_) | V::Closure(_) => Value::Function,
-        }
+        })
     }
 
     /// Pushes a frame for `callee`. Arguments are read from the caller's frame at `base`.
@@ -571,7 +620,7 @@ impl Vm {
         }
         macro_rules! less {
             ($a:expr, $b:expr) => {{
-                let (a, b) = (r!($a), r!($b));
+                let (a, b) = (value::primitive(r!($a)), value::primitive(r!($b)));
                 match (a.unpack(), b.unpack()) {
                     (V::Num(a), V::Num(b)) => a < b,
                     (V::Str(a), V::Str(b)) => {
@@ -632,7 +681,10 @@ impl Vm {
                     let (a, b) = (r!(a), r!(b));
                     r!(dst) = match (a.unpack(), b.unpack()) {
                         (V::Num(x), V::Num(y)) => Val::num(x + y),
-                        (V::Str(_), _) | (_, V::Str(_)) => self.heap.concat(pool, a, b)?,
+                        // An object converts to a string first, so it concatenates too.
+                        (V::Str(_) | V::Object(_), _) | (_, V::Str(_) | V::Object(_)) => {
+                            self.heap.concat(pool, a, b)?
+                        }
                         _ => Val::num(num!(a) + num!(b)),
                     }
                 }
@@ -906,7 +958,41 @@ impl Vm {
                         heap: &self.heap,
                     };
                     let result = host.call(id, args).map_err(host_error)?;
-                    r!(dst) = self.import(&result)?;
+                    r!(dst) = self.import(program, &result, 0)?;
+                }
+                Insn::NewObject { dst } => r!(dst) = self.heap.new_object(0)?,
+                Insn::GetProp { dst, site: index } => {
+                    let site = self.sites[index as usize];
+                    let target = r!(site.obj);
+                    r!(dst) = match self.heap.get_cached(target, site.ic) {
+                        Some(value) => value,
+                        None => {
+                            let (value, ic) = self.heap.get(pool, target, site.atom)?;
+                            if let Some(ic) = ic {
+                                self.sites[index as usize].ic = ic;
+                            }
+                            value
+                        }
+                    };
+                }
+                Insn::SetProp { src, site: index } => {
+                    let site = self.sites[index as usize];
+                    let (target, value) = (r!(site.obj), r!(src));
+                    if self.heap.set_cached(target, site.ic, value).is_none() {
+                        self.sites[index as usize].ic = self.heap.set(target, site.atom, value)?;
+                    }
+                }
+                Insn::GetIndex { dst, obj, key } => {
+                    let atom = self.heap.key(pool, r!(key))?;
+                    r!(dst) = self.heap.get(pool, r!(obj), atom)?.0;
+                }
+                Insn::SetIndex { obj, key, src } => {
+                    let atom = self.heap.key(pool, r!(key))?;
+                    self.heap.set(r!(obj), atom, r!(src))?;
+                }
+                Insn::HasProp { dst, key, obj } => {
+                    let atom = self.heap.key(pool, r!(key))?;
+                    r!(dst) = Val::bool(self.heap.has(r!(obj), atom)?);
                 }
                 Insn::Jump { target } => jump!(target as usize),
                 Insn::JumpIfNotLess { a, b, target: offset } => {
@@ -967,7 +1053,10 @@ impl Vm {
                 Insn::Throw { src } => {
                     let value = r!(src);
                     let Some(handler) = self.handlers.pop() else {
-                        return Err(RunError::Uncaught(self.export(program, value)));
+                        return Err(match self.export(program, value, 0) {
+                            Ok(value) => RunError::Uncaught(value),
+                            Err(error) => error,
+                        });
                     };
                     // Unwind to the frame that entered the `try`.
                     self.frames.truncate(handler.frames as usize);

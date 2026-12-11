@@ -71,7 +71,8 @@ fn add_slow(cx: &mut Cx<'_>, a: Val, b: Val) -> Result<Val, RunError> {
     let pool = cx.program.pool();
     let heap = &mut cx.vm.heap;
     match (a.unpack(), b.unpack()) {
-        (V::Str(_), _) | (_, V::Str(_)) => heap.concat(pool, a, b),
+        // An object converts to a string first, so it concatenates too.
+        (V::Str(_) | V::Object(_), _) | (_, V::Str(_) | V::Object(_)) => heap.concat(pool, a, b),
         _ => {
             let x = crate::value::to_number(pool, heap, a)?;
             let y = crate::value::to_number(pool, heap, b)?;
@@ -97,6 +98,7 @@ fn arith_slow(cx: &mut Cx<'_>, a: Val, b: Val, op: fn(f64, f64) -> f64) -> Resul
 fn less_slow(cx: &mut Cx<'_>, a: Val, b: Val) -> Result<bool, RunError> {
     let pool = cx.program.pool();
     let heap = &cx.vm.heap;
+    let (a, b) = (crate::value::primitive(a), crate::value::primitive(b));
     match (a.unpack(), b.unpack()) {
         (V::Str(a), V::Str(b)) => Ok(units(pool, heap, a) < units(pool, heap, b)),
         _ => {
@@ -753,6 +755,128 @@ handler! {
 }
 
 handler! {
+    /// `new.object` when the object slab or slot storage must grow.
+    #[inline(never)]
+    fn op_new_object_slow(code, pc, cx) {
+        decode!(Insn::NewObject { dst });
+        check!(dst);
+        let object = match cx.vm.heap.new_object(0) {
+            Ok(object) => object,
+            Err(error) => fail!(error),
+        };
+        w!(dst, object);
+        safepoint!();
+        next!(pc + 1)
+    }
+}
+
+handler! {
+    /// `get.prop` on an inline cache miss: looks the name up, and caches where an own
+    /// property was found.
+    #[inline(never)]
+    fn op_get_prop_slow(code, pc, cx) {
+        decode!(Insn::GetProp { dst, site });
+        check!(dst);
+        let Some(&s) = cx.vm.sites.get(site as usize) else {
+            fail!(RunError::InvalidOperation("property site out of range"))
+        };
+        let target = r!(s.obj);
+        let (value, ic) = match cx.vm.heap.get(cx.program.pool(), target, s.atom) {
+            Ok(found) => found,
+            Err(error) => fail!(error),
+        };
+        if let (Some(ic), Some(entry)) = (ic, cx.vm.sites.get_mut(site as usize)) {
+            entry.ic = ic;
+        }
+        w!(dst, value);
+        next!(pc + 1)
+    }
+}
+
+handler! {
+    /// `set.prop` on an inline cache miss, or when adding the property needs more room.
+    #[inline(never)]
+    fn op_set_prop_slow(code, pc, cx) {
+        decode!(Insn::SetProp { src, site });
+        let Some(&s) = cx.vm.sites.get(site as usize) else {
+            fail!(RunError::InvalidOperation("property site out of range"))
+        };
+        let (target, value) = (r!(s.obj), r!(src));
+        let ic = match cx.vm.heap.set(target, s.atom, value) {
+            Ok(ic) => ic,
+            Err(error) => fail!(error),
+        };
+        if let Some(entry) = cx.vm.sites.get_mut(site as usize) {
+            entry.ic = ic;
+        }
+        // Growing the object's storage allocated.
+        safepoint!();
+        next!(pc + 1)
+    }
+}
+
+handler! {
+    /// `get.index`: the key is converted and interned, a hash lookup, so always here.
+    #[inline(never)]
+    fn op_get_index_slow(code, pc, cx) {
+        decode!(Insn::GetIndex { dst, obj, key });
+        check!(dst, obj, key);
+        let pool = cx.program.pool();
+        let target = r!(obj);
+        let found = cx
+            .vm
+            .heap
+            .key(pool, r!(key))
+            .and_then(|atom| cx.vm.heap.get(pool, target, atom));
+        match found {
+            Ok((value, _)) => w!(dst, value),
+            Err(error) => fail!(error),
+        }
+        next!(pc + 1)
+    }
+}
+
+handler! {
+    #[inline(never)]
+    fn op_set_index_slow(code, pc, cx) {
+        decode!(Insn::SetIndex { obj, key, src });
+        check!(obj, key, src);
+        let pool = cx.program.pool();
+        let (target, value) = (r!(obj), r!(src));
+        let set = cx
+            .vm
+            .heap
+            .key(pool, r!(key))
+            .and_then(|atom| cx.vm.heap.set(target, atom, value));
+        if let Err(error) = set {
+            fail!(error)
+        }
+        safepoint!();
+        next!(pc + 1)
+    }
+}
+
+handler! {
+    #[inline(never)]
+    fn op_has_prop_slow(code, pc, cx) {
+        decode!(Insn::HasProp { dst, key, obj });
+        check!(dst, key, obj);
+        let pool = cx.program.pool();
+        let target = r!(obj);
+        let found = cx
+            .vm
+            .heap
+            .key(pool, r!(key))
+            .and_then(|atom| cx.vm.heap.has(target, atom));
+        match found {
+            Ok(found) => w!(dst, Val::bool(found)),
+            Err(error) => fail!(error),
+        }
+        next!(pc + 1)
+    }
+}
+
+handler! {
     /// Where a frameless handler goes once it has finished its instruction and a
     /// collection is due: collects, then carries on with the next instruction.
     #[inline(never)]
@@ -763,6 +887,51 @@ handler! {
 }
 
 handlers! {
+    NewObject { dst } => fn op_new_object(code, pc, cx) {
+        check!(dst);
+        let Some(object) = cx.vm.heap.try_new_object() else { slow!(op_new_object_slow) };
+        w!(dst, object);
+        if cx.vm.heap.due() {
+            slow!(op_collect_slow)
+        }
+        next!(pc + 1)
+    }
+
+    /// Through the site's inline cache: on a structure match, one load.
+    GetProp { dst, site } => fn op_get_prop(code, pc, cx) {
+        check!(dst);
+        let Some(&s) = cx.vm.sites.get(site as usize) else { slow!(op_get_prop_slow) };
+        let Some(value) = cx.vm.heap.get_cached(r!(s.obj), s.ic) else { slow!(op_get_prop_slow) };
+        w!(dst, value);
+        next!(pc + 1)
+    }
+
+    /// Through the site's inline cache: an existing property is one store; adding one
+    /// with room left is a store and a structure update.
+    SetProp { src, site } => fn op_set_prop(code, pc, cx) {
+        let Some(&s) = cx.vm.sites.get(site as usize) else { slow!(op_set_prop_slow) };
+        let (target, value) = (r!(s.obj), r!(src));
+        if cx.vm.heap.set_cached(target, s.ic, value).is_none() {
+            slow!(op_set_prop_slow)
+        }
+        next!(pc + 1)
+    }
+
+    GetIndex { dst, obj, key } => fn op_get_index(code, pc, cx) {
+        let _ = (dst, obj, key);
+        slow!(op_get_index_slow)
+    }
+
+    SetIndex { obj, key, src } => fn op_set_index(code, pc, cx) {
+        let _ = (obj, key, src);
+        slow!(op_set_index_slow)
+    }
+
+    HasProp { dst, key, obj } => fn op_has_prop(code, pc, cx) {
+        let _ = (dst, key, obj);
+        slow!(op_has_prop_slow)
+    }
+
     Undef { dst } => fn op_undef(code, pc, cx) {
         w!(dst, Val::UNDEFINED);
         next!(pc + 1)
@@ -1251,7 +1420,7 @@ handlers! {
             Ok(result) => result,
             Err(message) => fail!(host_error(message)),
         };
-        let value = match cx.vm.import(&result) {
+        let value = match cx.vm.import(cx.program, &result, 0) {
             Ok(value) => value,
             Err(error) => fail!(error),
         };

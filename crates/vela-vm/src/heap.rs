@@ -1,4 +1,5 @@
-//! The execution heap: strings, closures and cells, reclaimed by a mark-sweep collector.
+//! The execution heap: strings, closures, cells and objects, reclaimed by a mark-sweep
+//! collector.
 //!
 //! Objects never move. A value names one by index, and a freed slot is reused. The layout
 //! follows Go's runtime: fixed-size objects live in slabs with a free list; variable-size
@@ -11,8 +12,12 @@
 //! times a growth factor (Go's `GOGC`), with a floor.
 
 use crate::RunError;
-use crate::value::{Pool, S, V, Val, coercion};
+use crate::shape::{ROOT, Shapes};
+use crate::value::{LENGTH, OBJECT_STRING, Pool, S, V, Val, coercion, units};
+use std::collections::HashMap;
 
+/// What a structure costs, roughly, counted against the heap limit.
+const SHAPE_BYTES: usize = 96;
 /// Bytes allocated before the first collection, and the least between any two.
 const MIN_TRIGGER: usize = 1 << 20;
 /// The heap may grow this many percent over the live size before the next collection.
@@ -219,6 +224,68 @@ pub(crate) struct Block {
     pub used: u32,
 }
 
+/// An object: its structure, and storage for its property values in `Heap::slots`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ObjectRec {
+    pub shape: u32,
+    pub start: u32,
+    pub capacity: u32,
+}
+
+/// An inline cache for one named property access. A get hits when the object has
+/// structure `shape`: the value is in `slot`. A set hits on the same test, writes `slot`
+/// and moves the object to structure `next` (the same one when the property existed).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Ic {
+    pub shape: u32,
+    pub slot: u32,
+    pub next: u32,
+}
+
+impl Ic {
+    /// Matches no object.
+    pub(crate) const EMPTY: Ic = Ic {
+        shape: u32::MAX,
+        slot: 0,
+        next: 0,
+    };
+}
+
+/// Property names made at run time (computed keys), numbered after the program's.
+#[derive(Default)]
+pub(crate) struct Atoms {
+    ids: HashMap<Box<[u16]>, u32>,
+    names: Vec<Box<[u16]>>,
+}
+
+impl Atoms {
+    fn clear(&mut self) {
+        self.ids.clear();
+        self.names.clear();
+    }
+
+    fn intern(&mut self, pool: Pool<'_>, name: &[u16]) -> u32 {
+        if let Some(&id) = pool.atom_ids.get(name).or_else(|| self.ids.get(name)) {
+            return id;
+        }
+        let id = (pool.atoms.len() + self.names.len()) as u32;
+        self.names.push(name.into());
+        self.ids.insert(name.into(), id);
+        id
+    }
+
+    pub(crate) fn name<'a>(&'a self, pool: Pool<'a>, atom: u32) -> &'a [u16] {
+        let atom = atom as usize;
+        match pool.atoms.get(atom) {
+            Some(name) => name,
+            None => self
+                .names
+                .get(atom - pool.atoms.len())
+                .map_or(&[], |name| name),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ClosureRec {
     pub func: u32,
@@ -237,6 +304,13 @@ pub(crate) struct Heap {
     pub(crate) cells: Slab<Val>,
     pub(crate) closures: Slab<ClosureRec>,
     pub(crate) captured: Chunks<u32>,
+    pub(crate) objects: Slab<ObjectRec>,
+    /// Objects' property values.
+    pub(crate) slots: Chunks<Val>,
+    pub(crate) shapes: Shapes,
+    pub(crate) atoms: Atoms,
+    /// A computed key's units, kept for its capacity.
+    key: Vec<u16>,
     /// Cells `0..globals` are the module globals: always live.
     globals: u32,
     /// Bytes allocated since the last collection, and the amount that makes one due.
@@ -257,6 +331,10 @@ impl Heap {
         self.cells.clear();
         self.closures.clear();
         self.captured.clear();
+        self.objects.clear();
+        self.slots.clear();
+        self.shapes.reset();
+        self.atoms.clear();
         for _ in 0..globals {
             self.cells.alloc(Val::UNINIT);
         }
@@ -523,6 +601,16 @@ impl Heap {
                         work.push(self.cells.items[index as usize]);
                     }
                 }
+                V::Object(index) => {
+                    if self.objects.mark(index) {
+                        let rec = self.objects.items[index as usize];
+                        let start = rec.start as usize;
+                        let len = self.shapes.len(rec.shape) as usize;
+                        if let Some(values) = self.slots.data.get(start..start + len) {
+                            work.extend_from_slice(values);
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -540,6 +628,11 @@ impl Heap {
             .sweep(|rec| captured.release(rec.caps_start, rec.caps_capacity));
         live += closures * size_of::<ClosureRec>();
         live += self.cells.sweep(|_| {}) * size_of::<Val>();
+        let slots = &mut self.slots;
+        let objects = self.objects.sweep(|rec| slots.release(rec.start, rec.capacity));
+        live += objects * size_of::<ObjectRec>();
+        // Structures are not collected; they count against the limit.
+        live += self.shapes.count() * SHAPE_BYTES;
         // Storage still held by live objects.
         live += self.live_storage();
 
@@ -563,7 +656,204 @@ impl Heap {
             .filter(|&(_, &state)| state == LIVE)
             .map(|(rec, _)| rec.caps_capacity as usize)
             .sum();
-        units * size_of::<u16>() + caps * size_of::<u32>()
+        let objects = self.objects.items.iter().zip(&self.objects.state);
+        let slots: usize = objects
+            .filter(|&(_, &state)| state == LIVE)
+            .map(|(rec, _)| rec.capacity as usize)
+            .sum();
+        units * size_of::<u16>() + caps * size_of::<u32>() + slots * size_of::<Val>()
+    }
+
+    /// `{}`, with room for `capacity` properties before it must grow.
+    pub(crate) fn new_object(&mut self, capacity: usize) -> Result<Val, RunError> {
+        let (start, capacity) = self.slots.alloc(capacity)?;
+        let index = self.objects.alloc(ObjectRec {
+            shape: ROOT,
+            start,
+            capacity,
+        });
+        self.allocated += size_of::<ObjectRec>() + capacity as usize * size_of::<Val>();
+        Ok(Val::object(index))
+    }
+
+    /// `new_object(0)` without growing anything (for the threaded fast path).
+    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
+    #[inline(always)]
+    pub(crate) fn try_new_object(&mut self) -> Option<Val> {
+        let slab = &self.objects;
+        if slab.free.is_empty() && slab.state.len() == slab.state.capacity() {
+            return None;
+        }
+        let (start, capacity) = self.slots.try_alloc(0)?;
+        // Never fails after the check above. If it did, the chunk would go unused until
+        // the next reset: giving it back may grow a free list, a call.
+        let index = self.objects.try_alloc(ObjectRec {
+            shape: ROOT,
+            start,
+            capacity,
+        })?;
+        self.allocated += size_of::<ObjectRec>() + capacity as usize * size_of::<Val>();
+        Some(Val::object(index))
+    }
+
+    /// The interned name for computed key `key` (ToPropertyKey).
+    pub(crate) fn key(&mut self, pool: Pool<'_>, key: Val) -> Result<u32, RunError> {
+        let mut name = std::mem::take(&mut self.key);
+        name.clear();
+        let ascii = |name: &mut Vec<u16>, text: &str| name.extend(text.encode_utf16());
+        match key.unpack() {
+            V::Str(s) => name.extend_from_slice(units(pool, self, s)),
+            V::Num(n) => number_units(n, &mut name),
+            V::Bool(b) => ascii(&mut name, if b { "true" } else { "false" }),
+            V::Null => ascii(&mut name, "null"),
+            V::Undefined | V::Uninit | V::Cell(_) => ascii(&mut name, "undefined"),
+            V::Object(_) => name.extend_from_slice(pool.get(OBJECT_STRING)),
+            V::Fn(_) | V::Closure(_) => {
+                self.key = name;
+                return Err(coercion());
+            }
+        }
+        let atom = self.atoms.intern(pool, &name);
+        self.key = name;
+        Ok(atom)
+    }
+
+    /// The object at `index`, which a live value names.
+    fn object(&self, index: u32) -> Result<ObjectRec, RunError> {
+        self.objects
+            .get(index)
+            .copied()
+            .ok_or(RunError::InvalidOperation("object out of range"))
+    }
+
+    /// `target[atom]`, and the cache entry that would find it again when it is an own
+    /// property of an object.
+    pub(crate) fn get(
+        &mut self,
+        pool: Pool<'_>,
+        target: Val,
+        atom: u32,
+    ) -> Result<(Val, Option<Ic>), RunError> {
+        match target.unpack() {
+            V::Object(index) => {
+                let rec = self.object(index)?;
+                let Some(slot) = self.shapes.slot(rec.shape, atom) else {
+                    return Ok((Val::UNDEFINED, None));
+                };
+                let value = self.slots.data[(rec.start + slot) as usize];
+                let ic = Ic {
+                    shape: rec.shape,
+                    slot,
+                    next: rec.shape,
+                };
+                Ok((value, Some(ic)))
+            }
+            V::Str(s) if atom == LENGTH => {
+                let len = units(pool, self, s).len();
+                Ok((Val::num(len as f64), None))
+            }
+            V::Undefined | V::Null | V::Uninit | V::Cell(_) => Err(RunError::InvalidOperation(
+                "cannot read properties of undefined or null",
+            )),
+            _ => Ok((Val::UNDEFINED, None)),
+        }
+    }
+
+    /// `target[atom] = value`, and the cache entry that would repeat it.
+    pub(crate) fn set(&mut self, target: Val, atom: u32, value: Val) -> Result<Ic, RunError> {
+        let V::Object(index) = target.unpack() else {
+            return Err(match target.unpack() {
+                V::Undefined | V::Null => {
+                    RunError::InvalidOperation("cannot set properties of undefined or null")
+                }
+                _ => RunError::InvalidOperation("cannot create a property on a primitive"),
+            });
+        };
+        let mut rec = self.object(index)?;
+        if let Some(slot) = self.shapes.slot(rec.shape, atom) {
+            self.slots.data[(rec.start + slot) as usize] = value;
+            return Ok(Ic {
+                shape: rec.shape,
+                slot,
+                next: rec.shape,
+            });
+        }
+        let from = rec.shape;
+        let next = self.shapes.add(from, atom);
+        let slot = self.shapes.len(next) - 1;
+        if slot >= rec.capacity {
+            // Like a Go slice: double, copy, give the old chunk back.
+            let (start, capacity) = self.slots.alloc(rec.capacity as usize * 2)?;
+            let old = rec.start as usize;
+            self.slots
+                .data
+                .copy_within(old..old + slot as usize, start as usize);
+            self.slots.release(rec.start, rec.capacity);
+            self.allocated += (capacity - rec.capacity) as usize * size_of::<Val>();
+            rec.start = start;
+            rec.capacity = capacity;
+        }
+        self.slots.data[(rec.start + slot) as usize] = value;
+        rec.shape = next;
+        self.objects.items[index as usize] = rec;
+        Ok(Ic {
+            shape: from,
+            slot,
+            next,
+        })
+    }
+
+    /// `atom in target`.
+    pub(crate) fn has(&mut self, target: Val, atom: u32) -> Result<bool, RunError> {
+        let V::Object(index) = target.unpack() else {
+            return Err(RunError::InvalidOperation("'in' needs an object on the right"));
+        };
+        let rec = self.object(index)?;
+        Ok(self.shapes.slot(rec.shape, atom).is_some())
+    }
+
+    /// An object's properties in order, as (name, value).
+    pub(crate) fn properties(&self, index: u32) -> Vec<(u32, Val)> {
+        let Some(rec) = self.objects.get(index) else {
+            return Vec::new();
+        };
+        let names = self.shapes.names(rec.shape);
+        let start = rec.start as usize;
+        names
+            .into_iter()
+            .zip(&self.slots.data[start..start + self.shapes.len(rec.shape) as usize])
+            .map(|(name, &value)| (name, value))
+            .collect()
+    }
+
+    /// A get through cache `ic`: `None` on a miss. No calls, for the threaded handlers.
+    #[inline(always)]
+    pub(crate) fn get_cached(&self, target: Val, ic: Ic) -> Option<Val> {
+        let V::Object(index) = target.unpack() else {
+            return None;
+        };
+        let rec = self.objects.get(index)?;
+        if rec.shape != ic.shape {
+            return None;
+        }
+        self.slots.data.get((rec.start + ic.slot) as usize).copied()
+    }
+
+    /// A set through cache `ic`: `None` on a miss, or when adding the property needs
+    /// more room. No calls, for the threaded handlers.
+    #[inline(always)]
+    pub(crate) fn set_cached(&mut self, target: Val, ic: Ic, value: Val) -> Option<()> {
+        let V::Object(index) = target.unpack() else {
+            return None;
+        };
+        let rec = self.objects.get_mut(index)?;
+        if rec.shape != ic.shape || ic.slot >= rec.capacity {
+            return None;
+        }
+        let entry = self.slots.data.get_mut((rec.start + ic.slot) as usize)?;
+        *entry = value;
+        rec.shape = ic.next;
+        Some(())
     }
 }
 
@@ -593,6 +883,16 @@ fn integer(n: i64, scratch: &mut [u16; 32]) -> &[u16] {
     &scratch[at..]
 }
 
+/// ToString of a number, appended to `out`.
+fn number_units(n: f64, out: &mut Vec<u16>) {
+    let mut scratch = [0u16; 32];
+    if n.trunc() == n && n.abs() < 9_007_199_254_740_992.0 {
+        out.extend_from_slice(integer(n as i64, &mut scratch));
+    } else {
+        out.extend(ryu_js::Buffer::new().format(n).encode_utf16());
+    }
+}
+
 impl<'a> Piece<'a> {
     fn of(v: Val, digits: &'a mut ryu_js::Buffer, scratch: &'a mut [u16; 32]) -> Piece<'a> {
         let ascii = |text: &str, scratch: &'a mut [u16; 32]| {
@@ -614,6 +914,7 @@ impl<'a> Piece<'a> {
             V::Bool(false) => ascii("false", scratch),
             V::Null => ascii("null", scratch),
             V::Undefined | V::Uninit | V::Cell(_) => ascii("undefined", scratch),
+            V::Object(_) => Piece::Const(OBJECT_STRING),
             V::Fn(_) | V::Closure(_) => unreachable!("checked by caller"),
         }
     }

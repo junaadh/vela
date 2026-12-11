@@ -144,3 +144,34 @@ fn programs_past_the_encoding_limits_fail_to_load() {
         .to_string();
     assert!(error.contains("65,536 registers"), "{error}");
 }
+
+#[test]
+fn object_ops_round_trip_through_the_text_format() {
+    let source = r#"
+vela-ir 2
+fn "objects"
+  block ^0 %0 value
+    %1 = new_object
+    %2 = string "a b"
+    %3 = set_prop %1 "a b" %0
+    %4 = number 7
+    %5 = set_index %1 %4 %0
+    %6 = get_prop %1 "a b"
+    %7 = get_index %1 %4
+    %8 = has_prop %2 %1
+    %9 = js_add %6 %7
+    %10 = js_add %9 %8
+    return %10
+end
+"#;
+    let module = text::parse(source).unwrap();
+    assert_eq!(text::parse(&text::print(&module)).unwrap(), module);
+    let program = vela::Program::new(module).unwrap();
+    // 20 + 20 + true
+    assert_eq!(
+        Rt::new()
+            .call(&program, "objects", &[Value::Number(20.0)])
+            .unwrap(),
+        Value::Number(41.0)
+    );
+}

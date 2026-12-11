@@ -61,6 +61,14 @@ pub const WORKLOADS: &[Workload] = &[
         wrong: &[("run(n: number)", "run(n: string)")],
     },
     Workload {
+        name: "objects",
+        count: 1_000_000,
+        main: include_str!("../workloads/objects.ts"),
+        deps: &[],
+        call: "run(1000000)",
+        wrong: &[("run(n: number)", "run(n: string)")],
+    },
+    Workload {
         name: "str_build",
         count: 10_000,
         main: include_str!("../workloads/str_build.ts"),
@@ -186,5 +194,6 @@ pub fn js_string(value: &Value) -> String {
         Value::Number(n) => n.to_string(),
         Value::String(units) => String::from_utf16_lossy(units),
         Value::Function => "function".into(),
+        Value::Object(_) => "[object Object]".into(),
     }
 }

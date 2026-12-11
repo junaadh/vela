@@ -279,6 +279,20 @@ fn parse_op(mut parts: Parts<'_>) -> Result<Op, String> {
             Op::JsNumeric(op, reg(required(&mut parts)?)?, reg(required(&mut parts)?)?)
         }
         "number_neg" => Op::NumberNeg(reg(required(&mut parts)?)?),
+        "new_object" => Op::NewObject,
+        "get_prop" => Op::GetProp(reg(required(&mut parts)?)?, string(required(&mut parts)?)?),
+        "set_prop" => Op::SetProp(
+            reg(required(&mut parts)?)?,
+            string(required(&mut parts)?)?,
+            reg(required(&mut parts)?)?,
+        ),
+        "get_index" => Op::GetIndex(reg(required(&mut parts)?)?, reg(required(&mut parts)?)?),
+        "set_index" => Op::SetIndex(
+            reg(required(&mut parts)?)?,
+            reg(required(&mut parts)?)?,
+            reg(required(&mut parts)?)?,
+        ),
+        "has_prop" => Op::HasProp(reg(required(&mut parts)?)?, reg(required(&mut parts)?)?),
         "typed_get" => Op::TypedGet(number(required(&mut parts)?)?, ty(required(&mut parts)?)?),
         "typed_set" => Op::TypedSet(number(required(&mut parts)?)?, reg(required(&mut parts)?)?),
         "local_declare" => Op::LocalDeclare(number(required(&mut parts)?)?),
@@ -479,6 +493,25 @@ fn write_op(out: &mut String, op: &Op) {
                 Op::TypeOf(reg) => write!(out, "typeof %{}", reg.0).unwrap(),
                 Op::JsBitNot(reg) => write!(out, "js_bit_not %{}", reg.0).unwrap(),
                 Op::NumberNeg(reg) => write!(out, "number_neg %{}", reg.0).unwrap(),
+                Op::NewObject => out.push_str("new_object"),
+                Op::GetProp(object, name) => {
+                    write!(out, "get_prop %{} {}", object.0, quote(name.iter().copied())).unwrap()
+                }
+                Op::SetProp(object, name, value) => write!(
+                    out,
+                    "set_prop %{} {} %{}",
+                    object.0,
+                    quote(name.iter().copied()),
+                    value.0
+                )
+                .unwrap(),
+                Op::GetIndex(object, key) => {
+                    write!(out, "get_index %{} %{}", object.0, key.0).unwrap()
+                }
+                Op::SetIndex(object, key, value) => {
+                    write!(out, "set_index %{} %{} %{}", object.0, key.0, value.0).unwrap()
+                }
+                Op::HasProp(key, object) => write!(out, "has_prop %{} %{}", key.0, object.0).unwrap(),
                 Op::TypedGet(slot, ty) => {
                     write!(out, "typed_get {slot} {}", type_name(*ty)).unwrap()
                 }

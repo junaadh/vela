@@ -18,7 +18,7 @@ use vela_ir::{
 };
 
 use crate::RunError;
-use crate::value::{EMPTY, Str, TYPE_NAME_IDS, TYPE_NAMES};
+use crate::value::{ATOM_NAMES, EMPTY, OBJECT_STRING, Str, TYPE_NAME_IDS, TYPE_NAMES};
 
 /// One bytecode instruction, 8 bytes: a tag byte, then operands at fixed offsets.
 ///
@@ -114,6 +114,16 @@ pub(crate) enum Insn {
     /// Pops `count` `try` handlers.
     TryExit { count: u16 },
     Throw { src: u16 },
+    /// `{}`.
+    NewObject { dst: u16 },
+    /// `sites[site].obj`'s property `sites[site].atom`.
+    GetProp { dst: u16, site: u32 },
+    /// Sets `sites[site].obj`'s property `sites[site].atom` to `src`.
+    SetProp { src: u16, site: u32 },
+    GetIndex { dst: u16, obj: u16, key: u16 },
+    SetIndex { obj: u16, key: u16, src: u16 },
+    /// `key in obj`.
+    HasProp { dst: u16, key: u16, obj: u16 },
 }
 
 impl Insn {
@@ -200,7 +210,11 @@ impl Insn {
             | Closure { dst, .. }
             | Call { dst, .. }
             | CallValue { dst, .. }
-            | HostCall { dst, .. } => Some(dst),
+            | HostCall { dst, .. }
+            | NewObject { dst }
+            | GetProp { dst, .. }
+            | GetIndex { dst, .. }
+            | HasProp { dst, .. } => Some(dst),
             Clear { slot } | NewCell { slot } | InitLocal { slot, .. } | SetLocal { slot, .. } => {
                 Some(slot)
             }
@@ -216,13 +230,24 @@ impl Insn {
             | Return { .. }
             | TryEnter { .. }
             | TryExit { .. }
-            | Throw { .. } => None,
+            | Throw { .. }
+            | SetProp { .. }
+            | SetIndex { .. } => None,
         }
     }
 }
 
 // The point of the encoding (ledger §12): 8 bytes, half a 16-byte `Val`.
 const _: () = assert!(std::mem::size_of::<Insn>() == 8);
+
+/// A named property access: the object's register, the interned name, and the inline
+/// cache. The program's copy has an empty cache; each call works on a copy in the `Vm`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Site {
+    pub obj: u16,
+    pub atom: u32,
+    pub ic: crate::heap::Ic,
+}
 
 pub(crate) struct FuncInfo {
     pub entry: u32,
@@ -247,6 +272,34 @@ pub(crate) struct Lowered {
     pub imports: Vec<(String, String)>,
     /// How many module globals the code uses.
     pub globals: u32,
+    /// Interned property names: `ATOM_NAMES` first, then every name the code uses.
+    pub atoms: Vec<Box<[u16]>>,
+    pub atom_ids: HashMap<Box<[u16]>, u32>,
+    /// Named property accesses, indexed by `Insn::GetProp` and `Insn::SetProp`.
+    pub sites: Vec<Site>,
+}
+
+impl Lowered {
+    /// The interned id of property name `name`.
+    fn atom(&mut self, name: &[u16]) -> u32 {
+        if let Some(&id) = self.atom_ids.get(name) {
+            return id;
+        }
+        let id = self.atoms.len() as u32;
+        self.atoms.push(name.into());
+        self.atom_ids.insert(name.into(), id);
+        id
+    }
+
+    fn site(&mut self, obj: u16, name: &[u16]) -> u32 {
+        let atom = self.atom(name);
+        self.sites.push(Site {
+            obj,
+            atom,
+            ic: crate::heap::Ic::EMPTY,
+        });
+        (self.sites.len() - 1) as u32
+    }
 }
 
 pub(crate) fn lower(module: &Module) -> Result<Lowered, RunError> {
@@ -266,7 +319,14 @@ pub(crate) fn lower(module: &Module) -> Result<Lowered, RunError> {
         pool: Vec::new(),
         imports: Vec::new(),
         globals: 0,
+        atoms: Vec::new(),
+        atom_ids: HashMap::new(),
+        sites: Vec::new(),
     };
+    for name in ATOM_NAMES {
+        let units: Vec<u16> = name.encode_utf16().collect();
+        out.atom(&units);
+    }
     out.strs.push(Str { start: 0, len: 0 });
     debug_assert_eq!(out.strs.len() as u32, EMPTY + 1);
     debug_assert_eq!(out.strs.len() as u32, TYPE_NAME_IDS);
@@ -277,6 +337,13 @@ pub(crate) fn lower(module: &Module) -> Result<Lowered, RunError> {
         });
         out.pool.extend(name.encode_utf16());
     }
+    debug_assert_eq!(out.strs.len() as u32, OBJECT_STRING);
+    let object = "[object Object]";
+    out.strs.push(Str {
+        start: out.pool.len() as u32,
+        len: object.len() as u32,
+    });
+    out.pool.extend(object.encode_utf16());
     let mut import_ids = HashMap::new();
     for function in &module.functions {
         let info = FunctionLowering::new(function, &mut out, &mut import_ids).run()?;
@@ -827,6 +894,39 @@ impl<'a> FunctionLowering<'a> {
                 let args = self.headed_list(import, args);
                 Insn::HostCall { dst, args }
             }
+            Op::NewObject => Insn::NewObject { dst },
+            Op::GetProp(object, name) => {
+                let obj = r(object);
+                let site = self.out.site(obj, name);
+                Insn::GetProp { dst, site }
+            }
+            Op::SetProp(object, name, value) => {
+                let (obj, src) = (r(object), r(value));
+                let site = self.out.site(obj, name);
+                self.emit(Insn::SetProp { src, site });
+                if used {
+                    self.emit(Insn::Move { dst, src });
+                }
+                return Ok(());
+            }
+            Op::GetIndex(object, key) => Insn::GetIndex {
+                dst,
+                obj: r(object),
+                key: r(key),
+            },
+            Op::SetIndex(object, key, value) => {
+                let (obj, key, src) = (r(object), r(key), r(value));
+                self.emit(Insn::SetIndex { obj, key, src });
+                if used {
+                    self.emit(Insn::Move { dst, src });
+                }
+                return Ok(());
+            }
+            Op::HasProp(key, object) => Insn::HasProp {
+                dst,
+                key: r(key),
+                obj: r(object),
+            },
         };
         self.emit(insn);
         Ok(())
@@ -950,7 +1050,12 @@ fn operands(op: &Op) -> Vec<Reg> {
         | Op::NumberRem(a, b)
         | Op::StrictEq(a, b)
         | Op::LooseEq(a, b)
-        | Op::JsNumeric(_, a, b) => vec![*a, *b],
+        | Op::JsNumeric(_, a, b)
+        | Op::GetIndex(a, b)
+        | Op::HasProp(a, b)
+        | Op::SetProp(a, _, b) => vec![*a, *b],
+        Op::GetProp(a, _) => vec![*a],
+        Op::SetIndex(a, b, c) => vec![*a, *b, *c],
         Op::CallValue { callee, args } => std::iter::once(*callee)
             .chain(args.iter().copied())
             .collect(),
@@ -966,7 +1071,8 @@ fn operands(op: &Op) -> Vec<Reg> {
         | Op::TypedGet(..)
         | Op::Closure { .. }
         | Op::TryEnter(_)
-        | Op::TryExit(_) => vec![],
+        | Op::TryExit(_)
+        | Op::NewObject => vec![],
     }
 }
 

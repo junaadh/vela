@@ -1,0 +1,177 @@
+//! Structures (JavaScriptCore's name; V8 says maps, the literature hidden classes): an
+//! object's property names and their slot order, shared by every object built the same way.
+//!
+//! Structures form a tree rooted at the empty structure. Adding property `p` to an object
+//! moves it along the `p` transition, created the first time. Two objects that gained the
+//! same properties in the same order share a structure, so an inline cache that saw one
+//! structure knows the slot of a name for all of them.
+//!
+//! A small structure finds a name by walking its chain to the root. A larger one builds
+//! a table, which moves to the child when a property is added (as in JSC), so filling an
+//! object one property at a time stays O(1) per property.
+
+use std::collections::HashMap;
+
+/// The empty structure.
+pub(crate) const ROOT: u32 = 0;
+const NONE: u32 = u32::MAX;
+/// Up to this many properties a lookup walks the chain instead of building a table.
+const WALK: u32 = 8;
+
+struct Shape {
+    parent: u32,
+    /// The property this structure added: the one in slot `len - 1`.
+    atom: u32,
+    len: u32,
+    transitions: HashMap<u32, u32>,
+    /// Name to slot, built on demand for structures with more than `WALK` properties.
+    table: Option<HashMap<u32, u32>>,
+}
+
+impl Shape {
+    fn root() -> Shape {
+        Shape {
+            parent: NONE,
+            atom: NONE,
+            len: 0,
+            transitions: HashMap::new(),
+            table: None,
+        }
+    }
+}
+
+pub(crate) struct Shapes {
+    shapes: Vec<Shape>,
+}
+
+impl Default for Shapes {
+    fn default() -> Self {
+        Shapes {
+            shapes: vec![Shape::root()],
+        }
+    }
+}
+
+impl Shapes {
+    pub(crate) fn reset(&mut self) {
+        self.shapes.clear();
+        self.shapes.push(Shape::root());
+    }
+
+    /// How many structures exist: they are not collected, only reset with the heap.
+    pub(crate) fn count(&self) -> usize {
+        self.shapes.len()
+    }
+
+    /// The number of properties in `shape`.
+    #[inline]
+    pub(crate) fn len(&self, shape: u32) -> u32 {
+        self.shapes.get(shape as usize).map_or(0, |s| s.len)
+    }
+
+    /// The slot of property `atom` in `shape`.
+    pub(crate) fn slot(&mut self, shape: u32, atom: u32) -> Option<u32> {
+        let len = self.shapes.get(shape as usize)?.len;
+        if len <= WALK {
+            let mut id = shape;
+            while id != ROOT {
+                let s = &self.shapes[id as usize];
+                if s.atom == atom {
+                    return Some(s.len - 1);
+                }
+                id = s.parent;
+            }
+            return None;
+        }
+        if self.shapes[shape as usize].table.is_none() {
+            let table = self.build(shape);
+            self.shapes[shape as usize].table = Some(table);
+        }
+        self.shapes[shape as usize]
+            .table
+            .as_ref()
+            .and_then(|table| table.get(&atom).copied())
+    }
+
+    fn build(&self, shape: u32) -> HashMap<u32, u32> {
+        let mut table = HashMap::with_capacity(self.shapes[shape as usize].len as usize);
+        let mut id = shape;
+        while id != ROOT {
+            let s = &self.shapes[id as usize];
+            table.insert(s.atom, s.len - 1);
+            id = s.parent;
+        }
+        table
+    }
+
+    /// The structure after adding `atom`, which `shape` does not have.
+    pub(crate) fn add(&mut self, shape: u32, atom: u32) -> u32 {
+        if let Some(&child) = self.shapes[shape as usize].transitions.get(&atom) {
+            return child;
+        }
+        let len = self.shapes[shape as usize].len + 1;
+        let table = self.shapes[shape as usize].table.take().map(|mut table| {
+            table.insert(atom, len - 1);
+            table
+        });
+        let child = self.shapes.len() as u32;
+        self.shapes.push(Shape {
+            parent: shape,
+            atom,
+            len,
+            transitions: HashMap::new(),
+            table,
+        });
+        self.shapes[shape as usize].transitions.insert(atom, child);
+        child
+    }
+
+    /// The property names of `shape`, in slot order.
+    pub(crate) fn names(&self, shape: u32) -> Vec<u32> {
+        let mut names = Vec::new();
+        let mut id = shape;
+        while id != ROOT && (id as usize) < self.shapes.len() {
+            let s = &self.shapes[id as usize];
+            names.push(s.atom);
+            id = s.parent;
+        }
+        names.reverse();
+        names
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn same_order_same_structure() {
+        let mut shapes = Shapes::default();
+        let a = shapes.add(ROOT, 1);
+        let ab = shapes.add(a, 2);
+        let a = shapes.add(ROOT, 1);
+        let again = shapes.add(a, 2);
+        let b = shapes.add(ROOT, 2);
+        let ba = shapes.add(b, 1);
+        assert_eq!(ab, again);
+        assert_ne!(ab, ba);
+        assert_eq!(shapes.slot(ab, 1), Some(0));
+        assert_eq!(shapes.slot(ba, 1), Some(1));
+        assert_eq!(shapes.slot(ab, 3), None);
+        assert_eq!(shapes.names(ba), vec![2, 1]);
+    }
+
+    #[test]
+    fn large_structures_use_a_table_that_moves_to_the_child() {
+        let mut shapes = Shapes::default();
+        let mut shape = ROOT;
+        for atom in 0..100 {
+            assert_eq!(shapes.slot(shape, atom), None);
+            shape = shapes.add(shape, atom);
+        }
+        for atom in 0..100 {
+            assert_eq!(shapes.slot(shape, atom), Some(atom));
+        }
+        assert_eq!(shapes.len(shape), 100);
+    }
+}

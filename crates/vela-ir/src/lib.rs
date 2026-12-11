@@ -208,6 +208,18 @@ pub enum Op {
         export: String,
         args: Vec<Reg>,
     },
+    /// `{}`: a new object with no properties.
+    NewObject,
+    /// `object.name`. Fails on `undefined` and `null`.
+    GetProp(Reg, Vec<u16>),
+    /// `object.name = value`. The result is `value`. Fails on primitives.
+    SetProp(Reg, Vec<u16>, Reg),
+    /// `object[key]`: the key is converted to a property name.
+    GetIndex(Reg, Reg),
+    /// `object[key] = value`. The result is `value`.
+    SetIndex(Reg, Reg, Reg),
+    /// `key in object`. Fails unless `object` is an object.
+    HasProp(Reg, Reg),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -499,6 +511,16 @@ fn verify_function(function: &Function, names: &HashMap<&str, u32>, errors: &mut
                         (args.clone(), Some(Type::Value), Type::Value)
                     }
                     Op::HostCall { args, .. } => (args.clone(), Some(Type::Value), Type::Value),
+                    Op::NewObject => (vec![], None, Type::Value),
+                    Op::GetProp(object, _) => (vec![*object], Some(Type::Value), Type::Value),
+                    Op::SetProp(object, _, value) => {
+                        (vec![*object, *value], Some(Type::Value), Type::Value)
+                    }
+                    Op::GetIndex(object, key) => (vec![*object, *key], Some(Type::Value), Type::Value),
+                    Op::SetIndex(object, key, value) => {
+                        (vec![*object, *key, *value], Some(Type::Value), Type::Value)
+                    }
+                    Op::HasProp(key, object) => (vec![*key, *object], Some(Type::Value), Type::Boolean),
                 };
             for operand in operands {
                 check_reg(function, at, &regs, operand, operand_type, errors);

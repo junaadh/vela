@@ -148,7 +148,7 @@ fn syntax_and_unsupported_features_report_errors() {
     assert!(error.to_string().starts_with("example.js:1:"));
 
     let error = rt
-        .run_source(path, "function f() { return 1; const x = {}; }")
+        .run_source(path, "function f() { return 1; const x = [1]; }")
         .unwrap_err();
     assert!(error.to_string().contains("unsupported expression"));
     let error = rt

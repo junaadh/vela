@@ -378,6 +378,15 @@ struct Context<'a> {
     options: Options,
 }
 
+/// Where an assignment or update writes.
+enum Place {
+    Local(ast::Ident),
+    /// A named property of the object in the register.
+    Prop(Reg, Vec<u16>),
+    /// A computed property: object and key registers.
+    Index(Reg, Reg),
+}
+
 #[derive(Clone, Copy)]
 struct ExprValue {
     reg: Reg,
@@ -1949,6 +1958,7 @@ impl<'a> Builder<'a> {
             LShift => (Op::JsNumeric(NumericOp::Shl, a, b), Type::Number),
             RShift => (Op::JsNumeric(NumericOp::Shr, a, b), Type::Number),
             ZeroFillRShift => (Op::JsNumeric(NumericOp::UShr, a, b), Type::Number),
+            In => (Op::HasProp(a, b), Type::Boolean),
             _ => return Err(self.error(node, "unsupported binary operator")),
         })
     }
@@ -1967,12 +1977,11 @@ impl<'a> Builder<'a> {
             ast::AssignOp::OrAssign => ast::BinaryOp::LogicalOr,
             _ => ast::BinaryOp::NullishCoalescing,
         };
-        let name = self.assignable(&assignment.left, assignment)?;
-        let (read, ty) = self.read(&name)?;
-        let current = self.value(read, ty);
+        let place = self.place(&assignment.left, assignment)?;
+        let current = self.load(&place)?;
         self.short_circuit(op, current, |this| {
             let value = this.expr(&assignment.right)?;
-            Ok(this.store(name.sym.as_str(), value, false))
+            Ok(this.assign(&place, value))
         })
     }
 
@@ -2143,25 +2152,32 @@ impl<'a> Builder<'a> {
             }
             Assign => unreachable!("plain assignment is lowered by `expr`"),
         };
-        let name = self.assignable(&assignment.left, assignment)?;
-        let (read, ty) = self.read(&name)?;
-        let current = self.value(read, ty);
+        let place = self.place(&assignment.left, assignment)?;
+        let current = self.load(&place)?;
         let right = self.expr(&assignment.right)?;
         let (op, ty) = self.binary(op, current, right, assignment)?;
         let value = self.value(op, ty);
-        Ok(self.store(name.sym.as_str(), value, false))
+        Ok(self.assign(&place, value))
     }
 
-    /// `x++`, `x--`, `++x` and `--x` on a local. The old value is converted to a number
-    /// first; postfix returns that number.
+    /// `x++`, `x--`, `++x` and `--x` on a local or a property. The old value is converted
+    /// to a number first; postfix returns that number.
     fn update(&mut self, update: &ast::UpdateExpr) -> Result<ExprValue> {
-        let ast::Expr::Ident(name) = &*update.arg else {
-            return Err(self.error(update, "only local variables can be incremented"));
+        let place = match &*update.arg {
+            ast::Expr::Ident(name) => {
+                self.check_assignable(name)?;
+                Place::Local(name.clone())
+            }
+            ast::Expr::Member(member) => self.member_place(member)?,
+            _ => return Err(self.error(update, "unsupported increment target")),
         };
-        self.check_assignable(name)?;
         // Read without a live value, so a typed number costs no conversion: each copy
         // then pushes exactly one value for the old number, whatever its type.
-        let (read, ty) = self.read(name)?;
+        let (read, ty) = match &place {
+            Place::Local(name) => self.read(name)?,
+            Place::Prop(object, name) => (Op::GetProp(*object, name.clone()), Type::Value),
+            Place::Index(object, key) => (Op::GetIndex(*object, *key), Type::Value),
+        };
         let old = self.emit(read);
         let old = if ty == Type::Number {
             old
@@ -2176,7 +2192,7 @@ impl<'a> Builder<'a> {
             ast::UpdateOp::MinusMinus => Op::NumberSub(old, one),
         };
         let new = self.value(op, Type::Number);
-        let stored = self.store(name.sym.as_str(), new, false);
+        let stored = self.assign(&place, new);
         Ok(if update.prefix {
             stored
         } else {
@@ -2187,13 +2203,127 @@ impl<'a> Builder<'a> {
         })
     }
 
-    /// The local an assignment writes, checked to be a mutable binding.
-    fn assignable(&self, left: &ast::AssignTarget, node: &impl Spanned) -> Result<ast::Ident> {
-        let ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(name)) = left else {
-            return Err(self.error(node, "only simple local assignments are supported"));
-        };
-        self.check_assignable(&name.id)?;
-        Ok(name.id.clone())
+    /// Where an assignment writes. A property's object (and computed key) is evaluated
+    /// here, before the right-hand side, as JavaScript does.
+    fn place(&mut self, left: &ast::AssignTarget, node: &impl Spanned) -> Result<Place> {
+        match left {
+            ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(name)) => {
+                self.check_assignable(&name.id)?;
+                Ok(Place::Local(name.id.clone()))
+            }
+            ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(member)) => {
+                self.member_place(member)
+            }
+            ast::AssignTarget::Simple(ast::SimpleAssignTarget::Paren(paren)) => {
+                match &*paren.expr {
+                    ast::Expr::Ident(name) => {
+                        self.check_assignable(name)?;
+                        Ok(Place::Local(name.clone()))
+                    }
+                    ast::Expr::Member(member) => self.member_place(member),
+                    _ => Err(self.error(node, "unsupported assignment target")),
+                }
+            }
+            ast::AssignTarget::Pat(_) => Err(self.error(node, "destructuring is unsupported")),
+            _ => Err(self.error(node, "unsupported assignment target")),
+        }
+    }
+
+    /// `object.name` or `object[key]`, with the object and key evaluated.
+    fn member_place(&mut self, member: &ast::MemberExpr) -> Result<Place> {
+        let object = self.expr(&member.obj)?.reg;
+        Ok(match &member.prop {
+            ast::MemberProp::Ident(name) => Place::Prop(object, name.sym.encode_utf16().collect()),
+            ast::MemberProp::Computed(computed) => match &*computed.expr {
+                // `o["a"]` is `o.a`: a named site with an inline cache.
+                ast::Expr::Lit(ast::Lit::Str(name)) => {
+                    Place::Prop(object, name.value.as_wtf8().to_ill_formed_utf16().collect())
+                }
+                key => Place::Index(object, self.expr(key)?.reg),
+            },
+            ast::MemberProp::PrivateName(name) => {
+                return Err(self.error(name, "private names are unsupported"));
+            }
+        })
+    }
+
+    /// Reads `place` as an expression value.
+    fn load(&mut self, place: &Place) -> Result<ExprValue> {
+        Ok(match place {
+            Place::Local(name) => {
+                let (op, ty) = self.read(name)?;
+                self.value(op, ty)
+            }
+            Place::Prop(object, name) => self.value(Op::GetProp(*object, name.clone()), Type::Value),
+            Place::Index(object, key) => self.value(Op::GetIndex(*object, *key), Type::Value),
+        })
+    }
+
+    /// Writes `value` (the last live value) to `place`; the result is `value`.
+    fn assign(&mut self, place: &Place, value: ExprValue) -> ExprValue {
+        match place {
+            Place::Local(name) => self.store(name.sym.as_str(), value, false),
+            Place::Prop(object, name) => {
+                self.emit(Op::SetProp(*object, name.clone(), value.reg));
+                value
+            }
+            Place::Index(object, key) => {
+                self.emit(Op::SetIndex(*object, *key, value.reg));
+                value
+            }
+        }
+    }
+
+    /// `{ a: 1, b, "c": 2, [k]: 3 }`: properties are added in source order.
+    fn object_literal(&mut self, literal: &ast::ObjectLit) -> Result<ExprValue> {
+        let object = self.value(Op::NewObject, Type::Value);
+        for property in &literal.props {
+            let ast::PropOrSpread::Prop(property) = property else {
+                return Err(self.error(literal, "object spread is unsupported"));
+            };
+            match &**property {
+                ast::Prop::Shorthand(name) => {
+                    let (op, ty) = self.read(name)?;
+                    let value = self.value(op, ty);
+                    let name = name.sym.encode_utf16().collect();
+                    self.emit(Op::SetProp(object.reg, name, value.reg));
+                }
+                ast::Prop::KeyValue(property) => {
+                    let name: Option<Vec<u16>> = match &property.key {
+                        ast::PropName::Ident(name) => Some(name.sym.encode_utf16().collect()),
+                        ast::PropName::Str(name) => {
+                            Some(name.value.as_wtf8().to_ill_formed_utf16().collect())
+                        }
+                        _ => None,
+                    };
+                    match name {
+                        Some(name) => {
+                            let value = self.expr(&property.value)?;
+                            self.emit(Op::SetProp(object.reg, name, value.reg));
+                        }
+                        None => {
+                            let key = match &property.key {
+                                // The VM converts the number to its name.
+                                ast::PropName::Num(n) => {
+                                    self.value(Op::ConstNumber(n.value), Type::Number)
+                                }
+                                ast::PropName::Computed(computed) => self.expr(&computed.expr)?,
+                                key => return Err(self.error(key, "unsupported property name")),
+                            };
+                            let value = self.expr(&property.value)?;
+                            self.emit(Op::SetIndex(object.reg, key.reg, value.reg));
+                        }
+                    }
+                }
+                other => {
+                    return Err(self.error(
+                        other,
+                        "methods, getters and setters in object literals are unsupported",
+                    ));
+                }
+            }
+        }
+        Ok(object)
     }
 
     fn check_assignable(&self, name: &ast::Ident) -> Result<()> {
@@ -2294,21 +2424,14 @@ impl<'a> Builder<'a> {
                 self.binary(binary.op, left, right, binary)?
             }
             ast::Expr::Assign(assignment) if assignment.op == ast::AssignOp::Assign => {
-                let ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(name)) =
-                    &assignment.left
-                else {
-                    return Err(
-                        self.error(assignment, "only simple local assignments are supported")
-                    );
-                };
-                let Some(binding) = self.binding(name.id.sym.as_str()) else {
-                    return Err(self.error(name, "assignment to unknown binding"));
-                };
-                if !binding.mutable {
-                    return Err(self.error(name, "assignment to const is unsupported"));
-                }
+                let place = self.place(&assignment.left, assignment)?;
                 let value = self.expr(&assignment.right)?;
-                return Ok(self.store(name.id.sym.as_str(), value, false));
+                return Ok(self.assign(&place, value));
+            }
+            ast::Expr::Object(literal) => return self.object_literal(literal),
+            ast::Expr::Member(member) => {
+                let place = self.member_place(member)?;
+                return self.load(&place);
             }
             ast::Expr::Assign(assignment) => return self.compound_assignment(assignment),
             ast::Expr::Call(call) => {
@@ -2426,13 +2549,34 @@ impl Mentions {
                 self.expr(&binary.right)?;
             }
             ast::Expr::Assign(assignment) => {
-                let ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(name)) =
-                    &assignment.left
-                else {
-                    return None;
-                };
-                self.mention(&name.id.sym);
+                match &assignment.left {
+                    ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(name)) => {
+                        self.mention(&name.id.sym)
+                    }
+                    ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(member)) => {
+                        self.member(member)?
+                    }
+                    _ => return None,
+                }
                 self.expr(&assignment.right)?;
+            }
+            ast::Expr::Member(member) => self.member(member)?,
+            ast::Expr::Object(literal) => {
+                for property in &literal.props {
+                    let ast::PropOrSpread::Prop(property) = property else {
+                        return None;
+                    };
+                    match &**property {
+                        ast::Prop::Shorthand(name) => self.mention(&name.sym),
+                        ast::Prop::KeyValue(property) => {
+                            if let ast::PropName::Computed(computed) = &property.key {
+                                self.expr(&computed.expr)?;
+                            }
+                            self.expr(&property.value)?;
+                        }
+                        _ => return None,
+                    }
+                }
             }
             ast::Expr::Update(update) => self.expr(&update.arg)?,
             ast::Expr::Seq(sequence) => {
@@ -2468,6 +2612,14 @@ impl Mentions {
             }
             ast::Expr::Fn(function) => self.function(&function.function)?,
             _ => return None,
+        }
+        Some(())
+    }
+
+    fn member(&mut self, member: &ast::MemberExpr) -> Option<()> {
+        self.expr(&member.obj)?;
+        if let ast::MemberProp::Computed(computed) = &member.prop {
+            self.expr(&computed.expr)?;
         }
         Some(())
     }

@@ -109,3 +109,53 @@ fn strings_sharing_a_block_stay_intact() {
         assert_eq!(run(&rt, source), Ok(Value::from("12,12x,12y,12xx,12xy")));
     }
 }
+
+/// A million short-lived objects, some growing past their first storage chunk.
+#[test]
+fn garbage_objects_are_reclaimed() {
+    let source = r#"
+        function run(n: number) {
+            let total = 0;
+            for (let i = 0; i < n; i++) {
+                const o = {a: i, b: 1, c: 2, d: 3};
+                o.e = 4;
+                total = total + o.a - i + o.e;
+            }
+            return total;
+        }
+        run(1000000);
+    "#;
+    for typed in [false, true] {
+        let rt = rt(typed, 4 << 20);
+        assert_eq!(run(&rt, source), Ok(Value::Number(4_000_000.0)));
+        assert!(rt.collections() > 0, "typed {typed}: no collection ran");
+    }
+}
+
+/// A linked list reachable only through object properties survives collection at every
+/// safe point.
+#[test]
+fn object_graphs_survive_collection() {
+    let source = r#"
+        function run() {
+            let list = null;
+            for (let i = 0; i < 200; i++) {
+                list = {value: "v" + i, next: list};
+            }
+            let out = "";
+            let count = 0;
+            while (list !== null) {
+                if (count < 3) { out = out + list.value; }
+                count++;
+                list = list.next;
+            }
+            return out + "/" + count;
+        }
+        run();
+    "#;
+    for typed in [false, true] {
+        let rt = rt(typed, 1 << 30);
+        rt.set_gc_stress(true);
+        assert_eq!(run(&rt, source), Ok(Value::from("v199v198v197/200")));
+    }
+}

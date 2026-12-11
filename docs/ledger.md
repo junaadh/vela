@@ -14,6 +14,7 @@ Measured 2026-12-12 with `cargo run --release -p vela-bench` (threaded interpret
 | `str_concat` | 22.4 | 18.8 | 18.6 | 39.1 | 17.4 | a new string block per iteration |
 | `ts_calls_js` | 14.3 | 12.7 | 12.2 | 24.4 | 15.8 | 1 guard per iteration on a call result |
 | `str_build` | 11.0 | 5.6 | 5.1 | 71.3 | 8.7 | none: appends in place |
+| `objects` | 23.8 | 20.7 | 20.1 | 67.8 | 19.9 | inline-cached gets and sets; allocation |
 
 Two findings shape everything below:
 1. **Inference gives most of the speedup.** Annotations add 2–8% on top of it.
@@ -184,10 +185,18 @@ Measured against the 16-byte enum, best of 3 alternating runs: untyped and wrong
 - Splitting a map into bounded tables avoids one huge resize. Such a rewrite cut map memory by up to 70% in a large deployment.
 - Small maps need a separate fast path, or they can get slower.
 
-**In Vela:** not applicable until Vela has objects. When it does:
-- give objects with a fixed set of properties a fixed layout, so property access is an index;
-- use a Swiss-style table only for dictionary-like objects;
-- keep the index-based `Val`.
+**In Vela today (2026-12-12), JavaScriptCore's model:**
+- **Structures** (`crates/vela-vm/src/shape.rs`): a transition tree from the empty structure. Objects built with the same properties in the same order share one, so a property's slot is a property of the structure. A structure up to 8 properties finds a name by walking its chain. A larger one builds a name→slot table on demand, and hands it to its child when a property is added, so filling an object one property at a time is O(1) per property.
+- **Objects** are a slab record `{structure, start, capacity}` with their values in power-of-two chunks of `Val`, grown by doubling like a Go slice. They are collected like everything else. Structures are not collected, only reset with the heap; they count against the heap limit.
+- **Names** are interned. Names in the program are interned at load. Computed keys (`o[k]`) are interned at run time into a per-call table that continues the program's numbering.
+- **Inline caches**: each named access site (`o.x`, `o.x = v`, `o["x"]`) has an entry `{structure, slot, next}` in a per-call copy of the program's site table. A get hits when the object's structure matches: one load. A set hits on the same test and either stores (an existing property) or stores and moves the object to the cached next structure (adding one, when there is room). The threaded hit paths have no stack frame. A miss runs the generic lookup and refills the cache.
+- `objects` workload (allocate `{x, y}`, one write, three reads per iteration), Apple Silicon, ns per iteration, best of 5: 23.76 untyped, 20.68 inferred, 20.11 annotated, against QuickJS 67.76 and node --jitless 19.9. About 3× faster than QuickJS, level with V8's interpreter.
+
+**Do:**
+- **Computed keys** hash on every access. Arrays (step 4 of the memory plan) take integer keys off this path; a per-site cache of the last key would cover string keys in loops.
+- **Dictionary mode**: an object used as a map (many computed keys) builds a long structure chain. Switch such an object to its own Swiss-style table past a threshold, as JSC and V8 do.
+- **Megamorphic sites** miss every time and do a full lookup. A global (structure, name)→slot cache behind the per-site caches (like `objc_msgSend`'s method cache) would cover them.
+- **Object literals** add properties one at a time through the caches. The site could cache the final structure and allocate with the right capacity directly.
 
 ## 12. Interpreter dispatch and instruction encoding
 
