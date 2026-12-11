@@ -423,6 +423,8 @@ struct Builder<'a> {
     loops: Vec<Loop>,
     /// Labels for the loop or `switch` about to be lowered.
     pending_labels: Vec<String>,
+    /// Open `try` regions, innermost last.
+    tries: Vec<TryRegion>,
     /// Slots never typed although nothing captures them: a typed slot has no TDZ check,
     /// which is only sound when every use runs after the initializer.
     generic_slots: HashSet<u32>,
@@ -439,6 +441,14 @@ struct Loop {
     labels: Vec<String>,
     /// Whether an unlabeled `break` stops here: loops and `switch` yes, labeled blocks no.
     breakable: bool,
+    /// How many `try` regions were open outside it: a jump to it leaves the rest.
+    tries: usize,
+}
+
+/// An open `try` region.
+struct TryRegion {
+    /// Lowered again on every path that leaves the region.
+    finally: Option<ast::BlockStmt>,
 }
 
 type Body<'s, 'a> = &'s dyn Fn(&mut Builder<'a>) -> Result<()>;
@@ -515,7 +525,7 @@ fn compile_function<'a>(
 
 fn edges(terminator: &Terminator) -> Vec<&Target> {
     match terminator {
-        Terminator::Return(_) => vec![],
+        Terminator::Return(_) | Terminator::Throw(_) => vec![],
         Terminator::Jump(target) => vec![target],
         Terminator::Branch {
             on_true, on_false, ..
@@ -596,6 +606,7 @@ impl<'a> Builder<'a> {
             compile_children: true,
             loops: vec![],
             pending_labels: vec![],
+            tries: vec![],
             generic_slots: HashSet::new(),
         }
     }
@@ -1041,6 +1052,35 @@ impl<'a> Builder<'a> {
         Ok(())
     }
 
+    /// `function name() {}` as an expression: `name` is bound inside the body only, to
+    /// the function itself, through a cell the closure captures. It may reuse an outer
+    /// name, the one place a binding shadows another.
+    fn named_function_expr(
+        &mut self,
+        name: &ast::Ident,
+        function: &ast::Function,
+    ) -> Result<ExprValue> {
+        let slot = self.locals;
+        self.locals += 1;
+        let mut scope = Scope::new();
+        scope.insert(
+            name.sym.to_string(),
+            Binding {
+                slot,
+                mutable: false,
+                annotation: None,
+                typed: None,
+            },
+        );
+        self.scopes.push(scope);
+        self.emit(Op::LocalDeclare(slot));
+        let closure = self.function_expr(function);
+        self.scopes.pop();
+        let closure = closure?;
+        self.emit(Op::LocalInit(slot, closure.reg));
+        Ok(closure)
+    }
+
     fn function_expr(&mut self, function: &ast::Function) -> Result<ExprValue> {
         let body = function
             .body
@@ -1145,8 +1185,24 @@ impl<'a> Builder<'a> {
                     Some(expression) => self.expr(expression)?.reg,
                     None => self.emit(Op::Undefined),
                 };
-                self.seal(Terminator::Return(reg));
+                if self.tries.is_empty() {
+                    self.seal(Terminator::Return(reg));
+                } else {
+                    // Every `finally` on the way out runs first, and may split blocks: the
+                    // value waits in a local.
+                    let slot = self.hidden_local(reg);
+                    self.leave_tries(0)?;
+                    if self.reachable {
+                        let value = self.emit(Op::LocalGet(slot));
+                        self.seal(Terminator::Return(value));
+                    }
+                }
             }
+            ast::Stmt::Throw(statement) => {
+                let value = self.expr(&statement.arg)?;
+                self.seal(Terminator::Throw(value.reg));
+            }
+            ast::Stmt::Try(statement) => self.try_statement(statement)?,
             ast::Stmt::If(statement) => self.if_statement(statement)?,
             ast::Stmt::While(statement) => self.while_statement(statement)?,
             ast::Stmt::DoWhile(statement) => self.do_while_statement(statement)?,
@@ -1157,9 +1213,10 @@ impl<'a> Builder<'a> {
                     Some(label) => target.labels.iter().any(|name| *name == *label.sym),
                     None => target.breakable,
                 });
-                let Some(exit) = target.map(|target| target.exit) else {
+                let Some((exit, tries)) = target.map(|target| (target.exit, target.tries)) else {
                     return Err(self.error(statement, "break outside a loop or label"));
                 };
+                self.leave_tries(tries)?;
                 self.jump_if_reachable(exit);
             }
             ast::Stmt::Continue(statement) => {
@@ -1169,12 +1226,17 @@ impl<'a> Builder<'a> {
                         .iter()
                         .rev()
                         .find(|target| target.labels.iter().any(|name| *name == *label.sym))
-                        .and_then(|target| target.next),
-                    None => self.loops.iter().rev().find_map(|target| target.next),
+                        .and_then(|target| Some((target.next?, target.tries))),
+                    None => self
+                        .loops
+                        .iter()
+                        .rev()
+                        .find_map(|target| Some((target.next?, target.tries))),
                 };
-                let Some(next) = next else {
+                let Some((next, tries)) = next else {
                     return Err(self.error(statement, "continue outside a loop"));
                 };
+                self.leave_tries(tries)?;
                 self.jump_if_reachable(next);
             }
             ast::Stmt::Labeled(statement) => self.labeled_statement(statement)?,
@@ -1261,6 +1323,140 @@ impl<'a> Builder<'a> {
         Ok(())
     }
 
+    /// `try`. A function with one has no typed copy: a guard failing inside the region
+    /// would continue in the generic copy, while a `throw` still went to the typed
+    /// copy's handler.
+    fn try_statement(&mut self, statement: &ast::TryStmt) -> Result<()> {
+        if let Mode::Typed { .. } = self.mode {
+            self.broken = true;
+        }
+        match (&statement.handler, &statement.finalizer) {
+            (Some(catch), None) => self.try_catch(&statement.block, catch),
+            (None, Some(finally)) => {
+                self.try_finally(|this| this.block_statements(&statement.block), finally)
+            }
+            (Some(catch), Some(finally)) => {
+                self.try_finally(|this| this.try_catch(&statement.block, catch), finally)
+            }
+            (None, None) => Err(self.error(statement, "try needs catch or finally")),
+        }
+    }
+
+    fn block_statements(&mut self, block: &ast::BlockStmt) -> Result<()> {
+        self.scopes.push(Scope::new());
+        let result = self.statements(&block.stmts);
+        self.scopes.pop();
+        result
+    }
+
+    fn try_catch(&mut self, block: &ast::BlockStmt, catch: &ast::CatchClause) -> Result<()> {
+        let handler = self.block();
+        let after = self.block();
+        self.emit(Op::TryEnter(handler));
+        self.tries.push(TryRegion { finally: None });
+        let result = self.block_statements(block);
+        self.tries.pop();
+        result?;
+        if self.reachable {
+            self.emit(Op::TryExit(1));
+            self.jump_if_reachable(after);
+        }
+        // The VM has already dropped this region when it jumps here.
+        let thrown = self.reg();
+        self.open_with(handler, vec![(thrown, Type::Value)]);
+        self.live.clear();
+        self.scopes.push(Scope::new());
+        let result = self.catch_body(catch, thrown);
+        self.scopes.pop();
+        result?;
+        self.jump_if_reachable(after);
+        self.completion = None;
+        self.open(after);
+        Ok(())
+    }
+
+    fn catch_body(&mut self, catch: &ast::CatchClause, thrown: Reg) -> Result<()> {
+        if let Some(param) = &catch.param {
+            let ast::Pat::Ident(binding) = param else {
+                return Err(self.error(param, "destructuring is unsupported"));
+            };
+            self.declare(&binding.id, None, true)?;
+            self.live.push((thrown, Type::Value));
+            let value = ExprValue {
+                reg: thrown,
+                ty: Type::Value,
+            };
+            self.store(binding.id.sym.as_str(), value, true);
+        }
+        self.statements(&catch.body.stmts)
+    }
+
+    /// `body` with `finally` after it on every path: falling off the end, a `throw`
+    /// (then thrown again), and each `return`, `break` and `continue` that leaves it.
+    fn try_finally(
+        &mut self,
+        body: impl FnOnce(&mut Self) -> Result<()>,
+        finally: &ast::BlockStmt,
+    ) -> Result<()> {
+        let handler = self.block();
+        let after = self.block();
+        self.emit(Op::TryEnter(handler));
+        self.tries.push(TryRegion {
+            finally: Some(finally.clone()),
+        });
+        let result = body(self);
+        self.tries.pop();
+        result?;
+        if self.reachable {
+            self.emit(Op::TryExit(1));
+            self.block_statements(finally)?;
+            self.jump_if_reachable(after);
+        }
+        let thrown = self.reg();
+        self.open_with(handler, vec![(thrown, Type::Value)]);
+        self.live.clear();
+        let slot = self.hidden_local(thrown);
+        self.block_statements(finally)?;
+        if self.reachable {
+            let value = self.emit(Op::LocalGet(slot));
+            self.seal(Terminator::Throw(value));
+        }
+        self.completion = None;
+        self.open(after);
+        Ok(())
+    }
+
+    /// Leaves the `try` regions above the first `keep`, innermost first, running each
+    /// one's `finally`. Stops early if a `finally` never completes.
+    fn leave_tries(&mut self, keep: usize) -> Result<()> {
+        let mut left = Vec::new();
+        let mut result = Ok(());
+        while self.tries.len() > keep && self.reachable {
+            let region = self.tries.pop().expect("a region above keep");
+            self.emit(Op::TryExit(1));
+            if let Some(finally) = &region.finally {
+                self.live.clear();
+                result = self.block_statements(finally);
+            }
+            left.push(region);
+            if result.is_err() {
+                break;
+            }
+        }
+        // The regions are still open on the paths that don't take this exit.
+        self.tries.extend(left.into_iter().rev());
+        result
+    }
+
+    /// A local no source name refers to, holding `value`.
+    fn hidden_local(&mut self, value: Reg) -> u32 {
+        let slot = self.locals;
+        self.locals += 1;
+        self.emit(Op::LocalDeclare(slot));
+        self.emit(Op::LocalInit(slot, value));
+        slot
+    }
+
     /// `label: statement`. On a loop or `switch` the labels go to it; on anything else
     /// they name a block that `break label` leaves.
     fn labeled_statement(&mut self, statement: &ast::LabeledStmt) -> Result<()> {
@@ -1283,6 +1479,7 @@ impl<'a> Builder<'a> {
             next: None,
             labels,
             breakable: false,
+            tries: self.tries.len(),
         });
         let result = self.scoped(body);
         self.loops.pop();
@@ -1301,6 +1498,7 @@ impl<'a> Builder<'a> {
             next: Some(next),
             labels,
             breakable: true,
+            tries: self.tries.len(),
         });
         let result = self.scoped(body);
         self.loops.pop();
@@ -1360,6 +1558,7 @@ impl<'a> Builder<'a> {
             next: None,
             labels,
             breakable: true,
+            tries: self.tries.len(),
         });
         for (i, case) in statement.cases.iter().enumerate() {
             self.open(bodies[i]);
@@ -1898,9 +2097,10 @@ impl<'a> Builder<'a> {
                     Ok(())
                 });
             }
-            ast::Expr::Fn(function) if function.ident.is_none() => {
-                return self.function_expr(&function.function);
-            }
+            ast::Expr::Fn(function) => match &function.ident {
+                None => return self.function_expr(&function.function),
+                Some(name) => return self.named_function_expr(name, &function.function),
+            },
             ast::Expr::Bin(binary)
                 if matches!(
                     binary.op,
@@ -2166,6 +2366,16 @@ impl Mentions {
             }
             ast::Stmt::Break(_) | ast::Stmt::Continue(_) => {}
             ast::Stmt::Labeled(statement) => self.stmt(&statement.body)?,
+            ast::Stmt::Throw(statement) => self.expr(&statement.arg)?,
+            ast::Stmt::Try(statement) => {
+                self.stmts(&statement.block.stmts)?;
+                if let Some(catch) = &statement.handler {
+                    self.stmts(&catch.body.stmts)?;
+                }
+                if let Some(finally) = &statement.finalizer {
+                    self.stmts(&finally.stmts)?;
+                }
+            }
             _ => return None,
         }
         Some(())

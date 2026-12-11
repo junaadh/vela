@@ -69,7 +69,8 @@ and without type evidence, on both interpreters (`cargo test` and
 | Labels | yes | On loops, `switch` and blocks; several labels on one statement. Added 2026-12-12. |
 | `switch` | yes | `===` matching, lazy in-order case tests, `default` anywhere, fallthrough, one scope for all cases. Bindings declared in a `switch` are never typed (TDZ). Added 2026-12-12. |
 | `return` | yes | |
-| `throw`, `try`/`catch`/`finally` | no | |
+| `throw` | yes | Any value. Unwinds through calls. Uncaught, the call fails with `RunError::Uncaught` holding the value. Added 2026-12-12. |
+| `try`/`catch`/`finally` | partial | `catch` with or without a parameter; `finally` runs on every way out and can override with its own `return` or `throw`. Only `throw`n values are catchable: errors the VM raises itself (TDZ, function coercion, limits) end the call. A function containing `try` has no typed copy. No `Error` objects (no objects yet). Added 2026-12-12. |
 | `with`, `debugger` | no | |
 
 ## Functions
@@ -78,7 +79,7 @@ and without type evidence, on both interpreters (`cargo test` and
 |---|---|---|
 | Function declarations, hoisted | yes | |
 | Function expressions (anonymous), arrow functions | yes | |
-| Named function expressions | no | |
+| Named function expressions | yes | The name is visible inside the body only, and may reuse an outer name. Added 2026-12-12. |
 | Closures over enclosing locals | yes | Captured locals live in cells. |
 | Calls with missing or extra arguments | yes | Missing are `undefined`, extra are dropped. |
 | Recursion | yes | Depth limited by `Limits::call_depth`. |

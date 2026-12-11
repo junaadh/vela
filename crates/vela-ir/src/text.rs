@@ -282,6 +282,8 @@ fn parse_op(mut parts: Parts<'_>) -> Result<Op, String> {
         "typed_get" => Op::TypedGet(number(required(&mut parts)?)?, ty(required(&mut parts)?)?),
         "typed_set" => Op::TypedSet(number(required(&mut parts)?)?, reg(required(&mut parts)?)?),
         "local_declare" => Op::LocalDeclare(number(required(&mut parts)?)?),
+        "try_enter" => Op::TryEnter(block_id(required(&mut parts)?)?),
+        "try_exit" => Op::TryExit(number(required(&mut parts)?)?),
         "local_get" => Op::LocalGet(number(required(&mut parts)?)?),
         "local_init" => Op::LocalInit(number(required(&mut parts)?)?, reg(required(&mut parts)?)?),
         "local_set" => Op::LocalSet(number(required(&mut parts)?)?, reg(required(&mut parts)?)?),
@@ -366,6 +368,11 @@ fn parse_terminator(command: &str, mut parts: Parts<'_>) -> Result<Terminator, S
             let register = reg(required(&mut parts)?)?;
             end(parts)?;
             Ok(Terminator::Return(register))
+        }
+        "throw" => {
+            let register = reg(required(&mut parts)?)?;
+            end(parts)?;
+            Ok(Terminator::Throw(register))
         }
         "jump" => Ok(Terminator::Jump(target(parts.as_slice())?)),
         "branch" => {
@@ -474,6 +481,8 @@ fn write_op(out: &mut String, op: &Op) {
                 }
                 Op::TypedSet(slot, reg) => write!(out, "typed_set {slot} %{}", reg.0).unwrap(),
                 Op::LocalDeclare(slot) => write!(out, "local_declare {slot}").unwrap(),
+                Op::TryEnter(handler) => write!(out, "try_enter ^{}", handler.0).unwrap(),
+                Op::TryExit(count) => write!(out, "try_exit {count}").unwrap(),
                 Op::LocalGet(slot) => write!(out, "local_get {slot}").unwrap(),
                 Op::LocalInit(slot, reg) => write!(out, "local_init {slot} %{}", reg.0).unwrap(),
                 Op::LocalSet(slot, reg) => write!(out, "local_set {slot} %{}", reg.0).unwrap(),
@@ -557,6 +566,7 @@ pub fn print(module: &Module) -> String {
             out.push_str("    ");
             match &block.terminator {
                 Terminator::Return(reg) => write!(out, "return %{}", reg.0).unwrap(),
+                Terminator::Throw(reg) => write!(out, "throw %{}", reg.0).unwrap(),
                 Terminator::Jump(target) => {
                     out.push_str("jump");
                     write_target(&mut out, target);

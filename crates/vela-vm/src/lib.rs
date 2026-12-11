@@ -140,6 +140,8 @@ pub enum RunError {
     StepLimit,
     InvalidOperation(&'static str),
     CallLimit,
+    /// A `throw` no `try` caught.
+    Uncaught(Value),
 }
 
 impl fmt::Display for RunError {
@@ -163,6 +165,11 @@ impl fmt::Display for RunError {
             Self::InvalidOperation(message) => f.write_str(message),
             Self::StepLimit => write!(f, "execution step limit exceeded"),
             Self::CallLimit => write!(f, "call depth limit exceeded"),
+            Self::Uncaught(value) => write!(
+                f,
+                "uncaught exception: {}",
+                String::from_utf16_lossy(&value.to_utf16())
+            ),
         }
     }
 }
@@ -245,11 +252,25 @@ struct Frame {
     dst: u32,
 }
 
+/// An active `try` region: where a `throw` resumes, and the frame it unwinds to.
+#[derive(Clone, Copy)]
+struct Catch {
+    /// `frames.len()` when the region was entered; deeper frames are dropped.
+    frames: u32,
+    base: u32,
+    top: u32,
+    pc: u32,
+    /// The frame slot that receives the thrown value.
+    slot: u16,
+}
+
 /// Reusable execution state.
 #[derive(Default)]
 pub struct Vm {
     regs: Vec<Val>,
     frames: Vec<Frame>,
+    /// Active `try` regions, innermost last, across all frames.
+    handlers: Vec<Catch>,
     heap: Heap,
     links: Vec<Option<u32>>,
     host_args: Vec<Val>,
@@ -327,6 +348,7 @@ impl Vm {
             ));
         }
         self.heap.clear();
+        self.handlers.clear();
         self.frames.clear();
         self.links.clear();
         self.links.extend(
@@ -869,6 +891,29 @@ impl Vm {
                         here,
                         if matched { on_match } else { on_other }.into()
                     ));
+                }
+                Insn::TryEnter { slot, target } => self.handlers.push(Catch {
+                    frames: self.frames.len() as u32,
+                    base: base as u32,
+                    top: top as u32,
+                    pc: target,
+                    slot,
+                }),
+                Insn::TryExit { count } => {
+                    let keep = self.handlers.len().saturating_sub(usize::from(count));
+                    self.handlers.truncate(keep);
+                }
+                Insn::Throw { src } => {
+                    let value = r!(src);
+                    let Some(handler) = self.handlers.pop() else {
+                        return Err(RunError::Uncaught(self.export(program, value)));
+                    };
+                    // Unwind to the frame that entered the `try`.
+                    self.frames.truncate(handler.frames as usize);
+                    base = handler.base as usize;
+                    top = handler.top as usize;
+                    r!(handler.slot) = value;
+                    pc = handler.pc as usize;
                 }
                 Insn::Return { src } => {
                     let value = r!(src);

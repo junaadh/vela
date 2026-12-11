@@ -203,6 +203,12 @@ impl Line<'_> {
             }
 
             // control flow
+            TryEnter { slot, target } => {
+                let target = self.at_pc(target as usize);
+                op("try", format!("r{slot}, {target}"))
+            }
+            TryExit { count } => op("try.exit", format!("{count}")),
+            Throw { src } => op("throw", self.r(u32::from(src))),
             Jump { target } => {
                 let target = self.at_pc(target as usize);
                 op("jump", target)

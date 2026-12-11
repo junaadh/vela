@@ -1,8 +1,9 @@
 //! Operators and statements beyond the first subset: comparisons, equality, `%`,
 //! `&&`/`||`/`??`, `?:`, `typeof`, `!`, updates, compound assignment, `for`,
 //! `do...while`, `switch`, `break` and `continue` with labels, the comma operator,
-//! template literals, `**` and the bitwise operators, logical assignment, and default
-//! parameters. Expected values come from Node. docs/language.md lists what is supported and what isn't.
+//! template literals, `**` and the bitwise operators, logical assignment, default
+//! parameters, `throw`/`try`/`catch`/`finally`, and named function expressions.
+//! Expected values come from Node. docs/language.md lists what is supported and what isn't.
 
 use std::path::Path;
 use vela::{Options, Rt, Value};
@@ -601,4 +602,104 @@ fn typed_bitwise_loops_do_not_fall_back() {
     );
     assert_eq!(result.unwrap(), Value::Number(2799.0));
     assert_eq!(rt.stats().guard_failures, 0);
+}
+
+/// `throw` unwinds through calls and closures to the innermost `try`; rethrowing; `catch` without a parameter; a closure capturing the caught value.
+#[test]
+fn throw_and_catch_unwind_calls() {
+    agree(
+        r#"
+        function deep(n) { if (n == 0) { throw "bottom"; } return deep(n - 1) + 1; }
+        function run() {
+          let s = "";
+          try { s += "a"; throw 1; s += "never"; } catch (e) { s += "c" + e; }
+          try { deep(5); } catch (e) { s += "|" + e; }
+          try { try { throw "inner"; } catch (e) { s += "|" + e; throw e + "!"; } } catch (e) { s += "|" + e; }
+          try { throw null; } catch { s += "|noparam"; }
+          const f = () => { throw "from closure"; };
+          try { f(); } catch (err) { const g = () => err; s += "|" + g(); }
+          try { s += "|ok"; } catch (e) { s += "never"; }
+          return s;
+        }
+        run();
+    "#,
+        "ac1|bottom|inner|inner!|noparam|from closure|ok",
+    );
+}
+
+/// `finally` after normal completion, `throw`, `return`, `break` and `continue`; a `return` in `finally` overrides; the returned value is computed before `finally` runs.
+#[test]
+fn finally_runs_on_every_way_out() {
+    agree(
+        r#"
+        function run() {
+          let log = "";
+          function a() { try { log += "t"; return "r1"; } finally { log += "f"; } }
+          function b() { try { throw "x"; } catch (e) { log += "c"; return "r2"; } finally { log += "F"; } }
+          function c() { try { return "lost"; } finally { return "override"; } }
+          function d() { try { throw "lost"; } finally { return "swallowed"; } }
+          function e() { let v = 1; try { return v; } finally { v = 2; log += v; } }
+          function g() { for (let i = 0; i < 3; i++) { try { if (i == 1) continue; if (i == 2) break; log += "i" + i; } finally { log += "e" + i; } } return "g"; }
+          function h() { try { try { throw "deep"; } finally { log += "1"; } } catch (x) { log += "2" + x; } finally { log += "3"; } return "h"; }
+          function k() { try { try { return "k"; } finally { log += "<"; } } finally { log += ">"; } }
+          const r = a() + b() + c() + d() + e() + g() + h() + k();
+          return r + "|" + log;
+        }
+        run();
+    "#,
+        "r1r2overrideswallowed1ghk|tfcF2i0e0e1e212deep3<>",
+    );
+}
+
+/// Thousands of entered and left regions, returns from inside `try`, and labeled `break` through two `finally`s: later throws still reach the right handler.
+#[test]
+fn try_in_loops_keeps_handlers_balanced() {
+    agree(
+        r#"
+        function f(i) { try { if (i % 2 == 0) { return i; } throw i; } catch (e) { return -e; } }
+        function run(n: number) {
+          let total = 0;
+          for (let i = 0; i < n; i++) { total += f(i); }
+          let caught = 0;
+          for (let i = 0; i < n; i++) { try { if (i % 3 == 0) throw i; } catch (e) { caught++; } }
+          let s = "";
+          outer: for (let i = 0; i < 3; i++) {
+            try {
+              switch (i) { case 1: try { break outer; } finally { s += "fin"; } default: s += i; }
+            } finally { s += "/"; }
+          }
+          try { throw "after loops"; } catch (e) { s += e; }
+          return total + "," + caught + "," + s;
+        }
+        run(1000);
+    "#,
+        "-500,334,0/fin/after loops",
+    );
+}
+
+/// The name is bound inside the body only and may reuse an outer name.
+#[test]
+fn named_function_expressions_see_their_own_name() {
+    agree(
+        r#"
+        function run() {
+          const fact = function fact(n) { return n <= 1 ? 1 : n * fact(n - 1); };
+          const fib = function f(n) { return n < 2 ? n : f(n - 1) + f(n - 2); };
+          let outer = "outer";
+          const g = function outer() { return typeof outer; };
+          const counter = function c(n) { return n == 0 ? "done" : c(n - 1); };
+          return fact(10) + "," + fib(15) + "," + g() + "," + outer + "," + counter(3);
+        }
+        run();
+    "#,
+        "3628800,610,function,outer,done",
+    );
+}
+
+#[test]
+fn an_uncaught_throw_fails_the_call() {
+    for typed in [false, true] {
+        let error = run("function f() { throw \"boom \" + 42; } f();", typed).unwrap_err();
+        assert!(error.contains("uncaught exception: boom 42"), "{error}");
+    }
 }

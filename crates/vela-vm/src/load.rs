@@ -104,6 +104,12 @@ pub(crate) enum Insn {
     /// falling through to the next on a match.
     GuardOne { ty: Type, val: u16, on_match: i16, on_other: i16 },
     Return { src: u16 },
+    /// Pushes a `try` handler: a `throw` until the matching `TryExit` stores the value in
+    /// `slot` of this frame and continues at pc `target`.
+    TryEnter { slot: u16, target: u32 },
+    /// Pops `count` `try` handlers.
+    TryExit { count: u16 },
+    Throw { src: u16 },
 }
 
 impl Insn {
@@ -200,7 +206,10 @@ impl Insn {
             | JumpIfNotLess { .. }
             | JumpIfNotLessNum { .. }
             | GuardOne { .. }
-            | Return { .. } => None,
+            | Return { .. }
+            | TryEnter { .. }
+            | TryExit { .. }
+            | Throw { .. } => None,
         }
     }
 }
@@ -271,6 +280,8 @@ pub(crate) fn lower(module: &Module) -> Result<Lowered, RunError> {
 #[derive(Clone, Copy)]
 enum Field {
     Jump,
+    /// `TryEnter`'s handler.
+    Catch,
     True,
     False,
 }
@@ -318,7 +329,7 @@ impl<'a> FunctionLowering<'a> {
                 operands(&instruction.op).iter().for_each(&mut count);
             }
             match &block.terminator {
-                Terminator::Return(reg) => count(reg),
+                Terminator::Return(reg) | Terminator::Throw(reg) => count(reg),
                 Terminator::Jump(target) => target.args.iter().for_each(&mut count),
                 Terminator::Branch {
                     condition,
@@ -485,6 +496,10 @@ impl<'a> FunctionLowering<'a> {
             Terminator::Return(reg) => {
                 let src = self.slot(*reg);
                 self.emit(Insn::Return { src });
+            }
+            Terminator::Throw(reg) => {
+                let src = self.slot(*reg);
+                self.emit(Insn::Throw { src });
             }
             Terminator::Jump(target) => {
                 let dest = self.block_index[&target.block];
@@ -686,6 +701,18 @@ impl<'a> FunctionLowering<'a> {
                 b: r(b),
             },
             Op::JsNeg(src) => Insn::Neg { dst, src: r(src) },
+            Op::TryEnter(handler) => {
+                let index = self.block_index[handler];
+                let (param, _) = self.function.blocks[index].params[0];
+                let slot = self.slot(param);
+                let pc = self.emit(Insn::TryEnter { slot, target: 0 });
+                self.fixups.push((pc, Field::Catch, index));
+                return Ok(());
+            }
+            Op::TryExit(count) => Insn::TryExit {
+                count: u16::try_from(*count)
+                    .map_err(|_| RunError::InvalidOperation("too many nested try regions"))?,
+            },
             Op::LocalDeclare(slot) => {
                 // Locals come first in the frame, so they fit too.
                 let slot = *slot as u16;
@@ -850,7 +877,7 @@ fn patch(insn: &mut Insn, pc: usize, field: Field, target: usize) -> Result<(), 
             .map_err(|_| RunError::InvalidOperation("function too large for a branch offset"))
     };
     match (insn, field) {
-        (Insn::Jump { target: to }, Field::Jump) => {
+        (Insn::TryEnter { target: to, .. }, Field::Catch) | (Insn::Jump { target: to }, Field::Jump) => {
             *to = u32::try_from(target)
                 .map_err(|_| RunError::InvalidOperation("program too large for a jump target"))?
         }
@@ -905,7 +932,9 @@ fn operands(op: &Op) -> Vec<Reg> {
         | Op::LocalDeclare(_)
         | Op::LocalGet(_)
         | Op::TypedGet(..)
-        | Op::Closure { .. } => vec![],
+        | Op::Closure { .. }
+        | Op::TryEnter(_)
+        | Op::TryExit(_) => vec![],
     }
 }
 
@@ -1065,7 +1094,7 @@ fn plan(function: &Function, uses: &HashMap<Reg, u32>, params: &HashSet<Reg>) ->
 
 fn targets(terminator: &Terminator) -> Vec<&Target> {
     match terminator {
-        Terminator::Return(_) => vec![],
+        Terminator::Return(_) | Terminator::Throw(_) => vec![],
         Terminator::Jump(target) => vec![target],
         Terminator::Branch {
             on_true, on_false, ..
@@ -1119,7 +1148,7 @@ fn foldable(op: &Op) -> bool {
 /// terminator counts as one past the last instruction.
 fn last_use(block: &Block, def: usize, reg: Reg) -> usize {
     let terminator = match &block.terminator {
-        Terminator::Return(r) => *r == reg,
+        Terminator::Return(r) | Terminator::Throw(r) => *r == reg,
         Terminator::Jump(target) => target.args.contains(&reg),
         Terminator::Branch {
             condition,

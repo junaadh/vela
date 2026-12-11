@@ -170,6 +170,12 @@ pub enum Op {
     JsNumeric(NumericOp, Reg, Reg),
     /// `~`.
     JsBitNot(Reg),
+    /// Starts a `try` region: until the matching `TryExit`, a `throw` here or in any
+    /// function called from here jumps to `handler`, whose one parameter (a `value`)
+    /// receives the thrown value. Handlers nest, innermost first.
+    TryEnter(BlockId),
+    /// Ends the innermost `count` `try` regions.
+    TryExit(u32),
     LocalDeclare(u32),
     LocalInit(u32, Reg),
     LocalSet(u32, Reg),
@@ -207,6 +213,8 @@ pub struct Target {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Terminator {
     Return(Reg),
+    /// Throws to the innermost `try` region, unwinding calls; with none, the call fails.
+    Throw(Reg),
     Jump(Target),
     Branch {
         condition: Reg,
@@ -394,6 +402,23 @@ fn verify_function(function: &Function, names: &HashMap<&str, u32>, errors: &mut
                     Op::Not(src) => (vec![*src], Some(Type::Value), Type::Boolean),
                     Op::TypeOf(src) => (vec![*src], Some(Type::Value), Type::String),
                     Op::JsBitNot(src) => (vec![*src], Some(Type::Value), Type::Number),
+                    Op::TryEnter(handler) => {
+                        let takes_one_value = blocks.get(handler).is_some_and(|block| {
+                            matches!(block.params.as_slice(), [(_, Type::Value)])
+                        });
+                        if !takes_one_value {
+                            errors.push(error(
+                                function,
+                                at,
+                                format!(
+                                    "try handler block {} must exist and take one value",
+                                    handler.0
+                                ),
+                            ));
+                        }
+                        (vec![], None, Type::Value)
+                    }
+                    Op::TryExit(_) => (vec![], None, Type::Value),
                     Op::JsNumeric(_, a, b) => (vec![*a, *b], Some(Type::Value), Type::Number),
                     Op::JsLessEq(a, b) | Op::StrictEq(a, b) | Op::LooseEq(a, b) => {
                         (vec![*a, *b], Some(Type::Value), Type::Boolean)
@@ -477,7 +502,7 @@ fn verify_function(function: &Function, names: &HashMap<&str, u32>, errors: &mut
         }
 
         match &block.terminator {
-            Terminator::Return(reg) => {
+            Terminator::Return(reg) | Terminator::Throw(reg) => {
                 check_reg(function, at, &regs, *reg, Some(Type::Value), errors);
             }
             Terminator::Jump(target) => {
