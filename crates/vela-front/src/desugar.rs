@@ -15,7 +15,8 @@
 //! Array patterns read elements by index, as `for...of` does: for strings that gives
 //! code units, not code points. A rest element copies the value into an array first.
 //!
-//! TypeScript `enum`s are rewritten here too: `enum E { A, B = 5 }` becomes
+//! `for (k in o)` becomes `for (k of %for_in_keys(o))`. TypeScript `enum`s are rewritten
+//! here too: `enum E { A, B = 5 }` becomes
 //! `const E = { A: 0, "0": "A", B: 5, "5": "B" }`, its members evaluated at compile time.
 
 use swc_common::{DUMMY_SP, Span, Spanned, SyntaxContext};
@@ -302,6 +303,23 @@ impl Desugar {
 
 impl VisitMut for Desugar {
     fn visit_mut_stmt(&mut self, statement: &mut ast::Stmt) {
+        // `for (k in o)` is `for (k of %for_in_keys(o))`: own enumerable keys, which is
+        // every key JavaScript would visit (class methods are not enumerable there).
+        if let ast::Stmt::ForIn(each) = statement {
+            let each = std::mem::replace(each, ast::ForInStmt {
+                span: DUMMY_SP,
+                left: ast::ForHead::Pat(Box::new(binding("%unused"))),
+                right: ident("%unused"),
+                body: Box::new(ast::Stmt::Empty(ast::EmptyStmt { span: DUMMY_SP })),
+            });
+            *statement = ast::Stmt::ForOf(ast::ForOfStmt {
+                span: each.span,
+                is_await: false,
+                left: each.left,
+                right: call("%for_in_keys", [each.right]),
+                body: each.body,
+            });
+        }
         statement.visit_mut_children_with(self);
         if let ast::Stmt::Decl(ast::Decl::TsEnum(declaration)) = statement {
             *statement = if declaration.declare {

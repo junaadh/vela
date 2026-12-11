@@ -3122,6 +3122,14 @@ impl<'a> Builder<'a> {
                 let value = self.expr(&args[0].expr)?.reg;
                 Ok(self.value(Op::IterLen(value), Type::Number))
             }
+            "%for_in_keys" => {
+                let value = self.expr(&args[0].expr)?.reg;
+                let op = Op::Native {
+                    name: "forInKeys".into(),
+                    args: vec![value],
+                };
+                Ok(self.value(op, Type::Value))
+            }
             "%rest" => {
                 let src = self.expr(&args[0].expr)?.reg;
                 let excluded = args[1..]
@@ -3218,6 +3226,30 @@ impl<'a> Builder<'a> {
             Place::Prop(object, name) => self.value(Op::GetProp(*object, name.clone()), Type::Value),
             Place::Index(object, key) => self.value(Op::GetIndex(*object, *key), Type::Value),
         })
+    }
+
+    /// `delete o.x`, `delete o[k]`: `true`, or a `TypeError` for what cannot be deleted.
+    /// Deleting anything but a property is `true` and does nothing but evaluate it.
+    fn delete(&mut self, unary: &ast::UnaryExpr) -> Result<ExprValue> {
+        let target = unary.arg.unwrap_parens();
+        let ast::Expr::Member(member) = target else {
+            if let ast::Expr::Ident(name) = target {
+                return Err(self.error(name, "deleting a variable is not allowed in strict mode"));
+            }
+            self.expr(target)?;
+            return Ok(self.value(Op::ConstBoolean(true), Type::Boolean));
+        };
+        let object = self.expr(&member.obj)?.reg;
+        let key = match self.place_on(object, &member.prop)? {
+            Place::Prop(_, name) => self.emit(Op::ConstString(name)),
+            Place::Index(_, key) => key,
+            Place::Local(_) => unreachable!("a member is never a local"),
+        };
+        let op = Op::Native {
+            name: "deleteProperty".into(),
+            args: vec![object, key],
+        };
+        Ok(self.value(op, Type::Boolean))
     }
 
     /// `a?.b`, `a?.[k]`, `f?.(x)` and the chains they start: when the value before a `?.`
@@ -3453,6 +3485,9 @@ impl<'a> Builder<'a> {
             ast::Expr::Paren(value) => return self.expr(&value.expr),
             ast::Expr::TsAs(value) => return self.expr(&value.expr),
             ast::Expr::TsNonNull(value) => return self.expr(&value.expr),
+            ast::Expr::Unary(unary) if unary.op == ast::UnaryOp::Delete => {
+                return self.delete(unary);
+            }
             ast::Expr::Unary(unary) => {
                 let value = self.expr(&unary.arg)?;
                 let number = value.ty == Type::Number;

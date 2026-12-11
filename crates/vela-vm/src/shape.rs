@@ -113,6 +113,11 @@ impl Shapes {
         self.shapes.len()
     }
 
+    /// The empty structure `shape` descends from.
+    pub(crate) fn root_of(&self, shape: u32) -> u32 {
+        self.shapes.get(shape as usize).map_or(ROOT, |s| s.root)
+    }
+
     /// The number of properties in `shape`.
     #[inline]
     pub(crate) fn len(&self, shape: u32) -> u32 {

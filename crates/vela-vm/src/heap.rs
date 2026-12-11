@@ -1150,6 +1150,65 @@ impl Heap {
         self.set(pool, target, atom, value).map(drop)
     }
 
+    /// `delete target[key]`. An object moves to the structure it would have had without
+    /// the property, so caches keyed by structure stay right; its later slots shift down.
+    /// An array element becomes `undefined` (arrays have no holes). A property that
+    /// cannot be deleted (`length`, a string's characters) is a `TypeError`, as in strict
+    /// mode.
+    pub(crate) fn delete(&mut self, pool: Pool<'_>, target: Val, key: Val) -> Result<(), RunError> {
+        let undeletable = || RunError::InvalidOperation("cannot delete this property");
+        match target.unpack() {
+            V::Object(index) => {
+                let atom = self.key(pool, key)?;
+                let mut rec = self.object(index)?;
+                if self.shapes.slot(rec.shape, atom).is_none() {
+                    return Ok(());
+                }
+                let names = self.shapes.names(rec.shape);
+                let mut shape = self.shapes.root_of(rec.shape);
+                let mut kept = 0;
+                for (slot, &name) in names.iter().enumerate() {
+                    if name == atom {
+                        continue;
+                    }
+                    shape = self.shapes.add(shape, name);
+                    let value = self.slots.data[rec.start as usize + slot];
+                    self.slots.data[(rec.start + kept) as usize] = value;
+                    kept += 1;
+                }
+                // Nothing may keep the last value alive.
+                self.slots.data[(rec.start + kept) as usize] = Val::UNDEFINED;
+                rec.shape = shape;
+                self.objects.items[index as usize] = rec;
+                Ok(())
+            }
+            V::Array(index) => {
+                if let Some(i) = array_index(key) {
+                    if i < self.array(index)?.len {
+                        self.set_element(index, i, Val::UNDEFINED)?;
+                    }
+                    return Ok(());
+                }
+                if self.key(pool, key)? == LENGTH {
+                    return Err(undeletable());
+                }
+                Ok(())
+            }
+            V::Str(s) => {
+                let length = units(pool, self, s).len() as u32;
+                match array_index(key) {
+                    Some(i) if i < length => Err(undeletable()),
+                    _ if self.key(pool, key)? == LENGTH => Err(undeletable()),
+                    _ => Ok(()),
+                }
+            }
+            V::Undefined | V::Null => Err(RunError::InvalidOperation(
+                "cannot convert undefined or null to object",
+            )),
+            _ => Ok(()),
+        }
+    }
+
     /// `s[i]`: a one-unit string, or `undefined` past the end.
     fn char_at(&mut self, pool: Pool<'_>, s: S, i: u32) -> Result<Val, RunError> {
         match units(pool, self, s).get(i as usize) {

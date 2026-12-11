@@ -42,7 +42,7 @@ collection at every safe point, on both interpreters (`cargo test` and
 | `~`, `&`, `\|`, `^`, `<<`, `>>`, `>>>` | yes | ToInt32/ToUint32, shift counts mod 32. Added 2026-12-12. |
 | `in` | yes | Own and inherited properties; on arrays, indices below the length and `length`. A non-object on the right is a runtime error. Added 2026-12-12. |
 | `instanceof` | yes | Against classes: whether `C.prototype` is on the left side's prototype chain. A right side that is not a class is a runtime error (`right side of instanceof is not a class`); plain functions are not constructors. Added 2026-12-12. |
-| `delete` | no | |
+| `delete` | yes | `delete o.x`, `delete o[k]`: removes an own property (`true`, also when there was none). On an array, an element becomes `undefined` (no holes); `length` and a string's characters cannot be deleted (`TypeError`, as in strict mode). `delete x` on a variable is a compile error, as in strict mode. Added 2026-12-12. |
 | `<` | yes | |
 | `>`, `<=`, `>=` | yes | `<=` is false on NaN, not `!(b < a)`. Added 2026-12-12. |
 | `==`, `!=`, `===`, `!==` | yes | Added 2026-12-12. |
@@ -76,7 +76,7 @@ collection at every safe point, on both interpreters (`cargo test` and
 | `do...while` | yes | Added 2026-12-12. |
 | `for (init; test; update)` | yes | A `let` in the head is a new binding per iteration, as closures observe. Added 2026-12-12. |
 | `for...of` | partial | Over arrays and strings (by UTF-16 code unit, not code point). The length is read on every iteration, so elements pushed during the loop are visited. `let`/`const` are a fresh binding per iteration; `var` and an existing variable work too. Anything else is a runtime error (`value is not iterable`): no iterator protocol, no `Map`/`Set`. Destructuring heads work. Added 2026-12-12. |
-| `for...in` | no | |
+| `for...in` | yes | Over own keys in insertion order: an object's properties, an array's or string's indices (as strings); nothing for `null`, `undefined` and other primitives. JavaScript also visits inherited enumerable properties, but class methods are not enumerable, so the two agree for every object Vela can make. Integer-like keys keep insertion order (JavaScript sorts them first). Rewritten into `for...of` over the key list, taken once at the start. Added 2026-12-12. |
 | `break`, `continue` | yes | Added 2026-12-12. |
 | Labels | yes | On loops, `switch` and blocks; several labels on one statement. Added 2026-12-12. |
 | `switch` | yes | `===` matching, lazy in-order case tests, `default` anywhere, fallthrough, one scope for all cases. Bindings declared in a `switch` are never typed (TDZ). Added 2026-12-12. |

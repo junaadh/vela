@@ -393,6 +393,7 @@ fn catchable(error: &RunError) -> Option<ErrorKind> {
             | "cannot read properties of undefined or null"
             | "cannot set properties of undefined or null"
             | "cannot convert undefined or null to object"
+            | "cannot delete this property"
             | "cannot create a property on a primitive"
             | "function coercion is outside the prototype"
             | "named properties on arrays are unsupported"

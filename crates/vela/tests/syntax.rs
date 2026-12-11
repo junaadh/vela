@@ -87,3 +87,31 @@ fn enum_errors() {
     );
     fails("export enum E { A }", "exported enums are unsupported");
 }
+
+#[test]
+fn for_in() {
+    agree(
+        "class P { constructor() { this.a = 1; this.b = 2; } m() {} } function run() { const out = []; const o = { x: 1, y: \"two\", z: [3] }; for (const k in o) { out.push(k + \"=\" + o[k]); } for (let i in [7, 8, 9]) { out.push(typeof i + i); } for (const k in new P()) { out.push(k); } for (const k in null) { out.push(\"never\"); } for (const k in undefined) { out.push(\"never\"); } for (const k in 5) { out.push(\"never\"); } for (const c in \"hi\") { out.push(c); } let last; for (last in { p: 1, q: 2 }) {} out.push(last); var v; for (v in { r: 1 }) { break; } out.push(v); const fs = []; for (const k in { s: 1, t: 2 }) { fs.push(() => k); } out.push(fs.map((f) => f()).join(\"\")); for (const [first] in { uv: 1 }) { out.push(first); } return out.join(\",\"); }",
+        "x=1,y=two,z=3,string0,string1,string2,a,b,0,1,q,r,st,u",
+    );
+}
+
+#[test]
+fn delete() {
+    agree(
+        "class P { constructor() { this.a = 1; this.b = 2; this.c = 3; } } function run() { const out = []; const o = { x: 1, y: 2, z: 3 }; out.push(delete o.y, Object.keys(o).join(), o.y, \"y\" in o, o.z); o.y = 9; out.push(Object.keys(o).join()); const k = \"x\"; delete o[k]; out.push(JSON_like(o)); const p = new P(); const q = new P(); delete p.b; out.push(Object.keys(p).join(), p.c, q.b, delete p.missing); const read = (v) => v.c; for (let i = 0; i < 3; i++) { out.push(read(i % 2 ? p : q)); } const arr = [1, 2, 3]; delete arr[1]; out.push(arr.length, String(arr[1])); let err = \"\"; try { delete arr.length; } catch (e) { err = e.name; } out.push(err); try { delete null.x; } catch (e) { out.push(e.name); } out.push(delete 5); return out.join(\",\"); } function JSON_like(o) { return Object.keys(o).map((k) => k + \":\" + o[k]).join(\";\"); }",
+        "true,x,z,,false,3,x,z,y,z:3;y:9,a,c,3,2,true,3,3,3,3,undefined,TypeError,TypeError,true",
+    );
+}
+
+#[test]
+fn delete_errors() {
+    fails(
+        "let x = 1; delete x;",
+        "deleting a variable is not allowed in strict mode",
+    );
+    fails(
+        "\"abc\".length; delete \"abc\"[0];",
+        "cannot delete this property",
+    );
+}

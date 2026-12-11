@@ -121,3 +121,11 @@ fn objects_convert_through_value_of_and_to_string() {
         "TypeError: Cannot convert object to primitive value",
     );
 }
+
+#[test]
+fn conversions_without_arguments() {
+    agree(
+        "function run() { return [String(), String(undefined), String(null), Number(), Number(undefined), Boolean(), Boolean(undefined)].join(); }",
+        ",undefined,null,0,NaN,false,false",
+    );
+}

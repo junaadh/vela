@@ -213,8 +213,9 @@ class Boolean {
 }
 
 class Number {
-  constructor(value) {
-    return value === undefined ? 0 : toNumber(value);
+  // `Number()` is 0, `Number(undefined)` is NaN.
+  constructor(...values) {
+    return values.length === 0 ? 0 : toNumber(values[0]);
   }
   static isNaN(value) {
     return typeof value === "number" && value !== value;
@@ -319,8 +320,9 @@ const Math = {
 };
 
 class String {
-  constructor(value) {
-    return value === undefined ? "" : __vela_native("toString", toPrimitive(value, true));
+  // `String()` is "", `String(undefined)` is "undefined".
+  constructor(...values) {
+    return values.length === 0 ? "" : __vela_native("toString", toPrimitive(values[0], true));
   }
   static fromCharCode(...codes) {
     let out = "";
