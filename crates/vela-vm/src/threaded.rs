@@ -1015,6 +1015,45 @@ handlers! {
         next!(pc + 1)
     }
 
+    InitGlobal { src, cell } => fn op_init_global(code, pc, cx) {
+        check!(src);
+        let value = r!(src);
+        let Some(entry) = heap!().cells.get_mut(cell as usize) else {
+            fail!(RunError::InvalidOperation("global out of range"))
+        };
+        if !matches!(*entry, Val::Uninit) {
+            fail!(RunError::InvalidOperation("invalid initialization or assignment to a global"))
+        }
+        *entry = value;
+        next!(pc + 1)
+    }
+
+    SetGlobal { src, cell } => fn op_set_global(code, pc, cx) {
+        check!(src);
+        let value = r!(src);
+        let Some(entry) = heap!().cells.get_mut(cell as usize) else {
+            fail!(RunError::InvalidOperation("global out of range"))
+        };
+        if matches!(*entry, Val::Uninit) {
+            fail!(RunError::InvalidOperation("invalid initialization or assignment to a global"))
+        }
+        *entry = value;
+        next!(pc + 1)
+    }
+
+    GetGlobal { dst, cell } => fn op_get_global(code, pc, cx) {
+        check!(dst);
+        let Some(entry) = heap!().cells.get(cell as usize) else {
+            fail!(RunError::InvalidOperation("global out of range"))
+        };
+        if matches!(*entry, Val::Uninit) {
+            fail!(RunError::InvalidOperation("global read before initialization"));
+        }
+        let value = *entry;
+        w!(dst, value);
+        next!(pc + 1)
+    }
+
     GetCell { dst, slot } => fn op_get_cell(code, pc, cx) {
         check!(dst, slot);
         let entry = cell_mut!(slot);

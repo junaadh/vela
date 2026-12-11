@@ -86,6 +86,10 @@ pub(crate) enum Insn {
     InitCell { slot: u16, src: u16 },
     SetCell { slot: u16, src: u16 },
     GetCell { dst: u16, slot: u16 },
+    /// Module globals are the first `Program::globals` cells of the heap.
+    InitGlobal { src: u16, cell: u32 },
+    SetGlobal { src: u16, cell: u32 },
+    GetGlobal { dst: u16, cell: u32 },
     /// `caps`: `[func, len, slots...]`, each slot holding a cell the closure captures.
     Closure { dst: u16, caps: u32 },
     /// `args`: `[func, len, slots...]`.
@@ -192,6 +196,7 @@ impl Insn {
             | BitNot { dst, .. }
             | GetLocal { dst, .. }
             | GetCell { dst, .. }
+            | GetGlobal { dst, .. }
             | Closure { dst, .. }
             | Call { dst, .. }
             | CallValue { dst, .. }
@@ -201,6 +206,8 @@ impl Insn {
             }
             InitCell { .. }
             | SetCell { .. }
+            | InitGlobal { .. }
+            | SetGlobal { .. }
             | Jump { .. }
             | Branch { .. }
             | JumpIfNotLess { .. }
@@ -239,6 +246,8 @@ pub(crate) struct Lowered {
     /// `TYPE_NAMES` in the pool, for `Insn::TypeOf`.
     pub type_names: [Str; 6],
     pub imports: Vec<(String, String)>,
+    /// How many module globals the code uses.
+    pub globals: u32,
 }
 
 pub(crate) fn lower(module: &Module) -> Result<Lowered, RunError> {
@@ -258,6 +267,7 @@ pub(crate) fn lower(module: &Module) -> Result<Lowered, RunError> {
         pool: Vec::new(),
         type_names: [Str { start: 0, len: 0 }; 6],
         imports: Vec::new(),
+        globals: 0,
     };
     for (slot, name) in out.type_names.iter_mut().zip(TYPE_NAMES) {
         *slot = Str {
@@ -571,6 +581,11 @@ impl<'a> FunctionLowering<'a> {
     }
 
     fn instruction(&mut self, instruction: &Instruction) -> Result<(), RunError> {
+        if let Op::GlobalGet(cell) | Op::GlobalInit(cell, _) | Op::GlobalSet(cell, _) =
+            instruction.op
+        {
+            self.out.globals = self.out.globals.max(cell + 1);
+        }
         let dst = self.slot(instruction.dst);
         let used = self.uses.contains_key(&instruction.dst);
         let r = |reg: &Reg| self.slots[reg] as u16;
@@ -740,6 +755,14 @@ impl<'a> FunctionLowering<'a> {
                 }
                 return Ok(());
             }
+            Op::GlobalGet(cell) => Insn::GetGlobal { dst, cell: *cell },
+            Op::GlobalInit(cell, src) | Op::GlobalSet(cell, src) => {
+                let src = r(src);
+                match instruction.op {
+                    Op::GlobalInit(..) => Insn::InitGlobal { src, cell: *cell },
+                    _ => Insn::SetGlobal { src, cell: *cell },
+                }
+            }
             Op::LocalGet(slot) => {
                 let slot = *slot as u16;
                 if self.captured[slot as usize] {
@@ -901,7 +924,11 @@ fn operands(op: &Op) -> Vec<Reg> {
         | Op::Not(a)
         | Op::TypeOf(a)
         | Op::JsBitNot(a) => vec![*a],
-        Op::LocalInit(_, a) | Op::LocalSet(_, a) | Op::TypedSet(_, a) => vec![*a],
+        Op::LocalInit(_, a)
+        | Op::LocalSet(_, a)
+        | Op::TypedSet(_, a)
+        | Op::GlobalInit(_, a)
+        | Op::GlobalSet(_, a) => vec![*a],
         Op::JsAdd(a, b)
         | Op::NumberAdd(a, b)
         | Op::NumberSub(a, b)
@@ -931,6 +958,7 @@ fn operands(op: &Op) -> Vec<Reg> {
         | Op::ConstBoolean(_)
         | Op::LocalDeclare(_)
         | Op::LocalGet(_)
+        | Op::GlobalGet(_)
         | Op::TypedGet(..)
         | Op::Closure { .. }
         | Op::TryEnter(_)

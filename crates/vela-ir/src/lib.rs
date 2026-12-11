@@ -180,6 +180,12 @@ pub enum Op {
     LocalInit(u32, Reg),
     LocalSet(u32, Reg),
     LocalGet(u32),
+    /// Module-level `let` and `const`, shared by every function: one numbering across
+    /// the program. They start uninitialized at each top-level call, with the same TDZ
+    /// checks as locals.
+    GlobalInit(u32, Reg),
+    GlobalSet(u32, Reg),
+    GlobalGet(u32),
     /// Reads an initialized, uncaptured local that holds a value of the given concrete type.
     /// No TDZ or tag check: the front end proves the slot was written by `TypedSet`.
     TypedGet(u32, Type),
@@ -426,8 +432,13 @@ fn verify_function(function: &Function, names: &HashMap<&str, u32>, errors: &mut
                     Op::JsRem(a, b) => (vec![*a, *b], Some(Type::Value), Type::Number),
                     Op::NumberLessEq(a, b) => (vec![*a, *b], Some(Type::Number), Type::Boolean),
                     Op::NumberRem(a, b) => (vec![*a, *b], Some(Type::Number), Type::Number),
-                    Op::LocalDeclare(_) | Op::LocalGet(_) => (vec![], None, Type::Value),
-                    Op::LocalInit(_, src) | Op::LocalSet(_, src) => {
+                    Op::LocalDeclare(_) | Op::LocalGet(_) | Op::GlobalGet(_) => {
+                        (vec![], None, Type::Value)
+                    }
+                    Op::LocalInit(_, src)
+                    | Op::LocalSet(_, src)
+                    | Op::GlobalInit(_, src)
+                    | Op::GlobalSet(_, src) => {
                         (vec![*src], Some(Type::Value), Type::Value)
                     }
                     Op::Closure {

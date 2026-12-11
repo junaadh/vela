@@ -102,6 +102,8 @@ struct Compiler {
     loaded: HashMap<PathBuf, Exports>,
     initializers: Vec<String>,
     next_module: usize,
+    /// Globals numbered so far, across modules.
+    next_global: u32,
     options: Options,
 }
 
@@ -262,9 +264,32 @@ impl Compiler {
             functions.push((name, declaration));
         }
 
+        // Module-level `let` and `const` become globals every function here can read.
+        let mut globals = Globals::new();
+        for statement in &statements {
+            let ast::Stmt::Decl(ast::Decl::Var(declaration)) = statement else {
+                continue;
+            };
+            if declaration.kind == ast::VarDeclKind::Var || declaration.declare {
+                continue;
+            }
+            for item in &declaration.decls {
+                let ast::Pat::Ident(binding) = &item.name else {
+                    continue; // `hoist` reports it.
+                };
+                let name = binding.id.sym.to_string();
+                if symbols.contains_key(&name) || globals.contains_key(&name) {
+                    return Err(source.error(Some(binding.id.span), "duplicate module binding"));
+                }
+                let mutable = declaration.kind == ast::VarDeclKind::Let;
+                globals.insert(name, (self.next_global, mutable));
+                self.next_global += 1;
+            }
+        }
         let context = Context {
             source: &source,
             symbols: &symbols,
+            globals: &globals,
             options: self.options,
         };
         for (name, declaration) in functions {
@@ -340,6 +365,7 @@ impl Compiler {
 struct Context<'a> {
     source: &'a Source,
     symbols: &'a HashMap<String, Callee>,
+    globals: &'a Globals,
     options: Options,
 }
 
@@ -358,7 +384,12 @@ struct Binding {
     annotation: Option<Type>,
     /// Typed copy only: the concrete type this initialized, uncaptured slot always holds.
     typed: Option<Type>,
+    /// A module-level `let` or `const`: `slot` numbers the global, not a local.
+    global: bool,
 }
+
+/// Module-level `let` and `const` by name: the global's number, and whether it is `let`.
+type Globals = HashMap<String, (u32, bool)>;
 
 type Scope = BTreeMap<String, Binding>;
 
@@ -728,6 +759,7 @@ impl<'a> Builder<'a> {
                 mutable,
                 annotation,
                 typed: None,
+                global: false,
             },
         );
         self.emit(Op::LocalDeclare(slot));
@@ -735,11 +767,22 @@ impl<'a> Builder<'a> {
     }
 
     fn binding(&self, name: &str) -> Option<Binding> {
-        self.scopes
-            .iter()
-            .rev()
-            .find_map(|scope| scope.get(name))
-            .copied()
+        let local = self.scopes.iter().rev().find_map(|scope| scope.get(name));
+        local.copied().or_else(|| {
+            let &(slot, mutable) = self.context.globals.get(name)?;
+            Some(Binding {
+                slot,
+                mutable,
+                annotation: None,
+                typed: None,
+                global: true,
+            })
+        })
+    }
+
+    /// The outermost scope of a module's top-level code, whose `let` and `const` are globals.
+    fn module_scope(&self) -> bool {
+        self.scopes.len() == 1 && self.name.ends_with(":@init")
     }
 
     fn binding_mut(&mut self, name: &str) -> &mut Binding {
@@ -912,6 +955,14 @@ impl<'a> Builder<'a> {
         };
         let binding = self.binding(symbol).expect("caller resolved the binding");
         let slot = binding.slot;
+        if binding.global {
+            self.emit(if init {
+                Op::GlobalInit(slot, value.reg)
+            } else {
+                Op::GlobalSet(slot, value.reg)
+            });
+            return value;
+        }
         let generic = if init {
             Op::LocalInit(slot, value.reg)
         } else {
@@ -1001,7 +1052,9 @@ impl<'a> Builder<'a> {
         for statement in statements {
             match statement {
                 ast::Stmt::Decl(ast::Decl::Var(declaration))
-                    if declaration.kind != ast::VarDeclKind::Var && !declaration.declare =>
+                    if declaration.kind != ast::VarDeclKind::Var
+                        && !declaration.declare
+                        && !self.module_scope() =>
                 {
                     for item in &declaration.decls {
                         let ast::Pat::Ident(binding) = &item.name else {
@@ -1070,6 +1123,7 @@ impl<'a> Builder<'a> {
                 mutable: false,
                 annotation: None,
                 typed: None,
+                global: false,
             },
         );
         self.scopes.push(scope);
@@ -1700,6 +1754,7 @@ impl<'a> Builder<'a> {
     fn read(&mut self, ident: &ast::Ident) -> Result<(Op, Type)> {
         Ok(if let Some(binding) = self.binding(ident.sym.as_str()) {
             match binding.typed {
+                _ if binding.global => (Op::GlobalGet(binding.slot), Type::Value),
                 Some(ty) => (Op::TypedGet(binding.slot, ty), ty),
                 None => (Op::LocalGet(binding.slot), Type::Value),
             }

@@ -703,3 +703,61 @@ fn an_uncaught_throw_fails_the_call() {
         assert!(error.contains("uncaught exception: boom 42"), "{error}");
     }
 }
+
+/// Module-level `let` and `const` are visible to functions and closures, writable from
+/// them when `let`, and shadowable by locals.
+#[test]
+fn functions_see_module_bindings() {
+    agree(
+        r#"
+        const LIMIT = 10;
+        let count = 0;
+        const greeting = "hi";
+        function bump(n) { count += n; return count; }
+        function sumTo() { let s = 0; for (let i = 0; i < LIMIT; i++) { s += i; } return s; }
+        function make() { return () => greeting + count; }
+        function run() {
+          bump(3); bump(4);
+          count++;
+          const f = make();
+          let n = 0;
+          { let LIMIT = 2; n = LIMIT; }
+          return sumTo() + "," + count + "," + f() + "," + n;
+        }
+        run();
+    "#,
+        "45,8,hi8,2",
+    );
+    agree(
+        r#"
+        function early() { try { return later; } catch (e) { return "caught"; } }
+        const first = "first";
+        function run() { return first + typeof early; }
+        const later = 1;
+        run();
+    "#,
+        "firstfunction",
+    );
+    agree(
+        r#"
+        const N: number = 100000;
+        let total = 0;
+        function step(i: number) { total += i % 7; }
+        function run() { for (let i = 0; i < N; i++) { step(i); } return "" + total; }
+        run();
+    "#,
+        "299995",
+    );
+}
+
+#[test]
+fn module_bindings_keep_tdz_and_const() {
+    for typed in [false, true] {
+        let error = run("function f() { return x; } f(); const x = 1;", typed).unwrap_err();
+        assert!(error.contains("global read before initialization"), "{error}");
+    }
+    rejects(
+        "const x = 1; function f() { x = 2; } f();",
+        "assignment to const",
+    );
+}

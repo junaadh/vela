@@ -212,6 +212,8 @@ pub struct Program {
     /// What `typeof` returns: `value::TYPE_NAMES`, in `pool`.
     type_names: [Str; 6],
     imports: Box<[(String, String)]>,
+    /// Module globals: the first cells of the heap at every top-level call.
+    globals: u32,
 }
 
 impl Program {
@@ -228,6 +230,7 @@ impl Program {
             pool: lowered.pool.into(),
             type_names: lowered.type_names,
             imports: lowered.imports.into(),
+            globals: lowered.globals,
         })
     }
 
@@ -348,6 +351,7 @@ impl Vm {
             ));
         }
         self.heap.clear();
+        self.heap.cells.resize(program.globals as usize, Val::Uninit);
         self.handlers.clear();
         self.frames.clear();
         self.links.clear();
@@ -754,6 +758,30 @@ impl Vm {
                         ));
                     }
                     *entry = self.regs[base + src as usize];
+                }
+                Insn::InitGlobal { src, cell } | Insn::SetGlobal { src, cell } => {
+                    let value = r!(src);
+                    let Some(entry) = self.heap.cells.get_mut(cell as usize) else {
+                        return Err(RunError::InvalidOperation("global out of range"));
+                    };
+                    if matches!(insn, Insn::InitGlobal { .. }) != matches!(entry, Val::Uninit) {
+                        return Err(RunError::InvalidOperation(
+                            "invalid initialization or assignment to a global",
+                        ));
+                    }
+                    *entry = value;
+                }
+                Insn::GetGlobal { dst, cell } => {
+                    let value = match self.heap.cells.get(cell as usize) {
+                        Some(Val::Uninit) => {
+                            return Err(RunError::InvalidOperation(
+                                "global read before initialization",
+                            ));
+                        }
+                        Some(value) => *value,
+                        None => return Err(RunError::InvalidOperation("global out of range")),
+                    };
+                    r!(dst) = value;
                 }
                 Insn::GetCell { dst, slot } => {
                     let Val::Cell(cell) = r!(slot) else {

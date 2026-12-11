@@ -99,7 +99,7 @@ and without type evidence, on both interpreters (`cargo test` and
 | Default, namespace imports; re-exports; exported values | no | |
 | Cyclic imports | no | |
 | Top-level statements | yes | Run by the module's `@init`; the CLI prints the last expression statement. |
-| Top-level bindings captured by exported functions | no | |
+| Module-level `let`/`const` used by functions | yes | Readable from every function and closure in the module, and assignable when `let`. They start uninitialized at each top-level call (`Vm::call`), so calling an exported function directly sees them in the TDZ. Not importable across modules. Functions read them as untyped values, so arithmetic on them takes the generic path. Added 2026-12-12. |
 
 ## TypeScript
 

@@ -285,6 +285,9 @@ fn parse_op(mut parts: Parts<'_>) -> Result<Op, String> {
         "try_enter" => Op::TryEnter(block_id(required(&mut parts)?)?),
         "try_exit" => Op::TryExit(number(required(&mut parts)?)?),
         "local_get" => Op::LocalGet(number(required(&mut parts)?)?),
+        "global_get" => Op::GlobalGet(number(required(&mut parts)?)?),
+        "global_init" => Op::GlobalInit(number(required(&mut parts)?)?, reg(required(&mut parts)?)?),
+        "global_set" => Op::GlobalSet(number(required(&mut parts)?)?, reg(required(&mut parts)?)?),
         "local_init" => Op::LocalInit(number(required(&mut parts)?)?, reg(required(&mut parts)?)?),
         "local_set" => Op::LocalSet(number(required(&mut parts)?)?, reg(required(&mut parts)?)?),
         "closure" => {
@@ -484,6 +487,9 @@ fn write_op(out: &mut String, op: &Op) {
                 Op::TryEnter(handler) => write!(out, "try_enter ^{}", handler.0).unwrap(),
                 Op::TryExit(count) => write!(out, "try_exit {count}").unwrap(),
                 Op::LocalGet(slot) => write!(out, "local_get {slot}").unwrap(),
+                Op::GlobalGet(slot) => write!(out, "global_get {slot}").unwrap(),
+                Op::GlobalInit(slot, reg) => write!(out, "global_init {slot} %{}", reg.0).unwrap(),
+                Op::GlobalSet(slot, reg) => write!(out, "global_set {slot} %{}", reg.0).unwrap(),
                 Op::LocalInit(slot, reg) => write!(out, "local_init {slot} %{}", reg.0).unwrap(),
                 Op::LocalSet(slot, reg) => write!(out, "local_set {slot} %{}", reg.0).unwrap(),
                 Op::Closure { function, captures } => {
