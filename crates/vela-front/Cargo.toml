@@ -7,4 +7,5 @@ edition.workspace = true
 vela-ir = { path = "../vela-ir" }
 swc_common = "28"
 swc_ecma_ast = "31"
+swc_ecma_visit = "31"
 swc_ecma_parser = { version = "48.1", default-features = false, features = ["typescript", "stacker"] }

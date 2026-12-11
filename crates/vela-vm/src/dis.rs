@@ -184,6 +184,27 @@ impl Line<'_> {
             NewArray { dst, items } => op("new.array", format!("r{dst}, {}", self.list(items, "r"))),
             IterLen { dst, src } => op("iter.len", format!("r{dst}, r{src}")),
             This { dst } => op("this", format!("r{dst}")),
+            CopyProps { dst, args } => {
+                let target = self.r(p.operands[args as usize]);
+                let src = self.r(p.operands[args as usize + 1]);
+                let excluded = self.list(args + 2, "a");
+                op("copy.props", format!("r{dst}, {target} from {src} except {excluded}"))
+            }
+            ArrayPush { dst, array, value } => op("array.push", format!("r{dst}, r{array}, r{value}")),
+            ArrayExtend { dst, array, src } => {
+                op("array.extend", format!("r{dst}, r{array}, ...r{src}"))
+            }
+            CallMethodSpread { dst, args } => {
+                let site = p.sites[p.operands[args as usize] as usize];
+                let array = self.r(p.operands[args as usize + 1]);
+                op("call.method", format!("r{dst}, r{}.{} (...{array})", site.obj, p.atom(site.atom)))
+            }
+            CallSpread { dst, args } => {
+                let callee = self.r(p.operands[args as usize]);
+                let this = self.r(p.operands[args as usize + 1]);
+                let array = self.r(p.operands[args as usize + 2]);
+                op("call.spread", format!("r{dst}, {callee} this {this} (...{array})"))
+            }
             NewObjectProto { dst, proto } => op("new.object", format!("r{dst}, proto r{proto}")),
             MakeClass { dst, ctor } => op("class", format!("r{dst}, r{ctor}")),
             ConstructResult { dst, value, obj } => {

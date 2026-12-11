@@ -136,6 +136,15 @@ pub(crate) enum Insn {
     CallThis { dst: u16, args: u32 },
     ConstructResult { dst: u16, value: u16, obj: u16 },
     InstanceOf { dst: u16, value: u16, class: u16 },
+    /// `args`: `[target slot, src slot, count, atoms...]`.
+    CopyProps { dst: u16, args: u32 },
+    ArrayPush { dst: u16, array: u16, value: u16 },
+    ArrayExtend { dst: u16, array: u16, src: u16 },
+    /// `args`: `[callee slot, this slot, array slot, 0]`: the trailing empty argument
+    /// list is what `enter` binds before the array's elements are copied in.
+    CallSpread { dst: u16, args: u32 },
+    /// `args`: `[site, array slot, 0]`.
+    CallMethodSpread { dst: u16, args: u32 },
 }
 
 impl Insn {
@@ -235,7 +244,12 @@ impl Insn {
             | MakeClass { dst, .. }
             | CallThis { dst, .. }
             | ConstructResult { dst, .. }
-            | InstanceOf { dst, .. } => Some(dst),
+            | InstanceOf { dst, .. }
+            | CopyProps { dst, .. }
+            | ArrayPush { dst, .. }
+            | ArrayExtend { dst, .. }
+            | CallSpread { dst, .. }
+            | CallMethodSpread { dst, .. } => Some(dst),
             Clear { slot } | NewCell { slot } | InitLocal { slot, .. } | SetLocal { slot, .. } => {
                 Some(slot)
             }
@@ -994,6 +1008,43 @@ impl<'a> FunctionLowering<'a> {
                 value: r(value),
                 obj: r(object),
             },
+            Op::CopyProps {
+                target,
+                src,
+                excluded,
+            } => {
+                let start = self.out.operands.len() as u32;
+                self.out.operands.push(u32::from(r(target)));
+                let atoms = excluded.iter().map(|name| self.out.atom(name)).collect::<Vec<_>>();
+                self.headed_list(u32::from(r(src)), atoms);
+                Insn::CopyProps { dst, args: start }
+            }
+            Op::ArrayPush(array, value) => Insn::ArrayPush {
+                dst,
+                array: r(array),
+                value: r(value),
+            },
+            Op::ArrayExtend(array, src) => Insn::ArrayExtend {
+                dst,
+                array: r(array),
+                src: r(src),
+            },
+            Op::CallSpread { callee, this, args } => {
+                let start = self.out.operands.len() as u32;
+                self.out.operands.extend([
+                    u32::from(r(callee)),
+                    u32::from(r(this)),
+                    u32::from(r(args)),
+                    0,
+                ]);
+                Insn::CallSpread { dst, args: start }
+            }
+            Op::CallMethodSpread { object, name, args } => {
+                let site = self.out.site(r(object), name);
+                let start = self.out.operands.len() as u32;
+                self.out.operands.extend([site, u32::from(r(args)), 0]);
+                Insn::CallMethodSpread { dst, args: start }
+            }
             Op::InstanceOf(value, class) => Insn::InstanceOf {
                 dst,
                 value: r(value),
@@ -1127,7 +1178,15 @@ fn operands(op: &Op) -> Vec<Reg> {
         | Op::HasProp(a, b)
         | Op::SetProp(a, _, b) => vec![*a, *b],
         Op::GetProp(a, _) | Op::IterLen(a) | Op::NewObjectProto(a) | Op::MakeClass(a) => vec![*a],
-        Op::ConstructResult(a, b) | Op::InstanceOf(a, b) => vec![*a, *b],
+        Op::ConstructResult(a, b)
+        | Op::InstanceOf(a, b)
+        | Op::ArrayPush(a, b)
+        | Op::ArrayExtend(a, b)
+        | Op::CopyProps {
+            target: a, src: b, ..
+        } => vec![*a, *b],
+        Op::CallSpread { callee, this, args } => vec![*callee, *this, *args],
+        Op::CallMethodSpread { object, args, .. } => vec![*object, *args],
         Op::CallThis { callee, this, args } => [*callee, *this]
             .into_iter()
             .chain(args.iter().copied())

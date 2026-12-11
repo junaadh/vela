@@ -1,0 +1,130 @@
+//! Destructuring and spread: patterns in declarations, parameters, assignments,
+//! `for...of` heads and `catch`; spread in array literals, calls, `new`, `super` and object
+//! literals; object rest. Expected values come from Node (in strict mode). Every case runs
+//! with and without type evidence, each with and without a garbage collection at every
+//! safe point.
+
+use std::path::Path;
+use vela::{Options, Rt, Value};
+
+fn run(source: &str, use_type_evidence: bool, gc_stress: bool) -> Result<Value, String> {
+    let mut rt = Rt::new();
+    rt.set_options(Options { use_type_evidence });
+    rt.set_gc_stress(gc_stress);
+    rt.run_source(Path::new("case.ts"), source)
+        .map_err(|error| error.to_string())
+}
+
+#[track_caller]
+fn agree(source: &str, expected: &str) {
+    let source = format!("{source}\n\"\" + run();");
+    for gc_stress in [false, true] {
+        for typed in [false, true] {
+            assert_eq!(
+                run(&source, typed, gc_stress),
+                Ok(Value::from(expected)),
+                "typed {typed}, gc stress {gc_stress}: {source}"
+            );
+        }
+    }
+}
+
+#[track_caller]
+fn fails(source: &str, message: &str) {
+    for typed in [false, true] {
+        let error = run(source, typed, false).unwrap_err();
+        assert!(error.contains(message), "{error}");
+    }
+}
+
+#[test]
+fn object_patterns() {
+    agree(
+        "function run() { const o = { a: 1, b: { c: 2, d: [3, 4] }, \"e f\": 5 }; const { a, b: { c, d: [, x] = [] }, \"e f\": ef, z = 9 } = o; return a + \",\" + c + \",\" + x + \",\" + ef + \",\" + z; }",
+        "1,2,4,5,9",
+    );
+}
+
+#[test]
+fn array_patterns_defaults_and_rest() {
+    agree(
+        "function run() { const [a, b = 10, ...rest] = [1, undefined, 3, 4]; const [p, [q, r] = [7, 8]] = [5]; const [s, ...t] = \"hey\"; return a + \",\" + b + \",\" + rest.length + \":\" + rest.join(\"\") + \",\" + p + q + r + \",\" + s + t; }",
+        "1,10,2:34,578,he,y",
+    );
+}
+
+#[test]
+fn object_rest() {
+    agree(
+        "function run() { const { a, ...others } = { a: 1, b: 2, c: 3 }; let ks = 0; for (const k of [others.a, others.b, others.c]) { ks = ks + (k === undefined ? 100 : k); } return a + \",\" + ks; }",
+        "1,105",
+    );
+}
+
+#[test]
+fn parameters_and_arrows() {
+    agree(
+        "function area({ w, h = 2 }: { w: number; h?: number }) { return w * h; }\nconst sum = ([x, y]: number[]) => x + y;\nfunction run() { const pick = ({ n }) => n; return area({ w: 3 }) + \",\" + area({ w: 3, h: 4 }) + \",\" + sum([5, 6]) + \",\" + pick({ n: \"k\" }); }",
+        "6,12,11,k",
+    );
+}
+
+#[test]
+fn assignment_patterns() {
+    agree(
+        "function run() { let a = 1, b = 2; [a, b] = [b, a]; const o = { x: 0, y: 0 }; ({ p: o.x, q: o.y } = { p: 7, q: 8 }); let r; const v = ([r] = [42]); return a + \",\" + b + \",\" + o.x + \",\" + o.y + \",\" + r + \",\" + v.length; }",
+        "2,1,7,8,42,1",
+    );
+}
+
+#[test]
+fn for_of_and_catch_patterns() {
+    agree(
+        "function run() { let s = \"\"; for (const [k, v] of [[\"a\", 1], [\"b\", 2]]) { s += k + v; } let t = 0; let m, n; for ([m, n] of [[1, 2], [3, 4]]) { t += m * n; } let msg = \"\"; try { throw { code: 7, why: \"bad\" }; } catch ({ code, why }) { msg = why + code; } return s + \",\" + t + \",\" + msg; }",
+        "a1b2,14,bad7",
+    );
+}
+
+#[test]
+fn closures_capture_destructured() {
+    agree(
+        "function run() { const fs = []; for (const { i } of [{ i: 1 }, { i: 2 }, { i: 3 }]) { fs.push(() => i * 10); } let s = 0; for (const f of fs) { s += f(); } return \"\" + s; }",
+        "60",
+    );
+}
+
+#[test]
+fn array_spread() {
+    agree(
+        "function run() { const a = [2, 3]; const b = [1, ...a, 4, ...\"xy\", ...[]]; return b.length + \":\" + b.join(\",\"); }",
+        "6:1,2,3,4,x,y",
+    );
+}
+
+#[test]
+fn call_spread() {
+    agree(
+        "function f(a, b, c) { return a + \"-\" + b + \"-\" + c; }\nclass P { x; y; constructor(x, y) { this.x = x; this.y = y; } }\nclass Q extends P { constructor() { super(...[1, 2]); } }\nfunction run() { const xs = [1, 2]; const o = { m(a, b) { return this.k + a + b; }, k: 10 }; const arr = [0]; arr.push(...xs, 3); const p = new P(...xs); const q = new Q(); return f(...xs, 3) + \",\" + f(...[9]) + \",\" + o.m(...xs) + \",\" + arr.join(\"\") + \",\" + p.x + p.y + \",\" + q.x + q.y; }",
+        "1-2-3,9-undefined-undefined,13,0123,12,12",
+    );
+}
+
+#[test]
+fn object_spread() {
+    agree(
+        "function run() { const base = { a: 1, b: 2 }; const o = { ...base, b: 3, ...{ c: 4 }, ...null, ...[5] }; return o.a + \",\" + o.b + \",\" + o.c + \",\" + o[0]; }",
+        "1,3,4,5",
+    );
+}
+
+#[test]
+fn errors() {
+    fails("const [a] = 5;", "not iterable");
+    fails("const [a] = {};", "not iterable");
+    fails("const x = [...5];", "not iterable");
+    fails("function f(a) { return a; } f(...{});", "not iterable");
+    fails(
+        "const k = \"a\"; const { [k]: v, ...r } = {};",
+        "object rest after a computed key",
+    );
+}

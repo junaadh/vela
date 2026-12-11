@@ -251,6 +251,29 @@ pub enum Op {
     ConstructResult(Reg, Reg),
     /// `value instanceof class`.
     InstanceOf(Reg, Reg),
+    /// Copies `src`'s own properties onto `target` except the named ones: object spread
+    /// `{...src}` and object rest `{a, ...rest}`. Arrays and strings give their indices;
+    /// other values have none. The result is `target`.
+    CopyProps {
+        target: Reg,
+        src: Reg,
+        excluded: Vec<Vec<u16>>,
+    },
+    /// Appends `value` to the array. The result is the array.
+    ArrayPush(Reg, Reg),
+    /// Appends what `...iterable` spreads (an array's elements, a string's code units),
+    /// failing on anything else. The result is the array.
+    ArrayExtend(Reg, Reg),
+    /// Calls `callee` (a function, or a class's constructor) with receiver `this` and the
+    /// elements of array `args` as arguments: `f(...xs)`.
+    CallSpread { callee: Reg, this: Reg, args: Reg },
+    /// `object.name(...xs)`: like `CallMethod` (built-in methods first), with the
+    /// elements of array `args` as arguments.
+    CallMethodSpread {
+        object: Reg,
+        name: Vec<u16>,
+        args: Reg,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -570,6 +593,18 @@ fn verify_function(function: &Function, names: &HashMap<&str, u32>, errors: &mut
                     }
                     Op::ConstructResult(a, b) => (vec![*a, *b], Some(Type::Value), Type::Value),
                     Op::InstanceOf(a, b) => (vec![*a, *b], Some(Type::Value), Type::Boolean),
+                    Op::CopyProps { target, src, .. } => {
+                        (vec![*target, *src], Some(Type::Value), Type::Value)
+                    }
+                    Op::ArrayPush(a, b) | Op::ArrayExtend(a, b) => {
+                        (vec![*a, *b], Some(Type::Value), Type::Value)
+                    }
+                    Op::CallSpread { callee, this, args } => {
+                        (vec![*callee, *this, *args], Some(Type::Value), Type::Value)
+                    }
+                    Op::CallMethodSpread { object, args, .. } => {
+                        (vec![*object, *args], Some(Type::Value), Type::Value)
+                    }
                 };
             for operand in operands {
                 check_reg(function, at, &regs, operand, operand_type, errors);

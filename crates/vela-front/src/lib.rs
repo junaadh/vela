@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use swc_common::{FileName, SourceMap, Span, Spanned};
 use swc_ecma_ast as ast;
 use swc_ecma_parser::{Syntax, parse_file_as_module};
+
+mod desugar;
 use vela_ir::*;
 
 pub const ENTRY: &str = "@entry";
@@ -69,7 +71,9 @@ impl Source {
         if let Some(error) = errors.first() {
             return Err(source.error(Some(error.span()), error.kind().msg()));
         }
-        source.body = parsed.body;
+        let mut body = parsed.body;
+        desugar::patterns(&mut body).map_err(|(span, message)| source.error(Some(span), message))?;
+        source.body = body;
         Ok(source)
     }
 
@@ -437,6 +441,10 @@ fn assigned_first(fields: &[ast::ClassProp], statements: &[ast::Stmt]) -> bool {
                 && Mentions::of(|names| names.expr(&assign.right))
                     .is_some_and(|names| !names.contains("this"))
         })
+}
+
+fn has_spread(args: &[ast::ExprOrSpread]) -> bool {
+    args.iter().any(|arg| arg.spread.is_some())
 }
 
 /// A string's UTF-16 code units.
@@ -2549,12 +2557,7 @@ impl<'a> Builder<'a> {
     fn super_call(&mut self, call: &ast::CallExpr) -> Result<ExprValue> {
         let parent = self.parent_class(call)?;
         let this = self.this_value();
-        let args = self.arguments(&call.args)?;
-        self.emit(Op::CallThis {
-            callee: parent,
-            this,
-            args,
-        });
+        self.call_with_this(parent, this, &call.args)?;
         self.after_super()?;
         Ok(ExprValue {
             reg: this,
@@ -2765,8 +2768,103 @@ impl<'a> Builder<'a> {
         })
     }
 
+    /// A call with receiver `this`, its arguments spread when any is `...x`.
+    fn call_with_this(
+        &mut self,
+        callee: Reg,
+        this: Reg,
+        args: &[ast::ExprOrSpread],
+    ) -> Result<ExprValue> {
+        let op = if has_spread(args) {
+            let array = self.spread_array(args.iter().map(Some), &args[0])?;
+            Op::CallSpread {
+                callee,
+                this,
+                args: array,
+            }
+        } else {
+            let args = self.arguments(args)?;
+            Op::CallThis { callee, this, args }
+        };
+        Ok(self.value(op, Type::Value))
+    }
+
+    /// A new array of `items` in order, `...x` items spread into it.
+    fn spread_array<'e>(
+        &mut self,
+        items: impl Iterator<Item = Option<&'e ast::ExprOrSpread>>,
+        node: &impl Spanned,
+    ) -> Result<Reg> {
+        let mut leading = Vec::new();
+        let mut array = None;
+        for item in items {
+            let Some(item) = item else {
+                return Err(self.error(node, "array holes are unsupported"));
+            };
+            let value = self.expr(&item.expr)?.reg;
+            match (array, item.spread.is_some()) {
+                (None, false) => leading.push(value),
+                (None, true) => {
+                    let created = self.emit(Op::NewArray(std::mem::take(&mut leading)));
+                    self.emit(Op::ArrayExtend(created, value));
+                    array = Some(created);
+                }
+                (Some(array), true) => {
+                    self.emit(Op::ArrayExtend(array, value));
+                }
+                (Some(array), false) => {
+                    self.emit(Op::ArrayPush(array, value));
+                }
+            }
+        }
+        Ok(match array {
+            Some(array) => array,
+            None => self.emit(Op::NewArray(leading)),
+        })
+    }
+
+    /// The front end's own calls, which desugaring emits: `%iter_len(x)` (fails unless
+    /// `x` is iterable) and `%rest(o, "a", ...)` (`o`'s own properties but those).
+    fn intrinsic(&mut self, name: &ast::Ident, args: &[ast::ExprOrSpread]) -> Result<ExprValue> {
+        match name.sym.as_str() {
+            "%iter_len" => {
+                let value = self.expr(&args[0].expr)?.reg;
+                Ok(self.value(Op::IterLen(value), Type::Number))
+            }
+            "%rest" => {
+                let src = self.expr(&args[0].expr)?.reg;
+                let excluded = args[1..]
+                    .iter()
+                    .map(|arg| match &*arg.expr {
+                        ast::Expr::Lit(ast::Lit::Str(name)) => {
+                            Ok(name.value.as_wtf8().to_ill_formed_utf16().collect())
+                        }
+                        other => Err(self.error(other, "object rest key")),
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                let target = self.emit(Op::NewObject);
+                Ok(self.value(
+                    Op::CopyProps {
+                        target,
+                        src,
+                        excluded,
+                    },
+                    Type::Value,
+                ))
+            }
+            _ => Err(self.error(name, "unknown name")),
+        }
+    }
+
     /// `[a, b]`: elements in order. Holes and spread are unsupported.
     fn array_literal(&mut self, literal: &ast::ArrayLit) -> Result<ExprValue> {
+        if literal.elems.iter().flatten().any(|element| element.spread.is_some()) {
+            let array = self.spread_array(literal.elems.iter().map(Option::as_ref), literal)?;
+            return Ok(ExprValue {
+                reg: array,
+                ty: Type::Value,
+            });
+        }
         let mut items = Vec::with_capacity(literal.elems.len());
         for element in &literal.elems {
             let Some(element) = element else {
@@ -2829,8 +2927,17 @@ impl<'a> Builder<'a> {
     fn object_literal(&mut self, literal: &ast::ObjectLit) -> Result<ExprValue> {
         let object = self.value(Op::NewObject, Type::Value);
         for property in &literal.props {
-            let ast::PropOrSpread::Prop(property) = property else {
-                return Err(self.error(literal, "object spread is unsupported"));
+            let property = match property {
+                ast::PropOrSpread::Prop(property) => property,
+                ast::PropOrSpread::Spread(spread) => {
+                    let src = self.expr(&spread.expr)?.reg;
+                    self.emit(Op::CopyProps {
+                        target: object.reg,
+                        src,
+                        excluded: Vec::new(),
+                    });
+                    continue;
+                }
             };
             match &**property {
                 ast::Prop::Shorthand(name) => {
@@ -3003,17 +3110,28 @@ impl<'a> Builder<'a> {
             ast::Expr::Class(class) => return self.class(&class.class),
             ast::Expr::New(new) => {
                 let callee = self.expr(&new.callee)?.reg;
-                let args = match &new.args {
-                    Some(args) => self.arguments(args)?,
-                    None => Vec::new(),
+                let args = new.args.as_deref().unwrap_or_default();
+                let spread = has_spread(args);
+                let regs = if spread {
+                    vec![self.spread_array(args.iter().map(Some), new)?]
+                } else {
+                    self.arguments(args)?
                 };
                 let prototype = self.emit(Op::GetProp(callee, units("prototype")));
                 let object = self.emit(Op::NewObjectProto(prototype));
-                let result = self.emit(Op::CallThis {
-                    callee,
-                    this: object,
-                    args,
-                });
+                let result = if spread {
+                    self.emit(Op::CallSpread {
+                        callee,
+                        this: object,
+                        args: regs[0],
+                    })
+                } else {
+                    self.emit(Op::CallThis {
+                        callee,
+                        this: object,
+                        args: regs,
+                    })
+                };
                 (Op::ConstructResult(result, object), Type::Value)
             }
             ast::Expr::Member(member) => {
@@ -3028,16 +3146,15 @@ impl<'a> Builder<'a> {
                 let ast::Callee::Expr(callee) = &call.callee else {
                     return Err(self.error(call, "unsupported call target"));
                 };
+                if let ast::Expr::Ident(name) = &**callee
+                    && name.sym.starts_with('%')
+                {
+                    return self.intrinsic(name, &call.args);
+                }
                 if let ast::Expr::SuperProp(member) = &**callee {
                     let method = self.super_get(member)?;
                     let this = self.this_value();
-                    let args = self.arguments(&call.args)?;
-                    let op = Op::CallThis {
-                        callee: method,
-                        this,
-                        args,
-                    };
-                    return Ok(self.value(op, Type::Value));
+                    return self.call_with_this(method, this, &call.args);
                 }
                 // `object.name(...)`: a method call, which arrays and strings answer
                 // themselves.
@@ -3045,8 +3162,23 @@ impl<'a> Builder<'a> {
                     && let Some(name) = Self::property_name(member)
                 {
                     let object = self.expr(&member.obj)?.reg;
+                    if has_spread(&call.args) {
+                        let args = self.spread_array(call.args.iter().map(Some), call)?;
+                        let op = Op::CallMethodSpread { object, name, args };
+                        return Ok(self.value(op, Type::Value));
+                    }
                     let args = self.arguments(&call.args)?;
                     return Ok(self.value(Op::CallMethod { object, name, args }, Type::Value));
+                }
+                if has_spread(&call.args) {
+                    if let ast::Expr::Ident(ident) = &**callee
+                        && let Some(Callee::Host { .. }) = self.context.symbols.get(ident.sym.as_str())
+                    {
+                        return Err(self.error(call, "spread arguments to host functions are unsupported"));
+                    }
+                    let function = self.expr(callee)?.reg;
+                    let this = self.emit(Op::Undefined);
+                    return self.call_with_this(function, this, &call.args);
                 }
                 let direct = match &**callee {
                     ast::Expr::Ident(ident) => self.context.symbols.get(ident.sym.as_str()),
@@ -3174,8 +3306,12 @@ impl Mentions {
             }
             ast::Expr::Object(literal) => {
                 for property in &literal.props {
-                    let ast::PropOrSpread::Prop(property) = property else {
-                        return None;
+                    let property = match property {
+                        ast::PropOrSpread::Prop(property) => property,
+                        ast::PropOrSpread::Spread(spread) => {
+                            self.expr(&spread.expr)?;
+                            continue;
+                        }
                     };
                     match &**property {
                         ast::Prop::Shorthand(name) => self.mention(&name.sym),

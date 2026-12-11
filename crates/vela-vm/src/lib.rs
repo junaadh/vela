@@ -589,6 +589,44 @@ impl Vm {
         Ok((new_base, new_top, info.entry as usize))
     }
 
+    /// Enters `callee` (a function, or a class's constructor) with receiver `this` and
+    /// `values` as its arguments. `args` is an empty operand list for `enter`.
+    #[allow(clippy::too_many_arguments)]
+    fn enter_spread(
+        &mut self,
+        program: &Program,
+        callee: Val,
+        this: Val,
+        values: &[Val],
+        args: u32,
+        base: usize,
+        top: usize,
+        ret_pc: usize,
+        dst: u32,
+        limits: &Limits,
+    ) -> Result<(usize, usize, usize), RunError> {
+        let callee = self.heap.constructor(callee).unwrap_or(callee);
+        let (func, captures) = match callee.unpack() {
+            V::Fn(func) => (func, None),
+            V::Closure(index) => {
+                let rec = self
+                    .heap
+                    .closure(index)
+                    .ok_or(RunError::InvalidOperation("closure out of range"))?;
+                (rec.func, Some(rec))
+            }
+            _ => return Err(RunError::InvalidOperation("value is not a function")),
+        };
+        let frame = self.enter(program, func, captures, args, base, top, ret_pc, dst, limits)?;
+        self.this_arg = this;
+        let info = &program.funcs[func as usize];
+        let params = frame.0 + info.locals as usize;
+        for (i, &value) in values.iter().take(info.params as usize).enumerate() {
+            self.regs[params + i] = value;
+        }
+        Ok(frame)
+    }
+
     fn run<H: Host + ?Sized, const COUNT: bool>(
         &mut self,
         program: &Program,
@@ -1125,6 +1163,84 @@ impl Vm {
                     self.this_arg = this;
                 }
                 Insn::This { dst } => r!(dst) = self.this_arg,
+                Insn::CopyProps { dst, args } => {
+                    // `[target, src, count, atoms...]`
+                    let at = args as usize;
+                    let (target, src) = (r!(ops[at]), r!(ops[at + 1]));
+                    let excluded = &ops[at + 3..at + 3 + ops[at + 2] as usize];
+                    self.heap.copy_props(pool, target, src, excluded)?;
+                    r!(dst) = target;
+                }
+                Insn::ArrayPush { dst, array, value } => {
+                    let (target, value) = (r!(array), r!(value));
+                    self.heap.append_elements(target, &[value])?;
+                    r!(dst) = target;
+                }
+                Insn::ArrayExtend { dst, array, src } => {
+                    let (target, src) = (r!(array), r!(src));
+                    let mut values = std::mem::take(&mut self.native_args);
+                    values.clear();
+                    let result = self
+                        .heap
+                        .spread_values(pool, src, &mut values)
+                        .and_then(|()| self.heap.append_elements(target, &values));
+                    self.native_args = values;
+                    result?;
+                    r!(dst) = target;
+                }
+                Insn::CallSpread { dst, args } => {
+                    // `[callee, this, array, 0]`
+                    let at = args as usize;
+                    let (callee, this, array) = (r!(ops[at]), r!(ops[at + 1]), r!(ops[at + 2]));
+                    tick!();
+                    count!(calls);
+                    let mut values = std::mem::take(&mut self.native_args);
+                    values.clear();
+                    let entered = self.heap.spread_values(pool, array, &mut values).and_then(|()| {
+                        self.enter_spread(
+                            program, callee, this, &values, args + 3, base, top, pc, dst.into(),
+                            &limits,
+                        )
+                    });
+                    self.native_args = values;
+                    (base, top, pc) = entered?;
+                }
+                Insn::CallMethodSpread { dst, args } => {
+                    // `[site, array, 0]`
+                    let at = args as usize;
+                    let index = ops[at] as usize;
+                    let site = self.sites[index];
+                    let (target, array) = (r!(site.obj), r!(ops[at + 1]));
+                    let mut values = std::mem::take(&mut self.native_args);
+                    values.clear();
+                    let builtin = self
+                        .heap
+                        .spread_values(pool, array, &mut values)
+                        .and_then(|()| self.heap.call_builtin(pool, target, site.atom, &values));
+                    let result = match builtin {
+                        Err(error) => Err(error),
+                        Ok(Some(value)) => {
+                            r!(dst) = value;
+                            Ok(None)
+                        }
+                        Ok(None) => self.heap.get(pool, target, site.atom).and_then(|(callee, ic)| {
+                            if let Some(ic) = ic {
+                                self.sites[index].ic = ic;
+                            }
+                            steps = steps.checked_sub(1).ok_or(RunError::StepLimit)?;
+                            self.enter_spread(
+                                program, callee, target, &values, args + 2, base, top, pc,
+                                dst.into(), &limits,
+                            )
+                            .map(Some)
+                        }),
+                    };
+                    self.native_args = values;
+                    if let Some(frame) = result? {
+                        count!(calls);
+                        (base, top, pc) = frame;
+                    }
+                }
                 Insn::NewObjectProto { dst, proto } => {
                     r!(dst) = self.heap.new_object_proto(r!(proto))?;
                 }

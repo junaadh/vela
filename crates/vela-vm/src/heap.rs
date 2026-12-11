@@ -1320,6 +1320,78 @@ impl Heap {
         Ok(object)
     }
 
+    /// What `...src` spreads, appended to `out`: an array's elements or a string's code
+    /// units (one-unit strings). Anything else is not iterable.
+    pub(crate) fn spread_values(
+        &mut self,
+        pool: Pool<'_>,
+        src: Val,
+        out: &mut Vec<Val>,
+    ) -> Result<(), RunError> {
+        match src.unpack() {
+            V::Array(index) => {
+                self.array(index)?;
+                out.extend_from_slice(self.elements(index));
+            }
+            V::Str(s) => {
+                let len = units(pool, self, s).len() as u32;
+                for i in 0..len {
+                    let unit = self.char_at(pool, s, i)?;
+                    out.push(unit);
+                }
+            }
+            _ => return Err(RunError::InvalidOperation("value is not iterable")),
+        }
+        Ok(())
+    }
+
+    /// Appends `values` to array `target`.
+    pub(crate) fn append_elements(&mut self, target: Val, values: &[Val]) -> Result<(), RunError> {
+        let V::Array(index) = target.unpack() else {
+            return Err(RunError::InvalidOperation("value is not an array"));
+        };
+        for &value in values {
+            let len = self.array(index)?.len;
+            self.set_element(index, len, value)?;
+        }
+        Ok(())
+    }
+
+    /// Copies `src`'s own properties onto `target`, in order, except the atoms in
+    /// `excluded`. Arrays and strings have index properties; other primitives none.
+    pub(crate) fn copy_props(
+        &mut self,
+        pool: Pool<'_>,
+        target: Val,
+        src: Val,
+        excluded: &[u32],
+    ) -> Result<(), RunError> {
+        let mut props = Vec::new();
+        match src.unpack() {
+            V::Object(index) => {
+                let rec = self.object(index)?;
+                for (slot, atom) in self.shapes.names(rec.shape).into_iter().enumerate() {
+                    props.push((atom, self.slots.data[rec.start as usize + slot]));
+                }
+            }
+            V::Array(_) | V::Str(_) => {
+                let mut values = Vec::new();
+                self.spread_values(pool, src, &mut values)?;
+                for (i, value) in values.into_iter().enumerate() {
+                    let atom = self.key(pool, Val::num(i as f64))?;
+                    props.push((atom, value));
+                }
+            }
+            _ => {}
+        }
+        for (atom, value) in props {
+            if !excluded.contains(&atom) {
+                self.set(pool, target, atom, value)?;
+            }
+        }
+        Ok(())
+    }
+
     /// The empty structure of `proto`'s instances, when `new` made one already.
     #[inline(always)]
     pub(crate) fn instance_root(&self, proto: Val) -> Option<u32> {

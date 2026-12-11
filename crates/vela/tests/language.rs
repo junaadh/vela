@@ -315,7 +315,7 @@ fn unsupported_forms_report_errors() {
     // The parser rejects these before lowering does.
     rejects("function f() { break; } f();", "'break' statement");
     rejects("function f() { continue; } f();", "'continue' statement");
-    rejects("function f() { var [a] = 1; } f();", "destructuring is unsupported");
+    rejects("class A { #p = 1; }", "unsupported class member");
     rejects("function f() { const x = 1; x++; return x; } f();", "assignment to const");
     rejects("function f() { let x = 1; return delete x; } f();", "unsupported unary operator");
     rejects("function f(...rest) { return 1; } f();", "only simple parameters");

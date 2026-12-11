@@ -235,10 +235,6 @@ fn cyclic_arrays_fail_to_cross() {
 #[test]
 fn array_errors() {
     fails("const a = [1, , 2];", "array holes are unsupported");
-    fails(
-        "const a = [1]; const b = [...a];",
-        "array spread is unsupported",
-    );
     fails("[1].map((x) => x);", "unsupported array method");
     fails("\"abc\".toUpperCase();", "unsupported string method");
     fails(
@@ -248,8 +244,4 @@ fn array_errors() {
     fails("for (const x of {}) {}", "value is not iterable");
     fails("const a = []; a[1e9] = 1;", "array too long");
     fails("const a = []; a.length = -1;", "invalid array length");
-    fails(
-        "for (const [x] of [[1]]) {}",
-        "destructuring is unsupported",
-    );
 }

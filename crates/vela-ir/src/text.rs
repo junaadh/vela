@@ -295,6 +295,27 @@ fn parse_op(mut parts: Parts<'_>) -> Result<Op, String> {
         "has_prop" => Op::HasProp(reg(required(&mut parts)?)?, reg(required(&mut parts)?)?),
         "iter_len" => Op::IterLen(reg(required(&mut parts)?)?),
         "this" => Op::This,
+        "copy_props" => {
+            return Ok(Op::CopyProps {
+                target: reg(required(&mut parts)?)?,
+                src: reg(required(&mut parts)?)?,
+                excluded: parts.map(string).collect::<Result<_, _>>()?,
+            });
+        }
+        "array_push" => Op::ArrayPush(reg(required(&mut parts)?)?, reg(required(&mut parts)?)?),
+        "array_extend" => {
+            Op::ArrayExtend(reg(required(&mut parts)?)?, reg(required(&mut parts)?)?)
+        }
+        "call_method_spread" => Op::CallMethodSpread {
+            object: reg(required(&mut parts)?)?,
+            name: string(required(&mut parts)?)?,
+            args: reg(required(&mut parts)?)?,
+        },
+        "call_spread" => Op::CallSpread {
+            callee: reg(required(&mut parts)?)?,
+            this: reg(required(&mut parts)?)?,
+            args: reg(required(&mut parts)?)?,
+        },
         "new_object_proto" => Op::NewObjectProto(reg(required(&mut parts)?)?),
         "make_class" => Op::MakeClass(reg(required(&mut parts)?)?),
         "construct_result" => {
@@ -537,6 +558,29 @@ fn write_op(out: &mut String, op: &Op) {
                 Op::HasProp(key, object) => write!(out, "has_prop %{} %{}", key.0, object.0).unwrap(),
                 Op::IterLen(iterable) => write!(out, "iter_len %{}", iterable.0).unwrap(),
                 Op::This => out.push_str("this"),
+                Op::CopyProps { target, src, excluded } => {
+                    write!(out, "copy_props %{} %{}", target.0, src.0).unwrap();
+                    for name in excluded {
+                        write!(out, " {}", quote(name.iter().copied())).unwrap();
+                    }
+                }
+                Op::ArrayPush(array, value) => {
+                    write!(out, "array_push %{} %{}", array.0, value.0).unwrap()
+                }
+                Op::ArrayExtend(array, value) => {
+                    write!(out, "array_extend %{} %{}", array.0, value.0).unwrap()
+                }
+                Op::CallMethodSpread { object, name, args } => write!(
+                    out,
+                    "call_method_spread %{} {} %{}",
+                    object.0,
+                    quote(name.iter().copied()),
+                    args.0
+                )
+                .unwrap(),
+                Op::CallSpread { callee, this, args } => {
+                    write!(out, "call_spread %{} %{} %{}", callee.0, this.0, args.0).unwrap()
+                }
                 Op::NewObjectProto(proto) => write!(out, "new_object_proto %{}", proto.0).unwrap(),
                 Op::MakeClass(ctor) => write!(out, "make_class %{}", ctor.0).unwrap(),
                 Op::ConstructResult(value, object) => {
