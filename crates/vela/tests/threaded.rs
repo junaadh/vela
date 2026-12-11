@@ -198,6 +198,18 @@ fn closures_made_in_a_loop_outgrow_the_heap() {
 }
 
 #[test]
+fn guard_on_several_values_picks_typed_or_generic_code() {
+    // Two typed parameters: one guard over both values on entry.
+    let f = "function f(a: number, b: number): number { return a * b + a; }";
+    assert_eq!(number(&format!("{f} f(3, 4);")), 15.0);
+    // Either value of the wrong type takes the generic copy, with JS semantics.
+    assert_eq!(number(&format!(r#"{f} f(3, "4");"#)), 15.0);
+    // `a` stays a string: `12 + "3"` concatenates.
+    assert_eq!(run(&format!(r#"{f} f("3", 4);"#)).unwrap(), Value::from("123"));
+    assert!(number(&format!(r#"{f} f(3, "x");"#)).is_nan());
+}
+
+#[test]
 fn closures_share_the_cells_they_capture() {
     // `add` captures two cells, `bump` one of the same: bump's writes show in add.
     let source = "function f() { let a = 1; let b = 10; const add = () => a + b; const bump = () => { a = a + 1; }; bump(); bump(); return add(); } f();";

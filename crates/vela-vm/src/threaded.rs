@@ -927,6 +927,33 @@ handlers! {
         }
     }
 
+    /// `vals` points into `program.operands`: a count, then that many slots.
+    Guard { ty, vals, on_match, on_other } => fn op_guard(code, pc, cx) {
+        // Copied out so the borrow of `operands` doesn't hold on to `cx`.
+        let program = cx.program;
+        let ops = &program.operands[..];
+        // `get`, not `[]`: the panic behind `[]` is a call (see `fail!`).
+        let Some(slots) = ops.get(vals as usize).and_then(|&count| {
+            ops.get(vals as usize + 1..)?.get(..count as usize)
+        }) else {
+            fail!(RunError::InvalidOperation("guard operands out of range"))
+        };
+        let mut matched = true;
+        for &slot in slots {
+            if !matches!(
+                (r!(slot), ty),
+                (_, Type::Value)
+                    | (Val::Num(_), Type::Number)
+                    | (Val::Str(_), Type::String)
+                    | (Val::Bool(_), Type::Boolean)
+            ) {
+                matched = false;
+                break;
+            }
+        }
+        jump!(if matched { on_match } else { on_other })
+    }
+
     GuardOne { ty, val, on_match, on_other } => fn op_guard_one(code, pc, cx) {
         let matched = matches!(
             (r!(val), ty),
@@ -936,6 +963,49 @@ handlers! {
                 | (Val::Bool(_), Type::Boolean)
         );
         jump!(if matched { on_match } else { on_other })
+    }
+
+    /// Calls into the host. The host call is the work, so this handler keeps its stack
+    /// frame; it is here so that a host call doesn't cross into the `match` loop and back.
+    /// `args` points into `program.operands`: a count, then that many slots.
+    HostCall { dst, import, args } => fn op_host_call(code, pc, cx) {
+        check!(dst);
+        let program = cx.program;
+        let ops = &program.operands[..];
+        let argc = ops[args as usize] as usize;
+        cx.vm.host_args.clear();
+        for &slot in &ops[args as usize + 1..args as usize + 1 + argc] {
+            let value = r!(slot);
+            cx.vm.host_args.push(value);
+        }
+        let host_error = |message: String| {
+            let (module, export) = &program.imports[import as usize];
+            RunError::Host {
+                module: module.clone(),
+                export: export.clone(),
+                message,
+            }
+        };
+        let Some(id) = cx.vm.links[import as usize] else {
+            fail!(host_error("unknown host export".into()))
+        };
+        let host_args = crate::Args {
+            vals: &cx.vm.host_args,
+            pool: &program.pool[..],
+            heap: &cx.vm.heap.strings,
+        };
+        let result = match cx.host.call(id, host_args) {
+            Ok(result) => result,
+            Err(message) => fail!(host_error(message)),
+        };
+        let value = match cx.vm.import(&result) {
+            Ok(value) => value,
+            Err(error) => fail!(error),
+        };
+        // The host can't reach `vm.regs` (it gets `Args`), and `import` touches only
+        // `vm.heap`: the frame is where it was.
+        w!(dst, value);
+        next!(pc + 1)
     }
 
     Return { src } => fn op_return(code, pc, cx) {
