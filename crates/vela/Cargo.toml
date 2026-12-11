@@ -13,3 +13,4 @@ vela-ir = { path = "../vela-ir" }
 vela-vm = { path = "../vela-vm", default-features = false }
 vela-front = { path = "../vela-front" }
 vela-host = { path = "../vela-host" }
+annotate-snippets = "0.12"

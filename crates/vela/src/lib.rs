@@ -8,6 +8,8 @@ pub use vela_vm::{Limits, Program, Stats, Vm};
 pub use vela_front::{ENTRY, Options};
 pub use vela_vm::{Value, ValueRef};
 
+pub mod diagnostic;
+
 pub type Error = Box<dyn std::error::Error>;
 
 pub struct Rt {

@@ -4,7 +4,11 @@ use vela::{Error, Options, Rt, Value};
 
 fn main() -> std::process::ExitCode {
     if let Err(error) = run() {
-        eprintln!("{error}");
+        use std::io::IsTerminal;
+        let style = vela::diagnostic::Style {
+            color: std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none(),
+        };
+        eprintln!("{}", vela::diagnostic::render(error.as_ref(), style));
         std::process::ExitCode::FAILURE
     } else {
         std::process::ExitCode::SUCCESS

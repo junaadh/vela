@@ -2,8 +2,10 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
-use swc_common::{FileName, SourceMap, Span, Spanned};
+use std::sync::Arc;
+use swc_common::{BytePos, FileName, SourceMap, Span, Spanned};
 use swc_ecma_ast as ast;
 use swc_ecma_parser::{Syntax, parse_file_as_module};
 
@@ -17,12 +19,18 @@ pub struct Options {
     pub use_type_evidence: bool,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct CompileError {
     pub source: String,
     pub line: usize,
     pub column: usize,
     pub message: String,
+    /// Byte offsets of the offending code in `text`.
+    pub span: Option<Range<usize>>,
+    /// The source file's text, for showing the code around `span`.
+    pub text: Option<Arc<str>>,
+    /// A suggestion for getting past the error.
+    pub help: Option<String>,
 }
 
 impl fmt::Display for CompileError {
@@ -41,11 +49,32 @@ impl fmt::Display for CompileError {
 
 impl std::error::Error for CompileError {}
 
-type Result<T> = std::result::Result<T, CompileError>;
+/// Advice for errors with a known way around them.
+fn help_for(message: &str) -> Option<String> {
+    let help = match message {
+        "assignment to const is unsupported" => "declare it with `let` to reassign it",
+        m if m.starts_with("shadowing and duplicate bindings") => {
+            "rename the inner binding: Vela does not allow shadowing yet"
+        }
+        m if m.starts_with("getters and setters") => "use a method instead, e.g. `getX()`",
+        "super outside a derived class" => "`super` works in classes declared with `extends`",
+        "only simple parameters are supported" => {
+            "use a plain name, a destructuring pattern or `...rest` with a name"
+        }
+        _ => return None,
+    };
+    Some(help.into())
+}
+
+/// Boxed: the error carries the source text and a span, and errors are rare.
+type Result<T> = std::result::Result<T, Box<CompileError>>;
 
 struct Source {
     name: String,
     map: SourceMap,
+    text: Arc<str>,
+    /// Where the file starts in `map`'s positions.
+    start: BytePos,
     body: Vec<ast::ModuleItem>,
     /// The text mentions `Error` or `try`: the module gets the prelude's classes. A cheap
     /// test that may say yes for nothing (`entry`), which only costs the prelude's setup.
@@ -57,6 +86,8 @@ impl Source {
         let mut source = Self {
             name: path.display().to_string(),
             map: SourceMap::default(),
+            text: Arc::from(content.as_str()),
+            start: BytePos(0),
             body: Vec::new(),
             wants_prelude: content.contains("Error") || content.contains("try"),
         };
@@ -68,6 +99,7 @@ impl Source {
         let file = source
             .map
             .new_source_file(FileName::Real(path.to_owned()).into(), content);
+        source.start = file.start_pos;
         let mut errors = Vec::new();
         let parsed =
             parse_file_as_module(&file, syntax, ast::EsVersion::latest(), None, &mut errors)
@@ -81,17 +113,27 @@ impl Source {
         Ok(source)
     }
 
-    fn error(&self, span: Option<Span>, message: impl Into<String>) -> CompileError {
+    fn error(&self, span: Option<Span>, message: impl Into<String>) -> Box<CompileError> {
         let (line, column) = span.filter(|span| !span.is_dummy()).map_or((0, 0), |span| {
             let location = self.map.lookup_char_pos(span.lo);
             (location.line, location.col.0 + 1)
         });
-        CompileError {
+        let span = span.filter(|span| !span.is_dummy()).map(|span| {
+            let len = self.text.len();
+            let lo = ((span.lo.0.saturating_sub(self.start.0)) as usize).min(len);
+            let hi = ((span.hi.0.saturating_sub(self.start.0)) as usize).clamp(lo, len);
+            lo..hi
+        });
+        let message = message.into();
+        Box::new(CompileError {
             source: self.name.clone(),
             line,
             column,
-            message: message.into(),
-        }
+            help: help_for(&message),
+            message,
+            span,
+            text: Some(self.text.clone()),
+        })
     }
 }
 
@@ -141,23 +183,23 @@ pub fn compile_file(path: &Path, options: Options) -> Result<Module> {
 
 impl Compiler {
     fn load(&mut self, path: &Path) -> Result<Exports> {
-        let io_error = |error: std::io::Error| CompileError {
-            source: path.display().to_string(),
-            line: 0,
-            column: 0,
-            message: error.to_string(),
+        let io_error = |error: std::io::Error| {
+            Box::new(CompileError {
+                source: path.display().to_string(),
+                message: error.to_string(),
+                ..Default::default()
+            })
         };
         let path = path.canonicalize().map_err(io_error)?;
         if let Some(exports) = self.loaded.get(&path) {
             return Ok(exports.clone());
         }
         if !self.loading.insert(path.clone()) {
-            return Err(CompileError {
+            return Err(Box::new(CompileError {
                 source: path.display().to_string(),
-                line: 0,
-                column: 0,
                 message: "cyclic source imports are outside the prototype".into(),
-            });
+                ..Default::default()
+            }));
         }
         let content = std::fs::read_to_string(&path).map_err(io_error)?;
         let exports = self.lower(Source::parse(&path, content)?, path.parent())?;
@@ -861,7 +903,7 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn error(&self, node: &impl Spanned, message: impl Into<String>) -> CompileError {
+    fn error(&self, node: &impl Spanned, message: impl Into<String>) -> Box<CompileError> {
         self.context.source.error(Some(node.span()), message)
     }
 
