@@ -30,7 +30,7 @@ use vela_ir::{Module, Type, VerifyError, verify};
 
 use load::{FuncInfo, Insn, target};
 pub use load::StackFrame;
-use heap::{ClosureRec, ErrorKind, Heap};
+use heap::{ClosureRec, ErrorKind, Heap, number_units};
 use value::{
     Pool, Str, V, Val, less_eq, loose_eq, strict_eq, to_number, type_index, units,
 };
@@ -168,6 +168,12 @@ pub enum RunError {
     StepLimit,
     InvalidOperation(&'static str),
     CallLimit,
+    /// An `InvalidOperation` told with what it was about: the property it read, the value
+    /// it called. `error` is the plain message, which decides how it is caught.
+    Detailed {
+        error: &'static str,
+        message: String,
+    },
     /// A `throw` no `try` caught. `summary` is "Name: message" when it is an `Error`.
     Uncaught {
         value: Value,
@@ -201,6 +207,7 @@ impl fmt::Display for RunError {
                 message,
             } => write!(f, "{module}.{export}: {message}"),
             Self::InvalidOperation(message) => f.write_str(message),
+            Self::Detailed { message, .. } => f.write_str(message),
             Self::StepLimit => write!(f, "execution step limit exceeded"),
             Self::CallLimit => write!(f, "call depth limit exceeded"),
             Self::HeapLimit => write!(f, "heap limit exceeded"),
@@ -367,6 +374,7 @@ struct Frame {
 /// cannot catch it: resource limits, and errors that mean the program or the VM is broken.
 fn catchable(error: &RunError) -> Option<ErrorKind> {
     match error {
+        RunError::Detailed { error, .. } => catchable(&RunError::InvalidOperation(error)),
         RunError::Host { .. } => Some(ErrorKind::Error),
         RunError::InvalidOperation(message) => match *message {
             "local variable read before initialization"
@@ -766,6 +774,7 @@ impl Vm {
         program: &Program,
         error: RunError,
     ) -> Result<(usize, usize, usize), RunError> {
+        let error = self.detail(program, error);
         let frames = self.trace(program, self.fault_pc);
         let traced = |error: RunError, frames: Vec<StackFrame>| {
             if frames.is_empty() {
@@ -792,6 +801,114 @@ impl Vm {
         let (base, top) = (handler.base as usize, handler.top as usize);
         self.regs[base + handler.slot as usize] = value;
         Ok((handler.pc as usize, base, top))
+    }
+
+    /// `error` told with what it was about, from the instruction that raised it and its
+    /// operands: which property a read was after, what the called value was. Called while
+    /// the failing frame is still the newest, so its registers are still there.
+    fn detail(&self, program: &Program, error: RunError) -> RunError {
+        let RunError::InvalidOperation(plain) = error else {
+            return error;
+        };
+        let Some(message) = self.detail_message(program, plain) else {
+            return error;
+        };
+        RunError::Detailed {
+            error: plain,
+            message,
+        }
+    }
+
+    fn detail_message(&self, program: &Program, plain: &'static str) -> Option<String> {
+        let insn = *program.code.get(self.fault_pc)?;
+        // Callee frames start at their caller's `top`.
+        let base = self.frames.last().map_or(0, |frame| frame.top as usize);
+        let reg = |slot: u32| {
+            self.regs
+                .get(base + slot as usize)
+                .copied()
+                .unwrap_or(Val::UNDEFINED)
+        };
+        let ops = &program.operands;
+        let op = |at: u32| ops.get(at as usize).copied().unwrap_or(0);
+        let site = |site: u32| program.sites.get(site as usize).copied();
+        let name = |site: load::Site| {
+            program
+                .atoms
+                .get(site.atom as usize)
+                .map(|units| String::from_utf16_lossy(units))
+                .unwrap_or_default()
+        };
+        let show = |value: Val| self.describe(program, value);
+        let message = match (plain, insn) {
+            ("cannot read properties of undefined or null", Insn::GetProp { site: at, .. }) => {
+                let site = site(at)?;
+                let object = show(reg(site.obj.into()));
+                format!("cannot read properties of {object} (reading '{}')", name(site))
+            }
+            ("cannot read properties of undefined or null", Insn::CallMethod { args, .. }) => {
+                let site = site(op(args))?;
+                let object = show(reg(site.obj.into()));
+                format!("cannot read properties of {object} (reading '{}')", name(site))
+            }
+            ("cannot read properties of undefined or null", Insn::GetIndex { obj, key, .. }) => {
+                let (object, key) = (show(reg(obj.into())), show(reg(key.into())));
+                format!("cannot read properties of {object} (reading {key})")
+            }
+            ("cannot set properties of undefined or null", Insn::SetProp { site: at, .. }) => {
+                let site = site(at)?;
+                let object = show(reg(site.obj.into()));
+                format!("cannot set properties of {object} (setting '{}')", name(site))
+            }
+            ("cannot set properties of undefined or null", Insn::SetIndex { obj, key, .. }) => {
+                let (object, key) = (show(reg(obj.into())), show(reg(key.into())));
+                format!("cannot set properties of {object} (setting {key})")
+            }
+            (
+                "value is not a function",
+                Insn::CallValue { args, .. }
+                | Insn::CallThis { args, .. }
+                | Insn::CallSpread { args, .. },
+            ) => format!("{} is not a function", show(reg(op(args)))),
+            ("value is not a function", Insn::CallMethod { args, .. }) => {
+                let site = site(op(args))?;
+                let object = show(reg(site.obj.into()));
+                format!("{object} has no method '{}'", name(site))
+            }
+            ("unsupported array method" | "unsupported string method", Insn::CallMethod { args, .. }) => {
+                format!("{plain} '{}'", name(site(op(args))?))
+            }
+            ("value is not iterable", Insn::IterLen { src, .. } | Insn::ArrayExtend { src, .. }) => {
+                format!("{} is not iterable", show(reg(src.into())))
+            }
+            _ => return None,
+        };
+        Some(message)
+    }
+
+
+    /// `value` in an error message: `undefined`, `5`, `"text"`, `an object`.
+    fn describe(&self, program: &Program, value: Val) -> String {
+        match value.unpack() {
+            V::Undefined | V::Uninit => "undefined".into(),
+            V::Null => "null".into(),
+            V::Bool(b) => b.to_string(),
+            V::Num(n) => {
+                let mut text = Vec::new();
+                number_units(n, &mut text);
+                String::from_utf16_lossy(&text)
+            }
+            V::Str(s) => {
+                let text = String::from_utf16_lossy(units(program.pool(), &self.heap, s));
+                let short: String = text.chars().take(24).collect();
+                let more = if short.len() < text.len() { "..." } else { "" };
+                format!("{short:?}{more}")
+            }
+            V::Fn(_) | V::Closure(_) => "a function".into(),
+            V::Object(_) if self.heap.constructor(value).is_some() => "a class".into(),
+            V::Object(_) | V::Cell(_) => "an object".into(),
+            V::Array(_) => "an array".into(),
+        }
     }
 
     /// The JavaScript stack at `pc`: its frame, then each caller's call site. Frames of

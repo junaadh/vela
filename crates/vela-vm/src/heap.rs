@@ -1691,7 +1691,7 @@ fn integer(n: i64, scratch: &mut [u16; 32]) -> &[u16] {
 }
 
 /// ToString of a number, appended to `out`.
-fn number_units(n: f64, out: &mut Vec<u16>) {
+pub(crate) fn number_units(n: f64, out: &mut Vec<u16>) {
     let mut scratch = [0u16; 32];
     if n.trunc() == n && n.abs() < 9_007_199_254_740_992.0 {
         out.extend_from_slice(integer(n as i64, &mut scratch));

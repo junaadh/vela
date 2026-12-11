@@ -72,7 +72,7 @@ fn runtime_errors_show_the_code_and_the_stack() {
         rendered(
             "function area(w: number) {\n  const o = undefined;\n  return o.size * w;\n}\nfunction main() {\n  return area(2);\n}\nmain();\n"
         ),
-        r#"error[TypeError]: cannot read properties of undefined or null
+        r#"error[TypeError]: cannot read properties of undefined (reading 'size')
  --> case.ts:3:10
   |
 3 |   return o.size * w;
@@ -126,7 +126,8 @@ fn limits_show_where_the_script_was() {
   |   ^^^^^^^^^^^
   |
   = stack: at loop (case.ts:2:3)
-           at <module> (case.ts:4:1)"#,
+           at <module> (case.ts:4:1)
+  = help: the script ran past its step budget (`Limits::steps`): a loop that never ends?"#,
     );
 }
 
@@ -164,7 +165,7 @@ fn errors_carry_their_stack() {
         r#"TypeError: bad
     at make (case.ts:2:10)
     at run (case.ts:5:13)
-    at <module> (case.ts:13:1)|TypeError: cannot read properties of undefined or null
+    at <module> (case.ts:13:1)|TypeError: cannot read properties of null (reading 'x')
     at run (case.ts:7:5)
     at <module> (case.ts:13:1)"#,
     );
@@ -178,4 +179,73 @@ fn locations_survive_the_text_form() {
     assert!(text.contains("display \"Point.norm\""), "{text}");
     assert!(text.contains(" @3:19:"), "{text}");
     assert_eq!(vela_ir::text::parse(&text).unwrap(), ir);
+}
+
+/// The message of the error `source` fails with, the same in both copies.
+#[track_caller]
+fn message(source: &str) -> String {
+    let mut out = Vec::new();
+    for typed in [false, true] {
+        let (_, result) = run(source, typed);
+        out.push(result.expect_err("the case fails").to_string());
+    }
+    assert_eq!(out[0], out[1], "typed and untyped agree");
+    out.pop().unwrap()
+}
+
+#[test]
+fn messages_say_what_the_operation_was_about() {
+    let cases = [
+        (
+            "const o = undefined; o.size;",
+            "cannot read properties of undefined (reading 'size')",
+        ),
+        (
+            "const o = null; o.size = 1;",
+            "cannot set properties of null (setting 'size')",
+        ),
+        (
+            "const a = undefined; a[3];",
+            "cannot read properties of undefined (reading 3)",
+        ),
+        (
+            "const o = null; o[\"k\"] = 1;",
+            "cannot set properties of null (setting 'k')",
+        ),
+        ("const f = 5; f();", "5 is not a function"),
+        ("const f = \"go\"; f();", "\"go\" is not a function"),
+        ("const o = {}; o.go();", "an object has no method 'go'"),
+        (
+            "const u = undefined; u.go();",
+            "cannot read properties of undefined (reading 'go')",
+        ),
+        ("[1, 2].forEach(1);", "unsupported array method 'forEach'"),
+        (
+            "\"abc\".padStart(5);",
+            "unsupported string method 'padStart'",
+        ),
+        ("const [x] = 7;", "7 is not iterable"),
+        ("for (const v of null) {}", "null is not iterable"),
+    ];
+    for (source, expected) in cases {
+        assert_eq!(message(source), expected, "{source}");
+    }
+}
+
+#[test]
+fn caught_errors_have_the_detailed_message() {
+    assert_eq!(
+        value(
+            "function run() { try { const o = undefined; o.size; } catch (e) { return e.message; } }\nrun();"
+        ),
+        "cannot read properties of undefined (reading 'size')",
+    );
+}
+
+#[test]
+fn runtime_errors_suggest_a_way_out() {
+    assert!(rendered("[1].forEach(1);").contains("= help: Vela does not have this built-in yet"));
+    assert!(
+        rendered("function f() { return f(); }\nf();").contains("recursion without a base case?")
+    );
 }

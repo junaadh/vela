@@ -123,7 +123,36 @@ fn run_error(
             .collect();
         group = group.element(Level::NOTE.with_name(Some("stack")).message(stack.join("\n")));
     }
+    if let Some(help) = runtime_help(error.inner()) {
+        group = group.element(Level::HELP.message(help));
+    }
     renderer.render(&[group])
+}
+
+/// Advice for runtime errors with a usual cause.
+fn runtime_help(error: &RunError) -> Option<&'static str> {
+    let plain = match error {
+        RunError::Detailed { error, .. } | RunError::InvalidOperation(error) => *error,
+        RunError::StepLimit => {
+            return Some("the script ran past its step budget (`Limits::steps`): a loop that never ends?");
+        }
+        RunError::CallLimit => {
+            return Some("calls nested deeper than `Limits::call_depth`: recursion without a base case?");
+        }
+        RunError::HeapLimit => {
+            return Some("the script kept more than `Limits::heap_bytes` alive");
+        }
+        _ => return None,
+    };
+    match plain {
+        "unsupported array method" | "unsupported string method" => {
+            Some("Vela does not have this built-in yet: docs/language.md lists the ones it has")
+        }
+        "local variable read before initialization" | "global read before initialization" => {
+            Some("a `let`, `const` or class is used before the line that declares it ran")
+        }
+        _ => None,
+    }
 }
 
 /// The byte range `frame` covers in `text`.

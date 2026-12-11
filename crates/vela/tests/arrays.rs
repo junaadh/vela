@@ -241,7 +241,7 @@ fn array_errors() {
         "const a = []; a.name = 1;",
         "named properties on arrays are unsupported",
     );
-    fails("for (const x of {}) {}", "value is not iterable");
+    fails("for (const x of {}) {}", "an object is not iterable");
     fails("const a = []; a[1e9] = 1;", "array too long");
     fails("const a = []; a.length = -1;", "invalid array length");
 }

@@ -190,12 +190,9 @@ fn cyclic_objects_fail_to_cross() {
 fn property_errors() {
     fails(
         "function f(o) { return o.x; } f(undefined);",
-        "cannot read properties of undefined or null",
+        "cannot read properties of undefined (reading 'x')",
     );
-    fails(
-        "const n = null; n.x;",
-        "cannot read properties of undefined or null",
-    );
+    fails("const n = null; n.x;", "cannot read properties of null (reading 'x')");
     fails(
         "function f(o) { o.x = 1; } f(5);",
         "cannot create a property on a primitive",
