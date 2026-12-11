@@ -79,11 +79,14 @@ Arenas are cleared after each top-level call rather than collected, so one long 
 ## Tests and benchmark
 
 ```sh
-cargo test --workspace
+cargo test --workspace                          # threaded interpreter (the default)
+cargo test --workspace --no-default-features    # the `match` loop, the reference
 cargo run --release -p vela-bench             # throughput against QuickJS and node --jitless
 cargo run --release -p vela-bench -- fib      # only workloads whose name contains "fib"
 cargo run --release -p vela --example fib     # startup and host-call cost
 ```
+
+The interpreter dispatches by tail calls between instruction handlers (`become`, so the pinned nightly toolchain is required). The `match` loop it replaced stays as the reference: every test runs on both, and `--no-default-features` selects it, for tests and for `vela-bench`.
 
 `vela-bench` reports the best of five timed runs in nanoseconds per iteration, or per call for recursive Fibonacci. It checks that each Vela configuration, embedded QuickJS, and `node --jitless` return the same result. The Node comparison runs when `node` is on the PATH. A separate run collects instruction, operation, guard, and call counts.
 

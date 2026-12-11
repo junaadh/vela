@@ -4,7 +4,9 @@ version = "0.1.0"
 edition.workspace = true
 
 [features]
-# default = ["threaded"]
+# Tail-call threaded handlers (`become`, nightly). On by default; `--no-default-features`
+# runs the `match` loop, the reference every test must also pass on (ledger §12).
+default = ["threaded"]
 threaded = []
 
 [dependencies]

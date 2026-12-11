@@ -4,8 +4,12 @@ version = "0.1.0"
 edition.workspace = true
 default-run = "vela"
 
+[features]
+default = ["threaded"]
+threaded = ["vela-vm/threaded"]
+
 [dependencies]
 vela-ir = { path = "../vela-ir" }
-vela-vm = { path = "../vela-vm" }
+vela-vm = { path = "../vela-vm", default-features = false }
 vela-front = { path = "../vela-front" }
 vela-host = { path = "../vela-host" }
