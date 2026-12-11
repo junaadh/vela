@@ -1,8 +1,14 @@
 #![cfg_attr(
     feature = "threaded",
-    feature(explicit_tail_calls, rust_preserve_none_cc, vec_push_within_capacity)
+    feature(
+        explicit_tail_calls,
+        rust_preserve_none_cc,
+        vec_push_within_capacity,
+        fn_align,
+        rustc_attrs
+    )
 )]
-#![cfg_attr(feature = "threaded", allow(incomplete_features))]
+#![cfg_attr(feature = "threaded", allow(incomplete_features, internal_features))]
 
 //! Interpreter for verified Vela IR.
 //!

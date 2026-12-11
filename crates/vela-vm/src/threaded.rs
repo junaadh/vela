@@ -208,6 +208,11 @@ macro_rules! handler {
     };
     (@ ($d:tt) [$($attrs:tt)*] $name:ident $code:ident $pc:ident $cx:ident $body:block) => {
         $($attrs)*
+        // Each handler starts on a 64-byte boundary, so where the linker happens to put it
+        // can't change how it runs. Without this, editing unrelated code moved untyped
+        // num_loop by up to 37% between builds; with it, builds of the same handlers
+        // place them alike and time alike. 128 measured no better.
+        #[rustc_align(64)]
         #[allow(unused_mut, unused_variables, unused_assignments, unused_macros)]
         extern "rust-preserve-none" fn $name(
             $code: &[Insn],
