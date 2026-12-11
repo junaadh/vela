@@ -301,7 +301,7 @@ fn unsupported_forms_report_errors() {
     // The parser rejects these before lowering does.
     rejects("function f() { break; } f();", "'break' statement");
     rejects("function f() { continue; } f();", "'continue' statement");
-    rejects("function f() { for (var i = 0; i < 1; i++) {} } f();", "var is unsupported");
+    rejects("function f() { var [a] = 1; } f();", "destructuring is unsupported");
     rejects("function f() { const x = 1; x++; return x; } f();", "assignment to const");
     rejects("function f() { let x = 1; return delete x; } f();", "unsupported unary operator");
     rejects("function f(...rest) { return 1; } f();", "only simple parameters");
@@ -759,5 +759,62 @@ fn module_bindings_keep_tdz_and_const() {
     rejects(
         "const x = 1; function f() { x = 2; } f();",
         "assignment to const",
+    );
+}
+
+/// `var`: hoisted to the function (or the module), `undefined` before its declaration
+/// runs, redeclarable, the same binding as a parameter of the same name, and one binding
+/// for a whole `for` loop.
+#[test]
+fn var_is_function_scoped() {
+    agree(
+        r#"
+        var g = "global";
+        var hits = 0;
+        function count() { hits++; return hits; }
+        function run() {
+          var s = "" + before;
+          var before = 1;
+          s += "," + before;
+          if (true) { var inner = "in"; }
+          s += "," + inner;
+          for (var i = 0; i < 3; i++) { var last = i; }
+          s += "," + i + last;
+          var i = 10;
+          s += "," + i;
+          var none;
+          s += "," + none;
+          function param(x) { var x; return x; }
+          s += "," + param(7);
+          var fs = "";
+          for (var j = 0; j < 3; j++) { const f = () => j; fs += f(); }
+          s += "," + fs;
+          count(); count();
+          return s + "," + g + hits;
+        }
+        var tail = run();
+        tail;
+    "#,
+        "undefined,1,in,32,10,undefined,7,012,global2",
+    );
+    agree(
+        r#"
+        function sum(n: number) { var total = 0; for (var k = 0; k < n; k++) { total += k; } return "" + total; }
+        function run() { return sum(1000); }
+        run();
+    "#,
+        "499500",
+    );
+    agree(
+        r#"
+        function run() {
+          var f1; var g1;
+          for (var j = 0; j < 3; j++) { if (j == 0) { f1 = () => j; } }
+          for (let k = 0; k < 3; k++) { if (k == 0) { g1 = () => k; } }
+          return "" + f1() + g1();
+        }
+        run();
+    "#,
+        "30",
     );
 }

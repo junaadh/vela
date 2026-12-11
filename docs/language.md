@@ -57,7 +57,7 @@ and without type evidence, on both interpreters (`cargo test` and
 |---|---|---|
 | Expression statements, blocks, empty statement | yes | |
 | `let`, `const` | yes | With TDZ checks. |
-| `var` | no | |
+| `var` | partial | Hoisted to the function, or to the module (as a global), and `undefined` until assigned. No TDZ, redeclarable, the same binding as a parameter of the same name, one binding for a whole `for` loop. Never typed: `var` locals always take the generic path. Destructuring is unsupported, and a `var` may not reuse the name of a captured outer binding (the no-shadowing rule). Added 2026-12-12. |
 | Shadowing an outer binding | no | Rejected: `shadowing and duplicate bindings are outside the prototype`. Sibling scopes may reuse a name. |
 | Destructuring | no | |
 | `if` / `else` | yes | |

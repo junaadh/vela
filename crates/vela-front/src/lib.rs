@@ -266,6 +266,21 @@ impl Compiler {
 
         // Module-level `let` and `const` become globals every function here can read.
         let mut globals = Globals::new();
+        let mut declare = |ident: &ast::Ident, mutable, var| {
+            let name = ident.sym.to_string();
+            if symbols.contains_key(&name) || globals.contains_key(&name) {
+                return Err(source.error(Some(ident.span), "duplicate module binding"));
+            }
+            let slot = self.next_global;
+            self.next_global += 1;
+            globals.insert(name, Global { slot, mutable, var });
+            Ok(())
+        };
+        let mut vars = Vec::new();
+        var_names(statements.iter().copied(), &mut vars);
+        for ident in vars {
+            declare(ident, true, true)?;
+        }
         for statement in &statements {
             let ast::Stmt::Decl(ast::Decl::Var(declaration)) = statement else {
                 continue;
@@ -277,13 +292,7 @@ impl Compiler {
                 let ast::Pat::Ident(binding) = &item.name else {
                     continue; // `hoist` reports it.
                 };
-                let name = binding.id.sym.to_string();
-                if symbols.contains_key(&name) || globals.contains_key(&name) {
-                    return Err(source.error(Some(binding.id.span), "duplicate module binding"));
-                }
-                let mutable = declaration.kind == ast::VarDeclKind::Let;
-                globals.insert(name, (self.next_global, mutable));
-                self.next_global += 1;
+                declare(&binding.id, declaration.kind == ast::VarDeclKind::Let, false)?;
             }
         }
         let context = Context {
@@ -388,8 +397,70 @@ struct Binding {
     global: bool,
 }
 
-/// Module-level `let` and `const` by name: the global's number, and whether it is `let`.
-type Globals = HashMap<String, (u32, bool)>;
+/// Module-level bindings by name.
+type Globals = HashMap<String, Global>;
+
+#[derive(Clone, Copy)]
+struct Global {
+    slot: u32,
+    mutable: bool,
+    /// Declared with `var`: `undefined` from the start of the module's code.
+    var: bool,
+}
+
+/// The names `var` declares in `statements`, nested blocks included and nested functions
+/// not, in order and without repeats.
+fn var_names<'s>(statements: impl IntoIterator<Item = &'s ast::Stmt>, out: &mut Vec<&'s ast::Ident>) {
+    for statement in statements {
+        match statement {
+            ast::Stmt::Decl(ast::Decl::Var(declaration)) => var_declaration(declaration, out),
+            ast::Stmt::Block(block) => var_names(&block.stmts, out),
+            ast::Stmt::If(statement) => {
+                var_names([&*statement.cons], out);
+                if let Some(alternate) = &statement.alt {
+                    var_names([&**alternate], out);
+                }
+            }
+            ast::Stmt::While(statement) => var_names([&*statement.body], out),
+            ast::Stmt::DoWhile(statement) => var_names([&*statement.body], out),
+            ast::Stmt::For(statement) => {
+                if let Some(ast::VarDeclOrExpr::VarDecl(declaration)) = &statement.init {
+                    var_declaration(declaration, out);
+                }
+                var_names([&*statement.body], out);
+            }
+            ast::Stmt::Labeled(statement) => var_names([&*statement.body], out),
+            ast::Stmt::Switch(statement) => {
+                for case in &statement.cases {
+                    var_names(&case.cons, out);
+                }
+            }
+            ast::Stmt::Try(statement) => {
+                var_names(&statement.block.stmts, out);
+                if let Some(catch) = &statement.handler {
+                    var_names(&catch.body.stmts, out);
+                }
+                if let Some(finally) = &statement.finalizer {
+                    var_names(&finally.stmts, out);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn var_declaration<'s>(declaration: &'s ast::VarDecl, out: &mut Vec<&'s ast::Ident>) {
+    if declaration.kind != ast::VarDeclKind::Var || declaration.declare {
+        return;
+    }
+    for item in &declaration.decls {
+        if let ast::Pat::Ident(binding) = &item.name
+            && !out.iter().any(|name| name.sym == binding.id.sym)
+        {
+            out.push(&binding.id);
+        }
+    }
+}
 
 type Scope = BTreeMap<String, Binding>;
 
@@ -456,6 +527,8 @@ struct Builder<'a> {
     pending_labels: Vec<String>,
     /// Open `try` regions, innermost last.
     tries: Vec<TryRegion>,
+    /// Whether the function's `var` bindings are declared yet.
+    vars_hoisted: bool,
     /// Slots never typed although nothing captures them: a typed slot has no TDZ check,
     /// which is only sound when every use runs after the initializer.
     generic_slots: HashSet<u32>,
@@ -639,6 +712,7 @@ impl<'a> Builder<'a> {
             pending_labels: vec![],
             tries: vec![],
             generic_slots: HashSet::new(),
+            vars_hoisted: false,
         }
     }
 
@@ -769,10 +843,10 @@ impl<'a> Builder<'a> {
     fn binding(&self, name: &str) -> Option<Binding> {
         let local = self.scopes.iter().rev().find_map(|scope| scope.get(name));
         local.copied().or_else(|| {
-            let &(slot, mutable) = self.context.globals.get(name)?;
+            let global = self.context.globals.get(name)?;
             Some(Binding {
-                slot,
-                mutable,
+                slot: global.slot,
+                mutable: global.mutable,
                 annotation: None,
                 typed: None,
                 global: true,
@@ -1042,8 +1116,43 @@ impl<'a> Builder<'a> {
         statements: impl IntoIterator<Item = &'b ast::Stmt>,
     ) -> Result<()> {
         let statements: Vec<_> = statements.into_iter().collect();
+        if self.scopes.len() == 1 && !self.vars_hoisted {
+            self.vars_hoisted = true;
+            self.hoist_vars(&statements)?;
+        }
         self.hoist(&statements)?;
         self.statement_list(statements)
+    }
+
+    /// `var` bindings: `undefined` from the start of the function. A `var` naming a
+    /// parameter is the parameter. At module level they are globals.
+    fn hoist_vars(&mut self, statements: &[&ast::Stmt]) -> Result<()> {
+        let mut names = Vec::new();
+        var_names(statements.iter().copied(), &mut names);
+        if self.module_scope() {
+            let mut slots: Vec<u32> = (self.context.globals.values())
+                .filter(|global| global.var)
+                .map(|global| global.slot)
+                .collect();
+            slots.sort_unstable();
+            for slot in slots {
+                let undefined = self.emit(Op::Undefined);
+                self.emit(Op::GlobalInit(slot, undefined));
+            }
+            return Ok(());
+        }
+        for name in names {
+            // Inherited captures take the first slots; parameters follow.
+            if let Some(binding) = self.scopes[0].get(name.sym.as_str())
+                && binding.slot >= self.captures
+            {
+                continue;
+            }
+            let slot = self.declare(name, None, true)?;
+            let undefined = self.emit(Op::Undefined);
+            self.emit(Op::LocalInit(slot, undefined));
+        }
+        Ok(())
     }
 
     /// Declares the `let`, `const` and function bindings of one scope's statements and
@@ -1224,6 +1333,20 @@ impl<'a> Builder<'a> {
                         None => return Err(self.error(item, "const requires an initializer")),
                     };
                     self.store(binding.id.sym.as_str(), value, true);
+                }
+            }
+            ast::Stmt::Decl(ast::Decl::Var(declaration))
+                if declaration.kind == ast::VarDeclKind::Var && !declaration.declare =>
+            {
+                // Declared by `hoist_vars`: an initializer is an assignment.
+                for item in &declaration.decls {
+                    let ast::Pat::Ident(binding) = &item.name else {
+                        return Err(self.error(item, "destructuring is unsupported"));
+                    };
+                    if let Some(expression) = &item.init {
+                        let value = self.expr(expression)?;
+                        self.store(binding.id.sym.as_str(), value, false);
+                    }
                 }
             }
             ast::Stmt::Decl(ast::Decl::Fn(_)) => {}
@@ -1666,11 +1789,10 @@ impl<'a> Builder<'a> {
         let mut per_iteration = Vec::new();
         match &statement.init {
             Some(ast::VarDeclOrExpr::VarDecl(declaration)) => {
-                if declaration.kind == ast::VarDeclKind::Var {
-                    return Err(self.error(&**declaration, "var is unsupported"));
-                }
                 let in_closures = Mentions::in_closures(|names| names.for_stmt(statement));
-                for item in &declaration.decls {
+                // A `var` is one binding for the whole function, not one per iteration.
+                let fresh = declaration.kind != ast::VarDeclKind::Var;
+                for item in declaration.decls.iter().filter(|_| fresh) {
                     if let ast::Pat::Ident(binding) = &item.name {
                         let name = binding.id.sym.as_str();
                         if in_closures.as_ref().is_none_or(|names| names.contains(name)) {
