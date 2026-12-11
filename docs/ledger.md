@@ -208,14 +208,28 @@ The fallback is what makes specialization safe to try. Without it, a compiler ca
 
 **In Vela today:**
 - `Insn` is a 16-byte, fixed-width enum, decoded once at load time. Its fields sit at fixed offsets, so it is already "fixed width, decoded in the handler".
-- Dispatch is one Rust `match` loop.
 - Compare-and-branch is fused into one instruction.
-- Threaded handlers exist behind the `threaded` feature. Instructions without a handler run in the `match` loop, which hands control back at the next instruction that has one (`Exit::Handback`).
-  - With the whole typed loop of `num_loop` threaded, it went from 5.58 to 4.60 ns per iteration (about 18%).
-  - Partly threaded paths are slower than unthreaded ones. Each crossing between the two interpreters costs about 1–1.5 ns, more than threading saves on a few instructions. Typed `fib_rec` went from 13.6 to 17.9 ns while `call` and `return` had no handlers. Port whole hot paths, not single instructions.
+- Dispatch is by tail calls between handlers, one per instruction (`threaded` feature, on by default since 2026-12-11). The `match` loop stays as the reference: `--no-default-features` selects it, and every test runs on both.
+  - Every instruction has a handler, so a run never crosses into the `match` loop. The loop's `Exit::Handback` stays: it is how compiled tiers will leave (§13).
+  - A handler's fast path makes no calls, so LLVM gives it no stack frame. Anything that calls (conversions, concatenation, string compares, `Vec` growth, faults) is a separate `#[inline(never)]` slow handler reached by tail call at the same `pc`. Only `add.str` and `host.call` keep a frame: their call is the work.
+  - Indexing uses `get` and pushes use `push_within_capacity`: the panic behind `[]` and the growth behind `push` are calls, and either alone gives the handler a frame.
+  - Spills count too: test a value's tag in place before copying it out, read a value after anything it would otherwise live across, and store in each `match` arm rather than storing one merged value.
+  - Threaded against the `match` loop (2026-12-11, Apple Silicon, same pinned compiler, best of five, three interleaved rounds, ns per iteration):
+
+    | Workload | Typed: `match` → threaded | Untyped: `match` → threaded |
+    |---|---|---|
+    | `num_loop` | 5.17 → 3.30–3.34 (1.55×) | 12.7–12.9 → 8.6–8.8 (1.47×) |
+    | `fib_rec` | 13.0–13.3 → 8.8–8.9 (1.48×) | 15.4–15.9 → 11.0–11.2 (1.40×) |
+    | `ts_calls_js` | 18.5–18.9 → 12.6–12.8 (1.49×) | 22.4–23.2 → 17.2–18.0 (1.30×) |
+    | `str_build` | 6.7–7.3 → 4.9–5.1 (1.4×) | 14.0–15.3 → 10.3–11.2 (1.37×) |
+    | `closure_call` | 14.3–14.7 → 10.8–11.7 (1.29×) | 19.6–20.7 → 16.5–20.0 (noisy) |
+    | `str_concat` | 31.9–32.0 → 28.4–28.7 (1.12×) | 41.6–42.0 → 36.8–36.9 (1.14×) |
+
+    Typed code threaded is faster than `node --jitless` on every workload but `str_concat`. Branch-miss counters are not measured yet.
+  - On the way: partly threaded paths were slower than unthreaded ones. Each crossing between the two interpreters costs about 1–1.5 ns; typed `fib_rec` went from 13.6 to 17.9 ns while `call` and `return` had no handlers. Port whole hot paths, not single instructions.
 
 **Do:**
-1. **Threaded handlers via tail calls (`become`, nightly).** Keep the `match` loop as the stable reference, and run every test on both.
+1. **Done (2026-12-11).** **Threaded handlers via tail calls (`become`, nightly).** Keep the `match` loop as the stable reference, and run every test on both.
    - Keep the interpreter's state in arguments.
    - Decode operands inside each handler.
    - Keep calls off the fast paths; faults, frame growth and the step limit go to cold handlers.
@@ -248,7 +262,7 @@ The fallback is what makes specialization safe to try. Without it, a compiler ca
 - **Safety.** Generated code is outside Rust's guarantees and outside Miri's reach. It is the one deliberate exception to §8's fully safe VM, kept behind a feature. The defence is differential testing: every test runs with the JIT off and with a threshold of 0 (compile everything on first call), and the results must agree. This is the same discipline as running every test with `threaded` on and off. Fuzzing follows.
 
 **Do, in order:**
-1. **Finish the threaded interpreter.** It is tier 0 and the landing place for every exit; a JIT over a half-threaded interpreter inherits today's crossings.
+1. **Finish the threaded interpreter.** Done 2026-12-11 (§12). It is tier 0 and the landing place for every exit; a JIT over a half-threaded interpreter inherits today's crossings.
 2. **Hotness counters:** calls per function, backward jumps per loop, in the places above. Thresholds configurable; start around 1,000 calls or 10,000 backward jumps and tune by measurement.
 3. **Baseline tier:** each bytecode instruction becomes its handler's code inline, registers left in `vm.regs`. Removes dispatch entirely; simple, because it is the threaded handlers without `become`.
 4. **Optimizing tier:** within a block, keep values in machine registers and write them back to the frame only at exits.
@@ -276,7 +290,7 @@ The fallback is what makes specialization safe to try. Without it, a compiler ca
 | 6 | Host memory policy (limit, then collection) | §9 | bounded memory for long calls | medium |
 | 7 | Inline small strings | §3 | fewer arena writes for short strings | large |
 | 8 | Cached verified bytecode | §10 | faster startup | medium |
-| 9 | Tail-call threaded handlers (nightly feature), `match` loop kept as the reference | §12 | dispatch cost; measured against the `match` loop | large |
+| 9 | **Done 2026-12-11.** Tail-call threaded handlers (nightly feature, on by default), `match` loop kept as the reference | §12 | measured 1.1–1.55× over the `match` loop | large |
 | 10 | 8-byte instructions: `u16` slots, constant pool | §12 | cache footprint; wasmi's sweet spot | medium |
 | 11 | Tiered JIT: hotness counters, Cranelift baseline tier, OSR at backward jumps, exits as handbacks, differential tests | §13 | removes dispatch in hot code; large gains in typed code | large |
 
