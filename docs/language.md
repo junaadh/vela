@@ -102,7 +102,7 @@ collection at every safe point, on both interpreters (`cargo test` and
 | Destructuring parameters | yes | See Destructuring. Added 2026-12-12. |
 | `this` | yes | A function's own `this`: the object of a method call, the new object in a constructor, `undefined` in a plain call (strict mode). Arrows see the enclosing function's. `undefined` at the top level. Added 2026-12-12. |
 | `new` | partial | Classes only: `new f()` on a plain function is a runtime error (`value is not a constructor`). A constructor that returns an object gives that object. No `new.target`. Calling a class without `new` runs its constructor with `this` undefined instead of throwing; the prelude's `String(x)`, `Number(x)`, `Boolean(x)` and `Array(n)` are classes called this way. Added 2026-12-12. |
-| Classes | partial | Declarations (hoisted like `const`) and expressions; constructors; methods; instance fields (initialized before the constructor body, or right after `super()` in a derived class); static methods and fields; `extends` with `super(...)` and `super.m(...)` in constructors and instance methods. A derived class without a constructor passes up to 8 arguments to its parent's. Unsupported: getters and setters, private `#names`, static blocks, computed field names, `super` in static methods, TypeScript parameter properties (`constructor(public x)`), decorators, extending anything but a class. `declare` and `abstract` members are skipped. Added 2026-12-12. |
+| Classes | partial | Declarations (hoisted like `const`) and expressions; constructors; methods; instance fields (initialized before the constructor body, or right after `super()` in a derived class); static methods and fields; `extends` with `super(...)` and `super.m(...)` in constructors and instance methods. A derived class without a constructor passes up to 8 arguments to its parent's. Unsupported: getters and setters, private `#names`, static blocks, computed field names, `super` in static methods, decorators, extending anything but a class. `declare` and `abstract` members are skipped. Added 2026-12-12. |
 | Generators, `async`/`await` | no | |
 
 ## Modules
@@ -125,4 +125,6 @@ collection at every safe point, on both interpreters (`cargo test` and
 | `number`, `string`, `boolean` annotations | yes | Used as guarded evidence for typed code, never trusted. |
 | Other annotations, interfaces, type aliases, `import type` | yes | Ignored. |
 | `as`, non-null `!` | yes | Ignored. |
-| `enum`, `namespace`, decorators, parameter properties | no | |
+| `enum` | yes | Numeric (auto-incremented) and string members, `const enum` (not inlined), with initializers TypeScript can compute: literals, earlier members (`A`, `E.A`), arithmetic and bitwise operators, `+` on two numbers or two strings. An enum is a `const` object with the reverse mapping for numeric members (`E[0] === "A"`); its integer-like keys keep insertion order, unlike JavaScript. `declare enum` is dropped. Not exportable, and no declaration merging. Added 2026-12-12. |
+| Parameter properties | yes | `constructor(public x: number, private y = 2)`: `this.x = x` after the instance fields are initialized, as TypeScript's define semantics (ES2022 targets) and Node's type stripping do, with the properties declared before the fields in key order. `readonly` is not enforced. Added 2026-12-12. |
+| `namespace`, decorators | no | |

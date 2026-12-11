@@ -806,6 +806,9 @@ struct Builder<'a> {
     /// In a class constructor: the instance fields, initialized at entry, or after each
     /// `super()` in a derived class.
     class_fields: Vec<ast::ClassProp>,
+    /// The constructor's parameter properties (`constructor(public x)`), assigned to
+    /// `this` after the fields.
+    param_props: Vec<String>,
     /// The last parameter is `...rest`.
     rest: bool,
 }
@@ -1002,6 +1005,7 @@ impl<'a> Builder<'a> {
             vars_hoisted: false,
             function_scope: 0,
             class_fields: Vec::new(),
+            param_props: Vec::new(),
             rest: false,
         }
     }
@@ -2819,8 +2823,16 @@ impl<'a> Builder<'a> {
         self.init_fields(&fields)
     }
 
-    /// `this.name = value` for each instance field, in order.
+    /// `this.name = value` for each instance field, in order, then for each parameter
+    /// property: the order TypeScript's define semantics (ES2022 targets) give, with the
+    /// parameter properties declared (as `undefined`) before the fields.
     fn init_fields(&mut self, fields: &[ast::ClassProp]) -> Result<()> {
+        // Declared first, as fields would be, so they come first in key order.
+        for name in self.param_props.clone() {
+            let undefined = self.emit(Op::Undefined);
+            let this = self.this_value();
+            self.define(this, Key::Name(name.encode_utf16().collect()), undefined);
+        }
         for field in fields {
             let key = self.key(&field.key)?;
             let value = match &field.value {
@@ -2829,6 +2841,12 @@ impl<'a> Builder<'a> {
             };
             let this = self.this_value();
             self.define(this, key, value);
+        }
+        for name in self.param_props.clone() {
+            let (op, ty) = self.read(&ast::Ident::new_no_ctxt(name.as_str().into(), swc_common::DUMMY_SP))?;
+            let value = self.value(op, ty);
+            let this = self.this_value();
+            self.define(this, Key::Name(name.encode_utf16().collect()), value.reg);
         }
         Ok(())
     }
@@ -2998,15 +3016,30 @@ impl<'a> Builder<'a> {
             .body
             .as_ref()
             .ok_or_else(|| self.error(ctor, "constructor requires a body"))?;
-        let mut params = Vec::new();
+        // `constructor(public x)` is `constructor(x)` plus `this.x = x`.
+        let mut owned = Vec::new();
+        let mut props = Vec::new();
         for param in &ctor.params {
             match param {
-                ast::ParamOrTsParamProp::Param(param) => params.push(&param.pat),
+                ast::ParamOrTsParamProp::Param(param) => owned.push(param.pat.clone()),
                 ast::ParamOrTsParamProp::TsParamProp(param) => {
-                    return Err(self.error(param, "parameter properties are unsupported"));
+                    let (pattern, name) = match &param.param {
+                        ast::TsParamPropParam::Ident(binding) => {
+                            (ast::Pat::Ident(binding.clone()), &binding.id.sym)
+                        }
+                        ast::TsParamPropParam::Assign(assign) => {
+                            let ast::Pat::Ident(binding) = &*assign.left else {
+                                return Err(self.error(param, "a parameter property must be a name"));
+                            };
+                            (ast::Pat::Assign(assign.clone()), &binding.id.sym)
+                        }
+                    };
+                    owned.push(pattern);
+                    props.push(name.to_string());
                 }
             }
         }
+        let params: Vec<&ast::Pat> = owned.iter().collect();
         let mentions = Mentions::of(|names| {
             names.class_fields(fields)?;
             names.closure(|names| {
@@ -3015,9 +3048,10 @@ impl<'a> Builder<'a> {
                 names.stmts(&body.stmts)
             })
         });
-        let assigned = !derived && assigned_first(fields, &body.stmts);
+        let assigned = !derived && props.is_empty() && assigned_first(fields, &body.stmts);
         self.closure(&params, mentions, true, &|child| {
             child.class_fields = fields.to_vec();
+            child.param_props = props.clone();
             if !derived && !assigned {
                 child.init_fields(fields)?;
             }

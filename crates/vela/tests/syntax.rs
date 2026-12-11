@@ -58,3 +58,32 @@ fn optional_chain_is_not_a_target() {
         "The left-hand side of an assignment expression must be a variable or a property access.",
     );
 }
+
+#[test]
+fn enums() {
+    agree(
+        "enum Color { Red, Green = 5, Blue } enum Flags { None = 0, A = 1 << 0, B = 1 << 1, AB = A | B, Neg = -B, C = Flags.AB * 2 } enum Dir { Up = \"UP\", Down = \"DOWN\" } const enum Small { X = 3 } function run() { const c: Color = Color.Blue; return [Color.Red, Color.Green, c, Color[6], Color[Color.Red], Flags.AB, Flags.Neg, Flags.C, Flags[3], Dir.Up, Dir.Down, Small.X, Object.keys(Dir).length, Object.keys(Dir).join(), typeof Color].join(\" | \"); }",
+        "0 | 5 | 6 | Blue | Red | 3 | -2 | 6 | AB | UP | DOWN | 3 | 2 | Up,Down | object",
+    );
+}
+
+#[test]
+fn parameter_properties() {
+    agree(
+        "class Point { area = this.x * this.y; constructor(public x: number, private readonly y: number = 2) { this.x += 1; } sum() { return this.x + this.y; } } class Named extends Point { label: string = \"n\" + this.x; constructor(public name: string, x: number) { super(x, 10); this.name = this.name.toUpperCase(); } } function run() { const p = new Point(3); const q = new Named(\"q\", 1); return [p.x, p.area, p.sum(), q.name, q.x, q.area, q.label, Object.keys(q).join()].join(\" | \"); }",
+        "4 | NaN | 6 | Q | 2 | NaN | n2 | x,y,area,name,label",
+    );
+}
+
+#[test]
+fn enum_errors() {
+    fails(
+        "function f() { return 1; } enum E { A = f() }",
+        "enum members must be constant expressions",
+    );
+    fails(
+        "enum E { A = \"a\", B }",
+        "this enum member needs an initializer",
+    );
+    fails("export enum E { A }", "exported enums are unsupported");
+}
