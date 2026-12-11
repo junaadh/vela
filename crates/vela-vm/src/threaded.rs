@@ -6,7 +6,8 @@ use vela_ir::Type;
 use crate::{
     Exit, Host, Limits, Program, RunError, Vm,
     load::Insn,
-    value::{ClosureRec, V, Val, units},
+    heap::ClosureRec,
+    value::{V, Val, units},
     Frame,
 };
 
@@ -153,10 +154,7 @@ fn enter_fast(
     let argc = *program.operands.get(args as usize)? as usize;
     let argv = program.operands.get(args as usize + 1..)?.get(..argc)?;
     let caps = match captures {
-        Some(rec) => {
-            let start = rec.caps_start as usize;
-            vm.heap.captured.get(start..start + rec.caps_len as usize)?
-        }
+        Some(rec) => vm.heap.captures(rec)?,
         None => &[],
     };
     let (base, top) = (cx.base, cx.top);
@@ -346,7 +344,7 @@ macro_rules! handler {
             macro_rules! cell {
                 ($d slot:expr) => {
                     match r!($d slot).unpack() {
-                        V::Cell(cell) => cell as usize,
+                        V::Cell(cell) => cell,
                         _ => fail!(RunError::InvalidOperation("local slot used before declaration"))
                     }
                 }
@@ -354,13 +352,27 @@ macro_rules! handler {
             macro_rules! heap {
                 () => { $cx.vm.heap };
             }
+            // Collects if one is due. Only where every live value is in a register (after
+            // the instruction's result is written), and only in handlers that keep a stack
+            // frame anyway: fast handlers jump to `op_collect_slow` instead.
+            macro_rules! safepoint {
+                () => {
+                    if $cx.vm.heap.due() {
+                        let top = $cx.top;
+                        let limit = $cx.limits.heap_bytes;
+                        if let Err(error) = $cx.vm.heap.collect(&$cx.vm.regs[..top], limit) {
+                            fail!(error)
+                        }
+                    }
+                };
+            }
             // The cell `slot` points at. `get_mut`, not `cells[i]`: indexing calls
             // `panic_bounds_check` on its cold path, and that call alone gives the
             // handler a stack frame. A bad index fails the run instead.
             macro_rules! cell_mut {
                 ($d slot:expr) => {{
                     let cell = cell!($d slot);
-                    match heap!().cells.get_mut(cell) {
+                    match heap!().cell_mut(cell) {
                         Some(entry) => entry,
                         None => fail!(RunError::InvalidOperation("cell out of range")),
                     }
@@ -504,6 +516,7 @@ handler! {
         };
         // `add_slow` touches `vm.heap`, never `vm.regs`: the frame is where it was.
         w!(dst, value);
+        safepoint!();
         next!(pc + 1)
     }
 }
@@ -677,8 +690,8 @@ handler! {
         let callee = cx.program.operands[args as usize];
         let (func, captures) = match r!(callee).unpack() {
             V::Fn(func) => (func, None),
-            V::Closure(index) => match cx.vm.heap.closures.get(index as usize) {
-                Some(&rec) => (rec.func, Some(rec)),
+            V::Closure(index) => match cx.vm.heap.closure(index) {
+                Some(rec) => (rec.func, Some(rec)),
                 None => fail!(RunError::InvalidOperation("closure out of range")),
             },
             _ => fail!(RunError::InvalidOperation("value is not a function")),
@@ -704,8 +717,9 @@ handler! {
     fn op_new_cell_slow(code, pc, cx) {
         decode!(Insn::NewCell { slot });
         check!(slot);
-        w!(slot, Val::cell(heap!().cells.len() as u32));
-        heap!().cells.push(Val::UNINIT);
+        let cell = heap!().new_cell();
+        w!(slot, cell);
+        safepoint!();
         next!(pc + 1)
     }
 }
@@ -721,14 +735,29 @@ handler! {
         let func = ops[caps as usize];
         let caps = caps + 1;
         let len = ops[caps as usize];
-        let caps_start = heap!().captured.len() as u32;
+        let mut cells = std::mem::take(&mut cx.vm.scratch);
+        cells.clear();
         for &slot in &ops[caps as usize + 1..][..len as usize] {
-            let cell = cell!(slot);
-            heap!().captured.push(cell as u32);
+            cells.push(cell!(slot));
         }
-        let index = heap!().closures.len() as u32;
-        heap!().closures.push(ClosureRec { func, caps_start, caps_len: len });
-        w!(dst, Val::closure(index));
+        let closure = cx.vm.heap.new_closure(func, &cells);
+        cx.vm.scratch = cells;
+        let closure = match closure {
+            Ok(closure) => closure,
+            Err(error) => fail!(error),
+        };
+        w!(dst, closure);
+        safepoint!();
+        next!(pc + 1)
+    }
+}
+
+handler! {
+    /// Where a frameless handler goes once it has finished its instruction and a
+    /// collection is due: collects, then carries on with the next instruction.
+    #[inline(never)]
+    fn op_collect_slow(code, pc, cx) {
+        safepoint!();
         next!(pc + 1)
     }
 }
@@ -796,6 +825,7 @@ handlers! {
             Err(error) => fail!(error),
         };
         w!(dst, value);
+        safepoint!();
         next!(pc + 1)
     }
 
@@ -977,12 +1007,12 @@ handlers! {
 
     NewCell { slot } => fn op_new_cell(code, pc, cx) {
         check!(slot);
-        let cell = heap!().cells.len() as u32;
-        // No room: `op_new_cell_slow` grows `cells`. Growing here is a call.
-        if heap!().cells.push_within_capacity(Val::UNINIT).is_err() {
-            slow!(op_new_cell_slow)
+        // No room: `op_new_cell_slow` grows the cells. Growing here is a call.
+        let Some(cell) = heap!().try_new_cell() else { slow!(op_new_cell_slow) };
+        w!(slot, cell);
+        if heap!().due() {
+            slow!(op_collect_slow)
         }
-        w!(slot, Val::cell(cell));
         next!(pc + 1)
     }
 
@@ -1013,7 +1043,7 @@ handlers! {
     InitGlobal { src, cell } => fn op_init_global(code, pc, cx) {
         check!(src);
         let value = r!(src);
-        let Some(entry) = heap!().cells.get_mut(cell as usize) else {
+        let Some(entry) = heap!().cell_mut(cell) else {
             fail!(RunError::InvalidOperation("global out of range"))
         };
         if *entry != Val::UNINIT {
@@ -1026,7 +1056,7 @@ handlers! {
     SetGlobal { src, cell } => fn op_set_global(code, pc, cx) {
         check!(src);
         let value = r!(src);
-        let Some(entry) = heap!().cells.get_mut(cell as usize) else {
+        let Some(entry) = heap!().cell_mut(cell) else {
             fail!(RunError::InvalidOperation("global out of range"))
         };
         if *entry == Val::UNINIT {
@@ -1038,7 +1068,7 @@ handlers! {
 
     GetGlobal { dst, cell } => fn op_get_global(code, pc, cx) {
         check!(dst);
-        let Some(entry) = heap!().cells.get(cell as usize) else {
+        let Some(entry) = heap!().cell_mut(cell) else {
             fail!(RunError::InvalidOperation("global out of range"))
         };
         if *entry == Val::UNINIT {
@@ -1076,27 +1106,24 @@ handlers! {
         let Some(slots) = ops.get(caps as usize + 1..).and_then(|rest| rest.get(..len as usize)) else {
             slow!(op_closure_slow)
         };
-        let captured = &heap!().captured;
-        let closures = &heap!().closures;
-        if captured.capacity() - captured.len() < slots.len() || closures.len() == closures.capacity() {
-            slow!(op_closure_slow)
-        }
         check!(dst);
-        let caps_start = heap!().captured.len() as u32;
-        for &slot in slots {
+        let Some((start, capacity)) = heap!().try_reserve_closure(slots.len()) else {
+            slow!(op_closure_slow)
+        };
+        for (i, &slot) in slots.iter().enumerate() {
             let cell = cell!(slot);
-            // Never fails: room checked above. Failing anyway is still correct, only
-            // wasteful: the slow handler starts the captures again after these.
-            if heap!().captured.push_within_capacity(cell as u32).is_err() {
+            // In range: the chunk holds `slots.len()`. Failing anyway is still correct.
+            if heap!().set_capture(start, i, cell).is_none() {
                 slow!(op_closure_slow)
             }
         }
-        let index = heap!().closures.len() as u32;
-        let rec = ClosureRec { func, caps_start, caps_len: len };
-        if heap!().closures.push_within_capacity(rec).is_err() {
+        let Some(closure) = heap!().finish_closure(func, start, len, capacity) else {
             slow!(op_closure_slow)
+        };
+        w!(dst, closure);
+        if heap!().due() {
+            slow!(op_collect_slow)
         }
-        w!(dst, Val::closure(index));
         next!(pc + 1)
     }
 
@@ -1123,8 +1150,8 @@ handlers! {
         };
         let (func, captures) = match r!(callee).unpack() {
             V::Fn(func) => (func, None),
-            V::Closure(index) => match cx.vm.heap.closures.get(index as usize) {
-                Some(&rec) => (rec.func, Some(rec)),
+            V::Closure(index) => match cx.vm.heap.closure(index) {
+                Some(rec) => (rec.func, Some(rec)),
                 None => fail!(RunError::InvalidOperation("closure out of range")),
             },
             _ => fail!(RunError::InvalidOperation("value is not a function")),
@@ -1231,6 +1258,7 @@ handlers! {
         // The host can't reach `vm.regs` (it gets `Args`), and `import` touches only
         // `vm.heap`: the frame is where it was.
         w!(dst, value);
+        safepoint!();
         next!(pc + 1)
     }
 

@@ -20,6 +20,7 @@ mod dis;
 mod load;
 #[cfg(feature = "threaded")]
 mod threaded;
+mod heap;
 mod value;
 
 use std::collections::HashMap;
@@ -27,9 +28,9 @@ use std::fmt;
 use vela_ir::{Module, Type, VerifyError, verify};
 
 use load::{FuncInfo, Insn, target};
+use heap::{ClosureRec, Heap};
 use value::{
-    ClosureRec, Heap, Pool, Str, V, Val, less_eq, loose_eq, strict_eq, to_number, type_index,
-    units,
+    Pool, Str, V, Val, less_eq, loose_eq, strict_eq, to_number, type_index, units,
 };
 
 /// An owned JavaScript value crossing the embedding boundary.
@@ -143,6 +144,8 @@ pub enum RunError {
     CallLimit,
     /// A `throw` no `try` caught.
     Uncaught(Value),
+    /// More than `Limits::heap_bytes` stayed live after a collection.
+    HeapLimit,
 }
 
 impl fmt::Display for RunError {
@@ -166,6 +169,7 @@ impl fmt::Display for RunError {
             Self::InvalidOperation(message) => f.write_str(message),
             Self::StepLimit => write!(f, "execution step limit exceeded"),
             Self::CallLimit => write!(f, "call depth limit exceeded"),
+            Self::HeapLimit => write!(f, "heap limit exceeded"),
             Self::Uncaught(value) => write!(
                 f,
                 "uncaught exception: {}",
@@ -190,6 +194,9 @@ pub struct Limits {
     pub steps: u64,
     /// Maximum number of active JS frames.
     pub call_depth: usize,
+    /// Most bytes the heap may keep live. Checked after each collection, which runs well
+    /// before the heap reaches this.
+    pub heap_bytes: usize,
 }
 
 impl Default for Limits {
@@ -197,6 +204,7 @@ impl Default for Limits {
         Self {
             steps: 10_000_000,
             call_depth: 10_000,
+            heap_bytes: 1 << 30,
         }
     }
 }
@@ -279,6 +287,8 @@ pub struct Vm {
     frames: Vec<Frame>,
     /// Active `try` regions, innermost last, across all frames.
     handlers: Vec<Catch>,
+    /// Reused buffer for a closure's captured cells.
+    scratch: Vec<u32>,
     heap: Heap,
     links: Vec<Option<u32>>,
     host_args: Vec<Val>,
@@ -327,6 +337,17 @@ impl Vm {
         Self::default()
     }
 
+    /// Collects garbage at every safe point instead of when the heap has grown: slow, for
+    /// testing that every live value is reachable from the roots.
+    pub fn set_gc_stress(&mut self, on: bool) {
+        self.heap.stress = on;
+    }
+
+    /// Collections during the most recent call.
+    pub fn collections(&self) -> u64 {
+        self.heap.collections
+    }
+
     /// Turns execution counters on or off for later calls. See [Stats].
     pub fn set_counting(&mut self, on: bool) {
         self.counting = on;
@@ -355,8 +376,7 @@ impl Vm {
                 "a closure body cannot be called directly",
             ));
         }
-        self.heap.clear();
-        self.heap.cells.resize(program.globals as usize, Val::UNINIT);
+        self.heap.reset(program.globals);
         self.handlers.clear();
         self.frames.clear();
         self.links.clear();
@@ -449,8 +469,11 @@ impl Vm {
         let locals = info.locals as usize;
         self.regs[new_base..new_base + locals].fill(Val::UNINIT);
         if let Some(rec) = captures {
-            let caps = rec.caps_start as usize..(rec.caps_start + rec.caps_len) as usize;
-            for (i, &cell) in self.heap.captured[caps].iter().enumerate() {
+            let caps = self
+                .heap
+                .captures(rec)
+                .ok_or(RunError::InvalidOperation("closure out of range"))?;
+            for (i, &cell) in caps.iter().enumerate() {
                 self.regs[new_base + i] = Val::cell(cell);
             }
         }
@@ -577,6 +600,10 @@ impl Vm {
         }
 
         loop {
+            // Between instructions every value is in a register: a safe point.
+            if self.heap.due() {
+                self.heap.collect(&self.regs[..top], limits.heap_bytes)?;
+            }
             #[cfg(feature = "threaded")]
             if HANDBACK && threaded::THREADED[code[pc].tag() as usize] {
                 return Ok(Exit::Handback {
@@ -745,28 +772,27 @@ impl Vm {
                     }
                     r!(dst) = value;
                 }
-                Insn::NewCell { slot } => {
-                    let cell = self.heap.cells.len() as u32;
-                    self.heap.cells.push(Val::UNINIT);
-                    r!(slot) = Val::cell(cell);
-                }
+                Insn::NewCell { slot } => r!(slot) = self.heap.new_cell(),
                 Insn::InitCell { slot, src } | Insn::SetCell { slot, src } => {
                     let V::Cell(cell) = r!(slot).unpack() else {
                         return Err(RunError::InvalidOperation(
                             "local slot used before declaration",
                         ));
                     };
-                    let entry = &mut self.heap.cells[cell as usize];
+                    let value = self.regs[base + src as usize];
+                    let Some(entry) = self.heap.cell_mut(cell) else {
+                        return Err(RunError::InvalidOperation("cell out of range"));
+                    };
                     if matches!(insn, Insn::InitCell { .. }) != (*entry == Val::UNINIT) {
                         return Err(RunError::InvalidOperation(
                             "invalid initialization or assignment to a local",
                         ));
                     }
-                    *entry = self.regs[base + src as usize];
+                    *entry = value;
                 }
                 Insn::InitGlobal { src, cell } | Insn::SetGlobal { src, cell } => {
                     let value = r!(src);
-                    let Some(entry) = self.heap.cells.get_mut(cell as usize) else {
+                    let Some(entry) = self.heap.cell_mut(cell) else {
                         return Err(RunError::InvalidOperation("global out of range"));
                     };
                     if matches!(insn, Insn::InitGlobal { .. }) != (*entry == Val::UNINIT) {
@@ -777,7 +803,7 @@ impl Vm {
                     *entry = value;
                 }
                 Insn::GetGlobal { dst, cell } => {
-                    let value = match self.heap.cells.get(cell as usize) {
+                    let value = match self.heap.cell_mut(cell) {
                         Some(value) if *value == Val::UNINIT => {
                             return Err(RunError::InvalidOperation(
                                 "global read before initialization",
@@ -794,7 +820,9 @@ impl Vm {
                             "local slot used before declaration",
                         ));
                     };
-                    let value = self.heap.cells[cell as usize];
+                    let Some(&mut value) = self.heap.cell_mut(cell) else {
+                        return Err(RunError::InvalidOperation("cell out of range"));
+                    };
                     if value == Val::UNINIT {
                         return Err(RunError::InvalidOperation(
                             "local variable read before initialization",
@@ -807,22 +835,19 @@ impl Vm {
                     let func = ops[caps as usize];
                     let caps = caps + 1;
                     let len = ops[caps as usize];
-                    let caps_start = self.heap.captured.len() as u32;
+                    let mut cells = std::mem::take(&mut self.scratch);
+                    cells.clear();
                     for &slot in &ops[caps as usize + 1..caps as usize + 1 + len as usize] {
                         let V::Cell(cell) = r!(slot).unpack() else {
                             return Err(RunError::InvalidOperation(
                                 "local slot used before declaration",
                             ));
                         };
-                        self.heap.captured.push(cell);
+                        cells.push(cell);
                     }
-                    let index = self.heap.closures.len() as u32;
-                    self.heap.closures.push(ClosureRec {
-                        func,
-                        caps_start,
-                        caps_len: len,
-                    });
-                    r!(dst) = Val::closure(index);
+                    let closure = self.heap.new_closure(func, &cells);
+                    self.scratch = cells;
+                    r!(dst) = closure?;
                 }
                 Insn::Call { dst, args } => {
                     tick!();
@@ -842,7 +867,10 @@ impl Vm {
                     let (func, captures) = match r!(callee).unpack() {
                         V::Fn(func) => (func, None),
                         V::Closure(index) => {
-                            let rec = self.heap.closures[index as usize];
+                            let rec = self
+                                .heap
+                                .closure(index)
+                                .ok_or(RunError::InvalidOperation("closure out of range"))?;
                             (rec.func, Some(rec))
                         }
                         _ => return Err(RunError::InvalidOperation("value is not a function")),

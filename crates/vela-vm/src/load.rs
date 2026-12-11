@@ -18,7 +18,7 @@ use vela_ir::{
 };
 
 use crate::RunError;
-use crate::value::{EMPTY, HEAP_BIT, Str, TYPE_NAME_IDS, TYPE_NAMES};
+use crate::value::{EMPTY, Str, TYPE_NAME_IDS, TYPE_NAMES};
 
 /// One bytecode instruction, 8 bytes: a tag byte, then operands at fixed offsets.
 ///
@@ -282,8 +282,8 @@ pub(crate) fn lower(module: &Module) -> Result<Lowered, RunError> {
         let info = FunctionLowering::new(function, &mut out, &mut import_ids).run()?;
         out.funcs.push(info);
     }
-    // Constant ids must not reach the heap bit, nor ranges overflow `u32`.
-    if out.strs.len() >= HEAP_BIT as usize || out.pool.len() > u32::MAX as usize {
+    // Constant ids and pool ranges are `u32`.
+    if out.strs.len() > u32::MAX as usize || out.pool.len() > u32::MAX as usize {
         return Err(RunError::InvalidOperation("string constant pool too large"));
     }
     Ok(out)

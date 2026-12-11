@@ -4,15 +4,16 @@ This document collects what other runtimes do to be fast, sorted by technique ra
 
 ## Where Vela stands
 
-Measured with `cargo run --release -p vela-bench` on Apple Silicon, in ns per iteration (per call for `fib_rec`):
+Measured 2026-12-12 with `cargo run --release -p vela-bench` (threaded interpreter, NaN-boxed values, collected heap) on Apple Silicon, in ns per iteration (per call for `fib_rec`), Vela best of 3:
 
 | Workload | No types | Inferred | Types | QuickJS | node --jitless | Bottleneck the counters show |
 |---|---:|---:|---:|---:|---:|---|
-| `num_loop` | 13.1 | 6.0 | 5.9 | 13.4 | 7.8 | none: 5 instructions per iteration, no guards |
-| `fib_rec` | 16.4 | 16.6 | 16.0 | 16.8 | 14.0 | 1 guard per call; call results are untyped |
-| `closure_call` | 21.0 | 18.6 | 17.4 | 20.5 | 12.7 | indirect call through `CallValue` |
-| `str_concat` | 41.1 | 32.9 | 31.4 | 40.8 | 16.5 | copying in concat, number formatting |
-| `ts_calls_js` | 23.8 | 20.6 | 19.2 | 25.0 | 16.0 | 1 guard per iteration on a call result |
+| `num_loop` | 7.5 | 3.9 | 3.4 | 13.4 | 7.9 | none: 5 instructions per iteration, no guards |
+| `fib_rec` | 11.2 | 11.1 | 9.4 | 16.6 | 14.1 | 1 guard per call; call results are untyped |
+| `closure_call` | 15.8 | 11.6 | 10.9 | 20.0 | 12.2 | indirect call through `CallValue` |
+| `str_concat` | 22.4 | 18.8 | 18.6 | 39.1 | 17.4 | a new string block per iteration |
+| `ts_calls_js` | 14.3 | 12.7 | 12.2 | 24.4 | 15.8 | 1 guard per iteration on a call result |
+| `str_build` | 11.0 | 5.6 | 5.1 | 71.3 | 8.7 | none: appends in place |
 
 Two findings shape everything below:
 1. **Inference gives most of the speedup.** Annotations add 2–8% on top of it.
@@ -62,10 +63,10 @@ The fallback is what makes specialization safe to try. Without it, a compiler ca
 
 **In Vela today (2026-12-12):** `Val` is 8 bytes, NaN-boxed as in JavaScriptCore. A number is its own IEEE bits. Anything else is a tag in the top 16 bits (`0xFFF9` to `0xFFFD`) over a 48-bit payload, in NaN patterns that canonical arithmetic never produces. Values from outside (host numbers, IR constants) are canonicalized on the way in.
 - `Val` holds an `f64`, not a `u64`. Numbers load straight into floating-point registers, and "is it a number" is `x == x` first (every non-NaN number). Only NaN patterns reach the integer tag compare. With a `u64`, a typed `x + 1` chain crossed register domains on every operation (store from `d0`, reload into `x`, `fmov` back), and typed workloads were 25–65% slower.
-- Strings are 32-bit ids: constants first (`""` is id 0, so truthiness needs no lookup; the `typeof` names are 1–6), heap strings with the high bit, each a `{start, len}` record.
+- Strings are either a constant id (tag `0xFFFA`; `""` is id 0, so truthiness needs no lookup; the `typeof` names are 1–6) or a heap string (tag `0xFFFE`): a 24-bit block index and a 24-bit length, so a string's length is in the value itself (see §5).
 - `fill(Val::UNINIT)` on a callee's locals became a `memset_pattern16` call and gave `op_call` a stack frame. The fill is now a conditional store loop, which LLVM leaves alone.
 
-Measured against the 16-byte enum, best of 3 alternating runs: untyped and wrong-annotation code 4–19% faster (`num_loop` −19%), `str_concat` 4–9% faster in every configuration, typed numeric code within ±4%. **Regression:** typed `str_build` (`s = s + "x"`) is ~35% slower, from one record push per concatenation and the constant's table lookup. Step 2 of the memory plan replaces string storage (collected strings with a length header, short strings inline), which addresses both.
+Measured against the 16-byte enum, best of 3 alternating runs: untyped and wrong-annotation code 4–19% faster (`num_loop` −19%), `str_concat` 4–9% faster in every configuration, typed numeric code within ±4%. Typed `str_build` (`s = s + "x"`) was ~35% slower, from one record push per concatenation; the collected heap (§9) fixed that.
 
 **Do: inline small strings.**
 - The 48-bit payload holds 3 UTF-16 units, or 6 Latin-1 characters with a spare tag.
@@ -81,28 +82,24 @@ Measured against the 16-byte enum, best of 3 alternating runs: untyped and wrong
 
 **In Vela today:**
 - Locals that no closure captures live in the frame; only captured locals get cells.
-- All per-execution data goes in arenas that are cleared, not freed, after each top-level call.
+- The heap (§9) is reset, keeping capacity, at the start of each top-level call, and collected within a call once it has grown.
 - Closures capture only the bindings they mention.
 
 **Do:**
 - **Use escape analysis for string temporaries.** A concatenation whose result is used only within its statement could use scratch space and never reach the arena.
-- **Plan for long calls.** Clearing per call is already a "one arena per request" policy. A call that runs long grows without bound; see §9.
+- **Long calls** are handled by the collector (§9).
 
 ## 5. Reuse memory in place when no one else can see it
 
 **Why it works:** a "copy" whose original nobody else can observe can be done as a mutation instead. Value-semantics runtimes check uniqueness (a reference count of 1) at run time and mutate in place. That turns a functional-style `append` in a loop from O(n) into amortized O(1).
 
-**In Vela, this comes almost free.**
-- Strings are `(start, len)` slices into an append-only `Vec<u16>` (`crates/vela-vm/src/value.rs`). A slice never changes once it is made.
-- So if `a` ends exactly at the arena's tail, extending the arena past it can't change what any holder of `a` sees: they still see the old length.
-- No reference count is needed.
-
-**Do:**
-- In `Heap::concat`, when `a` is a heap string with `a.start + a.len == strings.len()`, append only `b` and return `(a.start, a.len + b.len)`. Today it copies `a` every time.
-- `s = s + x` in a loop then costs O(len x) instead of O(len s).
-- This is a small, local change to `Heap::concat`.
-- Add a `str_build` workload (`s = s + "x"` in a loop) so the gain is measured.
-- Also add an integer fast path for number-to-string, alongside `ryu_js`, for `"item-" + i`.
+**In Vela today (2026-12-12), done the way Go's `append` works:**
+- A heap string is a block (`{start, capacity, used}` in `crates/vela-vm/src/heap.rs`) plus a length carried in the value. Units below `used` never change.
+- `Heap::concat`: when `a` is the longest string in its block (`len == used`) and the block has room, `b` is written after it and `used` grows. Holders of shorter strings in the block still see their own length. No reference count is needed.
+- Otherwise the result gets a new block with room to double, so `s = s + x` in a loop is amortized O(len x).
+- `append` is a direct path for that case (heap string plus string, room left). It skips the conversion machinery and stores a single character without a `memcpy` call. Before it, typed `str_build` was 66% slower than the old arena despite the in-place append. After it, it is within 5%.
+- Integral numbers below 2^53 are formatted by a digit loop, not `ryu_js`. `"item-" + i` (`str_concat`) is 37–42% faster than before step 2.
+- Test: `strings_sharing_a_block_stay_intact` (`crates/vela/tests/gc.rs`).
 
 ## 6. Call directly when the target is known
 
@@ -149,10 +146,18 @@ Measured against the 16-byte enum, best of 3 alternating runs: untyped and wrong
   - Recent work scans memory in cache-friendly page-sized spans, cutting GC overhead by 10–40% in programs that collect heavily.
 - **The host should own the policy.** A CLI can skip freeing altogether, and a server can reset an arena per request.
 
-**In Vela today:** arenas are cleared per top-level call, and there is no collector. That's correct and fast for short calls. Memory grows without bound within one long call.
+**In Vela today (2026-12-12):** a precise, non-moving, stop-the-world mark-sweep collector (`crates/vela-vm/src/heap.rs`), built on Go's runtime allocator ideas.
+- **Layout.** Fixed-size objects (cells, closures, string block headers) live in slabs with a state byte per slot and a free list. Variable-size storage (string units, captured-cell lists) comes in power-of-two size classes, each with its own free list. Indices never move, so a `Val` stays valid.
+- **Safe points.** A collection runs only at the end of an allocating instruction, when every live value is in a register. Roots are the registers in use, the module globals (cells `0..globals`) and the host call arguments. The `match` loop checks between instructions. A frameless threaded handler that allocates checks `due()` and jumps to `op_collect_slow`, so the check costs no stack frame. The framed and slow handlers collect directly.
+- **Pacer.** Collect when bytes allocated since the last collection reach max(1 MiB, live × 2), like Go's `GOGC=100`.
+- **Limit.** `Limits::heap_bytes` (default 1 GiB). Live data past it fails the call with `RunError::HeapLimit`.
+- **Reset.** The heap is still reset, keeping capacity, at the start of each top-level call, so short calls never collect and a warmed-up VM doesn't allocate (`tests/alloc.rs`).
+- **Stress mode.** `Rt::set_gc_stress` collects at every safe point. Every language test runs with it on and off, typed and untyped.
+- Tests: `crates/vela/tests/gc.rs`. A million short-lived strings and closures run under a 4 MiB limit; live data over the limit fails; values reachable only through closures, cells and globals survive.
 
 **Do:**
-- Keep the per-call arena as the default. Make the policy part of the host API, next to `Limits`: for example, a memory limit at which a long call errors, and later at which it collects.
+- Keep the host owning the policy: the limit is in `Limits`. A host-driven "collect now" or per-request reset could follow.
+- Sweep cost is proportional to slab size. If it shows up, sweep lazily per size class, as Go does.
 - **Don't adopt reference counting.** JavaScript objects, once Vela supports them, can form cycles. The collector should be tracing, and should not move objects, so that the index-based `Val` stays valid. It also stays simple if §3 and §4 keep most values out of the heap.
 
 ## 10. Treat compile time as part of performance
@@ -287,12 +292,12 @@ Measured against the 16-byte enum, best of 3 alternating runs: untyped and wrong
 
 | # | Change | Section | Expected effect | Size |
 |---|---|---|---|---|
-| 1 | Append in place at the arena tail, plus a `str_build` workload and an integer formatting fast path | §5 | `s = s + x` from O(n) to O(1) amortized; faster `str_concat` | small |
+| 1 | **Done 2026-12-12.** Append in place (Go-style blocks), plus a `str_build` workload and an integer formatting fast path | §5 | `s = s + x` from O(n) to O(1) amortized; faster `str_concat` | small |
 | 2 | Unguarded entry for callers with proven argument types | §2 | `fib_rec` guards 1 → 0 per call | small |
 | 3 | Return-type inference with guarded call results | §1 | `fib_rec` and `ts_calls_js` addition becomes typed | medium |
 | 4 | Direct calls through `const` closures | §6 | `closure_call` approaches a plain `Call` | medium |
 | 5 | Per-site profile and a feedback-guided recompile | §7 | measures annotations against inference plus feedback | medium |
-| 6 | Host memory policy (limit, then collection) | §9 | bounded memory for long calls | medium |
+| 6 | **Done 2026-12-12.** Heap limit and a mark-sweep collector with a pacer | §9 | bounded memory for long calls | medium |
 | 7 | Inline small strings | §3 | fewer arena writes for short strings | large |
 | 8 | Cached verified bytecode | §10 | faster startup | medium |
 | 9 | **Done 2026-12-11.** Tail-call threaded handlers (nightly feature, on by default), `match` loop kept as the reference | §12 | measured 1.1–1.55× over the `match` loop | large |

@@ -9,18 +9,32 @@ use std::path::Path;
 use vela::{Options, Rt, Value};
 
 fn run(source: &str, use_type_evidence: bool) -> Result<Value, String> {
+    run_with(source, use_type_evidence, false)
+}
+
+fn run_with(source: &str, use_type_evidence: bool, gc_stress: bool) -> Result<Value, String> {
     let mut rt = Rt::new();
     rt.set_options(Options { use_type_evidence });
+    rt.set_gc_stress(gc_stress);
     rt.run_source(Path::new("case.ts"), source)
         .map_err(|error| error.to_string())
 }
 
-/// Runs with and without type evidence and checks both against `expected`.
+/// Runs with and without type evidence, each with and without a garbage collection at
+/// every safe point, and checks all four against `expected`.
 #[track_caller]
 fn agree(source: &str, expected: &str) {
     let expected = Value::from(expected);
-    assert_eq!(run(source, false), Ok(expected.clone()), "generic: {source}");
-    assert_eq!(run(source, true), Ok(expected), "typed: {source}");
+    for gc_stress in [false, true] {
+        for typed in [false, true] {
+            let got = run_with(source, typed, gc_stress);
+            assert_eq!(
+                got,
+                Ok(expected.clone()),
+                "typed {typed}, gc stress {gc_stress}: {source}"
+            );
+        }
+    }
 }
 
 #[track_caller]
@@ -816,5 +830,14 @@ fn var_is_function_scoped() {
         run();
     "#,
         "30",
+    );
+}
+
+/// Numbers converted by `+`: integers take a fast path, everything else goes through ryu.
+#[test]
+fn numbers_concatenate_like_node() {
+    agree(
+        "function run() { const z = -0; return \"\" + z + \",\" + (-42) + \",\" + 9007199254740991 + \",\" + 9007199254740992 + \",\" + (-9007199254740993) + \",\" + 1e21 + \",\" + 0.1 + \",\" + 123456789012 + \",\" + 1.5e300 + \",\" + (0 / 0) + \",\" + (-1 / 0) + \",\" + 5e-7; }\nrun();",
+        "0,-42,9007199254740991,9007199254740992,-9007199254740992,1e+21,0.1,123456789012,1.5e+300,NaN,-Infinity,5e-7",
     );
 }

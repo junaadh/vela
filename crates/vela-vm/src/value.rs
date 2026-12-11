@@ -1,16 +1,13 @@
 //! Internal value representation. A `Val` is 8 bytes and `Copy`, NaN-boxed: a number is
 //! its own IEEE bits, and every other value is a tag in the top 16 bits over a 48-bit
 //! payload, in bit patterns no number uses. Strings, closures and cells are indices into
-//! per-execution arenas that are cleared, not freed, between runs.
+//! the collected [`Heap`].
 
 use crate::RunError;
+use crate::heap::Heap;
 use vela_ir::NumericOp;
 
-/// Set on a string id when the string lives in the execution heap instead of the
-/// program's constants.
-pub(crate) const HEAP_BIT: u32 = 1 << 31;
-
-/// A string's code units: a range of the constant pool, or of the heap's string arena.
+/// A string constant's code units: a range of the program's pool.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Str {
     pub start: u32,
@@ -35,6 +32,8 @@ const TAG_STR: u64 = 0xFFFA;
 const TAG_FN: u64 = 0xFFFB;
 const TAG_CLOSURE: u64 = 0xFFFC;
 const TAG_CELL: u64 = 0xFFFD;
+/// A heap string: its block in the high 24 payload bits, its length in the low 24.
+const TAG_HEAP_STR: u64 = 0xFFFE;
 
 /// Held as an `f64` so numbers load straight into floating-point registers: a typed
 /// `x + 1` chain stays in that domain, and the tag check is the side branch.
@@ -54,6 +53,13 @@ impl Eq for Val {}
 
 const _: () = assert!(std::mem::size_of::<Val>() == 8);
 
+/// A string: a program constant, or a prefix of a heap block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum S {
+    Const(u32),
+    Heap { block: u32, len: u32 },
+}
+
 /// A decoded [`Val`], for `match`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum V {
@@ -61,8 +67,7 @@ pub(crate) enum V {
     Null,
     Bool(bool),
     Num(f64),
-    /// A string id: an index into the program's constants, or with [`HEAP_BIT`], the heap's.
-    Str(u32),
+    Str(S),
     /// A function with no captures, by function index.
     Fn(u32),
     /// A closure record in the execution heap.
@@ -108,9 +113,17 @@ impl Val {
         if b { Val::TRUE } else { Val::FALSE }
     }
 
+    /// String constant `id`.
     #[inline(always)]
     pub(crate) fn str(id: u32) -> Val {
         Val::tagged(TAG_STR, u64::from(id))
+    }
+
+    /// The first `len` units of heap block `block`. Both fit in 24 bits: the heap checks.
+    #[inline(always)]
+    pub(crate) fn heap_str(block: u32, len: u32) -> Val {
+        debug_assert!(block < 1 << 24 && len < 1 << 24);
+        Val::tagged(TAG_HEAP_STR, u64::from(block) << 24 | u64::from(len))
     }
 
     #[inline(always)]
@@ -150,7 +163,11 @@ impl Val {
         }
         let payload = self.bits() & PAYLOAD;
         match self.bits() >> TAG_SHIFT {
-            TAG_STR => V::Str(payload as u32),
+            TAG_STR => V::Str(S::Const(payload as u32)),
+            TAG_HEAP_STR => V::Str(S::Heap {
+                block: (payload >> 24) as u32,
+                len: (payload & 0xFF_FFFF) as u32,
+            }),
             TAG_FN => V::Fn(payload as u32),
             TAG_CLOSURE => V::Closure(payload as u32),
             TAG_CELL => V::Cell(payload as u32),
@@ -169,7 +186,8 @@ impl Val {
         match self.unpack() {
             V::Bool(b) => b,
             V::Num(n) => n != 0.0 && !n.is_nan(),
-            V::Str(id) => id != EMPTY,
+            V::Str(S::Const(id)) => id != EMPTY,
+            V::Str(S::Heap { len, .. }) => len != 0,
             V::Fn(_) | V::Closure(_) => true,
             V::Undefined | V::Null | V::Uninit | V::Cell(_) => false,
         }
@@ -187,13 +205,6 @@ impl std::fmt::Debug for Val {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct ClosureRec {
-    pub func: u32,
-    pub caps_start: u32,
-    pub caps_len: u32,
-}
-
 /// A program's string constants: `strs` are ranges of `units`.
 #[derive(Clone, Copy)]
 pub(crate) struct Pool<'a> {
@@ -201,122 +212,21 @@ pub(crate) struct Pool<'a> {
     pub strs: &'a [Str],
 }
 
-/// Everything an execution allocates. Cleared at the start of each top-level call;
-/// capacity is kept, so a warmed-up VM does not allocate.
-#[derive(Default)]
-pub(crate) struct Heap {
-    /// String code units, ranged by `strs`.
-    pub strings: Vec<u16>,
-    pub strs: Vec<Str>,
-    pub cells: Vec<Val>,
-    pub closures: Vec<ClosureRec>,
-    pub captured: Vec<u32>,
-}
-
-impl Heap {
-    pub(crate) fn clear(&mut self) {
-        self.strings.clear();
-        self.strs.clear();
-        self.cells.clear();
-        self.closures.clear();
-        self.captured.clear();
-    }
-
-    /// Copies UTF-16 units into the string heap.
-    pub(crate) fn alloc_str(&mut self, units: &[u16]) -> Result<Val, RunError> {
-        let start = self.strings.len();
-        self.strings.extend_from_slice(units);
-        self.finish_str(start)
-    }
-
-    /// The string of the units from `start` to the end of the arena.
-    fn finish_str(&mut self, start: usize) -> Result<Val, RunError> {
-        if self.strings.len() == start {
-            return Ok(Val::str(EMPTY));
-        }
-        if self.strings.len() > u32::MAX as usize || self.strs.len() >= HEAP_BIT as usize {
-            self.strings.truncate(start);
-            return Err(RunError::InvalidOperation("string heap exhausted"));
-        }
-        self.strs.push(Str {
-            start: start as u32,
-            len: (self.strings.len() - start) as u32,
-        });
-        Ok(Val::str((self.strs.len() - 1) as u32 | HEAP_BIT))
-    }
-
-    /// ECMAScript string concatenation of two non-function primitives.
-    pub(crate) fn concat(&mut self, pool: Pool<'_>, a: Val, b: Val) -> Result<Val, RunError> {
-        if a.is_function() || b.is_function() {
-            return Err(coercion());
-        }
-
-        // A heap string that ends the arena grows in place: `s = s + x` in a loop copies
-        // each piece once.
-        let start = match a.unpack() {
-            V::Str(id) if id & HEAP_BIT != 0 => {
-                let s = self.strs[(id & !HEAP_BIT) as usize];
-                if (s.start + s.len) as usize == self.strings.len() {
-                    s.start as usize
-                } else {
-                    let start = self.strings.len();
-                    self.append(pool, a);
-                    start
-                }
-            }
-            _ => {
-                let start = self.strings.len();
-                self.append(pool, a);
-                start
-            }
-        };
-
-        self.append(pool, b);
-        self.finish_str(start)
-    }
-
-    fn append(&mut self, pool: Pool<'_>, v: Val) {
-        match v.unpack() {
-            V::Str(id) if id & HEAP_BIT != 0 => {
-                let s = self.strs[(id & !HEAP_BIT) as usize];
-                let start = s.start as usize;
-                self.strings.extend_from_within(start..start + s.len as usize);
-            }
-            V::Str(id) => self.strings.extend_from_slice(pool.get(id)),
-            V::Num(n) => {
-                let mut buffer = ryu_js::Buffer::new();
-                self.push_ascii(buffer.format(n));
-            }
-            V::Bool(true) => self.push_ascii("true"),
-            V::Bool(false) => self.push_ascii("false"),
-            V::Null => self.push_ascii("null"),
-            V::Undefined | V::Uninit | V::Cell(_) => self.push_ascii("undefined"),
-            V::Fn(_) | V::Closure(_) => unreachable!("checked by caller"),
-        }
-    }
-
-    fn push_ascii(&mut self, text: &str) {
-        self.strings.extend(text.bytes().map(u16::from));
-    }
-}
-
 impl<'a> Pool<'a> {
-    /// A constant string's units. `id` must not have [`HEAP_BIT`].
+    /// A constant string's units.
     #[inline]
-    fn get(self, id: u32) -> &'a [u16] {
+    pub(crate) fn get(self, id: u32) -> &'a [u16] {
         let s = self.strs[id as usize];
         &self.units[s.start as usize..(s.start + s.len) as usize]
     }
 }
 
-/// The code units of string `id`.
+/// The code units of string `s`.
 #[inline]
-pub(crate) fn units<'a>(pool: Pool<'a>, heap: &'a Heap, id: u32) -> &'a [u16] {
-    if id & HEAP_BIT != 0 {
-        let s = heap.strs[(id & !HEAP_BIT) as usize];
-        &heap.strings[s.start as usize..(s.start + s.len) as usize]
-    } else {
-        pool.get(id)
+pub(crate) fn units<'a>(pool: Pool<'a>, heap: &'a Heap, s: S) -> &'a [u16] {
+    match s {
+        S::Const(id) => pool.get(id),
+        S::Heap { block, len } => heap.str_units(block, len),
     }
 }
 
@@ -593,7 +503,12 @@ mod tests {
         assert!(matches!(Val::bool(false).unpack(), V::Bool(false)));
         assert!(matches!(Val::UNINIT.unpack(), V::Uninit));
         let max = u32::MAX;
-        assert!(matches!(Val::str(max).unpack(), V::Str(id) if id == max));
+        assert!(matches!(Val::str(max).unpack(), V::Str(S::Const(id)) if id == max));
+        let (block, len) = ((1 << 24) - 1, (1 << 24) - 1);
+        assert!(matches!(
+            Val::heap_str(block, len).unpack(),
+            V::Str(S::Heap { block: b, len: l }) if b == block && l == len
+        ));
         assert!(matches!(Val::function(7).unpack(), V::Fn(7)));
         assert!(matches!(Val::closure(max).unpack(), V::Closure(id) if id == max));
         assert!(matches!(Val::cell(3).unpack(), V::Cell(3)));

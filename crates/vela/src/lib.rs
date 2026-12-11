@@ -81,6 +81,16 @@ impl Rt {
         self.vm.borrow().stats()
     }
 
+    /// Collects garbage at every safe point, for testing. See [`Vm::set_gc_stress`].
+    pub fn set_gc_stress(&self, on: bool) {
+        self.vm.borrow_mut().set_gc_stress(on);
+    }
+
+    /// Garbage collections during the most recent call.
+    pub fn collections(&self) -> u64 {
+        self.vm.borrow().collections()
+    }
+
     pub fn call(&self, program: &Program, entry: &str, args: &[Value]) -> Result<Value, Error> {
         let mut vm = self
             .vm

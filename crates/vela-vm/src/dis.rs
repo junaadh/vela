@@ -11,7 +11,7 @@ use std::ops::Range;
 use crate::{
     Program,
     load::{FuncInfo, Insn, target},
-    value::{HEAP_BIT, Str},
+    value::Str,
 };
 
 impl Program {
@@ -86,7 +86,7 @@ impl Program {
 
     /// A string constant from the pool, quoted and escaped.
     fn string(&self, s: Str) -> String {
-        let start = (s.start & !HEAP_BIT) as usize;
+        let start = s.start as usize;
         let units = &self.pool[start..start + s.len as usize];
         format!("{:?}", String::from_utf16_lossy(units))
     }

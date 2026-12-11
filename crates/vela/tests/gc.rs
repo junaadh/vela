@@ -1,0 +1,111 @@
+//! The garbage collector: memory stays bounded while garbage piles up, live values
+//! survive collections, the heap limit holds, and strings sharing a block stay intact.
+
+use std::path::Path;
+use vela::{Limits, Options, Rt, Value};
+
+fn rt(typed: bool, heap_bytes: usize) -> Rt {
+    let mut rt = Rt::new();
+    rt.set_options(Options {
+        use_type_evidence: typed,
+    });
+    rt.set_limits(Limits {
+        heap_bytes,
+        steps: u64::MAX,
+        ..Default::default()
+    });
+    rt
+}
+
+fn run(rt: &Rt, source: &str) -> Result<Value, String> {
+    rt.run_source(Path::new("gc.ts"), source)
+        .map_err(|error| error.to_string())
+}
+
+/// A million short-lived strings and closures, far more than the 4 MB limit would hold if
+/// none were freed.
+#[test]
+fn garbage_is_reclaimed_within_the_limit() {
+    let source = r#"
+        function run(n: number) {
+            let kept = 0;
+            for (let i = 0; i < n; i++) {
+                const s = "item-" + i;
+                const f = () => s;
+                kept = kept + (f() === "" ? 0 : 1);
+            }
+            return kept;
+        }
+        run(1000000);
+    "#;
+    for typed in [false, true] {
+        let rt = rt(typed, 4 << 20);
+        assert_eq!(run(&rt, source), Ok(Value::Number(1_000_000.0)));
+        assert!(rt.collections() > 0, "typed {typed}: no collection ran");
+    }
+}
+
+/// Live data past the limit fails the call instead of growing without bound.
+#[test]
+fn live_data_over_the_limit_fails() {
+    let source = r#"
+        function run(n: number) {
+            let s = "";
+            for (let i = 0; i < n; i++) { s = s + "0123456789"; }
+            return s === "";
+        }
+        run(1000000);
+    "#;
+    let rt = rt(true, 1 << 20);
+    assert_eq!(run(&rt, source), Err("heap limit exceeded".into()));
+}
+
+/// Values reachable only through closures, cells and globals survive collection at every
+/// safe point.
+#[test]
+fn reachable_values_survive_collection() {
+    let source = r#"
+        let saved = "start";
+        function make(tag) {
+            let count = 0;
+            return () => { count = count + 1; saved = saved + tag; return tag + count; };
+        }
+        function run() {
+            const a = make("a");
+            const b = make("b");
+            let out = "";
+            for (let i = 0; i < 50; i++) { out = out + a() + b(); }
+            return (out === "") + "/" + saved;
+        }
+        run();
+    "#;
+    let expected = format!("false/start{}", "ab".repeat(50));
+    for typed in [false, true] {
+        let rt = rt(typed, 1 << 30);
+        rt.set_gc_stress(true);
+        assert_eq!(run(&rt, source), Ok(Value::from(expected.as_str())));
+        assert!(rt.collections() > 100);
+    }
+}
+
+/// Appending in place writes past the end of the longest string in a block. A shorter
+/// string sharing the block must copy instead, or it would overwrite the longer one.
+#[test]
+fn strings_sharing_a_block_stay_intact() {
+    let source = r#"
+        function run() {
+            const base = "" + 12;
+            const x = base + "x";
+            const y = base + "y";
+            const xx = x + "x";
+            const xy = x + "y";
+            return base + "," + x + "," + y + "," + xx + "," + xy;
+        }
+        run();
+    "#;
+    for gc_stress in [false, true] {
+        let rt = rt(true, 1 << 30);
+        rt.set_gc_stress(gc_stress);
+        assert_eq!(run(&rt, source), Ok(Value::from("12,12x,12y,12xx,12xy")));
+    }
+}

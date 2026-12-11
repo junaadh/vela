@@ -1,0 +1,643 @@
+//! The execution heap: strings, closures and cells, reclaimed by a mark-sweep collector.
+//!
+//! Objects never move. A value names one by index, and a freed slot is reused. The layout
+//! follows Go's runtime: fixed-size objects live in slabs with a free list; variable-size
+//! storage (string code units, capture lists) comes in power-of-two size classes, each with
+//! its own free list.
+//!
+//! Collection is precise and stop-the-world. It runs only at a safe point, the end of an
+//! instruction that allocated, when everything live is in the frame registers or the
+//! globals. It is due once allocation since the last collection exceeds the live size
+//! times a growth factor (Go's `GOGC`), with a floor.
+
+use crate::RunError;
+use crate::value::{Pool, S, V, Val, coercion};
+
+/// Bytes allocated before the first collection, and the least between any two.
+const MIN_TRIGGER: usize = 1 << 20;
+/// The heap may grow this many percent over the live size before the next collection.
+const GROWTH_PERCENT: usize = 100;
+/// Heap strings carry their length in 24 bits, and name their block in 24.
+pub(crate) const MAX_STR_LEN: usize = (1 << 24) - 1;
+const MAX_BLOCKS: usize = 1 << 24;
+
+/// Pushes without reallocating, or gives `value` back. The threaded handlers need this:
+/// `Vec::push`'s growth path is a call, which would give a fast handler a stack frame.
+#[cfg_attr(not(feature = "threaded"), allow(dead_code))]
+#[inline(always)]
+fn push_in_place<T>(vec: &mut Vec<T>, value: T) -> Result<(), T> {
+    #[cfg(feature = "threaded")]
+    return vec.push_within_capacity(value).map(|_| ());
+    #[cfg(not(feature = "threaded"))]
+    {
+        if vec.len() == vec.capacity() {
+            return Err(value);
+        }
+        vec.push(value);
+        Ok(())
+    }
+}
+
+const FREE: u8 = 0;
+const LIVE: u8 = 1;
+const MARKED: u8 = 2;
+
+/// Fixed-size objects, with a state per slot.
+pub(crate) struct Slab<T> {
+    items: Vec<T>,
+    state: Vec<u8>,
+    free: Vec<u32>,
+}
+
+impl<T> Default for Slab<T> {
+    fn default() -> Self {
+        Slab {
+            items: Vec::new(),
+            state: Vec::new(),
+            free: Vec::new(),
+        }
+    }
+}
+
+impl<T: Copy> Slab<T> {
+    fn clear(&mut self) {
+        self.items.clear();
+        self.state.clear();
+        self.free.clear();
+    }
+
+    fn alloc(&mut self, value: T) -> u32 {
+        if let Some(index) = self.free.pop() {
+            self.items[index as usize] = value;
+            self.state[index as usize] = LIVE;
+            return index;
+        }
+        self.items.push(value);
+        self.state.push(LIVE);
+        (self.items.len() - 1) as u32
+    }
+
+    /// `alloc` without growing: `None` when that would need to reallocate.
+    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
+    #[inline(always)]
+    fn try_alloc(&mut self, value: T) -> Option<u32> {
+        if let Some(&index) = self.free.last() {
+            let slot = self.items.get_mut(index as usize)?;
+            *slot = value;
+            *self.state.get_mut(index as usize)? = LIVE;
+            self.free.pop();
+            return Some(index);
+        }
+        let index = self.items.len() as u32;
+        if self.state.len() == self.state.capacity() {
+            return None;
+        }
+        push_in_place(&mut self.items, value).ok()?;
+        push_in_place(&mut self.state, LIVE).ok()?;
+        Some(index)
+    }
+
+    #[inline]
+    pub(crate) fn get(&self, index: u32) -> Option<&T> {
+        self.items.get(index as usize)
+    }
+
+    #[inline]
+    pub(crate) fn get_mut(&mut self, index: u32) -> Option<&mut T> {
+        self.items.get_mut(index as usize)
+    }
+
+    /// Marks a live slot; true if it was not marked yet. A stale index (out of range, or a
+    /// freed slot) marks nothing.
+    fn mark(&mut self, index: u32) -> bool {
+        match self.state.get_mut(index as usize) {
+            Some(state) if *state == LIVE => {
+                *state = MARKED;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Frees every unmarked live slot, passing each to `on_free`, and unmarks the rest.
+    fn sweep(&mut self, mut on_free: impl FnMut(&T)) -> usize {
+        let mut live = 0;
+        for (index, state) in self.state.iter_mut().enumerate() {
+            match *state {
+                MARKED => {
+                    *state = LIVE;
+                    live += 1;
+                }
+                LIVE => {
+                    *state = FREE;
+                    on_free(&self.items[index]);
+                    self.free.push(index as u32);
+                }
+                _ => {}
+            }
+        }
+        live
+    }
+}
+
+/// Variable-size storage in power-of-two size classes, at least 4 elements each.
+pub(crate) struct Chunks<T> {
+    pub(crate) data: Vec<T>,
+    free: Vec<Vec<u32>>,
+}
+
+impl<T> Default for Chunks<T> {
+    fn default() -> Self {
+        Chunks {
+            data: Vec::new(),
+            free: Vec::new(),
+        }
+    }
+}
+
+/// The size class holding `n` elements, and its capacity.
+fn size_class(n: usize) -> (usize, usize) {
+    let capacity = n.max(4).next_power_of_two();
+    (capacity.trailing_zeros() as usize - 2, capacity)
+}
+
+impl<T: Copy + Default> Chunks<T> {
+    fn clear(&mut self) {
+        self.data.clear();
+        self.free.iter_mut().for_each(Vec::clear);
+    }
+
+    /// A chunk with room for `n`: its start and capacity.
+    fn alloc(&mut self, n: usize) -> Result<(u32, u32), RunError> {
+        let (class, capacity) = size_class(n);
+        if let Some(start) = self.free.get_mut(class).and_then(Vec::pop) {
+            return Ok((start, capacity as u32));
+        }
+        let start = self.data.len();
+        if start + capacity > u32::MAX as usize {
+            return Err(RunError::InvalidOperation("heap exhausted"));
+        }
+        self.data.resize(start + capacity, T::default());
+        Ok((start as u32, capacity as u32))
+    }
+
+    /// `alloc` without growing `data`.
+    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
+    #[inline(always)]
+    fn try_alloc(&mut self, n: usize) -> Option<(u32, u32)> {
+        let (class, capacity) = size_class(n);
+        if let Some(start) = self.free.get_mut(class).and_then(Vec::pop) {
+            return Some((start, capacity as u32));
+        }
+        let start = self.data.len();
+        if self.data.capacity() - start < capacity || start + capacity > u32::MAX as usize {
+            return None;
+        }
+        // Within capacity: no reallocation. One push at a time, not `resize`: that becomes
+        // a `memset` call, and any call gives the threaded handler a stack frame.
+        for _ in 0..capacity {
+            push_in_place(&mut self.data, T::default()).ok()?;
+        }
+        Some((start as u32, capacity as u32))
+    }
+
+    fn release(&mut self, start: u32, capacity: u32) {
+        let (class, _) = size_class(capacity as usize);
+        if self.free.len() <= class {
+            self.free.resize_with(class + 1, Vec::new);
+        }
+        self.free[class].push(start);
+    }
+}
+
+/// A string's storage: `used` units of `capacity` are written. The string that ends at
+/// `used` may grow in place; shorter strings in the same block share its prefix.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Block {
+    pub start: u32,
+    pub capacity: u32,
+    pub used: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ClosureRec {
+    pub func: u32,
+    /// The captured cells, in `Heap::captured`.
+    pub caps_start: u32,
+    pub caps_len: u32,
+    pub caps_capacity: u32,
+}
+
+/// Everything an execution allocates. Reset at the start of each top-level call, keeping
+/// capacity, so a warmed-up VM does not allocate.
+#[derive(Default)]
+pub(crate) struct Heap {
+    pub(crate) units: Chunks<u16>,
+    pub(crate) blocks: Slab<Block>,
+    pub(crate) cells: Slab<Val>,
+    pub(crate) closures: Slab<ClosureRec>,
+    pub(crate) captured: Chunks<u32>,
+    /// Cells `0..globals` are the module globals: always live.
+    globals: u32,
+    /// Bytes allocated since the last collection, and the amount that makes one due.
+    allocated: usize,
+    trigger: usize,
+    /// Collect at every safe point: for testing the collector.
+    pub(crate) stress: bool,
+    /// Marking's to-do list, kept for its capacity.
+    work: Vec<Val>,
+    pub(crate) collections: u64,
+}
+
+impl Heap {
+    /// Empties the heap for a new top-level call and creates `globals` uninitialized cells.
+    pub(crate) fn reset(&mut self, globals: u32) {
+        self.units.clear();
+        self.blocks.clear();
+        self.cells.clear();
+        self.closures.clear();
+        self.captured.clear();
+        for _ in 0..globals {
+            self.cells.alloc(Val::UNINIT);
+        }
+        self.globals = globals;
+        self.allocated = 0;
+        self.trigger = MIN_TRIGGER;
+        self.collections = 0;
+    }
+
+    /// Whether a collection is due at the next safe point.
+    #[inline(always)]
+    pub(crate) fn due(&self) -> bool {
+        self.allocated >= self.trigger || self.stress
+    }
+
+    pub(crate) fn new_cell(&mut self) -> Val {
+        self.allocated += size_of::<Val>();
+        Val::cell(self.cells.alloc(Val::UNINIT))
+    }
+
+    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
+    #[inline(always)]
+    pub(crate) fn try_new_cell(&mut self) -> Option<Val> {
+        let index = self.cells.try_alloc(Val::UNINIT)?;
+        self.allocated += size_of::<Val>();
+        Some(Val::cell(index))
+    }
+
+    #[inline]
+    pub(crate) fn cell_mut(&mut self, index: u32) -> Option<&mut Val> {
+        self.cells.get_mut(index)
+    }
+
+    pub(crate) fn closure(&self, index: u32) -> Option<ClosureRec> {
+        self.closures.get(index).copied()
+    }
+
+    /// The cells a closure captured.
+    pub(crate) fn captures(&self, rec: ClosureRec) -> Option<&[u32]> {
+        let start = rec.caps_start as usize;
+        self.captured.data.get(start..start + rec.caps_len as usize)
+    }
+
+    pub(crate) fn new_closure(&mut self, func: u32, cells: &[u32]) -> Result<Val, RunError> {
+        let (start, capacity) = self.captured.alloc(cells.len())?;
+        self.captured.data[start as usize..start as usize + cells.len()].copy_from_slice(cells);
+        self.allocated += size_of::<ClosureRec>() + size_of_val(cells);
+        let rec = ClosureRec {
+            func,
+            caps_start: start,
+            caps_len: cells.len() as u32,
+            caps_capacity: capacity,
+        };
+        Ok(Val::closure(self.closures.alloc(rec)))
+    }
+
+    /// Room for a closure capturing `len` cells, without growing anything (for the
+    /// threaded fast path): the capture chunk's start and capacity. Fill it with
+    /// [`Heap::set_capture`], then [`Heap::finish_closure`].
+    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
+    #[inline(always)]
+    pub(crate) fn try_reserve_closure(&mut self, len: usize) -> Option<(u32, u32)> {
+        let slab = &self.closures;
+        if slab.free.is_empty() && slab.state.len() == slab.state.capacity() {
+            return None;
+        }
+        self.captured.try_alloc(len)
+    }
+
+    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
+    #[inline(always)]
+    pub(crate) fn set_capture(&mut self, start: u32, i: usize, cell: u32) -> Option<()> {
+        *self.captured.data.get_mut(start as usize + i)? = cell;
+        Some(())
+    }
+
+    /// The closure over a chunk from `try_reserve_closure`.
+    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
+    #[inline(always)]
+    pub(crate) fn finish_closure(
+        &mut self,
+        func: u32,
+        start: u32,
+        len: u32,
+        capacity: u32,
+    ) -> Option<Val> {
+        let rec = ClosureRec {
+            func,
+            caps_start: start,
+            caps_len: len,
+            caps_capacity: capacity,
+        };
+        // Never fails after `try_reserve_closure`, which checked for room. Not giving the
+        // chunk back if it did: `release` may grow a free list, a call. At worst the chunk
+        // goes unused until the next reset.
+        let index = self.closures.try_alloc(rec)?;
+        self.allocated += size_of::<ClosureRec>() + len as usize * size_of::<u32>();
+        Some(Val::closure(index))
+    }
+
+    /// A new string block holding `n` units (zeroed), with room to grow.
+    fn new_block(&mut self, n: usize) -> Result<u32, RunError> {
+        if n > MAX_STR_LEN {
+            return Err(RunError::InvalidOperation("string too long"));
+        }
+        let (start, capacity) = self.units.alloc(n)?;
+        let block = self.blocks.alloc(Block {
+            start,
+            capacity,
+            used: n as u32,
+        });
+        if block as usize >= MAX_BLOCKS {
+            return Err(RunError::InvalidOperation("too many strings"));
+        }
+        self.allocated += size_of::<Block>() + capacity as usize * size_of::<u16>();
+        Ok(block)
+    }
+
+    /// Copies UTF-16 units into a new string.
+    pub(crate) fn alloc_str(&mut self, units: &[u16]) -> Result<Val, RunError> {
+        if units.is_empty() {
+            return Ok(Val::str(crate::value::EMPTY));
+        }
+        let block = self.new_block(units.len())?;
+        let start = self.blocks.items[block as usize].start as usize;
+        self.units.data[start..start + units.len()].copy_from_slice(units);
+        Ok(Val::heap_str(block, units.len() as u32))
+    }
+
+    /// The code units of a heap string.
+    #[inline]
+    pub(crate) fn str_units(&self, block: u32, len: u32) -> &[u16] {
+        let start = self.blocks.items[block as usize].start as usize;
+        &self.units.data[start..start + len as usize]
+    }
+
+    /// ECMAScript string concatenation of two non-function primitives.
+    ///
+    /// Like Go's `append`: when `a` is the longest string in its block and the block has
+    /// room, `b` is written after it in place, and the result shares the block. Otherwise
+    /// the result gets a new block with room to double.
+    pub(crate) fn concat(&mut self, pool: Pool<'_>, a: Val, b: Val) -> Result<Val, RunError> {
+        match self.append(pool, a, b) {
+            Some(value) => Ok(value),
+            None => self.concat_slow(pool, a, b),
+        }
+    }
+
+    /// `concat` in the common case of building a string: `a` can grow in place and `b`
+    /// is a string. No conversion, no new block, no scratch buffers.
+    #[inline]
+    fn append(&mut self, pool: Pool<'_>, a: Val, b: Val) -> Option<Val> {
+        let V::Str(S::Heap { block, len }) = a.unpack() else {
+            return None;
+        };
+        let head = *self.blocks.items.get(block as usize)?;
+        if head.used != len {
+            return None;
+        }
+        let room = (head.capacity - len) as usize;
+        let at = (head.start + len) as usize;
+        let tail = match b.unpack() {
+            V::Str(S::Const(id)) => {
+                let units = pool.get(id);
+                if units.len() > room {
+                    return None;
+                }
+                let dst = self.units.data.get_mut(at..at + units.len())?;
+                match units {
+                    // One character, the usual case: a store, not a call to `memcpy`.
+                    [unit] => dst[0] = *unit,
+                    _ => dst.copy_from_slice(units),
+                }
+                units.len()
+            }
+            V::Str(S::Heap {
+                block: other,
+                len: tail,
+            }) => {
+                let tail = tail as usize;
+                if tail > room {
+                    return None;
+                }
+                let from = self.blocks.items.get(other as usize)?.start as usize;
+                // May overlap (`s + s`): `copy_within` allows it.
+                self.units.data.copy_within(from..from + tail, at);
+                tail
+            }
+            _ => return None,
+        };
+        let total = len + tail as u32;
+        self.blocks.items[block as usize].used = total;
+        self.allocated += tail * size_of::<u16>();
+        Some(Val::heap_str(block, total))
+    }
+
+    #[inline(never)]
+    fn concat_slow(&mut self, pool: Pool<'_>, a: Val, b: Val) -> Result<Val, RunError> {
+        if a.is_function() || b.is_function() {
+            return Err(coercion());
+        }
+        let mut digits = ryu_js::Buffer::new();
+        let mut scratch = [0u16; 32];
+        let tail = Piece::of(b, &mut digits, &mut scratch);
+        let tail_len = tail.len(pool);
+        if tail_len == 0 {
+            // Still a conversion: `1 + ""` is "1".
+            if let V::Str(_) = a.unpack() {
+                return Ok(a);
+            }
+        }
+
+        if let V::Str(S::Heap { block, len }) = a.unpack() {
+            let b_ = self.blocks.items[block as usize];
+            let total = len as usize + tail_len;
+            if b_.used == len && total <= b_.capacity as usize {
+                let at = (b_.start + len) as usize;
+                tail.copy_to(self, pool, at);
+                self.blocks.items[block as usize].used = total as u32;
+                self.allocated += tail_len * size_of::<u16>();
+                return Ok(Val::heap_str(block, total as u32));
+            }
+        }
+
+        let mut digits_a = ryu_js::Buffer::new();
+        let mut scratch_a = [0u16; 32];
+        let head = Piece::of(a, &mut digits_a, &mut scratch_a);
+        let head_len = head.len(pool);
+        let total = head_len + tail_len;
+        if total == 0 {
+            return Ok(Val::str(crate::value::EMPTY));
+        }
+        // Room to double, so repeated appends are amortized O(1).
+        let block = self.new_block(total.max(head_len * 2).min(MAX_STR_LEN))?;
+        self.blocks.items[block as usize].used = total as u32;
+        let start = self.blocks.items[block as usize].start as usize;
+        head.copy_to(self, pool, start);
+        tail.copy_to(self, pool, start + head_len);
+        Ok(Val::heap_str(block, total as u32))
+    }
+
+    /// Marks everything reachable from `roots` and the globals, frees the rest, and sets
+    /// the next trigger. Fails if more than `limit` bytes stay live.
+    pub(crate) fn collect(&mut self, roots: &[Val], limit: usize) -> Result<(), RunError> {
+        self.collections += 1;
+        let mut work = std::mem::take(&mut self.work);
+        work.extend_from_slice(roots);
+        work.extend((0..self.globals).map(Val::cell));
+        while let Some(value) = work.pop() {
+            match value.unpack() {
+                V::Str(S::Heap { block, .. }) => {
+                    self.blocks.mark(block);
+                }
+                V::Closure(index) => {
+                    if self.closures.mark(index) {
+                        let rec = self.closures.items[index as usize];
+                        if let Some(cells) = self.captures(rec) {
+                            work.extend(cells.iter().map(|&cell| Val::cell(cell)));
+                        }
+                    }
+                }
+                V::Cell(index) => {
+                    if self.cells.mark(index) {
+                        work.push(self.cells.items[index as usize]);
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.work = work;
+
+        let units = &mut self.units;
+        let mut live = 0;
+        let blocks = self
+            .blocks
+            .sweep(|block| units.release(block.start, block.capacity));
+        live += blocks * size_of::<Block>();
+        let captured = &mut self.captured;
+        let closures = self
+            .closures
+            .sweep(|rec| captured.release(rec.caps_start, rec.caps_capacity));
+        live += closures * size_of::<ClosureRec>();
+        live += self.cells.sweep(|_| {}) * size_of::<Val>();
+        // Storage still held by live objects.
+        live += self.live_storage();
+
+        if live > limit {
+            return Err(RunError::HeapLimit);
+        }
+        self.allocated = 0;
+        self.trigger =
+            (live + live * GROWTH_PERCENT / 100).clamp(MIN_TRIGGER, limit.max(MIN_TRIGGER));
+        Ok(())
+    }
+
+    fn live_storage(&self) -> usize {
+        let blocks = self.blocks.items.iter().zip(&self.blocks.state);
+        let units: usize = blocks
+            .filter(|&(_, &state)| state == LIVE)
+            .map(|(block, _)| block.capacity as usize)
+            .sum();
+        let closures = self.closures.items.iter().zip(&self.closures.state);
+        let caps: usize = closures
+            .filter(|&(_, &state)| state == LIVE)
+            .map(|(rec, _)| rec.caps_capacity as usize)
+            .sum();
+        units * size_of::<u16>() + caps * size_of::<u32>()
+    }
+}
+
+/// One operand of a concatenation, as code units.
+enum Piece<'a> {
+    Const(u32),
+    Heap { block: u32, len: u32 },
+    Ascii(&'a [u16]),
+}
+
+/// The decimal digits of `n`, written at the end of `scratch`. `-0` arrives as 0.
+fn integer(n: i64, scratch: &mut [u16; 32]) -> &[u16] {
+    let mut rest = n.unsigned_abs();
+    let mut at = scratch.len();
+    loop {
+        at -= 1;
+        scratch[at] = b'0' as u16 + (rest % 10) as u16;
+        rest /= 10;
+        if rest == 0 {
+            break;
+        }
+    }
+    if n < 0 {
+        at -= 1;
+        scratch[at] = b'-' as u16;
+    }
+    &scratch[at..]
+}
+
+impl<'a> Piece<'a> {
+    fn of(v: Val, digits: &'a mut ryu_js::Buffer, scratch: &'a mut [u16; 32]) -> Piece<'a> {
+        let ascii = |text: &str, scratch: &'a mut [u16; 32]| {
+            for (dst, byte) in scratch.iter_mut().zip(text.bytes()) {
+                *dst = u16::from(byte);
+            }
+            Piece::Ascii(&scratch[..text.len()])
+        };
+        match v.unpack() {
+            V::Str(S::Const(id)) => Piece::Const(id),
+            V::Str(S::Heap { block, len }) => Piece::Heap { block, len },
+            // Integers, the usual case (`"item-" + i`), without ryu: below 2^53 every
+            // integer prints as its plain digits. Formatted numbers are at most 25 characters.
+            V::Num(n) if n.trunc() == n && n.abs() < 9_007_199_254_740_992.0 => {
+                Piece::Ascii(integer(n as i64, scratch))
+            }
+            V::Num(n) => ascii(digits.format(n), scratch),
+            V::Bool(true) => ascii("true", scratch),
+            V::Bool(false) => ascii("false", scratch),
+            V::Null => ascii("null", scratch),
+            V::Undefined | V::Uninit | V::Cell(_) => ascii("undefined", scratch),
+            V::Fn(_) | V::Closure(_) => unreachable!("checked by caller"),
+        }
+    }
+
+    fn len(&self, pool: Pool<'_>) -> usize {
+        match *self {
+            Piece::Const(id) => pool.get(id).len(),
+            Piece::Heap { len, .. } => len as usize,
+            Piece::Ascii(units) => units.len(),
+        }
+    }
+
+    /// Writes the units at `at` in `heap.units`, which has room.
+    fn copy_to(&self, heap: &mut Heap, pool: Pool<'_>, at: usize) {
+        match *self {
+            Piece::Const(id) => {
+                let units = pool.get(id);
+                heap.units.data[at..at + units.len()].copy_from_slice(units);
+            }
+            Piece::Heap { block, len } => {
+                let start = heap.blocks.items[block as usize].start as usize;
+                heap.units.data.copy_within(start..start + len as usize, at);
+            }
+            Piece::Ascii(units) => heap.units.data[at..at + units.len()].copy_from_slice(units),
+        }
+    }
+}
