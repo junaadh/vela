@@ -3154,7 +3154,12 @@ impl<'a> Builder<'a> {
     /// `object.name` or `object[key]`, with the object and key evaluated.
     fn member_place(&mut self, member: &ast::MemberExpr) -> Result<Place> {
         let object = self.expr(&member.obj)?.reg;
-        Ok(match &member.prop {
+        self.place_on(object, &member.prop)
+    }
+
+    /// The place `prop` names on `object`; a computed key is evaluated here.
+    fn place_on(&mut self, object: Reg, prop: &ast::MemberProp) -> Result<Place> {
+        Ok(match prop {
             ast::MemberProp::Ident(name) => Place::Prop(object, name.sym.encode_utf16().collect()),
             ast::MemberProp::Computed(computed) => match &*computed.expr {
                 // `o["a"]` is `o.a`: a named site with an inline cache.
@@ -3179,6 +3184,125 @@ impl<'a> Builder<'a> {
             Place::Prop(object, name) => self.value(Op::GetProp(*object, name.clone()), Type::Value),
             Place::Index(object, key) => self.value(Op::GetIndex(*object, *key), Type::Value),
         })
+    }
+
+    /// `a?.b`, `a?.[k]`, `f?.(x)` and the chains they start: when the value before a `?.`
+    /// is `null` or `undefined`, the whole chain is `undefined` and the rest of it is not
+    /// evaluated.
+    fn opt_chain(&mut self, chain: &ast::OptChainExpr) -> Result<ExprValue> {
+        // swc nests the chain outside in: each link after the first `?.` is its own
+        // `OptChainExpr`. Collect the links back to the base, then reverse them.
+        let mut links = Vec::new();
+        let mut node = chain;
+        let base = loop {
+            let next = match &*node.base {
+                ast::OptChainBase::Member(member) => {
+                    links.push((node.optional, Link::Member(&member.prop)));
+                    &*member.obj
+                }
+                ast::OptChainBase::Call(call) => {
+                    links.push((node.optional, Link::Call(&call.args)));
+                    &*call.callee
+                }
+            };
+            match next {
+                ast::Expr::OptChain(inner) => node = inner,
+                base => break base,
+            }
+        };
+        // `o.m?.()` calls with `this` = `o`: start the chain at `o`.
+        let base = match (base, links.last()) {
+            (ast::Expr::Member(member), Some((_, Link::Call(_)))) => {
+                links.push((false, Link::Member(&member.prop)));
+                &*member.obj
+            }
+            _ => base,
+        };
+        links.reverse();
+        let value = self.expr(base)?;
+        self.chain_links(value, None, &links)
+    }
+
+    /// Applies `links` to `value`, which was read from `this` when it came from a member.
+    fn chain_links(
+        &mut self,
+        value: ExprValue,
+        this: Option<Reg>,
+        links: &[(bool, Link<'_>)],
+    ) -> Result<ExprValue> {
+        let Some(((optional, link), rest)) = links.split_first() else {
+            return Ok(value);
+        };
+        if !*optional {
+            return self.chain_link(value, this, link, rest);
+        }
+        let null = self.emit(Op::Null);
+        let nullish = self.emit(Op::LooseEq(value.reg, null));
+        let undefined = self.emit(Op::Undefined);
+        let start = self.live.clone();
+        let (rest_block, join) = (self.block(), self.block());
+        let pass: Vec<Reg> = start.iter().map(|&(reg, _)| reg).collect();
+        let mut skip = pass.clone();
+        skip.push(undefined);
+        self.seal(Terminator::Branch {
+            condition: nullish,
+            on_true: Target {
+                block: join,
+                args: skip,
+            },
+            on_false: Target {
+                block: rest_block,
+                args: pass,
+            },
+        });
+        self.open_with(rest_block, start.clone());
+        let result = self.chain_link(value, this, link, rest)?;
+        let skipped = ExprValue {
+            reg: undefined,
+            ty: Type::Value,
+        };
+        let mut arms = vec![(start, skipped)];
+        arms.push(self.arm_end(arms[0].0.len(), result, join));
+        Ok(self.join(join, &arms))
+    }
+
+    fn chain_link(
+        &mut self,
+        value: ExprValue,
+        this: Option<Reg>,
+        link: &Link<'_>,
+        rest: &[(bool, Link<'_>)],
+    ) -> Result<ExprValue> {
+        match *link {
+            Link::Member(prop) => {
+                let place = self.place_on(value.reg, prop)?;
+                // `.name(...)` without `?.` between: a method call, as outside chains.
+                if let (Place::Prop(object, name), Some(((false, Link::Call(args)), after))) =
+                    (&place, rest.split_first())
+                {
+                    let (object, name) = (*object, name.clone());
+                    let op = if has_spread(args) {
+                        let args = self.spread_array(args.iter().map(Some), &args[0])?;
+                        Op::CallMethodSpread { object, name, args }
+                    } else {
+                        let args = self.arguments(args)?;
+                        Op::CallMethod { object, name, args }
+                    };
+                    let result = self.value(op, Type::Value);
+                    return self.chain_links(result, None, after);
+                }
+                let read = self.load(&place)?;
+                self.chain_links(read, Some(value.reg), rest)
+            }
+            Link::Call(args) => {
+                let this = match this {
+                    Some(this) => this,
+                    None => self.emit(Op::Undefined),
+                };
+                let result = self.call_with_this(value.reg, this, args)?;
+                self.chain_links(result, None, rest)
+            }
+        }
     }
 
     /// Writes `value` (the last live value) to `place`; the result is `value`.
@@ -3429,6 +3553,7 @@ impl<'a> Builder<'a> {
                 let place = self.member_place(member)?;
                 return self.load(&place);
             }
+            ast::Expr::OptChain(chain) => return self.opt_chain(chain),
             ast::Expr::Assign(assignment) => return self.compound_assignment(assignment),
             ast::Expr::Call(call) => {
                 if let ast::Callee::Super(_) = &call.callee {
@@ -3507,6 +3632,14 @@ impl<'a> Builder<'a> {
         };
         Ok(self.value(op, ty))
     }
+}
+
+/// One link of an optional chain after its base.
+enum Link<'a> {
+    /// `.name` or `[key]`.
+    Member(&'a ast::MemberProp),
+    /// `(args)`.
+    Call(&'a [ast::ExprOrSpread]),
 }
 
 /// Names a closure body mentions. A mentioned name may be the closure's own binding
@@ -3628,6 +3761,15 @@ impl Mentions {
                 }
             }
             ast::Expr::Update(update) => self.expr(&update.arg)?,
+            ast::Expr::OptChain(chain) => match &*chain.base {
+                ast::OptChainBase::Member(member) => self.member(member)?,
+                ast::OptChainBase::Call(call) => {
+                    self.expr(&call.callee)?;
+                    for arg in &call.args {
+                        self.expr(&arg.expr)?;
+                    }
+                }
+            },
             ast::Expr::Seq(sequence) => {
                 for expression in &sequence.exprs {
                     self.expr(expression)?;

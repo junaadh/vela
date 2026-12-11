@@ -60,7 +60,7 @@ collection at every safe point, on both interpreters (`cargo test` and
 | Array literals | partial | `[a, b, c]`, spread `[...xs, ..."str"]` over arrays and strings (code units). No holes (`[1, , 2]`). Added 2026-12-12; spread 2026-12-12. |
 | Method calls `o.f(x)`, `o["f"](x)` | yes | Built-in methods on arrays and strings (see Values); otherwise the property is read (own or inherited) and called with `this` = `o`. Added 2026-12-12. |
 | Spread arguments `f(...xs)` | yes | In calls, method calls (built-in methods too: `a.push(...xs)`), `new`, `super(...)`. Arrays and strings only; not to host functions. Added 2026-12-12. |
-| Optional chaining `?.` | no | |
+| Optional chaining `?.` | yes | `a?.b`, `a?.[k]`, `f?.(x)`, `o.m?.(x)` (called with `this` = `o`); a `null` or `undefined` before `?.` makes the rest of the chain `undefined` without evaluating it; parentheses end a chain. Not as an assignment target. Added 2026-12-12. |
 
 ## Statements
 
