@@ -164,6 +164,40 @@ fn loop_condition_converts_a_string_bound() {
 }
 
 #[test]
+fn calls_fill_missing_arguments_with_undefined_and_drop_extras() {
+    let missing = "function g(a, b) { return b; } function f() { return g(1); } f();";
+    assert_eq!(run(missing).unwrap(), Value::Undefined);
+    let extra = "function g(a) { return a; } function f() { return g(7, 8, 9); } f();";
+    assert_eq!(number(extra), 7.0);
+    // The same through `call.value`, with captures in the callee's frame.
+    let closure = "function f() { let k = 10; const g = (a, b) => k + a + b; return g(1, 2) + g(3, 4, 5); } f();";
+    assert_eq!(number(closure), 13.0 + 17.0);
+    let closure_missing = "function f() { let k = 10; const g = (a, b) => b; k = k + 1; return g(1); } f();";
+    assert_eq!(run(closure_missing).unwrap(), Value::Undefined);
+}
+
+#[test]
+fn closures_made_in_a_loop_outgrow_the_heap() {
+    // Thousands of cells, captures and closures: the fast handlers fill each `Vec` to
+    // capacity and the slow ones grow it, many times over.
+    let source = "
+        function f(n) {
+            let total = 0;
+            let i = 0;
+            while (i < n) {
+                let a = i;
+                let b = 2;
+                const g = () => a * b;
+                total = total + g();
+                i = i + 1;
+            }
+            return total;
+        }
+        f(3000);";
+    assert_eq!(number(source), (0..3000).map(|i| i as f64 * 2.0).sum::<f64>());
+}
+
+#[test]
 fn closures_share_the_cells_they_capture() {
     // `add` captures two cells, `bump` one of the same: bump's writes show in add.
     let source = "function f() { let a = 1; let b = 10; const add = () => a + b; const bump = () => { a = a + 1; }; bump(); bump(); return add(); } f();";

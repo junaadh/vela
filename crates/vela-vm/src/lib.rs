@@ -1,6 +1,6 @@
 #![cfg_attr(
     feature = "threaded",
-    feature(explicit_tail_calls, rust_preserve_none_cc)
+    feature(explicit_tail_calls, rust_preserve_none_cc, vec_push_within_capacity)
 )]
 #![cfg_attr(feature = "threaded", allow(incomplete_features))]
 

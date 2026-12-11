@@ -7,6 +7,7 @@ use crate::{
     Exit, Host, Limits, Program, RunError, Vm,
     load::Insn,
     value::{ClosureRec, Str, Val, slice},
+    Frame,
 };
 
 pub(crate) type Handler = for<'c, 'x, 'a> extern "rust-preserve-none" fn(
@@ -114,6 +115,68 @@ fn frame(cx: &mut Cx<'_>) -> (*mut Val, usize) {
     // SAFETY: `enter` grows `vm.regs` to cover every frame it pushes, so base..top is inside it.
     let regs = unsafe { cx.vm.regs.as_mut_ptr().add(cx.base) };
     (regs, cx.top - cx.base)
+}
+
+/// `Vm::enter` for a handler's fast path: pushes the callee's frame above the current
+/// one, switches `cx.base` and `cx.top` to it and returns its entry pc.
+///
+/// Never grows a `Vec` and never indexes with `[]`: growth is a call, and so is the panic
+/// behind every `[]`. Any call makes LLVM give the handler a stack frame. `None`, with
+/// nothing changed that `enter` would not do again: take the slow handler, which runs
+/// `enter` and gets the same result, or the same error, the `match` loop would.
+#[inline(always)]
+fn enter_fast(
+    cx: &mut Cx<'_>,
+    func: u32,
+    captures: Option<ClosureRec>,
+    args: u32,
+    ret_pc: usize,
+    dst: u32,
+) -> Option<usize> {
+    let program = cx.program;
+    let vm = &mut *cx.vm;
+    if vm.frames.len() >= cx.limits.call_depth {
+        return None;
+    }
+    let info = program.funcs.get(func as usize)?;
+    let argc = *program.operands.get(args as usize)? as usize;
+    let argv = program.operands.get(args as usize + 1..)?.get(..argc)?;
+    let caps = match captures {
+        Some(rec) => {
+            let start = rec.caps_start as usize;
+            vm.heap.captured.get(start..start + rec.caps_len as usize)?
+        }
+        None => &[],
+    };
+    let (base, top) = (cx.base, cx.top);
+    let new_top = top + info.frame as usize;
+    let (locals, params) = (info.locals as usize, info.params as usize);
+    // The caller's frame and the callee's, side by side. Not there: `enter` grows `regs`.
+    let (caller, callee) = vm.regs.get_mut(base..new_top)?.split_at_mut_checked(top - base)?;
+    let (callee_locals, rest) = callee.split_at_mut_checked(locals)?;
+    let callee_params = rest.get_mut(..params)?;
+    if caps.len() > locals || argv.iter().take(params).any(|&slot| slot as usize >= caller.len()) {
+        return None;
+    }
+    // Room for the frame is the last thing checked: from here on nothing can fail.
+    vm.frames
+        .push_within_capacity(Frame { ret_pc: ret_pc as u32, base: base as u32, top: top as u32, dst })
+        .ok()?;
+    callee_locals.fill(Val::Uninit);
+    for (reg, &cell) in callee_locals.iter_mut().zip(caps) {
+        *reg = Val::Cell(cell);
+    }
+    for (i, reg) in callee_params.iter_mut().enumerate() {
+        // A store in each arm, not one store of a merged value: merged, LLVM builds the
+        // value on the stack. The slot is in range, checked above.
+        match argv.get(i).and_then(|&slot| caller.get(slot as usize)) {
+            Some(arg) => *reg = *arg,
+            None => *reg = Val::Undefined,
+        }
+    }
+    cx.base = top;
+    cx.top = new_top;
+    Some(info.entry as usize)
 }
 
 /// Defines a handler. The body names the code, the pc and the context
@@ -480,6 +543,91 @@ handler! {
     }
 }
 
+handler! {
+    /// `call` when `enter_fast` declines: `enter` grows what has to grow, or fails.
+    /// The step was spent by `op_call`.
+    // Never inlined: inlined, its calls would put the stack frame back in the fast handler.
+    #[inline(never)]
+    fn op_call_slow(code, pc, cx) {
+        decode!(Insn::Call { dst, func, args });
+        let entered = cx.vm.enter(
+            cx.program, func, None, args, cx.base, cx.top, pc + 1, dst, &cx.limits,
+        );
+        let (base, top, entry) = match entered {
+            Ok(callee) => callee,
+            Err(error) => fail!(error),
+        };
+        // Switch to the callee's frame, from scratch: `enter` may have moved `vm.regs`.
+        cx.base = base;
+        cx.top = top;
+        refresh!();
+        next!(entry)
+    }
+}
+
+handler! {
+    /// `call.value` when `enter_fast` declines. `op_call_value` checked the callee and
+    /// spent the step; the callee is read again, unchanged.
+    // Never inlined: inlined, its calls would put the stack frame back in the fast handler.
+    #[inline(never)]
+    fn op_call_value_slow(code, pc, cx) {
+        decode!(Insn::CallValue { dst, callee, args });
+        let (func, captures) = match r!(callee) {
+            Val::Fn(func) => (func, None),
+            Val::Closure(index) => match cx.vm.heap.closures.get(index as usize) {
+                Some(&rec) => (rec.func, Some(rec)),
+                None => fail!(RunError::InvalidOperation("closure out of range")),
+            },
+            _ => fail!(RunError::InvalidOperation("value is not a function")),
+        };
+        let entered = cx.vm.enter(
+            cx.program, func, captures, args, cx.base, cx.top, pc + 1, dst, &cx.limits,
+        );
+        let (base, top, entry) = match entered {
+            Ok(callee) => callee,
+            Err(error) => fail!(error),
+        };
+        cx.base = base;
+        cx.top = top;
+        refresh!();
+        next!(entry)
+    }
+}
+
+handler! {
+    /// `new.cell` when `cells` is full.
+    // Never inlined: inlined, its calls would put the stack frame back in the fast handler.
+    #[inline(never)]
+    fn op_new_cell_slow(code, pc, cx) {
+        decode!(Insn::NewCell { slot });
+        check!(slot);
+        w!(slot, Val::Cell(heap!().cells.len() as u32));
+        heap!().cells.push(Val::Uninit);
+        next!(pc + 1)
+    }
+}
+
+handler! {
+    /// `closure` when its operands are out of range or a `Vec` it pushes to is full.
+    // Never inlined: inlined, its calls would put the stack frame back in the fast handler.
+    #[inline(never)]
+    fn op_closure_slow(code, pc, cx) {
+        decode!(Insn::Closure { dst, func, caps });
+        let program = cx.program;
+        let ops = &program.operands[..];
+        let len = ops[caps as usize];
+        let caps_start = heap!().captured.len() as u32;
+        for &slot in &ops[caps as usize + 1..][..len as usize] {
+            let cell = cell!(slot);
+            heap!().captured.push(cell as u32);
+        }
+        let index = heap!().closures.len() as u32;
+        heap!().closures.push(ClosureRec { func, caps_start, caps_len: len });
+        w!(dst, Val::Closure(index));
+        next!(pc + 1)
+    }
+}
+
 handlers! {
     Undef { dst } => fn op_undef(code, pc, cx) {
         w!(dst, Val::Undefined);
@@ -627,8 +775,13 @@ handlers! {
     }
 
     NewCell { slot } => fn op_new_cell(code, pc, cx) {
-        w!(slot, Val::Cell(heap!().cells.len() as u32));
-        heap!().cells.push(Val::Uninit);
+        check!(slot);
+        let cell = heap!().cells.len() as u32;
+        // No room: `op_new_cell_slow` grows `cells`. Growing here is a call.
+        if heap!().cells.push_within_capacity(Val::Uninit).is_err() {
+            slow!(op_new_cell_slow)
+        }
+        w!(slot, Val::Cell(cell));
         next!(pc + 1)
     }
 
@@ -674,14 +827,32 @@ handlers! {
         // Copied out so the borrow of `operands` doesn't hold on to `cx`.
         let program = cx.program;
         let ops = &program.operands[..];
-        let len = ops[caps as usize];
+        // Operands out of range, or no room to push: `op_closure_slow`, which indexes
+        // and grows. Both are calls here.
+        let Some(&len) = ops.get(caps as usize) else { slow!(op_closure_slow) };
+        let Some(slots) = ops.get(caps as usize + 1..).and_then(|rest| rest.get(..len as usize)) else {
+            slow!(op_closure_slow)
+        };
+        let captured = &heap!().captured;
+        let closures = &heap!().closures;
+        if captured.capacity() - captured.len() < slots.len() || closures.len() == closures.capacity() {
+            slow!(op_closure_slow)
+        }
+        check!(dst);
         let caps_start = heap!().captured.len() as u32;
-        for &slot in &ops[caps as usize + 1..][..len as usize] {
+        for &slot in slots {
             let cell = cell!(slot);
-            heap!().captured.push(cell as u32);
+            // Never fails: room checked above. Failing anyway is still correct, only
+            // wasteful: the slow handler starts the captures again after these.
+            if heap!().captured.push_within_capacity(cell as u32).is_err() {
+                slow!(op_closure_slow)
+            }
         }
         let index = heap!().closures.len() as u32;
-        heap!().closures.push(ClosureRec { func, caps_start, caps_len: len });
+        let rec = ClosureRec { func, caps_start, caps_len: len };
+        if heap!().closures.push_within_capacity(rec).is_err() {
+            slow!(op_closure_slow)
+        }
         w!(dst, Val::Closure(index));
         next!(pc + 1)
     }
@@ -690,16 +861,10 @@ handlers! {
         // Recursion has to run out of steps the way a loop does.
         spend!();
         // Push the callee's frame. `pc + 1` is where its `return` comes back to.
-        let entered = cx.vm.enter(
-            cx.program, func, None, args, cx.base, cx.top, pc + 1, dst, &cx.limits,
-        );
-        let (base, top, entry) = match entered {
-            Ok(callee) => callee,
-            Err(error) => fail!(error),
+        let Some(entry) = enter_fast(cx, func, None, args, pc + 1, dst) else {
+            slow!(op_call_slow)
         };
-        // Switch to the callee's frame, from scratch: `enter` may have moved `vm.regs`.
-        cx.base = base;
-        cx.top = top;
+        // Switch to the callee's frame.
         refresh!();
         next!(entry)
     }
@@ -709,30 +874,20 @@ handlers! {
         callee,
         args,
     } => fn op_call_value(code, pc, cx) {
-        check!(callee);
         let (func, captures) = match r!(callee) {
             Val::Fn(func) => (func, None),
-            Val::Closure(index) => {
-                let rec = cx.vm.heap.closures[index as usize];
-                (rec.func, Some(rec))
+            Val::Closure(index) => match cx.vm.heap.closures.get(index as usize) {
+                Some(&rec) => (rec.func, Some(rec)),
+                None => fail!(RunError::InvalidOperation("closure out of range")),
             },
             _ => fail!(RunError::InvalidOperation("value is not a function")),
         };
-
         spend!();
-        let entered = cx.vm.enter(
-            cx.program, func, captures, args, cx.base, cx.top, pc + 1, dst, &cx.limits
-        );
-
-        let (base, top, entry) = match entered {
-            Ok(callee) => callee,
-            Err(error) => fail!(error)
+        let Some(entry) = enter_fast(cx, func, captures, args, pc + 1, dst) else {
+            slow!(op_call_value_slow)
         };
-
-        cx.base = base;
-        cx.top = top;
         refresh!();
-        next!(entry);
+        next!(entry)
     }
 
     Jump { target } => fn op_jump(code, pc, cx) {
