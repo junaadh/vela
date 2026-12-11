@@ -16,7 +16,7 @@ Measured 2026-12-12 with `cargo run --release -p vela-bench` (threaded interpret
 | `str_build` | 11.0 | 5.6 | 5.1 | 71.3 | 8.7 | none: appends in place |
 | `objects` | 23.8 | 20.7 | 20.1 | 67.8 | 19.9 | inline-cached gets and sets; allocation |
 | `arrays` | 25.9 | 22.0 | 21.5 | 52.6 | 39.1 | elements are untyped: a guard per `total + x` |
-| `classes` | 81.0 | 82.2 | 89.1 | 133.6 | 68.3 | `new` and method calls run slow handlers; 53 instructions per iteration |
+| `classes` | 53.8 | 51.5 | 59.7 | 135.5 | 68.1 | an allocation and two calls per iteration; 43–47 instructions |
 
 Two findings shape everything below:
 1. **Inference gives most of the speedup.** Annotations add 2–8% on top of it.
@@ -199,8 +199,11 @@ Measured against the 16-byte enum, best of 3 alternating runs: untyped and wrong
 - **Prototypes and classes** (2026-12-12): a structure also fixes the object's prototype, as in JSC. Each prototype object has its own empty root structure, so an inline cache that checks the receiver's structure knows its prototype and that it lacks the name. A get that misses on the object walks the chain; a hit on the first prototype is cached as `{receiver structure, slot, holder, holder structure}` and costs one more load and compare. Deeper hits are not cached yet. Prototypes are kept alive by the structures that name them. A class is an object holding its constructor closure; `new C(a)` lowers to `prototype = C.prototype`, `new.object` with that prototype, `call.this`, and `construct` (the returned object or the new one). `this` is a VM register the caller sets after entering the callee, which the callee copies into a local as its first instruction, so frame entry stays unchanged for plain calls (one store). `classes` workload (`new Vec2(i, 1)` and one `dot` call per iteration), ns per iteration, best of 3: 81.0 untyped, against QuickJS 133.6 and node --jitless 68.3.
 
 **Do:**
-- **Class hot paths are slow handlers**: `new.object` with a prototype, `call.this`, and every `call.method` that is not `push` go through `#[inline(never)]` handlers. Frameless fast paths for a cached method call (inline cache on the method, then `enter_fast`) and for allocating with a prototype would cut most of the gap to node. Constructors also grow the new object one property at a time; caching the final structure and capacity per class would allocate once.
-- **Class-typed parameters cost guards**: `dot(other: Vec2)` runs slower annotated (89 ns) than untyped (81 ns), with 3 guards per iteration. The annotation should either guard once as an object or be ignored.
+- **Done (2026-12-12): class hot paths.** Three changes took `classes` from 81 to 54 ns untyped, below node --jitless (68):
+  - `new.object`, `call.this` and `call.method` on objects now have frameless fast paths. A method call hits the site's inline cache, own or first-prototype, then `enter_fast`.
+  - A prototype caches its instances' root structure, and each root records the widest object built from it. `new` allocates that capacity up front, so a constructor's property adds hit the cache's "room left" path instead of growing.
+  - A base-class field without an initializer is no longer set to `undefined` first when the constructor starts by assigning every field in order, with right sides that don't mention `this`. Nothing can observe the difference, and it saves a store and a structure transition per field.
+- **Annotated `classes` reads slower** in `vela-bench` (about 60–70 ns vs 54). The annotated constructor runs the same instruction count, with two frameless guards in place of two local reads. Best-of-15 wall times of the CLI are level (91 vs 95 ms per 10^6). So far this looks like layout noise; profile before acting.
 - **Computed keys** with string values hash on every access. A per-site cache of the last key would cover string keys in loops.
 - **Done (2026-12-12):** `for...of` keeps its index in a typed local, so the loop test and increment are `jnl.num`/`add.num` in both copies. A declaration whose next touch is its initialization, in an uncaptured local, now lowers to one plain store instead of `clear` + `init.local` (every per-iteration `const x`, and any `let x = ...` declared where it is initialized). `a.push(x)` with room runs in the frameless `call.method` handler: a store and a length bump. The `for...of` loop went from 22 to 17 instructions per element, the workload from 43.9 to 21.48 ns.
 - **Element reads are untyped**, so `total + x` is a generic add and a guard. Element kinds (below) would fix it.

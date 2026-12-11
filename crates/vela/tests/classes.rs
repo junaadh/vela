@@ -146,3 +146,27 @@ fn errors() {
         "super outside a derived class",
     );
 }
+
+#[test]
+fn field_inits_kept_when_observable() {
+    agree(
+        "class A { x: number; y: number; constructor(v: number) { this.x = this.y; this.y = v; } }\nclass B { x: number; y: number; constructor(v: number) { this.y = v; this.x = v + 1; } }\nfunction run() { const a = new A(1); const b = new B(2); return a.x + \",\" + a.y + \",\" + b.x + \",\" + b.y + \",\" + (\"x\" in a); }",
+        "undefined,1,3,2,true",
+    );
+}
+
+#[test]
+fn instances_outgrow_the_hint() {
+    agree(
+        "class P { a: number; constructor(a: number) { this.a = a; } }\nfunction run() { let s = 0; for (let i = 0; i < 20; i++) { const p = new P(i); if (i % 3 === 0) { p.b = i; p.c = i; p.d = i; p.e = i; p.f = i; } s += p.a + (p.f === undefined ? 0 : p.f); } return \"\" + s; }",
+        "253",
+    );
+}
+
+#[test]
+fn cached_method_targets_change() {
+    agree(
+        "class A { m() { return 1; } }\nclass B { m() { return 2; } }\nfunction run() { const xs = [new A(), new B(), { m: () => 3 }, { m: function () { return this.k; }, k: 4 }]; let s = \"\"; for (let r = 0; r < 3; r++) { for (const x of xs) { s += x.m(); } } return s; }",
+        "123412341234",
+    );
+}

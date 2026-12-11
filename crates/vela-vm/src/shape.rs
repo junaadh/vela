@@ -30,18 +30,25 @@ struct Shape {
     len: u32,
     /// The prototype object of every object with this structure, or `NO_PROTO`.
     proto: u32,
+    /// The empty structure this one descends from.
+    root: u32,
+    /// On a root: the most properties any descendant has. New objects with this root
+    /// start with room for that many, so a constructor fills them without growing.
+    widest: u32,
     transitions: HashMap<u32, u32>,
     /// Name to slot, built on demand for structures with more than `WALK` properties.
     table: Option<HashMap<u32, u32>>,
 }
 
 impl Shape {
-    fn root(proto: u32) -> Shape {
+    fn root(proto: u32, id: u32) -> Shape {
         Shape {
             parent: NONE,
             atom: NONE,
             len: 0,
             proto,
+            root: id,
+            widest: 0,
             transitions: HashMap::new(),
             table: None,
         }
@@ -57,7 +64,7 @@ pub(crate) struct Shapes {
 impl Default for Shapes {
     fn default() -> Self {
         Shapes {
-            shapes: vec![Shape::root(NO_PROTO)],
+            shapes: vec![Shape::root(NO_PROTO, ROOT)],
             roots: HashMap::new(),
         }
     }
@@ -66,7 +73,7 @@ impl Default for Shapes {
 impl Shapes {
     pub(crate) fn reset(&mut self) {
         self.shapes.clear();
-        self.shapes.push(Shape::root(NO_PROTO));
+        self.shapes.push(Shape::root(NO_PROTO, ROOT));
         self.roots.clear();
     }
 
@@ -78,7 +85,7 @@ impl Shapes {
         let next = self.shapes.len() as u32;
         let shapes = &mut self.shapes;
         *self.roots.entry(proto).or_insert_with(|| {
-            shapes.push(Shape::root(proto));
+            shapes.push(Shape::root(proto, next));
             next
         })
     }
@@ -87,6 +94,12 @@ impl Shapes {
     #[inline(always)]
     pub(crate) fn proto(&self, shape: u32) -> u32 {
         self.shapes.get(shape as usize).map_or(NO_PROTO, |s| s.proto)
+    }
+
+    /// How many properties objects starting at root `root` grow to, at most so far.
+    #[inline(always)]
+    pub(crate) fn widest(&self, root: u32) -> u32 {
+        self.shapes.get(root as usize).map_or(0, |s| s.widest)
     }
 
     /// Every object some structure uses as a prototype. Structures are not collected, so
@@ -148,6 +161,9 @@ impl Shapes {
         }
         let len = self.shapes[shape as usize].len + 1;
         let proto = self.shapes[shape as usize].proto;
+        let root = self.shapes[shape as usize].root;
+        let widest = &mut self.shapes[root as usize].widest;
+        *widest = (*widest).max(len);
         let table = self.shapes[shape as usize].table.take().map(|mut table| {
             table.insert(atom, len - 1);
             table
@@ -158,6 +174,8 @@ impl Shapes {
             atom,
             len,
             proto,
+            root,
+            widest: 0,
             transitions: HashMap::new(),
             table,
         });

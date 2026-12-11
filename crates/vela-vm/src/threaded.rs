@@ -1632,14 +1632,48 @@ handlers! {
         next!(pc + 1)
     }
 
+    /// `[callee, this, len, slots...]`. A function or a class's constructor: entered
+    /// like `call.value`, then given its receiver.
     CallThis { dst, args } => fn op_call_this(code, pc, cx) {
-        let _ = (dst, args);
-        slow!(op_call_this_slow)
+        let ops = &cx.program.operands;
+        let at = args as usize;
+        let (Some(&callee), Some(&this)) = (ops.get(at), ops.get(at + 1)) else {
+            slow!(op_call_this_slow)
+        };
+        let (callee, this) = (r!(callee), r!(this));
+        let callee = cx.vm.heap.constructor(callee).unwrap_or(callee);
+        let (func, captures) = match callee.unpack() {
+            V::Fn(func) => (func, None),
+            V::Closure(index) => match cx.vm.heap.closure(index) {
+                Some(rec) => (rec.func, Some(rec)),
+                None => slow!(op_call_this_slow),
+            },
+            _ => slow!(op_call_this_slow),
+        };
+        spend!();
+        let Some(entry) = enter_fast(cx, func, captures, args + 2, pc + 1, dst.into()) else {
+            slow!(op_call_this_slow)
+        };
+        cx.vm.this_arg = this;
+        refresh!();
+        next!(entry)
     }
 
+    /// An instance of a prototype `new` has used before, with room for the properties
+    /// its constructor added last time.
     NewObjectProto { dst, proto } => fn op_new_object_proto(code, pc, cx) {
-        let _ = (dst, proto);
-        slow!(op_new_object_proto_slow)
+        check!(dst, proto);
+        let heap = &mut cx.vm.heap;
+        let Some(root) = heap.instance_root(r!(proto)) else { slow!(op_new_object_proto_slow) };
+        let capacity = heap.shapes.widest(root);
+        let Some(object) = heap.try_new_object_with(root, capacity) else {
+            slow!(op_new_object_proto_slow)
+        };
+        w!(dst, object);
+        if cx.vm.heap.due() {
+            slow!(op_collect_slow)
+        }
+        next!(pc + 1)
     }
 
     ConstructResult { dst, value, obj } => fn op_construct_result(code, pc, cx) {
@@ -1659,18 +1693,34 @@ handlers! {
         // `[site, len, slots...]`
         let ops = &cx.program.operands;
         let at = args as usize;
-        let (Some(&site), Some(&1), Some(&slot)) = (ops.get(at), ops.get(at + 1), ops.get(at + 2))
-        else {
-            slow!(op_call_method_slow)
-        };
+        let Some(&site) = ops.get(at) else { slow!(op_call_method_slow) };
         let Some(&s) = cx.vm.sites.get(site as usize) else { slow!(op_call_method_slow) };
-        if s.atom != crate::value::PUSH {
-            slow!(op_call_method_slow)
+        let target = r!(s.obj);
+        if s.atom == crate::value::PUSH && ops.get(at + 1) == Some(&1) {
+            let Some(&slot) = ops.get(at + 2) else { slow!(op_call_method_slow) };
+            let Some(len) = cx.vm.heap.push_fast(target, r!(slot)) else {
+                slow!(op_call_method_slow)
+            };
+            w!(dst, Val::num(f64::from(len)));
+            next!(pc + 1)
         }
-        let Some(len) = cx.vm.heap.push_fast(r!(s.obj), r!(slot)) else {
+        // A method of an object, own or on its prototype, through the site's cache.
+        // Objects have no built-in methods, so a hit needs no check for one.
+        let Some(callee) = cx.vm.heap.get_cached(target, s.ic) else { slow!(op_call_method_slow) };
+        let (func, captures) = match callee.unpack() {
+            V::Fn(func) => (func, None),
+            V::Closure(index) => match cx.vm.heap.closure(index) {
+                Some(rec) => (rec.func, Some(rec)),
+                None => slow!(op_call_method_slow),
+            },
+            _ => slow!(op_call_method_slow),
+        };
+        spend!();
+        let Some(entry) = enter_fast(cx, func, captures, args + 1, pc + 1, dst.into()) else {
             slow!(op_call_method_slow)
         };
-        w!(dst, Val::num(f64::from(len)));
-        next!(pc + 1)
+        cx.vm.this_arg = target;
+        refresh!();
+        next!(entry)
     }
 }

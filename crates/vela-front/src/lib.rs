@@ -403,6 +403,42 @@ fn uses_this(params: &[&ast::Pat], statements: &[ast::Stmt]) -> bool {
     .is_none_or(|names| names.contains("this"))
 }
 
+/// Whether a base class constructor starts by assigning every field, in declaration
+/// order, none of which has an initializer: `x: number; y: number; constructor(x, y) {
+/// this.x = x; this.y = y; }`. Setting them to `undefined` first is then unobservable
+/// (`this` has not escaped while the right sides do not mention it), so it is skipped and
+/// the object takes the same structures either way.
+fn assigned_first(fields: &[ast::ClassProp], statements: &[ast::Stmt]) -> bool {
+    !fields.is_empty()
+        && fields.len() <= statements.len()
+        && fields.iter().zip(statements).all(|(field, statement)| {
+            let name = match &field.key {
+                ast::PropName::Ident(name) => name.sym.as_str(),
+                ast::PropName::Str(name) => match name.value.as_str() {
+                    Some(name) => name,
+                    None => return false,
+                },
+                _ => return false,
+            };
+            let ast::Stmt::Expr(ast::ExprStmt { expr, .. }) = statement else {
+                return false;
+            };
+            let ast::Expr::Assign(assign) = &**expr else {
+                return false;
+            };
+            let ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(member)) = &assign.left
+            else {
+                return false;
+            };
+            field.value.is_none()
+                && assign.op == ast::AssignOp::Assign
+                && matches!(&*member.obj, ast::Expr::This(_))
+                && matches!(&member.prop, ast::MemberProp::Ident(prop) if prop.sym == *name)
+                && Mentions::of(|names| names.expr(&assign.right))
+                    .is_some_and(|names| !names.contains("this"))
+        })
+}
+
 /// A string's UTF-16 code units.
 fn units(text: &str) -> Vec<u16> {
     text.encode_utf16().collect()
@@ -2719,9 +2755,10 @@ impl<'a> Builder<'a> {
                 names.stmts(&body.stmts)
             })
         });
+        let assigned = !derived && assigned_first(fields, &body.stmts);
         self.closure(&params, mentions, true, &|child| {
             child.class_fields = fields.to_vec();
-            if !derived {
+            if !derived && !assigned {
                 child.init_fields(fields)?;
             }
             child.statements(&body.stmts)

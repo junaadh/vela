@@ -235,7 +235,13 @@ pub(crate) struct ObjectRec {
     pub capacity: u32,
     /// A class's constructor, which `new` calls; `undefined` for every other object.
     pub call: Val,
+    /// On a prototype: the empty structure of its instances, once one was made;
+    /// `NO_SHAPE` before. Saves `new` a lookup.
+    pub instances: u32,
 }
+
+/// No structure.
+const NO_SHAPE: u32 = u32::MAX;
 
 /// An array: `len` elements in `Heap::slots` from `start`, with room for `capacity`.
 #[derive(Clone, Copy, Debug)]
@@ -742,6 +748,7 @@ impl Heap {
             start,
             capacity,
             call: Val::UNDEFINED,
+            instances: NO_SHAPE,
         });
         self.allocated += size_of::<ObjectRec>() + capacity as usize * size_of::<Val>();
         Ok(Val::object(index))
@@ -751,18 +758,27 @@ impl Heap {
     #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
     #[inline(always)]
     pub(crate) fn try_new_object(&mut self) -> Option<Val> {
+        self.try_new_object_with(ROOT, 0)
+    }
+
+    /// An empty object with structure `shape` and room for `capacity` properties,
+    /// without growing anything (for the threaded fast paths).
+    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
+    #[inline(always)]
+    pub(crate) fn try_new_object_with(&mut self, shape: u32, capacity: u32) -> Option<Val> {
         let slab = &self.objects;
         if slab.free.is_empty() && slab.state.len() == slab.state.capacity() {
             return None;
         }
-        let (start, capacity) = self.slots.try_alloc(0)?;
+        let (start, capacity) = self.slots.try_alloc(capacity as usize)?;
         // Never fails after the check above. If it did, the chunk would go unused until
         // the next reset: giving it back may grow a free list, a call.
         let index = self.objects.try_alloc(ObjectRec {
-            shape: ROOT,
+            shape,
             start,
             capacity,
             call: Val::UNDEFINED,
+            instances: NO_SHAPE,
         })?;
         self.allocated += size_of::<ObjectRec>() + capacity as usize * size_of::<Val>();
         Some(Val::object(index))
@@ -1287,11 +1303,31 @@ impl Heap {
             V::Null => NO_PROTO,
             _ => return Err(RunError::InvalidOperation("value is not a constructor")),
         };
-        let object = self.new_object(0)?;
+        let root = match self.instance_root(Val::object(proto)) {
+            Some(root) => root,
+            None => {
+                let root = self.shapes.root(proto);
+                if let Some(rec) = self.objects.get_mut(proto) {
+                    rec.instances = root;
+                }
+                root
+            }
+        };
+        let object = self.new_object(self.shapes.widest(root) as usize)?;
         if let V::Object(index) = object.unpack() {
-            self.objects.items[index as usize].shape = self.shapes.root(proto);
+            self.objects.items[index as usize].shape = root;
         }
         Ok(object)
+    }
+
+    /// The empty structure of `proto`'s instances, when `new` made one already.
+    #[inline(always)]
+    pub(crate) fn instance_root(&self, proto: Val) -> Option<u32> {
+        let V::Object(index) = proto.unpack() else {
+            return None;
+        };
+        let root = self.objects.get(index)?.instances;
+        (root != NO_SHAPE).then_some(root)
     }
 
     /// A class whose constructor is `ctor`.
