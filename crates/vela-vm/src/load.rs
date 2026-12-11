@@ -14,7 +14,7 @@
 
 use std::collections::{HashMap, HashSet};
 use vela_ir::{
-    Block, Function, Instruction, Module, NumericOp, Op, Reg, Target, Terminator, Type,
+    Block, Function, Instruction, Loc, Module, NumericOp, Op, Reg, Target, Terminator, Type,
 };
 
 use crate::RunError;
@@ -130,6 +130,7 @@ pub(crate) enum Insn {
     CallMethod { dst: u16, args: u32 },
     IterLen { dst: u16, src: u16 },
     This { dst: u16 },
+    Stack { dst: u16 },
     NewObjectProto { dst: u16, proto: u16 },
     MakeClass { dst: u16, ctor: u16 },
     /// `args`: `[callee slot, this slot, len, slots...]`.
@@ -242,6 +243,7 @@ impl Insn {
             | CallMethod { dst, .. }
             | IterLen { dst, .. }
             | This { dst }
+            | Stack { dst }
             | NewObjectProto { dst, .. }
             | MakeClass { dst, .. }
             | CallThis { dst, .. }
@@ -317,6 +319,57 @@ pub(crate) struct Lowered {
     pub atom_ids: HashMap<Box<[u16]>, u32>,
     /// Named property accesses, indexed by `Insn::GetProp` and `Insn::SetProp`.
     pub sites: Vec<Site>,
+    pub debug: DebugInfo,
+}
+
+/// Where bytecode came from, for stack traces. Never read while code runs normally.
+#[derive(Default)]
+pub(crate) struct DebugInfo {
+    /// Per instruction: its source location.
+    pub locs: Vec<Loc>,
+    /// Per function, in code order: where its code starts.
+    pub starts: Vec<u32>,
+    /// Per function: the name traces show, and its file (empty for the prelude).
+    pub labels: Vec<(Box<str>, Box<str>)>,
+}
+
+/// One line of a stack trace.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StackFrame {
+    pub function: String,
+    pub file: String,
+    pub line: u32,
+    pub column: u32,
+    /// Characters the code covers on its line.
+    pub len: u32,
+}
+
+impl DebugInfo {
+    /// The frame for code at `pc`; `None` for the prelude and generated code.
+    pub(crate) fn frame(&self, pc: usize) -> Option<StackFrame> {
+        let func = self.starts.partition_point(|&start| start as usize <= pc);
+        let (function, file) = self.labels.get(func.checked_sub(1)?)?;
+        if file.is_empty() {
+            return None;
+        }
+        let loc = self.locs.get(pc).copied().unwrap_or_default();
+        Some(StackFrame {
+            function: function.to_string(),
+            file: file.to_string(),
+            line: loc.line,
+            column: loc.column,
+            len: loc.len,
+        })
+    }
+}
+
+/// What traces call a function: its display name, or its IR name without the module.
+fn label(function: &Function) -> Box<str> {
+    if !function.display.is_empty() {
+        return function.display.as_str().into();
+    }
+    let name = function.name.as_str();
+    name.split_once(':').map_or(name, |(_, rest)| rest).into()
 }
 
 impl Lowered {
@@ -362,6 +415,7 @@ pub(crate) fn lower(module: &Module) -> Result<Lowered, RunError> {
         atoms: Vec::new(),
         atom_ids: HashMap::new(),
         sites: Vec::new(),
+        debug: DebugInfo::default(),
     };
     for name in ATOM_NAMES {
         let units: Vec<u16> = name.encode_utf16().collect();
@@ -387,6 +441,10 @@ pub(crate) fn lower(module: &Module) -> Result<Lowered, RunError> {
     let mut import_ids = HashMap::new();
     for function in &module.functions {
         let info = FunctionLowering::new(function, &mut out, &mut import_ids).run()?;
+        out.debug.starts.push(info.entry);
+        out.debug
+            .labels
+            .push((label(function), function.file.as_str().into()));
         out.funcs.push(info);
     }
     // Constant ids and pool ranges are `u32`.
@@ -423,6 +481,8 @@ struct FunctionLowering<'a> {
     block_index: HashMap<vela_ir::BlockId, usize>,
     block_pc: Vec<u32>,
     fixups: Vec<(usize, Field, usize)>,
+    /// The location instructions emitted now came from.
+    loc: Loc,
 }
 
 impl<'a> FunctionLowering<'a> {
@@ -539,6 +599,7 @@ impl<'a> FunctionLowering<'a> {
             block_index,
             block_pc: vec![0; function.blocks.len()],
             fixups: Vec::new(),
+            loc: Loc::default(),
         }
     }
 
@@ -578,6 +639,7 @@ impl<'a> FunctionLowering<'a> {
 
     fn emit(&mut self, insn: Insn) -> usize {
         self.out.code.push(insn);
+        self.out.debug.locs.push(self.loc);
         self.out.code.len() - 1
     }
 
@@ -625,6 +687,7 @@ impl<'a> FunctionLowering<'a> {
             self.instruction(instruction)?;
         }
 
+        self.loc = block.loc;
         match &block.terminator {
             Terminator::Return(reg) => {
                 let src = self.slot(*reg);
@@ -704,6 +767,7 @@ impl<'a> FunctionLowering<'a> {
     }
 
     fn instruction(&mut self, instruction: &Instruction) -> Result<(), RunError> {
+        self.loc = instruction.loc;
         if let Op::GlobalGet(cell) | Op::GlobalInit(cell, _) | Op::GlobalSet(cell, _) =
             instruction.op
         {
@@ -997,6 +1061,7 @@ impl<'a> FunctionLowering<'a> {
                 src: r(iterable),
             },
             Op::This => Insn::This { dst },
+            Op::Stack => Insn::Stack { dst },
             Op::NewObjectProto(proto) => Insn::NewObjectProto {
                 dst,
                 proto: r(proto),
@@ -1227,6 +1292,7 @@ fn operands(op: &Op) -> Vec<Reg> {
         | Op::TryEnter(_)
         | Op::TryExit(_)
         | Op::This
+        | Op::Stack
         | Op::NewObject => vec![],
     }
 }

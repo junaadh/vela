@@ -58,9 +58,29 @@ impl Default for Module {
     }
 }
 
+/// Where code came from: the 1-based line and column (in characters) where it starts,
+/// and how many characters it covers on that line. All zero when unknown.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Loc {
+    pub line: u32,
+    pub column: u32,
+    pub len: u32,
+}
+
+impl Loc {
+    pub fn is_known(self) -> bool {
+        self.line != 0
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Function {
     pub name: String,
+    /// The name stack traces show (`area`, `Point.norm`, `new Point`). Empty: `name`.
+    pub display: String,
+    /// The source file the function came from, for locations. Empty when unknown; stack
+    /// traces leave out functions without one (the built-in prelude).
+    pub file: String,
     pub locals: u32,
     pub captures: u32,
     /// The last parameter is a rest parameter: it receives the remaining arguments as an
@@ -76,12 +96,15 @@ pub struct Block {
     pub params: Vec<(Reg, Type)>,
     pub instructions: Vec<Instruction>,
     pub terminator: Terminator,
+    /// Where the terminator came from (a `throw`, say).
+    pub loc: Loc,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Instruction {
     pub dst: Reg,
     pub op: Op,
+    pub loc: Loc,
 }
 
 /// The operators of [`Op::JsNumeric`]: both operands become numbers, and the bitwise
@@ -273,6 +296,9 @@ pub enum Op {
     /// Registers the classes the VM instantiates for its own errors, in order: `Error`,
     /// `TypeError`, `RangeError`, `ReferenceError`. Run once, by the prelude.
     ErrorClasses(Vec<Reg>),
+    /// The JavaScript stack trace here, one `    at name (file:line:column)` line per
+    /// frame, innermost first, without the prelude's frames. For `Error`'s `stack`.
+    Stack,
     /// `object.name(...xs)`: like `CallMethod` (built-in methods first), with the
     /// elements of array `args` as arguments.
     CallMethodSpread {
@@ -589,6 +615,7 @@ fn verify_function(function: &Function, names: &HashMap<&str, u32>, errors: &mut
                     }
                     Op::IterLen(iterable) => (vec![*iterable], Some(Type::Value), Type::Number),
                     Op::This => (vec![], None, Type::Value),
+                    Op::Stack => (vec![], None, Type::String),
                     Op::NewObjectProto(a) | Op::MakeClass(a) => {
                         (vec![*a], Some(Type::Value), Type::Value)
                     }

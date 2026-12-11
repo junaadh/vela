@@ -29,6 +29,7 @@ use std::fmt;
 use vela_ir::{Module, Type, VerifyError, verify};
 
 use load::{FuncInfo, Insn, target};
+pub use load::StackFrame;
 use heap::{ClosureRec, ErrorKind, Heap};
 use value::{
     Pool, Str, V, Val, less_eq, loose_eq, strict_eq, to_number, type_index, units,
@@ -167,8 +168,16 @@ pub enum RunError {
     StepLimit,
     InvalidOperation(&'static str),
     CallLimit,
-    /// A `throw` no `try` caught.
-    Uncaught(Value),
+    /// A `throw` no `try` caught. `summary` is "Name: message" when it is an `Error`.
+    Uncaught {
+        value: Value,
+        summary: Option<String>,
+    },
+    /// `error`, with the JavaScript stack where it happened, innermost frame first.
+    Traced {
+        error: Box<RunError>,
+        frames: Vec<StackFrame>,
+    },
     /// More than `Limits::heap_bytes` stayed live after a collection.
     HeapLimit,
 }
@@ -195,16 +204,62 @@ impl fmt::Display for RunError {
             Self::StepLimit => write!(f, "execution step limit exceeded"),
             Self::CallLimit => write!(f, "call depth limit exceeded"),
             Self::HeapLimit => write!(f, "heap limit exceeded"),
-            Self::Uncaught(value) => write!(
+            Self::Uncaught {
+                summary: Some(summary),
+                ..
+            } => write!(f, "uncaught {summary}"),
+            Self::Uncaught { value, .. } => write!(
                 f,
                 "uncaught exception: {}",
                 String::from_utf16_lossy(&value.to_utf16())
             ),
+            Self::Traced { error, .. } => error.fmt(f),
         }
     }
 }
 
 impl std::error::Error for RunError {}
+
+impl RunError {
+    /// The JavaScript error class this error is caught as, if it can be.
+    pub fn kind(&self) -> Option<&'static str> {
+        match self {
+            Self::Traced { error, .. } => error.kind(),
+            error => catchable(error).map(ErrorKind::name),
+        }
+    }
+
+    /// Where it happened, innermost frame first; empty when unknown.
+    pub fn frames(&self) -> &[StackFrame] {
+        match self {
+            Self::Traced { frames, .. } => frames,
+            _ => &[],
+        }
+    }
+
+    /// The error without its trace.
+    pub fn inner(&self) -> &RunError {
+        match self {
+            Self::Traced { error, .. } => error.inner(),
+            error => error,
+        }
+    }
+}
+
+/// Most frames a trace keeps.
+const TRACE_FRAMES: usize = 32;
+
+/// `frames` as JavaScript's `stack` shows them, a line per frame after `header`.
+fn stack_text(header: &str, frames: &[StackFrame]) -> String {
+    let mut text = header.to_string();
+    for frame in frames {
+        text.push_str(&format!(
+            "\n    at {} ({}:{}:{})",
+            frame.function, frame.file, frame.line, frame.column
+        ));
+    }
+    text
+}
 
 /// A typed instruction found a value of another type. Verified front-end IR never does this;
 /// hand-written IR can, by reading a local with `typed_get` that holds something else.
@@ -253,6 +308,7 @@ pub struct Program {
     atoms: Box<[Box<[u16]>]>,
     atom_ids: HashMap<Box<[u16]>, u32>,
     sites: Box<[load::Site]>,
+    debug: load::DebugInfo,
 }
 
 impl Program {
@@ -281,6 +337,7 @@ impl Program {
             atoms: lowered.atoms.into(),
             atom_ids: lowered.atom_ids,
             sites: lowered.sites.into(),
+            debug: lowered.debug,
         })
     }
 
@@ -369,6 +426,9 @@ pub struct Vm {
     this_arg: Val,
     counting: bool,
     stats: Stats,
+    /// The instruction that raised the error being handled. The `match` loop sets it
+    /// for every instruction, the threaded handlers only when they fail.
+    fault_pc: usize,
 }
 
 /// `run_from` stopped
@@ -706,19 +766,43 @@ impl Vm {
         program: &Program,
         error: RunError,
     ) -> Result<(usize, usize, usize), RunError> {
+        let frames = self.trace(program, self.fault_pc);
+        let traced = |error: RunError, frames: Vec<StackFrame>| {
+            if frames.is_empty() {
+                error
+            } else {
+                RunError::Traced {
+                    error: Box::new(error),
+                    frames,
+                }
+            }
+        };
         let Some(kind) = catchable(&error) else {
-            return Err(error);
+            return Err(traced(error, frames));
         };
         let Some(handler) = self.handlers.pop() else {
-            return Err(error);
+            return Err(traced(error, frames));
         };
-        let value = self
-            .heap
-            .error_value(program.pool(), kind, &error.to_string())?;
+        let message = error.to_string();
+        let value = self.heap.error_value(program.pool(), kind, &message)?;
+        let header = format!("{}: {message}", kind.name());
+        self.heap
+            .set_named(program.pool(), value, "stack", &stack_text(&header, &frames))?;
         self.frames.truncate(handler.frames as usize);
         let (base, top) = (handler.base as usize, handler.top as usize);
         self.regs[base + handler.slot as usize] = value;
         Ok((handler.pc as usize, base, top))
+    }
+
+    /// The JavaScript stack at `pc`: its frame, then each caller's call site. Frames of
+    /// the prelude are left out.
+    fn trace(&self, program: &Program, pc: usize) -> Vec<StackFrame> {
+        let callers = self.frames.iter().rev().map(|frame| (frame.ret_pc as usize).saturating_sub(1));
+        std::iter::once(pc)
+            .chain(callers)
+            .filter_map(|pc| program.debug.frame(pc))
+            .take(TRACE_FRAMES)
+            .collect()
     }
 
     #[inline(always)]
@@ -813,6 +897,7 @@ impl Vm {
             let insn = code[pc];
             // Jump offsets count from the instruction itself.
             let here = pc;
+            self.fault_pc = here;
             pc += 1;
             count!(instructions);
             match insn {
@@ -1230,6 +1315,11 @@ impl Vm {
                     self.this_arg = this;
                 }
                 Insn::This { dst } => r!(dst) = self.this_arg,
+                Insn::Stack { dst } => {
+                    let text = stack_text("", &self.trace(program, here));
+                    let units: Vec<u16> = text.encode_utf16().collect();
+                    r!(dst) = self.heap.alloc_str(&units)?;
+                }
                 Insn::ErrorClasses { dst, args } => {
                     // `[len, slots...]`
                     let at = args as usize;
@@ -1389,8 +1479,9 @@ impl Vm {
                 Insn::Throw { src } => {
                     let value = r!(src);
                     let Some(handler) = self.handlers.pop() else {
+                        let summary = self.heap.error_summary(pool, value)?;
                         return Err(match self.export(program, value, 0) {
-                            Ok(value) => RunError::Uncaught(value),
+                            Ok(value) => RunError::Uncaught { value, summary },
                             Err(error) => error,
                         });
                     };

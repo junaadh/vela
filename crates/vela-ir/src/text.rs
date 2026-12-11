@@ -55,9 +55,20 @@ pub fn parse(source: &str) -> Result<Module, ParseError> {
             if rest {
                 parts.next();
             }
+            let (mut file, mut display) = (String::new(), String::new());
+            if parts.as_slice().first().is_some_and(|part| *part == "file") {
+                parts.next();
+                file = self::name(required(&mut parts)?)?;
+            }
+            if parts.as_slice().first().is_some_and(|part| *part == "display") {
+                parts.next();
+                display = self::name(required(&mut parts)?)?;
+            }
             end(parts)?;
             let mut function = Function {
                 name,
+                display,
+                file,
                 locals,
                 captures,
                 rest,
@@ -99,9 +110,10 @@ pub fn parse(source: &str) -> Result<Module, ParseError> {
                             params.push((reg(register)?, ty(required(&mut parts)?)?));
                         }
                         let mut instructions = Vec::new();
-                        let terminator = loop {
+                        let (terminator, loc) = loop {
                             let line = lines.next().ok_or("expected block terminator")?;
-                            let mut parts = tokens(line)?.into_iter();
+                            let (parts, loc) = located(tokens(line)?)?;
+                            let mut parts = parts.into_iter();
                             let command = required(&mut parts)?;
                             if command.starts_with('%') {
                                 let dst = reg(command)?;
@@ -109,9 +121,10 @@ pub fn parse(source: &str) -> Result<Module, ParseError> {
                                 instructions.push(Instruction {
                                     dst,
                                     op: parse_op(parts)?,
+                                    loc,
                                 });
                             } else {
-                                break parse_terminator(command, parts)?;
+                                break (parse_terminator(command, parts)?, loc);
                             }
                         };
                         function.blocks.push(Block {
@@ -119,6 +132,7 @@ pub fn parse(source: &str) -> Result<Module, ParseError> {
                             params,
                             instructions,
                             terminator,
+                            loc,
                         });
                     }
                     _ => return Err("expected block, slot or end".into()),
@@ -132,6 +146,27 @@ pub fn parse(source: &str) -> Result<Module, ParseError> {
         line: current_line,
         message,
     })
+}
+
+/// An instruction's tokens without its trailing location, `@line:column:len`, if any.
+fn located(mut parts: Vec<&str>) -> Result<(Vec<&str>, Loc), String> {
+    let Some(last) = parts.last().and_then(|part| part.strip_prefix('@')) else {
+        return Ok((parts, Loc::default()));
+    };
+    let mut numbers = last.split(':').map(|n| n.parse::<u32>());
+    let (Some(Ok(line)), Some(Ok(column)), Some(Ok(len)), None) =
+        (numbers.next(), numbers.next(), numbers.next(), numbers.next())
+    else {
+        return Err(format!("invalid location @{last}"));
+    };
+    parts.pop();
+    Ok((parts, Loc { line, column, len }))
+}
+
+fn write_loc(out: &mut String, loc: Loc) {
+    if loc.is_known() {
+        write!(out, " @{}:{}:{}", loc.line, loc.column, loc.len).unwrap();
+    }
 }
 
 fn tokens(line: &str) -> Result<Vec<&str>, String> {
@@ -299,6 +334,7 @@ fn parse_op(mut parts: Parts<'_>) -> Result<Op, String> {
         "has_prop" => Op::HasProp(reg(required(&mut parts)?)?, reg(required(&mut parts)?)?),
         "iter_len" => Op::IterLen(reg(required(&mut parts)?)?),
         "this" => Op::This,
+        "stack" => Op::Stack,
         "copy_props" => {
             return Ok(Op::CopyProps {
                 target: reg(required(&mut parts)?)?,
@@ -565,6 +601,7 @@ fn write_op(out: &mut String, op: &Op) {
                 Op::HasProp(key, object) => write!(out, "has_prop %{} %{}", key.0, object.0).unwrap(),
                 Op::IterLen(iterable) => write!(out, "iter_len %{}", iterable.0).unwrap(),
                 Op::This => out.push_str("this"),
+                Op::Stack => out.push_str("stack"),
                 Op::CopyProps { target, src, excluded } => {
                     write!(out, "copy_props %{} %{}", target.0, src.0).unwrap();
                     for name in excluded {
@@ -676,6 +713,12 @@ pub fn print(module: &Module) -> String {
         if function.rest {
             out.push_str(" rest");
         }
+        if !function.file.is_empty() {
+            write!(out, " file {}", quote(function.file.encode_utf16())).unwrap();
+        }
+        if !function.display.is_empty() {
+            write!(out, " display {}", quote(function.display.encode_utf16())).unwrap();
+        }
         out.push('\n');
         for slot in &function.type_slots {
             let evidence = match slot.evidence {
@@ -703,6 +746,7 @@ pub fn print(module: &Module) -> String {
             for instruction in &block.instructions {
                 write!(out, "    %{} = ", instruction.dst.0).unwrap();
                 write_op(&mut out, &instruction.op);
+                write_loc(&mut out, instruction.loc);
                 out.push('\n');
             }
             out.push_str("    ");
@@ -737,6 +781,7 @@ pub fn print(module: &Module) -> String {
                     write_target(&mut out, on_other);
                 }
             }
+            write_loc(&mut out, block.loc);
             out.push('\n');
         }
         out.push_str("end\n");

@@ -253,7 +253,7 @@ pub(crate) enum ErrorKind {
 }
 
 impl ErrorKind {
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             ErrorKind::Error => "Error",
             ErrorKind::TypeError => "TypeError",
@@ -1439,7 +1439,44 @@ impl Heap {
         Ok(object)
     }
 
-    fn set_named(&mut self, pool: Pool<'_>, object: Val, name: &str, value: &str) -> Result<(), RunError> {
+    /// "Name: message" for an instance of `Error`, as its `toString` gives; `None` for
+    /// other values, or before the prelude registered the classes.
+    pub(crate) fn error_summary(
+        &mut self,
+        pool: Pool<'_>,
+        value: Val,
+    ) -> Result<Option<String>, RunError> {
+        let class = self.error_classes[ErrorKind::Error as usize];
+        if !matches!(value.unpack(), V::Object(_))
+            || self.constructor(class).is_none()
+            || !self.instance_of(pool, value, class)?
+        {
+            return Ok(None);
+        }
+        let name = self.named_text(pool, value, "name")?;
+        let message = self.named_text(pool, value, "message")?;
+        let name = name.unwrap_or_else(|| "Error".into());
+        let message = message.unwrap_or_default();
+        Ok(Some(match (name.is_empty(), message.is_empty()) {
+            (true, _) => message,
+            (_, true) => name,
+            _ => format!("{name}: {message}"),
+        }))
+    }
+
+    /// `object[name]`, through the prototype chain, when it is a string.
+    fn named_text(&mut self, pool: Pool<'_>, object: Val, name: &str) -> Result<Option<String>, RunError> {
+        let name: Vec<u16> = name.encode_utf16().collect();
+        let name = self.alloc_str(&name)?;
+        let atom = self.key(pool, name)?;
+        let value = self.get(pool, object, atom)?.0;
+        Ok(match value.unpack() {
+            V::Str(s) => Some(String::from_utf16_lossy(units(pool, self, s))),
+            _ => None,
+        })
+    }
+
+    pub(crate) fn set_named(&mut self, pool: Pool<'_>, object: Val, name: &str, value: &str) -> Result<(), RunError> {
         let name: Vec<u16> = name.encode_utf16().collect();
         let name = self.alloc_str(&name)?;
         let atom = self.key(pool, name)?;

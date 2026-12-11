@@ -184,6 +184,7 @@ impl Line<'_> {
             NewArray { dst, items } => op("new.array", format!("r{dst}, {}", self.list(items, "r"))),
             IterLen { dst, src } => op("iter.len", format!("r{dst}, r{src}")),
             This { dst } => op("this", format!("r{dst}")),
+            Stack { dst } => op("stack", format!("r{dst}")),
             CopyProps { dst, args } => {
                 let target = self.r(p.operands[args as usize]);
                 let src = self.r(p.operands[args as usize + 1]);

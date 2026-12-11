@@ -1,9 +1,11 @@
 //! Errors rendered the way rustc renders them: the message, where it happened, the code
-//! around it with the spot underlined, and any help. Runtime errors add a JavaScript
-//! stack trace.
+//! around it with the spot underlined, and any help. Runtime errors add the JavaScript
+//! stack.
 
 use annotate_snippets::{AnnotationKind, Group, Level, Renderer, Snippet};
+use std::path::Path;
 use vela_front::CompileError;
+use vela_vm::{RunError, StackFrame};
 
 /// How to render.
 #[derive(Clone, Copy, Debug, Default)]
@@ -12,8 +14,18 @@ pub struct Style {
     pub color: bool,
 }
 
-/// `error` as a multi-line report. Errors Vela does not know render as their `Display`.
+/// `error` as a multi-line report, reading the code it points at from disk. Errors Vela
+/// does not know render as their `Display`.
 pub fn render(error: &(dyn std::error::Error + 'static), style: Style) -> String {
+    render_with(error, style, &|path| std::fs::read_to_string(path).ok())
+}
+
+/// [render], with the text of each source file from `source`.
+pub fn render_with(
+    error: &(dyn std::error::Error + 'static),
+    style: Style,
+    source: &dyn Fn(&str) -> Option<String>,
+) -> String {
     let renderer = if style.color {
         Renderer::styled()
     } else {
@@ -22,8 +34,13 @@ pub fn render(error: &(dyn std::error::Error + 'static), style: Style) -> String
     if let Some(error) = error.downcast_ref::<CompileError>() {
         return compile_error(error, &renderer);
     }
-    let level = Level::ERROR;
-    renderer.render(&[Group::with_title(level.primary_title(error.to_string()))])
+    if let Some(error) = error.downcast_ref::<Box<CompileError>>() {
+        return compile_error(error, &renderer);
+    }
+    if let Some(error) = error.downcast_ref::<RunError>() {
+        return run_error(error, &renderer, source);
+    }
+    renderer.render(&[Group::with_title(Level::ERROR.primary_title(error.to_string()))])
 }
 
 fn compile_error(error: &CompileError, renderer: &Renderer) -> String {
@@ -51,4 +68,87 @@ fn compile_error(error: &CompileError, renderer: &Renderer) -> String {
         group = group.element(Level::HELP.message(help.as_str()));
     }
     renderer.render(&[group])
+}
+
+fn run_error(
+    error: &RunError,
+    renderer: &Renderer,
+    source: &dyn Fn(&str) -> Option<String>,
+) -> String {
+    // `error[TypeError]: message`, or the thrown error's own name and message.
+    let (kind, message, label) = match error.inner() {
+        RunError::Uncaught {
+            summary: Some(summary),
+            ..
+        } => match summary.split_once(": ") {
+            Some((name, message)) => (Some(name.to_string()), message.to_string(), "thrown here"),
+            None => (Some(summary.clone()), "uncaught".to_string(), "thrown here"),
+        },
+        RunError::Uncaught { .. } => (None, error.to_string(), "thrown here"),
+        inner => (error.kind().map(str::to_string), inner.to_string(), ""),
+    };
+    let mut title = Level::ERROR.primary_title(message);
+    if let Some(kind) = &kind {
+        title = title.id(kind.as_str());
+    }
+    let frames = error.frames();
+    let text = frames.first().and_then(|frame| Some((frame, source(&frame.file)?)));
+    let mut group = match &text {
+        Some((frame, text)) if frame.line != 0 => {
+            let span = span_of(text, frame);
+            let mut annotation = AnnotationKind::Primary.span(span);
+            if !label.is_empty() {
+                annotation = annotation.label(label);
+            }
+            title.element(
+                Snippet::source(text.as_str())
+                    .path(shown(&frame.file))
+                    .annotation(annotation),
+            )
+        }
+        _ => Group::with_title(title),
+    };
+    if !frames.is_empty() {
+        let stack: Vec<String> = frames
+            .iter()
+            .map(|frame| {
+                format!(
+                    "at {} ({}:{}:{})",
+                    frame.function,
+                    shown(&frame.file),
+                    frame.line,
+                    frame.column
+                )
+            })
+            .collect();
+        group = group.element(Level::NOTE.with_name(Some("stack")).message(stack.join("\n")));
+    }
+    renderer.render(&[group])
+}
+
+/// The byte range `frame` covers in `text`.
+fn span_of(text: &str, frame: &StackFrame) -> std::ops::Range<usize> {
+    let line_start = text
+        .split_inclusive('\n')
+        .take(frame.line.saturating_sub(1) as usize)
+        .map(str::len)
+        .sum::<usize>()
+        .min(text.len());
+    let line = text[line_start..].split('\n').next().unwrap_or_default();
+    let byte = |chars: usize| {
+        line.char_indices()
+            .nth(chars)
+            .map_or(line.len(), |(at, _)| at)
+    };
+    let start = byte(frame.column.saturating_sub(1) as usize);
+    let end = byte((frame.column.saturating_sub(1) + frame.len.max(1)) as usize).max(start);
+    line_start + start..line_start + end
+}
+
+/// `path` relative to the working directory when it is under it.
+fn shown(path: &str) -> String {
+    std::env::current_dir()
+        .ok()
+        .and_then(|dir| Path::new(path).strip_prefix(dir).ok().map(|p| p.display().to_string()))
+        .unwrap_or_else(|| path.to_string())
 }

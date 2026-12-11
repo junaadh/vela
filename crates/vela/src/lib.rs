@@ -1,9 +1,10 @@
 //! Embedding API for the Vela prototype.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::Path;
 use vela_host::{Module, Registry};
-pub use vela_vm::{Limits, Program, Stats, Vm};
+pub use vela_vm::{Limits, Program, RunError, StackFrame, Stats, Vm};
 
 pub use vela_front::{ENTRY, Options};
 pub use vela_vm::{Value, ValueRef};
@@ -17,6 +18,8 @@ pub struct Rt {
     options: Options,
     limits: Limits,
     vm: RefCell<Vm>,
+    /// Text of sources given as strings, for showing their code in errors.
+    sources: RefCell<HashMap<String, String>>,
 }
 
 impl Default for Rt {
@@ -34,6 +37,7 @@ impl Rt {
             },
             limits: Limits::default(),
             vm: RefCell::new(Vm::new()),
+            sources: RefCell::default(),
         }
     }
 
@@ -54,18 +58,31 @@ impl Rt {
     }
 
     pub fn compile_file(&self, path: impl AsRef<Path>) -> Result<vela_ir::Module, Error> {
-        Ok(vela_front::compile_file(path.as_ref(), self.options)?)
+        vela_front::compile_file(path.as_ref(), self.options).map_err(|error| error as Error)
     }
 
     pub fn run(&self, path: impl AsRef<Path>) -> Result<Value, Error> {
         self.run_ir(self.compile_file(path)?, vela_front::ENTRY)
     }
 
+    /// `error` as a report, with the code it points at: see [diagnostic::render].
+    pub fn render(&self, error: &Error, style: diagnostic::Style) -> String {
+        let sources = self.sources.borrow();
+        diagnostic::render_with(error.as_ref(), style, &|path| {
+            sources
+                .get(path)
+                .cloned()
+                .or_else(|| std::fs::read_to_string(path).ok())
+        })
+    }
+
     pub fn run_source(&self, path: impl AsRef<Path>, source: &str) -> Result<Value, Error> {
-        self.run_ir(
-            vela_front::compile_source(path.as_ref(), source, self.options)?,
-            vela_front::ENTRY,
-        )
+        self.sources
+            .borrow_mut()
+            .insert(path.as_ref().display().to_string(), source.to_string());
+        let module = vela_front::compile_source(path.as_ref(), source, self.options)
+            .map_err(|error| error as Error)?;
+        self.run_ir(module, vela_front::ENTRY)
     }
 
     pub fn run_ir(&self, module: vela_ir::Module, entry: &str) -> Result<Value, Error> {

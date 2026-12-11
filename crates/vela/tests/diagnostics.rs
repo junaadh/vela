@@ -1,0 +1,181 @@
+//! Diagnostics: compile and runtime errors rendered the way rustc renders them, stack
+//! traces with their function names and locations, and `Error`'s `stack`.
+
+use std::path::Path;
+use vela::diagnostic::Style;
+use vela::{Error, Options, Rt, RunError, Value};
+
+fn run(source: &str, use_type_evidence: bool) -> (Rt, Result<Value, Error>) {
+    let mut rt = Rt::new();
+    rt.set_options(Options { use_type_evidence });
+    let result = rt.run_source(Path::new("case.ts"), source);
+    (rt, result)
+}
+
+/// The rendered error, the same with and without type evidence.
+#[track_caller]
+fn rendered(source: &str) -> String {
+    let mut out = Vec::new();
+    for typed in [false, true] {
+        let (rt, result) = run(source, typed);
+        let error = result.expect_err("the case fails");
+        out.push(rt.render(&error, Style::default()));
+    }
+    assert_eq!(out[0], out[1], "typed and untyped render alike");
+    out.pop().unwrap()
+}
+
+/// The value of a case that succeeds, the same with and without type evidence.
+#[track_caller]
+fn value(source: &str) -> String {
+    let mut out = Vec::new();
+    for typed in [false, true] {
+        let (_, result) = run(source, typed);
+        out.push(String::from_utf16_lossy(
+            &result.expect("the case runs").to_utf16(),
+        ));
+    }
+    assert_eq!(out[0], out[1], "typed and untyped agree");
+    out.pop().unwrap()
+}
+
+/// The functions on the stack when `source` fails, innermost first.
+#[track_caller]
+fn stack(source: &str) -> Vec<String> {
+    let (_, result) = run(source, true);
+    let error = result.expect_err("the case fails");
+    let error = error.downcast_ref::<RunError>().expect("a runtime error");
+    error
+        .frames()
+        .iter()
+        .map(|frame| format!("{} {}:{}", frame.function, frame.line, frame.column))
+        .collect()
+}
+
+#[test]
+fn compile_errors_show_the_code_and_help() {
+    assert_eq!(
+        rendered("function f() {\n  const x = 1;\n  x = 2;\n}\n"),
+        r#"error: assignment to const is unsupported
+ --> case.ts:3:3
+  |
+3 |   x = 2;
+  |   ^
+  |
+  = help: declare it with `let` to reassign it"#,
+    );
+}
+
+#[test]
+fn runtime_errors_show_the_code_and_the_stack() {
+    assert_eq!(
+        rendered(
+            "function area(w: number) {\n  const o = undefined;\n  return o.size * w;\n}\nfunction main() {\n  return area(2);\n}\nmain();\n"
+        ),
+        r#"error[TypeError]: cannot read properties of undefined or null
+ --> case.ts:3:10
+  |
+3 |   return o.size * w;
+  |          ^^^^^^
+  |
+  = stack: at area (case.ts:3:10)
+           at main (case.ts:6:10)
+           at <module> (case.ts:8:1)"#,
+    );
+}
+
+#[test]
+fn uncaught_errors_show_their_class_and_message() {
+    assert_eq!(
+        rendered(
+            "function check(n) {\n  if (n > 2) throw new RangeError(\"too big: \" + n);\n  return n;\n}\ncheck(5);\n"
+        ),
+        r#"error[RangeError]: too big: 5
+ --> case.ts:2:14
+  |
+2 |   if (n > 2) throw new RangeError("too big: " + n);
+  |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ thrown here
+  |
+  = stack: at check (case.ts:2:14)
+           at <module> (case.ts:5:1)"#,
+    );
+}
+
+#[test]
+fn uncaught_values_show_where_they_were_thrown() {
+    assert_eq!(
+        rendered("throw \"boom\";\n"),
+        r#"error: uncaught exception: boom
+ --> case.ts:1:1
+  |
+1 | throw "boom";
+  | ^^^^^^^^^^^^^ thrown here
+  |
+  = stack: at <module> (case.ts:1:1)"#,
+    );
+}
+
+#[test]
+fn limits_show_where_the_script_was() {
+    assert_eq!(
+        rendered("function loop() {\n  for (;;) {}\n}\nloop();\n"),
+        r#"error: execution step limit exceeded
+ --> case.ts:2:3
+  |
+2 |   for (;;) {}
+  |   ^^^^^^^^^^^
+  |
+  = stack: at loop (case.ts:2:3)
+           at <module> (case.ts:4:1)"#,
+    );
+}
+
+#[test]
+fn frames_are_named_after_their_functions() {
+    assert_eq!(
+        stack(
+            "class Point {\n  constructor(x) { this.x = x; }\n  norm() { return helper(this.x); }\n  static make(x) { return new Point(x).norm(); }\n}\nconst helper = (x) => inner(x);\nfunction inner(x) {\n  const f = function () { return x.y.z; };\n  return f();\n}\nPoint.make(undefined);\n"
+        ),
+        [
+            "f 8:34",
+            "inner 9:10",
+            "helper 6:23",
+            "Point.norm 3:19",
+            "Point.make 4:27",
+            "<module> 11:1"
+        ],
+    );
+    assert_eq!(
+        stack("const run = () => (function () {\n  return null.x;\n})();\nrun();\n"),
+        ["<anonymous> 2:10", "run 1:19", "<module> 4:1"],
+    );
+    assert_eq!(
+        stack("class A {\n  constructor(o) { this.v = o.v; }\n}\nnew A(undefined);\n"),
+        ["new A 2:29", "<module> 4:1"],
+    );
+}
+
+#[test]
+fn errors_carry_their_stack() {
+    assert_eq!(
+        value(
+            "function make() {\n  return new TypeError(\"bad\");\n}\nfunction run() {\n  let out = make().stack;\n  try {\n    null.x;\n  } catch (e) {\n    out += \"|\" + e.stack;\n  }\n  return out;\n}\nrun();\n"
+        ),
+        r#"TypeError: bad
+    at make (case.ts:2:10)
+    at run (case.ts:5:13)
+    at <module> (case.ts:13:1)|TypeError: cannot read properties of undefined or null
+    at run (case.ts:7:5)
+    at <module> (case.ts:13:1)"#,
+    );
+}
+
+#[test]
+fn locations_survive_the_text_form() {
+    let ir = vela_front::compile_source(Path::new("case.ts"), "class Point {\n  constructor(x) { this.x = x; }\n  norm() { return helper(this.x); }\n  static make(x) { return new Point(x).norm(); }\n}\nconst helper = (x) => inner(x);\nfunction inner(x) {\n  const f = function () { return x.y.z; };\n  return f();\n}\nPoint.make(undefined);\n", Options { use_type_evidence: true })
+        .unwrap();
+    let text = vela_ir::text::print(&ir);
+    assert!(text.contains("display \"Point.norm\""), "{text}");
+    assert!(text.contains(" @3:19:"), "{text}");
+    assert_eq!(vela_ir::text::parse(&text).unwrap(), ir);
+}

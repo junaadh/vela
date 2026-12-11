@@ -293,6 +293,7 @@ macro_rules! handler {
                     // Not `outcome = Some(..)`: that drops the old value, a call, and any
                     // call on a cold path makes LLVM give every handler a stack frame.
                     // `outcome` is always `None` while the run goes on, so nothing leaks.
+                    $cx.vm.fault_pc = $pc;
                     core::mem::forget($cx.outcome.replace(Err($d error)));
                     return;
                 }};
@@ -498,7 +499,8 @@ handler! {
             cx.program, cx.host, cx.limits, pc, cx.base, cx.top, &mut cx.steps,
         );
         match exit {
-            Err(error) => fail!(error),
+            // Not `fail!`: the `match` loop recorded the failing instruction already.
+            Err(error) => core::mem::forget(cx.outcome.replace(Err(error))),
             Ok(Exit::Return(value)) => cx.outcome = Some(Ok(value)),
             Ok(Exit::Handback { pc, base, top }) => {
                 cx.base = base;

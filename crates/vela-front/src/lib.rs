@@ -113,6 +113,23 @@ impl Source {
         Ok(source)
     }
 
+    /// Where `span` starts, and how much of its first line it covers.
+    fn locate(&self, span: Span) -> Option<Loc> {
+        if span.is_dummy() || span.lo < self.start {
+            return None;
+        }
+        let at = self.map.lookup_char_pos(span.lo);
+        let lo = (span.lo.0 - self.start.0) as usize;
+        let hi = ((span.hi.0.saturating_sub(self.start.0)) as usize).clamp(lo, self.text.len());
+        let covered = self.text.get(lo..hi).unwrap_or_default();
+        let len = covered.split('\n').next().unwrap_or_default().chars().count();
+        Some(Loc {
+            line: at.line as u32,
+            column: at.col.0 as u32 + 1,
+            len: len.max(1) as u32,
+        })
+    }
+
     fn error(&self, span: Option<Span>, message: impl Into<String>) -> Box<CompileError> {
         let (line, column) = span.filter(|span| !span.is_dummy()).map_or((0, 0), |span| {
             let location = self.map.lookup_char_pos(span.lo);
@@ -411,6 +428,7 @@ impl Compiler {
                 .collect();
             self.module.functions.extend(compile_function(
                 name,
+                declaration.ident.sym.to_string(),
                 &context,
                 None,
                 &params,
@@ -421,6 +439,7 @@ impl Compiler {
         let init = format!("{id}:@init");
         self.module.functions.extend(compile_function(
             init.clone(),
+            "<module>".into(),
             &context,
             None,
             &[],
@@ -445,6 +464,7 @@ impl Compiler {
                     function,
                     args: vec![],
                 },
+                loc: Loc::default(),
             })
             .collect();
         let result = instructions
@@ -453,6 +473,8 @@ impl Compiler {
             .dst;
         self.module.functions.push(Function {
             name: ENTRY.into(),
+            display: String::new(),
+            file: String::new(),
             locals: 0,
             captures: 0,
             rest: false,
@@ -461,6 +483,7 @@ impl Compiler {
                 params: vec![],
                 instructions,
                 terminator: Terminator::Return(result),
+                loc: Loc::default(),
             }],
             type_slots: vec![],
         });
@@ -668,6 +691,13 @@ struct OpenBlock {
 
 struct Builder<'a> {
     name: String,
+    /// The name stack traces show.
+    display: String,
+    /// Where the code being lowered came from: instructions emitted now get it.
+    loc: Loc,
+    /// The display name for the next closure: set where a function gets a name from its
+    /// context (`const f = () => ...`, a method), taken by `closure`.
+    name_hint: Option<String>,
     context: &'a Context<'a>,
     mode: Mode,
     blocks: Vec<Block>,
@@ -743,6 +773,7 @@ type Body<'s, 'a> = &'s dyn Fn(&mut Builder<'a>) -> Result<()>;
 /// matching point, so wrong annotations still produce ordinary JavaScript results.
 fn compile_function<'a>(
     name: String,
+    display: String,
     context: &'a Context<'a>,
     inherited: Option<&[(String, Binding)]>,
     params: &[&ast::Pat],
@@ -757,6 +788,7 @@ fn compile_function<'a>(
         0,
         0,
     );
+    generic.display = display.clone();
     generic.inherit(inherited);
     generic.bind_this(binds_this);
     generic.parameters(params)?;
@@ -780,6 +812,7 @@ fn compile_function<'a>(
         generic.next_block,
     );
     fast.compile_children = false;
+    fast.display = display.clone();
     fast.inherit(inherited);
     fast.bind_this(binds_this);
     fast.parameters(params)?;
@@ -788,6 +821,7 @@ fn compile_function<'a>(
     if fast.broken || fast.typed_slots == 0 {
         // Nothing to specialize: lower once more without the resume points.
         let mut plain = Builder::new(name, context, Mode::Generic { resumable: false }, 0, 0);
+        plain.display = display;
         plain.compile_children = false;
         plain.children = std::mem::take(&mut generic.children);
         plain.inherit(inherited);
@@ -868,6 +902,9 @@ impl<'a> Builder<'a> {
     ) -> Self {
         Self {
             name,
+            display: String::new(),
+            loc: Loc::default(),
+            name_hint: None,
             context,
             mode,
             blocks: vec![],
@@ -921,7 +958,8 @@ impl<'a> Builder<'a> {
 
     fn emit(&mut self, op: Op) -> Reg {
         let dst = self.reg();
-        self.current.instructions.push(Instruction { dst, op });
+        let loc = self.loc;
+        self.current.instructions.push(Instruction { dst, op, loc });
         dst
     }
 
@@ -937,6 +975,7 @@ impl<'a> Builder<'a> {
             params: std::mem::take(&mut self.current.params),
             instructions: std::mem::take(&mut self.current.instructions),
             terminator,
+            loc: self.loc,
         });
         self.reachable = false;
     }
@@ -967,8 +1006,15 @@ impl<'a> Builder<'a> {
     /// The generic copy's function, with the typed copy's blocks placed first as the entry.
     fn into_functions(mut self, mut fast: Vec<Block>, type_slots: Vec<TypeSlot>) -> Vec<Function> {
         fast.append(&mut self.blocks);
+        let file = if self.context.prelude {
+            String::new()
+        } else {
+            self.context.source.name.clone()
+        };
         self.children.push(Function {
             name: self.name,
+            display: self.display,
+            file,
             locals: self.locals,
             captures: self.captures,
             rest: self.rest,
@@ -1384,6 +1430,7 @@ impl<'a> Builder<'a> {
         }
         for statement in statements {
             if let ast::Stmt::Decl(ast::Decl::Fn(declaration)) = statement {
+                self.name_hint = Some(declaration.ident.sym.to_string());
                 let closure = self.function_expr(&declaration.function)?;
                 let binding = self.binding(declaration.ident.sym.as_str()).unwrap();
                 self.emit(Op::LocalInit(binding.slot, closure.reg));
@@ -1437,6 +1484,7 @@ impl<'a> Builder<'a> {
         );
         self.scopes.push(scope);
         self.emit(Op::LocalDeclare(slot));
+        self.name_hint = Some(name.sym.to_string());
         let closure = self.function_expr(function);
         self.scopes.pop();
         let closure = closure?;
@@ -1479,6 +1527,10 @@ impl<'a> Builder<'a> {
         let index = self.next_closure;
         self.next_closure += 1;
         let name = format!("{}:@closure{index}", self.name);
+        let display = self
+            .name_hint
+            .take()
+            .unwrap_or_else(|| "<anonymous>".into());
         let mut inherited = Vec::new();
         let mut captures = Vec::new();
         for scope in &self.scopes {
@@ -1500,6 +1552,7 @@ impl<'a> Builder<'a> {
             self.captured.extend(&captures);
             let functions = compile_function(
                 name.clone(),
+                display,
                 self.context,
                 Some(&inherited),
                 params,
@@ -1525,6 +1578,30 @@ impl<'a> Builder<'a> {
     }
 
     fn statement(&mut self, statement: &ast::Stmt) -> Result<()> {
+        let outer = self.loc;
+        if let Some(loc) = self.context.source.locate(statement.span()) {
+            self.loc = loc;
+        }
+        let result = self.statement_at(statement);
+        self.loc = outer;
+        result
+    }
+
+    /// A function's name from where it is bound, for stack traces.
+    fn hint_name(&mut self, name: &str, value: &ast::Expr) {
+        let value = value.unwrap_parens();
+        let anonymous = match value {
+            ast::Expr::Arrow(_) => true,
+            ast::Expr::Fn(function) => function.ident.is_none(),
+            ast::Expr::Class(class) => class.ident.is_none(),
+            _ => false,
+        };
+        if anonymous {
+            self.name_hint = Some(name.into());
+        }
+    }
+
+    fn statement_at(&mut self, statement: &ast::Stmt) -> Result<()> {
         match statement {
             ast::Stmt::Empty(_) => {}
             ast::Stmt::Block(block) => {
@@ -1540,7 +1617,10 @@ impl<'a> Builder<'a> {
                         return Err(self.error(item, "destructuring is unsupported"));
                     };
                     let value = match &item.init {
-                        Some(expression) => self.expr(expression)?,
+                        Some(expression) => {
+                            self.hint_name(binding.id.sym.as_str(), expression);
+                            self.expr(expression)?
+                        }
                         None if declaration.kind == ast::VarDeclKind::Let => {
                             self.value(Op::Undefined, Type::Value)
                         }
@@ -1558,6 +1638,7 @@ impl<'a> Builder<'a> {
                         return Err(self.error(item, "destructuring is unsupported"));
                     };
                     if let Some(expression) = &item.init {
+                        self.hint_name(binding.id.sym.as_str(), expression);
                         let value = self.expr(expression)?;
                         self.store(binding.id.sym.as_str(), value, false);
                     }
@@ -1565,6 +1646,7 @@ impl<'a> Builder<'a> {
             }
             ast::Stmt::Decl(ast::Decl::Fn(_)) => {}
             ast::Stmt::Decl(ast::Decl::Class(declaration)) if !declaration.declare => {
+                self.name_hint = Some(declaration.ident.sym.to_string());
                 let class = self.class(&declaration.class)?;
                 self.store(declaration.ident.sym.as_str(), class, true);
             }
@@ -2695,6 +2777,10 @@ impl<'a> Builder<'a> {
     }
 
     fn class_body(&mut self, class: &ast::Class) -> Result<ExprValue> {
+        let class_name = self
+            .name_hint
+            .take()
+            .unwrap_or_else(|| "<anonymous>".into());
         let derived = class.super_class.is_some();
         let prototype = match &class.super_class {
             Some(parent) => {
@@ -2729,6 +2815,7 @@ impl<'a> Builder<'a> {
                 other => return Err(self.error(other, "unsupported class member")),
             }
         }
+        self.name_hint = Some(format!("new {class_name}"));
         let ctor = self.class_constructor(constructor, &fields, derived)?;
         let class_value = self.value(Op::MakeClass(ctor.reg), Type::Value);
         let cls = class_value.reg;
@@ -2745,6 +2832,9 @@ impl<'a> Builder<'a> {
                         return Err(self.error(method, "super in static methods is unsupported"));
                     }
                     let key = self.key(&method.key)?;
+                    if let ast::PropName::Ident(name) = &method.key {
+                        self.name_hint = Some(format!("{class_name}.{}", name.sym));
+                    }
                     let closure = self.method(function)?;
                     let target = if method.is_static { cls } else { prototype };
                     self.define(target, key, closure.reg);
@@ -2954,6 +3044,7 @@ impl<'a> Builder<'a> {
                 let classes = self.arguments(args)?;
                 Ok(self.value(Op::ErrorClasses(classes), Type::Value))
             }
+            "__vela_stack" => Ok(self.value(Op::Stack, Type::String)),
             _ => Err(self.error(name, "unknown name")),
         }
     }
@@ -3102,6 +3193,16 @@ impl<'a> Builder<'a> {
     }
 
     fn expr(&mut self, expression: &ast::Expr) -> Result<ExprValue> {
+        let outer = self.loc;
+        if let Some(loc) = self.context.source.locate(expression.span()) {
+            self.loc = loc;
+        }
+        let result = self.expr_at(expression);
+        self.loc = outer;
+        result
+    }
+
+    fn expr_at(&mut self, expression: &ast::Expr) -> Result<ExprValue> {
         let (op, ty) = match expression {
             ast::Expr::Ident(ident) => self.read(ident)?,
             ast::Expr::Lit(ast::Lit::Num(value)) => (Op::ConstNumber(value.value), Type::Number),
@@ -3209,7 +3310,12 @@ impl<'a> Builder<'a> {
                     ty: Type::Value,
                 });
             }
-            ast::Expr::Class(class) => return self.class(&class.class),
+            ast::Expr::Class(class) => {
+                if let Some(name) = &class.ident {
+                    self.name_hint = Some(name.sym.to_string());
+                }
+                return self.class(&class.class);
+            }
             ast::Expr::New(new) => {
                 let callee = self.expr(&new.callee)?.reg;
                 let args = new.args.as_deref().unwrap_or_default();
@@ -3250,7 +3356,7 @@ impl<'a> Builder<'a> {
                 };
                 if let ast::Expr::Ident(name) = &**callee
                     && (name.sym.starts_with('%')
-                        || (self.context.prelude && name.sym == "__vela_error_classes"))
+                        || (self.context.prelude && name.sym.starts_with("__vela_")))
                 {
                     return self.intrinsic(name, &call.args);
                 }
