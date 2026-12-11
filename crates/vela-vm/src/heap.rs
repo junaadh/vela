@@ -13,7 +13,10 @@
 
 use crate::RunError;
 use crate::shape::{ROOT, Shapes};
-use crate::value::{LENGTH, OBJECT_STRING, Pool, S, V, Val, coercion, units};
+use crate::value::{
+    INCLUDES, INDEX_OF, JOIN, LENGTH, OBJECT_STRING, POP, PUSH, Pool, S, SLICE, V, Val, coercion,
+    strict_eq, to_number, units,
+};
 use std::collections::HashMap;
 
 /// What a structure costs, roughly, counted against the heap limit.
@@ -232,6 +235,39 @@ pub(crate) struct ObjectRec {
     pub capacity: u32,
 }
 
+/// An array: `len` elements in `Heap::slots` from `start`, with room for `capacity`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ArrayRec {
+    pub start: u32,
+    pub len: u32,
+    pub capacity: u32,
+}
+
+/// The most elements an array may have. JavaScript allows 2^32 - 1, but Vela stores every
+/// element (there are no holes), so a far-out index would allocate them all.
+pub(crate) const MAX_ARRAY: u32 = 1 << 26;
+
+/// `key` as an array index, when it is a number that names one.
+#[inline(always)]
+pub(crate) fn array_index(key: Val) -> Option<u32> {
+    let n = key.as_num()?;
+    let i = n as u32;
+    (f64::from(i) == n && i != u32::MAX).then_some(i)
+}
+
+/// A property name that is an array index: canonical digits, below 2^32 - 1.
+fn index_name(name: &[u16]) -> Option<u32> {
+    if name.is_empty() || name.len() > 10 || (name.len() > 1 && name[0] == u16::from(b'0')) {
+        return None;
+    }
+    let mut n: u64 = 0;
+    for &unit in name {
+        let digit = unit.checked_sub(u16::from(b'0')).filter(|&d| d < 10)?;
+        n = n * 10 + u64::from(digit);
+    }
+    u32::try_from(n).ok().filter(|&i| i != u32::MAX)
+}
+
 /// An inline cache for one named property access. A get hits when the object has
 /// structure `shape`: the value is in `slot`. A set hits on the same test, writes `slot`
 /// and moves the object to structure `next` (the same one when the property existed).
@@ -305,7 +341,8 @@ pub(crate) struct Heap {
     pub(crate) closures: Slab<ClosureRec>,
     pub(crate) captured: Chunks<u32>,
     pub(crate) objects: Slab<ObjectRec>,
-    /// Objects' property values.
+    pub(crate) arrays: Slab<ArrayRec>,
+    /// Objects' property values and arrays' elements.
     pub(crate) slots: Chunks<Val>,
     pub(crate) shapes: Shapes,
     pub(crate) atoms: Atoms,
@@ -332,6 +369,7 @@ impl Heap {
         self.closures.clear();
         self.captured.clear();
         self.objects.clear();
+        self.arrays.clear();
         self.slots.clear();
         self.shapes.reset();
         self.atoms.clear();
@@ -536,6 +574,9 @@ impl Heap {
         if a.is_function() || b.is_function() {
             return Err(coercion());
         }
+        if a.is_array() || b.is_array() {
+            return self.concat_arrays(pool, a, b);
+        }
         let mut digits = ryu_js::Buffer::new();
         let mut scratch = [0u16; 32];
         let tail = Piece::of(b, &mut digits, &mut scratch);
@@ -611,6 +652,15 @@ impl Heap {
                         }
                     }
                 }
+                V::Array(index) => {
+                    if self.arrays.mark(index) {
+                        let rec = self.arrays.items[index as usize];
+                        let start = rec.start as usize;
+                        if let Some(values) = self.slots.data.get(start..start + rec.len as usize) {
+                            work.extend_from_slice(values);
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -631,6 +681,9 @@ impl Heap {
         let slots = &mut self.slots;
         let objects = self.objects.sweep(|rec| slots.release(rec.start, rec.capacity));
         live += objects * size_of::<ObjectRec>();
+        let slots = &mut self.slots;
+        let arrays = self.arrays.sweep(|rec| slots.release(rec.start, rec.capacity));
+        live += arrays * size_of::<ArrayRec>();
         // Structures are not collected; they count against the limit.
         live += self.shapes.count() * SHAPE_BYTES;
         // Storage still held by live objects.
@@ -661,7 +714,14 @@ impl Heap {
             .filter(|&(_, &state)| state == LIVE)
             .map(|(rec, _)| rec.capacity as usize)
             .sum();
-        units * size_of::<u16>() + caps * size_of::<u32>() + slots * size_of::<Val>()
+        let arrays = self.arrays.items.iter().zip(&self.arrays.state);
+        let elements: usize = arrays
+            .filter(|&(_, &state)| state == LIVE)
+            .map(|(rec, _)| rec.capacity as usize)
+            .sum();
+        units * size_of::<u16>()
+            + caps * size_of::<u32>()
+            + (slots + elements) * size_of::<Val>()
     }
 
     /// `{}`, with room for `capacity` properties before it must grow.
@@ -708,6 +768,7 @@ impl Heap {
             V::Null => ascii(&mut name, "null"),
             V::Undefined | V::Uninit | V::Cell(_) => ascii(&mut name, "undefined"),
             V::Object(_) => name.extend_from_slice(pool.get(OBJECT_STRING)),
+            V::Array(index) => name.extend(self.joined(pool, index)?),
             V::Fn(_) | V::Closure(_) => {
                 self.key = name;
                 return Err(coercion());
@@ -748,10 +809,24 @@ impl Heap {
                 };
                 Ok((value, Some(ic)))
             }
+            V::Array(index) => {
+                let rec = self.array(index)?;
+                if atom == LENGTH {
+                    return Ok((Val::num(f64::from(rec.len)), None));
+                }
+                let value = index_name(self.atoms.name(pool, atom))
+                    .filter(|&i| i < rec.len)
+                    .map_or(Val::UNDEFINED, |i| self.slots.data[(rec.start + i) as usize]);
+                Ok((value, None))
+            }
             V::Str(s) if atom == LENGTH => {
                 let len = units(pool, self, s).len();
                 Ok((Val::num(len as f64), None))
             }
+            V::Str(s) => match index_name(self.atoms.name(pool, atom)) {
+                Some(i) => Ok((self.char_at(pool, s, i)?, None)),
+                None => Ok((Val::UNDEFINED, None)),
+            },
             V::Undefined | V::Null | V::Uninit | V::Cell(_) => Err(RunError::InvalidOperation(
                 "cannot read properties of undefined or null",
             )),
@@ -760,7 +835,29 @@ impl Heap {
     }
 
     /// `target[atom] = value`, and the cache entry that would repeat it.
-    pub(crate) fn set(&mut self, target: Val, atom: u32, value: Val) -> Result<Ic, RunError> {
+    pub(crate) fn set(
+        &mut self,
+        pool: Pool<'_>,
+        target: Val,
+        atom: u32,
+        value: Val,
+    ) -> Result<Ic, RunError> {
+        if let V::Array(index) = target.unpack() {
+            if atom == LENGTH {
+                let len = value
+                    .as_num()
+                    .filter(|n| n.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(n))
+                    .ok_or(RunError::InvalidOperation("invalid array length"))?;
+                self.set_len(index, len as u32)?;
+            } else if let Some(i) = index_name(self.atoms.name(pool, atom)) {
+                self.set_element(index, i, value)?;
+            } else {
+                return Err(RunError::InvalidOperation(
+                    "named properties on arrays are unsupported",
+                ));
+            }
+            return Ok(Ic::EMPTY);
+        }
         let V::Object(index) = target.unpack() else {
             return Err(match target.unpack() {
                 V::Undefined | V::Null => {
@@ -804,7 +901,12 @@ impl Heap {
     }
 
     /// `atom in target`.
-    pub(crate) fn has(&mut self, target: Val, atom: u32) -> Result<bool, RunError> {
+    pub(crate) fn has(&mut self, pool: Pool<'_>, target: Val, atom: u32) -> Result<bool, RunError> {
+        if let V::Array(index) = target.unpack() {
+            let len = self.array(index)?.len;
+            return Ok(atom == LENGTH
+                || index_name(self.atoms.name(pool, atom)).is_some_and(|i| i < len));
+        }
         let V::Object(index) = target.unpack() else {
             return Err(RunError::InvalidOperation("'in' needs an object on the right"));
         };
@@ -824,6 +926,372 @@ impl Heap {
             .zip(&self.slots.data[start..start + self.shapes.len(rec.shape) as usize])
             .map(|(name, &value)| (name, value))
             .collect()
+    }
+
+    /// `[items...]`.
+    pub(crate) fn new_array(
+        &mut self,
+        items: impl ExactSizeIterator<Item = Val>,
+    ) -> Result<Val, RunError> {
+        let len = items.len();
+        if len > MAX_ARRAY as usize {
+            return Err(RunError::InvalidOperation("array too long"));
+        }
+        let (start, capacity) = self.slots.alloc(len)?;
+        for (slot, item) in self.slots.data[start as usize..].iter_mut().zip(items) {
+            *slot = item;
+        }
+        let index = self.arrays.alloc(ArrayRec {
+            start,
+            len: len as u32,
+            capacity,
+        });
+        self.allocated += size_of::<ArrayRec>() + capacity as usize * size_of::<Val>();
+        Ok(Val::array(index))
+    }
+
+    fn array(&self, index: u32) -> Result<ArrayRec, RunError> {
+        self.arrays
+            .get(index)
+            .copied()
+            .ok_or(RunError::InvalidOperation("array out of range"))
+    }
+
+    /// An array's elements.
+    pub(crate) fn elements(&self, index: u32) -> &[Val] {
+        match self.arrays.get(index) {
+            Some(rec) => &self.slots.data[rec.start as usize..(rec.start + rec.len) as usize],
+            None => &[],
+        }
+    }
+
+    /// Sets an array's length: shorter drops elements, longer adds `undefined`s. Storage
+    /// grows like a Go slice: at least double, copied, the old chunk given back.
+    fn set_len(&mut self, index: u32, len: u32) -> Result<(), RunError> {
+        let mut rec = self.array(index)?;
+        if len > MAX_ARRAY {
+            return Err(RunError::InvalidOperation("array too long"));
+        }
+        if len > rec.capacity {
+            let want = (rec.capacity as usize * 2).max(len as usize).max(4);
+            let (start, capacity) = self.slots.alloc(want)?;
+            let old = rec.start as usize;
+            self.slots
+                .data
+                .copy_within(old..old + rec.len as usize, start as usize);
+            self.slots.release(rec.start, rec.capacity);
+            self.allocated += (capacity - rec.capacity) as usize * size_of::<Val>();
+            rec.start = start;
+            rec.capacity = capacity;
+        }
+        if len > rec.len {
+            self.slots.data[(rec.start + rec.len) as usize..(rec.start + len) as usize]
+                .fill(Val::UNDEFINED);
+        }
+        rec.len = len;
+        self.arrays.items[index as usize] = rec;
+        Ok(())
+    }
+
+    /// `array[i] = value`. Past the end, the array grows, filling the gap with
+    /// `undefined` (Vela has no holes).
+    pub(crate) fn set_element(&mut self, index: u32, i: u32, value: Val) -> Result<(), RunError> {
+        let mut rec = self.array(index)?;
+        if i >= rec.len {
+            self.set_len(index, i + 1)?;
+            rec = self.array(index)?;
+        }
+        self.slots.data[(rec.start + i) as usize] = value;
+        Ok(())
+    }
+
+    /// `target[key]`: arrays and strings with a number key directly, anything else
+    /// through the key's name.
+    pub(crate) fn get_index(&mut self, pool: Pool<'_>, target: Val, key: Val) -> Result<Val, RunError> {
+        if let Some(i) = array_index(key) {
+            match target.unpack() {
+                V::Array(index) => {
+                    let rec = self.array(index)?;
+                    return Ok(if i < rec.len {
+                        self.slots.data[(rec.start + i) as usize]
+                    } else {
+                        Val::UNDEFINED
+                    });
+                }
+                V::Str(s) => return self.char_at(pool, s, i),
+                _ => {}
+            }
+        }
+        let atom = self.key(pool, key)?;
+        Ok(self.get(pool, target, atom)?.0)
+    }
+
+    /// `target[key] = value`.
+    pub(crate) fn set_index(
+        &mut self,
+        pool: Pool<'_>,
+        target: Val,
+        key: Val,
+        value: Val,
+    ) -> Result<(), RunError> {
+        if let (V::Array(index), Some(i)) = (target.unpack(), array_index(key)) {
+            return self.set_element(index, i, value);
+        }
+        let atom = self.key(pool, key)?;
+        self.set(pool, target, atom, value).map(drop)
+    }
+
+    /// `s[i]`: a one-unit string, or `undefined` past the end.
+    fn char_at(&mut self, pool: Pool<'_>, s: S, i: u32) -> Result<Val, RunError> {
+        match units(pool, self, s).get(i as usize) {
+            Some(&unit) => self.alloc_str(&[unit]),
+            None => Ok(Val::UNDEFINED),
+        }
+    }
+
+    /// The length `for...of` iterates over.
+    pub(crate) fn iter_len(&self, pool: Pool<'_>, target: Val) -> Result<f64, RunError> {
+        match target.unpack() {
+            V::Array(index) => Ok(f64::from(self.array(index)?.len)),
+            V::Str(s) => Ok(units(pool, self, s).len() as f64),
+            _ => Err(RunError::InvalidOperation("value is not iterable")),
+        }
+    }
+
+    /// ToString of an array: its elements joined with commas.
+    pub(crate) fn joined(&self, pool: Pool<'_>, index: u32) -> Result<Vec<u16>, RunError> {
+        let mut out = Vec::new();
+        self.join_into(pool, index, &[u16::from(b',')], &mut out, &mut Vec::new())?;
+        Ok(out)
+    }
+
+    /// ToString of any value, as code units.
+    pub(crate) fn to_units(&self, pool: Pool<'_>, value: Val) -> Result<Vec<u16>, RunError> {
+        let mut out = Vec::new();
+        self.string_into(pool, value, &mut out, &mut Vec::new())?;
+        Ok(out)
+    }
+
+    /// `Array.prototype.join`: `undefined` and `null` elements are empty, and an array
+    /// already being joined (a cycle) is too.
+    fn join_into(
+        &self,
+        pool: Pool<'_>,
+        index: u32,
+        separator: &[u16],
+        out: &mut Vec<u16>,
+        seen: &mut Vec<u32>,
+    ) -> Result<(), RunError> {
+        if seen.contains(&index) {
+            return Ok(());
+        }
+        seen.push(index);
+        for (i, &value) in self.elements(index).iter().enumerate() {
+            if i > 0 {
+                out.extend_from_slice(separator);
+            }
+            if !matches!(value.unpack(), V::Undefined | V::Null) {
+                self.string_into(pool, value, out, seen)?;
+            }
+        }
+        seen.pop();
+        Ok(())
+    }
+
+    fn string_into(
+        &self,
+        pool: Pool<'_>,
+        value: Val,
+        out: &mut Vec<u16>,
+        seen: &mut Vec<u32>,
+    ) -> Result<(), RunError> {
+        let ascii = |out: &mut Vec<u16>, text: &str| out.extend(text.encode_utf16());
+        match value.unpack() {
+            V::Str(s) => out.extend_from_slice(units(pool, self, s)),
+            V::Num(n) => number_units(n, out),
+            V::Bool(b) => ascii(out, if b { "true" } else { "false" }),
+            V::Null => ascii(out, "null"),
+            V::Undefined => ascii(out, "undefined"),
+            V::Object(_) => out.extend_from_slice(pool.get(OBJECT_STRING)),
+            V::Array(index) => self.join_into(pool, index, &[u16::from(b',')], out, seen)?,
+            V::Fn(_) | V::Closure(_) => return Err(coercion()),
+            V::Uninit | V::Cell(_) => {
+                return Err(RunError::InvalidOperation("internal slot used as a value"));
+            }
+        }
+        Ok(())
+    }
+
+    /// A relative position argument (`slice`, `indexOf`'s start): negative counts from
+    /// `len`, and the result is clamped to `0..=len`.
+    fn relative(&self, pool: Pool<'_>, arg: Val, len: usize) -> Result<usize, RunError> {
+        let n = to_number(pool, self, arg)?;
+        let n = if n.is_nan() { 0.0 } else { n.trunc() };
+        Ok(if n < 0.0 {
+            (len as f64 + n).max(0.0) as usize
+        } else {
+            n.min(len as f64) as usize
+        })
+    }
+
+    /// `target.atom(args)` when `target` is an array or a string, whose methods are
+    /// built in; `None` for anything else.
+    pub(crate) fn call_builtin(
+        &mut self,
+        pool: Pool<'_>,
+        target: Val,
+        atom: u32,
+        args: &[Val],
+    ) -> Result<Option<Val>, RunError> {
+        let arg = |i: usize| args.get(i).copied().unwrap_or(Val::UNDEFINED);
+        match target.unpack() {
+            V::Array(index) => {
+                let rec = self.array(index)?;
+                let len = rec.len as usize;
+                Ok(Some(match atom {
+                    PUSH => {
+                        for &value in args {
+                            let end = self.array(index)?.len;
+                            self.set_element(index, end, value)?;
+                        }
+                        Val::num(f64::from(self.array(index)?.len))
+                    }
+                    POP => {
+                        if rec.len == 0 {
+                            return Ok(Some(Val::UNDEFINED));
+                        }
+                        let value = self.slots.data[(rec.start + rec.len - 1) as usize];
+                        self.arrays.items[index as usize].len -= 1;
+                        value
+                    }
+                    JOIN => {
+                        let separator = match arg(0) {
+                            value if value == Val::UNDEFINED => vec![u16::from(b',')],
+                            value => self.to_units(pool, value)?,
+                        };
+                        let mut out = Vec::new();
+                        self.join_into(pool, index, &separator, &mut out, &mut Vec::new())?;
+                        self.alloc_str(&out)?
+                    }
+                    INDEX_OF | INCLUDES => {
+                        let from = if args.len() > 1 { self.relative(pool, arg(1), len)? } else { 0 };
+                        let needle = arg(0);
+                        let nan = needle.as_num().is_some_and(f64::is_nan);
+                        let found = self.elements(index)[from..].iter().position(|&value| {
+                            strict_eq(pool, self, value, needle)
+                                // `includes` uses SameValueZero: NaN finds NaN.
+                                || (atom == INCLUDES && nan && value.as_num().is_some_and(f64::is_nan))
+                        });
+                        match (atom, found) {
+                            (INCLUDES, found) => Val::bool(found.is_some()),
+                            (_, Some(i)) => Val::num((from + i) as f64),
+                            (_, None) => Val::num(-1.0),
+                        }
+                    }
+                    SLICE => {
+                        let start = self.relative(pool, arg(0), len)?;
+                        let end = match arg(1) {
+                            value if value == Val::UNDEFINED => len,
+                            value => self.relative(pool, value, len)?,
+                        };
+                        let items = self.elements(index)[start..end.max(start)].to_vec();
+                        self.new_array(items.into_iter())?
+                    }
+                    _ => return Err(RunError::InvalidOperation("unsupported array method")),
+                }))
+            }
+            V::Str(s) => {
+                let text = units(pool, self, s).to_vec();
+                let len = text.len();
+                Ok(Some(match atom {
+                    INDEX_OF | INCLUDES => {
+                        let needle = self.to_units(pool, arg(0))?;
+                        let from = self.relative(pool, arg(1), len)?;
+                        let found = (from..=len)
+                            .find(|&i| text[i..].starts_with(&needle));
+                        match (atom, found) {
+                            (INCLUDES, found) => Val::bool(found.is_some()),
+                            (_, Some(i)) => Val::num(i as f64),
+                            (_, None) => Val::num(-1.0),
+                        }
+                    }
+                    SLICE => {
+                        let start = self.relative(pool, arg(0), len)?;
+                        let end = match arg(1) {
+                            value if value == Val::UNDEFINED => len,
+                            value => self.relative(pool, value, len)?,
+                        };
+                        self.alloc_str(&text[start..end.max(start)])?
+                    }
+                    _ => return Err(RunError::InvalidOperation("unsupported string method")),
+                }))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// `array.length`, or `None` when `target` is not an array or `atom` is another
+    /// name. No calls, for the threaded handlers.
+    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
+    #[inline(always)]
+    pub(crate) fn array_length(&self, target: Val, atom: u32) -> Option<Val> {
+        let V::Array(index) = target.unpack() else {
+            return None;
+        };
+        if atom != LENGTH {
+            return None;
+        }
+        Some(Val::num(f64::from(self.arrays.get(index)?.len)))
+    }
+
+    /// `array[i]` for an index in range; `None` for anything else. No calls.
+    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
+    #[inline(always)]
+    pub(crate) fn element(&self, target: Val, key: Val) -> Option<Val> {
+        let V::Array(index) = target.unpack() else {
+            return None;
+        };
+        let i = array_index(key)?;
+        let rec = self.arrays.get(index)?;
+        if i >= rec.len {
+            return None;
+        }
+        self.slots.data.get((rec.start + i) as usize).copied()
+    }
+
+    /// `array[i] = value` for an index in range, or appending one with room; `None`
+    /// for anything else. No calls.
+    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
+    #[inline(always)]
+    pub(crate) fn set_element_fast(&mut self, target: Val, key: Val, value: Val) -> Option<()> {
+        let V::Array(index) = target.unpack() else {
+            return None;
+        };
+        let i = array_index(key)?;
+        let rec = self.arrays.get_mut(index)?;
+        if i > rec.len || i >= rec.capacity {
+            return None;
+        }
+        *self.slots.data.get_mut((rec.start + i) as usize)? = value;
+        if i == rec.len {
+            rec.len += 1;
+        }
+        Some(())
+    }
+
+    /// `a + b` where one side is an array: it converts to its joined elements first.
+    #[cold]
+    #[inline(never)]
+    fn concat_arrays(&mut self, pool: Pool<'_>, a: Val, b: Val) -> Result<Val, RunError> {
+        let mut joined = |v: Val| match v.unpack() {
+            V::Array(index) => {
+                let units = self.joined(pool, index)?;
+                self.alloc_str(&units)
+            }
+            _ => Ok(v),
+        };
+        let (a, b) = (joined(a)?, joined(b)?);
+        self.concat_slow(pool, a, b)
     }
 
     /// A get through cache `ic`: `None` on a miss. No calls, for the threaded handlers.
@@ -915,7 +1383,7 @@ impl<'a> Piece<'a> {
             V::Null => ascii("null", scratch),
             V::Undefined | V::Uninit | V::Cell(_) => ascii("undefined", scratch),
             V::Object(_) => Piece::Const(OBJECT_STRING),
-            V::Fn(_) | V::Closure(_) => unreachable!("checked by caller"),
+            V::Fn(_) | V::Closure(_) | V::Array(_) => unreachable!("converted by the caller"),
         }
     }
 

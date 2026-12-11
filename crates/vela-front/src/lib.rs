@@ -438,6 +438,12 @@ fn var_names<'s>(statements: impl IntoIterator<Item = &'s ast::Stmt>, out: &mut 
                 }
                 var_names([&*statement.body], out);
             }
+            ast::Stmt::ForOf(statement) => {
+                if let ast::ForHead::VarDecl(declaration) = &statement.left {
+                    var_declaration(declaration, out);
+                }
+                var_names([&*statement.body], out);
+            }
             ast::Stmt::Labeled(statement) => var_names([&*statement.body], out),
             ast::Stmt::Switch(statement) => {
                 for case in &statement.cases {
@@ -1393,6 +1399,7 @@ impl<'a> Builder<'a> {
             ast::Stmt::While(statement) => self.while_statement(statement)?,
             ast::Stmt::DoWhile(statement) => self.do_while_statement(statement)?,
             ast::Stmt::For(statement) => self.for_statement(statement)?,
+            ast::Stmt::ForOf(statement) => self.for_of_statement(statement)?,
             ast::Stmt::Switch(statement) => self.switch_statement(statement)?,
             ast::Stmt::Break(statement) => {
                 let target = self.loops.iter().rev().find(|target| match &statement.label {
@@ -1654,7 +1661,11 @@ impl<'a> Builder<'a> {
         }
         if matches!(
             body,
-            ast::Stmt::While(_) | ast::Stmt::DoWhile(_) | ast::Stmt::For(_) | ast::Stmt::Switch(_)
+            ast::Stmt::While(_)
+                | ast::Stmt::DoWhile(_)
+                | ast::Stmt::For(_)
+                | ast::Stmt::ForOf(_)
+                | ast::Stmt::Switch(_)
         ) {
             self.pending_labels = labels;
             return self.statement(body);
@@ -1858,6 +1869,100 @@ impl<'a> Builder<'a> {
         self.open(exit);
         self.scopes.pop();
         Ok(())
+    }
+
+    /// `for (x of iterable)` over an array or string: an index loop that reads the length
+    /// on every iteration, as the array iterator does, so elements pushed during the loop
+    /// are visited. A `let` or `const` is a fresh binding per iteration.
+    fn for_of_statement(&mut self, statement: &ast::ForOfStmt) -> Result<()> {
+        if statement.is_await {
+            return Err(self.error(statement, "for await is unsupported"));
+        }
+        self.scopes.push(Scope::new());
+        self.live.clear();
+        let iterable = self.expr(&statement.right)?.reg;
+        let iterable = self.hidden_local(iterable);
+        let zero = self.emit(Op::ConstNumber(0.0));
+        let index = self.hidden_local(zero);
+        let header = self.block();
+        let body = self.block();
+        let next = self.block();
+        let exit = self.block();
+        self.jump_if_reachable(header);
+        self.open(header);
+        let target = self.emit(Op::LocalGet(iterable));
+        let len = self.emit(Op::IterLen(target));
+        let i = self.emit(Op::LocalGet(index));
+        let more = self.emit(Op::JsLess(i, len));
+        self.seal(Terminator::Branch {
+            condition: more,
+            on_true: Target {
+                block: body,
+                args: vec![],
+            },
+            on_false: Target {
+                block: exit,
+                args: vec![],
+            },
+        });
+        self.open(body);
+        self.scopes.push(Scope::new());
+        let result = self.for_of_body(statement, iterable, index, exit, next);
+        self.scopes.pop();
+        result?;
+        self.jump_if_reachable(next);
+        self.open(next);
+        let i = self.emit(Op::LocalGet(index));
+        let one = self.emit(Op::ConstNumber(1.0));
+        let i = self.emit(Op::JsAdd(i, one));
+        self.emit(Op::LocalSet(index, i));
+        self.jump_if_reachable(header);
+        self.completion = None;
+        self.open(exit);
+        self.scopes.pop();
+        Ok(())
+    }
+
+    fn for_of_body(
+        &mut self,
+        statement: &ast::ForOfStmt,
+        iterable: u32,
+        index: u32,
+        exit: BlockId,
+        next: BlockId,
+    ) -> Result<()> {
+        let target = self.emit(Op::LocalGet(iterable));
+        let i = self.emit(Op::LocalGet(index));
+        let element = self.value(Op::GetIndex(target, i), Type::Value);
+        match &statement.left {
+            ast::ForHead::VarDecl(declaration) => {
+                let [item] = &declaration.decls[..] else {
+                    return Err(self.error(&**declaration, "for...of declares one binding"));
+                };
+                let ast::Pat::Ident(binding) = &item.name else {
+                    return Err(self.error(item, "destructuring is unsupported"));
+                };
+                let name = binding.id.sym.as_str();
+                if declaration.kind == ast::VarDeclKind::Var {
+                    self.store(name, element, false);
+                } else {
+                    let mutable = declaration.kind == ast::VarDeclKind::Let;
+                    self.declare(&binding.id, annotation(binding), mutable)?;
+                    self.store(name, element, true);
+                }
+            }
+            ast::ForHead::Pat(pattern) => {
+                let ast::Pat::Ident(binding) = &**pattern else {
+                    return Err(self.error(&**pattern, "destructuring is unsupported"));
+                };
+                self.check_assignable(&binding.id)?;
+                self.store(binding.id.sym.as_str(), element, false);
+            }
+            ast::ForHead::UsingDecl(declaration) => {
+                return Err(self.error(&**declaration, "using declarations are unsupported"));
+            }
+        }
+        self.loop_body(exit, next, &statement.body)
     }
 
     /// Moves each named binding that lives in a cell into a fresh cell holding its value.
@@ -2229,6 +2334,46 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// The name of `object.name` or `object["name"]`; `None` for a computed key.
+    fn property_name(member: &ast::MemberExpr) -> Option<Vec<u16>> {
+        match &member.prop {
+            ast::MemberProp::Ident(name) => Some(name.sym.encode_utf16().collect()),
+            ast::MemberProp::Computed(computed) => match &*computed.expr {
+                ast::Expr::Lit(ast::Lit::Str(name)) => {
+                    Some(name.value.as_wtf8().to_ill_formed_utf16().collect())
+                }
+                _ => None,
+            },
+            ast::MemberProp::PrivateName(_) => None,
+        }
+    }
+
+    fn arguments(&mut self, args: &[ast::ExprOrSpread]) -> Result<Vec<Reg>> {
+        let mut regs = Vec::with_capacity(args.len());
+        for arg in args {
+            if arg.spread.is_some() {
+                return Err(self.error(arg, "spread arguments are unsupported"));
+            }
+            regs.push(self.expr(&arg.expr)?.reg);
+        }
+        Ok(regs)
+    }
+
+    /// `[a, b]`: elements in order. Holes and spread are unsupported.
+    fn array_literal(&mut self, literal: &ast::ArrayLit) -> Result<ExprValue> {
+        let mut items = Vec::with_capacity(literal.elems.len());
+        for element in &literal.elems {
+            let Some(element) = element else {
+                return Err(self.error(literal, "array holes are unsupported"));
+            };
+            if element.spread.is_some() {
+                return Err(self.error(element, "array spread is unsupported"));
+            }
+            items.push(self.expr(&element.expr)?.reg);
+        }
+        Ok(self.value(Op::NewArray(items), Type::Value))
+    }
+
     /// `object.name` or `object[key]`, with the object and key evaluated.
     fn member_place(&mut self, member: &ast::MemberExpr) -> Result<Place> {
         let object = self.expr(&member.obj)?.reg;
@@ -2429,6 +2574,7 @@ impl<'a> Builder<'a> {
                 return Ok(self.assign(&place, value));
             }
             ast::Expr::Object(literal) => return self.object_literal(literal),
+            ast::Expr::Array(literal) => return self.array_literal(literal),
             ast::Expr::Member(member) => {
                 let place = self.member_place(member)?;
                 return self.load(&place);
@@ -2438,6 +2584,15 @@ impl<'a> Builder<'a> {
                 let ast::Callee::Expr(callee) = &call.callee else {
                     return Err(self.error(call, "unsupported call target"));
                 };
+                // `object.name(...)`: a method call, which arrays and strings answer
+                // themselves.
+                if let ast::Expr::Member(member) = &**callee
+                    && let Some(name) = Self::property_name(member)
+                {
+                    let object = self.expr(&member.obj)?.reg;
+                    let args = self.arguments(&call.args)?;
+                    return Ok(self.value(Op::CallMethod { object, name, args }, Type::Value));
+                }
                 let direct = match &**callee {
                     ast::Expr::Ident(ident) => self.context.symbols.get(ident.sym.as_str()),
                     _ => None,
@@ -2447,13 +2602,7 @@ impl<'a> Builder<'a> {
                 } else {
                     None
                 };
-                let mut args = Vec::new();
-                for arg in &call.args {
-                    if arg.spread.is_some() {
-                        return Err(self.error(arg, "spread arguments are unsupported"));
-                    }
-                    args.push(self.expr(&arg.expr)?.reg);
-                }
+                let args = self.arguments(&call.args)?;
                 let op = match direct {
                     Some(Callee::Local(function)) => Op::Call {
                         function: function.clone(),
@@ -2561,6 +2710,11 @@ impl Mentions {
                 self.expr(&assignment.right)?;
             }
             ast::Expr::Member(member) => self.member(member)?,
+            ast::Expr::Array(literal) => {
+                for element in literal.elems.iter().flatten() {
+                    self.expr(&element.expr)?;
+                }
+            }
             ast::Expr::Object(literal) => {
                 for property in &literal.props {
                     let ast::PropOrSpread::Prop(property) = property else {
@@ -2684,6 +2838,16 @@ impl Mentions {
                 self.expr(&statement.test)?;
             }
             ast::Stmt::For(statement) => self.for_stmt(statement)?,
+            ast::Stmt::ForOf(statement) => {
+                if let ast::ForHead::Pat(pattern) = &statement.left {
+                    let ast::Pat::Ident(name) = &**pattern else {
+                        return None;
+                    };
+                    self.mention(name.id.sym.as_str());
+                }
+                self.expr(&statement.right)?;
+                self.stmt(&statement.body)?;
+            }
             ast::Stmt::Switch(statement) => {
                 self.expr(&statement.discriminant)?;
                 for case in &statement.cases {

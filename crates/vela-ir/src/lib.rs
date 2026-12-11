@@ -220,6 +220,18 @@ pub enum Op {
     SetIndex(Reg, Reg, Reg),
     /// `key in object`. Fails unless `object` is an object.
     HasProp(Reg, Reg),
+    /// `[a, b, ...]`: a new array of these elements.
+    NewArray(Vec<Reg>),
+    /// `object.name(args...)`. Arrays and strings have built-in methods; on anything else
+    /// the property is read and called, without `this`.
+    CallMethod {
+        object: Reg,
+        name: Vec<u16>,
+        args: Vec<Reg>,
+    },
+    /// The current length of an array or string that `for...of` iterates. Fails on
+    /// anything else (`not iterable`).
+    IterLen(Reg),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -521,6 +533,13 @@ fn verify_function(function: &Function, names: &HashMap<&str, u32>, errors: &mut
                         (vec![*object, *key, *value], Some(Type::Value), Type::Value)
                     }
                     Op::HasProp(key, object) => (vec![*key, *object], Some(Type::Value), Type::Boolean),
+                    Op::NewArray(items) => (items.clone(), Some(Type::Value), Type::Value),
+                    Op::CallMethod { object, args, .. } => {
+                        let mut operands = vec![*object];
+                        operands.extend(args);
+                        (operands, Some(Type::Value), Type::Value)
+                    }
+                    Op::IterLen(iterable) => (vec![*iterable], Some(Type::Value), Type::Number),
                 };
             for operand in operands {
                 check_reg(function, at, &regs, operand, operand_type, errors);

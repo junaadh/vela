@@ -181,6 +181,13 @@ impl Line<'_> {
             GetIndex { dst, obj, key } => op("get.index", format!("r{dst}, r{obj}[r{key}]")),
             SetIndex { obj, key, src } => op("set.index", format!("r{obj}[r{key}], r{src}")),
             HasProp { dst, key, obj } => op("in", format!("r{dst}, r{key}, r{obj}")),
+            NewArray { dst, items } => op("new.array", format!("r{dst}, {}", self.list(items, "r"))),
+            IterLen { dst, src } => op("iter.len", format!("r{dst}, r{src}")),
+            CallMethod { dst, args } => {
+                let site = p.sites[p.operands[args as usize] as usize];
+                let list = self.list(args + 1, "r");
+                op("call.method", format!("r{dst}, r{}.{} {list}", site.obj, p.atom(site.atom)))
+            }
 
             // local slots and cells
             Clear { slot } => op("clear", format!("l{slot}")),

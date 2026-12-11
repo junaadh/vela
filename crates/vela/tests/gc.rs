@@ -159,3 +159,48 @@ fn object_graphs_survive_collection() {
         assert_eq!(run(&rt, source), Ok(Value::from("v199v198v197/200")));
     }
 }
+
+#[test]
+fn garbage_arrays_are_reclaimed() {
+    let source = r#"
+        function run(n: number) {
+            let total = 0;
+            for (let i = 0; i < n; i++) {
+                const a = [i, 1];
+                a.push(2);
+                a[3] = 3;
+                total = total + a[0] - i + a.length;
+            }
+            return total;
+        }
+        run(500000);
+    "#;
+    for typed in [false, true] {
+        let rt = rt(typed, 4 << 20);
+        assert_eq!(run(&rt, source), Ok(Value::Number(2_000_000.0)));
+        assert!(rt.collections() > 0, "typed {typed}: no collection ran");
+    }
+}
+
+/// Elements reachable only through arrays, some grown past their first chunk, survive
+/// collection at every safe point.
+#[test]
+fn array_elements_survive_collection() {
+    let source = r#"
+        function run() {
+            const rows = [];
+            for (let i = 0; i < 50; i++) {
+                const row = [];
+                for (let j = 0; j < 10; j++) { row.push("r" + i + "c" + j); }
+                rows.push(row);
+            }
+            return rows[49][9] + rows[0].join("") .slice(0, 8) + rows.length + rows[25].slice(-1);
+        }
+        run();
+    "#;
+    for typed in [false, true] {
+        let rt = rt(typed, 1 << 30);
+        rt.set_gc_stress(true);
+        assert_eq!(run(&rt, source), Ok(Value::from("r49c9r0c0r0c150r25c9")));
+    }
+}

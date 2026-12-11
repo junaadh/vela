@@ -9,7 +9,7 @@ semantics.
 Status: **yes** (full JavaScript semantics for the values Vela has), **partial** (see
 notes), **no**.
 
-Tests: `crates/vela/tests/language.rs` and `crates/vela/tests/objects.rs` check each case
+Tests: `crates/vela/tests/language.rs`, `objects.rs` and `arrays.rs` check each case
 against values from Node, with and without type evidence, with and without a garbage
 collection at every safe point, on both interpreters (`cargo test` and
 `cargo test --no-default-features`).
@@ -21,8 +21,8 @@ collection at every safe point, on both interpreters (`cargo test` and
 | `number`, `string`, `boolean`, `null`, `undefined` | yes | Strings are UTF-16. |
 | Functions and closures as values | partial | Scoped to one execution. A function with no captures is the same value each time it is evaluated, so two evaluations of one closure-free arrow are `===`. |
 | Objects | partial | Plain objects only: literals and property get/set/add, all own data properties in insertion order. No prototypes, so no inherited methods (`o.toString`, `o.hasOwnProperty`) and no `Object.*`. Integer-like keys are ordinary names, kept in insertion order rather than numeric order. Objects convert to `"[object Object]"` (no `valueOf`/`toString` lookup). `typeof` is `"object"`. Added 2026-12-12. |
-| Arrays | no | Planned next. |
-| Strings' properties | partial | `.length` only. Other properties of strings, numbers and booleans read as `undefined`; setting one is an error. Added 2026-12-12. |
+| Arrays | partial | Literals, indexing, `length` (readable and assignable), and the built-in methods `push`, `pop`, `join`, `indexOf`, `includes` and `slice`; any other method is an error (`unsupported array method`). No holes: writing past the end fills the gap with `undefined`, so `i in a` is true for every `i < a.length`. At most 2^26 elements. Named properties other than `length` are an error. Arrays convert to their elements joined with commas, in `+`, `==`, `<` and unary `+`, as in JavaScript. `typeof` is `"object"`. No `Array` global (`Array.isArray`, `Array.from`). Added 2026-12-12. |
+| Strings' properties and methods | partial | `.length`, indexing (`s[i]` is a one-unit string, `undefined` past the end), and the methods `indexOf`, `includes` and `slice`; any other method is an error (`unsupported string method`). Other properties of strings, numbers and booleans read as `undefined`; setting one is an error. Added 2026-12-12. |
 | `Symbol`, `BigInt` | no | |
 | Template literals | yes | Untagged. Values convert as with `+` on a string. Added 2026-12-12. |
 | Tagged templates, `String.raw` | no | |
@@ -39,7 +39,7 @@ collection at every safe point, on both interpreters (`cargo test` and
 | Unary `-` | yes | |
 | Unary `+`, `!`, `typeof`, `void`, `~` | yes | `typeof` of an undeclared name is a compile error, not `"undefined"`. Added 2026-12-12. |
 | `~`, `&`, `\|`, `^`, `<<`, `>>`, `>>>` | yes | ToInt32/ToUint32, shift counts mod 32. Added 2026-12-12. |
-| `in` | yes | Own properties (there are no prototypes). A non-object on the right is a runtime error. Added 2026-12-12. |
+| `in` | yes | Own properties (there are no prototypes); on arrays, indices below the length and `length`. A non-object on the right is a runtime error. Added 2026-12-12. |
 | `delete`, `instanceof` | no | |
 | `<` | yes | |
 | `>`, `<=`, `>=` | yes | `<=` is false on NaN, not `!(b < a)`. Added 2026-12-12. |
@@ -55,6 +55,8 @@ collection at every safe point, on both interpreters (`cargo test` and
 | `&&=` `\|\|=` `??=` | yes | Assign only when the right side is evaluated. Assigning to a `const` is rejected at compile time even when it would not happen. Added 2026-12-12. |
 | `++`, `--` (prefix, postfix) on a local | yes | Postfix returns the old value converted to a number. Added 2026-12-12. |
 | Object literals | partial | `{a: 1}`, `{"a b": 1}`, `{1: x}`, `{[k]: v}`, shorthand `{a}`. No methods, getters, setters or spread. `__proto__: x` is an ordinary property. Added 2026-12-12. |
+| Array literals | partial | `[a, b, c]`. No holes (`[1, , 2]`) and no spread. Added 2026-12-12. |
+| Method calls `o.f(x)`, `o["f"](x)` | partial | Built-in methods on arrays and strings (see Values); on objects the property is read and called, without `this`. Added 2026-12-12. |
 | Optional chaining `?.`, spread `...` | no | |
 
 ## Statements
@@ -70,7 +72,8 @@ collection at every safe point, on both interpreters (`cargo test` and
 | `while` | yes | |
 | `do...while` | yes | Added 2026-12-12. |
 | `for (init; test; update)` | yes | A `let` in the head is a new binding per iteration, as closures observe. Added 2026-12-12. |
-| `for...of`, `for...in` | no | |
+| `for...of` | partial | Over arrays and strings (by UTF-16 code unit, not code point). The length is read on every iteration, so elements pushed during the loop are visited. `let`/`const` are a fresh binding per iteration; `var` and an existing variable work too. Anything else is a runtime error (`value is not iterable`): no iterator protocol, no `Map`/`Set`. No destructuring in the head. Added 2026-12-12. |
+| `for...in` | no | |
 | `break`, `continue` | yes | Added 2026-12-12. |
 | Labels | yes | On loops, `switch` and blocks; several labels on one statement. Added 2026-12-12. |
 | `switch` | yes | `===` matching, lazy in-order case tests, `default` anywhere, fallthrough, one scope for all cases. Bindings declared in a `switch` are never typed (TDZ). Added 2026-12-12. |
@@ -105,7 +108,7 @@ collection at every safe point, on both interpreters (`cargo test` and
 | Default, namespace imports; re-exports; exported values | no | |
 | Cyclic imports | no | |
 | Top-level statements | yes | Run by the module's `@init`; the CLI prints the last expression statement. |
-| Objects at the host boundary | partial | A returned object becomes `Value::Object`, a recursive copy of its own properties; deeper than 64 levels (or cyclic) is an error. Host functions see object arguments as `ValueRef::Object`, without access to their properties yet. Added 2026-12-12. |
+| Objects and arrays at the host boundary | partial | A returned object becomes `Value::Object`, a recursive copy of its own properties, and an array `Value::Array`; deeper than 64 levels (or cyclic) is an error. Both can be passed in as arguments. Host functions see them as `ValueRef::Object` and `ValueRef::Array`, without access to their contents yet. Added 2026-12-12. |
 | Module-level `let`/`const` used by functions | yes | Readable from every function and closure in the module, and assignable when `let`. They start uninitialized at each top-level call (`Vm::call`), so calling an exported function directly sees them in the TDZ. Not importable across modules. Functions read them as untyped values, so arithmetic on them takes the generic path. Added 2026-12-12. |
 
 ## TypeScript

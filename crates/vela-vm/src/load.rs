@@ -124,6 +124,11 @@ pub(crate) enum Insn {
     SetIndex { obj: u16, key: u16, src: u16 },
     /// `key in obj`.
     HasProp { dst: u16, key: u16, obj: u16 },
+    /// `items`: `[len, slots...]`.
+    NewArray { dst: u16, items: u32 },
+    /// `args`: `[site, len, slots...]`; the site names the object and the method.
+    CallMethod { dst: u16, args: u32 },
+    IterLen { dst: u16, src: u16 },
 }
 
 impl Insn {
@@ -214,7 +219,10 @@ impl Insn {
             | NewObject { dst }
             | GetProp { dst, .. }
             | GetIndex { dst, .. }
-            | HasProp { dst, .. } => Some(dst),
+            | HasProp { dst, .. }
+            | NewArray { dst, .. }
+            | CallMethod { dst, .. }
+            | IterLen { dst, .. } => Some(dst),
             Clear { slot } | NewCell { slot } | InitLocal { slot, .. } | SetLocal { slot, .. } => {
                 Some(slot)
             }
@@ -927,6 +935,21 @@ impl<'a> FunctionLowering<'a> {
                 key: r(key),
                 obj: r(object),
             },
+            Op::NewArray(items) => {
+                let start = self.out.operands.len() as u32;
+                self.list(items.iter().map(|item| u32::from(r(item))).collect::<Vec<_>>());
+                Insn::NewArray { dst, items: start }
+            }
+            Op::CallMethod { object, name, args } => {
+                let site = self.out.site(r(object), name);
+                let args = args.iter().map(|a| u32::from(r(a))).collect::<Vec<_>>();
+                let args = self.headed_list(site, args);
+                Insn::CallMethod { dst, args }
+            }
+            Op::IterLen(iterable) => Insn::IterLen {
+                dst,
+                src: r(iterable),
+            },
         };
         self.emit(insn);
         Ok(())
@@ -1054,7 +1077,11 @@ fn operands(op: &Op) -> Vec<Reg> {
         | Op::GetIndex(a, b)
         | Op::HasProp(a, b)
         | Op::SetProp(a, _, b) => vec![*a, *b],
-        Op::GetProp(a, _) => vec![*a],
+        Op::GetProp(a, _) | Op::IterLen(a) => vec![*a],
+        Op::NewArray(items) => items.clone(),
+        Op::CallMethod { object, args, .. } => std::iter::once(*object)
+            .chain(args.iter().copied())
+            .collect(),
         Op::SetIndex(a, b, c) => vec![*a, *b, *c],
         Op::CallValue { callee, args } => std::iter::once(*callee)
             .chain(args.iter().copied())

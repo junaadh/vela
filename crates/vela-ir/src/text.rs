@@ -293,6 +293,15 @@ fn parse_op(mut parts: Parts<'_>) -> Result<Op, String> {
             reg(required(&mut parts)?)?,
         ),
         "has_prop" => Op::HasProp(reg(required(&mut parts)?)?, reg(required(&mut parts)?)?),
+        "iter_len" => Op::IterLen(reg(required(&mut parts)?)?),
+        "new_array" => return Ok(Op::NewArray(parts.map(reg).collect::<Result<_, _>>()?)),
+        "call_method" => {
+            return Ok(Op::CallMethod {
+                object: reg(required(&mut parts)?)?,
+                name: string(required(&mut parts)?)?,
+                args: parts.map(reg).collect::<Result<_, _>>()?,
+            });
+        }
         "typed_get" => Op::TypedGet(number(required(&mut parts)?)?, ty(required(&mut parts)?)?),
         "typed_set" => Op::TypedSet(number(required(&mut parts)?)?, reg(required(&mut parts)?)?),
         "local_declare" => Op::LocalDeclare(number(required(&mut parts)?)?),
@@ -512,6 +521,15 @@ fn write_op(out: &mut String, op: &Op) {
                     write!(out, "set_index %{} %{} %{}", object.0, key.0, value.0).unwrap()
                 }
                 Op::HasProp(key, object) => write!(out, "has_prop %{} %{}", key.0, object.0).unwrap(),
+                Op::IterLen(iterable) => write!(out, "iter_len %{}", iterable.0).unwrap(),
+                Op::NewArray(items) => {
+                    out.push_str("new_array");
+                    write_regs(out, items);
+                }
+                Op::CallMethod { object, name, args } => {
+                    write!(out, "call_method %{} {}", object.0, quote(name.iter().copied())).unwrap();
+                    write_regs(out, args);
+                }
                 Op::TypedGet(slot, ty) => {
                     write!(out, "typed_get {slot} {}", type_name(*ty)).unwrap()
                 }

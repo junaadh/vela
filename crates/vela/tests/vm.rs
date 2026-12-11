@@ -175,3 +175,28 @@ end
         Value::Number(41.0)
     );
 }
+
+#[test]
+fn array_ops_round_trip_through_the_text_format() {
+    let source = r#"
+vela-ir 2
+fn "arrays"
+  block ^0 %0 value
+    %1 = new_array %0 %0
+    %2 = call_method %1 "push" %0
+    %3 = iter_len %1
+    %4 = js_add %2 %3
+    return %4
+end
+"#;
+    let module = text::parse(source).unwrap();
+    assert_eq!(text::parse(&text::print(&module)).unwrap(), module);
+    let program = vela::Program::new(module).unwrap();
+    // push returns 3, then the length is 3
+    assert_eq!(
+        Rt::new()
+            .call(&program, "arrays", &[Value::Number(1.0)])
+            .unwrap(),
+        Value::Number(6.0)
+    );
+}

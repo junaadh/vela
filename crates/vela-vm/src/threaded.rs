@@ -7,7 +7,7 @@ use crate::{
     Exit, Host, Limits, Program, RunError, Vm,
     load::Insn,
     heap::ClosureRec,
-    value::{V, Val, units},
+    value::{V, Val},
     Frame,
 };
 
@@ -72,7 +72,9 @@ fn add_slow(cx: &mut Cx<'_>, a: Val, b: Val) -> Result<Val, RunError> {
     let heap = &mut cx.vm.heap;
     match (a.unpack(), b.unpack()) {
         // An object converts to a string first, so it concatenates too.
-        (V::Str(_) | V::Object(_), _) | (_, V::Str(_) | V::Object(_)) => heap.concat(pool, a, b),
+        (V::Str(_) | V::Object(_) | V::Array(_), _) | (_, V::Str(_) | V::Object(_) | V::Array(_)) => {
+            heap.concat(pool, a, b)
+        }
         _ => {
             let x = crate::value::to_number(pool, heap, a)?;
             let y = crate::value::to_number(pool, heap, b)?;
@@ -96,17 +98,7 @@ fn arith_slow(cx: &mut Cx<'_>, a: Val, b: Val, op: fn(f64, f64) -> f64) -> Resul
 /// unit, anything else is converted to numbers (NaN makes it false).
 #[inline(never)]
 fn less_slow(cx: &mut Cx<'_>, a: Val, b: Val) -> Result<bool, RunError> {
-    let pool = cx.program.pool();
-    let heap = &cx.vm.heap;
-    let (a, b) = (crate::value::primitive(a), crate::value::primitive(b));
-    match (a.unpack(), b.unpack()) {
-        (V::Str(a), V::Str(b)) => Ok(units(pool, heap, a) < units(pool, heap, b)),
-        _ => {
-            let x = crate::value::to_number(pool, heap, a)?;
-            let y = crate::value::to_number(pool, heap, b)?;
-            Ok(x < y)
-        }
-    }
+    crate::value::less(cx.program.pool(), &cx.vm.heap, a, b, false)
 }
 
 /// `<=`, `==` and `===` when the operands are not both numbers.
@@ -802,7 +794,7 @@ handler! {
             fail!(RunError::InvalidOperation("property site out of range"))
         };
         let (target, value) = (r!(s.obj), r!(src));
-        let ic = match cx.vm.heap.set(target, s.atom, value) {
+        let ic = match cx.vm.heap.set(cx.program.pool(), target, s.atom, value) {
             Ok(ic) => ic,
             Err(error) => fail!(error),
         };
@@ -822,16 +814,13 @@ handler! {
         decode!(Insn::GetIndex { dst, obj, key });
         check!(dst, obj, key);
         let pool = cx.program.pool();
-        let target = r!(obj);
-        let found = cx
-            .vm
-            .heap
-            .key(pool, r!(key))
-            .and_then(|atom| cx.vm.heap.get(pool, target, atom));
+        let found = cx.vm.heap.get_index(pool, r!(obj), r!(key));
         match found {
-            Ok((value, _)) => w!(dst, value),
+            Ok(value) => w!(dst, value),
             Err(error) => fail!(error),
         }
+        // A string's character is a new string.
+        safepoint!();
         next!(pc + 1)
     }
 }
@@ -843,11 +832,7 @@ handler! {
         check!(obj, key, src);
         let pool = cx.program.pool();
         let (target, value) = (r!(obj), r!(src));
-        let set = cx
-            .vm
-            .heap
-            .key(pool, r!(key))
-            .and_then(|atom| cx.vm.heap.set(target, atom, value));
+        let set = cx.vm.heap.set_index(pool, target, r!(key), value);
         if let Err(error) = set {
             fail!(error)
         }
@@ -867,12 +852,116 @@ handler! {
             .vm
             .heap
             .key(pool, r!(key))
-            .and_then(|atom| cx.vm.heap.has(target, atom));
+            .and_then(|atom| cx.vm.heap.has(pool, target, atom));
         match found {
             Ok(found) => w!(dst, Val::bool(found)),
             Err(error) => fail!(error),
         }
         next!(pc + 1)
+    }
+}
+
+handler! {
+    /// `iter.len` on anything but an array: a string's length, or the error.
+    #[inline(never)]
+    fn op_iter_len_slow(code, pc, cx) {
+        decode!(Insn::IterLen { dst, src });
+        check!(dst, src);
+        match cx.vm.heap.iter_len(cx.program.pool(), r!(src)) {
+            Ok(len) => w!(dst, Val::num(len)),
+            Err(error) => fail!(error),
+        }
+        next!(pc + 1)
+    }
+}
+
+handler! {
+    #[inline(never)]
+    fn op_new_array_slow(code, pc, cx) {
+        decode!(Insn::NewArray { dst, items });
+        check!(dst);
+        let ops = &cx.program.operands[..];
+        // `[len, slots...]`
+        let len = ops[items as usize] as usize;
+        let mut values = std::mem::take(&mut cx.vm.native_args);
+        values.clear();
+        for &slot in &ops[items as usize + 1..][..len] {
+            values.push(r!(slot));
+        }
+        let array = cx.vm.heap.new_array(values.iter().copied());
+        cx.vm.native_args = values;
+        match array {
+            Ok(array) => w!(dst, array),
+            Err(error) => fail!(error),
+        }
+        safepoint!();
+        next!(pc + 1)
+    }
+}
+
+handler! {
+    /// `call.method`: a built-in method of an array or a string, or else the property
+    /// called like `call.value`.
+    #[inline(never)]
+    fn op_call_method_slow(code, pc, cx) {
+        decode!(Insn::CallMethod { dst, args });
+        check!(dst);
+        let program = cx.program;
+        let pool = program.pool();
+        let ops = &program.operands[..];
+        // `[site, len, slots...]`
+        let site = ops[args as usize] as usize;
+        let args = args + 1;
+        let Some(&s) = cx.vm.sites.get(site) else {
+            fail!(RunError::InvalidOperation("property site out of range"))
+        };
+        let target = r!(s.obj);
+        let argc = ops[args as usize] as usize;
+        let mut values = std::mem::take(&mut cx.vm.native_args);
+        values.clear();
+        for &slot in &ops[args as usize + 1..][..argc] {
+            values.push(r!(slot));
+        }
+        let builtin = cx.vm.heap.call_builtin(pool, target, s.atom, &values);
+        cx.vm.native_args = values;
+        match builtin {
+            Err(error) => fail!(error),
+            Ok(Some(value)) => {
+                w!(dst, value);
+                safepoint!();
+                next!(pc + 1)
+            }
+            Ok(None) => {}
+        }
+        let callee = match cx.vm.heap.get(pool, target, s.atom) {
+            Ok((callee, ic)) => {
+                if let (Some(ic), Some(entry)) = (ic, cx.vm.sites.get_mut(site)) {
+                    entry.ic = ic;
+                }
+                callee
+            }
+            Err(error) => fail!(error),
+        };
+        let (func, captures) = match callee.unpack() {
+            V::Fn(func) => (func, None),
+            V::Closure(index) => match cx.vm.heap.closure(index) {
+                Some(rec) => (rec.func, Some(rec)),
+                None => fail!(RunError::InvalidOperation("closure out of range")),
+            },
+            _ => fail!(RunError::InvalidOperation("value is not a function")),
+        };
+        spend!();
+        let entered = cx.vm.enter(
+            cx.program, func, captures, args, cx.base, cx.top, pc + 1, dst.into(), &cx.limits,
+        );
+        let (base, top, entry) = match entered {
+            Ok(callee) => callee,
+            Err(error) => fail!(error),
+        };
+        cx.base = base;
+        cx.top = top;
+        refresh!();
+        next!(entry)
     }
 }
 
@@ -901,7 +990,15 @@ handlers! {
     GetProp { dst, site } => fn op_get_prop(code, pc, cx) {
         check!(dst);
         let Some(&s) = cx.vm.sites.get(site as usize) else { slow!(op_get_prop_slow) };
-        let Some(value) = cx.vm.heap.get_cached(r!(s.obj), s.ic) else { slow!(op_get_prop_slow) };
+        let target = r!(s.obj);
+        let value = match cx.vm.heap.get_cached(target, s.ic) {
+            Some(value) => value,
+            // `array.length`, which has no cache entry.
+            None => match cx.vm.heap.array_length(target, s.atom) {
+                Some(value) => value,
+                None => slow!(op_get_prop_slow),
+            },
+        };
         w!(dst, value);
         next!(pc + 1)
     }
@@ -917,14 +1014,21 @@ handlers! {
         next!(pc + 1)
     }
 
+    /// An array element in range: one load. Anything else converts the key.
     GetIndex { dst, obj, key } => fn op_get_index(code, pc, cx) {
-        let _ = (dst, obj, key);
-        slow!(op_get_index_slow)
+        check!(dst, obj, key);
+        let Some(value) = cx.vm.heap.element(r!(obj), r!(key)) else { slow!(op_get_index_slow) };
+        w!(dst, value);
+        next!(pc + 1)
     }
 
+    /// An array element in range, or one past the end with room: one store.
     SetIndex { obj, key, src } => fn op_set_index(code, pc, cx) {
-        let _ = (obj, key, src);
-        slow!(op_set_index_slow)
+        check!(obj, key, src);
+        if cx.vm.heap.set_element_fast(r!(obj), r!(key), r!(src)).is_none() {
+            slow!(op_set_index_slow)
+        }
+        next!(pc + 1)
     }
 
     HasProp { dst, key, obj } => fn op_has_prop(code, pc, cx) {
@@ -1448,5 +1552,24 @@ handlers! {
         refresh!();
         w!(caller.dst, value);
         next!(caller.ret_pc as usize)
+    }
+
+    IterLen { dst, src } => fn op_iter_len(code, pc, cx) {
+        check!(dst, src);
+        let Some(len) = cx.vm.heap.array_length(r!(src), crate::value::LENGTH) else {
+            slow!(op_iter_len_slow)
+        };
+        w!(dst, len);
+        next!(pc + 1)
+    }
+
+    NewArray { dst, items } => fn op_new_array(code, pc, cx) {
+        let _ = (dst, items);
+        slow!(op_new_array_slow)
+    }
+
+    CallMethod { dst, args } => fn op_call_method(code, pc, cx) {
+        let _ = (dst, args);
+        slow!(op_call_method_slow)
     }
 }

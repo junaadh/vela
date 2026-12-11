@@ -15,6 +15,7 @@ Measured 2026-12-12 with `cargo run --release -p vela-bench` (threaded interpret
 | `ts_calls_js` | 14.3 | 12.7 | 12.2 | 24.4 | 15.8 | 1 guard per iteration on a call result |
 | `str_build` | 11.0 | 5.6 | 5.1 | 71.3 | 8.7 | none: appends in place |
 | `objects` | 23.8 | 20.7 | 20.1 | 67.8 | 19.9 | inline-cached gets and sets; allocation |
+| `arrays` | 50.9 | 43.9 | 43.9 | 53.3 | 38.7 | `push` through the method-call slow path; generic `for...of` index |
 
 Two findings shape everything below:
 1. **Inference gives most of the speedup.** Annotations add 2–8% on top of it.
@@ -192,8 +193,14 @@ Measured against the 16-byte enum, best of 3 alternating runs: untyped and wrong
 - **Inline caches**: each named access site (`o.x`, `o.x = v`, `o["x"]`) has an entry `{structure, slot, next}` in a per-call copy of the program's site table. A get hits when the object's structure matches: one load. A set hits on the same test and either stores (an existing property) or stores and moves the object to the cached next structure (adding one, when there is room). The threaded hit paths have no stack frame. A miss runs the generic lookup and refills the cache.
 - `objects` workload (allocate `{x, y}`, one write, three reads per iteration), Apple Silicon, ns per iteration, best of 5: 23.76 untyped, 20.68 inferred, 20.11 annotated, against QuickJS 67.76 and node --jitless 19.9. About 3× faster than QuickJS, level with V8's interpreter.
 
+- **Arrays** (2026-12-12): a slab record `{start, len, capacity}` with elements in the same chunks as object slots, grown by doubling. They share the object tag, told apart by payload bit 47. A number key that is an array index skips interning entirely: the threaded `get.index`/`set.index` handlers load or store an element in range (or append one with room) with no stack frame, and `a.length` is answered in `get.prop` without a cache entry. Built-in methods run behind `call.method`, which the arrays and strings answer before any property lookup. `arrays` workload (push, `for...of`, index loop over 10^6 elements), ns per element, best of 3: 50.85 untyped, 43.92 annotated, against QuickJS 53.3 and node --jitless 38.74.
+
 **Do:**
-- **Computed keys** hash on every access. Arrays (step 4 of the memory plan) take integer keys off this path; a per-site cache of the last key would cover string keys in loops.
+- **Computed keys** with string values hash on every access. A per-site cache of the last key would cover string keys in loops.
+- **`for...of`** keeps its index in a hidden local as a generic value, so each iteration does a generic `<` and `+` (about 13 instructions of overhead). Typing the hidden index as a number would make it a typed counted loop.
+- **`push`** goes through `op_call_method_slow`, a framed handler. A per-site cache saying "array, push" would let a frameless handler append with room.
+- **Layout noise**: after this change, untyped `num_loop` measured about 20% slower in `vela-bench`, with byte-identical bytecode and hot handlers. A standalone harness running the same loop showed no difference. Code placement in the bench binary moves untyped numbers by this much, so treat single-workload swings under about 20% on the untyped columns as layout until a profile says otherwise.
+- **Element kinds** (V8's packed SMI/double/elements): not needed while every element is a `Val`, but a numbers-only array could skip the NaN-box checks.
 - **Dictionary mode**: an object used as a map (many computed keys) builds a long structure chain. Switch such an object to its own Swiss-style table past a threshold, as JSC and V8 do.
 - **Megamorphic sites** miss every time and do a full lookup. A global (structure, name)→slot cache behind the per-site caches (like `objc_msgSend`'s method cache) would cover them.
 - **Object literals** add properties one at a time through the caches. The site could cache the final structure and allocate with the right capacity directly.

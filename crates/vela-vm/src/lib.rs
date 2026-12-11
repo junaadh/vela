@@ -46,6 +46,8 @@ pub enum Value {
     Function,
     /// An object's own properties in order, copied out (or in) recursively.
     Object(Vec<(Box<[u16]>, Value)>),
+    /// An array's elements, copied out (or in) recursively.
+    Array(Vec<Value>),
 }
 
 impl From<&str> for Value {
@@ -83,6 +85,19 @@ impl Value {
             Self::Undefined => ascii("undefined"),
             Self::Null => ascii("null"),
             Self::Object(_) => ascii("[object Object]"),
+            Self::Array(items) => {
+                // Like `join`: `undefined` and `null` are empty.
+                let mut out = Vec::new();
+                for (i, item) in items.iter().enumerate() {
+                    if i > 0 {
+                        out.push(u16::from(b','));
+                    }
+                    if !matches!(item, Self::Undefined | Self::Null) {
+                        out.extend(item.to_utf16());
+                    }
+                }
+                out
+            }
             Self::Boolean(b) => ascii(if *b { "true" } else { "false" }),
         }
     }
@@ -99,6 +114,8 @@ pub enum ValueRef<'a> {
     Function,
     /// An object, opaque for now.
     Object,
+    /// An array, opaque for now.
+    Array,
 }
 
 /// Arguments passed to a host function. Borrowing avoids copying strings out of the VM.
@@ -127,6 +144,7 @@ impl<'a> Args<'a> {
             V::Str(s) => ValueRef::String(units(self.pool, self.heap, s)),
             V::Fn(_) | V::Closure(_) => ValueRef::Function,
             V::Object(_) => ValueRef::Object,
+            V::Array(_) => ValueRef::Array,
         })
     }
 }
@@ -313,6 +331,8 @@ pub struct Vm {
     heap: Heap,
     links: Vec<Option<u32>>,
     host_args: Vec<Val>,
+    /// A built-in method's arguments.
+    native_args: Vec<Val>,
     counting: bool,
     stats: Stats,
 }
@@ -450,9 +470,19 @@ impl Vm {
                     let value = self.import(program, value, depth + 1)?;
                     let name = self.heap.alloc_str(name)?;
                     let atom = self.heap.key(program.pool(), name)?;
-                    self.heap.set(object, atom, value)?;
+                    self.heap.set(program.pool(), object, atom, value)?;
                 }
                 object
+            }
+            Value::Array(items) => {
+                if depth > MAX_DEPTH {
+                    return Err(RunError::InvalidOperation("array nested too deeply"));
+                }
+                let mut values = Vec::with_capacity(items.len());
+                for item in items {
+                    values.push(self.import(program, item, depth + 1)?);
+                }
+                self.heap.new_array(values.into_iter())?
             }
             Value::Undefined => Val::UNDEFINED,
             Value::Null => Val::NULL,
@@ -480,6 +510,17 @@ impl Vm {
                     properties.push((name, self.export(program, value, depth + 1)?));
                 }
                 Value::Object(properties)
+            }
+            V::Array(index) => {
+                if depth > MAX_DEPTH {
+                    return Err(RunError::InvalidOperation("object nested too deeply or cyclic"));
+                }
+                let items = self.heap.elements(index).iter();
+                Value::Array(
+                    items
+                        .map(|&item| self.export(program, item, depth + 1))
+                        .collect::<Result<_, _>>()?,
+                )
             }
             V::Undefined | V::Uninit | V::Cell(_) => Value::Undefined,
             V::Null => Value::Null,
@@ -620,13 +661,10 @@ impl Vm {
         }
         macro_rules! less {
             ($a:expr, $b:expr) => {{
-                let (a, b) = (value::primitive(r!($a)), value::primitive(r!($b)));
-                match (a.unpack(), b.unpack()) {
-                    (V::Num(a), V::Num(b)) => a < b,
-                    (V::Str(a), V::Str(b)) => {
-                        units(pool, &self.heap, a) < units(pool, &self.heap, b)
-                    }
-                    _ => num!(a) < num!(b),
+                let (a, b) = (r!($a), r!($b));
+                match (a.as_num(), b.as_num()) {
+                    (Some(a), Some(b)) => a < b,
+                    _ => value::less(pool, &self.heap, a, b, false)?,
                 }
             }};
         }
@@ -682,7 +720,8 @@ impl Vm {
                     r!(dst) = match (a.unpack(), b.unpack()) {
                         (V::Num(x), V::Num(y)) => Val::num(x + y),
                         // An object converts to a string first, so it concatenates too.
-                        (V::Str(_) | V::Object(_), _) | (_, V::Str(_) | V::Object(_)) => {
+                        (V::Str(_) | V::Object(_) | V::Array(_), _)
+                        | (_, V::Str(_) | V::Object(_) | V::Array(_)) => {
                             self.heap.concat(pool, a, b)?
                         }
                         _ => Val::num(num!(a) + num!(b)),
@@ -979,20 +1018,76 @@ impl Vm {
                     let site = self.sites[index as usize];
                     let (target, value) = (r!(site.obj), r!(src));
                     if self.heap.set_cached(target, site.ic, value).is_none() {
-                        self.sites[index as usize].ic = self.heap.set(target, site.atom, value)?;
+                        self.sites[index as usize].ic =
+                            self.heap.set(pool, target, site.atom, value)?;
                     }
                 }
                 Insn::GetIndex { dst, obj, key } => {
-                    let atom = self.heap.key(pool, r!(key))?;
-                    r!(dst) = self.heap.get(pool, r!(obj), atom)?.0;
+                    r!(dst) = self.heap.get_index(pool, r!(obj), r!(key))?;
                 }
                 Insn::SetIndex { obj, key, src } => {
-                    let atom = self.heap.key(pool, r!(key))?;
-                    self.heap.set(r!(obj), atom, r!(src))?;
+                    self.heap.set_index(pool, r!(obj), r!(key), r!(src))?;
                 }
                 Insn::HasProp { dst, key, obj } => {
                     let atom = self.heap.key(pool, r!(key))?;
-                    r!(dst) = Val::bool(self.heap.has(r!(obj), atom)?);
+                    r!(dst) = Val::bool(self.heap.has(pool, r!(obj), atom)?);
+                }
+                Insn::NewArray { dst, items } => {
+                    // `[len, slots...]`
+                    let len = ops[items as usize] as usize;
+                    let slots = &ops[items as usize + 1..items as usize + 1 + len];
+                    let regs = &self.regs;
+                    r!(dst) = self
+                        .heap
+                        .new_array(slots.iter().map(|&slot| regs[base + slot as usize]))?;
+                }
+                Insn::IterLen { dst, src } => {
+                    r!(dst) = Val::num(self.heap.iter_len(pool, r!(src))?);
+                }
+                Insn::CallMethod { dst, args } => {
+                    // `[site, len, slots...]`
+                    let index = ops[args as usize] as usize;
+                    let args = args + 1;
+                    let site = self.sites[index];
+                    let target = r!(site.obj);
+                    let argc = ops[args as usize] as usize;
+                    self.native_args.clear();
+                    for &slot in &ops[args as usize + 1..args as usize + 1 + argc] {
+                        self.native_args.push(self.regs[base + slot as usize]);
+                    }
+                    let builtin =
+                        self.heap
+                            .call_builtin(pool, target, site.atom, &self.native_args)?;
+                    if let Some(value) = builtin {
+                        r!(dst) = value;
+                    } else {
+                        let callee = match self.heap.get_cached(target, site.ic) {
+                            Some(value) => value,
+                            None => {
+                                let (value, ic) = self.heap.get(pool, target, site.atom)?;
+                                if let Some(ic) = ic {
+                                    self.sites[index].ic = ic;
+                                }
+                                value
+                            }
+                        };
+                        tick!();
+                        count!(calls);
+                        let (func, captures) = match callee.unpack() {
+                            V::Fn(func) => (func, None),
+                            V::Closure(index) => {
+                                let rec = self
+                                    .heap
+                                    .closure(index)
+                                    .ok_or(RunError::InvalidOperation("closure out of range"))?;
+                                (rec.func, Some(rec))
+                            }
+                            _ => return Err(RunError::InvalidOperation("value is not a function")),
+                        };
+                        (base, top, pc) = self.enter(
+                            program, func, captures, args, base, top, pc, dst.into(), &limits,
+                        )?;
+                    }
                 }
                 Insn::Jump { target } => jump!(target as usize),
                 Insn::JumpIfNotLess { a, b, target: offset } => {
