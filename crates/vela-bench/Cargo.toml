@@ -16,6 +16,15 @@ rquickjs = "0.15"
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
 libc = "0.2"
 
+# Only the Criterion bench runs under `cargo bench`: libtest's harness would reject
+# Criterion's flags (`--save-baseline`, `--baseline`).
+[lib]
+bench = false
+
+[[bin]]
+name = "vela-bench"
+bench = false
+
 [[example]]
 name = "host_app"
 test = true
