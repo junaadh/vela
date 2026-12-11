@@ -282,6 +282,12 @@ impl Compiler {
             declare(ident, true, true)?;
         }
         for statement in &statements {
+            if let ast::Stmt::Decl(ast::Decl::Class(class)) = statement
+                && !class.declare
+            {
+                declare(&class.ident, false, false)?;
+                continue;
+            }
             let ast::Stmt::Decl(ast::Decl::Var(declaration)) = statement else {
                 continue;
             };
@@ -323,6 +329,7 @@ impl Compiler {
                 &context,
                 None,
                 &params,
+                uses_this(&params, &body.stmts),
                 &|builder| builder.statements(&body.stmts),
             )?);
         }
@@ -332,6 +339,7 @@ impl Compiler {
             &context,
             None,
             &[],
+            false,
             &|builder| builder.statements(statements.iter().copied()),
         )?);
         self.initializers.push(init);
@@ -376,6 +384,28 @@ struct Context<'a> {
     symbols: &'a HashMap<String, Callee>,
     globals: &'a Globals,
     options: Options,
+}
+
+/// A property name in a literal or class body.
+enum Key {
+    Name(Vec<u16>),
+    /// Computed or numeric: the VM converts the value.
+    Value(Reg),
+}
+
+/// Whether a function body uses its own `this` (or `super`), directly or through
+/// arrows. When the scan gives up, assume it does.
+fn uses_this(params: &[&ast::Pat], statements: &[ast::Stmt]) -> bool {
+    Mentions::of(|names| {
+        names.params(params.iter().copied())?;
+        names.stmts(statements)
+    })
+    .is_none_or(|names| names.contains("this"))
+}
+
+/// A string's UTF-16 code units.
+fn units(text: &str) -> Vec<u16> {
+    text.encode_utf16().collect()
 }
 
 /// Where an assignment or update writes.
@@ -547,6 +577,9 @@ struct Builder<'a> {
     /// Slots never typed although nothing captures them: a typed slot has no TDZ check,
     /// which is only sound when every use runs after the initializer.
     generic_slots: HashSet<u32>,
+    /// In a class constructor: the instance fields, initialized at entry, or after each
+    /// `super()` in a derived class.
+    class_fields: Vec<ast::ClassProp>,
 }
 
 #[derive(Clone)]
@@ -580,6 +613,7 @@ fn compile_function<'a>(
     context: &'a Context<'a>,
     inherited: Option<&[(String, Binding)]>,
     params: &[&ast::Pat],
+    binds_this: bool,
     body: Body<'_, 'a>,
 ) -> Result<Vec<Function>> {
     let typed = context.options.use_type_evidence;
@@ -591,6 +625,7 @@ fn compile_function<'a>(
         0,
     );
     generic.inherit(inherited);
+    generic.bind_this(binds_this);
     generic.parameters(params)?;
     body(&mut generic)?;
     generic.seal_end();
@@ -613,6 +648,7 @@ fn compile_function<'a>(
     );
     fast.compile_children = false;
     fast.inherit(inherited);
+    fast.bind_this(binds_this);
     fast.parameters(params)?;
     body(&mut fast)?;
     fast.seal_end();
@@ -622,6 +658,7 @@ fn compile_function<'a>(
         plain.compile_children = false;
         plain.children = std::mem::take(&mut generic.children);
         plain.inherit(inherited);
+        plain.bind_this(binds_this);
         plain.parameters(params)?;
         body(&mut plain)?;
         plain.seal_end();
@@ -728,6 +765,7 @@ impl<'a> Builder<'a> {
             tries: vec![],
             generic_slots: HashSet::new(),
             vars_hoisted: false,
+            class_fields: Vec::new(),
         }
     }
 
@@ -1194,6 +1232,11 @@ impl<'a> Builder<'a> {
                 ast::Stmt::Decl(ast::Decl::Fn(declaration)) => {
                     self.declare(&declaration.ident, None, true)?;
                 }
+                ast::Stmt::Decl(ast::Decl::Class(declaration))
+                    if !declaration.declare && !self.module_scope() =>
+                {
+                    self.declare(&declaration.ident, None, false)?;
+                }
                 _ => {}
             }
         }
@@ -1276,7 +1319,10 @@ impl<'a> Builder<'a> {
             .map(|parameter| &parameter.pat)
             .collect();
         let mentions = Mentions::of(|names| names.function(function));
-        self.closure(&params, mentions, &|child| child.statements(&body.stmts))
+        let binds_this = uses_this(&params, &body.stmts);
+        self.closure(&params, mentions, binds_this, &|child| {
+            child.statements(&body.stmts)
+        })
     }
 
     /// A closure captures the enclosing bindings its body mentions, or all of them when
@@ -1285,6 +1331,7 @@ impl<'a> Builder<'a> {
         &mut self,
         params: &[&ast::Pat],
         mentions: Option<HashSet<String>>,
+        binds_this: bool,
         body: Body<'_, 'a>,
     ) -> Result<ExprValue> {
         let index = self.next_closure;
@@ -1294,6 +1341,10 @@ impl<'a> Builder<'a> {
         let mut captures = Vec::new();
         for scope in &self.scopes {
             for (symbol, binding) in scope {
+                // A function with its own `this` never sees the enclosing one.
+                if binds_this && symbol == "this" {
+                    continue;
+                }
                 if mentions.as_ref().is_none_or(|names| names.contains(symbol)) {
                     inherited.push((symbol.clone(), *binding));
                     captures.push(binding.slot);
@@ -1305,8 +1356,14 @@ impl<'a> Builder<'a> {
             && self.compile_children
         {
             self.captured.extend(&captures);
-            let functions =
-                compile_function(name.clone(), self.context, Some(&inherited), params, body)?;
+            let functions = compile_function(
+                name.clone(),
+                self.context,
+                Some(&inherited),
+                params,
+                binds_this,
+                body,
+            )?;
             self.children.extend(functions);
         }
         Ok(self.value(
@@ -1365,6 +1422,10 @@ impl<'a> Builder<'a> {
                 }
             }
             ast::Stmt::Decl(ast::Decl::Fn(_)) => {}
+            ast::Stmt::Decl(ast::Decl::Class(declaration)) if !declaration.declare => {
+                let class = self.class(&declaration.class)?;
+                self.store(declaration.ident.sym.as_str(), class, true);
+            }
             ast::Stmt::Expr(expression) => {
                 let value = self.expr(&expression.expr)?;
                 // Only top-level, straight-line expression statements define the CLI result.
@@ -2069,6 +2130,7 @@ impl<'a> Builder<'a> {
             RShift => (Op::JsNumeric(NumericOp::Shr, a, b), Type::Number),
             ZeroFillRShift => (Op::JsNumeric(NumericOp::UShr, a, b), Type::Number),
             In => (Op::HasProp(a, b), Type::Boolean),
+            InstanceOf => (Op::InstanceOf(a, b), Type::Boolean),
             _ => return Err(self.error(node, "unsupported binary operator")),
         })
     }
@@ -2364,6 +2426,308 @@ impl<'a> Builder<'a> {
         Ok(regs)
     }
 
+    /// A property name as written: a name, or a value the VM converts (numbers, computed).
+    fn key(&mut self, key: &ast::PropName) -> Result<Key> {
+        Ok(match key {
+            ast::PropName::Ident(name) => Key::Name(name.sym.encode_utf16().collect()),
+            ast::PropName::Str(name) => {
+                Key::Name(name.value.as_wtf8().to_ill_formed_utf16().collect())
+            }
+            ast::PropName::Num(n) => Key::Value(self.emit(Op::ConstNumber(n.value))),
+            ast::PropName::Computed(computed) => Key::Value(self.expr(&computed.expr)?.reg),
+            key => return Err(self.error(key, "unsupported property name")),
+        })
+    }
+
+    /// `object[key] = value`, for literals and classes.
+    fn define(&mut self, object: Reg, key: Key, value: Reg) {
+        match key {
+            Key::Name(name) => self.emit(Op::SetProp(object, name, value)),
+            Key::Value(key) => self.emit(Op::SetIndex(object, key, value)),
+        };
+    }
+
+    /// The function's own `this`, read as its first instruction: the receiver is only
+    /// there until the function makes a call.
+    fn bind_this(&mut self, binds: bool) {
+        if !binds {
+            return;
+        }
+        let value = self.emit(Op::This);
+        let slot = self.hidden_binding("this");
+        self.emit(Op::LocalInit(slot, value));
+    }
+
+    /// A binding user code cannot name (`this`, `%parent`), in the innermost scope. It may
+    /// shadow an outer one: lookups take the innermost.
+    fn hidden_binding(&mut self, name: &str) -> u32 {
+        let slot = self.locals;
+        self.locals += 1;
+        self.scopes.last_mut().unwrap().insert(
+            name.into(),
+            Binding {
+                slot,
+                mutable: false,
+                annotation: None,
+                typed: None,
+                global: false,
+            },
+        );
+        self.emit(Op::LocalDeclare(slot));
+        slot
+    }
+
+    /// `this`: the enclosing function's, through arrows; `undefined` at the top level.
+    fn this_value(&mut self) -> Reg {
+        match self.binding("this") {
+            Some(binding) => self.emit(Op::LocalGet(binding.slot)),
+            None => self.emit(Op::Undefined),
+        }
+    }
+
+    /// The parent class, in a derived class's constructor and methods.
+    fn parent_class(&mut self, node: &impl Spanned) -> Result<Reg> {
+        match self.binding("%parent") {
+            Some(binding) => Ok(self.emit(Op::LocalGet(binding.slot))),
+            None => Err(self.error(node, "super outside a derived class")),
+        }
+    }
+
+    /// `super.name`: the parent prototype's property (instance methods and constructors).
+    fn super_get(&mut self, member: &ast::SuperPropExpr) -> Result<Reg> {
+        let parent = self.parent_class(member)?;
+        let prototype = self.emit(Op::GetProp(parent, units("prototype")));
+        Ok(match &member.prop {
+            ast::SuperProp::Ident(name) => {
+                self.emit(Op::GetProp(prototype, name.sym.encode_utf16().collect()))
+            }
+            ast::SuperProp::Computed(computed) => {
+                let key = self.expr(&computed.expr)?.reg;
+                self.emit(Op::GetIndex(prototype, key))
+            }
+        })
+    }
+
+    /// `super(args)`: runs the parent constructor on this object, then this class's
+    /// fields. Its value is `this`.
+    fn super_call(&mut self, call: &ast::CallExpr) -> Result<ExprValue> {
+        let parent = self.parent_class(call)?;
+        let this = self.this_value();
+        let args = self.arguments(&call.args)?;
+        self.emit(Op::CallThis {
+            callee: parent,
+            this,
+            args,
+        });
+        self.after_super()?;
+        Ok(ExprValue {
+            reg: this,
+            ty: Type::Value,
+        })
+    }
+
+    fn after_super(&mut self) -> Result<()> {
+        let fields = self.class_fields.clone();
+        self.init_fields(&fields)
+    }
+
+    /// `this.name = value` for each instance field, in order.
+    fn init_fields(&mut self, fields: &[ast::ClassProp]) -> Result<()> {
+        for field in fields {
+            let key = self.key(&field.key)?;
+            let value = match &field.value {
+                Some(value) => self.expr(value)?.reg,
+                None => self.emit(Op::Undefined),
+            };
+            let this = self.this_value();
+            self.define(this, key, value);
+        }
+        Ok(())
+    }
+
+    /// A class declaration or expression. The class is an object holding its constructor;
+    /// methods live on `prototype`, static members on the class itself.
+    fn class(&mut self, class: &ast::Class) -> Result<ExprValue> {
+        if !class.decorators.is_empty() {
+            return Err(self.error(&class.decorators[0], "decorators are unsupported"));
+        }
+        self.scopes.push(Scope::new());
+        let result = self.class_body(class);
+        self.scopes.pop();
+        result
+    }
+
+    fn class_body(&mut self, class: &ast::Class) -> Result<ExprValue> {
+        let derived = class.super_class.is_some();
+        let prototype = match &class.super_class {
+            Some(parent) => {
+                let parent = self.expr(parent)?.reg;
+                let slot = self.hidden_binding("%parent");
+                self.emit(Op::LocalInit(slot, parent));
+                let inherited = self.emit(Op::GetProp(parent, units("prototype")));
+                self.emit(Op::NewObjectProto(inherited))
+            }
+            None => self.emit(Op::NewObject),
+        };
+        let mut constructor = None;
+        let mut fields = Vec::new();
+        for member in &class.body {
+            match member {
+                ast::ClassMember::Constructor(ctor) => constructor = Some(ctor),
+                ast::ClassMember::ClassProp(field) if field.declare || field.is_abstract => {}
+                ast::ClassMember::ClassProp(field) => {
+                    if let ast::PropName::Computed(key) = &field.key {
+                        return Err(self.error(key, "computed field names are unsupported"));
+                    }
+                    if !field.is_static {
+                        fields.push(field.clone());
+                    }
+                }
+                ast::ClassMember::Method(method) => {
+                    if method.kind != ast::MethodKind::Method {
+                        return Err(self.error(method, "getters and setters are unsupported"));
+                    }
+                }
+                ast::ClassMember::Empty(_) | ast::ClassMember::TsIndexSignature(_) => {}
+                other => return Err(self.error(other, "unsupported class member")),
+            }
+        }
+        let ctor = self.class_constructor(constructor, &fields, derived)?;
+        let class_value = self.value(Op::MakeClass(ctor.reg), Type::Value);
+        let cls = class_value.reg;
+        self.emit(Op::SetProp(cls, units("prototype"), prototype));
+        self.emit(Op::SetProp(prototype, units("constructor"), cls));
+        for member in &class.body {
+            match member {
+                ast::ClassMember::Method(method) if !method.is_abstract => {
+                    let function = &method.function;
+                    if method.is_static
+                        && Mentions::of(|names| names.function(function))
+                            .is_some_and(|names| names.contains("%parent"))
+                    {
+                        return Err(self.error(method, "super in static methods is unsupported"));
+                    }
+                    let key = self.key(&method.key)?;
+                    let closure = self.method(function)?;
+                    let target = if method.is_static { cls } else { prototype };
+                    self.define(target, key, closure.reg);
+                }
+                ast::ClassMember::ClassProp(field)
+                    if field.is_static && !field.declare && !field.is_abstract =>
+                {
+                    let key = self.key(&field.key)?;
+                    let value = match &field.value {
+                        Some(value) => self.expr(value)?.reg,
+                        None => self.emit(Op::Undefined),
+                    };
+                    self.define(cls, key, value);
+                }
+                _ => {}
+            }
+        }
+        Ok(class_value)
+    }
+
+    /// A method: a function with its own `this`.
+    fn method(&mut self, function: &ast::Function) -> Result<ExprValue> {
+        let body = function
+            .body
+            .as_ref()
+            .ok_or_else(|| self.error(function, "method requires a body"))?;
+        if function.is_async || function.is_generator {
+            return Err(self.error(function, "only ordinary synchronous methods are supported"));
+        }
+        let params: Vec<_> = function.params.iter().map(|parameter| &parameter.pat).collect();
+        let mentions = Mentions::of(|names| names.function(function));
+        self.closure(&params, mentions, true, &|child| child.statements(&body.stmts))
+    }
+
+    /// The constructor, written or default. A derived class's default constructor passes
+    /// its arguments to the parent's: up to `FORWARDED` of them.
+    fn class_constructor(
+        &mut self,
+        ctor: Option<&ast::Constructor>,
+        fields: &[ast::ClassProp],
+        derived: bool,
+    ) -> Result<ExprValue> {
+        const FORWARDED: usize = 8;
+        let Some(ctor) = ctor else {
+            let names: Vec<String> = (0..FORWARDED).map(|i| format!("%arg{i}")).collect();
+            let params: Vec<ast::Pat> = if derived {
+                names
+                    .iter()
+                    .map(|name| {
+                        ast::Pat::Ident(ast::BindingIdent::from(ast::Ident::new_no_ctxt(
+                            name.as_str().into(),
+                            swc_common::DUMMY_SP,
+                        )))
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let params: Vec<&ast::Pat> = params.iter().collect();
+            let mentions = Mentions::of(|names| {
+                if derived {
+                    names.mention("%parent");
+                }
+                names.class_fields(fields)
+            });
+            return self.closure(&params, mentions, true, &|child| {
+                child.class_fields = fields.to_vec();
+                if !derived {
+                    return child.init_fields(fields);
+                }
+                let parent = child
+                    .binding("%parent")
+                    .expect("a derived class binds its parent");
+                let parent = child.emit(Op::LocalGet(parent.slot));
+                let this = child.this_value();
+                let args = names
+                    .iter()
+                    .map(|name| {
+                        let slot = child.binding(name).expect("parameter").slot;
+                        child.emit(Op::LocalGet(slot))
+                    })
+                    .collect();
+                child.emit(Op::CallThis {
+                    callee: parent,
+                    this,
+                    args,
+                });
+                child.after_super()
+            });
+        };
+        let body = ctor
+            .body
+            .as_ref()
+            .ok_or_else(|| self.error(ctor, "constructor requires a body"))?;
+        let mut params = Vec::new();
+        for param in &ctor.params {
+            match param {
+                ast::ParamOrTsParamProp::Param(param) => params.push(&param.pat),
+                ast::ParamOrTsParamProp::TsParamProp(param) => {
+                    return Err(self.error(param, "parameter properties are unsupported"));
+                }
+            }
+        }
+        let mentions = Mentions::of(|names| {
+            names.class_fields(fields)?;
+            names.closure(|names| {
+                names.functions += 1;
+                names.params(params.iter().copied())?;
+                names.stmts(&body.stmts)
+            })
+        });
+        self.closure(&params, mentions, true, &|child| {
+            child.class_fields = fields.to_vec();
+            if !derived {
+                child.init_fields(fields)?;
+            }
+            child.statements(&body.stmts)
+        })
+    }
+
     /// `[a, b]`: elements in order. Holes and spread are unsupported.
     fn array_literal(&mut self, literal: &ast::ArrayLit) -> Result<ExprValue> {
         let mut items = Vec::with_capacity(literal.elems.len());
@@ -2465,10 +2829,15 @@ impl<'a> Builder<'a> {
                         }
                     }
                 }
+                ast::Prop::Method(method) => {
+                    let key = self.key(&method.key)?;
+                    let closure = self.function_expr(&method.function)?;
+                    self.define(object.reg, key, closure.reg);
+                }
                 other => {
                     return Err(self.error(
                         other,
-                        "methods, getters and setters in object literals are unsupported",
+                        "getters and setters in object literals are unsupported",
                     ));
                 }
             }
@@ -2541,7 +2910,7 @@ impl<'a> Builder<'a> {
                         ast::ArrowFunctionBody::Expr(expression) => names.expr(expression),
                     }
                 });
-                return self.closure(&params, mentions, &|child| {
+                return self.closure(&params, mentions, false, &|child| {
                     match &*arrow.body {
                         ast::ArrowFunctionBody::FunctionBody(block) => {
                             child.statements(&block.stmts)?
@@ -2580,15 +2949,59 @@ impl<'a> Builder<'a> {
             }
             ast::Expr::Object(literal) => return self.object_literal(literal),
             ast::Expr::Array(literal) => return self.array_literal(literal),
+            ast::Expr::This(_) => {
+                let this = self.this_value();
+                return Ok(ExprValue {
+                    reg: this,
+                    ty: Type::Value,
+                });
+            }
+            ast::Expr::SuperProp(member) => {
+                let value = self.super_get(member)?;
+                return Ok(ExprValue {
+                    reg: value,
+                    ty: Type::Value,
+                });
+            }
+            ast::Expr::Class(class) => return self.class(&class.class),
+            ast::Expr::New(new) => {
+                let callee = self.expr(&new.callee)?.reg;
+                let args = match &new.args {
+                    Some(args) => self.arguments(args)?,
+                    None => Vec::new(),
+                };
+                let prototype = self.emit(Op::GetProp(callee, units("prototype")));
+                let object = self.emit(Op::NewObjectProto(prototype));
+                let result = self.emit(Op::CallThis {
+                    callee,
+                    this: object,
+                    args,
+                });
+                (Op::ConstructResult(result, object), Type::Value)
+            }
             ast::Expr::Member(member) => {
                 let place = self.member_place(member)?;
                 return self.load(&place);
             }
             ast::Expr::Assign(assignment) => return self.compound_assignment(assignment),
             ast::Expr::Call(call) => {
+                if let ast::Callee::Super(_) = &call.callee {
+                    return self.super_call(call);
+                }
                 let ast::Callee::Expr(callee) = &call.callee else {
                     return Err(self.error(call, "unsupported call target"));
                 };
+                if let ast::Expr::SuperProp(member) = &**callee {
+                    let method = self.super_get(member)?;
+                    let this = self.this_value();
+                    let args = self.arguments(&call.args)?;
+                    let op = Op::CallThis {
+                        callee: method,
+                        this,
+                        args,
+                    };
+                    return Ok(self.value(op, Type::Value));
+                }
                 // `object.name(...)`: a method call, which arrays and strings answer
                 // themselves.
                 if let ast::Expr::Member(member) = &**callee
@@ -2641,6 +3054,8 @@ struct Mentions {
     depth: u32,
     /// The names mentioned inside nested closures.
     in_closures: HashSet<String>,
+    /// How many non-arrow functions the scan is inside: `this` there is their own.
+    functions: u32,
 }
 
 impl Mentions {
@@ -2727,6 +3142,12 @@ impl Mentions {
                     };
                     match &**property {
                         ast::Prop::Shorthand(name) => self.mention(&name.sym),
+                        ast::Prop::Method(method) => {
+                            if let ast::PropName::Computed(computed) = &method.key {
+                                self.expr(&computed.expr)?;
+                            }
+                            self.function(&method.function)?;
+                        }
                         ast::Prop::KeyValue(property) => {
                             if let ast::PropName::Computed(computed) = &property.key {
                                 self.expr(&computed.expr)?;
@@ -2749,11 +3170,25 @@ impl Mentions {
                 self.expr(&conditional.alt)?;
             }
             ast::Expr::Call(call) => {
-                let ast::Callee::Expr(callee) = &call.callee else {
-                    return None;
-                };
-                self.expr(callee)?;
+                match &call.callee {
+                    ast::Callee::Expr(callee) => self.expr(callee)?,
+                    ast::Callee::Super(_) => self.super_use(),
+                    ast::Callee::Import(_) => return None,
+                }
                 for arg in &call.args {
+                    self.expr(&arg.expr)?;
+                }
+            }
+            ast::Expr::This(_) => self.this(),
+            ast::Expr::SuperProp(member) => {
+                self.super_use();
+                if let ast::SuperProp::Computed(computed) = &member.prop {
+                    self.expr(&computed.expr)?;
+                }
+            }
+            ast::Expr::New(new) => {
+                self.expr(&new.callee)?;
+                for arg in new.args.iter().flatten() {
                     self.expr(&arg.expr)?;
                 }
             }
@@ -2786,8 +3221,38 @@ impl Mentions {
     fn function(&mut self, function: &ast::Function) -> Option<()> {
         let body = function.body.as_ref()?;
         self.closure(|names| {
-            names.params(function.params.iter().map(|parameter| &parameter.pat))?;
-            names.stmts(&body.stmts)
+            names.functions += 1;
+            let result = names
+                .params(function.params.iter().map(|parameter| &parameter.pat))
+                .and_then(|()| names.stmts(&body.stmts));
+            names.functions -= 1;
+            result
+        })
+    }
+
+    /// `this`, when it is the scanned code's own (seen through arrows).
+    fn this(&mut self) {
+        if self.functions == 0 {
+            self.mention("this");
+        }
+    }
+
+    /// `super`: the parent class, and `this`.
+    fn super_use(&mut self) {
+        self.mention("%parent");
+        self.this();
+    }
+
+    /// A class's instance field initializers, which run in its constructor.
+    fn class_fields(&mut self, fields: &[ast::ClassProp]) -> Option<()> {
+        self.closure(|names| {
+            names.functions += 1;
+            let result = fields
+                .iter()
+                .filter_map(|field| field.value.as_deref())
+                .try_for_each(|value| names.expr(value));
+            names.functions -= 1;
+            result
         })
     }
 

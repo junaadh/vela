@@ -6,15 +6,20 @@
 //! same properties in the same order share a structure, so an inline cache that saw one
 //! structure knows the slot of a name for all of them.
 //!
+//! A structure also fixes the object's prototype (as in JSC): each prototype has its own
+//! empty root structure, so a cache that checks the structure knows the prototype too.
+//!
 //! A small structure finds a name by walking its chain to the root. A larger one builds
 //! a table, which moves to the child when a property is added (as in JSC), so filling an
 //! object one property at a time stays O(1) per property.
 
 use std::collections::HashMap;
 
-/// The empty structure.
+/// The empty structure with no prototype.
 pub(crate) const ROOT: u32 = 0;
 const NONE: u32 = u32::MAX;
+/// No prototype: an object index no object has.
+pub(crate) const NO_PROTO: u32 = u32::MAX;
 /// Up to this many properties a lookup walks the chain instead of building a table.
 const WALK: u32 = 8;
 
@@ -23,17 +28,20 @@ struct Shape {
     /// The property this structure added: the one in slot `len - 1`.
     atom: u32,
     len: u32,
+    /// The prototype object of every object with this structure, or `NO_PROTO`.
+    proto: u32,
     transitions: HashMap<u32, u32>,
     /// Name to slot, built on demand for structures with more than `WALK` properties.
     table: Option<HashMap<u32, u32>>,
 }
 
 impl Shape {
-    fn root() -> Shape {
+    fn root(proto: u32) -> Shape {
         Shape {
             parent: NONE,
             atom: NONE,
             len: 0,
+            proto,
             transitions: HashMap::new(),
             table: None,
         }
@@ -42,12 +50,15 @@ impl Shape {
 
 pub(crate) struct Shapes {
     shapes: Vec<Shape>,
+    /// The empty structure of each prototype.
+    roots: HashMap<u32, u32>,
 }
 
 impl Default for Shapes {
     fn default() -> Self {
         Shapes {
-            shapes: vec![Shape::root()],
+            shapes: vec![Shape::root(NO_PROTO)],
+            roots: HashMap::new(),
         }
     }
 }
@@ -55,7 +66,33 @@ impl Default for Shapes {
 impl Shapes {
     pub(crate) fn reset(&mut self) {
         self.shapes.clear();
-        self.shapes.push(Shape::root());
+        self.shapes.push(Shape::root(NO_PROTO));
+        self.roots.clear();
+    }
+
+    /// The empty structure of objects whose prototype is object `proto`.
+    pub(crate) fn root(&mut self, proto: u32) -> u32 {
+        if proto == NO_PROTO {
+            return ROOT;
+        }
+        let next = self.shapes.len() as u32;
+        let shapes = &mut self.shapes;
+        *self.roots.entry(proto).or_insert_with(|| {
+            shapes.push(Shape::root(proto));
+            next
+        })
+    }
+
+    /// The prototype of objects with structure `shape`.
+    #[inline(always)]
+    pub(crate) fn proto(&self, shape: u32) -> u32 {
+        self.shapes.get(shape as usize).map_or(NO_PROTO, |s| s.proto)
+    }
+
+    /// Every object some structure uses as a prototype. Structures are not collected, so
+    /// these stay alive.
+    pub(crate) fn protos(&self) -> impl Iterator<Item = u32> + '_ {
+        self.roots.keys().copied()
     }
 
     /// How many structures exist: they are not collected, only reset with the heap.
@@ -74,7 +111,7 @@ impl Shapes {
         let len = self.shapes.get(shape as usize)?.len;
         if len <= WALK {
             let mut id = shape;
-            while id != ROOT {
+            while self.shapes[id as usize].len > 0 {
                 let s = &self.shapes[id as usize];
                 if s.atom == atom {
                     return Some(s.len - 1);
@@ -96,7 +133,7 @@ impl Shapes {
     fn build(&self, shape: u32) -> HashMap<u32, u32> {
         let mut table = HashMap::with_capacity(self.shapes[shape as usize].len as usize);
         let mut id = shape;
-        while id != ROOT {
+        while self.shapes[id as usize].len > 0 {
             let s = &self.shapes[id as usize];
             table.insert(s.atom, s.len - 1);
             id = s.parent;
@@ -110,6 +147,7 @@ impl Shapes {
             return child;
         }
         let len = self.shapes[shape as usize].len + 1;
+        let proto = self.shapes[shape as usize].proto;
         let table = self.shapes[shape as usize].table.take().map(|mut table| {
             table.insert(atom, len - 1);
             table
@@ -119,6 +157,7 @@ impl Shapes {
             parent: shape,
             atom,
             len,
+            proto,
             transitions: HashMap::new(),
             table,
         });
@@ -130,7 +169,7 @@ impl Shapes {
     pub(crate) fn names(&self, shape: u32) -> Vec<u32> {
         let mut names = Vec::new();
         let mut id = shape;
-        while id != ROOT && (id as usize) < self.shapes.len() {
+        while (id as usize) < self.shapes.len() && self.shapes[id as usize].len > 0 {
             let s = &self.shapes[id as usize];
             names.push(s.atom);
             id = s.parent;

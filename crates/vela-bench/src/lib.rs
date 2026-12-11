@@ -5,6 +5,9 @@
 use std::path::{Path, PathBuf};
 use vela::{Limits, Options, Program, Rt, Value};
 
+mod strip;
+pub use strip::strip_types;
+
 pub struct Workload {
     pub name: &'static str,
     /// Iterations (or calls) the entry call performs, used to normalize times and counters.
@@ -77,6 +80,14 @@ pub const WORKLOADS: &[Workload] = &[
         wrong: &[("run(n: number)", "run(n: string)")],
     },
     Workload {
+        name: "classes",
+        count: 1_000_000,
+        main: include_str!("../workloads/classes.ts"),
+        deps: &[],
+        call: "run(1000000)",
+        wrong: &[("run(n: number)", "run(n: string)")],
+    },
+    Workload {
         name: "str_build",
         count: 10_000,
         main: include_str!("../workloads/str_build.ts"),
@@ -136,7 +147,7 @@ pub fn compile(rt: &Rt, workload: &Workload, config: Config, dir: &Path) -> Resu
 /// Writes the workload's files for `config` and returns the main file's path.
 pub fn write_files(workload: &Workload, config: Config, dir: &Path) -> Result<PathBuf, Error> {
     let mut main = if config == Config::Inferred {
-        strip_annotations(workload.main)
+        strip_types(workload.main)?
     } else {
         workload.main.to_owned()
     };
@@ -172,6 +183,7 @@ pub fn plain_script(workload: &Workload) -> String {
 }
 
 fn strip(source: &str) -> String {
+    let source = strip_types(source).expect("the workloads are valid TypeScript");
     let mut out = String::new();
     for line in source.lines() {
         if line.trim_start().starts_with("import ") {
@@ -181,15 +193,7 @@ fn strip(source: &str) -> String {
         out.push_str(&line);
         out.push('\n');
     }
-    strip_annotations(&out)
-}
-
-// The benchmark fixtures only use these three primitive annotation spellings.
-pub fn strip_annotations(source: &str) -> String {
-    source
-        .replace(": number", "")
-        .replace(": string", "")
-        .replace(": boolean", "")
+    out
 }
 
 /// `String(value)` for the values these workloads return.

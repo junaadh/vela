@@ -12,10 +12,10 @@
 //! times a growth factor (Go's `GOGC`), with a floor.
 
 use crate::RunError;
-use crate::shape::{ROOT, Shapes};
+use crate::shape::{NO_PROTO, ROOT, Shapes};
 use crate::value::{
-    INCLUDES, INDEX_OF, JOIN, LENGTH, OBJECT_STRING, POP, PUSH, Pool, S, SLICE, V, Val, coercion,
-    strict_eq, to_number, units,
+    INCLUDES, INDEX_OF, JOIN, LENGTH, OBJECT_STRING, POP, PROTOTYPE, PUSH, Pool, S, SLICE, V, Val,
+    coercion, strict_eq, to_number, units,
 };
 use std::collections::HashMap;
 
@@ -233,6 +233,8 @@ pub(crate) struct ObjectRec {
     pub shape: u32,
     pub start: u32,
     pub capacity: u32,
+    /// A class's constructor, which `new` calls; `undefined` for every other object.
+    pub call: Val,
 }
 
 /// An array: `len` elements in `Heap::slots` from `start`, with room for `capacity`.
@@ -271,11 +273,16 @@ fn index_name(name: &[u16]) -> Option<u32> {
 /// An inline cache for one named property access. A get hits when the object has
 /// structure `shape`: the value is in `slot`. A set hits on the same test, writes `slot`
 /// and moves the object to structure `next` (the same one when the property existed).
+///
+/// A get may also hit on the prototype: `holder` is then the prototype object, which must
+/// still have structure `next` (the receiver's structure fixes which prototype it has,
+/// and that the receiver lacks the property).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Ic {
     pub shape: u32,
     pub slot: u32,
     pub next: u32,
+    pub holder: u32,
 }
 
 impl Ic {
@@ -284,6 +291,7 @@ impl Ic {
         shape: u32::MAX,
         slot: 0,
         next: 0,
+        holder: NO_PROTO,
     };
 }
 
@@ -624,6 +632,7 @@ impl Heap {
         let mut work = std::mem::take(&mut self.work);
         work.extend_from_slice(roots);
         work.extend((0..self.globals).map(Val::cell));
+        work.extend(self.shapes.protos().map(Val::object));
         while let Some(value) = work.pop() {
             match value.unpack() {
                 V::Str(S::Heap { block, .. }) => {
@@ -645,6 +654,7 @@ impl Heap {
                 V::Object(index) => {
                     if self.objects.mark(index) {
                         let rec = self.objects.items[index as usize];
+                        work.push(rec.call);
                         let start = rec.start as usize;
                         let len = self.shapes.len(rec.shape) as usize;
                         if let Some(values) = self.slots.data.get(start..start + len) {
@@ -731,6 +741,7 @@ impl Heap {
             shape: ROOT,
             start,
             capacity,
+            call: Val::UNDEFINED,
         });
         self.allocated += size_of::<ObjectRec>() + capacity as usize * size_of::<Val>();
         Ok(Val::object(index))
@@ -751,6 +762,7 @@ impl Heap {
             shape: ROOT,
             start,
             capacity,
+            call: Val::UNDEFINED,
         })?;
         self.allocated += size_of::<ObjectRec>() + capacity as usize * size_of::<Val>();
         Some(Val::object(index))
@@ -799,13 +811,14 @@ impl Heap {
             V::Object(index) => {
                 let rec = self.object(index)?;
                 let Some(slot) = self.shapes.slot(rec.shape, atom) else {
-                    return Ok((Val::UNDEFINED, None));
+                    return self.inherited(rec.shape, atom);
                 };
                 let value = self.slots.data[(rec.start + slot) as usize];
                 let ic = Ic {
                     shape: rec.shape,
                     slot,
                     next: rec.shape,
+                    holder: NO_PROTO,
                 };
                 Ok((value, Some(ic)))
             }
@@ -873,6 +886,7 @@ impl Heap {
                 shape: rec.shape,
                 slot,
                 next: rec.shape,
+                holder: NO_PROTO,
             });
         }
         let from = rec.shape;
@@ -897,6 +911,7 @@ impl Heap {
             shape: from,
             slot,
             next,
+            holder: NO_PROTO,
         })
     }
 
@@ -910,8 +925,16 @@ impl Heap {
         let V::Object(index) = target.unpack() else {
             return Err(RunError::InvalidOperation("'in' needs an object on the right"));
         };
-        let rec = self.object(index)?;
-        Ok(self.shapes.slot(rec.shape, atom).is_some())
+        let mut shape = self.object(index)?.shape;
+        loop {
+            if self.shapes.slot(shape, atom).is_some() {
+                return Ok(true);
+            }
+            match self.shapes.proto(shape) {
+                NO_PROTO => return Ok(false),
+                proto => shape = self.object(proto)?.shape,
+            }
+        }
     }
 
     /// An object's properties in order, as (name, value).
@@ -1230,6 +1253,94 @@ impl Heap {
         }
     }
 
+    /// A property `shape` lacks, from its prototype chain, with a cache entry when the
+    /// first prototype has it.
+    fn inherited(&mut self, shape: u32, atom: u32) -> Result<(Val, Option<Ic>), RunError> {
+        let mut holder = self.shapes.proto(shape);
+        let mut depth = 0;
+        while holder != NO_PROTO {
+            let rec = self.object(holder)?;
+            if let Some(slot) = self.shapes.slot(rec.shape, atom) {
+                let value = self.slots.data[(rec.start + slot) as usize];
+                // Deeper hits would need every structure on the way checked: not cached.
+                let ic = (depth == 0).then_some(Ic {
+                    shape,
+                    slot,
+                    next: rec.shape,
+                    holder,
+                });
+                return Ok((value, ic));
+            }
+            holder = self.shapes.proto(rec.shape);
+            depth += 1;
+        }
+        Ok((Val::UNDEFINED, None))
+    }
+
+    /// An object whose prototype is `proto`: an object, or `null` for none.
+    pub(crate) fn new_object_proto(&mut self, proto: Val) -> Result<Val, RunError> {
+        let proto = match proto.unpack() {
+            V::Object(index) => {
+                self.object(index)?;
+                index
+            }
+            V::Null => NO_PROTO,
+            _ => return Err(RunError::InvalidOperation("value is not a constructor")),
+        };
+        let object = self.new_object(0)?;
+        if let V::Object(index) = object.unpack() {
+            self.objects.items[index as usize].shape = self.shapes.root(proto);
+        }
+        Ok(object)
+    }
+
+    /// A class whose constructor is `ctor`.
+    pub(crate) fn make_class(&mut self, ctor: Val) -> Result<Val, RunError> {
+        let class = self.new_object(2)?;
+        if let V::Object(index) = class.unpack() {
+            self.objects.items[index as usize].call = ctor;
+        }
+        Ok(class)
+    }
+
+    /// The constructor of class `target`, or `None` when it is not a class.
+    #[inline(always)]
+    pub(crate) fn constructor(&self, target: Val) -> Option<Val> {
+        let V::Object(index) = target.unpack() else {
+            return None;
+        };
+        let call = self.objects.get(index)?.call;
+        (call != Val::UNDEFINED).then_some(call)
+    }
+
+    /// `value instanceof class`: whether `class.prototype` is on `value`'s chain.
+    pub(crate) fn instance_of(
+        &mut self,
+        pool: Pool<'_>,
+        value: Val,
+        class: Val,
+    ) -> Result<bool, RunError> {
+        if self.constructor(class).is_none() {
+            return Err(RunError::InvalidOperation(
+                "right side of instanceof is not a class",
+            ));
+        }
+        let V::Object(target) = self.get(pool, class, PROTOTYPE)?.0.unpack() else {
+            return Ok(false);
+        };
+        let V::Object(index) = value.unpack() else {
+            return Ok(false);
+        };
+        let mut proto = self.shapes.proto(self.object(index)?.shape);
+        while proto != NO_PROTO {
+            if proto == target {
+                return Ok(true);
+            }
+            proto = self.shapes.proto(self.object(proto)?.shape);
+        }
+        Ok(false)
+    }
+
     /// `array.length`, or `None` when `target` is not an array or `atom` is another
     /// name. No calls, for the threaded handlers.
     #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
@@ -1321,6 +1432,15 @@ impl Heap {
         if rec.shape != ic.shape {
             return None;
         }
+        let rec = if ic.holder == NO_PROTO {
+            rec
+        } else {
+            let holder = self.objects.get(ic.holder)?;
+            if holder.shape != ic.next {
+                return None;
+            }
+            holder
+        };
         self.slots.data.get((rec.start + ic.slot) as usize).copied()
     }
 

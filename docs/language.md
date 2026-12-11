@@ -20,7 +20,7 @@ collection at every safe point, on both interpreters (`cargo test` and
 |---|---|---|
 | `number`, `string`, `boolean`, `null`, `undefined` | yes | Strings are UTF-16. |
 | Functions and closures as values | partial | Scoped to one execution. A function with no captures is the same value each time it is evaluated, so two evaluations of one closure-free arrow are `===`. |
-| Objects | partial | Plain objects only: literals and property get/set/add, all own data properties in insertion order. No prototypes, so no inherited methods (`o.toString`, `o.hasOwnProperty`) and no `Object.*`. Integer-like keys are ordinary names, kept in insertion order rather than numeric order. Objects convert to `"[object Object]"` (no `valueOf`/`toString` lookup). `typeof` is `"object"`. Added 2026-12-12. |
+| Objects | partial | Plain objects and class instances: literals and property get/set/add, own data properties in insertion order. Reads and `in` follow the prototype chain (class prototypes); writes always go to the object itself. There is no `Object.prototype`, so no `o.toString`, `o.hasOwnProperty` and no `Object.*`. Integer-like keys are ordinary names, kept in insertion order rather than numeric order. Objects convert to `"[object Object]"` (no `valueOf`/`toString` lookup). `typeof` is `"object"`, or `"function"` for a class. Exports to the host carry own properties only. Added 2026-12-12; prototypes 2026-12-12. |
 | Arrays | partial | Literals, indexing, `length` (readable and assignable), and the built-in methods `push`, `pop`, `join`, `indexOf`, `includes` and `slice`; any other method is an error (`unsupported array method`). No holes: writing past the end fills the gap with `undefined`, so `i in a` is true for every `i < a.length`. At most 2^26 elements. Named properties other than `length` are an error. Arrays convert to their elements joined with commas, in `+`, `==`, `<` and unary `+`, as in JavaScript. `typeof` is `"object"`. No `Array` global (`Array.isArray`, `Array.from`). Added 2026-12-12. |
 | Strings' properties and methods | partial | `.length`, indexing (`s[i]` is a one-unit string, `undefined` past the end), and the methods `indexOf`, `includes` and `slice`; any other method is an error (`unsupported string method`). Other properties of strings, numbers and booleans read as `undefined`; setting one is an error. Added 2026-12-12. |
 | `Symbol`, `BigInt` | no | |
@@ -39,8 +39,9 @@ collection at every safe point, on both interpreters (`cargo test` and
 | Unary `-` | yes | |
 | Unary `+`, `!`, `typeof`, `void`, `~` | yes | `typeof` of an undeclared name is a compile error, not `"undefined"`. Added 2026-12-12. |
 | `~`, `&`, `\|`, `^`, `<<`, `>>`, `>>>` | yes | ToInt32/ToUint32, shift counts mod 32. Added 2026-12-12. |
-| `in` | yes | Own properties (there are no prototypes); on arrays, indices below the length and `length`. A non-object on the right is a runtime error. Added 2026-12-12. |
-| `delete`, `instanceof` | no | |
+| `in` | yes | Own and inherited properties; on arrays, indices below the length and `length`. A non-object on the right is a runtime error. Added 2026-12-12. |
+| `instanceof` | yes | Against classes: whether `C.prototype` is on the left side's prototype chain. A right side that is not a class is a runtime error (`right side of instanceof is not a class`); plain functions are not constructors. Added 2026-12-12. |
+| `delete` | no | |
 | `<` | yes | |
 | `>`, `<=`, `>=` | yes | `<=` is false on NaN, not `!(b < a)`. Added 2026-12-12. |
 | `==`, `!=`, `===`, `!==` | yes | Added 2026-12-12. |
@@ -54,9 +55,9 @@ collection at every safe point, on both interpreters (`cargo test` and
 | `**=`, `&=` `\|=` `^=` `<<=` `>>=` `>>>=` | yes | Added 2026-12-12. |
 | `&&=` `\|\|=` `??=` | yes | Assign only when the right side is evaluated. Assigning to a `const` is rejected at compile time even when it would not happen. Added 2026-12-12. |
 | `++`, `--` (prefix, postfix) on a local | yes | Postfix returns the old value converted to a number. Added 2026-12-12. |
-| Object literals | partial | `{a: 1}`, `{"a b": 1}`, `{1: x}`, `{[k]: v}`, shorthand `{a}`. No methods, getters, setters or spread. `__proto__: x` is an ordinary property. Added 2026-12-12. |
+| Object literals | partial | `{a: 1}`, `{"a b": 1}`, `{1: x}`, `{[k]: v}`, shorthand `{a}`, methods `{m() {}}`. No getters, setters or spread. `__proto__: x` is an ordinary property. Added 2026-12-12. |
 | Array literals | partial | `[a, b, c]`. No holes (`[1, , 2]`) and no spread. Added 2026-12-12. |
-| Method calls `o.f(x)`, `o["f"](x)` | partial | Built-in methods on arrays and strings (see Values); on objects the property is read and called, without `this`. Added 2026-12-12. |
+| Method calls `o.f(x)`, `o["f"](x)` | yes | Built-in methods on arrays and strings (see Values); otherwise the property is read (own or inherited) and called with `this` = `o`. Added 2026-12-12. |
 | Optional chaining `?.`, spread `...` | no | |
 
 ## Statements
@@ -95,7 +96,9 @@ collection at every safe point, on both interpreters (`cargo test` and
 | Default parameters | partial | Used for missing and `undefined` arguments. All parameters are bound before any default runs, so a default that reads a *later* parameter sees its argument instead of throwing. A defaulted parameter's annotation is not checked at entry. Added 2026-12-12. |
 | Rest parameters, `arguments` | no | Need arrays. |
 | Destructuring parameters | no | |
-| `this`, methods, `new`, classes | no | A function stored in a property can be called (`o.f(x)`), but without `this`. |
+| `this` | yes | A function's own `this`: the object of a method call, the new object in a constructor, `undefined` in a plain call (strict mode). Arrows see the enclosing function's. `undefined` at the top level. Added 2026-12-12. |
+| `new` | partial | Classes only: `new f()` on a plain function is a runtime error (`value is not a constructor`). A constructor that returns an object gives that object. No `new.target`. Added 2026-12-12. |
+| Classes | partial | Declarations (hoisted like `const`) and expressions; constructors; methods; instance fields (initialized before the constructor body, or right after `super()` in a derived class); static methods and fields; `extends` with `super(...)` and `super.m(...)` in constructors and instance methods. A derived class without a constructor passes up to 8 arguments to its parent's. Unsupported: getters and setters, private `#names`, static blocks, computed field names, `super` in static methods, TypeScript parameter properties (`constructor(public x)`), decorators, extending anything but a class. `declare` and `abstract` members are skipped. Added 2026-12-12. |
 | Generators, `async`/`await` | no | |
 
 ## Modules

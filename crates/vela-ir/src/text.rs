@@ -294,6 +294,20 @@ fn parse_op(mut parts: Parts<'_>) -> Result<Op, String> {
         ),
         "has_prop" => Op::HasProp(reg(required(&mut parts)?)?, reg(required(&mut parts)?)?),
         "iter_len" => Op::IterLen(reg(required(&mut parts)?)?),
+        "this" => Op::This,
+        "new_object_proto" => Op::NewObjectProto(reg(required(&mut parts)?)?),
+        "make_class" => Op::MakeClass(reg(required(&mut parts)?)?),
+        "construct_result" => {
+            Op::ConstructResult(reg(required(&mut parts)?)?, reg(required(&mut parts)?)?)
+        }
+        "instance_of" => Op::InstanceOf(reg(required(&mut parts)?)?, reg(required(&mut parts)?)?),
+        "call_this" => {
+            return Ok(Op::CallThis {
+                callee: reg(required(&mut parts)?)?,
+                this: reg(required(&mut parts)?)?,
+                args: parts.map(reg).collect::<Result<_, _>>()?,
+            });
+        }
         "new_array" => return Ok(Op::NewArray(parts.map(reg).collect::<Result<_, _>>()?)),
         "call_method" => {
             return Ok(Op::CallMethod {
@@ -522,6 +536,19 @@ fn write_op(out: &mut String, op: &Op) {
                 }
                 Op::HasProp(key, object) => write!(out, "has_prop %{} %{}", key.0, object.0).unwrap(),
                 Op::IterLen(iterable) => write!(out, "iter_len %{}", iterable.0).unwrap(),
+                Op::This => out.push_str("this"),
+                Op::NewObjectProto(proto) => write!(out, "new_object_proto %{}", proto.0).unwrap(),
+                Op::MakeClass(ctor) => write!(out, "make_class %{}", ctor.0).unwrap(),
+                Op::ConstructResult(value, object) => {
+                    write!(out, "construct_result %{} %{}", value.0, object.0).unwrap()
+                }
+                Op::InstanceOf(value, class) => {
+                    write!(out, "instance_of %{} %{}", value.0, class.0).unwrap()
+                }
+                Op::CallThis { callee, this, args } => {
+                    write!(out, "call_this %{} %{}", callee.0, this.0).unwrap();
+                    write_regs(out, args);
+                }
                 Op::NewArray(items) => {
                     out.push_str("new_array");
                     write_regs(out, items);

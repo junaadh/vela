@@ -129,6 +129,13 @@ pub(crate) enum Insn {
     /// `args`: `[site, len, slots...]`; the site names the object and the method.
     CallMethod { dst: u16, args: u32 },
     IterLen { dst: u16, src: u16 },
+    This { dst: u16 },
+    NewObjectProto { dst: u16, proto: u16 },
+    MakeClass { dst: u16, ctor: u16 },
+    /// `args`: `[callee slot, this slot, len, slots...]`.
+    CallThis { dst: u16, args: u32 },
+    ConstructResult { dst: u16, value: u16, obj: u16 },
+    InstanceOf { dst: u16, value: u16, class: u16 },
 }
 
 impl Insn {
@@ -222,7 +229,13 @@ impl Insn {
             | HasProp { dst, .. }
             | NewArray { dst, .. }
             | CallMethod { dst, .. }
-            | IterLen { dst, .. } => Some(dst),
+            | IterLen { dst, .. }
+            | This { dst }
+            | NewObjectProto { dst, .. }
+            | MakeClass { dst, .. }
+            | CallThis { dst, .. }
+            | ConstructResult { dst, .. }
+            | InstanceOf { dst, .. } => Some(dst),
             Clear { slot } | NewCell { slot } | InitLocal { slot, .. } | SetLocal { slot, .. } => {
                 Some(slot)
             }
@@ -963,6 +976,29 @@ impl<'a> FunctionLowering<'a> {
                 dst,
                 src: r(iterable),
             },
+            Op::This => Insn::This { dst },
+            Op::NewObjectProto(proto) => Insn::NewObjectProto {
+                dst,
+                proto: r(proto),
+            },
+            Op::MakeClass(ctor) => Insn::MakeClass { dst, ctor: r(ctor) },
+            Op::CallThis { callee, this, args } => {
+                let start = self.out.operands.len() as u32;
+                self.out.operands.push(u32::from(r(callee)));
+                let args = args.iter().map(|a| u32::from(r(a))).collect::<Vec<_>>();
+                self.headed_list(u32::from(r(this)), args);
+                Insn::CallThis { dst, args: start }
+            }
+            Op::ConstructResult(value, object) => Insn::ConstructResult {
+                dst,
+                value: r(value),
+                obj: r(object),
+            },
+            Op::InstanceOf(value, class) => Insn::InstanceOf {
+                dst,
+                value: r(value),
+                class: r(class),
+            },
         };
         self.emit(insn);
         Ok(())
@@ -1090,7 +1126,12 @@ fn operands(op: &Op) -> Vec<Reg> {
         | Op::GetIndex(a, b)
         | Op::HasProp(a, b)
         | Op::SetProp(a, _, b) => vec![*a, *b],
-        Op::GetProp(a, _) | Op::IterLen(a) => vec![*a],
+        Op::GetProp(a, _) | Op::IterLen(a) | Op::NewObjectProto(a) | Op::MakeClass(a) => vec![*a],
+        Op::ConstructResult(a, b) | Op::InstanceOf(a, b) => vec![*a, *b],
+        Op::CallThis { callee, this, args } => [*callee, *this]
+            .into_iter()
+            .chain(args.iter().copied())
+            .collect(),
         Op::NewArray(items) => items.clone(),
         Op::CallMethod { object, args, .. } => std::iter::once(*object)
             .chain(args.iter().copied())
@@ -1112,6 +1153,7 @@ fn operands(op: &Op) -> Vec<Reg> {
         | Op::Closure { .. }
         | Op::TryEnter(_)
         | Op::TryExit(_)
+        | Op::This
         | Op::NewObject => vec![],
     }
 }

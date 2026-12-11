@@ -232,6 +232,25 @@ pub enum Op {
     /// The current length of an array or string that `for...of` iterates. Fails on
     /// anything else (`not iterable`).
     IterLen(Reg),
+    /// The receiver of the current call: the object of a method call, the new object of
+    /// a constructor call, `undefined` for a plain call. Only meaningful as a function's
+    /// first instruction.
+    This,
+    /// A new object whose prototype is `proto` (an object, or `null`). Fails on anything
+    /// else, which is how `new` rejects what is not a class.
+    NewObjectProto(Reg),
+    /// A class: an object that `new` and `super()` call through `ctor`.
+    MakeClass(Reg),
+    /// Calls `callee` (a function, or a class's constructor) with `this` as its receiver.
+    CallThis {
+        callee: Reg,
+        this: Reg,
+        args: Vec<Reg>,
+    },
+    /// `new`'s result: `value` when it is an object, else `object`.
+    ConstructResult(Reg, Reg),
+    /// `value instanceof class`.
+    InstanceOf(Reg, Reg),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -540,6 +559,17 @@ fn verify_function(function: &Function, names: &HashMap<&str, u32>, errors: &mut
                         (operands, Some(Type::Value), Type::Value)
                     }
                     Op::IterLen(iterable) => (vec![*iterable], Some(Type::Value), Type::Number),
+                    Op::This => (vec![], None, Type::Value),
+                    Op::NewObjectProto(a) | Op::MakeClass(a) => {
+                        (vec![*a], Some(Type::Value), Type::Value)
+                    }
+                    Op::CallThis { callee, this, args } => {
+                        let mut operands = vec![*callee, *this];
+                        operands.extend(args);
+                        (operands, Some(Type::Value), Type::Value)
+                    }
+                    Op::ConstructResult(a, b) => (vec![*a, *b], Some(Type::Value), Type::Value),
+                    Op::InstanceOf(a, b) => (vec![*a, *b], Some(Type::Value), Type::Boolean),
                 };
             for operand in operands {
                 check_reg(function, at, &regs, operand, operand_type, errors);

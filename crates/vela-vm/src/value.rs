@@ -31,8 +31,17 @@ pub(crate) const JOIN: u32 = 3;
 pub(crate) const INDEX_OF: u32 = 4;
 pub(crate) const INCLUDES: u32 = 5;
 pub(crate) const SLICE: u32 = 6;
-pub(crate) const ATOM_NAMES: [&str; 7] =
-    ["length", "push", "pop", "join", "indexOf", "includes", "slice"];
+pub(crate) const PROTOTYPE: u32 = 7;
+pub(crate) const ATOM_NAMES: [&str; 8] = [
+    "length",
+    "push",
+    "pop",
+    "join",
+    "indexOf",
+    "includes",
+    "slice",
+    "prototype",
+];
 
 /// The largest number bits. Arithmetic on canonical NaNs only makes canonical NaNs (on
 /// x86-64 `0xFFF8…`, on AArch64 `0x7FF8…`), so every number is at most this; values from

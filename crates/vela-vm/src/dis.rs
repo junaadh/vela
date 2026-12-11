@@ -183,6 +183,21 @@ impl Line<'_> {
             HasProp { dst, key, obj } => op("in", format!("r{dst}, r{key}, r{obj}")),
             NewArray { dst, items } => op("new.array", format!("r{dst}, {}", self.list(items, "r"))),
             IterLen { dst, src } => op("iter.len", format!("r{dst}, r{src}")),
+            This { dst } => op("this", format!("r{dst}")),
+            NewObjectProto { dst, proto } => op("new.object", format!("r{dst}, proto r{proto}")),
+            MakeClass { dst, ctor } => op("class", format!("r{dst}, r{ctor}")),
+            ConstructResult { dst, value, obj } => {
+                op("construct", format!("r{dst}, r{value} or r{obj}"))
+            }
+            InstanceOf { dst, value, class } => {
+                op("instanceof", format!("r{dst}, r{value}, r{class}"))
+            }
+            CallThis { dst, args } => {
+                let callee = self.r(p.operands[args as usize]);
+                let this = self.r(p.operands[args as usize + 1]);
+                let list = self.list(args + 2, "r");
+                op("call.this", format!("r{dst}, {callee} this {this} {list}"))
+            }
             CallMethod { dst, args } => {
                 let site = p.sites[p.operands[args as usize] as usize];
                 let list = self.list(args + 1, "r");

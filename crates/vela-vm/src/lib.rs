@@ -333,6 +333,8 @@ pub struct Vm {
     host_args: Vec<Val>,
     /// A built-in method's arguments.
     native_args: Vec<Val>,
+    /// The receiver of the call being entered, for the callee's `this` instruction.
+    this_arg: Val,
     counting: bool,
     stats: Stats,
 }
@@ -549,6 +551,8 @@ impl Vm {
         if self.frames.len() >= limits.call_depth {
             return Err(RunError::CallLimit);
         }
+        // A plain call's receiver. Method and constructor calls set theirs after entering.
+        self.this_arg = Val::UNDEFINED;
         let info = &program.funcs[callee as usize];
         let new_base = top;
         let new_top = new_base + info.frame as usize;
@@ -793,7 +797,14 @@ impl Vm {
                 }
                 Insn::TypeOf { dst, src } => {
                     count!(generic_ops);
-                    r!(dst) = Val::str(value::TYPE_NAME_IDS + type_index(r!(src)) as u32);
+                    let value = r!(src);
+                    // A class is an object that is `"function"`.
+                    let name = if self.heap.constructor(value).is_some() {
+                        5
+                    } else {
+                        type_index(value) as u32
+                    };
+                    r!(dst) = Val::str(value::TYPE_NAME_IDS + name);
                 }
                 Insn::LessEq { dst, a, b } => {
                     count!(generic_ops);
@@ -1087,7 +1098,45 @@ impl Vm {
                         (base, top, pc) = self.enter(
                             program, func, captures, args, base, top, pc, dst.into(), &limits,
                         )?;
+                        self.this_arg = target;
                     }
+                }
+                Insn::CallThis { dst, args } => {
+                    // `[callee, this, len, slots...]`
+                    let callee = r!(ops[args as usize]);
+                    let this = r!(ops[args as usize + 1]);
+                    tick!();
+                    count!(calls);
+                    let callee = self.heap.constructor(callee).unwrap_or(callee);
+                    let (func, captures) = match callee.unpack() {
+                        V::Fn(func) => (func, None),
+                        V::Closure(index) => {
+                            let rec = self
+                                .heap
+                                .closure(index)
+                                .ok_or(RunError::InvalidOperation("closure out of range"))?;
+                            (rec.func, Some(rec))
+                        }
+                        _ => return Err(RunError::InvalidOperation("value is not a function")),
+                    };
+                    (base, top, pc) = self.enter(
+                        program, func, captures, args + 2, base, top, pc, dst.into(), &limits,
+                    )?;
+                    self.this_arg = this;
+                }
+                Insn::This { dst } => r!(dst) = self.this_arg,
+                Insn::NewObjectProto { dst, proto } => {
+                    r!(dst) = self.heap.new_object_proto(r!(proto))?;
+                }
+                Insn::MakeClass { dst, ctor } => r!(dst) = self.heap.make_class(r!(ctor))?,
+                Insn::ConstructResult { dst, value, obj } => {
+                    r!(dst) = match r!(value).unpack() {
+                        V::Object(_) | V::Array(_) => r!(value),
+                        _ => r!(obj),
+                    };
+                }
+                Insn::InstanceOf { dst, value, class } => {
+                    r!(dst) = Val::bool(self.heap.instance_of(pool, r!(value), r!(class))?);
                 }
                 Insn::Jump { target } => jump!(target as usize),
                 Insn::JumpIfNotLess { a, b, target: offset } => {

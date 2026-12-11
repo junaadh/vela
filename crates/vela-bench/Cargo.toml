@@ -12,6 +12,10 @@ threaded = ["vela/threaded"]
 [dependencies]
 vela = { path = "../vela", default-features = false }
 rquickjs = "0.15"
+swc_common = "28"
+swc_ecma_ast = "31"
+swc_ecma_parser = { version = "48.1", default-features = false, features = ["typescript", "stacker"] }
+swc_ecma_visit = "31"
 
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
 libc = "0.2"

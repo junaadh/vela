@@ -183,6 +183,8 @@ fn enter_fast(
             None => *reg = Val::UNDEFINED,
         }
     }
+    // A plain call's receiver. Method and constructor calls set theirs after entering.
+    vm.this_arg = Val::UNDEFINED;
     cx.base = top;
     cx.top = new_top;
     Some(info.entry as usize)
@@ -958,10 +960,60 @@ handler! {
             Ok(callee) => callee,
             Err(error) => fail!(error),
         };
+        cx.vm.this_arg = target;
         cx.base = base;
         cx.top = top;
         refresh!();
         next!(entry)
+    }
+}
+
+handler! {
+    /// `call.this`: a call with a receiver, to a function or a class's constructor.
+    #[inline(never)]
+    fn op_call_this_slow(code, pc, cx) {
+        decode!(Insn::CallThis { dst, args });
+        check!(dst);
+        let ops = &cx.program.operands[..];
+        // `[callee, this, len, slots...]`
+        let callee = r!(ops[args as usize]);
+        let this = r!(ops[args as usize + 1]);
+        let callee = cx.vm.heap.constructor(callee).unwrap_or(callee);
+        let (func, captures) = match callee.unpack() {
+            V::Fn(func) => (func, None),
+            V::Closure(index) => match cx.vm.heap.closure(index) {
+                Some(rec) => (rec.func, Some(rec)),
+                None => fail!(RunError::InvalidOperation("closure out of range")),
+            },
+            _ => fail!(RunError::InvalidOperation("value is not a function")),
+        };
+        spend!();
+        let entered = cx.vm.enter(
+            cx.program, func, captures, args + 2, cx.base, cx.top, pc + 1, dst.into(), &cx.limits,
+        );
+        let (base, top, entry) = match entered {
+            Ok(callee) => callee,
+            Err(error) => fail!(error),
+        };
+        cx.vm.this_arg = this;
+        cx.base = base;
+        cx.top = top;
+        refresh!();
+        next!(entry)
+    }
+}
+
+handler! {
+    #[inline(never)]
+    fn op_new_object_proto_slow(code, pc, cx) {
+        decode!(Insn::NewObjectProto { dst, proto });
+        check!(dst, proto);
+        match cx.vm.heap.new_object_proto(r!(proto)) {
+            Ok(object) => w!(dst, object),
+            Err(error) => fail!(error),
+        }
+        safepoint!();
+        next!(pc + 1)
     }
 }
 
@@ -1162,7 +1214,13 @@ handlers! {
     }
     TypeOf { dst, src } => fn op_typeof(code, pc, cx) {
         check!(dst, src);
-        let name = crate::value::type_index(r!(src)) as u32;
+        let value = r!(src);
+        // A class is an object that is `"function"`.
+        let name = if cx.vm.heap.constructor(value).is_some() {
+            5
+        } else {
+            crate::value::type_index(value) as u32
+        };
         w!(dst, Val::str(crate::value::TYPE_NAME_IDS + name));
         next!(pc + 1)
     }
@@ -1566,6 +1624,32 @@ handlers! {
     NewArray { dst, items } => fn op_new_array(code, pc, cx) {
         let _ = (dst, items);
         slow!(op_new_array_slow)
+    }
+
+    This { dst } => fn op_this(code, pc, cx) {
+        check!(dst);
+        w!(dst, cx.vm.this_arg);
+        next!(pc + 1)
+    }
+
+    CallThis { dst, args } => fn op_call_this(code, pc, cx) {
+        let _ = (dst, args);
+        slow!(op_call_this_slow)
+    }
+
+    NewObjectProto { dst, proto } => fn op_new_object_proto(code, pc, cx) {
+        let _ = (dst, proto);
+        slow!(op_new_object_proto_slow)
+    }
+
+    ConstructResult { dst, value, obj } => fn op_construct_result(code, pc, cx) {
+        check!(dst, value, obj);
+        let result = match r!(value).unpack() {
+            V::Object(_) | V::Array(_) => r!(value),
+            _ => r!(obj),
+        };
+        w!(dst, result);
+        next!(pc + 1)
     }
 
     /// `a.push(x)` on an array with room: a store and a length bump. Every other method
