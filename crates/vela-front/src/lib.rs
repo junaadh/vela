@@ -53,8 +53,8 @@ impl std::error::Error for CompileError {}
 fn help_for(message: &str) -> Option<String> {
     let help = match message {
         "assignment to const is unsupported" => "declare it with `let` to reassign it",
-        m if m.starts_with("shadowing and duplicate bindings") => {
-            "rename the inner binding: Vela does not allow shadowing yet"
+        m if m.ends_with("is already declared in this scope") => {
+            "rename one of them, or declare the second in an inner block"
         }
         m if m.starts_with("getters and setters") => "use a method instead, e.g. `getX()`",
         "super outside a derived class" => "`super` works in classes declared with `extends`",
@@ -385,7 +385,10 @@ impl Compiler {
                             }
                         };
                         if symbols.insert(local, callee).is_some() {
-                            return Err(source.error(Some(named.span), "duplicate module binding"));
+                            return Err(source.error(
+                                Some(named.span),
+                                format!("`{}` is already declared in this module", named.local.sym),
+                            ));
                         }
                     }
                     continue;
@@ -402,7 +405,10 @@ impl Compiler {
                 .insert(local.clone(), Callee::Local(name.clone()))
                 .is_some()
             {
-                return Err(source.error(Some(declaration.ident.span), "duplicate module binding"));
+                return Err(source.error(
+                    Some(declaration.ident.span),
+                    format!("`{local}` is already declared in this module"),
+                ));
             }
             if exported {
                 exports.insert(local, name.clone());
@@ -415,7 +421,10 @@ impl Compiler {
         let mut declare = |ident: &ast::Ident, mutable, var| {
             let name = ident.sym.to_string();
             if symbols.contains_key(&name) || globals.contains_key(&name) {
-                return Err(source.error(Some(ident.span), "duplicate module binding"));
+                return Err(source.error(
+                    Some(ident.span),
+                    format!("`{name}` is already declared in this module"),
+                ));
             }
             let slot = self.next_global;
             self.next_global += 1;
@@ -788,6 +797,9 @@ struct Builder<'a> {
     tries: Vec<TryRegion>,
     /// Whether the function's `var` bindings are declared yet.
     vars_hoisted: bool,
+    /// The index in `scopes` of the function's own scope (parameters, `var`s): 1 when
+    /// scope 0 holds inherited captures.
+    function_scope: usize,
     /// Slots never typed although nothing captures them: a typed slot has no TDZ check,
     /// which is only sound when every use runs after the initializer.
     generic_slots: HashSet<u32>,
@@ -988,6 +1000,7 @@ impl<'a> Builder<'a> {
             tries: vec![],
             generic_slots: HashSet::new(),
             vars_hoisted: false,
+            function_scope: 0,
             class_fields: Vec::new(),
             rest: false,
         }
@@ -1093,6 +1106,7 @@ impl<'a> Builder<'a> {
         }
         self.captures = self.locals;
         self.scopes.push(Scope::new());
+        self.function_scope = 1;
     }
 
     fn declare(
@@ -1102,14 +1116,13 @@ impl<'a> Builder<'a> {
         mutable: bool,
     ) -> Result<u32> {
         let symbol = name.sym.as_str();
-        if symbol == "undefined"
-            || self.scopes.iter().any(|scope| scope.contains_key(symbol))
-            || self.context.symbols.contains_key(symbol)
-        {
-            return Err(self.error(
-                name,
-                "shadowing and duplicate bindings are outside the prototype",
-            ));
+        if symbol == "undefined" {
+            return Err(self.error(name, "`undefined` cannot be declared"));
+        }
+        // An inner scope may reuse an outer name (shadowing); one scope may not declare
+        // a name twice.
+        if self.scopes.last().is_some_and(|scope| scope.contains_key(symbol)) {
+            return Err(self.error(name, format!("`{symbol}` is already declared in this scope")));
         }
         let slot = self.locals;
         self.locals += 1;
@@ -1410,7 +1423,7 @@ impl<'a> Builder<'a> {
         statements: impl IntoIterator<Item = &'b ast::Stmt>,
     ) -> Result<()> {
         let statements: Vec<_> = statements.into_iter().collect();
-        if self.scopes.len() == 1 && !self.vars_hoisted {
+        if self.scopes.len() == self.function_scope + 1 && !self.vars_hoisted {
             self.vars_hoisted = true;
             self.hoist_vars(&statements)?;
         }
@@ -1436,10 +1449,9 @@ impl<'a> Builder<'a> {
             return Ok(());
         }
         for name in names {
-            // Inherited captures take the first slots; parameters follow.
-            if let Some(binding) = self.scopes[0].get(name.sym.as_str())
-                && binding.slot >= self.captures
-            {
+            // A `var` naming a parameter (or repeating an earlier `var`) is that binding;
+            // one naming a captured variable shadows it.
+            if self.scopes[self.function_scope].contains_key(name.sym.as_str()) {
                 continue;
             }
             let slot = self.declare(name, None, true)?;
@@ -1586,13 +1598,17 @@ impl<'a> Builder<'a> {
             .unwrap_or_else(|| "<anonymous>".into());
         let mut inherited = Vec::new();
         let mut captures = Vec::new();
-        for scope in &self.scopes {
+        // Innermost first: where a name is shadowed, the closure sees the inner binding.
+        let mut seen = HashSet::new();
+        for scope in self.scopes.iter().rev() {
             for (symbol, binding) in scope {
                 // A function with its own `this` never sees the enclosing one.
                 if binds_this && symbol == "this" {
                     continue;
                 }
-                if mentions.as_ref().is_none_or(|names| names.contains(symbol)) {
+                if mentions.as_ref().is_none_or(|names| names.contains(symbol))
+                    && seen.insert(symbol.as_str())
+                {
                     inherited.push((symbol.clone(), *binding));
                     captures.push(binding.slot);
                 }
@@ -3448,6 +3464,7 @@ impl<'a> Builder<'a> {
                 }
                 if has_spread(&call.args) {
                     if let ast::Expr::Ident(ident) = &**callee
+                        && self.binding(ident.sym.as_str()).is_none()
                         && let Some(Callee::Host { .. }) = self.context.symbols.get(ident.sym.as_str())
                     {
                         return Err(self.error(call, "spread arguments to host functions are unsupported"));
@@ -3456,8 +3473,11 @@ impl<'a> Builder<'a> {
                     let this = self.emit(Op::Undefined);
                     return self.call_with_this(function, this, &call.args);
                 }
+                // A module function, unless a local binding shadows its name.
                 let direct = match &**callee {
-                    ast::Expr::Ident(ident) => self.context.symbols.get(ident.sym.as_str()),
+                    ast::Expr::Ident(ident) if self.binding(ident.sym.as_str()).is_none() => {
+                        self.context.symbols.get(ident.sym.as_str())
+                    }
                     _ => None,
                 };
                 let dynamic = if direct.is_none() {
@@ -3489,8 +3509,8 @@ impl<'a> Builder<'a> {
     }
 }
 
-/// Names a closure body mentions. Shadowing is rejected, so a mentioned name that is bound
-/// outside the closure refers to that outer binding. Each method returns None when it meets
+/// Names a closure body mentions. A mentioned name may be the closure's own binding
+/// shadowing an outer one; capturing the outer one too is harmless. Each method returns None when it meets
 /// syntax this scan does not cover; the closure then captures everything.
 #[derive(Default)]
 struct Mentions {
