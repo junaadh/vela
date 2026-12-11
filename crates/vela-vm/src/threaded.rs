@@ -266,6 +266,18 @@ macro_rules! handler {
             macro_rules! heap {
                 () => { $cx.vm.heap };
             }
+            // The cell `slot` points at. `get_mut`, not `cells[i]`: indexing calls
+            // `panic_bounds_check` on its cold path, and that call alone gives the
+            // handler a stack frame. A bad index fails the run instead.
+            macro_rules! cell_mut {
+                ($d slot:expr) => {{
+                    let cell = cell!($d slot);
+                    match heap!().cells.get_mut(cell) {
+                        Some(entry) => entry,
+                        None => fail!(RunError::InvalidOperation("cell out of range")),
+                    }
+                }};
+            }
             $body
         }
     };
@@ -622,32 +634,36 @@ handlers! {
 
     InitCell { slot, src } => fn op_init_cell(code, pc, cx) {
         check!(slot, src);
-        let cell = cell!(slot);
+        let value = r!(src);
+        let entry = cell_mut!(slot);
         // A declaration runs once: the cell must still be empty.
-        if !matches!(heap!().cells[cell], Val::Uninit) {
+        if !matches!(*entry, Val::Uninit) {
             fail!(RunError::InvalidOperation("invalid initialization or assignment to a local"))
         }
-        heap!().cells[cell] = r!(src);
+        *entry = value;
         next!(pc + 1)
     }
 
     SetCell { slot, src } => fn op_set_cell(code, pc, cx) {
         check!(slot, src);
-        let cell = cell!(slot);
+        let value = r!(src);
+        let entry = cell_mut!(slot);
         // An assignment needs the declaration to have run first.
-        if matches!(heap!().cells[cell], Val::Uninit) {
+        if matches!(*entry, Val::Uninit) {
             fail!(RunError::InvalidOperation("invalid initialization or assignment to a local"))
         }
-        heap!().cells[cell] = r!(src);
+        *entry = value;
         next!(pc + 1)
     }
 
     GetCell { dst, slot } => fn op_get_cell(code, pc, cx) {
         check!(dst, slot);
-        let value = heap!().cells[cell!(slot)];
-        if matches!(value, Val::Uninit) {
+        let entry = cell_mut!(slot);
+        // Tested in place, then copied: copied first, LLVM spills the value to test its tag.
+        if matches!(*entry, Val::Uninit) {
             fail!(RunError::InvalidOperation("local variable read before initialization"));
         }
+        let value = *entry;
         w!(dst, value);
         next!(pc + 1)
     }
@@ -768,10 +784,14 @@ handlers! {
     }
 
     Return { src } => fn op_return(code, pc, cx) {
+        // Popped before `src` is read, so the value goes straight from load to store.
+        // Read first, it lives across the pop and LLVM spills it to the stack.
+        let caller = cx.vm.frames.pop();
         let value = r!(src);
-        let Some(caller) = cx.vm.frames.pop() else {
-            // The outermost function returned: the run is over.
-            cx.outcome = Some(Ok(value));
+        let Some(caller) = caller else {
+            // The outermost function returned: the run is over. Not `outcome = Some(..)`,
+            // for the reason in `fail!`: dropping the old value is a call.
+            core::mem::forget(cx.outcome.replace(Ok(value)));
             return;
         };
         // Back to the caller's frame. `w!` checks `dst` against the caller's registers.
