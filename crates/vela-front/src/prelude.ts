@@ -18,6 +18,15 @@ function describe(error) {
   return label + ": " + text;
 }
 
+// A callback argument, which must be a function before anything runs.
+function callback(fn) {
+  if (typeof fn !== "function") {
+    const shown = typeof fn === "object" && fn !== null ? "an object" : String(fn);
+    throw new TypeError(shown + " is not a function");
+  }
+  return fn;
+}
+
 // `Number(value)` and the conversions built on it.
 function toNumber(value) {
   return __vela_native("toNumber", toPrimitive(value, false));
@@ -560,7 +569,10 @@ class Array {
   static of(...items) {
     return items;
   }
-  static from(source, mapper) {
+  static from(source, mapper, thisArg) {
+    if (mapper !== undefined) {
+      callback(mapper);
+    }
     const out = [];
     if (source === undefined || source === null) {
       throw new TypeError("Array.from needs an array-like or iterable");
@@ -577,7 +589,7 @@ class Array {
     }
     if (mapper !== undefined) {
       for (let i = 0; i < out.length; i++) {
-        out[i] = mapper(out[i], i);
+        out[i] = __vela_call(mapper, thisArg, out[i], i);
       }
     }
     return out;
@@ -621,9 +633,10 @@ class Array {
     }
     return out;
   }
-  every(test) {
+  every(test, thisArg) {
+    callback(test);
     for (let i = 0; i < this.length; i++) {
-      if (!test(this[i], i, this)) {
+      if (!__vela_call(test, thisArg, this[i], i, this)) {
         return false;
       }
     }
@@ -637,43 +650,48 @@ class Array {
     }
     return this;
   }
-  filter(test) {
+  filter(test, thisArg) {
+    callback(test);
     const out = [];
     for (let i = 0; i < this.length; i++) {
       const item = this[i];
-      if (test(item, i, this)) {
+      if (__vela_call(test, thisArg, item, i, this)) {
         out.push(item);
       }
     }
     return out;
   }
-  find(test) {
+  find(test, thisArg) {
+    callback(test);
     for (let i = 0; i < this.length; i++) {
-      if (test(this[i], i, this)) {
+      if (__vela_call(test, thisArg, this[i], i, this)) {
         return this[i];
       }
     }
     return undefined;
   }
-  findIndex(test) {
+  findIndex(test, thisArg) {
+    callback(test);
     for (let i = 0; i < this.length; i++) {
-      if (test(this[i], i, this)) {
+      if (__vela_call(test, thisArg, this[i], i, this)) {
         return i;
       }
     }
     return -1;
   }
-  findLast(test) {
+  findLast(test, thisArg) {
+    callback(test);
     for (let i = this.length - 1; i >= 0; i--) {
-      if (test(this[i], i, this)) {
+      if (__vela_call(test, thisArg, this[i], i, this)) {
         return this[i];
       }
     }
     return undefined;
   }
-  findLastIndex(test) {
+  findLastIndex(test, thisArg) {
+    callback(test);
     for (let i = this.length - 1; i >= 0; i--) {
-      if (test(this[i], i, this)) {
+      if (__vela_call(test, thisArg, this[i], i, this)) {
         return i;
       }
     }
@@ -682,10 +700,11 @@ class Array {
   flat(depth) {
     return flatten(this, depth === undefined ? 1 : toInteger(depth), []);
   }
-  flatMap(mapper) {
+  flatMap(mapper, thisArg) {
+    callback(mapper);
     const out = [];
     for (let i = 0; i < this.length; i++) {
-      const mapped = mapper(this[i], i, this);
+      const mapped = __vela_call(mapper, thisArg, this[i], i, this);
       if (__vela_native("isArray", mapped)) {
         for (const item of mapped) {
           out.push(item);
@@ -696,9 +715,10 @@ class Array {
     }
     return out;
   }
-  forEach(visit) {
+  forEach(visit, thisArg) {
+    callback(visit);
     for (let i = 0; i < this.length; i++) {
-      visit(this[i], i, this);
+      __vela_call(visit, thisArg, this[i], i, this);
     }
   }
   // The VM joins arrays itself; it calls this one when an element is an object.
@@ -738,14 +758,16 @@ class Array {
     }
     return -1;
   }
-  map(mapper) {
+  map(mapper, thisArg) {
+    callback(mapper);
     const out = [];
     for (let i = 0; i < this.length; i++) {
-      out.push(mapper(this[i], i, this));
+      out.push(__vela_call(mapper, thisArg, this[i], i, this));
     }
     return out;
   }
   reduce(reducer, ...initial) {
+    callback(reducer);
     let i = 0;
     let acc;
     if (initial.length > 0) {
@@ -763,6 +785,7 @@ class Array {
     return acc;
   }
   reduceRight(reducer, ...initial) {
+    callback(reducer);
     let i = this.length - 1;
     let acc;
     if (initial.length > 0) {
@@ -798,15 +821,19 @@ class Array {
     this.length = this.length - 1;
     return first;
   }
-  some(test) {
+  some(test, thisArg) {
+    callback(test);
     for (let i = 0; i < this.length; i++) {
-      if (test(this[i], i, this)) {
+      if (__vela_call(test, thisArg, this[i], i, this)) {
         return true;
       }
     }
     return false;
   }
   sort(compare) {
+    if (compare !== undefined && typeof compare !== "function") {
+      throw new TypeError("The comparison function must be either a function or undefined");
+    }
     return mergeSort(this, compare === undefined ? defaultCompare : compare);
   }
   splice(start, deleteCount, ...items) {

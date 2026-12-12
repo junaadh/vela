@@ -3173,6 +3173,15 @@ impl<'a> Builder<'a> {
                 Ok(self.value(Op::Intrinsics(classes), Type::Value))
             }
             "__vela_stack" => Ok(self.value(Op::Stack, Type::String)),
+            // `__vela_call(f, thisArg, ...args)`: `f` called with `this` = `thisArg`.
+            "__vela_call" => {
+                let [callee, this, rest @ ..] = args else {
+                    return Err(self.error(name, "__vela_call needs a function and a receiver"));
+                };
+                let callee = self.expr(&callee.expr)?.reg;
+                let this = self.expr(&this.expr)?.reg;
+                self.call_with_this(callee, this, rest)
+            }
             "__vela_native" => {
                 let Some((first, rest)) = args.split_first() else {
                     return Err(self.error(name, "__vela_native needs a name"));

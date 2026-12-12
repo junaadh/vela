@@ -153,3 +153,11 @@ fn math_random_is_in_range_and_varies() {
         "true",
     );
 }
+
+#[test]
+fn callbacks_take_this_arg_and_must_be_functions() {
+    agree(
+        "class Acc { constructor() { this.total = 0; } add(x) { this.total += x; } } function run() { const acc = new Acc(); [1, 2, 3].forEach(function (x) { this.add(x); }, acc); const scale = { k: 10 }; const out = [acc.total, [1, 2].map(function (x) { return x * this.k; }, scale).join(), [1, 2, 3].filter(function (x) { return x > this.min; }, { min: 1 }).join(), [5].some(function (x) { return this === undefined; }), Array.from([1, 2], function (x) { return x + this.d; }, { d: 1 }).join()]; for (const bad of [() => [].map(5), () => [].forEach(undefined), () => [].reduce(null, 0), () => [2, 1].sort(3), () => [].filter({})]) { try { bad(); out.push(\"no\"); } catch (e) { out.push(e.name); } } return out.join(\" | \"); }",
+        "6 | 10,20 | 2,3 | true | 2,3 | TypeError | TypeError | TypeError | TypeError | TypeError",
+    );
+}
