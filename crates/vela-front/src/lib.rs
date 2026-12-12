@@ -1675,6 +1675,10 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 ("%delegate_yield", "delegateYield"),
                 ("%yield_iterator", "yieldIterator"),
                 ("%close_iterator", "closeIterator"),
+                ("%async_start", "asyncStart"),
+                ("%async_await", "asyncAwait"),
+                ("%async_resolve", "asyncResolve"),
+                ("%async_reject", "asyncReject"),
             ] {
                 if let Some(global) = prelude.get(name) {
                     globals.insert(alias.into(), *global);
@@ -1727,11 +1731,11 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             .body
             .as_ref()
             .ok_or_else(|| source.error(Some(function.span), "function requires a body"))?;
-        if function.is_async || declaration.declare {
-            return Err(source.error(
-                Some(function.span),
-                "only ordinary synchronous functions are supported",
-            ));
+        if declaration.declare {
+            return Err(source.error(Some(function.span), "a declared function has no body to run"));
+        }
+        if function.is_async && function.is_generator {
+            return Err(source.error(Some(function.span), "async generators are not supported yet"));
         }
         let params: Vec<_> = function
             .params
@@ -1745,9 +1749,10 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 .get(&function.span.lo)
                 .copied()
                 .unwrap_or_else(|| desugar::param_length(params.iter().copied())),
-            constructible: !function.is_generator,
+            constructible: !function.is_generator && !function.is_async,
             fresh: false,
             generator: function.is_generator,
+            is_async: function.is_async,
         };
         self.module.functions.extend(compile_function(
             name,
@@ -1838,6 +1843,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             constructible: false,
             fresh: false,
             generator: false,
+            is_async: false,
             blocks: vec![Block {
                 id: BlockId(0),
                 params: vec![],
@@ -2102,6 +2108,11 @@ struct Builder<'a> {
     constructible_next: bool,
     /// The next closure is a generator function.
     generator_next: bool,
+    /// The next closure is an async function.
+    async_next: bool,
+    /// An async function's promise, in a local, and the block its body's `try` throws to.
+    async_promise: Option<u32>,
+    async_handler: Option<BlockId>,
     /// The next loop body is a `for...of` loop's, whose region `break` leaves.
     closes_on_exit: bool,
     length_next: Option<u32>,
@@ -2157,6 +2168,9 @@ struct Meta {
     constructible: bool,
     fresh: bool,
     generator: bool,
+    /// An async function: its body runs inside a `try` that rejects its promise, and
+    /// `await` suspends it (see `start_async`).
+    is_async: bool,
 }
 
 /// A function's `name` property from the name traces show: `Point.norm` is `norm`,
@@ -2347,6 +2361,9 @@ impl<'a> Builder<'a> {
             meta: Meta::default(),
             constructible_next: false,
             generator_next: false,
+            async_next: false,
+            async_promise: None,
+            async_handler: None,
             closes_on_exit: false,
             length_next: None,
             function_scope: 0,
@@ -2412,6 +2429,19 @@ impl<'a> Builder<'a> {
     }
 
     fn seal_end(&mut self) {
+        if let (Some(promise), Some(handler)) = (self.async_promise, self.async_handler) {
+            if self.reachable {
+                self.emit(Op::TryExit(1));
+                let value = self.emit(Op::Undefined);
+                self.async_settle("%async_resolve", promise, value);
+            }
+            // A throw out of the body (or its parameters' defaults) rejects the promise.
+            let thrown = self.reg();
+            self.open_with(handler, vec![(thrown, Type::Value)]);
+            self.live.clear();
+            self.async_settle("%async_reject", promise, thrown);
+            return;
+        }
         if self.reachable {
             let reg = self.completion.unwrap_or_else(|| self.emit(Op::Undefined));
             let reg = if self.meta.generator { self.iterator_result(reg, true) } else { reg };
@@ -2440,6 +2470,7 @@ impl<'a> Builder<'a> {
             constructible: self.meta.constructible,
             fresh: self.meta.fresh,
             generator: self.meta.generator,
+            is_async: self.meta.is_async,
             blocks: fast,
             type_slots,
         });
@@ -2594,6 +2625,7 @@ impl<'a> Builder<'a> {
                 self.binding_mut(binding.id.sym.as_str()).typed = Some(ty);
             }
         }
+        self.start_async();
         for (i, (binding, default)) in bindings.iter().zip(&defaults).enumerate() {
             if let Some(default) = default {
                 let later: Vec<&ast::Ident> = bindings[i + 1..].iter().map(|b| &b.id).collect();
@@ -2977,11 +3009,8 @@ impl<'a> Builder<'a> {
             .body
             .as_ref()
             .ok_or_else(|| self.error(function, "function requires a body"))?;
-        if function.is_async {
-            return Err(self.error(
-                function,
-                "only ordinary synchronous functions are supported",
-            ));
+        if function.is_async && function.is_generator {
+            return Err(self.error(function, "async generators are not supported yet"));
         }
         let params: Vec<_> = function
             .params
@@ -2990,8 +3019,9 @@ impl<'a> Builder<'a> {
             .collect();
         let mentions = Mentions::of(|names| names.function(function));
         let binds_this = uses_this(&params, &body.stmts);
-        self.constructible_next = !function.is_generator;
+        self.constructible_next = !function.is_generator && !function.is_async;
         self.generator_next = function.is_generator;
+        self.async_next = function.is_async;
         self.length_hint(function.span);
         self.closure(&params, mentions, binds_this, &|child| {
             child.statements(&body.stmts)
@@ -3016,6 +3046,7 @@ impl<'a> Builder<'a> {
             .unwrap_or_else(|| "<anonymous>".into());
         let constructible = std::mem::take(&mut self.constructible_next);
         let generator = std::mem::take(&mut self.generator_next);
+        let is_async = std::mem::take(&mut self.async_next);
         let length = self.length_next.take();
         let mut inherited = Vec::new();
         let mut captures = Vec::new();
@@ -3046,6 +3077,7 @@ impl<'a> Builder<'a> {
                 constructible,
                 fresh: true,
                 generator,
+                is_async,
             };
             let functions = compile_function(
                 name.clone(),
@@ -4353,6 +4385,18 @@ impl<'a> Builder<'a> {
     /// `return value`, from where the lowering is: through every `finally` on the way out.
     /// A generator's frame returns its last iterator result, `done` true.
     fn return_value(&mut self, reg: Reg) -> Result<()> {
+        if let Some(promise) = self.async_promise {
+            // Out through every `finally` and the body's own `try`: then the promise
+            // resolves with the value, and the frame returns it (to the caller, or to
+            // whoever resumed it, which ignores it).
+            let slot = self.hidden_local(reg);
+            self.leave_tries(0)?;
+            if self.reachable {
+                let value = self.emit(Op::LocalGet(slot));
+                self.async_settle("%async_resolve", promise, value);
+            }
+            return Ok(());
+        }
         if self.tries.is_empty() {
             let reg = if self.meta.generator { self.iterator_result(reg, true) } else { reg };
             self.seal(Terminator::Return(reg));
@@ -4395,6 +4439,86 @@ impl<'a> Builder<'a> {
         });
         self.emit(Op::Suspend(generator));
         Ok(())
+    }
+
+    /// An async function, after its parameters are bound and before their defaults run:
+    /// makes its promise and opens the `try` around the rest, which rejects it.
+    fn start_async(&mut self) {
+        if !self.meta.is_async {
+            return;
+        }
+        let helper = self.read_hidden("%async_start");
+        let promise = self.emit(Op::CallValue {
+            callee: helper,
+            args: vec![],
+        });
+        let slot = self.hidden_local(promise);
+        self.async_promise = Some(slot);
+        let handler = self.block();
+        self.async_handler = Some(handler);
+        self.emit(Op::TryEnter(handler));
+        self.tries.push(TryRegion {
+            finally: None,
+            close: None,
+        });
+    }
+
+    /// Ends an async function's frame: `helper` (`%async_resolve` or `%async_reject`)
+    /// settles its promise with `value`, and the frame returns the promise.
+    fn async_settle(&mut self, helper: &str, promise: u32, value: Reg) {
+        let helper = self.read_hidden(helper);
+        let promise = self.emit(Op::LocalGet(promise));
+        self.emit(Op::CallValue {
+            callee: helper,
+            args: vec![promise, value],
+        });
+        self.seal(Terminator::Return(promise));
+    }
+
+    /// `await value`: subscribes the function to the value's promise, then suspends. The
+    /// first suspension moves the frame to a task owned by the function's promise and
+    /// returns that promise to the caller. Resumed with the fulfillment value (mode 0), or
+    /// the rejection reason (mode 1), which it throws here.
+    fn await_expr(&mut self, expression: &ast::AwaitExpr) -> Result<ExprValue> {
+        let Some(slot) = self.async_promise else {
+            return Err(self.error(expression, "await is only supported in async functions"));
+        };
+        let value = self.expr(&expression.arg)?.reg;
+        let helper = self.read_hidden("%async_await");
+        let promise = self.emit(Op::LocalGet(slot));
+        self.emit(Op::CallValue {
+            callee: helper,
+            args: vec![promise, value],
+        });
+        let start = self.live.clone();
+        let mut pass: Vec<Reg> = start.iter().map(|&(reg, _)| reg).collect();
+        let sent = self.emit(Op::Suspend(promise));
+        let mode = self.emit(Op::ResumeMode);
+        let zero = self.emit(Op::ConstNumber(0.0));
+        let fulfilled = self.emit(Op::StrictEq(mode, zero));
+        let next = self.block();
+        let throw = self.block();
+        pass.push(sent);
+        self.seal(Terminator::Branch {
+            condition: fulfilled,
+            on_true: Target { block: next, args: pass },
+            on_false: Target {
+                block: throw,
+                args: vec![sent],
+            },
+        });
+        self.open_with(throw, vec![(sent, Type::Value)]);
+        self.seal(Terminator::Throw(sent));
+        let mut params = start.clone();
+        params.push((sent, Type::Value));
+        self.open_with(next, params);
+        self.live = start;
+        // Live like any value, so a later suspension in the statement carries it.
+        self.live.push((sent, Type::Value));
+        Ok(ExprValue {
+            reg: sent,
+            ty: Type::Value,
+        })
     }
 
     /// A binding only the compiler names (`%callee`, a prelude helper), read.
@@ -4450,6 +4574,8 @@ impl<'a> Builder<'a> {
         params.push((sent, Type::Value));
         self.open_with(next, params);
         self.live = start;
+        // Live like any value, so a later suspension in the statement carries it.
+        self.live.push((sent, Type::Value));
         Ok(ExprValue {
             reg: sent,
             ty: Type::Value,
@@ -4560,6 +4686,7 @@ impl<'a> Builder<'a> {
         params.push((value, Type::Value));
         self.open_with(after, params);
         self.live = start;
+        self.live.push((value, Type::Value));
         Ok(ExprValue {
             reg: value,
             ty: Type::Value,
@@ -4787,10 +4914,11 @@ impl<'a> Builder<'a> {
             .body
             .as_ref()
             .ok_or_else(|| self.error(function, "method requires a body"))?;
-        if function.is_async {
-            return Err(self.error(function, "only ordinary synchronous methods are supported"));
+        if function.is_async && function.is_generator {
+            return Err(self.error(function, "async generators are not supported yet"));
         }
         self.generator_next = function.is_generator;
+        self.async_next = function.is_async;
         let params: Vec<_> = function.params.iter().map(|parameter| &parameter.pat).collect();
         let mentions = Mentions::of(|names| names.function(function));
         self.length_hint(function.span);
@@ -5461,6 +5589,7 @@ impl<'a> Builder<'a> {
             }
             ast::Expr::Cond(conditional) => return self.conditional(conditional),
             ast::Expr::Yield(expression) => return self.yield_expr(expression),
+            ast::Expr::Await(expression) => return self.await_expr(expression),
             ast::Expr::Tpl(template) => return self.template(template),
             // `a, b`: evaluates both, the value is `b`.
             ast::Expr::Seq(sequence) => {
@@ -5471,7 +5600,7 @@ impl<'a> Builder<'a> {
                 return Ok(last.expect("a sequence has at least one expression"));
             }
             ast::Expr::Update(update) => return self.update(update),
-            ast::Expr::Arrow(arrow) if !arrow.is_async && !arrow.is_generator => {
+            ast::Expr::Arrow(arrow) if !arrow.is_generator => {
                 let params: Vec<_> = arrow.params.iter().collect();
                 let mentions = Mentions::of(|names| {
                     names.params(arrow.params.iter())?;
@@ -5481,6 +5610,7 @@ impl<'a> Builder<'a> {
                     }
                 });
                 self.length_hint(arrow.span);
+                self.async_next = arrow.is_async;
                 return self.closure(&params, mentions, false, &|child| {
                     match &*arrow.body {
                         ast::ArrowFunctionBody::FunctionBody(block) => {
@@ -5488,7 +5618,11 @@ impl<'a> Builder<'a> {
                         }
                         ast::ArrowFunctionBody::Expr(expression) => {
                             let result = child.expr(expression)?;
-                            child.seal(Terminator::Return(result.reg));
+                            if child.meta.is_async {
+                                child.return_value(result.reg)?;
+                            } else {
+                                child.seal(Terminator::Return(result.reg));
+                            }
                         }
                     }
                     Ok(())
@@ -5745,6 +5879,7 @@ impl Mentions {
                     self.expr(argument)?;
                 }
             }
+            ast::Expr::Await(expression) => self.expr(&expression.arg)?,
             ast::Expr::Paren(value) => self.expr(&value.expr)?,
             ast::Expr::TsAs(value) => self.expr(&value.expr)?,
             ast::Expr::TsNonNull(value) => self.expr(&value.expr)?,

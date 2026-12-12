@@ -141,6 +141,8 @@ natives! {
     ENQUEUE_CALLBACK = "enqueueCallback",
     NEXT_JOB = "nextJob",
     NEXT_UNHANDLED = "nextUnhandled",
+    AWAIT_VALUE = "awaitValue",
+    AWAIT_PROMISE = "awaitPromise",
 }
 
 /// The index of native `name`.
@@ -412,6 +414,8 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
             Ok(Val::UNDEFINED)
         }
         id::NEXT_JOB => heap.next_job(arg(0), arg(1).truthy(), arg(2)),
+        id::AWAIT_VALUE => heap.promise_await(arg(0), arg(1)).map(Val::bool),
+        id::AWAIT_PROMISE => heap.await_promise(arg(0), arg(1)).map(|()| Val::UNDEFINED),
         id::NEXT_UNHANDLED => heap.next_unhandled(arg(0)).map(Val::bool),
         id::CLASS_CALL => {
             let how = match arg(1).as_num() {

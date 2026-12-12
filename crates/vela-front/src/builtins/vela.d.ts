@@ -90,6 +90,8 @@ declare function __vela_native(name: "enqueueThenable", promise: unknown, thenab
 declare function __vela_native(name: "enqueueCallback", callback: unknown): void;
 declare function __vela_native(name: "nextJob", slots: unknown[], threw: boolean, result: unknown): number;
 declare function __vela_native(name: "nextUnhandled", slots: unknown[]): boolean;
+declare function __vela_native(name: "awaitValue", owner: object, value: unknown): boolean;
+declare function __vela_native(name: "awaitPromise", owner: object, promise: unknown): void;
 
 // Classes and the VM's own registrations.
 declare function __vela_native(name: "classCall", cls: object, kind: number): void;

@@ -74,3 +74,8 @@ fn typed_bodies_fall_back_where_types_change() {
         "0,0,2,6,0,0,3,NaN,NaN,NaN,0/NaN/NaN,3/4/5,//,fin0,fin10,1/2/11/12,fin0,99",
     );
 }
+
+#[test]
+fn operands_survive_later_suspensions() {
+    agree("suspend_operands.js", "7,NaN");
+}

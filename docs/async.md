@@ -110,7 +110,22 @@ functions (docs/napi.md) and Node's I/O.
    the steps that run JavaScript, and `runMicrotasks` loops on `nextJob`, which stops
    at each handler. Natives dispatch on integer ids. The same benchmark: about 155 ms
    against `node --jitless`'s 165 ms (both with startup: Vela's 40 ms, Node's 105 ms).
-3. Async functions, arrows, methods; `await` with Node's tick counts.
+3. Async functions, arrows, methods; `await` with Node's tick counts. **Done 2026-12-12**:
+   compiled on the generator machinery. An async function makes its promise first
+   (before its parameters' defaults), runs its body inside a `try` whose handler
+   rejects it, and at each `await` calls the prelude's `asyncAwait` (Await's
+   PromiseResolve and PerformPromiseThen, native when nothing in them runs JavaScript)
+   and suspends. The first suspension moves the frame to a task owned by the promise
+   and returns the promise to the caller, the same lazy move a generator's start makes.
+   The reaction is a native "resume" reaction; `nextJob` hands it to `runMicrotasks`,
+   which calls `__vela_resume` (one prelude frame; resuming from inside the native would
+   save it). An async task resumes only in its own modes (3 fulfilled, 4 rejected), so
+   generator methods cannot resume it, nor it a generator. The body's `try` does not
+   cost the typed copy: its handler only reads the promise from a local both copies
+   share. Along the way: a `yield` or `await` result is carried across a later
+   suspension in the same expression (`(yield 1) + (yield 2)` failed to compile). A loop
+   of 300k `await`s plus a 5k-deep recursive chain: about 87 ms (`node --jitless`
+   116 ms, both with startup).
 4. The event loop: timers, `setImmediate`, the embedding API (`Resolver`, pool,
    interrupt).
 5. Async generators, `for await`, `Symbol.asyncIterator`.

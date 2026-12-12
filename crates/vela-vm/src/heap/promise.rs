@@ -32,6 +32,14 @@ const JOB_THENABLE: f64 = 3.0;
 const JOB_RESOLVE: f64 = 4.0;
 /// Call capability function `slots[0]` with `slots[1]`.
 const JOB_CAPABILITY: f64 = 5.0;
+/// Resume the async function suspended on task owner `slots[0]` with `slots[1]`, in mode
+/// `slots[2]` (`RESUME_FULFILLED` or `RESUME_REJECTED`).
+const JOB_RESUME: f64 = 6.0;
+
+/// The resume modes of an async function's task (`__vela_resume`): a generator's are 0
+/// to 2, so neither can resume the other's.
+pub(crate) const RESUME_FULFILLED: f64 = 3.0;
+pub(crate) const RESUME_REJECTED: f64 = 4.0;
 
 /// A PromiseReaction: what settles once its promise does. `derived` is the promise
 /// `then` made when it made it itself, else `resolve` and `reject` are the
@@ -44,9 +52,20 @@ pub(crate) struct Reaction {
     reject: Val,
     on_fulfilled: Val,
     on_rejected: Val,
+    /// An `await`'s: `derived` is the task owner (the async function's promise) to
+    /// resume.
+    resume: bool,
 }
 
 impl Reaction {
+    /// An `await`'s reaction, which resumes the task `owner` owns.
+    fn resume(owner: Val) -> Reaction {
+        Reaction {
+            resume: true,
+            ..Reaction::forward(owner)
+        }
+    }
+
     /// A reaction that passes the outcome on to `promise`, as the resolving functions would.
     fn forward(promise: Val) -> Reaction {
         Reaction {
@@ -55,6 +74,7 @@ impl Reaction {
             reject: Val::UNDEFINED,
             on_fulfilled: Val::UNDEFINED,
             on_rejected: Val::UNDEFINED,
+            resume: false,
         }
     }
 
@@ -434,6 +454,7 @@ impl Heap {
             } else {
                 Val::UNDEFINED
             },
+            resume: false,
         };
         self.perform_then(index, reaction);
         Ok(derived)
@@ -460,6 +481,7 @@ impl Heap {
             } else {
                 Val::UNDEFINED
             },
+            resume: false,
         };
         self.perform_then(index, reaction);
         Ok(())
@@ -548,6 +570,42 @@ impl Heap {
         })
     }
 
+    /// `awaitValue(owner, value)`: Await's PromiseResolve(%Promise%, value) and
+    /// PerformPromiseThen with a reaction that resumes `owner`'s task, when that runs
+    /// nothing; false for the prelude's slow path.
+    pub(crate) fn promise_await(&mut self, owner: Val, value: Val) -> Result<bool, RunError> {
+        let promise = match self.is_promise(value) {
+            true => match self.data_get(value, self.promises.constructor_atom) {
+                Some(constructor) if constructor == self.promises.class => Some(value),
+                Some(_) => None,
+                None => return Ok(false),
+            },
+            false => None,
+        };
+        let promise = match promise {
+            Some(promise) => promise,
+            None => {
+                let promise = self.new_promise()?;
+                if !self.promise_resolve(promise, value) {
+                    return Ok(false);
+                }
+                promise
+            }
+        };
+        self.await_promise(owner, promise)?;
+        Ok(true)
+    }
+
+    /// `awaitPromise(owner, promise)`: PerformPromiseThen on `promise` (one of ours) with
+    /// a reaction that resumes `owner`'s task.
+    pub(crate) fn await_promise(&mut self, owner: Val, promise: Val) -> Result<(), RunError> {
+        let index = self
+            .promise_index(promise)
+            .ok_or(RunError::InvalidOperation("not a promise"))?;
+        self.perform_then(index, Reaction::resume(owner));
+        Ok(())
+    }
+
     pub(crate) fn enqueue_thenable(&mut self, promise: Val, thenable: Val, then: Val) {
         self.promises.jobs.push_back(Job::Thenable {
             promise,
@@ -616,6 +674,11 @@ impl Heap {
                     argument,
                     rejected,
                 } => {
+                    if reaction.resume {
+                        let mode = if rejected { RESUME_REJECTED } else { RESUME_FULFILLED };
+                        self.write_slots(slots, &[reaction.derived, argument, Val::num(mode)])?;
+                        return Ok(Val::num(JOB_RESUME));
+                    }
                     let handler = if rejected {
                         reaction.on_rejected
                     } else {

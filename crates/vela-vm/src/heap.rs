@@ -22,7 +22,7 @@ use std::collections::{HashMap, HashSet};
 mod collections;
 mod promise;
 
-pub(crate) use promise::NO_PROMISE;
+pub(crate) use promise::{NO_PROMISE, RESUME_FULFILLED, RESUME_REJECTED};
 
 /// What a structure costs, roughly, counted against the heap limit.
 const SHAPE_BYTES: usize = 96;
@@ -283,7 +283,9 @@ pub(crate) const GENERATOR_FUNCTION_PROTO: usize = 15;
 /// The prelude's `resumeGenerator`: what `next`, `return` and `throw` do on a generator
 /// that cannot run (or on something else).
 pub(crate) const RESUME_GENERATOR: usize = 16;
-const INTRINSICS: usize = 17;
+/// `%AsyncFunction.prototype%`: what async functions inherit from.
+pub(crate) const ASYNC_FUNCTION_PROTO: usize = 17;
+const INTRINSICS: usize = 18;
 
 /// No object, where an object index is optional.
 pub(crate) const NO_OBJECT: u32 = u32::MAX;
@@ -301,6 +303,8 @@ pub(crate) struct FnMeta {
     pub fresh: bool,
     /// A generator function.
     pub generator: bool,
+    /// An async function.
+    pub is_async: bool,
 }
 
 /// What a built-in class does when called without `new`. Every other class throws.
@@ -997,6 +1001,10 @@ impl Heap {
     /// `taskState(value)`: 0 not started, 1 suspended, 2 running, 3 done; `undefined` for
     /// anything but a generator object.
     pub(crate) fn task_state(&self, value: Val) -> Val {
+        // An async function's task is not a generator's.
+        if self.is_promise(value) {
+            return Val::UNDEFINED;
+        }
         let index = self.task_of(value);
         match self.tasks.items.get(index as usize).map(|task| task.state) {
             Some(crate::task::TaskState::Start) => Val::num(0.0),
@@ -1363,15 +1371,24 @@ impl Heap {
             }
             _ => return Ok(None),
         };
-        let (name, length, constructible, generator) = pool.fns.get(func as usize).map_or(
-            (&[][..], 0, false, false),
-            |meta| (&meta.name[..], meta.length, meta.constructible, meta.generator),
+        let (name, length, constructible, generator, is_async) = pool.fns.get(func as usize).map_or(
+            (&[][..], 0, false, false, false),
+            |meta| (&meta.name[..], meta.length, meta.constructible, meta.generator, meta.is_async),
         );
         let intrinsic = |heap: &Self, which: usize| match heap.intrinsics[which].unpack() {
             V::Object(_) => heap.intrinsics[which],
             _ => Val::NULL,
         };
-        let proto = intrinsic(self, if generator { GENERATOR_FUNCTION_PROTO } else { FUNCTION_PROTO });
+        let proto = intrinsic(
+            self,
+            if generator {
+                GENERATOR_FUNCTION_PROTO
+            } else if is_async {
+                ASYNC_FUNCTION_PROTO
+            } else {
+                FUNCTION_PROTO
+            },
+        );
         let object = self.new_object_proto(proto)?;
         let V::Object(index) = object.unpack() else {
             unreachable!("new_object_proto makes an object")

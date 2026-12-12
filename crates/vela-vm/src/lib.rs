@@ -1020,17 +1020,28 @@ impl Vm {
             return Err(RunError::CallLimit);
         }
         let index = self.heap.task_of(generator);
-        let resumable = self
-            .heap
-            .tasks
-            .items
-            .get(index as usize)
-            .is_some_and(|task| match task.state {
-                task::TaskState::Suspended => true,
-                // `return` or `throw` before the first `next` ends it without running it.
-                task::TaskState::Start => mode == Val::num(0.0),
-                _ => false,
-            });
+        // An async function's task (its owner is its promise) resumes only in its own
+        // modes, from `await`'s reaction: after a fulfillment (3) or a rejection (4). Its
+        // first suspension is at an `await`, so `Start` is as good as `Suspended`.
+        let awaited = matches!(mode.as_num(), Some(m) if m == heap::RESUME_FULFILLED || m == heap::RESUME_REJECTED);
+        let is_async = self.heap.is_promise(generator);
+        let resumable = awaited == is_async
+            && self
+                .heap
+                .tasks
+                .items
+                .get(index as usize)
+                .is_some_and(|task| match task.state {
+                    task::TaskState::Suspended => true,
+                    // `return` or `throw` before the first `next` ends it without running it.
+                    task::TaskState::Start => is_async || mode == Val::num(0.0),
+                    _ => false,
+                });
+        let mode = if awaited {
+            Val::num(if mode.as_num() == Some(heap::RESUME_REJECTED) { 1.0 } else { 0.0 })
+        } else {
+            mode
+        };
         if !resumable {
             let helper = self.heap.intrinsic(heap::RESUME_GENERATOR);
             let args = [generator, value, mode];

@@ -86,6 +86,10 @@ pub fn parse(source: &str) -> Result<Module, ParseError> {
             if generator {
                 parts.next();
             }
+            let is_async = parts.as_slice().first().is_some_and(|part| *part == "async");
+            if is_async {
+                parts.next();
+            }
             let mut names = Vec::new();
             if parts.as_slice().first().is_some_and(|part| *part == "names") {
                 parts.next();
@@ -107,6 +111,7 @@ pub fn parse(source: &str) -> Result<Module, ParseError> {
                 constructible,
                 fresh,
                 generator,
+                is_async,
                 blocks: vec![],
                 type_slots: vec![],
             };
@@ -797,6 +802,9 @@ pub fn print(module: &Module) -> String {
         }
         if function.generator {
             out.push_str(" generator");
+        }
+        if function.is_async {
+            out.push_str(" async");
         }
         if function.names.iter().any(|name| !name.is_empty()) {
             out.push_str(" names");

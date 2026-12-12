@@ -97,6 +97,8 @@ pub struct Function {
     pub constructible: bool,
     /// A generator function: its `prototype` and `[[Prototype]]` are the generator ones.
     pub generator: bool,
+    /// An async function: its `[[Prototype]]` is %AsyncFunction.prototype%.
+    pub is_async: bool,
     /// Each evaluation makes a new function object, as for nested functions; a module's
     /// own functions are one value each.
     pub fresh: bool,

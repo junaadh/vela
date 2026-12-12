@@ -50,6 +50,8 @@ function runMicrotasks(): void {
       (slots[0] as Callable)();
     } else if (kind === 3) {
       resolveThenableJob(slots[0], slots[1], slots[2]);
+    } else if (kind === 6) {
+      __vela_resume(slots[0], slots[1], slots[2] as number);
     } else if (kind === 4) {
       resolvePromise(slots[0], slots[1]);
     } else {
@@ -215,6 +217,39 @@ function resolvePromise(promise: unknown, resolution: unknown): void {
   }
   __vela_native("enqueueThenable", promise, resolution, then);
 }
+
+// Async functions (the compiler's helpers, constants as all of them are). An async
+// function's promise, made before its parameters: it also owns the function's task once
+// the first `await` suspends it.
+const asyncStart = (): object => __vela_native("newPromise");
+
+// `await value` in the function whose promise is `owner`, before it suspends: Await's
+// PromiseResolve(%Promise%, value), and a reaction that resumes the function. The VM
+// does both when they run no JavaScript.
+const asyncAwait = (owner: object, value: unknown): void => {
+  if (!__vela_native("awaitValue", owner, value)) {
+    __vela_native("awaitPromise", owner, promiseResolve(Promise, value));
+  }
+};
+
+// The body returned `value`, or threw `reason`.
+const asyncResolve = (promise: object, value: unknown): void => {
+  resolvePromise(promise, value);
+};
+const asyncReject = (promise: object, reason: unknown): void => {
+  rejectPromise(promise, reason);
+};
+
+// %AsyncFunction.prototype%, what async functions inherit from, and `AsyncFunction`,
+// which refuses source text as `GeneratorFunction` does.
+const AsyncFunctionPrototype: object = __vela_native("createObject", Function.prototype);
+const AsyncFunction = function AsyncFunction(_source: unknown): never {
+  throw new EvalError("Code generation from strings disallowed for this context");
+};
+__vela_native("defineProperty", AsyncFunction, "prototype", AsyncFunctionPrototype, 0);
+__vela_native("defineProperty", AsyncFunctionPrototype, "constructor", AsyncFunction, 4);
+__vela_native("defineProperty", AsyncFunctionPrototype, Symbol.toStringTag, "AsyncFunction", 4);
+__vela_native("setIntrinsic", 17, AsyncFunctionPrototype);
 
 // CreateResolvingFunctions: a resolve and a reject that act once between them. In an
 // array literal, so that they stay anonymous.
