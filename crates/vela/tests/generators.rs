@@ -64,3 +64,13 @@ fn loops_and_patterns_close_iterators() {
     // `break` out of `for...of` and an array pattern call `return()`; methods are named.
     agree("closing.js", "m,g,return,closed,--,closed,1,closed,1");
 }
+
+#[test]
+fn typed_bodies_fall_back_where_types_change() {
+    // A typed generator body whose guards fail while it is suspended or after a resume:
+    // a sent string, a parameter of another type, `yield*` and `return()` through `finally`.
+    agree(
+        "typed.ts",
+        "0,0,2,6,0,0,3,NaN,NaN,NaN,0/NaN/NaN,3/4/5,//,fin0,fin10,1/2/11/12,fin0,99",
+    );
+}

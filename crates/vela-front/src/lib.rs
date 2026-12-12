@@ -4358,10 +4358,6 @@ impl<'a> Builder<'a> {
         if !self.meta.generator {
             return Ok(());
         }
-        // One copy: a typed one would gain little over the suspensions.
-        if let Mode::Typed { .. } = self.mode {
-            self.broken = true;
-        }
         let callee = self.read_hidden("%callee");
         let proto = self.emit(Op::GetProp(callee, "prototype".encode_utf16().collect()));
         let helper = self.read_hidden("%new_generator");

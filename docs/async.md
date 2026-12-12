@@ -90,7 +90,8 @@ functions (docs/napi.md) and Node's I/O.
    generator's stack, owned by its object (`ObjectRec::task`) and traced through it, the
    running ones rooted; `Generator.prototype` in `builtins/generator.ts`. Along the way,
    `for...of` and array patterns close iterators, and `new` checks for a constructor.
-   Still open: a typed copy for generator bodies, closing a `for...of` iterator on
+   Typed copies of generator bodies came after (the typed and generic copies share one
+   frame, so a stack swap carries both). Still open: closing a `for...of` iterator on
    `throw`, a frame pool for task stacks beyond reusing finished ones.
 2. Promises and the job queues, `queueMicrotask`, `process.nextTick`; unhandled
    rejections.
