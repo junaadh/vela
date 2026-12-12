@@ -336,6 +336,8 @@ pub(crate) struct DebugInfo {
     pub starts: Vec<u32>,
     /// Per function: the name traces show, and its file (empty for the prelude).
     pub labels: Vec<(Box<str>, Box<str>)>,
+    /// Per function: its local slots' source names (empty when unnamed).
+    pub names: Vec<Box<[Box<str>]>>,
 }
 
 /// One line of a stack trace.
@@ -350,6 +352,13 @@ pub struct StackFrame {
 }
 
 impl DebugInfo {
+    /// The source name of local `slot` in the function holding `pc`.
+    pub(crate) fn local_name(&self, pc: usize, slot: u16) -> Option<&str> {
+        let func = self.starts.partition_point(|&start| start as usize <= pc);
+        let name = self.names.get(func.checked_sub(1)?)?.get(slot as usize)?;
+        (!name.is_empty()).then_some(&**name)
+    }
+
     /// The frame for code at `pc`; `None` for the prelude and generated code.
     pub(crate) fn frame(&self, pc: usize) -> Option<StackFrame> {
         let func = self.starts.partition_point(|&start| start as usize <= pc);
@@ -451,6 +460,9 @@ pub(crate) fn lower(module: &Module) -> Result<Lowered, RunError> {
         out.debug
             .labels
             .push((label(function), function.file.as_str().into()));
+        out.debug
+            .names
+            .push(function.names.iter().map(|name| name.as_str().into()).collect());
         out.funcs.push(info);
     }
     out.empty_args = out.operands.len() as u32;

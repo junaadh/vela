@@ -252,3 +252,13 @@ fn runtime_errors_suggest_a_way_out() {
         rendered("function f() { return f(); }\nf();").contains("recursion without a base case?")
     );
 }
+
+#[test]
+fn tdz_errors_name_the_variable() {
+    assert_eq!(
+        value(
+            "function f(a = b, b = 1) { return a; } function g() { const h = () => x; h(); let x = 1; } function run() { let out = \"\"; try { f(); } catch (e) { out += e.message; } try { g(); } catch (e) { out += \" / \" + e.message; } return out; } run();"
+        ),
+        "cannot access 'b' before initialization / cannot access 'x' before initialization",
+    );
+}

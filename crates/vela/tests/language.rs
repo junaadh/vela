@@ -484,7 +484,7 @@ fn switch_bindings_keep_their_dead_zone() {
     "#;
     for typed in [false, true] {
         let error = run(source, typed).unwrap_err();
-        assert!(error.contains("invalid initialization or assignment"), "{error}");
+        assert!(error.contains("cannot access 'x' before initialization"), "{error}");
     }
 }
 

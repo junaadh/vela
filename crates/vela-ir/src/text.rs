@@ -64,6 +64,13 @@ pub fn parse(source: &str) -> Result<Module, ParseError> {
                 parts.next();
                 display = self::name(required(&mut parts)?)?;
             }
+            let mut names = Vec::new();
+            if parts.as_slice().first().is_some_and(|part| *part == "names") {
+                parts.next();
+                for part in parts.by_ref() {
+                    names.push(self::name(part)?);
+                }
+            }
             end(parts)?;
             let mut function = Function {
                 name,
@@ -72,6 +79,7 @@ pub fn parse(source: &str) -> Result<Module, ParseError> {
                 locals,
                 captures,
                 rest,
+                names,
                 blocks: vec![],
                 type_slots: vec![],
             };
@@ -729,6 +737,12 @@ pub fn print(module: &Module) -> String {
         }
         if !function.display.is_empty() {
             write!(out, " display {}", quote(function.display.encode_utf16())).unwrap();
+        }
+        if function.names.iter().any(|name| !name.is_empty()) {
+            out.push_str(" names");
+            for name in &function.names {
+                write!(out, " {}", quote(name.encode_utf16())).unwrap();
+            }
         }
         out.push('\n');
         for slot in &function.type_slots {

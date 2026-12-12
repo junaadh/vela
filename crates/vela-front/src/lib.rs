@@ -539,6 +539,7 @@ impl Compiler {
             locals: 0,
             captures: 0,
             rest: false,
+            names: Vec::new(),
             blocks: vec![Block {
                 id: BlockId(0),
                 params: vec![],
@@ -796,6 +797,8 @@ struct Builder<'a> {
     tries: Vec<TryRegion>,
     /// Whether the function's `var` bindings are declared yet.
     vars_hoisted: bool,
+    /// Each local slot's source name, for error messages.
+    local_names: Vec<String>,
     /// The index in `scopes` of the function's own scope (parameters, `var`s): 1 when
     /// scope 0 holds inherited captures.
     function_scope: usize,
@@ -1002,6 +1005,7 @@ impl<'a> Builder<'a> {
             tries: vec![],
             generic_slots: HashSet::new(),
             vars_hoisted: false,
+            local_names: Vec::new(),
             function_scope: 0,
             class_fields: Vec::new(),
             param_props: Vec::new(),
@@ -1087,6 +1091,7 @@ impl<'a> Builder<'a> {
             locals: self.locals,
             captures: self.captures,
             rest: self.rest,
+            names: self.local_names,
             blocks: fast,
             type_slots,
         });
@@ -1105,6 +1110,7 @@ impl<'a> Builder<'a> {
                 ..*binding
             };
             self.scopes[0].insert(symbol.clone(), captured);
+            self.name_slot(self.locals, symbol);
             self.locals += 1;
         }
         self.captures = self.locals;
@@ -1129,6 +1135,7 @@ impl<'a> Builder<'a> {
         }
         let slot = self.locals;
         self.locals += 1;
+        self.name_slot(slot, symbol);
         self.scopes.last_mut().unwrap().insert(
             symbol.into(),
             Binding {
@@ -1141,6 +1148,18 @@ impl<'a> Builder<'a> {
         );
         self.emit(Op::LocalDeclare(slot));
         Ok(slot)
+    }
+
+    /// Records local `slot`'s source name, unless the program cannot write it.
+    fn name_slot(&mut self, slot: u32, name: &str) {
+        if name.starts_with('%') || name == "this" {
+            return;
+        }
+        let slot = slot as usize;
+        if self.local_names.len() <= slot {
+            self.local_names.resize(slot + 1, String::new());
+        }
+        self.local_names[slot] = name.to_string();
     }
 
     fn binding(&self, name: &str) -> Option<Binding> {

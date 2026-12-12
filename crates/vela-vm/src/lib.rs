@@ -953,6 +953,17 @@ impl Vm {
                 let object = show(reg(site.obj.into()));
                 format!("{object} has no method '{}'", name(site))
             }
+            (
+                "local variable read before initialization",
+                Insn::GetLocal { slot, .. } | Insn::GetCell { slot, .. },
+            )
+            | (
+                "invalid initialization or assignment to a local",
+                Insn::SetLocal { slot, .. } | Insn::SetCell { slot, .. },
+            ) => {
+                let name = program.debug.local_name(self.fault_pc, slot)?;
+                format!("cannot access '{name}' before initialization")
+            }
             ("value is not iterable", Insn::IterLen { src, .. } | Insn::ArrayExtend { src, .. }) => {
                 format!("{} is not iterable", show(reg(src.into())))
             }

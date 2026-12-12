@@ -148,7 +148,9 @@ fn runtime_help(error: &RunError) -> Option<&'static str> {
         "unsupported array method" | "unsupported string method" => {
             Some("Vela does not have this built-in yet: docs/language.md lists the ones it has")
         }
-        "local variable read before initialization" | "global read before initialization" => {
+        "local variable read before initialization"
+        | "global read before initialization"
+        | "invalid initialization or assignment to a local" => {
             Some("a `let`, `const` or class is used before the line that declares it ran")
         }
         "class constructor called without new" => Some("create one with `new`"),
