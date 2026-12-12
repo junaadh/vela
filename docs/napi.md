@@ -1,0 +1,100 @@
+# Native addons (Node-API)
+
+How Vela loads `.node` addons: shared libraries written against Node-API, by hand in
+C/C++ or with napi-rs (SWC, Rolldown and Prisma's engines are built with it). Planned
+2026-12-12; the user allowed `unsafe` FFI for this, kept out of the VM.
+
+## What an addon expects
+
+An addon exports `napi_register_module_v1(env, exports)` (older ones call
+`napi_module_register` from a static constructor) and imports `napi_*` functions from
+the process that loads it: on macOS it is linked with `-undefined dynamic_lookup`, on
+Linux the symbols are left undefined. So the `vela` executable has to export them.
+
+A napi-rs 3 addon with functions, an object argument, a class with a getter, an error and
+a callback imports these 43 (checked 2026-12-12 with `nm -u`):
+
+`add_env_cleanup_hook`, `call_function`, `call_threadsafe_function`,
+`coerce_to_string`, `create_double`, `create_error`, `create_function`,
+`create_int32`, `create_object`, `create_reference`, `create_string_latin1`,
+`create_string_utf16`, `create_string_utf8`, `create_threadsafe_function`,
+`create_uint32`, `define_class`, `define_properties`, `delete_reference`,
+`get_and_clear_last_exception`, `get_cb_info`, `get_global`, `get_named_property`,
+`get_property`, `get_prototype`, `get_reference_value`, `get_undefined`,
+`get_value_double`, `get_value_int32`, `get_value_string_utf8`,
+`get_value_uint32`, `has_own_property`, `is_error`, `is_exception_pending`,
+`reference_unref`, `release_threadsafe_function`, `set_named_property`,
+`strict_equals`, `throw`, `throw_error`, `typeof`,
+`unref_threadsafe_function`, `unwrap`, `wrap` (each `napi_`-prefixed).
+
+The headers declare about 170. Every one gets a definition; those not implemented yet
+return `napi_generic_failure` with a last-error message saying so.
+
+## What the VM needs (safe Rust)
+
+1. **Calls from host code.** A host callback can call a JavaScript function and get its
+   result or its exception: a nested run of the interpreter (both the `match` loop and
+   the threaded one) on top of the current frames, ending when that call returns. A
+   `throw` nothing inside catches comes back to the host as a value; the `try`
+   regions and frames below the nested call are untouched.
+2. **Host functions as values.** A function object whose body is a host callback (an
+   id and the host's data), callable, constructible, with `this`, `new.target` and
+   arguments. Callbacks get a context through which they create values, read and set
+   properties (running getters and setters, through 1), and throw.
+3. **Handles.** Values a callback holds live in a rooted stack (handle scopes, opened and
+   closed around each callback, with escape); long-lived references are a rooted table
+   with counts, weak at count 0 (the collector clears them when the object dies).
+4. **Native data on objects.** An object can carry a host pointer (`napi_wrap`) and a
+   finalizer; the collector reports wrapped objects that died so their finalizers run
+   after the collection.
+
+### How (from reading the VM, 2026-12-12)
+
+- **Nested runs.** `Vm::enter_spread` already enters a callee with a receiver, values and
+  a return pc. A nested call reserves one slot above the current frame's `top`, enters
+  the callee with its return pc at a new `Exit { src }` instruction placed at a fixed pc
+  at the end of every program, and runs the `match` loop (`run_from`) until `Exit`
+  hands back the value. `op_return` stays as it is (frameless); the threaded
+  interpreter needs no handler for `Exit` or `HostInvoke`: instructions without one
+  already fall back to the `match` loop.
+- **Throw floors.** `Vm` gets `handler_floor` (and the nested call remembers
+  `frames.len()`): `Insn::Throw` and `Vm::catch` take a handler only above the floor,
+  else the nested run ends with the thrown value (VM errors JavaScript can catch become
+  their Error object, as `catch` makes it). Frames and handlers are truncated back to
+  the floor afterwards.
+- **Host functions** are closures over one trampoline function the loader adds to every
+  program: rest parameters, its captured cells holding numbers (which dispatcher, then
+  the payload: a C function pointer and its data pointer as 32-bit halves), body
+  `HostInvoke { dst }` then `Return`. `HostInvoke` reads `this_arg` (set by the
+  caller before the callee's first instruction) and the rest array, and calls
+  `Host::invoke(cx)` with a `HostCx` over `&mut Vm`. Calls, `new`, `typeof`,
+  `name` and `length` then work through the existing paths.
+- **Roots.** The collector's roots are `regs[..top]`; a nested run's frames sit above
+  the outer ones, so they are covered. Values native code holds go in `Vm::handles`,
+  added to the roots. After a host call the threaded handler must reload its `regs`
+  pointer (`refresh!`): a nested run may have grown `regs`.
+- **Wrap and finalizers** need an object slot for the host pointer and a list of
+  wrapped objects the sweep checks.
+
+None of this may slow the paths that do not use it: the threaded handlers keep their
+frameless fast paths, and the checks go on slow paths only.
+
+## The `vela-napi` crate (unsafe)
+
+- `napi_env` points to an `Env` (one per addon), `napi_value` is a handle index,
+  `napi_ref` an index into the reference table.
+- The functions are `#[no_mangle] extern "C"`; the `vela` binary links the crate and is
+  linked so it exports them (`-export_dynamic` on macOS, `--export-dynamic` on Linux).
+  An embedder's binary needs the same, documented.
+- `dlopen` and `dlsym` are declared directly (no crate).
+- `require` of a `.node` file loads it once per path and gives its exports, as Node.
+
+## Stages
+
+1. VM items 1–4; the synchronous core of Node-API (values, objects, functions, classes,
+   errors and exceptions, wrap, references, instance data, cleanup hooks). Tests build
+   small C addons with the system C compiler against vendored Node-API headers (MIT),
+   and compare with Node.
+2. With async/await and an event loop: promises, `napi_async_work`, thread-safe
+   functions.
+3. With `ArrayBuffer` and typed arrays: buffers, `napi_create_buffer` and the rest.
