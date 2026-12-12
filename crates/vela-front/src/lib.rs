@@ -19,6 +19,7 @@ mod typescript;
 use vela_ir::*;
 
 pub use lint::{Diagnostic, Level, LintConfig};
+pub use packages::LoaderConfig;
 pub use target::TargetConfig;
 
 pub const ENTRY: &str = "@entry";
@@ -449,9 +450,7 @@ struct Compiler {
     entry: Option<usize>,
     /// The CommonJS loader's module, once a CommonJS module needs it.
     commonjs_runtime: Option<usize>,
-    /// The host modules registered, when known: an `import` of another bare name no
-    /// package has is `ERR_MODULE_NOT_FOUND`.
-    hosts: Option<Vec<String>>,
+    loader: LoaderConfig,
     options: Options,
     /// The prelude's globals, once a module needed it.
     prelude_globals: Option<Globals>,
@@ -669,7 +668,7 @@ pub fn compile(
     options: Options,
     lints: &LintConfig,
     target: &TargetConfig,
-    hosts: Option<&[String]>,
+    loader: &LoaderConfig,
 ) -> Result<Compiled> {
     let dir = match path.parent() {
         Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
@@ -686,7 +685,7 @@ pub fn compile(
         options,
         target,
         lint_settings: Some(lints.clone()),
-        hosts: hosts.map(<[String]>::to_vec),
+        loader: loader.clone(),
         ..Default::default()
     };
     match content {
@@ -697,7 +696,7 @@ pub fn compile(
             compiler.link_and_compile(entry)?;
         }
         None => {
-            let entry = compiler.load(path)?;
+            let entry = compiler.load_as(path, loader.preserve_symlinks_main)?;
             compiler.link_and_compile(entry)?;
         }
     }
@@ -731,17 +730,22 @@ fn unless_denied(compiled: Compiled) -> Result<Module> {
 /// Compiles `content` as the file at `path`. Lints that are denied fail it; warnings
 /// are dropped: use [`compile`] to see them.
 pub fn compile_source(path: &Path, content: &str, options: Options) -> Result<Module> {
-    unless_denied(compile(path, Some(content), options, &LintConfig::new(), &TargetConfig::new(), None)?)
+    unless_denied(compile(path, Some(content), options, &LintConfig::new(), &TargetConfig::new(), &LoaderConfig::default())?)
 }
 
 /// Compiles the file at `path`, as [`compile_source`] does.
 pub fn compile_file(path: &Path, options: Options) -> Result<Module> {
-    unless_denied(compile(path, None, options, &LintConfig::new(), &TargetConfig::new(), None)?)
+    unless_denied(compile(path, None, options, &LintConfig::new(), &TargetConfig::new(), &LoaderConfig::default())?)
 }
 
 impl Compiler {
     /// Loads the module at `path` and, depth first, what it imports: its index.
     fn load(&mut self, path: &Path) -> Result<usize> {
+        self.load_as(path, self.loader.preserve_symlinks)
+    }
+
+    /// [`Self::load`], keeping symbolic links in the module's path with `preserve`.
+    fn load_as(&mut self, path: &Path, preserve: bool) -> Result<usize> {
         let io_error = |error: std::io::Error| {
             Box::new(CompileError {
                 source: path.display().to_string(),
@@ -749,7 +753,7 @@ impl Compiler {
                 ..Default::default()
             })
         };
-        let path = path.canonicalize().map_err(io_error)?;
+        let path = packages::module_path(path, preserve).map_err(io_error)?;
         if let Some(&index) = self.by_path.get(&path) {
             return Ok(index);
         }
@@ -825,15 +829,21 @@ impl Compiler {
         let mode = if lazy { packages::Mode::Require } else { packages::Mode::Import };
         let base = unit.base.clone().unwrap_or_default();
         let parent = unit.path.clone().unwrap_or_default();
-        let conditions = packages::conditions(mode, self.target.require_module());
-        match packages::resolve(specifier, &base, mode, &conditions) {
+        let conditions = packages::conditions(mode, self.target.require_module(), &self.loader.conditions);
+        match packages::resolve(specifier, &base, mode, &conditions, self.loader.preserve_symlinks) {
             Ok(Some(path)) => self.load_found(index, specifier, span, &path),
             Ok(None) if lazy => Ok(Dependency::Missing),
-            Ok(None) if self.hosts.as_ref().is_some_and(|hosts| !hosts.iter().any(|host| host == specifier)) => {
-                Err(unit.source.error(
+            Ok(None) if self.loader.hosts.as_ref().is_some_and(|hosts| !hosts.iter().any(|host| host == specifier)) => {
+                let mut error = unit.source.error(
                     Some(span),
                     format!("Cannot find package '{specifier}' imported from {} [ERR_MODULE_NOT_FOUND]", parent.display()),
-                ))
+                );
+                let name = specifier.split('/').take(if specifier.starts_with('@') { 2 } else { 1 }).collect::<Vec<_>>().join("/");
+                error.help = Some(format!(
+                    "no `node_modules/{name}` in {} or a directory above it, and no host module '{specifier}': install it (`npm install {name}`)",
+                    base.display()
+                ));
+                Err(error)
             }
             Ok(None) => Ok(Dependency::Host(specifier.to_string())),
             Err(problem) if lazy => Ok(Dependency::Failed {
@@ -841,9 +851,15 @@ impl Compiler {
                 message: problem.text(mode, &parent),
                 type_error: problem.type_error,
             }),
-            Err(problem) => Err(unit
-                .source
-                .error(Some(span), format!("{} [{}]", problem.text(mode, &parent), problem.code))),
+            Err(problem) => {
+                let mut error = unit
+                    .source
+                    .error(Some(span), format!("{} [{}]", problem.text(mode, &parent), problem.code));
+                if problem.help.is_some() {
+                    error.help = problem.help;
+                }
+                Err(error)
+            }
         }
     }
 

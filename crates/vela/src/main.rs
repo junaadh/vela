@@ -53,6 +53,16 @@ struct Compile {
     /// `vela.typescript`, then its `typescript` dependency.
     #[arg(long, value_name = "RANGE")]
     typescript: Option<String>,
+    /// Another condition for packages' `exports` and `imports`, as Node's `--conditions`.
+    #[arg(short = 'C', long = "conditions", value_name = "CONDITION")]
+    conditions: Vec<String>,
+    /// Know modules by the path they were found at, not the file a symbolic link leads
+    /// to (Node's `--preserve-symlinks`).
+    #[arg(long)]
+    preserve_symlinks: bool,
+    /// The same for the entry file (Node's `--preserve-symlinks-main`).
+    #[arg(long)]
+    preserve_symlinks_main: bool,
     /// Allow a lint or group: never report it (`vela lints` lists them).
     #[arg(
         short = 'A',
@@ -166,6 +176,12 @@ fn run(cli: Cli, lints: LintConfig, style: Style) -> Result<(), Error> {
         target.typescript(range).map_err(|message| format!("--typescript: {message}"))?;
     }
     rt.set_target(target);
+    rt.set_loader(vela::LoaderConfig {
+        conditions: compile.conditions.clone(),
+        preserve_symlinks: compile.preserve_symlinks,
+        preserve_symlinks_main: compile.preserve_symlinks_main,
+        hosts: None,
+    });
     let compiled = rt.compile_file(&compile.file);
     for diagnostic in rt.take_diagnostics() {
         eprintln!("{}\n", vela::diagnostic::render_lint(&diagnostic, style));

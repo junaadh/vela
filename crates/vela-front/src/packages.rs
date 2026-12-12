@@ -9,6 +9,48 @@ use swc_ecma_ast as ast;
 
 use crate::modules;
 
+/// How modules are found, as Node's flags set it.
+#[derive(Clone, Debug, Default)]
+pub struct LoaderConfig {
+    /// `--conditions`: more conditions `exports` and `imports` match.
+    pub conditions: Vec<String>,
+    /// `--preserve-symlinks`: a module is known by the path it was found at, not the
+    /// file a symbolic link leads to.
+    pub preserve_symlinks: bool,
+    /// `--preserve-symlinks-main`: the same for the entry.
+    pub preserve_symlinks_main: bool,
+    /// The host modules registered, when known: an `import` of a bare name that is
+    /// neither a package nor one of these is `ERR_MODULE_NOT_FOUND`.
+    pub hosts: Option<Vec<String>>,
+}
+
+/// `path` as Node knows a module: the file its symbolic links lead to, or with
+/// `preserve`, the path itself made absolute (`.` and `..` removed).
+pub(crate) fn module_path(path: &Path, preserve: bool) -> std::io::Result<PathBuf> {
+    if !preserve {
+        return path.canonicalize();
+    }
+    let absolute = std::path::absolute(path)?;
+    let mut clean = PathBuf::new();
+    for component in absolute.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                clean.pop();
+            }
+            other => clean.push(other),
+        }
+    }
+    if clean.is_file() || clean.is_dir() {
+        Ok(clean)
+    } else {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "No such file or directory",
+        ))
+    }
+}
+
 /// How the specifier is loaded.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Mode {
@@ -27,6 +69,8 @@ pub(crate) struct Problem {
     pub type_error: bool,
     /// Whether `require` names the importing file too (`import` always does).
     pub require_names_parent: bool,
+    /// More than Node says, for a compile error: what to do about it.
+    pub help: Option<String>,
 }
 
 impl Problem {
@@ -37,6 +81,7 @@ impl Problem {
             suffix: String::new(),
             type_error: false,
             require_names_parent: false,
+            help: None,
         }
     }
 
@@ -127,7 +172,7 @@ pub(crate) fn is_builtin(specifier: &str) -> bool {
 }
 
 /// The conditions `exports` and `imports` match, as Node sets them by default.
-pub(crate) fn conditions(mode: Mode, module_sync: bool) -> Vec<&'static str> {
+pub(crate) fn conditions(mode: Mode, module_sync: bool, user: &[String]) -> Vec<&str> {
     let mut conditions = vec![
         "node",
         match mode {
@@ -139,6 +184,7 @@ pub(crate) fn conditions(mode: Mode, module_sync: bool) -> Vec<&'static str> {
     if module_sync {
         conditions.push("module-sync");
     }
+    conditions.extend(user.iter().map(String::as_str));
     conditions
 }
 
@@ -149,6 +195,7 @@ pub(crate) fn resolve(
     dir: &Path,
     mode: Mode,
     conditions: &[&str],
+    preserve_symlinks: bool,
 ) -> Result<Option<PathBuf>, Problem> {
     let resolver = Resolver { mode, conditions };
     let found = if specifier.starts_with('#') {
@@ -156,7 +203,7 @@ pub(crate) fn resolve(
     } else {
         resolver.package(specifier, dir)?
     };
-    Ok(found.map(|path| std::fs::canonicalize(&path).unwrap_or(path)))
+    Ok(found.map(|path| module_path(&path, preserve_symlinks).unwrap_or(path)))
 }
 
 /// A `package.json` value.
@@ -410,20 +457,34 @@ impl Resolver<'_> {
         if path.is_file() {
             return Ok(path);
         }
+        // What `require` would have found, which `import` must be given exactly.
+        let suggestion = || {
+            file_or_directory(&path).ok().flatten().map(|found| {
+                format!(
+                    "`import` takes a file's exact name, extension included: {}",
+                    found.display()
+                )
+            })
+        };
         if self.mode == Mode::Import && path.is_dir() {
-            return Err(Problem::new(
+            let mut problem = Problem::new(
                 "ERR_UNSUPPORTED_DIR_IMPORT",
                 format!(
                     "Directory import '{}' is not supported resolving ES modules",
                     path.display()
                 ),
-            ));
+            );
+            problem.help = suggestion();
+            return Err(problem);
         }
         Err(match self.mode {
-            Mode::Import => Problem::new(
-                "ERR_MODULE_NOT_FOUND",
-                format!("Cannot find module '{}'", path.display()),
-            ),
+            Mode::Import => Problem {
+                help: suggestion(),
+                ..Problem::new(
+                    "ERR_MODULE_NOT_FOUND",
+                    format!("Cannot find module '{}'", path.display()),
+                )
+            },
             Mode::Require => Problem::new(
                 "MODULE_NOT_FOUND",
                 format!("Cannot find module '{}'", path.display()),
@@ -464,7 +525,9 @@ impl Resolver<'_> {
                     package.path.display()
                 )
             };
-            Problem::new("ERR_PACKAGE_PATH_NOT_EXPORTED", message)
+            let mut problem = Problem::new("ERR_PACKAGE_PATH_NOT_EXPORTED", message);
+            problem.help = Some(exported_help(package, exports));
+            problem
         };
         if subpath == "." {
             let main = if sugar {
@@ -509,6 +572,7 @@ impl Resolver<'_> {
             return self.finish(path);
         }
         let place = scope
+            .as_ref()
             .map(|package| format!(" in package {}", package.path.display()))
             .unwrap_or_default();
         let mut problem = Problem::new(
@@ -520,6 +584,20 @@ impl Resolver<'_> {
         );
         problem.type_error = true;
         problem.require_names_parent = true;
+        problem.help = Some(match &scope {
+            Some(package) => match &package.imports {
+                Some(Json::Obj(map)) if !map.is_empty() => format!(
+                    "`imports` in {} defines {}",
+                    package.path.display(),
+                    map.iter()
+                        .map(|(key, _)| format!("`{key}`"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+                _ => format!("{} has no `imports` field", package.path.display()),
+            },
+            None => "no `package.json` governs this file, so `#` specifiers name nothing".into(),
+        });
         Err(problem)
     }
 
@@ -697,7 +775,32 @@ fn invalid_target(package: &Manifest, target: &Json, imports: bool, key: &str) -
     if relative {
         problem.suffix = "; targets must start with \"./\"".into();
     }
+    problem.help = Some(if imports {
+        "an `imports` target is a path inside the package (`./x.js`) or a package name".into()
+    } else {
+        "an `exports` target is a path inside the package, starting `./`, without `.`, `..` or `node_modules` segments".into()
+    });
     problem
+}
+
+/// What a package's `exports` makes importable, for an error naming a subpath it does not.
+fn exported_help(package: &Manifest, exports: &Json) -> String {
+    let name = package.name.as_deref().unwrap_or("the package");
+    let keys: Vec<String> = match exports {
+        Json::Obj(pairs) if pairs.iter().any(|(key, _)| key.starts_with('.')) => pairs
+            .iter()
+            .filter(|(_, target)| !matches!(target, Json::Null))
+            .map(|(key, _)| {
+                let shown = key.strip_prefix('.').unwrap_or(key);
+                format!("'{name}{shown}'")
+            })
+            .collect(),
+        _ => vec![format!("'{name}'")],
+    };
+    if keys.is_empty() {
+        return format!("'{name}' exports nothing");
+    }
+    format!("'{name}' exports {}", keys.join(", "))
 }
 
 /// A path segment no target may have: `.`, `..` or `node_modules` (empty ones Node only

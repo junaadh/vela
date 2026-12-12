@@ -6,7 +6,7 @@ use std::path::Path;
 use vela_host::{Module, Registry};
 pub use vela_vm::{Limits, Program, RunError, StackFrame, Stats, Vm};
 
-pub use vela_front::{ENTRY, Options, TargetConfig, lint};
+pub use vela_front::{ENTRY, LoaderConfig, Options, TargetConfig, lint};
 pub use vela_vm::{Value, ValueRef};
 
 pub mod diagnostic;
@@ -34,6 +34,7 @@ pub struct Rt {
     options: Options,
     lints: lint::LintConfig,
     target: TargetConfig,
+    loader: LoaderConfig,
     /// What the lints reported in the last compile.
     diagnostics: RefCell<Vec<lint::Diagnostic>>,
     limits: Limits,
@@ -57,6 +58,7 @@ impl Rt {
             },
             lints: lint::LintConfig::new(),
             target: TargetConfig::new(),
+            loader: LoaderConfig::default(),
             diagnostics: RefCell::default(),
             limits: Limits::default(),
             vm: RefCell::new(Vm::new()),
@@ -77,6 +79,19 @@ impl Rt {
     /// (`"vela": { "node": "22" }`); the latest of each by default.
     pub fn set_target(&mut self, target: TargetConfig) {
         self.target = target;
+    }
+
+    /// How modules are found: Node's `--conditions` and `--preserve-symlinks` flags.
+    pub fn set_loader(&mut self, loader: LoaderConfig) {
+        self.loader = loader;
+    }
+
+    /// The loader settings with the registered host modules.
+    fn loader_config(&self) -> LoaderConfig {
+        LoaderConfig {
+            hosts: Some(self.host.names()),
+            ..self.loader.clone()
+        }
     }
 
     /// What the lints reported in the last compile, warnings and denied lints; emptied.
@@ -111,7 +126,7 @@ impl Rt {
 
     pub fn compile_file(&self, path: impl AsRef<Path>) -> Result<vela_ir::Module, Error> {
         let path = path.as_ref();
-        let compiled = vela_front::compile(path, None, self.options, &self.lints, &self.target, Some(&self.host.names()))
+        let compiled = vela_front::compile(path, None, self.options, &self.lints, &self.target, &self.loader_config())
             .map_err(|error| error as Error)?;
         self.checked(path, compiled)
     }
@@ -135,7 +150,7 @@ impl Rt {
         self.sources
             .borrow_mut()
             .insert(path.as_ref().display().to_string(), source.to_string());
-        let compiled = vela_front::compile(path.as_ref(), Some(source), self.options, &self.lints, &self.target, Some(&self.host.names()))
+        let compiled = vela_front::compile(path.as_ref(), Some(source), self.options, &self.lints, &self.target, &self.loader_config())
             .map_err(|error| error as Error)?;
         let module = self.checked(path.as_ref(), compiled)?;
         self.run_ir(module, vela_front::ENTRY)

@@ -5,7 +5,7 @@
 //! (`fixtures/packages`), with the fixture's directory written `DIR`.
 
 use std::path::{Path, PathBuf};
-use vela::{Options, Rt, Value};
+use vela::{LoaderConfig, Options, Rt, Value};
 
 fn fixture(path: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -14,15 +14,25 @@ fn fixture(path: &str) -> PathBuf {
 }
 
 fn run(path: &str, use_type_evidence: bool) -> Result<Value, String> {
+    run_with(path, use_type_evidence, LoaderConfig::default())
+}
+
+fn run_with(path: &str, use_type_evidence: bool, loader: LoaderConfig) -> Result<Value, String> {
     let mut rt = Rt::new();
     rt.set_options(Options { use_type_evidence });
+    rt.set_loader(loader);
     let dir = fixture("").display().to_string();
     let dir = dir.trim_end_matches('/');
     let replace = |text: String| text.replace(dir, "DIR");
     match rt.run(fixture(path)) {
-        Ok(Value::String(text)) => Ok(Value::from(replace(String::from_utf16_lossy(&text)).as_str())),
+        Ok(Value::String(text)) => Ok(Value::from(
+            replace(String::from_utf16_lossy(&text)).as_str(),
+        )),
         Ok(value) => Ok(value),
-        Err(error) => Err(replace(error.to_string())),
+        Err(error) => Err(replace(vela::diagnostic::render(
+            error.as_ref(),
+            vela::diagnostic::Style { color: false },
+        ))),
     }
 }
 
@@ -106,5 +116,60 @@ fn imports_fail_to_compile_with_nodes_errors() {
     ] {
         let error = run(&format!("errs/{file}.mjs"), true).unwrap_err();
         assert!(error.contains(expected), "{file}: {error}");
+    }
+}
+
+#[test]
+fn conditions_add_to_nodes() {
+    agree("cond.mjs", "default");
+    let loader = LoaderConfig {
+        conditions: vec!["custom".into()],
+        ..LoaderConfig::default()
+    };
+    assert_eq!(
+        run_with("cond.mjs", true, loader),
+        Ok(Value::from("custom"))
+    );
+}
+
+#[test]
+fn preserved_symlinks_keep_the_linked_path() {
+    // Found at `node_modules/linked`, the package no longer sees its pnpm siblings, as
+    // in Node with `--preserve-symlinks`.
+    let loader = LoaderConfig {
+        preserve_symlinks: true,
+        ..LoaderConfig::default()
+    };
+    let error = run_with("links.mjs", true, loader).unwrap_err();
+    assert!(error.contains("Cannot find module 'inner'"), "{error}");
+}
+
+/// Node refuses TypeScript under `node_modules`
+/// (`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`); Vela runs it.
+#[test]
+fn typescript_in_packages_runs() {
+    agree("ts.mjs", "42");
+}
+
+#[test]
+fn import_errors_say_what_to_do() {
+    for (file, help) in [
+        (
+            "e_private",
+            "'dual' exports 'dual', 'dual/features/*.js', 'dual/fallback', 'dual/package.json'",
+        ),
+        (
+            "e_noext",
+            "extension included: DIR/node_modules/plain/lib/extra.js",
+        ),
+        (
+            "e_dir",
+            "extension included: DIR/node_modules/plain/lib/index.js",
+        ),
+        ("e_hash", "defines `#dep`, `#ext`, `#pat/*`"),
+        ("e_nope", "install it (`npm install nope-pkg-xyz`)"),
+    ] {
+        let error = run(&format!("errs/{file}.mjs"), true).unwrap_err();
+        assert!(error.contains(help), "{file}: {error}");
     }
 }
