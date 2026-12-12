@@ -1,0 +1,28 @@
+{
+  "compilerOptions": {
+    "noLib": true,
+    "noEmit": true,
+    "target": "es2022",
+    "strict": true,
+    "skipLibCheck": false,
+    "types": []
+  },
+  "files": [
+    "vela.d.ts",
+    "object.ts",
+    "function.ts",
+    "symbol.ts",
+    "iterator.ts",
+    "conversions.ts",
+    "error.ts",
+    "globals.ts",
+    "boolean.ts",
+    "number.ts",
+    "math.ts",
+    "string.ts",
+    "array.ts",
+    "map.ts",
+    "set.ts",
+    "intrinsics.ts"
+  ]
+}

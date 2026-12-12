@@ -2,7 +2,9 @@
 // Part of the prelude: see `builtins` in vela-front/src/lib.rs for the order.
 
 class Error {
-  constructor(message) {
+  declare stack: string;
+  declare message: string;
+  constructor(message?: unknown) {
     // Own, but not enumerable, and `stack` before `message`, as V8 makes them.
     __vela_native("defineProperty", this, "stack", "", 5);
     if (message !== undefined) {
@@ -11,7 +13,7 @@ class Error {
     // Where the error was made: the frames below the constructors.
     this.stack = describe(this) + __vela_stack();
   }
-  toString() {
+  toString(): string {
     return describe(this);
   }
 }
@@ -36,6 +38,6 @@ for (const ErrorClass of [Error, TypeError, RangeError, ReferenceError, SyntaxEr
 }
 
 // `new cls(...args)`, for the classes above when called without `new`.
-function construct(cls, ...args) {
+function construct(cls: new (...args: unknown[]) => object, ...args: unknown[]): object {
   return new cls(...args);
 }

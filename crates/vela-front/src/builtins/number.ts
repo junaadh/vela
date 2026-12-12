@@ -2,39 +2,52 @@
 // Part of the prelude: see `builtins` in vela-front/src/lib.rs for the order.
 
 class Number {
+  // Defined below, once the class exists.
+  declare static readonly MAX_SAFE_INTEGER: number;
+  declare static readonly MIN_SAFE_INTEGER: number;
+  declare static readonly MAX_VALUE: number;
+  declare static readonly MIN_VALUE: number;
+  declare static readonly EPSILON: number;
+  declare static readonly POSITIVE_INFINITY: number;
+  declare static readonly NEGATIVE_INFINITY: number;
+  declare static readonly NaN: number;
+  declare static readonly parseInt: (string: string, radix?: number) => number;
+  declare static readonly parseFloat: (string: string) => number;
   // `Number()` is 0, `Number(undefined)` is NaN.
-  constructor(...values) {
+  constructor(...values: unknown[]) {
     return values.length === 0 ? 0 : toNumber(values[0]);
   }
-  static isNaN(value) {
+  static isNaN(value: unknown): boolean {
     return typeof value === "number" && value !== value;
   }
-  static isFinite(value) {
+  static isFinite(value: unknown): boolean {
     return typeof value === "number" && isFinite(value);
   }
-  static isInteger(value) {
+  static isInteger(value: unknown): boolean {
     return typeof value === "number" && isFinite(value) && __vela_native("trunc", value) === value;
   }
-  static isSafeInteger(value) {
+  static isSafeInteger(value: unknown): boolean {
     return Number.isInteger(value) && __vela_native("abs", value) <= 9007199254740991;
   }
-  toFixed(digits) {
-    return __vela_native("toFixed", this, digits === undefined ? 0 : digits);
+  toFixed(fractionDigits?: number): string {
+    return __vela_native("toFixed", this, fractionDigits === undefined ? 0 : fractionDigits);
   }
-  toString(radix) {
+  toString(radix?: number): string {
     return __vela_native("numberToString", this, radix);
   }
-  valueOf() {
+  valueOf(): this {
     return this;
   }
 }
-Number.MAX_SAFE_INTEGER = 9007199254740991;
-Number.MIN_SAFE_INTEGER = -9007199254740991;
-Number.MAX_VALUE = 1.7976931348623157e308;
-Number.MIN_VALUE = 5e-324;
-Number.EPSILON = 2.220446049250313e-16;
-Number.POSITIVE_INFINITY = Infinity;
-Number.NEGATIVE_INFINITY = -Infinity;
-Number.NaN = NaN;
-Number.parseInt = parseInt;
-Number.parseFloat = parseFloat;
+// Constants: read-only, not enumerable, not configurable.
+__vela_native("defineProperty", Number, "MAX_SAFE_INTEGER", 9007199254740991, 0);
+__vela_native("defineProperty", Number, "MIN_SAFE_INTEGER", -9007199254740991, 0);
+__vela_native("defineProperty", Number, "MAX_VALUE", 1.7976931348623157e308, 0);
+__vela_native("defineProperty", Number, "MIN_VALUE", 5e-324, 0);
+__vela_native("defineProperty", Number, "EPSILON", 2.220446049250313e-16, 0);
+__vela_native("defineProperty", Number, "POSITIVE_INFINITY", Infinity, 0);
+__vela_native("defineProperty", Number, "NEGATIVE_INFINITY", -Infinity, 0);
+__vela_native("defineProperty", Number, "NaN", NaN, 0);
+// The same functions as the globals.
+__vela_native("defineProperty", Number, "parseInt", parseInt, 5);
+__vela_native("defineProperty", Number, "parseFloat", parseFloat, 5);

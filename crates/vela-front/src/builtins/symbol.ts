@@ -1,49 +1,54 @@
 // `Symbol`, its registry and the well-known symbols.
 // Part of the prelude: see `builtins` in vela-front/src/lib.rs for the order.
 
-// The registry `Symbol.for` keeps: a property of this function object.
+// The registry `Symbol.for` keeps, by key: a property of this function object.
 function symbolRegistry() {}
-symbolRegistry.byKey = __vela_native("createObject", null);
+symbolRegistry.byKey = __vela_native("createObject", null) as Record<string, symbol>;
+
+// `Symbol(description)`, which the builtins call rather than the class.
+function newSymbol(description?: unknown): symbol {
+  return __vela_native("newSymbol", description === undefined ? undefined : stringOf(description));
+}
 
 class Symbol {
-  constructor(description) {
+  // Defined below, once the class exists.
+  declare static readonly iterator: unique symbol;
+  declare static readonly toStringTag: unique symbol;
+  constructor(description?: unknown) {
     if (this !== undefined) {
       throw new TypeError("Symbol is not a constructor");
     }
-    if (description === undefined || typeof description === "string") {
-      return __vela_native("newSymbol", description);
-    }
-    return __vela_native("newSymbol", String(description));
+    return newSymbol(description);
   }
-  static for(key) {
-    const name = String(key);
+  static for(key: unknown): symbol {
+    const name = stringOf(key);
     const table = symbolRegistry.byKey;
     if (!(name in table)) {
-      table[name] = Symbol(name);
+      table[name] = newSymbol(name);
     }
     return table[name];
   }
-  static keyFor(symbol) {
+  static keyFor(symbol: unknown): string | undefined {
     if (typeof symbol !== "symbol") {
-      throw new TypeError(String(symbol) + " is not a symbol");
+      throw new TypeError(stringOf(symbol) + " is not a symbol");
     }
-    const description = __vela_native("symbolDescription", symbol);
+    const description: string | undefined = __vela_native("symbolDescription", symbol);
     const table = symbolRegistry.byKey;
     return description !== undefined && table[description] === symbol ? description : undefined;
   }
-  get description() {
+  get description(): string | undefined {
     return __vela_native("symbolDescription", this);
   }
-  toString() {
-    const description = __vela_native("symbolDescription", this);
+  toString(): string {
+    const description: string | undefined = __vela_native("symbolDescription", this);
     return "Symbol(" + (description === undefined ? "" : description) + ")";
   }
-  valueOf() {
+  valueOf(): this {
     return this;
   }
 }
 __vela_native("classCall", Symbol, 1);
 __vela_native("setIntrinsic", 11, Symbol.prototype);
 // The well-known symbols the library uses.
-__vela_native("defineProperty", Symbol, "iterator", Symbol("Symbol.iterator"), 0);
-__vela_native("defineProperty", Symbol, "toStringTag", Symbol("Symbol.toStringTag"), 0);
+__vela_native("defineProperty", Symbol, "iterator", newSymbol("Symbol.iterator"), 0);
+__vela_native("defineProperty", Symbol, "toStringTag", newSymbol("Symbol.toStringTag"), 0);

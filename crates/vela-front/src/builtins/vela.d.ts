@@ -1,0 +1,146 @@
+// What the builtins can call that is not JavaScript: the VM's intrinsics. Only the
+// prelude may call these; `tsc -p` this folder checks the builtins against them.
+
+// The VM's native functions (vela-vm src/native.rs), one overload each: a name not
+// listed here does not type-check.
+// Math: each converts its arguments to numbers.
+declare function __vela_native(name: "abs", x: unknown): number;
+declare function __vela_native(name: "acos", x: unknown): number;
+declare function __vela_native(name: "acosh", x: unknown): number;
+declare function __vela_native(name: "asin", x: unknown): number;
+declare function __vela_native(name: "asinh", x: unknown): number;
+declare function __vela_native(name: "atan", x: unknown): number;
+declare function __vela_native(name: "atanh", x: unknown): number;
+declare function __vela_native(name: "cbrt", x: unknown): number;
+declare function __vela_native(name: "ceil", x: unknown): number;
+declare function __vela_native(name: "clz32", x: unknown): number;
+declare function __vela_native(name: "cos", x: unknown): number;
+declare function __vela_native(name: "cosh", x: unknown): number;
+declare function __vela_native(name: "exp", x: unknown): number;
+declare function __vela_native(name: "expm1", x: unknown): number;
+declare function __vela_native(name: "floor", x: unknown): number;
+declare function __vela_native(name: "fround", x: unknown): number;
+declare function __vela_native(name: "log", x: unknown): number;
+declare function __vela_native(name: "log10", x: unknown): number;
+declare function __vela_native(name: "log1p", x: unknown): number;
+declare function __vela_native(name: "log2", x: unknown): number;
+declare function __vela_native(name: "round", x: unknown): number;
+declare function __vela_native(name: "sign", x: unknown): number;
+declare function __vela_native(name: "sin", x: unknown): number;
+declare function __vela_native(name: "sinh", x: unknown): number;
+declare function __vela_native(name: "sqrt", x: unknown): number;
+declare function __vela_native(name: "tan", x: unknown): number;
+declare function __vela_native(name: "tanh", x: unknown): number;
+declare function __vela_native(name: "trunc", x: unknown): number;
+declare function __vela_native(name: "atan2", a: unknown, b: unknown): number;
+declare function __vela_native(name: "imul", a: unknown, b: unknown): number;
+declare function __vela_native(name: "pow", a: unknown, b: unknown): number;
+declare function __vela_native(name: "max", a: unknown, b: unknown): number;
+declare function __vela_native(name: "min", a: unknown, b: unknown): number;
+declare function __vela_native(name: "random"): number;
+
+// Conversions and strings.
+declare function __vela_native(name: "toNumber", value: unknown): number;
+declare function __vela_native(name: "toString", value: unknown): string;
+declare function __vela_native(name: "parseInt", text: unknown, radix: unknown): number;
+declare function __vela_native(name: "parseFloat", text: unknown): number;
+declare function __vela_native(name: "numberToString", value: unknown, radix: unknown): string;
+declare function __vela_native(name: "toFixed", value: unknown, digits: unknown): string;
+declare function __vela_native(name: "charCodeAt", text: unknown, index: unknown): number;
+declare function __vela_native(name: "fromCharCode", code: unknown): string;
+declare function __vela_native(name: "split", text: unknown, separator: unknown, limit: unknown): string[];
+declare function __vela_native(name: "toLowerCase", text: unknown): string;
+declare function __vela_native(name: "toUpperCase", text: unknown): string;
+declare function __vela_native(name: "trim", text: unknown): string;
+declare function __vela_native(name: "trimEnd", text: unknown): string;
+declare function __vela_native(name: "trimStart", text: unknown): string;
+
+// Objects and properties. `flags`: writable 1, enumerable 2, configurable 4, accessor 8.
+declare function __vela_native(name: "isArray", value: unknown): value is unknown[];
+declare function __vela_native(name: "holey", value: unknown): boolean;
+declare function __vela_native(name: "keys", value: unknown): string[];
+declare function __vela_native(name: "ownNames", value: unknown): string[];
+declare function __vela_native(name: "ownSymbols", value: unknown): symbol[];
+declare function __vela_native(name: "propertyFlags", target: unknown, key: PropertyKey): number;
+declare function __vela_native<T>(name: "defineProperty", target: T, key: PropertyKey, value: unknown, flags: number): T;
+declare function __vela_native<T>(name: "defineAccessor", target: T, key: PropertyKey, get: unknown, set: unknown, which: number, flags: number): T;
+declare function __vela_native(name: "accessorPair", target: unknown, key: PropertyKey): [unknown, unknown];
+declare function __vela_native<T>(name: "restrict", value: T, level: number): T;
+declare function __vela_native(name: "restricted", value: unknown, level: number): boolean;
+declare function __vela_native(name: "prototypeOf", value: unknown): object | null;
+declare function __vela_native<T>(name: "setPrototype", target: T, proto: object | null): T;
+declare function __vela_native(name: "createObject", proto: object | null): object;
+
+// Classes and the VM's own registrations.
+declare function __vela_native(name: "classCall", cls: object, kind: number): void;
+declare function __vela_native(name: "classParent", cls: object, parent: object | undefined): void;
+declare function __vela_native(name: "setIntrinsic", index: number, value: unknown): void;
+
+// Symbols. TypeScript gives a fresh `unique symbol` type only to `Symbol()` calls, so
+// a private slot (`const slot: unique symbol = ...`) needs `any` here.
+declare function __vela_native(name: "newSymbol", description: string | undefined): symbol;
+declare function __vela_native(name: "newPrivateSymbol", description: string): any;
+declare function __vela_native(name: "symbolDescription", symbol: unknown): string | undefined;
+
+// `Map` and `Set` stores (vela-vm src/heap/collections.rs).
+declare function __vela_native(name: "collectionNew", stride: number): unknown[];
+declare function __vela_native(name: "collectionGet", store: unknown[], key: unknown): unknown;
+declare function __vela_native(name: "collectionHas", store: unknown[], key: unknown): boolean;
+declare function __vela_native(name: "collectionSet", store: unknown[], key: unknown, value: unknown): unknown[];
+declare function __vela_native(name: "collectionDelete", store: unknown[], key: unknown): boolean;
+declare function __vela_native(name: "collectionClear", store: unknown[]): void;
+declare function __vela_native(name: "collectionSize", store: unknown[]): number;
+declare function __vela_native(name: "collectionNext", store: unknown[], from: number): number;
+declare function __vela_native(name: "collectionPin", store: unknown[], delta: number): void;
+
+/** `f` called with `this` = `thisArg`. */
+declare function __vela_call(f: unknown, thisArg: unknown, ...args: unknown[]): unknown;
+/** Registers the classes the VM itself needs, in the order it expects. */
+declare function __vela_intrinsics(...classes: unknown[]): void;
+/** The JavaScript stack at the call. */
+declare function __vela_stack(): string;
+
+// What the VM itself answers on arrays and strings, beside the methods the builtins'
+// classes define: these merge into those classes' instance types.
+interface Array<T> {
+  length: number;
+  [index: number]: T;
+  push(...items: T[]): number;
+  pop(): T | undefined;
+  join(separator?: string): string;
+  indexOf(search: T, fromIndex?: number): number;
+  includes(search: T, fromIndex?: number): boolean;
+  slice(start?: number, end?: number): T[];
+}
+
+interface String {
+  readonly length: number;
+  readonly [index: number]: string;
+  indexOf(search: string, position?: number): number;
+  includes(search: string, position?: number): boolean;
+  slice(start?: number, end?: number): string;
+}
+
+interface Function {
+  readonly name: string;
+  readonly length: number;
+}
+
+interface ArrayLike<T> {
+  readonly length: number;
+  readonly [index: number]: T;
+}
+
+type PropertyKey = string | number | symbol;
+
+type Record<K extends keyof any, T> = { [P in K]: T };
+
+// Global types the checker requires that the builtins do not define yet.
+interface IArguments {
+  readonly length: number;
+  [index: number]: unknown;
+}
+interface RegExp {}
+// What `strictBindCallApply` types `call`, `apply` and `bind` against.
+interface CallableFunction extends Function {}
+interface NewableFunction extends Function {}

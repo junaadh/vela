@@ -1,10 +1,25 @@
 // `Set` and `WeakSet`, on the same stores as `Map` (see map.ts), one element per entry.
 // Part of the prelude: see `builtins` in vela-front/src/lib.rs for the order.
 
-const setStore = __vela_native("newPrivateSymbol", "Set");
+const setStore: unique symbol = __vela_native("newPrivateSymbol", "Set");
+
+// What the set methods accept as `other`: anything with `size`, `has` and `keys`.
+interface SetLike<T> {
+  readonly size: number;
+  has(value: T): boolean;
+  keys(): Iterator<T>;
+}
+
+// GetSetRecord's result.
+interface SetRecord<T> {
+  other: SetLike<T>;
+  size: number;
+  has: (value: T) => boolean;
+  keys: () => Iterator<T>;
+}
 
 // What the set methods (`union`, ...) read from their argument: GetSetRecord.
-function setRecord(other) {
+function setRecord<T>(other: SetLike<T>): SetRecord<T> {
   if (other === null || (typeof other !== "object" && typeof other !== "function")) {
     throw new TypeError("The other argument must be an object");
   }
@@ -25,21 +40,23 @@ function setRecord(other) {
 
 // Calls `visit(key)` for each key `record.keys()` gives, until `visit` returns `false`
 // (then the iterator is closed, through its `return`).
-function eachOtherKey(record, visit) {
-  const iterator = __vela_call(record.keys, record.other);
-  if (iterator === null || (typeof iterator !== "object" && typeof iterator !== "function")) {
+function eachOtherKey<T>(record: SetRecord<T>, visit: (key: T) => boolean | void): void {
+  const made = __vela_call(record.keys, record.other);
+  if (made === null || (typeof made !== "object" && typeof made !== "function")) {
     throw new TypeError("The 'keys' method must return an object");
   }
+  const iterator = made as Iterator<T> & { return?: unknown };
   const next = iterator.next;
   for (;;) {
-    const step = __vela_call(next, iterator);
-    if (step === null || (typeof step !== "object" && typeof step !== "function")) {
-      throw new TypeError("Iterator result " + String(step) + " is not an object");
+    const result = __vela_call(next, iterator);
+    if (result === null || (typeof result !== "object" && typeof result !== "function")) {
+      throw new TypeError("Iterator result " + stringOf(result) + " is not an object");
     }
+    const step = result as IteratorResult<T>;
     if (step.done) {
       return;
     }
-    if (visit(step.value) === false) {
+    if (visit(step.value as T) === false) {
       const close = iterator.return;
       if (typeof close === "function") {
         __vela_call(close, iterator);
@@ -49,54 +66,57 @@ function eachOtherKey(record, visit) {
   }
 }
 
-class Set {
-  constructor(values) {
+class Set<T> {
+  declare [setStore]: Store;
+  constructor(values?: Iterable<T> | null) {
     hide(this, setStore, __vela_native("collectionNew", 1));
     addEntries(this, values, "add", false);
   }
-  add(value) {
+  add(value: T): this {
     __vela_native("collectionSet", storeOf(this, setStore, "Set", "add"), value, value);
     return this;
   }
-  has(value) {
+  has(value: T): boolean {
     return __vela_native("collectionHas", storeOf(this, setStore, "Set", "has"), value);
   }
-  delete(value) {
+  delete(value: T): boolean {
     return __vela_native("collectionDelete", storeOf(this, setStore, "Set", "delete"), value);
   }
-  clear() {
+  clear(): void {
     __vela_native("collectionClear", storeOf(this, setStore, "Set", "clear"));
   }
-  get size() {
+  get size(): number {
     return __vela_native("collectionSize", storeOf(this, setStore, "Set", "size"));
   }
-  forEach(visit, thisArg) {
+  forEach(visit: (value: T, key: T, set: Set<T>) => void, thisArg?: unknown): void {
     const store = storeOf(this, setStore, "Set", "forEach");
     callback(visit);
     eachEntry(store, (at) => __vela_call(visit, thisArg, store[at], store[at], this));
   }
-  values() {
-    return new SetIterator(storeOf(this, setStore, "Set", "values"), 1);
+  // `keys` is this same function (below).
+  declare keys: () => IterableIterator<T>;
+  values(): IterableIterator<T> {
+    return new SetIterator<T>(storeOf(this, setStore, "Set", "values"), 1);
   }
-  entries() {
-    return new SetIterator(storeOf(this, setStore, "Set", "entries"), 2);
+  entries(): IterableIterator<[T, T]> {
+    return new SetIterator<[T, T]>(storeOf(this, setStore, "Set", "entries"), 2);
   }
-  union(other) {
+  union<U>(other: SetLike<U>): Set<T | U> {
     const store = storeOf(this, setStore, "Set", "union");
     const record = setRecord(other);
-    const out = copySet(store);
+    const out = copySet<T | U>(store);
     eachOtherKey(record, (key) => {
       out.add(key);
     });
     return out;
   }
-  intersection(other) {
+  intersection<U>(other: SetLike<U>): Set<T & U> {
     const store = storeOf(this, setStore, "Set", "intersection");
     const record = setRecord(other);
-    const out = new Set();
+    const out = new Set<T & U>();
     if (__vela_native("collectionSize", store) <= record.size) {
       eachEntry(store, (at) => {
-        const value = store[at];
+        const value = store[at] as T & U;
         if (__vela_call(record.has, record.other, value)) {
           out.add(value);
         }
@@ -104,34 +124,34 @@ class Set {
     } else {
       eachOtherKey(record, (key) => {
         if (__vela_native("collectionHas", store, key)) {
-          out.add(key);
+          out.add(key as T & U);
         }
       });
     }
     return out;
   }
-  difference(other) {
+  difference<U>(other: SetLike<U>): Set<T> {
     const store = storeOf(this, setStore, "Set", "difference");
     const record = setRecord(other);
-    const out = copySet(store);
+    const out = copySet<T>(store);
     if (__vela_native("collectionSize", store) <= record.size) {
       eachEntry(store, (at) => {
-        const value = store[at];
+        const value = store[at] as T;
         if (__vela_call(record.has, record.other, value)) {
           out.delete(value);
         }
       });
     } else {
       eachOtherKey(record, (key) => {
-        out.delete(key);
+        out.delete(key as unknown as T);
       });
     }
     return out;
   }
-  symmetricDifference(other) {
+  symmetricDifference<U>(other: SetLike<U>): Set<T | U> {
     const store = storeOf(this, setStore, "Set", "symmetricDifference");
     const record = setRecord(other);
-    const out = copySet(store);
+    const out = copySet<T | U>(store);
     eachOtherKey(record, (key) => {
       if (__vela_native("collectionHas", store, key)) {
         out.delete(key);
@@ -141,7 +161,7 @@ class Set {
     });
     return out;
   }
-  isSubsetOf(other) {
+  isSubsetOf(other: SetLike<unknown>): boolean {
     const store = storeOf(this, setStore, "Set", "isSubsetOf");
     const record = setRecord(other);
     if (__vela_native("collectionSize", store) > record.size) {
@@ -155,7 +175,7 @@ class Set {
     });
     return result;
   }
-  isSupersetOf(other) {
+  isSupersetOf(other: SetLike<unknown>): boolean {
     const store = storeOf(this, setStore, "Set", "isSupersetOf");
     const record = setRecord(other);
     if (__vela_native("collectionSize", store) < record.size) {
@@ -171,7 +191,7 @@ class Set {
     });
     return result;
   }
-  isDisjointFrom(other) {
+  isDisjointFrom(other: SetLike<unknown>): boolean {
     const store = storeOf(this, setStore, "Set", "isDisjointFrom");
     const record = setRecord(other);
     let result = true;
@@ -199,30 +219,31 @@ __vela_native("defineProperty", Set.prototype, Symbol.iterator, Set.prototype.va
 __vela_native("defineProperty", Set.prototype, Symbol.toStringTag, "Set", 4);
 
 // A new `Set` with the values of `store`, in order.
-function copySet(store) {
-  const out = new Set();
+function copySet<T>(store: Store): Set<T> {
+  const out = new Set<T>();
   eachEntry(store, (at) => {
-    out.add(store[at]);
+    out.add(store[at] as T);
   });
   return out;
 }
 
-class SetIterator extends CollectionIterator {
-  constructor(store, kind) {
+class SetIterator<T> extends CollectionIterator<T> {
+  constructor(store: Store, kind: number) {
     super(store, kind, 1);
   }
 }
 __vela_native("defineProperty", SetIterator.prototype, Symbol.toStringTag, "Set Iterator", 4);
 
-const weakSetStore = __vela_native("newPrivateSymbol", "WeakSet");
+const weakSetStore: unique symbol = __vela_native("newPrivateSymbol", "WeakSet");
 
 // `WeakSet`: held strongly, as `WeakMap` is.
-class WeakSet {
-  constructor(values) {
+class WeakSet<T extends WeakKey> {
+  declare [weakSetStore]: Store;
+  constructor(values?: Iterable<T> | null) {
     hide(this, weakSetStore, __vela_native("collectionNew", 1));
     addEntries(this, values, "add", false);
   }
-  add(value) {
+  add(value: T): this {
     const store = storeOf(this, weakSetStore, "WeakSet", "add");
     if (!canBeHeldWeakly(value)) {
       throw new TypeError("Invalid value used in weak set");
@@ -230,10 +251,10 @@ class WeakSet {
     __vela_native("collectionSet", store, value, value);
     return this;
   }
-  has(value) {
+  has(value: T): boolean {
     return __vela_native("collectionHas", storeOf(this, weakSetStore, "WeakSet", "has"), value);
   }
-  delete(value) {
+  delete(value: T): boolean {
     return __vela_native("collectionDelete", storeOf(this, weakSetStore, "WeakSet", "delete"), value);
   }
 }

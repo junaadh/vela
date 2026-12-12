@@ -1,8 +1,23 @@
 // Conversions and argument checks the other builtins share.
 // Part of the prelude: see `builtins` in vela-front/src/lib.rs for the order.
 
+// `String(value)`: the one conversion that allows a symbol (`"Symbol(desc)"`). The
+// builtins call this rather than `String` itself, a class.
+function stringOf(value: unknown): string {
+  if (typeof value === "symbol") {
+    return value.toString();
+  }
+  return __vela_native("toString", toPrimitive(value, true));
+}
+
 // "Name: message", as `Error.prototype.toString` gives it.
-function describe(error) {
+// Anything with a `name` and `message` reads as an error here.
+interface ErrorLike {
+  name?: unknown;
+  message?: unknown;
+}
+
+function describe(error: ErrorLike): string {
   const label = error.name === undefined ? "Error" : "" + error.name;
   const text = error.message === undefined ? "" : "" + error.message;
   if (label === "") {
@@ -15,30 +30,36 @@ function describe(error) {
 }
 
 // A callback argument, which must be a function before anything runs.
-function callback(fn) {
+// Anything callable, as `callback` checks it.
+type Callable = (...args: any[]) => unknown;
+
+function callback(fn: unknown): asserts fn is Callable {
   if (typeof fn !== "function") {
-    const shown = typeof fn === "object" && fn !== null ? "an object" : String(fn);
+    const shown = typeof fn === "object" && fn !== null ? "an object" : stringOf(fn);
     throw new TypeError(shown + " is not a function");
   }
-  return fn;
 }
 
 // `Number(value)` and the conversions built on it.
-function toNumber(value) {
+function toNumber(value: unknown): number {
   return __vela_native("toNumber", toPrimitive(value, false));
 }
 
 // Whether `value` is a primitive: what a conversion method must return.
-function isPrimitive(value) {
+// What ToPrimitive gives.
+type Primitive = string | number | boolean | symbol | null | undefined;
+
+function isPrimitive(value: unknown): value is Primitive {
   return value === null || (typeof value !== "object" && typeof value !== "function");
 }
 
 // ToPrimitive: an object as the primitive its `valueOf` or `toString` gives, tried in
 // that order, or the other way round when a string is wanted. Plain objects without
 // either convert as the VM does (`"[object Object]"`).
-function toPrimitive(value, preferString) {
+function toPrimitive(value: unknown, preferString: boolean): Primitive {
   if (typeof value !== "object" || value === null || __vela_native("isArray", value)) {
-    return value;
+    // Arrays convert in the VM (their joined elements); functions do not convert.
+    return value as Primitive;
   }
   const hasValueOf = typeof value.valueOf === "function";
   const hasToString = typeof value.toString === "function";
@@ -69,15 +90,17 @@ function toPrimitive(value, preferString) {
 // An operator with an object operand: the VM calls this instead, with the operator's
 // code (`operator_operands` in vela-vm) and the operands. Each object converts through
 // `valueOf` or `toString`, left first; the operator applies to the primitives.
-function objectOperator(op, a, b) {
+function objectOperator(op: number, a: unknown, b: unknown): unknown {
+  // The operators apply to whatever primitives these are, as JavaScript does: `any`
+  // here is the point, not a gap.
+  const x: any = toPrimitive(a, false);
   if (op === 9) {
-    return -toPrimitive(a, false);
+    return -x;
   }
   if (op === 10) {
-    return ~toPrimitive(a, false);
+    return ~x;
   }
-  const x = toPrimitive(a, false);
-  const y = toPrimitive(b, false);
+  const y: any = toPrimitive(b, false);
   switch (op) {
     case 0:
       return x + y;
@@ -112,8 +135,14 @@ function objectOperator(op, a, b) {
   }
 }
 
+// ToPropertyKey: a symbol stays a symbol, anything else becomes its string.
+function toPropertyKey(value: unknown): string | symbol {
+  const key = toPrimitive(value, true);
+  return typeof key === "symbol" ? key : stringOf(key);
+}
+
 // An integer from an optional position argument, as `slice` and `at` read them.
-function toInteger(value) {
+function toInteger(value: unknown): number {
   const n = toNumber(value);
   if (n !== n) {
     return 0;
@@ -122,7 +151,7 @@ function toInteger(value) {
 }
 
 // A relative position: negative counts from `len`, clamped to [0, len].
-function relative(value, len, fallback) {
+function relative(value: unknown, len: number, fallback: number): number {
   if (value === undefined) {
     return fallback;
   }

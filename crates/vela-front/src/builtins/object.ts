@@ -3,11 +3,24 @@
 
 // `Object.prototype` and `Function.prototype` come first: every prototype made after
 // them inherits from them (the VM's intrinsics 10 and 9).
+// A property descriptor, as `defineProperty` reads one.
+interface PropertyDescriptor {
+  value?: unknown;
+  writable?: boolean;
+  enumerable?: boolean;
+  configurable?: boolean;
+  get?: unknown;
+  set?: unknown;
+}
+
+// Any object's properties, by key: what the generic `Object.*` functions index.
+type Properties = Record<PropertyKey, unknown>;
+
 class Object {
-  hasOwnProperty(key) {
+  hasOwnProperty(key: PropertyKey): boolean {
     return __vela_native("propertyFlags", this, key) >= 0;
   }
-  isPrototypeOf(value) {
+  isPrototypeOf(value: unknown): boolean {
     if ((typeof value !== "object" && typeof value !== "function") || value === null) {
       return false;
     }
@@ -20,11 +33,11 @@ class Object {
     }
     return false;
   }
-  propertyIsEnumerable(key) {
+  propertyIsEnumerable(key: PropertyKey): boolean {
     const flags = __vela_native("propertyFlags", this, key);
     return flags >= 0 && (flags & 2) !== 0;
   }
-  toString() {
+  toString(): string {
     if (this === undefined) {
       return "[object Undefined]";
     }
@@ -47,7 +60,7 @@ class Object {
         return "[object Symbol]";
     }
     // `Symbol.toStringTag` names the rest (`"[object Map]"`), once `Symbol` exists.
-    const tag = this[Symbol.toStringTag];
+    const tag = (this as Properties)[Symbol.toStringTag];
     if (typeof tag === "string") {
       return "[object " + tag + "]";
     }
@@ -56,60 +69,61 @@ class Object {
     }
     return "[object Object]";
   }
-  toLocaleString() {
+  toLocaleString(): string {
     return this.toString();
   }
-  valueOf() {
+  valueOf(): this {
     return this;
   }
   // SameValue: `NaN` is `NaN`, `0` is not `-0`.
-  static is(a, b) {
+  static is(a: unknown, b: unknown): boolean {
     if (a === b) {
-      return a !== 0 || 1 / a === 1 / b;
+      return a !== 0 || 1 / (a as number) === 1 / (b as number);
     }
     return a !== a && b !== b;
   }
-  static assign(target, ...sources) {
+  static assign(target: Properties, ...sources: unknown[]): Properties {
     for (const source of sources) {
       if (source !== undefined && source !== null) {
-        for (const key of __vela_native("keys", source)) {
-          target[key] = source[key];
+        const from = source as Properties;
+        for (const key of __vela_native("keys", source) as string[]) {
+          target[key] = from[key];
         }
-        for (const key of __vela_native("ownSymbols", source)) {
+        for (const key of __vela_native("ownSymbols", source) as symbol[]) {
           if ((__vela_native("propertyFlags", source, key) & 2) !== 0) {
-            target[key] = source[key];
+            target[key] = from[key];
           }
         }
       }
     }
     return target;
   }
-  static entries(value) {
-    const out = [];
-    for (const key of __vela_native("keys", value)) {
-      out.push([key, value[key]]);
+  static entries(value: unknown): [string, unknown][] {
+    const out: [string, unknown][] = [];
+    for (const key of __vela_native("keys", value) as string[]) {
+      out.push([key, (value as Properties)[key]]);
     }
     return out;
   }
-  static freeze(value) {
+  static freeze<T>(value: T): T {
     return __vela_native("restrict", value, 3);
   }
-  static seal(value) {
+  static seal<T>(value: T): T {
     return __vela_native("restrict", value, 2);
   }
-  static preventExtensions(value) {
+  static preventExtensions<T>(value: T): T {
     return __vela_native("restrict", value, 1);
   }
-  static isFrozen(value) {
+  static isFrozen(value: unknown): boolean {
     return __vela_native("restricted", value, 3);
   }
-  static isSealed(value) {
+  static isSealed(value: unknown): boolean {
     return __vela_native("restricted", value, 2);
   }
-  static isExtensible(value) {
+  static isExtensible(value: unknown): boolean {
     return !__vela_native("restricted", value, 1);
   }
-  static defineProperty(target, key, descriptor) {
+  static defineProperty<T>(target: T, key: PropertyKey, descriptor: PropertyDescriptor): T {
     if ((typeof target !== "object" && typeof target !== "function") || target === null) {
       throw new TypeError("Object.defineProperty called on a non-object");
     }
@@ -123,7 +137,8 @@ class Object {
         throw new TypeError("a property descriptor cannot have both an accessor and a value");
       }
       for (const name of ["get", "set"]) {
-        if (name in descriptor && descriptor[name] !== undefined && typeof descriptor[name] !== "function") {
+        const accessor = (descriptor as Properties)[name];
+        if (name in descriptor && accessor !== undefined && typeof accessor !== "function") {
           throw new TypeError("a getter or setter must be a function");
         }
       }
@@ -132,23 +147,23 @@ class Object {
       const configurable = "configurable" in descriptor ? (descriptor.configurable ? 4 : 0) : had ? old & 4 : 0;
       return __vela_native("defineAccessor", target, key, descriptor.get, descriptor.set, which, enumerable | configurable);
     }
-    const attribute = (name, bit) => {
+    const attribute = (name: string, bit: number): number => {
       if (name in descriptor) {
-        return descriptor[name] ? bit : 0;
+        return (descriptor as Properties)[name] ? bit : 0;
       }
       return had ? old & bit : 0;
     };
     const flags = attribute("writable", 1) | attribute("enumerable", 2) | attribute("configurable", 4);
-    const value = "value" in descriptor ? descriptor.value : had ? target[key] : undefined;
+    const value = "value" in descriptor ? descriptor.value : had ? (target as Properties)[key] : undefined;
     return __vela_native("defineProperty", target, key, value, flags);
   }
-  static defineProperties(target, descriptors) {
-    for (const key of __vela_native("keys", descriptors)) {
+  static defineProperties<T>(target: T, descriptors: Record<string, PropertyDescriptor>): T {
+    for (const key of __vela_native("keys", descriptors) as string[]) {
       Object.defineProperty(target, key, descriptors[key]);
     }
     return target;
   }
-  static getOwnPropertyDescriptor(target, key) {
+  static getOwnPropertyDescriptor(target: unknown, key: PropertyKey): PropertyDescriptor | undefined {
     const flags = __vela_native("propertyFlags", target, key);
     if (flags < 0) {
       return undefined;
@@ -158,22 +173,22 @@ class Object {
       return { get: pair[0], set: pair[1], enumerable: (flags & 2) !== 0, configurable: (flags & 4) !== 0 };
     }
     return {
-      value: target[key],
+      value: (target as Properties)[key],
       writable: (flags & 1) !== 0,
       enumerable: (flags & 2) !== 0,
       configurable: (flags & 4) !== 0,
     };
   }
-  static getOwnPropertyNames(target) {
+  static getOwnPropertyNames(target: unknown): string[] {
     return __vela_native("ownNames", target);
   }
-  static getOwnPropertySymbols(target) {
+  static getOwnPropertySymbols(target: unknown): symbol[] {
     return __vela_native("ownSymbols", target);
   }
-  static getPrototypeOf(value) {
+  static getPrototypeOf(value: unknown): object | null {
     return __vela_native("prototypeOf", value);
   }
-  static setPrototypeOf(target, proto) {
+  static setPrototypeOf<T>(target: T, proto: object | null): T {
     if (target === undefined || target === null) {
       throw new TypeError("Object.setPrototypeOf called on null or undefined");
     }
@@ -182,27 +197,47 @@ class Object {
     }
     return __vela_native("setPrototype", target, proto);
   }
-  static create(proto, descriptors) {
+  static create(proto: object | null, descriptors?: Record<string, PropertyDescriptor>): object {
     const object = __vela_native("createObject", proto);
     if (descriptors !== undefined) {
       Object.defineProperties(object, descriptors);
     }
     return object;
   }
-  static fromEntries(entries) {
-    const out = {};
-    for (const entry of entries) {
-      out[entry[0]] = entry[1];
+  static fromEntries(entries: unknown): Properties {
+    const out: Properties = {};
+    const list = __vela_native("isArray", entries) ? (entries as unknown[]) : iterableOf(entries);
+    for (const entry of list) {
+      if (entry === null || (typeof entry !== "object" && typeof entry !== "function")) {
+        throw new TypeError("Iterator value " + stringOf(entry) + " is not an entry object");
+      }
+      const pair = entry as Properties;
+      out[toPropertyKey(pair[0])] = pair[1];
     }
     return out;
   }
-  static keys(value) {
+  // `Object.groupBy`: groups by the key `keyOf` gives, in a prototype-less object.
+  static groupBy(items: unknown, keyOf: unknown): Record<PropertyKey, unknown[]> {
+    callback(keyOf);
+    const groups = __vela_native("createObject", null) as Record<PropertyKey, unknown[]>;
+    const list = __vela_native("isArray", items) ? (items as unknown[]) : iterableOf(items);
+    for (let i = 0; i < list.length; i++) {
+      const key = toPropertyKey(keyOf(list[i], i));
+      if (key in groups) {
+        groups[key].push(list[i]);
+      } else {
+        groups[key] = [list[i]];
+      }
+    }
+    return groups;
+  }
+  static keys(value: unknown): string[] {
     return __vela_native("keys", value);
   }
-  static values(value) {
-    const out = [];
-    for (const key of __vela_native("keys", value)) {
-      out.push(value[key]);
+  static values(value: unknown): unknown[] {
+    const out: unknown[] = [];
+    for (const key of __vela_native("keys", value) as string[]) {
+      out.push((value as Properties)[key]);
     }
     return out;
   }

@@ -2,23 +2,27 @@
 // Part of the prelude: see `builtins` in vela-front/src/lib.rs for the order.
 
 // Where a `Map` keeps its store: a slot no program can see or reach.
-const mapStore = __vela_native("newPrivateSymbol", "Map");
+const mapStore: unique symbol = __vela_native("newPrivateSymbol", "Map");
+
+// A collection's store (see vela-vm src/heap/collections.rs): an array of entries, read
+// here only at the positions `collectionNext` gives.
+type Store = unknown[];
 
 // How a receiver reads in an "incompatible receiver" message: `#<Object>`, `5`.
-function describeReceiver(value) {
+function describeReceiver(value: unknown): string {
   if (value === null || (typeof value !== "object" && typeof value !== "function")) {
-    return typeof value === "string" ? value : String(value);
+    return stringOf(value);
   }
-  const ctor = value.constructor;
+  const ctor = (value as Properties).constructor as { name?: unknown } | undefined;
   const name = typeof ctor === "function" && typeof ctor.name === "string" && ctor.name !== "" ? ctor.name : "Object";
   return "#<" + name + ">";
 }
 
 // The store behind `receiver`, which must be a collection of `kind`.
-function storeOf(receiver, slot, kind, method) {
+function storeOf(receiver: unknown, slot: symbol, kind: string, method: string): Store {
   const store =
     receiver !== null && (typeof receiver === "object" || typeof receiver === "function")
-      ? receiver[slot]
+      ? ((receiver as Properties)[slot] as Store | undefined)
       : undefined;
   if (store === undefined) {
     throw new TypeError(
@@ -29,15 +33,15 @@ function storeOf(receiver, slot, kind, method) {
 }
 
 // The entries of `iterable` added through `target.set` (or `add`), as the constructors do.
-function addEntries(target, iterable, adderName, pairs) {
+function addEntries(target: object, iterable: unknown, adderName: string, pairs: boolean): void {
   if (iterable === undefined || iterable === null) {
     return;
   }
-  const adder = target[adderName];
+  const adder = (target as Properties)[adderName];
   if (typeof adder !== "function") {
-    throw new TypeError("'" + String(adder) + "' returned for property '" + adderName + "' of object '" + describeReceiver(target) + "' is not a function");
+    throw new TypeError("'" + stringOf(adder) + "' returned for property '" + adderName + "' of object '" + describeReceiver(target) + "' is not a function");
   }
-  const items = __vela_native("isArray", iterable) ? iterable : iterableOf(iterable);
+  const items = __vela_native("isArray", iterable) ? (iterable as unknown[]) : iterableOf(iterable);
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
     if (!pairs) {
@@ -45,17 +49,18 @@ function addEntries(target, iterable, adderName, pairs) {
       continue;
     }
     if (item === null || (typeof item !== "object" && typeof item !== "function")) {
-      throw new TypeError("Iterator value " + String(item) + " is not an entry object");
+      throw new TypeError("Iterator value " + stringOf(item) + " is not an entry object");
     }
-    __vela_call(adder, target, item[0], item[1]);
+    const entry = item as Properties;
+    __vela_call(adder, target, entry[0], entry[1]);
   }
 }
 
 // Iterates a store's live entries, calling `visit(position)`; positions stay put meanwhile.
-function eachEntry(store, visit) {
+function eachEntry(store: Store, visit: (at: number) => void): void {
   __vela_native("collectionPin", store, 1);
   try {
-    let at = __vela_native("collectionNext", store, 0);
+    let at: number = __vela_native("collectionNext", store, 0);
     while (at >= 0) {
       visit(at);
       at = __vela_native("collectionNext", store, at + 1);
@@ -65,18 +70,19 @@ function eachEntry(store, visit) {
   }
 }
 
-class Map {
-  constructor(entries) {
+class Map<K, V> {
+  declare [mapStore]: Store;
+  constructor(entries?: Iterable<readonly [K, V]> | null) {
     hide(this, mapStore, __vela_native("collectionNew", 2));
     addEntries(this, entries, "set", true);
   }
-  static groupBy(items, keyOf) {
+  static groupBy<T, G>(items: Iterable<T>, keyOf: (item: T, index: number) => G): Map<G, T[]> {
     callback(keyOf);
-    const groups = new Map();
-    const list = __vela_native("isArray", items) ? items : iterableOf(items);
+    const groups = new Map<G, T[]>();
+    const list = (__vela_native("isArray", items) ? items : iterableOf(items)) as T[];
     for (let i = 0; i < list.length; i++) {
       const item = list[i];
-      const key = __vela_call(keyOf, undefined, item, i);
+      const key = keyOf(item, i);
       const group = groups.get(key);
       if (group === undefined) {
         groups.set(key, [item]);
@@ -86,38 +92,38 @@ class Map {
     }
     return groups;
   }
-  get(key) {
-    return __vela_native("collectionGet", storeOf(this, mapStore, "Map", "get"), key);
+  get(key: K): V | undefined {
+    return __vela_native("collectionGet", storeOf(this, mapStore, "Map", "get"), key) as V | undefined;
   }
-  set(key, value) {
+  set(key: K, value: V): this {
     __vela_native("collectionSet", storeOf(this, mapStore, "Map", "set"), key, value);
     return this;
   }
-  has(key) {
+  has(key: K): boolean {
     return __vela_native("collectionHas", storeOf(this, mapStore, "Map", "has"), key);
   }
-  delete(key) {
+  delete(key: K): boolean {
     return __vela_native("collectionDelete", storeOf(this, mapStore, "Map", "delete"), key);
   }
-  clear() {
+  clear(): void {
     __vela_native("collectionClear", storeOf(this, mapStore, "Map", "clear"));
   }
-  get size() {
+  get size(): number {
     return __vela_native("collectionSize", storeOf(this, mapStore, "Map", "size"));
   }
-  forEach(visit, thisArg) {
+  forEach(visit: (value: V, key: K, map: Map<K, V>) => void, thisArg?: unknown): void {
     const store = storeOf(this, mapStore, "Map", "forEach");
     callback(visit);
     eachEntry(store, (at) => __vela_call(visit, thisArg, store[at * 2 + 1], store[at * 2], this));
   }
-  keys() {
-    return new MapIterator(storeOf(this, mapStore, "Map", "keys"), 0);
+  keys(): IterableIterator<K> {
+    return new MapIterator<K>(storeOf(this, mapStore, "Map", "keys"), 0);
   }
-  values() {
-    return new MapIterator(storeOf(this, mapStore, "Map", "values"), 1);
+  values(): IterableIterator<V> {
+    return new MapIterator<V>(storeOf(this, mapStore, "Map", "values"), 1);
   }
-  entries() {
-    return new MapIterator(storeOf(this, mapStore, "Map", "entries"), 2);
+  entries(): IterableIterator<[K, V]> {
+    return new MapIterator<[K, V]>(storeOf(this, mapStore, "Map", "entries"), 2);
   }
 }
 __vela_native("defineProperty", Map.prototype, Symbol.iterator, Map.prototype.entries, 5);
@@ -126,20 +132,23 @@ __vela_native("defineProperty", Map.prototype, Symbol.toStringTag, "Map", 4);
 // A `Map`'s or `Set`'s iterator: a position in the store, kept from moving (pinned)
 // until the iterator is done. `stride` is the store's elements per entry; `kind` 0 gives
 // keys, 1 values, 2 `[key, value]` entries.
-class CollectionIterator extends IteratorBase {
-  constructor(store, kind, stride) {
+class CollectionIterator<T> extends IteratorBase<T> {
+  declare [iteratedSlot]: Store | undefined;
+  declare [nextIndexSlot]: number;
+  declare [kindSlot]: number;
+  constructor(store: Store, kind: number, stride: number) {
     super();
     hide(this, iteratedSlot, store);
     hide(this, nextIndexSlot, 0);
     hide(this, kindSlot, kind * 2 + stride - 1);
     __vela_native("collectionPin", store, 1);
   }
-  next() {
+  next(): IteratorResult<T> {
     const store = this[iteratedSlot];
     if (store === undefined) {
       return { value: undefined, done: true };
     }
-    const at = __vela_native("collectionNext", store, this[nextIndexSlot]);
+    const at: number = __vela_native("collectionNext", store, this[nextIndexSlot]);
     if (at < 0) {
       this[iteratedSlot] = undefined;
       __vela_native("collectionPin", store, -1);
@@ -151,19 +160,20 @@ class CollectionIterator extends IteratorBase {
     const kind = (mode - stride + 1) / 2;
     const key = store[at * stride];
     const value = store[at * stride + stride - 1];
-    return { value: kind === 0 ? key : kind === 1 ? value : [key, value], done: false };
+    const result = kind === 0 ? key : kind === 1 ? value : [key, value];
+    return { value: result as T, done: false };
   }
 }
 
-class MapIterator extends CollectionIterator {
-  constructor(store, kind) {
+class MapIterator<T> extends CollectionIterator<T> {
+  constructor(store: Store, kind: number) {
     super(store, kind, 2);
   }
 }
 __vela_native("defineProperty", MapIterator.prototype, Symbol.toStringTag, "Map Iterator", 4);
 
 // Whether `value` can be a weak key: an object, or a symbol `Symbol.for` did not make.
-function canBeHeldWeakly(value) {
+function canBeHeldWeakly(value: unknown): boolean {
   if (typeof value === "symbol") {
     return Symbol.keyFor(value) === undefined;
   }
@@ -172,17 +182,21 @@ function canBeHeldWeakly(value) {
 
 // `WeakMap`: a `Map` limited to weak keys, with no size or iteration. Vela holds its
 // entries strongly: without `WeakRef` or finalizers a program cannot tell.
-const weakMapStore = __vela_native("newPrivateSymbol", "WeakMap");
+const weakMapStore: unique symbol = __vela_native("newPrivateSymbol", "WeakMap");
 
-class WeakMap {
-  constructor(entries) {
+// What a weak collection accepts as a key.
+type WeakKey = object | symbol;
+
+class WeakMap<K extends WeakKey, V> {
+  declare [weakMapStore]: Store;
+  constructor(entries?: Iterable<readonly [K, V]> | null) {
     hide(this, weakMapStore, __vela_native("collectionNew", 2));
     addEntries(this, entries, "set", true);
   }
-  get(key) {
-    return __vela_native("collectionGet", storeOf(this, weakMapStore, "WeakMap", "get"), key);
+  get(key: K): V | undefined {
+    return __vela_native("collectionGet", storeOf(this, weakMapStore, "WeakMap", "get"), key) as V | undefined;
   }
-  set(key, value) {
+  set(key: K, value: V): this {
     const store = storeOf(this, weakMapStore, "WeakMap", "set");
     if (!canBeHeldWeakly(key)) {
       throw new TypeError("Invalid value used as weak map key");
@@ -190,10 +204,10 @@ class WeakMap {
     __vela_native("collectionSet", store, key, value);
     return this;
   }
-  has(key) {
+  has(key: K): boolean {
     return __vela_native("collectionHas", storeOf(this, weakMapStore, "WeakMap", "has"), key);
   }
-  delete(key) {
+  delete(key: K): boolean {
     return __vela_native("collectionDelete", storeOf(this, weakMapStore, "WeakMap", "delete"), key);
   }
 }

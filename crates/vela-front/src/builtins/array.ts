@@ -1,16 +1,21 @@
 // `Array` and `Array.prototype`, with the sorting and hole helpers they use.
 // Part of the prelude: see `builtins` in vela-front/src/lib.rs for the order.
 
+// What the iteration methods call: `(value, index, array)`.
+type ArrayCallback<T, R> = (value: T, index: number, array: T[]) => R;
+// What `sort` orders by: negative, zero or positive.
+type Comparator<T> = (a: T, b: T) => number;
+
 // What `sort` compares by default: strings, with `undefined` last.
-function defaultCompare(a, b) {
+function defaultCompare(a: unknown, b: unknown): number {
   if (a === undefined) {
     return b === undefined ? 0 : 1;
   }
   if (b === undefined) {
     return -1;
   }
-  const x = "" + a;
-  const y = "" + b;
+  const x = stringOf(a);
+  const y = stringOf(b);
   if (x < y) {
     return -1;
   }
@@ -18,7 +23,7 @@ function defaultCompare(a, b) {
 }
 
 // A stable merge sort of `items` by `compare`, in place.
-function mergeSort(items, compare) {
+function mergeSort<T>(items: T[], compare: Comparator<T>): T[] {
   const len = items.length;
   let from = items.slice();
   let to = items.slice();
@@ -60,17 +65,16 @@ function mergeSort(items, compare) {
   return items;
 }
 
-// `array.flat(depth)` into `out`.
-// `flat`: holes are skipped at every level.
-function flatten(items, depth, out) {
-  const holey = __vela_native("holey", items);
+// `array.flat(depth)` into `out`. Holes are skipped at every level.
+function flatten(items: ArrayLike<unknown>, depth: number, out: unknown[]): unknown[] {
+  const holey: boolean = __vela_native("holey", items);
   for (let i = 0; i < items.length; i++) {
     if (holey && !(i in items)) {
       continue;
     }
     const item = items[i];
     if (depth > 0 && __vela_native("isArray", item)) {
-      flatten(item, depth - 1, out);
+      flatten(item as unknown[], depth - 1, out);
     } else {
       out.push(item);
     }
@@ -79,7 +83,7 @@ function flatten(items, depth, out) {
 }
 
 // Appends `source`'s elements to `out`; with `keepHoles`, a hole stays a hole.
-function appendAll(out, source, keepHoles) {
+function appendAll<T>(out: T[], source: ArrayLike<T>, keepHoles: boolean): void {
   if (!keepHoles || !__vela_native("holey", source)) {
     for (let i = 0; i < source.length; i++) {
       out.push(source[i]);
@@ -96,7 +100,7 @@ function appendAll(out, source, keepHoles) {
 }
 
 // `to[at] = from[index]` when `present`, else a hole at `at`. `to` defaults to `from`.
-function moveElement(from, index, at, present, to) {
+function moveElement<T>(from: T[], index: number, at: number, present: boolean, to?: T[]): void {
   const target = to === undefined ? from : to;
   if (present) {
     target[at] = from[index];
@@ -106,49 +110,49 @@ function moveElement(from, index, at, present, to) {
 }
 
 // A copy with holes read as `undefined`, as the `to*` methods and `with` make.
-function dense(items) {
-  const out = [];
+function dense<T>(items: ArrayLike<T>): T[] {
+  const out: T[] = [];
   for (let i = 0; i < items.length; i++) {
     out.push(items[i]);
   }
   return out;
 }
 
-class Array {
-  constructor(...items) {
+class Array<T> {
+  // `Array(n)` is `n` holes; `Array(a, b)` is `[a, b]`.
+  constructor(...items: T[]) {
     if (items.length === 1 && typeof items[0] === "number") {
-      const out = [];
+      const out: T[] = [];
       out.length = items[0];
       return out;
     }
     return items;
   }
-  static isArray(value) {
+  static isArray(value: unknown): value is unknown[] {
     return __vela_native("isArray", value);
   }
-  static of(...items) {
+  static of<U>(...items: U[]): U[] {
     return items;
   }
-  static from(source, mapper, thisArg) {
+  static from<U>(source: Iterable<U> | ArrayLike<U>): U[];
+  static from<U, R>(source: Iterable<U> | ArrayLike<U>, mapper: (value: U, index: number) => R, thisArg?: unknown): R[];
+  static from(source: unknown, mapper?: unknown, thisArg?: unknown): unknown[] {
     if (mapper !== undefined) {
       callback(mapper);
     }
-    const out = [];
     if (source === undefined || source === null) {
       throw new TypeError("Array.from needs an array-like or iterable");
     }
+    let out: unknown[] = [];
     if (__vela_native("isArray", source)) {
-      for (const item of source) {
-        out.push(item);
-      }
-    } else if (typeof source === "string" || typeof source[Symbol.iterator] === "function") {
-      for (const item of iterableOf(source)) {
-        out.push(item);
-      }
+      out = dense(source as unknown[]);
+    } else if (typeof source === "string" || typeof (source as Properties)[Symbol.iterator] === "function") {
+      out = iterableOf(source);
     } else {
-      const len = toInteger(source.length);
+      const like = source as ArrayLike<unknown>;
+      const len = toInteger(like.length);
       for (let i = 0; i < len; i++) {
-        out.push(source[i]);
+        out.push(like[i]);
       }
     }
     if (mapper !== undefined) {
@@ -158,16 +162,16 @@ class Array {
     }
     return out;
   }
-  values() {
-    return new ArrayIterator(this, 0);
+  values(): IterableIterator<T> {
+    return new ArrayIterator(this, 0) as IterableIterator<T>;
   }
-  keys() {
-    return new ArrayIterator(this, 1);
+  keys(): IterableIterator<number> {
+    return new ArrayIterator(this, 1) as IterableIterator<number>;
   }
-  entries() {
-    return new ArrayIterator(this, 2);
+  entries(): IterableIterator<[number, T]> {
+    return new ArrayIterator(this, 2) as IterableIterator<[number, T]>;
   }
-  at(index) {
+  at(index: number): T | undefined {
     const len = this.length;
     let i = toInteger(index);
     if (i < 0) {
@@ -175,43 +179,43 @@ class Array {
     }
     return i < 0 || i >= len ? undefined : this[i];
   }
-  concat(...parts) {
+  concat(...items: (T | ArrayLike<T>)[]): T[] {
     const out = this.slice();
-    for (const part of parts) {
+    for (const part of items) {
       if (__vela_native("isArray", part)) {
-        appendAll(out, part, true);
+        appendAll(out, part as T[], true);
       } else {
-        out.push(part);
+        out.push(part as T);
       }
     }
     return out;
   }
-  copyWithin(target, start, end) {
+  copyWithin(target: number, start: number, end?: number): this {
     const len = this.length;
     const to = relative(target, len, 0);
     const from = relative(start, len, 0);
     const last = relative(end, len, len);
     const items = this.slice(from, last);
-    const holey = __vela_native("holey", items);
+    const holey: boolean = __vela_native("holey", items);
     for (let i = 0; i < items.length && to + i < len; i++) {
-      moveElement(items, i, to + i, !holey || i in items, this);
+      moveElement(items, i, to + i, !holey || i in items, this as T[]);
     }
     return this;
   }
-  every(test, thisArg) {
-    callback(test);
-    const holey = __vela_native("holey", this);
+  every(predicate: ArrayCallback<T, unknown>, thisArg?: unknown): boolean {
+    callback(predicate);
+    const holey: boolean = __vela_native("holey", this);
     for (let i = 0; i < this.length; i++) {
       if (holey && !(i in this)) {
         continue;
       }
-      if (!__vela_call(test, thisArg, this[i], i, this)) {
+      if (!__vela_call(predicate, thisArg, this[i], i, this)) {
         return false;
       }
     }
     return true;
   }
-  fill(value, start, end) {
+  fill(value: T, start?: number, end?: number): this {
     const len = this.length;
     const last = relative(end, len, len);
     for (let i = relative(start, len, 0); i < last; i++) {
@@ -219,64 +223,64 @@ class Array {
     }
     return this;
   }
-  filter(test, thisArg) {
-    callback(test);
-    const out = [];
-    const holey = __vela_native("holey", this);
+  filter(predicate: ArrayCallback<T, unknown>, thisArg?: unknown): T[] {
+    callback(predicate);
+    const out: T[] = [];
+    const holey: boolean = __vela_native("holey", this);
     for (let i = 0; i < this.length; i++) {
       if (holey && !(i in this)) {
         continue;
       }
       const item = this[i];
-      if (__vela_call(test, thisArg, item, i, this)) {
+      if (__vela_call(predicate, thisArg, item, i, this)) {
         out.push(item);
       }
     }
     return out;
   }
-  find(test, thisArg) {
-    callback(test);
+  find(predicate: ArrayCallback<T, unknown>, thisArg?: unknown): T | undefined {
+    callback(predicate);
     for (let i = 0; i < this.length; i++) {
-      if (__vela_call(test, thisArg, this[i], i, this)) {
+      if (__vela_call(predicate, thisArg, this[i], i, this)) {
         return this[i];
       }
     }
     return undefined;
   }
-  findIndex(test, thisArg) {
-    callback(test);
+  findIndex(predicate: ArrayCallback<T, unknown>, thisArg?: unknown): number {
+    callback(predicate);
     for (let i = 0; i < this.length; i++) {
-      if (__vela_call(test, thisArg, this[i], i, this)) {
+      if (__vela_call(predicate, thisArg, this[i], i, this)) {
         return i;
       }
     }
     return -1;
   }
-  findLast(test, thisArg) {
-    callback(test);
+  findLast(predicate: ArrayCallback<T, unknown>, thisArg?: unknown): T | undefined {
+    callback(predicate);
     for (let i = this.length - 1; i >= 0; i--) {
-      if (__vela_call(test, thisArg, this[i], i, this)) {
+      if (__vela_call(predicate, thisArg, this[i], i, this)) {
         return this[i];
       }
     }
     return undefined;
   }
-  findLastIndex(test, thisArg) {
-    callback(test);
+  findLastIndex(predicate: ArrayCallback<T, unknown>, thisArg?: unknown): number {
+    callback(predicate);
     for (let i = this.length - 1; i >= 0; i--) {
-      if (__vela_call(test, thisArg, this[i], i, this)) {
+      if (__vela_call(predicate, thisArg, this[i], i, this)) {
         return i;
       }
     }
     return -1;
   }
-  flat(depth) {
+  flat(depth?: number): unknown[] {
     return flatten(this, depth === undefined ? 1 : toInteger(depth), []);
   }
-  flatMap(mapper, thisArg) {
+  flatMap<U>(mapper: ArrayCallback<T, U | readonly U[]>, thisArg?: unknown): U[] {
     callback(mapper);
-    const out = [];
-    const holey = __vela_native("holey", this);
+    const out: unknown[] = [];
+    const holey: boolean = __vela_native("holey", this);
     for (let i = 0; i < this.length; i++) {
       if (holey && !(i in this)) {
         continue;
@@ -288,11 +292,11 @@ class Array {
         out.push(mapped);
       }
     }
-    return out;
+    return out as U[];
   }
-  forEach(visit, thisArg) {
+  forEach(visit: ArrayCallback<T, void>, thisArg?: unknown): void {
     callback(visit);
-    const holey = __vela_native("holey", this);
+    const holey: boolean = __vela_native("holey", this);
     for (let i = 0; i < this.length; i++) {
       if (holey && !(i in this)) {
         continue;
@@ -301,7 +305,7 @@ class Array {
     }
   }
   // The VM joins arrays itself; it calls this one when an element is an object.
-  join(separator) {
+  join(separator?: string): string {
     const glue = separator === undefined ? "," : "" + separator;
     let out = "";
     for (let i = 0; i < this.length; i++) {
@@ -310,13 +314,13 @@ class Array {
       }
       const item = this[i];
       if (item !== undefined && item !== null) {
-        out += String(item);
+        out += stringOf(item);
       }
     }
     return out;
   }
-  lastIndexOf(search, position) {
-    let i = position === undefined ? this.length - 1 : toInteger(position);
+  lastIndexOf(searchElement: T, fromIndex?: number): number {
+    let i = fromIndex === undefined ? this.length - 1 : toInteger(fromIndex);
     if (i < 0) {
       i += this.length;
     }
@@ -324,35 +328,37 @@ class Array {
       i = this.length - 1;
     }
     for (; i >= 0; i--) {
-      if (this[i] === search && i in this) {
+      if (this[i] === searchElement && i in this) {
         return i;
       }
     }
     return -1;
   }
-  map(mapper, thisArg) {
+  map<U>(mapper: ArrayCallback<T, U>, thisArg?: unknown): U[] {
     callback(mapper);
-    const out = [];
+    const out: U[] = [];
     if (__vela_native("holey", this)) {
       // Holes stay holes in the result.
       out.length = this.length;
       for (let i = 0; i < this.length; i++) {
         if (i in this) {
-          out[i] = __vela_call(mapper, thisArg, this[i], i, this);
+          out[i] = __vela_call(mapper, thisArg, this[i], i, this) as U;
         }
       }
       return out;
     }
     for (let i = 0; i < this.length; i++) {
-      out.push(__vela_call(mapper, thisArg, this[i], i, this));
+      out.push(__vela_call(mapper, thisArg, this[i], i, this) as U);
     }
     return out;
   }
-  reduce(reducer, ...initial) {
+  reduce(reducer: (previous: T, current: T, index: number, array: T[]) => T): T;
+  reduce<U>(reducer: (previous: U, current: T, index: number, array: T[]) => U, initialValue: U): U;
+  reduce<U>(reducer: (previous: U, current: T, index: number, array: T[]) => U, ...initial: U[]): U {
     callback(reducer);
-    const holey = __vela_native("holey", this);
+    const holey: boolean = __vela_native("holey", this);
     let i = 0;
-    let acc;
+    let acc: U;
     if (initial.length > 0) {
       acc = initial[0];
     } else {
@@ -362,22 +368,24 @@ class Array {
       if (i >= this.length) {
         throw new TypeError("Reduce of empty array with no initial value");
       }
-      acc = this[i];
+      acc = this[i] as unknown as U;
       i++;
     }
     for (; i < this.length; i++) {
       if (holey && !(i in this)) {
         continue;
       }
-      acc = reducer(acc, this[i], i, this);
+      acc = reducer(acc, this[i], i, this as T[]);
     }
     return acc;
   }
-  reduceRight(reducer, ...initial) {
+  reduceRight(reducer: (previous: T, current: T, index: number, array: T[]) => T): T;
+  reduceRight<U>(reducer: (previous: U, current: T, index: number, array: T[]) => U, initialValue: U): U;
+  reduceRight<U>(reducer: (previous: U, current: T, index: number, array: T[]) => U, ...initial: U[]): U {
     callback(reducer);
-    const holey = __vela_native("holey", this);
+    const holey: boolean = __vela_native("holey", this);
     let i = this.length - 1;
-    let acc;
+    let acc: U;
     if (initial.length > 0) {
       acc = initial[0];
     } else {
@@ -387,74 +395,77 @@ class Array {
       if (i < 0) {
         throw new TypeError("Reduce of empty array with no initial value");
       }
-      acc = this[i];
+      acc = this[i] as unknown as U;
       i--;
     }
     for (; i >= 0; i--) {
       if (holey && !(i in this)) {
         continue;
       }
-      acc = reducer(acc, this[i], i, this);
+      acc = reducer(acc, this[i], i, this as T[]);
     }
     return acc;
   }
-  reverse() {
-    if (__vela_native("holey", this)) {
-      for (let i = 0, j = this.length - 1; i < j; i++, j--) {
-        const lower = i in this;
-        const upper = j in this;
-        const swap = this[i];
-        moveElement(this, j, i, upper);
+  reverse(): T[] {
+    const items = this as T[];
+    if (__vela_native("holey", items)) {
+      for (let i = 0, j = items.length - 1; i < j; i++, j--) {
+        const lower = i in items;
+        const upper = j in items;
+        const swap = items[i];
+        moveElement(items, j, i, upper);
         if (lower) {
-          this[j] = swap;
+          items[j] = swap;
         } else {
-          delete this[j];
+          delete items[j];
         }
       }
-      return this;
+      return items;
     }
-    for (let i = 0, j = this.length - 1; i < j; i++, j--) {
-      const swap = this[i];
-      this[i] = this[j];
-      this[j] = swap;
+    for (let i = 0, j = items.length - 1; i < j; i++, j--) {
+      const swap = items[i];
+      items[i] = items[j];
+      items[j] = swap;
     }
-    return this;
+    return items;
   }
-  shift() {
-    if (this.length === 0) {
+  shift(): T | undefined {
+    const items = this as T[];
+    if (items.length === 0) {
       return undefined;
     }
-    const first = this[0];
-    const holey = __vela_native("holey", this);
-    for (let i = 1; i < this.length; i++) {
-      moveElement(this, i, i - 1, !holey || i in this);
+    const first = items[0];
+    const holey: boolean = __vela_native("holey", items);
+    for (let i = 1; i < items.length; i++) {
+      moveElement(items, i, i - 1, !holey || i in items);
     }
-    this.length = this.length - 1;
+    items.length = items.length - 1;
     return first;
   }
-  some(test, thisArg) {
-    callback(test);
-    const holey = __vela_native("holey", this);
+  some(predicate: ArrayCallback<T, unknown>, thisArg?: unknown): boolean {
+    callback(predicate);
+    const holey: boolean = __vela_native("holey", this);
     for (let i = 0; i < this.length; i++) {
       if (holey && !(i in this)) {
         continue;
       }
-      if (__vela_call(test, thisArg, this[i], i, this)) {
+      if (__vela_call(predicate, thisArg, this[i], i, this)) {
         return true;
       }
     }
     return false;
   }
-  sort(compare) {
+  sort(compare?: Comparator<T>): this {
     if (compare !== undefined && typeof compare !== "function") {
       throw new TypeError("The comparison function must be either a function or undefined");
     }
-    const order = compare === undefined ? defaultCompare : compare;
+    const order: Comparator<T> = compare === undefined ? defaultCompare : compare;
     if (!__vela_native("holey", this)) {
-      return mergeSort(this, order);
+      mergeSort(this as T[], order);
+      return this;
     }
     // Holes go last, after `undefined`s, and stay holes.
-    const present = [];
+    const present: T[] = [];
     for (let i = 0; i < this.length; i++) {
       if (i in this) {
         present.push(this[i]);
@@ -470,7 +481,7 @@ class Array {
     }
     return this;
   }
-  splice(start, deleteCount, ...items) {
+  splice(start: number, deleteCount?: number, ...items: T[]): T[] {
     const len = this.length;
     const from = relative(start, len, 0);
     let count = deleteCount === undefined ? len - from : toInteger(deleteCount);
@@ -486,33 +497,33 @@ class Array {
     for (const item of items) {
       this.push(item);
     }
-    appendAll(this, tail, true);
+    appendAll(this as T[], tail, true);
     return removed;
   }
-  toReversed() {
+  toReversed(): T[] {
     return dense(this).reverse();
   }
-  toSorted(compare) {
+  toSorted(compare?: Comparator<T>): T[] {
     return dense(this).sort(compare);
   }
-  toSpliced(start, deleteCount, ...items) {
+  toSpliced(start: number, deleteCount?: number, ...items: T[]): T[] {
     const copy = dense(this);
     copy.splice(start, deleteCount === undefined ? copy.length : deleteCount, ...items);
     return copy;
   }
-  toString() {
+  toString(): string {
     return this.join(",");
   }
-  unshift(...items) {
+  unshift(...items: T[]): number {
     const rest = this.slice();
     this.length = 0;
     for (const item of items) {
       this.push(item);
     }
-    appendAll(this, rest, true);
+    appendAll(this as T[], rest, true);
     return this.length;
   }
-  with(index, value) {
+  with(index: number, value: T): T[] {
     const len = this.length;
     let i = toInteger(index);
     if (i < 0) {
@@ -526,8 +537,6 @@ class Array {
     return copy;
   }
 }
-
-
 
 // Arrays iterate their values, as `values()` does: the same function.
 __vela_native("defineProperty", Array.prototype, Symbol.iterator, Array.prototype.values, 5);

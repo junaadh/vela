@@ -3,29 +3,54 @@
 // Part of the prelude: see `builtins` in vela-front/src/lib.rs for the order.
 
 // Iterators. Their state lives under symbols the program never sees, not enumerable.
-const iteratedSlot = __vela_native("newPrivateSymbol", "iterated");
-const nextIndexSlot = __vela_native("newPrivateSymbol", "nextIndex");
-const kindSlot = __vela_native("newPrivateSymbol", "kind");
+const iteratedSlot: unique symbol = __vela_native("newPrivateSymbol", "iterated");
+const nextIndexSlot: unique symbol = __vela_native("newPrivateSymbol", "nextIndex");
+const kindSlot: unique symbol = __vela_native("newPrivateSymbol", "kind");
 
-function hide(target, key, value) {
+// What `next()` returns.
+interface IteratorResult<T> {
+  value: T | undefined;
+  done: boolean;
+}
+
+// Anything with a `next()`, as the protocol calls it.
+interface Iterator<T> {
+  next(): IteratorResult<T>;
+}
+
+// What `for...of` and spread accept.
+interface Iterable<T> {
+  [Symbol.iterator](): Iterator<T>;
+}
+
+// An iterator that is iterable too, as the built-in ones are (they return themselves).
+interface IterableIterator<T> extends Iterator<T> {
+  [Symbol.iterator](): IterableIterator<T>;
+}
+
+// Defines `key` on `target`, writable but not enumerable: internal state.
+function hide(target: object, key: PropertyKey, value: unknown): void {
   __vela_native("defineProperty", target, key, value, 1);
 }
 
-class IteratorBase {
-  [Symbol.iterator]() {
+class IteratorBase<T> {
+  [Symbol.iterator](): this {
     return this;
   }
 }
 
 // `[].values()`, `keys()`, `entries()`: kind 0, 1 and 2.
-class ArrayIterator extends IteratorBase {
-  constructor(items, kind) {
+class ArrayIterator<T> extends IteratorBase<T | number | [number, T]> {
+  declare [iteratedSlot]: ArrayLike<T> | undefined;
+  declare [nextIndexSlot]: number;
+  declare [kindSlot]: number;
+  constructor(items: ArrayLike<T>, kind: number) {
     super();
     hide(this, iteratedSlot, items);
     hide(this, nextIndexSlot, 0);
     hide(this, kindSlot, kind);
   }
-  next() {
+  next(): IteratorResult<T | number | [number, T]> {
     const items = this[iteratedSlot];
     if (items === undefined) {
       return { value: undefined, done: true };
@@ -37,19 +62,21 @@ class ArrayIterator extends IteratorBase {
     }
     this[nextIndexSlot] = index + 1;
     const kind = this[kindSlot];
-    const value = kind === 0 ? items[index] : kind === 1 ? index : [index, items[index]];
+    const value = kind === 0 ? items[index] : kind === 1 ? index : ([index, items[index]] as [number, T]);
     return { value, done: false };
   }
 }
 
 // A string's code points.
-class StringIterator extends IteratorBase {
-  constructor(text) {
+class StringIterator extends IteratorBase<string> {
+  declare [iteratedSlot]: string | undefined;
+  declare [nextIndexSlot]: number;
+  constructor(text: string) {
     super();
     hide(this, iteratedSlot, text);
     hide(this, nextIndexSlot, 0);
   }
-  next() {
+  next(): IteratorResult<string> {
     const text = this[iteratedSlot];
     if (text === undefined) {
       return { value: undefined, done: true };
@@ -72,19 +99,19 @@ class StringIterator extends IteratorBase {
   }
 }
 
-function describeIterable(value) {
+function describeIterable(value: unknown): string {
   if (typeof value === "function") {
     return "a function";
   }
   if (typeof value === "object" && value !== null) {
     return "an object";
   }
-  return String(value);
+  return stringOf(value);
 }
 
 // GetIterator: what `for...of`, spread and array patterns call on what is not an array.
-const getIterator = (value) => {
-  const method = value === undefined || value === null ? undefined : value[Symbol.iterator];
+const getIterator = (value: unknown): Iterator<unknown> => {
+  const method = value === undefined || value === null ? undefined : (value as Properties)[Symbol.iterator];
   if (typeof method !== "function") {
     throw new TypeError(describeIterable(value) + " is not iterable");
   }
@@ -92,17 +119,18 @@ const getIterator = (value) => {
   if (typeof iterator !== "function" && (typeof iterator !== "object" || iterator === null)) {
     throw new TypeError("Result of the Symbol.iterator method is not an object");
   }
-  return iterator;
+  // An object: whether its `next` is callable shows when it is called.
+  return iterator as Iterator<unknown>;
 };
 
 // Everything `value`'s iterator gives, in an array: spread and array patterns.
-const iterableOf = (value) => {
+const iterableOf = (value: unknown): unknown[] => {
   const iterator = getIterator(value);
-  const out = [];
+  const out: unknown[] = [];
   for (;;) {
     const step = iterator.next();
     if (typeof step !== "function" && (typeof step !== "object" || step === null)) {
-      throw new TypeError("Iterator result " + String(step) + " is not an object");
+      throw new TypeError("Iterator result " + stringOf(step) + " is not an object");
     }
     if (step.done) {
       return out;
