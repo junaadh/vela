@@ -2658,6 +2658,25 @@ impl<'a> Builder<'a> {
     /// Declares the `let`, `const` and function bindings of one scope's statements and
     /// initializes the functions, before any statement runs.
     fn hoist(&mut self, statements: &[&ast::Stmt]) -> Result<()> {
+        // In a function's own scope a function declaration may repeat a parameter, a
+        // `var` or another function declaration: it is that binding, and the last one
+        // declared initializes it. `let`, `const` and `class` still may not.
+        let function_top = self.scopes.len() == self.function_scope + 1 && !self.module_scope();
+        let lexical = |name: &str| {
+            statements.iter().any(|statement| match statement {
+                ast::Stmt::Decl(ast::Decl::Var(declaration)) => {
+                    declaration.kind != ast::VarDeclKind::Var
+                        && declaration.decls.iter().any(|item| {
+                            matches!(&item.name, ast::Pat::Ident(binding) if binding.id.sym == name)
+                        })
+                }
+                ast::Stmt::Decl(ast::Decl::Class(declaration)) => declaration.ident.sym == name,
+                _ => false,
+            })
+        };
+        // Slots a function declaration stores to rather than initializes.
+        let mut initialized = Vec::new();
+        let mut declared = Vec::new();
         for statement in statements {
             match statement {
                 ast::Stmt::Decl(ast::Decl::Var(declaration))
@@ -2677,7 +2696,17 @@ impl<'a> Builder<'a> {
                     }
                 }
                 ast::Stmt::Decl(ast::Decl::Fn(declaration)) => {
-                    self.declare(&declaration.ident, None, true)?;
+                    let name = declaration.ident.sym.as_str();
+                    let repeat = function_top
+                        && !lexical(name)
+                        && self.scopes.last().is_some_and(|scope| scope.contains_key(name));
+                    if !repeat {
+                        declared.push(self.declare(&declaration.ident, None, true)?);
+                    } else if let slot = self.binding(name).unwrap().slot
+                        && !declared.contains(&slot)
+                    {
+                        initialized.push(slot);
+                    }
                 }
                 ast::Stmt::Decl(ast::Decl::Class(declaration))
                     if !declaration.declare && !self.module_scope() =>
@@ -2691,8 +2720,13 @@ impl<'a> Builder<'a> {
             if let ast::Stmt::Decl(ast::Decl::Fn(declaration)) = statement {
                 self.name_hint = Some(declaration.ident.sym.to_string());
                 let closure = self.function_expr(&declaration.function)?;
-                let binding = self.binding(declaration.ident.sym.as_str()).unwrap();
-                self.emit(Op::LocalInit(binding.slot, closure.reg));
+                let slot = self.binding(declaration.ident.sym.as_str()).unwrap().slot;
+                if initialized.contains(&slot) {
+                    self.emit(Op::LocalSet(slot, closure.reg));
+                } else {
+                    initialized.push(slot);
+                    self.emit(Op::LocalInit(slot, closure.reg));
+                }
             }
         }
         Ok(())
@@ -4846,6 +4880,12 @@ impl<'a> Builder<'a> {
                 }
             };
             match &**property {
+                // `{ __proto__ }` is an own property; only `__proto__: value` (below) is not.
+                ast::Prop::Shorthand(name) if name.sym == "__proto__" => {
+                    let (op, ty) = self.read(name)?;
+                    let value = self.value(op, ty);
+                    self.define_with(object.reg, Key::Name(name.sym.encode_utf16().collect()), value.reg, 7);
+                }
                 ast::Prop::Shorthand(name) => {
                     let (op, ty) = self.read(name)?;
                     let value = self.value(op, ty);
@@ -4861,6 +4901,8 @@ impl<'a> Builder<'a> {
                         _ => None,
                     };
                     match name {
+                        // `__proto__: value` sets the prototype to an object or null and
+                        // ignores anything else, as the `__proto__` setter does.
                         Some(name) => {
                             let value = self.expr(&property.value)?;
                             self.emit(Op::SetProp(object.reg, name, value.reg));
@@ -4875,14 +4917,15 @@ impl<'a> Builder<'a> {
                                 key => return Err(self.error(key, "unsupported property name")),
                             };
                             let value = self.expr(&property.value)?;
-                            self.emit(Op::SetIndex(object.reg, key.reg, value.reg));
+                            // Defined, so a computed `"__proto__"` is an own property.
+                            self.define_with(object.reg, Key::Value(key.reg), value.reg, 7);
                         }
                     }
                 }
                 ast::Prop::Method(method) => {
                     let key = self.key(&method.key)?;
                     let closure = self.method(&method.function)?;
-                    self.define(object.reg, key, closure.reg);
+                    self.define_with(object.reg, key, closure.reg, 7);
                 }
                 // Accessors in a literal: enumerable and configurable.
                 ast::Prop::Getter(getter) => {

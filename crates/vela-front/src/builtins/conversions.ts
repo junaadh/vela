@@ -151,12 +151,12 @@ function copyDataProperties(target: Properties, source: unknown, excluded: strin
   const from = source as Properties;
   for (const key of __vela_native("keys", source)) {
     if (!excluded.includes(key)) {
-      target[key] = from[key];
+      __vela_native("defineProperty", target, key, from[key], 7);
     }
   }
   for (const key of __vela_native("ownSymbols", source)) {
     if ((__vela_native("propertyFlags", source, key) & 2) !== 0) {
-      target[key] = from[key];
+      __vela_native("defineProperty", target, key, from[key], 7);
     }
   }
   return target;

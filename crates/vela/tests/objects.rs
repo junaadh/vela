@@ -262,3 +262,34 @@ fn for_in_walks_the_prototype_chain() {
         "1,mine,shadowed,5,inherited | 5,shadowed | own | 0,1 | c,b,a | c",
     );
 }
+
+/// `__proto__`: an accessor on `Object.prototype` (a non-object set is ignored), and in a
+/// literal `__proto__: value` sets the prototype, while a computed or shorthand key, a
+/// method and spread make an own property.
+#[test]
+fn proto_accessor_and_literals() {
+    agree(
+        "function run() { return [[].__proto__ === Array.prototype, ({}).__proto__ === Object.prototype, (function () {}).__proto__ === Function.prototype, \"x\".__proto__ === String.prototype, (1).__proto__ === Number.prototype, Object.create(null).__proto__, \"__proto__\" in {}, ({}).hasOwnProperty(\"__proto__\")].join(); }",
+        "true,true,true,true,true,,true,false",
+    );
+    agree(
+        "class A {} class B extends A {} function run() { return (new B().__proto__ === B.prototype) + \":\" + (B.__proto__ === A); }",
+        "true:true",
+    );
+    agree(
+        "function run() { const o: any = {}; const p = { k: 1 }; o.__proto__ = p; o.__proto__ = 5; return o.k + \":\" + (Object.getPrototypeOf(o) === p); }",
+        "1:true",
+    );
+    agree(
+        "function run() { const o: any = { __proto__: { k: 2 } }; const n: any = { __proto__: null, a: 1 }; const s: any = { __proto__: 5 }; return o.k + \":\" + Object.keys(o).length + \":\" + Object.getPrototypeOf(n) + \":\" + (Object.getPrototypeOf(s) === Object.prototype); }",
+        "2:0:null:true",
+    );
+    agree(
+        "function run() { const __proto__ = 3; const a: any = { [\"__proto__\"]: 5 }; const b: any = { __proto__ }; const c: any = { ...a }; const { x, ...r }: any = { x: 1, [\"__proto__\"]: 2 }; return [a.__proto__, b.__proto__, c.__proto__, r.__proto__, Object.keys(c).join(), Object.getPrototypeOf(c) === Object.prototype].join(); }",
+        "5,3,5,2,__proto__,true",
+    );
+    agree(
+        "function run() { const d: any = Object.getOwnPropertyDescriptor(Object.prototype, \"__proto__\"); const a: any = {}; const b = Object.create(a); let r = \"\"; try { a.__proto__ = b; } catch (e) { r = e.name; } return typeof d.get + typeof d.set + d.enumerable + d.configurable + r; }",
+        "functionfunctionfalsetrueTypeError",
+    );
+}

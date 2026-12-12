@@ -17,6 +17,22 @@ interface PropertyDescriptor {
 type Properties = Record<PropertyKey, unknown>;
 
 class Object {
+  // `Object.prototype.__proto__`: the prototype, read and set through the chain.
+  get __proto__(): object | null {
+    return __vela_native("prototypeOf", this);
+  }
+  set __proto__(proto: unknown) {
+    if (this === undefined || this === null) {
+      throw new TypeError("Object.prototype.__proto__ called on null or undefined");
+    }
+    if (typeof proto !== "object" && typeof proto !== "function") {
+      return;
+    }
+    if (typeof this !== "object" && typeof this !== "function") {
+      return;
+    }
+    __vela_native("setPrototype", this, proto);
+  }
   hasOwnProperty(key: PropertyKey): boolean {
     return __vela_native("propertyFlags", this, key) >= 0;
   }

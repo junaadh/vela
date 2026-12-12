@@ -2546,9 +2546,10 @@ impl Heap {
             }
             _ => {}
         }
+        // Defined, not set: an inherited setter (`__proto__`'s) does not run.
         for (atom, value) in props {
             if !excluded.contains(&atom) {
-                self.set(pool, target, atom, value)?;
+                self.define(pool, target, atom, value, 7)?;
             }
         }
         Ok(())

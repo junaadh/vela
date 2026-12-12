@@ -147,3 +147,51 @@ fn one_scope_cannot_declare_a_name_twice() {
         "`x` is already declared in this scope",
     );
 }
+
+/// In a function's own scope, a function declaration may repeat a parameter, a `var` or
+/// another function declaration: one binding, which the last function declaration
+/// initializes before the body runs (Node in strict mode). Module scope and blocks are
+/// lexical, where a repeat is an error.
+#[test]
+fn function_declarations_repeat_var_and_parameter_names() {
+    agree(
+        "function run() { var h = 1; function h() {} return typeof h; }",
+        "number",
+    );
+    agree(
+        "function run() { function h() {} var h; return typeof h; }",
+        "function",
+    );
+    agree(
+        "function run() { function h() { return 1; } function h() { return 2; } return h(); }",
+        "2",
+    );
+    agree(
+        "function g(a) { function a() {} return typeof a; } function run() { return g(5); }",
+        "function",
+    );
+    agree(
+        "function run() { var r = f(); var f = 3; function f() { return \"called\"; } return r + \":\" + f; }",
+        "called:3",
+    );
+    agree(
+        "function run() { var h = 1; function h() { return h; } var k = h; h = 7; return k + \":\" + h; }",
+        "1:7",
+    );
+    fails(
+        "function g() { let h; function h() {} } g();",
+        "`h` is already declared in this scope",
+    );
+    fails(
+        "function g() { function h() {} let h; } g();",
+        "`h` is already declared in this scope",
+    );
+    fails(
+        "function g() { { function h() {} function h() {} } } g();",
+        "`h` is already declared in this scope",
+    );
+    fails(
+        "var f = 1; function f() {}",
+        "`f` is already declared in this module",
+    );
+}
