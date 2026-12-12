@@ -85,6 +85,32 @@ fn declarations_type_javascript() {
 }
 
 #[test]
+fn jsdoc_types_javascript() {
+    // `@param {number}` and `@param {string}` give typed copies behind guards, as a
+    // `.d.ts` does; `{?number}` gives none. The result is JavaScript's either way.
+    agree("jsdoc.js", "3hi!2null");
+    let ir = Rt::new().compile_file(fixture("jsdoc.js")).unwrap();
+    let guards = |suffix: &str| {
+        let function = ir
+            .functions
+            .iter()
+            .find(|function| !function.name.starts_with("prelude") && function.name.ends_with(suffix))
+            .unwrap();
+        function
+            .blocks
+            .iter()
+            .filter_map(|block| match block.terminator {
+                Terminator::Guard { ty, .. } => Some(ty),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(guards(":add").contains(&Type::Number));
+    assert!(guards(":@closure0").contains(&Type::String));
+    assert!(guards(":maybe").is_empty());
+}
+
+#[test]
 fn imports_are_read_only() {
     agree("ts/assign_import.ts", "1.0:TypeError");
 }

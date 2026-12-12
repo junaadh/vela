@@ -10,6 +10,7 @@ use swc_ecma_ast as ast;
 use swc_ecma_parser::{Syntax, parse_file_as_module};
 
 mod commonjs;
+mod jsdoc;
 mod packages;
 mod desugar;
 mod modules;
@@ -211,6 +212,8 @@ impl Source {
             });
             if typescript {
                 module = typescript::lower(module, marks);
+            } else if !json {
+                jsdoc::apply(&mut module, &comments);
             }
             (module, lints)
         });
