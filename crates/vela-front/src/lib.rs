@@ -4065,6 +4065,16 @@ impl<'a> Builder<'a> {
         self.jump_if_reachable(header);
         self.open(header);
         self.live.clear();
+        // V8 places each step's `await` at the loop's binding.
+        let outer = self.loc;
+        let binding = match &statement.left {
+            ast::ForHead::VarDecl(declaration) => declaration.decls.first().map(|declarator| declarator.name.span()),
+            ast::ForHead::UsingDecl(declaration) => declaration.decls.first().map(|declarator| declarator.name.span()),
+            ast::ForHead::Pat(pattern) => Some(pattern.span()),
+        };
+        if let Some(loc) = binding.and_then(|span| self.context.source.locate(span)) {
+            self.loc = loc;
+        }
         let target = self.emit(Op::LocalGet(iterator));
         let callee = self.emit(Op::LocalGet(next));
         let step = self.emit(Op::CallThis {
@@ -4072,7 +4082,9 @@ impl<'a> Builder<'a> {
             this: target,
             args: vec![],
         });
-        let step = self.await_value(step)?.reg;
+        let step = self.await_value(step);
+        self.loc = outer;
+        let step = step?.reg;
         self.live.clear();
         self.emit(Op::LocalSet(result, step));
         let check = self.read_hidden("%for_await_done");
@@ -6421,13 +6433,23 @@ impl<'a> Builder<'a> {
                     && let Some(name) = Self::property_name(member)
                 {
                     let object = self.expr(&member.obj)?.reg;
+                    // At the property, as V8 places a method call in stack traces.
+                    let at = self.context.source.locate(member.prop.span());
                     if has_spread(&call.args) {
                         let args = self.spread_array(call.args.iter().map(Some))?;
+                        let outer = self.loc;
+                        self.loc = at.unwrap_or(outer);
                         let op = Op::CallMethodSpread { object, name, args };
-                        return Ok(self.value(op, Type::Value));
+                        let value = self.value(op, Type::Value);
+                        self.loc = outer;
+                        return Ok(value);
                     }
                     let args = self.arguments(&call.args)?;
-                    return Ok(self.value(Op::CallMethod { object, name, args }, Type::Value));
+                    let outer = self.loc;
+                    self.loc = at.unwrap_or(outer);
+                    let value = self.value(Op::CallMethod { object, name, args }, Type::Value);
+                    self.loc = outer;
+                    return Ok(value);
                 }
                 if has_spread(&call.args) {
                     if let ast::Expr::Ident(ident) = &**callee

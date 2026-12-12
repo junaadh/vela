@@ -161,3 +161,57 @@ fn top_level_await_results_and_errors() {
     fails("tla/errors/throws-after.mjs", "sync after tla");
     fails("tla/errors/unsettled.mjs", "Detected unsettled top-level await");
 }
+
+#[test]
+fn async_stack_traces_match_node() {
+    // `at async f` frames from the awaiting functions, `Promise.all`, `allSettled` and
+    // `any` (`at async Promise.all (index 0)`), async generators and `for await`, a
+    // `then` callback's chain, anonymous functions, the 10-frame limit, method calls
+    // placed at their property. The log is Node 26's.
+    agree(
+        "stacks.js",
+        r##" Error: arrow
+    at arrow (stacks.js:23:48)
+    at async viaArrow (stacks.js:24:36)| Error: meth
+    at K.m (stacks.js:26:41)
+    at async K.s (stacks.js:26:82)|helper  Error: helper
+    at helper (stacks.js:43:28)
+    at callsHelper (stacks.js:44:51)
+    at async outerHelper (stacks.js:45:39)|agenNext  Error: agen
+    at agen (stacks.js:53:44)
+    at async nextDirect (stacks.js:54:49)|two  Error: two
+    at twoAwaiters (stacks.js:56:50)|cls  Error: cls
+    at C.fail (stacks.js:62:85)
+    at C.make (stacks.js:62:60)
+    at async stacks.js:63:16| Error: boom
+    at leaf (stacks.js:17:51)
+    at async mid (stacks.js:18:34)
+    at async top (stacks.js:19:30)| Error: boom
+    at leaf (stacks.js:17:51)
+    at async Promise.all (index 0)
+    at async all (stacks.js:31:24)|inThen  Error: inthen
+    at stacks.js:40:78
+    at async inThen (stacks.js:40:34)
+    at async outerThen (stacks.js:41:30)|allSettled  Error: settled
+    at settledLeaf (stacks.js:47:50)
+    at async Promise.allSettled (index 0)
+    at async viaSettled (stacks.js:48:43)|any  Error: any
+    at anyLeaf (stacks.js:50:46)
+    at async Promise.any (index 0)
+    at async viaAny (stacks.js:51:33)| Error: gen
+    at gen (stacks.js:28:43)
+    at async useGen (stacks.js:29:44)|deep  Error: deep
+    at rec (stacks.js:60:58)
+    at async rec (stacks.js:60:79)
+    at async rec (stacks.js:60:79)
+    at async rec (stacks.js:60:79)
+    at async rec (stacks.js:60:79)
+    at async rec (stacks.js:60:79)
+    at async rec (stacks.js:60:79)
+    at async rec (stacks.js:60:79)
+    at async rec (stacks.js:60:79)
+    at async rec (stacks.js:60:79)|ret  Error: t
+    at thrower (stacks.js:36:48)
+    at async awaitsRet (stacks.js:38:30)"##,
+    );
+}

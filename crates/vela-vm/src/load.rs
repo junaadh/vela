@@ -389,6 +389,62 @@ pub struct StackFrame {
     pub len: u32,
 }
 
+impl StackFrame {
+    /// The frame as V8 writes it after `at `, with `file` for its file: `f (file:1:2)`,
+    /// an anonymous function's position alone (`file:1:2`, `async file:1:2`), and a
+    /// frame without a position as `async Promise.all (index 0)`.
+    pub fn describe(&self, file: &str) -> String {
+        if self.line == 0 {
+            return format!("{} ({file})", self.function);
+        }
+        let anonymous = match self.function.strip_prefix("async ") {
+            Some(rest) => (rest == "<anonymous>").then_some("async "),
+            None => (self.function == "<anonymous>").then_some(""),
+        };
+        match anonymous {
+            Some(prefix) => format!("{prefix}{file}:{}:{}", self.line, self.column),
+            None => format!("{} ({file}:{}:{})", self.function, self.line, self.column),
+        }
+    }
+
+    /// The frames of a `stack` string as `describe` writes them, after its first line;
+    /// lines that are not frames end them.
+    pub fn parse_stack(stack: &str) -> Vec<StackFrame> {
+        let mut frames = Vec::new();
+        for line in stack.lines().skip(1) {
+            let Some(text) = line.strip_prefix("    at ") else { break };
+            let (function, place) = match text.strip_suffix(')').and_then(|text| text.rsplit_once(" (")) {
+                Some((function, place)) => (function.to_string(), place),
+                None => match text.strip_prefix("async ") {
+                    Some(place) => ("async <anonymous>".to_string(), place),
+                    None => ("<anonymous>".to_string(), text),
+                },
+            };
+            let position = place.rsplit_once(':').and_then(|(rest, column)| {
+                let (file, line) = rest.rsplit_once(':')?;
+                Some((file, line.parse::<u32>().ok()?, column.parse::<u32>().ok()?))
+            });
+            frames.push(match position {
+                Some((file, line, column)) => StackFrame {
+                    function,
+                    file: file.to_string(),
+                    line,
+                    column,
+                    len: 0,
+                },
+                None => StackFrame {
+                    function,
+                    file: place.to_string(),
+                    line: 0,
+                    column: 0,
+                    len: 0,
+                },
+            });
+        }
+        frames
+    }
+}
+
 impl DebugInfo {
     /// The source name of local `slot` in the function holding `pc`.
     pub(crate) fn local_name(&self, pc: usize, slot: u16) -> Option<&str> {

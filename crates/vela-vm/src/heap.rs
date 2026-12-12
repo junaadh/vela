@@ -26,7 +26,7 @@ pub(crate) mod hosted;
 mod promise;
 mod timers;
 
-pub(crate) use promise::{NO_PROMISE, RESUME_FULFILLED, RESUME_REJECTED};
+pub(crate) use promise::{AsyncStep, NO_PROMISE, RESUME_FULFILLED, RESUME_REJECTED};
 
 /// What a structure costs, roughly, counted against the heap limit.
 const SHAPE_BYTES: usize = 96;
@@ -952,6 +952,9 @@ impl Heap {
             .closures
             .sweep(|rec| captured.release(rec.caps_start, rec.caps_capacity));
         live += closures * size_of::<ClosureRec>();
+        let closure_state = &self.closures.state;
+        self.promises
+            .combinations_retain(|closure| closure_state.get(closure as usize) == Some(&LIVE));
         live += self.cells.sweep(|_| {}) * size_of::<Val>();
         let slots = &mut self.slots;
         let tasks = &mut self.tasks;
@@ -2917,7 +2920,7 @@ impl Heap {
     }
 
     /// `object[name]`, through the prototype chain, when it is a string.
-    fn named_text(&mut self, pool: Pool<'_>, object: Val, name: &str) -> Result<Option<String>, RunError> {
+    pub(crate) fn named_text(&mut self, pool: Pool<'_>, object: Val, name: &str) -> Result<Option<String>, RunError> {
         let name: Vec<u16> = name.encode_utf16().collect();
         let name = self.alloc_str(&name)?;
         let atom = self.key(pool, name)?;

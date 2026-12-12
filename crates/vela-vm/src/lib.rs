@@ -269,16 +269,15 @@ impl RunError {
 }
 
 /// Most frames a trace keeps.
-const TRACE_FRAMES: usize = 32;
+/// V8's default `Error.stackTraceLimit`.
+const TRACE_FRAMES: usize = 10;
 
 /// `frames` as JavaScript's `stack` shows them, a line per frame after `header`.
 fn stack_text(header: &str, frames: &[StackFrame]) -> String {
     let mut text = header.to_string();
     for frame in frames {
-        text.push_str(&format!(
-            "\n    at {} ({}:{}:{})",
-            frame.function, frame.file, frame.line, frame.column
-        ));
+        text.push_str("\n    at ");
+        text.push_str(&frame.describe(&frame.file));
     }
     text
 }
@@ -499,6 +498,9 @@ pub struct Vm {
     /// The instruction that raised the error being handled. The `match` loop sets it
     /// for every instruction, the threaded handlers only when they fail.
     fault_pc: usize,
+    /// The frames of an uncaught error's `stack` (`throw_value`), for when nothing on
+    /// the stack says where it came from.
+    uncaught_frames: Vec<StackFrame>,
     /// A fused compare-and-branch whose operator call (on an object operand) returned:
     /// its pc. The result is in the frame's last register, the loader's move temporary,
     /// which nothing uses between the return and the branch.
@@ -1152,7 +1154,11 @@ impl Vm {
         self.getter_result = None;
         self.heap.pending = None;
         let error = self.detail(program, error);
-        let frames = self.trace(program, self.fault_pc);
+        let mut frames = self.trace(program, self.fault_pc);
+        let parsed = std::mem::take(&mut self.uncaught_frames);
+        if frames.is_empty() && matches!(error, RunError::Uncaught { .. }) {
+            frames = parsed;
+        }
         let traced = |error: RunError, frames: Vec<StackFrame>| {
             if frames.is_empty() {
                 error
@@ -1202,6 +1208,12 @@ impl Vm {
             }
             if self.leave_task().is_none() {
                 let summary = self.heap.error_summary(program.pool(), value)?;
+                // Where nothing on the stack says where it came from (a rejection), the
+                // error's own `stack`, which Node prints.
+                if summary.is_some() {
+                    let stack = self.heap.named_text(program.pool(), value, "stack")?;
+                    self.uncaught_frames = stack.map(|stack| StackFrame::parse_stack(&stack)).unwrap_or_default();
+                }
                 return Err(match self.export(program, value, 0) {
                     Ok(value) => RunError::Uncaught { value, summary },
                     Err(error) => error,
@@ -1723,13 +1735,61 @@ impl Vm {
 
     /// The JavaScript stack at `pc`: its frame, then each caller's call site. Frames of
     /// the prelude are left out.
-    fn trace(&self, program: &Program, pc: usize) -> Vec<StackFrame> {
+    fn trace(&mut self, program: &Program, pc: usize) -> Vec<StackFrame> {
         let callers = self.frames.iter().rev().map(|frame| (frame.ret_pc as usize).saturating_sub(1));
-        std::iter::once(pc)
+        let mut frames: Vec<StackFrame> = std::iter::once(pc)
             .chain(callers)
             .filter_map(|pc| program.debug.frame(pc))
             .take(TRACE_FRAMES)
-            .collect()
+            .collect();
+        self.async_frames(program, &mut frames);
+        frames
+    }
+
+    /// The async part of a stack trace, as V8 gives it: from the promise of the async
+    /// function the running job resumed (or of the reaction it runs), each pending
+    /// promise's one reaction, while it leads on: an `await` (`at async f`, where it
+    /// waits), `Promise.all` and its kin (`at async Promise.all (index 0)`), or a
+    /// reaction that passes the outcome on.
+    fn async_frames(&mut self, program: &Program, frames: &mut Vec<StackFrame>) {
+        let pool = program.pool();
+        let Some(mut promise) = self.heap.async_trace_start(pool) else {
+            return;
+        };
+        // A chain cannot loop (a promise resolved with itself rejects), but a bound keeps
+        // a bug from hanging the trace.
+        for _ in 0..10_000 {
+            if frames.len() >= TRACE_FRAMES {
+                return;
+            }
+            let Some(step) = self.heap.async_trace_step(pool, promise) else {
+                return;
+            };
+            promise = match step {
+                heap::AsyncStep::Await { pc, next } => {
+                    if let Some(mut frame) = program.debug.frame((pc as usize).saturating_sub(1)) {
+                        frame.function = format!("async {}", frame.function);
+                        frames.push(frame);
+                    }
+                    match next {
+                        Some(next) => next,
+                        None => return,
+                    }
+                }
+                heap::AsyncStep::Executing { next } | heap::AsyncStep::Forward { next } => next,
+                heap::AsyncStep::Combination { which, index, next } => {
+                    let name = ["all", "allSettled", "any"].get(which as usize).copied().unwrap_or("all");
+                    frames.push(StackFrame {
+                        function: format!("async Promise.{name}"),
+                        file: format!("index {index}"),
+                        line: 0,
+                        column: 0,
+                        len: 0,
+                    });
+                    next
+                }
+            };
+        }
     }
 
     #[inline(always)]

@@ -152,15 +152,7 @@ fn run_error(
     if !frames.is_empty() {
         let stack: Vec<String> = frames
             .iter()
-            .map(|frame| {
-                format!(
-                    "at {} ({}:{}:{})",
-                    frame.function,
-                    shown(&frame.file),
-                    frame.line,
-                    frame.column
-                )
-            })
+            .map(|frame| format!("at {}", frame.describe(&shown(&frame.file))))
             .collect();
         group = group.element(Level::NOTE.with_name(Some("stack")).message(stack.join("\n")));
     }

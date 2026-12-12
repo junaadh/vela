@@ -581,6 +581,7 @@ class Promise<T> {
             resolveCapability(capability, values);
           }
         });
+        __vela_native("traceCombination", settle, capability.promise, 0, index);
         invokeThen(next, settle, capability.reject);
       },
       (): void => {
@@ -611,9 +612,11 @@ class Promise<T> {
             resolveCapability(capability, values);
           }
         };
+        const fulfilled = once(shared, (value: unknown): void => settled({ status: "fulfilled", value }));
+        __vela_native("traceCombination", fulfilled, capability.promise, 1, index);
         invokeThen(
           next,
-          once(shared, (value: unknown): void => settled({ status: "fulfilled", value })),
+          fulfilled,
           once(shared, (reason: unknown): void => settled({ status: "rejected", reason })),
         );
       },
@@ -647,6 +650,7 @@ class Promise<T> {
             fail();
           }
         });
+        __vela_native("traceCombination", settle, capability.promise, 2, index);
         invokeThen(next, capability.resolve, settle);
       },
       (): void => {

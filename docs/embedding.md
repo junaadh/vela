@@ -31,7 +31,10 @@ to four scoped worker threads. `run.result()` then copies out the main module's 
 When a module awaits at its top level, that is the main module's completion value once it
 has run: a rejection is `RunError::Uncaught`, and a main module still waiting when the loop
 is idle is `RunError::InvalidOperation(UNSETTLED_TOP_LEVEL_AWAIT)` (the `vela` CLI exits
-with 13 for it, as Node does). `rt.interrupter()` gives a `Send` handle that stops the
+with 13 for it, as Node does).
+A runtime error's `frames()` are its stack, innermost first, async frames included
+(`at async f`); `StackFrame::describe` writes one as V8 does, and
+`StackFrame::parse_stack` reads the frames back from an error's `stack` string. `rt.interrupter()` gives a `Send` handle that stops the
 run from another (scoped) thread. The loop follows Node's phases; see
 [async.md](async.md).
 

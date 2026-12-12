@@ -142,8 +142,8 @@ fn frames_are_named_after_their_functions() {
             "inner 9:10",
             "helper 6:23",
             "Point.norm 3:19",
-            "Point.make 4:27",
-            "<module> 11:1"
+            "Point.make 4:40",
+            "<module> 11:7"
         ],
     );
     assert_eq!(
@@ -261,5 +261,23 @@ fn tdz_errors_name_the_variable() {
             "function f(a = b, b = 1) { return a; } function g() { const h = () => x; h(); let x = 1; } function run() { let out = \"\"; try { f(); } catch (e) { out += e.message; } try { g(); } catch (e) { out += \" / \" + e.message; } return out; } run();"
         ),
         "cannot access 'b' before initialization / cannot access 'x' before initialization",
+    );
+}
+
+#[test]
+fn uncaught_rejections_show_where_the_error_came_from() {
+    // Nothing on the stack says where a rejection came from: the error's own `stack`
+    // does, async frames included, as Node prints it.
+    let shown = rendered("async function leaf() {\n  await null;\n  throw new TypeError(\"late\");\n}\nasync function mid() {\n  await leaf();\n}\nmid();\n");
+    assert_eq!(
+        shown,
+        r#"error[TypeError]: late
+ --> case.ts:3:9
+  |
+3 |   throw new TypeError("late");
+  |         ^ thrown here
+  |
+  = stack: at leaf (case.ts:3:9)
+           at async mid (case.ts:6:3)"#
     );
 }

@@ -90,6 +90,7 @@ declare function __vela_native(name: "promiseResolveFast", promise: unknown, res
 declare function __vela_native(name: "promiseResolveWith", value: unknown): unknown;
 declare function __vela_native(name: "enqueueThenable", promise: unknown, thenable: unknown, then: unknown): void;
 declare function __vela_native(name: "enqueueCallback", callback: unknown): void;
+declare function __vela_native(name: "traceCombination", element: unknown, promise: unknown, which: number, index: number): void;
 declare function __vela_native(name: "nextJob", slots: unknown[], threw: boolean, result: unknown): number;
 declare function __vela_native(name: "nextUnhandled", slots: unknown[]): boolean;
 declare function __vela_native(name: "awaitValue", owner: object, value: unknown): boolean;

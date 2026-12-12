@@ -7,11 +7,11 @@
 //! Natives never call JavaScript: where a step would, they return a code and the
 //! prelude does it.
 
-use super::{ARRAY_PROTO, Heap};
+use super::{ARRAY_PROTO, Heap, NO_TASK};
 use crate::RunError;
 use crate::shape::{self, NO_PROTO};
 use crate::value::{PROTOTYPE, Pool, V, Val};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
 /// Not a promise.
 pub(crate) const NO_PROMISE: u32 = u32::MAX;
@@ -115,6 +115,19 @@ impl PromiseRec {
     }
 }
 
+/// A step of an async stack trace (`Heap::async_trace_step`).
+pub(crate) enum AsyncStep {
+    /// A suspended async function's `await`, where its task continues (`pc`), and the
+    /// promise to go on from, if any.
+    Await { pc: u32, next: Option<Val> },
+    /// An async function awaiting while it runs (no frame: it is on the stack).
+    Executing { next: Val },
+    /// `Promise.all` (0), `allSettled` (1) or `any` (2), at an index.
+    Combination { which: u8, index: u32, next: Val },
+    /// A reaction that passes the outcome on.
+    Forward { next: Val },
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum Job {
     /// NewPromiseReactionJob.
@@ -161,6 +174,13 @@ pub(crate) struct Promises {
     rejected: Vec<Val>,
     /// The reaction whose handler the prelude is running.
     current: Option<Reaction>,
+    /// The owner of the task the job running now resumed (an async function's promise or
+    /// an async generator), else `UNDEFINED`: where async stack traces start.
+    resumed: Val,
+    /// The element functions of `Promise.all`, `allSettled` and `any`, by closure: the
+    /// combination's promise, which (0 `all`, 1 `allSettled`, 2 `any`) and the index,
+    /// for async stack traces (`at async Promise.all (index 0)`).
+    combinations: HashMap<u32, (Val, u8, u32)>,
     /// `Promise`, `Promise.prototype`, the original `then` and `get [Symbol.species]`.
     class: Val,
     proto: Val,
@@ -189,6 +209,8 @@ impl Default for Promises {
             jobs: VecDeque::new(),
             rejected: Vec::new(),
             current: None,
+            resumed: Val::UNDEFINED,
+            combinations: HashMap::new(),
             class: Val::UNDEFINED,
             proto: Val::UNDEFINED,
             then: Val::UNDEFINED,
@@ -228,6 +250,11 @@ impl Promises {
         self.host_free.clear();
     }
 
+    /// Forgets the element functions the collector freed (`live` says which survive).
+    pub(crate) fn combinations_retain(&mut self, live: impl Fn(u32) -> bool) {
+        self.combinations.retain(|&closure, _| live(closure));
+    }
+
     /// The collector's roots: the queue, the running reaction, the unhandled rejections and
     /// the registered values.
     pub(crate) fn roots(&self, out: &mut Vec<Val>) {
@@ -237,6 +264,8 @@ impl Promises {
         if let Some(reaction) = self.current {
             out.extend(reaction.values());
         }
+        out.push(self.resumed);
+        out.extend(self.combinations.values().map(|&(promise, _, _)| promise));
         out.extend_from_slice(&self.rejected);
         out.extend([self.class, self.proto, self.then, self.species_getter, self.held]);
         out.extend(self.host.iter().copied().filter(|value| *value != Val::UNDEFINED));
@@ -424,6 +453,86 @@ impl Heap {
 
     pub(crate) fn held(&self) -> Val {
         self.promises.held
+    }
+
+    /// `traceCombination(element, promise, which, index)`: `element` is the element
+    /// function at `index` of the combination whose promise is `promise`.
+    pub(crate) fn trace_combination(&mut self, element: Val, promise: Val, which: Val, index: Val) -> Val {
+        if let V::Closure(closure) = element.unpack() {
+            let which = which.as_num().unwrap_or(0.0) as u8;
+            let index = index.as_num().unwrap_or(0.0) as u32;
+            self.promises.combinations.insert(closure, (promise, which, index));
+        }
+        Val::UNDEFINED
+    }
+
+    /// Where an async stack trace starts: the promise of the async function the running
+    /// job resumed (an async generator's: its current request's), or the promise the
+    /// running reaction's handler settles (V8's CaptureAsyncStackTrace).
+    pub(crate) fn async_trace_start(&mut self, pool: Pool<'_>) -> Option<Val> {
+        let owner = self.promises.resumed;
+        if owner != Val::UNDEFINED {
+            let task = self.task_of(owner);
+            if !self.tasks.running.contains(&task) {
+                return None;
+            }
+            if self.is_promise(owner) {
+                return Some(owner);
+            }
+            return self.async_generator_request_promise(pool, task);
+        }
+        let derived = self.promises.current?.derived;
+        self.is_promise(derived).then_some(derived)
+    }
+
+    /// The promise of the request at the head of async generator task `task`'s queue.
+    fn async_generator_request_promise(&mut self, pool: Pool<'_>, task: u32) -> Option<Val> {
+        let record = self.tasks.items.get(task as usize)?.data;
+        let queue_atom = self.atom(pool, &"queue".encode_utf16().collect::<Vec<u16>>());
+        let promise_atom = self.atom(pool, &"promise".encode_utf16().collect::<Vec<u16>>());
+        let queue = self.data_get(record, queue_atom)?;
+        let request = self.element(queue, Val::num(0.0))?;
+        let promise = self.data_get(request, promise_atom)?;
+        self.is_promise(promise).then_some(promise)
+    }
+
+    /// One step of an async stack trace from pending promise `promise` with a single
+    /// reaction: an `await` of a suspended async function (its task, and the promise
+    /// to go on from), a combination's element (which, index, its promise), or a reaction
+    /// that passes the outcome on (the promise it settles).
+    pub(crate) fn async_trace_step(&mut self, pool: Pool<'_>, promise: Val) -> Option<AsyncStep> {
+        let index = self.promise_index(promise)?;
+        let rec = &self.promises.items[index as usize];
+        if rec.state != PENDING || !rec.rest.is_empty() {
+            return None;
+        }
+        let reaction = rec.first?;
+        if reaction.resume {
+            let owner = reaction.derived;
+            let task = self.task_of(owner);
+            if task == NO_TASK {
+                return None;
+            }
+            let running = self.tasks.running.contains(&task);
+            let next = if self.is_promise(owner) {
+                Some(owner)
+            } else {
+                self.async_generator_request_promise(pool, task)
+            };
+            if running {
+                return Some(AsyncStep::Executing { next: next? });
+            }
+            let pc = self.tasks.items[task as usize].pc;
+            return Some(AsyncStep::Await { pc, next });
+        }
+        for handler in [reaction.on_fulfilled, reaction.on_rejected] {
+            if let V::Closure(closure) = handler.unpack()
+                && let Some(&(next, which, index)) = self.promises.combinations.get(&closure)
+            {
+                return Some(AsyncStep::Combination { which, index, next });
+            }
+        }
+        self.is_promise(reaction.derived).then_some(AsyncStep::Forward { next: reaction.derived })
     }
 
     /// How promise `value` settled: `None` while pending (or for anything else), else
@@ -769,6 +878,7 @@ impl Heap {
         let V::Array(slots) = slots.unpack() else {
             return Err(RunError::InvalidOperation("nextJob needs an array"));
         };
+        self.promises.resumed = Val::UNDEFINED;
         if let Some(reaction) = self.promises.current.take()
             && let Some(kind) = self.settle_reaction(slots, reaction, threw, result)?
         {
@@ -784,6 +894,7 @@ impl Heap {
                     if reaction.resume {
                         let mode = if rejected { RESUME_REJECTED } else { RESUME_FULFILLED };
                         self.write_slots(slots, &[reaction.derived, argument, Val::num(mode)])?;
+                        self.promises.resumed = reaction.derived;
                         let kind = if self.is_promise(reaction.derived) { JOB_RESUME } else { JOB_RESUME_GENERATOR };
                         return Ok(Val::num(kind));
                     }

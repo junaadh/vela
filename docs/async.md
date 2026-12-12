@@ -186,5 +186,20 @@ functions (docs/napi.md) and Node's I/O.
    compare graphs with shared and nested awaiting dependencies against Node 26's tick logs
    (`tests/fixtures/async/tla/`).
 7. Async stack traces (`at async f`), and the debugger's view of suspended frames.
+   Done 2026-12-13 for stack traces. V8's CaptureAsyncStackTrace: where the running job
+   resumed an async function (`next_job` records the task's owner) or runs a reaction's
+   handler, the trace goes on from that function's promise (an async generator's: the
+   promise of the request at the head of its queue), or the reaction's derived promise.
+   While that promise is pending with exactly one reaction, the reaction says what comes
+   next: an `await` of a suspended async function adds `at async f` at the instruction
+   its task suspended on and goes on from its promise; an element function of
+   `Promise.all`, `allSettled` or `any` (the prelude registers them with
+   `traceCombination`, in a table the collector prunes) adds `at async Promise.all (index
+   i)` and goes on from the combination's promise; any other reaction goes on from the
+   promise it settles. The frames count toward the 10-frame limit. An uncaught rejection's
+   report takes its frames from the error's `stack`, as Node prints `err.stack`. The tests
+   compare every case with Node 26 (`tests/fixtures/async/stacks.js`). Vela has no
+   debugger yet (`debugger` statements are unsupported), so there is no view of
+   suspended frames to give.
 
 Each step's tests compare ordering logs with Node 26.
