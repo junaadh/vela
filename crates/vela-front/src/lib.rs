@@ -1227,17 +1227,24 @@ impl<'a> Builder<'a> {
                 self.binding_mut(binding.id.sym.as_str()).typed = Some(ty);
             }
         }
-        for (binding, default) in bindings.iter().zip(&defaults) {
+        for (i, (binding, default)) in bindings.iter().zip(&defaults).enumerate() {
             if let Some(default) = default {
-                self.default_parameter(binding.id.sym.as_str(), default)?;
+                let later: Vec<&ast::Ident> = bindings[i + 1..].iter().map(|b| &b.id).collect();
+                self.default_parameter(binding.id.sym.as_str(), default, &later)?;
             }
         }
         Ok(())
     }
 
     /// `name = default` in a parameter list: when the argument is `undefined`, the
-    /// default is evaluated and stored, after every parameter is bound.
-    fn default_parameter(&mut self, name: &str, default: &ast::Expr) -> Result<()> {
+    /// default is evaluated and stored. The parameters after it (`later`) are not
+    /// initialized yet when it runs: reading one is a `ReferenceError`, as in JavaScript.
+    fn default_parameter(
+        &mut self,
+        name: &str,
+        default: &ast::Expr,
+        later: &[&ast::Ident],
+    ) -> Result<()> {
         self.live.clear();
         let slot = self.binding(name).expect("declared parameter").slot;
         let current = self.emit(Op::LocalGet(slot));
@@ -1256,7 +1263,14 @@ impl<'a> Builder<'a> {
             },
         });
         self.open(set);
-        let value = self.expr(default)?;
+        // Later parameters, still in their TDZ: uninitialized slots shadowing them.
+        self.scopes.push(Scope::new());
+        for &ident in later {
+            self.declare(ident, None, false)?;
+        }
+        let value = self.expr(default);
+        self.scopes.pop();
+        let value = value?;
         self.store(name, value, false);
         self.jump_if_reachable(join);
         self.open(join);

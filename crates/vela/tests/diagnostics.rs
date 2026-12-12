@@ -55,14 +55,14 @@ fn stack(source: &str) -> Vec<String> {
 #[test]
 fn compile_errors_show_the_code_and_help() {
     assert_eq!(
-        rendered("function f(...[a]) {\n  return a;\n}\nf();\n"),
-        r#"error: only simple parameters are supported
- --> case.ts:1:12
+        rendered("function f() {\n  let a = 1;\n  let a = 2;\n}\n"),
+        r#"error: `a` is already declared in this scope
+ --> case.ts:3:7
   |
-1 | function f(...[a]) {
-  |            ^^^^^^
+3 |   let a = 2;
+  |       ^
   |
-  = help: use a plain name, a destructuring pattern or `...rest` with a name"#,
+  = help: rename one of them, or declare the second in an inner block"#,
     );
 }
 

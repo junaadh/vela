@@ -139,3 +139,15 @@ fn undeclared_names_and_constants_fail_when_they_run() {
         "undefined,undefined,ReferenceError,true,ReferenceError,TypeError,TypeError,TypeError,1,TypeError",
     );
 }
+
+#[test]
+fn parameters_bind_in_order() {
+    agree(
+        "function f(a = b, b = 2) { return a + \",\" + b; }\nfunction g(a, b = a * 10, c = a + b) { return [a, b, c].join(\"/\"); }\nfunction run() { const out = []; try { f(); } catch (e) { out.push(e.name); } out.push(f(1)); try { f(undefined, 5); } catch (e) { out.push(e.name); } return out.join(\" | \") + \" | \" + g(1) + \" | \" + g(1, 2); }",
+        "ReferenceError | 1,2 | ReferenceError | 1/10/11 | 1/2/3",
+    );
+    agree(
+        "function f([a, b], c = a + b, { d } = { d: c * 2 }) { return [a, b, c, d].join(\"/\"); } const g = ({ x }, y = x) => x + y; function h(a = b, [b] = [1]) { return a + b; } function k(...[p, q]) { return p + q; } class C { constructor({ v }, w = v) { this.s = v + w; } } function run() { const out = [f([1, 2]), f([1, 2], 10), f([1, 2], 3, { d: 4 }), g({ x: 5 }), g({ x: 5 }, 1), k(3, 4), new C({ v: 2 }).s]; try { h(); } catch (e) { out.push(e.name); } return out.join(\" | \"); }",
+        "1/2/3/6 | 1/2/10/20 | 1/2/3/4 | 10 | 6 | 7 | 4 | ReferenceError",
+    );
+}

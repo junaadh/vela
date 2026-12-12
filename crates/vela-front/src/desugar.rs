@@ -357,36 +357,30 @@ impl VisitMut for Desugar {
     }
 
     fn visit_mut_function(&mut self, function: &mut ast::Function) {
-        // A function that reads `arguments` takes `(...arguments)` and binds its own
-        // parameters from it: `function f(a, b = 1)` becomes
-        // `function f(...arguments) { var [a, b = 1] = arguments; ... }`.
-        if let Some(body) = &mut function.body
-            && uses_arguments(body)
-        {
-            let params = std::mem::take(&mut function.params);
-            let span = params.first().map_or(DUMMY_SP, |param| param.span);
-            let elems = params.into_iter().map(|param| Some(param.pat)).collect();
-            function.params = vec![ast::Param {
-                span,
-                decorators: Vec::new(),
-                pat: ast::Pat::Rest(ast::RestPat {
+        // A function that reads `arguments`, or has pattern parameters, takes one rest
+        // parameter and binds its own from it, in order: `function f([a], b = a)` becomes
+        // `function f(...%params) { let [[a], b = a] = %params; ... }`, so each default
+        // sees the parameters before it and finds the ones after it uninitialized.
+        if let Some(body) = &mut function.body {
+            let name = if uses_arguments(body) {
+                Some("arguments".to_string())
+            } else if has_patterns(function.params.iter().map(|param| &param.pat)) {
+                Some(self.fresh("params"))
+            } else {
+                None
+            };
+            if let Some(name) = name {
+                let params = std::mem::take(&mut function.params);
+                let span = params.first().map_or(DUMMY_SP, |param| param.span);
+                let (rest, prologue) =
+                    bind_from_rest(params.into_iter().map(|param| param.pat).collect(), &name, span);
+                function.params = vec![ast::Param {
                     span,
-                    dot3_token: span,
-                    arg: Box::new(binding("arguments")),
-                    type_ann: None,
-                }),
-            }];
-            let pattern = ast::Pat::Array(ast::ArrayPat {
-                span,
-                elems,
-                optional: false,
-                type_ann: None,
-            });
-            let prologue = declaration(
-                ast::VarDeclKind::Var,
-                vec![declarator(pattern, Some(ident("arguments")), span)],
-            );
-            body.stmts.insert(0, prologue);
+                    decorators: Vec::new(),
+                    pat: rest,
+                }];
+                body.stmts.insert(0, prologue);
+            }
         }
         let prologue = self.parameters(function.params.iter_mut().map(|param| &mut param.pat));
         if let Some(body) = &mut function.body {
@@ -401,6 +395,28 @@ impl VisitMut for Desugar {
     }
 
     fn visit_mut_constructor(&mut self, constructor: &mut ast::Constructor) {
+        // As for functions, unless it has parameter properties (which cannot be patterns).
+        let plain: Option<Vec<ast::Pat>> = constructor
+            .params
+            .iter()
+            .map(|param| match param {
+                ast::ParamOrTsParamProp::Param(param) => Some(param.pat.clone()),
+                ast::ParamOrTsParamProp::TsParamProp(_) => None,
+            })
+            .collect();
+        if let (Some(params), Some(body)) = (plain, &mut constructor.body)
+            && has_patterns(params.iter())
+        {
+            let name = self.fresh("params");
+            let span = params.first().map_or(DUMMY_SP, |param| param.span());
+            let (rest, prologue) = bind_from_rest(params, &name, span);
+            constructor.params = vec![ast::ParamOrTsParamProp::Param(ast::Param {
+                span,
+                decorators: Vec::new(),
+                pat: rest,
+            })];
+            body.stmts.insert(0, prologue);
+        }
         let prologue = self.parameters(constructor.params.iter_mut().filter_map(
             |param| match param {
                 ast::ParamOrTsParamProp::Param(param) => Some(&mut param.pat),
@@ -421,6 +437,14 @@ impl VisitMut for Desugar {
     }
 
     fn visit_mut_arrow_expr(&mut self, arrow: &mut ast::ArrowExpr) {
+        if has_patterns(arrow.params.iter()) {
+            let name = self.fresh("params");
+            let params = std::mem::take(&mut arrow.params);
+            let span = params.first().map_or(DUMMY_SP, |param| param.span());
+            let (rest, prologue) = bind_from_rest(params, &name, span);
+            arrow.params = vec![rest];
+            block_body(arrow).insert(0, prologue);
+        }
         let prologue = self.parameters(arrow.params.iter_mut());
         if !prologue.is_empty() {
             block_body(arrow).splice(0..0, prologue);
@@ -611,6 +635,37 @@ fn number(value: f64) -> Box<ast::Expr> {
 }
 
 /// The property name a number key denotes, for excluding it from an object rest.
+/// Whether any of `params` is a destructuring pattern (with or without a default).
+fn has_patterns<'p>(mut params: impl Iterator<Item = &'p ast::Pat>) -> bool {
+    params.any(|param| match param {
+        ast::Pat::Array(_) | ast::Pat::Object(_) => true,
+        ast::Pat::Assign(assign) => !matches!(&*assign.left, ast::Pat::Ident(_)),
+        ast::Pat::Rest(rest) => !matches!(&*rest.arg, ast::Pat::Ident(_)),
+        _ => false,
+    })
+}
+
+/// `...name` and `let [params...] = name;`: a parameter list bound from one rest array.
+fn bind_from_rest(params: Vec<ast::Pat>, name: &str, span: Span) -> (ast::Pat, ast::Stmt) {
+    let rest = ast::Pat::Rest(ast::RestPat {
+        span,
+        dot3_token: span,
+        arg: Box::new(binding(name)),
+        type_ann: None,
+    });
+    let pattern = ast::Pat::Array(ast::ArrayPat {
+        span,
+        elems: params.into_iter().map(Some).collect(),
+        optional: false,
+        type_ann: None,
+    });
+    let prologue = declaration(
+        ast::VarDeclKind::Let,
+        vec![declarator(pattern, Some(ident(name)), span)],
+    );
+    (rest, prologue)
+}
+
 /// Whether `body` reads `arguments` itself or through an arrow function; other functions
 /// have their own.
 fn uses_arguments(body: &impl VisitWith<ArgumentsFinder>) -> bool {
