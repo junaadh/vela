@@ -1110,6 +1110,11 @@ impl Heap {
     }
 
     /// Whether `atom` is a symbol's, not a name.
+    /// The atom of property name `name`.
+    pub(crate) fn atom(&mut self, pool: Pool<'_>, name: &[u16]) -> u32 {
+        self.atoms.intern(pool, name)
+    }
+
     pub(crate) fn is_symbol_atom(&self, atom: u32) -> bool {
         self.symbol_atoms.contains_key(&atom)
     }

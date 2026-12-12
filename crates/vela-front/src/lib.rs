@@ -24,6 +24,8 @@ pub use packages::LoaderConfig;
 pub use target::TargetConfig;
 
 pub const ENTRY: &str = "@entry";
+/// `APPLY(f, this, args)`: calls `f` with `this` and the array `args`, for the host.
+pub const APPLY: &str = "@apply";
 /// One phase of an event loop turn, when the program has the prelude: called with the
 /// phase (0 timers, 1 check, 2 the job queues only) and whether this is the loop's first
 /// turn; returns what is left (see the prelude's `loopTurn`).
@@ -1868,6 +1870,37 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             }],
             type_slots: vec![],
         });
+        // `APPLY(f, this, args)`, for the host to call functions.
+        {
+            let (callee, this, args, result) = (Reg(0), Reg(1), Reg(2), Reg(3));
+            self.module.functions.push(Function {
+                name: APPLY.into(),
+                display: String::new(),
+                file: String::new(),
+                locals: 0,
+                captures: 0,
+                rest: false,
+                names: Vec::new(),
+                js_name: String::new(),
+                length: 3,
+                constructible: false,
+                fresh: false,
+                generator: false,
+                is_async: false,
+                blocks: vec![Block {
+                    id: BlockId(0),
+                    params: vec![(callee, Type::Value), (this, Type::Value), (args, Type::Value)],
+                    instructions: vec![Instruction {
+                        dst: result,
+                        op: Op::CallSpread { callee, this, args },
+                        loc: Loc::default(),
+                    }],
+                    terminator: Terminator::Return(result),
+                    loc: Loc::default(),
+                }],
+                type_slots: vec![],
+            });
+        }
         // `TURN(phase, first)`: one phase of an event loop turn, the prelude's `loopTurn`.
         if let Some(turn) = self.prelude_globals.as_ref().and_then(|globals| globals.get("loopTurn")) {
             let (phase, first, callee, result) = (Reg(0), Reg(1), Reg(2), Reg(3));

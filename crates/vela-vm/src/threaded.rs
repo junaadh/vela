@@ -1778,8 +1778,7 @@ handlers! {
         };
         let value = match cx.vm.host_call(cx.program, cx.host, id) {
             Ok(value) => value,
-            Err(Ok(message)) => fail!(host_error(message)),
-            Err(Err(error)) => fail!(error),
+            Err(error) => fail!(error),
         };
         // The host can't reach `vm.regs` (it gets `Args`), and `import` touches only
         // `vm.heap`: the frame is where it was.

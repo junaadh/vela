@@ -7,7 +7,7 @@
 //! `park_timeout` until its next timer. The worker pool's threads are scoped to
 //! [Run::run_until_idle], each with its own channel that it drains the same way.
 
-use crate::{Completion, Error, Registry, Resolver, Rt, Task, Value};
+use crate::{Completion, Cx, Error, FromJs, IntoArgs, IntoJs, Registry, Resolver, Rt, Task, Value};
 use std::sync::mpsc::{Sender, TryRecvError, channel};
 use std::thread::{Scope, ScopedJoinHandle};
 use std::time::Instant;
@@ -53,14 +53,14 @@ pub struct Run<'rt> {
 /// A task for the worker pool, with the resolver its result settles.
 pub struct Job<'rt> {
     task: Task,
-    resolver: Resolver<'rt, Value>,
+    resolver: Resolver<'rt, ()>,
 }
 
 impl Job<'_> {
     /// Runs the task, on any thread, and settles its promise.
     pub fn run(self) {
-        let outcome = (self.task)();
-        self.resolver.settle(outcome);
+        let settle = (self.task)();
+        vela_host::settle_task(self.resolver, settle);
     }
 }
 
@@ -115,6 +115,48 @@ impl<'rt> Run<'rt> {
             pool.stop();
             outcome
         })
+    }
+
+    /// `f` with access to the heap between turns: handles from `cx` are good until
+    /// JavaScript runs again (keep a value longer with [crate::Persistent]).
+    pub fn enter<R>(&mut self, f: impl FnOnce(&mut Cx<'_>) -> R) -> Result<R, Error> {
+        let mut vm = self.rt.vm()?;
+        free_dropped(&mut vm, self.program);
+        Ok(f(&mut vm.cx(self.program)))
+    }
+
+    /// Calls the JavaScript function `function` (a [crate::Function] handle, or a
+    /// [crate::Persistent] of one) with `args`, a tuple, then runs the job queues, as
+    /// Node does after a callback from its loop. A throw nothing caught is the error.
+    pub fn call<R: FromJs>(&mut self, function: impl IntoJs, args: impl IntoArgs) -> Result<R, Error> {
+        let result = {
+            let mut vm = self.rt.vm()?;
+            free_dropped(&mut vm, self.program);
+            let (function, this, args) = {
+                let mut cx = vm.cx(self.program);
+                let function = function.into_js(&mut cx)?;
+                let args = args.into_args(&mut cx)?;
+                (function, cx.undefined(), args)
+            };
+            let result = vm.call_function(
+                self.program,
+                vela_front::APPLY,
+                function,
+                this,
+                &args,
+                &self.rt.host,
+                self.rt.limits,
+            )?;
+            // Kept while the job queues run.
+            vm.cx(self.program).root(result)?
+        };
+        let jobs = self.turn(2);
+        let mut vm = self.rt.vm()?;
+        let mut cx = vm.cx(self.program);
+        let value = cx.rooted(result);
+        cx.unroot(result);
+        jobs?;
+        Ok(R::from_js(&mut cx, value?)?)
     }
 
     /// Tasks resolvers handed to the worker pool, for a host that runs the loop with
@@ -176,6 +218,7 @@ impl<'rt> Run<'rt> {
     }
 
     fn turn(&mut self, phase: u8) -> Result<(), Error> {
+        free_dropped(&mut *self.rt.vm()?, self.program);
         if !self.turns {
             return Ok(());
         }
@@ -203,7 +246,7 @@ impl<'rt> Run<'rt> {
             match completion {
                 completion if !host.is_current(&completion) => {}
                 Completion::Settle(slot, outcome) => {
-                    self.rt.vm()?.settle(self.program, slot.index, outcome)?;
+                    self.rt.vm()?.settle_with(self.program, slot.index, outcome)?;
                     settled = true;
                 }
                 Completion::Spawn(slot, task) => self.jobs.push(Job {
@@ -213,6 +256,17 @@ impl<'rt> Run<'rt> {
             }
         }
         Ok(settled)
+    }
+}
+
+/// Frees the roots of [crate::Persistent]s dropped on this thread.
+fn free_dropped(vm: &mut vela_vm::Vm, program: &Program) {
+    let dropped = vela_host::take_dropped(vm.id());
+    if !dropped.is_empty() {
+        let mut cx = vm.cx(program);
+        for root in dropped {
+            cx.unroot(root);
+        }
     }
 }
 

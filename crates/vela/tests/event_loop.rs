@@ -3,28 +3,28 @@
 //! pool), and `Interrupter`.
 
 use std::time::{Duration, Instant};
-use vela::{Poll, Rt, Value};
+use vela::{Poll, Resolver, Rt, Value};
 
 fn runtime() -> Rt {
     let mut rt = Rt::new();
     let mut host = rt.module("host");
-    host.async_function("now", |text: &str, resolver| {
+    host.async_function("now", |text: &str, resolver: Resolver<String>| {
         resolver.resolve(format!("now {text}"))
     })
     .unwrap();
-    host.async_function("pool", |text: &str, resolver| {
+    host.async_function("pool", |text: &str, resolver: Resolver<String>| {
         let text = text.to_string();
         resolver.spawn_blocking(move || {
             std::thread::sleep(Duration::from_millis(20));
-            Ok(format!("pool {text}"))
+            Ok::<_, String>(format!("pool {text}"))
         })
     })
     .unwrap();
-    host.async_function::<String>("fail", |text: &str, resolver| {
+    host.async_function("fail", |text: &str, resolver: Resolver<String>| {
         resolver.reject(format!("failed {text}"))
     })
     .unwrap();
-    host.async_function::<String>("drop", |_: &str, _resolver| {})
+    host.async_function("drop", |_: &str, _resolver: Resolver<String>| {})
         .unwrap();
     rt
 }

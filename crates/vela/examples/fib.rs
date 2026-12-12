@@ -70,7 +70,7 @@ fn main() -> Result<(), vela::Error> {
 
     let mut rt = Rt::new();
     rt.module("bench")
-        .function("echo", |value| value.len() as f64)?;
+        .function("echo", |value: &str| value.len() as f64)?;
     let compile = |name, source| {
         Program::new(
             vela_front::compile_source(Path::new(name), source, Options::default()).unwrap(),

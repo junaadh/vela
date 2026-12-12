@@ -149,7 +149,8 @@ functions (docs/napi.md) and Node's I/O.
    step budget now covers the whole run, turns included. Nothing locks and nothing is
    reference-counted: completions go through a std channel only drained with `try_recv`, and
    threads sleep with `park` and wake with `unpark`. Completions carry their run's number, so a
-   resolver left over from an earlier run settles nothing.
+   resolver left over from an earlier run settles nothing. Native interop on top of it
+   (typed host functions, handles, `Persistent`, `run.call`): [embedding.md](embedding.md).
 5. Async generators, `for await`, `Symbol.asyncIterator`.
 6. Top-level `await`: async module evaluation, as the spec's cyclic module records do.
 7. Async stack traces (`at async f`), and the debugger's view of suspended frames.

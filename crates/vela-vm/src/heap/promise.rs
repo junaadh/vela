@@ -173,6 +173,9 @@ pub(crate) struct Promises {
     host_free: Vec<u32>,
     /// What a run's entry returned, kept for after its event loop.
     held: Val,
+    /// The host's rooted values (`api::Root`), by slot (`UNDEFINED` when free).
+    handles: Vec<Val>,
+    handle_free: Vec<u32>,
 }
 
 impl Default for Promises {
@@ -193,6 +196,8 @@ impl Default for Promises {
             host: Vec::new(),
             host_free: Vec::new(),
             held: Val::UNDEFINED,
+            handles: Vec::new(),
+            handle_free: Vec::new(),
         }
     }
 }
@@ -206,8 +211,12 @@ impl Promises {
             rejected: std::mem::take(&mut self.rejected),
             host: std::mem::take(&mut self.host),
             host_free: std::mem::take(&mut self.host_free),
+            handles: std::mem::take(&mut self.handles),
+            handle_free: std::mem::take(&mut self.handle_free),
             ..Promises::default()
         };
+        self.handles.clear();
+        self.handle_free.clear();
         self.items.clear();
         self.free.clear();
         self.jobs.clear();
@@ -228,6 +237,7 @@ impl Promises {
         out.extend_from_slice(&self.rejected);
         out.extend([self.class, self.proto, self.then, self.species_getter, self.held]);
         out.extend(self.host.iter().copied().filter(|value| *value != Val::UNDEFINED));
+        out.extend(self.handles.iter().copied().filter(|value| *value != Val::UNDEFINED));
     }
 
     /// What record `index` keeps alive.
@@ -262,7 +272,7 @@ impl Promises {
                 .map(|rec| rec.rest.capacity() * size_of::<Reaction>())
                 .sum::<usize>()
             + self.jobs.capacity() * size_of::<Job>()
-            + self.host.capacity() * size_of::<Val>()
+            + (self.host.capacity() + self.handles.capacity()) * size_of::<Val>()
     }
 
     fn alloc(&mut self) -> u32 {
@@ -376,6 +386,33 @@ impl Heap {
 
     pub(crate) fn pending_host_promises(&self) -> usize {
         self.promises.host.len() - self.promises.host_free.len()
+    }
+
+    /// Roots `value` in a slot of the host's handle table.
+    pub(crate) fn root(&mut self, value: Val) -> u32 {
+        match self.promises.handle_free.pop() {
+            Some(slot) => {
+                self.promises.handles[slot as usize] = value;
+                slot
+            }
+            None => {
+                self.promises.handles.push(value);
+                self.promises.handles.len() as u32 - 1
+            }
+        }
+    }
+
+    pub(crate) fn rooted(&self, slot: u32) -> Val {
+        self.promises.handles.get(slot as usize).copied().unwrap_or(Val::UNDEFINED)
+    }
+
+    pub(crate) fn unroot(&mut self, slot: u32) {
+        if let Some(value) = self.promises.handles.get_mut(slot as usize)
+            && *value != Val::UNDEFINED
+        {
+            *value = Val::UNDEFINED;
+            self.promises.handle_free.push(slot);
+        }
     }
 
     pub(crate) fn set_held(&mut self, value: Val) {

@@ -1,0 +1,528 @@
+//! The host's view of JavaScript values: handles into the heap, read and written through
+//! a [Cx], instead of copies.
+//!
+//! A handle ([JsValue], and the typed [Object], [Array], [Function] and [JsString]) is a
+//! value plus the *epoch* it was made in. The epoch moves on whenever JavaScript runs and
+//! whenever a host call returns, so a handle is good for the host call (or the
+//! [crate::Vm::cx] scope) that made it; a stale one is refused with an error rather than
+//! read. To keep a value longer, root it ([Cx::root]): the slot keeps it alive until it
+//! is unrooted, and [Cx::rooted] gives a fresh handle in a later scope.
+//!
+//! Reads run no JavaScript: a getter met on the way is an error, as is a proxy would be.
+
+use crate::heap::{self, Heap};
+use crate::value::{V, Val, units};
+use crate::{Program, RunError, Vm};
+
+/// A JavaScript value, for the scope that made it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct JsValue {
+    pub(crate) val: Val,
+    pub(crate) epoch: u32,
+}
+
+macro_rules! handle {
+    ($(#[$doc:meta])* $name:ident) => {
+        $(#[$doc])*
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        pub struct $name(pub(crate) JsValue);
+
+        impl $name {
+            pub fn value(self) -> JsValue {
+                self.0
+            }
+        }
+
+        impl From<$name> for JsValue {
+            fn from(handle: $name) -> JsValue {
+                handle.0
+            }
+        }
+    };
+}
+
+handle!(
+    /// An object (not an array or a function).
+    Object
+);
+handle!(
+    /// An array.
+    Array
+);
+handle!(
+    /// A function: callable with `Run::call` once its host call is over.
+    Function
+);
+handle!(
+    /// A string, read without copying with [Cx::units].
+    JsString
+);
+
+/// What `typeof` would say, with arrays apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Undefined,
+    Null,
+    Boolean,
+    Number,
+    String,
+    Symbol,
+    Object,
+    Array,
+    Function,
+}
+
+impl Kind {
+    /// As TypeScript names the type.
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Undefined => "undefined",
+            Kind::Null => "null",
+            Kind::Boolean => "boolean",
+            Kind::Number => "number",
+            Kind::String => "string",
+            Kind::Symbol => "symbol",
+            Kind::Object => "object",
+            Kind::Array => "array",
+            Kind::Function => "function",
+        }
+    }
+}
+
+/// The class of an `Error` the host throws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ErrorKind {
+    Error,
+    TypeError,
+    RangeError,
+    ReferenceError,
+}
+
+impl ErrorKind {
+    pub(crate) fn heap(self) -> heap::ErrorKind {
+        match self {
+            ErrorKind::Error => heap::ErrorKind::Error,
+            ErrorKind::TypeError => heap::ErrorKind::TypeError,
+            ErrorKind::RangeError => heap::ErrorKind::RangeError,
+            ErrorKind::ReferenceError => heap::ErrorKind::ReferenceError,
+        }
+    }
+}
+
+/// What a host function throws into JavaScript, or why a [Cx] operation failed.
+#[derive(Debug)]
+pub enum Throw {
+    /// A new `Error` of this class and message.
+    Error { kind: ErrorKind, message: String },
+    /// This value, as `throw value` would.
+    Value(JsValue),
+    /// A failure of the VM itself (a limit, say), which JavaScript may not catch.
+    Vm(RunError),
+}
+
+impl Throw {
+    pub fn error(message: impl Into<String>) -> Throw {
+        Throw::Error {
+            kind: ErrorKind::Error,
+            message: message.into(),
+        }
+    }
+
+    pub fn type_error(message: impl Into<String>) -> Throw {
+        Throw::Error {
+            kind: ErrorKind::TypeError,
+            message: message.into(),
+        }
+    }
+
+    pub fn range_error(message: impl Into<String>) -> Throw {
+        Throw::Error {
+            kind: ErrorKind::RangeError,
+            message: message.into(),
+        }
+    }
+}
+
+impl From<RunError> for Throw {
+    fn from(error: RunError) -> Throw {
+        Throw::Vm(error)
+    }
+}
+
+impl std::fmt::Display for Throw {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Throw::Error { kind, message } => write!(f, "{}: {message}", kind.heap().name()),
+            Throw::Value(_) => f.write_str("a thrown value"),
+            Throw::Vm(error) => write!(f, "{error}"),
+        }
+    }
+}
+
+impl std::error::Error for Throw {}
+
+/// The host's access to the heap: a host call's, or [Vm::cx]'s between runs.
+pub struct Cx<'a> {
+    pub(crate) vm: &'a mut Vm,
+    pub(crate) program: &'a Program,
+}
+
+/// Names up to this many UTF-16 units are converted on the stack.
+const SHORT: usize = 64;
+
+impl<'a> Cx<'a> {
+    fn heap(&mut self) -> &mut Heap {
+        &mut self.vm.heap
+    }
+
+    fn handle(&self, val: Val) -> JsValue {
+        JsValue {
+            val,
+            epoch: self.vm.epoch,
+        }
+    }
+
+    /// The value behind `value`, if it is from this scope.
+    pub(crate) fn val(&self, value: impl Into<JsValue>) -> Result<Val, Throw> {
+        let value = value.into();
+        if value.epoch != self.vm.epoch {
+            return Err(Throw::Vm(RunError::InvalidOperation(
+                "a handle used after the scope that made it: root it to keep it",
+            )));
+        }
+        Ok(value.val)
+    }
+
+    pub fn undefined(&self) -> JsValue {
+        self.handle(Val::UNDEFINED)
+    }
+
+    pub fn null(&self) -> JsValue {
+        self.handle(Val::NULL)
+    }
+
+    pub fn boolean(&self, value: bool) -> JsValue {
+        self.handle(Val::bool(value))
+    }
+
+    pub fn number(&self, value: f64) -> JsValue {
+        self.handle(Val::num_canonical(value))
+    }
+
+    pub fn string(&mut self, value: &str) -> Result<JsString, Throw> {
+        let val = if value.len() <= SHORT {
+            let mut buffer = [0u16; SHORT];
+            let len = encode(value, &mut buffer);
+            self.heap().alloc_str(&buffer[..len])?
+        } else {
+            let units: Vec<u16> = value.encode_utf16().collect();
+            self.heap().alloc_str(&units)?
+        };
+        Ok(JsString(self.handle(val)))
+    }
+
+    pub fn string_from_units(&mut self, units: &[u16]) -> Result<JsString, Throw> {
+        let val = self.heap().alloc_str(units)?;
+        Ok(JsString(self.handle(val)))
+    }
+
+    pub fn new_object(&mut self) -> Result<Object, Throw> {
+        let val = self.heap().new_object(0)?;
+        Ok(Object(self.handle(val)))
+    }
+
+    pub fn new_array(&mut self) -> Result<Array, Throw> {
+        let val = self.heap().new_array(std::iter::empty())?;
+        Ok(Array(self.handle(val)))
+    }
+
+    /// A new `Error` (or `TypeError`, ...) of `message`.
+    pub fn new_error(&mut self, kind: ErrorKind, message: &str) -> Result<Object, Throw> {
+        let pool = self.program.pool();
+        let val = self.vm.heap.error_value(pool, kind.heap(), message)?;
+        Ok(Object(self.handle(val)))
+    }
+
+    pub fn kind(&self, value: impl Into<JsValue>) -> Result<Kind, Throw> {
+        Ok(match self.val(value)?.unpack() {
+            V::Undefined | V::Uninit | V::Cell(_) => Kind::Undefined,
+            V::Null => Kind::Null,
+            V::Bool(_) => Kind::Boolean,
+            V::Num(_) => Kind::Number,
+            V::Str(_) => Kind::String,
+            V::Symbol(_) => Kind::Symbol,
+            V::Object(_) => Kind::Object,
+            V::Array(_) => Kind::Array,
+            V::Fn(_) | V::Closure(_) => Kind::Function,
+        })
+    }
+
+    pub fn as_number(&self, value: JsValue) -> Result<Option<f64>, Throw> {
+        Ok(self.val(value)?.as_num())
+    }
+
+    pub fn as_bool(&self, value: JsValue) -> Result<Option<bool>, Throw> {
+        Ok(match self.val(value)?.unpack() {
+            V::Bool(b) => Some(b),
+            _ => None,
+        })
+    }
+
+    pub fn as_string(&self, value: JsValue) -> Result<Option<JsString>, Throw> {
+        Ok(matches!(self.val(value)?.unpack(), V::Str(_)).then_some(JsString(value)))
+    }
+
+    pub fn as_object(&self, value: JsValue) -> Result<Option<Object>, Throw> {
+        Ok(matches!(self.val(value)?.unpack(), V::Object(_)).then_some(Object(value)))
+    }
+
+    pub fn as_array(&self, value: JsValue) -> Result<Option<Array>, Throw> {
+        Ok(matches!(self.val(value)?.unpack(), V::Array(_)).then_some(Array(value)))
+    }
+
+    pub fn as_function(&self, value: JsValue) -> Result<Option<Function>, Throw> {
+        Ok(
+            matches!(self.val(value)?.unpack(), V::Fn(_) | V::Closure(_))
+                .then_some(Function(value)),
+        )
+    }
+
+    /// The string's UTF-16 code units, in place.
+    pub fn units(&self, string: JsString) -> Result<&[u16], Throw> {
+        let V::Str(s) = self.val(string)?.unpack() else {
+            unreachable!("a JsString holds a string")
+        };
+        Ok(units(self.program.pool(), &self.vm.heap, s))
+    }
+
+    /// The string as Rust's UTF-8; lone surrogates become U+FFFD.
+    pub fn to_rust_string(&self, string: JsString) -> Result<String, Throw> {
+        Ok(String::from_utf16_lossy(self.units(string)?))
+    }
+
+    /// `f` with the string as `&str`, decoded on the stack when it is short. `None` when
+    /// it holds a lone surrogate.
+    pub fn with_str<R>(
+        &self,
+        string: JsString,
+        f: impl FnOnce(&str) -> R,
+    ) -> Result<Option<R>, Throw> {
+        Ok(with_utf8(self.units(string)?, f))
+    }
+
+    fn atom(&mut self, name: &str) -> u32 {
+        let pool = self.program.pool();
+        if name.len() <= SHORT {
+            let mut buffer = [0u16; SHORT];
+            let len = encode(name, &mut buffer);
+            self.vm.heap.atom(pool, &buffer[..len])
+        } else {
+            let units: Vec<u16> = name.encode_utf16().collect();
+            self.vm.heap.atom(pool, &units)
+        }
+    }
+
+    /// `object[name]`, inherited properties included.
+    pub fn get(&mut self, object: impl Into<JsValue>, name: &str) -> Result<JsValue, Throw> {
+        let target = self.val(object)?;
+        let atom = self.atom(name);
+        let pool = self.program.pool();
+        let result = self.vm.heap.get(pool, target, atom);
+        // An accessor the read met, which the host does not call.
+        self.vm.heap.pending = None;
+        let (val, _) = result.map_err(|error| accessor(error, name))?;
+        Ok(self.handle(if val == Val::HOLE {
+            Val::UNDEFINED
+        } else {
+            val
+        }))
+    }
+
+    /// `object[name] = value`.
+    pub fn set(
+        &mut self,
+        object: impl Into<JsValue>,
+        name: &str,
+        value: impl Into<JsValue>,
+    ) -> Result<(), Throw> {
+        let target = self.val(object)?;
+        let value = self.val(value)?;
+        let atom = self.atom(name);
+        let pool = self.program.pool();
+        let result = self.vm.heap.set(pool, target, atom, value);
+        self.vm.heap.pending = None;
+        result.map_err(|error| accessor(error, name))?;
+        Ok(())
+    }
+
+    /// The object's own enumerable string keys, in order.
+    pub fn keys(&mut self, object: Object) -> Result<Vec<String>, Throw> {
+        let V::Object(index) = self.val(object)?.unpack() else {
+            unreachable!("an Object holds an object")
+        };
+        let pool = self.program.pool();
+        let heap = &self.vm.heap;
+        Ok(heap
+            .properties(index)
+            .into_iter()
+            .filter(|&(atom, _)| !heap.is_symbol_atom(atom))
+            .map(|(atom, _)| String::from_utf16_lossy(heap.atoms.name(pool, atom)))
+            .collect())
+    }
+
+    /// The object's own enumerable string-keyed properties, in order.
+    pub fn entries(&mut self, object: Object) -> Result<Vec<(String, JsValue)>, Throw> {
+        let V::Object(index) = self.val(object)?.unpack() else {
+            unreachable!("an Object holds an object")
+        };
+        let pool = self.program.pool();
+        let epoch = self.vm.epoch;
+        let heap = &self.vm.heap;
+        Ok(heap
+            .properties(index)
+            .into_iter()
+            .filter(|&(atom, _)| !heap.is_symbol_atom(atom))
+            .map(|(atom, val)| {
+                (
+                    String::from_utf16_lossy(heap.atoms.name(pool, atom)),
+                    JsValue { val, epoch },
+                )
+            })
+            .collect())
+    }
+
+    pub fn len(&self, array: Array) -> Result<usize, Throw> {
+        let V::Array(index) = self.val(array)?.unpack() else {
+            unreachable!("an Array holds an array")
+        };
+        Ok(self.vm.heap.elements(index).len())
+    }
+
+    /// `array[index]`: `undefined` past the end or in a hole.
+    pub fn index(&self, array: Array, index: usize) -> Result<JsValue, Throw> {
+        let V::Array(rec) = self.val(array)?.unpack() else {
+            unreachable!("an Array holds an array")
+        };
+        let val = match self.vm.heap.elements(rec).get(index) {
+            Some(&val) if val != Val::HOLE => val,
+            _ => Val::UNDEFINED,
+        };
+        Ok(self.handle(val))
+    }
+
+    /// `array[index] = value`, growing the array as JavaScript would.
+    pub fn set_index(
+        &mut self,
+        array: Array,
+        index: usize,
+        value: impl Into<JsValue>,
+    ) -> Result<(), Throw> {
+        let V::Array(rec) = self.val(array)?.unpack() else {
+            unreachable!("an Array holds an array")
+        };
+        let value = self.val(value)?;
+        let index = u32::try_from(index).map_err(|_| Throw::range_error("invalid array index"))?;
+        self.vm.heap.set_element(rec, index, value)?;
+        Ok(())
+    }
+
+    pub fn push(&mut self, array: Array, value: impl Into<JsValue>) -> Result<(), Throw> {
+        let len = self.len(array)?;
+        self.set_index(array, len, value)
+    }
+
+    /// An array of `values`, made at once.
+    pub fn array_of(&mut self, values: &[JsValue]) -> Result<Array, Throw> {
+        let mut vals = Vec::with_capacity(values.len());
+        for &value in values {
+            vals.push(self.val(value)?);
+        }
+        let val = self.heap().new_array(vals.into_iter())?;
+        Ok(Array(self.handle(val)))
+    }
+
+    /// What the run's entry returned (see [Vm::start]), as a handle.
+    pub fn result(&self) -> JsValue {
+        self.handle(self.vm.heap.held())
+    }
+
+    /// Keeps `value` alive past this scope, in a slot of the heap's handle table, until
+    /// [Cx::unroot]. Rooting the same value twice takes two slots.
+    pub fn root(&mut self, value: impl Into<JsValue>) -> Result<Root, Throw> {
+        let val = self.val(value)?;
+        Ok(Root {
+            slot: self.vm.heap.root(val),
+            run: self.vm.run,
+            vm: self.vm.id,
+        })
+    }
+
+    /// A handle for this scope to a rooted value.
+    pub fn rooted(&self, root: Root) -> Result<JsValue, Throw> {
+        if root.run != self.vm.run || root.vm != self.vm.id {
+            return Err(Throw::Vm(RunError::InvalidOperation(
+                "a rooted value from an earlier run or another runtime",
+            )));
+        }
+        Ok(self.handle(self.vm.heap.rooted(root.slot)))
+    }
+
+    /// Frees a root's slot. A root from an earlier run (whose heap is gone) is ignored.
+    pub fn unroot(&mut self, root: Root) {
+        if root.run == self.vm.run && root.vm == self.vm.id {
+            self.vm.heap.unroot(root.slot);
+        }
+    }
+}
+
+/// A slot in the heap's handle table, for the run that made it: see [Cx::root].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Root {
+    slot: u32,
+    run: u32,
+    vm: u32,
+}
+
+impl Root {
+    /// The VM it belongs to ([Vm::id]).
+    pub fn vm(&self) -> u32 {
+        self.vm
+    }
+}
+
+/// The heap's request to call an accessor, which the host cannot do, as an error.
+fn accessor(error: RunError, name: &str) -> Throw {
+    match error {
+        RunError::InvalidOperation(message) if message == heap::ACCESSOR_CALL => Throw::type_error(
+            format!("property '{name}' is a getter or setter, which the host cannot call"),
+        ),
+        error => Throw::Vm(error),
+    }
+}
+
+/// Writes `text` as UTF-16 into `buffer`, which is long enough (`text.len()` units at
+/// most); the length written.
+fn encode(text: &str, buffer: &mut [u16]) -> usize {
+    let mut len = 0;
+    for unit in text.encode_utf16() {
+        buffer[len] = unit;
+        len += 1;
+    }
+    len
+}
+
+/// Decodes UTF-16 for `f`, on the stack up to 256 UTF-8 bytes. `None` for lone
+/// surrogates.
+pub fn with_utf8<R>(units: &[u16], f: impl FnOnce(&str) -> R) -> Option<R> {
+    let mut buffer = [0u8; 256];
+    let mut len = 0;
+    for ch in char::decode_utf16(units.iter().copied()) {
+        let ch = ch.ok()?;
+        if len + ch.len_utf8() > buffer.len() {
+            let owned = String::from_utf16(units).ok()?;
+            return Some(f(&owned));
+        }
+        len += ch.encode_utf8(&mut buffer[len..]).len();
+    }
+    Some(f(std::str::from_utf8(&buffer[..len]).expect("valid UTF-8")))
+}

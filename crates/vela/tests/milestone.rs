@@ -10,7 +10,7 @@ fn mixed_modules_use_host_and_preserve_fallbacks() {
     let captured = output.clone();
     let mut rt = Rt::new();
     rt.module("example")
-        .function("capture", move |value| {
+        .function("capture", move |value: &str| {
             captured.borrow_mut().push(value.to_owned())
         })
         .unwrap();
@@ -38,7 +38,7 @@ fn mixed_modules_use_host_and_preserve_fallbacks() {
 
     let declaration = rt.declaration("example").unwrap();
     assert!(declaration.contains("declare module \"example\""));
-    assert!(declaration.contains("(arg: string): void"));
+    assert!(declaration.contains("(arg0: string): void"));
     assert!(declaration.contains("as \"capture\""));
     assert!(
         rt.run_source(
@@ -47,7 +47,7 @@ fn mixed_modules_use_host_and_preserve_fallbacks() {
         )
         .unwrap_err()
         .to_string()
-        .contains("expected a string argument")
+        .contains("The \"arg0\" argument must be of type string. Received type number (3)")
     );
 }
 

@@ -33,6 +33,16 @@ use vela_ir::{Module, Type, VerifyError, verify};
 use load::{FuncInfo, Insn, target};
 pub use load::StackFrame;
 use heap::{ClassCall, ClosureRec, ErrorKind, Heap, number_units};
+
+pub mod api;
+
+/// `n` as JavaScript's `String(n)` writes it.
+pub fn number_text(n: f64) -> String {
+    let mut units = Vec::new();
+    number_units(n, &mut units);
+    String::from_utf16_lossy(&units)
+}
+pub use api::{Array, Cx, Function, JsString, JsValue, Kind, Object, Root, Throw, with_utf8};
 use value::{
     Pool, Str, V, Val, less_eq, loose_eq, strict_eq, to_number, type_index, units,
 };
@@ -106,59 +116,11 @@ impl Value {
     }
 }
 
-/// A borrowed view of a value, valid for the duration of a host call.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum ValueRef<'a> {
-    Undefined,
-    Null,
-    Boolean(bool),
-    Number(f64),
-    String(&'a [u16]),
-    Function,
-    /// An object, opaque for now.
-    Object,
-    /// An array, opaque for now.
-    Array,
-    /// A symbol, opaque.
-    Symbol,
-}
-
-/// Arguments passed to a host function. Borrowing avoids copying strings out of the VM.
-#[derive(Clone, Copy)]
-pub struct Args<'a> {
-    vals: &'a [Val],
-    pool: Pool<'a>,
-    heap: &'a Heap,
-}
-
-impl<'a> Args<'a> {
-    pub fn len(&self) -> usize {
-        self.vals.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.vals.is_empty()
-    }
-
-    pub fn get(&self, index: usize) -> Option<ValueRef<'a>> {
-        Some(match self.vals.get(index)?.unpack() {
-            V::Undefined | V::Uninit | V::Cell(_) => ValueRef::Undefined,
-            V::Null => ValueRef::Null,
-            V::Bool(b) => ValueRef::Boolean(b),
-            V::Num(n) => ValueRef::Number(n),
-            V::Str(s) => ValueRef::String(units(self.pool, self.heap, s)),
-            V::Fn(_) | V::Closure(_) => ValueRef::Function,
-            V::Object(_) => ValueRef::Object,
-            V::Array(_) => ValueRef::Array,
-            V::Symbol(_) => ValueRef::Symbol,
-        })
-    }
-}
-
 pub trait Host {
     /// Resolves an import to a host-defined ID. Called once per import per execution.
     fn resolve(&self, module: &str, export: &str) -> Option<u32>;
-    fn call(&self, id: u32, args: Args<'_>) -> Result<Value, String>;
+    /// Calls export `id`: what it returns, or what it throws.
+    fn call(&self, id: u32, cx: &mut Cx<'_>, args: &[JsValue]) -> Result<JsValue, Throw>;
     /// Whether export `id` is async: called through [Host::call_async], its caller gets a
     /// promise.
     fn is_async(&self, _id: u32) -> bool {
@@ -167,14 +129,21 @@ pub trait Host {
     /// Starts async export `id`. Its caller gets a new promise, which [Vm::settle] with
     /// `slot` settles later; until then the promise keeps an event loop alive. An error
     /// is thrown where it was called, as from [Host::call].
-    fn call_async(&self, _id: u32, _args: Args<'_>, _slot: u32) -> Result<(), String> {
-        Err("not an async export".into())
+    fn call_async(&self, _id: u32, _cx: &mut Cx<'_>, _args: &[JsValue], _slot: u32) -> Result<(), Throw> {
+        Err(Throw::error("not an async export"))
     }
     /// Whether the host asked the run to stop. Checked every few thousand steps; a run
     /// that sees it fails with [RunError::Interrupted].
     fn interrupted(&self) -> bool {
         false
     }
+}
+
+/// A call's arguments: copied in, or values already in the heap.
+#[derive(Clone, Copy)]
+enum Params<'a> {
+    Values(&'a [Value]),
+    Vals(&'a [Val]),
 }
 
 /// The most steps a run takes from the budget at a time: how many may pass before it
@@ -213,6 +182,11 @@ pub enum RunError {
     HeapLimit,
     /// The host asked the run to stop ([Host::interrupted]).
     Interrupted,
+    /// An `Error` a host function threw ([Throw::Error]).
+    Thrown {
+        kind: api::ErrorKind,
+        message: String,
+    },
 }
 
 impl fmt::Display for RunError {
@@ -239,6 +213,7 @@ impl fmt::Display for RunError {
             Self::CallLimit => write!(f, "call depth limit exceeded"),
             Self::HeapLimit => write!(f, "heap limit exceeded"),
             Self::Interrupted => write!(f, "execution interrupted"),
+            Self::Thrown { kind, message } => write!(f, "{}: {message}", kind.heap().name()),
             Self::Uncaught {
                 summary: Some(summary),
                 ..
@@ -415,6 +390,7 @@ fn catchable(error: &RunError) -> Option<ErrorKind> {
     match error {
         RunError::Detailed { error, .. } => catchable(&RunError::InvalidOperation(error)),
         RunError::Host { .. } => Some(ErrorKind::Error),
+        RunError::Thrown { kind, .. } => Some(kind.heap()),
         RunError::InvalidOperation(message) => match *message {
             "local variable read before initialization"
             | "global read before initialization"
@@ -511,7 +487,21 @@ pub struct Vm {
     pub(crate) getter_result: Option<usize>,
     /// Steps left of the run's budget, beyond those the running interpreter took.
     budget: u64,
+    /// The host's handles are good while this stays the same: it moves on whenever
+    /// JavaScript runs and whenever a host call returns (see [api]).
+    epoch: u32,
+    /// Counts fresh heaps, so that a root from an earlier one is refused.
+    run: u32,
+    /// Tells this VM's roots from another's (see `api::Root`).
+    id: u32,
+    /// The arguments of the host call in progress, as handles.
+    host_values: Vec<JsValue>,
+    /// A value a host function threw, on its way to the `catch` (see `HOST_THROW`).
+    thrown: Option<Val>,
 }
+
+/// The error that carries a host's thrown value (`Vm::thrown`) to the `catch`.
+const HOST_THROW: &str = "a value the host threw";
 
 /// The code the prelude's `objectOperator` knows an operator by.
 const LOOSE_EQ: f64 = 8.0;
@@ -575,7 +565,16 @@ pub struct Stats {
 
 impl Vm {
     pub fn new() -> Self {
-        Self::default()
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+        Self {
+            id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            ..Self::default()
+        }
+    }
+
+    /// This VM's id, which its roots carry.
+    pub fn id(&self) -> u32 {
+        self.id
     }
 
     /// Collects garbage at every safe point instead of when the heap has grown: slow, for
@@ -608,7 +607,7 @@ impl Vm {
         host: &impl Host,
         limits: Limits,
     ) -> Result<Value, RunError> {
-        let result = self.invoke(program, name, args, host, limits, true)?;
+        let result = self.invoke(program, name, Params::Values(args), host, limits, true)?;
         self.export(program, result, 0)
     }
 
@@ -623,7 +622,7 @@ impl Vm {
         host: &impl Host,
         limits: Limits,
     ) -> Result<(), RunError> {
-        let result = self.invoke(program, name, args, host, limits, true)?;
+        let result = self.invoke(program, name, Params::Values(args), host, limits, true)?;
         self.heap.set_held(result);
         Ok(())
     }
@@ -637,32 +636,13 @@ impl Vm {
         host: &impl Host,
         limits: Limits,
     ) -> Result<Value, RunError> {
-        let result = self.invoke(program, name, args, host, limits, false)?;
+        let result = self.invoke(program, name, Params::Values(args), host, limits, false)?;
         self.export(program, result, 0)
     }
 
     /// The result [Vm::start] kept.
     pub fn result(&self, program: &Program) -> Result<Value, RunError> {
         self.export(program, self.heap.held(), 0)
-    }
-
-    /// Settles the promise a host's async function returned (see [Host::call_async]): a
-    /// failure rejects it with an `Error` of that message. Runs no JavaScript: the
-    /// reactions wait in the job queue.
-    pub fn settle(&mut self, program: &Program, slot: u32, outcome: Result<Value, String>) -> Result<(), RunError> {
-        let promise = self.heap.host_promise(slot);
-        match outcome {
-            Ok(value) => {
-                let value = self.import(program, &value, 0)?;
-                self.heap.promise_fulfill(promise, value);
-            }
-            Err(message) => {
-                let reason = self.heap.error_value(program.pool(), ErrorKind::Error, &message)?;
-                self.heap.promise_reject(promise, reason);
-            }
-        }
-        self.heap.release_host_promise(slot);
-        Ok(())
     }
 
     /// Promises from a host's async functions not settled yet. Each keeps a loop alive.
@@ -685,7 +665,7 @@ impl Vm {
         &mut self,
         program: &Program,
         name: &str,
-        args: &[Value],
+        args: Params<'_>,
         host: &impl Host,
         limits: Limits,
         fresh: bool,
@@ -713,10 +693,13 @@ impl Vm {
                     .map(|(module, export)| host.resolve(module, export)),
             );
             self.budget = limits.steps;
+            self.run = self.run.wrapping_add(1);
             if self.counting {
                 self.stats = Stats::default();
             }
         }
+        // JavaScript runs: the host's handles are spent.
+        self.epoch = self.epoch.wrapping_add(1);
         self.handlers.clear();
         self.frames.clear();
         self.outer_depth = 0;
@@ -726,18 +709,22 @@ impl Vm {
         }
         self.regs[..info.locals as usize].fill(Val::UNINIT);
         let fixed = info.params as usize - usize::from(info.rest);
+        let count = match args {
+            Params::Values(values) => values.len(),
+            Params::Vals(vals) => vals.len(),
+        };
+        let mut params = Vec::with_capacity(count);
+        for i in 0..count {
+            params.push(match args {
+                Params::Values(values) => self.import(program, &values[i], 0)?,
+                Params::Vals(vals) => vals[i],
+            });
+        }
         for i in 0..fixed {
-            let value = match args.get(i) {
-                Some(value) => self.import(program, value, 0)?,
-                None => Val::UNDEFINED,
-            };
-            self.regs[info.locals as usize + i] = value;
+            self.regs[info.locals as usize + i] = params.get(i).copied().unwrap_or(Val::UNDEFINED);
         }
         if info.rest {
-            let mut rest = Vec::new();
-            for value in args.iter().skip(fixed) {
-                rest.push(self.import(program, value, 0)?);
-            }
+            let rest = params.get(fixed..).unwrap_or_default().to_vec();
             self.regs[info.locals as usize + fixed] = self.heap.new_array(rest.into_iter())?;
         }
         if self.counting {
@@ -756,33 +743,110 @@ impl Vm {
     }
 
     /// Calls host export `id` with `host_args`: its result, or for an async export a new
-    /// promise (see [Host::call_async]). A host's error message is `Err(Ok(_))`.
-    pub(crate) fn host_call<H: Host + ?Sized>(
+    /// promise (see [Host::call_async]). What it throws comes back as the error that
+    /// throws it.
+    pub(crate) fn host_call<H: Host + ?Sized>(&mut self, program: &Program, host: &H, id: u32) -> Result<Val, RunError> {
+        let vals = std::mem::take(&mut self.host_args);
+        let mut args = std::mem::take(&mut self.host_values);
+        args.clear();
+        let epoch = self.epoch;
+        args.extend(vals.iter().map(|&val| JsValue { val, epoch }));
+        let result = if host.is_async(id) {
+            match self.heap.new_host_promise() {
+                Ok((promise, slot)) => {
+                    let mut cx = Cx { vm: self, program };
+                    match host.call_async(id, &mut cx, &args, slot) {
+                        Ok(()) => Ok(promise),
+                        Err(thrown) => {
+                            self.heap.release_host_promise(slot);
+                            Err(thrown)
+                        }
+                    }
+                }
+                Err(error) => Err(Throw::Vm(error)),
+            }
+        } else {
+            let mut cx = Cx { vm: self, program };
+            host.call(id, &mut cx, &args).and_then(|value| cx.val(value))
+        };
+        self.host_args = vals;
+        self.host_values = args;
+        // The call's handles are spent.
+        self.epoch = self.epoch.wrapping_add(1);
+        result.map_err(|thrown| self.throw(thrown))
+    }
+
+    /// The error that throws `thrown` where the host was called.
+    fn throw(&mut self, thrown: Throw) -> RunError {
+        match thrown {
+            Throw::Error { kind, message } => RunError::Thrown { kind, message },
+            Throw::Value(value) if value.epoch == self.epoch.wrapping_sub(1) || value.epoch == self.epoch => {
+                self.thrown = Some(value.val);
+                RunError::InvalidOperation(HOST_THROW)
+            }
+            Throw::Value(_) => RunError::InvalidOperation("a handle used after the scope that made it: root it to keep it"),
+            Throw::Vm(error) => error,
+        }
+    }
+
+    /// The host's access to the heap between runs: handles from it are good until
+    /// JavaScript runs again.
+    pub fn cx<'a>(&'a mut self, program: &'a Program) -> Cx<'a> {
+        Cx { vm: self, program }
+    }
+
+    /// Calls `function` with `this` and `args` in the heap the last [Vm::start] made,
+    /// through the program's `apply` function (`vela_front::APPLY`). The result is a
+    /// handle for the scope after the call; a throw no `catch` caught is the error.
+    #[allow(clippy::too_many_arguments)]
+    pub fn call_function(
         &mut self,
         program: &Program,
-        host: &H,
-        id: u32,
-    ) -> Result<Val, Result<String, RunError>> {
-        if host.is_async(id) {
-            let (promise, slot) = self.heap.new_host_promise().map_err(Err)?;
-            let args = Args {
-                vals: &self.host_args,
-                pool: program.pool(),
-                heap: &self.heap,
-            };
-            if let Err(message) = host.call_async(id, args, slot) {
-                self.heap.release_host_promise(slot);
-                return Err(Ok(message));
-            }
-            return Ok(promise);
+        apply: &str,
+        function: JsValue,
+        this: JsValue,
+        args: &[JsValue],
+        host: &impl Host,
+        limits: Limits,
+    ) -> Result<JsValue, RunError> {
+        let stale = |value: &JsValue| value.epoch != self.epoch;
+        if stale(&function) || stale(&this) || args.iter().any(stale) {
+            return Err(RunError::InvalidOperation("a handle used after the scope that made it: root it to keep it"));
         }
-        let args = Args {
-            vals: &self.host_args,
-            pool: program.pool(),
-            heap: &self.heap,
-        };
-        let result = host.call(id, args).map_err(Ok)?;
-        self.import(program, &result, 0).map_err(Err)
+        let list = self.heap.new_array(args.iter().map(|arg| arg.val))?;
+        let vals = [function.val, this.val, list];
+        let result = self.invoke(program, apply, Params::Vals(&vals), host, limits, false)?;
+        Ok(JsValue {
+            val: result,
+            epoch: self.epoch,
+        })
+    }
+
+    /// Settles host promise `slot` with what `settle` makes in the heap: fulfilled with
+    /// its value, or rejected with what it throws. Runs no JavaScript.
+    pub fn settle_with(
+        &mut self,
+        program: &Program,
+        slot: u32,
+        settle: impl FnOnce(&mut Cx<'_>) -> Result<JsValue, Throw>,
+    ) -> Result<(), RunError> {
+        let promise = self.heap.host_promise(slot);
+        self.heap.release_host_promise(slot);
+        let mut cx = self.cx(program);
+        let outcome = settle(&mut cx).and_then(|value| cx.val(value));
+        match outcome {
+            Ok(value) => self.heap.promise_fulfill(promise, value),
+            Err(Throw::Error { kind, message }) => {
+                let reason = self.heap.error_value(program.pool(), kind.heap(), &message)?;
+                self.heap.promise_reject(promise, reason);
+            }
+            Err(Throw::Value(value)) if value.epoch == self.epoch => self.heap.promise_reject(promise, value.val),
+            Err(Throw::Value(_)) => {
+                return Err(RunError::InvalidOperation("a handle used after the scope that made it: root it to keep it"));
+            }
+            Err(Throw::Vm(error)) => return Err(error),
+        }
+        Ok(())
     }
 
     /// More steps, when the ones a run took from the budget are spent: at most `FUEL`,
@@ -1035,6 +1099,10 @@ impl Vm {
         if matches!(&error, RunError::InvalidOperation(message) if *message == heap::SPREAD_GETTERS) {
             return self.spread_with_getters(program, limits);
         }
+        if matches!(&error, RunError::InvalidOperation(message) if *message == HOST_THROW) {
+            let value = self.thrown.take().unwrap_or(Val::UNDEFINED);
+            return self.throw_value(program, value);
+        }
         self.operator_result = None;
         self.getter_result = None;
         self.heap.pending = None;
@@ -1062,7 +1130,10 @@ impl Vm {
                 return Err(traced(error, frames));
             }
         };
-        let message = error.to_string();
+        let message = match &error {
+            RunError::Thrown { message, .. } => message.clone(),
+            error => error.to_string(),
+        };
         let value = self.heap.error_value(program.pool(), kind, &message)?;
         let header = format!("{}: {message}", kind.name());
         self.heap
@@ -2084,11 +2155,7 @@ impl Vm {
                     let Some(id) = self.links[import as usize] else {
                         return Err(host_error("unknown host export".into()));
                     };
-                    r!(dst) = match self.host_call(program, host, id) {
-                        Ok(value) => value,
-                        Err(Ok(message)) => return Err(host_error(message)),
-                        Err(Err(error)) => return Err(error),
-                    };
+                    r!(dst) = self.host_call(program, host, id)?;
                 }
                 Insn::NewObject { dst } => r!(dst) = self.heap.new_object(0)?,
                 Insn::GetProp { dst, site: index } => {

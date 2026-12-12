@@ -4,13 +4,24 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::Path;
 use vela_host::{Completion, Module, Registry};
-pub use vela_host::{Interrupter, IntoJs, Resolver, Task};
+pub use vela_host::{
+    Array, ArrayExt, Cx, Declarations, ErrorKind, FromJs, Function, HostError, HostFn, Interrupter, IntoArgs, IntoJs,
+    JsString, JsValue, Kind, Object, ObjectExt, Persistent, Resolver, Task, Throw,
+};
 pub use vela_vm::{Limits, Program, RunError, StackFrame, Stats, Vm};
 
 pub use vela_front::{ENTRY, LoaderConfig, Options, TargetConfig, lint};
-pub use vela_vm::{Value, ValueRef};
+pub use vela_vm::Value;
 
 pub mod diagnostic;
+
+/// What host code usually needs: `use vela::prelude::*;`.
+pub mod prelude {
+    pub use vela_host::{
+        Array, ArrayExt, Cx, ErrorKind, FromJs, Function, IntoJs, JsString, JsValue, Kind, Object, ObjectExt,
+        Persistent, Resolver, Throw,
+    };
+}
 mod event_loop;
 pub use event_loop::{Job, Poll, Run};
 
