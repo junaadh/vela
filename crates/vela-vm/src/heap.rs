@@ -253,7 +253,25 @@ pub(crate) const OBJECT_OPERATOR: usize = 7;
 /// `construct(class, ...args)`: `new class(...args)`, for built-in classes that construct
 /// when called without `new` (`Error("x")`).
 pub(crate) const CONSTRUCT: usize = 8;
-const INTRINSICS: usize = 9;
+/// `Function.prototype`: what every function's property object inherits from.
+pub(crate) const FUNCTION_PROTO: usize = 9;
+const INTRINSICS: usize = 10;
+
+/// No object, where an object index is optional.
+pub(crate) const NO_OBJECT: u32 = u32::MAX;
+
+/// What JavaScript sees of a function as a value, from the program.
+#[derive(Debug)]
+pub(crate) struct FnMeta {
+    /// Its `name` property.
+    pub name: Vec<u16>,
+    /// Its `length` property.
+    pub length: u32,
+    /// Whether `new` can call it: it gets a `prototype` object.
+    pub constructible: bool,
+    /// Each evaluation makes a new function value.
+    pub fresh: bool,
+}
 
 /// What a built-in class does when called without `new`. Every other class throws.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -405,6 +423,8 @@ impl Atoms {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ClosureRec {
     pub func: u32,
+    /// The object holding its properties (see `Heap::function_object`), or `NO_OBJECT`.
+    pub props: u32,
     /// The captured cells, in `Heap::captured`.
     pub caps_start: u32,
     pub caps_len: u32,
@@ -424,6 +444,8 @@ pub(crate) struct Heap {
     /// An attribute changed in a way the inline caches may not see (an accessor
     /// defined, a property made read-only): the VM empties them.
     pub(crate) caches_stale: bool,
+    /// The property objects of functions without a closure record, by function id.
+    fn_objects: Vec<u32>,
     /// The built-in classes callable without `new`, by object index. The prelude's
     /// classes are globals, so their indices are never reused.
     class_calls: HashMap<u32, ClassCall>,
@@ -457,6 +479,7 @@ impl Heap {
     pub(crate) fn reset(&mut self, globals: u32) {
         self.intrinsics = [Val::UNDEFINED; INTRINSICS];
         self.class_calls.clear();
+        self.fn_objects.clear();
         self.units.clear();
         self.blocks.clear();
         self.cells.clear();
@@ -516,6 +539,7 @@ impl Heap {
         self.allocated += size_of::<ClosureRec>() + size_of_val(cells);
         let rec = ClosureRec {
             func,
+            props: NO_OBJECT,
             caps_start: start,
             caps_len: cells.len() as u32,
             caps_capacity: capacity,
@@ -555,6 +579,7 @@ impl Heap {
     ) -> Option<Val> {
         let rec = ClosureRec {
             func,
+            props: NO_OBJECT,
             caps_start: start,
             caps_len: len,
             caps_capacity: capacity,
@@ -720,6 +745,7 @@ impl Heap {
         work.extend((0..self.globals).map(Val::cell));
         work.extend(self.shapes.protos().map(Val::object));
         work.extend(self.intrinsics);
+        work.extend(self.fn_objects.iter().filter(|&&index| index != NO_OBJECT).map(|&index| Val::object(index)));
         while let Some(value) = work.pop() {
             match value.unpack() {
                 V::Str(S::Heap { block, .. }) => {
@@ -730,6 +756,9 @@ impl Heap {
                         let rec = self.closures.items[index as usize];
                         if let Some(cells) = self.captures(rec) {
                             work.extend(cells.iter().map(|&cell| Val::cell(cell)));
+                        }
+                        if rec.props != NO_OBJECT {
+                            work.push(Val::object(rec.props));
                         }
                     }
                 }
@@ -897,7 +926,9 @@ impl Heap {
     }
 
     /// `target[atom]`, and the cache entry that would find it again when it is an own
-    /// property of an object.
+    /// property of an object. Never inlined: the interpreters' loops call it on their slow
+    /// paths, and inlined it would crowd them.
+    #[inline(never)]
     pub(crate) fn get(
         &mut self,
         pool: Pool<'_>,
@@ -949,6 +980,10 @@ impl Heap {
             V::Undefined | V::Null | V::Uninit | V::Cell(_) => Err(RunError::InvalidOperation(
                 "cannot read properties of undefined or null",
             )),
+            V::Fn(_) | V::Closure(_) => {
+                let object = self.as_object(pool, target)?;
+                Ok((self.get_on(pool, object, atom, target)?, None))
+            }
             _ => Ok((Val::UNDEFINED, None)),
         }
     }
@@ -1034,6 +1069,152 @@ impl Heap {
         Err(RunError::InvalidOperation(ACCESSOR_CALL))
     }
 
+    /// The object holding function `f`'s own properties, made the first time a program
+    /// touches one: `length` and `name` (as V8 orders them) and, for a function `new`
+    /// can call, `prototype` (an object whose `constructor` is `f`). It inherits from
+    /// `Function.prototype`. `None` when `f` is not a function.
+    pub(crate) fn function_object(&mut self, pool: Pool<'_>, f: Val) -> Result<Option<u32>, RunError> {
+        let func = match f.unpack() {
+            V::Fn(func) => {
+                if let Some(&index) = self.fn_objects.get(func as usize)
+                    && index != NO_OBJECT
+                {
+                    return Ok(Some(index));
+                }
+                func
+            }
+            V::Closure(index) => {
+                let rec = self.closure(index).ok_or(RunError::InvalidOperation("closure out of range"))?;
+                if rec.props != NO_OBJECT {
+                    return Ok(Some(rec.props));
+                }
+                rec.func
+            }
+            _ => return Ok(None),
+        };
+        let (name, length, constructible) = pool
+            .fns
+            .get(func as usize)
+            .map_or((&[][..], 0, false), |meta| (&meta.name[..], meta.length, meta.constructible));
+        let proto = match self.intrinsics[FUNCTION_PROTO].unpack() {
+            V::Object(_) => self.intrinsics[FUNCTION_PROTO],
+            _ => Val::NULL,
+        };
+        let object = self.new_object_proto(proto)?;
+        let V::Object(index) = object.unpack() else {
+            unreachable!("new_object_proto makes an object")
+        };
+        match f.unpack() {
+            V::Fn(func) => {
+                let func = func as usize;
+                if self.fn_objects.len() <= func {
+                    self.fn_objects.resize(func + 1, NO_OBJECT);
+                }
+                self.fn_objects[func] = index;
+            }
+            V::Closure(closure) => self.closures.items[closure as usize].props = index,
+            _ => {}
+        }
+        let named = |heap: &mut Self, name: &str| -> Result<u32, RunError> {
+            let units: Vec<u16> = name.encode_utf16().collect();
+            let name = heap.alloc_str(&units)?;
+            heap.key(pool, name)
+        };
+        self.add_property(index, LENGTH, Val::num(f64::from(length)), shape::CONFIGURABLE)?;
+        let name = self.alloc_str(name)?;
+        let atom = named(self, "name")?;
+        self.add_property(index, atom, name, shape::CONFIGURABLE)?;
+        if constructible {
+            let prototype = self.new_object(1)?;
+            let V::Object(prototype_index) = prototype.unpack() else {
+                unreachable!("new_object makes an object")
+            };
+            let constructor = named(self, "constructor")?;
+            self.add_property(prototype_index, constructor, f, shape::WRITABLE | shape::CONFIGURABLE)?;
+            self.add_property(index, PROTOTYPE, prototype, shape::WRITABLE)?;
+        }
+        Ok(Some(index))
+    }
+
+    /// `value`, or for a function, the object holding its properties.
+    pub(crate) fn as_object(&mut self, pool: Pool<'_>, value: Val) -> Result<Val, RunError> {
+        Ok(match self.function_object(pool, value)? {
+            Some(index) => Val::object(index),
+            None => value,
+        })
+    }
+
+    /// `Object.getPrototypeOf(value)`: an object, or `null`.
+    pub(crate) fn prototype_of(&mut self, pool: Pool<'_>, value: Val) -> Result<Val, RunError> {
+        let value = self.as_object(pool, value)?;
+        let intrinsic = |heap: &Self, which: usize| match heap.intrinsics[which].unpack() {
+            V::Object(_) => heap.intrinsics[which],
+            _ => Val::NULL,
+        };
+        Ok(match value.unpack() {
+            V::Object(index) => match self.shapes.proto(self.object(index)?.shape) {
+                NO_PROTO => Val::NULL,
+                proto => Val::object(proto),
+            },
+            V::Array(_) => intrinsic(self, ARRAY_PROTO),
+            V::Str(_) => intrinsic(self, STRING_PROTO),
+            V::Num(_) => intrinsic(self, NUMBER_PROTO),
+            V::Undefined | V::Null => {
+                return Err(RunError::InvalidOperation("cannot convert undefined or null to object"));
+            }
+            _ => Val::NULL,
+        })
+    }
+
+    /// `Object.setPrototypeOf(target, proto)` for an object: `proto` an object or `null`.
+    pub(crate) fn set_prototype(&mut self, pool: Pool<'_>, target: Val, proto: Val) -> Result<(), RunError> {
+        let target = self.as_object(pool, target)?;
+        let proto = self.as_object(pool, proto)?;
+        let proto = match proto.unpack() {
+            V::Object(index) => index,
+            V::Null => NO_PROTO,
+            _ => return Err(RunError::InvalidOperation("a prototype must be an object or null")),
+        };
+        let V::Object(index) = target.unpack() else {
+            return Err(RunError::InvalidOperation("setting the prototype of this value is unsupported"));
+        };
+        // A cycle would make lookups loop forever.
+        let mut at = proto;
+        while at != NO_PROTO {
+            if at == index {
+                return Err(RunError::InvalidOperation("cyclic prototype chain"));
+            }
+            at = self.shapes.proto(self.object(at)?.shape);
+        }
+        let rec = self.object(index)?;
+        if !self.shapes.extensible(rec.shape) && self.shapes.proto(rec.shape) != proto {
+            return Err(RunError::InvalidOperation(NOT_EXTENDABLE));
+        }
+        let extensible = self.shapes.extensible(rec.shape);
+        self.caches_stale = true;
+        self.reshape_onto(index, proto, extensible, |_, flags| Some(flags))
+    }
+
+    /// Gives object `target` (a class) the prototype `parent` (a class or function), or
+    /// `Function.prototype` without one: how a subclass inherits static members.
+    pub(crate) fn set_class_parent(&mut self, pool: Pool<'_>, target: Val, parent: Val) -> Result<(), RunError> {
+        let V::Object(index) = target.unpack() else {
+            return Ok(());
+        };
+        let parent = if parent == Val::UNDEFINED {
+            self.intrinsics[FUNCTION_PROTO]
+        } else {
+            self.as_object(pool, parent)?
+        };
+        let proto = match parent.unpack() {
+            V::Object(proto) => proto,
+            _ => NO_PROTO,
+        };
+        let rec = self.object(index)?;
+        let extensible = self.shapes.extensible(rec.shape);
+        self.reshape_onto(index, proto, extensible, |_, flags| Some(flags))
+    }
+
     /// Lets built-in `class` be called without `new`, as `how` says.
     pub(crate) fn set_class_call(&mut self, class: Val, how: ClassCall) {
         if let V::Object(index) = class.unpack() {
@@ -1073,7 +1254,9 @@ impl Heap {
         (applies && helper.is_function()).then_some(helper)
     }
 
-    /// `target[atom] = value`, and the cache entry that would repeat it.
+    /// `target[atom] = value`, and the cache entry that would repeat it. Never inlined, as
+    /// `get`.
+    #[inline(never)]
     pub(crate) fn set(
         &mut self,
         pool: Pool<'_>,
@@ -1081,6 +1264,10 @@ impl Heap {
         atom: u32,
         value: Val,
     ) -> Result<Ic, RunError> {
+        if matches!(target.unpack(), V::Fn(_) | V::Closure(_)) {
+            let object = self.as_object(pool, target)?;
+            return self.set(pool, object, atom, value).map(|_| Ic::EMPTY);
+        }
         if let V::Array(index) = target.unpack() {
             if atom == LENGTH {
                 let len = value
@@ -1175,6 +1362,7 @@ impl Heap {
 
     /// `atom in target`.
     pub(crate) fn has(&mut self, pool: Pool<'_>, target: Val, atom: u32) -> Result<bool, RunError> {
+        let target = self.as_object(pool, target)?;
         if let V::Array(index) = target.unpack() {
             let len = self.array(index)?.len;
             return Ok(atom == LENGTH
@@ -1306,6 +1494,7 @@ impl Heap {
 
     /// `target[key]`: arrays and strings with a number key directly, anything else
     /// through the key's name.
+    #[inline(never)]
     pub(crate) fn get_index(&mut self, pool: Pool<'_>, target: Val, key: Val) -> Result<Val, RunError> {
         if let Some(i) = array_index(key) {
             match target.unpack() {
@@ -1326,6 +1515,7 @@ impl Heap {
     }
 
     /// `target[key] = value`.
+    #[inline(never)]
     pub(crate) fn set_index(
         &mut self,
         pool: Pool<'_>,
@@ -1346,6 +1536,7 @@ impl Heap {
     /// cannot be deleted (`length`, a string's characters) is a `TypeError`, as in strict
     /// mode.
     pub(crate) fn delete(&mut self, pool: Pool<'_>, target: Val, key: Val) -> Result<(), RunError> {
+        let target = self.as_object(pool, target)?;
         let undeletable = || RunError::InvalidOperation("cannot delete this property");
         match target.unpack() {
             V::Object(index) => {
@@ -1697,6 +1888,7 @@ impl Heap {
     /// `Object.getOwnPropertyNames(value)` (`all`), or its enumerable ones
     /// (`Object.keys`).
     pub(crate) fn own_names(&mut self, pool: Pool<'_>, value: Val, all: bool) -> Result<Vec<Val>, RunError> {
+        let value = self.as_object(pool, value)?;
         let mut keys = Vec::new();
         match value.unpack() {
             V::Object(index) => {
@@ -1741,11 +1933,23 @@ impl Heap {
         &mut self,
         index: u32,
         extensible: bool,
+        change: impl FnMut(u32, u8) -> Option<u8>,
+    ) -> Result<(), RunError> {
+        let rec = self.object(index)?;
+        let proto = self.shapes.proto(rec.shape);
+        self.reshape_onto(index, proto, extensible, change)
+    }
+
+    /// `reshape`, onto prototype `proto` (an object index, or `NO_PROTO`).
+    fn reshape_onto(
+        &mut self,
+        index: u32,
+        proto: u32,
+        extensible: bool,
         mut change: impl FnMut(u32, u8) -> Option<u8>,
     ) -> Result<(), RunError> {
         let mut rec = self.object(index)?;
         let properties = self.shapes.properties(rec.shape);
-        let proto = self.shapes.proto(rec.shape);
         let mut shape = self.shapes.root_with(proto, extensible);
         let mut kept = 0;
         for (slot, &(atom, flags)) in properties.iter().enumerate() {
@@ -1769,6 +1973,7 @@ impl Heap {
     /// The attributes of `target`'s own property `atom` (`shape::WRITABLE` and the rest),
     /// or `None` when it has no such property.
     pub(crate) fn own_flags(&mut self, pool: Pool<'_>, target: Val, atom: u32) -> Result<Option<u8>, RunError> {
+        let target = self.as_object(pool, target)?;
         Ok(match target.unpack() {
             V::Object(index) => {
                 let rec = self.object(index)?;
@@ -1810,6 +2015,7 @@ impl Heap {
     /// new one, or a change to one that is configurable (or only made read-only, or
     /// written while writable), as JavaScript allows.
     pub(crate) fn define(&mut self, pool: Pool<'_>, target: Val, atom: u32, value: Val, flags: u8) -> Result<(), RunError> {
+        let target = self.as_object(pool, target)?;
         let redefine = || RunError::InvalidOperation("cannot redefine a non-configurable property");
         self.caches_stale = true;
         match target.unpack() {
@@ -1861,8 +2067,10 @@ impl Heap {
     /// Defines accessor property `atom` on object `target`: its getter and/or setter
     /// (`which`: 1 the getter, 2 the setter, 3 both; an existing accessor keeps the other)
     /// with attributes `flags` (enumerable, configurable).
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn define_accessor(
         &mut self,
+        pool: Pool<'_>,
         target: Val,
         atom: u32,
         getter: Val,
@@ -1871,6 +2079,7 @@ impl Heap {
         flags: u8,
     ) -> Result<(), RunError> {
         self.caches_stale = true;
+        let target = self.as_object(pool, target)?;
         let V::Object(index) = target.unpack() else {
             return Err(RunError::InvalidOperation("defineProperty needs an object"));
         };
@@ -1910,7 +2119,8 @@ impl Heap {
 
     /// The getter and setter of `target`'s own accessor property `atom`, as an array, or
     /// `undefined`.
-    pub(crate) fn accessor_pair(&mut self, target: Val, atom: u32) -> Result<Val, RunError> {
+    pub(crate) fn accessor_pair(&mut self, pool: Pool<'_>, target: Val, atom: u32) -> Result<Val, RunError> {
+        let target = self.as_object(pool, target)?;
         let V::Object(index) = target.unpack() else {
             return Ok(Val::UNDEFINED);
         };
@@ -1929,8 +2139,9 @@ impl Heap {
     }
 
     /// `Object.preventExtensions` (level 1), `seal` (2) or `freeze` (3) on `target`.
-    pub(crate) fn restrict(&mut self, target: Val, level: u8) -> Result<(), RunError> {
+    pub(crate) fn restrict(&mut self, pool: Pool<'_>, target: Val, level: u8) -> Result<(), RunError> {
         self.caches_stale = true;
+        let target = self.as_object(pool, target)?;
         match target.unpack() {
             V::Object(index) => {
                 // Freezing leaves accessors as they are, but not configurable.
@@ -1959,7 +2170,8 @@ impl Heap {
     }
 
     /// `!Object.isExtensible` (level 1), `Object.isSealed` (2) or `Object.isFrozen` (3).
-    pub(crate) fn restricted(&mut self, target: Val, level: u8) -> Result<bool, RunError> {
+    pub(crate) fn restricted(&mut self, pool: Pool<'_>, target: Val, level: u8) -> Result<bool, RunError> {
+        let target = self.as_object(pool, target)?;
         Ok(match target.unpack() {
             V::Object(index) => {
                 let rec = self.object(index)?;
@@ -2009,6 +2221,7 @@ impl Heap {
         src: Val,
         excluded: &[u32],
     ) -> Result<(), RunError> {
+        let src = self.as_object(pool, src)?;
         let mut props = Vec::new();
         match src.unpack() {
             V::Object(index) => {
@@ -2147,18 +2360,33 @@ impl Heap {
         value: Val,
         class: Val,
     ) -> Result<bool, RunError> {
-        if self.constructor(class).is_none() {
+        let callable = self.constructor(class).is_some() || matches!(class.unpack(), V::Fn(_) | V::Closure(_));
+        if !callable {
             return Err(RunError::InvalidOperation(
-                "right side of instanceof is not a class",
+                "right side of instanceof is not callable",
             ));
         }
         let V::Object(target) = self.get(pool, class, PROTOTYPE)?.0.unpack() else {
-            return Ok(false);
+            return Err(RunError::InvalidOperation(
+                "right side of instanceof has no prototype object",
+            ));
         };
-        let V::Object(index) = value.unpack() else {
-            return Ok(false);
+        // Where the left side's prototype chain starts: arrays at `Array.prototype`,
+        // functions at their property object's prototype.
+        let mut proto = match value.unpack() {
+            V::Object(index) => self.shapes.proto(self.object(index)?.shape),
+            V::Array(_) => match self.intrinsics[ARRAY_PROTO].unpack() {
+                V::Object(proto) => proto,
+                _ => NO_PROTO,
+            },
+            V::Fn(_) | V::Closure(_) => {
+                let V::Object(index) = self.as_object(pool, value)?.unpack() else {
+                    return Ok(false);
+                };
+                self.shapes.proto(self.object(index)?.shape)
+            }
+            _ => return Ok(false),
         };
-        let mut proto = self.shapes.proto(self.object(index)?.shape);
         while proto != NO_PROTO {
             if proto == target {
                 return Ok(true);

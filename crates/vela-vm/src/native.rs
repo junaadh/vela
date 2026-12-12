@@ -28,7 +28,8 @@ pub(crate) const NATIVES: &[&str] = &[
     "classCall",
     // Property attributes
     "defineProperty", "propertyFlags", "ownNames", "restrict", "restricted",
-    "defineAccessor", "accessorPair", "superGet",
+    "defineAccessor", "accessorPair", "superGet", "classParent",
+    "prototypeOf", "setPrototype", "createObject",
 ];
 
 /// The index of native `name`.
@@ -290,7 +291,26 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
             let atom = heap.key(pool, arg(1))?;
             let which = arg(4).as_num().unwrap_or(3.0) as u8;
             let flags = arg(5).as_num().unwrap_or(0.0) as u8;
-            heap.define_accessor(arg(0), atom, arg(2), arg(3), which, flags)?;
+            heap.define_accessor(pool, arg(0), atom, arg(2), arg(3), which, flags)?;
+            Ok(arg(0))
+        }
+        "prototypeOf" => heap.prototype_of(pool, arg(0)),
+        "setPrototype" => {
+            heap.set_prototype(pool, arg(0), arg(1))?;
+            Ok(arg(0))
+        }
+        // `Object.create(proto)`: `proto` an object or `null`.
+        "createObject" => {
+            let proto = heap.as_object(pool, arg(0))?;
+            match proto.unpack() {
+                V::Object(_) | V::Null => heap.new_object_proto(proto),
+                _ => Err(RunError::InvalidOperation("a prototype must be an object or null")),
+            }
+        }
+        // `classParent(class, parent)`: the class inherits `parent`'s static members, or
+        // `Function.prototype`'s when `parent` is undefined.
+        "classParent" => {
+            heap.set_class_parent(pool, arg(0), arg(1))?;
             Ok(arg(0))
         }
         // `superGet(home, key, this)`: `super[key]`, read on `home`, a getter run on `this`.
@@ -301,7 +321,7 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
         // `accessorPair(object, key)`: `[getter, setter]` of an own accessor, or undefined.
         "accessorPair" => {
             let atom = heap.key(pool, arg(1))?;
-            heap.accessor_pair(arg(0), atom)
+            heap.accessor_pair(pool, arg(0), atom)
         }
         // `propertyFlags(object, key)`: an own property's attributes, or -1 without one.
         "propertyFlags" => {
@@ -317,13 +337,13 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
         // `restrict(object, level)`: preventExtensions (1), seal (2) or freeze (3).
         "restrict" => {
             let level = arg(1).as_num().unwrap_or(3.0) as u8;
-            heap.restrict(arg(0), level)?;
+            heap.restrict(pool, arg(0), level)?;
             Ok(arg(0))
         }
         // `restricted(object, level)`: !isExtensible (1), isSealed (2), isFrozen (3).
         "restricted" => {
             let level = arg(1).as_num().unwrap_or(3.0) as u8;
-            Ok(Val::bool(heap.restricted(arg(0), level)?))
+            Ok(Val::bool(heap.restricted(pool, arg(0), level)?))
         }
         "deleteProperty" => {
             heap.delete(pool, arg(0), arg(1))?;

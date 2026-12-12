@@ -996,6 +996,25 @@ class Object {
   static getOwnPropertyNames(target) {
     return __vela_native("ownNames", target);
   }
+  static getPrototypeOf(value) {
+    return __vela_native("prototypeOf", value);
+  }
+  static setPrototypeOf(target, proto) {
+    if (target === undefined || target === null) {
+      throw new TypeError("Object.setPrototypeOf called on null or undefined");
+    }
+    if (typeof target !== "object" && typeof target !== "function") {
+      return target;
+    }
+    return __vela_native("setPrototype", target, proto);
+  }
+  static create(proto, descriptors) {
+    const object = __vela_native("createObject", proto);
+    if (descriptors !== undefined) {
+      Object.defineProperties(object, descriptors);
+    }
+    return object;
+  }
   static fromEntries(entries) {
     const out = {};
     for (const entry of entries) {
@@ -1015,6 +1034,27 @@ class Object {
   }
 }
 
+// What every function inherits: `call`, `apply` and `bind`.
+class Function {
+  call(thisArg, ...args) {
+    return __vela_call(this, thisArg, ...args);
+  }
+  apply(thisArg, args) {
+    if (args === undefined || args === null) {
+      return __vela_call(this, thisArg);
+    }
+    return __vela_call(this, thisArg, ...Array.from(args));
+  }
+  bind(thisArg, ...bound) {
+    const target = this;
+    const bound_ = (...args) => __vela_call(target, thisArg, ...bound, ...args);
+    __vela_native("defineProperty", bound_, "name", "bound " + target.name, 4);
+    const length = target.length - bound.length;
+    __vela_native("defineProperty", bound_, "length", length > 0 ? length : 0, 4);
+    return bound_;
+  }
+}
+
 // `String(x)`, `Number(x)`, `Boolean(x)` and `Array(n)` run their constructors.
 for (const Callable of [Boolean, Number, String, Array]) {
   __vela_native("classCall", Callable, 1);
@@ -1030,4 +1070,5 @@ __vela_intrinsics(
   Number.prototype,
   objectOperator,
   construct,
+  Function.prototype,
 );

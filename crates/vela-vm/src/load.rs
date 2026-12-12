@@ -312,6 +312,8 @@ pub(crate) struct Lowered {
     /// ([`EMPTY`]), then `TYPE_NAMES` ([`TYPE_NAME_IDS`]).
     pub strs: Vec<Str>,
     pub funcs: Vec<FuncInfo>,
+    /// Per function: what JavaScript sees of it as a value.
+    pub meta: Vec<crate::heap::FnMeta>,
     pub names: HashMap<String, u32>,
     pub pool: Vec<u16>,
     pub imports: Vec<(String, String)>,
@@ -422,6 +424,16 @@ pub(crate) fn lower(module: &Module) -> Result<Lowered, RunError> {
         nums: Vec::new(),
         strs: Vec::new(),
         funcs: Vec::with_capacity(module.functions.len()),
+        meta: module
+            .functions
+            .iter()
+            .map(|function| crate::heap::FnMeta {
+                name: function.js_name.encode_utf16().collect(),
+                length: function.length,
+                constructible: function.constructible,
+                fresh: function.fresh,
+            })
+            .collect(),
         names,
         pool: Vec::new(),
         imports: Vec::new(),
@@ -998,7 +1010,10 @@ impl<'a> FunctionLowering<'a> {
             }
             Op::Closure { function, captures } => {
                 let func = self.func(function)?;
-                if captures.is_empty() {
+                // A function value made fresh each time needs an allocation even without
+                // captures.
+                let fresh = self.out.meta.get(func as usize).is_some_and(|meta| meta.fresh);
+                if captures.is_empty() && !fresh {
                     Insn::Fn { dst, func }
                 } else {
                     let caps = self.headed_list(func, captures.iter().copied());

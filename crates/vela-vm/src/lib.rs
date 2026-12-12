@@ -318,6 +318,8 @@ pub struct Program {
     sites: Box<[load::Site]>,
     debug: load::DebugInfo,
     empty_args: u32,
+    /// Per function, what JavaScript sees of it as a value.
+    fn_meta: Box<[heap::FnMeta]>,
 }
 
 impl Program {
@@ -327,6 +329,7 @@ impl Program {
             strs: &self.strs,
             atoms: &self.atoms,
             atom_ids: &self.atom_ids,
+            fns: &self.fn_meta,
         }
     }
 
@@ -348,6 +351,7 @@ impl Program {
             sites: lowered.sites.into(),
             debug: lowered.debug,
             empty_args: lowered.empty_args,
+            fn_meta: lowered.meta.into(),
         })
     }
 
@@ -407,7 +411,10 @@ fn catchable(error: &RunError) -> Option<ErrorKind> {
             | "cannot create a property on a primitive"
             | "function coercion is outside the prototype"
             | "named properties on arrays are unsupported"
-            | "right side of instanceof is not a class"
+            | "right side of instanceof is not callable"
+            | "a prototype must be an object or null"
+            | "cyclic prototype chain"
+            | "right side of instanceof has no prototype object"
             | "unsupported array method"
             | "unsupported string method"
             | "value is not a constructor"
@@ -813,7 +820,7 @@ impl Vm {
             ) {
                 Ok(Exit::Return(val)) => return Ok(val),
                 Ok(Exit::Handback { .. }) => unreachable!("HANDBACK is off"),
-                Err(error) => (pc, base, top) = self.catch(program, error)?,
+                Err(error) => (pc, base, top) = self.catch(program, error, &limits)?,
             }
         }
     }
@@ -826,7 +833,11 @@ impl Vm {
         &mut self,
         program: &Program,
         error: RunError,
+        limits: &Limits,
     ) -> Result<(usize, usize, usize), RunError> {
+        if let Some(call) = self.accessor_call(&error) {
+            return self.resume_accessor(program, call, limits);
+        }
         self.operator_result = None;
         self.getter_result = None;
         self.heap.pending = None;
@@ -885,7 +896,89 @@ impl Vm {
         }
     }
 
+    /// When the current instruction (at `fault_pc`) is an operator meeting an object
+    /// operand: enters the prelude's `objectOperator` and gives the new frame. Out of
+    /// line, so the `match` loop stays small.
+    #[cold]
+    #[inline(never)]
+    fn enter_operator(
+        &mut self,
+        program: &Program,
+        base: usize,
+        top: usize,
+        pc: usize,
+        limits: &Limits,
+    ) -> Result<Option<(usize, usize, usize)>, RunError> {
+        let insn = program.code[self.fault_pc];
+        let Some((helper, args, dst)) = self.object_operation(insn, base, top) else {
+            return Ok(None);
+        };
+        self.enter_spread(program, helper, Val::UNDEFINED, &args, program.empty_args, base, top, pc, dst, limits)
+            .map(Some)
+    }
+
+    /// A method call's callee on an inline cache miss: a getter's result when the call is
+    /// back after one ran (see `catch`), or looked up and cached. Out of line, so the
+    /// `match` loop stays small.
+    #[cold]
+    #[inline(never)]
+    fn method_callee(&mut self, pool: Pool<'_>, site: usize, target: Val, here: usize, top: usize) -> Result<Val, RunError> {
+        if let Some(callee) = self.take_getter_result(here, top) {
+            return Ok(callee);
+        }
+        let (callee, ic) = self.heap.get(pool, target, self.sites[site].atom)?;
+        if let Some(ic) = ic {
+            self.sites[site].ic = ic;
+        }
+        Ok(callee)
+    }
+
+    /// When a property access (the instruction at `fault_pc`) failed because it met a
+    /// getter or setter: enters it, as if the instruction had made the call, and gives
+    /// where to continue. A read or native's result lands in its register, a setter's in
+    /// the frame's last one (unused), and a method call comes back to itself to make the
+    /// call with the getter's result. The interpreters' fast paths never see accessors:
+    /// they fail into `catch`, which comes here.
+    fn resume_accessor(
+        &mut self,
+        program: &Program,
+        call: heap::Pending,
+        limits: &Limits,
+    ) -> Result<(usize, usize, usize), RunError> {
+        let here = self.fault_pc;
+        let base = self.frames.last().map_or(0, |frame| frame.top as usize);
+        let func = program.debug.starts.partition_point(|&start| start as usize <= here);
+        let frame = func
+            .checked_sub(1)
+            .and_then(|func| program.funcs.get(func))
+            .map_or(0, |info| info.frame as usize);
+        let top = base + frame;
+        let scratch = (frame as u32).saturating_sub(1);
+        let (dst, ret) = match program.code.get(here) {
+            Some(Insn::GetProp { dst, .. } | Insn::GetIndex { dst, .. } | Insn::Native { dst, .. }) => {
+                (u32::from(*dst), here + 1)
+            }
+            Some(Insn::SetProp { .. } | Insn::SetIndex { .. }) => (scratch, here + 1),
+            Some(Insn::CallMethod { .. }) => {
+                self.getter_result = Some(here);
+                (scratch, here)
+            }
+            _ => return Err(RunError::InvalidOperation(heap::ACCESSOR_CALL)),
+        };
+        let value = call.value;
+        let args: &[Val] = match &value {
+            Some(value) => std::slice::from_ref(value),
+            None => &[],
+        };
+        // `catch` gives (pc, base, top); `enter_spread` gives (base, top, pc).
+        let (base, top, pc) =
+            self.enter_spread(program, call.function, call.this, args, program.empty_args, base, top, ret, dst, limits)?;
+        Ok((pc, base, top))
+    }
+
     /// Empties every inline cache, after an attribute change they may not see.
+    #[cold]
+    #[inline(never)]
     pub(crate) fn flush_caches(&mut self) {
         for site in &mut self.sites {
             site.ic = heap::Ic::EMPTY;
@@ -1097,56 +1190,10 @@ impl Vm {
         // operator, in a call whose result lands where the instruction's would.
         macro_rules! objects {
             () => {
-                // `fault_pc` is the current instruction's pc.
-                let insn = program.code[self.fault_pc];
-                if let Some((helper, args, dst)) = self.object_operation(insn, base, top) {
+                if let Some(frame) = self.enter_operator(program, base, top, pc, &limits)? {
                     tick!();
-                    (base, top, pc) = self.enter_spread(
-                        program,
-                        helper,
-                        Val::UNDEFINED,
-                        &args,
-                        program.empty_args,
-                        base,
-                        top,
-                        pc,
-                        dst,
-                        &limits,
-                    )?;
+                    (base, top, pc) = frame;
                     continue;
-                }
-            };
-        }
-        // A property access that met a getter or setter: the call, whose result lands in
-        // `$dst` (a setter's in the frame's last register, unused).
-        macro_rules! accessor {
-            ($result:expr, $dst:expr) => {
-                match $result {
-                    Ok(value) => value,
-                    Err(error) => {
-                        let Some(call) = self.accessor_call(&error) else {
-                            return Err(error);
-                        };
-                        tick!();
-                        let value = call.value;
-                        let args: &[Val] = match &value {
-                            Some(value) => std::slice::from_ref(value),
-                            None => &[],
-                        };
-                        (base, top, pc) = self.enter_spread(
-                            program,
-                            call.function,
-                            call.this,
-                            args,
-                            program.empty_args,
-                            base,
-                            top,
-                            pc,
-                            $dst,
-                            &limits,
-                        )?;
-                        continue;
-                    }
                 }
             };
         }
@@ -1308,7 +1355,9 @@ impl Vm {
                 }
                 Insn::LessEq { dst, a, b } => {
                     count!(generic_ops);
-                    objects!();
+                    if !(r!(a).is_num() && r!(b).is_num()) {
+                        objects!();
+                    }
                     r!(dst) = Val::bool(less_eq(pool, &self.heap, r!(a), r!(b))?);
                 }
                 Insn::LessEqNum { dst, a, b } => {
@@ -1327,7 +1376,9 @@ impl Vm {
                 }
                 Insn::BitNot { dst, src } => {
                     count!(generic_ops);
-                    objects!();
+                    if !r!(src).is_num() {
+                        objects!();
+                    }
                     r!(dst) = Val::num(f64::from(!value::to_int32(num!(r!(src)))));
                 }
                 Insn::Pow { .. }
@@ -1338,8 +1389,10 @@ impl Vm {
                 | Insn::Shr { .. }
                 | Insn::UShr { .. } => {
                     count!(generic_ops);
-                    objects!();
                     let (op, dst, a, b) = insn.numeric().expect("a numeric instruction");
+                    if !(r!(a).is_num() && r!(b).is_num()) {
+                        objects!();
+                    }
                     let (a, b) = (num!(r!(a)), num!(r!(b)));
                     r!(dst) = Val::num(value::numeric(op, a, b));
                 }
@@ -1349,7 +1402,9 @@ impl Vm {
                 }
                 Insn::LooseEq { dst, a, b } => {
                     count!(generic_ops);
-                    objects!();
+                    if !(r!(a).is_num() && r!(b).is_num()) {
+                        objects!();
+                    }
                     r!(dst) = Val::bool(loose_eq(pool, &self.heap, r!(a), r!(b))?);
                 }
                 Insn::Clear { slot } => r!(slot) = Val::UNINIT,
@@ -1559,7 +1614,7 @@ impl Vm {
                     r!(dst) = match self.heap.get_cached(target, site.ic) {
                         Some(value) => value,
                         None => {
-                            let (value, ic) = accessor!(self.heap.get(pool, target, site.atom), dst.into());
+                            let (value, ic) = self.heap.get(pool, target, site.atom)?;
                             if let Some(ic) = ic {
                                 self.sites[index as usize].ic = ic;
                             }
@@ -1571,17 +1626,14 @@ impl Vm {
                     let site = self.sites[index as usize];
                     let (target, value) = (r!(site.obj), r!(src));
                     if self.heap.set_cached(target, site.ic, value).is_none() {
-                        let scratch = (top - base - 1) as u32;
-                        self.sites[index as usize].ic =
-                            accessor!(self.heap.set(pool, target, site.atom, value), scratch);
+                        self.sites[index as usize].ic = self.heap.set(pool, target, site.atom, value)?;
                     }
                 }
                 Insn::GetIndex { dst, obj, key } => {
-                    r!(dst) = accessor!(self.heap.get_index(pool, r!(obj), r!(key)), dst.into());
+                    r!(dst) = self.heap.get_index(pool, r!(obj), r!(key))?;
                 }
                 Insn::SetIndex { obj, key, src } => {
-                    let scratch = (top - base - 1) as u32;
-                    accessor!(self.heap.set_index(pool, r!(obj), r!(key), r!(src)), scratch);
+                    self.heap.set_index(pool, r!(obj), r!(key), r!(src))?;
                 }
                 Insn::HasProp { dst, key, obj } => {
                     let atom = self.heap.key(pool, r!(key))?;
@@ -1618,39 +1670,7 @@ impl Vm {
                     } else {
                         let callee = match self.heap.get_cached(target, site.ic) {
                             Some(value) => value,
-                            None => match self.take_getter_result(here, top) {
-                                Some(value) => value,
-                                None => match self.heap.get(pool, target, site.atom) {
-                                    Ok((value, ic)) => {
-                                        if let Some(ic) = ic {
-                                            self.sites[index].ic = ic;
-                                        }
-                                        value
-                                    }
-                                    // A getter gives the method: call it, then come back here.
-                                    Err(error) => {
-                                        let Some(call) = self.accessor_call(&error) else {
-                                            return Err(error);
-                                        };
-                                        tick!();
-                                        self.getter_result = Some(here);
-                                        let scratch = (top - base - 1) as u32;
-                                        (base, top, pc) = self.enter_spread(
-                                            program,
-                                            call.function,
-                                            call.this,
-                                            &[],
-                                            program.empty_args,
-                                            base,
-                                            top,
-                                            here,
-                                            scratch,
-                                            &limits,
-                                        )?;
-                                        continue;
-                                    }
-                                },
-                            },
+                            None => self.method_callee(pool, index, target, here, top)?,
                         };
                         tick!();
                         count!(calls);
@@ -1706,7 +1726,7 @@ impl Vm {
                     let args = std::mem::take(&mut self.native_args);
                     let value = native::call(&mut self.heap, pool, ops[at], &args);
                     self.native_args = args;
-                    r!(dst) = accessor!(value, dst.into());
+                    r!(dst) = value?;
                     if self.heap.caches_stale {
                         self.flush_caches();
                     }

@@ -64,6 +64,24 @@ pub fn parse(source: &str) -> Result<Module, ParseError> {
                 parts.next();
                 display = self::name(required(&mut parts)?)?;
             }
+            let mut js_name = String::new();
+            if parts.as_slice().first().is_some_and(|part| *part == "jsname") {
+                parts.next();
+                js_name = self::name(required(&mut parts)?)?;
+            }
+            let mut length = 0;
+            if parts.as_slice().first().is_some_and(|part| *part == "length") {
+                parts.next();
+                length = number(required(&mut parts)?)?;
+            }
+            let constructible = parts.as_slice().first().is_some_and(|part| *part == "new");
+            if constructible {
+                parts.next();
+            }
+            let fresh = parts.as_slice().first().is_some_and(|part| *part == "fresh");
+            if fresh {
+                parts.next();
+            }
             let mut names = Vec::new();
             if parts.as_slice().first().is_some_and(|part| *part == "names") {
                 parts.next();
@@ -80,6 +98,10 @@ pub fn parse(source: &str) -> Result<Module, ParseError> {
                 captures,
                 rest,
                 names,
+                js_name,
+                length,
+                constructible,
+                fresh,
                 blocks: vec![],
                 type_slots: vec![],
             };
@@ -737,6 +759,18 @@ pub fn print(module: &Module) -> String {
         }
         if !function.display.is_empty() {
             write!(out, " display {}", quote(function.display.encode_utf16())).unwrap();
+        }
+        if !function.js_name.is_empty() {
+            write!(out, " jsname {}", quote(function.js_name.encode_utf16())).unwrap();
+        }
+        if function.length != 0 {
+            write!(out, " length {}", function.length).unwrap();
+        }
+        if function.constructible {
+            out.push_str(" new");
+        }
+        if function.fresh {
+            out.push_str(" fresh");
         }
         if function.names.iter().any(|name| !name.is_empty()) {
             out.push_str(" names");

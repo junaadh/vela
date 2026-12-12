@@ -80,7 +80,7 @@ fn limits_and_uncaught_errors_still_end_the_call() {
         "const o = undefined; o.x;",
         "cannot read properties of undefined",
     );
-    fails("new (function () {})();", "value is not a constructor");
+    fails("new (() => 1)();", "value is not a constructor");
 }
 
 #[test]

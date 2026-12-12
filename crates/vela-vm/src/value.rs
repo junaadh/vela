@@ -268,6 +268,8 @@ pub(crate) struct Pool<'a> {
     pub strs: &'a [Str],
     pub atoms: &'a [Box<[u16]>],
     pub atom_ids: &'a HashMap<Box<[u16]>, u32>,
+    /// Per function, what JavaScript sees of it as a value.
+    pub fns: &'a [crate::heap::FnMeta],
 }
 
 impl<'a> Pool<'a> {

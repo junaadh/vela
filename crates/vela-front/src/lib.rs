@@ -83,6 +83,8 @@ struct Source {
     wants_prelude: bool,
     /// What the lints found, before their levels are known.
     lints: Option<lint::FileLints>,
+    /// The `length` of functions whose parameters desugaring rewrote, by their start.
+    lengths: HashMap<BytePos, u32>,
 }
 
 impl Source {
@@ -96,6 +98,7 @@ impl Source {
             body: Vec::new(),
             wants_prelude: mentions_prelude(&content),
             lints: None,
+            lengths: HashMap::new(),
         };
         let syntax = match path.extension().and_then(|ext| ext.to_str()) {
             Some("ts") => Syntax::Typescript(Default::default()),
@@ -144,7 +147,8 @@ impl Source {
         });
         source.lints = lints;
         let mut body = module.body;
-        desugar::patterns(&mut body).map_err(|(span, message)| source.error(Some(span), message))?;
+        source.lengths =
+            desugar::patterns(&mut body).map_err(|(span, message)| source.error(Some(span), message))?;
         source.body = body;
         Ok(source)
     }
@@ -643,9 +647,20 @@ impl Compiler {
                 .iter()
                 .map(|parameter| &parameter.pat)
                 .collect();
+            let meta = Meta {
+                js_name: declaration.ident.sym.to_string(),
+                length: source
+                    .lengths
+                    .get(&function.span.lo)
+                    .copied()
+                    .unwrap_or_else(|| desugar::param_length(params.iter().copied())),
+                constructible: true,
+                fresh: false,
+            };
             self.module.functions.extend(compile_function(
                 name,
                 declaration.ident.sym.to_string(),
+                meta,
                 &context,
                 None,
                 &params,
@@ -657,6 +672,7 @@ impl Compiler {
         self.module.functions.extend(compile_function(
             init.clone(),
             "<module>".into(),
+            Meta::default(),
             &context,
             None,
             &[],
@@ -696,6 +712,10 @@ impl Compiler {
             captures: 0,
             rest: false,
             names: Vec::new(),
+            js_name: String::new(),
+            length: 0,
+            constructible: false,
+            fresh: false,
             blocks: vec![Block {
                 id: BlockId(0),
                 params: vec![],
@@ -955,6 +975,12 @@ struct Builder<'a> {
     vars_hoisted: bool,
     /// Each local slot's source name, for error messages.
     local_names: Vec<String>,
+    /// What JavaScript sees of the function.
+    meta: Meta,
+    /// The next `closure` is an ordinary function (`new` can call it), or has this
+    /// `length` (desugaring rewrote its parameters).
+    constructible_next: bool,
+    length_next: Option<u32>,
     /// The index in `scopes` of the function's own scope (parameters, `var`s): 1 when
     /// scope 0 holds inherited captures.
     function_scope: usize,
@@ -994,9 +1020,29 @@ type Body<'s, 'a> = &'s dyn Fn(&mut Builder<'a>) -> Result<()>;
 /// Lowers one function. With type evidence the result holds two copies that share one frame:
 /// the typed copy is the entry, and every guard it fails jumps into the generic copy at the
 /// matching point, so wrong annotations still produce ordinary JavaScript results.
+/// What JavaScript sees of a function besides its code (see `vela_ir::Function`).
+#[derive(Clone, Default)]
+struct Meta {
+    js_name: String,
+    length: u32,
+    constructible: bool,
+    fresh: bool,
+}
+
+/// A function's `name` property from the name traces show: `Point.norm` is `norm`,
+/// `<anonymous>` is empty.
+fn js_name(display: &str) -> String {
+    match display {
+        "<anonymous>" | "<module>" => String::new(),
+        _ => display.strip_prefix("new ").unwrap_or(display).rsplit('.').next().unwrap_or(display).to_string(),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn compile_function<'a>(
     name: String,
     display: String,
+    meta: Meta,
     context: &'a Context<'a>,
     inherited: Option<&[(String, Binding)]>,
     params: &[&ast::Pat],
@@ -1012,6 +1058,7 @@ fn compile_function<'a>(
         0,
     );
     generic.display = display.clone();
+    generic.meta = meta.clone();
     generic.inherit(inherited);
     generic.bind_this(binds_this);
     generic.parameters(params)?;
@@ -1036,6 +1083,7 @@ fn compile_function<'a>(
     );
     fast.compile_children = false;
     fast.display = display.clone();
+    fast.meta = meta.clone();
     fast.inherit(inherited);
     fast.bind_this(binds_this);
     fast.parameters(params)?;
@@ -1045,6 +1093,7 @@ fn compile_function<'a>(
         // Nothing to specialize: lower once more without the resume points.
         let mut plain = Builder::new(name, context, Mode::Generic { resumable: false }, 0, 0);
         plain.display = display;
+        plain.meta = meta.clone();
         plain.compile_children = false;
         plain.children = std::mem::take(&mut generic.children);
         plain.inherit(inherited);
@@ -1159,6 +1208,9 @@ impl<'a> Builder<'a> {
             generic_slots: HashSet::new(),
             vars_hoisted: false,
             local_names: Vec::new(),
+            meta: Meta::default(),
+            constructible_next: false,
+            length_next: None,
             function_scope: 0,
             class_fields: Vec::new(),
             rest: false,
@@ -1244,6 +1296,10 @@ impl<'a> Builder<'a> {
             captures: self.captures,
             rest: self.rest,
             names: self.local_names,
+            js_name: self.meta.js_name,
+            length: self.meta.length,
+            constructible: self.meta.constructible,
+            fresh: self.meta.fresh,
             blocks: fast,
             type_slots,
         });
@@ -1766,6 +1822,8 @@ impl<'a> Builder<'a> {
             .collect();
         let mentions = Mentions::of(|names| names.function(function));
         let binds_this = uses_this(&params, &body.stmts);
+        self.constructible_next = true;
+        self.length_hint(function.span);
         self.closure(&params, mentions, binds_this, &|child| {
             child.statements(&body.stmts)
         })
@@ -1787,6 +1845,8 @@ impl<'a> Builder<'a> {
             .name_hint
             .take()
             .unwrap_or_else(|| "<anonymous>".into());
+        let constructible = std::mem::take(&mut self.constructible_next);
+        let length = self.length_next.take();
         let mut inherited = Vec::new();
         let mut captures = Vec::new();
         // Innermost first: where a name is shadowed, the closure sees the inner binding.
@@ -1810,9 +1870,16 @@ impl<'a> Builder<'a> {
             && self.compile_children
         {
             self.captured.extend(&captures);
+            let meta = Meta {
+                js_name: js_name(&display),
+                length: length.unwrap_or_else(|| desugar::param_length(params.iter().copied())),
+                constructible,
+                fresh: true,
+            };
             let functions = compile_function(
                 name.clone(),
                 display,
+                meta,
                 self.context,
                 Some(&inherited),
                 params,
@@ -3085,9 +3152,11 @@ impl<'a> Builder<'a> {
             .take()
             .unwrap_or_else(|| "<anonymous>".into());
         let derived = class.super_class.is_some();
+        let mut parent_class = None;
         let prototype = match &class.super_class {
             Some(parent) => {
                 let parent = self.expr(parent)?.reg;
+                parent_class = Some(parent);
                 let slot = self.hidden_binding("%parent");
                 self.emit(Op::LocalInit(slot, parent));
                 let inherited = self.emit(Op::GetProp(parent, units("prototype")));
@@ -3118,9 +3187,36 @@ impl<'a> Builder<'a> {
         let ctor = self.class_constructor(constructor, &fields, derived)?;
         let class_value = self.value(Op::MakeClass(ctor.reg), Type::Value);
         let cls = class_value.reg;
-        // As JavaScript has them: `C.prototype` fixed, `constructor` and methods not
-        // enumerable.
+        // As JavaScript has them, in V8's order: `length` and `name`, then `prototype`
+        // (fixed); `constructor` and methods not enumerable. A subclass inherits its
+        // parent's static members; a base class, `Function.prototype`'s.
+        let length = constructor.map_or(0, |ctor| {
+            ctor.params
+                .iter()
+                .take_while(|param| match param {
+                    ast::ParamOrTsParamProp::Param(param) => {
+                        !matches!(param.pat, ast::Pat::Assign(_) | ast::Pat::Rest(_))
+                    }
+                    ast::ParamOrTsParamProp::TsParamProp(prop) => {
+                        matches!(prop.param, ast::TsParamPropParam::Ident(_))
+                    }
+                })
+                .count()
+        });
+        let length = self.emit(Op::ConstNumber(length as f64));
+        self.define_with(cls, Key::Name(units("length")), length, 4);
+        let shown = if class_name == "<anonymous>" { "" } else { class_name.as_str() };
+        let name = self.emit(Op::ConstString(units(shown)));
+        self.define_with(cls, Key::Name(units("name")), name, 4);
         self.define_with(cls, Key::Name(units("prototype")), prototype, 0);
+        let parent = match parent_class {
+            Some(parent) => parent,
+            None => self.emit(Op::Undefined),
+        };
+        self.emit(Op::Native {
+            name: "classParent".into(),
+            args: vec![cls, parent],
+        });
         self.define_with(prototype, Key::Name(units("constructor")), cls, METHOD);
         for member in &class.body {
             match member {
@@ -3172,7 +3268,14 @@ impl<'a> Builder<'a> {
         }
         let params: Vec<_> = function.params.iter().map(|parameter| &parameter.pat).collect();
         let mentions = Mentions::of(|names| names.function(function));
+        self.length_hint(function.span);
         self.closure(&params, mentions, true, &|child| child.statements(&body.stmts))
+    }
+
+    /// The next closure's `length`, when desugaring rewrote the parameters of the
+    /// function at `span`.
+    fn length_hint(&mut self, span: Span) {
+        self.length_next = self.context.source.lengths.get(&span.lo).copied();
     }
 
     /// The constructor, written or default. A derived class's default constructor passes
@@ -3655,18 +3758,18 @@ impl<'a> Builder<'a> {
                 }
                 ast::Prop::Method(method) => {
                     let key = self.key(&method.key)?;
-                    let closure = self.function_expr(&method.function)?;
+                    let closure = self.method(&method.function)?;
                     self.define(object.reg, key, closure.reg);
                 }
                 // Accessors in a literal: enumerable and configurable.
                 ast::Prop::Getter(getter) => {
                     let key = self.key(&getter.key)?;
-                    let closure = self.function_expr(&getter.function)?;
+                    let closure = self.method(&getter.function)?;
                     self.define_accessor(object.reg, key, Some(closure.reg), None, 2 | 4);
                 }
                 ast::Prop::Setter(setter) => {
                     let key = self.key(&setter.key)?;
-                    let closure = self.function_expr(&setter.function)?;
+                    let closure = self.method(&setter.function)?;
                     self.define_accessor(object.reg, key, None, Some(closure.reg), 2 | 4);
                 }
                 other => return Err(self.error(other, "unsupported property")),
@@ -3750,6 +3853,7 @@ impl<'a> Builder<'a> {
                         ast::ArrowFunctionBody::Expr(expression) => names.expr(expression),
                     }
                 });
+                self.length_hint(arrow.span);
                 return self.closure(&params, mentions, false, &|child| {
                     match &*arrow.body {
                         ast::ArrowFunctionBody::FunctionBody(block) => {

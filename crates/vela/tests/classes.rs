@@ -134,7 +134,7 @@ fn constructor_returning_object() {
 
 #[test]
 fn errors() {
-    fails("function f() {} new f();", "constructor");
+    fails("const f = () => 1; new f();", "constructor");
     fails("const o = {}; new o();", "constructor");
     fails(
         "class A {} const a = new A(); a instanceof a;",
@@ -167,5 +167,25 @@ fn cached_method_targets_change() {
     agree(
         "class A { m() { return 1; } }\nclass B { m() { return 2; } }\nfunction run() { const xs = [new A(), new B(), { m: () => 3 }, { m: function () { return this.k; }, k: 4 }]; let s = \"\"; for (let r = 0; r < 3; r++) { for (const x of xs) { s += x.m(); } } return s; }",
         "123412341234",
+    );
+}
+
+/// Functions are objects: properties, `length`, `name` and `prototype`; `new` on plain
+/// functions; a fresh function per evaluation; `call`, `apply`, `bind`; static members
+/// inherited by subclasses; `instanceof` with functions and arrays.
+#[test]
+fn functions_are_objects() {
+    agree(
+        "function Point(x, y) { this.x = x; this.y = y; } Point.prototype.norm = function () { return Math.sqrt(this.x * this.x + this.y * this.y); }; Point.origin = function () { return new Point(0, 0); }; class Base { static make() { return new this(); } static kind = \"base\"; who() { return \"base\"; } } class Derived extends Base { who() { return \"derived\"; } } function add(a, b, c = 1) { return a + b + c; } function run() { const out = []; const p = new Point(3, 4); out.push(p.norm(), p instanceof Point, Point.origin().x, Object.keys(p).join(), p.constructor === Point); out.push(add.length, add.name, (() => 1).name, Point.name, Derived.name, Base.length, typeof Point.prototype, Object.getOwnPropertyNames(add).join()); out.push(Derived.make().who(), Derived.kind, Object.getPrototypeOf === undefined); const make = () => () => 1; out.push(make() === make(), add === add); const counter = function count() { count.calls = (count.calls || 0) + 1; return count.calls; }; counter(); counter(); out.push(counter.calls); out.push(add.call(null, 1, 2), add.apply(null, [1, 2, 3]), add.bind(null, 10)(1), add.bind(null, 1).name, add.bind(null, 1).length); const obj = { v: 7, get() { return this.v; } }; const unbound = obj.get; out.push(unbound.call({ v: 9 }), obj.get.bind({ v: 11 })()); out.push(add instanceof Function, Derived instanceof Function, [] instanceof Array, p instanceof Object === undefined); try { new (() => 1)(); } catch (e) { out.push(e.name); } try { ({}) instanceof 5; } catch (e) { out.push(e.name); } return out.join(\" | \"); }",
+        "5 | true | 0 | x,y | true | 2 | add |  | Point | Derived | 0 | object | length,name,prototype | derived | base | false | false | true | 2 | 4 | 6 | 12 | bound add | 1 | 9 | 11 | true | true | true | false | TypeError | TypeError",
+    );
+}
+
+/// `Object.getPrototypeOf`, `setPrototypeOf` and `create`.
+#[test]
+fn prototypes() {
+    agree(
+        "function run() { const out = []; class A { hi() { return \"A\"; } } class B extends A {} const b = new B(); out.push(Object.getPrototypeOf(b) === B.prototype, Object.getPrototypeOf(B) === A, Object.getPrototypeOf(B.prototype) === A.prototype, Object.getPrototypeOf([]) === Array.prototype); const proto = { greet() { return \"hi \" + this.n; } }; const o = Object.create(proto); o.n = \"o\"; out.push(o.greet(), Object.getPrototypeOf(o) === proto, Object.keys(o).join()); const bare = Object.create(null); out.push(Object.getPrototypeOf(bare)); const swapped = Object.setPrototypeOf({ n: \"s\" }, proto); out.push(swapped.greet()); try { Object.setPrototypeOf(proto, o); } catch (e) { out.push(e.name); } const withProps = Object.create(proto, { n: { value: \"w\", enumerable: true } }); out.push(withProps.greet(), Object.keys(withProps).join()); function F() {} out.push(Object.getPrototypeOf(new F()) === F.prototype, Object.getPrototypeOf(F) === Object.getPrototypeOf(A)); return out.join(\" | \"); }",
+        "true | true | true | true | hi o | true | n |  | hi s | TypeError | hi w | n | true | true",
     );
 }

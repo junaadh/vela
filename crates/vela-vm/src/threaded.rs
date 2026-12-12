@@ -63,7 +63,7 @@ pub(crate) fn run_threaded(
         match cx.outcome.take().expect("every run ends by setting an outcome") {
             Err(error) => {
                 // A `catch` for an error the VM raised: dispatch again from there.
-                let (pc, base, top) = cx.vm.catch(program, error)?;
+                let (pc, base, top) = cx.vm.catch(program, error, &cx.limits)?;
                 cx.base = base;
                 cx.top = top;
                 let (regs, len) = frame(&mut cx);
@@ -342,46 +342,6 @@ macro_rules! handler {
                     }
                     next!(target)
                 }};
-            }
-            // A property access that met a getter or setter: makes the call, whose result
-            // lands in `$dst`, returning to `$ret`.
-            macro_rules! accessor {
-                ($d result:expr, $d dst:expr, $d ret:expr) => {
-                    match $d result {
-                        Ok(value) => value,
-                        Err(error) => {
-                            let Some(call) = $cx.vm.accessor_call(&error) else {
-                                fail!(error)
-                            };
-                            spend!();
-                            let value = call.value;
-                            let args: &[Val] = match &value {
-                                Some(value) => std::slice::from_ref(value),
-                                None => &[],
-                            };
-                            let entered = $cx.vm.enter_spread(
-                                $cx.program,
-                                call.function,
-                                call.this,
-                                args,
-                                $cx.program.empty_args,
-                                $cx.base,
-                                $cx.top,
-                                $d ret,
-                                $d dst,
-                                &$cx.limits,
-                            );
-                            let (base, top, entry) = match entered {
-                                Ok(callee) => callee,
-                                Err(error) => fail!(error),
-                            };
-                            $cx.base = base;
-                            $cx.top = top;
-                            refresh!();
-                            next!(entry)
-                        }
-                    }
-                };
             }
             // An operator meeting an object operand: calls the prelude's `objectOperator`,
             // whose result lands where the instruction's would, returning to `$ret`.
@@ -928,7 +888,10 @@ handler! {
             fail!(RunError::InvalidOperation("property site out of range"))
         };
         let target = r!(s.obj);
-        let (value, ic) = accessor!(cx.vm.heap.get(cx.program.pool(), target, s.atom), dst.into(), pc + 1);
+        let (value, ic) = match cx.vm.heap.get(cx.program.pool(), target, s.atom) {
+            Ok(found) => found,
+            Err(error) => fail!(error),
+        };
         if let (Some(ic), Some(entry)) = (ic, cx.vm.sites.get_mut(site as usize)) {
             entry.ic = ic;
         }
@@ -946,8 +909,10 @@ handler! {
             fail!(RunError::InvalidOperation("property site out of range"))
         };
         let (target, value) = (r!(s.obj), r!(src));
-        let scratch = (cx.top - cx.base - 1) as u32;
-        let ic = accessor!(cx.vm.heap.set(cx.program.pool(), target, s.atom, value), scratch, pc + 1);
+        let ic = match cx.vm.heap.set(cx.program.pool(), target, s.atom, value) {
+            Ok(ic) => ic,
+            Err(error) => fail!(error),
+        };
         if let Some(entry) = cx.vm.sites.get_mut(site as usize) {
             entry.ic = ic;
         }
@@ -965,8 +930,10 @@ handler! {
         check!(dst, obj, key);
         let pool = cx.program.pool();
         let found = cx.vm.heap.get_index(pool, r!(obj), r!(key));
-        let value = accessor!(found, dst.into(), pc + 1);
-        w!(dst, value);
+        match found {
+            Ok(value) => w!(dst, value),
+            Err(error) => fail!(error),
+        }
         // A string's character is a new string.
         safepoint!();
         next!(pc + 1)
@@ -981,8 +948,9 @@ handler! {
         let pool = cx.program.pool();
         let (target, value) = (r!(obj), r!(src));
         let set = cx.vm.heap.set_index(pool, target, r!(key), value);
-        let scratch = (cx.top - cx.base - 1) as u32;
-        accessor!(set, scratch, pc + 1);
+        if let Err(error) = set {
+            fail!(error)
+        }
         safepoint!();
         next!(pc + 1)
     }
@@ -1080,21 +1048,18 @@ handler! {
             }
             Ok(None) => {}
         }
+        // Back after a getter gave the method (see `Vm::catch`), or looked up.
         let callee = match cx.vm.take_getter_result(pc, cx.top) {
             Some(callee) => callee,
-            None => {
-                let found = cx.vm.heap.get(pool, target, s.atom);
-                // A getter gives the method: call it, then come back here for the call.
-                if matches!(&found, Err(RunError::InvalidOperation(m)) if *m == crate::heap::ACCESSOR_CALL) {
-                    cx.vm.getter_result = Some(pc);
+            None => match cx.vm.heap.get(pool, target, s.atom) {
+                Ok((callee, ic)) => {
+                    if let (Some(ic), Some(entry)) = (ic, cx.vm.sites.get_mut(site)) {
+                        entry.ic = ic;
+                    }
+                    callee
                 }
-                let scratch = (cx.top - cx.base - 1) as u32;
-                let (callee, ic) = accessor!(found, scratch, pc);
-                if let (Some(ic), Some(entry)) = (ic, cx.vm.sites.get_mut(site)) {
-                    entry.ic = ic;
-                }
-                callee
-            }
+                Err(error) => fail!(error),
+            },
         };
         let (func, captures) = match callee.unpack() {
             V::Fn(func) => (func, None),

@@ -89,6 +89,15 @@ pub struct Function {
     /// The source name of each local slot, for error messages; empty for slots the
     /// program cannot name. May be shorter than `locals`.
     pub names: Vec<String>,
+    /// As JavaScript sees the function: its `name` property (`""` when anonymous)...
+    pub js_name: String,
+    /// ...its `length` (parameters before the first default or rest)...
+    pub length: u32,
+    /// ...and whether `new` can call it (an ordinary function: not an arrow or method).
+    pub constructible: bool,
+    /// Each evaluation makes a new function object, as for nested functions; a module's
+    /// own functions are one value each.
+    pub fresh: bool,
     pub blocks: Vec<Block>,
     pub type_slots: Vec<TypeSlot>,
 }

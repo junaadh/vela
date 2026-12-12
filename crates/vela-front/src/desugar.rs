@@ -23,11 +23,16 @@ use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitMut, VisitMutWith, VisitWith};
 
 /// Rewrites every destructuring pattern in `body`.
-pub(crate) fn patterns(body: &mut Vec<ast::ModuleItem>) -> Result<(), (Span, &'static str)> {
+/// Rewrites every destructuring pattern in `body`. Gives the `length` of each function
+/// whose parameters it rewrote, by where the function starts.
+pub(crate) fn patterns(
+    body: &mut Vec<ast::ModuleItem>,
+) -> Result<std::collections::HashMap<swc_common::BytePos, u32>, (Span, &'static str)> {
     let mut desugar = Desugar {
         next: 0,
         temps: vec![Vec::new()],
         error: None,
+        lengths: std::collections::HashMap::new(),
     };
     body.visit_mut_with(&mut desugar);
     if let Some(error) = desugar.error {
@@ -46,7 +51,15 @@ pub(crate) fn patterns(body: &mut Vec<ast::ModuleItem>) -> Result<(), (Span, &'s
             .unwrap_or(body.len());
         body.insert(at, ast::ModuleItem::Stmt(var_temps(temps)));
     }
-    Ok(())
+    Ok(desugar.lengths)
+}
+
+/// A parameter list's `length`: the parameters before the first default or rest.
+pub(crate) fn param_length<'p>(params: impl IntoIterator<Item = &'p ast::Pat>) -> u32 {
+    params
+        .into_iter()
+        .take_while(|param| !matches!(param, ast::Pat::Assign(_) | ast::Pat::Rest(_)))
+        .count() as u32
 }
 
 struct Desugar {
@@ -54,6 +67,8 @@ struct Desugar {
     /// Per enclosing function (the module first): temporaries assignment patterns need.
     temps: Vec<Vec<String>>,
     error: Option<(Span, &'static str)>,
+    /// The `length` of functions whose parameters were rewritten, by their start.
+    lengths: std::collections::HashMap<swc_common::BytePos, u32>,
 }
 
 /// Where one step of a pattern stores its value.
@@ -336,6 +351,10 @@ impl VisitMut for Desugar {
                 None
             };
             if let Some(name) = name {
+                self.lengths.insert(
+                    function.span.lo,
+                    param_length(function.params.iter().map(|param| &param.pat)),
+                );
                 let params = std::mem::take(&mut function.params);
                 let span = params.first().map_or(DUMMY_SP, |param| param.span);
                 let (rest, prologue) =
@@ -404,6 +423,7 @@ impl VisitMut for Desugar {
 
     fn visit_mut_arrow_expr(&mut self, arrow: &mut ast::ArrowExpr) {
         if has_patterns(arrow.params.iter()) {
+            self.lengths.insert(arrow.span.lo, param_length(arrow.params.iter()));
             let name = self.fresh("params");
             let params = std::mem::take(&mut arrow.params);
             let span = params.first().map_or(DUMMY_SP, |param| param.span());
