@@ -49,7 +49,7 @@ pub(crate) const ATOM_NAMES: [&str; 8] = [
 const NUM_MAX: u64 = 0xFFF8_0000_0000_0000;
 const TAG_SHIFT: u32 = 48;
 const PAYLOAD: u64 = (1 << TAG_SHIFT) - 1;
-/// Payloads 0 to 4: undefined, null, false, true, uninitialized; from `SYMBOL_BASE`, a
+/// Payloads 0 to 5: undefined, null, false, true, uninitialized, an array hole; from `SYMBOL_BASE`, a
 /// symbol by its index in the heap's symbol table.
 const TAG_SPECIAL: u64 = 0xFFF9;
 const SYMBOL_BASE: u64 = 16;
@@ -125,10 +125,19 @@ impl Val {
     pub(crate) const FALSE: Val = Val::tagged(TAG_SPECIAL, 2);
     pub(crate) const TRUE: Val = Val::tagged(TAG_SPECIAL, 3);
     pub(crate) const UNINIT: Val = Val::tagged(TAG_SPECIAL, 4);
+    /// An array element that is not there (`[1, , 3]`, `delete a[i]`, `a.length = 9`).
+    /// Only ever stored in an array; reads see `undefined` (or what the prototype has).
+    pub(crate) const HOLE: Val = Val::tagged(TAG_SPECIAL, 5);
 
     /// Symbol `id` of the heap's table.
     pub(crate) const fn symbol(id: u32) -> Val {
         Val::tagged(TAG_SPECIAL, SYMBOL_BASE + id as u64)
+    }
+
+    /// `undefined` for a hole, else the value itself.
+    #[inline(always)]
+    pub(crate) fn unhole(self) -> Val {
+        if self == Val::HOLE { Val::UNDEFINED } else { self }
     }
 
     const fn tagged(tag: u64, payload: u64) -> Val {

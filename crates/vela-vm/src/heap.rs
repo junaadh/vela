@@ -321,6 +321,11 @@ pub(crate) struct ArrayRec {
 pub(crate) const NOT_EXTENSIBLE: u8 = 1;
 pub(crate) const SEALED: u8 = 2;
 pub(crate) const FROZEN: u8 = 4;
+/// The array has or had a hole: the prelude checks `i in a` where it must skip them.
+/// Never cleared. Fast writes leave such arrays to the slow paths.
+pub(crate) const HOLEY: u8 = 8;
+/// What `Object.freeze` and the like set.
+const INTEGRITY: u8 = NOT_EXTENSIBLE | SEALED | FROZEN;
 
 const READ_ONLY: &str = "cannot assign to a read-only property";
 
@@ -1076,6 +1081,9 @@ impl Heap {
                 } else {
                     Val::UNDEFINED
                 };
+                if value == Val::HOLE {
+                    return self.inherited_from(pool, ARRAY_PROTO, atom, target);
+                }
                 Ok((value, None))
             }
             V::Str(s) if atom == LENGTH => {
@@ -1475,9 +1483,14 @@ impl Heap {
     pub(crate) fn has(&mut self, pool: Pool<'_>, target: Val, atom: u32) -> Result<bool, RunError> {
         let target = self.as_object(pool, target)?;
         if let V::Array(index) = target.unpack() {
-            let len = self.array(index)?.len;
-            return Ok(atom == LENGTH
-                || index_name(self.atoms.name(pool, atom)).is_some_and(|i| i < len));
+            let rec = self.array(index)?;
+            let own = atom == LENGTH
+                || index_name(self.atoms.name(pool, atom)).is_some_and(|i| {
+                    i < rec.len && self.slots.data[(rec.start + i) as usize] != Val::HOLE
+                });
+            // Otherwise what `Array.prototype` and its chain have (`"push" in a`).
+            let proto = self.intrinsics[ARRAY_PROTO];
+            return Ok(own || (matches!(proto.unpack(), V::Object(_)) && self.has(pool, proto, atom)?));
         }
         let V::Object(index) = target.unpack() else {
             return Err(RunError::InvalidOperation("'in' needs an object on the right"));
@@ -1546,11 +1559,11 @@ impl Heap {
         }
     }
 
-    /// Sets an array's length: shorter drops elements, longer adds `undefined`s. Storage
-    /// grows like a Go slice: at least double, copied, the old chunk given back.
+    /// Sets an array's length: shorter drops elements, longer adds holes. Storage grows
+    /// like a Go slice: at least double, copied, the old chunk given back.
     fn set_len(&mut self, index: u32, len: u32) -> Result<(), RunError> {
         let mut rec = self.array(index)?;
-        if rec.flags != 0 && len != rec.len {
+        if rec.flags & INTEGRITY != 0 && len != rec.len {
             let error = if rec.flags & FROZEN != 0 {
                 READ_ONLY
             } else if len > rec.len {
@@ -1581,26 +1594,64 @@ impl Heap {
         }
         if len > rec.len {
             self.slots.data[(rec.start + rec.len) as usize..(rec.start + len) as usize]
-                .fill(Val::UNDEFINED);
+                .fill(Val::HOLE);
+            rec.flags |= HOLEY;
         }
         rec.len = len;
         self.arrays.items[index as usize] = rec;
         Ok(())
     }
 
-    /// `array[i] = value`. Past the end, the array grows, filling the gap with
-    /// `undefined` (Vela has no holes).
+    /// `array[i] = value`. Past the end, the array grows, leaving holes in any gap.
     pub(crate) fn set_element(&mut self, index: u32, i: u32, value: Val) -> Result<(), RunError> {
         let mut rec = self.array(index)?;
         if i < rec.len && rec.flags & FROZEN != 0 {
             return Err(RunError::InvalidOperation(READ_ONLY));
         }
+        // Filling a hole adds a property: not on a non-extensible array.
+        if i < rec.len
+            && rec.flags & NOT_EXTENSIBLE != 0
+            && self.slots.data[(rec.start + i) as usize] == Val::HOLE
+        {
+            return Err(RunError::InvalidOperation(NOT_EXTENDABLE));
+        }
         if i >= rec.len {
+            let gap = i > rec.len;
             self.set_len(index, i + 1)?;
+            if !gap {
+                // Only the new last element, which is written next: no hole.
+                self.arrays.items[index as usize].flags = rec.flags;
+            }
             rec = self.array(index)?;
         }
         self.slots.data[(rec.start + i) as usize] = value;
         Ok(())
+    }
+
+    /// Marks `target` as having holes when `source` has.
+    fn inherit_holes(&mut self, source: u32, target: Val) {
+        if let (Some(rec), V::Array(index)) = (self.arrays.get(source), target.unpack())
+            && rec.flags & HOLEY != 0
+        {
+            self.arrays.items[index as usize].flags |= HOLEY;
+        }
+    }
+
+    /// Whether array `value` has (or had) holes: the prelude's `holey`.
+    pub(crate) fn holey(&self, value: Val) -> bool {
+        match value.unpack() {
+            V::Array(index) => self.arrays.get(index).is_some_and(|rec| rec.flags & HOLEY != 0),
+            _ => false,
+        }
+    }
+
+    /// Appends a hole to array `target`: `[1, , 3]`.
+    pub(crate) fn push_hole(&mut self, target: Val) -> Result<(), RunError> {
+        let V::Array(index) = target.unpack() else {
+            return Err(RunError::InvalidOperation("value is not an array"));
+        };
+        let len = self.array(index)?.len;
+        self.set_len(index, len + 1)
     }
 
     /// `target[key]`: arrays and strings with a number key directly, anything else
@@ -1611,11 +1662,14 @@ impl Heap {
             match target.unpack() {
                 V::Array(index) => {
                     let rec = self.array(index)?;
-                    return Ok(if i < rec.len {
-                        self.slots.data[(rec.start + i) as usize]
-                    } else {
-                        Val::UNDEFINED
-                    });
+                    if i >= rec.len {
+                        return Ok(Val::UNDEFINED);
+                    }
+                    let value = self.slots.data[(rec.start + i) as usize];
+                    if value != Val::HOLE {
+                        return Ok(value);
+                    }
+                    // A hole: what the prototype has under that name, if anything.
                 }
                 V::Str(s) => return self.char_at(pool, s, i),
                 _ => {}
@@ -1643,7 +1697,7 @@ impl Heap {
 
     /// `delete target[key]`. An object moves to the structure it would have had without
     /// the property, so caches keyed by structure stay right; its later slots shift down.
-    /// An array element becomes `undefined` (arrays have no holes). A property that
+    /// An array element becomes a hole. A property that
     /// cannot be deleted (`length`, a string's characters) is a `TypeError`, as in strict
     /// mode.
     pub(crate) fn delete(&mut self, pool: Pool<'_>, target: Val, key: Val) -> Result<(), RunError> {
@@ -1669,7 +1723,8 @@ impl Heap {
                         return Err(undeletable());
                     }
                     if i < rec.len {
-                        self.set_element(index, i, Val::UNDEFINED)?;
+                        self.slots.data[(rec.start + i) as usize] = Val::HOLE;
+                        self.arrays.items[index as usize].flags |= HOLEY;
                     }
                     return Ok(());
                 }
@@ -1742,7 +1797,7 @@ impl Heap {
             if i > 0 {
                 out.extend_from_slice(separator);
             }
-            if !matches!(value.unpack(), V::Undefined | V::Null) {
+            if !matches!(value.unpack(), V::Undefined | V::Null) && value != Val::HOLE {
                 self.string_into(pool, value, out, seen)?;
             }
         }
@@ -1818,7 +1873,7 @@ impl Heap {
                         }
                         let value = self.slots.data[(rec.start + rec.len - 1) as usize];
                         self.arrays.items[index as usize].len -= 1;
-                        value
+                        value.unhole()
                     }
                     // Objects convert through their own `toString`: the prelude's `join`.
                     JOIN if self.registered(ARRAY_PROTO)
@@ -1844,8 +1899,10 @@ impl Heap {
                         let nan = needle.as_num().is_some_and(f64::is_nan);
                         let found = self.elements(index)[from..].iter().position(|&value| {
                             strict_eq(pool, self, value, needle)
-                                // `includes` uses SameValueZero: NaN finds NaN.
+                                // `includes` uses SameValueZero: NaN finds NaN; and it
+                                // reads holes as `undefined`, where `indexOf` skips them.
                                 || (atom == INCLUDES && nan && value.as_num().is_some_and(f64::is_nan))
+                                || (atom == INCLUDES && value == Val::HOLE && needle == Val::UNDEFINED)
                         });
                         match (atom, found) {
                             (INCLUDES, found) => Val::bool(found.is_some()),
@@ -1860,7 +1917,9 @@ impl Heap {
                             value => self.relative(pool, value, len)?,
                         };
                         let items = self.elements(index)[start..end.max(start)].to_vec();
-                        self.new_array(items.into_iter())?
+                        let out = self.new_array(items.into_iter())?;
+                        self.inherit_holes(index, out);
+                        out
                     }
                     // Not built in: the prelude's `Array.prototype`, when there is one.
                     _ if self.registered(ARRAY_PROTO) => return Ok(None),
@@ -1963,7 +2022,7 @@ impl Heap {
         match src.unpack() {
             V::Array(index) => {
                 self.array(index)?;
-                out.extend_from_slice(self.elements(index));
+                out.extend(self.elements(index).iter().map(|value| value.unhole()));
             }
             V::Str(s) => {
                 let len = units(pool, self, s).len() as u32;
@@ -2018,12 +2077,19 @@ impl Heap {
                 }
             }
             V::Array(_) | V::Str(_) => {
-                let len = match value.unpack() {
-                    V::Array(index) => self.elements(index).len(),
-                    V::Str(s) => units(pool, self, s).len(),
-                    _ => 0,
+                let (len, holes) = match value.unpack() {
+                    V::Array(index) => {
+                        let elements = self.elements(index);
+                        let holes: Vec<bool> = elements.iter().map(|&v| v == Val::HOLE).collect();
+                        (elements.len(), holes)
+                    }
+                    V::Str(s) => (units(pool, self, s).len(), Vec::new()),
+                    _ => (0, Vec::new()),
                 };
                 for i in 0..len {
+                    if holes.get(i) == Some(&true) {
+                        continue;
+                    }
                     let mut name = Vec::new();
                     number_units(i as f64, &mut name);
                     keys.push(self.alloc_str(&name)?);
@@ -2148,7 +2214,9 @@ impl Heap {
                 let frozen = rec.flags & FROZEN != 0;
                 if atom == LENGTH {
                     Some(if frozen { 0 } else { shape::WRITABLE })
-                } else if index_name(self.atoms.name(pool, atom)).is_some_and(|i| i < rec.len) {
+                } else if index_name(self.atoms.name(pool, atom)).is_some_and(|i| {
+                    i < rec.len && self.slots.data[(rec.start + i) as usize] != Val::HOLE
+                }) {
                     let mut flags = shape::ENUMERABLE;
                     if !frozen {
                         flags |= shape::WRITABLE;
@@ -2410,9 +2478,18 @@ impl Heap {
                 }
             }
             V::Array(_) | V::Str(_) => {
-                let mut values = Vec::new();
-                self.spread_values(pool, src, &mut values)?;
+                let values = match src.unpack() {
+                    V::Array(index) => self.elements(index).to_vec(),
+                    _ => {
+                        let mut values = Vec::new();
+                        self.spread_values(pool, src, &mut values)?;
+                        values
+                    }
+                };
                 for (i, value) in values.into_iter().enumerate() {
+                    if value == Val::HOLE {
+                        continue;
+                    }
                     let atom = self.key(pool, Val::num(i as f64))?;
                     props.push((atom, value));
                 }
@@ -2611,7 +2688,8 @@ impl Heap {
         if i >= rec.len {
             return None;
         }
-        self.slots.data.get((rec.start + i) as usize).copied()
+        let value = *self.slots.data.get((rec.start + i) as usize)?;
+        (value != Val::HOLE).then_some(value)
     }
 
     /// `array[i] = value` for an index in range, or appending one with room; `None`

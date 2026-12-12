@@ -3495,7 +3495,7 @@ impl<'a> Builder<'a> {
                     self.live.push((reg, Type::Value));
                 }
             }
-            let array = self.spread_array(args.iter().map(Some), &args[0])?;
+            let array = self.spread_array(args.iter().map(Some))?;
             Op::CallSpread {
                 callee,
                 this,
@@ -3512,13 +3512,26 @@ impl<'a> Builder<'a> {
     fn spread_array<'e>(
         &mut self,
         items: impl Iterator<Item = Option<&'e ast::ExprOrSpread>>,
-        node: &impl Spanned,
     ) -> Result<Reg> {
         let mut leading = Vec::new();
         let mut array = None;
         for item in items {
             let Some(item) = item else {
-                return Err(self.error(node, "array holes are unsupported"));
+                // A hole: `[1, , 3]`.
+                let target = match array {
+                    Some(array) => array,
+                    None => {
+                        let created = std::mem::take(&mut leading);
+                        let created = self.value(Op::NewArray(created), Type::Value).reg;
+                        array = Some(created);
+                        created
+                    }
+                };
+                self.emit(Op::Native {
+                    name: "pushHole".into(),
+                    args: vec![target],
+                });
+                continue;
             };
             let value = self.expr(&item.expr)?.reg;
             match (array, item.spread.is_some()) {
@@ -3623,20 +3636,21 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// `[a, b]`: elements in order. Holes and spread are unsupported.
+    /// `[a, b]`: elements in order. With holes or spread, built step by step.
     fn array_literal(&mut self, literal: &ast::ArrayLit) -> Result<ExprValue> {
-        if literal.elems.iter().flatten().any(|element| element.spread.is_some()) {
-            let array = self.spread_array(literal.elems.iter().map(Option::as_ref), literal)?;
+        if literal
+            .elems
+            .iter()
+            .any(|element| element.as_ref().is_none_or(|element| element.spread.is_some()))
+        {
+            let array = self.spread_array(literal.elems.iter().map(Option::as_ref))?;
             return Ok(ExprValue {
                 reg: array,
                 ty: Type::Value,
             });
         }
         let mut items = Vec::with_capacity(literal.elems.len());
-        for element in &literal.elems {
-            let Some(element) = element else {
-                return Err(self.error(literal, "array holes are unsupported"));
-            };
+        for element in literal.elems.iter().flatten() {
             if element.spread.is_some() {
                 return Err(self.error(element, "array spread is unsupported"));
             }
@@ -3800,7 +3814,7 @@ impl<'a> Builder<'a> {
                 {
                     let (object, name) = (*object, name.clone());
                     let op = if has_spread(args) {
-                        let args = self.spread_array(args.iter().map(Some), &args[0])?;
+                        let args = self.spread_array(args.iter().map(Some))?;
                         Op::CallMethodSpread { object, name, args }
                     } else {
                         let args = self.arguments(args)?;
@@ -4064,7 +4078,7 @@ impl<'a> Builder<'a> {
                 let args = new.args.as_deref().unwrap_or_default();
                 let spread = has_spread(args);
                 let regs = if spread {
-                    vec![self.spread_array(args.iter().map(Some), new)?]
+                    vec![self.spread_array(args.iter().map(Some))?]
                 } else {
                     self.arguments(args)?
                 };
@@ -4116,7 +4130,7 @@ impl<'a> Builder<'a> {
                 {
                     let object = self.expr(&member.obj)?.reg;
                     if has_spread(&call.args) {
-                        let args = self.spread_array(call.args.iter().map(Some), call)?;
+                        let args = self.spread_array(call.args.iter().map(Some))?;
                         let op = Op::CallMethodSpread { object, name, args };
                         return Ok(self.value(op, Type::Value));
                     }

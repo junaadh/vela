@@ -32,6 +32,8 @@ pub(crate) const NATIVES: &[&str] = &[
     "prototypeOf", "setPrototype", "createObject", "setIntrinsic",
     // Symbols
     "newSymbol", "symbolDescription", "ownSymbols",
+    // Holes
+    "holey", "pushHole",
 ];
 
 /// The index of native `name`.
@@ -298,6 +300,8 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
         }
         "prototypeOf" => heap.prototype_of(pool, arg(0)),
         "newSymbol" => heap.new_symbol(pool, arg(0)),
+        "holey" => Ok(Val::bool(heap.holey(arg(0)))),
+        "pushHole" => heap.push_hole(arg(0)).map(|()| arg(0)),
         "symbolDescription" => Ok(heap.symbol_description(arg(0))),
         "ownSymbols" => {
             let symbols = heap.own_symbols(pool, arg(0))?;

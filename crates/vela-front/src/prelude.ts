@@ -572,8 +572,14 @@ function mergeSort(items, compare) {
 }
 
 // `array.flat(depth)` into `out`.
+// `flat`: holes are skipped at every level.
 function flatten(items, depth, out) {
-  for (const item of items) {
+  const holey = __vela_native("holey", items);
+  for (let i = 0; i < items.length; i++) {
+    if (holey && !(i in items)) {
+      continue;
+    }
+    const item = items[i];
     if (depth > 0 && __vela_native("isArray", item)) {
       flatten(item, depth - 1, out);
     } else {
@@ -944,6 +950,42 @@ function replacing(replacement, match, at, text) {
   return "" + replacement;
 }
 
+// Appends `source`'s elements to `out`; with `keepHoles`, a hole stays a hole.
+function appendAll(out, source, keepHoles) {
+  if (!keepHoles || !__vela_native("holey", source)) {
+    for (let i = 0; i < source.length; i++) {
+      out.push(source[i]);
+    }
+    return;
+  }
+  for (let i = 0; i < source.length; i++) {
+    if (i in source) {
+      out.push(source[i]);
+    } else {
+      out.length = out.length + 1;
+    }
+  }
+}
+
+// `to[at] = from[index]` when `present`, else a hole at `at`. `to` defaults to `from`.
+function moveElement(from, index, at, present, to) {
+  const target = to === undefined ? from : to;
+  if (present) {
+    target[at] = from[index];
+  } else {
+    delete target[at];
+  }
+}
+
+// A copy with holes read as `undefined`, as the `to*` methods and `with` make.
+function dense(items) {
+  const out = [];
+  for (let i = 0; i < items.length; i++) {
+    out.push(items[i]);
+  }
+  return out;
+}
+
 class Array {
   constructor(...items) {
     if (items.length === 1 && typeof items[0] === "number") {
@@ -1009,9 +1051,7 @@ class Array {
     const out = this.slice();
     for (const part of parts) {
       if (__vela_native("isArray", part)) {
-        for (const item of part) {
-          out.push(item);
-        }
+        appendAll(out, part, true);
       } else {
         out.push(part);
       }
@@ -1024,14 +1064,19 @@ class Array {
     const from = relative(start, len, 0);
     const last = relative(end, len, len);
     const items = this.slice(from, last);
+    const holey = __vela_native("holey", items);
     for (let i = 0; i < items.length && to + i < len; i++) {
-      this[to + i] = items[i];
+      moveElement(items, i, to + i, !holey || i in items, this);
     }
     return this;
   }
   every(test, thisArg) {
     callback(test);
+    const holey = __vela_native("holey", this);
     for (let i = 0; i < this.length; i++) {
+      if (holey && !(i in this)) {
+        continue;
+      }
       if (!__vela_call(test, thisArg, this[i], i, this)) {
         return false;
       }
@@ -1049,7 +1094,11 @@ class Array {
   filter(test, thisArg) {
     callback(test);
     const out = [];
+    const holey = __vela_native("holey", this);
     for (let i = 0; i < this.length; i++) {
+      if (holey && !(i in this)) {
+        continue;
+      }
       const item = this[i];
       if (__vela_call(test, thisArg, item, i, this)) {
         out.push(item);
@@ -1099,12 +1148,14 @@ class Array {
   flatMap(mapper, thisArg) {
     callback(mapper);
     const out = [];
+    const holey = __vela_native("holey", this);
     for (let i = 0; i < this.length; i++) {
+      if (holey && !(i in this)) {
+        continue;
+      }
       const mapped = __vela_call(mapper, thisArg, this[i], i, this);
       if (__vela_native("isArray", mapped)) {
-        for (const item of mapped) {
-          out.push(item);
-        }
+        flatten(mapped, 0, out);
       } else {
         out.push(mapped);
       }
@@ -1113,7 +1164,11 @@ class Array {
   }
   forEach(visit, thisArg) {
     callback(visit);
+    const holey = __vela_native("holey", this);
     for (let i = 0; i < this.length; i++) {
+      if (holey && !(i in this)) {
+        continue;
+      }
       __vela_call(visit, thisArg, this[i], i, this);
     }
   }
@@ -1141,7 +1196,7 @@ class Array {
       i = this.length - 1;
     }
     for (; i >= 0; i--) {
-      if (this[i] === search) {
+      if (this[i] === search && i in this) {
         return i;
       }
     }
@@ -1150,6 +1205,16 @@ class Array {
   map(mapper, thisArg) {
     callback(mapper);
     const out = [];
+    if (__vela_native("holey", this)) {
+      // Holes stay holes in the result.
+      out.length = this.length;
+      for (let i = 0; i < this.length; i++) {
+        if (i in this) {
+          out[i] = __vela_call(mapper, thisArg, this[i], i, this);
+        }
+      }
+      return out;
+    }
     for (let i = 0; i < this.length; i++) {
       out.push(__vela_call(mapper, thisArg, this[i], i, this));
     }
@@ -1157,41 +1222,69 @@ class Array {
   }
   reduce(reducer, ...initial) {
     callback(reducer);
+    const holey = __vela_native("holey", this);
     let i = 0;
     let acc;
     if (initial.length > 0) {
       acc = initial[0];
     } else {
-      if (this.length === 0) {
+      while (holey && i < this.length && !(i in this)) {
+        i++;
+      }
+      if (i >= this.length) {
         throw new TypeError("Reduce of empty array with no initial value");
       }
-      acc = this[0];
-      i = 1;
+      acc = this[i];
+      i++;
     }
     for (; i < this.length; i++) {
+      if (holey && !(i in this)) {
+        continue;
+      }
       acc = reducer(acc, this[i], i, this);
     }
     return acc;
   }
   reduceRight(reducer, ...initial) {
     callback(reducer);
+    const holey = __vela_native("holey", this);
     let i = this.length - 1;
     let acc;
     if (initial.length > 0) {
       acc = initial[0];
     } else {
-      if (this.length === 0) {
+      while (holey && i >= 0 && !(i in this)) {
+        i--;
+      }
+      if (i < 0) {
         throw new TypeError("Reduce of empty array with no initial value");
       }
       acc = this[i];
       i--;
     }
     for (; i >= 0; i--) {
+      if (holey && !(i in this)) {
+        continue;
+      }
       acc = reducer(acc, this[i], i, this);
     }
     return acc;
   }
   reverse() {
+    if (__vela_native("holey", this)) {
+      for (let i = 0, j = this.length - 1; i < j; i++, j--) {
+        const lower = i in this;
+        const upper = j in this;
+        const swap = this[i];
+        moveElement(this, j, i, upper);
+        if (lower) {
+          this[j] = swap;
+        } else {
+          delete this[j];
+        }
+      }
+      return this;
+    }
     for (let i = 0, j = this.length - 1; i < j; i++, j--) {
       const swap = this[i];
       this[i] = this[j];
@@ -1204,15 +1297,20 @@ class Array {
       return undefined;
     }
     const first = this[0];
+    const holey = __vela_native("holey", this);
     for (let i = 1; i < this.length; i++) {
-      this[i - 1] = this[i];
+      moveElement(this, i, i - 1, !holey || i in this);
     }
     this.length = this.length - 1;
     return first;
   }
   some(test, thisArg) {
     callback(test);
+    const holey = __vela_native("holey", this);
     for (let i = 0; i < this.length; i++) {
+      if (holey && !(i in this)) {
+        continue;
+      }
       if (__vela_call(test, thisArg, this[i], i, this)) {
         return true;
       }
@@ -1223,7 +1321,26 @@ class Array {
     if (compare !== undefined && typeof compare !== "function") {
       throw new TypeError("The comparison function must be either a function or undefined");
     }
-    return mergeSort(this, compare === undefined ? defaultCompare : compare);
+    const order = compare === undefined ? defaultCompare : compare;
+    if (!__vela_native("holey", this)) {
+      return mergeSort(this, order);
+    }
+    // Holes go last, after `undefined`s, and stay holes.
+    const present = [];
+    for (let i = 0; i < this.length; i++) {
+      if (i in this) {
+        present.push(this[i]);
+      }
+    }
+    mergeSort(present, order);
+    for (let i = 0; i < this.length; i++) {
+      if (i < present.length) {
+        this[i] = present[i];
+      } else {
+        delete this[i];
+      }
+    }
+    return this;
   }
   splice(start, deleteCount, ...items) {
     const len = this.length;
@@ -1241,19 +1358,17 @@ class Array {
     for (const item of items) {
       this.push(item);
     }
-    for (const item of tail) {
-      this.push(item);
-    }
+    appendAll(this, tail, true);
     return removed;
   }
   toReversed() {
-    return this.slice().reverse();
+    return dense(this).reverse();
   }
   toSorted(compare) {
-    return this.slice().sort(compare);
+    return dense(this).sort(compare);
   }
   toSpliced(start, deleteCount, ...items) {
-    const copy = this.slice();
+    const copy = dense(this);
     copy.splice(start, deleteCount === undefined ? copy.length : deleteCount, ...items);
     return copy;
   }
@@ -1266,9 +1381,7 @@ class Array {
     for (const item of items) {
       this.push(item);
     }
-    for (const item of rest) {
-      this.push(item);
-    }
+    appendAll(this, rest, true);
     return this.length;
   }
   with(index, value) {
@@ -1280,7 +1393,7 @@ class Array {
     if (i < 0 || i >= len) {
       throw new RangeError("Invalid index : " + index);
     }
-    const copy = this.slice();
+    const copy = dense(this);
     copy[i] = value;
     return copy;
   }

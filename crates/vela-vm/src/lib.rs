@@ -803,11 +803,11 @@ impl Vm {
         let params = frame.0 + info.locals as usize;
         let fixed = info.params as usize - usize::from(info.rest);
         for (i, &value) in values.iter().take(fixed).enumerate() {
-            self.regs[params + i] = value;
+            self.regs[params + i] = value.unhole();
         }
         if info.rest {
             let rest = values.get(fixed..).unwrap_or_default();
-            self.regs[params + fixed] = self.heap.new_array(rest.iter().copied())?;
+            self.regs[params + fixed] = self.heap.new_array(rest.iter().map(|value| value.unhole()))?;
         }
         Ok(frame)
     }

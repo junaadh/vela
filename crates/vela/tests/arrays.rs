@@ -234,7 +234,6 @@ fn cyclic_arrays_fail_to_cross() {
 
 #[test]
 fn array_errors() {
-    fails("const a = [1, , 2];", "array holes are unsupported");
     fails("[1].frobnicate();", "an array has no method 'frobnicate'");
     fails("\"abc\".frobnicate();", "\"abc\" has no method 'frobnicate'");
     fails(
@@ -244,4 +243,45 @@ fn array_errors() {
     fails("for (const x of {}) {}", "an object is not iterable");
     fails("const a = []; a[1e9] = 1;", "array too long");
     fails("const a = []; a.length = -1;", "invalid array length");
+}
+
+#[test]
+fn holes() {
+    // Expected values from Node.
+    agree(
+        r#"function run() {
+  const out = [];
+  const a = [1, , 3];
+  out.push(a.length, 1 in a, a[1], Object.keys(a).join(), JSON_s(a), a.indexOf(undefined), a.includes(undefined));
+  const b = new Array(3); out.push(b.length, 0 in b, Object.keys(b).length, b.join("-"));
+  const c = Array(2); c[4] = 5; out.push(c.length, Object.keys(c).join(), 3 in c);
+  const d = [1, 2, 3]; delete d[1]; out.push(d.length, 1 in d, d[1], d.toString());
+  const e = [1, 2]; e.length = 4; out.push(Object.keys(e).join(), e.length);
+  let calls = 0; [1, , 3].forEach(() => calls++); out.push(calls);
+  const m = [1, , 3].map((x) => x * 2); out.push(m.length, 1 in m, String(m));
+  out.push([1, , 3].filter(() => true).length, [, 1, , 2].reduce((s, x) => s + x), [1, , 3].some((x) => x === undefined), [1, , 3].every((x) => x !== undefined));
+  out.push([...[1, , 3]].length, 1 in [...[1, , 3]]);
+  const it = []; for (const x of [1, , 3]) { it.push(x); } out.push(String(it));
+  const fi = []; for (const k in [1, , 3]) { fi.push(k); } out.push(fi.join());
+  out.push([3, , 1, undefined, 2].sort().length, 4 in [3, , 1, undefined, 2].sort(), String([3, , 1, undefined, 2].sort()));
+  const r = [1, , 3].reverse(); out.push(0 in r, 1 in r, String(r));
+  const s = [1, , 3].slice(); out.push(1 in s);
+  const cc = [1, , 3].concat([4, , 6]); out.push(cc.length, 1 in cc, 4 in cc);
+  out.push([1, , [2, , 3]].flat().length, [1, , 3].flatMap((x) => [x, , x]).length);
+  out.push([, 1].findIndex((x) => x === undefined), [, 1].find(() => true), [1, , 3].lastIndexOf(undefined));
+  out.push([1, , 3].toSorted().length, 1 in [1, , 3].toReversed(), 1 in [1, , 3].with(0, 9));
+  const sh = [1, , 3]; sh.shift(); out.push(0 in sh, String(sh));
+  const un = [, 2]; un.unshift(0); out.push(1 in un, un.length);
+  const sp = [1, , 3, 4]; sp.splice(0, 1); out.push(0 in sp, sp.length);
+  const o = { ...[1, , 3] }; out.push(Object.keys(o).join());
+  const f = (a, b, c) => [a, b, c].map(String).join(); out.push(f(...[1, , 3]));
+  out.push(Object.getOwnPropertyDescriptor([1, , 3], 1) === undefined, Array.from([1, , 3]).length, 1 in Array.from([1, , 3]));
+  const fz = Object.preventExtensions([1, , 3]); try { fz[1] = 2; out.push("no"); } catch (err) { out.push(err.name); }
+  const p = [1, , 3].entries(); out.push(String([...p][1]));
+  out.push([, "a"].join(), [ , ].length, [1, 2, ,].length);
+  return out.join(" | ");
+}
+function JSON_s(a) { return a.map(String).join(); }"#,
+        "3 | false |  | 0,2 | 1,,3 | -1 | true | 3 | false | 0 | -- | 5 | 4 | false | 3 | false |  | 1,,3 | 0,1 | 4 | 2 | 3 | false | 2,,6 | 2 | 3 | false | true | 3 | true | 1,,3 | 0,2 | 5 | false | 1,2,3,, | true | false | 3,,1 | false | 6 | false | false | 3 | 4 | 0 |  | -1 | 3 | true | true | false | ,3 | false | 3 | false | 3 | 0,2 | 1,undefined,3 | true | 3 | true | TypeError | 1, | ,a | 1 | 3",
+    );
 }
