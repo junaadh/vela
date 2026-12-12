@@ -26,11 +26,12 @@ use std::sync::Arc;
 use std::task::{Context, Wake, Waker};
 use vela_vm::{Host, with_utf8};
 
-/// Named TypeScript declarations a module's types need (interfaces, from `#[derive(Js)]`),
-/// by name.
+/// Named TypeScript declarations a module's types need (interfaces, from
+/// `#[vela::object]`), by name, and the names host classes are registered under.
 #[derive(Default)]
 pub struct Declarations {
     items: BTreeMap<String, String>,
+    classes: HashMap<std::any::TypeId, String>,
 }
 
 impl Declarations {
@@ -42,6 +43,12 @@ impl Declarations {
             let text = declare(self);
             self.items.insert(name.to_string(), text);
         }
+    }
+
+    /// The name host class `T` is registered under: its `NAME`, unless
+    /// [Module::class_as] gave it another (as each instance of a generic class needs).
+    pub fn class_name<T: HostClass>(&self) -> String {
+        self.classes.get(&std::any::TypeId::of::<T>()).cloned().unwrap_or_else(|| T::NAME.to_string())
     }
 }
 
@@ -320,6 +327,25 @@ impl IntoJs for &str {
     }
     fn ts_type(_: &mut Declarations) -> String {
         "string".into()
+    }
+}
+
+/// A boxed value crosses as the value (recursive types need the box).
+impl<T: FromJs> FromJs for Box<T> {
+    fn from_js(cx: &mut Cx<'_>, value: JsValue) -> Result<Self, Throw> {
+        T::from_js(cx, value).map(Box::new)
+    }
+    fn ts_type(declarations: &mut Declarations) -> String {
+        T::ts_type(declarations)
+    }
+}
+
+impl<T: IntoJs> IntoJs for Box<T> {
+    fn into_js(self, cx: &mut Cx<'_>) -> Result<JsValue, Throw> {
+        (*self).into_js(cx)
+    }
+    fn ts_type(declarations: &mut Declarations) -> String {
+        T::ts_type(declarations)
     }
 }
 
@@ -845,6 +871,9 @@ struct Registered {
     /// promise settles with.
     params: Vec<String>,
     result: String,
+    /// What made them, run again for the declaration: a class registered after this
+    /// export may name a type it mentions (`Module::class_as`).
+    signature: fn(&mut Declarations) -> (Vec<String>, String),
     hidden: bool,
 }
 
@@ -1297,6 +1326,12 @@ impl Registry {
 
     pub fn declaration(&self, name: &str) -> Option<String> {
         let exports = self.modules.get(name)?;
+        // Types are named again now that every class has its registered name; what
+        // they declare was added when they were registered.
+        let mut scratch = Declarations {
+            items: BTreeMap::new(),
+            classes: self.declarations.classes.clone(),
+        };
         let mut output = format!("declare module {} {{\n", quote(name));
         for text in self.declarations.items.values() {
             for line in text.lines() {
@@ -1304,15 +1339,15 @@ impl Registry {
             }
         }
         for class in self.classes.get(name).into_iter().flatten() {
-            class.declare(&mut output);
+            class.declare(&mut output, &mut scratch);
         }
         for (index, (name, &id)) in exports.iter().enumerate() {
             let export = &self.exports[id as usize];
             if export.hidden {
                 continue;
             }
-            let params: Vec<String> = export
-                .params
+            let (types, result) = (export.signature)(&mut scratch);
+            let params: Vec<String> = types
                 .iter()
                 .enumerate()
                 .map(|(i, ty)| match export.names.get(i) {
@@ -1322,8 +1357,8 @@ impl Registry {
                 .collect();
             write_doc(&mut output, export.doc, "  ");
             let result = match export.call {
-                Call::Sync(_) => export.result.clone(),
-                Call::Async(_) => format!("Promise<{}>", export.result),
+                Call::Sync(_) => result,
+                Call::Async(_) => format!("Promise<{result}>"),
             };
             writeln!(output, "  function __vela_{index}({}): {result};", params.join(", ")).unwrap();
             writeln!(output, "  export {{ __vela_{index} as {} }};", quote(name)).unwrap();
@@ -1553,6 +1588,23 @@ macro_rules! host_fns {
             }
         }
 
+        impl<F, R, $($arg),*> AsyncHostFn<(WithCx, fn($($arg,)*) -> R)> for F
+        where
+            F: for<'r> Fn(&mut Cx<'_>, $($arg,)* Resolver<'r, R>) -> Result<(), Throw> + 'static,
+            R: IntoJs + Send + 'static,
+            $($arg: FromJs,)*
+        {
+            #[allow(unused_variables, non_snake_case)]
+            fn call(&self, cx: &mut Cx<'_>, args: &[JsValue], resolver: RawResolver<'_>) -> Result<(), Throw> {
+                $(let $arg = argument::<$arg>(cx, args, $index)?;)*
+                self(cx, $($arg,)* typed(resolver))
+            }
+            #[allow(unused_variables)]
+            fn signature(declarations: &mut Declarations) -> (Vec<String>, String) {
+                (vec![$($arg::ts_type(declarations)),*], R::ts_type(declarations))
+            }
+        }
+
         impl<F, R, $($arg),*> AsyncHostFn<(WithStr, fn($($arg,)*) -> R)> for F
         where
             F: for<'r> Fn(&str, $($arg,)* Resolver<'r, R>) + 'static,
@@ -1662,6 +1714,7 @@ impl Module<'_> {
             doc: export.doc,
             params,
             result,
+            signature: export.signature,
             hidden: export.hidden,
         };
         match self.names.entry(export.name) {
@@ -1723,7 +1776,7 @@ impl Member {
 
 /// A class as declared and as its module's source defines it.
 struct ClassInfo {
-    name: &'static str,
+    name: String,
     doc: &'static str,
     members: Vec<MemberInfo>,
 }
@@ -1733,26 +1786,26 @@ struct MemberInfo {
     name: &'static str,
     /// The export that does the work.
     export: String,
-    /// Names and types of the parameters, `this` left out.
-    params: Vec<(String, String)>,
-    result: String,
+    /// Names of the parameters, `this` left out.
+    params: Vec<String>,
+    /// The parameters' types and the result's (`this` first unless static).
+    signature: fn(&mut Declarations) -> (Vec<String>, String),
     asynchronous: bool,
     doc: &'static str,
 }
 
 impl ClassInfo {
-    fn declare(&self, output: &mut String) {
+    fn declare(&self, output: &mut String, declarations: &mut Declarations) {
         write_doc(output, self.doc, "  ");
         writeln!(output, "  export class {} {{", self.name).unwrap();
         for member in &self.members {
             write_doc(output, member.doc, "    ");
-            let params: Vec<String> = member.params.iter().map(|(name, ty)| format!("{name}: {ty}")).collect();
+            let (types, result) = (member.signature)(declarations);
+            let skip = usize::from(member.kind != MemberKind::Static);
+            let params: Vec<String> =
+                member.params.iter().zip(types.iter().skip(skip)).map(|(name, ty)| format!("{name}: {ty}")).collect();
             let params = params.join(", ");
-            let result = if member.asynchronous {
-                format!("Promise<{}>", member.result)
-            } else {
-                member.result.clone()
-            };
+            let result = if member.asynchronous { format!("Promise<{result}>") } else { result };
             let line = match member.kind {
                 MemberKind::Constructor => format!("constructor({params});"),
                 MemberKind::Method => format!("{}({params}): {result};", member.name),
@@ -1797,12 +1850,19 @@ impl Module<'_> {
     /// by its name, makes objects of it with `new` when it has a constructor, and gets
     /// them from functions that return a `T`.
     pub fn class<T: Methods>(&mut self) -> Result<&mut Self, RegistrationError> {
-        let name = T::NAME;
+        self.class_as::<T>(T::NAME)
+    }
+
+    /// Registers host class `T` under `name`: each instance of a generic class needs a
+    /// name of its own (`class_as::<Stack<f64>>("NumberStack")`).
+    pub fn class_as<T: Methods>(&mut self, name: &str) -> Result<&mut Self, RegistrationError> {
+        let name = name.to_string();
         if self.classes.iter().any(|class| class.name == name) {
             return Err(RegistrationError(format!("host class {name} already registered")));
         }
         let init = Export::new(format!("${name}$init"), |cx: &mut Cx<'_>, proto: Object| cx.set_class::<T>(proto));
         self.add(init.hidden())?;
+        self.declarations.classes.insert(std::any::TypeId::of::<T>(), name.clone());
         let mut members = Vec::new();
         for member in T::members() {
             let prefix = match member.kind {
@@ -1815,23 +1875,18 @@ impl Module<'_> {
             let export_name = format!("${name}${prefix}${}", member.name);
             let mut export = member.export;
             export.name = export_name.clone();
-            let (types, result) = (export.signature)(self.declarations);
+            // Run once now, for what the types declare.
+            let (types, _) = (export.signature)(self.declarations);
             let skip = usize::from(member.kind != MemberKind::Static);
-            let params = types
-                .iter()
-                .enumerate()
-                .skip(skip)
-                .map(|(i, ty)| {
-                    let name = export.names.get(i).map_or_else(|| format!("arg{i}"), |name| name.to_string());
-                    (name, ty.clone())
-                })
+            let params = (skip..types.len())
+                .map(|i| export.names.get(i).map_or_else(|| format!("arg{i}"), |name| name.to_string()))
                 .collect();
             members.push(MemberInfo {
                 kind: member.kind,
                 name: member.name,
                 export: export_name,
                 params,
-                result,
+                signature: export.signature,
                 asynchronous: matches!(export.call, Call::Async(_)),
                 doc: export.doc,
             });
@@ -1900,9 +1955,14 @@ pub mod __class {
                 Err(expected(cx, &format!("an instance of {}", T::NAME), value))
             }
         }
-        fn ts_type(_: &mut Declarations) -> String {
-            T::NAME.to_string()
+        fn ts_type(declarations: &mut Declarations) -> String {
+            declarations.class_name::<T>()
         }
+    }
+
+    /// The TypeScript name of class `T`: what it was registered as.
+    pub fn ts_name<T: HostClass>(declarations: &mut Declarations) -> String {
+        declarations.class_name::<T>()
     }
 
     /// A class's object made for a `T` a host function returns.

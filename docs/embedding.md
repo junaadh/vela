@@ -132,14 +132,36 @@ declare module "app" {
 - Field names are `static` keys (`vela::Key`). Each VM caches a key's atom and the shape and
   slot where it last found it, so reading objects of one shape is a slot read: 100k rows
   of four fields convert in about 5 ms (a deep `Value` copy takes 35).
-- Generic types are not supported yet.
+- Generic structs and enums are declared generic once (`interface Page<T>`, `type
+  Reply<T, E> = ...`) and named with their arguments where used (`Page<string>`). Their
+  type parameters must convert the same way (`T: FromJs`, `T: IntoJs`), which the
+  generated impls require. `Box<T>` crosses as `T`, for recursive types.
 
 **`#[vela::function]`** on a free function registers it, through `vela::functions![..]`,
 under its name camelCased (`#[vela::function(name = "...")]` sets it), declared with its
 parameters' names and its doc comment; errors name the parameter (`The "secondPrice"
 argument must be ...`). A `&mut Cx` parameter is the context; an `async fn`, or a last
-`Resolver<R>`, makes it async. Next to the function it makes a hidden module of the same name, which holds the
-registration (functions and modules do not share a namespace).
+`Resolver<R>`, makes it async. Parameters take the forms methods do (below): `&str`,
+`&[u8]` or `&mut [f32]` over a typed array, other `&[T]` over an array, and `&Class` or
+`&mut Class` borrowing a class object for the call. Next to the function it makes a
+hidden module of the same name, which holds the registration (functions and modules do
+not share a namespace).
+
+**Typed array slices.** A `&[T]` or `&mut [T]` of `u8`, `i8`, `u16`, `i16`, `u32`,
+`i32`, `f32` or `f64` takes a typed array of that kind (`&mut [f32]` is a
+`Float32Array`), seen as the slice of its elements:
+
+```rust
+/// Scales samples in place.
+#[vela::function]
+fn normalize(samples: &mut [f32]) { /* ... */ }
+```
+
+The slice borrows the elements where they are when it can: when the function takes no
+`&mut Cx` and is not async, and has either any number of `&[T]` or one `&mut [T]` and no
+other slice. Otherwise the elements are copied in and a `&mut` slice is copied back after
+the call: what JavaScript sees is the same, only slower. An async function gets copies
+and cannot take `&mut [T]`.
 
 ## Rust values as JavaScript objects: `#[vela::class]`
 
@@ -184,9 +206,9 @@ class Fancy extends Counter {}   // subclasses, instanceof and prototypes work a
 - A class without a constructor cannot be made with `new` (`TypeError: Illegal
   constructor`). Its objects come from host functions returning `T` (any function whose
   result is the class).
-- Parameters convert as for host functions. `&str` and `&[T]` work as such, and
-  `&Other` or `&mut Other` takes an object of another (or the same) class, borrowed for the
-  call. A method called on something else throws `TypeError: Illegal invocation`, and
+- Parameters convert as for host functions. `&str` and `&[T]` work as such (a slice of
+  numbers is a typed array, above), and `&Other` or `&mut Other` takes an object of
+  another (or the same) class, borrowed for the call. A method called on something else throws `TypeError: Illegal invocation`, and
   passing the object a method is already using (`c.absorb(c)`) throws instead of
   aliasing.
 - The declaration has `export class Counter { constructor(start: number); ... }` with the
@@ -195,8 +217,19 @@ class Fancy extends Counter {}   // subclasses, instanceof and prototypes work a
   like any module, so classes are real classes; each member calls a host export, which
   takes the value out of the object for the call and puts it back after. A method call
   costs about 40 ns (a plain JavaScript method about 18); making an object about 100 ns.
-- Not yet: async methods, generic classes, and `&Class` parameters in
-  `#[vela::function]`s.
+- **Async methods.** An `async fn` method returns a promise. It takes `&self`, and the
+  class must be `Clone`: the value is cloned into the future, because the object may be
+  used again (or collected) before the future ends. Shared state belongs behind an
+  `Rc` (a client's connection pool, say), so clones see the same state, and concurrent
+  calls work. `&mut self` is a compile error, as are async constructors and accessors,
+  and `&mut Cx`, `&Class` and `&mut [T]` parameters, which a future cannot hold. A
+  method taking a last `Resolver<R>` is async too, and borrows `self` only for the call.
+  A static `async fn` needs nothing more.
+- **Generic classes.** `#[vela::class] struct Stack<T>` with `#[vela::methods] impl<T:
+  FromJs + IntoJs + Clone> Stack<T>`: each instance is a class of its own, registered
+  under its own name, `module.class_as::<Stack<f64>>("NumberStack")`. Functions that
+  return a `Stack<f64>` are declared as returning `NumberStack`, whatever the order of
+  registration.
 
 ## Keeping values: `Persistent`
 
