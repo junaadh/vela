@@ -76,16 +76,11 @@ fn parameter_properties() {
 }
 
 #[test]
-fn enum_errors() {
-    fails(
-        "function f() { return 1; } enum E { A = f() }",
-        "enum members must be constant expressions",
+fn computed_enum_members_and_namespaces() {
+    agree(
+        "function f() { return 10; } enum E { A = f(), B = 2, C } namespace Geometry {   export const unit = 1;   export function double(x: number) { return x * 2 * unit; }   export namespace Inner { export const deep = \"d\"; } } namespace Geometry { export const extra = Geometry.double(3); } const enum Small { X = 3 } function run() { return [E.A, E.B, E.C, E[2], Geometry.double(4), Geometry.Inner.deep, Geometry.extra, Small.X, typeof Geometry].join(\" | \"); }",
+        "10 | 2 | 3 | B | 8 | d | 6 | 3 | object",
     );
-    fails(
-        "enum E { A = \"a\", B }",
-        "this enum member needs an initializer",
-    );
-    fails("export enum E { A }", "exported enums are unsupported");
 }
 
 #[test]

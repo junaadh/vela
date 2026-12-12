@@ -15,9 +15,8 @@
 //! Array patterns read elements by index, as `for...of` does: for strings that gives
 //! code units, not code points. A rest element copies the value into an array first.
 //!
-//! `for (k in o)` becomes `for (k of %for_in_keys(o))`. TypeScript `enum`s are rewritten
-//! here too: `enum E { A, B = 5 }` becomes
-//! `const E = { A: 0, "0": "A", B: 5, "5": "B" }`, its members evaluated at compile time.
+//! `for (k in o)` becomes `for (k of %for_in_keys(o))`. (TypeScript's own syntax, enums
+//! and namespaces included, is already gone: see `typescript.rs`.)
 
 use swc_common::{DUMMY_SP, Span, Spanned, SyntaxContext};
 use swc_ecma_ast as ast;
@@ -321,39 +320,6 @@ impl VisitMut for Desugar {
             });
         }
         statement.visit_mut_children_with(self);
-        if let ast::Stmt::Decl(ast::Decl::TsEnum(declaration)) = statement {
-            *statement = if declaration.declare {
-                ast::Stmt::Empty(ast::EmptyStmt {
-                    span: declaration.span,
-                })
-            } else {
-                match enum_object(declaration) {
-                    Ok(object) => declaration_with_span(
-                        ast::VarDeclKind::Const,
-                        vec![declarator(
-                            ast::Pat::Ident(declaration.id.clone().into()),
-                            Some(Box::new(object)),
-                            declaration.span,
-                        )],
-                        declaration.span,
-                    ),
-                    Err((span, message)) => {
-                        self.fail(span, message);
-                        return;
-                    }
-                }
-            };
-        }
-    }
-
-    fn visit_mut_module_decl(&mut self, declaration: &mut ast::ModuleDecl) {
-        if let ast::ModuleDecl::ExportDecl(export) = declaration
-            && let ast::Decl::TsEnum(enumeration) = &export.decl
-        {
-            self.fail(enumeration.span, "exported enums are unsupported");
-            return;
-        }
-        declaration.visit_mut_children_with(self);
     }
 
     fn visit_mut_function(&mut self, function: &mut ast::Function) {
@@ -684,154 +650,6 @@ impl Visit for ArgumentsFinder {
     fn visit_constructor(&mut self, _: &ast::Constructor) {}
 }
 
-/// A member's value, known at compile time.
-#[derive(Clone)]
-enum Constant {
-    Number(f64),
-    String(String),
-}
-
-/// The object an `enum` stands for: each member by name and, for numeric members, each
-/// name by value (the reverse mapping).
-fn enum_object(declaration: &ast::TsEnumDecl) -> Result<ast::Expr, (Span, &'static str)> {
-    let mut known: Vec<(String, Constant)> = Vec::new();
-    let mut props = Vec::new();
-    let mut next = Some(0.0);
-    for member in &declaration.members {
-        let name = match &member.id {
-            ast::TsEnumMemberId::Ident(name) => name.sym.to_string(),
-            ast::TsEnumMemberId::Str(name) => name.value.to_string_lossy().into_owned(),
-        };
-        let value = match &member.init {
-            Some(init) => constant(init, &declaration.id.sym, &known)
-                .ok_or((init.span(), "enum members must be constant expressions"))?,
-            None => Constant::Number(
-                next.ok_or((member.span, "this enum member needs an initializer"))?,
-            ),
-        };
-        next = match value {
-            Constant::Number(value) => Some(value + 1.0),
-            Constant::String(_) => None,
-        };
-        props.push(property(&name, constant_expr(&value)));
-        if let Constant::Number(value) = value {
-            props.push(property(&number_key(value), string(&name)));
-        }
-        known.push((name, value));
-    }
-    Ok(ast::Expr::Object(ast::ObjectLit {
-        span: declaration.span,
-        props,
-    }))
-}
-
-/// `expr` evaluated at compile time: literals, earlier members (`A` or `E.A`), and
-/// arithmetic, bitwise and `+` operators on them, as TypeScript allows.
-fn constant(expr: &ast::Expr, enumeration: &str, known: &[(String, Constant)]) -> Option<Constant> {
-    let lookup = |name: &str| {
-        known
-            .iter()
-            .rev()
-            .find(|(member, _)| member == name)
-            .map(|(_, value)| value.clone())
-    };
-    let number = |value: &ast::Expr| match constant(value, enumeration, known)? {
-        Constant::Number(value) => Some(value),
-        Constant::String(_) => None,
-    };
-    let int32 = |value: f64| -> i32 {
-        if value.is_finite() {
-            value.trunc().rem_euclid(4294967296.0) as u32 as i32
-        } else {
-            0
-        }
-    };
-    Some(match expr {
-        ast::Expr::Lit(ast::Lit::Num(value)) => Constant::Number(value.value),
-        ast::Expr::Lit(ast::Lit::Str(value)) => {
-            Constant::String(value.value.to_string_lossy().into_owned())
-        }
-        ast::Expr::Tpl(template) if template.exprs.is_empty() => Constant::String(
-            template.quasis.iter().map(|quasi| quasi.raw.to_string()).collect(),
-        ),
-        ast::Expr::Paren(inner) => constant(&inner.expr, enumeration, known)?,
-        ast::Expr::Ident(name) => lookup(&name.sym)?,
-        ast::Expr::Member(member) => match (&*member.obj, &member.prop) {
-            (ast::Expr::Ident(object), ast::MemberProp::Ident(name)) if object.sym == enumeration => {
-                lookup(&name.sym)?
-            }
-            _ => return None,
-        },
-        ast::Expr::Unary(unary) => {
-            let value = number(&unary.arg)?;
-            Constant::Number(match unary.op {
-                ast::UnaryOp::Minus => -value,
-                ast::UnaryOp::Plus => value,
-                ast::UnaryOp::Tilde => f64::from(!int32(value)),
-                _ => return None,
-            })
-        }
-        ast::Expr::Bin(binary) if binary.op == ast::BinaryOp::Add => {
-            match (
-                constant(&binary.left, enumeration, known)?,
-                constant(&binary.right, enumeration, known)?,
-            ) {
-                (Constant::Number(a), Constant::Number(b)) => Constant::Number(a + b),
-                (Constant::String(a), Constant::String(b)) => Constant::String(a + &b),
-                // Mixed: TypeScript computes these, but formatting a number as JavaScript
-                // does is not worth it here.
-                _ => return None,
-            }
-        }
-        ast::Expr::Bin(binary) => {
-            let (a, b) = (number(&binary.left)?, number(&binary.right)?);
-            let shift = (int32(b) as u32) & 31;
-            Constant::Number(match binary.op {
-                ast::BinaryOp::Sub => a - b,
-                ast::BinaryOp::Mul => a * b,
-                ast::BinaryOp::Div => a / b,
-                ast::BinaryOp::Mod => a % b,
-                ast::BinaryOp::Exp => a.powf(b),
-                ast::BinaryOp::BitOr => f64::from(int32(a) | int32(b)),
-                ast::BinaryOp::BitAnd => f64::from(int32(a) & int32(b)),
-                ast::BinaryOp::BitXor => f64::from(int32(a) ^ int32(b)),
-                ast::BinaryOp::LShift => f64::from(int32(a).wrapping_shl(shift)),
-                ast::BinaryOp::RShift => f64::from(int32(a) >> shift),
-                ast::BinaryOp::ZeroFillRShift => f64::from((int32(a) as u32) >> shift),
-                _ => return None,
-            })
-        }
-        _ => return None,
-    })
-}
-
-fn constant_expr(value: &Constant) -> Box<ast::Expr> {
-    match value {
-        Constant::Number(value) => number(*value),
-        Constant::String(value) => string(value),
-    }
-}
-
-fn string(value: &str) -> Box<ast::Expr> {
-    Box::new(ast::Expr::Lit(ast::Lit::Str(ast::Str {
-        span: DUMMY_SP,
-        value: value.into(),
-        raw: None,
-    })))
-}
-
-/// `"key": value` in an object literal.
-fn property(key: &str, value: Box<ast::Expr>) -> ast::PropOrSpread {
-    ast::PropOrSpread::Prop(Box::new(ast::Prop::KeyValue(ast::KeyValueProp {
-        key: ast::PropName::Str(ast::Str {
-            span: DUMMY_SP,
-            value: key.into(),
-            raw: None,
-        }),
-        value,
-    })))
-}
-
 fn number_key(value: f64) -> String {
     if value.fract() == 0.0 && value.abs() < 1e21 {
         format!("{value:.0}")
@@ -879,16 +697,8 @@ fn declarator(name: ast::Pat, init: Option<Box<ast::Expr>>, span: Span) -> ast::
 }
 
 fn declaration(kind: ast::VarDeclKind, decls: Vec<ast::VarDeclarator>) -> ast::Stmt {
-    declaration_with_span(kind, decls, DUMMY_SP)
-}
-
-fn declaration_with_span(
-    kind: ast::VarDeclKind,
-    decls: Vec<ast::VarDeclarator>,
-    span: Span,
-) -> ast::Stmt {
     ast::Stmt::Decl(ast::Decl::Var(Box::new(ast::VarDecl {
-        span,
+        span: DUMMY_SP,
         ctxt: SyntaxContext::empty(),
         kind,
         declare: false,

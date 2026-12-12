@@ -11,6 +11,7 @@ use swc_ecma_parser::{Syntax, parse_file_as_module};
 
 mod desugar;
 pub mod lint;
+mod typescript;
 use vela_ir::*;
 
 pub use lint::{Diagnostic, Level, LintConfig};
@@ -120,9 +121,12 @@ impl Source {
         if let Some(error) = errors.first() {
             return Err(source.error(Some(error.span()), error.kind().msg()));
         }
-        let mut module = parsed;
-        if lint {
-            source.lints = Some(swc_common::GLOBALS.set(&Default::default(), || {
+        let (module, lints) = swc_common::GLOBALS.set(&Default::default(), || {
+            use swc_ecma_visit::VisitMutWith;
+            let mut module = parsed;
+            let marks = (swc_common::Mark::new(), swc_common::Mark::new());
+            module.visit_mut_with(&mut swc_ecma_transforms_base::resolver(marks.0, marks.1, typescript));
+            let lints = lint.then(|| {
                 lint::check(
                     &mut module,
                     &comments,
@@ -131,9 +135,15 @@ impl Source {
                     typescript,
                     prelude_global_names(),
                     &source.map,
+                    marks,
                 )
-            }));
-        }
+            });
+            if typescript {
+                module = typescript::lower(module, marks);
+            }
+            (module, lints)
+        });
+        source.lints = lints;
         let mut body = module.body;
         desugar::patterns(&mut body).map_err(|(span, message)| source.error(Some(span), message))?;
         source.body = body;
@@ -952,9 +962,6 @@ struct Builder<'a> {
     /// In a class constructor: the instance fields, initialized at entry, or after each
     /// `super()` in a derived class.
     class_fields: Vec<ast::ClassProp>,
-    /// The constructor's parameter properties (`constructor(public x)`), assigned to
-    /// `this` after the fields.
-    param_props: Vec<String>,
     /// The last parameter is `...rest`.
     rest: bool,
 }
@@ -1152,7 +1159,6 @@ impl<'a> Builder<'a> {
             local_names: Vec::new(),
             function_scope: 0,
             class_fields: Vec::new(),
-            param_props: Vec::new(),
             rest: false,
         }
     }
@@ -1689,7 +1695,10 @@ impl<'a> Builder<'a> {
         let mut detached = false;
         for statement in statements {
             self.live.clear();
-            if self.scopes.len() == 1 {
+            // Empty statements and declarations keep the value before them, as in
+            // JavaScript's completion values (`1; var x;` completes with 1).
+            let declaration = matches!(statement, ast::Stmt::Empty(_) | ast::Stmt::Decl(_));
+            if self.scopes.len() == 1 && !declaration {
                 self.completion = None;
             }
             if !self.reachable {
@@ -3010,16 +3019,8 @@ impl<'a> Builder<'a> {
         self.init_fields(&fields)
     }
 
-    /// `this.name = value` for each instance field, in order, then for each parameter
-    /// property: the order TypeScript's define semantics (ES2022 targets) give, with the
-    /// parameter properties declared (as `undefined`) before the fields.
+    /// `this.name = value` for each instance field, in order.
     fn init_fields(&mut self, fields: &[ast::ClassProp]) -> Result<()> {
-        // Declared first, as fields would be, so they come first in key order.
-        for name in self.param_props.clone() {
-            let undefined = self.emit(Op::Undefined);
-            let this = self.this_value();
-            self.define(this, Key::Name(name.encode_utf16().collect()), undefined);
-        }
         for field in fields {
             let key = self.key(&field.key)?;
             let value = match &field.value {
@@ -3028,12 +3029,6 @@ impl<'a> Builder<'a> {
             };
             let this = self.this_value();
             self.define(this, key, value);
-        }
-        for name in self.param_props.clone() {
-            let (op, ty) = self.read(&ast::Ident::new_no_ctxt(name.as_str().into(), swc_common::DUMMY_SP))?;
-            let value = self.value(op, ty);
-            let this = self.this_value();
-            self.define(this, Key::Name(name.encode_utf16().collect()), value.reg);
         }
         Ok(())
     }
@@ -3196,30 +3191,16 @@ impl<'a> Builder<'a> {
             .body
             .as_ref()
             .ok_or_else(|| self.error(ctor, "constructor requires a body"))?;
-        // `constructor(public x)` is `constructor(x)` plus `this.x = x`.
-        let mut owned = Vec::new();
-        let mut props = Vec::new();
+        // Parameter properties are gone: the TypeScript pass made them `this.x = x`.
+        let mut params = Vec::new();
         for param in &ctor.params {
             match param {
-                ast::ParamOrTsParamProp::Param(param) => owned.push(param.pat.clone()),
+                ast::ParamOrTsParamProp::Param(param) => params.push(&param.pat),
                 ast::ParamOrTsParamProp::TsParamProp(param) => {
-                    let (pattern, name) = match &param.param {
-                        ast::TsParamPropParam::Ident(binding) => {
-                            (ast::Pat::Ident(binding.clone()), &binding.id.sym)
-                        }
-                        ast::TsParamPropParam::Assign(assign) => {
-                            let ast::Pat::Ident(binding) = &*assign.left else {
-                                return Err(self.error(param, "a parameter property must be a name"));
-                            };
-                            (ast::Pat::Assign(assign.clone()), &binding.id.sym)
-                        }
-                    };
-                    owned.push(pattern);
-                    props.push(name.to_string());
+                    return Err(self.error(param, "parameter properties are only allowed in TypeScript"));
                 }
             }
         }
-        let params: Vec<&ast::Pat> = owned.iter().collect();
         let mentions = Mentions::of(|names| {
             names.class_fields(fields)?;
             names.closure(|names| {
@@ -3228,10 +3209,9 @@ impl<'a> Builder<'a> {
                 names.stmts(&body.stmts)
             })
         });
-        let assigned = !derived && props.is_empty() && assigned_first(fields, &body.stmts);
+        let assigned = !derived && assigned_first(fields, &body.stmts);
         self.closure(&params, mentions, true, &|child| {
             child.class_fields = fields.to_vec();
-            child.param_props = props.clone();
             if !derived && !assigned {
                 child.init_fields(fields)?;
             }

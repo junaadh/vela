@@ -24,7 +24,6 @@ use swc_common::comments::SingleThreadedComments;
 use swc_common::errors::{DiagnosticBuilder, Emitter, HANDLER, Handler};
 use swc_common::{BytePos, Mark, SourceMap, Span, Spanned, SyntaxContext};
 use swc_ecma_ast as ast;
-use swc_ecma_visit::VisitMutWith;
 use swc_ecma_visit::{Visit, VisitWith};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -537,9 +536,9 @@ impl Lines {
 }
 
 /// Checks a parsed module. `start` is where the file starts in the spans' positions.
-/// Checks a parsed module. Call inside `swc_common::GLOBALS.set`: swc's resolver marks
-/// `module`'s identifiers with their scopes (which lowering ignores), and swc's rules
-/// run on it.
+/// Checks a parsed module, which swc's resolver has marked with `unresolved_mark` and
+/// `top_level_mark`. Call inside `swc_common::GLOBALS.set`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn check(
     module: &mut ast::Module,
     comments: &SingleThreadedComments,
@@ -548,13 +547,8 @@ pub(crate) fn check(
     typescript: bool,
     globals: &HashSet<String>,
     map: &Arc<SourceMap>,
+    (unresolved_mark, top_level_mark): (Mark, Mark),
 ) -> FileLints {
-    let (unresolved_mark, top_level_mark) = (Mark::new(), Mark::new());
-    module.visit_mut_with(&mut swc_ecma_transforms_base::resolver(
-        unresolved_mark,
-        top_level_mark,
-        typescript,
-    ));
     let unresolved = SyntaxContext::empty().apply_mark(unresolved_mark);
     let top_level = SyntaxContext::empty().apply_mark(top_level_mark);
     let body = &module.body;
@@ -1928,7 +1922,24 @@ impl Visit for Checker<'_> {
     fn visit_ts_interface_decl(&mut self, _: &ast::TsInterfaceDecl) {}
     fn visit_ts_type_alias_decl(&mut self, _: &ast::TsTypeAliasDecl) {}
     fn visit_ts_module_decl(&mut self, _: &ast::TsModuleDecl) {}
-    fn visit_ts_enum_decl(&mut self, _: &ast::TsEnumDecl) {}
+    /// Member initializers read the names around them; members name each other too.
+    fn visit_ts_enum_decl(&mut self, declaration: &ast::TsEnumDecl) {
+        if declaration.declare {
+            return;
+        }
+        self.push();
+        for member in &declaration.members {
+            if let ast::TsEnumMemberId::Ident(name) = &member.id {
+                self.declare(name, Kind::InnerName, BytePos(0));
+            }
+        }
+        for member in &declaration.members {
+            if let Some(init) = &member.init {
+                init.visit_with(self);
+            }
+        }
+        self.scopes.pop();
+    }
     fn visit_decorator(&mut self, _: &ast::Decorator) {}
 
     fn visit_block_stmt(&mut self, block: &ast::BlockStmt) {

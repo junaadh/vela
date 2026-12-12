@@ -127,8 +127,9 @@ collection at every safe point, on both interpreters (`cargo test` and
 | Feature | Status | Notes |
 |---|---|---|
 | `number`, `string`, `boolean` annotations | yes | Used as guarded evidence for typed code, never trusted. |
-| Other annotations, interfaces, type aliases, `import type` | yes | Ignored. |
+| Other annotations, interfaces, type aliases, `import type` | yes | Removed by swc's TypeScript transform before compiling; the `number`, `string` and `boolean` annotations on bindings are kept as evidence for typed code. |
 | `as`, non-null `!` | yes | Ignored. |
-| `enum` | yes | Numeric (auto-incremented) and string members, `const enum` (not inlined), with initializers TypeScript can compute: literals, earlier members (`A`, `E.A`), arithmetic and bitwise operators, `+` on two numbers or two strings. An enum is a `const` object with the reverse mapping for numeric members (`E[0] === "A"`); its integer-like keys keep insertion order, unlike JavaScript. `declare enum` is dropped. Not exportable, and no declaration merging. Added 2026-12-12. |
-| Parameter properties | yes | `constructor(public x: number, private y = 2)`: `this.x = x` after the instance fields are initialized, as TypeScript's define semantics (ES2022 targets) and Node's type stripping do, with the properties declared before the fields in key order. `readonly` is not enforced. Added 2026-12-12. |
-| `namespace`, decorators | no | |
+| `enum` | yes | Compiled by swc's TypeScript transform, as Node's type stripping does: numeric (auto-incremented), string and computed members, `const enum`, exported enums, declaration merging, the reverse mapping for numeric members (`E[0] === "A"`). Integer-like keys keep insertion order (JavaScript sorts them first). Added 2026-12-12; through swc 2026-12-12. |
+| Parameter properties | yes | `constructor(public x: number, private y = 2)`, by swc's TypeScript transform with define semantics (as Node): `this.x = x` runs after the instance fields are initialized. `readonly` is not enforced (it is a type). Added 2026-12-12; through swc 2026-12-12. |
+| `namespace` | yes | By swc's TypeScript transform: nested and merged namespaces, exported members as properties. Added 2026-12-12. |
+| Decorators | no | |

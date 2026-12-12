@@ -16,4 +16,5 @@ swc_ecma_visit = "31"
 serde_json = "1"
 swc_ecma_lints = { version = "39", features = ["non_critical_lints"] }
 swc_ecma_transforms_base = "52"
+swc_ecma_transforms_typescript = "58"
 swc_ecma_parser = { version = "48.1", default-features = false, features = ["typescript", "stacker"] }
