@@ -29,7 +29,7 @@ pub(crate) const NATIVES: &[&str] = &[
     // Property attributes
     "defineProperty", "propertyFlags", "ownNames", "restrict", "restricted",
     "defineAccessor", "accessorPair", "superGet", "classParent",
-    "prototypeOf", "setPrototype", "createObject",
+    "prototypeOf", "setPrototype", "createObject", "setIntrinsic",
 ];
 
 /// The index of native `name`.
@@ -295,6 +295,11 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
             Ok(arg(0))
         }
         "prototypeOf" => heap.prototype_of(pool, arg(0)),
+        // `setIntrinsic(index, value)`: a prototype the prelude registers early.
+        "setIntrinsic" => {
+            heap.set_intrinsic(arg(0).as_num().unwrap_or(-1.0) as usize, arg(1));
+            Ok(Val::UNDEFINED)
+        }
         "setPrototype" => {
             heap.set_prototype(pool, arg(0), arg(1))?;
             Ok(arg(0))

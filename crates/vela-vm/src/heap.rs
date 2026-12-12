@@ -255,7 +255,9 @@ pub(crate) const OBJECT_OPERATOR: usize = 7;
 pub(crate) const CONSTRUCT: usize = 8;
 /// `Function.prototype`: what every function's property object inherits from.
 pub(crate) const FUNCTION_PROTO: usize = 9;
-const INTRINSICS: usize = 10;
+/// `Object.prototype`: what `{}` inherits from.
+pub(crate) const OBJECT_PROTO: usize = 10;
+const INTRINSICS: usize = 11;
 
 /// No object, where an object index is optional.
 pub(crate) const NO_OBJECT: u32 = u32::MAX;
@@ -444,6 +446,9 @@ pub(crate) struct Heap {
     /// An attribute changed in a way the inline caches may not see (an accessor
     /// defined, a property made read-only): the VM empties them.
     pub(crate) caches_stale: bool,
+    /// The empty structure of `{}`: inheriting from `Object.prototype` once the prelude
+    /// registered it, `ROOT` before.
+    object_root: u32,
     /// The property objects of functions without a closure record, by function id.
     fn_objects: Vec<u32>,
     /// The built-in classes callable without `new`, by object index. The prelude's
@@ -480,6 +485,7 @@ impl Heap {
         self.intrinsics = [Val::UNDEFINED; INTRINSICS];
         self.class_calls.clear();
         self.fn_objects.clear();
+        self.object_root = ROOT;
         self.units.clear();
         self.blocks.clear();
         self.cells.clear();
@@ -854,7 +860,7 @@ impl Heap {
     pub(crate) fn new_object(&mut self, capacity: usize) -> Result<Val, RunError> {
         let (start, capacity) = self.slots.alloc(capacity)?;
         let index = self.objects.alloc(ObjectRec {
-            shape: ROOT,
+            shape: self.object_root,
             start,
             capacity,
             call: Val::UNDEFINED,
@@ -864,11 +870,25 @@ impl Heap {
         Ok(Val::object(index))
     }
 
+    /// Registers intrinsic `which` ahead of the prelude's `__vela_intrinsics`: the
+    /// prototypes every object made after it must inherit from.
+    pub(crate) fn set_intrinsic(&mut self, which: usize, value: Val) {
+        let Some(slot) = self.intrinsics.get_mut(which) else {
+            return;
+        };
+        *slot = value;
+        if which == OBJECT_PROTO
+            && let V::Object(proto) = value.unpack()
+        {
+            self.object_root = self.shapes.root(proto);
+        }
+    }
+
     /// `new_object(0)` without growing anything (for the threaded fast path).
     #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
     #[inline(always)]
     pub(crate) fn try_new_object(&mut self) -> Option<Val> {
-        self.try_new_object_with(ROOT, 0)
+        self.try_new_object_with(self.object_root, 0)
     }
 
     /// An empty object with structure `shape` and room for `capacity` properties,

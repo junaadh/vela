@@ -232,3 +232,13 @@ fn accessors_added_later_and_throwing() {
         "set 1 | 0 | proto | TypeError | RangeError:from getter",
     );
 }
+
+/// `Object.prototype`: what every object inherits (`hasOwnProperty`, `isPrototypeOf`,
+/// `propertyIsEnumerable`, `toString` with its tags, `valueOf`), `instanceof Object`.
+#[test]
+fn object_prototype() {
+    agree(
+        "class P { constructor() { this.a = 1; } } function F() {} function run() { const out = []; const o = { x: 1 }; out.push(o.hasOwnProperty(\"x\"), o.hasOwnProperty(\"toString\"), \"toString\" in o, o.toString(), String(o), \"\" + o, `${o}`); out.push(new P() instanceof Object, [] instanceof Object, F instanceof Object, Object.prototype.isPrototypeOf(new P()), P.prototype.isPrototypeOf(new P())); out.push(Object.prototype.toString.call([1]), Object.prototype.toString.call(null), Object.prototype.toString.call(\"s\"), Object.prototype.toString.call(F), Object.prototype.toString.call(new RangeError(\"x\")), Object.prototype.toString.call(new P())); out.push(o.propertyIsEnumerable(\"x\"), [1].propertyIsEnumerable(0), o.valueOf() === o, \"abc\".hasOwnProperty(\"1\"), [5].hasOwnProperty(\"length\")); out.push(Object.getPrototypeOf({}) === Object.prototype, Object.getPrototypeOf(Object.prototype), Object.getPrototypeOf(F) === Function.prototype, Object.getPrototypeOf(Function.prototype) === Object.prototype); const keys = []; for (const k in { a: 1 }) { keys.push(k); } out.push(keys.join()); out.push(Object.keys(Object.prototype).length, typeof Object.prototype.hasOwnProperty, new P().constructor === P, ({}).constructor === Object); const bare = Object.create(null); out.push(\"toString\" in bare); return out.join(\" | \"); }",
+        "true | false | true | [object Object] | [object Object] | [object Object] | [object Object] | true | true | true | true | true | [object Array] | [object Null] | [object String] | [object Function] | [object Error] | [object Object] | true | true | true | true | true | true |  | true | true | a | 0 | function | true | true | false",
+    );
+}
