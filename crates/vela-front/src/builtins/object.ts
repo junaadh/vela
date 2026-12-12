@@ -168,6 +168,10 @@ class Object {
     if (flags < 0) {
       return undefined;
     }
+    // A module namespace object's export: JavaScript's data property, read live.
+    if ((flags & 16) !== 0) {
+      return { value: (target as Properties)[key], writable: true, enumerable: true, configurable: false };
+    }
     if ((flags & 8) !== 0) {
       const pair = __vela_native("accessorPair", target, key);
       return { get: pair[0], set: pair[1], enumerable: (flags & 2) !== 0, configurable: (flags & 4) !== 0 };

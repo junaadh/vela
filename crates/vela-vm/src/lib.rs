@@ -849,6 +849,9 @@ impl Vm {
         if let Some(call) = self.accessor_call(&error) {
             return self.resume_accessor(program, call, limits);
         }
+        if matches!(&error, RunError::InvalidOperation(message) if *message == heap::SPREAD_GETTERS) {
+            return self.spread_with_getters(program, limits);
+        }
         self.operator_result = None;
         self.getter_result = None;
         self.heap.pending = None;
@@ -984,6 +987,54 @@ impl Vm {
         // `catch` gives (pc, base, top); `enter_spread` gives (base, top, pc).
         let (base, top, pc) =
             self.enter_spread(program, call.function, call.this, args, program.empty_args, base, top, ret, dst, limits)?;
+        Ok((pc, base, top))
+    }
+
+    /// When object spread or rest (the `CopyProps` at `fault_pc`) met a getter: calls the
+    /// prelude's `copyDataProperties(target, source, excluded)` instead, whose result
+    /// (`target`) lands where the instruction's would. Getters run in key order, as in
+    /// JavaScript.
+    #[cold]
+    #[inline(never)]
+    fn spread_with_getters(&mut self, program: &Program, limits: &Limits) -> Result<(usize, usize, usize), RunError> {
+        let here = self.fault_pc;
+        let Some(&Insn::CopyProps { dst, args }) = program.code.get(here) else {
+            return Err(RunError::InvalidOperation(heap::SPREAD_GETTERS));
+        };
+        let base = self.frames.last().map_or(0, |frame| frame.top as usize);
+        let func = program.debug.starts.partition_point(|&start| start as usize <= here);
+        let frame = func
+            .checked_sub(1)
+            .and_then(|func| program.funcs.get(func))
+            .map_or(0, |info| info.frame as usize);
+        let top = base + frame;
+        let ops = &program.operands;
+        let at = args as usize;
+        let reg = |slot: u32| self.regs.get(base + slot as usize).copied().unwrap_or(Val::UNDEFINED);
+        let (target, src) = (reg(ops[at]), reg(ops[at + 1]));
+        let pool = program.pool();
+        let excluded: Vec<u32> = ops[at + 3..at + 3 + ops[at + 2] as usize].to_vec();
+        let mut names = Vec::with_capacity(excluded.len());
+        for atom in excluded {
+            let name = self.heap.atoms.name(pool, atom).to_vec();
+            names.push(self.heap.alloc_str(&name)?);
+        }
+        let excluded = self.heap.new_array(names.into_iter())?;
+        let helper = self.heap.intrinsics[heap::COPY_PROPERTIES];
+        let args = [target, src, excluded];
+        // `catch` gives (pc, base, top); `enter_spread` gives (base, top, pc).
+        let (base, top, pc) = self.enter_spread(
+            program,
+            helper,
+            Val::UNDEFINED,
+            &args,
+            program.empty_args,
+            base,
+            top,
+            here + 1,
+            u32::from(dst),
+            limits,
+        )?;
         Ok((pc, base, top))
     }
 

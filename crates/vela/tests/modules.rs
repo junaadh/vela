@@ -47,6 +47,16 @@ fn es_module_semantics_match_node() {
 }
 
 #[test]
+fn namespace_objects_and_spread_over_getters_match_node() {
+    // Exports read as writable, non-configurable data properties; `[object Module]`;
+    // spread and rest over a namespace or any object with getters call them in order.
+    agree(
+        "namespace/main.mjs",
+        "value=1,writable=true,enumerable=true,configurable=false | [object Module] | Module | 1 | Module | false | false | false | bump,count,name | 1 | 2 | function | 2 | bump,name | value=2,writable=true,enumerable=true,configurable=true | a,b,c,z | 1 | 1 | false | false | true",
+    );
+}
+
+#[test]
 fn typescript_imports_javascript_and_declarations() {
     // `./math.js` with `math.d.ts`, `./util.js` meaning `util.ts`, `./util`, a directory
     // index, a types-only module, `.mts` and `.mjs`. A call with other types than the

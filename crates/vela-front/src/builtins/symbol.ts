@@ -52,3 +52,5 @@ __vela_native("setIntrinsic", 11, Symbol.prototype);
 // The well-known symbols the library uses.
 __vela_native("defineProperty", Symbol, "iterator", newSymbol("Symbol.iterator"), 0);
 __vela_native("defineProperty", Symbol, "toStringTag", newSymbol("Symbol.toStringTag"), 0);
+// The VM tags module namespace objects with it.
+__vela_native("setIntrinsic", 13, Symbol.toStringTag);

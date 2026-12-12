@@ -261,7 +261,12 @@ pub(crate) const FUNCTION_PROTO: usize = 9;
 pub(crate) const OBJECT_PROTO: usize = 10;
 /// `Symbol.prototype`, what a symbol's methods come from.
 pub(crate) const SYMBOL_PROTO: usize = 11;
-const INTRINSICS: usize = 12;
+/// The prelude's `copyDataProperties(target, source, excluded)`: object spread and rest
+/// over a source with getters (see `SPREAD_GETTERS`).
+pub(crate) const COPY_PROPERTIES: usize = 12;
+/// `Symbol.toStringTag`.
+pub(crate) const TO_STRING_TAG: usize = 13;
+const INTRINSICS: usize = 14;
 
 /// No object, where an object index is optional.
 pub(crate) const NO_OBJECT: u32 = u32::MAX;
@@ -332,6 +337,10 @@ pub(crate) const COLLECTION: u8 = 16;
 const INTEGRITY: u8 = NOT_EXTENSIBLE | SEALED | FROZEN;
 
 const READ_ONLY: &str = "cannot assign to a read-only property";
+
+/// Object spread or rest met an own enumerable getter: the VM calls the prelude's
+/// `copyDataProperties` instead, which calls it (see `Vm::catch`).
+pub(crate) const SPREAD_GETTERS: &str = "spreading an object with an own getter";
 
 /// Converting a symbol implicitly, which JavaScript forbids.
 pub(crate) const SYMBOL_TO_STRING: &str = "cannot convert a Symbol value to a string";
@@ -908,6 +917,20 @@ impl Heap {
         });
         self.allocated += size_of::<ObjectRec>() + capacity as usize * size_of::<Val>();
         Ok(Val::object(index))
+    }
+
+    /// Finishes a module namespace object: `Symbol.toStringTag` is `"Module"`, and it
+    /// is not extensible.
+    pub(crate) fn seal_namespace(&mut self, pool: Pool<'_>, target: Val) -> Result<Val, RunError> {
+        let tag = self.intrinsics[TO_STRING_TAG];
+        if matches!(tag.unpack(), V::Symbol(_)) {
+            let atom = self.key(pool, tag)?;
+            let module: Vec<u16> = "Module".encode_utf16().collect();
+            let value = self.alloc_str(&module)?;
+            self.define(pool, target, atom, value, 0)?;
+        }
+        self.restrict(pool, target, 1)?;
+        Ok(target)
     }
 
     /// A new symbol with `description` (a string or `undefined`).
@@ -2336,7 +2359,7 @@ impl Heap {
         let V::Object(index) = target.unpack() else {
             return Err(RunError::InvalidOperation("defineProperty needs an object"));
         };
-        let flags = (flags & (shape::ENUMERABLE | shape::CONFIGURABLE)) | shape::ACCESSOR;
+        let flags = (flags & (shape::ENUMERABLE | shape::CONFIGURABLE | shape::EXPORT)) | shape::ACCESSOR;
         let rec = self.object(index)?;
         let existing = self.shapes.property(rec.shape, atom);
         let (mut get, mut set) = (Val::UNDEFINED, Val::UNDEFINED);
@@ -2433,8 +2456,12 @@ impl Heap {
                     2 => shape::CONFIGURABLE,
                     _ => shape::CONFIGURABLE | shape::WRITABLE,
                 };
+                // A namespace object's exports count as writable, as JavaScript describes them.
+                let effective = |flags: u8| {
+                    if flags & shape::EXPORT != 0 { flags | shape::WRITABLE } else { flags }
+                };
                 !self.shapes.extensible(rec.shape)
-                    && self.shapes.properties(rec.shape).iter().all(|&(_, flags)| flags & needs == 0)
+                    && self.shapes.properties(rec.shape).iter().all(|&(_, flags)| effective(flags) & needs == 0)
             }
             V::Array(index) => {
                 let rec = self.array(index)?;
@@ -2482,9 +2509,11 @@ impl Heap {
                 let properties = self.shapes.properties(rec.shape);
                 let getter = shape::ACCESSOR | shape::ENUMERABLE;
                 if properties.iter().any(|&(_, flags)| flags & getter == getter) {
-                    return Err(RunError::InvalidOperation(
-                        "spreading an object with an own getter is unsupported",
-                    ));
+                    return Err(RunError::InvalidOperation(if self.intrinsics[COPY_PROPERTIES].is_function() {
+                        SPREAD_GETTERS
+                    } else {
+                        "spreading an object with an own getter is unsupported"
+                    }));
                 }
                 let enumerable = properties
                     .iter()

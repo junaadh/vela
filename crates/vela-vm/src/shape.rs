@@ -35,6 +35,9 @@ pub(crate) const ENUMERABLE: u8 = 2;
 pub(crate) const CONFIGURABLE: u8 = 4;
 /// A getter and setter, stored as a two-element array in the slot; never `WRITABLE`.
 pub(crate) const ACCESSOR: u8 = 8;
+/// With `ACCESSOR`: a module namespace object's property, whose getter reads an export
+/// live. JavaScript describes it as a writable data property.
+pub(crate) const EXPORT: u8 = 16;
 /// An ordinary property, as assignment and object literals make.
 pub(crate) const DATA: u8 = WRITABLE | ENUMERABLE | CONFIGURABLE;
 

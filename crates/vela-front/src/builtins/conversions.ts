@@ -141,6 +141,28 @@ function toPropertyKey(value: unknown): string | symbol {
   return typeof key === "symbol" ? key : stringOf(key);
 }
 
+// CopyDataProperties: `{ ...source }` and object rest, when `source` has getters (the
+// VM copies plain data itself). Own enumerable keys in order, then symbols, each read
+// through `source[key]`, so getters run; `excluded` names stay out.
+function copyDataProperties(target: Properties, source: unknown, excluded: string[]): Properties {
+  if (source === undefined || source === null) {
+    return target;
+  }
+  const from = source as Properties;
+  for (const key of __vela_native("keys", source)) {
+    if (!excluded.includes(key)) {
+      target[key] = from[key];
+    }
+  }
+  for (const key of __vela_native("ownSymbols", source)) {
+    if ((__vela_native("propertyFlags", source, key) & 2) !== 0) {
+      target[key] = from[key];
+    }
+  }
+  return target;
+}
+__vela_native("setIntrinsic", 12, copyDataProperties);
+
 // An integer from an optional position argument, as `slice` and `at` read them.
 function toInteger(value: unknown): number {
   const n = toNumber(value);

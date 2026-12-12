@@ -37,6 +37,8 @@ pub(crate) const NATIVES: &[&str] = &[
     // Map and Set
     "newPrivateSymbol", "collectionNew", "collectionGet", "collectionHas", "collectionSet",
     "collectionDelete", "collectionClear", "collectionSize", "collectionNext", "collectionPin",
+    // Modules
+    "sealNamespace",
 ];
 
 /// The index of native `name`.
@@ -305,6 +307,7 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
         "newSymbol" => heap.new_symbol(pool, arg(0)),
         "holey" => Ok(Val::bool(heap.holey(arg(0)))),
         "newPrivateSymbol" => heap.new_private_symbol(pool, arg(0)),
+        "sealNamespace" => heap.seal_namespace(pool, arg(0)),
         "collectionNew" => heap.collection_new(arg(0).as_num().unwrap_or(1.0) as u32),
         "collectionGet" => heap.collection_get(pool, arg(0), arg(1)),
         "collectionHas" => heap.collection_has(pool, arg(0), arg(1)).map(Val::bool),

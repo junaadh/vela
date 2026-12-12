@@ -4028,9 +4028,10 @@ impl<'a> Builder<'a> {
                 let key = self.expr(&args[1].expr)?.reg;
                 let getter = self.expr(&args[2].expr)?.reg;
                 let setter = self.emit(Op::Undefined);
-                // A getter only (1), enumerable (2).
+                // A getter only (1); enumerable (2) and an export (16): described as a
+                // writable data property.
                 let which = self.emit(Op::ConstNumber(1.0));
-                let flags = self.emit(Op::ConstNumber(2.0));
+                let flags = self.emit(Op::ConstNumber(18.0));
                 let op = Op::Native {
                     name: "defineAccessor".into(),
                     args: vec![object, key, getter, setter, which, flags],
@@ -4039,10 +4040,9 @@ impl<'a> Builder<'a> {
             }
             "%seal_namespace" => {
                 let object = self.expr(&args[0].expr)?.reg;
-                let level = self.emit(Op::ConstNumber(1.0));
                 let op = Op::Native {
-                    name: "restrict".into(),
-                    args: vec![object, level],
+                    name: "sealNamespace".into(),
+                    args: vec![object],
                 };
                 Ok(self.value(op, Type::Value))
             }
