@@ -242,3 +242,13 @@ fn object_prototype() {
         "true | false | true | [object Object] | [object Object] | [object Object] | [object Object] | true | true | true | true | true | [object Array] | [object Null] | [object String] | [object Function] | [object Error] | [object Object] | true | true | true | true | true | true |  | true | true | a | 0 | function | true | true | false",
     );
 }
+
+/// Key order: integer-like keys first, ascending, then the others as they were added,
+/// in `Object.keys`, `for...in`, spread, `assign` and `getOwnPropertyNames`.
+#[test]
+fn integer_keys_come_first() {
+    agree(
+        "enum Color { Red, Green = 5, Blue } function run() { const out = []; const o = { b: 1, 10: \"ten\", a: 2, 2: \"two\", \"-1\": \"neg\", \"01\": \"lead\", 1.5: \"frac\", 4294967295: \"max\" }; out.push(Object.keys(o).join(), Object.values(o).join()); const k = []; for (const key in o) { k.push(key); } out.push(k.join()); out.push(Object.keys({ ...o }).join(), Object.keys(Object.assign({}, o)).join(), Object.getOwnPropertyNames(o).join()); out.push(Object.keys(Color).join(), JSONish(Object.entries({ z: 0, 3: 3, 1: 1 }))); const late = {}; late.x = 1; late[7] = 7; late[0] = 0; out.push(Object.keys(late).join()); return out.join(\" | \"); } function JSONish(entries) { return entries.map((e) => e[0] + \"=\" + e[1]).join(\",\"); }",
+        "2,10,b,a,-1,01,1.5,4294967295 | two,ten,1,2,neg,lead,frac,max | 2,10,b,a,-1,01,1.5,4294967295 | 2,10,b,a,-1,01,1.5,4294967295 | 2,10,b,a,-1,01,1.5,4294967295 | 2,10,b,a,-1,01,1.5,4294967295 | 0,5,6,Red,Green,Blue | 1=1,3=3,z=0 | 0,7,x",
+    );
+}

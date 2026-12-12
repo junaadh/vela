@@ -1913,11 +1913,10 @@ impl Heap {
         match value.unpack() {
             V::Object(index) => {
                 let rec = self.object(index)?;
-                for (atom, flags) in self.shapes.properties(rec.shape) {
-                    if all || flags & shape::ENUMERABLE != 0 {
-                        let name = self.atoms.name(pool, atom).to_vec();
-                        keys.push(self.alloc_str(&name)?);
-                    }
+                let properties: Vec<(u32, u8)> = self.shapes.properties(rec.shape);
+                for (atom, _) in self.key_order(pool, properties.iter().filter(|&&(_, flags)| all || flags & shape::ENUMERABLE != 0).map(|&(atom, _)| atom)) {
+                    let name = self.atoms.name(pool, atom).to_vec();
+                    keys.push(self.alloc_str(&name)?);
                 }
             }
             V::Array(_) | V::Str(_) => {
@@ -1944,6 +1943,22 @@ impl Heap {
             _ => {}
         }
         Ok(keys)
+    }
+
+    /// `atoms` in JavaScript's key order: integer-like names (array indices) first,
+    /// ascending, then the rest as they come (insertion order). Each with its position
+    /// in `atoms`.
+    fn key_order(&self, pool: Pool<'_>, atoms: impl Iterator<Item = u32>) -> Vec<(u32, usize)> {
+        let mut indices = Vec::new();
+        let mut names = Vec::new();
+        for (at, atom) in atoms.enumerate() {
+            match index_name(self.atoms.name(pool, atom)) {
+                Some(i) => indices.push((i, atom, at)),
+                None => names.push((atom, at)),
+            }
+        }
+        indices.sort_unstable_by_key(|&(i, ..)| i);
+        indices.into_iter().map(|(_, atom, at)| (atom, at)).chain(names).collect()
     }
 
     /// Moves object `index` to the structure it would have with its properties' attributes
@@ -2246,15 +2261,23 @@ impl Heap {
         match src.unpack() {
             V::Object(index) => {
                 let rec = self.object(index)?;
-                for (slot, (atom, flags)) in self.shapes.properties(rec.shape).into_iter().enumerate() {
-                    if flags & shape::ACCESSOR != 0 && flags & shape::ENUMERABLE != 0 {
-                        return Err(RunError::InvalidOperation(
-                            "spreading an object with an own getter is unsupported",
-                        ));
-                    }
-                    if flags & shape::ENUMERABLE != 0 {
-                        props.push((atom, self.slots.data[rec.start as usize + slot]));
-                    }
+                let properties = self.shapes.properties(rec.shape);
+                let getter = shape::ACCESSOR | shape::ENUMERABLE;
+                if properties.iter().any(|&(_, flags)| flags & getter == getter) {
+                    return Err(RunError::InvalidOperation(
+                        "spreading an object with an own getter is unsupported",
+                    ));
+                }
+                let enumerable = properties
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (_, flags))| flags & shape::ENUMERABLE != 0)
+                    .map(|(slot, &(atom, _))| (atom, slot))
+                    .collect::<Vec<_>>();
+                let order = self.key_order(pool, enumerable.iter().map(|&(atom, _)| atom));
+                for (atom, at) in order {
+                    let slot = enumerable[at].1;
+                    props.push((atom, self.slots.data[rec.start as usize + slot]));
                 }
             }
             V::Array(_) | V::Str(_) => {
