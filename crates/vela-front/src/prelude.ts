@@ -61,9 +61,50 @@ function toPrimitive(value, preferString) {
   throw new TypeError("Cannot convert object to primitive value");
 }
 
-// `a + b` when one of them is an object: the VM calls this instead.
-function addObjects(a, b) {
-  return toPrimitive(a, false) + toPrimitive(b, false);
+// An operator with an object operand: the VM calls this instead, with the operator's
+// code (`operator_operands` in vela-vm) and the operands. Each object converts through
+// `valueOf` or `toString`, left first; the operator applies to the primitives.
+function objectOperator(op, a, b) {
+  if (op === 9) {
+    return -toPrimitive(a, false);
+  }
+  if (op === 10) {
+    return ~toPrimitive(a, false);
+  }
+  const x = toPrimitive(a, false);
+  const y = toPrimitive(b, false);
+  switch (op) {
+    case 0:
+      return x + y;
+    case 1:
+      return x - y;
+    case 2:
+      return x * y;
+    case 3:
+      return x / y;
+    case 4:
+      return x % y;
+    case 5:
+      return x ** y;
+    case 6:
+      return x < y;
+    case 7:
+      return x <= y;
+    case 8:
+      return x == y;
+    case 11:
+      return x & y;
+    case 12:
+      return x | y;
+    case 13:
+      return x ^ y;
+    case 14:
+      return x << y;
+    case 15:
+      return x >> y;
+    default:
+      return x >>> y;
+  }
 }
 
 // An integer from an optional position argument, as `slice` and `at` read them.
@@ -870,5 +911,5 @@ __vela_intrinsics(
   Array.prototype,
   String.prototype,
   Number.prototype,
-  addObjects,
+  objectOperator,
 );

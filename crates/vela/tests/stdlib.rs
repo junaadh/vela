@@ -129,3 +129,11 @@ fn conversions_without_arguments() {
         ",undefined,null,0,NaN,false,false",
     );
 }
+
+#[test]
+fn every_operator_converts_objects() {
+    agree(
+        "class N { constructor(v, log) { this.v = v; this.log = log; } valueOf() { this.log.push(\"v\" + this.v); return this.v; } } class S { toString() { return \"7\"; } } class Bad { valueOf() { return {}; } toString() { return {}; } } function run() { const log = []; const a = new N(3, log), b = new N(5, log); const out = [a - b, a * b, b / a, b % a, a ** 2, -a, ~a, a & b, a | b, a ^ b, a << 1, b >> 1, b >>> 1, a < b, a <= b, b < a, a == 3, a == \"3\", 3 == a, a == null, a == a, a === 3, +a, new S() * 2, new S() < 10, new S() == 7, {} - 1, String({} < {})]; let n = 0; for (let i = 0; i < new N(4, log); i++) { n++; } out.push(n); let k = 0; while (k < b) { k++; } out.push(k); try { new Bad() - 1; } catch (e) { out.push(e.name); } return out.join(\",\") + \" | \" + log.join(\"\"); }",
+        "-2,15,1.6666666666666667,2,9,-3,-4,1,7,6,6,2,2,true,true,false,true,true,true,false,true,false,3,14,true,true,NaN,false,4,5,TypeError | v3v5v3v5v5v3v5v3v3v3v3v3v5v3v5v3v5v3v5v5v3v5v3v5v5v3v3v3v3v3v4v4v4v4v4v5v5v5v5v5v5",
+    );
+}

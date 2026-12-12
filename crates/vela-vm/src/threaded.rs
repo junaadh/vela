@@ -343,6 +343,39 @@ macro_rules! handler {
                     next!(target)
                 }};
             }
+            // An operator meeting an object operand: calls the prelude's `objectOperator`,
+            // whose result lands where the instruction's would, returning to `$ret`.
+            macro_rules! object_operator {
+                ($d ret:expr) => {
+                    // SAFETY: as in `decode!`.
+                    let insn = unsafe { *$code.get_unchecked($pc) };
+                    if let Some((helper, args, dst)) =
+                        $cx.vm.object_operation(insn, $cx.base, $cx.top)
+                    {
+                        spend!();
+                        let entered = $cx.vm.enter_spread(
+                            $cx.program,
+                            helper,
+                            Val::UNDEFINED,
+                            &args,
+                            $cx.program.empty_args,
+                            $cx.base,
+                            $cx.top,
+                            $d ret,
+                            dst,
+                            &$cx.limits,
+                        );
+                        let (base, top, entry) = match entered {
+                            Ok(callee) => callee,
+                            Err(error) => fail!(error),
+                        };
+                        $cx.base = base;
+                        $cx.top = top;
+                        refresh!();
+                        next!(entry)
+                    }
+                };
+            }
             macro_rules! arith {
                 ($d dst:ident, $d a:ident, $d b:ident, |$d x:ident, $d y:ident| $d op:expr) => {{
                     check!($d dst, $d a, $d b);
@@ -523,31 +556,7 @@ handler! {
     fn op_add_slow(code, pc, cx) {
         decode!(Insn::Add { dst, a, b });
         check!(dst, a, b);
-        if let Some(helper) = cx.vm.heap.object_add(r!(a), r!(b)) {
-            // An object converts through its own methods: call the prelude's `+`.
-            spend!();
-            let values = [r!(a), r!(b)];
-            let entered = cx.vm.enter_spread(
-                cx.program,
-                helper,
-                Val::UNDEFINED,
-                &values,
-                cx.program.empty_args,
-                cx.base,
-                cx.top,
-                pc + 1,
-                dst.into(),
-                &cx.limits,
-            );
-            let (base, top, entry) = match entered {
-                Ok(callee) => callee,
-                Err(error) => fail!(error),
-            };
-            cx.base = base;
-            cx.top = top;
-            refresh!();
-            next!(entry)
-        }
+        object_operator!(pc + 1);
         let value = match add_slow(cx, r!(a), r!(b)) {
             Ok(value) => value,
             Err(error) => fail!(error),
@@ -576,6 +585,7 @@ handler! {
                 _ => unreachable!("op_arith_slow reached from a non-arith instruction"),
             };
         check!(dst, a, b);
+        object_operator!(pc + 1);
         let value = match arith_slow(cx, r!(a), r!(b), op) {
             Ok(value) => value,
             Err(error) => fail!(error),
@@ -593,6 +603,7 @@ handler! {
     fn op_less_slow(code, pc, cx) {
         decode!(Insn::Less { dst, a, b });
         check!(dst, a, b);
+        object_operator!(pc + 1);
         let less = match less_slow(cx, r!(a), r!(b)) {
             Ok(less) => less,
             Err(error) => fail!(error),
@@ -617,6 +628,7 @@ handler! {
             _ => unreachable!("op_compare_slow reached from a non-comparison instruction"),
         };
         check!(dst, a, b);
+        object_operator!(pc + 1);
         let result = match compare_slow(cx, insn, r!(a), r!(b)) {
             Ok(result) => result,
             Err(error) => fail!(error),
@@ -639,6 +651,7 @@ handler! {
             unreachable!("op_numeric_slow reached from a non-numeric instruction")
         };
         check!(dst, a, b);
+        object_operator!(pc + 1);
         let (x, y) = (r!(a), r!(b));
         let pool = cx.program.pool();
         let strings = &cx.vm.heap;
@@ -664,9 +677,22 @@ handler! {
     fn op_jnl_slow(code, pc, cx) {
         decode!(Insn::JumpIfNotLess { a, b, target });
         check!(a, b);
-        let less = match less_slow(cx, r!(a), r!(b)) {
-            Ok(less) => less,
-            Err(error) => fail!(error),
+        let less = match cx.vm.take_operator_result(pc, cx.top) {
+            Some(result) => result.truthy(),
+            None => {
+                // A call on an object operand comes back to this instruction, which then
+                // takes its result.
+                // SAFETY: as in `decode!`.
+                let insn = unsafe { *code.get_unchecked(pc) };
+                if cx.vm.object_operation(insn, cx.base, cx.top).is_some() {
+                    cx.vm.operator_result = Some(pc);
+                }
+                object_operator!(pc);
+                match less_slow(cx, r!(a), r!(b)) {
+                    Ok(less) => less,
+                    Err(error) => fail!(error),
+                }
+            }
         };
         if !less {
             jump!(crate::load::target(pc, target.into()))
@@ -683,6 +709,7 @@ handler! {
     fn op_neg_slow(code, pc, cx) {
         decode!(Insn::Neg { dst, src });
         check!(dst, src);
+        object_operator!(pc + 1);
         let pool = cx.program.pool();
         let value = match crate::value::to_number(pool, &cx.vm.heap, r!(src)) {
             Ok(value) => value,

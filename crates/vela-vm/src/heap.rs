@@ -245,11 +245,11 @@ const NO_SHAPE: u32 = u32::MAX;
 
 /// What the prelude registers, by position in `Heap::intrinsics`: the error classes
 /// (by [`ErrorKind`]), then the prototypes of arrays, strings and numbers, then the
-/// function `+` calls when an operand is an object (`ToPrimitive` in JavaScript).
+/// function operators call when an operand is an object (`ToPrimitive` in JavaScript).
 pub(crate) const ARRAY_PROTO: usize = 4;
 pub(crate) const STRING_PROTO: usize = 5;
 pub(crate) const NUMBER_PROTO: usize = 6;
-pub(crate) const ADD_OBJECTS: usize = 7;
+pub(crate) const OBJECT_OPERATOR: usize = 7;
 const INTRINSICS: usize = 8;
 
 /// The error classes the VM instantiates, indexing `Heap::intrinsics`.
@@ -924,13 +924,23 @@ impl Heap {
         matches!(self.intrinsics[intrinsic].unpack(), V::Object(_))
     }
 
-    /// The function that adds `a` and `b` when one is an object, converting it through
-    /// its `valueOf` or `toString`; `None` when neither is, or without the prelude.
+    /// The prelude function that applies an operator to `a` and `b` when one is an
+    /// object, converting it through its `valueOf` or `toString`; `None` when neither
+    /// is, or without the prelude. `==` (`equality`) converts only an object compared
+    /// with a primitive other than `null` and `undefined`.
     #[inline]
-    pub(crate) fn object_add(&self, a: Val, b: Val) -> Option<Val> {
-        let helper = self.intrinsics[ADD_OBJECTS];
-        let objects = matches!(a.unpack(), V::Object(_)) || matches!(b.unpack(), V::Object(_));
-        (objects && helper.is_function()).then_some(helper)
+    pub(crate) fn object_operator(&self, a: Val, b: Val, equality: bool) -> Option<Val> {
+        let object = |v: Val| matches!(v.unpack(), V::Object(_));
+        let applies = if equality {
+            let primitive = |v: Val| {
+                matches!(v.unpack(), V::Num(_) | V::Str(_) | V::Bool(_))
+            };
+            (object(a) && primitive(b)) || (object(b) && primitive(a))
+        } else {
+            object(a) || object(b)
+        };
+        let helper = self.intrinsics[OBJECT_OPERATOR];
+        (applies && helper.is_function()).then_some(helper)
     }
 
     /// `target[atom] = value`, and the cache entry that would repeat it.

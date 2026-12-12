@@ -446,6 +446,39 @@ pub struct Vm {
     /// The instruction that raised the error being handled. The `match` loop sets it
     /// for every instruction, the threaded handlers only when they fail.
     fault_pc: usize,
+    /// A fused compare-and-branch whose operator call (on an object operand) returned:
+    /// its pc. The result is in the frame's last register, the loader's move temporary,
+    /// which nothing uses between the return and the branch.
+    pub(crate) operator_result: Option<usize>,
+}
+
+/// The code the prelude's `objectOperator` knows an operator by.
+const LOOSE_EQ: f64 = 8.0;
+
+/// For an operator instruction: its code for `objectOperator`, its operands (a unary
+/// operator's twice) and where its result goes (`None` for a fused compare-and-branch).
+fn operator_operands(insn: Insn) -> Option<(f64, u16, u16, Option<u16>)> {
+    Some(match insn {
+        Insn::Add { dst, a, b } => (0.0, a, b, Some(dst)),
+        Insn::Sub { dst, a, b } => (1.0, a, b, Some(dst)),
+        Insn::Mul { dst, a, b } => (2.0, a, b, Some(dst)),
+        Insn::Div { dst, a, b } => (3.0, a, b, Some(dst)),
+        Insn::Rem { dst, a, b } => (4.0, a, b, Some(dst)),
+        Insn::Pow { dst, a, b } => (5.0, a, b, Some(dst)),
+        Insn::Less { dst, a, b } => (6.0, a, b, Some(dst)),
+        Insn::JumpIfNotLess { a, b, .. } => (6.0, a, b, None),
+        Insn::LessEq { dst, a, b } => (7.0, a, b, Some(dst)),
+        Insn::LooseEq { dst, a, b } => (LOOSE_EQ, a, b, Some(dst)),
+        Insn::Neg { dst, src } => (9.0, src, src, Some(dst)),
+        Insn::BitNot { dst, src } => (10.0, src, src, Some(dst)),
+        Insn::BitAnd { dst, a, b } => (11.0, a, b, Some(dst)),
+        Insn::BitOr { dst, a, b } => (12.0, a, b, Some(dst)),
+        Insn::BitXor { dst, a, b } => (13.0, a, b, Some(dst)),
+        Insn::Shl { dst, a, b } => (14.0, a, b, Some(dst)),
+        Insn::Shr { dst, a, b } => (15.0, a, b, Some(dst)),
+        Insn::UShr { dst, a, b } => (16.0, a, b, Some(dst)),
+        _ => return None,
+    })
 }
 
 /// `run_from` stopped
@@ -783,6 +816,7 @@ impl Vm {
         program: &Program,
         error: RunError,
     ) -> Result<(usize, usize, usize), RunError> {
+        self.operator_result = None;
         let error = self.detail(program, error);
         let frames = self.trace(program, self.fault_pc);
         let traced = |error: RunError, frames: Vec<StackFrame>| {
@@ -810,6 +844,32 @@ impl Vm {
         let (base, top) = (handler.base as usize, handler.top as usize);
         self.regs[base + handler.slot as usize] = value;
         Ok((handler.pc as usize, base, top))
+    }
+
+    /// When operator `insn` meets an object operand: the prelude function that applies
+    /// it, its arguments (the operator's code and the operands), and the caller-relative
+    /// slot for the result (the frame's last register for a fused compare-and-branch).
+    pub(crate) fn object_operation(
+        &self,
+        insn: Insn,
+        base: usize,
+        top: usize,
+    ) -> Option<(Val, [Val; 3], u32)> {
+        let (code, a, b, dst) = operator_operands(insn)?;
+        let reg = |slot: u16| self.regs.get(base + slot as usize).copied().unwrap_or(Val::UNDEFINED);
+        let (a, b) = (reg(a), reg(b));
+        let helper = self.heap.object_operator(a, b, code == LOOSE_EQ)?;
+        let dst = dst.map_or((top - base - 1) as u32, u32::from);
+        Some((helper, [Val::num(code), a, b], dst))
+    }
+
+    /// The result of the operator call a fused compare-and-branch at `pc` made, once.
+    pub(crate) fn take_operator_result(&mut self, pc: usize, top: usize) -> Option<Val> {
+        if self.operator_result != Some(pc) {
+            return None;
+        }
+        self.operator_result = None;
+        self.regs.get(top - 1).copied()
     }
 
     /// `error` told with what it was about, from the instruction that raised it and its
@@ -975,10 +1035,37 @@ impl Vm {
                 let (a, b) = (r!($a), r!($b));
                 let value = match (a.unpack(), b.unpack()) {
                     (V::Num(a), V::Num(b)) => a $op b,
-                    _ => num!(a) $op num!(b),
+                    _ => {
+                        objects!();
+                        num!(a) $op num!(b)
+                    }
                 };
                 r!($dst) = Val::num(value);
             }};
+        }
+        // An operator meeting an object operand: the prelude converts it and applies the
+        // operator, in a call whose result lands where the instruction's would.
+        macro_rules! objects {
+            () => {
+                // `fault_pc` is the current instruction's pc.
+                let insn = program.code[self.fault_pc];
+                if let Some((helper, args, dst)) = self.object_operation(insn, base, top) {
+                    tick!();
+                    (base, top, pc) = self.enter_spread(
+                        program,
+                        helper,
+                        Val::UNDEFINED,
+                        &args,
+                        program.empty_args,
+                        base,
+                        top,
+                        pc,
+                        dst,
+                        &limits,
+                    )?;
+                    continue;
+                }
+            };
         }
         macro_rules! nums {
             ($a:expr, $b:expr) => {
@@ -1042,22 +1129,8 @@ impl Vm {
                 Insn::Add { dst, a, b } => {
                     count!(generic_ops);
                     let (a, b) = (r!(a), r!(b));
-                    if let Some(helper) = self.heap.object_add(a, b) {
-                        // An object converts through its own methods: JavaScript code.
-                        tick!();
-                        (base, top, pc) = self.enter_spread(
-                            program,
-                            helper,
-                            Val::UNDEFINED,
-                            &[a, b],
-                            program.empty_args,
-                            base,
-                            top,
-                            pc,
-                            dst.into(),
-                            &limits,
-                        )?;
-                        continue;
+                    if !(a.is_num() && b.is_num()) {
+                        objects!();
                     }
                     r!(dst) = match (a.unpack(), b.unpack()) {
                         (V::Num(x), V::Num(y)) => Val::num(x + y),
@@ -1119,10 +1192,16 @@ impl Vm {
                 }
                 Insn::Less { dst, a, b } => {
                     count!(generic_ops);
+                    if !(r!(a).is_num() && r!(b).is_num()) {
+                        objects!();
+                    }
                     r!(dst) = Val::bool(less!(a, b));
                 }
                 Insn::Neg { dst, src } => {
                     count!(generic_ops);
+                    if !r!(src).is_num() {
+                        objects!();
+                    }
                     r!(dst) = Val::num(-num!(r!(src)));
                 }
                 Insn::Truthy { dst, src } => {
@@ -1146,6 +1225,7 @@ impl Vm {
                 }
                 Insn::LessEq { dst, a, b } => {
                     count!(generic_ops);
+                    objects!();
                     r!(dst) = Val::bool(less_eq(pool, &self.heap, r!(a), r!(b))?);
                 }
                 Insn::LessEqNum { dst, a, b } => {
@@ -1164,6 +1244,7 @@ impl Vm {
                 }
                 Insn::BitNot { dst, src } => {
                     count!(generic_ops);
+                    objects!();
                     r!(dst) = Val::num(f64::from(!value::to_int32(num!(r!(src)))));
                 }
                 Insn::Pow { .. }
@@ -1174,6 +1255,7 @@ impl Vm {
                 | Insn::Shr { .. }
                 | Insn::UShr { .. } => {
                     count!(generic_ops);
+                    objects!();
                     let (op, dst, a, b) = insn.numeric().expect("a numeric instruction");
                     let (a, b) = (num!(r!(a)), num!(r!(b)));
                     r!(dst) = Val::num(value::numeric(op, a, b));
@@ -1184,6 +1266,7 @@ impl Vm {
                 }
                 Insn::LooseEq { dst, a, b } => {
                     count!(generic_ops);
+                    objects!();
                     r!(dst) = Val::bool(loose_eq(pool, &self.heap, r!(a), r!(b))?);
                 }
                 Insn::Clear { slot } => r!(slot) = Val::UNINIT,
@@ -1591,7 +1674,23 @@ impl Vm {
                 Insn::Jump { target } => jump!(target as usize),
                 Insn::JumpIfNotLess { a, b, target: offset } => {
                     count!(generic_ops);
-                    if !less!(a, b) {
+                    let less = match (r!(a).as_num(), r!(b).as_num()) {
+                        (Some(x), Some(y)) => x < y,
+                        _ => match self.take_operator_result(here, top) {
+                            Some(result) => result.truthy(),
+                            None => {
+                                // A call on an object operand comes back to this instruction,
+                                // which then takes its result.
+                                if self.object_operation(insn, base, top).is_some() {
+                                    self.operator_result = Some(here);
+                                    pc = here;
+                                    objects!();
+                                }
+                                less!(a, b)
+                            }
+                        },
+                    };
+                    if !less {
                         jump!(target(here, offset.into()));
                     }
                 }
