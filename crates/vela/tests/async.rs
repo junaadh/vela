@@ -97,6 +97,11 @@ fn typed_bodies_fall_back() {
 }
 
 #[test]
+fn async_functions_bring_in_the_prelude() {
+    agree("bare.js", "f|g 2");
+}
+
+#[test]
 fn an_unhandled_rejection_ends_the_run() {
     fails("unhandled.js", "TypeError: async bad");
 }

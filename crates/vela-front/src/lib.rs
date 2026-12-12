@@ -237,7 +237,7 @@ impl Source {
         let desugared = desugar::patterns(&mut body, iteration)
             .map_err(|(span, message)| source.error(Some(span), message))?;
         source.lengths = desugared.lengths;
-        // `for...of` needs the prelude's iterator helpers too.
+        // `for...of`, generators and async functions need the prelude's helpers too.
         source.wants_prelude |= iteration && (desugared.iterates || has_for_of(&body));
         source.body = body;
         Ok(source)
@@ -643,10 +643,15 @@ fn has_for_of(body: &[ast::ModuleItem]) -> bool {
         fn visit_for_of_stmt(&mut self, _: &ast::ForOfStmt) {
             self.0 = true;
         }
-        // Generators run on the prelude's generator objects.
+        // Generators run on the prelude's generator objects, async functions on its
+        // promises.
         fn visit_function(&mut self, function: &ast::Function) {
-            self.0 |= function.is_generator;
+            self.0 |= function.is_generator || function.is_async;
             function.visit_children_with(self);
+        }
+        fn visit_arrow_expr(&mut self, arrow: &ast::ArrowExpr) {
+            self.0 |= arrow.is_async;
+            arrow.visit_children_with(self);
         }
     }
     let mut finder = Finder(false);
