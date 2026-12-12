@@ -998,12 +998,55 @@ impl Vm {
         Ok((frame.ret_pc as usize, base, top))
     }
 
-    /// `resume`: runs generator object `generator`'s frame on its own stack, sending
-    /// `value` with `mode`, until it suspends, returns or throws.
+    /// `resume` with operands `[generator, value, mode]` at `args`: runs the generator's
+    /// frame on its own stack until it suspends, returns or throws. Anything else (not a
+    /// generator, running, done, or ended before it started) goes to the prelude's
+    /// `resumeGenerator`, which knows what JavaScript does then.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn resume_step(
+        &mut self,
+        program: &Program,
+        args: u32,
+        dst: u16,
+        pc: usize,
+        base: usize,
+        top: usize,
+        limits: &Limits,
+    ) -> Result<(usize, usize, usize), RunError> {
+        let at = args as usize;
+        let reg = |slot: u32| self.regs.get(base + slot as usize).copied().unwrap_or(Val::UNDEFINED);
+        let (generator, value, mode) = (reg(program.operands[at]), reg(program.operands[at + 1]), reg(program.operands[at + 2]));
+        if self.frames.len() + self.outer_depth >= limits.call_depth {
+            return Err(RunError::CallLimit);
+        }
+        let index = self.heap.task_of(generator);
+        let resumable = self
+            .heap
+            .tasks
+            .items
+            .get(index as usize)
+            .is_some_and(|task| match task.state {
+                task::TaskState::Suspended => true,
+                // `return` or `throw` before the first `next` ends it without running it.
+                task::TaskState::Start => mode == Val::num(0.0),
+                _ => false,
+            });
+        if !resumable {
+            let helper = self.heap.intrinsic(heap::RESUME_GENERATOR);
+            let args = [generator, value, mode];
+            // `enter_spread` gives (base, top, pc); `resume` gives (pc, base, top).
+            let (base, top, pc) =
+                self.enter_spread(program, helper, Val::UNDEFINED, &args, program.empty_args, base, top, pc, dst.into(), limits)?;
+            return Ok((pc, base, top));
+        }
+        self.resume(index, value, mode, dst, pc, base, top)
+    }
+
+    /// Runs task `index`, which is suspended, sending `value` with `mode`.
     #[allow(clippy::too_many_arguments)]
     fn resume(
         &mut self,
-        generator: Val,
+        index: u32,
         value: Val,
         mode: Val,
         dst: u16,
@@ -1011,14 +1054,7 @@ impl Vm {
         base: usize,
         top: usize,
     ) -> Result<(usize, usize, usize), RunError> {
-        let index = self.heap.task_of(generator);
-        let task = self
-            .heap
-            .tasks
-            .items
-            .get_mut(index as usize)
-            .filter(|task| matches!(task.state, task::TaskState::Start | task::TaskState::Suspended))
-            .ok_or(RunError::InvalidOperation("resume needs a suspended generator"))?;
+        let task = &mut self.heap.tasks.items[index as usize];
         task.resumer = Frame {
             ret_pc: pc as u32,
             base: base as u32,
@@ -1980,12 +2016,7 @@ impl Vm {
                     (pc, base, top) = self.suspend(value, dst, pc, base, top)?;
                 }
                 Insn::Resume { dst, args } => {
-                    let at = args as usize;
-                    let (generator, value, mode) = (r!(ops[at]), r!(ops[at + 1]), r!(ops[at + 2]));
-                    if self.frames.len() + self.outer_depth >= limits.call_depth {
-                        return Err(RunError::CallLimit);
-                    }
-                    (pc, base, top) = self.resume(generator, value, mode, dst, pc, base, top)?;
+                    (pc, base, top) = self.resume_step(program, args, dst, pc, base, top, &limits)?;
                 }
                 Insn::Native { dst, args } => {
                     // `[native, len, slots...]`

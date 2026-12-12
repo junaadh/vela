@@ -20,8 +20,10 @@ const newGenerator = (proto: unknown): object => {
 };
 
 // Resumes `generator` with `value`: mode 0 `next`, 1 `throw`, 2 `return`
-// (GeneratorResume and GeneratorResumeAbrupt).
-function resumeGenerator(generator: unknown, value: unknown, mode: number, method: string): GeneratorStep {
+// (GeneratorResume and GeneratorResumeAbrupt). The VM's `resume` runs a suspended
+// generator itself and calls this for everything else.
+const resumeGenerator = (generator: unknown, value: unknown, mode: number): GeneratorStep => {
+  const method = mode === 0 ? "next" : mode === 1 ? "throw" : "return";
   let state: number | undefined = __vela_native("taskState", generator);
   if (state === undefined) {
     throw new TypeError(
@@ -43,18 +45,18 @@ function resumeGenerator(generator: unknown, value: unknown, mode: number, metho
     return { value: mode === 2 ? value : undefined, done: true };
   }
   return __vela_resume(generator, value, mode) as GeneratorStep;
-}
+};
 
 // The methods, from an object literal for their names (`return` and `throw` are words).
 const generatorMethods = {
   next(value: unknown): GeneratorStep {
-    return resumeGenerator(this, value, 0, "next");
+    return __vela_resume(this, value, 0) as GeneratorStep;
   },
   return(value: unknown): GeneratorStep {
-    return resumeGenerator(this, value, 2, "return");
+    return __vela_resume(this, value, 2) as GeneratorStep;
   },
   throw(exception: unknown): GeneratorStep {
-    return resumeGenerator(this, exception, 1, "throw");
+    return __vela_resume(this, exception, 1) as GeneratorStep;
   },
 };
 
@@ -76,6 +78,7 @@ __vela_native("defineProperty", GeneratorPrototype, "throw", generatorMethods.th
 __vela_native("defineProperty", GeneratorPrototype, Symbol.toStringTag, "Generator", 4);
 __vela_native("setIntrinsic", 14, GeneratorPrototype);
 __vela_native("setIntrinsic", 15, GeneratorFunctionPrototype);
+__vela_native("setIntrinsic", 16, resumeGenerator);
 
 // `yield*`'s iterator: as `getIterator`, but failing as V8 does there
 // (`number 5 is not iterable (cannot read property Symbol(Symbol.iterator))`).

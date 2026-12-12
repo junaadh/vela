@@ -1753,6 +1753,41 @@ handlers! {
         next!(pc + 1)
     }
 
+    /// `args`: `[generator, value, mode]` slots. Swaps to the generator's stack.
+    Resume { dst, args } => fn op_resume(code, pc, cx) {
+        check!(dst);
+        let resumed = cx.vm.resume_step(cx.program, args, dst, pc + 1, cx.base, cx.top, &cx.limits);
+        let (pc, base, top) = match resumed {
+            Ok(frame) => frame,
+            Err(error) => fail!(error),
+        };
+        cx.base = base;
+        cx.top = top;
+        refresh!();
+        next!(pc)
+    }
+
+    /// Swaps back to the stack that resumed the generator (or, the first time, moves
+    /// the frame to a stack of its own).
+    Suspend { dst, src } => fn op_suspend(code, pc, cx) {
+        check!(src);
+        let value = r!(src);
+        let (pc, base, top) = match cx.vm.suspend(value, dst, pc + 1, cx.base, cx.top) {
+            Ok(frame) => frame,
+            Err(error) => fail!(error),
+        };
+        cx.base = base;
+        cx.top = top;
+        refresh!();
+        next!(pc)
+    }
+
+    ResumeMode { dst } => fn op_resume_mode(code, pc, cx) {
+        check!(dst);
+        w!(dst, cx.vm.resume_mode);
+        next!(pc + 1)
+    }
+
     Return { src } => fn op_return(code, pc, cx) {
         // Popped before `src` is read, so the value goes straight from load to store.
         // Read first, it lives across the pop and LLVM spills it to the stack.

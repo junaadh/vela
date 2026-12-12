@@ -45,6 +45,9 @@ struct Compile {
     /// Ignore type annotations and inference: run only the generic code.
     #[arg(long)]
     no_types: bool,
+    /// Stop after this many steps (calls and loop iterations); no limit unless given.
+    #[arg(long, value_name = "STEPS")]
+    max_steps: Option<u64>,
     /// Follow this Node release's semantics, the newest the range allows (`22`,
     /// `^24.14`); over `package.json`'s `vela.node`, then `engines.node`.
     #[arg(long, value_name = "RANGE")]
@@ -162,6 +165,11 @@ fn run(cli: Cli, lints: LintConfig, style: Style) -> Result<(), Error> {
             return Ok(());
         }
     };
+    // As `node` runs: no step budget unless asked for (embedders keep `Limits`' default).
+    rt.set_limits(vela::Limits {
+        steps: compile.max_steps.unwrap_or(u64::MAX),
+        ..vela::Limits::default()
+    });
     if compile.no_types {
         rt.set_options(Options {
             use_type_evidence: false,

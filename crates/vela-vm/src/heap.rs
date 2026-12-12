@@ -275,7 +275,10 @@ pub(crate) const TO_STRING_TAG: usize = 13;
 pub(crate) const GENERATOR_PROTO: usize = 14;
 /// `%GeneratorFunction.prototype%`: what generator functions inherit from.
 pub(crate) const GENERATOR_FUNCTION_PROTO: usize = 15;
-const INTRINSICS: usize = 16;
+/// The prelude's `resumeGenerator`: what `next`, `return` and `throw` do on a generator
+/// that cannot run (or on something else).
+pub(crate) const RESUME_GENERATOR: usize = 16;
+const INTRINSICS: usize = 17;
 
 /// No object, where an object index is optional.
 pub(crate) const NO_OBJECT: u32 = u32::MAX;
@@ -410,6 +413,10 @@ pub(crate) struct Ic {
     pub slot: u32,
     pub next: u32,
     pub holder: u32,
+    /// For a property two prototypes up: the prototype in between, which must still
+    /// have structure `via_shape` (nothing added that would hide it). `NO_PROTO` else.
+    pub via: u32,
+    pub via_shape: u32,
 }
 
 impl Ic {
@@ -419,6 +426,8 @@ impl Ic {
         slot: 0,
         next: 0,
         holder: NO_PROTO,
+        via: NO_PROTO,
+        via_shape: 0,
     };
 }
 
@@ -933,6 +942,11 @@ impl Heap {
             + (slots + elements) * size_of::<Val>()
     }
 
+    /// Intrinsic `which` (see `ARRAY_PROTO` and the rest).
+    pub(crate) fn intrinsic(&self, which: usize) -> Val {
+        self.intrinsics[which]
+    }
+
     /// The task of generator object `value`, or `NO_TASK`.
     pub(crate) fn task_of(&self, value: Val) -> u32 {
         match value.unpack() {
@@ -1182,6 +1196,8 @@ impl Heap {
                     slot,
                     next: rec.shape,
                     holder: NO_PROTO,
+                    via: NO_PROTO,
+                    via_shape: 0,
                 };
                 Ok((value, Some(ic)))
             }
@@ -1548,6 +1564,8 @@ impl Heap {
                 slot,
                 next: rec.shape,
                 holder: NO_PROTO,
+                via: NO_PROTO,
+                via_shape: 0,
             });
         }
         // A setter or a read-only property up the prototype chain decides first.
@@ -1598,6 +1616,8 @@ impl Heap {
             slot,
             next,
             holder: NO_PROTO,
+            via: NO_PROTO,
+            via_shape: 0,
         })
     }
 
@@ -2084,6 +2104,8 @@ impl Heap {
     fn inherited(&mut self, shape: u32, atom: u32, receiver: Val) -> Result<(Val, Option<Ic>), RunError> {
         let mut holder = self.shapes.proto(shape);
         let mut depth = 0;
+        // The first prototype and its structure, for a hit on the second.
+        let mut via = (NO_PROTO, 0);
         while holder != NO_PROTO {
             let rec = self.object(holder)?;
             if let Some((slot, flags)) = self.shapes.property(rec.shape, atom) {
@@ -2091,15 +2113,19 @@ impl Heap {
                 if flags & shape::ACCESSOR != 0 {
                     return Ok((self.getter(value, receiver)?, None));
                 }
-                // Deeper hits would need every structure on the way checked: not cached.
-                let ic = (depth == 0).then_some(Ic {
+                // Two prototypes up at most (an instance's class's parent, a generator's
+                // methods): deeper hits would need more structures checked.
+                let ic = (depth <= 1).then_some(Ic {
                     shape,
                     slot,
                     next: rec.shape,
                     holder,
+                    via: via.0,
+                    via_shape: via.1,
                 });
                 return Ok((value, ic));
             }
+            via = (holder, rec.shape);
             holder = self.shapes.proto(rec.shape);
             depth += 1;
         }
@@ -2878,6 +2904,10 @@ impl Heap {
         };
         let rec = self.objects.get(index)?;
         if rec.shape != ic.shape {
+            return None;
+        }
+        // The object's structure fixes its prototype; the one between must be unchanged.
+        if ic.via != NO_PROTO && self.objects.get(ic.via)?.shape != ic.via_shape {
             return None;
         }
         let rec = if ic.holder == NO_PROTO {
