@@ -606,7 +606,9 @@ impl Heap {
     /// Whether a collection is due at the next safe point.
     #[inline(always)]
     pub(crate) fn due(&self) -> bool {
-        self.allocated >= self.trigger || self.stress
+        // Under stress, at the first safe point after any allocation: a collection where
+        // nothing was allocated finds what the last one found.
+        self.allocated >= self.trigger || (self.stress && self.allocated > 0)
     }
 
     pub(crate) fn new_cell(&mut self) -> Val {
