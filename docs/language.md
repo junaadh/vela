@@ -6,6 +6,9 @@ any deviation from JavaScript. Anything not listed here is unsupported and fails
 with an error at its source location; nothing is silently accepted with different
 semantics.
 
+Problems the compiler can see before the code runs (an undeclared name, assigning a
+`const`, TypeScript's `noImplicitAny`, ...) are lints, not errors: see [lints.md](lints.md).
+
 Status: **yes** (full JavaScript semantics for the values Vela has), **partial** (see
 notes), **no**.
 

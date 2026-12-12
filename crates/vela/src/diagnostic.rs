@@ -43,6 +43,47 @@ pub fn render_with(
     renderer.render(&[Group::with_title(Level::ERROR.primary_title(error.to_string()))])
 }
 
+/// A lint's report, as rustc shows a warning: an error for a denied lint.
+pub fn render_lint(diagnostic: &vela_front::Diagnostic, style: Style) -> String {
+    let renderer = if style.color {
+        Renderer::styled()
+    } else {
+        Renderer::plain()
+    };
+    let level = if diagnostic.level == vela_front::Level::Deny {
+        Level::ERROR
+    } else {
+        Level::WARNING
+    };
+    let title = level
+        .primary_title(diagnostic.message.as_str())
+        .id(diagnostic.lint);
+    let mut group = match (&diagnostic.span, &diagnostic.text) {
+        (Some(span), Some(text)) => {
+            // An empty span still marks one character, when there is one.
+            let end = if span.is_empty() {
+                text[span.start..]
+                    .chars()
+                    .next()
+                    .map_or(span.start, |c| span.start + c.len_utf8())
+            } else {
+                span.end
+            };
+            title.element(
+                Snippet::source(text.as_ref())
+                    .path(shown(&diagnostic.source))
+                    .annotation(AnnotationKind::Primary.span(span.start..end)),
+            )
+        }
+        _ => title.element(Level::NOTE.message(format!("in {}", shown(&diagnostic.source)))),
+    };
+    group = group.element(Level::NOTE.message(diagnostic.note.as_str()));
+    if let Some(help) = &diagnostic.help {
+        group = group.element(Level::HELP.message(help.as_str()));
+    }
+    renderer.render(&[group])
+}
+
 fn compile_error(error: &CompileError, renderer: &Renderer) -> String {
     let title = Level::ERROR.primary_title(error.message.as_str());
     let mut group = match (&error.span, &error.text) {
@@ -180,7 +221,7 @@ fn span_of(text: &str, frame: &StackFrame) -> std::ops::Range<usize> {
 }
 
 /// `path` relative to the working directory when it is under it.
-fn shown(path: &str) -> String {
+pub(crate) fn shown(path: &str) -> String {
     std::env::current_dir()
         .ok()
         .and_then(|dir| Path::new(path).strip_prefix(dir).ok().map(|p| p.display().to_string()))

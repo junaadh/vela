@@ -6,16 +6,35 @@ use std::path::Path;
 use vela_host::{Module, Registry};
 pub use vela_vm::{Limits, Program, RunError, StackFrame, Stats, Vm};
 
-pub use vela_front::{ENTRY, Options};
+pub use vela_front::{ENTRY, Options, lint};
 pub use vela_vm::{Value, ValueRef};
 
 pub mod diagnostic;
 
 pub type Error = Box<dyn std::error::Error>;
 
+/// A compile stopped by denied lints; their reports are in `Rt::take_diagnostics`.
+#[derive(Debug)]
+pub struct LintsDenied {
+    pub source: String,
+    pub count: usize,
+}
+
+impl std::fmt::Display for LintsDenied {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let plural = if self.count == 1 { "" } else { "s" };
+        write!(f, "could not compile `{}`: {} denied lint{plural}", self.source, self.count)
+    }
+}
+
+impl std::error::Error for LintsDenied {}
+
 pub struct Rt {
     host: Registry,
     options: Options,
+    lints: lint::LintConfig,
+    /// What the lints reported in the last compile.
+    diagnostics: RefCell<Vec<lint::Diagnostic>>,
     limits: Limits,
     vm: RefCell<Vm>,
     /// Text of sources given as strings, for showing their code in errors.
@@ -35,6 +54,8 @@ impl Rt {
             options: Options {
                 use_type_evidence: true,
             },
+            lints: lint::LintConfig::new(),
+            diagnostics: RefCell::default(),
             limits: Limits::default(),
             vm: RefCell::new(Vm::new()),
             sources: RefCell::default(),
@@ -43,6 +64,29 @@ impl Rt {
 
     pub fn set_options(&mut self, options: Options) {
         self.options = options;
+    }
+
+    /// Lint levels over each file's `tsconfig.json` and `package.json` (see [lint]).
+    pub fn set_lints(&mut self, lints: lint::LintConfig) {
+        self.lints = lints;
+    }
+
+    /// What the lints reported in the last compile, warnings and denied lints; emptied.
+    pub fn take_diagnostics(&self) -> Vec<lint::Diagnostic> {
+        std::mem::take(&mut self.diagnostics.borrow_mut())
+    }
+
+    /// Keeps `compiled`'s reports, and fails when one is a denied lint.
+    fn checked(&self, path: &Path, compiled: vela_front::Compiled) -> Result<vela_ir::Module, Error> {
+        let denied = compiled.denied();
+        *self.diagnostics.borrow_mut() = compiled.diagnostics;
+        if denied > 0 {
+            return Err(Box::new(LintsDenied {
+                source: diagnostic::shown(&path.display().to_string()),
+                count: denied,
+            }));
+        }
+        Ok(compiled.module)
     }
 
     pub fn set_limits(&mut self, limits: Limits) {
@@ -58,7 +102,10 @@ impl Rt {
     }
 
     pub fn compile_file(&self, path: impl AsRef<Path>) -> Result<vela_ir::Module, Error> {
-        vela_front::compile_file(path.as_ref(), self.options).map_err(|error| error as Error)
+        let path = path.as_ref();
+        let compiled = vela_front::compile(path, None, self.options, &self.lints)
+            .map_err(|error| error as Error)?;
+        self.checked(path, compiled)
     }
 
     pub fn run(&self, path: impl AsRef<Path>) -> Result<Value, Error> {
@@ -80,8 +127,9 @@ impl Rt {
         self.sources
             .borrow_mut()
             .insert(path.as_ref().display().to_string(), source.to_string());
-        let module = vela_front::compile_source(path.as_ref(), source, self.options)
+        let compiled = vela_front::compile(path.as_ref(), Some(source), self.options, &self.lints)
             .map_err(|error| error as Error)?;
+        let module = self.checked(path.as_ref(), compiled)?;
         self.run_ir(module, vela_front::ENTRY)
     }
 

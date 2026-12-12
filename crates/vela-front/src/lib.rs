@@ -10,7 +10,10 @@ use swc_ecma_ast as ast;
 use swc_ecma_parser::{Syntax, parse_file_as_module};
 
 mod desugar;
+pub mod lint;
 use vela_ir::*;
+
+pub use lint::{Diagnostic, Level, LintConfig};
 
 pub const ENTRY: &str = "@entry";
 
@@ -78,10 +81,13 @@ struct Source {
     /// The text mentions `Error` or `try`: the module gets the prelude's classes. A cheap
     /// test that may say yes for nothing (`entry`), which only costs the prelude's setup.
     wants_prelude: bool,
+    /// What the lints found, before their levels are known.
+    lints: Option<lint::FileLints>,
 }
 
 impl Source {
-    fn parse(path: &Path, content: String) -> Result<Self> {
+    /// Parses `content`; `lint` runs the lints on it too.
+    fn parse(path: &Path, content: String, lint: bool) -> Result<Self> {
         let mut source = Self {
             name: path.display().to_string(),
             map: SourceMap::default(),
@@ -89,6 +95,7 @@ impl Source {
             start: BytePos(0),
             body: Vec::new(),
             wants_prelude: mentions_prelude(&content),
+            lints: None,
         };
         let syntax = match path.extension().and_then(|ext| ext.to_str()) {
             Some("ts") => Syntax::Typescript(Default::default()),
@@ -99,14 +106,31 @@ impl Source {
             .map
             .new_source_file(FileName::Real(path.to_owned()).into(), content);
         source.start = file.start_pos;
+        let typescript = matches!(syntax, Syntax::Typescript(_));
         let mut errors = Vec::new();
-        let parsed =
-            parse_file_as_module(&file, syntax, ast::EsVersion::latest(), None, &mut errors)
-                .map_err(|error| source.error(Some(error.span()), error.kind().msg()))?;
+        let comments = swc_common::comments::SingleThreadedComments::default();
+        let parsed = parse_file_as_module(
+            &file,
+            syntax,
+            ast::EsVersion::latest(),
+            Some(&comments),
+            &mut errors,
+        )
+        .map_err(|error| source.error(Some(error.span()), error.kind().msg()))?;
         if let Some(error) = errors.first() {
             return Err(source.error(Some(error.span()), error.kind().msg()));
         }
         let mut body = parsed.body;
+        if lint {
+            source.lints = Some(lint::check(
+                &body,
+                &comments,
+                &source.text,
+                source.start,
+                typescript,
+                prelude_global_names(),
+            ));
+        }
         desugar::patterns(&mut body).map_err(|(span, message)| source.error(Some(span), message))?;
         source.body = body;
         Ok(source)
@@ -173,6 +197,10 @@ struct Compiler {
     options: Options,
     /// The prelude's globals, once a module needed it.
     prelude_globals: Option<Globals>,
+    /// The caller's lint settings; `None`: no lints.
+    lint_settings: Option<LintConfig>,
+    /// What the lints reported, with levels.
+    diagnostics: Vec<Diagnostic>,
 }
 
 /// Whether `text` names something the prelude defines: one of its globals, a method of
@@ -228,26 +256,124 @@ fn prelude_names() -> HashSet<String> {
     names
 }
 
+/// The names the prelude declares as globals: its classes and `const`s.
+fn prelude_global_names() -> &'static HashSet<String> {
+    static NAMES: std::sync::OnceLock<HashSet<String>> = std::sync::OnceLock::new();
+    NAMES.get_or_init(|| {
+        let map = SourceMap::default();
+        let file = map.new_source_file(
+            FileName::Custom("prelude.ts".into()).into(),
+            PRELUDE_SOURCE.to_string(),
+        );
+        let module = parse_file_as_module(
+            &file,
+            Syntax::Typescript(Default::default()),
+            ast::EsVersion::latest(),
+            None,
+            &mut Vec::new(),
+        )
+        .expect("the prelude parses");
+        let mut names = HashSet::new();
+        for item in &module.body {
+            match item {
+                ast::ModuleItem::Stmt(ast::Stmt::Decl(ast::Decl::Class(class))) => {
+                    names.insert(class.ident.sym.to_string());
+                }
+                ast::ModuleItem::Stmt(ast::Stmt::Decl(ast::Decl::Var(declaration))) => {
+                    for declarator in &declaration.decls {
+                        if let ast::Pat::Ident(binding) = &declarator.name {
+                            names.insert(binding.id.sym.to_string());
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        names
+    })
+}
+
 /// The prelude's module name, in place of a number.
 const PRELUDE: &str = "prelude";
 const PRELUDE_SOURCE: &str = include_str!("prelude.ts");
 
-pub fn compile_source(path: &Path, content: &str, options: Options) -> Result<Module> {
-    let mut compiler = Compiler {
-        options,
-        ..Default::default()
-    };
-    compiler.lower(Source::parse(path, content.into())?, None)?;
-    Ok(compiler.finish())
+/// A compiled program and what the lints reported about it.
+#[derive(Debug)]
+pub struct Compiled {
+    pub module: Module,
+    /// Warnings and denied lints, in source order per file.
+    pub diagnostics: Vec<Diagnostic>,
 }
 
-pub fn compile_file(path: &Path, options: Options) -> Result<Module> {
+impl Compiled {
+    /// How many lints are denied: the program should not run.
+    pub fn denied(&self) -> usize {
+        self.diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.level == Level::Deny)
+            .count()
+    }
+}
+
+/// Compiles the file at `path` (or `content` as if it were that file), with its imports,
+/// and runs the lints, their levels set by `lints` over each file's `tsconfig.json` and
+/// `package.json`.
+pub fn compile(
+    path: &Path,
+    content: Option<&str>,
+    options: Options,
+    lints: &LintConfig,
+) -> Result<Compiled> {
     let mut compiler = Compiler {
         options,
+        lint_settings: Some(lints.clone()),
         ..Default::default()
     };
-    compiler.load(path)?;
-    Ok(compiler.finish())
+    match content {
+        Some(content) => {
+            let source = Source::parse(path, content.into(), true)?;
+            compiler.lower(source, path.parent().filter(|dir| dir.is_dir()))?;
+        }
+        None => {
+            compiler.load(path)?;
+        }
+    }
+    let diagnostics = std::mem::take(&mut compiler.diagnostics);
+    Ok(Compiled {
+        module: compiler.finish(),
+        diagnostics,
+    })
+}
+
+/// The first denied lint of `compiled` as an error, or its module.
+fn unless_denied(compiled: Compiled) -> Result<Module> {
+    let denied = compiled
+        .diagnostics
+        .into_iter()
+        .find(|diagnostic| diagnostic.level == Level::Deny);
+    match denied {
+        Some(diagnostic) => Err(Box::new(CompileError {
+            source: diagnostic.source,
+            line: diagnostic.line,
+            column: diagnostic.column,
+            message: format!("{} (lint `{}` is denied)", diagnostic.message, diagnostic.lint),
+            span: diagnostic.span,
+            text: diagnostic.text,
+            help: diagnostic.help,
+        })),
+        None => Ok(compiled.module),
+    }
+}
+
+/// Compiles `content` as the file at `path`. Lints that are denied fail it; warnings
+/// are dropped: use [`compile`] to see them.
+pub fn compile_source(path: &Path, content: &str, options: Options) -> Result<Module> {
+    unless_denied(compile(path, Some(content), options, &LintConfig::new())?)
+}
+
+/// Compiles the file at `path`, as [`compile_source`] does.
+pub fn compile_file(path: &Path, options: Options) -> Result<Module> {
+    unless_denied(compile(path, None, options, &LintConfig::new())?)
 }
 
 impl Compiler {
@@ -271,13 +397,27 @@ impl Compiler {
             }));
         }
         let content = std::fs::read_to_string(&path).map_err(io_error)?;
-        let exports = self.lower(Source::parse(&path, content)?, path.parent())?;
+        let lint = self.lint_settings.is_some();
+        let exports = self.lower(Source::parse(&path, content, lint)?, path.parent())?;
         self.loading.remove(&path);
         self.loaded.insert(path, exports.clone());
         Ok(exports)
     }
 
-    fn lower(&mut self, source: Source, base: Option<&Path>) -> Result<Exports> {
+    fn lower(&mut self, mut source: Source, base: Option<&Path>) -> Result<Exports> {
+        if let (Some(found), Some(settings)) = (source.lints.take(), &self.lint_settings) {
+            let dir = base.map_or_else(|| PathBuf::from("."), Path::to_path_buf);
+            let (mut layers, problems) = lint::project_layers(&dir);
+            layers.push(lint::Layer::settings(settings));
+            self.diagnostics.extend(problems);
+            self.diagnostics.extend(lint::resolve(
+                found,
+                &layers,
+                &source.name,
+                &source.text,
+                source.start,
+            ));
+        }
         let id = self.next_module.to_string();
         self.next_module += 1;
         self.lower_as(source, base, id)
@@ -288,7 +428,7 @@ impl Compiler {
         if let Some(globals) = &self.prelude_globals {
             return Ok(globals.clone());
         }
-        let mut source = Source::parse(Path::new("prelude.ts"), PRELUDE_SOURCE.into())?;
+        let mut source = Source::parse(Path::new("prelude.ts"), PRELUDE_SOURCE.into(), false)?;
         source.wants_prelude = false;
         self.lower_as(source, None, PRELUDE.into())?;
         Ok(self.prelude_globals.clone().unwrap_or_default())
