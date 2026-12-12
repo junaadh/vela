@@ -3,13 +3,16 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::Path;
-use vela_host::{Module, Registry};
+use vela_host::{Completion, Module, Registry};
+pub use vela_host::{Interrupter, IntoJs, Resolver, Task};
 pub use vela_vm::{Limits, Program, RunError, StackFrame, Stats, Vm};
 
 pub use vela_front::{ENTRY, LoaderConfig, Options, TargetConfig, lint};
 pub use vela_vm::{Value, ValueRef};
 
 pub mod diagnostic;
+mod event_loop;
+pub use event_loop::{Job, Poll, Run};
 
 pub type Error = Box<dyn std::error::Error>;
 
@@ -131,8 +134,41 @@ impl Rt {
         self.checked(path, compiled)
     }
 
+    /// Runs the program at `path` and its event loop until nothing keeps it alive: its
+    /// entry's result, read once the loop is done.
     pub fn run(&self, path: impl AsRef<Path>) -> Result<Value, Error> {
         self.run_ir(self.compile_file(path)?, vela_front::ENTRY)
+    }
+
+    /// Compiles `source`, shown as `path`, to [Rt::start] it.
+    pub fn load_source(&self, path: impl AsRef<Path>, source: &str) -> Result<Program, Error> {
+        Ok(Program::new(self.compile_source(path.as_ref(), source)?)?)
+    }
+
+    fn compile_source(&self, path: &Path, source: &str) -> Result<vela_ir::Module, Error> {
+        self.sources
+            .borrow_mut()
+            .insert(path.display().to_string(), source.to_string());
+        let compiled = vela_front::compile(path, Some(source), self.options, &self.lints, &self.target, &self.loader_config())
+            .map_err(|error| error as Error)?;
+        self.checked(path, compiled)
+    }
+
+    /// Compiles the program at `path`, to [Rt::start] it.
+    pub fn load(&self, path: impl AsRef<Path>) -> Result<Program, Error> {
+        Ok(Program::new(self.compile_file(path)?)?)
+    }
+
+    /// Runs `program`'s main module and the job queues after it. Its event loop runs
+    /// from the [Run]: [Run::run_until_idle], or a turn at a time with [Run::poll].
+    pub fn start<'rt>(&'rt self, program: &'rt Program) -> Result<Run<'rt>, Error> {
+        Run::start(self, program, vela_front::ENTRY)
+    }
+
+    /// A handle that stops the run in progress from another thread (a scoped one, as it
+    /// borrows the runtime): see [Interrupter::interrupt].
+    pub fn interrupter(&self) -> Interrupter<'_> {
+        self.host.interrupter()
     }
 
     /// `error` as a report, with the code it points at: see [diagnostic::render].
@@ -147,18 +183,16 @@ impl Rt {
     }
 
     pub fn run_source(&self, path: impl AsRef<Path>, source: &str) -> Result<Value, Error> {
-        self.sources
-            .borrow_mut()
-            .insert(path.as_ref().display().to_string(), source.to_string());
-        let compiled = vela_front::compile(path.as_ref(), Some(source), self.options, &self.lints, &self.target, &self.loader_config())
-            .map_err(|error| error as Error)?;
-        let module = self.checked(path.as_ref(), compiled)?;
+        let module = self.compile_source(path.as_ref(), source)?;
         self.run_ir(module, vela_front::ENTRY)
     }
 
+    /// Runs `entry` of `module`, then its event loop until nothing keeps it alive.
     pub fn run_ir(&self, module: vela_ir::Module, entry: &str) -> Result<Value, Error> {
         let program = Program::new(module)?;
-        self.call(&program, entry, &[])
+        let mut run = Run::start(self, &program, entry)?;
+        run.run_until_idle()?;
+        run.result()
     }
 
     /// Turns execution counters on or off for later calls. See [Stats].
@@ -181,11 +215,19 @@ impl Rt {
         self.vm.borrow().collections()
     }
 
+    /// Calls `entry` in a fresh heap, without an event loop after it.
     pub fn call(&self, program: &Program, entry: &str, args: &[Value]) -> Result<Value, Error> {
         let mut vm = self
             .vm
             .try_borrow_mut()
             .map_err(|_| "re-entrant calls into the runtime are not supported")?;
         Ok(vm.call(program, entry, args, &self.host, self.limits)?)
+    }
+
+    fn vm(&self) -> Result<std::cell::RefMut<'_, Vm>, Error> {
+        Ok(self
+            .vm
+            .try_borrow_mut()
+            .map_err(|_| "re-entrant calls into the runtime are not supported")?)
     }
 }

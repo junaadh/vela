@@ -149,8 +149,6 @@ natives! {
     TIMER_REF = "timerRef",
     TIMER_DUE = "timerDue",
     LOOP_NOW = "loopNow",
-    LOOP_ALIVE = "loopAlive",
-    LOOP_WAIT = "loopWait",
 }
 
 /// The index of native `name`.
@@ -435,11 +433,6 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
         }
         id::TIMER_DUE => Ok(heap.timer_due(num(heap, 0)?)),
         id::LOOP_NOW => Ok(Val::num(heap.loop_now(arg(0).truthy()))),
-        id::LOOP_ALIVE => Ok(Val::bool(heap.loop_alive())),
-        id::LOOP_WAIT => {
-            heap.loop_wait();
-            Ok(Val::UNDEFINED)
-        }
         id::NEXT_UNHANDLED => heap.next_unhandled(arg(0)).map(Val::bool),
         id::CLASS_CALL => {
             let how = match arg(1).as_num() {

@@ -99,8 +99,6 @@ declare function __vela_native(name: "timerClear", record: number): void;
 declare function __vela_native(name: "timerRef", record: number, refed: boolean): void;
 declare function __vela_native(name: "timerDue", now: number): object | undefined;
 declare function __vela_native(name: "loopNow", first: boolean): number;
-declare function __vela_native(name: "loopAlive"): boolean;
-declare function __vela_native(name: "loopWait"): void;
 
 // Classes and the VM's own registrations.
 declare function __vela_native(name: "classCall", cls: object, kind: number): void;

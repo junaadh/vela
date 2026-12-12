@@ -135,9 +135,21 @@ functions (docs/napi.md) and Node's I/O.
    unless immediates are queued, then the check phase; `runJobs` after every
    callback. On the first turn a timer due within a millisecond is waited for, so a zero
    timeout from the main module runs before an immediate (Node's order is chance).
-   The loop still runs inside the program's one call, because the heap is reset at the
-   start of every call; the embedding API (`run_until_idle`, `poll`, `Resolver`, the
-   worker pool, `interrupt`) needs the heap to outlive a call, and comes next.
+   **Embedding API done 2026-12-12**: the loop moved to Rust (`crates/vela/src/event_loop.rs`).
+   `Rt::load`/`load_source` compile, `Rt::start` runs the main module and the job queues
+   (`Vm::start` keeps the entry's result as a root), and the `Run` it returns runs the loop:
+   `run_until_idle`, or `poll` a phase at a time, returning `Ready`, `Wait(deadline)` or
+   `Idle`. Each phase is a call into the same heap (`Vm::call_in_run` of `vela_front::TURN`,
+   the prelude's `loopTurn`). Async host functions (`Module::async_function`) return a
+   promise kept in a rooted table in the heap; their `Resolver` (`Send`, borrowing the
+   runtime) settles it now, from another thread, or through `spawn_blocking` on a pool of up to
+   four scoped workers; dropping it unsettled rejects the promise. `Rt::interrupter` stops a run
+   from another thread: running code notices within `FUEL` (65536) steps, because the
+   interpreters take steps from the budget that many at a time and check on refuelling, so the
+   step budget now covers the whole run, turns included. Nothing locks and nothing is
+   reference-counted: completions go through a std channel only drained with `try_recv`, and
+   threads sleep with `park` and wake with `unpark`. Completions carry their run's number, so a
+   resolver left over from an earlier run settles nothing.
 5. Async generators, `for await`, `Symbol.asyncIterator`.
 6. Top-level `await`: async module evaluation, as the spec's cyclic module records do.
 7. Async stack traces (`at async f`), and the debugger's view of suspended frames.

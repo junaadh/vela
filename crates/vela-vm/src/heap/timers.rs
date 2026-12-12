@@ -217,17 +217,16 @@ impl Heap {
         now
     }
 
-    /// `loopAlive()`: whether a scheduled timer keeps the loop running.
+    /// Whether a scheduled timer keeps the loop running.
     pub(crate) fn loop_alive(&self) -> bool {
         self.timers.refed > 0
     }
 
-    /// `loopWait()`: the poll phase with nothing but timers to wait for: sleeps until the
-    /// next one is due.
-    pub(crate) fn loop_wait(&mut self) {
-        if let Some(entry) = self.timers.peek() {
-            self.timers.sleep_until(entry.expiry);
-        }
+    /// When the next timer is due.
+    pub(crate) fn next_timer(&mut self) -> Option<Instant> {
+        let entry = self.timers.peek()?;
+        let start = self.timers.start?;
+        Some(start + Duration::from_secs_f64(entry.expiry.max(0.0) / 1000.0))
     }
 }
 

@@ -24,6 +24,10 @@ pub use packages::LoaderConfig;
 pub use target::TargetConfig;
 
 pub const ENTRY: &str = "@entry";
+/// One phase of an event loop turn, when the program has the prelude: called with the
+/// phase (0 timers, 1 check, 2 the job queues only) and whether this is the loop's first
+/// turn; returns what is left (see the prelude's `loopTurn`).
+pub const TURN: &str = "@turn";
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Options {
@@ -896,7 +900,11 @@ impl Compiler {
                 ));
                 Err(error)
             }
-            Ok(None) => Ok(Dependency::Host(specifier.to_string())),
+            Ok(None) => {
+                // A host's async functions settle the prelude's promises.
+                self.units[index].source.wants_prelude = true;
+                Ok(Dependency::Host(specifier.to_string()))
+            }
             Err(problem) if lazy => Ok(Dependency::Failed {
                 code: problem.code,
                 message: problem.text(mode, &parent),
@@ -1812,9 +1820,10 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             .last()
             .expect("source graph always has an initializer")
             .dst;
-        // Then the job queues and the event loop, as Node runs them once the main module
-        // is done: the prelude's `runLoop`, when a module needed the prelude.
-        if let Some(run_jobs) = self.prelude_globals.as_ref().and_then(|globals| globals.get("runLoop")) {
+        // Then the job queues, as Node runs them once the main module is done: the
+        // prelude's `runJobs`, when a module needed the prelude. The event loop's turns
+        // come after, from the host, through `TURN`.
+        if let Some(run_jobs) = self.prelude_globals.as_ref().and_then(|globals| globals.get("runJobs")) {
             let callee = reg();
             instructions.push(Instruction {
                 dst: callee,
@@ -1859,6 +1868,47 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             }],
             type_slots: vec![],
         });
+        // `TURN(phase, first)`: one phase of an event loop turn, the prelude's `loopTurn`.
+        if let Some(turn) = self.prelude_globals.as_ref().and_then(|globals| globals.get("loopTurn")) {
+            let (phase, first, callee, result) = (Reg(0), Reg(1), Reg(2), Reg(3));
+            self.module.functions.push(Function {
+                name: TURN.into(),
+                display: String::new(),
+                file: String::new(),
+                locals: 0,
+                captures: 0,
+                rest: false,
+                names: Vec::new(),
+                js_name: String::new(),
+                length: 2,
+                constructible: false,
+                fresh: false,
+                generator: false,
+                is_async: false,
+                blocks: vec![Block {
+                    id: BlockId(0),
+                    params: vec![(phase, Type::Value), (first, Type::Value)],
+                    instructions: vec![
+                        Instruction {
+                            dst: callee,
+                            op: Op::GlobalGet(turn.slot),
+                            loc: Loc::default(),
+                        },
+                        Instruction {
+                            dst: result,
+                            op: Op::CallValue {
+                                callee,
+                                args: vec![phase, first],
+                            },
+                            loc: Loc::default(),
+                        },
+                    ],
+                    terminator: Terminator::Return(result),
+                    loc: Loc::default(),
+                }],
+                type_slots: vec![],
+            });
+        }
         self.module
     }
 }

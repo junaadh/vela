@@ -243,17 +243,16 @@ const clearImmediate = function clearImmediate(immediate: unknown): void {
   immediate._onImmediate = null;
 };
 
-// Node's event loop (libuv's phases), from the main module's end until nothing keeps it
-// running: each turn runs the timers due, waits in the poll phase for the next one
-// unless immediates are queued, then runs the immediates queued before the check phase
-// began. The `nextTick` queue and the microtasks run after each callback. There is no
-// I/O yet, so the pending, poll and close phases have nothing else to do.
-const runLoop = (esModule: boolean): void => {
-  runJobs(esModule);
-  let first = true;
-  while (__vela_native("loopAlive") || timerState.refedImmediates > 0) {
+// One phase of an event loop turn, which the host's loop (`Run::poll` in Rust) calls
+// in Node's order: 0 runs the timers due (on the first turn waiting for a timer due within
+// a millisecond, so that a zero timeout from the main module runs before an immediate),
+// 1 the check phase (the immediates queued before it began), 2 only the job queues, after
+// the host settled promises in the poll phase. The `nextTick` queue and the microtasks
+// run after each callback. Returns what is left: 1 when immediates are queued, plus 2
+// when one of them keeps the loop alive.
+const loopTurn = (phase: number, first: boolean): number => {
+  if (phase === 0) {
     const now = __vela_native("loopNow", first);
-    first = false;
     for (;;) {
       const timer = __vela_native("timerDue", now) as Timeout | undefined;
       if (timer === undefined) {
@@ -262,9 +261,7 @@ const runLoop = (esModule: boolean): void => {
       runTimer(timer);
       runJobs(false);
     }
-    if (timerState.immediates.length === 0 && __vela_native("loopAlive")) {
-      __vela_native("loopWait");
-    }
+  } else if (phase === 1) {
     const queue = timerState.immediates;
     if (queue.length > 0) {
       timerState.immediates = [];
@@ -284,5 +281,8 @@ const runLoop = (esModule: boolean): void => {
         runJobs(false);
       }
     }
+  } else {
+    runJobs(false);
   }
+  return (timerState.immediates.length > 0 ? 1 : 0) + (timerState.refedImmediates > 0 ? 2 : 0);
 };

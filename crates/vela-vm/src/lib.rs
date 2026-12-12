@@ -159,7 +159,27 @@ pub trait Host {
     /// Resolves an import to a host-defined ID. Called once per import per execution.
     fn resolve(&self, module: &str, export: &str) -> Option<u32>;
     fn call(&self, id: u32, args: Args<'_>) -> Result<Value, String>;
+    /// Whether export `id` is async: called through [Host::call_async], its caller gets a
+    /// promise.
+    fn is_async(&self, _id: u32) -> bool {
+        false
+    }
+    /// Starts async export `id`. Its caller gets a new promise, which [Vm::settle] with
+    /// `slot` settles later; until then the promise keeps an event loop alive. An error
+    /// is thrown where it was called, as from [Host::call].
+    fn call_async(&self, _id: u32, _args: Args<'_>, _slot: u32) -> Result<(), String> {
+        Err("not an async export".into())
+    }
+    /// Whether the host asked the run to stop. Checked every few thousand steps; a run
+    /// that sees it fails with [RunError::Interrupted].
+    fn interrupted(&self) -> bool {
+        false
+    }
 }
+
+/// The most steps a run takes from the budget at a time: how many may pass before it
+/// notices an interrupt.
+const FUEL: u64 = 1 << 16;
 
 #[derive(Debug)]
 pub enum RunError {
@@ -191,6 +211,8 @@ pub enum RunError {
     },
     /// More than `Limits::heap_bytes` stayed live after a collection.
     HeapLimit,
+    /// The host asked the run to stop ([Host::interrupted]).
+    Interrupted,
 }
 
 impl fmt::Display for RunError {
@@ -216,6 +238,7 @@ impl fmt::Display for RunError {
             Self::StepLimit => write!(f, "execution step limit exceeded"),
             Self::CallLimit => write!(f, "call depth limit exceeded"),
             Self::HeapLimit => write!(f, "heap limit exceeded"),
+            Self::Interrupted => write!(f, "execution interrupted"),
             Self::Uncaught {
                 summary: Some(summary),
                 ..
@@ -327,6 +350,11 @@ pub struct Program {
 }
 
 impl Program {
+    /// Whether the program has a function named `name` to call.
+    pub fn has_function(&self, name: &str) -> bool {
+        self.names.contains_key(name)
+    }
+
     pub(crate) fn pool(&self) -> Pool<'_> {
         Pool {
             units: &self.pool,
@@ -481,6 +509,8 @@ pub struct Vm {
     /// A method call whose callee came from a getter: its pc, the callee in the frame's
     /// last register (as for `operator_result`).
     pub(crate) getter_result: Option<usize>,
+    /// Steps left of the run's budget, beyond those the running interpreter took.
+    budget: u64,
 }
 
 /// The code the prelude's `objectOperator` knows an operator by.
@@ -569,6 +599,7 @@ impl Vm {
         self.stats
     }
 
+    /// Calls `name` in a fresh heap: what an earlier call made is gone.
     pub fn call(
         &mut self,
         program: &Program,
@@ -577,6 +608,88 @@ impl Vm {
         host: &impl Host,
         limits: Limits,
     ) -> Result<Value, RunError> {
+        let result = self.invoke(program, name, args, host, limits, true)?;
+        self.export(program, result, 0)
+    }
+
+    /// Starts a program for an event loop: calls `name` (its entry) in a fresh heap and
+    /// keeps the result, which [Vm::result] reads once the loop is done. The step budget
+    /// is for the whole run, the loop's turns included.
+    pub fn start(
+        &mut self,
+        program: &Program,
+        name: &str,
+        args: &[Value],
+        host: &impl Host,
+        limits: Limits,
+    ) -> Result<(), RunError> {
+        let result = self.invoke(program, name, args, host, limits, true)?;
+        self.heap.set_held(result);
+        Ok(())
+    }
+
+    /// Calls `name` in the heap the last [Vm::start] made, as an event loop's turns do.
+    pub fn call_in_run(
+        &mut self,
+        program: &Program,
+        name: &str,
+        args: &[Value],
+        host: &impl Host,
+        limits: Limits,
+    ) -> Result<Value, RunError> {
+        let result = self.invoke(program, name, args, host, limits, false)?;
+        self.export(program, result, 0)
+    }
+
+    /// The result [Vm::start] kept.
+    pub fn result(&self, program: &Program) -> Result<Value, RunError> {
+        self.export(program, self.heap.held(), 0)
+    }
+
+    /// Settles the promise a host's async function returned (see [Host::call_async]): a
+    /// failure rejects it with an `Error` of that message. Runs no JavaScript: the
+    /// reactions wait in the job queue.
+    pub fn settle(&mut self, program: &Program, slot: u32, outcome: Result<Value, String>) -> Result<(), RunError> {
+        let promise = self.heap.host_promise(slot);
+        match outcome {
+            Ok(value) => {
+                let value = self.import(program, &value, 0)?;
+                self.heap.promise_fulfill(promise, value);
+            }
+            Err(message) => {
+                let reason = self.heap.error_value(program.pool(), ErrorKind::Error, &message)?;
+                self.heap.promise_reject(promise, reason);
+            }
+        }
+        self.heap.release_host_promise(slot);
+        Ok(())
+    }
+
+    /// Promises from a host's async functions not settled yet. Each keeps a loop alive.
+    pub fn pending_host_promises(&self) -> usize {
+        self.heap.pending_host_promises()
+    }
+
+    /// Whether a timer that keeps the loop alive (one not `unref`'d) is scheduled.
+    pub fn timers_alive(&self) -> bool {
+        self.heap.loop_alive()
+    }
+
+    /// When the next timer is due, if one is scheduled.
+    pub fn next_timer(&mut self) -> Option<std::time::Instant> {
+        self.heap.next_timer()
+    }
+
+    /// Calls `name`; `fresh` resets the heap (and the step budget) first.
+    fn invoke(
+        &mut self,
+        program: &Program,
+        name: &str,
+        args: &[Value],
+        host: &impl Host,
+        limits: Limits,
+        fresh: bool,
+    ) -> Result<Val, RunError> {
         let func = *program
             .names
             .get(name)
@@ -587,20 +700,26 @@ impl Vm {
                 "a closure body cannot be called directly",
             ));
         }
-        self.heap.reset(program.globals);
-        // Cached structures die with the heap: start from the program's empty caches.
-        self.sites.clear();
-        self.sites.extend_from_slice(&program.sites);
+        if fresh {
+            self.heap.reset(program.globals);
+            // Cached structures die with the heap: start from the program's empty caches.
+            self.sites.clear();
+            self.sites.extend_from_slice(&program.sites);
+            self.links.clear();
+            self.links.extend(
+                program
+                    .imports
+                    .iter()
+                    .map(|(module, export)| host.resolve(module, export)),
+            );
+            self.budget = limits.steps;
+            if self.counting {
+                self.stats = Stats::default();
+            }
+        }
         self.handlers.clear();
         self.frames.clear();
         self.outer_depth = 0;
-        self.links.clear();
-        self.links.extend(
-            program
-                .imports
-                .iter()
-                .map(|(module, export)| host.resolve(module, export)),
-        );
         let frame = info.frame as usize;
         if self.regs.len() < frame {
             self.regs.resize(frame, Val::UNDEFINED);
@@ -621,21 +740,66 @@ impl Vm {
             }
             self.regs[info.locals as usize + fixed] = self.heap.new_array(rest.into_iter())?;
         }
-        let result = if self.counting {
-            self.stats = Stats::default();
-            self.run::<_, true>(program, func, host, limits)?
+        if self.counting {
+            self.run::<_, true>(program, func, host, limits)
         } else {
             #[cfg(feature = "threaded")]
             {
-                threaded::run_threaded(self, program, func, host, limits)?
+                threaded::run_threaded(self, program, func, host, limits)
             }
 
             #[cfg(not(feature = "threaded"))]
             {
-                self.run::<_, false>(program, func, host, limits)?
+                self.run::<_, false>(program, func, host, limits)
             }
+        }
+    }
+
+    /// Calls host export `id` with `host_args`: its result, or for an async export a new
+    /// promise (see [Host::call_async]). A host's error message is `Err(Ok(_))`.
+    pub(crate) fn host_call<H: Host + ?Sized>(
+        &mut self,
+        program: &Program,
+        host: &H,
+        id: u32,
+    ) -> Result<Val, Result<String, RunError>> {
+        if host.is_async(id) {
+            let (promise, slot) = self.heap.new_host_promise().map_err(Err)?;
+            let args = Args {
+                vals: &self.host_args,
+                pool: program.pool(),
+                heap: &self.heap,
+            };
+            if let Err(message) = host.call_async(id, args, slot) {
+                self.heap.release_host_promise(slot);
+                return Err(Ok(message));
+            }
+            return Ok(promise);
+        }
+        let args = Args {
+            vals: &self.host_args,
+            pool: program.pool(),
+            heap: &self.heap,
         };
-        self.export(program, result, 0)
+        let result = host.call(id, args).map_err(Ok)?;
+        self.import(program, &result, 0).map_err(Err)
+    }
+
+    /// More steps, when the ones a run took from the budget are spent: at most `FUEL`,
+    /// so that an interrupt is noticed soon. Cold, so the interpreters' step counting
+    /// stays a decrement and a branch.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn refuel<H: Host + ?Sized>(&mut self, host: &H) -> Result<u64, RunError> {
+        if host.interrupted() {
+            return Err(RunError::Interrupted);
+        }
+        if self.budget == 0 {
+            return Err(RunError::StepLimit);
+        }
+        let fuel = self.budget.min(FUEL);
+        self.budget -= fuel;
+        Ok(fuel - 1)
     }
 
     fn import(&mut self, program: &Program, value: &Value, depth: usize) -> Result<Val, RunError> {
@@ -837,16 +1001,22 @@ impl Vm {
     ) -> Result<Val, RunError> {
         let info = &program.funcs[func as usize];
         let (mut pc, mut base, mut top) = (info.entry as usize, 0, info.frame as usize);
-        let mut steps = limits.steps;
-        loop {
+        let mut steps = 0;
+        let result = loop {
             match self.run_from::<_, COUNT, false>(
                 program, host, limits, pc, base, top, &mut steps,
             ) {
-                Ok(Exit::Return(val)) => return Ok(val),
+                Ok(Exit::Return(val)) => break Ok(val),
                 Ok(Exit::Handback { .. }) => unreachable!("HANDBACK is off"),
-                Err(error) => (pc, base, top) = self.catch(program, error, &limits)?,
+                Err(error) => match self.catch(program, error, &limits) {
+                    Ok(resume) => (pc, base, top) = resume,
+                    Err(error) => break Err(error),
+                },
             }
-        }
+        };
+        // What the run took from the budget and did not spend goes back.
+        self.budget += steps;
+        result
     }
 
     /// Resumes at the innermost `catch` after an error the VM raised itself, which
@@ -1197,6 +1367,7 @@ impl Vm {
     /// result goes to `dst` of the current frame (`base`..`top`), and the run goes on at
     /// `ret`. Gives (pc, base, top).
     #[allow(clippy::too_many_arguments)]
+    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
     pub(crate) fn enter_accessor(
         &mut self,
         program: &Program,
@@ -1455,7 +1626,10 @@ impl Vm {
         }
         macro_rules! tick {
             () => {
-                *steps = steps.checked_sub(1).ok_or(RunError::StepLimit)?
+                *steps = match steps.checked_sub(1) {
+                    Some(left) => left,
+                    None => self.refuel(host)?,
+                }
             };
         }
         macro_rules! num {
@@ -1910,13 +2084,11 @@ impl Vm {
                     let Some(id) = self.links[import as usize] else {
                         return Err(host_error("unknown host export".into()));
                     };
-                    let args = Args {
-                        vals: &self.host_args,
-                        pool,
-                        heap: &self.heap,
+                    r!(dst) = match self.host_call(program, host, id) {
+                        Ok(value) => value,
+                        Err(Ok(message)) => return Err(host_error(message)),
+                        Err(Err(error)) => return Err(error),
                     };
-                    let result = host.call(id, args).map_err(host_error)?;
-                    r!(dst) = self.import(program, &result, 0)?;
                 }
                 Insn::NewObject { dst } => r!(dst) = self.heap.new_object(0)?,
                 Insn::GetProp { dst, site: index } => {
@@ -2147,7 +2319,10 @@ impl Vm {
                             if let Some(ic) = ic {
                                 self.sites[index].ic = ic;
                             }
-                            *steps = steps.checked_sub(1).ok_or(RunError::StepLimit)?;
+                            *steps = match steps.checked_sub(1) {
+                                Some(left) => left,
+                                None => self.refuel(host)?,
+                            };
                             self.enter_spread(
                                 program, callee, target, &values, args + 2, base, top, pc,
                                 dst.into(), &limits,

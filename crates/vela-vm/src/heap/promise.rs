@@ -167,6 +167,12 @@ pub(crate) struct Promises {
     then_atom: u32,
     constructor_atom: u32,
     species_atom: u32,
+    /// The promises a host's async functions returned and has not settled, by slot
+    /// (`UNDEFINED` when free), and the free slots.
+    host: Vec<Val>,
+    host_free: Vec<u32>,
+    /// What a run's entry returned, kept for after its event loop.
+    held: Val,
 }
 
 impl Default for Promises {
@@ -184,6 +190,9 @@ impl Default for Promises {
             then_atom: u32::MAX,
             constructor_atom: u32::MAX,
             species_atom: u32::MAX,
+            host: Vec::new(),
+            host_free: Vec::new(),
+            held: Val::UNDEFINED,
         }
     }
 }
@@ -195,12 +204,16 @@ impl Promises {
             free: std::mem::take(&mut self.free),
             jobs: std::mem::take(&mut self.jobs),
             rejected: std::mem::take(&mut self.rejected),
+            host: std::mem::take(&mut self.host),
+            host_free: std::mem::take(&mut self.host_free),
             ..Promises::default()
         };
         self.items.clear();
         self.free.clear();
         self.jobs.clear();
         self.rejected.clear();
+        self.host.clear();
+        self.host_free.clear();
     }
 
     /// The collector's roots: the queue, the running reaction, the unhandled rejections and
@@ -213,7 +226,8 @@ impl Promises {
             out.extend(reaction.values());
         }
         out.extend_from_slice(&self.rejected);
-        out.extend([self.class, self.proto, self.then, self.species_getter]);
+        out.extend([self.class, self.proto, self.then, self.species_getter, self.held]);
+        out.extend(self.host.iter().copied().filter(|value| *value != Val::UNDEFINED));
     }
 
     /// What record `index` keeps alive.
@@ -248,6 +262,7 @@ impl Promises {
                 .map(|rec| rec.rest.capacity() * size_of::<Reaction>())
                 .sum::<usize>()
             + self.jobs.capacity() * size_of::<Job>()
+            + self.host.capacity() * size_of::<Val>()
     }
 
     fn alloc(&mut self) -> u32 {
@@ -328,6 +343,47 @@ impl Heap {
         let promise = self.new_object_proto(self.promises.proto)?;
         self.promise_init(promise)?;
         Ok(promise)
+    }
+
+    /// A promise for a host's async function and its slot, which keeps it alive until
+    /// `release_host_promise`.
+    pub(crate) fn new_host_promise(&mut self) -> Result<(Val, u32), RunError> {
+        if self.promises.proto == Val::UNDEFINED {
+            return Err(RunError::InvalidOperation("async host functions need the prelude's promises"));
+        }
+        let promise = self.new_promise()?;
+        let slot = match self.promises.host_free.pop() {
+            Some(slot) => {
+                self.promises.host[slot as usize] = promise;
+                slot
+            }
+            None => {
+                self.promises.host.push(promise);
+                self.promises.host.len() as u32 - 1
+            }
+        };
+        Ok((promise, slot))
+    }
+
+    pub(crate) fn host_promise(&self, slot: u32) -> Val {
+        self.promises.host[slot as usize]
+    }
+
+    pub(crate) fn release_host_promise(&mut self, slot: u32) {
+        self.promises.host[slot as usize] = Val::UNDEFINED;
+        self.promises.host_free.push(slot);
+    }
+
+    pub(crate) fn pending_host_promises(&self) -> usize {
+        self.promises.host.len() - self.promises.host_free.len()
+    }
+
+    pub(crate) fn set_held(&mut self, value: Val) {
+        self.promises.held = value;
+    }
+
+    pub(crate) fn held(&self) -> Val {
+        self.promises.held
     }
 
     /// `value[atom]` when reading it runs nothing: through data properties only. `None`

@@ -53,25 +53,32 @@ pub(crate) fn run_threaded(
         limits,
         base: 0,
         top: len,
-        steps: limits.steps,
+        // Taken from the budget as they are needed: see `Vm::refuel`.
+        steps: 0,
         outcome: None,
     };
     // Taken after `cx` exists, from the `Vm` that `cx` now holds.
     let regs = cx.vm.regs.as_mut_ptr();
     TABLE[code[pc].tag() as usize](code, pc, regs, len, &mut cx);
-    loop {
+    let done = loop {
         match cx.outcome.take().expect("every run ends by setting an outcome") {
             Err(error) => {
                 // A `catch` for an error the VM raised: dispatch again from there.
-                let (pc, base, top) = cx.vm.catch(program, error, &cx.limits)?;
+                let (pc, base, top) = match cx.vm.catch(program, error, &cx.limits) {
+                    Ok(resume) => resume,
+                    Err(error) => break Err(error),
+                };
                 cx.base = base;
                 cx.top = top;
                 let (regs, len) = frame(&mut cx);
                 TABLE[code[pc].tag() as usize](code, pc, regs, len, &mut cx);
             }
-            done => return done,
+            done => break done,
         }
-    }
+    };
+    // What the run took from the budget and did not spend goes back.
+    cx.vm.budget += cx.steps;
+    done
 }
 
 /// `a + b` when they are not both numbers: string concatenation if either is a
@@ -302,7 +309,10 @@ macro_rules! handler {
                 () => {
                     match $cx.steps.checked_sub(1) {
                         Some(left) => $cx.steps = left,
-                        None => fail!(RunError::StepLimit),
+                        None => match $cx.vm.refuel($cx.host) {
+                            Ok(left) => $cx.steps = left,
+                            Err(error) => fail!(error),
+                        },
                     }
                 };
             }
@@ -1766,18 +1776,10 @@ handlers! {
         let Some(id) = cx.vm.links[import as usize] else {
             fail!(host_error("unknown host export".into()))
         };
-        let host_args = crate::Args {
-            vals: &cx.vm.host_args,
-            pool: program.pool(),
-            heap: &cx.vm.heap,
-        };
-        let result = match cx.host.call(id, host_args) {
-            Ok(result) => result,
-            Err(message) => fail!(host_error(message)),
-        };
-        let value = match cx.vm.import(cx.program, &result, 0) {
+        let value = match cx.vm.host_call(cx.program, cx.host, id) {
             Ok(value) => value,
-            Err(error) => fail!(error),
+            Err(Ok(message)) => fail!(host_error(message)),
+            Err(Err(error)) => fail!(error),
         };
         // The host can't reach `vm.regs` (it gets `Args`), and `import` touches only
         // `vm.heap`: the frame is where it was.
