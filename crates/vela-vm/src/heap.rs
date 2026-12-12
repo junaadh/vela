@@ -19,6 +19,7 @@ use crate::value::{
 };
 use std::collections::{HashMap, HashSet};
 
+pub(crate) mod bigint;
 pub(crate) mod buffers;
 mod collections;
 pub(crate) mod hosted;
@@ -300,7 +301,9 @@ pub(crate) const TYPED_SET: usize = 18;
 /// An array of `ArrayBuffer.prototype` and then each typed array class's prototype, by
 /// element kind: what objects the host makes ([buffers]) inherit from.
 pub(crate) const TYPED_PROTOS: usize = 19;
-const INTRINSICS: usize = 20;
+/// `BigInt.prototype`, where a BigInt's properties come from.
+pub(crate) const BIGINT_PROTO: usize = 20;
+const INTRINSICS: usize = 21;
 
 /// No object, where an object index is optional.
 pub(crate) const NO_OBJECT: u32 = u32::MAX;
@@ -521,6 +524,8 @@ pub(crate) struct Heap {
     pub(crate) hosted: hosted::Hosted,
     /// `ArrayBuffer` bytes and the views over them.
     pub(crate) buffers: buffers::Buffers,
+    /// The BigInts too big for a value.
+    bigints: bigint::Bigints,
     /// What the prelude registered (see [`ARRAY_PROTO`]); `undefined` before. Roots.
     pub(crate) intrinsics: [Val; INTRINSICS],
     /// `Math.random`'s state.
@@ -594,6 +599,7 @@ impl Heap {
         self.timers.clear();
         self.hosted.clear();
         self.buffers.clear();
+        self.bigints.clear();
         self.units.clear();
         self.blocks.clear();
         self.cells.clear();
@@ -812,7 +818,7 @@ impl Heap {
         if matches!(a.unpack(), V::Symbol(_)) || matches!(b.unpack(), V::Symbol(_)) {
             return Err(RunError::InvalidOperation(SYMBOL_TO_STRING));
         }
-        if a.is_array() || b.is_array() {
+        if a.is_array() || b.is_array() || a.is_bigint() || b.is_bigint() {
             return self.concat_arrays(pool, a, b);
         }
         let mut digits = ryu_js::Buffer::new();
@@ -876,6 +882,7 @@ impl Heap {
                 V::Str(S::Heap { block, .. }) => {
                     self.blocks.mark(block);
                 }
+                V::BigInt(crate::value::Big::Heap(index)) => self.mark_bigint(index),
                 V::Closure(index) => {
                     if self.closures.mark(index) {
                         let rec = self.closures.items[index as usize];
@@ -966,6 +973,7 @@ impl Heap {
         live += self.timers.bytes();
         live += self.hosted.count() * size_of::<usize>() * 2;
         live += self.buffers.bytes();
+        live += self.bigints.sweep();
         live += objects * size_of::<ObjectRec>();
         let slots = &mut self.slots;
         let arrays = self.arrays.sweep(|rec| slots.release(rec.start, rec.capacity));
@@ -1227,6 +1235,7 @@ impl Heap {
             V::Undefined | V::Uninit | V::Cell(_) => ascii(&mut name, "undefined"),
             V::Object(_) => name.extend_from_slice(pool.get(OBJECT_STRING)),
             V::Array(index) => name.extend(self.joined(pool, index)?),
+            V::BigInt(_) => name.extend(self.bigint_units(key, 10).unwrap_or_default()),
             V::Fn(_) | V::Closure(_) => {
                 self.key = name;
                 return Err(coercion());
@@ -1327,6 +1336,7 @@ impl Heap {
             },
             V::Num(_) => self.inherited_from(pool, NUMBER_PROTO, atom, target),
             V::Symbol(_) => self.inherited_from(pool, SYMBOL_PROTO, atom, target),
+            V::BigInt(_) => self.inherited_from(pool, BIGINT_PROTO, atom, target),
             V::Undefined | V::Null | V::Uninit | V::Cell(_) => Err(RunError::InvalidOperation(
                 "cannot read properties of undefined or null",
             )),
@@ -1523,6 +1533,7 @@ impl Heap {
             V::Array(_) => intrinsic(self, ARRAY_PROTO),
             V::Str(_) => intrinsic(self, STRING_PROTO),
             V::Num(_) => intrinsic(self, NUMBER_PROTO),
+            V::BigInt(_) => intrinsic(self, BIGINT_PROTO),
             V::Undefined | V::Null => {
                 return Err(RunError::InvalidOperation("cannot convert undefined or null to object"));
             }
@@ -1752,7 +1763,7 @@ impl Heap {
             return Err(RunError::InvalidOperation("'in' needs an object on the right"));
         };
         if let Some(n) = self.typed_index(pool, target, atom) {
-            return Ok(self.typed_read(target, n) != Val::UNDEFINED);
+            return Ok(self.typed_has(target, n));
         }
         let mut shape = self.object(index)?.shape;
         loop {
@@ -1975,9 +1986,9 @@ impl Heap {
             V::Object(index) => {
                 let atom = self.key(pool, key)?;
                 if let Some(n) = self.typed_index(pool, target, atom) {
-                    return match self.typed_read(target, n) == Val::UNDEFINED {
-                        true => Ok(()),
-                        false => Err(undeletable()),
+                    return match self.typed_has(target, n) {
+                        false => Ok(()),
+                        true => Err(undeletable()),
                     };
                 }
                 let rec = self.object(index)?;
@@ -2095,6 +2106,7 @@ impl Heap {
             V::Undefined => ascii(out, "undefined"),
             V::Object(_) => out.extend_from_slice(pool.get(OBJECT_STRING)),
             V::Array(index) => self.join_into(pool, index, &[u16::from(b',')], out, seen)?,
+            V::BigInt(_) => out.extend(self.bigint_units(value, 10).unwrap_or_default()),
             V::Fn(_) | V::Closure(_) => return Err(coercion()),
             V::Symbol(_) => return Err(RunError::InvalidOperation(SYMBOL_TO_STRING)),
             V::Uninit | V::Cell(_) => {
@@ -3024,10 +3036,16 @@ impl Heap {
     pub(crate) fn set_element_fast(&mut self, target: Val, key: Val, value: Val) -> Option<()> {
         let index = match target.unpack() {
             V::Array(index) => index,
-            // A typed array element from a number: no conversion that could call.
+            // A typed array element from a number (a small BigInt for the 64-bit kinds): no
+            // conversion that could call.
             V::Object(_) => {
-                let number = value.as_num()?;
-                return self.typed_put(target, f64::from(array_index(key)?), number).then_some(());
+                let (_, kind) = self.typed_array(target)?;
+                let elem = match (kind.is_bigint(), value.unpack()) {
+                    (false, V::Num(n)) => buffers::Elem::Num(n),
+                    (true, V::BigInt(crate::value::Big::Small(n))) => buffers::Elem::Word(n as u64),
+                    _ => return None,
+                };
+                return self.typed_put(target, f64::from(array_index(key)?), elem).then_some(());
             }
             _ => return None,
         };
@@ -3050,6 +3068,10 @@ impl Heap {
         let mut joined = |v: Val| match v.unpack() {
             V::Array(index) => {
                 let units = self.joined(pool, index)?;
+                self.alloc_str(&units)
+            }
+            V::BigInt(_) => {
+                let units = self.bigint_units(v, 10).unwrap_or_default();
                 self.alloc_str(&units)
             }
             _ => Ok(v),
@@ -3160,7 +3182,7 @@ impl<'a> Piece<'a> {
             V::Null => ascii("null", scratch),
             V::Undefined | V::Uninit | V::Cell(_) => ascii("undefined", scratch),
             V::Object(_) => Piece::Const(OBJECT_STRING),
-            V::Fn(_) | V::Closure(_) | V::Array(_) | V::Symbol(_) => {
+            V::Fn(_) | V::Closure(_) | V::Array(_) | V::Symbol(_) | V::BigInt(_) => {
                 unreachable!("converted by the caller")
             }
         }

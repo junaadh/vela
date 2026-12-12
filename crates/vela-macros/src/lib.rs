@@ -159,7 +159,7 @@ struct Lowered {
 }
 
 /// What typed arrays hold: `&[T]` and `&mut [T]` of these are typed arrays.
-const ELEMENTS: [&str; 8] = ["u8", "i8", "u16", "i16", "u32", "i32", "f32", "f64"];
+const ELEMENTS: [&str; 10] = ["u8", "i8", "u16", "i16", "u32", "i32", "f32", "f64", "i64", "u64"];
 
 fn is_cx(ty: &Type) -> bool {
     matches!(ty, Type::Reference(_)) && last_segment(ty).is_some_and(|segment| segment == "Cx")

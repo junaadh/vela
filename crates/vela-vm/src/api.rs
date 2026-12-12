@@ -87,7 +87,7 @@ macro_rules! elements {
     )*};
 }
 
-elements!(i8 => Int8, u8 => Uint8, i16 => Int16, u16 => Uint16, i32 => Int32, u32 => Uint32, f32 => Float32, f64 => Float64);
+elements!(i8 => Int8, u8 => Uint8, i16 => Int16, u16 => Uint16, i32 => Int32, u32 => Uint32, f32 => Float32, f64 => Float64, i64 => BigInt64, u64 => BigUint64);
 
 /// A typed array of `T`s (`TypedArray<f32>` is a `Float32Array`), its elements read and
 /// written in place with [Cx::slice] and [Cx::slice_mut].
@@ -133,6 +133,7 @@ pub enum Kind {
     Number,
     String,
     Symbol,
+    BigInt,
     Object,
     Array,
     Function,
@@ -148,6 +149,7 @@ impl Kind {
             Kind::Number => "number",
             Kind::String => "string",
             Kind::Symbol => "symbol",
+            Kind::BigInt => "bigint",
             Kind::Object => "object",
             Kind::Array => "array",
             Kind::Function => "function",
@@ -378,6 +380,7 @@ impl<'a> Cx<'a> {
             V::Num(_) => Kind::Number,
             V::Str(_) => Kind::String,
             V::Symbol(_) => Kind::Symbol,
+            V::BigInt(_) => Kind::BigInt,
             V::Object(_) => Kind::Object,
             V::Array(_) => Kind::Array,
             V::Fn(_) | V::Closure(_) => Kind::Function,
@@ -386,6 +389,18 @@ impl<'a> Cx<'a> {
 
     pub fn as_number(&self, value: JsValue) -> Result<Option<f64>, Throw> {
         Ok(self.val(value)?.as_num())
+    }
+
+    /// The BigInt `value` is, if it is one.
+    pub fn as_bigint(&self, value: JsValue) -> Result<Option<crate::BigInt>, Throw> {
+        let val = self.val(value)?;
+        Ok(self.vm.heap.big(val).map(|n| n.into_owned()))
+    }
+
+    /// A BigInt.
+    pub fn bigint(&mut self, value: crate::BigInt) -> JsValue {
+        let val = self.vm.heap.bigint(value);
+        self.handle(val)
     }
 
     pub fn as_bool(&self, value: JsValue) -> Result<Option<bool>, Throw> {

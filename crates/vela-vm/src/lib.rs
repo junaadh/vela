@@ -32,6 +32,8 @@ use vela_ir::{Module, Type, VerifyError, verify};
 
 use load::{FuncInfo, Insn, target};
 pub use load::StackFrame;
+/// An arbitrary-precision integer: what a JavaScript BigInt crosses as.
+pub use num_bigint::BigInt;
 use heap::{ClassCall, ClosureRec, ErrorKind, Heap, number_units};
 
 pub mod api;
@@ -46,8 +48,9 @@ pub use api::{
     Array, ArrayBuffer, Cx, Element, ElementKind, Function, JsString, JsValue, Key, Kind, Object, Root, Throw, TypedArray,
     Unhosted, with_utf8,
 };
+use heap::bigint::Arith;
 use value::{
-    Pool, Str, V, Val, less_eq, loose_eq, strict_eq, to_number, type_index, units,
+    Pool, Str, V, Val, less_eq, loose_eq, strict_eq, type_index, units,
 };
 
 /// An owned JavaScript value crossing the embedding boundary.
@@ -64,6 +67,7 @@ pub enum Value {
     Object(Vec<(Box<[u16]>, Value)>),
     /// An array's elements, copied out (or in) recursively.
     Array(Vec<Value>),
+    BigInt(BigInt),
 }
 
 impl From<&str> for Value {
@@ -115,6 +119,7 @@ impl Value {
                 out
             }
             Self::Boolean(b) => ascii(if *b { "true" } else { "false" }),
+            Self::BigInt(n) => ascii(&n.to_string()),
         }
     }
 }
@@ -311,6 +316,7 @@ pub struct Program {
     code: Box<[Insn]>,
     operands: Box<[u32]>,
     nums: Box<[f64]>,
+    bigints: Box<[BigInt]>,
     strs: Box<[Str]>,
     funcs: Box<[FuncInfo]>,
     names: HashMap<String, u32>,
@@ -350,6 +356,7 @@ impl Program {
             code: lowered.code.into(),
             operands: lowered.operands.into(),
             nums: lowered.nums.into(),
+            bigints: lowered.bigints.into(),
             strs: lowered.strs.into(),
             funcs: lowered.funcs.into(),
             names: lowered.names,
@@ -404,7 +411,10 @@ fn catchable(error: &RunError) -> Option<ErrorKind> {
             | "array too long"
             | "string too long"
             | "toFixed() digits out of range"
-            | "toString() radix must be between 2 and 36" => Some(ErrorKind::RangeError),
+            | "toString() radix must be between 2 and 36"
+            | heap::bigint::DIVISION_BY_ZERO
+            | heap::bigint::NEGATIVE_EXPONENT
+            | heap::bigint::TOO_BIG => Some(ErrorKind::RangeError),
             "'in' needs an object on the right"
             | "cannot read properties of undefined or null"
             | "cannot set properties of undefined or null"
@@ -433,7 +443,11 @@ fn catchable(error: &RunError) -> Option<ErrorKind> {
             | "value is not a constructor"
             | "value is not a function"
             | "value is not an array"
-            | "value is not iterable" => Some(ErrorKind::TypeError),
+            | "value is not iterable"
+            | heap::bigint::MIX
+            | heap::bigint::TO_NUMBER
+            | heap::bigint::UNSIGNED_SHIFT
+            | heap::bigint::TO_BIGINT => Some(ErrorKind::TypeError),
             _ => None,
         },
         _ => None,
@@ -527,6 +541,10 @@ fn operator_operands(insn: Insn) -> Option<(f64, u16, u16, Option<u16>)> {
         Insn::LooseEq { dst, a, b } => (LOOSE_EQ, a, b, Some(dst)),
         Insn::Neg { dst, src } => (9.0, src, src, Some(dst)),
         Insn::BitNot { dst, src } => (10.0, src, src, Some(dst)),
+        Insn::ToNumber { dst, src } => (17.0, src, src, Some(dst)),
+        Insn::ToNumeric { dst, src } => (18.0, src, src, Some(dst)),
+        Insn::Inc { dst, src } => (19.0, src, src, Some(dst)),
+        Insn::Dec { dst, src } => (20.0, src, src, Some(dst)),
         Insn::BitAnd { dst, a, b } => (11.0, a, b, Some(dst)),
         Insn::BitOr { dst, a, b } => (12.0, a, b, Some(dst)),
         Insn::BitXor { dst, a, b } => (13.0, a, b, Some(dst)),
@@ -900,6 +918,7 @@ impl Vm {
             Value::Null => Val::NULL,
             Value::Boolean(b) => Val::bool(*b),
             Value::Number(n) => Val::num_canonical(*n),
+            Value::BigInt(n) => self.heap.bigint(n.clone()),
             Value::String(units) => self.heap.alloc_str(units)?,
             Value::Function => {
                 return Err(RunError::InvalidOperation(
@@ -943,6 +962,7 @@ impl Vm {
             V::Num(n) => Value::Number(n),
             V::Str(s) => Value::String(units(program.pool(), &self.heap, s).into()),
             V::Fn(_) | V::Closure(_) => Value::Function,
+            V::BigInt(_) => Value::BigInt(self.heap.big(value).map(|n| n.into_owned()).unwrap_or_default()),
             V::Symbol(_) => {
                 return Err(RunError::InvalidOperation("a symbol cannot be passed to the host"));
             }
@@ -1665,6 +1685,7 @@ impl Vm {
             V::Object(_) | V::Cell(_) => "an object".into(),
             V::Array(_) => "an array".into(),
             V::Symbol(_) => "a symbol".into(),
+            V::BigInt(_) => "a BigInt".into(),
         }
     }
 
@@ -1708,25 +1729,16 @@ impl Vm {
                 }
             };
         }
-        macro_rules! num {
-            ($v:expr) => {
-                match $v.unpack() {
-                    V::Num(n) => n,
-                    _ => to_number(pool, &self.heap, $v)?,
-                }
-            };
-        }
         macro_rules! arith {
-            ($dst:expr, $a:expr, $b:expr, $op:tt) => {{
+            ($dst:expr, $a:expr, $b:expr, $op:tt, $arith:expr) => {{
                 let (a, b) = (r!($a), r!($b));
-                let value = match (a.unpack(), b.unpack()) {
-                    (V::Num(a), V::Num(b)) => a $op b,
+                r!($dst) = match (a.unpack(), b.unpack()) {
+                    (V::Num(a), V::Num(b)) => Val::num(a $op b),
                     _ => {
                         objects!();
-                        num!(a) $op num!(b)
+                        self.heap.operate(pool, $arith, a, b)?
                     }
                 };
-                r!($dst) = Val::num(value);
             }};
         }
         // An operator meeting an object operand: the prelude converts it and applies the
@@ -1812,7 +1824,7 @@ impl Vm {
                         | (_, V::Str(_) | V::Object(_) | V::Array(_)) => {
                             self.heap.concat(pool, a, b)?
                         }
-                        _ => Val::num(num!(a) + num!(b)),
+                        _ => self.heap.operate(pool, Arith::Add, a, b)?,
                     }
                 }
                 Insn::AddNum { dst, a, b } => {
@@ -1853,15 +1865,15 @@ impl Vm {
                 }
                 Insn::Sub { dst, a, b } => {
                     count!(generic_ops);
-                    arith!(dst, a, b, -)
+                    arith!(dst, a, b, -, Arith::Sub)
                 }
                 Insn::Mul { dst, a, b } => {
                     count!(generic_ops);
-                    arith!(dst, a, b, *)
+                    arith!(dst, a, b, *, Arith::Mul)
                 }
                 Insn::Div { dst, a, b } => {
                     count!(generic_ops);
-                    arith!(dst, a, b, /)
+                    arith!(dst, a, b, /, Arith::Div)
                 }
                 Insn::Less { dst, a, b } => {
                     count!(generic_ops);
@@ -1875,7 +1887,11 @@ impl Vm {
                     if !r!(src).is_num() {
                         objects!();
                     }
-                    r!(dst) = Val::num(-num!(r!(src)));
+                    let value = r!(src);
+                    r!(dst) = match value.as_num() {
+                        Some(n) => Val::num(-n),
+                        None => self.heap.operate(pool, Arith::Neg, value, value)?,
+                    };
                 }
                 Insn::Truthy { dst, src } => {
                     count!(generic_ops);
@@ -1910,7 +1926,7 @@ impl Vm {
                 }
                 Insn::Rem { dst, a, b } => {
                     count!(generic_ops);
-                    arith!(dst, a, b, %)
+                    arith!(dst, a, b, %, Arith::Rem)
                 }
                 Insn::RemNum { dst, a, b } => {
                     count!(typed_ops);
@@ -1922,7 +1938,35 @@ impl Vm {
                     if !r!(src).is_num() {
                         objects!();
                     }
-                    r!(dst) = Val::num(f64::from(!value::to_int32(num!(r!(src)))));
+                    let value = r!(src);
+                    r!(dst) = match value.as_num() {
+                        Some(n) => Val::num(f64::from(!value::to_int32(n))),
+                        None => self.heap.operate(pool, Arith::BitNot, value, value)?,
+                    };
+                }
+                Insn::ToNumber { dst, src }
+                | Insn::ToNumeric { dst, src }
+                | Insn::Inc { dst, src }
+                | Insn::Dec { dst, src } => {
+                    count!(generic_ops);
+                    let value = r!(src);
+                    if !value.is_num() {
+                        objects!();
+                    }
+                    let op = match insn {
+                        Insn::ToNumber { .. } => Arith::ToNumber,
+                        Insn::ToNumeric { .. } => Arith::ToNumeric,
+                        Insn::Inc { .. } => Arith::Inc,
+                        _ => Arith::Dec,
+                    };
+                    r!(dst) = match value.as_num() {
+                        Some(n) => Val::num(op.number(n, 0.0)),
+                        None => self.heap.operate(pool, op, value, value)?,
+                    };
+                }
+                Insn::BigInt { dst, value } => {
+                    let n = program.bigints[value as usize].clone();
+                    r!(dst) = self.heap.bigint(n);
                 }
                 Insn::Pow { .. }
                 | Insn::BitAnd { .. }
@@ -1936,8 +1980,11 @@ impl Vm {
                     if !(r!(a).is_num() && r!(b).is_num()) {
                         objects!();
                     }
-                    let (a, b) = (num!(r!(a)), num!(r!(b)));
-                    r!(dst) = Val::num(value::numeric(op, a, b));
+                    let (a, b) = (r!(a), r!(b));
+                    r!(dst) = match (a.as_num(), b.as_num()) {
+                        (Some(x), Some(y)) => Val::num(value::numeric(op, x, y)),
+                        _ => self.heap.operate(pool, Arith::of(op), a, b)?,
+                    };
                 }
                 Insn::StrictEq { dst, a, b } => {
                     count!(generic_ops);

@@ -1762,6 +1762,8 @@ name = "vela-vm"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "num-bigint",
+ "num-traits",
  "ryu-js",
  "vela-ir",
 ]

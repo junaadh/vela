@@ -164,6 +164,11 @@ natives! {
     TYPED_SORT = "typedSort",
     DATA_GET = "dataGet",
     DATA_SET = "dataSet",
+    // BigInts
+    BIGINT_FROM = "bigintFrom",
+    BIGINT_TO_NUMBER = "bigintToNumber",
+    BIGINT_TO_STRING = "bigintToString",
+    BIGINT_AS_N = "bigintAsN",
 }
 
 /// The index of native `name`.
@@ -498,9 +503,13 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
         id::VIEW_BUFFER => Ok(heap.view(arg(0)).map_or(Val::UNDEFINED, |view| view.buffer)),
         id::VIEW_OFFSET => Ok(Val::num(heap.view(arg(0)).map_or(0.0, |view| f64::from(view.offset)))),
         id::VIEW_LENGTH => Ok(Val::num(heap.view(arg(0)).map_or(0.0, |view| f64::from(view.length)))),
+        // The value is converted for the kind already (`typedArraySetter`).
         id::TYPED_SET => {
-            let (index, value) = (num(heap, 1)?, num(heap, 2)?);
-            heap.typed_put(arg(0), index, value);
+            let index = num(heap, 1)?;
+            if let Some((_, kind)) = heap.typed_array(arg(0)) {
+                let elem = heap.element_of(pool, kind, arg(2))?;
+                heap.typed_put(arg(0), index, elem);
+            }
             Ok(Val::UNDEFINED)
         }
         id::TYPED_COPY => {
@@ -508,19 +517,37 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
             heap.typed_copy(arg(0), from, arg(2), to, count).map(|()| Val::UNDEFINED)
         }
         id::TYPED_FILL => {
-            let (value, start, end) = (num(heap, 1)?, num(heap, 2)? as u32, num(heap, 3)? as u32);
-            heap.typed_fill(arg(0), value, start, end).map(|()| Val::UNDEFINED)
+            let (start, end) = (num(heap, 2)? as u32, num(heap, 3)? as u32);
+            heap.typed_fill(pool, arg(0), arg(1), start, end).map(|()| Val::UNDEFINED)
         }
         id::TYPED_SORT => heap.typed_sort(arg(0)).map(|()| arg(0)),
         id::DATA_GET => {
             let (kind, offset) = (num(heap, 1)? as u8, num(heap, 2)?);
             let little = matches!(arg(3).unpack(), V::Bool(true));
-            heap.data_view_get(arg(0), kind, offset, little).map(Val::num)
+            heap.data_view_get(arg(0), kind, offset, little)
         }
         id::DATA_SET => {
-            let (kind, offset, value) = (num(heap, 1)? as u8, num(heap, 2)?, num(heap, 3)?);
+            let (kind, offset) = (num(heap, 1)? as u8, num(heap, 2)?);
             let little = matches!(arg(4).unpack(), V::Bool(true));
-            heap.data_view_set(arg(0), kind, offset, value, little).map(|()| Val::UNDEFINED)
+            heap.data_view_set(pool, arg(0), kind, offset, arg(3), little).map(|()| Val::UNDEFINED)
+        }
+        // A primitive as a BigInt, or `undefined` where `BigInt()` throws.
+        id::BIGINT_FROM => {
+            let from_number = matches!(arg(1).unpack(), V::Bool(true));
+            Ok(heap.bigint_from(pool, arg(0), from_number).unwrap_or(Val::UNDEFINED))
+        }
+        id::BIGINT_TO_NUMBER => Ok(Val::num_canonical(heap.bigint_number(arg(0)).unwrap_or(f64::NAN))),
+        // `undefined` for anything but a BigInt; the radix is checked first.
+        id::BIGINT_TO_STRING => {
+            let radix = num(heap, 1)? as u32;
+            match heap.bigint_units(arg(0), radix) {
+                Some(text) => heap.alloc_str(&text),
+                None => Ok(Val::UNDEFINED),
+            }
+        }
+        id::BIGINT_AS_N => {
+            let bits = num(heap, 0)? as u64;
+            heap.bigint_as_n(bits, arg(1), matches!(arg(2).unpack(), V::Bool(true)))
         }
         id::COLLECTION_NEW => heap.collection_new(arg(0).as_num().unwrap_or(1.0) as u32),
         id::COLLECTION_GET => heap.collection_get(pool, arg(0), arg(1)),

@@ -143,6 +143,40 @@ pub enum NumericOp {
     UShr,
 }
 
+/// What `-`, `*`, `/`, `%`, `**` and the bitwise operators give on values of these
+/// types: a number when either is one (a BigInt with a number throws), otherwise a number
+/// or a BigInt.
+pub fn arithmetic(a: Type, b: Type) -> Type {
+    if a == Type::Number || b == Type::Number { Type::Number } else { Type::Value }
+}
+
+/// The numeric conversions and steps that BigInts need their own instructions for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum UnaryOp {
+    /// `+a`: ToNumber, which a BigInt refuses.
+    ToNumber,
+    /// ToNumeric: a number or a BigInt, what `a++` gives back.
+    ToNumeric,
+    /// `a + 1` for a numeric `a`, in its own type.
+    Inc,
+    /// `a - 1` for a numeric `a`.
+    Dec,
+}
+
+impl UnaryOp {
+    pub const ALL: [UnaryOp; 4] = [UnaryOp::ToNumber, UnaryOp::ToNumeric, UnaryOp::Inc, UnaryOp::Dec];
+
+    /// The name in the text form.
+    pub fn name(self) -> &'static str {
+        match self {
+            UnaryOp::ToNumber => "js_to_number",
+            UnaryOp::ToNumeric => "js_to_numeric",
+            UnaryOp::Inc => "js_inc",
+            UnaryOp::Dec => "js_dec",
+        }
+    }
+}
+
 impl NumericOp {
     pub const ALL: [NumericOp; 7] = [
         NumericOp::Pow,
@@ -171,6 +205,8 @@ impl NumericOp {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
     ConstNumber(f64),
+    /// A BigInt literal: its decimal digits, `-` first when negative.
+    ConstBigInt(String),
     ConstString(Vec<u16>),
     Undefined,
     Null,
@@ -212,6 +248,8 @@ pub enum Op {
     JsNumeric(NumericOp, Reg, Reg),
     /// `~`.
     JsBitNot(Reg),
+    /// A numeric conversion or step on any value (see [UnaryOp]).
+    JsUnary(UnaryOp, Reg),
     /// Starts a `try` region: until the matching `TryExit`, a `throw` here or in any
     /// function called from here jumps to `handler`, whose one parameter (a `value`)
     /// receives the thrown value. Handlers nest, innermost first.
@@ -539,10 +577,16 @@ fn verify_function(function: &Function, names: &HashMap<&str, u32>, errors: &mut
                     Op::Undefined | Op::Null => (vec![], None, Type::Value),
                     Op::ToValue(src) => (vec![*src], None, Type::Value),
                     Op::Truthy(src) => (vec![*src], Some(Type::Value), Type::Boolean),
-                    Op::JsNeg(src) => (vec![*src], Some(Type::Value), Type::Number),
+                    // A BigInt operand gives a BigInt.
+                    Op::JsNeg(src) => (vec![*src], Some(Type::Value), Type::Value),
+                    Op::JsUnary(op, src) => {
+                        let ty = if *op == UnaryOp::ToNumber { Type::Number } else { Type::Value };
+                        (vec![*src], Some(Type::Value), ty)
+                    }
+                    Op::ConstBigInt(_) => (vec![], None, Type::Value),
                     Op::Not(src) => (vec![*src], Some(Type::Value), Type::Boolean),
                     Op::TypeOf(src) => (vec![*src], Some(Type::Value), Type::String),
-                    Op::JsBitNot(src) => (vec![*src], Some(Type::Value), Type::Number),
+                    Op::JsBitNot(src) => (vec![*src], Some(Type::Value), arithmetic(ty_of(src), Type::Value)),
                     Op::TryEnter(handler) => {
                         let takes_one_value = blocks.get(handler).is_some_and(|block| {
                             matches!(block.params.as_slice(), [(_, Type::Value)])
@@ -560,11 +604,11 @@ fn verify_function(function: &Function, names: &HashMap<&str, u32>, errors: &mut
                         (vec![], None, Type::Value)
                     }
                     Op::TryExit(_) => (vec![], None, Type::Value),
-                    Op::JsNumeric(_, a, b) => (vec![*a, *b], Some(Type::Value), Type::Number),
+                    Op::JsNumeric(_, a, b) => (vec![*a, *b], Some(Type::Value), arithmetic(ty_of(a), ty_of(b))),
                     Op::JsLessEq(a, b) | Op::StrictEq(a, b) | Op::LooseEq(a, b) => {
                         (vec![*a, *b], Some(Type::Value), Type::Boolean)
                     }
-                    Op::JsRem(a, b) => (vec![*a, *b], Some(Type::Value), Type::Number),
+                    Op::JsRem(a, b) => (vec![*a, *b], Some(Type::Value), arithmetic(ty_of(a), ty_of(b))),
                     Op::NumberLessEq(a, b) => (vec![*a, *b], Some(Type::Number), Type::Boolean),
                     Op::NumberRem(a, b) => (vec![*a, *b], Some(Type::Number), Type::Number),
                     Op::LocalDeclare(_) | Op::LocalGet(_) | Op::GlobalGet(_) => {
@@ -609,7 +653,7 @@ fn verify_function(function: &Function, names: &HashMap<&str, u32>, errors: &mut
                         (vec![*a, *b], Some(Type::Value), ty)
                     }
                     Op::JsSub(a, b) | Op::JsMul(a, b) | Op::JsDiv(a, b) => {
-                        (vec![*a, *b], Some(Type::Value), Type::Number)
+                        (vec![*a, *b], Some(Type::Value), arithmetic(ty_of(a), ty_of(b)))
                     }
                     Op::JsLess(a, b) => (vec![*a, *b], Some(Type::Value), Type::Boolean),
                     Op::NumberAdd(a, b)

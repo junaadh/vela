@@ -14,6 +14,7 @@
 
 use std::collections::{HashMap, HashSet};
 use vela_ir::{
+    UnaryOp,
     Block, Function, Instruction, Loc, Module, NumericOp, Op, Reg, Target, Terminator, Type,
 };
 
@@ -79,6 +80,15 @@ pub(crate) enum Insn {
     Shr { dst: u16, a: u16, b: u16 },
     UShr { dst: u16, a: u16, b: u16 },
     BitNot { dst: u16, src: u16 },
+    /// `+src`.
+    ToNumber { dst: u16, src: u16 },
+    /// ToNumeric: a number or a BigInt.
+    ToNumeric { dst: u16, src: u16 },
+    /// `src + 1` and `src - 1` on a number or BigInt, in its type.
+    Inc { dst: u16, src: u16 },
+    Dec { dst: u16, src: u16 },
+    /// `value` indexes `Program::bigints`.
+    BigInt { dst: u16, value: u32 },
     /// Declares an uncaptured local: resets it to the TDZ marker.
     Clear { slot: u16 },
     InitLocal { slot: u16, src: u16 },
@@ -243,6 +253,11 @@ impl Insn {
             | Shr { dst, .. }
             | UShr { dst, .. }
             | BitNot { dst, .. }
+            | ToNumber { dst, .. }
+            | ToNumeric { dst, .. }
+            | Inc { dst, .. }
+            | Dec { dst, .. }
+            | BigInt { dst, .. }
             | GetLocal { dst, .. }
             | GetCell { dst, .. }
             | GetGlobal { dst, .. }
@@ -327,6 +342,8 @@ pub(crate) struct Lowered {
     pub operands: Vec<u32>,
     /// Number constants, indexed by `Insn::Num`.
     pub nums: Vec<f64>,
+    /// BigInt literals.
+    pub bigints: Vec<num_bigint::BigInt>,
     /// String constants (ranges of `pool`), indexed by `Insn::Str`: `""` first
     /// ([`EMPTY`]), then `TYPE_NAMES` ([`TYPE_NAME_IDS`]).
     pub strs: Vec<Str>,
@@ -441,6 +458,7 @@ pub(crate) fn lower(module: &Module) -> Result<Lowered, RunError> {
         code: Vec::new(),
         operands: Vec::new(),
         nums: Vec::new(),
+        bigints: Vec::new(),
         strs: Vec::new(),
         funcs: Vec::with_capacity(module.functions.len()),
         meta: module
@@ -921,6 +939,23 @@ impl<'a> FunctionLowering<'a> {
             Op::Not(src) => Insn::Not { dst, src: r(src) },
             Op::TypeOf(src) => Insn::TypeOf { dst, src: r(src) },
             Op::JsBitNot(src) => Insn::BitNot { dst, src: r(src) },
+            Op::JsUnary(op, src) => {
+                let src = r(src);
+                match op {
+                    UnaryOp::ToNumber => Insn::ToNumber { dst, src },
+                    UnaryOp::ToNumeric => Insn::ToNumeric { dst, src },
+                    UnaryOp::Inc => Insn::Inc { dst, src },
+                    UnaryOp::Dec => Insn::Dec { dst, src },
+                }
+            }
+            Op::ConstBigInt(digits) => {
+                let value = digits.parse().map_err(|_| RunError::InvalidOperation("invalid BigInt literal"))?;
+                self.out.bigints.push(value);
+                Insn::BigInt {
+                    dst,
+                    value: (self.out.bigints.len() - 1) as u32,
+                }
+            }
             Op::JsNumeric(op, a, b) => {
                 let (a, b) = (r(a), r(b));
                 match op {
@@ -1313,7 +1348,8 @@ fn operands(op: &Op) -> Vec<Reg> {
         | Op::NumberNeg(a)
         | Op::Not(a)
         | Op::TypeOf(a)
-        | Op::JsBitNot(a) => vec![*a],
+        | Op::JsBitNot(a)
+        | Op::JsUnary(_, a) => vec![*a],
         Op::LocalInit(_, a)
         | Op::LocalSet(_, a)
         | Op::TypedSet(_, a)
@@ -1372,6 +1408,7 @@ fn operands(op: &Op) -> Vec<Reg> {
             .collect(),
         Op::Call { args, .. } | Op::HostCall { args, .. } => args.clone(),
         Op::ConstNumber(_)
+        | Op::ConstBigInt(_)
         | Op::ConstString(_)
         | Op::Undefined
         | Op::Null
@@ -1607,8 +1644,10 @@ fn foldable(op: &Op) -> bool {
             | Op::JsRem(..)
             | Op::JsNumeric(..)
             | Op::JsBitNot(..)
+            | Op::JsUnary(..)
             | Op::JsNeg(..)
             | Op::ConstNumber(..)
+            | Op::ConstBigInt(..)
             | Op::ConstString(..)
             | Op::ConstBoolean(..)
     )

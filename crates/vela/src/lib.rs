@@ -9,7 +9,7 @@ pub use vela_host::{
     IntoArgs, IntoJs, JsString, JsValue, Kind, Member, MemberKind, Methods, Object, ObjectExt, Persistent, Resolver, Task,
     Throw, Typed, TypedArray,
 };
-pub use vela_vm::{Limits, Program, RunError, StackFrame, Stats, Vm};
+pub use vela_vm::{BigInt, Limits, Program, RunError, StackFrame, Stats, Vm};
 
 pub use vela_front::{ENTRY, LoaderConfig, Options, TargetConfig, lint};
 pub use vela_vm::Value;
@@ -44,6 +44,7 @@ pub mod prelude {
         Array, ArrayBuffer, ArrayExt, Cx, ErrorKind, FromJs, Function, IntoJs, JsString, JsValue, Kind, Object, ObjectExt,
         Persistent, Resolver, Throw, Typed, TypedArray,
     };
+    pub use vela_vm::BigInt;
 }
 mod event_loop;
 pub use event_loop::{Job, Poll, Run};

@@ -132,6 +132,19 @@ function objectOperator(op: number, a: unknown, b: unknown): unknown {
   if (op === 10) {
     return ~x;
   }
+  // `+x`, ToNumeric, and the steps of `x++` and `x--` (in the BigInt's own type).
+  if (op === 17) {
+    return +x;
+  }
+  if (op === 18) {
+    return typeof x === "bigint" ? x : +x;
+  }
+  if (op === 19) {
+    return typeof x === "bigint" ? x + 1n : +x + 1;
+  }
+  if (op === 20) {
+    return typeof x === "bigint" ? x - 1n : +x - 1;
+  }
   const y: any = toPrimitive(b, false, hint);
   switch (op) {
     case 0:

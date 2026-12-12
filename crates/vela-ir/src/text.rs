@@ -353,6 +353,11 @@ fn parse_op(mut parts: Parts<'_>) -> Result<Op, String> {
         "not" => Op::Not(reg(required(&mut parts)?)?),
         "typeof" => Op::TypeOf(reg(required(&mut parts)?)?),
         "js_bit_not" => Op::JsBitNot(reg(required(&mut parts)?)?),
+        "bigint" => Op::ConstBigInt(required(&mut parts)?.to_string()),
+        name if UnaryOp::ALL.iter().any(|op| op.name() == name) => {
+            let op = *UnaryOp::ALL.iter().find(|op| op.name() == name).unwrap();
+            Op::JsUnary(op, reg(required(&mut parts)?)?)
+        }
         name if NumericOp::ALL.iter().any(|op| op.name() == name) => {
             let op = *NumericOp::ALL.iter().find(|op| op.name() == name).unwrap();
             Op::JsNumeric(op, reg(required(&mut parts)?)?, reg(required(&mut parts)?)?)
@@ -635,6 +640,8 @@ fn write_op(out: &mut String, op: &Op) {
                 Op::Not(reg) => write!(out, "not %{}", reg.0).unwrap(),
                 Op::TypeOf(reg) => write!(out, "typeof %{}", reg.0).unwrap(),
                 Op::JsBitNot(reg) => write!(out, "js_bit_not %{}", reg.0).unwrap(),
+                Op::JsUnary(op, reg) => write!(out, "{} %{}", op.name(), reg.0).unwrap(),
+                Op::ConstBigInt(digits) => write!(out, "bigint {digits}").unwrap(),
                 Op::NumberNeg(reg) => write!(out, "number_neg %{}", reg.0).unwrap(),
                 Op::NewObject => out.push_str("new_object"),
                 Op::GetProp(object, name) => {

@@ -87,6 +87,10 @@ pub fn describe(cx: &mut Cx<'_>, value: JsValue) -> String {
             format!("type string ('{shown}'{more})")
         }
         Ok(Kind::Symbol) => "type symbol".into(),
+        Ok(Kind::BigInt) => {
+            let n = cx.as_bigint(value).ok().flatten().unwrap_or_default();
+            format!("type bigint ({n}n)")
+        }
         Ok(Kind::Array) => "an instance of Array".into(),
         Ok(Kind::Function) => "function".into(),
         Ok(Kind::Object) => "an instance of Object".into(),
@@ -309,6 +313,28 @@ impl FromJs for String {
     }
     fn ts_type(_: &mut Declarations) -> String {
         "string".into()
+    }
+}
+
+/// A BigInt, both ways (`bigint`). Numbers are not BigInts: JavaScript passes `10n`.
+impl FromJs for vela_vm::BigInt {
+    fn from_js(cx: &mut Cx<'_>, value: JsValue) -> Result<Self, Throw> {
+        match cx.as_bigint(value)? {
+            Some(n) => Ok(n),
+            None => Err(expected(cx, "of type bigint", value)),
+        }
+    }
+    fn ts_type(_: &mut Declarations) -> String {
+        "bigint".into()
+    }
+}
+
+impl IntoJs for vela_vm::BigInt {
+    fn into_js(self, cx: &mut Cx<'_>) -> Result<JsValue, Throw> {
+        Ok(cx.bigint(self))
+    }
+    fn ts_type(_: &mut Declarations) -> String {
+        "bigint".into()
     }
 }
 
@@ -634,6 +660,7 @@ fn copy_out(cx: &mut Cx<'_>, value: JsValue, depth: usize) -> Result<Value, Thro
         }
         Kind::Function => Value::Function,
         Kind::Symbol => return Err(Throw::type_error("a symbol cannot be copied to the host")),
+        Kind::BigInt => Value::BigInt(cx.as_bigint(value)?.unwrap_or_default()),
         Kind::Array => {
             let array = cx.as_array(value)?.expect("an array");
             let mut items = Vec::new();
@@ -663,6 +690,7 @@ fn copy_in(cx: &mut Cx<'_>, value: &Value, depth: usize) -> Result<JsValue, Thro
         Value::Null => cx.null(),
         Value::Boolean(b) => cx.boolean(*b),
         Value::Number(n) => cx.number(*n),
+        Value::BigInt(n) => cx.bigint(n.clone()),
         Value::String(units) => cx.string_from_units(units)?.into(),
         Value::Function => return Err(Throw::type_error("function values cannot cross executions")),
         Value::Array(items) => {

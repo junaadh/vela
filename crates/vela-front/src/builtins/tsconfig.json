@@ -18,6 +18,7 @@
     "globals.ts",
     "boolean.ts",
     "number.ts",
+    "bigint.ts",
     "math.ts",
     "string.ts",
     "array.ts",

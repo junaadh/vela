@@ -50,12 +50,16 @@ add(1, 2);
 - **Arguments** convert with `FromJs`: numbers, integers (an integer in range, else a
   `RangeError`), `bool`, `String`, `&str` (first argument only), `Option<T>`
   (`undefined` and `null` are `None`), `Vec<T>`, `HashMap`/`BTreeMap<String, T>`, tuples
-  (arrays), `Value` (a deep copy), handles, and `Persistent<T>`. A wrong argument throws a
+  (arrays), `vela::BigInt` (`num_bigint::BigInt`, re-exported; only a BigInt, as `10n`, is
+  accepted), `Value` (a deep copy, with `Value::BigInt`), handles, and `Persistent<T>`. A wrong argument throws a
   `TypeError` in Node's words: `The "arg1" argument must be of type number. Received type
   string ('2')`. A missing one is `undefined`; extra ones are ignored.
 - **Results** convert with `IntoJs`; `Result<T, E>` throws its error: a `Throw` as it is
   (`Throw::type_error(..)`, `Throw::range_error(..)`, `Throw::Value(handle)` to throw any
   value), anything else that displays as an `Error` with that message.
+- **BigInts**: `vela::BigInt` crosses both ways (`bigint` in declarations);
+  `cx.as_bigint(value)` reads one from a handle (`None` when it is something else),
+  `cx.bigint(n)` makes one, and `cx.kind(value)` is `Kind::BigInt`.
 - **Declarations**: `rt.declaration("math")` writes the module's `.d.ts` from the Rust
   types (`function add(arg0: number, arg1: number): number`).
 
@@ -148,7 +152,7 @@ hidden module of the same name, which holds the registration (functions and modu
 not share a namespace).
 
 **Typed array slices.** A `&[T]` or `&mut [T]` of `u8`, `i8`, `u16`, `i16`, `u32`,
-`i32`, `f32` or `f64` takes a typed array of that kind (`&mut [f32]` is a
+`i32`, `f32`, `f64`, `i64` or `u64` takes a typed array of that kind (`&mut [f32]` is a
 `Float32Array`), seen as the slice of its elements:
 
 ```rust
@@ -297,7 +301,7 @@ rejects the promise. The value converts on the loop's thread, so `R` only needs 
 
 A `TypedArray<T>` parameter is a handle to a typed array of `T`s (`f32` for a
 `Float32Array`, `u8` for a `Uint8Array`, likewise `i8`, `i16`, `u16`, `i32`, `u32`,
-`f64`); `cx.slice` and `cx.slice_mut` borrow its elements where they are, without a copy.
+`f64`, and `i64`/`u64` for `BigInt64Array`/`BigUint64Array`); `cx.slice` and `cx.slice_mut` borrow its elements where they are, without a copy.
 An `ArrayBuffer` handle gives its bytes with `cx.bytes` and `cx.bytes_mut`. `Typed<T>` is
 the copying form: a `Vec<T>` from a typed array, and a new typed array when returned.
 

@@ -3,6 +3,8 @@
 
 use vela_ir::Type;
 
+use crate::heap::bigint::Arith;
+
 use crate::{
     Exit, Host, Limits, Program, RunError, Vm,
     load::Insn,
@@ -87,30 +89,14 @@ pub(crate) fn run_threaded(
 /// string-heavy code this is the hot path, but its copying costs far more than the call.
 #[inline(never)]
 fn add_slow(cx: &mut Cx<'_>, a: Val, b: Val) -> Result<Val, RunError> {
-    let pool = cx.program.pool();
-    let heap = &mut cx.vm.heap;
-    match (a.unpack(), b.unpack()) {
-        // An object converts to a string first, so it concatenates too.
-        (V::Str(_) | V::Object(_) | V::Array(_), _) | (_, V::Str(_) | V::Object(_) | V::Array(_)) => {
-            heap.concat(pool, a, b)
-        }
-        _ => {
-            let x = crate::value::to_number(pool, heap, a)?;
-            let y = crate::value::to_number(pool, heap, b)?;
-            Ok(Val::num(x + y))
-        }
-    }
+    cx.vm.heap.operate(cx.program.pool(), Arith::Add, a, b)
 }
 
 /// \`a op b\` for \`-\`, \`*\`, \`/\` when they are not both numbers: both are converted to
 /// numbers first (\`"6" * 2\` is 12, \`true - 1\` is 0, \`undefined * 2\` is NaN).
 #[inline(never)]
-fn arith_slow(cx: &mut Cx<'_>, a: Val, b: Val, op: fn(f64, f64) -> f64) -> Result<Val, RunError> {
-    let pool = cx.program.pool();
-    let strings = &cx.vm.heap;
-    let x = crate::value::to_number(pool, strings, a)?;
-    let y = crate::value::to_number(pool, strings, b)?;
-    Ok(Val::num(op(x, y)))
+fn arith_slow(cx: &mut Cx<'_>, a: Val, b: Val, op: Arith) -> Result<Val, RunError> {
+    cx.vm.heap.operate(cx.program.pool(), op, a, b)
 }
 
 /// JavaScript `a < b` when they are not both numbers: two strings compare by UTF-16 code
@@ -606,12 +592,12 @@ handler! {
     #[inline(never)]
     fn op_arith_slow(code, pc, cx) {
         // SAFETY: as in `decode!`: `pc` was checked before the fast handler ran.
-        let (dst, a, b, op): (_, _, _, fn(f64, f64) -> f64) =
+        let (dst, a, b, op) =
             match unsafe { *code.get_unchecked(pc) } {
-                Insn::Sub { dst, a, b } => (dst, a, b, |x, y| x - y),
-                Insn::Mul { dst, a, b } => (dst, a, b, |x, y| x * y),
-                Insn::Div { dst, a, b } => (dst, a, b, |x, y| x / y),
-                Insn::Rem { dst, a, b } => (dst, a, b, |x, y| x % y),
+                Insn::Sub { dst, a, b } => (dst, a, b, Arith::Sub),
+                Insn::Mul { dst, a, b } => (dst, a, b, Arith::Mul),
+                Insn::Div { dst, a, b } => (dst, a, b, Arith::Div),
+                Insn::Rem { dst, a, b } => (dst, a, b, Arith::Rem),
                 // Only `arith!` in those three handlers jumps here. Checked, not assumed:
                 // this handler has a frame anyway, so the panic path costs nothing.
                 _ => unreachable!("op_arith_slow reached from a non-arith instruction"),
@@ -685,19 +671,15 @@ handler! {
         check!(dst, a, b);
         object_operator!(pc + 1);
         let (x, y) = (r!(a), r!(b));
-        let pool = cx.program.pool();
-        let strings = &cx.vm.heap;
-        let converted = crate::value::to_number(pool, strings, x)
-            .and_then(|x| Ok((x, crate::value::to_number(pool, strings, y)?)));
-        let (x, y) = match converted {
-            Ok(pair) => pair,
+        let op = match insn {
+            Insn::BitNot { .. } => Arith::BitNot,
+            _ => Arith::of(op),
+        };
+        let value = match cx.vm.heap.operate(cx.program.pool(), op, x, y) {
+            Ok(value) => value,
             Err(error) => fail!(error),
         };
-        let value = match insn {
-            Insn::BitNot { .. } => f64::from(!crate::value::to_int32(x)),
-            _ => crate::value::numeric(op, x, y),
-        };
-        w!(dst, Val::num(value));
+        w!(dst, value);
         next!(pc + 1)
     }
 }
@@ -735,6 +717,32 @@ handler! {
 }
 
 handler! {
+    /// `to_number`, `to_numeric`, `inc` and `dec` when the operand is not a number: a
+    /// BigInt, or an object the prelude converts.
+    // Never inlined: inlined, its calls would put the stack frame back in the fast handler.
+    #[inline(never)]
+    fn op_numeric_unary_slow(code, pc, cx) {
+        // SAFETY: as in `decode!`: `pc` was checked before the fast handler ran.
+        let (dst, src, op) = match unsafe { *code.get_unchecked(pc) } {
+            Insn::ToNumber { dst, src } => (dst, src, Arith::ToNumber),
+            Insn::ToNumeric { dst, src } => (dst, src, Arith::ToNumeric),
+            Insn::Inc { dst, src } => (dst, src, Arith::Inc),
+            Insn::Dec { dst, src } => (dst, src, Arith::Dec),
+            _ => unreachable!("op_numeric_unary_slow reached from another instruction"),
+        };
+        check!(dst, src);
+        object_operator!(pc + 1);
+        let value = match cx.vm.heap.operate(cx.program.pool(), op, r!(src), r!(src)) {
+            Ok(value) => value,
+            Err(error) => fail!(error),
+        };
+        w!(dst, value);
+        safepoint!();
+        next!(pc + 1)
+    }
+}
+
+handler! {
     /// `neg` when the operand is not a number.
     // Never inlined: inlined, its calls would put the stack frame back in the fast handler.
     #[inline(never)]
@@ -742,12 +750,11 @@ handler! {
         decode!(Insn::Neg { dst, src });
         check!(dst, src);
         object_operator!(pc + 1);
-        let pool = cx.program.pool();
-        let value = match crate::value::to_number(pool, &cx.vm.heap, r!(src)) {
+        let value = match cx.vm.heap.operate(cx.program.pool(), Arith::Neg, r!(src), r!(src)) {
             Ok(value) => value,
             Err(error) => fail!(error),
         };
-        w!(dst, Val::num(-value));
+        w!(dst, value);
         next!(pc + 1)
     }
 }
@@ -1388,6 +1395,42 @@ handlers! {
         let value = match r!(src).unpack() {
             V::Num(s) => Val::num(-s),
             _ => slow!(op_neg_slow),
+        };
+        w!(dst, value);
+        next!(pc + 1)
+    }
+    ToNumber { dst, src } => fn op_to_number(code, pc, cx) {
+        check!(dst, src);
+        let value = match r!(src).as_num() {
+            Some(n) => Val::num(n),
+            None => slow!(op_numeric_unary_slow),
+        };
+        w!(dst, value);
+        next!(pc + 1)
+    }
+    ToNumeric { dst, src } => fn op_to_numeric(code, pc, cx) {
+        check!(dst, src);
+        let value = match r!(src).as_num() {
+            Some(n) => Val::num(n),
+            None => slow!(op_numeric_unary_slow),
+        };
+        w!(dst, value);
+        next!(pc + 1)
+    }
+    Inc { dst, src } => fn op_inc(code, pc, cx) {
+        check!(dst, src);
+        let value = match r!(src).as_num() {
+            Some(n) => Val::num(n + 1.0),
+            None => slow!(op_numeric_unary_slow),
+        };
+        w!(dst, value);
+        next!(pc + 1)
+    }
+    Dec { dst, src } => fn op_dec(code, pc, cx) {
+        check!(dst, src);
+        let value = match r!(src).as_num() {
+            Some(n) => Val::num(n - 1.0),
+            None => slow!(op_numeric_unary_slow),
         };
         w!(dst, value);
         next!(pc + 1)

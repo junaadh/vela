@@ -208,5 +208,6 @@ pub fn js_string(value: &Value) -> String {
         Value::Function => "function".into(),
         Value::Object(_) => "[object Object]".into(),
         Value::Array(_) => String::from_utf16_lossy(&value.to_utf16()),
+        Value::BigInt(n) => n.to_string(),
     }
 }

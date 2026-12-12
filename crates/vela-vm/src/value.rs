@@ -5,6 +5,7 @@
 
 use crate::RunError;
 use crate::heap::Heap;
+use crate::heap::bigint::Operand;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use vela_ir::NumericOp;
@@ -47,6 +48,15 @@ pub(crate) const ATOM_NAMES: [&str; 8] = [
 /// x86-64 `0xFFF8…`, on AArch64 `0x7FF8…`), so every number is at most this; values from
 /// outside go through [`Val::num_canonical`].
 const NUM_MAX: u64 = 0xFFF8_0000_0000_0000;
+/// A BigInt: with `SMALL_BIGINT`, the value itself in the low 47 payload bits (two's
+/// complement); otherwise one more than its index in the heap's BigInt table, so the
+/// payload is never 0 (`NUM_MAX` itself is a number). Every BigInt that fits is small and
+/// every other is interned, so two BigInts are equal exactly when their bits are.
+const TAG_BIGINT: u64 = 0xFFF8;
+const SMALL_BIGINT: u64 = 1 << 47;
+/// The range of BigInts held in the value.
+pub(crate) const SMALL_MIN: i64 = -(1 << 46);
+pub(crate) const SMALL_MAX: i64 = (1 << 46) - 1;
 const TAG_SHIFT: u32 = 48;
 const PAYLOAD: u64 = (1 << TAG_SHIFT) - 1;
 /// Payloads 0 to 5: undefined, null, false, true, uninitialized, an array hole; from `SYMBOL_BASE`, a
@@ -95,6 +105,13 @@ pub(crate) enum S {
     Heap { block: u32, len: u32 },
 }
 
+/// A BigInt as a [`Val`] holds it: small, or by index in the heap's table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Big {
+    Small(i64),
+    Heap(u32),
+}
+
 /// A decoded [`Val`], for `match`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum V {
@@ -117,6 +134,7 @@ pub(crate) enum V {
     Array(u32),
     /// A symbol, by its index in the heap's symbol table.
     Symbol(u32),
+    BigInt(Big),
 }
 
 impl Val {
@@ -207,6 +225,25 @@ impl Val {
         Val::tagged(TAG_OBJECT, u64::from(index))
     }
 
+    /// A BigInt in `SMALL_MIN..=SMALL_MAX`. Use `Heap::bigint` for any other.
+    #[inline(always)]
+    pub(crate) fn small_bigint(n: i64) -> Val {
+        debug_assert!((SMALL_MIN..=SMALL_MAX).contains(&n));
+        Val::tagged(TAG_BIGINT, SMALL_BIGINT | (n as u64 & (SMALL_BIGINT - 1)))
+    }
+
+    /// BigInt `index` of the heap's table.
+    #[inline(always)]
+    pub(crate) fn heap_bigint(index: u32) -> Val {
+        Val::tagged(TAG_BIGINT, u64::from(index) + 1)
+    }
+
+    /// Whether this is a BigInt.
+    #[inline(always)]
+    pub(crate) fn is_bigint(self) -> bool {
+        self.bits() >> TAG_SHIFT == TAG_BIGINT && !self.is_num()
+    }
+
     /// Whether this is an array.
     #[inline(always)]
     pub(crate) fn is_array(self) -> bool {
@@ -250,6 +287,11 @@ impl Val {
             TAG_CELL => V::Cell(payload as u32),
             TAG_OBJECT if payload & ARRAY_BIT != 0 => V::Array(payload as u32),
             TAG_OBJECT => V::Object(payload as u32),
+            TAG_BIGINT if payload & SMALL_BIGINT != 0 => {
+                // Sign-extends the 47 bits.
+                V::BigInt(Big::Small(((payload << 17) as i64) >> 17))
+            }
+            TAG_BIGINT => V::BigInt(Big::Heap((payload - 1) as u32)),
             _ => match payload {
                 0 => V::Undefined,
                 1 => V::Null,
@@ -268,6 +310,8 @@ impl Val {
             V::Num(n) => n != 0.0 && !n.is_nan(),
             V::Str(S::Const(id)) => id != EMPTY,
             V::Str(S::Heap { len, .. }) => len != 0,
+            // Only small BigInts can be 0.
+            V::BigInt(big) => big != Big::Small(0),
             V::Fn(_) | V::Closure(_) | V::Object(_) | V::Array(_) | V::Symbol(_) => true,
             V::Undefined | V::Null | V::Uninit | V::Cell(_) => false,
         }
@@ -321,8 +365,8 @@ pub(crate) fn coercion() -> RunError {
 
 /// What `typeof` returns, indexed by [`type_index`]. The loader makes these string
 /// constants `TYPE_NAME_IDS..`, so `typeof` never allocates.
-pub(crate) const TYPE_NAMES: [&str; 7] =
-    ["undefined", "object", "boolean", "number", "string", "function", "symbol"];
+pub(crate) const TYPE_NAMES: [&str; 8] =
+    ["undefined", "object", "boolean", "number", "string", "function", "symbol", "bigint"];
 
 /// `typeof v`, as an index into [`TYPE_NAMES`]. `null` is `"object"`.
 #[inline]
@@ -336,6 +380,7 @@ pub(crate) fn type_index(v: Val) -> usize {
         V::Fn(_) | V::Closure(_) => 5,
         V::Object(_) | V::Array(_) => 1,
         V::Symbol(_) => 6,
+        V::BigInt(_) => 7,
     }
 }
 
@@ -391,11 +436,28 @@ pub(crate) fn less(
                 x < y
             }
         }
+        (x, y) if is_bigint(&x) || is_bigint(&y) => {
+            let order = heap.compare_numeric(pool, x.operand(), y.operand())?;
+            order.is_some_and(|order| if or_equal { order.is_le() } else { order.is_lt() })
+        }
         (x, y) => {
             let (x, y) = (prim_number(pool, heap, x)?, prim_number(pool, heap, y)?);
             if or_equal { x <= y } else { x < y }
         }
     })
+}
+
+fn is_bigint(p: &Prim<'_>) -> bool {
+    matches!(p, Prim::Other(v) if v.is_bigint())
+}
+
+impl Prim<'_> {
+    fn operand(&self) -> Operand<'_> {
+        match self {
+            Prim::Str(units) => Operand::Units(units),
+            Prim::Other(v) => Operand::Value(*v),
+        }
+    }
 }
 
 /// `a == b` (IsLooselyEqual) for the supported primitives. Comparing a function with a
@@ -404,6 +466,17 @@ pub(crate) fn loose_eq(pool: Pool<'_>, heap: &Heap, a: Val, b: Val) -> Result<bo
     let nullish = |v: Val| v == Val::UNDEFINED || v == Val::NULL;
     Ok(match (a.unpack(), b.unpack()) {
         _ if nullish(a) || nullish(b) => nullish(a) && nullish(b),
+        (V::BigInt(_), V::BigInt(_) | V::Num(_) | V::Str(_)) => heap.bigint_loose_eq(pool, a, b)?,
+        (V::Num(_) | V::Str(_), V::BigInt(_)) => heap.bigint_loose_eq(pool, b, a)?,
+        (V::Object(_) | V::Array(_), V::BigInt(_)) | (V::BigInt(_), V::Object(_) | V::Array(_)) => {
+            let (object, big) = if a.is_bigint() { (b, a) } else { (a, b) };
+            match prim(pool, heap, object)? {
+                Prim::Str(units) => {
+                    heap.compare_numeric(pool, Operand::Units(&units), Operand::Value(big))? == Some(std::cmp::Ordering::Equal)
+                }
+                Prim::Other(value) => return loose_eq(pool, heap, value, big),
+            }
+        }
         (V::Num(x), V::Str(s)) | (V::Str(s), V::Num(x)) => {
             x == parse_number(units(pool, heap, s))
         }
@@ -496,13 +569,14 @@ pub(crate) fn to_number(pool: Pool<'_>, heap: &Heap, v: Val) -> Result<f64, RunE
         V::Symbol(_) => {
             return Err(RunError::InvalidOperation(crate::heap::SYMBOL_TO_NUMBER));
         }
+        V::BigInt(_) => return Err(RunError::InvalidOperation(crate::heap::bigint::TO_NUMBER)),
         V::Uninit | V::Cell(_) => {
             return Err(RunError::InvalidOperation("internal slot used as a value"));
         }
     })
 }
 
-fn is_whitespace(c: u16) -> bool {
+pub(crate) fn is_whitespace(c: u16) -> bool {
     matches!(
         c,
         0x09..=0x0D

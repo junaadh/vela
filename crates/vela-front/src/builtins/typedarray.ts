@@ -6,8 +6,10 @@
 // What `super` passes so that only the typed array classes construct a `TypedArray`.
 const typedToken: unique symbol = __vela_native("newPrivateSymbol", "TypedArray");
 // Per element kind (the VM's code is the position): the constructor's name and size.
-const typedNames = ["Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float16Array", "Float32Array", "Float64Array"];
-const typedSizes = [1, 1, 1, 2, 2, 4, 4, 2, 4, 8];
+const typedNames = ["Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float16Array", "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array"];
+const typedSizes = [1, 1, 1, 2, 2, 4, 4, 2, 4, 8, 8, 8];
+// The first BigInt kind: kinds from here hold BigInts.
+const BIGINT_KIND = 10;
 // The constructors, by kind, filled in below.
 const typedClasses: (new (count: number) => TypedArray)[] = [];
 // The view kind of a `DataView`.
@@ -77,6 +79,11 @@ class ArrayBuffer {
 }
 __vela_native("defineProperty", ArrayBuffer.prototype, Symbol.toStringTag, "ArrayBuffer", 4);
 __vela_native("classCall", ArrayBuffer, 1);
+
+// `value` converted for an element of `kind`: ToBigInt for the BigInt kinds, else ToNumber.
+function elementOf(kind: number, value: unknown): number {
+  return kind >= BIGINT_KIND ? (toBigInt(value) as unknown as number) : toNumber(value);
+}
 
 // The length of typed array `value`, which must be one.
 function typedLength(value: unknown): number {
@@ -331,7 +338,7 @@ class TypedArray {
   }
   fill(value: unknown, start: unknown = undefined, end: unknown = undefined): this {
     const len = typedLength(this);
-    const n = toNumber(value);
+    const n = elementOf(__vela_native("viewKind", this), value);
     const first = relative(start, len, 0);
     const last = relative(end, len, len);
     __vela_native("typedFill", this, n, first, last);
@@ -579,7 +586,7 @@ class TypedArray {
     const len = typedLength(this);
     const n = toInteger(index);
     const k = n < 0 ? len + n : n;
-    const number = toNumber(value);
+    const number = elementOf(__vela_native("viewKind", this), value);
     if (k < 0 || k >= len) {
       throw new RangeError("Invalid typed array index");
     }
@@ -658,7 +665,17 @@ class Float64Array extends TypedArray {
     super(typedToken, 9, source, byteOffset, count);
   }
 }
-typedClasses.push(Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array, Float16Array, Float32Array, Float64Array);
+class BigInt64Array extends TypedArray {
+  constructor(source?: unknown, byteOffset?: unknown, count?: unknown) {
+    super(typedToken, 10, source, byteOffset, count);
+  }
+}
+class BigUint64Array extends TypedArray {
+  constructor(source?: unknown, byteOffset?: unknown, count?: unknown) {
+    super(typedToken, 11, source, byteOffset, count);
+  }
+}
+typedClasses.push(Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array, Float16Array, Float32Array, Float64Array, BigInt64Array, BigUint64Array);
 // What objects the host makes inherit from: `ArrayBuffer.prototype`, then by kind.
 // (A loop: array methods are not callable until intrinsics.ts registers them.)
 const typedProtos: object[] = [ArrayBuffer.prototype];
@@ -676,7 +693,7 @@ for (let kind = 0; kind < typedClasses.length; kind++) {
 // `a[i] = value` with an object value, which only JavaScript can convert: the VM calls
 // this with the typed array and `[i, value]`.
 const typedArraySetter = function (this: unknown, pair: unknown[]): void {
-  __vela_native("typedSet", this, pair[0], toNumber(pair[1]));
+  __vela_native("typedSet", this, pair[0], elementOf(__vela_native("viewKind", this), pair[1]));
 };
 __vela_native("setIntrinsic", 18, typedArraySetter);
 
@@ -688,14 +705,14 @@ function dataViewIndex(view: unknown, byteOffset: unknown, method: string): numb
   return toIndex(byteOffset, "Offset is outside the bounds of the DataView");
 }
 
-function dataViewGet(view: unknown, kind: number, byteOffset: unknown, littleEndian: unknown, method: string): number {
+function dataViewGet(view: unknown, kind: number, byteOffset: unknown, littleEndian: unknown, method: string): any {
   const at = dataViewIndex(view, byteOffset, method);
   return __vela_native("dataGet", view, kind, at, !!littleEndian);
 }
 
 function dataViewSet(view: unknown, kind: number, byteOffset: unknown, value: unknown, littleEndian: unknown, method: string): void {
   const at = dataViewIndex(view, byteOffset, method);
-  const n = toNumber(value);
+  const n = elementOf(kind, value);
   __vela_native("dataSet", view, kind, at, n, !!littleEndian);
 }
 
@@ -790,6 +807,18 @@ class DataView {
   }
   setFloat64(byteOffset: unknown, value: unknown, littleEndian: unknown = false): void {
     dataViewSet(this, 9, byteOffset, value, littleEndian, "setFloat64");
+  }
+  getBigInt64(byteOffset: unknown, littleEndian: unknown = false): bigint {
+    return dataViewGet(this, 10, byteOffset, littleEndian, "getBigInt64");
+  }
+  setBigInt64(byteOffset: unknown, value: unknown, littleEndian: unknown = false): void {
+    dataViewSet(this, 10, byteOffset, value, littleEndian, "setBigInt64");
+  }
+  getBigUint64(byteOffset: unknown, littleEndian: unknown = false): bigint {
+    return dataViewGet(this, 11, byteOffset, littleEndian, "getBigUint64");
+  }
+  setBigUint64(byteOffset: unknown, value: unknown, littleEndian: unknown = false): void {
+    dataViewSet(this, 11, byteOffset, value, littleEndian, "setBigUint64");
   }
 }
 __vela_native("defineProperty", DataView.prototype, Symbol.toStringTag, "DataView", 4);

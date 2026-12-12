@@ -694,6 +694,7 @@ const PRELUDE_SOURCE: &str = concat!(
     include_str!("builtins/globals.ts"),
     include_str!("builtins/boolean.ts"),
     include_str!("builtins/number.ts"),
+    include_str!("builtins/bigint.ts"),
     include_str!("builtins/math.ts"),
     include_str!("builtins/string.ts"),
     include_str!("builtins/array.ts"),
@@ -4123,6 +4124,8 @@ impl<'a> Builder<'a> {
         let (a, b) = (left.reg, right.reg);
         let both = |ty| left.ty == ty && right.ty == ty;
         let numeric = both(Type::Number);
+        // A number unless both could be BigInts (see `vela_ir::arithmetic`).
+        let arithmetic = vela_ir::arithmetic(left.ty, right.ty);
         Ok(match op {
             Add if numeric => (Op::NumberAdd(a, b), Type::Number),
             Add if both(Type::String) => (Op::StringAdd(a, b), Type::String),
@@ -4131,13 +4134,13 @@ impl<'a> Builder<'a> {
             }
             Add => (Op::JsAdd(a, b), Type::Value),
             Sub if numeric => (Op::NumberSub(a, b), Type::Number),
-            Sub => (Op::JsSub(a, b), Type::Number),
+            Sub => (Op::JsSub(a, b), arithmetic),
             Mul if numeric => (Op::NumberMul(a, b), Type::Number),
-            Mul => (Op::JsMul(a, b), Type::Number),
+            Mul => (Op::JsMul(a, b), arithmetic),
             Div if numeric => (Op::NumberDiv(a, b), Type::Number),
-            Div => (Op::JsDiv(a, b), Type::Number),
+            Div => (Op::JsDiv(a, b), arithmetic),
             Mod if numeric => (Op::NumberRem(a, b), Type::Number),
-            Mod => (Op::JsRem(a, b), Type::Number),
+            Mod => (Op::JsRem(a, b), arithmetic),
             Lt if numeric => (Op::NumberLess(a, b), Type::Boolean),
             Lt => (Op::JsLess(a, b), Type::Boolean),
             Gt if numeric => (Op::NumberLess(b, a), Type::Boolean),
@@ -4150,13 +4153,13 @@ impl<'a> Builder<'a> {
             EqEq => (Op::LooseEq(a, b), Type::Boolean),
             NotEqEq => (Op::Not(self.emit(Op::StrictEq(a, b))), Type::Boolean),
             NotEq => (Op::Not(self.emit(Op::LooseEq(a, b))), Type::Boolean),
-            Exp => (Op::JsNumeric(NumericOp::Pow, a, b), Type::Number),
-            BitAnd => (Op::JsNumeric(NumericOp::BitAnd, a, b), Type::Number),
-            BitOr => (Op::JsNumeric(NumericOp::BitOr, a, b), Type::Number),
-            BitXor => (Op::JsNumeric(NumericOp::BitXor, a, b), Type::Number),
-            LShift => (Op::JsNumeric(NumericOp::Shl, a, b), Type::Number),
-            RShift => (Op::JsNumeric(NumericOp::Shr, a, b), Type::Number),
-            ZeroFillRShift => (Op::JsNumeric(NumericOp::UShr, a, b), Type::Number),
+            Exp => (Op::JsNumeric(NumericOp::Pow, a, b), arithmetic),
+            BitAnd => (Op::JsNumeric(NumericOp::BitAnd, a, b), arithmetic),
+            BitOr => (Op::JsNumeric(NumericOp::BitOr, a, b), arithmetic),
+            BitXor => (Op::JsNumeric(NumericOp::BitXor, a, b), arithmetic),
+            LShift => (Op::JsNumeric(NumericOp::Shl, a, b), arithmetic),
+            RShift => (Op::JsNumeric(NumericOp::Shr, a, b), arithmetic),
+            ZeroFillRShift => (Op::JsNumeric(NumericOp::UShr, a, b), arithmetic),
             In => (Op::HasProp(a, b), Type::Boolean),
             InstanceOf => (Op::InstanceOf(a, b), Type::Boolean),
             _ => return Err(self.error(node, "unsupported binary operator")),
@@ -4376,28 +4379,26 @@ impl<'a> Builder<'a> {
             Place::Index(object, key) => (Op::GetIndex(*object, *key), Type::Value),
         };
         let old = self.emit(read);
-        let old = if ty == Type::Number {
-            old
+        // A number steps by 1; anything else by 1 of its numeric type (`1n` for a BigInt).
+        let (old, new) = if ty == Type::Number {
+            self.live.push((old, Type::Number));
+            let one = self.emit(Op::ConstNumber(1.0));
+            let op = match update.op {
+                ast::UpdateOp::PlusPlus => Op::NumberAdd(old, one),
+                ast::UpdateOp::MinusMinus => Op::NumberSub(old, one),
+            };
+            (ExprValue { reg: old, ty: Type::Number }, self.value(op, Type::Number))
         } else {
-            let zero = self.emit(Op::ConstNumber(0.0));
-            self.emit(Op::JsSub(old, zero))
+            let old = self.emit(Op::JsUnary(UnaryOp::ToNumeric, old));
+            self.live.push((old, Type::Value));
+            let op = match update.op {
+                ast::UpdateOp::PlusPlus => UnaryOp::Inc,
+                ast::UpdateOp::MinusMinus => UnaryOp::Dec,
+            };
+            (ExprValue { reg: old, ty: Type::Value }, self.value(Op::JsUnary(op, old), Type::Value))
         };
-        self.live.push((old, Type::Number));
-        let one = self.emit(Op::ConstNumber(1.0));
-        let op = match update.op {
-            ast::UpdateOp::PlusPlus => Op::NumberAdd(old, one),
-            ast::UpdateOp::MinusMinus => Op::NumberSub(old, one),
-        };
-        let new = self.value(op, Type::Number);
         let stored = self.assign(&place, new);
-        Ok(if update.prefix {
-            stored
-        } else {
-            ExprValue {
-                reg: old,
-                ty: Type::Number,
-            }
-        })
+        Ok(if update.prefix { stored } else { old })
     }
 
     /// Where an assignment writes. A property's object (and computed key) is evaluated
@@ -5674,6 +5675,7 @@ impl<'a> Builder<'a> {
         let (op, ty) = match expression {
             ast::Expr::Ident(ident) => self.read(ident)?,
             ast::Expr::Lit(ast::Lit::Num(value)) => (Op::ConstNumber(value.value), Type::Number),
+            ast::Expr::Lit(ast::Lit::BigInt(value)) => (Op::ConstBigInt(value.value.to_string()), Type::Value),
             ast::Expr::Lit(ast::Lit::Str(value)) => (
                 Op::ConstString(value.value.as_wtf8().to_ill_formed_utf16().collect()),
                 Type::String,
@@ -5698,20 +5700,18 @@ impl<'a> Builder<'a> {
                 let number = value.ty == Type::Number;
                 match unary.op {
                     ast::UnaryOp::Minus if number => (Op::NumberNeg(value.reg), Type::Number),
-                    ast::UnaryOp::Minus => (Op::JsNeg(value.reg), Type::Number),
+                    // A BigInt negates to a BigInt.
+                    ast::UnaryOp::Minus => (Op::JsNeg(value.reg), Type::Value),
                     // `+x` is ToNumber(x), and `x - 0` is exactly that, -0 and NaN included.
-                    ast::UnaryOp::Plus => {
+                    ast::UnaryOp::Plus if number => {
                         let zero = self.emit(Op::ConstNumber(0.0));
-                        if number {
-                            (Op::NumberSub(value.reg, zero), Type::Number)
-                        } else {
-                            (Op::JsSub(value.reg, zero), Type::Number)
-                        }
+                        (Op::NumberSub(value.reg, zero), Type::Number)
                     }
+                    ast::UnaryOp::Plus => (Op::JsUnary(UnaryOp::ToNumber, value.reg), Type::Number),
                     ast::UnaryOp::Bang => (Op::Not(value.reg), Type::Boolean),
                     ast::UnaryOp::TypeOf => (Op::TypeOf(value.reg), Type::String),
                     ast::UnaryOp::Void => (Op::Undefined, Type::Value),
-                    ast::UnaryOp::Tilde => (Op::JsBitNot(value.reg), Type::Number),
+                    ast::UnaryOp::Tilde => (Op::JsBitNot(value.reg), vela_ir::arithmetic(value.ty, Type::Value)),
                     _ => return Err(self.error(unary, "unsupported unary operator")),
                 }
             }

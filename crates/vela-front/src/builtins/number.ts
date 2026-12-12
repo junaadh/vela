@@ -15,7 +15,12 @@ class Number {
   declare static readonly parseFloat: (string: string) => number;
   // `Number()` is 0, `Number(undefined)` is NaN.
   constructor(...values: unknown[]) {
-    return values.length === 0 ? 0 : toNumber(values[0]);
+    if (values.length === 0) {
+      return 0;
+    }
+    // A BigInt converts here, though nowhere implicitly.
+    const primitive = toPrimitive(values[0], false);
+    return typeof primitive === "bigint" ? __vela_native("bigintToNumber", primitive) : __vela_native("toNumber", primitive);
   }
   static isNaN(value: unknown): boolean {
     return typeof value === "number" && value !== value;

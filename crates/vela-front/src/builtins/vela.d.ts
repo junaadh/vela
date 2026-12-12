@@ -104,6 +104,10 @@ declare function __vela_native(name: "loopNow", first: boolean): number;
 declare function __vela_native(name: "classCall", cls: object, kind: number): void;
 declare function __vela_native(name: "classParent", cls: object, parent: object | undefined): void;
 declare function __vela_native(name: "setIntrinsic", index: number, value: unknown): void;
+declare function __vela_native(name: "bigintFrom", value: unknown, fromNumber: boolean): bigint | undefined;
+declare function __vela_native(name: "bigintToNumber", value: bigint): number;
+declare function __vela_native(name: "bigintToString", value: bigint, radix: number): string;
+declare function __vela_native(name: "bigintAsN", bits: number, value: bigint, signed: boolean): bigint;
 
 // Symbols. TypeScript gives a fresh `unique symbol` type only to `Symbol()` calls, so
 // a private slot (`const slot: unique symbol = ...`) needs `any` here.

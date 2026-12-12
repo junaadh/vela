@@ -12,7 +12,7 @@
 
 use super::{Heap, NO_HOST, V, Val, number_units};
 use crate::RunError;
-use crate::value::{Pool, parse_number, to_number};
+use crate::value::{Pool, SMALL_MAX, SMALL_MIN, parse_number, to_number};
 
 /// `ObjectRec::host` of an `ArrayBuffer`: its index in [Buffers::buffers].
 pub(crate) const BUFFER_TAG: u32 = 0x4000_0000;
@@ -41,6 +41,15 @@ pub enum ElementKind {
     Float16,
     Float32,
     Float64,
+    BigInt64,
+    BigUint64,
+}
+
+/// An element as written: a number, or the low 64 bits of a BigInt.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Elem {
+    Num(f64),
+    Word(u64),
 }
 
 impl ElementKind {
@@ -61,6 +70,8 @@ impl ElementKind {
             7 => ElementKind::Float16,
             8 => ElementKind::Float32,
             9 => ElementKind::Float64,
+            10 => ElementKind::BigInt64,
+            11 => ElementKind::BigUint64,
             _ => return None,
         })
     }
@@ -70,7 +81,7 @@ impl ElementKind {
             ElementKind::Int8 | ElementKind::Uint8 | ElementKind::Uint8Clamped => 1,
             ElementKind::Int16 | ElementKind::Uint16 | ElementKind::Float16 => 2,
             ElementKind::Int32 | ElementKind::Uint32 | ElementKind::Float32 => 4,
-            ElementKind::Float64 => 8,
+            ElementKind::Float64 | ElementKind::BigInt64 | ElementKind::BigUint64 => 8,
         }
     }
 
@@ -87,6 +98,43 @@ impl ElementKind {
             ElementKind::Float16 => "Float16Array",
             ElementKind::Float32 => "Float32Array",
             ElementKind::Float64 => "Float64Array",
+            ElementKind::BigInt64 => "BigInt64Array",
+            ElementKind::BigUint64 => "BigUint64Array",
+        }
+    }
+
+    /// Whether its elements are BigInts.
+    pub fn is_bigint(self) -> bool {
+        matches!(self, ElementKind::BigInt64 | ElementKind::BigUint64)
+    }
+
+    /// A 64-bit element's bits, in the platform's byte order unless `little` says.
+    pub(crate) fn word(bytes: &[u8], little: Option<bool>) -> u64 {
+        let mut b = [0u8; 8];
+        b.copy_from_slice(&bytes[..8]);
+        match little {
+            Some(true) => u64::from_le_bytes(b),
+            Some(false) => u64::from_be_bytes(b),
+            None => u64::from_ne_bytes(b),
+        }
+    }
+
+    pub(crate) fn put_word(word: u64, out: &mut [u8], little: Option<bool>) {
+        let b = match little {
+            Some(true) => word.to_le_bytes(),
+            Some(false) => word.to_be_bytes(),
+            None => word.to_ne_bytes(),
+        };
+        out[..8].copy_from_slice(&b);
+    }
+
+    /// Writes `elem`, converted for this kind, into `out`.
+    pub(crate) fn store(self, elem: Elem, out: &mut [u8], little: Option<bool>) {
+        match elem {
+            Elem::Word(word) if self.is_bigint() => ElementKind::put_word(word, out, little),
+            Elem::Num(n) if !self.is_bigint() => self.encode(n, out, little),
+            // The callers convert first: a mismatch writes nothing.
+            _ => {}
         }
     }
 
@@ -109,6 +157,9 @@ impl ElementKind {
             ElementKind::Float16 => f16_to_f64(u16::from_ne_bytes([b[0], b[1]])),
             ElementKind::Float32 => f64::from(f32::from_ne_bytes([b[0], b[1], b[2], b[3]])),
             ElementKind::Float64 => f64::from_ne_bytes(b),
+            // Read with `word`; as numbers only for completeness.
+            ElementKind::BigInt64 => i64::from_ne_bytes(b) as f64,
+            ElementKind::BigUint64 => u64::from_ne_bytes(b) as f64,
         }
     }
 
@@ -126,6 +177,7 @@ impl ElementKind {
             ElementKind::Float16 => widen(&f64_to_f16(value).to_ne_bytes()),
             ElementKind::Float32 => widen(&(value as f32).to_ne_bytes()),
             ElementKind::Float64 => value.to_ne_bytes(),
+            ElementKind::BigInt64 | ElementKind::BigUint64 => modular(value, 64).to_ne_bytes(),
         };
         let n = out.len();
         out.copy_from_slice(&b[..n]);
@@ -552,7 +604,8 @@ impl Heap {
         Ok(Some(view))
     }
 
-    /// Element `i` of typed array `value`, if it is one and `i` is in range.
+    /// Element `i` of typed array `value`, if it is one and `i` is in range. `None` too
+    /// for a BigInt element too big for a value, which needs [Heap::typed_read].
     #[inline]
     pub(crate) fn typed_get(&self, value: Val, i: u32) -> Option<Option<Val>> {
         let (view, kind) = self.typed_array(value)?;
@@ -562,12 +615,38 @@ impl Heap {
         let size = kind.size();
         let at = i as usize * size;
         let bytes = self.view_bytes(&view).get(at..at + size)?;
+        if kind.is_bigint() {
+            let n = word_integer(kind, ElementKind::word(bytes, None));
+            let small = i64::try_from(n).ok().filter(|n| (SMALL_MIN..=SMALL_MAX).contains(n))?;
+            return Some(Some(Val::small_bigint(small)));
+        }
         Some(Some(Val::num(kind.decode(bytes, None))))
+    }
+
+    /// A 64-bit BigInt element as a value.
+    fn word_value(&mut self, kind: ElementKind, word: u64) -> Val {
+        self.bigint(num_bigint::BigInt::from(word_integer(kind, word)))
+    }
+
+    /// Converts primitive `value` for an element of `kind`: ToNumber, or for the BigInt
+    /// kinds ToBigInt, which refuses numbers. (Strings go to the prelude, which throws
+    /// the `SyntaxError` for one that is no BigInt.)
+    pub(crate) fn element_of(&mut self, pool: Pool<'_>, kind: ElementKind, value: Val) -> Result<Elem, RunError> {
+        if !kind.is_bigint() {
+            return Ok(Elem::Num(to_number(pool, self, value)?));
+        }
+        if let Some(word) = self.bigint_word(value) {
+            return Ok(Elem::Word(word));
+        }
+        match self.bigint_from(pool, value, false) {
+            Some(n) => Ok(Elem::Word(self.bigint_word(n).unwrap_or(0))),
+            None => Err(self.not_bigint(pool, value)),
+        }
     }
 
     /// Writes element `i` of typed array `value` (nothing out of range): false if
     /// `value` is not a typed array.
-    pub(crate) fn typed_put(&mut self, value: Val, i: f64, number: f64) -> bool {
+    pub(crate) fn typed_put(&mut self, value: Val, i: f64, elem: Elem) -> bool {
         let Some((view, kind)) = self.typed_array(value) else {
             return false;
         };
@@ -579,7 +658,7 @@ impl Heap {
             let size = kind.size();
             let at = i as usize * size;
             if let Some(bytes) = self.view_bytes_mut(&view).get_mut(at..at + size) {
-                kind.encode(number, bytes, None);
+                kind.store(elem, bytes, None);
             }
         }
         true
@@ -594,17 +673,28 @@ impl Heap {
 
     /// Element `n` (a canonical number) of typed array `target`: `undefined` when it
     /// is not a valid index.
-    pub(crate) fn typed_read(&self, target: Val, n: f64) -> Val {
-        if n.fract() != 0.0
-            || n < 0.0
-            || (n == 0.0 && n.is_sign_negative())
-            || n >= f64::from(u32::MAX)
-        {
+    pub(crate) fn typed_read(&mut self, target: Val, n: f64) -> Val {
+        if !self.typed_has(target, n) {
             return Val::UNDEFINED;
         }
-        self.typed_get(target, n as u32)
-            .flatten()
-            .unwrap_or(Val::UNDEFINED)
+        if let Some(Some(value)) = self.typed_get(target, n as u32) {
+            return value;
+        }
+        // A BigInt too big for a value.
+        let Some((view, kind)) = self.typed_array(target) else {
+            return Val::UNDEFINED;
+        };
+        let at = n as usize * kind.size();
+        let word = ElementKind::word(&self.view_bytes(&view)[at..at + 8], None);
+        self.word_value(kind, word)
+    }
+
+    /// Whether `n` (a canonical number) is an element of typed array `target`.
+    pub(crate) fn typed_has(&self, target: Val, n: f64) -> bool {
+        n.fract() == 0.0
+            && n >= 0.0
+            && !(n == 0.0 && n.is_sign_negative())
+            && self.typed_array(target).is_some_and(|(view, _)| n < f64::from(view.length))
     }
 
     /// `target[n] = value` on a typed array: the number written, or for an object, the
@@ -616,7 +706,8 @@ impl Heap {
         n: f64,
         value: Val,
     ) -> Result<(), RunError> {
-        if matches!(value.unpack(), V::Object(_) | V::Fn(_) | V::Closure(_)) {
+        let bigints = self.typed_array(target).is_some_and(|(_, kind)| kind.is_bigint());
+        if matches!(value.unpack(), V::Object(_) | V::Fn(_) | V::Closure(_)) || (bigints && matches!(value.unpack(), V::Str(_))) {
             let function = self.intrinsics[super::TYPED_SET];
             let pair = self.new_array([Val::num(n), value].into_iter())?;
             self.pending = Some(super::Pending {
@@ -626,8 +717,11 @@ impl Heap {
             });
             return Err(RunError::InvalidOperation(super::ACCESSOR_CALL));
         }
-        let number = to_number(pool, self, value)?;
-        self.typed_put(target, n, number);
+        let Some((_, kind)) = self.typed_array(target) else {
+            return Ok(());
+        };
+        let elem = self.element_of(pool, kind, value)?;
+        self.typed_put(target, n, elem);
         Ok(())
     }
 
@@ -646,28 +740,35 @@ impl Heap {
 
     /// `DataView` get: the `kind` element at byte `offset` of view `value`.
     pub(crate) fn data_view_get(
-        &self,
-        value: Val,
-        kind: u8,
-        offset: f64,
-        little: bool,
-    ) -> Result<f64, RunError> {
-        let (view, kind, at) = self.data_place(value, kind, offset)?;
-        let bytes = self.view_bytes(&view);
-        Ok(kind.decode(&bytes[at..at + kind.size()], Some(little)))
-    }
-
-    pub(crate) fn data_view_set(
         &mut self,
         value: Val,
         kind: u8,
         offset: f64,
-        number: f64,
+        little: bool,
+    ) -> Result<Val, RunError> {
+        let (view, kind, at) = self.data_place(value, kind, offset)?;
+        let bytes = &self.view_bytes(&view)[at..at + kind.size()];
+        if kind.is_bigint() {
+            let word = ElementKind::word(bytes, Some(little));
+            return Ok(self.word_value(kind, word));
+        }
+        Ok(Val::num(kind.decode(bytes, Some(little))))
+    }
+
+    /// `DataView` set of `element`, which the prelude converted for the kind.
+    pub(crate) fn data_view_set(
+        &mut self,
+        pool: Pool<'_>,
+        value: Val,
+        kind: u8,
+        offset: f64,
+        element: Val,
         little: bool,
     ) -> Result<(), RunError> {
         let (view, kind, at) = self.data_place(value, kind, offset)?;
+        let elem = self.element_of(pool, kind, element)?;
         let bytes = self.view_bytes_mut(&view);
-        kind.encode(number, &mut bytes[at..at + kind.size()], Some(little));
+        kind.store(elem, &mut bytes[at..at + kind.size()], Some(little));
         Ok(())
     }
 
@@ -708,10 +809,14 @@ impl Heap {
         if from + count > sv.length || to + count > tv.length {
             return Err(bad());
         }
+        if sk.is_bigint() != tk.is_bigint() {
+            return Err(RunError::InvalidOperation(super::bigint::MIX));
+        }
         let (ss, ts) = (sk.size(), tk.size());
         let chunk = self.view_bytes(&sv)[from as usize * ss..(from + count) as usize * ss].to_vec();
         let out = &mut self.view_bytes_mut(&tv)[to as usize * ts..(to + count) as usize * ts];
-        if sk == tk {
+        // The two BigInt kinds hold the same bits.
+        if sk == tk || sk.is_bigint() {
             out.copy_from_slice(&chunk);
             return Ok(());
         }
@@ -725,8 +830,9 @@ impl Heap {
     /// Fills elements `start..end` of typed array `target` with `number`.
     pub(crate) fn typed_fill(
         &mut self,
+        pool: Pool<'_>,
         target: Val,
-        number: f64,
+        value: Val,
         start: u32,
         end: u32,
     ) -> Result<(), RunError> {
@@ -737,9 +843,10 @@ impl Heap {
         if start >= end {
             return Ok(());
         }
+        let elem = self.element_of(pool, kind, value)?;
         let size = kind.size();
         let mut one = [0u8; 8];
-        kind.encode(number, &mut one[..size], None);
+        kind.store(elem, &mut one[..size], None);
         let bytes = self.view_bytes_mut(&view);
         for chunk in bytes[start as usize * size..end as usize * size].chunks_exact_mut(size) {
             chunk.copy_from_slice(&one[..size]);
@@ -754,6 +861,14 @@ impl Heap {
             .ok_or(RunError::InvalidOperation("not a typed array"))?;
         let size = kind.size();
         let bytes = self.view_bytes_mut(&view);
+        if kind.is_bigint() {
+            let mut words: Vec<u64> = bytes.as_chunks::<8>().0.iter().map(|&chunk| u64::from_ne_bytes(chunk)).collect();
+            words.sort_by_key(|&word| word_integer(kind, word));
+            for (chunk, word) in bytes.as_chunks_mut::<8>().0.iter_mut().zip(words) {
+                *chunk = word.to_ne_bytes();
+            }
+            return Ok(());
+        }
         let mut values: Vec<f64> = bytes
             .chunks_exact(size)
             .map(|chunk| kind.decode(chunk, None))
@@ -768,6 +883,11 @@ impl Heap {
         }
         Ok(())
     }
+}
+
+/// A 64-bit element's integer: signed for `BigInt64`.
+fn word_integer(kind: ElementKind, word: u64) -> i128 {
+    if kind == ElementKind::BigInt64 { i128::from(word as i64) } else { i128::from(word) }
 }
 
 #[cfg(test)]
