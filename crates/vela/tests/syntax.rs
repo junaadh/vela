@@ -123,3 +123,11 @@ fn arguments_object() {
         "0 | 6 | 1/10/0/1 | 1/10/2/4 | arrow | 4 | a+b | 7 | 7,8",
     );
 }
+
+#[test]
+fn default_derived_constructor_forwards_every_argument() {
+    agree(
+        "class A { constructor(...xs) { this.n = xs.length; this.last = xs[xs.length - 1]; } } class B extends A {} class C extends B { m() { return 1; } } function run() { const c = new C(1, 2, 3, 4, 5, 6, 7, 8, 9, 10); const b = new B(); return c.n + \",\" + c.last + \",\" + b.n; }",
+        "10,10,0",
+    );
+}

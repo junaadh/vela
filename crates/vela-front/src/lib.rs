@@ -2957,26 +2957,24 @@ impl<'a> Builder<'a> {
     }
 
     /// The constructor, written or default. A derived class's default constructor passes
-    /// its arguments to the parent's: up to `FORWARDED` of them.
+    /// all its arguments to the parent's.
     fn class_constructor(
         &mut self,
         ctor: Option<&ast::Constructor>,
         fields: &[ast::ClassProp],
         derived: bool,
     ) -> Result<ExprValue> {
-        const FORWARDED: usize = 8;
         let Some(ctor) = ctor else {
-            let names: Vec<String> = (0..FORWARDED).map(|i| format!("%arg{i}")).collect();
+            // `constructor(...args) { super(...args); }`.
             let params: Vec<ast::Pat> = if derived {
-                names
-                    .iter()
-                    .map(|name| {
-                        ast::Pat::Ident(ast::BindingIdent::from(ast::Ident::new_no_ctxt(
-                            name.as_str().into(),
-                            swc_common::DUMMY_SP,
-                        )))
-                    })
-                    .collect()
+                vec![ast::Pat::Rest(ast::RestPat {
+                    span: swc_common::DUMMY_SP,
+                    dot3_token: swc_common::DUMMY_SP,
+                    arg: Box::new(ast::Pat::Ident(ast::BindingIdent::from(
+                        ast::Ident::new_no_ctxt("%args".into(), swc_common::DUMMY_SP),
+                    ))),
+                    type_ann: None,
+                })]
             } else {
                 Vec::new()
             };
@@ -2997,14 +2995,9 @@ impl<'a> Builder<'a> {
                     .expect("a derived class binds its parent");
                 let parent = child.emit(Op::LocalGet(parent.slot));
                 let this = child.this_value();
-                let args = names
-                    .iter()
-                    .map(|name| {
-                        let slot = child.binding(name).expect("parameter").slot;
-                        child.emit(Op::LocalGet(slot))
-                    })
-                    .collect();
-                child.emit(Op::CallThis {
+                let args = child.binding("%args").expect("rest parameter").slot;
+                let args = child.emit(Op::LocalGet(args));
+                child.emit(Op::CallSpread {
                     callee: parent,
                     this,
                     args,
