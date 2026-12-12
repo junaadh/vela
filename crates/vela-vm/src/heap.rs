@@ -240,7 +240,12 @@ pub(crate) struct ObjectRec {
     /// On a prototype: the empty structure of its instances, once one was made;
     /// `NO_SHAPE` before. Saves `new` a lookup.
     pub instances: u32,
+    /// A generator object: its task in `Heap::tasks`; `NO_TASK` for every other object.
+    pub task: u32,
 }
+
+/// Not a generator object.
+pub(crate) const NO_TASK: u32 = u32::MAX;
 
 /// No structure.
 const NO_SHAPE: u32 = u32::MAX;
@@ -266,7 +271,11 @@ pub(crate) const SYMBOL_PROTO: usize = 11;
 pub(crate) const COPY_PROPERTIES: usize = 12;
 /// `Symbol.toStringTag`.
 pub(crate) const TO_STRING_TAG: usize = 13;
-const INTRINSICS: usize = 14;
+/// `%GeneratorPrototype%`: what a generator function's `prototype` inherits from.
+pub(crate) const GENERATOR_PROTO: usize = 14;
+/// `%GeneratorFunction.prototype%`: what generator functions inherit from.
+pub(crate) const GENERATOR_FUNCTION_PROTO: usize = 15;
+const INTRINSICS: usize = 16;
 
 /// No object, where an object index is optional.
 pub(crate) const NO_OBJECT: u32 = u32::MAX;
@@ -282,6 +291,8 @@ pub(crate) struct FnMeta {
     pub constructible: bool,
     /// Each evaluation makes a new function value.
     pub fresh: bool,
+    /// A generator function.
+    pub generator: bool,
 }
 
 /// What a built-in class does when called without `new`. Every other class throws.
@@ -486,6 +497,8 @@ pub(crate) struct Heap {
     private_atoms: HashSet<u32>,
     /// The index beside each `Map` and `Set` store, by the store's array index.
     stores: HashMap<u32, collections::Collection>,
+    /// Generators' stacks (see `task`).
+    pub(crate) tasks: crate::task::Tasks,
     /// The empty structure of `{}`: inheriting from `Object.prototype` once the prelude
     /// registered it, `ROOT` before.
     object_root: u32,
@@ -530,6 +543,7 @@ impl Heap {
         self.symbol_atoms.clear();
         self.private_atoms.clear();
         self.stores.clear();
+        self.tasks.clear();
         self.units.clear();
         self.blocks.clear();
         self.cells.clear();
@@ -800,6 +814,8 @@ impl Heap {
         work.extend(self.intrinsics);
         work.extend(self.symbols.iter().map(|&(description, _)| description));
         work.extend(self.fn_objects.iter().filter(|&&index| index != NO_OBJECT).map(|&index| Val::object(index)));
+        // A running generator's object may be reachable only from the stack it swapped out.
+        work.extend(self.tasks.running.iter().map(|&task| Val::object(self.tasks.items[task as usize].owner)));
         while let Some(value) = work.pop() {
             match value.unpack() {
                 V::Str(S::Heap { block, .. }) => {
@@ -830,6 +846,11 @@ impl Heap {
                         if let Some(values) = self.slots.data.get(start..start + len) {
                             work.extend_from_slice(values);
                         }
+                        if rec.task != NO_TASK
+                            && let Some(task) = self.tasks.items.get(rec.task as usize)
+                        {
+                            work.extend_from_slice(task.live());
+                        }
                     }
                 }
                 V::Array(index) => {
@@ -859,7 +880,14 @@ impl Heap {
         live += closures * size_of::<ClosureRec>();
         live += self.cells.sweep(|_| {}) * size_of::<Val>();
         let slots = &mut self.slots;
-        let objects = self.objects.sweep(|rec| slots.release(rec.start, rec.capacity));
+        let tasks = &mut self.tasks;
+        let objects = self.objects.sweep(|rec| {
+            slots.release(rec.start, rec.capacity);
+            if rec.task != NO_TASK {
+                tasks.release(rec.task);
+            }
+        });
+        live += self.tasks.bytes();
         live += objects * size_of::<ObjectRec>();
         let slots = &mut self.slots;
         let arrays = self.arrays.sweep(|rec| slots.release(rec.start, rec.capacity));
@@ -905,6 +933,49 @@ impl Heap {
             + (slots + elements) * size_of::<Val>()
     }
 
+    /// The task of generator object `value`, or `NO_TASK`.
+    pub(crate) fn task_of(&self, value: Val) -> u32 {
+        match value.unpack() {
+            V::Object(index) => self.objects.items.get(index as usize).map_or(NO_TASK, |rec| rec.task),
+            _ => NO_TASK,
+        }
+    }
+
+    /// A new task for object `owner`, which must have none: its index.
+    pub(crate) fn new_task(&mut self, owner: Val) -> Option<u32> {
+        let V::Object(owner) = owner.unpack() else {
+            return None;
+        };
+        let rec = self.objects.items.get(owner as usize)?;
+        if rec.task != NO_TASK {
+            return None;
+        }
+        let index = self.tasks.alloc(owner);
+        self.objects.items[owner as usize].task = index;
+        Some(index)
+    }
+
+    /// Ends generator `value` before it started.
+    pub(crate) fn end_task(&mut self, value: Val) {
+        let index = self.task_of(value);
+        if self.tasks.items.get(index as usize).is_some_and(|task| task.state == crate::task::TaskState::Start) {
+            self.tasks.finish(index);
+        }
+    }
+
+    /// `taskState(value)`: 0 not started, 1 suspended, 2 running, 3 done; `undefined` for
+    /// anything but a generator object.
+    pub(crate) fn task_state(&self, value: Val) -> Val {
+        let index = self.task_of(value);
+        match self.tasks.items.get(index as usize).map(|task| task.state) {
+            Some(crate::task::TaskState::Start) => Val::num(0.0),
+            Some(crate::task::TaskState::Suspended) => Val::num(1.0),
+            Some(crate::task::TaskState::Running) => Val::num(2.0),
+            Some(crate::task::TaskState::Done) => Val::num(3.0),
+            _ => Val::UNDEFINED,
+        }
+    }
+
     /// `{}`, with room for `capacity` properties before it must grow.
     pub(crate) fn new_object(&mut self, capacity: usize) -> Result<Val, RunError> {
         let (start, capacity) = self.slots.alloc(capacity)?;
@@ -914,6 +985,7 @@ impl Heap {
             capacity,
             call: Val::UNDEFINED,
             instances: NO_SHAPE,
+            task: NO_TASK,
         });
         self.allocated += size_of::<ObjectRec>() + capacity as usize * size_of::<Val>();
         Ok(Val::object(index))
@@ -1040,6 +1112,7 @@ impl Heap {
             capacity,
             call: Val::UNDEFINED,
             instances: NO_SHAPE,
+            task: NO_TASK,
         })?;
         self.allocated += size_of::<ObjectRec>() + capacity as usize * size_of::<Val>();
         Some(Val::object(index))
@@ -1255,14 +1328,15 @@ impl Heap {
             }
             _ => return Ok(None),
         };
-        let (name, length, constructible) = pool
-            .fns
-            .get(func as usize)
-            .map_or((&[][..], 0, false), |meta| (&meta.name[..], meta.length, meta.constructible));
-        let proto = match self.intrinsics[FUNCTION_PROTO].unpack() {
-            V::Object(_) => self.intrinsics[FUNCTION_PROTO],
+        let (name, length, constructible, generator) = pool.fns.get(func as usize).map_or(
+            (&[][..], 0, false, false),
+            |meta| (&meta.name[..], meta.length, meta.constructible, meta.generator),
+        );
+        let intrinsic = |heap: &Self, which: usize| match heap.intrinsics[which].unpack() {
+            V::Object(_) => heap.intrinsics[which],
             _ => Val::NULL,
         };
+        let proto = intrinsic(self, if generator { GENERATOR_FUNCTION_PROTO } else { FUNCTION_PROTO });
         let object = self.new_object_proto(proto)?;
         let V::Object(index) = object.unpack() else {
             unreachable!("new_object_proto makes an object")
@@ -1294,6 +1368,10 @@ impl Heap {
             };
             let constructor = named(self, "constructor")?;
             self.add_property(prototype_index, constructor, f, shape::WRITABLE | shape::CONFIGURABLE)?;
+            self.add_property(index, PROTOTYPE, prototype, shape::WRITABLE)?;
+        } else if generator {
+            // Its generators' prototype, with no `constructor`.
+            let prototype = self.new_object_proto(intrinsic(self, GENERATOR_PROTO))?;
             self.add_property(index, PROTOTYPE, prototype, shape::WRITABLE)?;
         }
         Ok(Some(index))
@@ -2645,6 +2723,20 @@ impl Heap {
 
     /// The constructor of class `target`, or `None` when it is not a class.
     #[inline(always)]
+    /// Whether `new` may call `callee`: functions not arrows, methods or generators. Other
+    /// values are left to the `prototype` read and the call.
+    pub(crate) fn constructible(&self, pool: Pool<'_>, callee: Val) -> bool {
+        let func = match callee.unpack() {
+            V::Fn(func) => func,
+            V::Closure(index) => match self.closure(index) {
+                Some(rec) => rec.func,
+                None => return false,
+            },
+            _ => return true,
+        };
+        pool.fns.get(func as usize).is_some_and(|meta| meta.constructible)
+    }
+
     pub(crate) fn constructor(&self, target: Val) -> Option<Val> {
         let V::Object(index) = target.unpack() else {
             return None;

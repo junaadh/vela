@@ -123,11 +123,30 @@ const getIterator = (value: unknown): Iterator<unknown> => {
   return iterator as Iterator<unknown>;
 };
 
-// Everything `value`'s iterator gives, in an array: spread and array patterns.
-const iterableOf = (value: unknown): unknown[] => {
+// IteratorClose after a normal completion: calls `return`, if there is one, which must
+// give an object. `break` and `return` out of `for...of`, and array patterns, end so.
+const closeIterator = (iterator: unknown): void => {
+  const close = (iterator as Properties).return;
+  if (close === undefined || close === null) {
+    return;
+  }
+  const closed = __vela_call(close, iterator);
+  if (closed === null || (typeof closed !== "object" && typeof closed !== "function")) {
+    throw new TypeError("Iterator result " + stringOf(closed) + " is not an object");
+  }
+};
+
+// What `value`'s iterator gives, in an array: everything for spread and an array pattern
+// with a rest element, else the first `count` (an array pattern's length), the iterator
+// then closed through its `return` if it is not done.
+const iterableOf = (value: unknown, count?: number): unknown[] => {
   const iterator = getIterator(value);
   const out: unknown[] = [];
   for (;;) {
+    if (count !== undefined && out.length >= count) {
+      closeIterator(iterator);
+      return out;
+    }
     const step = iterator.next();
     if (typeof step !== "function" && (typeof step !== "object" || step === null)) {
       throw new TypeError("Iterator result " + stringOf(step) + " is not an object");

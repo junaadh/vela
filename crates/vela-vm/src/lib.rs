@@ -23,6 +23,7 @@ mod native;
 mod threaded;
 mod heap;
 mod shape;
+mod task;
 mod value;
 
 use std::collections::HashMap;
@@ -371,12 +372,12 @@ impl Program {
 }
 
 #[derive(Clone, Copy)]
-struct Frame {
-    ret_pc: u32,
-    base: u32,
-    top: u32,
+pub(crate) struct Frame {
+    pub(crate) ret_pc: u32,
+    pub(crate) base: u32,
+    pub(crate) top: u32,
     /// Caller-relative slot receiving the return value.
-    dst: u32,
+    pub(crate) dst: u32,
 }
 
 /// An active `try` region: where a `throw` resumes, and the frame it unwinds to.
@@ -433,14 +434,14 @@ fn catchable(error: &RunError) -> Option<ErrorKind> {
 }
 
 #[derive(Clone, Copy)]
-struct Catch {
+pub(crate) struct Catch {
     /// `frames.len()` when the region was entered; deeper frames are dropped.
-    frames: u32,
-    base: u32,
-    top: u32,
-    pc: u32,
+    pub(crate) frames: u32,
+    pub(crate) base: u32,
+    pub(crate) top: u32,
+    pub(crate) pc: u32,
     /// The frame slot that receives the thrown value.
-    slot: u16,
+    pub(crate) slot: u16,
 }
 
 /// Reusable execution state.
@@ -461,6 +462,13 @@ pub struct Vm {
     native_args: Vec<Val>,
     /// The receiver of the call being entered, for the callee's `this` instruction.
     this_arg: Val,
+    /// The function being entered, for the callee's `callee` instruction. Set only for
+    /// functions that read it (`FuncInfo::callee`).
+    callee: Val,
+    /// How the running generator was last resumed, for `resume.mode`.
+    resume_mode: Val,
+    /// The frames on the stacks that running generators swapped out.
+    outer_depth: usize,
     counting: bool,
     stats: Stats,
     /// The instruction that raised the error being handled. The `match` loop sets it
@@ -585,6 +593,7 @@ impl Vm {
         self.sites.extend_from_slice(&program.sites);
         self.handlers.clear();
         self.frames.clear();
+        self.outer_depth = 0;
         self.links.clear();
         self.links.extend(
             program
@@ -714,6 +723,7 @@ impl Vm {
         &mut self,
         program: &Program,
         callee: u32,
+        function: Val,
         captures: Option<ClosureRec>,
         args: u32,
         base: usize,
@@ -728,6 +738,9 @@ impl Vm {
         // A plain call's receiver. Method and constructor calls set theirs after entering.
         self.this_arg = Val::UNDEFINED;
         let info = &program.funcs[callee as usize];
+        if info.callee {
+            self.callee = function;
+        }
         let new_base = top;
         let new_top = new_base + info.frame as usize;
         if self.regs.len() < new_top {
@@ -800,7 +813,7 @@ impl Vm {
             }
             _ => return Err(RunError::InvalidOperation("value is not a function")),
         };
-        let frame = self.enter(program, func, captures, args, base, top, ret_pc, dst, limits)?;
+        let frame = self.enter(program, func, callee, captures, args, base, top, ret_pc, dst, limits)?;
         self.this_arg = this;
         let info = &program.funcs[func as usize];
         let params = frame.0 + info.locals as usize;
@@ -870,8 +883,14 @@ impl Vm {
         let Some(kind) = catchable(&error) else {
             return Err(traced(error, frames));
         };
-        let Some(handler) = self.handlers.pop() else {
-            return Err(traced(error, frames));
+        // Uncaught in a generator: it ends, and the error goes on where it was resumed.
+        let handler = loop {
+            if let Some(handler) = self.handlers.pop() {
+                break handler;
+            }
+            if self.leave_task().is_none() {
+                return Err(traced(error, frames));
+            }
         };
         let message = error.to_string();
         let value = self.heap.error_value(program.pool(), kind, &message)?;
@@ -882,6 +901,143 @@ impl Vm {
         let (base, top) = (handler.base as usize, handler.top as usize);
         self.regs[base + handler.slot as usize] = value;
         Ok((handler.pc as usize, base, top))
+    }
+
+    /// Throws `value`: continues at the innermost `catch`. A generator it leaves ends,
+    /// and the throw goes on where it was resumed.
+    fn throw_value(&mut self, program: &Program, value: Val) -> Result<(usize, usize, usize), RunError> {
+        loop {
+            if let Some(handler) = self.handlers.pop() {
+                // Unwind to the frame that entered the `try`.
+                self.frames.truncate(handler.frames as usize);
+                let (base, top) = (handler.base as usize, handler.top as usize);
+                self.regs[base + handler.slot as usize] = value;
+                return Ok((handler.pc as usize, base, top));
+            }
+            if self.leave_task().is_none() {
+                let summary = self.heap.error_summary(program.pool(), value)?;
+                return Err(match self.export(program, value, 0) {
+                    Ok(value) => RunError::Uncaught { value, summary },
+                    Err(error) => error,
+                });
+            }
+        }
+    }
+
+    /// Ends the running generator, whose frame returned or threw: back on the stack that
+    /// resumed it. The resumption, as the frame a return goes back to; `None` when no
+    /// generator is running.
+    fn leave_task(&mut self) -> Option<Frame> {
+        let index = self.heap.tasks.running.pop()?;
+        let task = &mut self.heap.tasks.items[index as usize];
+        std::mem::swap(&mut self.regs, &mut task.regs);
+        std::mem::swap(&mut self.frames, &mut task.frames);
+        std::mem::swap(&mut self.handlers, &mut task.handlers);
+        self.outer_depth -= task.depth as usize;
+        let resumer = task.resumer;
+        self.heap.tasks.finish(index);
+        Some(resumer)
+    }
+
+    /// `suspend`: hands `value` to whoever resumed the running generator, or on its first
+    /// suspension to its caller, moving its frame to a stack of its own. Where to go on.
+    fn suspend(
+        &mut self,
+        value: Val,
+        dst: u16,
+        pc: usize,
+        base: usize,
+        top: usize,
+    ) -> Result<(usize, usize, usize), RunError> {
+        if self.frames.is_empty()
+            && let Some(index) = self.heap.tasks.running.pop()
+        {
+            // At the bottom of its own stack: swap back to the resumer's.
+            let task = &mut self.heap.tasks.items[index as usize];
+            std::mem::swap(&mut self.regs, &mut task.regs);
+            std::mem::swap(&mut self.frames, &mut task.frames);
+            std::mem::swap(&mut self.handlers, &mut task.handlers);
+            self.outer_depth -= task.depth as usize;
+            task.pc = pc as u32;
+            task.dst = dst;
+            task.top = top as u32;
+            task.state = task::TaskState::Suspended;
+            let resumer = task.resumer;
+            let (base, top) = (resumer.base as usize, resumer.top as usize);
+            self.regs[base + resumer.dst as usize] = value;
+            return Ok((resumer.ret_pc as usize, base, top));
+        }
+        let frame = self
+            .frames
+            .pop()
+            .ok_or(RunError::InvalidOperation("the outermost function cannot suspend"))?;
+        let index = self
+            .heap
+            .new_task(value)
+            .ok_or(RunError::InvalidOperation("a suspended frame needs a new object"))?;
+        let task = &mut self.heap.tasks.items[index as usize];
+        task.regs.extend_from_slice(&self.regs[base..top]);
+        // Its `try` regions go with it, to the bottom of the new stack.
+        let depth = self.frames.len();
+        let first = self
+            .handlers
+            .iter()
+            .rposition(|handler| handler.frames as usize <= depth)
+            .map_or(0, |at| at + 1);
+        task.handlers.extend(self.handlers.drain(first..).map(|handler| Catch {
+            frames: 0,
+            base: handler.base - base as u32,
+            top: handler.top - base as u32,
+            ..handler
+        }));
+        task.top = (top - base) as u32;
+        task.pc = pc as u32;
+        task.dst = dst;
+        let (base, top) = (frame.base as usize, frame.top as usize);
+        self.regs[base + frame.dst as usize] = value;
+        Ok((frame.ret_pc as usize, base, top))
+    }
+
+    /// `resume`: runs generator object `generator`'s frame on its own stack, sending
+    /// `value` with `mode`, until it suspends, returns or throws.
+    #[allow(clippy::too_many_arguments)]
+    fn resume(
+        &mut self,
+        generator: Val,
+        value: Val,
+        mode: Val,
+        dst: u16,
+        pc: usize,
+        base: usize,
+        top: usize,
+    ) -> Result<(usize, usize, usize), RunError> {
+        let index = self.heap.task_of(generator);
+        let task = self
+            .heap
+            .tasks
+            .items
+            .get_mut(index as usize)
+            .filter(|task| matches!(task.state, task::TaskState::Start | task::TaskState::Suspended))
+            .ok_or(RunError::InvalidOperation("resume needs a suspended generator"))?;
+        task.resumer = Frame {
+            ret_pc: pc as u32,
+            base: base as u32,
+            top: top as u32,
+            dst: dst.into(),
+        };
+        std::mem::swap(&mut self.regs, &mut task.regs);
+        std::mem::swap(&mut self.frames, &mut task.frames);
+        std::mem::swap(&mut self.handlers, &mut task.handlers);
+        let own_top = task.top as usize;
+        task.top = top as u32;
+        task.depth = (task.frames.len() + 1) as u32;
+        self.outer_depth += task.depth as usize;
+        task.state = task::TaskState::Running;
+        let (resume_pc, slot) = (task.pc as usize, task.dst as usize);
+        self.heap.tasks.running.push(index);
+        self.regs[slot] = value;
+        self.resume_mode = mode;
+        Ok((resume_pc, 0, own_top))
     }
 
     /// When operator `insn` meets an object operand: the prelude function that applies
@@ -1156,6 +1312,9 @@ impl Vm {
             ) => {
                 let name = program.debug.local_name(self.fault_pc, slot)?;
                 format!("cannot access '{name}' before initialization")
+            }
+            ("value is not a constructor", Insn::NewObjectProto { callee, .. }) if callee != load::NO_CALLEE => {
+                format!("{} is not a constructor", show(reg(callee.into())))
             }
             ("value is not iterable", Insn::IterLen { src, .. } | Insn::ArrayExtend { src, .. }) => {
                 format!("{} is not iterable", show(reg(src.into())))
@@ -1579,7 +1738,16 @@ impl Vm {
                     // `[func, len, slots...]`
                     let func = ops[args as usize];
                     (base, top, pc) = self.enter(
-                        program, func, None, args + 1, base, top, pc, dst.into(), &limits,
+                        program,
+                        func,
+                        Val::function(func),
+                        None,
+                        args + 1,
+                        base,
+                        top,
+                        pc,
+                        dst.into(),
+                        &limits,
                     )?;
                 }
                 Insn::CallValue { dst, args } => {
@@ -1635,7 +1803,16 @@ impl Vm {
                         _ => return Err(RunError::InvalidOperation("value is not a function")),
                     };
                     (base, top, pc) = self.enter(
-                        program, func, captures, args, base, top, pc, dst.into(), &limits,
+                        program,
+                        func,
+                        class.unwrap_or(value),
+                        captures,
+                        args,
+                        base,
+                        top,
+                        pc,
+                        dst.into(),
+                        &limits,
                     )?;
                     if class.is_some() {
                         self.this_arg = Val::UNDEFINED;
@@ -1749,7 +1926,16 @@ impl Vm {
                             _ => return Err(RunError::InvalidOperation("value is not a function")),
                         };
                         (base, top, pc) = self.enter(
-                            program, func, captures, args, base, top, pc, dst.into(), &limits,
+                            program,
+                            func,
+                            callee,
+                            captures,
+                            args,
+                            base,
+                            top,
+                            pc,
+                            dst.into(),
+                            &limits,
                         )?;
                         self.this_arg = target;
                     }
@@ -1773,11 +1959,34 @@ impl Vm {
                         _ => return Err(RunError::InvalidOperation("value is not a function")),
                     };
                     (base, top, pc) = self.enter(
-                        program, func, captures, args + 2, base, top, pc, dst.into(), &limits,
+                        program,
+                        func,
+                        callee,
+                        captures,
+                        args + 2,
+                        base,
+                        top,
+                        pc,
+                        dst.into(),
+                        &limits,
                     )?;
                     self.this_arg = this;
                 }
                 Insn::This { dst } => r!(dst) = self.this_arg,
+                Insn::Callee { dst } => r!(dst) = self.callee,
+                Insn::ResumeMode { dst } => r!(dst) = self.resume_mode,
+                Insn::Suspend { dst, src } => {
+                    let value = r!(src);
+                    (pc, base, top) = self.suspend(value, dst, pc, base, top)?;
+                }
+                Insn::Resume { dst, args } => {
+                    let at = args as usize;
+                    let (generator, value, mode) = (r!(ops[at]), r!(ops[at + 1]), r!(ops[at + 2]));
+                    if self.frames.len() + self.outer_depth >= limits.call_depth {
+                        return Err(RunError::CallLimit);
+                    }
+                    (pc, base, top) = self.resume(generator, value, mode, dst, pc, base, top)?;
+                }
                 Insn::Native { dst, args } => {
                     // `[native, len, slots...]`
                     let at = args as usize;
@@ -1886,7 +2095,10 @@ impl Vm {
                         (base, top, pc) = frame;
                     }
                 }
-                Insn::NewObjectProto { dst, proto } => {
+                Insn::NewObjectProto { dst, proto, callee } => {
+                    if callee != load::NO_CALLEE && !self.heap.constructible(pool, r!(callee)) {
+                        return Err(RunError::InvalidOperation("value is not a constructor"));
+                    }
                     r!(dst) = self.heap.new_object_proto(r!(proto))?;
                 }
                 Insn::MakeClass { dst, ctor } => r!(dst) = self.heap.make_class(r!(ctor))?,
@@ -1973,23 +2185,12 @@ impl Vm {
                 }
                 Insn::Throw { src } => {
                     let value = r!(src);
-                    let Some(handler) = self.handlers.pop() else {
-                        let summary = self.heap.error_summary(pool, value)?;
-                        return Err(match self.export(program, value, 0) {
-                            Ok(value) => RunError::Uncaught { value, summary },
-                            Err(error) => error,
-                        });
-                    };
-                    // Unwind to the frame that entered the `try`.
-                    self.frames.truncate(handler.frames as usize);
-                    base = handler.base as usize;
-                    top = handler.top as usize;
-                    r!(handler.slot) = value;
-                    pc = handler.pc as usize;
+                    (pc, base, top) = self.throw_value(program, value)?;
                 }
                 Insn::Return { src } => {
                     let value = r!(src);
-                    match self.frames.pop() {
+                    // At the bottom of a generator's stack: back to the one that resumed it.
+                    match self.frames.pop().or_else(|| self.leave_task()) {
                         None => return Ok(Exit::Return(value)),
                         Some(frame) => {
                             pc = frame.ret_pc as usize;

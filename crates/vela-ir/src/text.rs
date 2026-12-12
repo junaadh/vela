@@ -82,6 +82,10 @@ pub fn parse(source: &str) -> Result<Module, ParseError> {
             if fresh {
                 parts.next();
             }
+            let generator = parts.as_slice().first().is_some_and(|part| *part == "generator");
+            if generator {
+                parts.next();
+            }
             let mut names = Vec::new();
             if parts.as_slice().first().is_some_and(|part| *part == "names") {
                 parts.next();
@@ -102,6 +106,7 @@ pub fn parse(source: &str) -> Result<Module, ParseError> {
                 length,
                 constructible,
                 fresh,
+                generator,
                 blocks: vec![],
                 type_slots: vec![],
             };
@@ -364,6 +369,14 @@ fn parse_op(mut parts: Parts<'_>) -> Result<Op, String> {
         "has_prop" => Op::HasProp(reg(required(&mut parts)?)?, reg(required(&mut parts)?)?),
         "iter_len" => Op::IterLen(reg(required(&mut parts)?)?),
         "this" => Op::This,
+        "callee" => Op::Callee,
+        "resume_mode" => Op::ResumeMode,
+        "suspend" => Op::Suspend(reg(required(&mut parts)?)?),
+        "resume" => Op::Resume(
+            reg(required(&mut parts)?)?,
+            reg(required(&mut parts)?)?,
+            reg(required(&mut parts)?)?,
+        ),
         "stack" => Op::Stack,
         "native" => {
             let name = name(required(&mut parts)?)?;
@@ -397,6 +410,7 @@ fn parse_op(mut parts: Parts<'_>) -> Result<Op, String> {
             args: reg(required(&mut parts)?)?,
         },
         "new_object_proto" => Op::NewObjectProto(reg(required(&mut parts)?)?),
+        "new_instance" => Op::NewInstance(reg(required(&mut parts)?)?, reg(required(&mut parts)?)?),
         "make_class" => Op::MakeClass(reg(required(&mut parts)?)?),
         "construct_result" => {
             Op::ConstructResult(reg(required(&mut parts)?)?, reg(required(&mut parts)?)?)
@@ -638,6 +652,12 @@ fn write_op(out: &mut String, op: &Op) {
                 Op::HasProp(key, object) => write!(out, "has_prop %{} %{}", key.0, object.0).unwrap(),
                 Op::IterLen(iterable) => write!(out, "iter_len %{}", iterable.0).unwrap(),
                 Op::This => out.push_str("this"),
+                Op::Callee => out.push_str("callee"),
+                Op::ResumeMode => out.push_str("resume_mode"),
+                Op::Suspend(value) => write!(out, "suspend %{}", value.0).unwrap(),
+                Op::Resume(generator, value, mode) => {
+                    write!(out, "resume %{} %{} %{}", generator.0, value.0, mode.0).unwrap()
+                }
                 Op::Stack => out.push_str("stack"),
                 Op::Native { name, args } => {
                     write!(out, "native {}", quote(name.encode_utf16())).unwrap();
@@ -671,6 +691,9 @@ fn write_op(out: &mut String, op: &Op) {
                     write!(out, "call_spread %{} %{} %{}", callee.0, this.0, args.0).unwrap()
                 }
                 Op::NewObjectProto(proto) => write!(out, "new_object_proto %{}", proto.0).unwrap(),
+                Op::NewInstance(callee, proto) => {
+                    write!(out, "new_instance %{} %{}", callee.0, proto.0).unwrap()
+                }
                 Op::MakeClass(ctor) => write!(out, "make_class %{}", ctor.0).unwrap(),
                 Op::ConstructResult(value, object) => {
                     write!(out, "construct_result %{} %{}", value.0, object.0).unwrap()
@@ -771,6 +794,9 @@ pub fn print(module: &Module) -> String {
         }
         if function.fresh {
             out.push_str(" fresh");
+        }
+        if function.generator {
+            out.push_str(" generator");
         }
         if function.names.iter().any(|name| !name.is_empty()) {
             out.push_str(" names");

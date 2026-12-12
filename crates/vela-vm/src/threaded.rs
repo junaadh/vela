@@ -157,8 +157,8 @@ fn enter_fast(
         return None;
     }
     let info = program.funcs.get(func as usize)?;
-    // A rest parameter allocates: `enter` does that.
-    if info.rest {
+    // A rest parameter allocates, and a callee read needs the function: `enter` does those.
+    if info.rest || info.callee {
         return None;
     }
     let argc = *program.operands.get(args as usize)? as usize;
@@ -730,7 +730,16 @@ handler! {
         // `[func, len, slots...]`
         let func = cx.program.operands[args as usize];
         let entered = cx.vm.enter(
-            cx.program, func, None, args + 1, cx.base, cx.top, pc + 1, dst.into(), &cx.limits,
+            cx.program,
+            func,
+            Val::function(func),
+            None,
+            args + 1,
+            cx.base,
+            cx.top,
+            pc + 1,
+            dst.into(),
+            &cx.limits,
         );
         let (base, top, entry) = match entered {
             Ok(callee) => callee,
@@ -803,7 +812,16 @@ handler! {
             _ => fail!(RunError::InvalidOperation("value is not a function")),
         };
         let entered = cx.vm.enter(
-            cx.program, func, captures, args + 1, cx.base, cx.top, pc + 1, dst.into(), &cx.limits,
+            cx.program,
+            func,
+            class.unwrap_or(value),
+            captures,
+            args + 1,
+            cx.base,
+            cx.top,
+            pc + 1,
+            dst.into(),
+            &cx.limits,
         );
         if class.is_some() {
             cx.vm.this_arg = Val::UNDEFINED;
@@ -1071,7 +1089,16 @@ handler! {
         };
         spend!();
         let entered = cx.vm.enter(
-            cx.program, func, captures, args, cx.base, cx.top, pc + 1, dst.into(), &cx.limits,
+            cx.program,
+            func,
+            callee,
+            captures,
+            args,
+            cx.base,
+            cx.top,
+            pc + 1,
+            dst.into(),
+            &cx.limits,
         );
         let (base, top, entry) = match entered {
             Ok(callee) => callee,
@@ -1106,7 +1133,16 @@ handler! {
         };
         spend!();
         let entered = cx.vm.enter(
-            cx.program, func, captures, args + 2, cx.base, cx.top, pc + 1, dst.into(), &cx.limits,
+            cx.program,
+            func,
+            callee,
+            captures,
+            args + 2,
+            cx.base,
+            cx.top,
+            pc + 1,
+            dst.into(),
+            &cx.limits,
         );
         let (base, top, entry) = match entered {
             Ok(callee) => callee,
@@ -1123,8 +1159,14 @@ handler! {
 handler! {
     #[inline(never)]
     fn op_new_object_proto_slow(code, pc, cx) {
-        decode!(Insn::NewObjectProto { dst, proto });
+        decode!(Insn::NewObjectProto { dst, proto, callee });
         check!(dst, proto);
+        if callee != crate::load::NO_CALLEE {
+            check!(callee);
+            if !cx.vm.heap.constructible(cx.program.pool(), r!(callee)) {
+                fail!(RunError::InvalidOperation("value is not a constructor"))
+            }
+        }
         match cx.vm.heap.new_object_proto(r!(proto)) {
             Ok(object) => w!(dst, object),
             Err(error) => fail!(error),
@@ -1716,7 +1758,8 @@ handlers! {
         // Read first, it lives across the pop and LLVM spills it to the stack.
         let caller = cx.vm.frames.pop();
         let value = r!(src);
-        let Some(caller) = caller else {
+        // A generator's frame returned: back to the stack that resumed it.
+        let Some(caller) = caller.or_else(|| cx.vm.leave_task()) else {
             // The outermost function returned: the run is over. Not `outcome = Some(..)`,
             // for the reason in `fail!`: dropping the old value is a call.
             core::mem::forget(cx.outcome.replace(Ok(value)));
@@ -1779,8 +1822,15 @@ handlers! {
 
     /// An instance of a prototype `new` has used before, with room for the properties
     /// its constructor added last time.
-    NewObjectProto { dst, proto } => fn op_new_object_proto(code, pc, cx) {
+    NewObjectProto { dst, proto, callee } => fn op_new_object_proto(code, pc, cx) {
         check!(dst, proto);
+        // Not a constructor (a generator, say): the slow path fails.
+        if callee != crate::load::NO_CALLEE {
+            check!(callee);
+            if !cx.vm.heap.constructible(cx.program.pool(), r!(callee)) {
+                slow!(op_new_object_proto_slow)
+            }
+        }
         let heap = &mut cx.vm.heap;
         let Some(root) = heap.instance_root(r!(proto)) else { slow!(op_new_object_proto_slow) };
         let capacity = heap.shapes.widest(root);

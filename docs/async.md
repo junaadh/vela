@@ -85,7 +85,13 @@ functions (docs/napi.md) and Node's I/O.
 ## Order of work
 
 1. Generators: task stacks, generator objects and their protocol (`next`,
-   `return`, `throw`), `yield*`, iteration over them.
+   `return`, `throw`), `yield*`, iteration over them. **Done 2026-12-12**: `Suspend`,
+   `Resume`, `ResumeMode` and `Callee` instructions; `Heap::tasks` holds each
+   generator's stack, owned by its object (`ObjectRec::task`) and traced through it, the
+   running ones rooted; `Generator.prototype` in `builtins/generator.ts`. Along the way,
+   `for...of` and array patterns close iterators, and `new` checks for a constructor.
+   Still open: a typed copy for generator bodies, closing a `for...of` iterator on
+   `throw`, a frame pool for task stacks beyond reusing finished ones.
 2. Promises and the job queues, `queueMicrotask`, `process.nextTick`; unhandled
    rejections.
 3. Async functions, arrows, methods; `await` with Node's tick counts.

@@ -95,6 +95,8 @@ pub struct Function {
     pub length: u32,
     /// ...and whether `new` can call it (an ordinary function: not an arrow or method).
     pub constructible: bool,
+    /// A generator function: its `prototype` and `[[Prototype]]` are the generator ones.
+    pub generator: bool,
     /// Each evaluation makes a new function object, as for nested functions; a module's
     /// own functions are one value each.
     pub fresh: bool,
@@ -274,9 +276,25 @@ pub enum Op {
     /// a constructor call, `undefined` for a plain call. Only meaningful as a function's
     /// first instruction.
     This,
+    /// The function being called, as a value. Only meaningful as a function's first
+    /// instruction, as `This`.
+    Callee,
+    /// Suspends the generator running this frame, handing `value` to whoever resumed it
+    /// (on its first suspension, to its caller, the frame moving to a stack of its own).
+    /// The result is the value the next resumption sends.
+    Suspend(Reg),
+    /// How the frame was resumed, right after a `Suspend`: 0 `next`, 1 `throw`, 2
+    /// `return`.
+    ResumeMode,
+    /// Resumes generator object `gen`'s frame, sending `value` with mode `mode`. The
+    /// result is what it yields, or returns.
+    Resume(Reg, Reg, Reg),
     /// A new object whose prototype is `proto` (an object, or `null`). Fails on anything
     /// else, which is how `new` rejects what is not a class.
     NewObjectProto(Reg),
+    /// `new callee`'s object: as `NewObjectProto(proto)`, failing first when `callee` is a
+    /// function `new` cannot call (an arrow, a method, a generator).
+    NewInstance(Reg, Reg),
     /// A class: an object that `new` and `super()` call through `ctor`.
     MakeClass(Reg),
     /// Calls `callee` (a function, or a class's constructor) with `this` as its receiver.
@@ -631,12 +649,15 @@ fn verify_function(function: &Function, names: &HashMap<&str, u32>, errors: &mut
                         (operands, Some(Type::Value), Type::Value)
                     }
                     Op::IterLen(iterable) => (vec![*iterable], Some(Type::Value), Type::Number),
-                    Op::This => (vec![], None, Type::Value),
+                    Op::This | Op::Callee | Op::ResumeMode => (vec![], None, Type::Value),
+                    Op::Suspend(value) => (vec![*value], Some(Type::Value), Type::Value),
+                    Op::Resume(generator, value, mode) => (vec![*generator, *value, *mode], Some(Type::Value), Type::Value),
                     Op::Stack => (vec![], None, Type::String),
                     Op::Native { args, .. } => (args.clone(), Some(Type::Value), Type::Value),
                     Op::NewObjectProto(a) | Op::MakeClass(a) => {
                         (vec![*a], Some(Type::Value), Type::Value)
                     }
+                    Op::NewInstance(a, b) => (vec![*a, *b], Some(Type::Value), Type::Value),
                     Op::CallThis { callee, this, args } => {
                         let mut operands = vec![*callee, *this];
                         operands.extend(args);

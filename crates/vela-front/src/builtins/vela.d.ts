@@ -70,6 +70,8 @@ declare function __vela_native(name: "restricted", value: unknown, level: number
 declare function __vela_native(name: "prototypeOf", value: unknown): object | null;
 declare function __vela_native<T>(name: "setPrototype", target: T, proto: object | null): T;
 declare function __vela_native(name: "createObject", proto: object | null): object;
+declare function __vela_native(name: "taskState", generator: unknown): number | undefined;
+declare function __vela_native(name: "taskEnd", generator: unknown): void;
 
 // Classes and the VM's own registrations.
 declare function __vela_native(name: "classCall", cls: object, kind: number): void;
@@ -97,6 +99,9 @@ declare function __vela_native(name: "collectionPin", store: unknown[], delta: n
 declare function __vela_call(f: unknown, thisArg: unknown, ...args: unknown[]): unknown;
 /** Registers the classes the VM itself needs, in the order it expects. */
 declare function __vela_intrinsics(...classes: unknown[]): void;
+// Runs suspended generator `generator`, sending `value` with `mode` (0 next, 1 throw,
+// 2 return): what it yields, or returns.
+declare function __vela_resume(generator: unknown, value: unknown, mode: number): unknown;
 /** The JavaScript stack at the call. */
 declare function __vela_stack(): string;
 

@@ -601,12 +601,50 @@ fn parse_declarations(path: &Path) -> Result<ast::Module> {
 }
 
 /// Whether `body` has a `for...of` anywhere: one that may meet an iterator.
+/// A property key's name when the source spells it out (`a`, `"a"`, `1`): a method's
+/// `name`. Computed keys are known only when they run.
+fn static_key(key: &ast::PropName) -> Option<String> {
+    match key {
+        ast::PropName::Ident(name) => Some(name.sym.to_string()),
+        ast::PropName::Str(name) => Some(String::from_utf16_lossy(
+            &name.value.as_wtf8().to_ill_formed_utf16().collect::<Vec<_>>(),
+        )),
+        ast::PropName::Num(number) => Some(vela_number_name(number.value)),
+        _ => None,
+    }
+}
+
+/// A number key's name, as JavaScript writes the number (`1`, `1.5`).
+fn vela_number_name(value: f64) -> String {
+    if value.fract() == 0.0 && value.abs() < 1e21 {
+        format!("{value:.0}")
+    } else {
+        value.to_string()
+    }
+}
+
+/// An anonymous function or class, which takes its name from where it is put.
+fn anonymous_function(value: &ast::Expr) -> bool {
+    match value {
+        ast::Expr::Arrow(_) => true,
+        ast::Expr::Fn(function) => function.ident.is_none(),
+        ast::Expr::Class(class) => class.ident.is_none(),
+        ast::Expr::Paren(inner) => anonymous_function(&inner.expr),
+        _ => false,
+    }
+}
+
 fn has_for_of(body: &[ast::ModuleItem]) -> bool {
     use swc_ecma_visit::{Visit, VisitWith};
     struct Finder(bool);
     impl Visit for Finder {
         fn visit_for_of_stmt(&mut self, _: &ast::ForOfStmt) {
             self.0 = true;
+        }
+        // Generators run on the prelude's generator objects.
+        fn visit_function(&mut self, function: &ast::Function) {
+            self.0 |= function.is_generator;
+            function.visit_children_with(self);
         }
     }
     let mut finder = Finder(false);
@@ -641,6 +679,7 @@ const PRELUDE_SOURCE: &str = concat!(
     include_str!("builtins/array.ts"),
     include_str!("builtins/map.ts"),
     include_str!("builtins/set.ts"),
+    include_str!("builtins/generator.ts"),
     include_str!("builtins/intrinsics.ts"),
 );
 
@@ -1625,7 +1664,14 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         // The prelude's classes, unless the module declares the name itself.
         if let Some(prelude) = &prelude {
             // Its iterator helpers, under names no program can write.
-            for (alias, name) in [("%iterable", "iterableOf"), ("%get_iterator", "getIterator")] {
+            for (alias, name) in [
+                ("%iterable", "iterableOf"),
+                ("%get_iterator", "getIterator"),
+                ("%new_generator", "newGenerator"),
+                ("%delegate_yield", "delegateYield"),
+                ("%yield_iterator", "yieldIterator"),
+                ("%close_iterator", "closeIterator"),
+            ] {
                 if let Some(global) = prelude.get(name) {
                     globals.insert(alias.into(), *global);
                 }
@@ -1677,7 +1723,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             .body
             .as_ref()
             .ok_or_else(|| source.error(Some(function.span), "function requires a body"))?;
-        if function.is_async || function.is_generator || declaration.declare {
+        if function.is_async || declaration.declare {
             return Err(source.error(
                 Some(function.span),
                 "only ordinary synchronous functions are supported",
@@ -1695,8 +1741,9 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 .get(&function.span.lo)
                 .copied()
                 .unwrap_or_else(|| desugar::param_length(params.iter().copied())),
-            constructible: true,
+            constructible: !function.is_generator,
             fresh: false,
+            generator: function.is_generator,
         };
         self.module.functions.extend(compile_function(
             name,
@@ -1762,6 +1809,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             length: 0,
             constructible: false,
             fresh: false,
+            generator: false,
             blocks: vec![Block {
                 id: BlockId(0),
                 params: vec![],
@@ -2024,6 +2072,10 @@ struct Builder<'a> {
     /// The next `closure` is an ordinary function (`new` can call it), or has this
     /// `length` (desugaring rewrote its parameters).
     constructible_next: bool,
+    /// The next closure is a generator function.
+    generator_next: bool,
+    /// The next loop body is a `for...of` loop's, whose region `break` leaves.
+    closes_on_exit: bool,
     length_next: Option<u32>,
     /// The index in `scopes` of the function's own scope (parameters, `var`s): 1 when
     /// scope 0 holds inherited captures.
@@ -2051,12 +2103,17 @@ struct Loop {
     breakable: bool,
     /// How many `try` regions were open outside it: a jump to it leaves the rest.
     tries: usize,
+    /// The same for `break`, which also leaves a `for...of` loop's own region.
+    exit_tries: usize,
 }
 
-/// An open `try` region.
+/// An open `try` region, or a `for...of` loop's iterator that `break` and `return` close.
 struct TryRegion {
     /// Lowered again on every path that leaves the region.
     finally: Option<ast::BlockStmt>,
+    /// The loop's `is_array` and `iterator` locals (see `iterator_setup`): leaving it
+    /// closes the iterator. Such a region has no handler in the VM.
+    close: Option<(u32, u32)>,
 }
 
 type Body<'s, 'a> = &'s dyn Fn(&mut Builder<'a>) -> Result<()>;
@@ -2071,6 +2128,7 @@ struct Meta {
     length: u32,
     constructible: bool,
     fresh: bool,
+    generator: bool,
 }
 
 /// A function's `name` property from the name traces show: `Point.norm` is `norm`,
@@ -2105,7 +2163,9 @@ fn compile_function<'a>(
     generic.meta = meta.clone();
     generic.inherit(inherited);
     generic.bind_this(binds_this);
+    generic.bind_callee();
     generic.parameters(params)?;
+    generic.start_generator()?;
     body(&mut generic)?;
     generic.seal_end();
     if !typed {
@@ -2130,7 +2190,9 @@ fn compile_function<'a>(
     fast.meta = meta.clone();
     fast.inherit(inherited);
     fast.bind_this(binds_this);
+    fast.bind_callee();
     fast.parameters(params)?;
+    fast.start_generator()?;
     body(&mut fast)?;
     fast.seal_end();
     if fast.broken || fast.typed_slots == 0 {
@@ -2142,7 +2204,9 @@ fn compile_function<'a>(
         plain.children = std::mem::take(&mut generic.children);
         plain.inherit(inherited);
         plain.bind_this(binds_this);
+        plain.bind_callee();
         plain.parameters(params)?;
+        plain.start_generator()?;
         body(&mut plain)?;
         plain.seal_end();
         return Ok(plain.into_functions(Vec::new(), Vec::new()));
@@ -2254,6 +2318,8 @@ impl<'a> Builder<'a> {
             local_names: Vec::new(),
             meta: Meta::default(),
             constructible_next: false,
+            generator_next: false,
+            closes_on_exit: false,
             length_next: None,
             function_scope: 0,
             class_fields: Vec::new(),
@@ -2320,6 +2386,7 @@ impl<'a> Builder<'a> {
     fn seal_end(&mut self) {
         if self.reachable {
             let reg = self.completion.unwrap_or_else(|| self.emit(Op::Undefined));
+            let reg = if self.meta.generator { self.iterator_result(reg, true) } else { reg };
             self.seal(Terminator::Return(reg));
         }
     }
@@ -2344,6 +2411,7 @@ impl<'a> Builder<'a> {
             length: self.meta.length,
             constructible: self.meta.constructible,
             fresh: self.meta.fresh,
+            generator: self.meta.generator,
             blocks: fast,
             type_slots,
         });
@@ -2881,7 +2949,7 @@ impl<'a> Builder<'a> {
             .body
             .as_ref()
             .ok_or_else(|| self.error(function, "function requires a body"))?;
-        if function.is_async || function.is_generator {
+        if function.is_async {
             return Err(self.error(
                 function,
                 "only ordinary synchronous functions are supported",
@@ -2894,7 +2962,8 @@ impl<'a> Builder<'a> {
             .collect();
         let mentions = Mentions::of(|names| names.function(function));
         let binds_this = uses_this(&params, &body.stmts);
-        self.constructible_next = true;
+        self.constructible_next = !function.is_generator;
+        self.generator_next = function.is_generator;
         self.length_hint(function.span);
         self.closure(&params, mentions, binds_this, &|child| {
             child.statements(&body.stmts)
@@ -2918,6 +2987,7 @@ impl<'a> Builder<'a> {
             .take()
             .unwrap_or_else(|| "<anonymous>".into());
         let constructible = std::mem::take(&mut self.constructible_next);
+        let generator = std::mem::take(&mut self.generator_next);
         let length = self.length_next.take();
         let mut inherited = Vec::new();
         let mut captures = Vec::new();
@@ -2947,6 +3017,7 @@ impl<'a> Builder<'a> {
                 length: length.unwrap_or_else(|| desugar::param_length(params.iter().copied())),
                 constructible,
                 fresh: true,
+                generator,
             };
             let functions = compile_function(
                 name.clone(),
@@ -3061,18 +3132,7 @@ impl<'a> Builder<'a> {
                     Some(expression) => self.expr(expression)?.reg,
                     None => self.emit(Op::Undefined),
                 };
-                if self.tries.is_empty() {
-                    self.seal(Terminator::Return(reg));
-                } else {
-                    // Every `finally` on the way out runs first, and may split blocks: the
-                    // value waits in a local.
-                    let slot = self.hidden_local(reg);
-                    self.leave_tries(0)?;
-                    if self.reachable {
-                        let value = self.emit(Op::LocalGet(slot));
-                        self.seal(Terminator::Return(value));
-                    }
-                }
+                self.return_value(reg)?;
             }
             ast::Stmt::Throw(statement) => {
                 let value = self.expr(&statement.arg)?;
@@ -3090,7 +3150,7 @@ impl<'a> Builder<'a> {
                     Some(label) => target.labels.iter().any(|name| *name == *label.sym),
                     None => target.breakable,
                 });
-                let Some((exit, tries)) = target.map(|target| (target.exit, target.tries)) else {
+                let Some((exit, tries)) = target.map(|target| (target.exit, target.exit_tries)) else {
                     return Err(self.error(statement, "break outside a loop or label"));
                 };
                 self.leave_tries(tries)?;
@@ -3230,7 +3290,10 @@ impl<'a> Builder<'a> {
         let handler = self.block();
         let after = self.block();
         self.emit(Op::TryEnter(handler));
-        self.tries.push(TryRegion { finally: None });
+        self.tries.push(TryRegion {
+            finally: None,
+            close: None,
+        });
         let result = self.block_statements(block);
         self.tries.pop();
         result?;
@@ -3280,6 +3343,7 @@ impl<'a> Builder<'a> {
         self.emit(Op::TryEnter(handler));
         self.tries.push(TryRegion {
             finally: Some(finally.clone()),
+            close: None,
         });
         let result = body(self);
         self.tries.pop();
@@ -3310,7 +3374,11 @@ impl<'a> Builder<'a> {
         let mut result = Ok(());
         while self.tries.len() > keep && self.reachable {
             let region = self.tries.pop().expect("a region above keep");
-            self.emit(Op::TryExit(1));
+            if let Some((is_array, iterator)) = region.close {
+                self.close_iterator(is_array, iterator);
+            } else {
+                self.emit(Op::TryExit(1));
+            }
             if let Some(finally) = &region.finally {
                 self.live.clear();
                 result = self.block_statements(finally);
@@ -3323,6 +3391,24 @@ impl<'a> Builder<'a> {
         // The regions are still open on the paths that don't take this exit.
         self.tries.extend(left.into_iter().rev());
         result
+    }
+
+    /// Closes a `for...of` loop's iterator, unless it loops over an array.
+    fn close_iterator(&mut self, is_array: u32, iterator: u32) {
+        self.live.clear();
+        let close = self.block();
+        let after = self.block();
+        let array = self.emit(Op::TypedGet(is_array, Type::Boolean));
+        self.branch(array, after, close);
+        self.open(close);
+        let helper = self.read_hidden("%close_iterator");
+        let target = self.emit(Op::LocalGet(iterator));
+        self.emit(Op::CallValue {
+            callee: helper,
+            args: vec![target],
+        });
+        self.jump_if_reachable(after);
+        self.open(after);
     }
 
     /// A local no source name refers to, holding `value`.
@@ -3361,6 +3447,7 @@ impl<'a> Builder<'a> {
             labels,
             breakable: false,
             tries: self.tries.len(),
+            exit_tries: self.tries.len(),
         });
         let result = self.scoped(body);
         self.loops.pop();
@@ -3374,12 +3461,15 @@ impl<'a> Builder<'a> {
     /// Lowers a loop body, with `break` going to `exit` and `continue` to `next`.
     fn loop_body(&mut self, exit: BlockId, next: BlockId, body: &ast::Stmt) -> Result<()> {
         let labels = std::mem::take(&mut self.pending_labels);
+        // A `for...of` loop's region is the innermost: `break` leaves it, `continue` not.
+        let closes = std::mem::take(&mut self.closes_on_exit);
         self.loops.push(Loop {
             exit,
             next: Some(next),
             labels,
             breakable: true,
             tries: self.tries.len(),
+            exit_tries: self.tries.len() - usize::from(closes),
         });
         let result = self.scoped(body);
         self.loops.pop();
@@ -3440,6 +3530,7 @@ impl<'a> Builder<'a> {
             labels,
             breakable: true,
             tries: self.tries.len(),
+            exit_tries: self.tries.len(),
         });
         for (i, case) in statement.cases.iter().enumerate() {
             self.open(bodies[i]);
@@ -3637,7 +3728,18 @@ impl<'a> Builder<'a> {
             self.open(body);
         }
         self.scopes.push(Scope::new());
+        // Leaving the body by `break` or `return` closes the iterator.
+        if let Some((is_array, iterator)) = protocol {
+            self.tries.push(TryRegion {
+                finally: None,
+                close: Some((is_array, iterator)),
+            });
+            self.closes_on_exit = true;
+        }
         let result = self.for_of_body(statement, iterable, index, element, exit, next);
+        if protocol.is_some() {
+            self.tries.pop();
+        }
         self.scopes.pop();
         result?;
         self.jump_if_reachable(next);
@@ -4211,6 +4313,235 @@ impl<'a> Builder<'a> {
 
     /// The function's own `this`, read as its first instruction: the receiver is only
     /// there until the function makes a call.
+    /// `{ value, done }`, as an object literal makes it.
+    fn iterator_result(&mut self, value: Reg, done: bool) -> Reg {
+        let result = self.emit(Op::NewObject);
+        self.emit(Op::SetProp(result, "value".encode_utf16().collect(), value));
+        let done = self.emit(Op::ConstBoolean(done));
+        self.emit(Op::SetProp(result, "done".encode_utf16().collect(), done));
+        result
+    }
+
+    /// `return value`, from where the lowering is: through every `finally` on the way out.
+    /// A generator's frame returns its last iterator result, `done` true.
+    fn return_value(&mut self, reg: Reg) -> Result<()> {
+        if self.tries.is_empty() {
+            let reg = if self.meta.generator { self.iterator_result(reg, true) } else { reg };
+            self.seal(Terminator::Return(reg));
+        } else {
+            // Every `finally` on the way out runs first, and may split blocks: the value
+            // waits in a local.
+            let slot = self.hidden_local(reg);
+            self.leave_tries(0)?;
+            if self.reachable {
+                let value = self.emit(Op::LocalGet(slot));
+                let value = if self.meta.generator { self.iterator_result(value, true) } else { value };
+                self.seal(Terminator::Return(value));
+            }
+        }
+        Ok(())
+    }
+
+    /// A generator function's callee, read first, for its generators' prototype.
+    fn bind_callee(&mut self) {
+        if !self.meta.generator {
+            return;
+        }
+        let value = self.emit(Op::Callee);
+        let slot = self.hidden_binding("%callee");
+        self.emit(Op::LocalInit(slot, value));
+    }
+
+    /// A generator function, after its parameters: makes the generator object and
+    /// suspends, handing it to the caller. The body runs from the first `next()`.
+    fn start_generator(&mut self) -> Result<()> {
+        if !self.meta.generator {
+            return Ok(());
+        }
+        // One copy: a typed one would gain little over the suspensions.
+        if let Mode::Typed { .. } = self.mode {
+            self.broken = true;
+        }
+        let callee = self.read_hidden("%callee");
+        let proto = self.emit(Op::GetProp(callee, "prototype".encode_utf16().collect()));
+        let helper = self.read_hidden("%new_generator");
+        let generator = self.emit(Op::CallValue {
+            callee: helper,
+            args: vec![proto],
+        });
+        self.emit(Op::Suspend(generator));
+        Ok(())
+    }
+
+    /// A binding only the compiler names (`%callee`, a prelude helper), read.
+    fn read_hidden(&mut self, name: &str) -> Reg {
+        let ident = ast::Ident::new_no_ctxt(name.into(), swc_common::DUMMY_SP);
+        let (op, _) = self.read(&ident).expect("reading a name does not fail");
+        self.emit(op)
+    }
+
+    /// Suspends at a `yield`, handing over iterator result `result`. Resumed by `next`,
+    /// the value is what it sent; by `throw`, it throws that here; by `return`, it
+    /// returns that from here, through every `finally`.
+    fn suspend_point(&mut self, result: Reg) -> Result<ExprValue> {
+        let start = self.live.clone();
+        let mut pass: Vec<Reg> = start.iter().map(|&(reg, _)| reg).collect();
+        let sent = self.emit(Op::Suspend(result));
+        let mode = self.emit(Op::ResumeMode);
+        let zero = self.emit(Op::ConstNumber(0.0));
+        let resumed = self.emit(Op::StrictEq(mode, zero));
+        let next = self.block();
+        let abrupt = self.block();
+        pass.push(sent);
+        self.seal(Terminator::Branch {
+            condition: resumed,
+            on_true: Target { block: next, args: pass },
+            on_false: Target {
+                block: abrupt,
+                args: vec![sent, mode],
+            },
+        });
+        self.open_with(abrupt, vec![(sent, Type::Value), (mode, Type::Value)]);
+        let one = self.emit(Op::ConstNumber(1.0));
+        let thrown = self.emit(Op::StrictEq(mode, one));
+        let throw = self.block();
+        let finish = self.block();
+        self.seal(Terminator::Branch {
+            condition: thrown,
+            on_true: Target {
+                block: throw,
+                args: vec![sent],
+            },
+            on_false: Target {
+                block: finish,
+                args: vec![sent],
+            },
+        });
+        self.open_with(throw, vec![(sent, Type::Value)]);
+        self.seal(Terminator::Throw(sent));
+        self.open_with(finish, vec![(sent, Type::Value)]);
+        self.live.clear();
+        self.return_value(sent)?;
+        let mut params = start.clone();
+        params.push((sent, Type::Value));
+        self.open_with(next, params);
+        self.live = start;
+        Ok(ExprValue {
+            reg: sent,
+            ty: Type::Value,
+        })
+    }
+
+    /// `yield value` and `yield* iterable`.
+    fn yield_expr(&mut self, expression: &ast::YieldExpr) -> Result<ExprValue> {
+        if expression.delegate {
+            let iterable = match &expression.arg {
+                Some(argument) => self.expr(argument)?.reg,
+                None => self.emit(Op::Undefined),
+            };
+            return self.yield_star(iterable);
+        }
+        let value = match &expression.arg {
+            Some(argument) => self.expr(argument)?.reg,
+            None => self.emit(Op::Undefined),
+        };
+        let result = self.iterator_result(value, false);
+        self.suspend_point(result)
+    }
+
+    /// `yield* iterable`: each result of the inner iterator goes out as it is, and
+    /// `next`, `throw` and `return` go in to it (the prelude's `delegateYield`), until
+    /// it is done. Then the expression is its value, or after a `return` the generator
+    /// returns it.
+    fn yield_star(&mut self, iterable: Reg) -> Result<ExprValue> {
+        let start = self.live.clone();
+        let pass: Vec<Reg> = start.iter().map(|&(reg, _)| reg).collect();
+        let get_iterator = self.read_hidden("%yield_iterator");
+        let iterator = self.emit(Op::CallValue {
+            callee: get_iterator,
+            args: vec![iterable],
+        });
+        let next = self.emit(Op::GetProp(iterator, "next".encode_utf16().collect()));
+        let iterator = self.hidden_local(iterator);
+        let next = self.hidden_local(next);
+        let undefined = self.emit(Op::Undefined);
+        let received = self.hidden_local(undefined);
+        let zero = self.emit(Op::ConstNumber(0.0));
+        let mode = self.hidden_local(zero);
+        let undefined = self.emit(Op::Undefined);
+        let result = self.hidden_local(undefined);
+        let looped = self.block();
+        self.seal(Terminator::Jump(Target {
+            block: looped,
+            args: pass.clone(),
+        }));
+        self.open_with(looped, start.clone());
+        let delegate = self.read_hidden("%delegate_yield");
+        let args = [iterator, next, received, mode].map(|slot| self.emit(Op::LocalGet(slot)));
+        let inner = self.emit(Op::CallValue {
+            callee: delegate,
+            args: args.to_vec(),
+        });
+        self.emit(Op::LocalSet(result, inner));
+        let done = self.emit(Op::GetProp(inner, "done".encode_utf16().collect()));
+        let done = self.emit(Op::Truthy(done));
+        let more = self.block();
+        let finished = self.block();
+        self.seal(Terminator::Branch {
+            condition: done,
+            on_true: Target {
+                block: finished,
+                args: pass.clone(),
+            },
+            on_false: Target {
+                block: more,
+                args: pass.clone(),
+            },
+        });
+        self.open_with(more, start.clone());
+        let inner = self.emit(Op::LocalGet(result));
+        let sent = self.emit(Op::Suspend(inner));
+        let resumed = self.emit(Op::ResumeMode);
+        self.emit(Op::LocalSet(received, sent));
+        self.emit(Op::LocalSet(mode, resumed));
+        self.seal(Terminator::Jump(Target {
+            block: looped,
+            args: pass.clone(),
+        }));
+        self.open_with(finished, start.clone());
+        let inner = self.emit(Op::LocalGet(result));
+        let value = self.emit(Op::GetProp(inner, "value".encode_utf16().collect()));
+        let resumed = self.emit(Op::LocalGet(mode));
+        let two = self.emit(Op::ConstNumber(2.0));
+        let returning = self.emit(Op::StrictEq(resumed, two));
+        let finish = self.block();
+        let after = self.block();
+        let mut onward = pass;
+        onward.push(value);
+        self.seal(Terminator::Branch {
+            condition: returning,
+            on_true: Target {
+                block: finish,
+                args: vec![value],
+            },
+            on_false: Target {
+                block: after,
+                args: onward,
+            },
+        });
+        self.open_with(finish, vec![(value, Type::Value)]);
+        self.live.clear();
+        self.return_value(value)?;
+        let mut params = start.clone();
+        params.push((value, Type::Value));
+        self.open_with(after, params);
+        self.live = start;
+        Ok(ExprValue {
+            reg: value,
+            ty: Type::Value,
+        })
+    }
+
     fn bind_this(&mut self, binds: bool) {
         if !binds {
             return;
@@ -4432,9 +4763,10 @@ impl<'a> Builder<'a> {
             .body
             .as_ref()
             .ok_or_else(|| self.error(function, "method requires a body"))?;
-        if function.is_async || function.is_generator {
+        if function.is_async {
             return Err(self.error(function, "only ordinary synchronous methods are supported"));
         }
+        self.generator_next = function.is_generator;
         let params: Vec<_> = function.params.iter().map(|parameter| &parameter.pat).collect();
         let mentions = Mentions::of(|names| names.function(function));
         self.length_hint(function.span);
@@ -4700,6 +5032,16 @@ impl<'a> Builder<'a> {
                 Ok(self.value(Op::Intrinsics(classes), Type::Value))
             }
             "__vela_stack" => Ok(self.value(Op::Stack, Type::String)),
+            // `__vela_resume(generator, value, mode)`: runs a suspended generator.
+            "__vela_resume" => {
+                let [generator, value, mode] = args else {
+                    return Err(self.error(name, "__vela_resume needs a generator, a value and a mode"));
+                };
+                let generator = self.expr(&generator.expr)?.reg;
+                let value = self.expr(&value.expr)?.reg;
+                let mode = self.expr(&mode.expr)?.reg;
+                Ok(self.value(Op::Resume(generator, value, mode), Type::Value))
+            }
             // `__vela_call(f, thisArg, ...args)`: `f` called with `this` = `thisArg`.
             "__vela_call" => {
                 let [callee, this, rest @ ..] = args else {
@@ -4992,6 +5334,9 @@ impl<'a> Builder<'a> {
                         // `__proto__: value` sets the prototype to an object or null and
                         // ignores anything else, as the `__proto__` setter does.
                         Some(name) => {
+                            if anonymous_function(&property.value) {
+                                self.name_hint = Some(String::from_utf16_lossy(&name));
+                            }
                             let value = self.expr(&property.value)?;
                             self.emit(Op::SetProp(object.reg, name, value.reg));
                         }
@@ -5012,17 +5357,20 @@ impl<'a> Builder<'a> {
                 }
                 ast::Prop::Method(method) => {
                     let key = self.key(&method.key)?;
+                    self.name_hint = static_key(&method.key);
                     let closure = self.method(&method.function)?;
                     self.define_with(object.reg, key, closure.reg, 7);
                 }
                 // Accessors in a literal: enumerable and configurable.
                 ast::Prop::Getter(getter) => {
                     let key = self.key(&getter.key)?;
+                    self.name_hint = static_key(&getter.key).map(|name| format!("get {name}"));
                     let closure = self.method(&getter.function)?;
                     self.define_accessor(object.reg, key, Some(closure.reg), None, 2 | 4);
                 }
                 ast::Prop::Setter(setter) => {
                     let key = self.key(&setter.key)?;
+                    self.name_hint = static_key(&setter.key).map(|name| format!("set {name}"));
                     let closure = self.method(&setter.function)?;
                     self.define_accessor(object.reg, key, None, Some(closure.reg), 2 | 4);
                 }
@@ -5088,6 +5436,7 @@ impl<'a> Builder<'a> {
                 }
             }
             ast::Expr::Cond(conditional) => return self.conditional(conditional),
+            ast::Expr::Yield(expression) => return self.yield_expr(expression),
             ast::Expr::Tpl(template) => return self.template(template),
             // `a, b`: evaluates both, the value is `b`.
             ast::Expr::Seq(sequence) => {
@@ -5180,7 +5529,7 @@ impl<'a> Builder<'a> {
                     self.arguments(args)?
                 };
                 let prototype = self.emit(Op::GetProp(callee, units("prototype")));
-                let object = self.emit(Op::NewObjectProto(prototype));
+                let object = self.emit(Op::NewInstance(callee, prototype));
                 let result = if spread {
                     self.emit(Op::CallSpread {
                         callee,
@@ -5367,6 +5716,11 @@ impl Mentions {
         match expression {
             ast::Expr::Ident(ident) => self.mention(&ident.sym),
             ast::Expr::Lit(_) => {}
+            ast::Expr::Yield(expression) => {
+                if let Some(argument) = &expression.arg {
+                    self.expr(argument)?;
+                }
+            }
             ast::Expr::Paren(value) => self.expr(&value.expr)?,
             ast::Expr::TsAs(value) => self.expr(&value.expr)?,
             ast::Expr::TsNonNull(value) => self.expr(&value.expr)?,

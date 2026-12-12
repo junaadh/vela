@@ -20,6 +20,9 @@ use vela_ir::{
 use crate::RunError;
 use crate::value::{ATOM_NAMES, EMPTY, OBJECT_STRING, Str, TYPE_NAME_IDS, TYPE_NAMES};
 
+/// `NewObjectProto` for an object no `new` asked for (a class's prototype).
+pub(crate) const NO_CALLEE: u16 = u16::MAX;
+
 /// One bytecode instruction, 8 bytes: a tag byte, then operands at fixed offsets.
 ///
 /// - Slots are frame-relative register numbers, `u16`: a frame has at most 65,536.
@@ -130,10 +133,20 @@ pub(crate) enum Insn {
     CallMethod { dst: u16, args: u32 },
     IterLen { dst: u16, src: u16 },
     This { dst: u16 },
+    /// The function being called (see `Op::Callee`).
+    Callee { dst: u16 },
+    /// Suspends the running generator, handing over `src`; `dst` gets the value sent
+    /// when it resumes.
+    Suspend { dst: u16, src: u16 },
+    /// How the last `Suspend` was resumed (`Op::ResumeMode`).
+    ResumeMode { dst: u16 },
+    /// `args`: `[generator, value, mode]` slots.
+    Resume { dst: u16, args: u32 },
     Stack { dst: u16 },
     /// `args`: `[native, len, slots...]`, `native` indexing `native::NATIVES`.
     Native { dst: u16, args: u32 },
-    NewObjectProto { dst: u16, proto: u16 },
+    /// `callee`: the function `new` calls, checked first; `NO_CALLEE` for none.
+    NewObjectProto { dst: u16, proto: u16, callee: u16 },
     MakeClass { dst: u16, ctor: u16 },
     /// `args`: `[callee slot, this slot, len, slots...]`.
     CallThis { dst: u16, args: u32 },
@@ -245,6 +258,10 @@ impl Insn {
             | CallMethod { dst, .. }
             | IterLen { dst, .. }
             | This { dst }
+            | Callee { dst }
+            | Suspend { dst, .. }
+            | ResumeMode { dst }
+            | Resume { dst, .. }
             | Stack { dst }
             | Native { dst, .. }
             | NewObjectProto { dst, .. }
@@ -301,6 +318,8 @@ pub(crate) struct FuncInfo {
     pub rest: bool,
     /// Total frame slots, including the move temp.
     pub frame: u32,
+    /// It reads its callee (`Insn::Callee`): calls set `Vm::callee` for it.
+    pub callee: bool,
 }
 
 pub(crate) struct Lowered {
@@ -432,6 +451,7 @@ pub(crate) fn lower(module: &Module) -> Result<Lowered, RunError> {
                 length: function.length,
                 constructible: function.constructible,
                 fresh: function.fresh,
+                generator: function.generator,
             })
             .collect(),
         names,
@@ -661,6 +681,12 @@ impl<'a> FunctionLowering<'a> {
             params: self.function.blocks[0].params.len() as u32,
             rest: self.function.rest,
             frame: self.temp + 1,
+            callee: self
+                .function
+                .blocks
+                .iter()
+                .flat_map(|block| &block.instructions)
+                .any(|instruction| matches!(instruction.op, Op::Callee)),
         })
     }
 
@@ -1096,6 +1122,14 @@ impl<'a> FunctionLowering<'a> {
                 src: r(iterable),
             },
             Op::This => Insn::This { dst },
+            Op::Callee => Insn::Callee { dst },
+            Op::ResumeMode => Insn::ResumeMode { dst },
+            Op::Suspend(value) => Insn::Suspend { dst, src: r(value) },
+            Op::Resume(generator, value, mode) => {
+                let start = self.out.operands.len() as u32;
+                self.out.operands.extend([generator, value, mode].map(|reg| u32::from(r(reg))));
+                Insn::Resume { dst, args: start }
+            }
             Op::Stack => Insn::Stack { dst },
             Op::Native { name, args } => {
                 let native = crate::native::lookup(name)
@@ -1106,8 +1140,14 @@ impl<'a> FunctionLowering<'a> {
                 self.list(slots);
                 Insn::Native { dst, args: start }
             }
+            Op::NewInstance(callee, proto) => Insn::NewObjectProto {
+                dst,
+                proto: r(proto),
+                callee: r(callee),
+            },
             Op::NewObjectProto(proto) => Insn::NewObjectProto {
                 dst,
+                callee: NO_CALLEE,
                 proto: r(proto),
             },
             Op::MakeClass(ctor) => Insn::MakeClass { dst, ctor: r(ctor) },
@@ -1299,8 +1339,14 @@ fn operands(op: &Op) -> Vec<Reg> {
         | Op::GetIndex(a, b)
         | Op::HasProp(a, b)
         | Op::SetProp(a, _, b) => vec![*a, *b],
-        Op::GetProp(a, _) | Op::IterLen(a) | Op::NewObjectProto(a) | Op::MakeClass(a) => vec![*a],
+        Op::GetProp(a, _)
+        | Op::IterLen(a)
+        | Op::NewObjectProto(a)
+        | Op::MakeClass(a)
+        | Op::Suspend(a) => vec![*a],
+        Op::Resume(a, b, c) => vec![*a, *b, *c],
         Op::ConstructResult(a, b)
+        | Op::NewInstance(a, b)
         | Op::InstanceOf(a, b)
         | Op::ArrayPush(a, b)
         | Op::ArrayExtend(a, b)
@@ -1337,6 +1383,8 @@ fn operands(op: &Op) -> Vec<Reg> {
         | Op::TryEnter(_)
         | Op::TryExit(_)
         | Op::This
+        | Op::Callee
+        | Op::ResumeMode
         | Op::Stack
         | Op::NewObject => vec![],
     }

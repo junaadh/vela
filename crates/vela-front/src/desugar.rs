@@ -102,6 +102,12 @@ impl Desugar {
     /// iterator gives, collected: `(%t = src, %is_array(%t) ? %t : %iterable(%t))`.
     /// Only with `iteration`. Parameter lists are arrays already.
     fn iterable(&mut self, src: Box<ast::Expr>) -> Box<ast::Expr> {
+        self.iterable_taking(src, None)
+    }
+
+    /// `iterable`, reading only the first `count` values from an iterator (then closing
+    /// it), when given: an array pattern without a rest element.
+    fn iterable_taking(&mut self, src: Box<ast::Expr>, count: Option<usize>) -> Box<ast::Expr> {
         if !self.iteration {
             return src;
         }
@@ -140,7 +146,10 @@ impl Desugar {
             span: DUMMY_SP,
             test: call("%is_array", [ident(&name)]),
             cons: ident(&name),
-            alt: call("%iterable", [ident(&name)]),
+            alt: match count {
+                Some(count) => call("%iterable", vec![ident(&name), number(count as f64)]),
+                None => call("%iterable", vec![ident(&name)]),
+            },
         }));
         match assign {
             None => choice,
@@ -191,7 +200,8 @@ impl Desugar {
                 self.expand(&assign.left, value, steps);
             }
             ast::Pat::Array(array) => {
-                let src = self.iterable(src);
+                let rest = array.elems.iter().any(|element| matches!(element, Some(ast::Pat::Rest(_))));
+                let src = self.iterable_taking(src, (!rest).then_some(array.elems.len()));
                 let name = self.named(src, steps);
                 // Fails on what is not iterable, as the iterator protocol would.
                 let check = self.fresh("d");

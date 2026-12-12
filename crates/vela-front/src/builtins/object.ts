@@ -60,30 +60,25 @@ class Object {
     if (this === null) {
       return "[object Null]";
     }
+    let builtin = "Object";
     if (__vela_native("isArray", this)) {
-      return "[object Array]";
+      builtin = "Array";
+    } else if (typeof this === "function") {
+      builtin = "Function";
+    } else if (typeof this === "string") {
+      builtin = "String";
+    } else if (typeof this === "number") {
+      builtin = "Number";
+    } else if (typeof this === "boolean") {
+      builtin = "Boolean";
+    } else if (typeof this === "symbol") {
+      builtin = "Symbol";
+    } else if (this instanceof Error) {
+      builtin = "Error";
     }
-    switch (typeof this) {
-      case "function":
-        return "[object Function]";
-      case "string":
-        return "[object String]";
-      case "number":
-        return "[object Number]";
-      case "boolean":
-        return "[object Boolean]";
-      case "symbol":
-        return "[object Symbol]";
-    }
-    // `Symbol.toStringTag` names the rest (`"[object Map]"`), once `Symbol` exists.
+    // `Symbol.toStringTag` wins (`"[object Map]"`, `"[object GeneratorFunction]"`).
     const tag = (this as Properties)[Symbol.toStringTag];
-    if (typeof tag === "string") {
-      return "[object " + tag + "]";
-    }
-    if (this instanceof Error) {
-      return "[object Error]";
-    }
-    return "[object Object]";
+    return "[object " + (typeof tag === "string" ? tag : builtin) + "]";
   }
   toLocaleString(): string {
     return this.toString();
