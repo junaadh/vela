@@ -161,3 +161,13 @@ fn callbacks_take_this_arg_and_must_be_functions() {
         "6 | 10,20 | 2,3 | true | 2,3 | TypeError | TypeError | TypeError | TypeError | TypeError",
     );
 }
+
+#[test]
+fn symbol_to_primitive() {
+    // Its hint: "default" for `+` and `==`, "number" for arithmetic, "string" for
+    // `String` and `join`; V8's errors for one that is not a function or returns an object.
+    agree(
+        "function run() { const o = { [Symbol.toPrimitive](hint) { return hint; } }; const n = { [Symbol.toPrimitive]() { return 42; } }; const out = [o + \"\", String(o), o == \"default\", n * 2, n + 1, [o].join() === \"string\" ? \"join-string\" : \"join-other\"]; try { ({ [Symbol.toPrimitive]: 1 }) + 1; } catch (e) { out.push(e.message); } try { ({ [Symbol.toPrimitive]() { return {}; } }) + 1; } catch (e) { out.push(e.message); } return out.join(\" | \"); }",
+        "default | string | true | 84 | 43 | join-string | number 1 is not a function | Cannot convert object to primitive value",
+    );
+}

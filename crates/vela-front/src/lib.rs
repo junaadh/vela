@@ -688,6 +688,7 @@ const PRELUDE_SOURCE: &str = concat!(
     include_str!("builtins/set.ts"),
     include_str!("builtins/generator.ts"),
     include_str!("builtins/promise.ts"),
+    include_str!("builtins/timers.ts"),
     include_str!("builtins/intrinsics.ts"),
 );
 
@@ -1811,9 +1812,9 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             .last()
             .expect("source graph always has an initializer")
             .dst;
-        // Then the job queues, as Node runs them once the main module is done: the
-        // prelude's `runJobs`, when a module needed the prelude.
-        if let Some(run_jobs) = self.prelude_globals.as_ref().and_then(|globals| globals.get("runJobs")) {
+        // Then the job queues and the event loop, as Node runs them once the main module
+        // is done: the prelude's `runLoop`, when a module needed the prelude.
+        if let Some(run_jobs) = self.prelude_globals.as_ref().and_then(|globals| globals.get("runLoop")) {
             let callee = reg();
             instructions.push(Instruction {
                 dst: callee,

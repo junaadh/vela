@@ -143,6 +143,14 @@ natives! {
     NEXT_UNHANDLED = "nextUnhandled",
     AWAIT_VALUE = "awaitValue",
     AWAIT_PROMISE = "awaitPromise",
+    // Timers and the event loop
+    TIMER_START = "timerStart",
+    TIMER_CLEAR = "timerClear",
+    TIMER_REF = "timerRef",
+    TIMER_DUE = "timerDue",
+    LOOP_NOW = "loopNow",
+    LOOP_ALIVE = "loopAlive",
+    LOOP_WAIT = "loopWait",
 }
 
 /// The index of native `name`.
@@ -416,6 +424,22 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
         id::NEXT_JOB => heap.next_job(arg(0), arg(1).truthy(), arg(2)),
         id::AWAIT_VALUE => heap.promise_await(arg(0), arg(1)).map(Val::bool),
         id::AWAIT_PROMISE => heap.await_promise(arg(0), arg(1)).map(|()| Val::UNDEFINED),
+        id::TIMER_START => Ok(Val::num(f64::from(heap.timer_start(arg(0), num(heap, 1)?, arg(2).truthy(), num(heap, 3)?)))),
+        id::TIMER_CLEAR => {
+            heap.timer_clear(num(heap, 0)?);
+            Ok(Val::UNDEFINED)
+        }
+        id::TIMER_REF => {
+            heap.timer_ref(num(heap, 0)?, arg(1).truthy());
+            Ok(Val::UNDEFINED)
+        }
+        id::TIMER_DUE => Ok(heap.timer_due(num(heap, 0)?)),
+        id::LOOP_NOW => Ok(Val::num(heap.loop_now(arg(0).truthy()))),
+        id::LOOP_ALIVE => Ok(Val::bool(heap.loop_alive())),
+        id::LOOP_WAIT => {
+            heap.loop_wait();
+            Ok(Val::UNDEFINED)
+        }
         id::NEXT_UNHANDLED => heap.next_unhandled(arg(0)).map(Val::bool),
         id::CLASS_CALL => {
             let how = match arg(1).as_num() {

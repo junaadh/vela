@@ -127,7 +127,17 @@ functions (docs/napi.md) and Node's I/O.
    of 300k `await`s plus a 5k-deep recursive chain: about 87 ms (`node --jitless`
    116 ms, both with startup).
 4. The event loop: timers, `setImmediate`, the embedding API (`Resolver`, pool,
-   interrupt).
+   interrupt). **Timers and the loop done 2026-12-12**: the schedule is a 4-ary min-heap
+   in `Heap::timers` (`heap/timers.rs`), keyed by expiry then by the order timers were
+   set, each scheduled timer's `Timeout` a root. `builtins/timers.ts` has `Timeout`,
+   `Immediate`, the immediates queue and the loop (`runLoop`, which the entry now calls
+   in place of `runJobs`): timers due, the poll phase sleeping until the next timer
+   unless immediates are queued, then the check phase; `runJobs` after every
+   callback. On the first turn a timer due within a millisecond is waited for, so a zero
+   timeout from the main module runs before an immediate (Node's order is chance).
+   The loop still runs inside the program's one call, because the heap is reset at the
+   start of every call; the embedding API (`run_until_idle`, `poll`, `Resolver`, the
+   worker pool, `interrupt`) needs the heap to outlive a call, and comes next.
 5. Async generators, `for await`, `Symbol.asyncIterator`.
 6. Top-level `await`: async module evaluation, as the spec's cyclic module records do.
 7. Async stack traces (`at async f`), and the debugger's view of suspended frames.

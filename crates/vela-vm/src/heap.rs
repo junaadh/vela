@@ -21,6 +21,7 @@ use std::collections::{HashMap, HashSet};
 
 mod collections;
 mod promise;
+mod timers;
 
 pub(crate) use promise::{NO_PROMISE, RESUME_FULFILLED, RESUME_REJECTED};
 
@@ -519,6 +520,8 @@ pub(crate) struct Heap {
     pub(crate) tasks: crate::task::Tasks,
     /// Promises' records and the microtask queue (see `promise`).
     pub(crate) promises: promise::Promises,
+    /// `setTimeout`'s schedule (see `timers`).
+    pub(crate) timers: timers::Timers,
     /// The empty structure of `{}`: inheriting from `Object.prototype` once the prelude
     /// registered it, `ROOT` before.
     object_root: u32,
@@ -565,6 +568,7 @@ impl Heap {
         self.stores.clear();
         self.tasks.clear();
         self.promises.clear();
+        self.timers.clear();
         self.units.clear();
         self.blocks.clear();
         self.cells.clear();
@@ -838,6 +842,7 @@ impl Heap {
         // A running generator's object may be reachable only from the stack it swapped out.
         work.extend(self.tasks.running.iter().map(|&task| Val::object(self.tasks.items[task as usize].owner)));
         self.promises.roots(&mut work);
+        self.timers.roots(&mut work);
         while let Some(value) = work.pop() {
             match value.unpack() {
                 V::Str(S::Heap { block, .. }) => {
@@ -918,6 +923,7 @@ impl Heap {
         });
         live += self.tasks.bytes();
         live += self.promises.bytes();
+        live += self.timers.bytes();
         live += objects * size_of::<ObjectRec>();
         let slots = &mut self.slots;
         let arrays = self.arrays.sweep(|rec| slots.release(rec.start, rec.capacity));

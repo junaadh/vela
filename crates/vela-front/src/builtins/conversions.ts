@@ -45,6 +45,24 @@ function toNumber(value: unknown): number {
   return __vela_native("toNumber", toPrimitive(value, false));
 }
 
+// How V8 names a value that is not a function: "number 1", "object null", "symbol".
+function shownValue(value: unknown): string {
+  const kind = typeof value;
+  if (value === null) {
+    return "object null";
+  }
+  if (kind === "number" || kind === "boolean") {
+    return kind + " " + __vela_native("toString", value);
+  }
+  if (kind === "string") {
+    return 'string "' + value + '"';
+  }
+  if (kind === "object") {
+    return "#<Object>";
+  }
+  return kind;
+}
+
 // Whether `value` is a primitive: what a conversion method must return.
 // What ToPrimitive gives.
 type Primitive = string | number | boolean | symbol | null | undefined;
@@ -53,13 +71,26 @@ function isPrimitive(value: unknown): value is Primitive {
   return value === null || (typeof value !== "object" && typeof value !== "function");
 }
 
-// ToPrimitive: an object as the primitive its `valueOf` or `toString` gives, tried in
-// that order, or the other way round when a string is wanted. Plain objects without
-// either convert as the VM does (`"[object Object]"`).
-function toPrimitive(value: unknown, preferString: boolean): Primitive {
+// ToPrimitive: an object as the primitive its `[Symbol.toPrimitive](hint)` gives, else
+// its `valueOf` or `toString`, tried in that order, or the other way round when a
+// string is wanted. Plain objects without either convert as the VM does
+// (`"[object Object]"`). `hint` is `"default"` for `+` and `==`, else what
+// `preferString` says.
+function toPrimitive(value: unknown, preferString: boolean, hint?: string): Primitive {
   if (typeof value !== "object" || value === null || __vela_native("isArray", value)) {
     // Arrays convert in the VM (their joined elements); functions do not convert.
     return value as Primitive;
+  }
+  const exotic = (value as Properties)[Symbol.toPrimitive];
+  if (exotic !== undefined && exotic !== null) {
+    if (typeof exotic !== "function") {
+      throw new TypeError(shownValue(exotic) + " is not a function");
+    }
+    const result = __vela_call(exotic, value, hint !== undefined ? hint : preferString ? "string" : "number");
+    if (isPrimitive(result)) {
+      return result;
+    }
+    throw new TypeError("Cannot convert object to primitive value");
   }
   const hasValueOf = typeof value.valueOf === "function";
   const hasToString = typeof value.toString === "function";
@@ -93,14 +124,15 @@ function toPrimitive(value: unknown, preferString: boolean): Primitive {
 function objectOperator(op: number, a: unknown, b: unknown): unknown {
   // The operators apply to whatever primitives these are, as JavaScript does: `any`
   // here is the point, not a gap.
-  const x: any = toPrimitive(a, false);
+  const hint = op === 0 || op === 8 ? "default" : "number";
+  const x: any = toPrimitive(a, false, hint);
   if (op === 9) {
     return -x;
   }
   if (op === 10) {
     return ~x;
   }
-  const y: any = toPrimitive(b, false);
+  const y: any = toPrimitive(b, false, hint);
   switch (op) {
     case 0:
       return x + y;

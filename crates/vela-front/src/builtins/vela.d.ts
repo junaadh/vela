@@ -93,6 +93,15 @@ declare function __vela_native(name: "nextUnhandled", slots: unknown[]): boolean
 declare function __vela_native(name: "awaitValue", owner: object, value: unknown): boolean;
 declare function __vela_native(name: "awaitPromise", owner: object, promise: unknown): void;
 
+// Timers and the event loop (vela-vm src/heap/timers.rs).
+declare function __vela_native(name: "timerStart", timeout: object, delay: number, refed: boolean, start: number): number;
+declare function __vela_native(name: "timerClear", record: number): void;
+declare function __vela_native(name: "timerRef", record: number, refed: boolean): void;
+declare function __vela_native(name: "timerDue", now: number): object | undefined;
+declare function __vela_native(name: "loopNow", first: boolean): number;
+declare function __vela_native(name: "loopAlive"): boolean;
+declare function __vela_native(name: "loopWait"): void;
+
 // Classes and the VM's own registrations.
 declare function __vela_native(name: "classCall", cls: object, kind: number): void;
 declare function __vela_native(name: "classParent", cls: object, parent: object | undefined): void;
