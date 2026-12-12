@@ -676,6 +676,9 @@ impl Vm {
                 let pool = program.pool();
                 let mut properties = Vec::new();
                 for (atom, value) in self.heap.properties(index) {
+                    if self.heap.is_symbol_atom(atom) {
+                        continue;
+                    }
                     let name = self.heap.atoms.name(pool, atom).into();
                     properties.push((name, self.export(program, value, depth + 1)?));
                 }

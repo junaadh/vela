@@ -34,6 +34,9 @@ pub(crate) const NATIVES: &[&str] = &[
     "newSymbol", "symbolDescription", "ownSymbols",
     // Holes
     "holey", "pushHole",
+    // Map and Set
+    "newPrivateSymbol", "collectionNew", "collectionGet", "collectionHas", "collectionSet",
+    "collectionDelete", "collectionClear", "collectionSize", "collectionNext", "collectionPin",
 ];
 
 /// The index of native `name`.
@@ -301,6 +304,16 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
         "prototypeOf" => heap.prototype_of(pool, arg(0)),
         "newSymbol" => heap.new_symbol(pool, arg(0)),
         "holey" => Ok(Val::bool(heap.holey(arg(0)))),
+        "newPrivateSymbol" => heap.new_private_symbol(pool, arg(0)),
+        "collectionNew" => heap.collection_new(arg(0).as_num().unwrap_or(1.0) as u32),
+        "collectionGet" => heap.collection_get(pool, arg(0), arg(1)),
+        "collectionHas" => heap.collection_has(pool, arg(0), arg(1)).map(Val::bool),
+        "collectionSet" => heap.collection_set(pool, arg(0), arg(1), arg(2)).map(|()| arg(0)),
+        "collectionDelete" => heap.collection_delete(pool, arg(0), arg(1)).map(Val::bool),
+        "collectionClear" => heap.collection_clear(arg(0)).map(|()| Val::UNDEFINED),
+        "collectionSize" => heap.collection_size(arg(0)).map(|n| Val::num(f64::from(n))),
+        "collectionNext" => heap.collection_next(arg(0), arg(1)).map(Val::num),
+        "collectionPin" => heap.collection_pin(arg(0), arg(1)).map(|()| Val::UNDEFINED),
         "pushHole" => heap.push_hole(arg(0)).map(|()| arg(0)),
         "symbolDescription" => Ok(heap.symbol_description(arg(0))),
         "ownSymbols" => {

@@ -334,7 +334,33 @@ fn has_for_of(body: &[ast::ModuleItem]) -> bool {
 
 /// The prelude's module name, in place of a number.
 const PRELUDE: &str = "prelude";
-const PRELUDE_SOURCE: &str = include_str!("prelude.ts");
+/// The standard library: classes and objects compiled into every program that mentions
+/// one of its names, ahead of its own code, as JavaScriptCore's `builtins/*.js` and
+/// SpiderMonkey's self-hosted `builtin/*.js` are. Its classes and constants are globals
+/// every module sees unless the module declares the name itself; its functions stay
+/// private to it. What has to be Rust (`Math`, parsing, case mapping, the `Map` index)
+/// goes through `__vela_native`.
+///
+/// One file per area under `builtins/`, compiled as one module in this order: each
+/// file's top-level code may use what the files before it define. Written in the subset
+/// Vela compiles, so no local may reuse a global's name.
+const PRELUDE_SOURCE: &str = concat!(
+    include_str!("builtins/object.ts"),
+    include_str!("builtins/function.ts"),
+    include_str!("builtins/symbol.ts"),
+    include_str!("builtins/iterator.ts"),
+    include_str!("builtins/conversions.ts"),
+    include_str!("builtins/error.ts"),
+    include_str!("builtins/globals.ts"),
+    include_str!("builtins/boolean.ts"),
+    include_str!("builtins/number.ts"),
+    include_str!("builtins/math.ts"),
+    include_str!("builtins/string.ts"),
+    include_str!("builtins/array.ts"),
+    include_str!("builtins/map.ts"),
+    include_str!("builtins/set.ts"),
+    include_str!("builtins/intrinsics.ts"),
+);
 
 /// A compiled program and what the lints reported about it.
 #[derive(Debug)]
@@ -467,7 +493,7 @@ impl Compiler {
         if let Some(globals) = &self.prelude_globals {
             return Ok(globals.clone());
         }
-        let mut source = Source::parse(Path::new("prelude.ts"), PRELUDE_SOURCE.into(), false, false)?;
+        let mut source = Source::parse(Path::new("builtins.ts"), PRELUDE_SOURCE.into(), false, false)?;
         source.wants_prelude = false;
         self.lower_as(source, None, PRELUDE.into())?;
         Ok(self.prelude_globals.clone().unwrap_or_default())

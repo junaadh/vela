@@ -1,0 +1,41 @@
+// `Error` and its subclasses.
+// Part of the prelude: see `builtins` in vela-front/src/lib.rs for the order.
+
+class Error {
+  constructor(message) {
+    // Own, but not enumerable, and `stack` before `message`, as V8 makes them.
+    __vela_native("defineProperty", this, "stack", "", 5);
+    if (message !== undefined) {
+      __vela_native("defineProperty", this, "message", "" + message, 5);
+    }
+    // Where the error was made: the frames below the constructors.
+    this.stack = describe(this) + __vela_stack();
+  }
+  toString() {
+    return describe(this);
+  }
+}
+__vela_native("defineProperty", Error.prototype, "name", "Error", 5);
+__vela_native("defineProperty", Error.prototype, "message", "", 5);
+
+class TypeError extends Error {}
+__vela_native("defineProperty", TypeError.prototype, "name", "TypeError", 5);
+
+class RangeError extends Error {}
+__vela_native("defineProperty", RangeError.prototype, "name", "RangeError", 5);
+
+class ReferenceError extends Error {}
+__vela_native("defineProperty", ReferenceError.prototype, "name", "ReferenceError", 5);
+
+class SyntaxError extends Error {}
+__vela_native("defineProperty", SyntaxError.prototype, "name", "SyntaxError", 5);
+
+// `Error("x")` is `new Error("x")`.
+for (const ErrorClass of [Error, TypeError, RangeError, ReferenceError, SyntaxError]) {
+  __vela_native("classCall", ErrorClass, 2);
+}
+
+// `new cls(...args)`, for the classes above when called without `new`.
+function construct(cls, ...args) {
+  return new cls(...args);
+}

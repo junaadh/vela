@@ -134,6 +134,12 @@ impl Val {
         Val::tagged(TAG_SPECIAL, SYMBOL_BASE + id as u64)
     }
 
+    /// The NaN-boxed bits: one value's identity.
+    #[inline(always)]
+    pub(crate) const fn raw_bits(self) -> u64 {
+        self.bits()
+    }
+
     /// `undefined` for a hole, else the value itself.
     #[inline(always)]
     pub(crate) fn unhole(self) -> Val {

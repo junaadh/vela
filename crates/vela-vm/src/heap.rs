@@ -19,6 +19,8 @@ use crate::value::{
 };
 use std::collections::{HashMap, HashSet};
 
+mod collections;
+
 /// What a structure costs, roughly, counted against the heap limit.
 const SHAPE_BYTES: usize = 96;
 /// Bytes allocated before the first collection, and the least between any two.
@@ -324,6 +326,8 @@ pub(crate) const FROZEN: u8 = 4;
 /// The array has or had a hole: the prelude checks `i in a` where it must skip them.
 /// Never cleared. Fast writes leave such arrays to the slow paths.
 pub(crate) const HOLEY: u8 = 8;
+/// The array is a `Map`'s or `Set`'s store (see `collections`).
+pub(crate) const COLLECTION: u8 = 16;
 /// What `Object.freeze` and the like set.
 const INTEGRITY: u8 = NOT_EXTENSIBLE | SEALED | FROZEN;
 
@@ -469,6 +473,10 @@ pub(crate) struct Heap {
     symbols: Vec<(Val, u32)>,
     /// The symbol each symbol atom is, to tell symbol keys from names.
     symbol_atoms: HashMap<u32, u32>,
+    /// Symbols only the prelude holds (its private slots): no listing shows them.
+    private_atoms: HashSet<u32>,
+    /// The index beside each `Map` and `Set` store, by the store's array index.
+    stores: HashMap<u32, collections::Collection>,
     /// The empty structure of `{}`: inheriting from `Object.prototype` once the prelude
     /// registered it, `ROOT` before.
     object_root: u32,
@@ -511,6 +519,8 @@ impl Heap {
         self.object_root = ROOT;
         self.symbols.clear();
         self.symbol_atoms.clear();
+        self.private_atoms.clear();
+        self.stores.clear();
         self.units.clear();
         self.blocks.clear();
         self.cells.clear();
@@ -845,6 +855,7 @@ impl Heap {
         let slots = &mut self.slots;
         let arrays = self.arrays.sweep(|rec| slots.release(rec.start, rec.capacity));
         live += arrays * size_of::<ArrayRec>();
+        self.sweep_collections();
         // Structures are not collected; they count against the limit.
         live += self.shapes.count() * SHAPE_BYTES;
         // Storage still held by live objects.
@@ -917,6 +928,15 @@ impl Heap {
         Ok(Val::symbol(id))
     }
 
+    /// A symbol no listing shows: the prelude's private slots.
+    pub(crate) fn new_private_symbol(&mut self, pool: Pool<'_>, description: Val) -> Result<Val, RunError> {
+        let symbol = self.new_symbol(pool, description)?;
+        if let Some(&(_, atom)) = self.symbols.last() {
+            self.private_atoms.insert(atom);
+        }
+        Ok(symbol)
+    }
+
     /// A symbol's description: a string, or `undefined`.
     pub(crate) fn symbol_description(&self, value: Val) -> Val {
         match value.unpack() {
@@ -943,6 +963,7 @@ impl Heap {
             .shapes
             .properties(rec.shape)
             .into_iter()
+            .filter(|(atom, _)| !self.private_atoms.contains(atom))
             .filter_map(|(atom, _)| self.atom_symbol(atom))
             .collect())
     }

@@ -89,3 +89,37 @@ fn iteration_is_lazy() {
         "next0,body0,next1,body1",
     );
 }
+
+#[test]
+fn maps_and_sets() {
+    agree(
+        r#"function run() {
+  const out = [];
+  const m = new Map([[1, "a"], ["1", "b"]]);
+  m.set(NaN, "nan").set(-0, "zero").set(m, "self");
+  out.push(m.size, m.get(1), m.get("1"), m.get(NaN), m.get(0), m.has(-0), m.get(m), m.get({}), [...m.keys()].map(String).join());
+  out.push(m.delete("1"), m.delete("1"), m.size, Object.is([...m.keys()][2], 0));
+  const order = new Map(); order.set("b", 1).set("a", 2).set("b", 3); out.push([...order].join("|"));
+  const live = new Map([[1, 1], [2, 2], [3, 3]]); const seen = [];
+  for (const [k] of live) { seen.push(k); if (k === 1) { live.delete(2); live.set(4, 4); } }
+  out.push(seen.join());
+  const it = live.entries(); live.clear(); live.set(9, 9); out.push(String(it.next().value), it.next().done);
+  let fe = []; new Map([["x", 1]]).forEach(function (v, k, map) { fe.push(k + v + (map instanceof Map) + (this === undefined)); }); out.push(fe.join());
+  out.push(Object.prototype.toString.call(m), Object.prototype.toString.call(m.entries()), String(new Set().values()), typeof m, Object.keys(m).length, Object.getOwnPropertySymbols(m).length, JSON_keys(m));
+  const g = Map.groupBy([1, 2, 3, 4], (x) => x % 2 ? "odd" : "even"); out.push(g.get("odd").join(), g.get("even").join());
+  const s = new Set([1, 2, 2, "2", NaN, NaN]); out.push(s.size, s.has(NaN), [...s].join(), s.add(3) === s, s.delete(1), [...s.entries()][0].join());
+  out.push([...new Set("hello")].join(""), new Set([1, 2, 3]).union(new Set([3, 4])).size, [...new Set([1, 2, 3]).intersection(new Set([2, 3, 4]))].join(), [...new Set([1, 2, 3]).difference(new Set([2]))].join(), [...new Set([1, 2]).symmetricDifference(new Set([2, 3]))].join());
+  out.push(new Set([1]).isSubsetOf(new Set([1, 2])), new Set([1, 2]).isSupersetOf(new Set([2])), new Set([1]).isDisjointFrom(new Set([2])), new Set([1, 2]).isSubsetOf(new Map([[1, 1]])));
+  out.push(Set.prototype.keys === Set.prototype.values, Set.prototype[Symbol.iterator] === Set.prototype.values, Map.prototype[Symbol.iterator] === Map.prototype.entries);
+  for (const bad of [() => Map.prototype.get.call({}, 1), () => new Map([1]), () => new WeakMap().set(1, 1), () => new WeakSet().add("x"), () => Map(), () => new Set(5)]) { try { bad(); out.push("no"); } catch (e) { out.push(e.name); } }
+  const k = {}; const wm = new WeakMap([[k, 1]]); out.push(wm.get(k), wm.has({}), wm.delete(k), wm.has(k), String(wm));
+  class Counter extends Map { inc(key) { this.set(key, (this.get(key) ?? 0) + 1); return this; } }
+  const c = new Counter(); c.inc("a").inc("a"); out.push(c.get("a"), c instanceof Map, c.size);
+  const big = new Map(); for (let i = 0; i < 100; i++) { big.set("k" + i, i); } for (let i = 0; i < 90; i++) { big.delete("k" + i); } for (let i = 100; i < 110; i++) { big.set("k" + i, i); }
+  out.push(big.size, big.get("k95"), big.get("k105"), [...big.values()].slice(0, 3).join());
+  return out.join(" | ");
+}
+function JSON_keys(o) { return Object.getOwnPropertyNames(o).length; }"#,
+        "5 | a | b | nan | zero | true | self |  | 1,1,NaN,0,[object Map] | true | false | 4 | true | b,3|a,2 | 1,3,4 | 9,9 | true | x1truetrue | [object Map] | [object Map Iterator] | [object Set Iterator] | object | 0 | 0 | 0 | 1,3 | 2,4 | 4 | true | 1,2,2,NaN | true | true | 2,2 | helo | 4 | 2,3 | 1,3 | 1,3 | true | true | true | false | true | true | true | TypeError | TypeError | TypeError | TypeError | TypeError | TypeError | 1 | false | true | false | [object WeakMap] | 2 | true | 1 | 20 | 95 | 105 | 90,91,92",
+    );
+}
