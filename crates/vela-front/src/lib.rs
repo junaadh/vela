@@ -451,6 +451,8 @@ struct Compiler {
     required_modules: HashSet<usize>,
     /// The program's entry module.
     entry: Option<usize>,
+    /// Whether that module is CommonJS (its jobs run in Node's order for one).
+    entry_commonjs: bool,
     /// The CommonJS loader's module, once a CommonJS module needs it.
     commonjs_runtime: Option<usize>,
     loader: LoaderConfig,
@@ -680,6 +682,7 @@ const PRELUDE_SOURCE: &str = concat!(
     include_str!("builtins/map.ts"),
     include_str!("builtins/set.ts"),
     include_str!("builtins/generator.ts"),
+    include_str!("builtins/promise.ts"),
     include_str!("builtins/intrinsics.ts"),
 );
 
@@ -1431,6 +1434,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
     /// JavaScript evaluates them; in a cycle, the module reached first runs last.
     fn link_and_compile(&mut self, entry: usize) -> Result<()> {
         self.entry = Some(entry);
+        self.entry_commonjs = self.units[entry].source.commonjs;
         self.link_reexports();
         for index in 0..self.units.len() {
             self.build_commonjs(index);
@@ -1797,6 +1801,30 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             .last()
             .expect("source graph always has an initializer")
             .dst;
+        // Then the job queues, as Node runs them once the main module is done: the
+        // prelude's `runJobs`, when a module needed the prelude.
+        if let Some(run_jobs) = self.prelude_globals.as_ref().and_then(|globals| globals.get("runJobs")) {
+            let callee = reg();
+            instructions.push(Instruction {
+                dst: callee,
+                op: Op::GlobalGet(run_jobs.slot),
+                loc: Loc::default(),
+            });
+            let es_module = reg();
+            instructions.push(Instruction {
+                dst: es_module,
+                op: Op::ConstBoolean(!self.entry_commonjs),
+                loc: Loc::default(),
+            });
+            instructions.push(Instruction {
+                dst: reg(),
+                op: Op::CallValue {
+                    callee,
+                    args: vec![es_module],
+                },
+                loc: Loc::default(),
+            });
+        }
         self.module.functions.push(Function {
             name: ENTRY.into(),
             display: String::new(),

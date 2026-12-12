@@ -2397,14 +2397,20 @@ impl Heap {
     pub(crate) fn define(&mut self, pool: Pool<'_>, target: Val, atom: u32, value: Val, flags: u8) -> Result<(), RunError> {
         let target = self.as_object(pool, target)?;
         let redefine = || RunError::InvalidOperation("cannot redefine a non-configurable property");
-        self.caches_stale = true;
         match target.unpack() {
             V::Object(index) => {
                 let rec = self.object(index)?;
                 let Some((slot, old)) = self.shapes.property(rec.shape, atom) else {
+                    // A new property changes the object's structure, which every cache
+                    // checks; only a read-only one changes what a set further down the
+                    // prototype chain does, which a cache that adds the property assumed.
+                    if flags & shape::WRITABLE == 0 {
+                        self.caches_stale = true;
+                    }
                     self.add_property(index, atom, value, flags)?;
                     return Ok(());
                 };
+                self.caches_stale = true;
                 if old & (shape::CONFIGURABLE | shape::ACCESSOR) == shape::ACCESSOR {
                     return Err(redefine());
                 }
@@ -2516,6 +2522,21 @@ impl Heap {
             }
             _ => Ok(Val::UNDEFINED),
         }
+    }
+
+    /// The getter of own accessor property `atom` of `target`, or `undefined`.
+    pub(crate) fn getter_of(&mut self, target: Val, atom: u32) -> Result<Val, RunError> {
+        let V::Object(index) = target.unpack() else {
+            return Ok(Val::UNDEFINED);
+        };
+        let rec = self.object(index)?;
+        Ok(match self.shapes.property(rec.shape, atom) {
+            Some((slot, flags)) if flags & shape::ACCESSOR != 0 => match self.slots.data[(rec.start + slot) as usize].unpack() {
+                V::Array(pair) => self.elements(pair).first().copied().unwrap_or(Val::UNDEFINED),
+                _ => Val::UNDEFINED,
+            },
+            _ => Val::UNDEFINED,
+        })
     }
 
     /// `Object.preventExtensions` (level 1), `seal` (2) or `freeze` (3) on `target`.

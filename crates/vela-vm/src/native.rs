@@ -41,6 +41,8 @@ pub(crate) const NATIVES: &[&str] = &[
     "sealNamespace",
     // Generators
     "taskState", "taskEnd",
+    // Promises
+    "isConstructor", "getterOf",
 ];
 
 /// The index of native `name`.
@@ -281,6 +283,13 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
         }
         // `classCall(class, how)`: a built-in class callable without `new`; `how` is 1 to
         // run its constructor with no `this`, 2 to construct.
+        // Whether `new` may call function `value` (a class, or a constructible function).
+        "isConstructor" => Ok(Val::bool(heap.constructible(pool, arg(0)))),
+        // `getterOf(object, key)`: the getter of an own accessor property, or `undefined`.
+        "getterOf" => {
+            let atom = heap.key(pool, arg(1))?;
+            heap.getter_of(arg(0), atom)
+        }
         "classCall" => {
             let how = match arg(1).as_num() {
                 Some(2.0) => crate::heap::ClassCall::Construct,

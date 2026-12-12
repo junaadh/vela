@@ -1182,6 +1182,30 @@ impl Vm {
         Ok((pc, base, top))
     }
 
+    /// Enters the accessor `call` an instruction met, from the threaded handlers: its
+    /// result goes to `dst` of the current frame (`base`..`top`), and the run goes on at
+    /// `ret`. Gives (pc, base, top).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn enter_accessor(
+        &mut self,
+        program: &Program,
+        call: heap::Pending,
+        dst: u32,
+        ret: usize,
+        base: usize,
+        top: usize,
+        limits: &Limits,
+    ) -> Result<(usize, usize, usize), RunError> {
+        let value = call.value;
+        let args: &[Val] = match &value {
+            Some(value) => std::slice::from_ref(value),
+            None => &[],
+        };
+        let (base, top, pc) =
+            self.enter_spread(program, call.function, call.this, args, program.empty_args, base, top, ret, dst, limits)?;
+        Ok((pc, base, top))
+    }
+
     /// When object spread or rest (the `CopyProps` at `fault_pc`) met a getter: calls the
     /// prelude's `copyDataProperties(target, source, excluded)` instead, whose result
     /// (`target`) lands where the instruction's would. Getters run in key order, as in

@@ -14,6 +14,7 @@ class Symbol {
   // Defined below, once the class exists.
   declare static readonly iterator: unique symbol;
   declare static readonly toStringTag: unique symbol;
+  declare static readonly species: unique symbol;
   constructor(description?: unknown) {
     if (this !== undefined) {
       throw new TypeError("Symbol is not a constructor");
@@ -52,5 +53,6 @@ __vela_native("setIntrinsic", 11, Symbol.prototype);
 // The well-known symbols the library uses.
 __vela_native("defineProperty", Symbol, "iterator", newSymbol("Symbol.iterator"), 0);
 __vela_native("defineProperty", Symbol, "toStringTag", newSymbol("Symbol.toStringTag"), 0);
+__vela_native("defineProperty", Symbol, "species", newSymbol("Symbol.species"), 0);
 // The VM tags module namespace objects with it.
 __vela_native("setIntrinsic", 13, Symbol.toStringTag);

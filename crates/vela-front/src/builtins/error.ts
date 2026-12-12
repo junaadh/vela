@@ -32,8 +32,19 @@ __vela_native("defineProperty", ReferenceError.prototype, "name", "ReferenceErro
 class SyntaxError extends Error {}
 __vela_native("defineProperty", SyntaxError.prototype, "name", "SyntaxError", 5);
 
+// Several errors at once, as `Promise.any` rejects with: `errors` an own, non-enumerable
+// array of what `errors` iterates, made after `message`.
+class AggregateError extends Error {
+  declare errors: unknown[];
+  constructor(errors: unknown, message?: unknown) {
+    super(message);
+    __vela_native("defineProperty", this, "errors", iterableOf(errors), 5);
+  }
+}
+__vela_native("defineProperty", AggregateError.prototype, "name", "AggregateError", 5);
+
 // `Error("x")` is `new Error("x")`.
-for (const ErrorClass of [Error, TypeError, RangeError, ReferenceError, SyntaxError]) {
+for (const ErrorClass of [Error, TypeError, RangeError, ReferenceError, SyntaxError, AggregateError]) {
   __vela_native("classCall", ErrorClass, 2);
 }
 

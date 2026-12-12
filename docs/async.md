@@ -94,7 +94,14 @@ functions (docs/napi.md) and Node's I/O.
    frame, so a stack swap carries both). Still open: closing a `for...of` iterator on
    `throw`, a frame pool for task stacks beyond reusing finished ones.
 2. Promises and the job queues, `queueMicrotask`, `process.nextTick`; unhandled
-   rejections.
+   rejections. **Done 2026-12-12**: `builtins/promise.ts`. One change from the plan: the
+   queues are arrays in the prelude, not in the `Vm`, since every job calls JavaScript;
+   the program's entry calls the prelude's `runJobs` after the main module (ES module or
+   CommonJS order). Along the way: `===` and `==` got threaded fast paths for every
+   kind of value, `try` and native calls got threaded handlers, the threaded slow paths
+   enter getters and setters directly, and `defineProperty` no longer empties every
+   inline cache. A chain of 300k `then`s plus `Promise.all` over 100k: about 410 ms
+   (`node --jitless` 180 ms).
 3. Async functions, arrows, methods; `await` with Node's tick counts.
 4. The event loop: timers, `setImmediate`, the embedding API (`Resolver`, pool,
    interrupt).

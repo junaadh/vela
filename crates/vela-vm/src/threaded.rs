@@ -311,6 +311,28 @@ macro_rules! handler {
                     (regs, len) = frame($cx)
                 };
             }
+            // A property read or write that met an accessor: the heap asks for a call to
+            // its getter or setter. Entered here, without leaving the handlers (the
+            // `Vm`'s `catch` would do the same, after unwinding out of them). The result
+            // lands in `dst`; a setter's in a scratch register.
+            macro_rules! accessor_or_fail {
+                ($d error:expr, $d dst:expr) => {{
+                    let error = $d error;
+                    if let Some(call) = $cx.vm.accessor_call(&error) {
+                        let entered = $cx.vm.enter_accessor($cx.program, call, $d dst, $pc + 1, $cx.base, $cx.top, &$cx.limits);
+                        match entered {
+                            Ok((pc, base, top)) => {
+                                $cx.base = base;
+                                $cx.top = top;
+                                refresh!();
+                                next!(pc)
+                            }
+                            Err(error) => fail!(error),
+                        }
+                    }
+                    fail!(error)
+                }};
+            }
             macro_rules! next {
                 ($d to:expr) => {{
                     let to: usize = $d to;
@@ -908,7 +930,7 @@ handler! {
         let target = r!(s.obj);
         let (value, ic) = match cx.vm.heap.get(cx.program.pool(), target, s.atom) {
             Ok(found) => found,
-            Err(error) => fail!(error),
+            Err(error) => accessor_or_fail!(error, u32::from(dst)),
         };
         if let (Some(ic), Some(entry)) = (ic, cx.vm.sites.get_mut(site as usize)) {
             entry.ic = ic;
@@ -929,7 +951,7 @@ handler! {
         let (target, value) = (r!(s.obj), r!(src));
         let ic = match cx.vm.heap.set(cx.program.pool(), target, s.atom, value) {
             Ok(ic) => ic,
-            Err(error) => fail!(error),
+            Err(error) => accessor_or_fail!(error, (cx.top - cx.base) as u32 - 1),
         };
         if let Some(entry) = cx.vm.sites.get_mut(site as usize) {
             entry.ic = ic;
@@ -950,7 +972,7 @@ handler! {
         let found = cx.vm.heap.get_index(pool, r!(obj), r!(key));
         match found {
             Ok(value) => w!(dst, value),
-            Err(error) => fail!(error),
+            Err(error) => accessor_or_fail!(error, u32::from(dst)),
         }
         // A string's character is a new string.
         safepoint!();
@@ -967,7 +989,7 @@ handler! {
         let (target, value) = (r!(obj), r!(src));
         let set = cx.vm.heap.set_index(pool, target, r!(key), value);
         if let Err(error) = set {
-            fail!(error)
+            accessor_or_fail!(error, (cx.top - cx.base) as u32 - 1)
         }
         safepoint!();
         next!(pc + 1)
@@ -1441,19 +1463,30 @@ handlers! {
     }
     StrictEq { dst, a, b } => fn op_strict_eq(code, pc, cx) {
         check!(dst, a, b);
-        let result = match (r!(a).unpack(), r!(b).unpack()) {
+        let (x, y) = (r!(a), r!(b));
+        let result = match (x.unpack(), y.unpack()) {
             (V::Num(x), V::Num(y)) => x == y,
-            (V::Bool(x), V::Bool(y)) => x == y,
-            _ => slow!(op_compare_slow),
+            // The same string, or two to compare unit by unit.
+            (V::Str(_), V::Str(_)) => x == y || crate::value::strict_eq(cx.program.pool(), &cx.vm.heap, x, y),
+            // Anything else is equal exactly when its bits are (`value::strict_eq`).
+            // `===` never converts, so an object needs no call to the prelude.
+            (V::Num(_), _) | (_, V::Num(_)) => false,
+            _ => x == y,
         };
         w!(dst, Val::bool(result));
         next!(pc + 1)
     }
     LooseEq { dst, a, b } => fn op_loose_eq(code, pc, cx) {
         check!(dst, a, b);
-        let result = match (r!(a).unpack(), r!(b).unpack()) {
+        let (x, y) = (r!(a), r!(b));
+        let nullish = |v: V| matches!(v, V::Undefined | V::Null);
+        let result = match (x.unpack(), y.unpack()) {
             (V::Num(x), V::Num(y)) => x == y,
             (V::Bool(x), V::Bool(y)) => x == y,
+            // `null` and `undefined` equal each other and nothing else.
+            (p, q) if nullish(p) || nullish(q) => nullish(p) && nullish(q),
+            // Two objects (or arrays, functions, symbols): the same one.
+            (V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_) | V::Symbol(_), V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_) | V::Symbol(_)) => x == y,
             _ => slow!(op_compare_slow),
         };
         w!(dst, Val::bool(result));
@@ -1749,6 +1782,50 @@ handlers! {
         // The host can't reach `vm.regs` (it gets `Args`), and `import` touches only
         // `vm.heap`: the frame is where it was.
         w!(dst, value);
+        safepoint!();
+        next!(pc + 1)
+    }
+
+    /// `try`: a handler the `Vm`'s `catch` unwinds to.
+    TryEnter { slot, target } => fn op_try_enter(code, pc, cx) {
+        let frames = cx.vm.frames.len() as u32;
+        cx.vm.handlers.push(crate::Catch {
+            frames,
+            base: cx.base as u32,
+            top: cx.top as u32,
+            pc: target,
+            slot,
+        });
+        next!(pc + 1)
+    }
+
+    TryExit { count } => fn op_try_exit(code, pc, cx) {
+        let keep = cx.vm.handlers.len().saturating_sub(usize::from(count));
+        cx.vm.handlers.truncate(keep);
+        next!(pc + 1)
+    }
+
+    /// A native function of the prelude's (`__vela_native`). `args`: `[native, len, slots...]`.
+    Native { dst, args } => fn op_native(code, pc, cx) {
+        check!(dst);
+        let ops = &cx.program.operands[..];
+        let at = args as usize;
+        let len = ops[at + 1] as usize;
+        let mut values = core::mem::take(&mut cx.vm.native_args);
+        values.clear();
+        for &slot in &ops[at + 2..at + 2 + len] {
+            values.push(r!(slot));
+        }
+        let value = crate::native::call(&mut cx.vm.heap, cx.program.pool(), ops[at], &values);
+        cx.vm.native_args = values;
+        let value = match value {
+            Ok(value) => value,
+            Err(error) => accessor_or_fail!(error, u32::from(dst)),
+        };
+        w!(dst, value);
+        if cx.vm.heap.caches_stale {
+            cx.vm.flush_caches();
+        }
         safepoint!();
         next!(pc + 1)
     }
