@@ -10,6 +10,7 @@
 //!
 //! Reads run no JavaScript: a getter met on the way is an error, as is a proxy would be.
 
+pub use crate::heap::buffers::ElementKind;
 pub use crate::heap::hosted::Unhosted;
 use crate::heap::{self, Heap};
 use std::any::{Any, TypeId};
@@ -60,6 +61,68 @@ handle!(
     /// A string, read without copying with [Cx::units].
     JsString
 );
+handle!(
+    /// An `ArrayBuffer`, its bytes read and written in place with [Cx::bytes] and
+    /// [Cx::bytes_mut].
+    ArrayBuffer
+);
+
+/// What a typed array holds, as Rust sees it: `f32` for a `Float32Array`, `u8` for a
+/// `Uint8Array`. (`Uint8ClampedArray` and `Float16Array` have no element type here:
+/// their bytes are [Cx::bytes] of their buffer.)
+pub trait Element: bytemuck::Pod + sealed::Sealed {
+    const KIND: ElementKind;
+}
+
+mod sealed {
+    pub trait Sealed {}
+}
+
+macro_rules! elements {
+    ($($t:ty => $kind:ident),*) => {$(
+        impl sealed::Sealed for $t {}
+        impl Element for $t {
+            const KIND: ElementKind = ElementKind::$kind;
+        }
+    )*};
+}
+
+elements!(i8 => Int8, u8 => Uint8, i16 => Int16, u16 => Uint16, i32 => Int32, u32 => Uint32, f32 => Float32, f64 => Float64);
+
+/// A typed array of `T`s (`TypedArray<f32>` is a `Float32Array`), its elements read and
+/// written in place with [Cx::slice] and [Cx::slice_mut].
+#[derive(Debug, PartialEq)]
+pub struct TypedArray<T> {
+    value: JsValue,
+    element: std::marker::PhantomData<T>,
+}
+
+impl<T> Clone for TypedArray<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for TypedArray<T> {}
+
+impl<T> TypedArray<T> {
+    fn new(value: JsValue) -> TypedArray<T> {
+        TypedArray {
+            value,
+            element: std::marker::PhantomData,
+        }
+    }
+
+    pub fn value(self) -> JsValue {
+        self.value
+    }
+}
+
+impl<T> From<TypedArray<T>> for JsValue {
+    fn from(handle: TypedArray<T>) -> JsValue {
+        handle.value
+    }
+}
 
 /// What `typeof` would say, with arrays apart.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -168,6 +231,11 @@ impl std::error::Error for Throw {}
 pub struct Cx<'a> {
     pub(crate) vm: &'a mut Vm,
     pub(crate) program: &'a Program,
+}
+
+/// The error for a typed array or buffer made before the prelude defined their classes.
+fn no_prelude() -> Throw {
+    Throw::type_error("typed arrays need the prelude: import them from a module that loads it")
 }
 
 /// Names up to this many UTF-16 units are converted on the stack.
@@ -337,6 +405,78 @@ impl<'a> Cx<'a> {
 
     pub fn as_array(&self, value: JsValue) -> Result<Option<Array>, Throw> {
         Ok(matches!(self.val(value)?.unpack(), V::Array(_)).then_some(Array(value)))
+    }
+
+    /// `value` as an `ArrayBuffer`, if it is one.
+    pub fn as_array_buffer(&self, value: JsValue) -> Result<Option<ArrayBuffer>, Throw> {
+        let val = self.val(value)?;
+        Ok(self.vm.heap.buffer_len(val).map(|_| ArrayBuffer(value)))
+    }
+
+    /// `value` as a typed array of `T`s, if it is one: a `Float32Array` for `f32`.
+    pub fn as_typed_array<T: Element>(&self, value: JsValue) -> Result<Option<TypedArray<T>>, Throw> {
+        Ok((self.typed_kind(value)? == Some(T::KIND)).then(|| TypedArray::new(value)))
+    }
+
+    /// The element kind of `value`, if it is a typed array.
+    pub fn typed_kind(&self, value: JsValue) -> Result<Option<ElementKind>, Throw> {
+        let val = self.val(value)?;
+        Ok(self.vm.heap.typed_array(val).map(|(_, kind)| kind))
+    }
+
+    /// A new `ArrayBuffer` holding a copy of `bytes`.
+    pub fn new_array_buffer(&mut self, bytes: &[u8]) -> Result<ArrayBuffer, Throw> {
+        let buffer = self.vm.heap.host_buffer(bytes.len())?.ok_or_else(no_prelude)?;
+        if let Some(out) = self.vm.heap.buffer_bytes_mut(buffer) {
+            out.copy_from_slice(bytes);
+        }
+        Ok(ArrayBuffer(self.handle(buffer)))
+    }
+
+    /// A new typed array of `T`s (a `Float32Array` for `f32`) holding a copy of `items`,
+    /// over a new buffer of its own.
+    pub fn new_typed_array<T: Element>(&mut self, items: &[T]) -> Result<TypedArray<T>, Throw> {
+        let bytes: &[u8] = bytemuck::cast_slice(items);
+        let buffer = self.vm.heap.host_buffer(bytes.len())?.ok_or_else(no_prelude)?;
+        if let Some(out) = self.vm.heap.buffer_bytes_mut(buffer) {
+            out.copy_from_slice(bytes);
+        }
+        let array = self.vm.heap.host_view(T::KIND, buffer, items.len())?.ok_or_else(no_prelude)?;
+        Ok(TypedArray::new(self.handle(array)))
+    }
+
+    /// The bytes of `buffer`, in place.
+    pub fn bytes(&self, buffer: ArrayBuffer) -> Result<&[u8], Throw> {
+        let val = self.val(buffer)?;
+        self.vm.heap.buffer_bytes(val).ok_or_else(|| Throw::type_error("not an ArrayBuffer"))
+    }
+
+    /// The bytes of `buffer`, in place, to write.
+    pub fn bytes_mut(&mut self, buffer: ArrayBuffer) -> Result<&mut [u8], Throw> {
+        let val = self.val(buffer)?;
+        self.vm.heap.buffer_bytes_mut(val).ok_or_else(|| Throw::type_error("not an ArrayBuffer"))
+    }
+
+    /// The elements of `array`, in place: the part of its buffer it views.
+    pub fn slice<T: Element>(&self, array: TypedArray<T>) -> Result<&[T], Throw> {
+        let val = self.val(array)?;
+        let (view, _) = self.vm.heap.typed_array(val).ok_or_else(|| Throw::type_error("not a typed array"))?;
+        bytemuck::try_cast_slice(self.vm.heap.view_bytes(&view)).map_err(|_| Throw::type_error("misaligned typed array"))
+    }
+
+    /// The elements of `array`, in place, to write: what JavaScript reads next.
+    pub fn slice_mut<T: Element>(&mut self, array: TypedArray<T>) -> Result<&mut [T], Throw> {
+        let val = self.val(array)?;
+        let (view, _) = self.vm.heap.typed_array(val).ok_or_else(|| Throw::type_error("not a typed array"))?;
+        bytemuck::try_cast_slice_mut(self.vm.heap.view_bytes_mut(&view))
+            .map_err(|_| Throw::type_error("misaligned typed array"))
+    }
+
+    /// The `ArrayBuffer` that `array` views.
+    pub fn buffer_of<T>(&self, array: TypedArray<T>) -> Result<ArrayBuffer, Throw> {
+        let val = self.val(array)?;
+        let view = self.vm.heap.view(val).ok_or_else(|| Throw::type_error("not a typed array"))?;
+        Ok(ArrayBuffer(self.handle(view.buffer)))
     }
 
     pub fn as_function(&self, value: JsValue) -> Result<Option<Function>, Throw> {

@@ -15,7 +15,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::Thread;
 pub use vela_vm::api::ErrorKind;
-pub use vela_vm::{Array, Cx, Function, JsString, JsValue, Kind, Object, Root, Throw, Unhosted, Value};
+pub use vela_vm::{
+    Array, ArrayBuffer, Cx, Element, ElementKind, Function, JsString, JsValue, Kind, Object, Root, Throw, TypedArray,
+    Unhosted, Value,
+};
 use std::any::Any;
 use std::future::Future;
 use std::pin::Pin;
@@ -374,6 +377,94 @@ impl<E: std::fmt::Display + 'static> From<E> for HostError {
 
 fn wrap_type(ts: String) -> String {
     if ts.contains(' ') { format!("({ts})") } else { ts }
+}
+
+/// A typed array of `T`s, used in place: `cx.slice(array)` reads its elements without
+/// copying them. Another kind of typed array is refused.
+impl<T: Element> FromJs for TypedArray<T> {
+    fn from_js(cx: &mut Cx<'_>, value: JsValue) -> Result<Self, Throw> {
+        match cx.as_typed_array::<T>(value)? {
+            Some(array) => Ok(array),
+            None => Err(expected(cx, &format!("an instance of {}", T::KIND.name()), value)),
+        }
+    }
+    fn ts_type(_: &mut Declarations) -> String {
+        T::KIND.name().into()
+    }
+}
+
+impl<T: Element> IntoJs for TypedArray<T> {
+    fn into_js(self, _: &mut Cx<'_>) -> Result<JsValue, Throw> {
+        Ok(self.value())
+    }
+    fn ts_type(_: &mut Declarations) -> String {
+        T::KIND.name().into()
+    }
+}
+
+/// An `ArrayBuffer`, used in place: `cx.bytes(buffer)`.
+impl FromJs for ArrayBuffer {
+    fn from_js(cx: &mut Cx<'_>, value: JsValue) -> Result<Self, Throw> {
+        match cx.as_array_buffer(value)? {
+            Some(buffer) => Ok(buffer),
+            None => Err(expected(cx, "an instance of ArrayBuffer", value)),
+        }
+    }
+    fn ts_type(_: &mut Declarations) -> String {
+        "ArrayBuffer".into()
+    }
+}
+
+impl IntoJs for ArrayBuffer {
+    fn into_js(self, _: &mut Cx<'_>) -> Result<JsValue, Throw> {
+        Ok(self.value())
+    }
+    fn ts_type(_: &mut Declarations) -> String {
+        "ArrayBuffer".into()
+    }
+}
+
+/// The elements of a typed array, copied: `Typed<f32>` comes from a `Float32Array` and
+/// goes back as a new one. To read or write in place, take a [TypedArray] instead.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Typed<T>(pub Vec<T>);
+
+impl<T> std::ops::Deref for Typed<T> {
+    type Target = Vec<T>;
+    fn deref(&self) -> &Vec<T> {
+        &self.0
+    }
+}
+
+impl<T> std::ops::DerefMut for Typed<T> {
+    fn deref_mut(&mut self) -> &mut Vec<T> {
+        &mut self.0
+    }
+}
+
+impl<T> From<Vec<T>> for Typed<T> {
+    fn from(items: Vec<T>) -> Typed<T> {
+        Typed(items)
+    }
+}
+
+impl<T: Element> FromJs for Typed<T> {
+    fn from_js(cx: &mut Cx<'_>, value: JsValue) -> Result<Self, Throw> {
+        let array = TypedArray::<T>::from_js(cx, value)?;
+        Ok(Typed(cx.slice(array)?.to_vec()))
+    }
+    fn ts_type(_: &mut Declarations) -> String {
+        T::KIND.name().into()
+    }
+}
+
+impl<T: Element> IntoJs for Typed<T> {
+    fn into_js(self, cx: &mut Cx<'_>) -> Result<JsValue, Throw> {
+        Ok(cx.new_typed_array(&self.0)?.value())
+    }
+    fn ts_type(_: &mut Declarations) -> String {
+        T::KIND.name().into()
+    }
 }
 
 impl<T: FromJs> FromJs for Vec<T> {
@@ -1148,17 +1239,29 @@ impl Registry {
         self.modules.keys().cloned().collect()
     }
 
-    /// The modules with async functions.
-    pub fn async_modules(&self) -> std::collections::BTreeSet<String> {
-        self.modules
+    /// The modules an importer needs the prelude for: those with async functions (their
+    /// promises are the prelude's) or whose types name `ArrayBuffer` or a typed array.
+    pub fn prelude_modules(&self) -> std::collections::BTreeSet<String> {
+        let mut modules: std::collections::BTreeSet<String> = self
+            .modules
             .iter()
             .filter(|(_, exports)| {
-                exports
-                    .values()
-                    .any(|&id| matches!(self.exports[id as usize].call, Call::Async(_)))
+                exports.values().any(|&id| {
+                    let export = &self.exports[id as usize];
+                    matches!(export.call, Call::Async(_))
+                        || export.params.iter().chain([&export.result]).any(|ts| mentions_buffers(ts))
+                })
             })
             .map(|(name, _)| name.clone())
-            .collect()
+            .collect();
+        // A class's members are hidden exports of its module, covered above; its source
+        // may name the types too.
+        for (name, source) in self.sources() {
+            if mentions_buffers(&source) {
+                modules.insert(name);
+            }
+        }
+        modules
     }
 
     /// The modules that are TypeScript source over their host functions, by name: those
@@ -1246,6 +1349,13 @@ fn write_doc(output: &mut String, doc: &str, indent: &str) {
             writeln!(output, "{indent} */").unwrap();
         }
     }
+}
+
+/// Whether TypeScript type text names `ArrayBuffer` or a typed array, which the prelude
+/// defines.
+fn mentions_buffers(ts: &str) -> bool {
+    ts.split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|word| word == "ArrayBuffer" || (word.len() > 5 && word.ends_with("Array") && word != "ReadonlyArray"))
 }
 
 /// Whether `text` is a plain JavaScript identifier.

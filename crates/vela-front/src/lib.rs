@@ -699,6 +699,7 @@ const PRELUDE_SOURCE: &str = concat!(
     include_str!("builtins/array.ts"),
     include_str!("builtins/map.ts"),
     include_str!("builtins/set.ts"),
+    include_str!("builtins/typedarray.ts"),
     include_str!("builtins/generator.ts"),
     include_str!("builtins/promise.ts"),
     include_str!("builtins/timers.ts"),
@@ -861,7 +862,7 @@ impl Compiler {
             let dependency = if specifier == commonjs::RUNTIME_SPECIFIER {
                 Dependency::Module(self.commonjs_runtime()?)
             } else if self.units[index].host.as_ref() == Some(&specifier) {
-                if self.host_is_async(&specifier) {
+                if self.host_needs_prelude(&specifier) {
                     self.units[index].source.wants_prelude = true;
                 }
                 Dependency::Host(specifier.clone())
@@ -882,7 +883,7 @@ impl Compiler {
                     }
                 }
             } else if packages::is_builtin(&specifier) || self.units[index].base.is_none() {
-                if self.host_is_async(&specifier) {
+                if self.host_needs_prelude(&specifier) {
                     self.units[index].source.wants_prelude = true;
                 }
                 Dependency::Host(specifier.clone())
@@ -894,10 +895,10 @@ impl Compiler {
         Ok(index)
     }
 
-    /// Whether host module `name` may have async functions, which settle the prelude's
-    /// promises: an importer needs the prelude.
-    fn host_is_async(&self, name: &str) -> bool {
-        self.loader.async_hosts.as_ref().is_none_or(|hosts| hosts.contains(name))
+    /// Whether host module `name` may need the prelude (async functions settle its
+    /// promises; typed arrays are its classes): an importer loads it.
+    fn host_needs_prelude(&self, name: &str) -> bool {
+        self.loader.prelude_hosts.as_ref().is_none_or(|hosts| hosts.contains(name))
     }
 
     /// The unit of host module `name`, compiled from the source the host gave for it.
@@ -940,7 +941,7 @@ impl Compiler {
                 Err(error)
             }
             Ok(None) => {
-                if self.host_is_async(specifier) {
+                if self.host_needs_prelude(specifier) {
                     self.units[index].source.wants_prelude = true;
                 }
                 Ok(Dependency::Host(specifier.to_string()))

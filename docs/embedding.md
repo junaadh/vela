@@ -260,6 +260,42 @@ rt.module("fs").async_function("read", |path: String, resolver: Resolver<String>
 `resolver.resolve(value)`, `reject(message)`, `settle(result)`; dropping it unsettled
 rejects the promise. The value converts on the loop's thread, so `R` only needs `Send`.
 
+## Bytes: `ArrayBuffer`s and typed arrays
+
+A `TypedArray<T>` parameter is a handle to a typed array of `T`s (`f32` for a
+`Float32Array`, `u8` for a `Uint8Array`, likewise `i8`, `i16`, `u16`, `i32`, `u32`,
+`f64`); `cx.slice` and `cx.slice_mut` borrow its elements where they are, without a copy.
+An `ArrayBuffer` handle gives its bytes with `cx.bytes` and `cx.bytes_mut`. `Typed<T>` is
+the copying form: a `Vec<T>` from a typed array, and a new typed array when returned.
+
+```rust
+/// Scales a Float32Array in place.
+#[vela::function]
+fn scale(cx: &mut Cx, samples: TypedArray<f32>, by: f32) -> Result<(), Throw> {
+    for sample in cx.slice_mut(samples)? {
+        *sample *= by;
+    }
+    Ok(())
+}
+
+#[vela::function]
+fn ramp(n: u32) -> Typed<u8> {
+    Typed((0..n).map(|i| i as u8).collect())
+}
+```
+
+- The declarations name the classes (`samples: Float32Array`, `): Uint8Array`), and
+  another kind of typed array, or an array, is refused with Node's message.
+- A view sees only its own elements: `scale(all.subarray(1, 3), 2)` scales two.
+- `cx.new_typed_array(&items)` and `cx.new_array_buffer(&bytes)` make new ones;
+  `cx.as_typed_array::<T>(value)`, `cx.as_array_buffer(value)`, `cx.typed_kind(value)`
+  and `cx.buffer_of(array)` inspect. `Uint8ClampedArray` and `Float16Array` have no
+  element type: take their buffer's bytes.
+- The elements are 8-aligned in the VM, so the borrows are plain slices (through
+  `bytemuck`); nothing is unsafe.
+- Typed arrays are prelude classes: a module whose types name one makes its importers
+  load the prelude, as async functions do.
+
 ## Rules
 
 - Nothing locks, and nothing is reference-counted between threads except futures' wakers.

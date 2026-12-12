@@ -122,6 +122,23 @@ declare function __vela_native(name: "collectionSize", store: unknown[]): number
 declare function __vela_native(name: "collectionNext", store: unknown[], from: number): number;
 declare function __vela_native(name: "collectionPin", store: unknown[], delta: number): void;
 
+// ArrayBuffer bytes and views (vela-vm src/heap/buffers.rs). A view's kind is its element
+// kind (0 Int8 … 9 Float64), or 255 for a DataView; -1 off a view.
+declare function __vela_native(name: "bufferNew", target: object, byteLength: number): object;
+declare function __vela_native(name: "bufferLength", value: unknown): number;
+declare function __vela_native(name: "bufferCopy", source: unknown, from: number, target: unknown, to: number, count: number): void;
+declare function __vela_native(name: "viewNew", target: object, kind: number, buffer: unknown, byteOffset: number, length: number): object;
+declare function __vela_native(name: "viewKind", value: unknown): number;
+declare function __vela_native(name: "viewBuffer", value: unknown): any;
+declare function __vela_native(name: "viewOffset", value: unknown): number;
+declare function __vela_native(name: "viewLength", value: unknown): number;
+declare function __vela_native(name: "typedSet", target: unknown, index: unknown, value: number): void;
+declare function __vela_native(name: "typedCopy", source: unknown, from: number, target: unknown, to: number, count: number): void;
+declare function __vela_native(name: "typedFill", target: unknown, value: number, start: number, end: number): void;
+declare function __vela_native(name: "typedSort", target: unknown): unknown;
+declare function __vela_native(name: "dataGet", view: unknown, kind: number, byteOffset: number, littleEndian: boolean): number;
+declare function __vela_native(name: "dataSet", view: unknown, kind: number, byteOffset: number, value: number, littleEndian: boolean): void;
+
 /** `f` called with `this` = `thisArg`. */
 declare function __vela_call(f: unknown, thisArg: unknown, ...args: unknown[]): unknown;
 /** Registers the classes the VM itself needs, in the order it expects. */

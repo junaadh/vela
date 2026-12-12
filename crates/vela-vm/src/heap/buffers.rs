@@ -1,0 +1,812 @@
+//! `ArrayBuffer` storage and the views over it (typed arrays and `DataView`s).
+//!
+//! An `ArrayBuffer` object's record names its bytes here (`ObjectRec::host` with
+//! [BUFFER_TAG]); a view's names a [View] ([VIEW_TAG]): the buffer object, the element
+//! kind, the byte offset and the length. A view keeps its buffer alive. Bytes are stored
+//! as `u64` words, so that every offset a typed array may start at is aligned for its
+//! element type, and the host can borrow them as `&[f32]` and the like.
+//!
+//! Typed arrays are integer-indexed: a property name that is a canonical number reads
+//! and writes the element (or nothing, out of range), never the prototype chain. That is
+//! decided here and by `Heap::get` and `Heap::set`, which ask [Heap::typed_index].
+
+use super::{Heap, NO_HOST, V, Val, number_units};
+use crate::RunError;
+use crate::value::{Pool, parse_number, to_number};
+
+/// `ObjectRec::host` of an `ArrayBuffer`: its index in [Buffers::buffers].
+pub(crate) const BUFFER_TAG: u32 = 0x4000_0000;
+/// `ObjectRec::host` of a view: its index in [Buffers::views].
+pub(crate) const VIEW_TAG: u32 = 0x8000_0000;
+/// The bits that tell what `ObjectRec::host` names; host values have none set.
+pub(crate) const TAG_MASK: u32 = 0xC000_0000;
+
+/// The kind of a view that is a `DataView`: it has no elements.
+pub(crate) const DATA_VIEW: u8 = 255;
+
+/// The largest buffer, in bytes.
+const MAX_BYTES: usize = 1 << 31;
+const _: () = assert!(MAX_BYTES <= u32::MAX as usize);
+
+/// Element kinds, by the code the prelude uses: `Int8Array` is 0.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ElementKind {
+    Int8,
+    Uint8,
+    Uint8Clamped,
+    Int16,
+    Uint16,
+    Int32,
+    Uint32,
+    Float16,
+    Float32,
+    Float64,
+}
+
+impl ElementKind {
+    /// The code the prelude uses: `Int8` is 0.
+    pub(crate) fn code(self) -> u8 {
+        self as u8
+    }
+
+    pub(crate) fn from_code(code: u8) -> Option<ElementKind> {
+        Some(match code {
+            0 => ElementKind::Int8,
+            1 => ElementKind::Uint8,
+            2 => ElementKind::Uint8Clamped,
+            3 => ElementKind::Int16,
+            4 => ElementKind::Uint16,
+            5 => ElementKind::Int32,
+            6 => ElementKind::Uint32,
+            7 => ElementKind::Float16,
+            8 => ElementKind::Float32,
+            9 => ElementKind::Float64,
+            _ => return None,
+        })
+    }
+
+    pub fn size(self) -> usize {
+        match self {
+            ElementKind::Int8 | ElementKind::Uint8 | ElementKind::Uint8Clamped => 1,
+            ElementKind::Int16 | ElementKind::Uint16 | ElementKind::Float16 => 2,
+            ElementKind::Int32 | ElementKind::Uint32 | ElementKind::Float32 => 4,
+            ElementKind::Float64 => 8,
+        }
+    }
+
+    /// The constructor's name: `"Uint8Array"`.
+    pub fn name(self) -> &'static str {
+        match self {
+            ElementKind::Int8 => "Int8Array",
+            ElementKind::Uint8 => "Uint8Array",
+            ElementKind::Uint8Clamped => "Uint8ClampedArray",
+            ElementKind::Int16 => "Int16Array",
+            ElementKind::Uint16 => "Uint16Array",
+            ElementKind::Int32 => "Int32Array",
+            ElementKind::Uint32 => "Uint32Array",
+            ElementKind::Float16 => "Float16Array",
+            ElementKind::Float32 => "Float32Array",
+            ElementKind::Float64 => "Float64Array",
+        }
+    }
+
+    /// The element in `bytes` (of its size), in the platform's byte order unless
+    /// `little` says.
+    pub(crate) fn decode(self, bytes: &[u8], little: Option<bool>) -> f64 {
+        let mut b = [0u8; 8];
+        b[..bytes.len()].copy_from_slice(bytes);
+        let n = bytes.len();
+        if little.is_some_and(|little| little != cfg!(target_endian = "little")) {
+            b[..n].reverse();
+        }
+        match self {
+            ElementKind::Int8 => f64::from(b[0] as i8),
+            ElementKind::Uint8 | ElementKind::Uint8Clamped => f64::from(b[0]),
+            ElementKind::Int16 => f64::from(i16::from_ne_bytes([b[0], b[1]])),
+            ElementKind::Uint16 => f64::from(u16::from_ne_bytes([b[0], b[1]])),
+            ElementKind::Int32 => f64::from(i32::from_ne_bytes([b[0], b[1], b[2], b[3]])),
+            ElementKind::Uint32 => f64::from(u32::from_ne_bytes([b[0], b[1], b[2], b[3]])),
+            ElementKind::Float16 => f16_to_f64(u16::from_ne_bytes([b[0], b[1]])),
+            ElementKind::Float32 => f64::from(f32::from_ne_bytes([b[0], b[1], b[2], b[3]])),
+            ElementKind::Float64 => f64::from_ne_bytes(b),
+        }
+    }
+
+    /// Writes `value`, converted as JavaScript converts it for this kind, into `out`.
+    pub(crate) fn encode(self, value: f64, out: &mut [u8], little: Option<bool>) {
+        let b: [u8; 8] = match self {
+            ElementKind::Int8 | ElementKind::Uint8 => widen(&[modular(value, 8) as u8]),
+            ElementKind::Uint8Clamped => widen(&[clamped(value)]),
+            ElementKind::Int16 | ElementKind::Uint16 => {
+                widen(&(modular(value, 16) as u16).to_ne_bytes())
+            }
+            ElementKind::Int32 | ElementKind::Uint32 => {
+                widen(&(modular(value, 32) as u32).to_ne_bytes())
+            }
+            ElementKind::Float16 => widen(&f64_to_f16(value).to_ne_bytes()),
+            ElementKind::Float32 => widen(&(value as f32).to_ne_bytes()),
+            ElementKind::Float64 => value.to_ne_bytes(),
+        };
+        let n = out.len();
+        out.copy_from_slice(&b[..n]);
+        if little.is_some_and(|little| little != cfg!(target_endian = "little")) {
+            out.reverse();
+        }
+    }
+}
+
+fn widen(bytes: &[u8]) -> [u8; 8] {
+    let mut b = [0u8; 8];
+    b[..bytes.len()].copy_from_slice(bytes);
+    b
+}
+
+/// `value` modulo 2^`bits` (ToInt8, ToUint16 and the rest, before the sign).
+fn modular(value: f64, bits: u32) -> u64 {
+    if !value.is_finite() {
+        return 0;
+    }
+    value.trunc().rem_euclid(2f64.powi(bits as i32)) as u64
+}
+
+/// ToUint8Clamp: clamped to 0..=255, halves to even.
+fn clamped(value: f64) -> u8 {
+    if value.is_nan() || value <= 0.0 {
+        return 0;
+    }
+    if value >= 255.0 {
+        return 255;
+    }
+    let floor = value.floor();
+    let half = floor + 0.5;
+    let rounded = if value < half {
+        floor
+    } else if value > half || floor % 2.0 != 0.0 {
+        floor + 1.0
+    } else {
+        floor
+    };
+    rounded as u8
+}
+
+/// `value` as an IEEE half, rounded to nearest, ties to even, from the double directly.
+pub(crate) fn f64_to_f16(value: f64) -> u16 {
+    let bits = value.to_bits();
+    let sign = ((bits >> 48) & 0x8000) as u16;
+    if value.is_nan() {
+        return 0x7E00;
+    }
+    let magnitude = value.abs();
+    if magnitude == f64::INFINITY {
+        return sign | 0x7C00;
+    }
+    // Halves: subnormals step by 2^-24, the largest finite is 65504.
+    if magnitude >= 65520.0 {
+        return sign | 0x7C00;
+    }
+    if magnitude < 2f64.powi(-14) {
+        // Subnormal (or zero): a count of 2^-24 steps, rounded to even.
+        let steps = magnitude / 2f64.powi(-24);
+        return sign | round_even(steps) as u16;
+    }
+    let exponent = magnitude.log2().floor() as i32;
+    // `log2` can be off by one at powers of two.
+    let exponent = if 2f64.powi(exponent) > magnitude {
+        exponent - 1
+    } else if 2f64.powi(exponent + 1) <= magnitude {
+        exponent + 1
+    } else {
+        exponent
+    };
+    let mantissa = magnitude / 2f64.powi(exponent) - 1.0;
+    let mut fraction = round_even(mantissa * 1024.0) as u32;
+    let mut biased = (exponent + 15) as u32;
+    if fraction == 1024 {
+        fraction = 0;
+        biased += 1;
+    }
+    if biased >= 31 {
+        return sign | 0x7C00;
+    }
+    sign | ((biased as u16) << 10) | fraction as u16
+}
+
+fn round_even(x: f64) -> f64 {
+    let floor = x.floor();
+    let diff = x - floor;
+    if diff > 0.5 || (diff == 0.5 && floor % 2.0 != 0.0) {
+        floor + 1.0
+    } else {
+        floor
+    }
+}
+
+pub(crate) fn f16_to_f64(half: u16) -> f64 {
+    let sign = if half & 0x8000 != 0 { -1.0 } else { 1.0 };
+    let exponent = i32::from((half >> 10) & 0x1F);
+    let fraction = f64::from(half & 0x3FF);
+    match exponent {
+        0 => sign * fraction * 2f64.powi(-24),
+        31 if fraction == 0.0 => sign * f64::INFINITY,
+        31 => f64::NAN,
+        _ => sign * (1.0 + fraction / 1024.0) * 2f64.powi(exponent - 15),
+    }
+}
+
+/// One buffer's bytes.
+#[derive(Default)]
+struct Buffer {
+    words: Vec<u64>,
+    len: usize,
+}
+
+impl Buffer {
+    fn bytes(&self) -> &[u8] {
+        &bytemuck::cast_slice(&self.words)[..self.len]
+    }
+
+    fn bytes_mut(&mut self) -> &mut [u8] {
+        &mut bytemuck::cast_slice_mut(&mut self.words)[..self.len]
+    }
+}
+
+/// A typed array or `DataView`.
+#[derive(Clone, Copy)]
+pub(crate) struct View {
+    /// The `ArrayBuffer` object.
+    pub buffer: Val,
+    /// An [ElementKind] code, or [DATA_VIEW].
+    pub kind: u8,
+    /// Where it starts in the buffer, in bytes.
+    pub offset: u32,
+    /// Its elements (a `DataView`'s bytes).
+    pub length: u32,
+}
+
+#[derive(Default)]
+pub(crate) struct Buffers {
+    buffers: Vec<Option<Buffer>>,
+    free_buffers: Vec<u32>,
+    views: Vec<Option<View>>,
+    free_views: Vec<u32>,
+    /// Bytes held by live buffers.
+    bytes: usize,
+}
+
+impl Buffers {
+    pub(crate) fn clear(&mut self) {
+        self.buffers.clear();
+        self.free_buffers.clear();
+        self.views.clear();
+        self.free_views.clear();
+        self.bytes = 0;
+    }
+
+    /// Frees what `host` (an object's `ObjectRec::host`) names, if it is a buffer or a
+    /// view.
+    pub(crate) fn release(&mut self, host: u32) {
+        let index = host & !TAG_MASK;
+        match host & TAG_MASK {
+            BUFFER_TAG => {
+                if let Some(buffer) = self.buffers.get_mut(index as usize).and_then(Option::take) {
+                    self.bytes -= buffer.words.len() * 8;
+                    self.free_buffers.push(index);
+                }
+            }
+            VIEW_TAG => {
+                if let Some(slot) = self.views.get_mut(index as usize)
+                    && slot.take().is_some()
+                {
+                    self.free_views.push(index);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The buffer a view (named by `host`) keeps alive.
+    pub(crate) fn trace(&self, host: u32, work: &mut Vec<Val>) {
+        if host & TAG_MASK == VIEW_TAG
+            && let Some(Some(view)) = self.views.get((host & !TAG_MASK) as usize)
+        {
+            work.push(view.buffer);
+        }
+    }
+
+    pub(crate) fn bytes(&self) -> usize {
+        self.bytes + self.views.len() * size_of::<View>()
+    }
+}
+
+/// A canonical numeric string as a number: `"1"`, `"-0"`, `"1.5"`, `"NaN"`, but not
+/// `"01"` or `"1.50"`.
+fn canonical_number(name: &[u16]) -> Option<f64> {
+    if name == [u16::from(b'-'), u16::from(b'0')] {
+        return Some(-0.0);
+    }
+    let n = parse_number(name);
+    let mut text = Vec::new();
+    number_units(n, &mut text);
+    (text == name).then_some(n)
+}
+
+impl Heap {
+    fn host_of(&self, value: Val) -> Option<u32> {
+        let V::Object(index) = value.unpack() else {
+            return None;
+        };
+        let host = self.objects.get(index)?.host;
+        (host != NO_HOST).then_some(host)
+    }
+
+    fn buffer_index(&self, value: Val) -> Option<u32> {
+        let host = self.host_of(value)?;
+        (host & TAG_MASK == BUFFER_TAG).then_some(host & !TAG_MASK)
+    }
+
+    pub(crate) fn view(&self, value: Val) -> Option<View> {
+        let host = self.host_of(value)?;
+        if host & TAG_MASK != VIEW_TAG {
+            return None;
+        }
+        *self.buffers.views.get((host & !TAG_MASK) as usize)?
+    }
+
+    /// The typed array `value` is (not a `DataView`).
+    pub(crate) fn typed_array(&self, value: Val) -> Option<(View, ElementKind)> {
+        let view = self.view(value)?;
+        Some((view, ElementKind::from_code(view.kind)?))
+    }
+
+    fn attach_host(&mut self, target: Val, host: u32) -> Result<(), RunError> {
+        let V::Object(index) = target.unpack() else {
+            return Err(RunError::InvalidOperation("not an object"));
+        };
+        let rec = self
+            .objects
+            .get_mut(index)
+            .ok_or(RunError::InvalidOperation("not an object"))?;
+        if rec.host != NO_HOST {
+            return Err(RunError::InvalidOperation("object already initialized"));
+        }
+        rec.host = host;
+        Ok(())
+    }
+
+    /// Makes `target` an `ArrayBuffer` of `len` zero bytes.
+    pub(crate) fn buffer_new(&mut self, target: Val, len: f64) -> Result<(), RunError> {
+        if !(0.0..=MAX_BYTES as f64).contains(&len) {
+            return Err(RunError::Thrown {
+                kind: crate::api::ErrorKind::RangeError,
+                message: "Array buffer allocation failed".into(),
+            });
+        }
+        let len = len as usize;
+        let mut words = Vec::new();
+        if words.try_reserve_exact(len.div_ceil(8)).is_err() {
+            return Err(RunError::Thrown {
+                kind: crate::api::ErrorKind::RangeError,
+                message: "Array buffer allocation failed".into(),
+            });
+        }
+        words.resize(len.div_ceil(8), 0);
+        self.buffers.bytes += words.len() * 8;
+        self.allocated += words.len() * 8;
+        let buffer = Buffer { words, len };
+        let index = match self.buffers.free_buffers.pop() {
+            Some(index) => {
+                self.buffers.buffers[index as usize] = Some(buffer);
+                index
+            }
+            None => {
+                self.buffers.buffers.push(Some(buffer));
+                (self.buffers.buffers.len() - 1) as u32
+            }
+        };
+        self.attach_host(target, BUFFER_TAG | index)
+    }
+
+    /// The byte length of `ArrayBuffer` `value`.
+    pub(crate) fn buffer_len(&self, value: Val) -> Option<usize> {
+        let index = self.buffer_index(value)?;
+        Some(self.buffers.buffers.get(index as usize)?.as_ref()?.len)
+    }
+
+    /// The bytes of `ArrayBuffer` `value`.
+    pub(crate) fn buffer_bytes(&self, value: Val) -> Option<&[u8]> {
+        let index = self.buffer_index(value)?;
+        Some(self.buffers.buffers.get(index as usize)?.as_ref()?.bytes())
+    }
+
+    pub(crate) fn buffer_bytes_mut(&mut self, value: Val) -> Option<&mut [u8]> {
+        let index = self.buffer_index(value)?;
+        Some(
+            self.buffers
+                .buffers
+                .get_mut(index as usize)?
+                .as_mut()?
+                .bytes_mut(),
+        )
+    }
+
+    /// Copies `count` bytes from `source` at `from` to `target` at `to` (buffers).
+    pub(crate) fn buffer_copy(
+        &mut self,
+        source: Val,
+        from: usize,
+        target: Val,
+        to: usize,
+        count: usize,
+    ) -> Result<(), RunError> {
+        let bad = || RunError::InvalidOperation("buffer copy out of bounds");
+        let source_index = self.buffer_index(source).ok_or_else(bad)?;
+        let target_index = self.buffer_index(target).ok_or_else(bad)?;
+        if source_index == target_index {
+            let bytes = self.buffer_bytes_mut(source).ok_or_else(bad)?;
+            if from + count > bytes.len() || to + count > bytes.len() {
+                return Err(bad());
+            }
+            bytes.copy_within(from..from + count, to);
+            return Ok(());
+        }
+        let chunk = self
+            .buffer_bytes(source)
+            .ok_or_else(bad)?
+            .get(from..from + count)
+            .ok_or_else(bad)?
+            .to_vec();
+        self.buffer_bytes_mut(target)
+            .ok_or_else(bad)?
+            .get_mut(to..to + count)
+            .ok_or_else(bad)?
+            .copy_from_slice(&chunk);
+        Ok(())
+    }
+
+    /// Makes `target` a view of `kind` over `buffer`, checked by the prelude.
+    pub(crate) fn view_new(
+        &mut self,
+        target: Val,
+        kind: u8,
+        buffer: Val,
+        offset: f64,
+        length: f64,
+    ) -> Result<(), RunError> {
+        let size = ElementKind::from_code(kind).map_or(1, ElementKind::size);
+        let total = self
+            .buffer_len(buffer)
+            .ok_or(RunError::InvalidOperation("not an ArrayBuffer"))?;
+        if offset < 0.0 || length < 0.0 || offset as usize + length as usize * size > total {
+            return Err(RunError::InvalidOperation("view out of bounds"));
+        }
+        let view = View {
+            buffer,
+            kind,
+            offset: offset as u32,
+            length: length as u32,
+        };
+        let index = match self.buffers.free_views.pop() {
+            Some(index) => {
+                self.buffers.views[index as usize] = Some(view);
+                index
+            }
+            None => {
+                self.buffers.views.push(Some(view));
+                (self.buffers.views.len() - 1) as u32
+            }
+        };
+        self.allocated += size_of::<View>();
+        self.attach_host(target, VIEW_TAG | index)
+    }
+
+    /// The bytes view `view` covers.
+    pub(crate) fn view_bytes(&self, view: &View) -> &[u8] {
+        let size = ElementKind::from_code(view.kind).map_or(1, ElementKind::size);
+        let start = view.offset as usize;
+        let end = start + view.length as usize * size;
+        self.buffer_bytes(view.buffer)
+            .and_then(|bytes| bytes.get(start..end))
+            .unwrap_or(&[])
+    }
+
+    pub(crate) fn view_bytes_mut(&mut self, view: &View) -> &mut [u8] {
+        let size = ElementKind::from_code(view.kind).map_or(1, ElementKind::size);
+        let start = view.offset as usize;
+        let end = start + view.length as usize * size;
+        match self.buffer_bytes_mut(view.buffer) {
+            Some(bytes) if end <= bytes.len() => &mut bytes[start..end],
+            _ => &mut [],
+        }
+    }
+
+    /// Prototype `at` of [super::TYPED_PROTOS]: 0 for `ArrayBuffer`, then by kind.
+    fn typed_proto(&self, at: u8) -> Option<Val> {
+        let protos = self.intrinsics[super::TYPED_PROTOS];
+        self.element(protos, Val::num(f64::from(at)))
+            .filter(|proto| matches!(proto.unpack(), V::Object(_)))
+    }
+
+    /// A new `ArrayBuffer` of `len` zero bytes, for the host; `None` before the prelude
+    /// has registered the classes.
+    pub(crate) fn host_buffer(&mut self, len: usize) -> Result<Option<Val>, RunError> {
+        let Some(proto) = self.typed_proto(0) else {
+            return Ok(None);
+        };
+        let buffer = self.new_object_proto(proto)?;
+        self.buffer_new(buffer, len as f64)?;
+        Ok(Some(buffer))
+    }
+
+    /// A new typed array of `kind` over all of `buffer` (`len` elements), for the host.
+    pub(crate) fn host_view(
+        &mut self,
+        kind: ElementKind,
+        buffer: Val,
+        len: usize,
+    ) -> Result<Option<Val>, RunError> {
+        let Some(proto) = self.typed_proto(1 + kind.code()) else {
+            return Ok(None);
+        };
+        let view = self.new_object_proto(proto)?;
+        self.view_new(view, kind.code(), buffer, 0.0, len as f64)?;
+        Ok(Some(view))
+    }
+
+    /// Element `i` of typed array `value`, if it is one and `i` is in range.
+    #[inline]
+    pub(crate) fn typed_get(&self, value: Val, i: u32) -> Option<Option<Val>> {
+        let (view, kind) = self.typed_array(value)?;
+        if i >= view.length {
+            return Some(None);
+        }
+        let size = kind.size();
+        let at = i as usize * size;
+        let bytes = self.view_bytes(&view).get(at..at + size)?;
+        Some(Some(Val::num(kind.decode(bytes, None))))
+    }
+
+    /// Writes element `i` of typed array `value` (nothing out of range): false if
+    /// `value` is not a typed array.
+    pub(crate) fn typed_put(&mut self, value: Val, i: f64, number: f64) -> bool {
+        let Some((view, kind)) = self.typed_array(value) else {
+            return false;
+        };
+        if i.fract() == 0.0
+            && !(i == 0.0 && i.is_sign_negative())
+            && i >= 0.0
+            && i < f64::from(view.length)
+        {
+            let size = kind.size();
+            let at = i as usize * size;
+            if let Some(bytes) = self.view_bytes_mut(&view).get_mut(at..at + size) {
+                kind.encode(number, bytes, None);
+            }
+        }
+        true
+    }
+
+    /// For a typed array, what property name `atom` is as a canonical number, which no
+    /// prototype answers; `None` for anything else.
+    pub(crate) fn typed_index(&self, pool: Pool<'_>, target: Val, atom: u32) -> Option<f64> {
+        self.typed_array(target)?;
+        canonical_number(self.atoms.name(pool, atom))
+    }
+
+    /// Element `n` (a canonical number) of typed array `target`: `undefined` when it
+    /// is not a valid index.
+    pub(crate) fn typed_read(&self, target: Val, n: f64) -> Val {
+        if n.fract() != 0.0
+            || n < 0.0
+            || (n == 0.0 && n.is_sign_negative())
+            || n >= f64::from(u32::MAX)
+        {
+            return Val::UNDEFINED;
+        }
+        self.typed_get(target, n as u32)
+            .flatten()
+            .unwrap_or(Val::UNDEFINED)
+    }
+
+    /// `target[n] = value` on a typed array: the number written, or for an object, the
+    /// prelude's call that converts it (in `pending`).
+    pub(crate) fn typed_write(
+        &mut self,
+        pool: Pool<'_>,
+        target: Val,
+        n: f64,
+        value: Val,
+    ) -> Result<(), RunError> {
+        if matches!(value.unpack(), V::Object(_) | V::Fn(_) | V::Closure(_)) {
+            let function = self.intrinsics[super::TYPED_SET];
+            let pair = self.new_array([Val::num(n), value].into_iter())?;
+            self.pending = Some(super::Pending {
+                function,
+                this: target,
+                value: Some(pair),
+            });
+            return Err(RunError::InvalidOperation(super::ACCESSOR_CALL));
+        }
+        let number = to_number(pool, self, value)?;
+        self.typed_put(target, n, number);
+        Ok(())
+    }
+
+    /// The names of a typed array's elements, for `Object.keys` and the rest.
+    pub(crate) fn typed_names(&mut self, target: Val, keys: &mut Vec<Val>) -> Result<(), RunError> {
+        let Some((view, _)) = self.typed_array(target) else {
+            return Ok(());
+        };
+        for i in 0..view.length {
+            let mut name = Vec::new();
+            number_units(f64::from(i), &mut name);
+            keys.push(self.alloc_str(&name)?);
+        }
+        Ok(())
+    }
+
+    /// `DataView` get: the `kind` element at byte `offset` of view `value`.
+    pub(crate) fn data_view_get(
+        &self,
+        value: Val,
+        kind: u8,
+        offset: f64,
+        little: bool,
+    ) -> Result<f64, RunError> {
+        let (view, kind, at) = self.data_place(value, kind, offset)?;
+        let bytes = self.view_bytes(&view);
+        Ok(kind.decode(&bytes[at..at + kind.size()], Some(little)))
+    }
+
+    pub(crate) fn data_view_set(
+        &mut self,
+        value: Val,
+        kind: u8,
+        offset: f64,
+        number: f64,
+        little: bool,
+    ) -> Result<(), RunError> {
+        let (view, kind, at) = self.data_place(value, kind, offset)?;
+        let bytes = self.view_bytes_mut(&view);
+        kind.encode(number, &mut bytes[at..at + kind.size()], Some(little));
+        Ok(())
+    }
+
+    fn data_place(
+        &self,
+        value: Val,
+        kind: u8,
+        offset: f64,
+    ) -> Result<(View, ElementKind, usize), RunError> {
+        let view = self
+            .view(value)
+            .filter(|view| view.kind == DATA_VIEW)
+            .ok_or(RunError::InvalidOperation("not a DataView"))?;
+        let kind =
+            ElementKind::from_code(kind).ok_or(RunError::InvalidOperation("bad element kind"))?;
+        if offset < 0.0 || offset + kind.size() as f64 > f64::from(view.length) {
+            return Err(RunError::Thrown {
+                kind: crate::api::ErrorKind::RangeError,
+                message: "Offset is outside the bounds of the DataView".into(),
+            });
+        }
+        Ok((view, kind, offset as usize))
+    }
+
+    /// Copies `count` elements of typed array `source` from `from` into typed array
+    /// `target` at `to`, converting them; overlapping storage is read first.
+    pub(crate) fn typed_copy(
+        &mut self,
+        source: Val,
+        from: u32,
+        target: Val,
+        to: u32,
+        count: u32,
+    ) -> Result<(), RunError> {
+        let bad = || RunError::InvalidOperation("typed copy out of bounds");
+        let (sv, sk) = self.typed_array(source).ok_or_else(bad)?;
+        let (tv, tk) = self.typed_array(target).ok_or_else(bad)?;
+        if from + count > sv.length || to + count > tv.length {
+            return Err(bad());
+        }
+        let (ss, ts) = (sk.size(), tk.size());
+        let chunk = self.view_bytes(&sv)[from as usize * ss..(from + count) as usize * ss].to_vec();
+        let out = &mut self.view_bytes_mut(&tv)[to as usize * ts..(to + count) as usize * ts];
+        if sk == tk {
+            out.copy_from_slice(&chunk);
+            return Ok(());
+        }
+        for i in 0..count as usize {
+            let value = sk.decode(&chunk[i * ss..(i + 1) * ss], None);
+            tk.encode(value, &mut out[i * ts..(i + 1) * ts], None);
+        }
+        Ok(())
+    }
+
+    /// Fills elements `start..end` of typed array `target` with `number`.
+    pub(crate) fn typed_fill(
+        &mut self,
+        target: Val,
+        number: f64,
+        start: u32,
+        end: u32,
+    ) -> Result<(), RunError> {
+        let (view, kind) = self
+            .typed_array(target)
+            .ok_or(RunError::InvalidOperation("not a typed array"))?;
+        let end = end.min(view.length);
+        if start >= end {
+            return Ok(());
+        }
+        let size = kind.size();
+        let mut one = [0u8; 8];
+        kind.encode(number, &mut one[..size], None);
+        let bytes = self.view_bytes_mut(&view);
+        for chunk in bytes[start as usize * size..end as usize * size].chunks_exact_mut(size) {
+            chunk.copy_from_slice(&one[..size]);
+        }
+        Ok(())
+    }
+
+    /// Sorts typed array `target` numerically: `-0` before `+0`, `NaN` last.
+    pub(crate) fn typed_sort(&mut self, target: Val) -> Result<(), RunError> {
+        let (view, kind) = self
+            .typed_array(target)
+            .ok_or(RunError::InvalidOperation("not a typed array"))?;
+        let size = kind.size();
+        let bytes = self.view_bytes_mut(&view);
+        let mut values: Vec<f64> = bytes
+            .chunks_exact(size)
+            .map(|chunk| kind.decode(chunk, None))
+            .collect();
+        values.sort_by(|a, b| a.total_cmp(b));
+        // `total_cmp` puts negative NaNs first; JavaScript puts every NaN last.
+        let nans = values.iter().filter(|v| v.is_nan()).count();
+        values.retain(|v| !v.is_nan());
+        values.extend(std::iter::repeat_n(f64::NAN, nans));
+        for (chunk, value) in bytes.chunks_exact_mut(size).zip(values) {
+            kind.encode(value, chunk, None);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn halves_round_to_even() {
+        for (value, bits) in [
+            (1.0, 0x3C00),
+            (-2.0, 0xC000),
+            (65504.0, 0x7BFF),
+            (65519.99, 0x7BFF),
+            (65520.0, 0x7C00),
+            (0.1, 0x2E66),
+            (2f64.powi(-24), 0x0001),
+            (2f64.powi(-25), 0x0000),
+            (3.0 * 2f64.powi(-25), 0x0002),
+            (1.0 + 2f64.powi(-11), 0x3C00),
+            (1.0 + 3.0 * 2f64.powi(-11), 0x3C02),
+        ] {
+            assert_eq!(f64_to_f16(value), bits, "{value}");
+        }
+        assert_eq!(f16_to_f64(0x2E66), 0.0999755859375);
+        assert!(f16_to_f64(0x7E00).is_nan());
+    }
+
+    #[test]
+    fn clamping_rounds_halves_to_even() {
+        assert_eq!(
+            [
+                clamped(0.5),
+                clamped(1.5),
+                clamped(2.5),
+                clamped(254.5),
+                clamped(-3.0),
+                clamped(300.0)
+            ],
+            [0, 2, 2, 254, 0, 255]
+        );
+    }
+}

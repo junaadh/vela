@@ -149,6 +149,21 @@ natives! {
     TIMER_REF = "timerRef",
     TIMER_DUE = "timerDue",
     LOOP_NOW = "loopNow",
+    // ArrayBuffer, typed arrays and DataView
+    BUFFER_NEW = "bufferNew",
+    BUFFER_LENGTH = "bufferLength",
+    BUFFER_COPY = "bufferCopy",
+    VIEW_NEW = "viewNew",
+    VIEW_KIND = "viewKind",
+    VIEW_BUFFER = "viewBuffer",
+    VIEW_OFFSET = "viewOffset",
+    VIEW_LENGTH = "viewLength",
+    TYPED_SET = "typedSet",
+    TYPED_COPY = "typedCopy",
+    TYPED_FILL = "typedFill",
+    TYPED_SORT = "typedSort",
+    DATA_GET = "dataGet",
+    DATA_SET = "dataSet",
 }
 
 /// The index of native `name`.
@@ -467,6 +482,45 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
         id::TASK_END => {
             heap.end_task(arg(0));
             Ok(Val::UNDEFINED)
+        }
+        id::BUFFER_NEW => heap.buffer_new(arg(0), num(heap, 1)?).map(|()| arg(0)),
+        id::BUFFER_LENGTH => Ok(Val::num(heap.buffer_len(arg(0)).map_or(-1.0, |len| len as f64))),
+        id::BUFFER_COPY => {
+            let [from, to, count] = [num(heap, 1)?, num(heap, 3)?, num(heap, 4)?].map(|n| n as usize);
+            heap.buffer_copy(arg(0), from, arg(2), to, count).map(|()| Val::UNDEFINED)
+        }
+        id::VIEW_NEW => {
+            let kind = num(heap, 1)? as u8;
+            let (offset, length) = (num(heap, 3)?, num(heap, 4)?);
+            heap.view_new(arg(0), kind, arg(2), offset, length).map(|()| arg(0))
+        }
+        id::VIEW_KIND => Ok(Val::num(heap.view(arg(0)).map_or(-1.0, |view| f64::from(view.kind)))),
+        id::VIEW_BUFFER => Ok(heap.view(arg(0)).map_or(Val::UNDEFINED, |view| view.buffer)),
+        id::VIEW_OFFSET => Ok(Val::num(heap.view(arg(0)).map_or(0.0, |view| f64::from(view.offset)))),
+        id::VIEW_LENGTH => Ok(Val::num(heap.view(arg(0)).map_or(0.0, |view| f64::from(view.length)))),
+        id::TYPED_SET => {
+            let (index, value) = (num(heap, 1)?, num(heap, 2)?);
+            heap.typed_put(arg(0), index, value);
+            Ok(Val::UNDEFINED)
+        }
+        id::TYPED_COPY => {
+            let [from, to, count] = [num(heap, 1)?, num(heap, 3)?, num(heap, 4)?].map(|n| n as u32);
+            heap.typed_copy(arg(0), from, arg(2), to, count).map(|()| Val::UNDEFINED)
+        }
+        id::TYPED_FILL => {
+            let (value, start, end) = (num(heap, 1)?, num(heap, 2)? as u32, num(heap, 3)? as u32);
+            heap.typed_fill(arg(0), value, start, end).map(|()| Val::UNDEFINED)
+        }
+        id::TYPED_SORT => heap.typed_sort(arg(0)).map(|()| arg(0)),
+        id::DATA_GET => {
+            let (kind, offset) = (num(heap, 1)? as u8, num(heap, 2)?);
+            let little = matches!(arg(3).unpack(), V::Bool(true));
+            heap.data_view_get(arg(0), kind, offset, little).map(Val::num)
+        }
+        id::DATA_SET => {
+            let (kind, offset, value) = (num(heap, 1)? as u8, num(heap, 2)?, num(heap, 3)?);
+            let little = matches!(arg(4).unpack(), V::Bool(true));
+            heap.data_view_set(arg(0), kind, offset, value, little).map(|()| Val::UNDEFINED)
         }
         id::COLLECTION_NEW => heap.collection_new(arg(0).as_num().unwrap_or(1.0) as u32),
         id::COLLECTION_GET => heap.collection_get(pool, arg(0), arg(1)),

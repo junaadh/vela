@@ -19,6 +19,7 @@ use crate::value::{
 };
 use std::collections::{HashMap, HashSet};
 
+pub(crate) mod buffers;
 mod collections;
 pub(crate) mod hosted;
 mod promise;
@@ -293,7 +294,13 @@ pub(crate) const GENERATOR_FUNCTION_PROTO: usize = 15;
 pub(crate) const RESUME_GENERATOR: usize = 16;
 /// `%AsyncFunction.prototype%`: what async functions inherit from.
 pub(crate) const ASYNC_FUNCTION_PROTO: usize = 17;
-const INTRINSICS: usize = 18;
+/// `typedArraySet(pair)` with a typed array as `this`: writes `pair[1]`, an object,
+/// converted to a number, at index `pair[0]` (a write the VM cannot convert itself).
+pub(crate) const TYPED_SET: usize = 18;
+/// An array of `ArrayBuffer.prototype` and then each typed array class's prototype, by
+/// element kind: what objects the host makes ([buffers]) inherit from.
+pub(crate) const TYPED_PROTOS: usize = 19;
+const INTRINSICS: usize = 20;
 
 /// No object, where an object index is optional.
 pub(crate) const NO_OBJECT: u32 = u32::MAX;
@@ -512,6 +519,8 @@ pub(crate) struct ClosureRec {
 pub(crate) struct Heap {
     /// The Rust values host objects carry.
     pub(crate) hosted: hosted::Hosted,
+    /// `ArrayBuffer` bytes and the views over them.
+    pub(crate) buffers: buffers::Buffers,
     /// What the prelude registered (see [`ARRAY_PROTO`]); `undefined` before. Roots.
     pub(crate) intrinsics: [Val; INTRINSICS],
     /// `Math.random`'s state.
@@ -584,6 +593,7 @@ impl Heap {
         self.promises.clear();
         self.timers.clear();
         self.hosted.clear();
+        self.buffers.clear();
         self.units.clear();
         self.blocks.clear();
         self.cells.clear();
@@ -899,6 +909,9 @@ impl Heap {
                         if rec.promise != NO_PROMISE {
                             self.promises.trace(rec.promise, &mut work);
                         }
+                        if rec.host != NO_HOST {
+                            self.buffers.trace(rec.host, &mut work);
+                        }
                     }
                 }
                 V::Array(index) => {
@@ -931,9 +944,14 @@ impl Heap {
         let tasks = &mut self.tasks;
         let promises = &mut self.promises;
         let hosted = &mut self.hosted;
+        let buffers = &mut self.buffers;
         let objects = self.objects.sweep(|rec| {
             if rec.host != NO_HOST {
-                hosted.release(rec.host);
+                if rec.host & buffers::TAG_MASK == 0 {
+                    hosted.release(rec.host);
+                } else {
+                    buffers.release(rec.host);
+                }
             }
             slots.release(rec.start, rec.capacity);
             if rec.task != NO_TASK {
@@ -947,6 +965,7 @@ impl Heap {
         live += self.promises.bytes();
         live += self.timers.bytes();
         live += self.hosted.count() * size_of::<usize>() * 2;
+        live += self.buffers.bytes();
         live += objects * size_of::<ObjectRec>();
         let slots = &mut self.slots;
         let arrays = self.arrays.sweep(|rec| slots.release(rec.start, rec.capacity));
@@ -1257,6 +1276,12 @@ impl Heap {
         match target.unpack() {
             V::Object(index) => {
                 let rec = self.object(index)?;
+                if rec.host & buffers::TAG_MASK == buffers::VIEW_TAG
+                    && rec.host != NO_HOST
+                    && let Some(n) = self.typed_index(pool, target, atom)
+                {
+                    return Ok((self.typed_read(target, n), None));
+                }
                 let Some((slot, flags)) = self.shapes.property(rec.shape, atom) else {
                     return self.inherited(rec.shape, atom, target);
                 };
@@ -1632,6 +1657,13 @@ impl Heap {
             });
         };
         let rec = self.object(index)?;
+        if rec.host & buffers::TAG_MASK == buffers::VIEW_TAG
+            && rec.host != NO_HOST
+            && let Some(n) = self.typed_index(pool, target, atom)
+        {
+            self.typed_write(pool, target, n, value)?;
+            return Ok(Ic::EMPTY);
+        }
         if let Some((slot, flags)) = self.shapes.property(rec.shape, atom) {
             if flags & shape::ACCESSOR != 0 {
                 let pair = self.slots.data[(rec.start + slot) as usize];
@@ -1719,6 +1751,9 @@ impl Heap {
         let V::Object(index) = target.unpack() else {
             return Err(RunError::InvalidOperation("'in' needs an object on the right"));
         };
+        if let Some(n) = self.typed_index(pool, target, atom) {
+            return Ok(self.typed_read(target, n) != Val::UNDEFINED);
+        }
         let mut shape = self.object(index)?.shape;
         loop {
             if self.shapes.slot(shape, atom).is_some() {
@@ -1896,6 +1931,11 @@ impl Heap {
                     // A hole: what the prototype has under that name, if anything.
                 }
                 V::Str(s) => return self.char_at(pool, s, i),
+                V::Object(_) => {
+                    if let Some(value) = self.typed_get(target, i) {
+                        return Ok(value.unwrap_or(Val::UNDEFINED));
+                    }
+                }
                 _ => {}
             }
         }
@@ -1912,8 +1952,12 @@ impl Heap {
         key: Val,
         value: Val,
     ) -> Result<(), RunError> {
-        if let (V::Array(index), Some(i)) = (target.unpack(), array_index(key)) {
-            return self.set_element(index, i, value);
+        match (target.unpack(), array_index(key)) {
+            (V::Array(index), Some(i)) => return self.set_element(index, i, value),
+            (V::Object(_), Some(i)) if self.typed_array(target).is_some() => {
+                return self.typed_write(pool, target, f64::from(i), value);
+            }
+            _ => {}
         }
         let atom = self.key(pool, key)?;
         self.set(pool, target, atom, value).map(drop)
@@ -1930,6 +1974,12 @@ impl Heap {
         match target.unpack() {
             V::Object(index) => {
                 let atom = self.key(pool, key)?;
+                if let Some(n) = self.typed_index(pool, target, atom) {
+                    return match self.typed_read(target, n) == Val::UNDEFINED {
+                        true => Ok(()),
+                        false => Err(undeletable()),
+                    };
+                }
                 let rec = self.object(index)?;
                 match self.shapes.property(rec.shape, atom) {
                     None => Ok(()),
@@ -2293,6 +2343,7 @@ impl Heap {
         let mut keys = Vec::new();
         match value.unpack() {
             V::Object(index) => {
+                self.typed_names(value, &mut keys)?;
                 let rec = self.object(index)?;
                 let properties: Vec<(u32, u8)> = self.shapes.properties(rec.shape);
                 let listed = properties
@@ -2952,8 +3003,10 @@ impl Heap {
     #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
     #[inline(always)]
     pub(crate) fn element(&self, target: Val, key: Val) -> Option<Val> {
-        let V::Array(index) = target.unpack() else {
-            return None;
+        let index = match target.unpack() {
+            V::Array(index) => index,
+            V::Object(_) => return self.typed_get(target, array_index(key)?).flatten(),
+            _ => return None,
         };
         let i = array_index(key)?;
         let rec = self.arrays.get(index)?;
@@ -2969,8 +3022,14 @@ impl Heap {
     #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
     #[inline(always)]
     pub(crate) fn set_element_fast(&mut self, target: Val, key: Val, value: Val) -> Option<()> {
-        let V::Array(index) = target.unpack() else {
-            return None;
+        let index = match target.unpack() {
+            V::Array(index) => index,
+            // A typed array element from a number: no conversion that could call.
+            V::Object(_) => {
+                let number = value.as_num()?;
+                return self.typed_put(target, f64::from(array_index(key)?), number).then_some(());
+            }
+            _ => return None,
         };
         let i = array_index(key)?;
         let rec = self.arrays.get_mut(index)?;

@@ -5,9 +5,9 @@ use std::collections::HashMap;
 use std::path::Path;
 use vela_host::{Completion, Module, Registry};
 pub use vela_host::{
-    Array, ArrayExt, Cx, Declarations, ErrorKind, Export, FromJs, Function, HostClass, HostError, HostFn, Interrupter,
+    Array, ArrayBuffer, ArrayExt, Cx, Element, ElementKind, Declarations, ErrorKind, Export, FromJs, Function, HostClass, HostError, HostFn, Interrupter,
     IntoArgs, IntoJs, JsString, JsValue, Kind, Member, MemberKind, Methods, Object, ObjectExt, Persistent, Resolver, Task,
-    Throw,
+    Throw, Typed, TypedArray,
 };
 pub use vela_vm::{Limits, Program, RunError, StackFrame, Stats, Vm};
 
@@ -41,8 +41,8 @@ pub mod __derive {
 /// What host code usually needs: `use vela::prelude::*;`.
 pub mod prelude {
     pub use vela_host::{
-        Array, ArrayExt, Cx, ErrorKind, FromJs, Function, IntoJs, JsString, JsValue, Kind, Object, ObjectExt,
-        Persistent, Resolver, Throw,
+        Array, ArrayBuffer, ArrayExt, Cx, ErrorKind, FromJs, Function, IntoJs, JsString, JsValue, Kind, Object, ObjectExt,
+        Persistent, Resolver, Throw, Typed, TypedArray,
     };
 }
 mod event_loop;
@@ -128,7 +128,7 @@ impl Rt {
         LoaderConfig {
             hosts: Some(self.host.names()),
             host_sources: self.host.sources(),
-            async_hosts: Some(self.host.async_modules()),
+            prelude_hosts: Some(self.host.prelude_modules()),
             ..self.loader.clone()
         }
     }

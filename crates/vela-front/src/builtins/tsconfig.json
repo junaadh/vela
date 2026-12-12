@@ -23,6 +23,7 @@
     "array.ts",
     "map.ts",
     "set.ts",
+    "typedarray.ts",
     "intrinsics.ts"
   ]
 }

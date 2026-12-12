@@ -10,5 +10,6 @@ default = ["threaded"]
 threaded = []
 
 [dependencies]
+bytemuck = "1"
 ryu-js = "1"
 vela-ir = { path = "../vela-ir" }

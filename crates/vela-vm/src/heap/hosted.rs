@@ -76,7 +76,8 @@ impl Heap {
             return None;
         };
         let rec = self.objects.get(index)?;
-        (rec.host != NO_HOST).then_some(rec.host)
+        // Buffers and views use the field too, with tag bits set.
+        (rec.host & super::buffers::TAG_MASK == 0).then_some(rec.host)
     }
 
     /// Gives `object` `value` to carry: false if it is not an object or already

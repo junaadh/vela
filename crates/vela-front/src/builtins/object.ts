@@ -16,6 +16,19 @@ interface PropertyDescriptor {
 // Any object's properties, by key: what the generic `Object.*` functions index.
 type Properties = Record<PropertyKey, unknown>;
 
+// Whether `value` is a typed array with elements, which stay writable and configurable.
+function hasElementViews(value: unknown): boolean {
+  const kind: number = __vela_native("viewKind", value);
+  return kind >= 0 && kind !== 255 && __vela_native("viewLength", value) > 0;
+}
+
+// `Object.freeze` and `seal` refuse typed arrays with elements.
+function refuseElementViews(value: unknown, verb: string): void {
+  if (hasElementViews(value)) {
+    throw new TypeError("Cannot " + verb + " array buffer views with elements");
+  }
+}
+
 class Object {
   // `Object.prototype.__proto__`: the prototype, read and set through the chain.
   get __proto__(): object | null {
@@ -117,15 +130,21 @@ class Object {
     return out;
   }
   static freeze<T>(value: T): T {
+    refuseElementViews(value, "freeze");
     return __vela_native("restrict", value, 3);
   }
   static seal<T>(value: T): T {
+    refuseElementViews(value, "seal");
     return __vela_native("restrict", value, 2);
   }
   static preventExtensions<T>(value: T): T {
     return __vela_native("restrict", value, 1);
   }
   static isFrozen(value: unknown): boolean {
+    // A typed array's elements stay writable.
+    if (hasElementViews(value)) {
+      return false;
+    }
     return __vela_native("restricted", value, 3);
   }
   static isSealed(value: unknown): boolean {
