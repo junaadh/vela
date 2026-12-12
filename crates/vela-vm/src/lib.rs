@@ -42,7 +42,7 @@ pub fn number_text(n: f64) -> String {
     number_units(n, &mut units);
     String::from_utf16_lossy(&units)
 }
-pub use api::{Array, Cx, Function, JsString, JsValue, Kind, Object, Root, Throw, with_utf8};
+pub use api::{Array, Cx, Function, JsString, JsValue, Key, Kind, Object, Root, Throw, with_utf8};
 use value::{
     Pool, Str, V, Val, less_eq, loose_eq, strict_eq, to_number, type_index, units,
 };
@@ -498,6 +498,8 @@ pub struct Vm {
     host_values: Vec<JsValue>,
     /// A value a host function threw, on its way to the `catch` (see `HOST_THROW`).
     thrown: Option<Val>,
+    /// The host's field keys, by id (see `api::Key`).
+    keys: Vec<api::KeyCache>,
 }
 
 /// The error that carries a host's thrown value (`Vm::thrown`) to the `catch`.

@@ -83,6 +83,64 @@ between turns. It carries an epoch that moves whenever JavaScript runs or a host
 returns, so a handle kept past its scope is refused with an error, never read. Reads run
 no JavaScript: a getter met on the way is a `TypeError`.
 
+## Rust items JavaScript sees natively: `#[vela::object]`, `#[vela::function]`
+
+```rust
+/// A user of the app.
+#[vela::object]
+struct User {
+    id: u32,
+    display_name: String,          // displayName
+    email: Option<String>,         // email?: string
+    #[vela(skip)]
+    cache: u32,
+}
+
+#[vela::object]
+enum Shape {
+    Circle { radius: f64 },        // { type: "Circle"; radius: number }
+    Square(f64),                   // { type: "Square"; value: number }
+}
+
+/// The area of a shape.
+#[vela::function]
+fn shape_area(shape: Shape) -> f64 { /* ... */ }
+
+rt.module("app").functions(vela::functions![shape_area, geometry::rect_area])?;
+```
+
+```ts
+// rt.declaration("app"):
+declare module "app" {
+  /** A user of the app. */
+  interface User { id: number; displayName: string; email?: string; }
+  type Shape = | { type: "Circle"; radius: number; } | { type: "Square"; value: number };
+  /** The area of a shape. */
+  function shapeArea(shape: Shape): number;
+}
+```
+
+**`#[vela::object]`** on a struct or enum makes it cross as a JavaScript value, both ways
+(`#[vela::object(input)]`: from JavaScript only, `(output)`: to it only).
+- A struct with named fields is an object, fields camelCased (`rename_all = "none"` keeps
+  them), an `interface` with the doc comments as TSDoc. `#[vela(rename = "...")]` names a
+  field or variant, `#[vela(skip)]` leaves a field out (`Default` when read).
+- A newtype is its field; a tuple struct an array.
+- An enum of unit variants is a string union; any other enum a union of objects tagged by
+  `type` (`#[vela::object(tag = "kind")]`).
+- Errors say where: `The "order.items[0].price" property must be of type number`.
+- Field names are `static` keys (`vela::Key`). Each VM caches a key's atom and the shape and
+  slot where it last found it, so reading objects of one shape is a slot read: 100k rows
+  of four fields convert in about 5 ms (a deep `Value` copy takes 35).
+- Generic types are not supported yet.
+
+**`#[vela::function]`** on a free function registers it, through `vela::functions![..]`,
+under its name camelCased (`#[vela::function(name = "...")]` sets it), declared with its
+parameters' names and its doc comment; errors name the parameter (`The "secondPrice"
+argument must be ...`). A `&mut Cx` parameter is the context, a last `Resolver<R>` makes
+it async. Next to the function it makes a hidden module of the same name, which holds the
+registration (functions and modules do not share a namespace).
+
 ## Keeping values: `Persistent`
 
 `Persistent<T>` roots a value in the VM's handle table until it is dropped, for a

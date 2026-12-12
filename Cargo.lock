@@ -1697,6 +1697,7 @@ dependencies = [
  "vela-front",
  "vela-host",
  "vela-ir",
+ "vela-macros",
  "vela-vm",
 ]
 
@@ -1740,6 +1741,15 @@ dependencies = [
 [[package]]
 name = "vela-ir"
 version = "0.1.0"
+
+[[package]]
+name = "vela-macros"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
 
 [[package]]
 name = "vela-vm"

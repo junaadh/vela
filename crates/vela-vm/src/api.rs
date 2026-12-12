@@ -11,6 +11,7 @@
 //! Reads run no JavaScript: a getter met on the way is an error, as is a proxy would be.
 
 use crate::heap::{self, Heap};
+use std::sync::atomic::{AtomicU32, Ordering};
 use crate::value::{V, Val, units};
 use crate::{Program, RunError, Vm};
 
@@ -472,6 +473,114 @@ impl<'a> Cx<'a> {
         if root.run == self.vm.run && root.vm == self.vm.id {
             self.vm.heap.unroot(root.slot);
         }
+    }
+}
+
+/// A property name known when the host is compiled (a field of a `#[derive(Js)]` type),
+/// read and written faster than a `&str`: the VM keeps its atom, and the shape and slot
+/// where it was last found, by the key's id. Declare it `static`.
+pub struct Key {
+    name: &'static str,
+    /// 0 until the key is first used.
+    id: AtomicU32,
+}
+
+impl Key {
+    pub const fn new(name: &'static str) -> Key {
+        Key {
+            name,
+            id: AtomicU32::new(0),
+        }
+    }
+
+    pub fn name(&self) -> &'static str {
+        self.name
+    }
+
+    /// The key's index in each VM's cache, given out once.
+    fn index(&self) -> usize {
+        static NEXT: AtomicU32 = AtomicU32::new(1);
+        let id = match self.id.load(Ordering::Relaxed) {
+            0 => {
+                let fresh = NEXT.fetch_add(1, Ordering::Relaxed);
+                match self.id.compare_exchange(0, fresh, Ordering::Relaxed, Ordering::Relaxed) {
+                    Ok(_) => fresh,
+                    Err(won) => won,
+                }
+            }
+            id => id,
+        };
+        id as usize - 1
+    }
+}
+
+/// What a VM knows about a [Key] in its current run.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct KeyCache {
+    run: u32,
+    atom: u32,
+    /// Where an object last had it as an own data property; `u32::MAX` when not known.
+    shape: u32,
+    slot: u32,
+}
+
+impl Cx<'_> {
+    /// `key`'s atom, and its cache entry's index.
+    fn key(&mut self, key: &Key) -> (usize, u32) {
+        let index = key.index();
+        let run = self.vm.run;
+        if self.vm.keys.len() <= index {
+            self.vm.keys.resize(index + 1, KeyCache::default());
+        }
+        let cache = self.vm.keys[index];
+        if cache.run == run && run != 0 {
+            return (index, cache.atom);
+        }
+        let atom = self.atom(key.name);
+        self.vm.keys[index] = KeyCache {
+            run,
+            atom,
+            shape: u32::MAX,
+            slot: 0,
+        };
+        (index, atom)
+    }
+
+    /// `object[key]`: for an object shaped as the last one read, a slot read.
+    pub fn get_key(&mut self, object: impl Into<JsValue>, key: &Key) -> Result<JsValue, Throw> {
+        let target = self.val(object)?;
+        let (index, atom) = self.key(key);
+        let cache = self.vm.keys[index];
+        if let Some(val) = self.vm.heap.own_slot(target, cache.shape, cache.slot) {
+            return Ok(self.handle(val));
+        }
+        let pool = self.program.pool();
+        let result = self.vm.heap.get(pool, target, atom);
+        self.vm.heap.pending = None;
+        let (val, ic) = result.map_err(|error| accessor(error, key.name))?;
+        if let Some(ic) = ic.filter(|ic| ic.own()) {
+            self.vm.keys[index].shape = ic.shape;
+            self.vm.keys[index].slot = ic.slot;
+        }
+        Ok(self.handle(if val == Val::HOLE { Val::UNDEFINED } else { val }))
+    }
+
+    /// `object[key] = value`.
+    pub fn set_key(&mut self, object: impl Into<JsValue>, key: &Key, value: impl Into<JsValue>) -> Result<(), Throw> {
+        let target = self.val(object)?;
+        let value = self.val(value)?;
+        let (_, atom) = self.key(key);
+        let pool = self.program.pool();
+        let result = self.vm.heap.set(pool, target, atom, value);
+        self.vm.heap.pending = None;
+        result.map_err(|error| accessor(error, key.name))?;
+        Ok(())
+    }
+
+    /// A new object with room for `capacity` properties.
+    pub fn new_object_with(&mut self, capacity: usize) -> Result<Object, Throw> {
+        let val = self.heap().new_object(capacity)?;
+        Ok(Object(self.handle(val)))
     }
 }
 

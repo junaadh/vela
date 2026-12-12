@@ -85,20 +85,45 @@ pub fn expected(cx: &mut Cx<'_>, expected: &str, value: JsValue) -> Throw {
     Throw::type_error(format!("must be {expected}. Received {received}"))
 }
 
-/// `thrown`, said of `what` (an argument, a field): `The "x" argument must be...`.
-pub fn located(thrown: Throw, what: &str) -> Throw {
-    match thrown {
-        Throw::Error { kind, message } if message.starts_with("must be") => Throw::Error {
-            kind,
-            message: format!("{what} {message}"),
-        },
-        Throw::Error { kind, message } if message.starts_with("The ") => Throw::Error { kind, message },
-        Throw::Error { kind, message } => Throw::Error {
-            kind,
-            message: format!("{what}: {message}"),
-        },
-        thrown => thrown,
+/// Where a conversion failed, to say so in its error.
+pub enum At {
+    /// A function's argument: `arg0`.
+    Argument(String),
+    /// An object's property.
+    Property(String),
+    /// An array's element.
+    Index(usize),
+}
+
+impl At {
+    fn path(&self) -> String {
+        match self {
+            At::Argument(name) | At::Property(name) => name.clone(),
+            At::Index(index) => format!("[{index}]"),
+        }
     }
+}
+
+/// `thrown`, said of where it happened, as Node says it: `The "arg0" argument must be of
+/// type number`, `The "arg0.items[0].price" property must be ...`.
+pub fn located(thrown: Throw, at: At) -> Throw {
+    let Throw::Error { kind, message } = thrown else {
+        return thrown;
+    };
+    let message = if message.starts_with("must be") {
+        match &at {
+            At::Argument(name) => format!("The \"{name}\" argument {message}"),
+            at => format!("The \"{}\" property {message}", at.path()),
+        }
+    } else if let Some(rest) = message.strip_prefix("The \"")
+        && let Some((inner, tail)) = rest.split_once("\" property ")
+    {
+        let joiner = if inner.starts_with('[') { "" } else { "." };
+        format!("The \"{}{joiner}{inner}\" property {tail}", at.path())
+    } else {
+        format!("{}: {message}", at.path())
+    };
+    Throw::Error { kind, message }
 }
 
 impl FromJs for JsValue {
@@ -355,7 +380,7 @@ impl<T: FromJs> FromJs for Vec<T> {
         let mut items = Vec::with_capacity(len);
         for i in 0..len {
             let item = cx.index(array, i)?;
-            items.push(T::from_js(cx, item).map_err(|thrown| located(thrown, &format!("[{i}]")))?);
+            items.push(T::from_js(cx, item).map_err(|thrown| located(thrown, At::Index(i)))?);
         }
         Ok(items)
     }
@@ -386,7 +411,7 @@ macro_rules! maps {
                 };
                 let mut map = $map::new();
                 for (key, item) in cx.entries(object)? {
-                    let item = T::from_js(cx, item).map_err(|thrown| located(thrown, &format!("[{key:?}]")))?;
+                    let item = T::from_js(cx, item).map_err(|thrown| located(thrown, At::Property(key.clone())))?;
                     map.insert(key, item);
                 }
                 Ok(map)
@@ -423,7 +448,7 @@ macro_rules! tuples {
                 };
                 Ok(($({
                     let item = cx.index(array, $index)?;
-                    $name::from_js(cx, item).map_err(|thrown| located(thrown, concat!("[", $index, "]")))?
+                    $name::from_js(cx, item).map_err(|thrown| located(thrown, At::Index($index)))?
                 },)*))
             }
             fn ts_type(declarations: &mut Declarations) -> String {
@@ -608,7 +633,7 @@ pub trait ObjectExt: Into<JsValue> + Copy {
     /// `self[name]`, converted.
     fn get<T: FromJs>(self, cx: &mut Cx<'_>, name: &str) -> Result<T, Throw> {
         let value = cx.get(self, name)?;
-        T::from_js(cx, value).map_err(|thrown| located(thrown, &format!("The \"{name}\" property")))
+        T::from_js(cx, value).map_err(|thrown| located(thrown, At::Property(name.to_string())))
     }
 
     /// `self[name] = value`.
@@ -644,7 +669,7 @@ impl ArrayExt for Array {
 
     fn at<T: FromJs>(self, cx: &mut Cx<'_>, index: usize) -> Result<T, Throw> {
         let value = cx.index(self, index)?;
-        T::from_js(cx, value).map_err(|thrown| located(thrown, &format!("[{index}]")))
+        T::from_js(cx, value).map_err(|thrown| located(thrown, At::Index(index)))
     }
 
     fn push<V: IntoJs>(self, cx: &mut Cx<'_>, value: V) -> Result<(), Throw> {
@@ -702,12 +727,82 @@ enum Call {
     Async(Box<AsyncCallback>),
 }
 
-struct Export {
+/// A host function ready to register (see [Module::functions]): what `#[vela::function]`
+/// makes, or [Export::new].
+pub struct Export {
+    name: String,
     call: Call,
+    /// The parameters' names, for the declaration and errors; `arg0`, ... when empty.
+    names: &'static [&'static str],
+    doc: &'static str,
+    signature: fn(&mut Declarations) -> (Vec<String>, String),
+}
+
+/// An export once registered, its types known.
+struct Registered {
+    call: Call,
+    names: &'static [&'static str],
+    doc: &'static str,
     /// The parameters' TypeScript types and the result's: for an async export, what its
     /// promise settles with.
     params: Vec<String>,
     result: String,
+}
+
+impl Export {
+    /// `callback` (see [HostFn]) as export `name`.
+    pub fn new<M, F: HostFn<M>>(name: impl Into<String>, callback: F) -> Export {
+        let call: Box<Callback> = Box::new(move |cx, args| callback.call(cx, args));
+        Export {
+            name: name.into(),
+            call: Call::Sync(call),
+            names: &[],
+            doc: "",
+            signature: F::signature,
+        }
+    }
+
+    /// An async export (see [AsyncHostFn]).
+    pub fn new_async<M, F: AsyncHostFn<M>>(name: impl Into<String>, callback: F) -> Export {
+        let call: Box<AsyncCallback> = Box::new(move |cx, args, resolver| callback.call(cx, args, resolver));
+        Export {
+            name: name.into(),
+            call: Call::Async(call),
+            names: &[],
+            doc: "",
+            signature: F::signature,
+        }
+    }
+
+    /// Names the parameters, for the declaration and for errors.
+    pub fn params(mut self, names: &'static [&'static str]) -> Export {
+        self.names = names;
+        self
+    }
+
+    /// A doc comment for the declaration.
+    pub fn doc(mut self, doc: &'static str) -> Export {
+        self.doc = doc;
+        self
+    }
+}
+
+/// `thrown`, with argument `argN` called by its name.
+fn rename_argument(thrown: Throw, names: &[&str]) -> Throw {
+    let Throw::Error { kind, message } = thrown else {
+        return thrown;
+    };
+    let message = match message.strip_prefix("The \"arg") {
+        Some(rest) => {
+            let digits = rest.chars().take_while(char::is_ascii_digit).count();
+            match rest[..digits].parse::<usize>().ok().and_then(|index| names.get(index)) {
+                Some(name) => format!("The \"{name}{}", &rest[digits..]),
+                None => message,
+            }
+        }
+        None => message,
+    };
+    Throw::Error { kind, message }
 }
 
 /// Makes a promise's settlement in the heap, on the loop's thread.
@@ -745,7 +840,7 @@ struct Shared {
 
 pub struct Registry {
     modules: BTreeMap<String, BTreeMap<String, u32>>,
-    exports: Vec<Export>,
+    exports: Vec<Registered>,
     /// The interfaces the exports' types name.
     declarations: Declarations,
     shared: Shared,
@@ -869,7 +964,7 @@ impl Interrupter<'_> {
 
 pub struct Module<'a> {
     names: &'a mut BTreeMap<String, u32>,
-    exports: &'a mut Vec<Export>,
+    exports: &'a mut Vec<Registered>,
     declarations: &'a mut Declarations,
 }
 
@@ -952,8 +1047,24 @@ impl Registry {
                 .params
                 .iter()
                 .enumerate()
-                .map(|(i, ty)| format!("arg{i}: {ty}"))
+                .map(|(i, ty)| match export.names.get(i) {
+                    Some(name) => format!("{name}: {ty}"),
+                    None => format!("arg{i}: {ty}"),
+                })
                 .collect();
+            if !export.doc.is_empty() {
+                let lines: Vec<&str> = export.doc.lines().map(str::trim).collect();
+                match lines.as_slice() {
+                    [line] => writeln!(output, "  /** {line} */").unwrap(),
+                    lines => {
+                        writeln!(output, "  /**").unwrap();
+                        for line in lines {
+                            writeln!(output, "   * {line}").unwrap();
+                        }
+                        writeln!(output, "   */").unwrap();
+                    }
+                }
+            }
             let result = match export.call {
                 Call::Sync(_) => export.result.clone(),
                 Call::Async(_) => format!("Promise<{}>", export.result),
@@ -987,7 +1098,7 @@ fn quote(text: &str) -> String {
 /// Argument `index` of `args`, converted: `undefined` when it was not passed.
 pub fn argument<T: FromJs>(cx: &mut Cx<'_>, args: &[JsValue], index: usize) -> Result<T, Throw> {
     let value = args.get(index).copied().unwrap_or_else(|| cx.undefined());
-    T::from_js(cx, value).map_err(|thrown| located(thrown, &format!("The \"arg{index}\" argument")))
+    T::from_js(cx, value).map_err(|thrown| located(thrown, At::Argument(format!("arg{index}"))))
 }
 
 /// Argument `index` as `&str` for `f`, decoded on the stack when short.
@@ -999,7 +1110,7 @@ pub fn with_str_argument<R>(
 ) -> Result<R, Throw> {
     let value = args.get(index).copied().unwrap_or_else(|| cx.undefined());
     let Some(string) = cx.as_string(value)? else {
-        return Err(located(expected(cx, "of type string", value), &format!("The \"arg{index}\" argument")));
+        return Err(located(expected(cx, "of type string", value), At::Argument(format!("arg{index}"))));
     };
     let units = cx.units(string)?;
     with_utf8(units, f).ok_or_else(|| {
@@ -1173,16 +1284,7 @@ impl Module<'_> {
     /// it), missing ones are `undefined`, extra ones are ignored, and an `Err` result
     /// throws.
     pub fn function<M>(&mut self, name: impl Into<String>, callback: impl HostFn<M>) -> Result<&mut Self, RegistrationError> {
-        fn sig<M, F: HostFn<M>>(_: &F, d: &mut Declarations) -> (Vec<String>, String) {
-            F::signature(d)
-        }
-        let (params, result) = sig(&callback, self.declarations);
-        let call: Box<Callback> = Box::new(move |cx, args| callback.call(cx, args));
-        self.export(name.into(), Export {
-            call: Call::Sync(call),
-            params,
-            result,
-        })
+        self.add(Export::new(name, callback))
     }
 
     /// Registers an async export: its caller gets a promise, which `callback` settles
@@ -1193,27 +1295,48 @@ impl Module<'_> {
         name: impl Into<String>,
         callback: impl AsyncHostFn<M>,
     ) -> Result<&mut Self, RegistrationError> {
-        fn sig<M, F: AsyncHostFn<M>>(_: &F, d: &mut Declarations) -> (Vec<String>, String) {
-            F::signature(d)
-        }
-        let (params, result) = sig(&callback, self.declarations);
-        let call: Box<AsyncCallback> = Box::new(move |cx, args, resolver| callback.call(cx, args, resolver));
-        self.export(name.into(), Export {
-            call: Call::Async(call),
-            params,
-            result,
-        })
+        self.add(Export::new_async(name, callback))
     }
 
-    fn export(&mut self, name: String, export: Export) -> Result<&mut Self, RegistrationError> {
-        match self.names.entry(name) {
+    /// Registers exports: `#[vela::function]`s listed with `vela::functions![a, b]`.
+    pub fn functions(&mut self, exports: impl IntoIterator<Item = Export>) -> Result<&mut Self, RegistrationError> {
+        for export in exports {
+            self.add(export)?;
+        }
+        Ok(self)
+    }
+
+    /// Registers one export.
+    pub fn add(&mut self, export: Export) -> Result<&mut Self, RegistrationError> {
+        let (params, result) = (export.signature)(self.declarations);
+        let names = export.names;
+        let call = match export.call {
+            Call::Sync(call) if !names.is_empty() => {
+                let call: Box<Callback> = Box::new(move |cx, args| call(cx, args).map_err(|thrown| rename_argument(thrown, names)));
+                Call::Sync(call)
+            }
+            Call::Async(call) if !names.is_empty() => {
+                let call: Box<AsyncCallback> =
+                    Box::new(move |cx, args, resolver| call(cx, args, resolver).map_err(|thrown| rename_argument(thrown, names)));
+                Call::Async(call)
+            }
+            call => call,
+        };
+        let registered = Registered {
+            call,
+            names,
+            doc: export.doc,
+            params,
+            result,
+        };
+        match self.names.entry(export.name) {
             std::collections::btree_map::Entry::Occupied(entry) => Err(RegistrationError(format!(
                 "host export {} already registered",
                 entry.key()
             ))),
             std::collections::btree_map::Entry::Vacant(entry) => {
                 entry.insert(self.exports.len() as u32);
-                self.exports.push(export);
+                self.exports.push(registered);
                 Ok(self)
             }
         }

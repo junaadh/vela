@@ -430,6 +430,11 @@ pub(crate) struct Ic {
 }
 
 impl Ic {
+    /// Whether it finds an own property of the object (not one on a prototype).
+    pub(crate) fn own(&self) -> bool {
+        self.holder == NO_PROTO
+    }
+
     /// Matches no object.
     pub(crate) const EMPTY: Ic = Ic {
         shape: u32::MAX,
@@ -1207,6 +1212,16 @@ impl Heap {
             .get(index)
             .copied()
             .ok_or(RunError::InvalidOperation("object out of range"))
+    }
+
+    /// What an own data property in `slot` holds, when `target` is an object of `shape`:
+    /// the read a cache entry makes, for the host's field keys (`api::Key`).
+    pub(crate) fn own_slot(&self, target: Val, shape: u32, slot: u32) -> Option<Val> {
+        let V::Object(index) = target.unpack() else {
+            return None;
+        };
+        let rec = self.objects.get(index)?;
+        (rec.shape == shape).then(|| self.slots.data[(rec.start + slot) as usize])
     }
 
     /// `target[atom]`, and the cache entry that would find it again when it is an own

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use vela_host::{Completion, Module, Registry};
 pub use vela_host::{
-    Array, ArrayExt, Cx, Declarations, ErrorKind, FromJs, Function, HostError, HostFn, Interrupter, IntoArgs, IntoJs,
+    Array, ArrayExt, Cx, Declarations, ErrorKind, Export, FromJs, Function, HostError, HostFn, Interrupter, IntoArgs, IntoJs,
     JsString, JsValue, Kind, Object, ObjectExt, Persistent, Resolver, Task, Throw,
 };
 pub use vela_vm::{Limits, Program, RunError, StackFrame, Stats, Vm};
@@ -14,6 +14,24 @@ pub use vela_front::{ENTRY, LoaderConfig, Options, TargetConfig, lint};
 pub use vela_vm::Value;
 
 pub mod diagnostic;
+
+/// `#[vela::object]` and `#[vela::function]`: see the `vela_macros` crate.
+pub use vela_macros::{function, object};
+
+/// The exports of `#[vela::function]`s, for [vela_host::Module::functions]:
+/// `rt.module("math").functions(vela::functions![add, geometry::area])?`.
+#[macro_export]
+macro_rules! functions {
+    ($($($segment:ident)::+),* $(,)?) => {
+        [$($($segment)::+::export()),*]
+    };
+}
+
+#[doc(hidden)]
+pub mod __derive {
+    pub use vela_host::{At, Cx, Declarations, FromJs, IntoJs, JsValue, Throw, expected, located};
+    pub use vela_vm::Key;
+}
 
 /// What host code usually needs: `use vela::prelude::*;`.
 pub mod prelude {

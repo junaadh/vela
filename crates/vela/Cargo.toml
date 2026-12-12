@@ -20,6 +20,7 @@ vela-ir = { path = "../vela-ir" }
 vela-vm = { path = "../vela-vm", default-features = false }
 vela-front = { path = "../vela-front" }
 vela-host = { path = "../vela-host" }
+vela-macros = { path = "../vela-macros" }
 annotate-snippets = "0.12"
 clap = { version = "4", features = ["derive", "wrap_help"], optional = true }
 clap_complete = { version = "4", optional = true }

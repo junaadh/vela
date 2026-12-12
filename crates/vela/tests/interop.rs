@@ -143,7 +143,7 @@ fn wrong_arguments_throw_type_errors_javascript_can_catch() {
             "TypeError: The \"arg1\" argument must be of type number. Received undefined",
             "RangeError: The \"arg1\" argument must be an integer >= 0 and <= 4294967295. Received 1.5",
             "RangeError: The \"arg1\" argument must be an integer >= 0 and <= 4294967295. Received -1",
-            "TypeError: The \"arg0\" argument: [1] must be of type number. Received type string ('x')",
+            "TypeError: The \"arg0[1]\" property must be of type number. Received type string ('x')",
             "RangeError: n must not be negative",
         ])
     );
