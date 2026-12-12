@@ -49,8 +49,10 @@ pub(crate) const ATOM_NAMES: [&str; 8] = [
 const NUM_MAX: u64 = 0xFFF8_0000_0000_0000;
 const TAG_SHIFT: u32 = 48;
 const PAYLOAD: u64 = (1 << TAG_SHIFT) - 1;
-/// Payloads 0 to 4: undefined, null, false, true, uninitialized.
+/// Payloads 0 to 4: undefined, null, false, true, uninitialized; from `SYMBOL_BASE`, a
+/// symbol by its index in the heap's symbol table.
 const TAG_SPECIAL: u64 = 0xFFF9;
+const SYMBOL_BASE: u64 = 16;
 const TAG_STR: u64 = 0xFFFA;
 const TAG_FN: u64 = 0xFFFB;
 const TAG_CLOSURE: u64 = 0xFFFC;
@@ -113,6 +115,8 @@ pub(crate) enum V {
     Object(u32),
     /// An array in the heap.
     Array(u32),
+    /// A symbol, by its index in the heap's symbol table.
+    Symbol(u32),
 }
 
 impl Val {
@@ -121,6 +125,11 @@ impl Val {
     pub(crate) const FALSE: Val = Val::tagged(TAG_SPECIAL, 2);
     pub(crate) const TRUE: Val = Val::tagged(TAG_SPECIAL, 3);
     pub(crate) const UNINIT: Val = Val::tagged(TAG_SPECIAL, 4);
+
+    /// Symbol `id` of the heap's table.
+    pub(crate) const fn symbol(id: u32) -> Val {
+        Val::tagged(TAG_SPECIAL, SYMBOL_BASE + id as u64)
+    }
 
     const fn tagged(tag: u64, payload: u64) -> Val {
         Val(f64::from_bits(tag << TAG_SHIFT | payload))
@@ -231,6 +240,7 @@ impl Val {
                 1 => V::Null,
                 2 => V::Bool(false),
                 3 => V::Bool(true),
+                p if p >= SYMBOL_BASE => V::Symbol((p - SYMBOL_BASE) as u32),
                 _ => V::Uninit,
             },
         }
@@ -243,7 +253,7 @@ impl Val {
             V::Num(n) => n != 0.0 && !n.is_nan(),
             V::Str(S::Const(id)) => id != EMPTY,
             V::Str(S::Heap { len, .. }) => len != 0,
-            V::Fn(_) | V::Closure(_) | V::Object(_) | V::Array(_) => true,
+            V::Fn(_) | V::Closure(_) | V::Object(_) | V::Array(_) | V::Symbol(_) => true,
             V::Undefined | V::Null | V::Uninit | V::Cell(_) => false,
         }
     }
@@ -296,8 +306,8 @@ pub(crate) fn coercion() -> RunError {
 
 /// What `typeof` returns, indexed by [`type_index`]. The loader makes these string
 /// constants `TYPE_NAME_IDS..`, so `typeof` never allocates.
-pub(crate) const TYPE_NAMES: [&str; 6] =
-    ["undefined", "object", "boolean", "number", "string", "function"];
+pub(crate) const TYPE_NAMES: [&str; 7] =
+    ["undefined", "object", "boolean", "number", "string", "function", "symbol"];
 
 /// `typeof v`, as an index into [`TYPE_NAMES`]. `null` is `"object"`.
 #[inline]
@@ -310,6 +320,7 @@ pub(crate) fn type_index(v: Val) -> usize {
         V::Str(_) => 4,
         V::Fn(_) | V::Closure(_) => 5,
         V::Object(_) | V::Array(_) => 1,
+        V::Symbol(_) => 6,
     }
 }
 
@@ -467,6 +478,9 @@ pub(crate) fn to_number(pool: Pool<'_>, heap: &Heap, v: Val) -> Result<f64, RunE
         // `[]` is 0, `[5]` is 5, `[1, 2]` is NaN: the joined string, converted.
         V::Array(index) => parse_number(&heap.joined(pool, index)?),
         V::Fn(_) | V::Closure(_) => return Err(coercion()),
+        V::Symbol(_) => {
+            return Err(RunError::InvalidOperation(crate::heap::SYMBOL_TO_NUMBER));
+        }
         V::Uninit | V::Cell(_) => {
             return Err(RunError::InvalidOperation("internal slot used as a value"));
         }

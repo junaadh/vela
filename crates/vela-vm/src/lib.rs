@@ -118,6 +118,8 @@ pub enum ValueRef<'a> {
     Object,
     /// An array, opaque for now.
     Array,
+    /// A symbol, opaque.
+    Symbol,
 }
 
 /// Arguments passed to a host function. Borrowing avoids copying strings out of the VM.
@@ -147,6 +149,7 @@ impl<'a> Args<'a> {
             V::Fn(_) | V::Closure(_) => ValueRef::Function,
             V::Object(_) => ValueRef::Object,
             V::Array(_) => ValueRef::Array,
+            V::Symbol(_) => ValueRef::Symbol,
         })
     }
 }
@@ -403,6 +406,8 @@ fn catchable(error: &RunError) -> Option<ErrorKind> {
             | "cannot assign to a read-only property"
             | "cannot add a property to a non-extensible object"
             | "cannot redefine a non-configurable property"
+            | "cannot convert a Symbol value to a string"
+            | "cannot convert a Symbol value to a number"
             | "cannot set a property that has only a getter"
             | "spreading an object with an own getter is unsupported"
             | "defineProperty needs an object"
@@ -693,6 +698,9 @@ impl Vm {
             V::Num(n) => Value::Number(n),
             V::Str(s) => Value::String(units(program.pool(), &self.heap, s).into()),
             V::Fn(_) | V::Closure(_) => Value::Function,
+            V::Symbol(_) => {
+                return Err(RunError::InvalidOperation("a symbol cannot be passed to the host"));
+            }
         })
     }
 
@@ -1125,6 +1133,7 @@ impl Vm {
             V::Object(_) if self.heap.constructor(value).is_some() => "a class".into(),
             V::Object(_) | V::Cell(_) => "an object".into(),
             V::Array(_) => "an array".into(),
+            V::Symbol(_) => "a symbol".into(),
         }
     }
 

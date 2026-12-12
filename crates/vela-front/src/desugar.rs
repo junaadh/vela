@@ -22,17 +22,26 @@ use swc_common::{DUMMY_SP, Span, Spanned, SyntaxContext};
 use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitMut, VisitMutWith, VisitWith};
 
-/// Rewrites every destructuring pattern in `body`.
-/// Rewrites every destructuring pattern in `body`. Gives the `length` of each function
-/// whose parameters it rewrote, by where the function starts.
+/// What desugaring tells the compiler: each rewritten function's `length`, by where it
+/// starts, and whether the code now calls the prelude's iterator helpers.
+pub(crate) struct Desugared {
+    pub lengths: std::collections::HashMap<swc_common::BytePos, u32>,
+    pub iterates: bool,
+}
+
+/// Rewrites every destructuring pattern in `body`, and with `iteration`, makes spread
+/// and array patterns over anything but an array go through the iterator protocol.
 pub(crate) fn patterns(
     body: &mut Vec<ast::ModuleItem>,
-) -> Result<std::collections::HashMap<swc_common::BytePos, u32>, (Span, &'static str)> {
+    iteration: bool,
+) -> Result<Desugared, (Span, &'static str)> {
     let mut desugar = Desugar {
         next: 0,
         temps: vec![Vec::new()],
         error: None,
         lengths: std::collections::HashMap::new(),
+        iteration,
+        iterates: false,
     };
     body.visit_mut_with(&mut desugar);
     if let Some(error) = desugar.error {
@@ -51,7 +60,10 @@ pub(crate) fn patterns(
             .unwrap_or(body.len());
         body.insert(at, ast::ModuleItem::Stmt(var_temps(temps)));
     }
-    Ok(desugar.lengths)
+    Ok(Desugared {
+        lengths: desugar.lengths,
+        iterates: desugar.iterates,
+    })
 }
 
 /// A parameter list's `length`: the parameters before the first default or rest.
@@ -69,6 +81,10 @@ struct Desugar {
     error: Option<(Span, &'static str)>,
     /// The `length` of functions whose parameters were rewritten, by their start.
     lengths: std::collections::HashMap<swc_common::BytePos, u32>,
+    /// Rewrite iteration into the iterator protocol (not in the prelude).
+    iteration: bool,
+    /// Something now calls `%iterable`, the prelude's `iterableOf`.
+    iterates: bool,
 }
 
 /// Where one step of a pattern stores its value.
@@ -82,6 +98,59 @@ enum Target {
 }
 
 impl Desugar {
+    /// What spread and array patterns read: `src` when it is an array, else what its
+    /// iterator gives, collected: `(%t = src, %is_array(%t) ? %t : %iterable(%t))`.
+    /// Only with `iteration`. Parameter lists are arrays already.
+    fn iterable(&mut self, src: Box<ast::Expr>) -> Box<ast::Expr> {
+        if !self.iteration {
+            return src;
+        }
+        match &*src {
+            ast::Expr::Array(_) => return src,
+            ast::Expr::Ident(name)
+                if name.sym.starts_with("%params") || name.sym == "arguments" =>
+            {
+                return src;
+            }
+            _ => {}
+        }
+        self.iterates = true;
+        let (name, assign) = match *src {
+            ast::Expr::Ident(name) if name.sym.starts_with('%') => (name.sym.to_string(), None),
+            src => {
+                let name = self.fresh("t");
+                if let Some(temps) = self.temps.last_mut() {
+                    temps.push(name.clone());
+                }
+                let assign = Box::new(ast::Expr::Assign(ast::AssignExpr {
+                    span: DUMMY_SP,
+                    op: ast::AssignOp::Assign,
+                    left: ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(
+                        ast::BindingIdent::from(ast::Ident::new_no_ctxt(
+                            name.as_str().into(),
+                            DUMMY_SP,
+                        )),
+                    )),
+                    right: Box::new(src),
+                }));
+                (name, Some(assign))
+            }
+        };
+        let choice = Box::new(ast::Expr::Cond(ast::CondExpr {
+            span: DUMMY_SP,
+            test: call("%is_array", [ident(&name)]),
+            cons: ident(&name),
+            alt: call("%iterable", [ident(&name)]),
+        }));
+        match assign {
+            None => choice,
+            Some(assign) => Box::new(ast::Expr::Seq(ast::SeqExpr {
+                span: DUMMY_SP,
+                exprs: vec![assign, choice],
+            })),
+        }
+    }
+
     fn fail(&mut self, span: Span, message: &'static str) {
         self.error.get_or_insert((span, message));
     }
@@ -122,6 +191,7 @@ impl Desugar {
                 self.expand(&assign.left, value, steps);
             }
             ast::Pat::Array(array) => {
+                let src = self.iterable(src);
                 let name = self.named(src, steps);
                 // Fails on what is not iterable, as the iterator protocol would.
                 let check = self.fresh("d");
@@ -544,6 +614,19 @@ impl VisitMut for Desugar {
 
     fn visit_mut_expr(&mut self, expression: &mut ast::Expr) {
         expression.visit_mut_children_with(self);
+        // Spread over anything but an array goes through the iterator protocol.
+        if self.iteration {
+            let spreads: Vec<&mut ast::ExprOrSpread> = match expression {
+                ast::Expr::Array(array) => array.elems.iter_mut().flatten().collect(),
+                ast::Expr::Call(call) => call.args.iter_mut().collect(),
+                ast::Expr::New(new) => new.args.iter_mut().flatten().collect(),
+                _ => Vec::new(),
+            };
+            for arg in spreads.into_iter().filter(|arg| arg.spread.is_some()) {
+                let value = std::mem::replace(&mut arg.expr, ident("%unused"));
+                arg.expr = self.iterable(value);
+            }
+        }
         let ast::Expr::Assign(assign) = expression else {
             return;
         };

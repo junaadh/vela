@@ -47,6 +47,8 @@ class Object {
         return "[object Number]";
       case "boolean":
         return "[object Boolean]";
+      case "symbol":
+        return "[object Symbol]";
     }
     if (this instanceof Error) {
       return "[object Error]";
@@ -64,6 +66,11 @@ class Object {
       if (source !== undefined && source !== null) {
         for (const key of __vela_native("keys", source)) {
           target[key] = source[key];
+        }
+        for (const key of __vela_native("ownSymbols", source)) {
+          if ((__vela_native("propertyFlags", source, key) & 2) !== 0) {
+            target[key] = source[key];
+          }
         }
       }
     }
@@ -152,6 +159,9 @@ class Object {
   static getOwnPropertyNames(target) {
     return __vela_native("ownNames", target);
   }
+  static getOwnPropertySymbols(target) {
+    return __vela_native("ownSymbols", target);
+  }
   static getPrototypeOf(value) {
     return __vela_native("prototypeOf", value);
   }
@@ -215,6 +225,160 @@ __vela_native("setIntrinsic", 9, Function.prototype);
 // Made before `Function.prototype` was there.
 __vela_native("classParent", Object, undefined);
 __vela_native("classParent", Function, undefined);
+
+// The registry `Symbol.for` keeps: a property of this function object.
+function symbolRegistry() {}
+symbolRegistry.byKey = __vela_native("createObject", null);
+
+class Symbol {
+  constructor(description) {
+    if (this !== undefined) {
+      throw new TypeError("Symbol is not a constructor");
+    }
+    if (description === undefined || typeof description === "string") {
+      return __vela_native("newSymbol", description);
+    }
+    return __vela_native("newSymbol", String(description));
+  }
+  static for(key) {
+    const name = String(key);
+    const table = symbolRegistry.byKey;
+    if (!(name in table)) {
+      table[name] = Symbol(name);
+    }
+    return table[name];
+  }
+  static keyFor(symbol) {
+    if (typeof symbol !== "symbol") {
+      throw new TypeError(String(symbol) + " is not a symbol");
+    }
+    const description = __vela_native("symbolDescription", symbol);
+    const table = symbolRegistry.byKey;
+    return description !== undefined && table[description] === symbol ? description : undefined;
+  }
+  get description() {
+    return __vela_native("symbolDescription", this);
+  }
+  toString() {
+    const description = __vela_native("symbolDescription", this);
+    return "Symbol(" + (description === undefined ? "" : description) + ")";
+  }
+  valueOf() {
+    return this;
+  }
+}
+__vela_native("classCall", Symbol, 1);
+__vela_native("setIntrinsic", 11, Symbol.prototype);
+__vela_native("defineProperty", Symbol, "iterator", Symbol("Symbol.iterator"), 0);
+
+// Iterators. Their state lives under symbols the program never sees, not enumerable.
+const iteratedSlot = Symbol("iterated");
+const nextIndexSlot = Symbol("nextIndex");
+const kindSlot = Symbol("kind");
+
+function hide(target, key, value) {
+  __vela_native("defineProperty", target, key, value, 1);
+}
+
+class IteratorBase {
+  [Symbol.iterator]() {
+    return this;
+  }
+}
+
+// `[].values()`, `keys()`, `entries()`: kind 0, 1 and 2.
+class ArrayIterator extends IteratorBase {
+  constructor(items, kind) {
+    super();
+    hide(this, iteratedSlot, items);
+    hide(this, nextIndexSlot, 0);
+    hide(this, kindSlot, kind);
+  }
+  next() {
+    const items = this[iteratedSlot];
+    if (items === undefined) {
+      return { value: undefined, done: true };
+    }
+    const index = this[nextIndexSlot];
+    if (index >= items.length) {
+      this[iteratedSlot] = undefined;
+      return { value: undefined, done: true };
+    }
+    this[nextIndexSlot] = index + 1;
+    const kind = this[kindSlot];
+    const value = kind === 0 ? items[index] : kind === 1 ? index : [index, items[index]];
+    return { value, done: false };
+  }
+}
+
+// A string's code points.
+class StringIterator extends IteratorBase {
+  constructor(text) {
+    super();
+    hide(this, iteratedSlot, text);
+    hide(this, nextIndexSlot, 0);
+  }
+  next() {
+    const text = this[iteratedSlot];
+    if (text === undefined) {
+      return { value: undefined, done: true };
+    }
+    const index = this[nextIndexSlot];
+    if (index >= text.length) {
+      this[iteratedSlot] = undefined;
+      return { value: undefined, done: true };
+    }
+    const first = text.charCodeAt(index);
+    let size = 1;
+    if (first >= 0xd800 && first <= 0xdbff && index + 1 < text.length) {
+      const second = text.charCodeAt(index + 1);
+      if (second >= 0xdc00 && second <= 0xdfff) {
+        size = 2;
+      }
+    }
+    this[nextIndexSlot] = index + size;
+    return { value: text.slice(index, index + size), done: false };
+  }
+}
+
+function describeIterable(value) {
+  if (typeof value === "function") {
+    return "a function";
+  }
+  if (typeof value === "object" && value !== null) {
+    return "an object";
+  }
+  return String(value);
+}
+
+// GetIterator: what `for...of`, spread and array patterns call on what is not an array.
+const getIterator = (value) => {
+  const method = value === undefined || value === null ? undefined : value[Symbol.iterator];
+  if (typeof method !== "function") {
+    throw new TypeError(describeIterable(value) + " is not iterable");
+  }
+  const iterator = __vela_call(method, value);
+  if (typeof iterator !== "function" && (typeof iterator !== "object" || iterator === null)) {
+    throw new TypeError("Result of the Symbol.iterator method is not an object");
+  }
+  return iterator;
+};
+
+// Everything `value`'s iterator gives, in an array: spread and array patterns.
+const iterableOf = (value) => {
+  const iterator = getIterator(value);
+  const out = [];
+  for (;;) {
+    const step = iterator.next();
+    if (typeof step !== "function" && (typeof step !== "object" || step === null)) {
+      throw new TypeError("Iterator result " + String(step) + " is not an object");
+    }
+    if (step.done) {
+      return out;
+    }
+    out.push(step.value);
+  }
+};
 
 // "Name: message", as `Error.prototype.toString` gives it.
 function describe(error) {
@@ -595,7 +759,14 @@ const Math = {
 class String {
   // `String()` is "", `String(undefined)` is "undefined".
   constructor(...values) {
-    return values.length === 0 ? "" : __vela_native("toString", toPrimitive(values[0], true));
+    if (values.length === 0) {
+      return "";
+    }
+    // The one conversion of a symbol to a string that is allowed.
+    if (typeof values[0] === "symbol") {
+      return values[0].toString();
+    }
+    return __vela_native("toString", toPrimitive(values[0], true));
   }
   static fromCharCode(...codes) {
     let out = "";
@@ -603,6 +774,12 @@ class String {
       out += __vela_native("fromCharCode", code);
     }
     return out;
+  }
+  [Symbol.iterator]() {
+    if (this === undefined || this === null) {
+      throw new TypeError("String.prototype[Symbol.iterator] called on null or undefined");
+    }
+    return new StringIterator(String(this));
   }
   at(index) {
     const len = this.length;
@@ -790,8 +967,12 @@ class Array {
     if (source === undefined || source === null) {
       throw new TypeError("Array.from needs an array-like or iterable");
     }
-    if (typeof source === "string" || __vela_native("isArray", source)) {
+    if (__vela_native("isArray", source)) {
       for (const item of source) {
+        out.push(item);
+      }
+    } else if (typeof source === "string" || typeof source[Symbol.iterator] === "function") {
+      for (const item of iterableOf(source)) {
         out.push(item);
       }
     } else {
@@ -806,6 +987,15 @@ class Array {
       }
     }
     return out;
+  }
+  values() {
+    return new ArrayIterator(this, 0);
+  }
+  keys() {
+    return new ArrayIterator(this, 1);
+  }
+  entries() {
+    return new ArrayIterator(this, 2);
   }
   at(index) {
     const len = this.length;
@@ -838,13 +1028,6 @@ class Array {
       this[to + i] = items[i];
     }
     return this;
-  }
-  entries() {
-    const out = [];
-    for (let i = 0; i < this.length; i++) {
-      out.push([i, this[i]]);
-    }
-    return out;
   }
   every(test, thisArg) {
     callback(test);
@@ -946,13 +1129,6 @@ class Array {
       if (item !== undefined && item !== null) {
         out += String(item);
       }
-    }
-    return out;
-  }
-  keys() {
-    const out = [];
-    for (let i = 0; i < this.length; i++) {
-      out.push(i);
     }
     return out;
   }
@@ -1095,9 +1271,6 @@ class Array {
     }
     return this.length;
   }
-  values() {
-    return this.slice();
-  }
   with(index, value) {
     const len = this.length;
     let i = toInteger(index);
@@ -1114,6 +1287,9 @@ class Array {
 }
 
 
+
+// Arrays iterate their values, as `values()` does: the same function.
+__vela_native("defineProperty", Array.prototype, Symbol.iterator, Array.prototype.values, 5);
 
 // `String(x)`, `Number(x)`, `Boolean(x)` and `Array(n)` run their constructors.
 for (const Callable of [Boolean, Number, String, Array]) {

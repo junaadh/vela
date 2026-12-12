@@ -257,7 +257,9 @@ pub(crate) const CONSTRUCT: usize = 8;
 pub(crate) const FUNCTION_PROTO: usize = 9;
 /// `Object.prototype`: what `{}` inherits from.
 pub(crate) const OBJECT_PROTO: usize = 10;
-const INTRINSICS: usize = 11;
+/// `Symbol.prototype`, what a symbol's methods come from.
+pub(crate) const SYMBOL_PROTO: usize = 11;
+const INTRINSICS: usize = 12;
 
 /// No object, where an object index is optional.
 pub(crate) const NO_OBJECT: u32 = u32::MAX;
@@ -321,6 +323,10 @@ pub(crate) const SEALED: u8 = 2;
 pub(crate) const FROZEN: u8 = 4;
 
 const READ_ONLY: &str = "cannot assign to a read-only property";
+
+/// Converting a symbol implicitly, which JavaScript forbids.
+pub(crate) const SYMBOL_TO_STRING: &str = "cannot convert a Symbol value to a string";
+pub(crate) const SYMBOL_TO_NUMBER: &str = "cannot convert a Symbol value to a number";
 
 /// What a property access returns when it met a getter or setter: the call it needs is in
 /// `Heap::pending`, for the instruction to make. Anywhere else, it is an error.
@@ -410,6 +416,13 @@ impl Atoms {
         id
     }
 
+    /// A new atom no name finds: a symbol's.
+    fn unique(&mut self, pool: Pool<'_>, description: &[u16]) -> u32 {
+        let id = (pool.atoms.len() + self.names.len()) as u32;
+        self.names.push(description.into());
+        id
+    }
+
     pub(crate) fn name<'a>(&'a self, pool: Pool<'a>, atom: u32) -> &'a [u16] {
         let atom = atom as usize;
         match pool.atoms.get(atom) {
@@ -446,6 +459,11 @@ pub(crate) struct Heap {
     /// An attribute changed in a way the inline caches may not see (an accessor
     /// defined, a property made read-only): the VM empties them.
     pub(crate) caches_stale: bool,
+    /// Symbols: each one's description (a string or `undefined`) and the atom it is as a
+    /// property key. Never collected.
+    symbols: Vec<(Val, u32)>,
+    /// The symbol each symbol atom is, to tell symbol keys from names.
+    symbol_atoms: HashMap<u32, u32>,
     /// The empty structure of `{}`: inheriting from `Object.prototype` once the prelude
     /// registered it, `ROOT` before.
     object_root: u32,
@@ -486,6 +504,8 @@ impl Heap {
         self.class_calls.clear();
         self.fn_objects.clear();
         self.object_root = ROOT;
+        self.symbols.clear();
+        self.symbol_atoms.clear();
         self.units.clear();
         self.blocks.clear();
         self.cells.clear();
@@ -699,6 +719,9 @@ impl Heap {
         if a.is_function() || b.is_function() {
             return Err(coercion());
         }
+        if matches!(a.unpack(), V::Symbol(_)) || matches!(b.unpack(), V::Symbol(_)) {
+            return Err(RunError::InvalidOperation(SYMBOL_TO_STRING));
+        }
         if a.is_array() || b.is_array() {
             return self.concat_arrays(pool, a, b);
         }
@@ -751,6 +774,7 @@ impl Heap {
         work.extend((0..self.globals).map(Val::cell));
         work.extend(self.shapes.protos().map(Val::object));
         work.extend(self.intrinsics);
+        work.extend(self.symbols.iter().map(|&(description, _)| description));
         work.extend(self.fn_objects.iter().filter(|&&index| index != NO_OBJECT).map(|&index| Val::object(index)));
         while let Some(value) = work.pop() {
             match value.unpack() {
@@ -870,6 +894,64 @@ impl Heap {
         Ok(Val::object(index))
     }
 
+    /// A new symbol with `description` (a string or `undefined`).
+    pub(crate) fn new_symbol(
+        &mut self,
+        pool: Pool<'_>,
+        description: Val,
+    ) -> Result<Val, RunError> {
+        let id = self.symbols.len() as u32;
+        let mut text: Vec<u16> = "Symbol(".encode_utf16().collect();
+        if description != Val::UNDEFINED {
+            text.extend(self.to_units(pool, description)?);
+        }
+        text.push(u16::from(b')'));
+        let atom = self.atoms.unique(pool, &text);
+        self.symbols.push((description, atom));
+        self.symbol_atoms.insert(atom, id);
+        Ok(Val::symbol(id))
+    }
+
+    /// A symbol's description: a string, or `undefined`.
+    pub(crate) fn symbol_description(&self, value: Val) -> Val {
+        match value.unpack() {
+            V::Symbol(id) => self
+                .symbols
+                .get(id as usize)
+                .map_or(Val::UNDEFINED, |&(description, _)| description),
+            _ => Val::UNDEFINED,
+        }
+    }
+
+    /// `Object.getOwnPropertySymbols(value)`: its symbol keys, in insertion order.
+    pub(crate) fn own_symbols(
+        &mut self,
+        pool: Pool<'_>,
+        value: Val,
+    ) -> Result<Vec<Val>, RunError> {
+        let value = self.as_object(pool, value)?;
+        let V::Object(index) = value.unpack() else {
+            return Ok(Vec::new());
+        };
+        let rec = self.object(index)?;
+        Ok(self
+            .shapes
+            .properties(rec.shape)
+            .into_iter()
+            .filter_map(|(atom, _)| self.atom_symbol(atom))
+            .collect())
+    }
+
+    /// Whether `atom` is a symbol's, not a name.
+    pub(crate) fn is_symbol_atom(&self, atom: u32) -> bool {
+        self.symbol_atoms.contains_key(&atom)
+    }
+
+    /// The symbol property key `atom` is.
+    pub(crate) fn atom_symbol(&self, atom: u32) -> Option<Val> {
+        self.symbol_atoms.get(&atom).map(|&id| Val::symbol(id))
+    }
+
     /// Registers intrinsic `which` ahead of the prelude's `__vela_intrinsics`: the
     /// prototypes every object made after it must inherit from.
     pub(crate) fn set_intrinsic(&mut self, which: usize, value: Val) {
@@ -930,6 +1012,14 @@ impl Heap {
             V::Fn(_) | V::Closure(_) => {
                 self.key = name;
                 return Err(coercion());
+            }
+            V::Symbol(id) => {
+                self.key = name;
+                return self
+                    .symbols
+                    .get(id as usize)
+                    .map(|&(_, atom)| atom)
+                    .ok_or(RunError::InvalidOperation("symbol out of range"));
             }
         }
         let atom = self.atoms.intern(pool, &name);
@@ -997,6 +1087,7 @@ impl Heap {
                 None => self.inherited_from(pool, STRING_PROTO, atom, target),
             },
             V::Num(_) => self.inherited_from(pool, NUMBER_PROTO, atom, target),
+            V::Symbol(_) => self.inherited_from(pool, SYMBOL_PROTO, atom, target),
             V::Undefined | V::Null | V::Uninit | V::Cell(_) => Err(RunError::InvalidOperation(
                 "cannot read properties of undefined or null",
             )),
@@ -1676,6 +1767,7 @@ impl Heap {
             V::Object(_) => out.extend_from_slice(pool.get(OBJECT_STRING)),
             V::Array(index) => self.join_into(pool, index, &[u16::from(b',')], out, seen)?,
             V::Fn(_) | V::Closure(_) => return Err(coercion()),
+            V::Symbol(_) => return Err(RunError::InvalidOperation(SYMBOL_TO_STRING)),
             V::Uninit | V::Cell(_) => {
                 return Err(RunError::InvalidOperation("internal slot used as a value"));
             }
@@ -1914,7 +2006,13 @@ impl Heap {
             V::Object(index) => {
                 let rec = self.object(index)?;
                 let properties: Vec<(u32, u8)> = self.shapes.properties(rec.shape);
-                for (atom, _) in self.key_order(pool, properties.iter().filter(|&&(_, flags)| all || flags & shape::ENUMERABLE != 0).map(|&(atom, _)| atom)) {
+                let listed = properties
+                    .iter()
+                    .filter(|&&(atom, flags)| {
+                        (all || flags & shape::ENUMERABLE != 0) && !self.is_symbol_atom(atom)
+                    })
+                    .map(|&(atom, _)| atom);
+                for (atom, _) in self.key_order(pool, listed) {
                     let name = self.atoms.name(pool, atom).to_vec();
                     keys.push(self.alloc_str(&name)?);
                 }
@@ -1977,14 +2075,19 @@ impl Heap {
     fn key_order(&self, pool: Pool<'_>, atoms: impl Iterator<Item = u32>) -> Vec<(u32, usize)> {
         let mut indices = Vec::new();
         let mut names = Vec::new();
+        let mut symbols = Vec::new();
         for (at, atom) in atoms.enumerate() {
+            if self.is_symbol_atom(atom) {
+                symbols.push((atom, at));
+                continue;
+            }
             match index_name(self.atoms.name(pool, atom)) {
                 Some(i) => indices.push((i, atom, at)),
                 None => names.push((atom, at)),
             }
         }
         indices.sort_unstable_by_key(|&(i, ..)| i);
-        indices.into_iter().map(|(_, atom, at)| (atom, at)).chain(names).collect()
+        indices.into_iter().map(|(_, atom, at)| (atom, at)).chain(names).chain(symbols).collect()
     }
 
     /// Moves object `index` to the structure it would have with its properties' attributes
@@ -2644,7 +2747,9 @@ impl<'a> Piece<'a> {
             V::Null => ascii("null", scratch),
             V::Undefined | V::Uninit | V::Cell(_) => ascii("undefined", scratch),
             V::Object(_) => Piece::Const(OBJECT_STRING),
-            V::Fn(_) | V::Closure(_) | V::Array(_) => unreachable!("converted by the caller"),
+            V::Fn(_) | V::Closure(_) | V::Array(_) | V::Symbol(_) => {
+                unreachable!("converted by the caller")
+            }
         }
     }
 

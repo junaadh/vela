@@ -227,8 +227,9 @@ fn messages_say_what_the_operation_was_about() {
             "\"abc\".frobnicate(5);",
             "\"abc\" has no method 'frobnicate'",
         ),
-        ("const [x] = 7;", "7 is not iterable"),
-        ("for (const v of null) {}", "null is not iterable"),
+        // Thrown by the iterator protocol in the prelude: a `TypeError` the program can catch.
+        ("const [x] = 7;", "uncaught TypeError: 7 is not iterable"),
+        ("for (const v of null) {}", "uncaught TypeError: null is not iterable"),
     ];
     for (source, expected) in cases {
         assert_eq!(message(source), expected, "{source}");

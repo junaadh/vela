@@ -88,8 +88,10 @@ struct Source {
 }
 
 impl Source {
-    /// Parses `content`; `lint` runs the lints on it too.
-    fn parse(path: &Path, content: String, lint: bool) -> Result<Self> {
+    /// Parses `content`; `lint` runs the lints on it too. `iteration` lowers spread and
+    /// array patterns over non-arrays to the iterator protocol, which the prelude, where
+    /// they are always arrays, does without.
+    fn parse(path: &Path, content: String, lint: bool, iteration: bool) -> Result<Self> {
         let mut source = Self {
             name: path.display().to_string(),
             map: Arc::default(),
@@ -147,8 +149,11 @@ impl Source {
         });
         source.lints = lints;
         let mut body = module.body;
-        source.lengths =
-            desugar::patterns(&mut body).map_err(|(span, message)| source.error(Some(span), message))?;
+        let desugared = desugar::patterns(&mut body, iteration)
+            .map_err(|(span, message)| source.error(Some(span), message))?;
+        source.lengths = desugared.lengths;
+        // `for...of` needs the prelude's iterator helpers too.
+        source.wants_prelude |= iteration && (desugared.iterates || has_for_of(&body));
         source.body = body;
         Ok(source)
     }
@@ -313,6 +318,20 @@ fn prelude_global_names() -> &'static HashSet<String> {
 /// A method's attributes: writable and configurable, not enumerable.
 const METHOD: u8 = 1 | 4;
 
+/// Whether `body` has a `for...of` anywhere: one that may meet an iterator.
+fn has_for_of(body: &[ast::ModuleItem]) -> bool {
+    use swc_ecma_visit::{Visit, VisitWith};
+    struct Finder(bool);
+    impl Visit for Finder {
+        fn visit_for_of_stmt(&mut self, _: &ast::ForOfStmt) {
+            self.0 = true;
+        }
+    }
+    let mut finder = Finder(false);
+    body.visit_with(&mut finder);
+    finder.0
+}
+
 /// The prelude's module name, in place of a number.
 const PRELUDE: &str = "prelude";
 const PRELUDE_SOURCE: &str = include_str!("prelude.ts");
@@ -351,7 +370,7 @@ pub fn compile(
     };
     match content {
         Some(content) => {
-            let source = Source::parse(path, content.into(), true)?;
+            let source = Source::parse(path, content.into(), true, true)?;
             compiler.lower(source, path.parent().filter(|dir| dir.is_dir()))?;
         }
         None => {
@@ -418,7 +437,7 @@ impl Compiler {
         }
         let content = std::fs::read_to_string(&path).map_err(io_error)?;
         let lint = self.lint_settings.is_some();
-        let exports = self.lower(Source::parse(&path, content, lint)?, path.parent())?;
+        let exports = self.lower(Source::parse(&path, content, lint, true)?, path.parent())?;
         self.loading.remove(&path);
         self.loaded.insert(path, exports.clone());
         Ok(exports)
@@ -448,7 +467,7 @@ impl Compiler {
         if let Some(globals) = &self.prelude_globals {
             return Ok(globals.clone());
         }
-        let mut source = Source::parse(Path::new("prelude.ts"), PRELUDE_SOURCE.into(), false)?;
+        let mut source = Source::parse(Path::new("prelude.ts"), PRELUDE_SOURCE.into(), false, false)?;
         source.wants_prelude = false;
         self.lower_as(source, None, PRELUDE.into())?;
         Ok(self.prelude_globals.clone().unwrap_or_default())
@@ -617,6 +636,12 @@ impl Compiler {
         }
         // The prelude's classes, unless the module declares the name itself.
         if let Some(prelude) = &prelude {
+            // Its iterator helpers, under names no program can write.
+            for (alias, name) in [("%iterable", "iterableOf"), ("%get_iterator", "getIterator")] {
+                if let Some(global) = prelude.get(name) {
+                    globals.insert(alias.into(), *global);
+                }
+            }
             for (name, global) in prelude {
                 if !symbols.contains_key(name) && !globals.contains_key(name) {
                     globals.insert(name.clone(), *global);
@@ -2494,6 +2519,10 @@ impl<'a> Builder<'a> {
         self.live.clear();
         let iterable = self.expr(&statement.right)?.reg;
         let iterable = self.hidden_local(iterable);
+        // Outside the prelude, anything but an array goes through the iterator protocol
+        // (`getIterator`, then `next()` until `done`), with one copy of the body:
+        // the header picks the array path or the iterator path each time.
+        let protocol = (!self.context.prelude).then(|| self.iterator_setup(iterable));
         // The index is always a number: a typed local, so the loop test and increment
         // are numeric instructions in both copies.
         let zero = self.emit(Op::ConstNumber(0.0));
@@ -2507,24 +2536,61 @@ impl<'a> Builder<'a> {
         let exit = self.block();
         self.jump_if_reachable(header);
         self.open(header);
+        let element = match protocol {
+            None => None,
+            Some((is_array, iterator)) => {
+                let array_head = self.block();
+                let iterator_head = self.block();
+                let flag = self.emit(Op::TypedGet(is_array, Type::Boolean));
+                self.branch(flag, array_head, iterator_head);
+                // `const r = iterator.next(); if (r.done) break; element = r.value`
+                self.open(iterator_head);
+                let target = self.emit(Op::LocalGet(iterator));
+                let result = self.emit(Op::CallMethod {
+                    object: target,
+                    name: "next".encode_utf16().collect(),
+                    args: vec![],
+                });
+                let result = self.hidden_local(result);
+                let step = self.emit(Op::LocalGet(result));
+                let done = self.emit(Op::GetProp(step, "done".encode_utf16().collect()));
+                let done = self.emit(Op::Truthy(done));
+                let read = self.block();
+                self.branch(done, exit, read);
+                self.open(read);
+                let step = self.emit(Op::LocalGet(result));
+                let value = self.emit(Op::GetProp(step, "value".encode_utf16().collect()));
+                self.seal(Terminator::Jump(Target {
+                    block: body,
+                    args: vec![value],
+                }));
+                self.open(array_head);
+                Some(self.reg())
+            }
+        };
         let target = self.emit(Op::LocalGet(iterable));
         let len = self.emit(Op::IterLen(target));
         let i = self.emit(Op::TypedGet(index, Type::Number));
         let more = self.emit(Op::NumberLess(i, len));
-        self.seal(Terminator::Branch {
-            condition: more,
-            on_true: Target {
+        let array_element = if element.is_some() { self.block() } else { body };
+        self.branch(more, array_element, exit);
+        // The element arrives as the body block's parameter from either path.
+        if let Some(element) = element {
+            self.open(array_element);
+            let target = self.emit(Op::LocalGet(iterable));
+            let i = self.emit(Op::TypedGet(index, Type::Number));
+            let value = self.emit(Op::GetIndex(target, i));
+            self.seal(Terminator::Jump(Target {
                 block: body,
-                args: vec![],
-            },
-            on_false: Target {
-                block: exit,
-                args: vec![],
-            },
-        });
-        self.open(body);
+                args: vec![value],
+            }));
+            self.open_with(body, vec![(element, Type::Value)]);
+            self.live = vec![(element, Type::Value)];
+        } else {
+            self.open(body);
+        }
         self.scopes.push(Scope::new());
-        let result = self.for_of_body(statement, iterable, index, exit, next);
+        let result = self.for_of_body(statement, iterable, index, element, exit, next);
         self.scopes.pop();
         result?;
         self.jump_if_reachable(next);
@@ -2540,17 +2606,73 @@ impl<'a> Builder<'a> {
         Ok(())
     }
 
+    /// Before a `for...of` over the value in local `iterable`: whether it is an array
+    /// (a typed local), and its iterator when it is not (else `undefined`).
+    fn iterator_setup(&mut self, iterable: u32) -> (u32, u32) {
+        let target = self.emit(Op::LocalGet(iterable));
+        let array = self.emit(Op::Native {
+            name: "isArray".into(),
+            args: vec![target],
+        });
+        let array = self.emit(Op::Truthy(array));
+        let is_array = self.locals;
+        self.locals += 1;
+        self.emit(Op::LocalDeclare(is_array));
+        self.emit(Op::TypedSet(is_array, array));
+        let undefined = self.emit(Op::Undefined);
+        let iterator = self.hidden_local(undefined);
+        let make = self.block();
+        let start = self.block();
+        self.branch(array, start, make);
+        self.open(make);
+        let helper = ast::Ident::new_no_ctxt("%get_iterator".into(), swc_common::DUMMY_SP);
+        let (op, _) = self.read(&helper).expect("reading a name does not fail");
+        let callee = self.emit(op);
+        let target = self.emit(Op::LocalGet(iterable));
+        let made = self.emit(Op::CallValue {
+            callee,
+            args: vec![target],
+        });
+        self.emit(Op::LocalSet(iterator, made));
+        self.jump_if_reachable(start);
+        self.open(start);
+        (is_array, iterator)
+    }
+
+    fn branch(&mut self, condition: Reg, on_true: BlockId, on_false: BlockId) {
+        self.seal(Terminator::Branch {
+            condition,
+            on_true: Target {
+                block: on_true,
+                args: vec![],
+            },
+            on_false: Target {
+                block: on_false,
+                args: vec![],
+            },
+        });
+    }
+
     fn for_of_body(
         &mut self,
         statement: &ast::ForOfStmt,
         iterable: u32,
         index: u32,
+        element: Option<Reg>,
         exit: BlockId,
         next: BlockId,
     ) -> Result<()> {
-        let target = self.emit(Op::LocalGet(iterable));
-        let i = self.emit(Op::TypedGet(index, Type::Number));
-        let element = self.value(Op::GetIndex(target, i), Type::Value);
+        let element = match element {
+            Some(reg) => ExprValue {
+                reg,
+                ty: Type::Value,
+            },
+            None => {
+                let target = self.emit(Op::LocalGet(iterable));
+                let i = self.emit(Op::TypedGet(index, Type::Number));
+                self.value(Op::GetIndex(target, i), Type::Value)
+            }
+        };
         match &statement.left {
             ast::ForHead::VarDecl(declaration) => {
                 let [item] = &declaration.decls[..] else {
@@ -3367,6 +3489,12 @@ impl<'a> Builder<'a> {
         args: &[ast::ExprOrSpread],
     ) -> Result<ExprValue> {
         let op = if has_spread(args) {
+            // A spread may branch (`%is_array(x) ? x : %iterable(x)`): keep both across.
+            for reg in [callee, this] {
+                if !self.live.iter().any(|&(live, _)| live == reg) {
+                    self.live.push((reg, Type::Value));
+                }
+            }
             let array = self.spread_array(args.iter().map(Some), &args[0])?;
             Op::CallSpread {
                 callee,
@@ -3396,7 +3524,7 @@ impl<'a> Builder<'a> {
             match (array, item.spread.is_some()) {
                 (None, false) => leading.push(value),
                 (None, true) => {
-                    let created = self.emit(Op::NewArray(std::mem::take(&mut leading)));
+                    let created = self.value(Op::NewArray(std::mem::take(&mut leading)), Type::Value).reg;
                     self.emit(Op::ArrayExtend(created, value));
                     array = Some(created);
                 }
@@ -3421,6 +3549,21 @@ impl<'a> Builder<'a> {
             "%iter_len" => {
                 let value = self.expr(&args[0].expr)?.reg;
                 Ok(self.value(Op::IterLen(value), Type::Number))
+            }
+            "%is_array" => {
+                let value = self.expr(&args[0].expr)?.reg;
+                let op = Op::Native {
+                    name: "isArray".into(),
+                    args: vec![value],
+                };
+                Ok(self.value(op, Type::Value))
+            }
+            // The prelude's iterator helpers, called with `this` undefined.
+            "%iterable" | "%get_iterator" => {
+                let (op, _) = self.read(name)?;
+                let callee = self.value(op, Type::Value).reg;
+                let this = self.value(Op::Undefined, Type::Value).reg;
+                self.call_with_this(callee, this, args)
             }
             "%for_in_keys" => {
                 let value = self.expr(&args[0].expr)?.reg;
@@ -3988,8 +4131,17 @@ impl<'a> Builder<'a> {
                         return Err(self.error(call, "spread arguments to host functions are unsupported"));
                     }
                     let function = self.expr(callee)?.reg;
-                    let this = self.emit(Op::Undefined);
+                    let this = self.value(Op::Undefined, Type::Value).reg;
                     return self.call_with_this(function, this, &call.args);
+                }
+                // `object[key](...)`: the method is called with `object` as `this`.
+                if let ast::Expr::Member(member) = &**callee
+                    && let ast::MemberProp::Computed(key) = &member.prop
+                {
+                    let object = self.expr(&member.obj)?.reg;
+                    let key = self.expr(&key.expr)?.reg;
+                    let method = self.value(Op::GetIndex(object, key), Type::Value).reg;
+                    return self.call_with_this(method, object, &call.args);
                 }
                 // A module function, unless a local binding shadows its name.
                 let direct = match &**callee {
