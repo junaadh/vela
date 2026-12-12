@@ -2,70 +2,60 @@
 // Part of the prelude: see `builtins` in vela-front/src/lib.rs for the order.
 //
 // The specification's steps as written (ECMA-262 27.2), including the extra ticks a
-// thenable takes, so that the order of callbacks is Node's. The queues are arrays here;
-// `runJobs`, which the program's entry calls after the main module, drains them as
-// Node's `processTicksAndRejections` does.
-
-// Where a promise keeps its state: a slot no program can see or reach.
-const promiseSlot: unique symbol = __vela_native("newPrivateSymbol", "Promise");
-
-// A promise's state: `state` 0 pending, 1 fulfilled, 2 rejected.
-interface PromiseRecord {
-  state: number;
-  result: unknown;
-  // While pending: what `then` added, in order.
-  reactions: PromiseReaction[] | undefined;
-  // Whether anything ever handled it (PromiseIsHandled).
-  handled: boolean;
-}
+// thenable takes, so that the order of callbacks is Node's. Promises' states and the
+// microtask queue live in the VM (vela-vm src/heap/promise.rs), whose natives do every
+// step that runs no JavaScript; this file keeps the API and the steps that do (handlers,
+// getters, subclasses' capabilities). `runJobs`, which the program's entry calls after
+// the main module, drains the queues as Node's `processTicksAndRejections` does.
 
 // What settles the promise `then` made: `resolve` and `reject` functions, or for a
-// `Promise` this file made itself, nothing (`resolve` undefined): its record directly.
+// `Promise` this file made itself, nothing (`resolve` undefined): its state directly.
 interface PromiseCapability {
   promise: unknown;
   resolve: unknown;
   reject: unknown;
 }
 
-// A reaction settles `promise` directly when this file made it (`capability`
-// undefined), else through `capability`'s functions.
-interface PromiseReaction {
-  promise: unknown;
-  capability: PromiseCapability | undefined;
-  onFulfilled: unknown;
-  onRejected: unknown;
-}
-
-// The queues. Microtasks: four entries each, `run(a, b, c)`. Ticks: a callback and its
-// arguments. `head`s count what ran.
+// The `process.nextTick` queue: a callback and its arguments. `tickHead` counts what ran.
 const jobQueues = {
-  microtasks: [] as unknown[],
-  microtaskHead: 0,
   ticks: [] as unknown[],
   tickHead: 0,
-  // Promises rejected while nothing handled them, checked once the queues are empty.
-  rejected: [] as object[],
 };
 
-const enqueueJob = (run: unknown, a: unknown, b: unknown, c: unknown): void => {
-  jobQueues.microtasks.push(run, a, b, c);
-};
+// What `nextJob` hands over: a job's function and values.
+const jobSlots: unknown[] = [undefined, undefined, undefined];
 
-// V8's microtask checkpoint: every job, including those the jobs queue.
+// V8's microtask checkpoint: every job, including those the jobs queue. `nextJob` runs
+// what needs no JavaScript and stops at what does, which runs here; a handler's outcome
+// goes back with the next `nextJob`, which settles what the handler's reaction settles.
 function runMicrotasks(): void {
-  const queue = jobQueues.microtasks;
-  while (jobQueues.microtaskHead < queue.length) {
-    const at = jobQueues.microtaskHead;
-    const run = queue[at] as (a: unknown, b: unknown, c: unknown) => void;
-    const a = queue[at + 1];
-    const b = queue[at + 2];
-    const c = queue[at + 3];
-    queue[at] = queue[at + 1] = queue[at + 2] = queue[at + 3] = undefined;
-    jobQueues.microtaskHead = at + 4;
-    run(a, b, c);
+  const slots = jobSlots;
+  let threw = false;
+  let result: unknown = undefined;
+  for (;;) {
+    const kind = __vela_native("nextJob", slots, threw, result);
+    threw = false;
+    result = undefined;
+    if (kind === 1) {
+      try {
+        result = (slots[0] as Callable)(slots[1]);
+      } catch (error) {
+        result = error;
+        threw = true;
+      }
+    } else if (kind === 0) {
+      slots[0] = slots[1] = slots[2] = undefined;
+      return;
+    } else if (kind === 2) {
+      (slots[0] as Callable)();
+    } else if (kind === 3) {
+      resolveThenableJob(slots[0], slots[1], slots[2]);
+    } else if (kind === 4) {
+      resolvePromise(slots[0], slots[1]);
+    } else {
+      (slots[0] as Callable)(slots[1]);
+    }
   }
-  queue.length = 0;
-  jobQueues.microtaskHead = 0;
 }
 
 // The `process.nextTick` queue, then the microtasks, until both stay empty; then the
@@ -99,29 +89,24 @@ const runJobs = (esModule: boolean): void => {
 // handled is thrown as an uncaught exception; an error (anything with an own `stack`)
 // as it is, anything else wrapped as Node wraps it.
 function unhandledRejections(): boolean {
-  const rejected = jobQueues.rejected;
-  for (let i = 0; i < rejected.length; i++) {
-    const record = promiseRecord(rejected[i]) as PromiseRecord;
-    if (!record.handled) {
-      rejected.length = 0;
-      const reason = record.result;
-      if (reason !== null && typeof reason === "object" && Object.prototype.hasOwnProperty.call(reason, "stack")) {
-        throw reason;
-      }
-      const error = new Error(
-        "This error originated either by throwing inside of an async function without a catch block, " +
-          "or by rejecting a promise which was not handled with .catch(). The promise rejected with the reason \"" +
-          inspectReason(reason) +
-          "\".",
-      ) as Error & { code: string };
-      __vela_native("defineProperty", error, "name", "UnhandledPromiseRejection", 5);
-      error.stack = describe(error) + __vela_stack();
-      error.code = "ERR_UNHANDLED_REJECTION";
-      throw error;
-    }
+  if (!__vela_native("nextUnhandled", jobSlots)) {
+    return false;
   }
-  rejected.length = 0;
-  return false;
+  const reason = jobSlots[0];
+  jobSlots[0] = undefined;
+  if (reason !== null && typeof reason === "object" && Object.prototype.hasOwnProperty.call(reason, "stack")) {
+    throw reason;
+  }
+  const error = new Error(
+    "This error originated either by throwing inside of an async function without a catch block, " +
+      "or by rejecting a promise which was not handled with .catch(). The promise rejected with the reason \"" +
+      inspectReason(reason) +
+      "\".",
+  ) as Error & { code: string };
+  __vela_native("defineProperty", error, "name", "UnhandledPromiseRejection", 5);
+  error.stack = describe(error) + __vela_stack();
+  error.code = "ERR_UNHANDLED_REJECTION";
+  throw error;
 }
 
 // How Node's `util.inspect` shows a rejection reason, for the primitives; other values
@@ -178,13 +163,9 @@ function validateCallback(value: unknown): asserts value is Callable {
   }
 }
 
-const runMicrotask = (callback: unknown): void => {
-  (callback as Callable)();
-};
-
 const queueMicrotask = function queueMicrotask(callback: unknown): void {
   validateCallback(callback);
-  enqueueJob(runMicrotask, callback, undefined, undefined);
+  __vela_native("enqueueCallback", callback);
 };
 
 // Node's `process`, so far only what the job queues need.
@@ -198,70 +179,27 @@ const process = {
 };
 __vela_native("defineProperty", process, Symbol.toStringTag, "process", 4);
 
-// The record of `value` if it is a promise (IsPromise).
-function promiseRecord(value: unknown): PromiseRecord | undefined {
-  if (value === null || (typeof value !== "object" && typeof value !== "function")) {
-    return undefined;
-  }
-  return (value as Properties)[promiseSlot] as PromiseRecord | undefined;
-}
-
 function isObject(value: unknown): value is object {
   return value !== null && (typeof value === "object" || typeof value === "function");
 }
 
-// A new pending promise's state, on `promise`.
-function initPromise(promise: object): PromiseRecord {
-  const record: PromiseRecord = { state: 0, result: undefined, reactions: undefined, handled: false };
-  __vela_native("defineProperty", promise, promiseSlot, record, 1);
-  return record;
-}
-
 // A pending `Promise`, made as `new Promise` would make it, without an executor.
 function newPromise(): object {
-  const promise = __vela_native("createObject", Promise.prototype);
-  const record: PromiseRecord = { state: 0, result: undefined, reactions: undefined, handled: false };
-  __vela_native("defineProperty", promise, promiseSlot, record, 1);
-  return promise;
-}
-
-function fulfillPromise(promise: unknown, value: unknown): void {
-  const record = promiseRecord(promise) as PromiseRecord;
-  const reactions = record.reactions;
-  record.state = 1;
-  record.result = value;
-  record.reactions = undefined;
-  if (reactions !== undefined) {
-    for (let i = 0; i < reactions.length; i++) {
-      enqueueJob(fulfillReactionJob, reactions[i], value, undefined);
-    }
-  }
+  return __vela_native("newPromise");
 }
 
 function rejectPromise(promise: unknown, reason: unknown): void {
-  const record = promiseRecord(promise) as PromiseRecord;
-  const reactions = record.reactions;
-  record.state = 2;
-  record.result = reason;
-  record.reactions = undefined;
-  if (!record.handled) {
-    jobQueues.rejected.push(promise as object);
-  }
-  if (reactions !== undefined) {
-    for (let i = 0; i < reactions.length; i++) {
-      enqueueJob(rejectReactionJob, reactions[i], reason, undefined);
-    }
-  }
+  __vela_native("promiseReject", promise, reason);
 }
 
-// The resolve function's steps once it may act: a thenable is followed in a job of its own.
+// The resolve function's steps once it may act: a thenable is followed in a job of its
+// own. The VM takes them when they run nothing.
 function resolvePromise(promise: unknown, resolution: unknown): void {
-  if (resolution === promise) {
-    rejectPromise(promise, new TypeError("Chaining cycle detected for promise " + describeReceiver(promise)));
+  if (__vela_native("promiseResolveFast", promise, resolution)) {
     return;
   }
-  if (!isObject(resolution)) {
-    fulfillPromise(promise, resolution);
+  if (resolution === promise) {
+    rejectPromise(promise, new TypeError("Chaining cycle detected for promise " + describeReceiver(promise)));
     return;
   }
   let then: unknown;
@@ -272,28 +210,29 @@ function resolvePromise(promise: unknown, resolution: unknown): void {
     return;
   }
   if (typeof then !== "function") {
-    fulfillPromise(promise, resolution);
+    __vela_native("promiseFulfill", promise, resolution);
     return;
   }
-  enqueueJob(resolveThenableJob, promise, resolution, then);
+  __vela_native("enqueueThenable", promise, resolution, then);
 }
 
-// CreateResolvingFunctions: a resolve and a reject that act once between them.
+// CreateResolvingFunctions: a resolve and a reject that act once between them. In an
+// array literal, so that they stay anonymous.
 function resolvingFunctions(promise: unknown): [Callable, Callable] {
-  const state = { done: false };
+  let done = false;
   return [
     (resolution: unknown): void => {
-      if (state.done) {
+      if (done) {
         return;
       }
-      state.done = true;
+      done = true;
       resolvePromise(promise, resolution);
     },
     (reason: unknown): void => {
-      if (state.done) {
+      if (done) {
         return;
       }
-      state.done = true;
+      done = true;
       rejectPromise(promise, reason);
     },
   ];
@@ -308,40 +247,6 @@ const resolveThenableJob = (promise: unknown, thenable: unknown, then: unknown):
     reject(error);
   }
 };
-
-// NewPromiseReactionJob, for each outcome.
-const fulfillReactionJob = (reaction: PromiseReaction, value: unknown): void => {
-  reactionJob(reaction, reaction.onFulfilled, value, false);
-};
-const rejectReactionJob = (reaction: PromiseReaction, reason: unknown): void => {
-  reactionJob(reaction, reaction.onRejected, reason, true);
-};
-
-function reactionJob(reaction: PromiseReaction, handler: unknown, argument: unknown, rejected: boolean): void {
-  let result = argument;
-  let threw = rejected;
-  if (handler !== undefined) {
-    try {
-      result = (handler as Callable)(argument);
-      threw = false;
-    } catch (error) {
-      result = error;
-      threw = true;
-    }
-  }
-  const capability = reaction.capability;
-  if (capability !== undefined) {
-    if (threw) {
-      rejectCapability(capability, result);
-    } else {
-      resolveCapability(capability, result);
-    }
-  } else if (threw) {
-    rejectPromise(reaction.promise, result);
-  } else {
-    resolvePromise(reaction.promise, result);
-  }
-}
 
 function resolveCapability(capability: PromiseCapability, value: unknown): void {
   if (capability.resolve === undefined) {
@@ -414,34 +319,6 @@ function promiseSpecies(promise: object): unknown {
   throw new TypeError("object.constructor[Symbol.species] is not a constructor");
 }
 
-// PerformPromiseThen.
-function performThen(
-  record: PromiseRecord,
-  onFulfilled: unknown,
-  onRejected: unknown,
-  derived: unknown,
-  capability: PromiseCapability | undefined,
-): void {
-  const reaction: PromiseReaction = {
-    promise: derived,
-    capability,
-    onFulfilled: typeof onFulfilled === "function" ? onFulfilled : undefined,
-    onRejected: typeof onRejected === "function" ? onRejected : undefined,
-  };
-  if (record.state === 0) {
-    if (record.reactions === undefined) {
-      record.reactions = [reaction];
-    } else {
-      record.reactions.push(reaction);
-    }
-  } else if (record.state === 1) {
-    enqueueJob(fulfillReactionJob, reaction, record.result, undefined);
-  } else {
-    enqueueJob(rejectReactionJob, reaction, record.result, undefined);
-  }
-  record.handled = true;
-}
-
 // Invoke(value, "then", ...).
 function invokeThen(value: unknown, onFulfilled: unknown, onRejected: unknown): unknown {
   const then = (value as Properties).then;
@@ -451,7 +328,7 @@ function invokeThen(value: unknown, onFulfilled: unknown, onRejected: unknown): 
 
 // PromiseResolve(C, value).
 function promiseResolve(C: unknown, value: unknown): unknown {
-  if (promiseRecord(value) !== undefined && (value as Properties).constructor === C) {
+  if (__vela_native("isPromise", value) && (value as Properties).constructor === C) {
     return value;
   }
   const capability = newPromiseCapability(C, false);
@@ -564,7 +441,6 @@ const promiseSpeciesGetter = function (this: unknown): unknown {
 __vela_native("defineProperty", promiseSpeciesGetter, "name", "get [Symbol.species]", 4);
 
 class Promise<T> {
-  declare [promiseSlot]: PromiseRecord;
   constructor(executor: unknown) {
     // Called without `new` (see `classCall` below), `this` is undefined.
     if (this === undefined) {
@@ -573,27 +449,31 @@ class Promise<T> {
     if (typeof executor !== "function") {
       throw new TypeError("Promise resolver " + describeReceiver(executor) + " is not a function");
     }
-    initPromise(this);
-    const [resolve, reject] = resolvingFunctions(this);
+    __vela_native("promiseInit", this);
+    const functions = resolvingFunctions(this);
+    const reject = functions[1];
     try {
-      (executor as Callable)(resolve, reject);
+      (executor as Callable)(functions[0], reject);
     } catch (error) {
       reject(error);
     }
   }
   then(onFulfilled?: unknown, onRejected?: unknown): unknown {
-    const record = promiseRecord(this);
-    if (record === undefined) {
-      throw new TypeError("Method Promise.prototype.then called on incompatible receiver " + describeReceiver(this));
-    }
-    const C = promiseSpecies(this);
-    if (C === Promise) {
-      const derived = newPromise();
-      performThen(record, onFulfilled, onRejected, derived, undefined);
+    const derived = __vela_native("promiseThen", this, onFulfilled, onRejected);
+    if (derived !== undefined) {
       return derived;
     }
+    if (!__vela_native("isPromise", this)) {
+      throw new TypeError("Method Promise.prototype.then called on incompatible receiver " + describeReceiver(this));
+    }
+    const C = promiseSpecies(this as object);
+    if (C === Promise) {
+      const promise = newPromise();
+      __vela_native("performThen", this, onFulfilled, onRejected, promise, undefined, undefined);
+      return promise;
+    }
     const capability = newPromiseCapability(C, false);
-    performThen(record, onFulfilled, onRejected, undefined, capability);
+    __vela_native("performThen", this, onFulfilled, onRejected, undefined, capability.resolve, capability.reject);
     return capability.promise;
   }
   catch(onRejected?: unknown): unknown {
@@ -610,6 +490,12 @@ class Promise<T> {
     return invokeThen(this, thenFinally(C, onFinally as Callable), catchFinally(C, onFinally as Callable));
   }
   static resolve(value?: unknown): unknown {
+    if (this === Promise) {
+      const promise = __vela_native("promiseResolveWith", value);
+      if (promise !== undefined) {
+        return promise;
+      }
+    }
     if (!isObject(this)) {
       throw new TypeError("PromiseResolve called on non-object");
     }
@@ -753,3 +639,4 @@ class Promise<T> {
 __vela_native("defineAccessor", Promise, Symbol.species, promiseSpeciesGetter, undefined, 1, 4);
 __vela_native("defineProperty", Promise.prototype, Symbol.toStringTag, "Promise", 4);
 __vela_native("classCall", Promise, 1);
+__vela_native("promiseSetup", Promise, Promise.prototype.then, promiseSpeciesGetter, Symbol.species);

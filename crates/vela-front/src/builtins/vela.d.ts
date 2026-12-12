@@ -75,6 +75,22 @@ declare function __vela_native(name: "taskEnd", generator: unknown): void;
 declare function __vela_native(name: "isConstructor", value: unknown): boolean;
 declare function __vela_native(name: "getterOf", target: unknown, key: PropertyKey): unknown;
 
+// Promises and the microtask queue (vela-vm src/heap/promise.rs).
+declare function __vela_native(name: "promiseSetup", cls: unknown, then: unknown, speciesGetter: unknown, species: symbol): void;
+declare function __vela_native(name: "promiseInit", promise: unknown): void;
+declare function __vela_native(name: "newPromise"): object;
+declare function __vela_native(name: "isPromise", value: unknown): boolean;
+declare function __vela_native(name: "promiseThen", promise: unknown, onFulfilled: unknown, onRejected: unknown): unknown;
+declare function __vela_native(name: "performThen", promise: unknown, onFulfilled: unknown, onRejected: unknown, derived: unknown, resolve: unknown, reject: unknown): void;
+declare function __vela_native(name: "promiseFulfill", promise: unknown, value: unknown): void;
+declare function __vela_native(name: "promiseReject", promise: unknown, reason: unknown): void;
+declare function __vela_native(name: "promiseResolveFast", promise: unknown, resolution: unknown): boolean;
+declare function __vela_native(name: "promiseResolveWith", value: unknown): unknown;
+declare function __vela_native(name: "enqueueThenable", promise: unknown, thenable: unknown, then: unknown): void;
+declare function __vela_native(name: "enqueueCallback", callback: unknown): void;
+declare function __vela_native(name: "nextJob", slots: unknown[], threw: boolean, result: unknown): number;
+declare function __vela_native(name: "nextUnhandled", slots: unknown[]): boolean;
+
 // Classes and the VM's own registrations.
 declare function __vela_native(name: "classCall", cls: object, kind: number): void;
 declare function __vela_native(name: "classParent", cls: object, parent: object | undefined): void;

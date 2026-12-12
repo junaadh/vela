@@ -20,6 +20,9 @@ use crate::value::{
 use std::collections::{HashMap, HashSet};
 
 mod collections;
+mod promise;
+
+pub(crate) use promise::NO_PROMISE;
 
 /// What a structure costs, roughly, counted against the heap limit.
 const SHAPE_BYTES: usize = 96;
@@ -242,6 +245,8 @@ pub(crate) struct ObjectRec {
     pub instances: u32,
     /// A generator object: its task in `Heap::tasks`; `NO_TASK` for every other object.
     pub task: u32,
+    /// A promise: its record in `Heap::promises`; `NO_PROMISE` for every other object.
+    pub promise: u32,
 }
 
 /// Not a generator object.
@@ -508,6 +513,8 @@ pub(crate) struct Heap {
     stores: HashMap<u32, collections::Collection>,
     /// Generators' stacks (see `task`).
     pub(crate) tasks: crate::task::Tasks,
+    /// Promises' records and the microtask queue (see `promise`).
+    pub(crate) promises: promise::Promises,
     /// The empty structure of `{}`: inheriting from `Object.prototype` once the prelude
     /// registered it, `ROOT` before.
     object_root: u32,
@@ -553,6 +560,7 @@ impl Heap {
         self.private_atoms.clear();
         self.stores.clear();
         self.tasks.clear();
+        self.promises.clear();
         self.units.clear();
         self.blocks.clear();
         self.cells.clear();
@@ -825,6 +833,7 @@ impl Heap {
         work.extend(self.fn_objects.iter().filter(|&&index| index != NO_OBJECT).map(|&index| Val::object(index)));
         // A running generator's object may be reachable only from the stack it swapped out.
         work.extend(self.tasks.running.iter().map(|&task| Val::object(self.tasks.items[task as usize].owner)));
+        self.promises.roots(&mut work);
         while let Some(value) = work.pop() {
             match value.unpack() {
                 V::Str(S::Heap { block, .. }) => {
@@ -860,6 +869,9 @@ impl Heap {
                         {
                             work.extend_from_slice(task.live());
                         }
+                        if rec.promise != NO_PROMISE {
+                            self.promises.trace(rec.promise, &mut work);
+                        }
                     }
                 }
                 V::Array(index) => {
@@ -890,13 +902,18 @@ impl Heap {
         live += self.cells.sweep(|_| {}) * size_of::<Val>();
         let slots = &mut self.slots;
         let tasks = &mut self.tasks;
+        let promises = &mut self.promises;
         let objects = self.objects.sweep(|rec| {
             slots.release(rec.start, rec.capacity);
             if rec.task != NO_TASK {
                 tasks.release(rec.task);
             }
+            if rec.promise != NO_PROMISE {
+                promises.release(rec.promise);
+            }
         });
         live += self.tasks.bytes();
+        live += self.promises.bytes();
         live += objects * size_of::<ObjectRec>();
         let slots = &mut self.slots;
         let arrays = self.arrays.sweep(|rec| slots.release(rec.start, rec.capacity));
@@ -1000,6 +1017,7 @@ impl Heap {
             call: Val::UNDEFINED,
             instances: NO_SHAPE,
             task: NO_TASK,
+            promise: NO_PROMISE,
         });
         self.allocated += size_of::<ObjectRec>() + capacity as usize * size_of::<Val>();
         Ok(Val::object(index))
@@ -1127,6 +1145,7 @@ impl Heap {
             call: Val::UNDEFINED,
             instances: NO_SHAPE,
             task: NO_TASK,
+            promise: NO_PROMISE,
         })?;
         self.allocated += size_of::<ObjectRec>() + capacity as usize * size_of::<Val>();
         Some(Val::object(index))

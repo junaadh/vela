@@ -7,43 +7,141 @@ use crate::RunError;
 use crate::heap::{Heap, number_units};
 use crate::value::{Pool, V, Val, parse_number, to_number};
 
-/// Every native, by the name the prelude calls it with. The loader turns names into
-/// indexes into this table.
-pub(crate) const NATIVES: &[&str] = &[
+/// Every native, by the name the prelude calls it with, and the id the loader turns that
+/// name into: its index in `NATIVES`.
+macro_rules! natives {
+    ($($id:ident = $name:literal,)*) => {
+        #[allow(non_camel_case_types, clippy::upper_case_acronyms, dead_code)]
+        #[repr(u32)]
+        enum Id {
+            $($id,)*
+        }
+        pub(crate) const NATIVES: &[&str] = &[$($name,)*];
+        /// Each native's id, for `call`'s dispatch.
+        mod id {
+            $(pub(super) const $id: u32 = super::Id::$id as u32;)*
+        }
+    };
+}
+
+natives! {
     // Math
-    "abs", "acos", "acosh", "asin", "asinh", "atan", "atanh", "atan2", "cbrt", "ceil", "clz32",
-    "cos", "cosh", "exp", "expm1", "floor", "fround", "hypot", "imul", "log", "log1p", "log10",
-    "log2", "max", "min", "pow", "random", "round", "sign", "sin", "sinh", "sqrt", "tan", "tanh",
-    "trunc",
+    ABS = "abs",
+    ACOS = "acos",
+    ACOSH = "acosh",
+    ASIN = "asin",
+    ASINH = "asinh",
+    ATAN = "atan",
+    ATANH = "atanh",
+    ATAN2 = "atan2",
+    CBRT = "cbrt",
+    CEIL = "ceil",
+    CLZ32 = "clz32",
+    COS = "cos",
+    COSH = "cosh",
+    EXP = "exp",
+    EXPM1 = "expm1",
+    FLOOR = "floor",
+    FROUND = "fround",
+    HYPOT = "hypot",
+    IMUL = "imul",
+    LOG = "log",
+    LOG1P = "log1p",
+    LOG10 = "log10",
+    LOG2 = "log2",
+    MAX = "max",
+    MIN = "min",
+    POW = "pow",
+    RANDOM = "random",
+    ROUND = "round",
+    SIGN = "sign",
+    SIN = "sin",
+    SINH = "sinh",
+    SQRT = "sqrt",
+    TAN = "tan",
+    TANH = "tanh",
+    TRUNC = "trunc",
     // Conversions and parsing
-    "toNumber", "toString", "parseFloat", "parseInt", "toFixed", "numberToString",
+    TO_NUMBER = "toNumber",
+    TO_STRING = "toString",
+    PARSE_FLOAT = "parseFloat",
+    PARSE_INT = "parseInt",
+    TO_FIXED = "toFixed",
+    NUMBER_TO_STRING = "numberToString",
     // Strings
-    "fromCharCode", "charCodeAt", "toUpperCase", "toLowerCase", "trim", "trimStart", "trimEnd",
-    "split",
+    FROM_CHAR_CODE = "fromCharCode",
+    CHAR_CODE_AT = "charCodeAt",
+    TO_UPPER_CASE = "toUpperCase",
+    TO_LOWER_CASE = "toLowerCase",
+    TRIM = "trim",
+    TRIM_START = "trimStart",
+    TRIM_END = "trimEnd",
+    SPLIT = "split",
     // Objects and arrays
-    "isArray", "keys", "forInKeys", "deleteProperty",
+    IS_ARRAY = "isArray",
+    KEYS = "keys",
+    FOR_IN_KEYS = "forInKeys",
+    DELETE_PROPERTY = "deleteProperty",
     // Names
-    "notDefined", "assignConst",
+    NOT_DEFINED = "notDefined",
+    ASSIGN_CONST = "assignConst",
     // Classes
-    "classCall",
+    CLASS_CALL = "classCall",
     // Property attributes
-    "defineProperty", "propertyFlags", "ownNames", "restrict", "restricted",
-    "defineAccessor", "accessorPair", "superGet", "classParent",
-    "prototypeOf", "setPrototype", "createObject", "setIntrinsic",
+    DEFINE_PROPERTY = "defineProperty",
+    PROPERTY_FLAGS = "propertyFlags",
+    OWN_NAMES = "ownNames",
+    RESTRICT = "restrict",
+    RESTRICTED = "restricted",
+    DEFINE_ACCESSOR = "defineAccessor",
+    ACCESSOR_PAIR = "accessorPair",
+    SUPER_GET = "superGet",
+    CLASS_PARENT = "classParent",
+    PROTOTYPE_OF = "prototypeOf",
+    SET_PROTOTYPE = "setPrototype",
+    CREATE_OBJECT = "createObject",
+    SET_INTRINSIC = "setIntrinsic",
     // Symbols
-    "newSymbol", "symbolDescription", "ownSymbols",
+    NEW_SYMBOL = "newSymbol",
+    SYMBOL_DESCRIPTION = "symbolDescription",
+    OWN_SYMBOLS = "ownSymbols",
     // Holes
-    "holey", "pushHole",
+    HOLEY = "holey",
+    PUSH_HOLE = "pushHole",
     // Map and Set
-    "newPrivateSymbol", "collectionNew", "collectionGet", "collectionHas", "collectionSet",
-    "collectionDelete", "collectionClear", "collectionSize", "collectionNext", "collectionPin",
+    NEW_PRIVATE_SYMBOL = "newPrivateSymbol",
+    COLLECTION_NEW = "collectionNew",
+    COLLECTION_GET = "collectionGet",
+    COLLECTION_HAS = "collectionHas",
+    COLLECTION_SET = "collectionSet",
+    COLLECTION_DELETE = "collectionDelete",
+    COLLECTION_CLEAR = "collectionClear",
+    COLLECTION_SIZE = "collectionSize",
+    COLLECTION_NEXT = "collectionNext",
+    COLLECTION_PIN = "collectionPin",
     // Modules
-    "sealNamespace",
+    SEAL_NAMESPACE = "sealNamespace",
     // Generators
-    "taskState", "taskEnd",
+    TASK_STATE = "taskState",
+    TASK_END = "taskEnd",
     // Promises
-    "isConstructor", "getterOf",
-];
+    IS_CONSTRUCTOR = "isConstructor",
+    GETTER_OF = "getterOf",
+    PROMISE_SETUP = "promiseSetup",
+    PROMISE_INIT = "promiseInit",
+    NEW_PROMISE = "newPromise",
+    IS_PROMISE = "isPromise",
+    PROMISE_THEN = "promiseThen",
+    PERFORM_THEN = "performThen",
+    PROMISE_FULFILL = "promiseFulfill",
+    PROMISE_REJECT = "promiseReject",
+    PROMISE_RESOLVE_FAST = "promiseResolveFast",
+    PROMISE_RESOLVE_WITH = "promiseResolveWith",
+    ENQUEUE_THENABLE = "enqueueThenable",
+    ENQUEUE_CALLBACK = "enqueueCallback",
+    NEXT_JOB = "nextJob",
+    NEXT_UNHANDLED = "nextUnhandled",
+}
 
 /// The index of native `name`.
 pub(crate) fn lookup(name: &str) -> Option<u32> {
@@ -53,32 +151,29 @@ pub(crate) fn lookup(name: &str) -> Option<u32> {
 /// Calls native `id` with `args`.
 pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Result<Val, RunError> {
     let arg = |i: usize| args.get(i).copied().unwrap_or(Val::UNDEFINED);
-    let name = NATIVES
-        .get(id as usize)
-        .ok_or(RunError::InvalidOperation("unknown native"))?;
     let num = |heap: &Heap, i: usize| to_number(pool, heap, arg(i));
     let math1 = |heap: &Heap, f: fn(f64) -> f64| -> Result<Val, RunError> {
         Ok(Val::num(f(num(heap, 0)?)))
     };
-    match *name {
-        "abs" => math1(heap, f64::abs),
-        "acos" => math1(heap, f64::acos),
-        "acosh" => math1(heap, f64::acosh),
-        "asin" => math1(heap, f64::asin),
-        "asinh" => math1(heap, f64::asinh),
-        "atan" => math1(heap, f64::atan),
-        "atanh" => math1(heap, f64::atanh),
-        "atan2" => Ok(Val::num(num(heap, 0)?.atan2(num(heap, 1)?))),
-        "cbrt" => math1(heap, f64::cbrt),
-        "ceil" => math1(heap, f64::ceil),
-        "clz32" => Ok(Val::num(f64::from(to_uint32(num(heap, 0)?).leading_zeros()))),
-        "cos" => math1(heap, f64::cos),
-        "cosh" => math1(heap, f64::cosh),
-        "exp" => math1(heap, f64::exp),
-        "expm1" => math1(heap, f64::exp_m1),
-        "floor" => math1(heap, f64::floor),
-        "fround" => math1(heap, |x| f64::from(x as f32)),
-        "hypot" => {
+    match id {
+        id::ABS => math1(heap, f64::abs),
+        id::ACOS => math1(heap, f64::acos),
+        id::ACOSH => math1(heap, f64::acosh),
+        id::ASIN => math1(heap, f64::asin),
+        id::ASINH => math1(heap, f64::asinh),
+        id::ATAN => math1(heap, f64::atan),
+        id::ATANH => math1(heap, f64::atanh),
+        id::ATAN2 => Ok(Val::num(num(heap, 0)?.atan2(num(heap, 1)?))),
+        id::CBRT => math1(heap, f64::cbrt),
+        id::CEIL => math1(heap, f64::ceil),
+        id::CLZ32 => Ok(Val::num(f64::from(to_uint32(num(heap, 0)?).leading_zeros()))),
+        id::COS => math1(heap, f64::cos),
+        id::COSH => math1(heap, f64::cosh),
+        id::EXP => math1(heap, f64::exp),
+        id::EXPM1 => math1(heap, f64::exp_m1),
+        id::FLOOR => math1(heap, f64::floor),
+        id::FROUND => math1(heap, |x| f64::from(x as f32)),
+        id::HYPOT => {
             let mut values = Vec::with_capacity(args.len());
             for i in 0..args.len() {
                 values.push(num(heap, i)?);
@@ -89,16 +184,16 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
                 values.iter().map(|v| v * v).sum::<f64>().sqrt()
             }))
         }
-        "imul" => {
+        id::IMUL => {
             let (a, b) = (to_uint32(num(heap, 0)?) as i32, to_uint32(num(heap, 1)?) as i32);
             Ok(Val::num(f64::from(a.wrapping_mul(b))))
         }
-        "log" => math1(heap, f64::ln),
-        "log1p" => math1(heap, f64::ln_1p),
-        "log10" => math1(heap, f64::log10),
-        "log2" => math1(heap, f64::log2),
-        "max" | "min" => {
-            let max = *name == "max";
+        id::LOG => math1(heap, f64::ln),
+        id::LOG1P => math1(heap, f64::ln_1p),
+        id::LOG10 => math1(heap, f64::log10),
+        id::LOG2 => math1(heap, f64::log2),
+        id::MAX | id::MIN => {
+            let max = id == id::MAX;
             let mut best = if max { f64::NEG_INFINITY } else { f64::INFINITY };
             for i in 0..args.len() {
                 let v = num(heap, i)?;
@@ -116,9 +211,9 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
             }
             Ok(Val::num(best))
         }
-        "pow" => Ok(Val::num(crate::value::pow(num(heap, 0)?, num(heap, 1)?))),
-        "random" => Ok(Val::num(heap.random())),
-        "round" => math1(heap, |x| {
+        id::POW => Ok(Val::num(crate::value::pow(num(heap, 0)?, num(heap, 1)?))),
+        id::RANDOM => Ok(Val::num(heap.random())),
+        id::ROUND => math1(heap, |x| {
             // Halves round up, toward +Infinity; the sign of zero is kept.
             if !x.is_finite() || x == 0.0 {
                 return x;
@@ -127,24 +222,24 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
             let r = if x - floor >= 0.5 { floor + 1.0 } else { floor };
             if r == 0.0 && x < 0.0 { -0.0 } else { r }
         }),
-        "sign" => math1(heap, |x| if x.is_nan() || x == 0.0 { x } else { x.signum() }),
-        "sin" => math1(heap, f64::sin),
-        "sinh" => math1(heap, f64::sinh),
-        "sqrt" => math1(heap, f64::sqrt),
-        "tan" => math1(heap, f64::tan),
-        "tanh" => math1(heap, f64::tanh),
-        "trunc" => math1(heap, f64::trunc),
+        id::SIGN => math1(heap, |x| if x.is_nan() || x == 0.0 { x } else { x.signum() }),
+        id::SIN => math1(heap, f64::sin),
+        id::SINH => math1(heap, f64::sinh),
+        id::SQRT => math1(heap, f64::sqrt),
+        id::TAN => math1(heap, f64::tan),
+        id::TANH => math1(heap, f64::tanh),
+        id::TRUNC => math1(heap, f64::trunc),
 
-        "toNumber" => Ok(Val::num(num(heap, 0)?)),
-        "toString" => {
+        id::TO_NUMBER => Ok(Val::num(num(heap, 0)?)),
+        id::TO_STRING => {
             let text = heap.to_units(pool, arg(0))?;
             heap.alloc_str(&text)
         }
-        "parseFloat" => {
+        id::PARSE_FLOAT => {
             let text = heap.to_units(pool, arg(0))?;
             Ok(Val::num(parse_float(&text)))
         }
-        "parseInt" => {
+        id::PARSE_INT => {
             let text = heap.to_units(pool, arg(0))?;
             let radix = match arg(1).unpack() {
                 V::Undefined => 0,
@@ -152,7 +247,7 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
             };
             Ok(Val::num(parse_int(&text, radix)))
         }
-        "toFixed" => {
+        id::TO_FIXED => {
             let x = num(heap, 0)?;
             let digits = num(heap, 1)?;
             let digits = if digits.is_nan() { 0.0 } else { digits.trunc() };
@@ -162,7 +257,7 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
             let text: Vec<u16> = to_fixed(x, digits as usize).encode_utf16().collect();
             heap.alloc_str(&text)
         }
-        "numberToString" => {
+        id::NUMBER_TO_STRING => {
             let x = num(heap, 0)?;
             let radix = match arg(1).unpack() {
                 V::Undefined => 10.0,
@@ -181,14 +276,14 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
             heap.alloc_str(&text)
         }
 
-        "fromCharCode" => {
+        id::FROM_CHAR_CODE => {
             let mut text = Vec::with_capacity(args.len());
             for i in 0..args.len() {
                 text.push(to_uint32(num(heap, i)?) as u16);
             }
             heap.alloc_str(&text)
         }
-        "charCodeAt" => {
+        id::CHAR_CODE_AT => {
             let text = heap.to_units(pool, arg(0))?;
             let i = num(heap, 1)?;
             let i = if i.is_nan() { 0.0 } else { i.trunc() };
@@ -198,9 +293,9 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
                 f64::NAN
             }))
         }
-        "toUpperCase" | "toLowerCase" => {
+        id::TO_UPPER_CASE | id::TO_LOWER_CASE => {
             let text = String::from_utf16_lossy(&heap.to_units(pool, arg(0))?);
-            let text = if *name == "toUpperCase" {
+            let text = if id == id::TO_UPPER_CASE {
                 text.to_uppercase()
             } else {
                 text.to_lowercase()
@@ -208,23 +303,23 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
             let text: Vec<u16> = text.encode_utf16().collect();
             heap.alloc_str(&text)
         }
-        "trim" | "trimStart" | "trimEnd" => {
+        id::TRIM | id::TRIM_START | id::TRIM_END => {
             let text = heap.to_units(pool, arg(0))?;
             let mut start = 0;
             let mut end = text.len();
-            if *name != "trimEnd" {
+            if id != id::TRIM_END {
                 while start < end && is_space(text[start]) {
                     start += 1;
                 }
             }
-            if *name != "trimStart" {
+            if id != id::TRIM_START {
                 while end > start && is_space(text[end - 1]) {
                     end -= 1;
                 }
             }
             heap.alloc_str(&text[start..end])
         }
-        "split" => {
+        id::SPLIT => {
             let text = heap.to_units(pool, arg(0))?;
             let limit = match arg(2).unpack() {
                 V::Undefined => u32::MAX,
@@ -261,20 +356,20 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
             heap.new_array(values.into_iter())
         }
 
-        "isArray" => Ok(Val::bool(matches!(arg(0).unpack(), V::Array(_)))),
-        "keys" => {
+        id::IS_ARRAY => Ok(Val::bool(matches!(arg(0).unpack(), V::Array(_)))),
+        id::KEYS => {
             let keys = heap.own_keys(pool, arg(0))?;
             heap.new_array(keys.into_iter())
         }
         // Reading or assigning a name nothing declares: a `ReferenceError` when it runs.
-        "notDefined" => {
+        id::NOT_DEFINED => {
             let name = String::from_utf16_lossy(&heap.to_units(pool, arg(0))?);
             Err(RunError::Detailed {
                 error: "is not defined",
                 message: format!("{name} is not defined"),
             })
         }
-        "assignConst" => {
+        id::ASSIGN_CONST => {
             let name = String::from_utf16_lossy(&heap.to_units(pool, arg(0))?);
             Err(RunError::Detailed {
                 error: "assignment to a constant",
@@ -284,13 +379,41 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
         // `classCall(class, how)`: a built-in class callable without `new`; `how` is 1 to
         // run its constructor with no `this`, 2 to construct.
         // Whether `new` may call function `value` (a class, or a constructible function).
-        "isConstructor" => Ok(Val::bool(heap.constructible(pool, arg(0)))),
+        id::IS_CONSTRUCTOR => Ok(Val::bool(heap.constructible(pool, arg(0)))),
         // `getterOf(object, key)`: the getter of an own accessor property, or `undefined`.
-        "getterOf" => {
+        id::GETTER_OF => {
             let atom = heap.key(pool, arg(1))?;
             heap.getter_of(arg(0), atom)
         }
-        "classCall" => {
+        id::PROMISE_SETUP => heap.promise_setup(pool, arg(0), arg(1), arg(2), arg(3)).map(|()| Val::UNDEFINED),
+        id::PROMISE_INIT => heap.promise_init(arg(0)).map(|()| Val::UNDEFINED),
+        id::NEW_PROMISE => heap.new_promise(),
+        id::IS_PROMISE => Ok(Val::bool(heap.is_promise(arg(0)))),
+        id::PROMISE_THEN => heap.promise_then(arg(0), arg(1), arg(2)),
+        id::PERFORM_THEN => heap
+            .promise_perform_then([arg(0), arg(1), arg(2), arg(3), arg(4), arg(5)])
+            .map(|()| Val::UNDEFINED),
+        id::PROMISE_FULFILL => {
+            heap.promise_fulfill(arg(0), arg(1));
+            Ok(Val::UNDEFINED)
+        }
+        id::PROMISE_REJECT => {
+            heap.promise_reject(arg(0), arg(1));
+            Ok(Val::UNDEFINED)
+        }
+        id::PROMISE_RESOLVE_FAST => Ok(Val::bool(heap.promise_resolve(arg(0), arg(1)))),
+        id::PROMISE_RESOLVE_WITH => heap.promise_resolve_with(arg(0)),
+        id::ENQUEUE_THENABLE => {
+            heap.enqueue_thenable(arg(0), arg(1), arg(2));
+            Ok(Val::UNDEFINED)
+        }
+        id::ENQUEUE_CALLBACK => {
+            heap.enqueue_callback(arg(0));
+            Ok(Val::UNDEFINED)
+        }
+        id::NEXT_JOB => heap.next_job(arg(0), arg(1).truthy(), arg(2)),
+        id::NEXT_UNHANDLED => heap.next_unhandled(arg(0)).map(Val::bool),
+        id::CLASS_CALL => {
             let how = match arg(1).as_num() {
                 Some(2.0) => crate::heap::ClassCall::Construct,
                 _ => crate::heap::ClassCall::Constructor,
@@ -299,7 +422,7 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
             Ok(Val::UNDEFINED)
         }
         // `defineProperty(object, key, value, flags)`: a data property with attributes.
-        "defineProperty" => {
+        id::DEFINE_PROPERTY => {
             let atom = heap.key(pool, arg(1))?;
             let flags = arg(3).as_num().unwrap_or(0.0) as u8;
             heap.define(pool, arg(0), atom, arg(2), flags)?;
@@ -307,49 +430,49 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
         }
         // `defineAccessor(object, key, getter, setter, which, flags)`: `which` says which of
         // the two is given (1 the getter, 2 the setter, 3 both).
-        "defineAccessor" => {
+        id::DEFINE_ACCESSOR => {
             let atom = heap.key(pool, arg(1))?;
             let which = arg(4).as_num().unwrap_or(3.0) as u8;
             let flags = arg(5).as_num().unwrap_or(0.0) as u8;
             heap.define_accessor(pool, arg(0), atom, arg(2), arg(3), which, flags)?;
             Ok(arg(0))
         }
-        "prototypeOf" => heap.prototype_of(pool, arg(0)),
-        "newSymbol" => heap.new_symbol(pool, arg(0)),
-        "holey" => Ok(Val::bool(heap.holey(arg(0)))),
-        "newPrivateSymbol" => heap.new_private_symbol(pool, arg(0)),
-        "sealNamespace" => heap.seal_namespace(pool, arg(0)),
-        "taskState" => Ok(heap.task_state(arg(0))),
-        "taskEnd" => {
+        id::PROTOTYPE_OF => heap.prototype_of(pool, arg(0)),
+        id::NEW_SYMBOL => heap.new_symbol(pool, arg(0)),
+        id::HOLEY => Ok(Val::bool(heap.holey(arg(0)))),
+        id::NEW_PRIVATE_SYMBOL => heap.new_private_symbol(pool, arg(0)),
+        id::SEAL_NAMESPACE => heap.seal_namespace(pool, arg(0)),
+        id::TASK_STATE => Ok(heap.task_state(arg(0))),
+        id::TASK_END => {
             heap.end_task(arg(0));
             Ok(Val::UNDEFINED)
         }
-        "collectionNew" => heap.collection_new(arg(0).as_num().unwrap_or(1.0) as u32),
-        "collectionGet" => heap.collection_get(pool, arg(0), arg(1)),
-        "collectionHas" => heap.collection_has(pool, arg(0), arg(1)).map(Val::bool),
-        "collectionSet" => heap.collection_set(pool, arg(0), arg(1), arg(2)).map(|()| arg(0)),
-        "collectionDelete" => heap.collection_delete(pool, arg(0), arg(1)).map(Val::bool),
-        "collectionClear" => heap.collection_clear(arg(0)).map(|()| Val::UNDEFINED),
-        "collectionSize" => heap.collection_size(arg(0)).map(|n| Val::num(f64::from(n))),
-        "collectionNext" => heap.collection_next(arg(0), arg(1)).map(Val::num),
-        "collectionPin" => heap.collection_pin(arg(0), arg(1)).map(|()| Val::UNDEFINED),
-        "pushHole" => heap.push_hole(arg(0)).map(|()| arg(0)),
-        "symbolDescription" => Ok(heap.symbol_description(arg(0))),
-        "ownSymbols" => {
+        id::COLLECTION_NEW => heap.collection_new(arg(0).as_num().unwrap_or(1.0) as u32),
+        id::COLLECTION_GET => heap.collection_get(pool, arg(0), arg(1)),
+        id::COLLECTION_HAS => heap.collection_has(pool, arg(0), arg(1)).map(Val::bool),
+        id::COLLECTION_SET => heap.collection_set(pool, arg(0), arg(1), arg(2)).map(|()| arg(0)),
+        id::COLLECTION_DELETE => heap.collection_delete(pool, arg(0), arg(1)).map(Val::bool),
+        id::COLLECTION_CLEAR => heap.collection_clear(arg(0)).map(|()| Val::UNDEFINED),
+        id::COLLECTION_SIZE => heap.collection_size(arg(0)).map(|n| Val::num(f64::from(n))),
+        id::COLLECTION_NEXT => heap.collection_next(arg(0), arg(1)).map(Val::num),
+        id::COLLECTION_PIN => heap.collection_pin(arg(0), arg(1)).map(|()| Val::UNDEFINED),
+        id::PUSH_HOLE => heap.push_hole(arg(0)).map(|()| arg(0)),
+        id::SYMBOL_DESCRIPTION => Ok(heap.symbol_description(arg(0))),
+        id::OWN_SYMBOLS => {
             let symbols = heap.own_symbols(pool, arg(0))?;
             heap.new_array(symbols.into_iter())
         }
         // `setIntrinsic(index, value)`: a prototype the prelude registers early.
-        "setIntrinsic" => {
+        id::SET_INTRINSIC => {
             heap.set_intrinsic(arg(0).as_num().unwrap_or(-1.0) as usize, arg(1));
             Ok(Val::UNDEFINED)
         }
-        "setPrototype" => {
+        id::SET_PROTOTYPE => {
             heap.set_prototype(pool, arg(0), arg(1))?;
             Ok(arg(0))
         }
         // `Object.create(proto)`: `proto` an object or `null`.
-        "createObject" => {
+        id::CREATE_OBJECT => {
             let proto = heap.as_object(pool, arg(0))?;
             match proto.unpack() {
                 V::Object(_) | V::Null => heap.new_object_proto(proto),
@@ -358,48 +481,48 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
         }
         // `classParent(class, parent)`: the class inherits `parent`'s static members, or
         // `Function.prototype`'s when `parent` is undefined.
-        "classParent" => {
+        id::CLASS_PARENT => {
             heap.set_class_parent(pool, arg(0), arg(1))?;
             Ok(arg(0))
         }
         // `superGet(home, key, this)`: `super[key]`, read on `home`, a getter run on `this`.
-        "superGet" => {
+        id::SUPER_GET => {
             let atom = heap.key(pool, arg(1))?;
             heap.get_on(pool, arg(0), atom, arg(2))
         }
         // `accessorPair(object, key)`: `[getter, setter]` of an own accessor, or undefined.
-        "accessorPair" => {
+        id::ACCESSOR_PAIR => {
             let atom = heap.key(pool, arg(1))?;
             heap.accessor_pair(pool, arg(0), atom)
         }
         // `propertyFlags(object, key)`: an own property's attributes, or -1 without one.
-        "propertyFlags" => {
+        id::PROPERTY_FLAGS => {
             let atom = heap.key(pool, arg(1))?;
             let flags = heap.own_flags(pool, arg(0), atom)?;
             Ok(Val::num(flags.map_or(-1.0, f64::from)))
         }
         // `Object.getOwnPropertyNames`.
-        "ownNames" => {
+        id::OWN_NAMES => {
             let names = heap.own_names(pool, arg(0), true)?;
             heap.new_array(names.into_iter())
         }
         // `restrict(object, level)`: preventExtensions (1), seal (2) or freeze (3).
-        "restrict" => {
+        id::RESTRICT => {
             let level = arg(1).as_num().unwrap_or(3.0) as u8;
             heap.restrict(pool, arg(0), level)?;
             Ok(arg(0))
         }
         // `restricted(object, level)`: !isExtensible (1), isSealed (2), isFrozen (3).
-        "restricted" => {
+        id::RESTRICTED => {
             let level = arg(1).as_num().unwrap_or(3.0) as u8;
             Ok(Val::bool(heap.restricted(pool, arg(0), level)?))
         }
-        "deleteProperty" => {
+        id::DELETE_PROPERTY => {
             heap.delete(pool, arg(0), arg(1))?;
             Ok(Val::bool(true))
         }
         // `for...in`: own and inherited enumerable keys; nothing for `null` and `undefined`.
-        "forInKeys" => {
+        id::FOR_IN_KEYS => {
             let keys = heap.for_in_keys(pool, arg(0))?;
             heap.new_array(keys.into_iter())
         }

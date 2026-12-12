@@ -101,7 +101,15 @@ functions (docs/napi.md) and Node's I/O.
    kind of value, `try` and native calls got threaded handlers, the threaded slow paths
    enter getters and setters directly, and `defineProperty` no longer empties every
    inline cache. A chain of 300k `then`s plus `Promise.all` over 100k: about 410 ms
-   (`node --jitless` 180 ms).
+   (`node --jitless` 180 ms). Then, as V8 keeps its promise code native: the promise
+   core moved into the VM (`heap/promise.rs`): each promise's state and reactions in
+   `Heap::promises`, linked from `ObjectRec::promise`, and the microtask queue with it.
+   Natives do every step that runs no JavaScript (`then` while the species is
+   `Promise`, resolving with values and with our own promises, reactions without a
+   handler, the thenable job of an original `then`); `promise.ts` keeps the API and
+   the steps that run JavaScript, and `runMicrotasks` loops on `nextJob`, which stops
+   at each handler. Natives dispatch on integer ids. The same benchmark: about 155 ms
+   against `node --jitless`'s 165 ms (both with startup: Vela's 40 ms, Node's 105 ms).
 3. Async functions, arrows, methods; `await` with Node's tick counts.
 4. The event loop: timers, `setImmediate`, the embedding API (`Resolver`, pool,
    interrupt).
