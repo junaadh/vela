@@ -73,7 +73,7 @@ type Result<T> = std::result::Result<T, Box<CompileError>>;
 
 struct Source {
     name: String,
-    map: SourceMap,
+    map: Arc<SourceMap>,
     text: Arc<str>,
     /// Where the file starts in `map`'s positions.
     start: BytePos,
@@ -90,7 +90,7 @@ impl Source {
     fn parse(path: &Path, content: String, lint: bool) -> Result<Self> {
         let mut source = Self {
             name: path.display().to_string(),
-            map: SourceMap::default(),
+            map: Arc::default(),
             text: Arc::from(content.as_str()),
             start: BytePos(0),
             body: Vec::new(),
@@ -120,17 +120,21 @@ impl Source {
         if let Some(error) = errors.first() {
             return Err(source.error(Some(error.span()), error.kind().msg()));
         }
-        let mut body = parsed.body;
+        let mut module = parsed;
         if lint {
-            source.lints = Some(lint::check(
-                &body,
-                &comments,
-                &source.text,
-                source.start,
-                typescript,
-                prelude_global_names(),
-            ));
+            source.lints = Some(swc_common::GLOBALS.set(&Default::default(), || {
+                lint::check(
+                    &mut module,
+                    &comments,
+                    &source.text,
+                    source.start,
+                    typescript,
+                    prelude_global_names(),
+                    &source.map,
+                )
+            }));
         }
+        let mut body = module.body;
         desugar::patterns(&mut body).map_err(|(span, message)| source.error(Some(span), message))?;
         source.body = body;
         Ok(source)

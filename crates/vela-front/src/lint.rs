@@ -21,8 +21,10 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use swc_common::comments::SingleThreadedComments;
-use swc_common::{BytePos, Span, Spanned};
+use swc_common::errors::{DiagnosticBuilder, Emitter, HANDLER, Handler};
+use swc_common::{BytePos, Mark, SourceMap, Span, Spanned, SyntaxContext};
 use swc_ecma_ast as ast;
+use swc_ecma_visit::VisitMutWith;
 use swc_ecma_visit::{Visit, VisitWith};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -61,7 +63,8 @@ macro_rules! lints {
             default: $default:ident,
             groups: [$($group:ident),*],
             tsconfig: $flag:expr,
-            typescript_only: $ts:literal $(,)?
+            typescript_only: $ts:literal,
+            swc: $swc:expr $(,)?
         }
     )*) => {
         /// A lint: one kind of problem the compiler reports.
@@ -99,6 +102,12 @@ macro_rules! lints {
                 match self { $(Lint::$variant => $ts,)* }
             }
 
+            /// The swc rule (by its `swc_ecma_lints` config key) that finds it, when swc
+            /// does the checking.
+            pub(crate) fn swc_rule(self) -> Option<&'static str> {
+                match self { $(Lint::$variant => $swc,)* }
+            }
+
             /// What it reports.
             pub fn description(self) -> &'static str {
                 match self { $(Lint::$variant => $doc.trim_ascii(),)* }
@@ -120,67 +129,119 @@ macro_rules! lints {
 lints! {
     /// A name nothing declares: a ReferenceError when the code runs
     UndeclaredName = "undeclared-name" {
-        default: Warn, groups: [], tsconfig: None, typescript_only: false,
+        default: Warn, groups: [], tsconfig: None, typescript_only: false, swc: None,
     }
     /// Assigning a const, an import or an enum: a TypeError when the code runs
     ConstAssign = "const-assign" {
-        default: Warn, groups: [], tsconfig: None, typescript_only: false,
+        default: Warn, groups: [], tsconfig: None, typescript_only: false, swc: None,
     }
     /// A let, const, class or parameter used before its declaration ran, in the same function
     UseBeforeDeclaration = "use-before-declaration" {
-        default: Warn, groups: [], tsconfig: None, typescript_only: false,
+        default: Warn, groups: [], tsconfig: None, typescript_only: false, swc: None,
     }
     /// Calling a class declared in the file without new: a TypeError when it runs
     ClassCallWithoutNew = "class-call-without-new" {
-        default: Warn, groups: [], tsconfig: None, typescript_only: false,
+        default: Warn, groups: [], tsconfig: None, typescript_only: false, swc: None,
     }
     /// Code after a return, throw, break or continue
     UnreachableCode = "unreachable-code" {
-        default: Warn, groups: [], tsconfig: Some("allowUnreachableCode"), typescript_only: false,
+        default: Warn, groups: [], tsconfig: Some("allowUnreachableCode"), typescript_only: false, swc: None,
     }
     /// An object literal key given twice: the later one wins
     DuplicateKey = "duplicate-key" {
-        default: Warn, groups: [], tsconfig: None, typescript_only: false,
+        default: Warn, groups: [], tsconfig: None, typescript_only: false, swc: None,
     }
     /// A local, function, class, enum or import that is never read
     UnusedVariable = "unused-variable" {
-        default: Warn, groups: [Unused], tsconfig: Some("noUnusedLocals"), typescript_only: false,
+        default: Warn, groups: [Unused], tsconfig: Some("noUnusedLocals"), typescript_only: false, swc: None,
     }
     /// A parameter that is never read (prefix it with _ to keep it)
     UnusedParameter = "unused-parameter" {
-        default: Allow, groups: [Pedantic, Unused], tsconfig: Some("noUnusedParameters"), typescript_only: false,
+        default: Allow, groups: [Pedantic, Unused], tsconfig: Some("noUnusedParameters"), typescript_only: false, swc: None,
     }
     /// == or != (other than against null), which convert their operands
     LooseEquality = "loose-equality" {
-        default: Allow, groups: [Pedantic], tsconfig: None, typescript_only: false,
+        default: Allow, groups: [Pedantic], tsconfig: None, typescript_only: false, swc: None,
     }
     /// var, which is function-scoped and has no dead zone
     VarDeclaration = "var-declaration" {
-        default: Allow, groups: [Pedantic], tsconfig: None, typescript_only: false,
+        default: Allow, groups: [Pedantic], tsconfig: None, typescript_only: false, swc: Some("no-var"),
     }
     /// A binding that hides one of the same name in an outer scope
     Shadowing = "shadowing" {
-        default: Allow, groups: [Pedantic], tsconfig: None, typescript_only: false,
+        default: Allow, groups: [Pedantic], tsconfig: None, typescript_only: false, swc: None,
     }
     /// A non-empty switch case that runs on into the next one
     SwitchFallthrough = "switch-fallthrough" {
-        default: Allow, groups: [Pedantic], tsconfig: Some("noFallthroughCasesInSwitch"), typescript_only: false,
+        default: Allow, groups: [Pedantic], tsconfig: Some("noFallthroughCasesInSwitch"), typescript_only: false, swc: None,
     }
     /// A function that returns a value on some paths and falls off the end on others
     ImplicitReturn = "implicit-return" {
-        default: Allow, groups: [Pedantic], tsconfig: Some("noImplicitReturns"), typescript_only: false,
+        default: Allow, groups: [Pedantic], tsconfig: Some("noImplicitReturns"), typescript_only: false, swc: None,
     }
     /// A parameter with no type annotation and nothing to infer one from
     ImplicitAny = "implicit-any" {
-        default: Allow, groups: [Strict], tsconfig: Some("noImplicitAny"), typescript_only: true,
+        default: Allow, groups: [Strict], tsconfig: Some("noImplicitAny"), typescript_only: true, swc: None,
     }
     /// this in a plain function, where its type is unknown
     ImplicitThis = "implicit-this" {
-        default: Allow, groups: [Strict], tsconfig: Some("noImplicitThis"), typescript_only: true,
+        default: Allow, groups: [Strict], tsconfig: Some("noImplicitThis"), typescript_only: true, swc: None,
+    }
+    /// A comparison with NaN, which is never equal to anything: use Number.isNaN
+    UseIsnan = "use-isnan" {
+        default: Warn, groups: [], tsconfig: None, typescript_only: false, swc: None,
+    }
+    /// typeof compared with a string no type has
+    ValidTypeof = "valid-typeof" {
+        default: Warn, groups: [], tsconfig: None, typescript_only: false, swc: Some("valid-typeof"),
+    }
+    /// A comparison with -0, which equals 0: use Object.is
+    CompareNegZero = "compare-neg-zero" {
+        default: Warn, groups: [], tsconfig: None, typescript_only: false, swc: Some("no-compare-neg-zero"),
+    }
+    /// A derived constructor without super(), or super() with no parent: an error when it runs
+    ConstructorSuper = "constructor-super" {
+        default: Warn, groups: [], tsconfig: None, typescript_only: false, swc: Some("constructor-super"),
+    }
+    /// Calling Math, JSON, Reflect or Atomics as a function: a TypeError
+    ObjCall = "obj-call" {
+        default: Warn, groups: [], tsconfig: None, typescript_only: false, swc: Some("no-obj-calls"),
+    }
+    /// new Symbol(): a TypeError
+    NewSymbol = "new-symbol" {
+        default: Warn, groups: [], tsconfig: None, typescript_only: false, swc: Some("no-new-symbol"),
+    }
+    /// An array literal with holes, such as [1, , 2]
+    SparseArray = "sparse-array" {
+        default: Warn, groups: [], tsconfig: None, typescript_only: false, swc: Some("no-sparse-arrays"),
+    }
+    /// An assignment where a condition is expected
+    CondAssign = "cond-assign" {
+        default: Allow, groups: [Pedantic], tsconfig: None, typescript_only: false, swc: Some("no-cond-assign"),
+    }
+    /// A let that is never reassigned: it could be a const
+    PreferConst = "prefer-const" {
+        default: Allow, groups: [Pedantic], tsconfig: None, typescript_only: false, swc: Some("prefer-const"),
+    }
+    /// A destructuring pattern that binds nothing, such as {}
+    EmptyPattern = "empty-pattern" {
+        default: Allow, groups: [Pedantic], tsconfig: None, typescript_only: false, swc: Some("no-empty-pattern"),
+    }
+    /// Throwing a value that is not an Error, so it has no stack
+    ThrowLiteral = "throw-literal" {
+        default: Allow, groups: [Pedantic], tsconfig: None, typescript_only: false, swc: Some("no-throw-literal"),
+    }
+    /// parseInt without a radix
+    Radix = "radix" {
+        default: Allow, groups: [Pedantic], tsconfig: None, typescript_only: false, swc: Some("radix"),
+    }
+    /// A parameter with a default before one without
+    DefaultParamLast = "default-param-last" {
+        default: Allow, groups: [Pedantic], tsconfig: None, typescript_only: false, swc: Some("default-param-last"),
     }
     /// A lint setting that names no lint or group, or a malformed vela: comment
     UnknownLint = "unknown-lint" {
-        default: Warn, groups: [], tsconfig: None, typescript_only: false,
+        default: Warn, groups: [], tsconfig: None, typescript_only: false, swc: None,
     }
 }
 
@@ -476,14 +537,27 @@ impl Lines {
 }
 
 /// Checks a parsed module. `start` is where the file starts in the spans' positions.
+/// Checks a parsed module. Call inside `swc_common::GLOBALS.set`: swc's resolver marks
+/// `module`'s identifiers with their scopes (which lowering ignores), and swc's rules
+/// run on it.
 pub(crate) fn check(
-    body: &[ast::ModuleItem],
+    module: &mut ast::Module,
     comments: &SingleThreadedComments,
     text: &str,
     start: BytePos,
     typescript: bool,
     globals: &HashSet<String>,
+    map: &Arc<SourceMap>,
 ) -> FileLints {
+    let (unresolved_mark, top_level_mark) = (Mark::new(), Mark::new());
+    module.visit_mut_with(&mut swc_ecma_transforms_base::resolver(
+        unresolved_mark,
+        top_level_mark,
+        typescript,
+    ));
+    let unresolved = SyntaxContext::empty().apply_mark(unresolved_mark);
+    let top_level = SyntaxContext::empty().apply_mark(top_level_mark);
+    let body = &module.body;
     let offset = |pos: BytePos| (pos.0.saturating_sub(start.0) as usize).min(text.len());
     let lines = Lines::new(text);
     let mut out = FileLints::default();
@@ -568,10 +642,154 @@ pub(crate) fn check(
     out.lines
         .sort_by_key(|(range, _)| std::cmp::Reverse(range.len()));
 
-    let mut checker = Checker::new(typescript, globals);
+    let mut checker = Checker::new(typescript, globals, unresolved);
     checker.module(body);
     out.findings.extend(checker.findings);
+    swc_rules(module, unresolved, top_level, map, &mut out.findings);
     out
+}
+
+/// An swc rule's report in Vela's words, with help.
+fn reworded(lint: Lint, message: String) -> (String, Option<String>) {
+    let quoted = || message.split('\'').nth(1).unwrap_or_default().to_string();
+    let (message, help) = match lint {
+        Lint::VarDeclaration => (
+            "`var` is scoped to the whole function and has no dead zone".into(),
+            "use `let` or `const`",
+        ),
+        Lint::PreferConst => (
+            format!("`{}` is never reassigned", quoted()),
+            "declare it with `const`",
+        ),
+        Lint::ValidTypeof => (
+            "`typeof` never gives this string".into(),
+            "it gives \"undefined\", \"object\", \"boolean\", \"number\", \"bigint\", \"string\", \"symbol\" or \"function\"",
+        ),
+        Lint::CompareNegZero => (
+            "comparing with `-0` also matches `0`".into(),
+            "use `Object.is(x, -0)` to tell them apart",
+        ),
+        Lint::Radix => (
+            "`parseInt` without a radix".into(),
+            "pass one: `parseInt(text, 10)`",
+        ),
+        Lint::ConstructorSuper => (
+            message,
+            "a derived class's constructor must call `super()` before using `this`",
+        ),
+        Lint::ObjCall => (
+            format!(
+                "`{}` is not a function: calling it is a TypeError",
+                quoted()
+            ),
+            "use its methods, such as `Math.max(...)`",
+        ),
+        Lint::NewSymbol => (
+            "`Symbol` cannot be called with `new`: a TypeError".into(),
+            "call it without `new`: `Symbol(\"name\")`",
+        ),
+        Lint::SparseArray => (
+            "this array literal has a hole".into(),
+            "write `undefined` where you mean an empty element",
+        ),
+        Lint::CondAssign => (
+            "an assignment where a condition is expected".into(),
+            "compare with `===`, or wrap the assignment in its own parentheses",
+        ),
+        Lint::EmptyPattern => (
+            "this pattern binds nothing".into(),
+            "remove it, or name what it should bind",
+        ),
+        Lint::ThrowLiteral => (
+            "this throws a value that is not an `Error`, so it has no stack".into(),
+            "throw `new Error(...)`",
+        ),
+        Lint::DefaultParamLast => (
+            "a parameter with a default comes before one without".into(),
+            "move the defaulted parameters last",
+        ),
+        _ => return (message, None),
+    };
+    (message, Some(help.to_string()))
+}
+
+/// swc's reports while `run` runs.
+#[derive(Clone, Default)]
+struct Captured(Arc<std::sync::Mutex<Vec<(Span, String)>>>);
+
+impl Emitter for Captured {
+    fn emit(&mut self, report: &mut DiagnosticBuilder<'_>) {
+        if let (Some(span), Ok(mut reports)) = (report.span.primary_span(), self.0.lock()) {
+            reports.push((span, report.message()));
+        }
+    }
+}
+
+/// Runs the swc rules behind Vela's lints, each on its own so its reports belong to one
+/// lint. swc always adds its critical rules (duplicate bindings and the like, which Vela
+/// reports as errors itself): a run with no rule on finds those, and they are dropped.
+fn swc_rules(
+    module: &mut ast::Module,
+    unresolved: SyntaxContext,
+    top_level: SyntaxContext,
+    map: &Arc<SourceMap>,
+    out: &mut Vec<Finding>,
+) {
+    use swc_ecma_lints::config::LintConfig as Rules;
+    let program = ast::Program::Module(std::mem::replace(
+        module,
+        ast::Module {
+            span: module.span,
+            body: Vec::new(),
+            shebang: None,
+        },
+    ));
+    let ast::Program::Module(inner) = &program else {
+        unreachable!("made a module above")
+    };
+    let run = |rules: &Rules| -> Vec<(Span, String)> {
+        let captured = Captured::default();
+        let handler = Handler::with_emitter(true, false, Box::new(captured.clone()));
+        HANDLER.set(&handler, || {
+            let params = swc_ecma_lints::rules::LintParams {
+                program: &program,
+                lint_config: rules,
+                unresolved_ctxt: unresolved,
+                top_level_ctxt: top_level,
+                es_version: ast::EsVersion::latest(),
+                source_map: map.clone(),
+            };
+            for mut rule in swc_ecma_lints::rules::all(params) {
+                rule.lint_module(inner);
+            }
+        });
+        let reports = captured.0.lock().map(|reports| reports.clone());
+        reports.unwrap_or_default()
+    };
+    let baseline: HashSet<(Span, String)> = run(&Rules::default()).into_iter().collect();
+    for &lint in Lint::ALL {
+        let Some(rule) = lint.swc_rule() else {
+            continue;
+        };
+        let config = serde_json::json!({ rule: ["warning"] });
+        let Ok(rules) = serde_json::from_value::<Rules>(config) else {
+            continue;
+        };
+        for (span, message) in run(&rules) {
+            if !baseline.contains(&(span, message.clone())) {
+                let (message, help) = reworded(lint, message);
+                out.push(Finding {
+                    lint,
+                    span,
+                    message,
+                    help,
+                });
+            }
+        }
+    }
+    if let ast::Program::Module(taken) = program {
+        *module = taken;
+    }
 }
 
 /// The spans of statements, class members and properties, outermost first.
@@ -988,6 +1206,8 @@ enum This {
 
 struct Checker<'g> {
     typescript: bool,
+    /// The scope swc's resolver gives names nothing declares.
+    unresolved: SyntaxContext,
     globals: &'g HashSet<String>,
     findings: Vec<Finding>,
     bindings: Vec<Binding>,
@@ -1003,9 +1223,10 @@ struct Checker<'g> {
 }
 
 impl<'g> Checker<'g> {
-    fn new(typescript: bool, globals: &'g HashSet<String>) -> Self {
+    fn new(typescript: bool, globals: &'g HashSet<String>, unresolved: SyntaxContext) -> Self {
         Checker {
             typescript,
+            unresolved,
             globals,
             findings: Vec::new(),
             bindings: Vec::new(),
@@ -1125,7 +1346,11 @@ impl<'g> Checker<'g> {
                 self.bindings[id].reads += 1;
                 self.check_dead_zone(id, ident);
             }
-            None if under_typeof || name == "undefined" || self.globals.contains(name) => {}
+            // swc's resolver has the last word on whether anything declares it.
+            None if under_typeof
+                || name == "undefined"
+                || self.globals.contains(name)
+                || ident.ctxt != self.unresolved => {}
             None => self.undeclared(ident),
         }
     }
@@ -1134,7 +1359,7 @@ impl<'g> Checker<'g> {
     fn write(&mut self, ident: &ast::Ident) {
         let name = ident.sym.as_str();
         let Some(id) = self.resolve(name) else {
-            if !self.globals.contains(name) {
+            if !self.globals.contains(name) && ident.ctxt == self.unresolved {
                 self.undeclared(ident);
             }
             return;
@@ -1714,15 +1939,6 @@ impl Visit for Checker<'_> {
     }
 
     fn visit_var_decl(&mut self, declaration: &ast::VarDecl) {
-        if declaration.kind == ast::VarDeclKind::Var && !declaration.declare {
-            let span = Span::new(declaration.span.lo, declaration.span.lo + BytePos(3));
-            self.report(
-                Lint::VarDeclaration,
-                span,
-                "`var` is scoped to the whole function and has no dead zone".into(),
-                Some("use `let` or `const`".into()),
-            );
-        }
         if declaration.declare {
             return;
         }
@@ -2055,8 +2271,25 @@ impl Visit for Checker<'_> {
                 call.visit_children_with(self);
             }
             ast::Expr::Bin(binary)
+                if matches!(
+                    binary.op,
+                    ast::BinaryOp::EqEqEq
+                        | ast::BinaryOp::NotEqEq
+                        | ast::BinaryOp::Lt
+                        | ast::BinaryOp::LtEq
+                        | ast::BinaryOp::Gt
+                        | ast::BinaryOp::GtEq
+                ) && (self.is_nan(&binary.left) || self.is_nan(&binary.right)) =>
+            {
+                self.report_nan(binary);
+                binary.visit_children_with(self);
+            }
+            ast::Expr::Bin(binary)
                 if matches!(binary.op, ast::BinaryOp::EqEq | ast::BinaryOp::NotEq) =>
             {
+                if self.is_nan(&binary.left) || self.is_nan(&binary.right) {
+                    self.report_nan(binary);
+                }
                 let null = |expr: &ast::Expr| matches!(expr, ast::Expr::Lit(ast::Lit::Null(_)));
                 if !null(&binary.left) && !null(&binary.right) {
                     let op = if binary.op == ast::BinaryOp::EqEq {
@@ -2101,6 +2334,31 @@ impl Visit for Checker<'_> {
 }
 
 impl Checker<'_> {
+    /// `NaN` or `Number.NaN`, when nothing in the file declares those names.
+    fn is_nan(&self, expr: &ast::Expr) -> bool {
+        match expr.unwrap_parens() {
+            ast::Expr::Ident(ident) => ident.sym == "NaN" && self.resolve("NaN").is_none(),
+            ast::Expr::Member(member) => {
+                matches!(&*member.obj, ast::Expr::Ident(object) if object.sym == "Number" && self.resolve("Number").is_none())
+                    && matches!(&member.prop, ast::MemberProp::Ident(prop) if prop.sym == "NaN")
+            }
+            _ => false,
+        }
+    }
+
+    fn report_nan(&mut self, binary: &ast::BinExpr) {
+        let always = match binary.op {
+            ast::BinaryOp::NotEq | ast::BinaryOp::NotEqEq => "true",
+            _ => "false",
+        };
+        self.report(
+            Lint::UseIsnan,
+            binary.span,
+            format!("this comparison with `NaN` is always {always}: `NaN` equals nothing, itself included"),
+            Some("use `Number.isNaN(x)`".into()),
+        );
+    }
+
     fn for_each(&mut self, left: &ast::ForHead, right: &ast::Expr, body: &ast::Stmt) {
         self.push();
         match left {

@@ -67,10 +67,12 @@ fn unused_bindings_warn_unless_prefixed() {
 
 #[test]
 fn a_clean_program_reports_nothing_even_with_every_lint() {
-    let source = "enum Color { Red, Green }\nclass Base { constructor(public n: number) {} get() { return this.n; } static make() { return new Base(1); } }\nclass Derived extends Base { constructor(n: number) { super(n); } twice() { return super.get() * 2; } }\nfunction outer(list: number[]) {\n  let total = 0;\n  const add = (x: number) => { total += x; };\n  for (const item of list) { add(item); }\n  for (let i = 0; i < list.length; i++) { total += i; }\n  for (const key in { a: 1 }) { total += key.length; }\n  try { throw new Error(\"x\"); } catch (e) { total += String(e).length; }\n  const { a, b: [c] } = { a: 1, b: [2] };\n  let [d, ...rest] = [3, 4, 5];\n  d += rest.length;\n  [d] = [d + 1];\n  label: while (true) { break label; }\n  switch (total) { case 0: return 0; case 1: case 2: { total++; break; } default: total--; }\n  if (typeof missingGlobal === \"undefined\") { total++; }\n  return total + a + c + d + Color.Green + Base.make().get() + new Derived(2).twice() + Math.max(1, 2) + parseInt(\"3\") + later();\n}\nfunction later() { return hoisted(); }\nfunction hoisted() { return arguments.length; }\nfunction recurse(n: number): number { return n <= 0 ? 0 : recurse(n - 1); }\nconst obj = { x: 1, m() { return this.x; } };\nconst fnExpr = function named(n: number): number { return n > 0 ? named(n - 1) : 0; };\nexport function api(_unused: number) { return outer([1]) + recurse(2) + obj.m() + fnExpr(1); }\n\"\" + api(0);\n";
+    let source = "enum Color { Red, Green }\nclass Base { constructor(public n: number) {} get() { return this.n; } static make() { return new Base(1); } }\nclass Derived extends Base { constructor(n: number) { super(n); } twice() { return super.get() * 2; } }\nfunction outer(list: number[]) {\n  let total = 0;\n  const add = (x: number) => { total += x; };\n  for (const item of list) { add(item); }\n  for (let i = 0; i < list.length; i++) { total += i; }\n  for (const key in { a: 1 }) { total += key.length; }\n  try { throw new Error(\"x\"); } catch (e) { total += String(e).length; }\n  const { a, b: [c] } = { a: 1, b: [2] };\n  let [d, ...rest] = [3, 4, 5];\n  d += rest.length;\n  [d] = [d + 1];\n  label: while (true) { break label; }\n  switch (total) { case 0: return 0; case 1: case 2: { total++; break; } default: total--; }\n  if (typeof missingGlobal === \"undefined\") { total++; }\n  return total + a + c + d + Color.Green + Base.make().get() + new Derived(2).twice() + Math.max(1, 2) + parseInt(\"3\", 10) + later();\n}\nfunction later() { return hoisted(); }\nfunction hoisted() { return arguments.length; }\nfunction recurse(n: number): number { return n <= 0 ? 0 : recurse(n - 1); }\nconst obj = { x: 1, m() { return this.x; } };\nconst fnExpr = function named(n: number): number { return n > 0 ? named(n - 1) : 0; };\nexport function api(_unused: number) { return outer([1]) + recurse(2) + obj.m() + fnExpr(1); }\n\"\" + api(0);\n";
     let all = [
         (Group::All.into(), Level::Warn),
         (Lint::VarDeclaration.into(), Level::Allow),
+        // `let [d, ...rest]`: `rest` is never reassigned.
+        (Lint::PreferConst.into(), Level::Allow),
     ];
     assert_eq!(lints_with(source, &all), Vec::<String>::new());
 }
@@ -235,5 +237,44 @@ fn warnings_render_like_rustc() {
   |
   = note: `undeclared-name` is on by default
   = help: a similar name is in scope: `total`"#
+    );
+}
+
+#[test]
+fn swc_rules_and_nan_comparisons() {
+    let source = "function f(x: number) {
+  if (x === NaN) { return 1; }
+  if (typeof x === \"nmuber\") { return 2; }
+  if (x === -0) { return 3; }
+  let never = 4;
+  var old = 5;
+  return never + old + parseInt(\"7\") + Math();
+}
+class A {}
+class B extends A { constructor() { } }
+\"\" + f(1) + new B();
+";
+    assert_eq!(
+        lints(source),
+        [
+            "use-isnan@2",
+            "valid-typeof@3",
+            "compare-neg-zero@4",
+            "obj-call@7",
+            "constructor-super@10",
+        ]
+    );
+    assert_eq!(
+        lints_with(source, &[(Group::Pedantic.into(), Level::Warn)]),
+        [
+            "use-isnan@2",
+            "valid-typeof@3",
+            "compare-neg-zero@4",
+            "prefer-const@5",
+            "var-declaration@6",
+            "radix@7",
+            "obj-call@7",
+            "constructor-super@10",
+        ]
     );
 }
