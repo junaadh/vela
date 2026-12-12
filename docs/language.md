@@ -38,7 +38,7 @@ collection at every safe point, on both interpreters (`cargo test` and
 | `%` | yes | Sign of the dividend, as `fmod`. Added 2026-12-12. |
 | `**` | yes | `1 ** NaN` and `(-1) ** Infinity` are NaN, as in JavaScript (not `powf`). Added 2026-12-12. |
 | Unary `-` | yes | |
-| Unary `+`, `!`, `typeof`, `void`, `~` | yes | `typeof` of an undeclared name is a compile error, not `"undefined"`. Added 2026-12-12. |
+| Unary `+`, `!`, `typeof`, `void`, `~` | yes | `typeof` of an undeclared name is `"undefined"`. Added 2026-12-12. |
 | `~`, `&`, `\|`, `^`, `<<`, `>>`, `>>>` | yes | ToInt32/ToUint32, shift counts mod 32. Added 2026-12-12. |
 | `in` | yes | Own and inherited properties; on arrays, indices below the length and `length`. A non-object on the right is a runtime error. Added 2026-12-12. |
 | `instanceof` | yes | Against classes: whether `C.prototype` is on the left side's prototype chain. A right side that is not a class is a runtime error (`right side of instanceof is not a class`); plain functions are not constructors. Added 2026-12-12. |
@@ -54,7 +54,7 @@ collection at every safe point, on both interpreters (`cargo test` and
 | `=`, compound and logical assignment, `++`/`--` on properties | yes | The object and key are evaluated before the right-hand side. Assigning a property of a primitive is an error, as in strict mode. Added 2026-12-12. |
 | `+=` `-=` `*=` `/=` `%=` | yes | Added 2026-12-12. |
 | `**=`, `&=` `\|=` `^=` `<<=` `>>=` `>>>=` | yes | Added 2026-12-12. |
-| `&&=` `\|\|=` `??=` | yes | Assign only when the right side is evaluated. Assigning to a `const` is rejected at compile time even when it would not happen. Added 2026-12-12. |
+| `&&=` `\|\|=` `??=` | yes | Assign only when the right side is evaluated. Added 2026-12-12. |
 | `++`, `--` (prefix, postfix) on a local | yes | Postfix returns the old value converted to a number. Added 2026-12-12. |
 | Object literals | partial | `{a: 1}`, `{"a b": 1}`, `{1: x}`, `{[k]: v}`, shorthand `{a}`, methods `{m() {}}`, spread `{...o}` (own properties in order; arrays and strings give their indices, other primitives nothing). No getters or setters. `__proto__: x` is an ordinary property. Added 2026-12-12; spread 2026-12-12. |
 | Array literals | partial | `[a, b, c]`, spread `[...xs, ..."str"]` over arrays and strings (code units). No holes (`[1, , 2]`). Added 2026-12-12; spread 2026-12-12. |
@@ -67,7 +67,8 @@ collection at every safe point, on both interpreters (`cargo test` and
 | Feature | Status | Notes |
 |---|---|---|
 | Expression statements, blocks, empty statement | yes | |
-| `let`, `const` | yes | With TDZ checks. |
+| `let`, `const` | yes | With TDZ checks. Assigning to a `const` is a `TypeError` when the assignment runs (after its right side is evaluated). |
+| Undeclared names | yes | Reading or assigning a name nothing declares is a `ReferenceError` (`x is not defined`) when that code runs, not a compile error, as in strict-mode JavaScript. Added 2026-12-12. |
 | `var` | partial | Hoisted to the function, or to the module (as a global), and `undefined` until assigned. No TDZ, redeclarable, the same binding as a parameter of the same name, one binding for a whole `for` loop. Never typed: `var` locals always take the generic path. A `var` in a closure may reuse the name of a captured outer binding, shadowing it. Added 2026-12-12. |
 | Shadowing | yes | An inner block, function, parameter, `catch` or loop binding may reuse an outer name, including a module function's or a library global's; closures see the innermost. Declaring a name twice in one scope is an error (`` `x` is already declared in this scope ``), as is a `let` or `const` repeating a parameter. Module-level duplicates are rejected the same way. Added 2026-12-12. |
 | Destructuring | yes | Object and array patterns, nested, with defaults, holes, array rest and object rest, in declarations, parameters, assignments (members as targets: `[o.a, o.b] = ...`), `for...of` heads and `catch`. Rewritten into plain bindings after parsing. Array patterns read by index, so a string gives code units; a value that is not an array or string fails (`value is not iterable`). Object rest after a computed key is unsupported. A later parameter's default cannot read a name a pattern parameter declares (patterns bind after all defaults). Added 2026-12-12. |

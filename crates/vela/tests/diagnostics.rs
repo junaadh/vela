@@ -55,14 +55,14 @@ fn stack(source: &str) -> Vec<String> {
 #[test]
 fn compile_errors_show_the_code_and_help() {
     assert_eq!(
-        rendered("function f() {\n  const x = 1;\n  x = 2;\n}\n"),
-        r#"error: assignment to const is unsupported
- --> case.ts:3:3
+        rendered("function f(...[a]) {\n  return a;\n}\nf();\n"),
+        r#"error: only simple parameters are supported
+ --> case.ts:1:12
   |
-3 |   x = 2;
-  |   ^
+1 | function f(...[a]) {
+  |            ^^^^^^
   |
-  = help: declare it with `let` to reassign it"#,
+  = help: use a plain name, a destructuring pattern or `...rest` with a name"#,
     );
 }
 

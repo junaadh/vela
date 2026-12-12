@@ -383,7 +383,8 @@ fn catchable(error: &RunError) -> Option<ErrorKind> {
             "local variable read before initialization"
             | "global read before initialization"
             | "invalid initialization or assignment to a local"
-            | "invalid initialization or assignment to a global" => Some(ErrorKind::ReferenceError),
+            | "invalid initialization or assignment to a global"
+            | "is not defined" => Some(ErrorKind::ReferenceError),
             "invalid array length"
             | "array too long"
             | "string too long"
@@ -394,6 +395,7 @@ fn catchable(error: &RunError) -> Option<ErrorKind> {
             | "cannot set properties of undefined or null"
             | "cannot convert undefined or null to object"
             | "cannot delete this property"
+            | "assignment to a constant"
             | "cannot create a property on a primitive"
             | "function coercion is outside the prototype"
             | "named properties on arrays are unsupported"

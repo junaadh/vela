@@ -131,3 +131,11 @@ fn default_derived_constructor_forwards_every_argument() {
         "10,10,0",
     );
 }
+
+#[test]
+fn undeclared_names_and_constants_fail_when_they_run() {
+    agree(
+        "function run() { const out = []; out.push(typeof nope, typeof (nope2)); if (false) { neverDefined(); } try { missing + 1; } catch (e) { out.push(e.name, e instanceof ReferenceError); } try { alsoMissing = 5; } catch (e) { out.push(e.name); } const c = 1; try { c = 2; } catch (e) { out.push(e.name); } try { c++; } catch (e) { out.push(e.name); } let calls = 0; try { c += (calls++, 1); } catch (e) { out.push(e.name, calls); } try { for (c of [1]) {} } catch (e) { out.push(e.name); } return out.join(); }",
+        "undefined,undefined,ReferenceError,true,ReferenceError,TypeError,TypeError,TypeError,1,TypeError",
+    );
+}

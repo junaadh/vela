@@ -22,6 +22,8 @@ pub(crate) const NATIVES: &[&str] = &[
     "split",
     // Objects and arrays
     "isArray", "keys", "forInKeys", "deleteProperty",
+    // Names
+    "notDefined", "assignConst",
 ];
 
 /// The index of native `name`.
@@ -244,6 +246,21 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
         "keys" => {
             let keys = heap.own_keys(pool, arg(0))?;
             heap.new_array(keys.into_iter())
+        }
+        // Reading or assigning a name nothing declares: a `ReferenceError` when it runs.
+        "notDefined" => {
+            let name = String::from_utf16_lossy(&heap.to_units(pool, arg(0))?);
+            Err(RunError::Detailed {
+                error: "is not defined",
+                message: format!("{name} is not defined"),
+            })
+        }
+        "assignConst" => {
+            let name = String::from_utf16_lossy(&heap.to_units(pool, arg(0))?);
+            Err(RunError::Detailed {
+                error: "assignment to a constant",
+                message: format!("cannot assign to '{name}': it is a constant"),
+            })
         }
         "deleteProperty" => {
             heap.delete(pool, arg(0), arg(1))?;

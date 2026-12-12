@@ -52,7 +52,6 @@ impl std::error::Error for CompileError {}
 /// Advice for errors with a known way around them.
 fn help_for(message: &str) -> Option<String> {
     let help = match message {
-        "assignment to const is unsupported" => "declare it with `let` to reassign it",
         m if m.ends_with("is already declared in this scope") => {
             "rename one of them, or declare the second in an inner block"
         }
@@ -2318,8 +2317,7 @@ impl<'a> Builder<'a> {
                 let ast::Pat::Ident(binding) = &**pattern else {
                     return Err(self.error(&**pattern, "destructuring is unsupported"));
                 };
-                self.check_assignable(&binding.id)?;
-                self.store(binding.id.sym.as_str(), element, false);
+                self.assign(&Place::Local(binding.id.clone()), element);
             }
             ast::ForHead::UsingDecl(declaration) => {
                 return Err(self.error(&**declaration, "using declarations are unsupported"));
@@ -2372,11 +2370,30 @@ impl<'a> Builder<'a> {
         {
             (Op::Undefined, Type::Value)
         } else {
-            return Err(self.error(
-                ident,
-                format!("unsupported value or unknown binding {}", ident.sym),
-            ));
+            // Nothing declares it: a `ReferenceError` if this runs, as in JavaScript.
+            let name = self.emit(Op::ConstString(ident.sym.encode_utf16().collect()));
+            let op = Op::Native {
+                name: "notDefined".into(),
+                args: vec![name],
+            };
+            (op, Type::Value)
         })
+    }
+
+    /// Whether `name` resolves to nothing: no binding, no module function.
+    fn undeclared(&self, name: &str) -> bool {
+        self.binding(name).is_none()
+            && !self.context.symbols.contains_key(name)
+            && name != "undefined"
+    }
+
+    /// Code that throws when it runs: native `native` with `name` as its argument.
+    fn fail_at_runtime(&mut self, native: &str, name: &str) {
+        let name = self.emit(Op::ConstString(name.encode_utf16().collect()));
+        self.emit(Op::Native {
+            name: native.into(),
+            args: vec![name],
+        });
     }
 
     /// `left op right` once both are evaluated. Comparisons that JavaScript defines by
@@ -2633,10 +2650,7 @@ impl<'a> Builder<'a> {
     /// to a number first; postfix returns that number.
     fn update(&mut self, update: &ast::UpdateExpr) -> Result<ExprValue> {
         let place = match &*update.arg {
-            ast::Expr::Ident(name) => {
-                self.check_assignable(name)?;
-                Place::Local(name.clone())
-            }
+            ast::Expr::Ident(name) => Place::Local(name.clone()),
             ast::Expr::Member(member) => self.member_place(member)?,
             _ => return Err(self.error(update, "unsupported increment target")),
         };
@@ -2677,7 +2691,6 @@ impl<'a> Builder<'a> {
     fn place(&mut self, left: &ast::AssignTarget, node: &impl Spanned) -> Result<Place> {
         match left {
             ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(name)) => {
-                self.check_assignable(&name.id)?;
                 Ok(Place::Local(name.id.clone()))
             }
             ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(member)) => {
@@ -2685,10 +2698,7 @@ impl<'a> Builder<'a> {
             }
             ast::AssignTarget::Simple(ast::SimpleAssignTarget::Paren(paren)) => {
                 match &*paren.expr {
-                    ast::Expr::Ident(name) => {
-                        self.check_assignable(name)?;
-                        Ok(Place::Local(name.clone()))
-                    }
+                    ast::Expr::Ident(name) => Ok(Place::Local(name.clone())),
                     ast::Expr::Member(member) => self.member_place(member),
                     _ => Err(self.error(node, "unsupported assignment target")),
                 }
@@ -3367,7 +3377,18 @@ impl<'a> Builder<'a> {
     /// Writes `value` (the last live value) to `place`; the result is `value`.
     fn assign(&mut self, place: &Place, value: ExprValue) -> ExprValue {
         match place {
-            Place::Local(name) => self.store(name.sym.as_str(), value, false),
+            // Assigning a name nothing declares, or a `const`, throws when it runs.
+            Place::Local(name) => match self.binding(name.sym.as_str()) {
+                None => {
+                    self.fail_at_runtime("notDefined", &name.sym);
+                    value
+                }
+                Some(binding) if !binding.mutable => {
+                    self.fail_at_runtime("assignConst", &name.sym);
+                    value
+                }
+                Some(_) => self.store(name.sym.as_str(), value, false),
+            },
             Place::Prop(object, name) => {
                 self.emit(Op::SetProp(*object, name.clone(), value.reg));
                 value
@@ -3445,16 +3466,6 @@ impl<'a> Builder<'a> {
         Ok(object)
     }
 
-    fn check_assignable(&self, name: &ast::Ident) -> Result<()> {
-        let Some(binding) = self.binding(name.sym.as_str()) else {
-            return Err(self.error(name, "assignment to unknown binding"));
-        };
-        if !binding.mutable {
-            return Err(self.error(name, "assignment to const is unsupported"));
-        }
-        Ok(())
-    }
-
     fn expr(&mut self, expression: &ast::Expr) -> Result<ExprValue> {
         let outer = self.loc;
         if let Some(loc) = self.context.source.locate(expression.span()) {
@@ -3480,6 +3491,13 @@ impl<'a> Builder<'a> {
             ast::Expr::TsNonNull(value) => return self.expr(&value.expr),
             ast::Expr::Unary(unary) if unary.op == ast::UnaryOp::Delete => {
                 return self.delete(unary);
+            }
+            // `typeof x` for a name nothing declares is "undefined", not an error.
+            ast::Expr::Unary(unary)
+                if unary.op == ast::UnaryOp::TypeOf
+                    && matches!(unary.arg.unwrap_parens(), ast::Expr::Ident(name) if self.undeclared(&name.sym)) =>
+            {
+                (Op::ConstString("undefined".encode_utf16().collect()), Type::String)
             }
             ast::Expr::Unary(unary) => {
                 let value = self.expr(&unary.arg)?;
