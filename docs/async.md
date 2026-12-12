@@ -1,0 +1,98 @@
+# Async: generators, promises, async functions, the event loop (plan)
+
+Planned 2026-12-12. JavaScript's behavior comes from Node 26 exactly: the order of
+microtasks, the number of ticks an `await` takes, `process.nextTick` before promise jobs,
+the event loop's phases. What other runtimes give is how it is built, never what it does.
+
+## What we take from whom
+
+| From | Idea | Where it goes in Vela |
+|---|---|---|
+| Node / V8 | The semantics: job queues, `nextTick`, loop phases, unhandled rejections; `await` on a native promise in one tick (V8 7.2); zero-cost async stack traces (`at async f`), rebuilt from the chain of suspended frames | the runtime and its tests |
+| JSC | Promise and the async-function driver self-hosted in JavaScript, with the job queue and suspension native; generators and async functions as one suspension mechanism | the TypeScript prelude |
+| Swift | Continuations as the bridge from callbacks (`withCheckedContinuation`); a per-task allocator; cancellation and task-locals as embedding API ideas | the host API (`Resolver`) |
+| Go | A stack per task, swapped on suspension; timers in a 4-ary heap; the poller built into the scheduler (Node's poll phase, with kqueue/epoll later); a pool of worker threads for blocking work that posts completions back; a watchdog thread for interrupts | the event loop and the embedding API |
+
+## The core: a stack per task (Go)
+
+Chosen 2026-12-12: each generator and each async call that suspends gets its own register
+stack, as a goroutine has its own stack. Suspending and resuming swap stacks: the
+`Vm`'s `regs`, `frames` and `handlers` are exchanged with the task's (`mem::swap`, a
+few pointer moves), so nothing is copied however large the frame or however many
+`await`s run.
+
+- **Lazily, once.** An async function starts on its caller's stack. At its first
+  suspension its frame moves to a new task stack (one copy); every later suspension is a
+  swap. A call that never suspends costs no stack at all. A generator moves at its first
+  `next()`.
+- **Pooled.** Task stacks come from a free list and go back when the task ends; they
+  start small and grow as `vm.regs` does (doubling), like Go's copying stacks.
+- **Inside a task**, the function's callees run on the task's stack as usual; a `try`
+  around an `await` is just a handler on that stack, so it needs no saving.
+- **Roots.** Suspended task stacks are heap records the collector traces (their
+  registers up to the saved top).
+- **Interpreters.** Suspend and resume run in the `match` loop; the threaded handlers
+  reload their register pointer after any instruction that may switch stacks (as after a
+  host call). One frame layout for every tier: typed and generic copies resume alike.
+- `Suspend`/`Resume` instructions: suspend records the pc and the result slot, swaps
+  back to the stack that resumed the task, and hands that stack the yielded value or the
+  promise; resume swaps the task in and delivers the sent value (or throws it at the
+  suspension point).
+
+## Promises and the job queue
+
+- `Promise` in the prelude (TypeScript), spec steps as written: `then`, `catch`,
+  `finally`, `resolve`, `reject`, `all`, `allSettled`, `any`, `race`,
+  `withResolvers`, `try`; thenables through NewPromiseResolveThenableJob (the extra ticks
+  are observable and must match).
+- The job queues are native, in the `Vm`: `nextTick` first, then promise jobs, drained
+  after the main module and after every macrotask, as Node does.
+- `await v` is the spec's Await: PromiseResolve then PerformPromiseThen with native
+  reactions that resume the frame, with no closures allocated.
+- Unhandled rejections: Node's default (`throw` mode): the process ends with exit code
+  1; the report is Vela's diagnostic (better text allowed), the code the same.
+
+## Async functions
+
+Async functions, arrows and methods (which also fills the current gap); `return` of a
+promise resolves through it (the extra ticks again); `await` in typed code; `for await`
+and async generators after generators and promises are in.
+
+## The event loop
+
+Node's phases: timers, pending callbacks, poll, check (`setImmediate`), close
+callbacks, with `nextTick` and microtasks drained between callbacks. Timers in a 4-ary
+heap (Go). `setTimeout` / `setInterval` give Node's `Timeout` objects (`ref`, `unref`,
+`hasRef`, `refresh`, `[Symbol.toPrimitive]`). Node leaves `setTimeout(f, 0)` against
+`setImmediate` in the main module to chance; Vela picks one order and says so.
+
+Embedding:
+- `Rt::run` runs the module and the loop until nothing is left (as `node file.js`);
+  `Rt::run_until_idle` and `Rt::poll` for hosts that own their loop.
+- A host function can return a promise and settle it later through a `Resolver`, which
+  is `Send`: a resolution from another thread is posted to the loop's queue (Swift's
+  continuation; libuv's `uv_async`). No `Arc`/`RefCell` on the VM's paths: the queue
+  between threads is crossed only at the loop.
+- Blocking host work runs on a small thread pool (libuv's, Go's worker threads) and
+  posts back. Rust `Future`s can be driven by the loop with a waker that posts to the
+  same queue, without tying Vela to an async runtime.
+- `Rt::interrupt` from another thread stops a run at the next safe point (Go's sysmon,
+  V8's TerminateExecution).
+
+The same queue and pool later carry Node-API's `napi_async_work` and thread-safe
+functions (docs/napi.md) and Node's I/O.
+
+## Order of work
+
+1. Generators: task stacks, generator objects and their protocol (`next`,
+   `return`, `throw`), `yield*`, iteration over them.
+2. Promises and the job queues, `queueMicrotask`, `process.nextTick`; unhandled
+   rejections.
+3. Async functions, arrows, methods; `await` with Node's tick counts.
+4. The event loop: timers, `setImmediate`, the embedding API (`Resolver`, pool,
+   interrupt).
+5. Async generators, `for await`, `Symbol.asyncIterator`.
+6. Top-level `await`: async module evaluation, as the spec's cyclic module records do.
+7. Async stack traces (`at async f`), and the debugger's view of suspended frames.
+
+Each step's tests compare ordering logs with Node 26.
