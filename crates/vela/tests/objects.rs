@@ -252,3 +252,13 @@ fn integer_keys_come_first() {
         "2,10,b,a,-1,01,1.5,4294967295 | two,ten,1,2,neg,lead,frac,max | 2,10,b,a,-1,01,1.5,4294967295 | 2,10,b,a,-1,01,1.5,4294967295 | 2,10,b,a,-1,01,1.5,4294967295 | 2,10,b,a,-1,01,1.5,4294967295 | 0,5,6,Red,Green,Blue | 1=1,3=3,z=0 | 0,7,x",
     );
 }
+
+/// `for...in` visits inherited enumerable keys too, each name once, the closest object's
+/// own property (enumerable or not) hiding the same name further up.
+#[test]
+fn for_in_walks_the_prototype_chain() {
+    agree(
+        "class Base { constructor() { this.own = 1; } method() {} } function run() { const out = []; const proto = { inherited: 1, shadowed: 2, 5: \"five\" }; const o = Object.create(proto); o.mine = 3; o.shadowed = 4; o[1] = \"one\"; const k1 = []; for (const k in o) { k1.push(k); } out.push(k1.join()); const hidden = Object.create(proto); Object.defineProperty(hidden, \"inherited\", { value: 0, enumerable: false }); const k2 = []; for (const k in hidden) { k2.push(k); } out.push(k2.join()); const k3 = []; for (const k in new Base()) { k3.push(k); } out.push(k3.join()); const k4 = []; for (const k in [7, 8]) { k4.push(k); } out.push(k4.join()); const deep = Object.create(Object.create({ a: 1 }, { b: { value: 2, enumerable: true } })); deep.c = 3; const k5 = []; for (const k in deep) { k5.push(k); } out.push(k5.join(), Object.keys(deep).join()); return out.join(\" | \"); }",
+        "1,mine,shadowed,5,inherited | 5,shadowed | own | 0,1 | c,b,a | c",
+    );
+}

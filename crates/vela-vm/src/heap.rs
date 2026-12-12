@@ -17,7 +17,7 @@ use crate::value::{
     INCLUDES, INDEX_OF, JOIN, LENGTH, OBJECT_STRING, POP, PROTOTYPE, PUSH, Pool, S, SLICE, V, Val,
     coercion, strict_eq, to_number, units,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// What a structure costs, roughly, counted against the heap limit.
 const SHAPE_BYTES: usize = 96;
@@ -1941,6 +1941,32 @@ impl Heap {
                 ));
             }
             _ => {}
+        }
+        Ok(keys)
+    }
+
+    /// What `for (k in value)` visits: own enumerable keys, then each prototype's, in
+    /// key order, without a name an object closer to `value` has (enumerable or not).
+    pub(crate) fn for_in_keys(&mut self, pool: Pool<'_>, value: Val) -> Result<Vec<Val>, RunError> {
+        if matches!(value.unpack(), V::Undefined | V::Null) {
+            return Ok(Vec::new());
+        }
+        let mut keys = self.own_names(pool, value, false)?;
+        let mut seen: HashSet<Vec<u16>> = HashSet::new();
+        for name in self.own_names(pool, value, true)? {
+            seen.insert(self.to_units(pool, name)?);
+        }
+        let mut proto = self.prototype_of(pool, value)?;
+        while matches!(proto.unpack(), V::Object(_)) {
+            for name in self.own_names(pool, proto, false)? {
+                if !seen.contains(&self.to_units(pool, name)?) {
+                    keys.push(name);
+                }
+            }
+            for name in self.own_names(pool, proto, true)? {
+                seen.insert(self.to_units(pool, name)?);
+            }
+            proto = self.prototype_of(pool, proto)?;
         }
         Ok(keys)
     }

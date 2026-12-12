@@ -354,12 +354,9 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
             heap.delete(pool, arg(0), arg(1))?;
             Ok(Val::bool(true))
         }
-        // `for...in`: like `Object.keys`, but nothing for `null` and `undefined`.
+        // `for...in`: own and inherited enumerable keys; nothing for `null` and `undefined`.
         "forInKeys" => {
-            let keys = match arg(0).unpack() {
-                V::Undefined | V::Null => Vec::new(),
-                _ => heap.own_keys(pool, arg(0))?,
-            };
+            let keys = heap.for_in_keys(pool, arg(0))?;
             heap.new_array(keys.into_iter())
         }
         _ => Err(RunError::InvalidOperation("unknown native")),
