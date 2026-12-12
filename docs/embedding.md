@@ -137,8 +137,8 @@ declare module "app" {
 **`#[vela::function]`** on a free function registers it, through `vela::functions![..]`,
 under its name camelCased (`#[vela::function(name = "...")]` sets it), declared with its
 parameters' names and its doc comment; errors name the parameter (`The "secondPrice"
-argument must be ...`). A `&mut Cx` parameter is the context, a last `Resolver<R>` makes
-it async. Next to the function it makes a hidden module of the same name, which holds the
+argument must be ...`). A `&mut Cx` parameter is the context; an `async fn`, or a last
+`Resolver<R>`, makes it async. Next to the function it makes a hidden module of the same name, which holds the
 registration (functions and modules do not share a namespace).
 
 ## Rust values as JavaScript objects: `#[vela::class]`
@@ -219,8 +219,37 @@ next turn.
 
 ## Async host functions
 
-The last argument is a `Resolver<R>`, which settles the promise the caller gets, once:
-now, from another (scoped) thread, or on the worker pool:
+An `async fn`, or a closure that returns a future, gives the caller a promise that its
+output settles (an `Err` rejects it):
+
+```rust
+/// Waits, then doubles.
+#[vela::function]
+async fn slow_double(value: f64, millis: u32) -> f64 {
+    sleep(Duration::from_millis(millis.into())).await;
+    value * 2.0
+}
+
+rt.module("app")
+    .functions(vela::functions![slow_double])?
+    .async_function("fetch", |url: String| async move { download(&url).await })?;
+```
+
+- The loop polls the futures on its own thread, in the poll phase, so a future need not be
+  `Send` (it can hold an `Rc`), and its output converts there.
+- A future's waker can be woken from any thread: it sends the future's slot through the
+  loop's channel and unparks the loop. Wakers are the one `Arc` in the runtime (the
+  standard library's `Wake` needs one); they live in vela-host, never in the VM.
+- Any runtime-agnostic future works: channels, timers that wake from a thread, other host
+  state. A future that needs a particular runtime's reactor (tokio's I/O, say) needs that
+  runtime running. Hand such work to it, or use `spawn_blocking` below.
+- A closure taking `&mut Cx` first can read its arguments before returning the future,
+  which cannot hold handles.
+- A new run drops the futures the last one left pending.
+
+The other kind of async host function takes a `Resolver<R>` as its last argument. It
+settles the promise the caller gets, once: now, from another (scoped) thread, or on the
+worker pool:
 
 ```rust
 rt.module("fs").async_function("read", |path: String, resolver: Resolver<String>| {
@@ -233,9 +262,9 @@ rejects the promise. The value converts on the loop's thread, so `R` only needs 
 
 ## Rules
 
-- Nothing locks and nothing is reference-counted between threads: resolvers borrow the
-  runtime (`'rt`), completions go through a channel drained only with `try_recv`, and the
-  loop parks.
+- Nothing locks, and nothing is reference-counted between threads except futures' wakers.
+  Resolvers borrow the runtime (`'rt`), completions go through a channel drained only
+  with `try_recv`, and the loop parks.
 - A host function cannot call JavaScript synchronously while JavaScript is calling it;
   keep the function (`Persistent`) and call it from the loop with `run.call`.
 - Host imports are called directly (`add(1, 2)`); one used as a value (`const f = add`)

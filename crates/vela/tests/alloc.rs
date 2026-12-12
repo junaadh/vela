@@ -42,21 +42,18 @@ fn allocations(f: impl FnOnce()) -> usize {
     COUNT.with(|count| count.replace(None)).unwrap()
 }
 
-fn program(source: &str) -> Program {
-    let ir = vela_front::compile_source(
-        Path::new("alloc.ts"),
-        source,
-        Options {
-            use_type_evidence: true,
-        },
-    )
-    .unwrap();
-    Program::new(ir).unwrap()
+/// Compiled by `rt`, which knows its host modules (`host` has no async functions, so
+/// importing it needs no prelude).
+fn program(rt: &Rt, source: &str) -> Program {
+    rt.load_source(Path::new("alloc.ts"), source).unwrap()
 }
 
 #[test]
 fn steady_state_execution_does_not_allocate() {
     let mut rt = Rt::new();
+    rt.set_options(Options {
+        use_type_evidence: true,
+    });
     rt.module("host")
         .function("len", |s: &str| s.len() as f64)
         .unwrap();
@@ -94,7 +91,7 @@ fn steady_state_execution_does_not_allocate() {
         ),
     ];
     for (name, source, expected, budget) in cases {
-        let program = program(source);
+        let program = program(&rt, source);
         let entry = vela_front::ENTRY;
         assert_eq!(rt.call(&program, entry, &[]).unwrap(), expected, "{name}");
         let mut result = None;

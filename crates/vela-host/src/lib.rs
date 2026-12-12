@@ -17,6 +17,10 @@ use std::thread::Thread;
 pub use vela_vm::api::ErrorKind;
 pub use vela_vm::{Array, Cx, Function, JsString, JsValue, Kind, Object, Root, Throw, Unhosted, Value};
 use std::any::Any;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::task::{Context, Wake, Waker};
 use vela_vm::{Host, with_utf8};
 
 /// Named TypeScript declarations a module's types need (interfaces, from `#[derive(Js)]`),
@@ -828,6 +832,8 @@ pub enum Completion {
     Settle(Slot, Settler),
     /// Run a task on the worker pool, then settle the promise in `slot` with its result.
     Spawn(Slot, Task),
+    /// Poll the future in this slot of the futures ([Registry::poll_future]).
+    Poll(Slot),
 }
 
 /// A host promise: its slot in the heap's table, in the run that made it.
@@ -858,6 +864,8 @@ pub struct Registry {
     declarations: Declarations,
     shared: Shared,
     receiver: Receiver<Completion>,
+    /// Futures of async host functions.
+    futures: RefCell<Futures>,
     /// Counts runs, so that a completion from an earlier one is told apart.
     run: std::cell::Cell<u32>,
 }
@@ -876,6 +884,7 @@ impl Default for Registry {
                 interrupt: AtomicBool::new(false),
             },
             receiver,
+            futures: RefCell::default(),
             run: std::cell::Cell::new(0),
         }
     }
@@ -885,6 +894,74 @@ impl Default for Registry {
 pub struct RawResolver<'a> {
     shared: &'a Shared,
     slot: Slot,
+    futures: &'a RefCell<Futures>,
+}
+
+impl RawResolver<'_> {
+    /// Settles the promise with what `future` gives, polling it on the loop's thread.
+    pub fn spawn_local(self, future: impl Future<Output = LocalSettler> + 'static) {
+        let mut futures = self.futures.borrow_mut();
+        let index = match futures.free.pop() {
+            Some(index) => index,
+            None => {
+                futures.items.push(None);
+                (futures.items.len() - 1) as u32
+            }
+        };
+        let waker = Waker::from(Arc::new(FutureWaker {
+            future: Slot {
+                run: self.slot.run,
+                index,
+            },
+            sender: self.shared.sender.clone(),
+            thread: self.shared.waker.clone(),
+        }));
+        futures.items[index as usize] = Some(Pending {
+            promise: self.slot,
+            future: Box::pin(future),
+            waker: waker.clone(),
+        });
+        // Its first poll, at the loop's next poll phase.
+        waker.wake();
+    }
+}
+
+/// What settles a host promise on the loop's thread.
+pub type LocalSettler = Box<dyn FnOnce(&mut Cx<'_>) -> Result<JsValue, Throw>>;
+
+/// The futures of async host functions, polled on the loop's thread.
+#[derive(Default)]
+pub struct Futures {
+    items: Vec<Option<Pending>>,
+    free: Vec<u32>,
+}
+
+/// A future and the promise it settles.
+struct Pending {
+    promise: Slot,
+    future: Pin<Box<dyn Future<Output = LocalSettler>>>,
+    waker: Waker,
+}
+
+/// Wakes a future: asks the loop's thread to poll it. The only shared ownership in the
+/// runtime: wakers are `Arc`s by the standard library's design, and can be woken from
+/// any thread.
+struct FutureWaker {
+    /// The future's slot in [Futures], in its run.
+    future: Slot,
+    sender: Sender<Completion>,
+    thread: Thread,
+}
+
+impl Wake for FutureWaker {
+    fn wake(self: Arc<Self>) {
+        self.wake_by_ref();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        let _ = self.sender.send(Completion::Poll(self.future));
+        self.thread.unpark();
+    }
 }
 
 /// Settles the promise an async host function returned, once, with an `R`. `Send`: it
@@ -1024,14 +1101,35 @@ impl Registry {
         self.receiver.try_recv().ok()
     }
 
-    /// Starts a new run: completions for earlier ones are no longer current.
+    /// Starts a new run: completions for earlier ones are no longer current, and their
+    /// futures are dropped.
     pub fn next_run(&self) {
         self.run.set(self.run.get().wrapping_add(1));
+        let futures = std::mem::take(&mut *self.futures.borrow_mut());
+        drop(futures);
+    }
+
+    /// Polls the future in slot `index` of the futures: what settles its promise, and
+    /// which, once it is done.
+    pub fn poll_future(&self, index: u32) -> Option<(Slot, LocalSettler)> {
+        // Taken out while it runs: polling may start other futures.
+        let mut pending = self.futures.borrow_mut().items.get_mut(index as usize)?.take()?;
+        let mut context = Context::from_waker(&pending.waker);
+        match pending.future.as_mut().poll(&mut context) {
+            std::task::Poll::Ready(settle) => {
+                self.futures.borrow_mut().free.push(index);
+                Some((pending.promise, settle))
+            }
+            std::task::Poll::Pending => {
+                self.futures.borrow_mut().items[index as usize] = Some(pending);
+                None
+            }
+        }
     }
 
     /// Whether `completion` is for the current run.
     pub fn is_current(&self, completion: &Completion) -> bool {
-        let (Completion::Settle(slot, _) | Completion::Spawn(slot, _)) = completion;
+        let (Completion::Settle(slot, _) | Completion::Spawn(slot, _) | Completion::Poll(slot)) = completion;
         slot.run == self.run.get()
     }
 
@@ -1048,6 +1146,19 @@ impl Registry {
     /// The names of the registered modules.
     pub fn names(&self) -> Vec<String> {
         self.modules.keys().cloned().collect()
+    }
+
+    /// The modules with async functions.
+    pub fn async_modules(&self) -> std::collections::BTreeSet<String> {
+        self.modules
+            .iter()
+            .filter(|(_, exports)| {
+                exports
+                    .values()
+                    .any(|&id| matches!(self.exports[id as usize].call, Call::Async(_)))
+            })
+            .map(|(name, _)| name.clone())
+            .collect()
     }
 
     /// The modules that are TypeScript source over their host functions, by name: those
@@ -1205,6 +1316,14 @@ pub trait AsyncHostFn<M>: 'static {
 pub struct WithCx;
 /// Marks [HostFn]s that take `&str` first.
 pub struct WithStr;
+/// Marks [AsyncHostFn]s that return a future.
+pub struct FutureFn;
+
+/// What settles a promise with `future`'s output, once it is ready.
+async fn settled<R: IntoJs + 'static>(future: impl Future<Output = R>) -> LocalSettler {
+    let value = future.await;
+    Box::new(move |cx| value.into_js(cx))
+}
 
 fn typed<'a, R>(raw: RawResolver<'a>) -> Resolver<'a, R> {
     Resolver {
@@ -1278,6 +1397,44 @@ macro_rules! host_fns {
             fn call(&self, cx: &mut Cx<'_>, args: &[JsValue], resolver: RawResolver<'_>) -> Result<(), Throw> {
                 $(let $arg = argument::<$arg>(cx, args, $index)?;)*
                 self($($arg,)* typed(resolver));
+                Ok(())
+            }
+            #[allow(unused_variables)]
+            fn signature(declarations: &mut Declarations) -> (Vec<String>, String) {
+                (vec![$($arg::ts_type(declarations)),*], R::ts_type(declarations))
+            }
+        }
+
+        impl<F, Fut, R, $($arg),*> AsyncHostFn<(FutureFn, fn($($arg,)*) -> Fut)> for F
+        where
+            F: Fn($($arg),*) -> Fut + 'static,
+            Fut: Future<Output = R> + 'static,
+            R: IntoJs + 'static,
+            $($arg: FromJs,)*
+        {
+            #[allow(unused_variables, non_snake_case)]
+            fn call(&self, cx: &mut Cx<'_>, args: &[JsValue], resolver: RawResolver<'_>) -> Result<(), Throw> {
+                $(let $arg = argument::<$arg>(cx, args, $index)?;)*
+                resolver.spawn_local(settled(self($($arg),*)));
+                Ok(())
+            }
+            #[allow(unused_variables)]
+            fn signature(declarations: &mut Declarations) -> (Vec<String>, String) {
+                (vec![$($arg::ts_type(declarations)),*], R::ts_type(declarations))
+            }
+        }
+
+        impl<F, Fut, R, $($arg),*> AsyncHostFn<(FutureFn, WithCx, fn($($arg,)*) -> Fut)> for F
+        where
+            F: Fn(&mut Cx<'_>, $($arg),*) -> Fut + 'static,
+            Fut: Future<Output = R> + 'static,
+            R: IntoJs + 'static,
+            $($arg: FromJs,)*
+        {
+            #[allow(unused_variables, non_snake_case)]
+            fn call(&self, cx: &mut Cx<'_>, args: &[JsValue], resolver: RawResolver<'_>) -> Result<(), Throw> {
+                $(let $arg = argument::<$arg>(cx, args, $index)?;)*
+                resolver.spawn_local(settled(self(cx, $($arg),*)));
                 Ok(())
             }
             #[allow(unused_variables)]
@@ -1671,6 +1828,7 @@ impl Host for Registry {
                         run: self.run.get(),
                         index: slot,
                     },
+                    futures: &self.futures,
                 },
             ),
             Call::Sync(_) => Err(Throw::error("not an async export")),

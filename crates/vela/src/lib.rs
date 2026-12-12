@@ -128,6 +128,7 @@ impl Rt {
         LoaderConfig {
             hosts: Some(self.host.names()),
             host_sources: self.host.sources(),
+            async_hosts: Some(self.host.async_modules()),
             ..self.loader.clone()
         }
     }

@@ -861,7 +861,9 @@ impl Compiler {
             let dependency = if specifier == commonjs::RUNTIME_SPECIFIER {
                 Dependency::Module(self.commonjs_runtime()?)
             } else if self.units[index].host.as_ref() == Some(&specifier) {
-                self.units[index].source.wants_prelude = true;
+                if self.host_is_async(&specifier) {
+                    self.units[index].source.wants_prelude = true;
+                }
                 Dependency::Host(specifier.clone())
             } else if self.loader.host_sources.contains_key(&specifier) {
                 Dependency::Module(self.host_source(&specifier)?)
@@ -880,6 +882,9 @@ impl Compiler {
                     }
                 }
             } else if packages::is_builtin(&specifier) || self.units[index].base.is_none() {
+                if self.host_is_async(&specifier) {
+                    self.units[index].source.wants_prelude = true;
+                }
                 Dependency::Host(specifier.clone())
             } else {
                 self.package(index, &specifier, span)?
@@ -887,6 +892,12 @@ impl Compiler {
             self.units[index].resolved.insert(specifier, dependency);
         }
         Ok(index)
+    }
+
+    /// Whether host module `name` may have async functions, which settle the prelude's
+    /// promises: an importer needs the prelude.
+    fn host_is_async(&self, name: &str) -> bool {
+        self.loader.async_hosts.as_ref().is_none_or(|hosts| hosts.contains(name))
     }
 
     /// The unit of host module `name`, compiled from the source the host gave for it.
@@ -929,8 +940,9 @@ impl Compiler {
                 Err(error)
             }
             Ok(None) => {
-                // A host's async functions settle the prelude's promises.
-                self.units[index].source.wants_prelude = true;
+                if self.host_is_async(specifier) {
+                    self.units[index].source.wants_prelude = true;
+                }
                 Ok(Dependency::Host(specifier.to_string()))
             }
             Err(problem) if lazy => Ok(Dependency::Failed {

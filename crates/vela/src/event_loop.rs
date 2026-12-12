@@ -253,6 +253,12 @@ impl<'rt> Run<'rt> {
                     task,
                     resolver: host.resolver(slot),
                 }),
+                Completion::Poll(future) => {
+                    if let Some((slot, settle)) = host.poll_future(future.index) {
+                        self.rt.vm()?.settle_with(self.program, slot.index, settle)?;
+                        settled = true;
+                    }
+                }
             }
         }
         Ok(settled)

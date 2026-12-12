@@ -73,7 +73,7 @@ pub fn function(args: TokenStream, item: TokenStream) -> TokenStream {
     let ident = &function.sig.ident;
     let name = options.rename.unwrap_or_else(|| camel(&ident.to_string()));
     let mut names = Vec::new();
-    let mut asynchronous = false;
+    let mut asynchronous = function.sig.asyncness.is_some();
     for input in &function.sig.inputs {
         let syn::FnArg::Typed(typed) = input else {
             return syn::Error::new_spanned(
