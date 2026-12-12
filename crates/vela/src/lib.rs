@@ -111,7 +111,7 @@ impl Rt {
 
     pub fn compile_file(&self, path: impl AsRef<Path>) -> Result<vela_ir::Module, Error> {
         let path = path.as_ref();
-        let compiled = vela_front::compile(path, None, self.options, &self.lints, &self.target)
+        let compiled = vela_front::compile(path, None, self.options, &self.lints, &self.target, Some(&self.host.names()))
             .map_err(|error| error as Error)?;
         self.checked(path, compiled)
     }
@@ -135,7 +135,7 @@ impl Rt {
         self.sources
             .borrow_mut()
             .insert(path.as_ref().display().to_string(), source.to_string());
-        let compiled = vela_front::compile(path.as_ref(), Some(source), self.options, &self.lints, &self.target)
+        let compiled = vela_front::compile(path.as_ref(), Some(source), self.options, &self.lints, &self.target, Some(&self.host.names()))
             .map_err(|error| error as Error)?;
         let module = self.checked(path.as_ref(), compiled)?;
         self.run_ir(module, vela_front::ENTRY)

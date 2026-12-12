@@ -10,6 +10,7 @@ use swc_ecma_ast as ast;
 use swc_ecma_parser::{Syntax, parse_file_as_module};
 
 mod commonjs;
+mod packages;
 mod desugar;
 mod modules;
 pub mod lint;
@@ -357,6 +358,12 @@ enum Dependency {
     Types(PathBuf),
     /// Nothing: a `require` that throws when it runs.
     Missing,
+    /// A `require` that throws Node's resolution error when it runs.
+    Failed {
+        code: &'static str,
+        message: String,
+        type_error: bool,
+    },
 }
 
 /// `module.exports` as a CommonJS module's export (Node 23 on).
@@ -442,6 +449,9 @@ struct Compiler {
     entry: Option<usize>,
     /// The CommonJS loader's module, once a CommonJS module needs it.
     commonjs_runtime: Option<usize>,
+    /// The host modules registered, when known: an `import` of another bare name no
+    /// package has is `ERR_MODULE_NOT_FOUND`.
+    hosts: Option<Vec<String>>,
     options: Options,
     /// The prelude's globals, once a module needed it.
     prelude_globals: Option<Globals>,
@@ -659,6 +669,7 @@ pub fn compile(
     options: Options,
     lints: &LintConfig,
     target: &TargetConfig,
+    hosts: Option<&[String]>,
 ) -> Result<Compiled> {
     let dir = match path.parent() {
         Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
@@ -675,6 +686,7 @@ pub fn compile(
         options,
         target,
         lint_settings: Some(lints.clone()),
+        hosts: hosts.map(<[String]>::to_vec),
         ..Default::default()
     };
     match content {
@@ -719,12 +731,12 @@ fn unless_denied(compiled: Compiled) -> Result<Module> {
 /// Compiles `content` as the file at `path`. Lints that are denied fail it; warnings
 /// are dropped: use [`compile`] to see them.
 pub fn compile_source(path: &Path, content: &str, options: Options) -> Result<Module> {
-    unless_denied(compile(path, Some(content), options, &LintConfig::new(), &TargetConfig::new())?)
+    unless_denied(compile(path, Some(content), options, &LintConfig::new(), &TargetConfig::new(), None)?)
 }
 
 /// Compiles the file at `path`, as [`compile_source`] does.
 pub fn compile_file(path: &Path, options: Options) -> Result<Module> {
-    unless_denied(compile(path, None, options, &LintConfig::new(), &TargetConfig::new())?)
+    unless_denied(compile(path, None, options, &LintConfig::new(), &TargetConfig::new(), None)?)
 }
 
 impl Compiler {
@@ -785,16 +797,7 @@ impl Compiler {
                     return Err(unit.source.error(Some(span), "relative imports require compile_file"));
                 };
                 match modules::resolve(&base, &specifier) {
-                    // Node imports JSON only with `with { type: "json" }`.
-                    Some(modules::Found::Code(path))
-                        if !unit.lazy.contains(&specifier) && path.extension().is_some_and(|extension| extension == "json") =>
-                    {
-                        return Err(unit.source.error(
-                            Some(span),
-                            format!("'{specifier}' is JSON: importing it needs `with {{ type: \"json\" }}`, which Vela does not support yet (`require` loads it)"),
-                        ));
-                    }
-                    Some(modules::Found::Code(path)) => Dependency::Module(self.load(&path)?),
+                    Some(modules::Found::Code(path)) => self.load_found(index, &specifier, span, &path)?,
                     Some(modules::Found::Types(path)) => Dependency::Types(path),
                     // `require` of what is not there: `MODULE_NOT_FOUND` when it runs.
                     None if unit.lazy.contains(&specifier) => Dependency::Missing,
@@ -802,12 +805,68 @@ impl Compiler {
                         return Err(unit.source.error(Some(span), format!("cannot find module '{specifier}'")));
                     }
                 }
-            } else {
+            } else if packages::is_builtin(&specifier) || self.units[index].base.is_none() {
                 Dependency::Host(specifier.clone())
+            } else {
+                self.package(index, &specifier, span)?
             };
             self.units[index].resolved.insert(specifier, dependency);
         }
         Ok(index)
+    }
+
+    /// Bare `specifier` in unit `index`: a package in `node_modules` (or `#name`), as
+    /// Node resolves it for `import` or, when the unit only `require`s it, `require`.
+    /// A name no package has is a host module, for `import`; for `require`,
+    /// `MODULE_NOT_FOUND` when it runs.
+    fn package(&mut self, index: usize, specifier: &str, span: Span) -> Result<Dependency> {
+        let unit = &self.units[index];
+        let lazy = unit.lazy.contains(specifier);
+        let mode = if lazy { packages::Mode::Require } else { packages::Mode::Import };
+        let base = unit.base.clone().unwrap_or_default();
+        let parent = unit.path.clone().unwrap_or_default();
+        let conditions = packages::conditions(mode, self.target.require_module());
+        match packages::resolve(specifier, &base, mode, &conditions) {
+            Ok(Some(path)) => self.load_found(index, specifier, span, &path),
+            Ok(None) if lazy => Ok(Dependency::Missing),
+            Ok(None) if self.hosts.as_ref().is_some_and(|hosts| !hosts.iter().any(|host| host == specifier)) => {
+                Err(unit.source.error(
+                    Some(span),
+                    format!("Cannot find package '{specifier}' imported from {} [ERR_MODULE_NOT_FOUND]", parent.display()),
+                ))
+            }
+            Ok(None) => Ok(Dependency::Host(specifier.to_string())),
+            Err(problem) if lazy => Ok(Dependency::Failed {
+                code: problem.code,
+                message: problem.text(mode, &parent),
+                type_error: problem.type_error,
+            }),
+            Err(problem) => Err(unit
+                .source
+                .error(Some(span), format!("{} [{}]", problem.text(mode, &parent), problem.code))),
+        }
+    }
+
+    /// A file a specifier in unit `index` resolved to, loaded.
+    fn load_found(&mut self, index: usize, specifier: &str, span: Span, path: &Path) -> Result<Dependency> {
+        let unit = &self.units[index];
+        let lazy = unit.lazy.contains(specifier);
+        match path.extension().and_then(|extension| extension.to_str()) {
+            // Node imports JSON only with `with { type: "json" }`.
+            Some("json") if !lazy => Err(unit.source.error(
+                Some(span),
+                format!("'{specifier}' is JSON: importing it needs `with {{ type: \"json\" }}`, which Vela does not support yet (`require` loads it)"),
+            )),
+            Some("node") if lazy => Ok(Dependency::Failed {
+                code: "ERR_DLOPEN_FAILED",
+                message: format!("Vela cannot load native addons: {}", path.display()),
+                type_error: false,
+            }),
+            Some("node") => Err(unit
+                .source
+                .error(Some(span), format!("'{specifier}' is a native addon ({}), which Vela cannot load", path.display()))),
+            _ => Ok(Dependency::Module(self.load(path)?)),
+        }
     }
 
     /// The prelude's globals, compiled the first time a module wants them.
@@ -1066,6 +1125,7 @@ impl Compiler {
             ("%cjs_rt_load_module", "loadModule"),
             ("%cjs_rt_not_found", "notFound"),
             ("%cjs_rt_module_error", "requireModuleError"),
+            ("%cjs_rt_failed", "failed"),
             ("%cjs_rt_value", "value"),
         ] {
             unit.imports.insert(
@@ -1219,6 +1279,14 @@ impl Compiler {
                     (value, dependency_file)
                 }
                 Some(Dependency::Missing) => continue,
+                Some(Dependency::Failed { code, message, type_error }) => {
+                    let thrown = format!(
+                        "$$vela_cjs_rt_failed({}, {}, {type_error})",
+                        modules::quote(code),
+                        modules::quote(message)
+                    );
+                    (thrown.clone(), thrown)
+                }
                 _ => (
                     format!(
                         "(() => {{ throw new Error({}); }})()",
@@ -1377,6 +1445,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 _ => Err(error("host imports require named functions".into())),
             },
             Some(Dependency::Missing) => Err(error(format!("cannot find module '{}'", import.specifier))),
+            Some(Dependency::Failed { code, message, .. }) => Err(error(format!("{message} [{code}]"))),
             Some(Dependency::Types(path)) => Err(error(format!(
                 "'{}' has only type declarations ({}): nothing to import at run time",
                 import.specifier,

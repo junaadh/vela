@@ -1,0 +1,795 @@
+//! Bare specifiers as Node resolves them: packages in `node_modules` (and a package's
+//! own name), their `package.json` `exports` and `main`, and `imports` (`#name`).
+//! `import` and `require` differ: `import` takes the file `exports` or a subpath
+//! names exactly, `require` also tries `.js`, `.json`, `.node` and `index` files.
+//! Errors carry Node's codes and messages.
+
+use std::path::{Path, PathBuf};
+use swc_ecma_ast as ast;
+
+use crate::modules;
+
+/// How the specifier is loaded.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Mode {
+    Import,
+    Require,
+}
+
+/// A resolution error as Node throws it. Node names the importing file inside the
+/// message: it goes between `message` and `suffix`.
+#[derive(Clone, Debug)]
+pub(crate) struct Problem {
+    pub code: &'static str,
+    pub message: String,
+    pub suffix: String,
+    /// Thrown as a `TypeError` (else an `Error`).
+    pub type_error: bool,
+    /// Whether `require` names the importing file too (`import` always does).
+    pub require_names_parent: bool,
+}
+
+impl Problem {
+    fn new(code: &'static str, message: String) -> Problem {
+        Problem {
+            code,
+            message,
+            suffix: String::new(),
+            type_error: false,
+            require_names_parent: false,
+        }
+    }
+
+    /// The message, as `import` (`Mode::Import`) or `require` throws it from `parent`.
+    pub(crate) fn text(&self, mode: Mode, parent: &Path) -> String {
+        if mode == Mode::Import || self.require_names_parent {
+            format!(
+                "{} imported from {}{}",
+                self.message,
+                parent.display(),
+                self.suffix
+            )
+        } else {
+            format!("{}{}", self.message, self.suffix)
+        }
+    }
+}
+
+/// Node's built-in modules: these names never resolve to a package.
+const BUILTINS: &[&str] = &[
+    "_http_agent",
+    "_http_client",
+    "_http_common",
+    "_http_incoming",
+    "_http_outgoing",
+    "_http_server",
+    "_tls_common",
+    "_tls_wrap",
+    "assert",
+    "assert/strict",
+    "async_hooks",
+    "buffer",
+    "child_process",
+    "cluster",
+    "console",
+    "constants",
+    "crypto",
+    "dgram",
+    "diagnostics_channel",
+    "dns",
+    "dns/promises",
+    "domain",
+    "events",
+    "fs",
+    "fs/promises",
+    "http",
+    "http2",
+    "https",
+    "inspector",
+    "inspector/promises",
+    "module",
+    "net",
+    "os",
+    "path",
+    "path/posix",
+    "path/win32",
+    "perf_hooks",
+    "process",
+    "punycode",
+    "querystring",
+    "readline",
+    "readline/promises",
+    "repl",
+    "stream",
+    "stream/consumers",
+    "stream/promises",
+    "stream/web",
+    "string_decoder",
+    "sys",
+    "timers",
+    "timers/promises",
+    "tls",
+    "trace_events",
+    "tty",
+    "url",
+    "util",
+    "util/types",
+    "v8",
+    "vm",
+    "wasi",
+    "worker_threads",
+    "zlib",
+];
+
+/// `fs`, `node:fs`, `node:test`: a Node built-in, which a package cannot shadow.
+pub(crate) fn is_builtin(specifier: &str) -> bool {
+    specifier.starts_with("node:") || BUILTINS.contains(&specifier)
+}
+
+/// The conditions `exports` and `imports` match, as Node sets them by default.
+pub(crate) fn conditions(mode: Mode, module_sync: bool) -> Vec<&'static str> {
+    let mut conditions = vec![
+        "node",
+        match mode {
+            Mode::Import => "import",
+            Mode::Require => "require",
+        },
+        "node-addons",
+    ];
+    if module_sync {
+        conditions.push("module-sync");
+    }
+    conditions
+}
+
+/// The file bare (or `#`) `specifier` names from a module in `dir`, its symbolic links
+/// resolved; `None` when no package by that name is installed.
+pub(crate) fn resolve(
+    specifier: &str,
+    dir: &Path,
+    mode: Mode,
+    conditions: &[&str],
+) -> Result<Option<PathBuf>, Problem> {
+    let resolver = Resolver { mode, conditions };
+    let found = if specifier.starts_with('#') {
+        resolver.imports(specifier, dir).map(Some)?
+    } else {
+        resolver.package(specifier, dir)?
+    };
+    Ok(found.map(|path| std::fs::canonicalize(&path).unwrap_or(path)))
+}
+
+/// A `package.json` value.
+#[derive(Clone, Debug)]
+enum Json {
+    Null,
+    Bool,
+    Num(f64),
+    Str(String),
+    Arr(Vec<Json>),
+    Obj(Vec<(String, Json)>),
+}
+
+impl Json {
+    fn from_expr(expr: &ast::Expr) -> Option<Json> {
+        Some(match expr {
+            ast::Expr::Paren(inner) => return Json::from_expr(&inner.expr),
+            ast::Expr::Lit(ast::Lit::Null(_)) => Json::Null,
+            ast::Expr::Lit(ast::Lit::Bool(_)) => Json::Bool,
+            ast::Expr::Lit(ast::Lit::Num(n)) => Json::Num(n.value),
+            ast::Expr::Unary(unary) if unary.op == ast::UnaryOp::Minus => {
+                match Json::from_expr(&unary.arg)? {
+                    Json::Num(n) => Json::Num(-n),
+                    _ => return None,
+                }
+            }
+            ast::Expr::Lit(ast::Lit::Str(text)) => {
+                Json::Str(text.value.to_string_lossy().into_owned())
+            }
+            ast::Expr::Array(array) => Json::Arr(
+                array
+                    .elems
+                    .iter()
+                    .map(|item| Json::from_expr(&item.as_ref()?.expr))
+                    .collect::<Option<_>>()?,
+            ),
+            ast::Expr::Object(object) => {
+                let mut pairs: Vec<(String, Json)> = Vec::new();
+                for prop in &object.props {
+                    let ast::PropOrSpread::Prop(prop) = prop else {
+                        return None;
+                    };
+                    let ast::Prop::KeyValue(pair) = &**prop else {
+                        return None;
+                    };
+                    let key = match &pair.key {
+                        ast::PropName::Str(key) => key.value.to_string_lossy().into_owned(),
+                        ast::PropName::Computed(computed) => match &*computed.expr {
+                            ast::Expr::Lit(ast::Lit::Str(key)) => {
+                                key.value.to_string_lossy().into_owned()
+                            }
+                            _ => return None,
+                        },
+                        _ => return None,
+                    };
+                    let value = Json::from_expr(&pair.value)?;
+                    // A repeated key keeps its first place and its last value, as
+                    // `JSON.parse` gives it.
+                    match pairs.iter_mut().find(|(name, _)| *name == key) {
+                        Some(slot) => slot.1 = value,
+                        None => pairs.push((key, value)),
+                    }
+                }
+                Json::Obj(pairs)
+            }
+            _ => return None,
+        })
+    }
+
+    fn get(&self, key: &str) -> Option<&Json> {
+        match self {
+            Json::Obj(pairs) => pairs
+                .iter()
+                .find(|(name, _)| name == key)
+                .map(|(_, value)| value),
+            _ => None,
+        }
+    }
+
+    fn string(&self) -> Option<&str> {
+        match self {
+            Json::Str(text) => Some(text),
+            _ => None,
+        }
+    }
+
+    /// `JSON.stringify`, for messages that quote a target.
+    fn stringify(&self) -> String {
+        match self {
+            Json::Null => "null".into(),
+            Json::Bool => "true".into(),
+            Json::Num(n) if n.fract() == 0.0 && n.abs() < 1e21 => format!("{}", *n as i64),
+            Json::Num(n) => n.to_string(),
+            Json::Str(text) => modules::quote(text),
+            Json::Arr(items) => format!(
+                "[{}]",
+                items
+                    .iter()
+                    .map(Json::stringify)
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ),
+            Json::Obj(pairs) => format!(
+                "{{{}}}",
+                pairs
+                    .iter()
+                    .map(|(key, value)| format!("{}:{}", modules::quote(key), value.stringify()))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ),
+        }
+    }
+}
+
+/// A `package.json`: where it is and the fields resolution reads.
+struct Manifest {
+    path: PathBuf,
+    dir: PathBuf,
+    name: Option<String>,
+    main: Option<String>,
+    exports: Option<Json>,
+    imports: Option<Json>,
+}
+
+/// The `package.json` in `dir`, if there is one.
+fn manifest(dir: &Path) -> Result<Option<Manifest>, Problem> {
+    let path = dir.join("package.json");
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return Ok(None);
+    };
+    let json = modules::json_value(&text)
+        .and_then(|expr| Json::from_expr(&expr))
+        .filter(|json| matches!(json, Json::Obj(_)))
+        .ok_or_else(|| {
+            Problem::new(
+                "ERR_INVALID_PACKAGE_CONFIG",
+                format!("Invalid package config {}.", path.display()),
+            )
+        })?;
+    let field = |name: &str| json.get(name).and_then(Json::string).map(str::to_string);
+    let present = |name: &str| {
+        json.get(name)
+            .filter(|value| !matches!(value, Json::Null))
+            .cloned()
+    };
+    Ok(Some(Manifest {
+        name: field("name"),
+        main: field("main"),
+        exports: present("exports"),
+        imports: present("imports"),
+        dir: dir.to_path_buf(),
+        path,
+    }))
+}
+
+/// The `package.json` that governs `dir`: the nearest one, not looking past a
+/// `node_modules` directory.
+fn package_scope(dir: &Path) -> Result<Option<Manifest>, Problem> {
+    for here in dir.ancestors() {
+        if here.file_name().is_some_and(|name| name == "node_modules") {
+            return Ok(None);
+        }
+        if let Some(found) = manifest(here)? {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
+}
+
+/// What a target in `exports` or `imports` gave.
+enum Target {
+    /// No condition matched: the next entry is tried.
+    Unmatched,
+    /// `null`: not exported.
+    Excluded,
+    File(PathBuf),
+}
+
+struct Resolver<'a> {
+    mode: Mode,
+    conditions: &'a [&'a str],
+}
+
+impl Resolver<'_> {
+    /// `name` or `name/sub/path`, `@scope/name` or `@scope/name/sub/path`.
+    fn package(&self, specifier: &str, dir: &Path) -> Result<Option<PathBuf>, Problem> {
+        let Some((name, subpath)) = split_package(specifier) else {
+            return match self.mode {
+                Mode::Require => Ok(None),
+                Mode::Import => {
+                    let mut problem = Problem::new(
+                        "ERR_INVALID_MODULE_SPECIFIER",
+                        format!(
+                            "Invalid module {} is not a valid package name",
+                            modules::quote(specifier)
+                        ),
+                    );
+                    problem.type_error = true;
+                    Err(problem)
+                }
+            };
+        };
+        // A package may import itself by name, through its `exports`.
+        if let Some(scope) = package_scope(dir)?
+            && scope.name.as_deref() == Some(name)
+            && let Some(exports) = &scope.exports
+        {
+            return self
+                .exports(&scope, exports, &subpath)
+                .and_then(|path| self.finish(path))
+                .map(Some);
+        }
+        for here in dir.ancestors() {
+            if here.file_name().is_some_and(|name| name == "node_modules") {
+                continue;
+            }
+            let modules_dir = here.join("node_modules");
+            let package_dir = modules_dir.join(name);
+            if self.mode == Mode::Import && !package_dir.is_dir() {
+                continue;
+            }
+            let found = manifest(&package_dir)?;
+            if let Some(found) = &found
+                && let Some(exports) = &found.exports
+            {
+                return self
+                    .exports(found, exports, &subpath)
+                    .and_then(|path| self.finish(path))
+                    .map(Some);
+            }
+            match self.mode {
+                Mode::Import => {
+                    if subpath == "." {
+                        return legacy_main(&package_dir, found.as_ref()).map(Some);
+                    }
+                    return self.finish(package_dir.join(&subpath[2..])).map(Some);
+                }
+                Mode::Require => {
+                    let target = modules_dir.join(specifier);
+                    if let Some(path) = file_or_directory(&target)? {
+                        return Ok(Some(path));
+                    }
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// A file `exports` or `imports` named must exist; `import` takes no directory.
+    fn finish(&self, path: PathBuf) -> Result<PathBuf, Problem> {
+        if path.is_file() {
+            return Ok(path);
+        }
+        if self.mode == Mode::Import && path.is_dir() {
+            return Err(Problem::new(
+                "ERR_UNSUPPORTED_DIR_IMPORT",
+                format!(
+                    "Directory import '{}' is not supported resolving ES modules",
+                    path.display()
+                ),
+            ));
+        }
+        Err(match self.mode {
+            Mode::Import => Problem::new(
+                "ERR_MODULE_NOT_FOUND",
+                format!("Cannot find module '{}'", path.display()),
+            ),
+            Mode::Require => Problem::new(
+                "MODULE_NOT_FOUND",
+                format!("Cannot find module '{}'", path.display()),
+            ),
+        })
+    }
+
+    /// `subpath` (`.` or `./x`) through a package's `exports`.
+    fn exports(
+        &self,
+        package: &Manifest,
+        exports: &Json,
+        subpath: &str,
+    ) -> Result<PathBuf, Problem> {
+        let sugar = match exports {
+            Json::Str(_) | Json::Arr(_) => true,
+            Json::Obj(pairs) => {
+                let dotted = pairs.iter().filter(|(key, _)| key.starts_with('.')).count();
+                if dotted != 0 && dotted != pairs.len() {
+                    return Err(Problem::new(
+                        "ERR_INVALID_PACKAGE_CONFIG",
+                        format!(
+                            "Invalid package config {}. \"exports\" cannot contain some keys starting with '.' and some not. The exports object must either be an object of package subpath keys or an object of main entry condition name keys only.",
+                            package.path.display()
+                        ),
+                    ));
+                }
+                !pairs.is_empty() && dotted == 0
+            }
+            _ => false,
+        };
+        let not_exported = || {
+            let message = if subpath == "." {
+                format!("No \"exports\" main defined in {}", package.path.display())
+            } else {
+                format!(
+                    "Package subpath '{subpath}' is not defined by \"exports\" in {}",
+                    package.path.display()
+                )
+            };
+            Problem::new("ERR_PACKAGE_PATH_NOT_EXPORTED", message)
+        };
+        if subpath == "." {
+            let main = if sugar {
+                Some(exports)
+            } else {
+                exports.get(".")
+            };
+            if let Some(main) = main
+                && let Target::File(path) = self.target(package, main, None, false, ".")?
+            {
+                return Ok(path);
+            }
+            return Err(not_exported());
+        }
+        if !sugar
+            && let Json::Obj(map) = exports
+            && let Target::File(path) = self.mapped(package, map, subpath, false)?
+        {
+            return Ok(path);
+        }
+        Err(not_exported())
+    }
+
+    /// `#name` through the `imports` of the package governing `dir`.
+    fn imports(&self, specifier: &str, dir: &Path) -> Result<PathBuf, Problem> {
+        if specifier == "#" || specifier.starts_with("#/") || specifier.ends_with('/') {
+            let mut problem = Problem::new(
+                "ERR_INVALID_MODULE_SPECIFIER",
+                format!(
+                    "Invalid module {} is not a valid internal imports specifier name",
+                    modules::quote(specifier)
+                ),
+            );
+            problem.type_error = true;
+            return Err(problem);
+        }
+        let scope = package_scope(dir)?;
+        if let Some(package) = &scope
+            && let Some(Json::Obj(map)) = &package.imports
+            && let Target::File(path) = self.mapped(package, map, specifier, true)?
+        {
+            return self.finish(path);
+        }
+        let place = scope
+            .map(|package| format!(" in package {}", package.path.display()))
+            .unwrap_or_default();
+        let mut problem = Problem::new(
+            "ERR_PACKAGE_IMPORT_NOT_DEFINED",
+            format!(
+                "Package import specifier {} is not defined{place}",
+                modules::quote(specifier)
+            ),
+        );
+        problem.type_error = true;
+        problem.require_names_parent = true;
+        Err(problem)
+    }
+
+    /// `key` in an `exports` or `imports` map: exactly, else the pattern (`./x/*.js`)
+    /// with the longest prefix.
+    fn mapped(
+        &self,
+        package: &Manifest,
+        map: &[(String, Json)],
+        key: &str,
+        imports: bool,
+    ) -> Result<Target, Problem> {
+        if !key.contains('*')
+            && !key.ends_with('/')
+            && let Some((_, target)) = map.iter().find(|(name, _)| name == key)
+        {
+            return self.target(package, target, None, imports, key);
+        }
+        let mut best: Option<(&str, &Json, &str)> = None;
+        for (pattern, target) in map {
+            let Some(star) = pattern.find('*') else {
+                continue;
+            };
+            if pattern.rfind('*') != Some(star) {
+                continue;
+            }
+            let (base, trailer) = (&pattern[..star], &pattern[star + 1..]);
+            if key.starts_with(base)
+                && key.len() >= pattern.len()
+                && key.ends_with(trailer)
+                && best.is_none_or(|(current, ..)| pattern_order(current, pattern))
+            {
+                best = Some((pattern, target, &key[star..key.len() - trailer.len()]));
+            }
+        }
+        match best {
+            Some((pattern, target, matched)) => {
+                self.target(package, target, Some(matched), imports, pattern)
+            }
+            None => Ok(Target::Unmatched),
+        }
+    }
+
+    /// One target: a path (`*` replaced by `matched`), conditions, fallbacks or `null`.
+    fn target(
+        &self,
+        package: &Manifest,
+        target: &Json,
+        matched: Option<&str>,
+        imports: bool,
+        key: &str,
+    ) -> Result<Target, Problem> {
+        match target {
+            Json::Str(text) => {
+                if !text.starts_with("./") {
+                    if imports
+                        && !text.starts_with("../")
+                        && !text.starts_with('/')
+                        && !text.contains(':')
+                    {
+                        let specifier = match matched {
+                            Some(matched) => text.replace('*', matched),
+                            None => text.clone(),
+                        };
+                        return match self.package(&specifier, &package.dir)? {
+                            Some(path) => Ok(Target::File(path)),
+                            None => Err(Problem::new(
+                                "ERR_MODULE_NOT_FOUND",
+                                format!("Cannot find package '{specifier}'"),
+                            )),
+                        };
+                    }
+                    return Err(invalid_target(package, target, imports, key));
+                }
+                if bad_segments(&text[2..]) {
+                    return Err(invalid_target(package, target, imports, key));
+                }
+                let path = match matched {
+                    Some(matched) => {
+                        if bad_segments(matched) {
+                            let resolved = text.replace('*', matched);
+                            let mut problem = Problem::new(
+                                "ERR_INVALID_MODULE_SPECIFIER",
+                                format!(
+                                    "Invalid module {} request is not a valid match in pattern {} for the {} resolution of {}",
+                                    modules::quote(&resolved),
+                                    modules::quote(key),
+                                    modules::quote(if imports { "imports" } else { "exports" }),
+                                    package.path.display()
+                                ),
+                            );
+                            problem.type_error = true;
+                            return Err(problem);
+                        }
+                        text.replace('*', matched)
+                    }
+                    None => text.clone(),
+                };
+                Ok(Target::File(package.dir.join(&path[2..])))
+            }
+            Json::Obj(pairs) => {
+                for (condition, value) in pairs {
+                    if condition.parse::<u32>().is_ok() {
+                        return Err(Problem::new(
+                            "ERR_INVALID_PACKAGE_CONFIG",
+                            format!(
+                                "Invalid package config {}. \"exports\" cannot contain numeric property keys.",
+                                package.path.display()
+                            ),
+                        ));
+                    }
+                    if condition == "default" || self.conditions.contains(&condition.as_str()) {
+                        match self.target(package, value, matched, imports, key)? {
+                            Target::Unmatched => continue,
+                            found => return Ok(found),
+                        }
+                    }
+                }
+                Ok(Target::Unmatched)
+            }
+            Json::Arr(items) => {
+                if items.is_empty() {
+                    return Ok(Target::Excluded);
+                }
+                let mut last = Ok(Target::Unmatched);
+                for item in items {
+                    match self.target(package, item, matched, imports, key) {
+                        Err(problem) if problem.code == "ERR_INVALID_PACKAGE_TARGET" => {
+                            last = Err(problem)
+                        }
+                        Err(problem) => return Err(problem),
+                        Ok(Target::Unmatched) => {}
+                        Ok(Target::Excluded) => last = Ok(Target::Excluded),
+                        Ok(found) => return Ok(found),
+                    }
+                }
+                last
+            }
+            Json::Null => Ok(Target::Excluded),
+            _ => Err(invalid_target(package, target, imports, key)),
+        }
+    }
+}
+
+/// Whether pattern `next` beats `current`: a longer part before `*`, then the longer key.
+fn pattern_order(current: &str, next: &str) -> bool {
+    let base = |key: &str| key.find('*').map_or(key.len(), |star| star + 1);
+    match base(next).cmp(&base(current)) {
+        std::cmp::Ordering::Greater => true,
+        std::cmp::Ordering::Less => false,
+        std::cmp::Ordering::Equal => next.len() > current.len(),
+    }
+}
+
+fn invalid_target(package: &Manifest, target: &Json, imports: bool, key: &str) -> Problem {
+    let relative = !imports
+        && target
+            .string()
+            .is_some_and(|text| !text.is_empty() && !text.starts_with("./"));
+    let message = if key == "." {
+        format!(
+            "Invalid \"exports\" main target {} defined in the package config {}",
+            target.stringify(),
+            package.path.display()
+        )
+    } else {
+        format!(
+            "Invalid {} target {} defined for '{key}' in the package config {}",
+            modules::quote(if imports { "imports" } else { "exports" }),
+            target.stringify(),
+            package.path.display()
+        )
+    };
+    let mut problem = Problem::new("ERR_INVALID_PACKAGE_TARGET", message);
+    if relative {
+        problem.suffix = "; targets must start with \"./\"".into();
+    }
+    problem
+}
+
+/// A path segment no target may have: `.`, `..` or `node_modules` (empty ones Node only
+/// warns about).
+fn bad_segments(path: &str) -> bool {
+    path.split(['/', '\\']).any(|segment| {
+        let segment = segment.to_ascii_lowercase().replace("%2e", ".");
+        segment == "." || segment == ".." || segment == "node_modules"
+    })
+}
+
+/// The package name and the subpath (`.` or `./rest`) of a bare specifier; `None` when
+/// it is not a valid name.
+fn split_package(specifier: &str) -> Option<(&str, String)> {
+    let mut end = specifier.find('/');
+    if specifier.starts_with('@') {
+        let first = end?;
+        end = specifier[first + 1..].find('/').map(|at| first + 1 + at);
+    }
+    let name = end.map_or(specifier, |end| &specifier[..end]);
+    if name.is_empty() || name.starts_with('.') || name.contains(['%', '\\']) {
+        return None;
+    }
+    Some((
+        name,
+        format!(".{}", end.map_or("", |end| &specifier[end..])),
+    ))
+}
+
+/// `import` of a package without `exports`: its `main` (with `.js`, `.json`, `.node`
+/// or an `index` file), else its `index.js`.
+fn legacy_main(dir: &Path, manifest: Option<&Manifest>) -> Result<PathBuf, Problem> {
+    let mut candidates = Vec::new();
+    if let Some(main) = manifest.and_then(|manifest| manifest.main.as_deref()) {
+        let main = dir.join(main);
+        candidates.push(main.clone());
+        for extension in [".js", ".json", ".node"] {
+            candidates.push(with_suffix(&main, extension));
+        }
+        for index in ["index.js", "index.json", "index.node"] {
+            candidates.push(main.join(index));
+        }
+    }
+    for index in ["index.js", "index.json", "index.node"] {
+        candidates.push(dir.join(index));
+    }
+    candidates
+        .into_iter()
+        .find(|path| path.is_file())
+        .ok_or_else(|| {
+            Problem::new(
+                "ERR_MODULE_NOT_FOUND",
+                format!("Cannot find package '{}/'", dir.display()),
+            )
+        })
+}
+
+/// `require`'s `LOAD_AS_FILE` then `LOAD_AS_DIRECTORY`.
+fn file_or_directory(target: &Path) -> Result<Option<PathBuf>, Problem> {
+    if let Some(found) = as_file(target) {
+        return Ok(Some(found));
+    }
+    if let Some(manifest) = manifest(target)?
+        && let Some(main) = &manifest.main
+    {
+        let main = target.join(main);
+        if let Some(found) = as_file(&main).or_else(|| as_index(&main)) {
+            return Ok(Some(found));
+        }
+    }
+    Ok(as_index(target))
+}
+
+fn as_file(target: &Path) -> Option<PathBuf> {
+    if target.is_file() {
+        return Some(target.to_path_buf());
+    }
+    [".js", ".json", ".node"]
+        .into_iter()
+        .map(|extension| with_suffix(target, extension))
+        .find(|path| path.is_file())
+}
+
+fn as_index(target: &Path) -> Option<PathBuf> {
+    ["index.js", "index.json", "index.node"]
+        .into_iter()
+        .map(|index| target.join(index))
+        .find(|path| path.is_file())
+}
+
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut text = path.as_os_str().to_owned();
+    text.push(suffix);
+    PathBuf::from(text)
+}

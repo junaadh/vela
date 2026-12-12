@@ -664,8 +664,16 @@ impl Visit for Reader<'_> {
     }
 
     fn visit_call_expr(&mut self, call: &ast::CallExpr) {
+        // `require("x")` and `require.resolve("x")`.
         if let ast::Callee::Expr(callee) = &call.callee
-            && matches!(&**callee, ast::Expr::Ident(name) if name.sym == "require")
+            && match &**callee {
+                ast::Expr::Ident(name) => name.sym == "require",
+                ast::Expr::Member(member) => {
+                    matches!(&*member.obj, ast::Expr::Ident(name) if name.sym == "require")
+                        && matches!(&member.prop, ast::MemberProp::Ident(prop) if prop.sym == "resolve")
+                }
+                _ => false,
+            }
             && let Some(ast::Expr::Lit(ast::Lit::Str(specifier))) =
                 call.args.first().map(|arg| &*arg.expr)
             && let Some(specifier) = specifier.value.as_str()
@@ -1098,6 +1106,23 @@ export function notFound(request, parent) {
   const error = new Error(message);
   error.code = "MODULE_NOT_FOUND";
   error.requireStack = stack;
+  throw error;
+}
+
+// A resolution error, as Node's internal errors are made: `code` an own property,
+// `toString` giving "Error [CODE]: message".
+export function failed(code, message, typeError) {
+  const error = typeError ? new TypeError(message) : new Error(message);
+  if (code !== "MODULE_NOT_FOUND") {
+    Object.defineProperty(error, "toString", {
+      value: function () {
+        return this.name + " [" + code + "]: " + this.message;
+      },
+      writable: true,
+      configurable: true,
+    });
+  }
+  error.code = code;
   throw error;
 }
 

@@ -1,0 +1,16 @@
+import { plain, dep } from "plain";
+import extra from "plain/lib/extra.js";
+import { how } from "dual";
+import { feature } from "dual/features/a.js";
+import { fb } from "dual/fallback";
+import esm, { named } from "esm-only";
+import scoped from "@scope/pkg";
+import { sub } from "app/sub";
+import { dep as hashDep } from "#dep";
+import { plain as viaImports } from "#ext";
+import { one } from "#pat/one";
+import { s } from "sugar";
+import req from "./req.cjs";
+const out = [plain, dep, extra, how, feature, fb, esm, named, scoped.scoped, sub, hashDep, viaImports, one, s];
+out.push(...req);
+out.join(" | ");

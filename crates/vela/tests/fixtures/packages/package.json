@@ -1,0 +1,1 @@
+{ "name": "app", "exports": { ".": "./main.mjs", "./sub": "./src/sub.mjs" }, "imports": { "#dep": { "node": "./src/dep.mjs", "default": "./src/nope.mjs" }, "#ext": "plain", "#pat/*": "./src/pat/*.mjs" } }

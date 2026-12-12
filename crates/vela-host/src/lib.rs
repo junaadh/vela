@@ -74,6 +74,11 @@ impl Registry {
         }
     }
 
+    /// The names of the registered modules.
+    pub fn names(&self) -> Vec<String> {
+        self.modules.keys().cloned().collect()
+    }
+
     pub fn declaration(&self, name: &str) -> Option<String> {
         let exports = self.modules.get(name)?;
         let mut output = format!("declare module {} {{\n", quote(name));
