@@ -21,7 +21,7 @@
 
 use swc_common::{DUMMY_SP, Span, Spanned, SyntaxContext};
 use swc_ecma_ast as ast;
-use swc_ecma_visit::{VisitMut, VisitMutWith};
+use swc_ecma_visit::{Visit, VisitMut, VisitMutWith, VisitWith};
 
 /// Rewrites every destructuring pattern in `body`.
 pub(crate) fn patterns(body: &mut Vec<ast::ModuleItem>) -> Result<(), (Span, &'static str)> {
@@ -357,6 +357,37 @@ impl VisitMut for Desugar {
     }
 
     fn visit_mut_function(&mut self, function: &mut ast::Function) {
+        // A function that reads `arguments` takes `(...arguments)` and binds its own
+        // parameters from it: `function f(a, b = 1)` becomes
+        // `function f(...arguments) { var [a, b = 1] = arguments; ... }`.
+        if let Some(body) = &mut function.body
+            && uses_arguments(body)
+        {
+            let params = std::mem::take(&mut function.params);
+            let span = params.first().map_or(DUMMY_SP, |param| param.span);
+            let elems = params.into_iter().map(|param| Some(param.pat)).collect();
+            function.params = vec![ast::Param {
+                span,
+                decorators: Vec::new(),
+                pat: ast::Pat::Rest(ast::RestPat {
+                    span,
+                    dot3_token: span,
+                    arg: Box::new(binding("arguments")),
+                    type_ann: None,
+                }),
+            }];
+            let pattern = ast::Pat::Array(ast::ArrayPat {
+                span,
+                elems,
+                optional: false,
+                type_ann: None,
+            });
+            let prologue = declaration(
+                ast::VarDeclKind::Var,
+                vec![declarator(pattern, Some(ident("arguments")), span)],
+            );
+            body.stmts.insert(0, prologue);
+        }
         let prologue = self.parameters(function.params.iter_mut().map(|param| &mut param.pat));
         if let Some(body) = &mut function.body {
             body.stmts.splice(0..0, prologue);
@@ -580,6 +611,24 @@ fn number(value: f64) -> Box<ast::Expr> {
 }
 
 /// The property name a number key denotes, for excluding it from an object rest.
+/// Whether `body` reads `arguments` itself or through an arrow function; other functions
+/// have their own.
+fn uses_arguments(body: &impl VisitWith<ArgumentsFinder>) -> bool {
+    let mut finder = ArgumentsFinder(false);
+    body.visit_with(&mut finder);
+    finder.0
+}
+
+struct ArgumentsFinder(bool);
+
+impl Visit for ArgumentsFinder {
+    fn visit_ident(&mut self, ident: &ast::Ident) {
+        self.0 |= ident.sym == "arguments";
+    }
+    fn visit_function(&mut self, _: &ast::Function) {}
+    fn visit_constructor(&mut self, _: &ast::Constructor) {}
+}
+
 /// A member's value, known at compile time.
 #[derive(Clone)]
 enum Constant {

@@ -115,3 +115,11 @@ fn delete_errors() {
         "cannot delete this property",
     );
 }
+
+#[test]
+fn arguments_object() {
+    agree(
+        "function sum() { let total = 0; for (let i = 0; i < arguments.length; i++) { total += arguments[i]; } return total; } function first(a, b = 10, ...rest) { return [a, b, rest.length, arguments.length].join(\"/\"); } function viaArrow() { const f = () => arguments[0]; return f(); } function shadowedInside() { function inner() { return arguments.length; } return inner(1, 2, 3) + arguments.length; } const o = { m() { return Array.from(arguments).join(\"+\"); } }; class K { static s(x) { return x + arguments.length; } } function run() { return [sum(), sum(1, 2, 3), first(1), first(1, undefined, 3, 4), viaArrow(\"arrow\"), shadowedInside(9), o.m(\"a\", \"b\"), K.s(5, 6), [...(function () { return arguments; })(7, 8)].join()].join(\" | \"); }",
+        "0 | 6 | 1/10/0/1 | 1/10/2/4 | arrow | 4 | a+b | 7 | 7,8",
+    );
+}
