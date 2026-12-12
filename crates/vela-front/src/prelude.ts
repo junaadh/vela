@@ -210,8 +210,10 @@ function flatten(items, depth, out) {
 
 class Error {
   constructor(message) {
+    // Own, but not enumerable, and `stack` before `message`, as V8 makes them.
+    __vela_native("defineProperty", this, "stack", "", 5);
     if (message !== undefined) {
-      this.message = "" + message;
+      __vela_native("defineProperty", this, "message", "" + message, 5);
     }
     // Where the error was made: the frames below the constructors.
     this.stack = describe(this) + __vela_stack();
@@ -220,20 +222,20 @@ class Error {
     return describe(this);
   }
 }
-Error.prototype.name = "Error";
-Error.prototype.message = "";
+__vela_native("defineProperty", Error.prototype, "name", "Error", 5);
+__vela_native("defineProperty", Error.prototype, "message", "", 5);
 
 class TypeError extends Error {}
-TypeError.prototype.name = "TypeError";
+__vela_native("defineProperty", TypeError.prototype, "name", "TypeError", 5);
 
 class RangeError extends Error {}
-RangeError.prototype.name = "RangeError";
+__vela_native("defineProperty", RangeError.prototype, "name", "RangeError", 5);
 
 class ReferenceError extends Error {}
-ReferenceError.prototype.name = "ReferenceError";
+__vela_native("defineProperty", ReferenceError.prototype, "name", "ReferenceError", 5);
 
 class SyntaxError extends Error {}
-SyntaxError.prototype.name = "SyntaxError";
+__vela_native("defineProperty", SyntaxError.prototype, "name", "SyntaxError", 5);
 
 // `Error("x")` is `new Error("x")`.
 for (const ErrorClass of [Error, TypeError, RangeError, ReferenceError, SyntaxError]) {
@@ -919,7 +921,65 @@ class Object {
     return out;
   }
   static freeze(value) {
-    return value;
+    return __vela_native("restrict", value, 3);
+  }
+  static seal(value) {
+    return __vela_native("restrict", value, 2);
+  }
+  static preventExtensions(value) {
+    return __vela_native("restrict", value, 1);
+  }
+  static isFrozen(value) {
+    return __vela_native("restricted", value, 3);
+  }
+  static isSealed(value) {
+    return __vela_native("restricted", value, 2);
+  }
+  static isExtensible(value) {
+    return !__vela_native("restricted", value, 1);
+  }
+  static defineProperty(target, key, descriptor) {
+    if ((typeof target !== "object" && typeof target !== "function") || target === null) {
+      throw new TypeError("Object.defineProperty called on a non-object");
+    }
+    if (typeof descriptor !== "object" || descriptor === null) {
+      throw new TypeError("a property descriptor must be an object");
+    }
+    if ("get" in descriptor || "set" in descriptor) {
+      throw new TypeError("getters and setters are not supported yet");
+    }
+    const old = __vela_native("propertyFlags", target, key);
+    const had = old >= 0;
+    const attribute = (name, bit) => {
+      if (name in descriptor) {
+        return descriptor[name] ? bit : 0;
+      }
+      return had ? old & bit : 0;
+    };
+    const flags = attribute("writable", 1) | attribute("enumerable", 2) | attribute("configurable", 4);
+    const value = "value" in descriptor ? descriptor.value : had ? target[key] : undefined;
+    return __vela_native("defineProperty", target, key, value, flags);
+  }
+  static defineProperties(target, descriptors) {
+    for (const key of __vela_native("keys", descriptors)) {
+      Object.defineProperty(target, key, descriptors[key]);
+    }
+    return target;
+  }
+  static getOwnPropertyDescriptor(target, key) {
+    const flags = __vela_native("propertyFlags", target, key);
+    if (flags < 0) {
+      return undefined;
+    }
+    return {
+      value: target[key],
+      writable: (flags & 1) !== 0,
+      enumerable: (flags & 2) !== 0,
+      configurable: (flags & 4) !== 0,
+    };
+  }
+  static getOwnPropertyNames(target) {
+    return __vela_native("ownNames", target);
   }
   static fromEntries(entries) {
     const out = {};

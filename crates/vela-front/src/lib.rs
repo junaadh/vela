@@ -307,6 +307,9 @@ fn prelude_global_names() -> &'static HashSet<String> {
     })
 }
 
+/// A method's attributes: writable and configurable, not enumerable.
+const METHOD: u8 = 1 | 4;
+
 /// The prelude's module name, in place of a number.
 const PRELUDE: &str = "prelude";
 const PRELUDE_SOURCE: &str = include_str!("prelude.ts");
@@ -2932,6 +2935,20 @@ impl<'a> Builder<'a> {
         })
     }
 
+    /// `object[key]` defined as a data property with attributes `flags` (writable 1,
+    /// enumerable 2, configurable 4), as `Object.defineProperty` does.
+    fn define_with(&mut self, object: Reg, key: Key, value: Reg, flags: u8) {
+        let key = match key {
+            Key::Name(name) => self.emit(Op::ConstString(name)),
+            Key::Value(key) => key,
+        };
+        let flags = self.emit(Op::ConstNumber(f64::from(flags)));
+        self.emit(Op::Native {
+            name: "defineProperty".into(),
+            args: vec![object, key, value, flags],
+        });
+    }
+
     /// `object[key] = value`, for literals and classes.
     fn define(&mut self, object: Reg, key: Key, value: Reg) {
         match key {
@@ -3088,8 +3105,10 @@ impl<'a> Builder<'a> {
         let ctor = self.class_constructor(constructor, &fields, derived)?;
         let class_value = self.value(Op::MakeClass(ctor.reg), Type::Value);
         let cls = class_value.reg;
-        self.emit(Op::SetProp(cls, units("prototype"), prototype));
-        self.emit(Op::SetProp(prototype, units("constructor"), cls));
+        // As JavaScript has them: `C.prototype` fixed, `constructor` and methods not
+        // enumerable.
+        self.define_with(cls, Key::Name(units("prototype")), prototype, 0);
+        self.define_with(prototype, Key::Name(units("constructor")), cls, METHOD);
         for member in &class.body {
             match member {
                 ast::ClassMember::Method(method) if !method.is_abstract => {
@@ -3106,7 +3125,7 @@ impl<'a> Builder<'a> {
                     }
                     let closure = self.method(function)?;
                     let target = if method.is_static { cls } else { prototype };
-                    self.define(target, key, closure.reg);
+                    self.define_with(target, key, closure.reg, METHOD);
                 }
                 ast::ClassMember::ClassProp(field)
                     if field.is_static && !field.declare && !field.is_abstract =>

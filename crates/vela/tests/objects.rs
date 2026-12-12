@@ -199,3 +199,14 @@ fn property_errors() {
     );
     fails("1 in 2;", "'in' needs an object");
 }
+
+/// Attributes: non-enumerable class methods and error properties, `Object.freeze`, `seal`,
+/// `preventExtensions`, `defineProperty` and descriptors, frozen arrays, spread skipping
+/// what is not enumerable.
+#[test]
+fn property_attributes() {
+    agree(
+        "class P { constructor() { this.a = 1; } m() { return 1; } static s() { return 2; } } function run() { const out = []; const p = new P(); out.push(Object.keys(p).join(), Object.keys(P.prototype).join(\"+\"), Object.getOwnPropertyNames(P.prototype).join(\"+\"), Object.keys(P).join(\"+\")); const k = []; for (const key in p) { k.push(key); } out.push(k.join()); const e = new RangeError(\"bad\"); out.push(Object.keys(e).length, e.message, Object.getOwnPropertyNames(e).join(\"+\"), JSON_like(Object.getOwnPropertyDescriptor(e, \"message\"))); const f = Object.freeze({ x: 1, y: { z: 2 } }); try { f.x = 2; } catch (err) { out.push(err.name); } try { f.w = 2; } catch (err) { out.push(err.name); } try { delete f.x; } catch (err) { out.push(err.name); } f.y.z = 3; out.push(f.x, f.y.z, Object.isFrozen(f), Object.isFrozen({}), Object.isSealed(Object.seal({ q: 1 })), Object.isExtensible(Object.preventExtensions({}))); const s = Object.seal({ v: 1 }); s.v = 5; out.push(s.v); try { delete s.v; } catch (err) { out.push(err.name); } const o = {}; Object.defineProperty(o, \"hidden\", { value: 7 }); out.push(o.hidden, Object.keys(o).length, JSON_like(Object.getOwnPropertyDescriptor(o, \"hidden\"))); try { o.hidden = 8; } catch (err) { out.push(err.name); } try { Object.defineProperty(o, \"hidden\", { value: 9 }); } catch (err) { out.push(err.name); } Object.defineProperty(o, \"open\", { value: 1, writable: true, enumerable: true, configurable: true }); out.push(Object.keys(o).join()); const arr = Object.freeze([1, 2, 3]); try { arr.push(4); } catch (err) { out.push(err.name); } try { arr[0] = 9; } catch (err) { out.push(err.name); } out.push(arr.join(), Object.isFrozen(arr), Object.isFrozen(\"str\"), [...arr].concat([4]).length); const spread = { ...e, ...p }; out.push(Object.keys(spread).join()); return out.join(\" | \"); } function JSON_like(d) { return Object.keys(d).map((k) => k + \":\" + d[k]).join(\",\"); }",
+        "a |  | constructor+m |  | a | 0 | bad | stack+message | value:bad,writable:true,enumerable:false,configurable:true | TypeError | TypeError | TypeError | 1 | 3 | true | false | true | false | 5 | TypeError | 7 | 0 | value:7,writable:false,enumerable:false,configurable:false | TypeError | TypeError | open | TypeError | TypeError | 1,2,3 | true | true | 4 | a",
+    );
+}

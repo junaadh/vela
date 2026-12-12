@@ -12,7 +12,7 @@
 //! times a growth factor (Go's `GOGC`), with a floor.
 
 use crate::RunError;
-use crate::shape::{NO_PROTO, ROOT, Shapes};
+use crate::shape::{self, NO_PROTO, ROOT, Shapes};
 use crate::value::{
     INCLUDES, INDEX_OF, JOIN, LENGTH, OBJECT_STRING, POP, PROTOTYPE, PUSH, Pool, S, SLICE, V, Val,
     coercion, strict_eq, to_number, units,
@@ -290,7 +290,19 @@ pub(crate) struct ArrayRec {
     pub start: u32,
     pub len: u32,
     pub capacity: u32,
+    /// `NOT_EXTENSIBLE`, `SEALED` and `FROZEN`: what `Object.freeze` and the like set.
+    /// The fast paths leave any array with one set to the slow ones.
+    pub flags: u8,
 }
+
+/// An array's integrity, as `Object.preventExtensions`, `seal` and `freeze` set it.
+pub(crate) const NOT_EXTENSIBLE: u8 = 1;
+pub(crate) const SEALED: u8 = 2;
+pub(crate) const FROZEN: u8 = 4;
+
+const READ_ONLY: &str = "cannot assign to a read-only property";
+const NOT_EXTENDABLE: &str = "cannot add a property to a non-extensible object";
+const UNDELETABLE: &str = "cannot delete this property";
 
 /// The most elements an array may have. JavaScript allows 2^32 - 1, but Vela stores every
 /// element (there are no holes), so a far-out index would allocate them all.
@@ -1006,8 +1018,11 @@ impl Heap {
                 _ => RunError::InvalidOperation("cannot create a property on a primitive"),
             });
         };
-        let mut rec = self.object(index)?;
-        if let Some(slot) = self.shapes.slot(rec.shape, atom) {
+        let rec = self.object(index)?;
+        if let Some((slot, flags)) = self.shapes.property(rec.shape, atom) {
+            if flags & shape::WRITABLE == 0 {
+                return Err(RunError::InvalidOperation(READ_ONLY));
+            }
             self.slots.data[(rec.start + slot) as usize] = value;
             return Ok(Ic {
                 shape: rec.shape,
@@ -1016,8 +1031,17 @@ impl Heap {
                 holder: NO_PROTO,
             });
         }
+        self.add_property(index, atom, value, shape::DATA)
+    }
+
+    /// Adds property `atom` to object `index`, which lacks it, with attributes `flags`.
+    fn add_property(&mut self, index: u32, atom: u32, value: Val, flags: u8) -> Result<Ic, RunError> {
+        let mut rec = self.object(index)?;
+        if !self.shapes.extensible(rec.shape) {
+            return Err(RunError::InvalidOperation(NOT_EXTENDABLE));
+        }
         let from = rec.shape;
-        let next = self.shapes.add(from, atom);
+        let next = self.shapes.add_with(from, atom, flags);
         let slot = self.shapes.len(next) - 1;
         if slot >= rec.capacity {
             // Like a Go slice: double, copy, give the old chunk back.
@@ -1095,6 +1119,7 @@ impl Heap {
             start,
             len: len as u32,
             capacity,
+            flags: 0,
         });
         self.allocated += size_of::<ArrayRec>() + capacity as usize * size_of::<Val>();
         Ok(Val::array(index))
@@ -1119,6 +1144,20 @@ impl Heap {
     /// grows like a Go slice: at least double, copied, the old chunk given back.
     fn set_len(&mut self, index: u32, len: u32) -> Result<(), RunError> {
         let mut rec = self.array(index)?;
+        if rec.flags != 0 && len != rec.len {
+            let error = if rec.flags & FROZEN != 0 {
+                READ_ONLY
+            } else if len > rec.len {
+                NOT_EXTENDABLE
+            } else if rec.flags & SEALED != 0 {
+                UNDELETABLE
+            } else {
+                ""
+            };
+            if !error.is_empty() {
+                return Err(RunError::InvalidOperation(error));
+            }
+        }
         if len > MAX_ARRAY {
             return Err(RunError::InvalidOperation("array too long"));
         }
@@ -1147,6 +1186,9 @@ impl Heap {
     /// `undefined` (Vela has no holes).
     pub(crate) fn set_element(&mut self, index: u32, i: u32, value: Val) -> Result<(), RunError> {
         let mut rec = self.array(index)?;
+        if i < rec.len && rec.flags & FROZEN != 0 {
+            return Err(RunError::InvalidOperation(READ_ONLY));
+        }
         if i >= rec.len {
             self.set_len(index, i + 1)?;
             rec = self.array(index)?;
@@ -1201,31 +1243,23 @@ impl Heap {
         match target.unpack() {
             V::Object(index) => {
                 let atom = self.key(pool, key)?;
-                let mut rec = self.object(index)?;
-                if self.shapes.slot(rec.shape, atom).is_none() {
-                    return Ok(());
-                }
-                let names = self.shapes.names(rec.shape);
-                let mut shape = self.shapes.root_of(rec.shape);
-                let mut kept = 0;
-                for (slot, &name) in names.iter().enumerate() {
-                    if name == atom {
-                        continue;
+                let rec = self.object(index)?;
+                match self.shapes.property(rec.shape, atom) {
+                    None => Ok(()),
+                    Some((_, flags)) if flags & shape::CONFIGURABLE == 0 => Err(undeletable()),
+                    Some(_) => {
+                        let extensible = self.shapes.extensible(rec.shape);
+                        self.reshape(index, extensible, |name, flags| (name != atom).then_some(flags))
                     }
-                    shape = self.shapes.add(shape, name);
-                    let value = self.slots.data[rec.start as usize + slot];
-                    self.slots.data[(rec.start + kept) as usize] = value;
-                    kept += 1;
                 }
-                // Nothing may keep the last value alive.
-                self.slots.data[(rec.start + kept) as usize] = Val::UNDEFINED;
-                rec.shape = shape;
-                self.objects.items[index as usize] = rec;
-                Ok(())
             }
             V::Array(index) => {
                 if let Some(i) = array_index(key) {
-                    if i < self.array(index)?.len {
+                    let rec = self.array(index)?;
+                    if i < rec.len && rec.flags & (SEALED | FROZEN) != 0 {
+                        return Err(undeletable());
+                    }
+                    if i < rec.len {
                         self.set_element(index, i, Val::UNDEFINED)?;
                     }
                     return Ok(());
@@ -1368,6 +1402,9 @@ impl Heap {
                     POP => {
                         if rec.len == 0 {
                             return Ok(Some(Val::UNDEFINED));
+                        }
+                        if rec.flags & (SEALED | FROZEN) != 0 {
+                            return Err(RunError::InvalidOperation(UNDELETABLE));
                         }
                         let value = self.slots.data[(rec.start + rec.len - 1) as usize];
                         self.arrays.items[index as usize].len -= 1;
@@ -1544,13 +1581,21 @@ impl Heap {
     /// `Object.keys(value)`: own property names, in the order they were added; indexes
     /// for arrays and strings.
     pub(crate) fn own_keys(&mut self, pool: Pool<'_>, value: Val) -> Result<Vec<Val>, RunError> {
+        self.own_names(pool, value, false)
+    }
+
+    /// `Object.getOwnPropertyNames(value)` (`all`), or its enumerable ones
+    /// (`Object.keys`).
+    pub(crate) fn own_names(&mut self, pool: Pool<'_>, value: Val, all: bool) -> Result<Vec<Val>, RunError> {
         let mut keys = Vec::new();
         match value.unpack() {
             V::Object(index) => {
                 let rec = self.object(index)?;
-                for atom in self.shapes.names(rec.shape) {
-                    let name = self.atoms.name(pool, atom).to_vec();
-                    keys.push(self.alloc_str(&name)?);
+                for (atom, flags) in self.shapes.properties(rec.shape) {
+                    if all || flags & shape::ENUMERABLE != 0 {
+                        let name = self.atoms.name(pool, atom).to_vec();
+                        keys.push(self.alloc_str(&name)?);
+                    }
                 }
             }
             V::Array(_) | V::Str(_) => {
@@ -1564,6 +1609,10 @@ impl Heap {
                     number_units(i as f64, &mut name);
                     keys.push(self.alloc_str(&name)?);
                 }
+                if all {
+                    let length: Vec<u16> = "length".encode_utf16().collect();
+                    keys.push(self.alloc_str(&length)?);
+                }
             }
             V::Undefined | V::Null => {
                 return Err(RunError::InvalidOperation(
@@ -1573,6 +1622,178 @@ impl Heap {
             _ => {}
         }
         Ok(keys)
+    }
+
+    /// Moves object `index` to the structure it would have with its properties' attributes
+    /// as `change` gives them (`None`: without the property), from an extensible root or
+    /// not. Slots keep their order; later ones shift down over dropped ones.
+    fn reshape(
+        &mut self,
+        index: u32,
+        extensible: bool,
+        mut change: impl FnMut(u32, u8) -> Option<u8>,
+    ) -> Result<(), RunError> {
+        let mut rec = self.object(index)?;
+        let properties = self.shapes.properties(rec.shape);
+        let proto = self.shapes.proto(rec.shape);
+        let mut shape = self.shapes.root_with(proto, extensible);
+        let mut kept = 0;
+        for (slot, &(atom, flags)) in properties.iter().enumerate() {
+            let Some(flags) = change(atom, flags) else {
+                continue;
+            };
+            shape = self.shapes.add_with(shape, atom, flags);
+            let value = self.slots.data[rec.start as usize + slot];
+            self.slots.data[(rec.start + kept) as usize] = value;
+            kept += 1;
+        }
+        // Nothing may keep a dropped value alive.
+        for slot in kept..properties.len() as u32 {
+            self.slots.data[(rec.start + slot) as usize] = Val::UNDEFINED;
+        }
+        rec.shape = shape;
+        self.objects.items[index as usize] = rec;
+        Ok(())
+    }
+
+    /// The attributes of `target`'s own property `atom` (`shape::WRITABLE` and the rest),
+    /// or `None` when it has no such property.
+    pub(crate) fn own_flags(&mut self, pool: Pool<'_>, target: Val, atom: u32) -> Result<Option<u8>, RunError> {
+        Ok(match target.unpack() {
+            V::Object(index) => {
+                let rec = self.object(index)?;
+                self.shapes.property(rec.shape, atom).map(|(_, flags)| flags)
+            }
+            V::Array(index) => {
+                let rec = self.array(index)?;
+                let frozen = rec.flags & FROZEN != 0;
+                if atom == LENGTH {
+                    Some(if frozen { 0 } else { shape::WRITABLE })
+                } else if index_name(self.atoms.name(pool, atom)).is_some_and(|i| i < rec.len) {
+                    let mut flags = shape::ENUMERABLE;
+                    if !frozen {
+                        flags |= shape::WRITABLE;
+                    }
+                    if rec.flags & (SEALED | FROZEN) == 0 {
+                        flags |= shape::CONFIGURABLE;
+                    }
+                    Some(flags)
+                } else {
+                    None
+                }
+            }
+            V::Str(s) => {
+                let len = units(pool, self, s).len() as u32;
+                if atom == LENGTH {
+                    Some(0)
+                } else if index_name(self.atoms.name(pool, atom)).is_some_and(|i| i < len) {
+                    Some(shape::ENUMERABLE)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        })
+    }
+
+    /// `Object.defineProperty(target, atom, { value, ...flags })` for a data property: a
+    /// new one, or a change to one that is configurable (or only made read-only, or
+    /// written while writable), as JavaScript allows.
+    pub(crate) fn define(&mut self, pool: Pool<'_>, target: Val, atom: u32, value: Val, flags: u8) -> Result<(), RunError> {
+        let redefine = || RunError::InvalidOperation("cannot redefine a non-configurable property");
+        match target.unpack() {
+            V::Object(index) => {
+                let rec = self.object(index)?;
+                let Some((slot, old)) = self.shapes.property(rec.shape, atom) else {
+                    self.add_property(index, atom, value, flags)?;
+                    return Ok(());
+                };
+                if old & shape::CONFIGURABLE == 0 {
+                    let same_value = self.same_value(pool, self.slots.data[(rec.start + slot) as usize], value);
+                    let allowed = flags & !shape::WRITABLE == old & !shape::WRITABLE
+                        && (old & shape::WRITABLE != 0 || (flags & shape::WRITABLE == 0 && same_value));
+                    if !allowed {
+                        return Err(redefine());
+                    }
+                }
+                self.slots.data[(rec.start + slot) as usize] = value;
+                if flags != old {
+                    let extensible = self.shapes.extensible(rec.shape);
+                    self.reshape(index, extensible, |name, now| Some(if name == atom { flags } else { now }))?;
+                }
+                Ok(())
+            }
+            V::Array(index) if flags == shape::DATA && atom != LENGTH => {
+                match index_name(self.atoms.name(pool, atom)) {
+                    Some(i) => self.set_element(index, i, value),
+                    None => Err(RunError::InvalidOperation("named properties on arrays are unsupported")),
+                }
+            }
+            V::Array(_) => Err(RunError::InvalidOperation(
+                "attributes on array elements are unsupported",
+            )),
+            _ => Err(RunError::InvalidOperation("defineProperty needs an object")),
+        }
+    }
+
+    /// SameValue: `===`, but NaN is itself and 0 is not -0.
+    fn same_value(&self, pool: Pool<'_>, a: Val, b: Val) -> bool {
+        match (a.as_num(), b.as_num()) {
+            (Some(x), Some(y)) => (x.is_nan() && y.is_nan()) || x.to_bits() == y.to_bits(),
+            _ => crate::value::strict_eq(pool, self, a, b),
+        }
+    }
+
+    /// `Object.preventExtensions` (level 1), `seal` (2) or `freeze` (3) on `target`.
+    pub(crate) fn restrict(&mut self, target: Val, level: u8) -> Result<(), RunError> {
+        match target.unpack() {
+            V::Object(index) => {
+                let keep = match level {
+                    1 => shape::DATA,
+                    2 => shape::DATA & !shape::CONFIGURABLE,
+                    _ => shape::ENUMERABLE,
+                };
+                self.reshape(index, false, |_, flags| Some(flags & keep))
+            }
+            V::Array(index) => {
+                let set = match level {
+                    1 => NOT_EXTENSIBLE,
+                    2 => NOT_EXTENSIBLE | SEALED,
+                    _ => NOT_EXTENSIBLE | SEALED | FROZEN,
+                };
+                self.array(index)?;
+                self.arrays.items[index as usize].flags |= set;
+                Ok(())
+            }
+            // Primitives are already all three.
+            _ => Ok(()),
+        }
+    }
+
+    /// `!Object.isExtensible` (level 1), `Object.isSealed` (2) or `Object.isFrozen` (3).
+    pub(crate) fn restricted(&mut self, target: Val, level: u8) -> Result<bool, RunError> {
+        Ok(match target.unpack() {
+            V::Object(index) => {
+                let rec = self.object(index)?;
+                let needs = match level {
+                    1 => 0,
+                    2 => shape::CONFIGURABLE,
+                    _ => shape::CONFIGURABLE | shape::WRITABLE,
+                };
+                !self.shapes.extensible(rec.shape)
+                    && self.shapes.properties(rec.shape).iter().all(|&(_, flags)| flags & needs == 0)
+            }
+            V::Array(index) => {
+                let rec = self.array(index)?;
+                let bit = match level {
+                    1 => NOT_EXTENSIBLE,
+                    2 => SEALED,
+                    _ => FROZEN,
+                };
+                rec.flags & bit != 0 || (rec.flags & NOT_EXTENSIBLE != 0 && rec.len == 0)
+            }
+            _ => true,
+        })
     }
 
     /// A number in [0, 1), as `Math.random`: a generator seeded unpredictably the first
@@ -1604,8 +1825,10 @@ impl Heap {
         match src.unpack() {
             V::Object(index) => {
                 let rec = self.object(index)?;
-                for (slot, atom) in self.shapes.names(rec.shape).into_iter().enumerate() {
-                    props.push((atom, self.slots.data[rec.start as usize + slot]));
+                for (slot, (atom, flags)) in self.shapes.properties(rec.shape).into_iter().enumerate() {
+                    if flags & shape::ENUMERABLE != 0 {
+                        props.push((atom, self.slots.data[rec.start as usize + slot]));
+                    }
                 }
             }
             V::Array(_) | V::Str(_) => {
@@ -1775,7 +1998,7 @@ impl Heap {
             return None;
         };
         let rec = self.arrays.get_mut(index)?;
-        if rec.len >= rec.capacity {
+        if rec.len >= rec.capacity || rec.flags != 0 {
             return None;
         }
         *self.slots.data.get_mut((rec.start + rec.len) as usize)? = value;
@@ -1808,7 +2031,7 @@ impl Heap {
         };
         let i = array_index(key)?;
         let rec = self.arrays.get_mut(index)?;
-        if i > rec.len || i >= rec.capacity {
+        if i > rec.len || i >= rec.capacity || rec.flags != 0 {
             return None;
         }
         *self.slots.data.get_mut((rec.start + i) as usize)? = value;

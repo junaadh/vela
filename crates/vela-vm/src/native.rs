@@ -26,6 +26,8 @@ pub(crate) const NATIVES: &[&str] = &[
     "notDefined", "assignConst",
     // Classes
     "classCall",
+    // Property attributes
+    "defineProperty", "propertyFlags", "ownNames", "restrict", "restricted",
 ];
 
 /// The index of native `name`.
@@ -273,6 +275,35 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
             };
             heap.set_class_call(arg(0), how);
             Ok(Val::UNDEFINED)
+        }
+        // `defineProperty(object, key, value, flags)`: a data property with attributes.
+        "defineProperty" => {
+            let atom = heap.key(pool, arg(1))?;
+            let flags = arg(3).as_num().unwrap_or(0.0) as u8;
+            heap.define(pool, arg(0), atom, arg(2), flags)?;
+            Ok(arg(0))
+        }
+        // `propertyFlags(object, key)`: an own property's attributes, or -1 without one.
+        "propertyFlags" => {
+            let atom = heap.key(pool, arg(1))?;
+            let flags = heap.own_flags(pool, arg(0), atom)?;
+            Ok(Val::num(flags.map_or(-1.0, f64::from)))
+        }
+        // `Object.getOwnPropertyNames`.
+        "ownNames" => {
+            let names = heap.own_names(pool, arg(0), true)?;
+            heap.new_array(names.into_iter())
+        }
+        // `restrict(object, level)`: preventExtensions (1), seal (2) or freeze (3).
+        "restrict" => {
+            let level = arg(1).as_num().unwrap_or(3.0) as u8;
+            heap.restrict(arg(0), level)?;
+            Ok(arg(0))
+        }
+        // `restricted(object, level)`: !isExtensible (1), isSealed (2), isFrozen (3).
+        "restricted" => {
+            let level = arg(1).as_num().unwrap_or(3.0) as u8;
+            Ok(Val::bool(heap.restricted(arg(0), level)?))
         }
         "deleteProperty" => {
             heap.delete(pool, arg(0), arg(1))?;
