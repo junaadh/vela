@@ -301,6 +301,19 @@ pub(crate) const SEALED: u8 = 2;
 pub(crate) const FROZEN: u8 = 4;
 
 const READ_ONLY: &str = "cannot assign to a read-only property";
+
+/// What a property access returns when it met a getter or setter: the call it needs is in
+/// `Heap::pending`, for the instruction to make. Anywhere else, it is an error.
+pub(crate) const ACCESSOR_CALL: &str = "a getter or setter cannot run here";
+
+/// A getter or setter call an access needs: the function, its `this`, and the value a
+/// setter receives.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Pending {
+    pub function: Val,
+    pub this: Val,
+    pub value: Option<Val>,
+}
 const NOT_EXTENDABLE: &str = "cannot add a property to a non-extensible object";
 const UNDELETABLE: &str = "cannot delete this property";
 
@@ -406,6 +419,11 @@ pub(crate) struct Heap {
     pub(crate) intrinsics: [Val; INTRINSICS],
     /// `Math.random`'s state.
     rng: u64,
+    /// The getter or setter call the last access needs (see `ACCESSOR_CALL`).
+    pub(crate) pending: Option<Pending>,
+    /// An attribute changed in a way the inline caches may not see (an accessor
+    /// defined, a property made read-only): the VM empties them.
+    pub(crate) caches_stale: bool,
     /// The built-in classes callable without `new`, by object index. The prelude's
     /// classes are globals, so their indices are never reused.
     class_calls: HashMap<u32, ClassCall>,
@@ -889,10 +907,13 @@ impl Heap {
         match target.unpack() {
             V::Object(index) => {
                 let rec = self.object(index)?;
-                let Some(slot) = self.shapes.slot(rec.shape, atom) else {
-                    return self.inherited(rec.shape, atom);
+                let Some((slot, flags)) = self.shapes.property(rec.shape, atom) else {
+                    return self.inherited(rec.shape, atom, target);
                 };
                 let value = self.slots.data[(rec.start + slot) as usize];
+                if flags & shape::ACCESSOR != 0 {
+                    return Ok((self.getter(value, target)?, None));
+                }
                 let ic = Ic {
                     shape: rec.shape,
                     slot,
@@ -907,7 +928,7 @@ impl Heap {
                     return Ok((Val::num(f64::from(rec.len)), None));
                 }
                 let Some(i) = index_name(self.atoms.name(pool, atom)) else {
-                    return self.inherited_from(pool, ARRAY_PROTO, atom);
+                    return self.inherited_from(pool, ARRAY_PROTO, atom, target);
                 };
                 let value = if i < rec.len {
                     self.slots.data[(rec.start + i) as usize]
@@ -922,9 +943,9 @@ impl Heap {
             }
             V::Str(s) => match index_name(self.atoms.name(pool, atom)) {
                 Some(i) => Ok((self.char_at(pool, s, i)?, None)),
-                None => self.inherited_from(pool, STRING_PROTO, atom),
+                None => self.inherited_from(pool, STRING_PROTO, atom, target),
             },
-            V::Num(_) => self.inherited_from(pool, NUMBER_PROTO, atom),
+            V::Num(_) => self.inherited_from(pool, NUMBER_PROTO, atom, target),
             V::Undefined | V::Null | V::Uninit | V::Cell(_) => Err(RunError::InvalidOperation(
                 "cannot read properties of undefined or null",
             )),
@@ -936,15 +957,81 @@ impl Heap {
     /// registered at `intrinsic`. Not cached: the caches key on object structures.
     fn inherited_from(
         &mut self,
-        pool: Pool<'_>,
+        _pool: Pool<'_>,
         intrinsic: usize,
         atom: u32,
+        receiver: Val,
     ) -> Result<(Val, Option<Ic>), RunError> {
         let proto = self.intrinsics[intrinsic];
-        if !matches!(proto.unpack(), V::Object(_)) {
+        let V::Object(index) = proto.unpack() else {
             return Ok((Val::UNDEFINED, None));
+        };
+        let rec = self.object(index)?;
+        match self.shapes.property(rec.shape, atom) {
+            Some((slot, flags)) => {
+                let value = self.slots.data[(rec.start + slot) as usize];
+                if flags & shape::ACCESSOR != 0 {
+                    return Ok((self.getter(value, receiver)?, None));
+                }
+                Ok((value, None))
+            }
+            None => Ok((self.inherited(rec.shape, atom, receiver)?.0, None)),
         }
-        Ok((self.get(pool, proto, atom)?.0, None))
+    }
+
+    /// Property `atom` of object `holder` (own or inherited), with a getter run on
+    /// `receiver`: `super.x`.
+    pub(crate) fn get_on(&mut self, pool: Pool<'_>, holder: Val, atom: u32, receiver: Val) -> Result<Val, RunError> {
+        let V::Object(index) = holder.unpack() else {
+            return Ok(self.get(pool, holder, atom)?.0);
+        };
+        let rec = self.object(index)?;
+        match self.shapes.property(rec.shape, atom) {
+            Some((slot, flags)) => {
+                let value = self.slots.data[(rec.start + slot) as usize];
+                if flags & shape::ACCESSOR != 0 {
+                    return self.getter(value, receiver);
+                }
+                Ok(value)
+            }
+            None => Ok(self.inherited(rec.shape, atom, receiver)?.0),
+        }
+    }
+
+    /// Reading accessor `pair` on `receiver`: `undefined` without a getter, else the
+    /// getter call, left in `pending`.
+    fn getter(&mut self, pair: Val, receiver: Val) -> Result<Val, RunError> {
+        let function = match pair.unpack() {
+            V::Array(index) => self.elements(index).first().copied().unwrap_or(Val::UNDEFINED),
+            _ => Val::UNDEFINED,
+        };
+        if function == Val::UNDEFINED {
+            return Ok(Val::UNDEFINED);
+        }
+        self.pending = Some(Pending {
+            function,
+            this: receiver,
+            value: None,
+        });
+        Err(RunError::InvalidOperation(ACCESSOR_CALL))
+    }
+
+    /// Writing `value` through accessor `pair` on `receiver`: the setter call, left in
+    /// `pending`; without a setter, a `TypeError` (strict mode).
+    fn setter(&mut self, pair: Val, receiver: Val, value: Val) -> Result<Ic, RunError> {
+        let function = match pair.unpack() {
+            V::Array(index) => self.elements(index).get(1).copied().unwrap_or(Val::UNDEFINED),
+            _ => Val::UNDEFINED,
+        };
+        if function == Val::UNDEFINED {
+            return Err(RunError::InvalidOperation("cannot set a property that has only a getter"));
+        }
+        self.pending = Some(Pending {
+            function,
+            this: receiver,
+            value: Some(value),
+        });
+        Err(RunError::InvalidOperation(ACCESSOR_CALL))
     }
 
     /// Lets built-in `class` be called without `new`, as `how` says.
@@ -1020,6 +1107,10 @@ impl Heap {
         };
         let rec = self.object(index)?;
         if let Some((slot, flags)) = self.shapes.property(rec.shape, atom) {
+            if flags & shape::ACCESSOR != 0 {
+                let pair = self.slots.data[(rec.start + slot) as usize];
+                return self.setter(pair, target, value);
+            }
             if flags & shape::WRITABLE == 0 {
                 return Err(RunError::InvalidOperation(READ_ONLY));
             }
@@ -1030,6 +1121,22 @@ impl Heap {
                 next: rec.shape,
                 holder: NO_PROTO,
             });
+        }
+        // A setter or a read-only property up the prototype chain decides first.
+        let mut holder = self.shapes.proto(rec.shape);
+        while holder != NO_PROTO {
+            let proto = self.object(holder)?;
+            if let Some((slot, flags)) = self.shapes.property(proto.shape, atom) {
+                if flags & shape::ACCESSOR != 0 {
+                    let pair = self.slots.data[(proto.start + slot) as usize];
+                    return self.setter(pair, target, value);
+                }
+                if flags & shape::WRITABLE == 0 {
+                    return Err(RunError::InvalidOperation(READ_ONLY));
+                }
+                break;
+            }
+            holder = self.shapes.proto(proto.shape);
         }
         self.add_property(index, atom, value, shape::DATA)
     }
@@ -1490,13 +1597,16 @@ impl Heap {
 
     /// A property `shape` lacks, from its prototype chain, with a cache entry when the
     /// first prototype has it.
-    fn inherited(&mut self, shape: u32, atom: u32) -> Result<(Val, Option<Ic>), RunError> {
+    fn inherited(&mut self, shape: u32, atom: u32, receiver: Val) -> Result<(Val, Option<Ic>), RunError> {
         let mut holder = self.shapes.proto(shape);
         let mut depth = 0;
         while holder != NO_PROTO {
             let rec = self.object(holder)?;
-            if let Some(slot) = self.shapes.slot(rec.shape, atom) {
+            if let Some((slot, flags)) = self.shapes.property(rec.shape, atom) {
                 let value = self.slots.data[(rec.start + slot) as usize];
+                if flags & shape::ACCESSOR != 0 {
+                    return Ok((self.getter(value, receiver)?, None));
+                }
                 // Deeper hits would need every structure on the way checked: not cached.
                 let ic = (depth == 0).then_some(Ic {
                     shape,
@@ -1701,6 +1811,7 @@ impl Heap {
     /// written while writable), as JavaScript allows.
     pub(crate) fn define(&mut self, pool: Pool<'_>, target: Val, atom: u32, value: Val, flags: u8) -> Result<(), RunError> {
         let redefine = || RunError::InvalidOperation("cannot redefine a non-configurable property");
+        self.caches_stale = true;
         match target.unpack() {
             V::Object(index) => {
                 let rec = self.object(index)?;
@@ -1708,6 +1819,9 @@ impl Heap {
                     self.add_property(index, atom, value, flags)?;
                     return Ok(());
                 };
+                if old & (shape::CONFIGURABLE | shape::ACCESSOR) == shape::ACCESSOR {
+                    return Err(redefine());
+                }
                 if old & shape::CONFIGURABLE == 0 {
                     let same_value = self.same_value(pool, self.slots.data[(rec.start + slot) as usize], value);
                     let allowed = flags & !shape::WRITABLE == old & !shape::WRITABLE
@@ -1744,16 +1858,90 @@ impl Heap {
         }
     }
 
+    /// Defines accessor property `atom` on object `target`: its getter and/or setter
+    /// (`which`: 1 the getter, 2 the setter, 3 both; an existing accessor keeps the other)
+    /// with attributes `flags` (enumerable, configurable).
+    pub(crate) fn define_accessor(
+        &mut self,
+        target: Val,
+        atom: u32,
+        getter: Val,
+        setter: Val,
+        which: u8,
+        flags: u8,
+    ) -> Result<(), RunError> {
+        self.caches_stale = true;
+        let V::Object(index) = target.unpack() else {
+            return Err(RunError::InvalidOperation("defineProperty needs an object"));
+        };
+        let flags = (flags & (shape::ENUMERABLE | shape::CONFIGURABLE)) | shape::ACCESSOR;
+        let rec = self.object(index)?;
+        let existing = self.shapes.property(rec.shape, atom);
+        let (mut get, mut set) = (Val::UNDEFINED, Val::UNDEFINED);
+        if let Some((slot, old)) = existing {
+            if old & shape::CONFIGURABLE == 0 {
+                return Err(RunError::InvalidOperation("cannot redefine a non-configurable property"));
+            }
+            if old & shape::ACCESSOR != 0
+                && let V::Array(pair) = self.slots.data[(rec.start + slot) as usize].unpack()
+            {
+                let elements = self.elements(pair);
+                get = elements.first().copied().unwrap_or(Val::UNDEFINED);
+                set = elements.get(1).copied().unwrap_or(Val::UNDEFINED);
+            }
+        }
+        if which & 1 != 0 {
+            get = getter;
+        }
+        if which & 2 != 0 {
+            set = setter;
+        }
+        let pair = self.new_array([get, set].into_iter())?;
+        match existing {
+            None => self.add_property(index, atom, pair, flags).map(drop),
+            Some((slot, _)) => {
+                let rec = self.object(index)?;
+                self.slots.data[(rec.start + slot) as usize] = pair;
+                let extensible = self.shapes.extensible(rec.shape);
+                self.reshape(index, extensible, |name, now| Some(if name == atom { flags } else { now }))
+            }
+        }
+    }
+
+    /// The getter and setter of `target`'s own accessor property `atom`, as an array, or
+    /// `undefined`.
+    pub(crate) fn accessor_pair(&mut self, target: Val, atom: u32) -> Result<Val, RunError> {
+        let V::Object(index) = target.unpack() else {
+            return Ok(Val::UNDEFINED);
+        };
+        let rec = self.object(index)?;
+        match self.shapes.property(rec.shape, atom) {
+            Some((slot, flags)) if flags & shape::ACCESSOR != 0 => {
+                let pair = self.slots.data[(rec.start + slot) as usize];
+                let copy: Vec<Val> = match pair.unpack() {
+                    V::Array(pair) => self.elements(pair).to_vec(),
+                    _ => Vec::new(),
+                };
+                self.new_array(copy.into_iter())
+            }
+            _ => Ok(Val::UNDEFINED),
+        }
+    }
+
     /// `Object.preventExtensions` (level 1), `seal` (2) or `freeze` (3) on `target`.
     pub(crate) fn restrict(&mut self, target: Val, level: u8) -> Result<(), RunError> {
+        self.caches_stale = true;
         match target.unpack() {
             V::Object(index) => {
-                let keep = match level {
-                    1 => shape::DATA,
-                    2 => shape::DATA & !shape::CONFIGURABLE,
-                    _ => shape::ENUMERABLE,
-                };
-                self.reshape(index, false, |_, flags| Some(flags & keep))
+                // Freezing leaves accessors as they are, but not configurable.
+                self.reshape(index, false, |_, flags| {
+                    Some(match level {
+                        1 => flags,
+                        2 => flags & !shape::CONFIGURABLE,
+                        _ if flags & shape::ACCESSOR != 0 => flags & !shape::CONFIGURABLE,
+                        _ => flags & !(shape::CONFIGURABLE | shape::WRITABLE),
+                    })
+                })
             }
             V::Array(index) => {
                 let set = match level {
@@ -1826,6 +2014,11 @@ impl Heap {
             V::Object(index) => {
                 let rec = self.object(index)?;
                 for (slot, (atom, flags)) in self.shapes.properties(rec.shape).into_iter().enumerate() {
+                    if flags & shape::ACCESSOR != 0 && flags & shape::ENUMERABLE != 0 {
+                        return Err(RunError::InvalidOperation(
+                            "spreading an object with an own getter is unsupported",
+                        ));
+                    }
                     if flags & shape::ENUMERABLE != 0 {
                         props.push((atom, self.slots.data[rec.start as usize + slot]));
                     }

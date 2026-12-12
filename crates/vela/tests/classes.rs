@@ -140,7 +140,6 @@ fn errors() {
         "class A {} const a = new A(); a instanceof a;",
         "instanceof",
     );
-    fails("class A { get x() { return 1; } }", "getters and setters");
     fails(
         "class A { m() { return super.m(); } }",
         "super outside a derived class",

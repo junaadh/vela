@@ -945,11 +945,22 @@ class Object {
     if (typeof descriptor !== "object" || descriptor === null) {
       throw new TypeError("a property descriptor must be an object");
     }
-    if ("get" in descriptor || "set" in descriptor) {
-      throw new TypeError("getters and setters are not supported yet");
-    }
     const old = __vela_native("propertyFlags", target, key);
     const had = old >= 0;
+    if ("get" in descriptor || "set" in descriptor) {
+      if ("value" in descriptor || "writable" in descriptor) {
+        throw new TypeError("a property descriptor cannot have both an accessor and a value");
+      }
+      for (const name of ["get", "set"]) {
+        if (name in descriptor && descriptor[name] !== undefined && typeof descriptor[name] !== "function") {
+          throw new TypeError("a getter or setter must be a function");
+        }
+      }
+      const which = ("get" in descriptor ? 1 : 0) | ("set" in descriptor ? 2 : 0);
+      const enumerable = "enumerable" in descriptor ? (descriptor.enumerable ? 2 : 0) : had ? old & 2 : 0;
+      const configurable = "configurable" in descriptor ? (descriptor.configurable ? 4 : 0) : had ? old & 4 : 0;
+      return __vela_native("defineAccessor", target, key, descriptor.get, descriptor.set, which, enumerable | configurable);
+    }
     const attribute = (name, bit) => {
       if (name in descriptor) {
         return descriptor[name] ? bit : 0;
@@ -970,6 +981,10 @@ class Object {
     const flags = __vela_native("propertyFlags", target, key);
     if (flags < 0) {
       return undefined;
+    }
+    if ((flags & 8) !== 0) {
+      const pair = __vela_native("accessorPair", target, key);
+      return { get: pair[0], set: pair[1], enumerable: (flags & 2) !== 0, configurable: (flags & 4) !== 0 };
     }
     return {
       value: target[key],

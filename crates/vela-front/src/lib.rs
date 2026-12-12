@@ -59,7 +59,6 @@ fn help_for(message: &str) -> Option<String> {
         m if m.ends_with("is already declared in this scope") => {
             "rename one of them, or declare the second in an inner block"
         }
-        m if m.starts_with("getters and setters") => "use a method instead, e.g. `getX()`",
         "super outside a derived class" => "`super` works in classes declared with `extends`",
         "only simple parameters are supported" => {
             "use a plain name, a destructuring pattern or `...rest` with a name"
@@ -2949,6 +2948,23 @@ impl<'a> Builder<'a> {
         });
     }
 
+    /// `object[key]` defined as an accessor: its getter or setter (the other one, if
+    /// already there, stays), with attributes `flags` (enumerable 2, configurable 4).
+    fn define_accessor(&mut self, object: Reg, key: Key, getter: Option<Reg>, setter: Option<Reg>, flags: u8) {
+        let key = match key {
+            Key::Name(name) => self.emit(Op::ConstString(name)),
+            Key::Value(key) => key,
+        };
+        let which = u8::from(getter.is_some()) | (u8::from(setter.is_some()) << 1);
+        let undefined = self.emit(Op::Undefined);
+        let which = self.emit(Op::ConstNumber(f64::from(which)));
+        let flags = self.emit(Op::ConstNumber(f64::from(flags)));
+        self.emit(Op::Native {
+            name: "defineAccessor".into(),
+            args: vec![object, key, getter.unwrap_or(undefined), setter.unwrap_or(undefined), which, flags],
+        });
+    }
+
     /// `object[key] = value`, for literals and classes.
     fn define(&mut self, object: Reg, key: Key, value: Reg) {
         match key {
@@ -3007,15 +3023,16 @@ impl<'a> Builder<'a> {
     fn super_get(&mut self, member: &ast::SuperPropExpr) -> Result<Reg> {
         let parent = self.parent_class(member)?;
         let prototype = self.emit(Op::GetProp(parent, units("prototype")));
-        Ok(match &member.prop {
-            ast::SuperProp::Ident(name) => {
-                self.emit(Op::GetProp(prototype, name.sym.encode_utf16().collect()))
-            }
-            ast::SuperProp::Computed(computed) => {
-                let key = self.expr(&computed.expr)?.reg;
-                self.emit(Op::GetIndex(prototype, key))
-            }
-        })
+        let key = match &member.prop {
+            ast::SuperProp::Ident(name) => self.emit(Op::ConstString(name.sym.encode_utf16().collect())),
+            ast::SuperProp::Computed(computed) => self.expr(&computed.expr)?.reg,
+        };
+        // Read on the parent's prototype, but a getter there runs with this `this`.
+        let this = self.this_value();
+        Ok(self.emit(Op::Native {
+            name: "superGet".into(),
+            args: vec![prototype, key, this],
+        }))
     }
 
     /// `super(args)`: runs the parent constructor on this object, then this class's
@@ -3092,11 +3109,7 @@ impl<'a> Builder<'a> {
                         fields.push(field.clone());
                     }
                 }
-                ast::ClassMember::Method(method) => {
-                    if method.kind != ast::MethodKind::Method {
-                        return Err(self.error(method, "getters and setters are unsupported"));
-                    }
-                }
+                ast::ClassMember::Method(_) => {}
                 ast::ClassMember::Empty(_) | ast::ClassMember::TsIndexSignature(_) => {}
                 other => return Err(self.error(other, "unsupported class member")),
             }
@@ -3125,7 +3138,12 @@ impl<'a> Builder<'a> {
                     }
                     let closure = self.method(function)?;
                     let target = if method.is_static { cls } else { prototype };
-                    self.define_with(target, key, closure.reg, METHOD);
+                    match method.kind {
+                        ast::MethodKind::Method => self.define_with(target, key, closure.reg, METHOD),
+                        // Accessors on a class: configurable, not enumerable.
+                        ast::MethodKind::Getter => self.define_accessor(target, key, Some(closure.reg), None, 4),
+                        ast::MethodKind::Setter => self.define_accessor(target, key, None, Some(closure.reg), 4),
+                    }
                 }
                 ast::ClassMember::ClassProp(field)
                     if field.is_static && !field.declare && !field.is_abstract =>
@@ -3640,12 +3658,18 @@ impl<'a> Builder<'a> {
                     let closure = self.function_expr(&method.function)?;
                     self.define(object.reg, key, closure.reg);
                 }
-                other => {
-                    return Err(self.error(
-                        other,
-                        "getters and setters in object literals are unsupported",
-                    ));
+                // Accessors in a literal: enumerable and configurable.
+                ast::Prop::Getter(getter) => {
+                    let key = self.key(&getter.key)?;
+                    let closure = self.function_expr(&getter.function)?;
+                    self.define_accessor(object.reg, key, Some(closure.reg), None, 2 | 4);
                 }
+                ast::Prop::Setter(setter) => {
+                    let key = self.key(&setter.key)?;
+                    let closure = self.function_expr(&setter.function)?;
+                    self.define_accessor(object.reg, key, None, Some(closure.reg), 2 | 4);
+                }
+                other => return Err(self.error(other, "unsupported property")),
             }
         }
         Ok(object)

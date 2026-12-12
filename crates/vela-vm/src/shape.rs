@@ -33,6 +33,8 @@ const WALK: u32 = 8;
 pub(crate) const WRITABLE: u8 = 1;
 pub(crate) const ENUMERABLE: u8 = 2;
 pub(crate) const CONFIGURABLE: u8 = 4;
+/// A getter and setter, stored as a two-element array in the slot; never `WRITABLE`.
+pub(crate) const ACCESSOR: u8 = 8;
 /// An ordinary property, as assignment and object literals make.
 pub(crate) const DATA: u8 = WRITABLE | ENUMERABLE | CONFIGURABLE;
 

@@ -28,6 +28,7 @@ pub(crate) const NATIVES: &[&str] = &[
     "classCall",
     // Property attributes
     "defineProperty", "propertyFlags", "ownNames", "restrict", "restricted",
+    "defineAccessor", "accessorPair", "superGet",
 ];
 
 /// The index of native `name`.
@@ -282,6 +283,25 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
             let flags = arg(3).as_num().unwrap_or(0.0) as u8;
             heap.define(pool, arg(0), atom, arg(2), flags)?;
             Ok(arg(0))
+        }
+        // `defineAccessor(object, key, getter, setter, which, flags)`: `which` says which of
+        // the two is given (1 the getter, 2 the setter, 3 both).
+        "defineAccessor" => {
+            let atom = heap.key(pool, arg(1))?;
+            let which = arg(4).as_num().unwrap_or(3.0) as u8;
+            let flags = arg(5).as_num().unwrap_or(0.0) as u8;
+            heap.define_accessor(arg(0), atom, arg(2), arg(3), which, flags)?;
+            Ok(arg(0))
+        }
+        // `superGet(home, key, this)`: `super[key]`, read on `home`, a getter run on `this`.
+        "superGet" => {
+            let atom = heap.key(pool, arg(1))?;
+            heap.get_on(pool, arg(0), atom, arg(2))
+        }
+        // `accessorPair(object, key)`: `[getter, setter]` of an own accessor, or undefined.
+        "accessorPair" => {
+            let atom = heap.key(pool, arg(1))?;
+            heap.accessor_pair(arg(0), atom)
         }
         // `propertyFlags(object, key)`: an own property's attributes, or -1 without one.
         "propertyFlags" => {

@@ -210,3 +210,25 @@ fn property_attributes() {
         "a |  | constructor+m |  | a | 0 | bad | stack+message | value:bad,writable:true,enumerable:false,configurable:true | TypeError | TypeError | TypeError | 1 | 3 | true | false | true | false | 5 | TypeError | 7 | 0 | value:7,writable:false,enumerable:false,configurable:false | TypeError | TypeError | open | TypeError | TypeError | 1,2,3 | true | true | 4 | a",
     );
 }
+
+/// Getters and setters: on classes (instance and static, through `super`), in object
+/// literals and from `Object.defineProperty`; reads, writes, method calls through a
+/// getter, descriptors.
+#[test]
+fn getters_and_setters() {
+    agree(
+        "class Temp { constructor(c) { this.c = c; } get f() { return this.c * 9 / 5 + 32; } set f(v) { this.c = (v - 32) * 5 / 9; } get label() { return \"T\" + this.c; } static get unit() { return \"C\"; } } class Hot extends Temp { get label() { return \"hot \" + super.label; } } function run() { const out = []; const t = new Temp(100); out.push(t.f, t.label, Temp.unit); t.f = 32; out.push(t.c, t.f); out.push(Object.keys(t).join(), Object.getOwnPropertyNames(Temp.prototype).join(\"+\")); const d = Object.getOwnPropertyDescriptor(Temp.prototype, \"f\"); out.push(typeof d.get, typeof d.set, d.enumerable, d.configurable); try { t.label = \"x\"; } catch (e) { out.push(e.name); } const o = { _v: 1, get v() { return this._v; }, set v(x) { this._v = x * 2; } }; o.v = 5; out.push(o.v, Object.keys(o).join()); let reads = 0; const counter = {}; Object.defineProperty(counter, \"n\", { get() { reads++; return reads; }, enumerable: false, configurable: true }); out.push(counter.n, counter.n, reads, Object.keys(counter).length); const k = \"dyn\"; out.push(counter[\"n\"], o[\"v\"]); const withMethod = { get fn() { return (x) => x + 1; } }; out.push(withMethod.fn(41)); const h = new Hot(10); out.push(h.label); const objs = [new Temp(0), new Temp(100)]; let sum = 0; for (const x of objs) { sum += x.f; } out.push(sum); out.push(JSON_like(Object.getOwnPropertyDescriptor(o, \"v\"))); return out.join(\" | \"); } function JSON_like(d) { return Object.keys(d).map((k) => k + \":\" + (typeof d[k] === \"function\" ? \"fn\" : d[k])).join(\",\"); }",
+        "212 | T100 | C | 0 | 32 | c | constructor+f+label | function | function | false | true | TypeError | 10 | _v,v | 1 | 2 | 2 | 0 | 3 | 10 | 42 | hot T10 | 244 | get:fn,set:fn,enumerable:true,configurable:true",
+    );
+}
+
+/// A setter added to a prototype after property additions were cached still runs; a
+/// read-only inherited property can't be shadowed by assignment; a getter's throw
+/// propagates.
+#[test]
+fn accessors_added_later_and_throwing() {
+    agree(
+        "class A {} function put(o) { o.x = 1; return o; } function run() { const log = []; for (let i = 0; i < 3; i++) { put(new A()); } Object.defineProperty(A.prototype, \"x\", { set(v) { log.push(\"set \" + v); }, get() { return \"proto\"; }, configurable: true }); const a = put(new A()); log.push(Object.keys(a).length, a.x); const frozenProto = {}; Object.defineProperty(A.prototype, \"y\", { value: 1, writable: false }); try { new A().y = 2; } catch (e) { log.push(e.name); } let thrown = \"\"; const bad = { get boom() { throw new RangeError(\"from getter\"); } }; try { bad.boom; } catch (e) { thrown = e.name + \":\" + e.message; } log.push(thrown); return log.join(\" | \"); }",
+        "set 1 | 0 | proto | TypeError | RangeError:from getter",
+    );
+}
