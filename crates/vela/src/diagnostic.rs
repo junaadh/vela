@@ -57,7 +57,7 @@ pub fn render_lint(diagnostic: &vela_front::Diagnostic, style: Style) -> String 
     };
     let title = level
         .primary_title(diagnostic.message.as_str())
-        .id(diagnostic.lint);
+        .id(diagnostic.lint.name());
     let mut group = match (&diagnostic.span, &diagnostic.text) {
         (Some(span), Some(text)) => {
             // An empty span still marks one character, when there is one.

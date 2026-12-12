@@ -43,8 +43,10 @@ Later sources override earlier ones; within one source, groups apply before sing
    ```json
    { "vela": { "lints": { "pedantic": "warn", "loose-equality": "deny", "unused-variable": "allow" } } }
    ```
-4. **The command line** (`vela run -W pedantic -D warnings -A unused-variable app.ts`), or
-   `Rt::set_lints` with a `LintConfig` when embedding.
+4. **The command line** (`vela run -W pedantic -D warnings -A unused-variable app.ts`, later
+   flags overriding earlier ones), or `Rt::set_lints` with a `LintConfig` when embedding.
+   `vela lints` lists every lint and group; `vela completions <shell>` prints a completion
+   script that completes them.
 5. **A file comment**, anywhere in the file: `//! vela: warn(pedantic) allow(shadowing)`.
 6. **A line comment**: `// vela: allow(undeclared-name)` on its own line covers the statement on
    the next line (a whole function, if that is what starts there); at the end of a line of
@@ -53,6 +55,9 @@ Later sources override earlier ones; within one source, groups apply before sing
 An unknown lint or group in any of these is itself reported (`unknown-lint`).
 
 ## Lints
+
+Each lint is a variant of `vela::lint::Lint` and each group of `Group`, declared once in
+`crates/vela-front/src/lint.rs` with its name, default level, groups and `tsconfig.json` flag.
 
 | Lint | Default | Groups | `tsconfig.json` flag | Reports |
 | --- | --- | --- | --- | --- |

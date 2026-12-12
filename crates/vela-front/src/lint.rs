@@ -51,161 +51,277 @@ impl Level {
     }
 }
 
-/// One lint.
-pub struct Lint {
-    pub name: &'static str,
-    pub default: Level,
-    pub groups: &'static [&'static str],
-    /// The `tsconfig.json` flag that turns it on, if TypeScript has one.
-    pub tsconfig: Option<&'static str>,
-    /// Only for `.ts` files: a TypeScript check.
-    pub typescript_only: bool,
-    pub description: &'static str,
+/// Declares every lint once: its variant, name, default level, groups, the
+/// `tsconfig.json` flag that turns it on, whether only TypeScript files get it, and (as
+/// its doc comment) what it reports.
+macro_rules! lints {
+    ($(
+        #[doc = $doc:literal]
+        $variant:ident = $name:literal {
+            default: $default:ident,
+            groups: [$($group:ident),*],
+            tsconfig: $flag:expr,
+            typescript_only: $ts:literal $(,)?
+        }
+    )*) => {
+        /// A lint: one kind of problem the compiler reports.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        pub enum Lint {
+            $(#[doc = $doc] $variant,)*
+        }
+
+        impl Lint {
+            /// Every lint, in declaration order.
+            pub const ALL: &'static [Lint] = &[$(Lint::$variant),*];
+
+            /// Its name in settings and reports: `undeclared-name`.
+            pub fn name(self) -> &'static str {
+                match self { $(Lint::$variant => $name,)* }
+            }
+
+            /// Its level when nothing sets one.
+            pub fn default_level(self) -> Level {
+                match self { $(Lint::$variant => Level::$default,)* }
+            }
+
+            /// The groups it belongs to, besides `all`.
+            pub fn groups(self) -> &'static [Group] {
+                match self { $(Lint::$variant => &[$(Group::$group),*],)* }
+            }
+
+            /// The `tsconfig.json` flag that turns it on, if TypeScript has one.
+            pub fn tsconfig(self) -> Option<&'static str> {
+                match self { $(Lint::$variant => $flag,)* }
+            }
+
+            /// Whether only `.ts` files get it: a TypeScript check.
+            pub fn typescript_only(self) -> bool {
+                match self { $(Lint::$variant => $ts,)* }
+            }
+
+            /// What it reports.
+            pub fn description(self) -> &'static str {
+                match self { $(Lint::$variant => $doc.trim_ascii(),)* }
+            }
+        }
+
+        /// Every lint and group, as settings name them.
+        const SELECTORS: &[Selector] = &[
+            $(Selector::Lint(Lint::$variant),)*
+            Selector::Group(Group::Pedantic),
+            Selector::Group(Group::Unused),
+            Selector::Group(Group::Strict),
+            Selector::Group(Group::All),
+            Selector::Group(Group::Warnings),
+        ];
+    };
 }
 
-/// Every lint.
-pub const LINTS: &[Lint] = &[
-    Lint {
-        name: "undeclared-name",
-        default: Level::Warn,
-        groups: &[],
-        tsconfig: None,
-        typescript_only: false,
-        description: "a name nothing declares: a ReferenceError when the code runs",
-    },
-    Lint {
-        name: "const-assign",
-        default: Level::Warn,
-        groups: &[],
-        tsconfig: None,
-        typescript_only: false,
-        description: "assigning a const, an import or an enum: a TypeError when the code runs",
-    },
-    Lint {
-        name: "use-before-declaration",
-        default: Level::Warn,
-        groups: &[],
-        tsconfig: None,
-        typescript_only: false,
-        description: "a let, const or class used before its declaration ran: a ReferenceError",
-    },
-    Lint {
-        name: "class-call-without-new",
-        default: Level::Warn,
-        groups: &[],
-        tsconfig: None,
-        typescript_only: false,
-        description: "calling a class without new: a TypeError when the code runs",
-    },
-    Lint {
-        name: "unreachable-code",
-        default: Level::Warn,
-        groups: &[],
-        tsconfig: Some("allowUnreachableCode"),
-        typescript_only: false,
-        description: "code after a return, throw, break or continue",
-    },
-    Lint {
-        name: "duplicate-key",
-        default: Level::Warn,
-        groups: &[],
-        tsconfig: None,
-        typescript_only: false,
-        description: "an object literal key given twice: the later one wins",
-    },
-    Lint {
-        name: "unused-variable",
-        default: Level::Warn,
-        groups: &["unused"],
-        tsconfig: Some("noUnusedLocals"),
-        typescript_only: false,
-        description: "a local, function, class or import that is never read",
-    },
-    Lint {
-        name: "unused-parameter",
-        default: Level::Allow,
-        groups: &["pedantic", "unused"],
-        tsconfig: Some("noUnusedParameters"),
-        typescript_only: false,
-        description: "a parameter that is never read (prefix it with _ to keep it)",
-    },
-    Lint {
-        name: "loose-equality",
-        default: Level::Allow,
-        groups: &["pedantic"],
-        tsconfig: None,
-        typescript_only: false,
-        description: "== or != (other than against null), which convert their operands",
-    },
-    Lint {
-        name: "var-declaration",
-        default: Level::Allow,
-        groups: &["pedantic"],
-        tsconfig: None,
-        typescript_only: false,
-        description: "var, which is function-scoped and has no dead zone",
-    },
-    Lint {
-        name: "shadowing",
-        default: Level::Allow,
-        groups: &["pedantic"],
-        tsconfig: None,
-        typescript_only: false,
-        description: "a binding that hides one of the same name in an outer scope",
-    },
-    Lint {
-        name: "switch-fallthrough",
-        default: Level::Allow,
-        groups: &["pedantic"],
-        tsconfig: Some("noFallthroughCasesInSwitch"),
-        typescript_only: false,
-        description: "a non-empty switch case that runs on into the next one",
-    },
-    Lint {
-        name: "implicit-return",
-        default: Level::Allow,
-        groups: &["pedantic"],
-        tsconfig: Some("noImplicitReturns"),
-        typescript_only: false,
-        description: "a function that returns a value on some paths and falls off the end on others",
-    },
-    Lint {
-        name: "implicit-any",
-        default: Level::Allow,
-        groups: &["strict"],
-        tsconfig: Some("noImplicitAny"),
-        typescript_only: true,
-        description: "a parameter with no type annotation and nothing to infer one from",
-    },
-    Lint {
-        name: "implicit-this",
-        default: Level::Allow,
-        groups: &["strict"],
-        tsconfig: Some("noImplicitThis"),
-        typescript_only: true,
-        description: "this in a plain function, where its type is unknown",
-    },
-    Lint {
-        name: "unknown-lint",
-        default: Level::Warn,
-        groups: &[],
-        tsconfig: None,
-        typescript_only: false,
-        description: "a lint setting that names no lint or group, or a malformed one",
-    },
-];
-
-/// The groups lints belong to, besides `all` and `warnings`.
-pub const GROUPS: &[&str] = &["pedantic", "unused", "strict"];
-
-/// The lint called `name`.
-pub fn lint(name: &str) -> Option<&'static Lint> {
-    LINTS.iter().find(|lint| lint.name == name)
+lints! {
+    /// A name nothing declares: a ReferenceError when the code runs
+    UndeclaredName = "undeclared-name" {
+        default: Warn, groups: [], tsconfig: None, typescript_only: false,
+    }
+    /// Assigning a const, an import or an enum: a TypeError when the code runs
+    ConstAssign = "const-assign" {
+        default: Warn, groups: [], tsconfig: None, typescript_only: false,
+    }
+    /// A let, const, class or parameter used before its declaration ran, in the same function
+    UseBeforeDeclaration = "use-before-declaration" {
+        default: Warn, groups: [], tsconfig: None, typescript_only: false,
+    }
+    /// Calling a class declared in the file without new: a TypeError when it runs
+    ClassCallWithoutNew = "class-call-without-new" {
+        default: Warn, groups: [], tsconfig: None, typescript_only: false,
+    }
+    /// Code after a return, throw, break or continue
+    UnreachableCode = "unreachable-code" {
+        default: Warn, groups: [], tsconfig: Some("allowUnreachableCode"), typescript_only: false,
+    }
+    /// An object literal key given twice: the later one wins
+    DuplicateKey = "duplicate-key" {
+        default: Warn, groups: [], tsconfig: None, typescript_only: false,
+    }
+    /// A local, function, class, enum or import that is never read
+    UnusedVariable = "unused-variable" {
+        default: Warn, groups: [Unused], tsconfig: Some("noUnusedLocals"), typescript_only: false,
+    }
+    /// A parameter that is never read (prefix it with _ to keep it)
+    UnusedParameter = "unused-parameter" {
+        default: Allow, groups: [Pedantic, Unused], tsconfig: Some("noUnusedParameters"), typescript_only: false,
+    }
+    /// == or != (other than against null), which convert their operands
+    LooseEquality = "loose-equality" {
+        default: Allow, groups: [Pedantic], tsconfig: None, typescript_only: false,
+    }
+    /// var, which is function-scoped and has no dead zone
+    VarDeclaration = "var-declaration" {
+        default: Allow, groups: [Pedantic], tsconfig: None, typescript_only: false,
+    }
+    /// A binding that hides one of the same name in an outer scope
+    Shadowing = "shadowing" {
+        default: Allow, groups: [Pedantic], tsconfig: None, typescript_only: false,
+    }
+    /// A non-empty switch case that runs on into the next one
+    SwitchFallthrough = "switch-fallthrough" {
+        default: Allow, groups: [Pedantic], tsconfig: Some("noFallthroughCasesInSwitch"), typescript_only: false,
+    }
+    /// A function that returns a value on some paths and falls off the end on others
+    ImplicitReturn = "implicit-return" {
+        default: Allow, groups: [Pedantic], tsconfig: Some("noImplicitReturns"), typescript_only: false,
+    }
+    /// A parameter with no type annotation and nothing to infer one from
+    ImplicitAny = "implicit-any" {
+        default: Allow, groups: [Strict], tsconfig: Some("noImplicitAny"), typescript_only: true,
+    }
+    /// this in a plain function, where its type is unknown
+    ImplicitThis = "implicit-this" {
+        default: Allow, groups: [Strict], tsconfig: Some("noImplicitThis"), typescript_only: true,
+    }
+    /// A lint setting that names no lint or group, or a malformed vela: comment
+    UnknownLint = "unknown-lint" {
+        default: Warn, groups: [], tsconfig: None, typescript_only: false,
+    }
 }
 
-/// Whether `name` names a lint or a group.
-pub fn known(name: &str) -> bool {
-    lint(name).is_some() || GROUPS.contains(&name) || name == "all" || name == "warnings"
+impl std::fmt::Display for Lint {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// A group of lints, set all at once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Group {
+    /// Stricter checks, off by default.
+    Pedantic,
+    /// Bindings and parameters that are never read.
+    Unused,
+    /// TypeScript's strict checks (strict: true in tsconfig.json).
+    Strict,
+    /// Every lint.
+    All,
+    /// Every lint that would warn: deny(warnings) makes warnings errors.
+    Warnings,
+}
+
+impl Group {
+    pub fn name(self) -> &'static str {
+        match self {
+            Group::Pedantic => "pedantic",
+            Group::Unused => "unused",
+            Group::Strict => "strict",
+            Group::All => "all",
+            Group::Warnings => "warnings",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Group::Pedantic => "Stricter checks, off by default",
+            Group::Unused => "Bindings and parameters that are never read",
+            Group::Strict => "TypeScript's strict checks (strict: true in tsconfig.json)",
+            Group::All => "Every lint",
+            Group::Warnings => "Every lint that would warn: deny(warnings) makes warnings errors",
+        }
+    }
+
+    /// The lints in it; for `warnings`, every lint (which ones warn depends on levels).
+    pub fn lints(self) -> impl Iterator<Item = Lint> {
+        Lint::ALL.iter().copied().filter(move |lint| match self {
+            Group::All | Group::Warnings => true,
+            group => lint.groups().contains(&group),
+        })
+    }
+}
+
+/// What a lint setting names: one lint, or a group.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Selector {
+    Lint(Lint),
+    Group(Group),
+}
+
+impl Selector {
+    /// Every lint, then every group.
+    pub fn all() -> &'static [Selector] {
+        SELECTORS
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Selector::Lint(lint) => lint.name(),
+            Selector::Group(group) => group.name(),
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Selector::Lint(lint) => lint.description(),
+            Selector::Group(group) => group.description(),
+        }
+    }
+
+    /// How wide it is: wider settings apply first within one source.
+    fn rank(self) -> u8 {
+        match self {
+            Selector::Group(Group::All) => 0,
+            Selector::Group(Group::Warnings) => 3,
+            Selector::Group(_) => 1,
+            Selector::Lint(_) => 2,
+        }
+    }
+}
+
+impl From<Lint> for Selector {
+    fn from(lint: Lint) -> Self {
+        Selector::Lint(lint)
+    }
+}
+
+impl From<Group> for Selector {
+    fn from(group: Group) -> Self {
+        Selector::Group(group)
+    }
+}
+
+impl std::str::FromStr for Selector {
+    type Err = String;
+
+    fn from_str(name: &str) -> Result<Self, String> {
+        SELECTORS
+            .iter()
+            .copied()
+            .find(|selector| selector.name() == name)
+            .ok_or_else(|| {
+                let close = similar(name, SELECTORS.iter().map(|selector| selector.name()));
+                match close {
+                    Some(close) => {
+                        format!("unknown lint or group `{name}` (did you mean `{close}`?)")
+                    }
+                    None => format!("unknown lint or group `{name}`"),
+                }
+            })
+    }
+}
+
+impl std::fmt::Display for Selector {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// Lint and group names as clap values: validated, listed in `--help`, and completed by
+/// the shell completions clap generates.
+#[cfg(feature = "clap")]
+impl clap::ValueEnum for Selector {
+    fn value_variants<'a>() -> &'a [Self] {
+        SELECTORS
+    }
+
+    fn to_possible_value(&self) -> Option<clap::builder::PossibleValue> {
+        Some(clap::builder::PossibleValue::new(self.name()).help(self.description()))
+    }
 }
 
 /// Where a lint's level was set: shown in the note under it.
@@ -222,7 +338,7 @@ pub enum Origin {
 /// Lint levels set by name: a lint, a group, `all` or `warnings`. Later settings win.
 #[derive(Clone, Debug, Default)]
 pub struct LintConfig {
-    settings: Vec<(String, Level)>,
+    settings: Settings,
 }
 
 impl LintConfig {
@@ -230,13 +346,15 @@ impl LintConfig {
         Self::default()
     }
 
-    /// Sets `name` to `level`. Unknown names are an error.
-    pub fn set(&mut self, name: &str, level: Level) -> Result<(), String> {
-        if !known(name) {
-            return Err(format!("unknown lint or group `{name}`"));
-        }
-        self.settings.push((name.to_string(), level));
-        Ok(())
+    /// Sets a lint or group to `level`.
+    pub fn set(&mut self, selector: impl Into<Selector>, level: Level) -> &mut Self {
+        self.settings.push((selector.into(), level));
+        self
+    }
+
+    /// Sets the lint or group called `name`; an unknown name is an error.
+    pub fn set_named(&mut self, name: &str, level: Level) -> Result<&mut Self, String> {
+        Ok(self.set(name.parse::<Selector>()?, level))
     }
 }
 
@@ -244,7 +362,7 @@ impl LintConfig {
 #[derive(Clone, Debug)]
 pub(crate) struct Layer {
     origin: Origin,
-    settings: Vec<(String, Level)>,
+    settings: Settings,
 }
 
 impl Layer {
@@ -256,28 +374,19 @@ impl Layer {
     }
 }
 
-/// How specific a setting is: wider ones apply first.
-fn rank(name: &str) -> u8 {
-    match name {
-        "all" => 0,
-        _ if GROUPS.contains(&name) => 1,
-        "warnings" => 3,
-        _ => 2,
-    }
-}
-
 /// Applies `settings` to `lint`'s level.
-fn apply(level: &mut (Level, Origin), lint: &Lint, settings: &[(String, Level)], origin: &Origin) {
-    let mut ordered: Vec<&(String, Level)> = settings.iter().collect();
-    ordered.sort_by_key(|(name, _)| rank(name));
-    for (name, set) in ordered {
-        let applies = match name.as_str() {
-            "all" => true,
-            "warnings" => level.0 == Level::Warn,
-            name => name == lint.name || lint.groups.contains(&name),
+fn apply(level: &mut (Level, Origin), lint: Lint, settings: &[(Selector, Level)], origin: &Origin) {
+    let mut ordered: Vec<&(Selector, Level)> = settings.iter().collect();
+    ordered.sort_by_key(|(selector, _)| selector.rank());
+    for &(selector, set) in ordered {
+        let applies = match selector {
+            Selector::Group(Group::All) => true,
+            Selector::Group(Group::Warnings) => level.0 == Level::Warn,
+            Selector::Group(group) => lint.groups().contains(&group),
+            Selector::Lint(named) => named == lint,
         };
         if applies {
-            *level = (*set, origin.clone());
+            *level = (set, origin.clone());
         }
     }
 }
@@ -285,7 +394,7 @@ fn apply(level: &mut (Level, Origin), lint: &Lint, settings: &[(String, Level)],
 /// A lint that fired.
 #[derive(Clone, Debug)]
 pub struct Diagnostic {
-    pub lint: &'static str,
+    pub lint: Lint,
     /// `Warn` or `Deny`.
     pub level: Level,
     pub message: String,
@@ -301,12 +410,12 @@ pub struct Diagnostic {
 }
 
 /// Lint levels by name, in the order they were set.
-type Settings = Vec<(String, Level)>;
+type Settings = Vec<(Selector, Level)>;
 
 /// A problem the checker found, before levels.
 #[derive(Clone, Debug)]
 pub(crate) struct Finding {
-    pub lint: &'static str,
+    pub lint: Lint,
     pub span: Span,
     pub message: String,
     pub help: Option<String>,
@@ -317,7 +426,7 @@ pub(crate) struct Finding {
 pub(crate) struct FileLints {
     findings: Vec<Finding>,
     /// `//! vela: ...`
-    file: Vec<(String, Level)>,
+    file: Settings,
     /// `// vela: ...`: the byte range it covers, and its settings.
     lines: Vec<(Range<usize>, Settings)>,
 }
@@ -405,7 +514,7 @@ pub(crate) fn check(
         };
         let Some(settings) = directive(rest) else {
             out.findings.push(Finding {
-                lint: "unknown-lint",
+                lint: Lint::UnknownLint,
                 span: comment.span,
                 message: "this `vela:` comment is malformed".into(),
                 help: Some(
@@ -414,17 +523,19 @@ pub(crate) fn check(
             });
             continue;
         };
-        for (name, _) in &settings {
-            if !known(name) {
-                out.findings.push(Finding {
-                    lint: "unknown-lint",
+        let mut known = Vec::new();
+        for (name, level) in settings {
+            match name.parse::<Selector>() {
+                Ok(selector) => known.push((selector, level)),
+                Err(message) => out.findings.push(Finding {
+                    lint: Lint::UnknownLint,
                     span: comment.span,
-                    message: format!("unknown lint or group `{name}`"),
-                    help: similar(name, LINTS.iter().map(|lint| lint.name))
-                        .map(|name| format!("a lint with a similar name exists: `{name}`")),
-                });
+                    message,
+                    help: None,
+                }),
             }
         }
+        let settings = known;
         if file_wide {
             out.file.extend(settings);
             continue;
@@ -498,11 +609,9 @@ pub(crate) fn resolve(
     let lines = Lines::new(text);
     let mut out = Vec::new();
     for finding in lints.findings {
-        let Some(lint) = lint(finding.lint) else {
-            continue;
-        };
+        let lint = finding.lint;
         let at = offset(finding.span.lo);
-        let mut level = (lint.default, Origin::Default);
+        let mut level = (lint.default_level(), Origin::Default);
         for layer in layers {
             apply(&mut level, lint, &layer.settings, &layer.origin);
         }
@@ -516,7 +625,7 @@ pub(crate) fn resolve(
             continue;
         }
         let note = match &level.1 {
-            Origin::Default => format!("`{}` is on by default", lint.name),
+            Origin::Default => format!("`{lint}` is on by default"),
             Origin::Tsconfig { path, flag } => format!("`{flag}` is set in {path}"),
             Origin::Package { path } => format!("set by `vela.lints` in {path}"),
             Origin::Settings => "set by the lint settings (`-A`, `-W`, `-D`)".into(),
@@ -527,7 +636,7 @@ pub(crate) fn resolve(
         let column = text[lines.range(line, text).start..at].chars().count() + 1;
         let end = offset(finding.span.hi).max(at);
         out.push(Diagnostic {
-            lint: lint.name,
+            lint,
             level: level.0,
             message: finding.message,
             source: source.to_string(),
@@ -558,7 +667,7 @@ pub(crate) fn project_layers(dir: &Path) -> (Vec<Layer>, Vec<Diagnostic>) {
     let mut problems = Vec::new();
     let mut problem = |path: &Path, message: String| {
         problems.push(Diagnostic {
-            lint: "unknown-lint",
+            lint: Lint::UnknownLint,
             level: Level::Warn,
             message,
             source: shown(path),
@@ -574,14 +683,14 @@ pub(crate) fn project_layers(dir: &Path) -> (Vec<Layer>, Vec<Diagnostic>) {
         match tsconfig_options(&path, 0) {
             Ok(options) => {
                 let shown = shown(&path);
-                let mut settings: Vec<(String, Level, String)> = Vec::new();
+                let mut settings: Vec<(Selector, Level, String)> = Vec::new();
                 // `strict` first: a flag set on its own overrides it.
                 if let Some(strict) = options.get("strict").and_then(|value| value.as_bool()) {
                     let level = if strict { Level::Warn } else { Level::Allow };
-                    settings.push(("strict".into(), level, "strict".into()));
+                    settings.push((Group::Strict.into(), level, "strict".into()));
                 }
-                for lint in LINTS {
-                    let Some(flag) = lint.tsconfig else {
+                for &lint in Lint::ALL {
+                    let Some(flag) = lint.tsconfig() else {
                         continue;
                     };
                     let Some(on) = options.get(flag).and_then(|value| value.as_bool()) else {
@@ -594,7 +703,7 @@ pub(crate) fn project_layers(dir: &Path) -> (Vec<Layer>, Vec<Diagnostic>) {
                         on
                     };
                     let level = if on { Level::Warn } else { Level::Allow };
-                    settings.push((lint.name.into(), level, flag.into()));
+                    settings.push((lint.into(), level, flag.into()));
                 }
                 for (name, level, flag) in settings {
                     layers.push(Layer {
@@ -614,13 +723,10 @@ pub(crate) fn project_layers(dir: &Path) -> (Vec<Layer>, Vec<Diagnostic>) {
             Ok(settings) if !settings.is_empty() => {
                 let mut good = Vec::new();
                 for (name, value) in settings {
-                    match (known(&name), Level::parse(&value)) {
-                        (true, Some(level)) => good.push((name, level)),
-                        (false, _) => problem(
-                            &path,
-                            format!("`vela.lints` names unknown lint or group `{name}`"),
-                        ),
-                        (true, None) => problem(
+                    match (name.parse::<Selector>(), Level::parse(&value)) {
+                        (Ok(selector), Some(level)) => good.push((selector, level)),
+                        (Err(message), _) => problem(&path, format!("`vela.lints`: {message}")),
+                        (Ok(_), None) => problem(
                             &path,
                             format!(
                                 "`vela.lints.{name}` is `{value}`: use \"allow\", \"warn\" or \"deny\""
@@ -912,7 +1018,7 @@ impl<'g> Checker<'g> {
         }
     }
 
-    fn report(&mut self, lint: &'static str, span: Span, message: String, help: Option<String>) {
+    fn report(&mut self, lint: Lint, span: Span, message: String, help: Option<String>) {
         self.findings.push(Finding {
             lint,
             span,
@@ -940,16 +1046,16 @@ impl<'g> Checker<'g> {
             }
             let (lint, message) = match binding.kind {
                 Kind::Param => (
-                    "unused-parameter",
+                    Lint::UnusedParameter,
                     format!("parameter `{}` is never used", binding.name),
                 ),
                 Kind::Import => (
-                    "unused-variable",
+                    Lint::UnusedVariable,
                     format!("`{}` is imported but never used", binding.name),
                 ),
                 Kind::Var | Kind::Let | Kind::Const | Kind::Function | Kind::Class | Kind::Enum => {
                     (
-                        "unused-variable",
+                        Lint::UnusedVariable,
                         format!("`{}` is declared but never used", binding.name),
                     )
                 }
@@ -983,7 +1089,7 @@ impl<'g> Checker<'g> {
             .any(|scope| scope.names.contains_key(&name));
         if outer && !name.starts_with('_') && kind != Kind::InnerName && kind != Kind::Implicit {
             self.report(
-                "shadowing",
+                Lint::Shadowing,
                 ident.span,
                 format!("`{name}` shadows a binding of the same name in an outer scope"),
                 Some("rename one of them".into()),
@@ -1042,7 +1148,7 @@ impl<'g> Checker<'g> {
             _ => return,
         };
         self.report(
-            "const-assign",
+            Lint::ConstAssign,
             ident.span,
             format!("cannot assign to `{name}`: it is {what}, so this is a TypeError when it runs"),
             Some("declare it with `let` to reassign it".into()),
@@ -1059,7 +1165,7 @@ impl<'g> Checker<'g> {
         if dead {
             let name = binding.name.clone();
             self.report(
-                "use-before-declaration",
+                Lint::UseBeforeDeclaration,
                 ident.span,
                 format!("`{name}` is used before its declaration: a ReferenceError when it runs"),
                 Some("move the declaration above this use".into()),
@@ -1078,7 +1184,7 @@ impl<'g> Checker<'g> {
         let help = similar(name, visible.iter().map(String::as_str))
             .map(|close| format!("a similar name is in scope: `{close}`"));
         self.report(
-            "undeclared-name",
+            Lint::UndeclaredName,
             ident.span,
             format!("`{name}` is not declared: a ReferenceError when this runs"),
             help.or_else(|| {
@@ -1250,7 +1356,7 @@ impl<'g> Checker<'g> {
         if let (Some(first), Some(last)) = (dead.first(), dead.last()) {
             let span = Span::new(first.span().lo, last.span().hi);
             self.report(
-                "unreachable-code",
+                Lint::UnreachableCode,
                 span,
                 "this code never runs".into(),
                 Some("everything before it returns, throws, breaks or continues".into()),
@@ -1308,7 +1414,7 @@ impl<'g> Checker<'g> {
             if returns_value(body) && completes_all(&statements) && !void_return(typed_return) {
                 let at = name.map_or(Span::new(span.lo, span.lo + BytePos(1)), |name| name.span);
                 self.report(
-                    "implicit-return",
+                    Lint::ImplicitReturn,
                     at,
                     "not every path through this function returns a value".into(),
                     Some("end it with a `return`, or make every `return` return nothing".into()),
@@ -1341,7 +1447,7 @@ impl<'g> Checker<'g> {
             None => "this parameter implicitly has type `any`".into(),
         };
         self.report(
-            "implicit-any",
+            Lint::ImplicitAny,
             param.span(),
             message,
             Some("give it a type annotation, such as `: number`".into()),
@@ -1434,7 +1540,7 @@ impl<'g> Checker<'g> {
                 }
                 Some(_) => {
                     self.report(
-                        "duplicate-key",
+                        Lint::DuplicateKey,
                         span,
                         format!("the key `{key}` is given twice: the later one wins"),
                         Some("remove one of them".into()),
@@ -1611,7 +1717,7 @@ impl Visit for Checker<'_> {
         if declaration.kind == ast::VarDeclKind::Var && !declaration.declare {
             let span = Span::new(declaration.span.lo, declaration.span.lo + BytePos(3));
             self.report(
-                "var-declaration",
+                Lint::VarDeclaration,
                 span,
                 "`var` is scoped to the whole function and has no dead zone".into(),
                 Some("use `let` or `const`".into()),
@@ -1690,7 +1796,7 @@ impl Visit for Checker<'_> {
             if i < last && !statements.is_empty() && completes_all(&statements) {
                 let at = case.test.as_ref().map_or(case.span, |test| test.span());
                 self.report(
-                    "switch-fallthrough",
+                    Lint::SwitchFallthrough,
                     at,
                     "this case runs on into the next one".into(),
                     Some("end it with `break`, `return` or `throw`".into()),
@@ -1940,7 +2046,7 @@ impl Visit for Checker<'_> {
                 {
                     let name = ident.sym.to_string();
                     self.report(
-                        "class-call-without-new",
+                        Lint::ClassCallWithoutNew,
                         ident.span,
                         format!("`{name}` is a class: calling it without `new` is a TypeError"),
                         Some(format!("create one with `new {name}(...)`")),
@@ -1964,7 +2070,7 @@ impl Visit for Checker<'_> {
                         "!=="
                     };
                     self.report(
-                        "loose-equality",
+                        Lint::LooseEquality,
                         binary.span,
                         format!("`{op}` converts its operands before comparing"),
                         Some(format!("use `{strict}`")),
@@ -1975,7 +2081,7 @@ impl Visit for Checker<'_> {
             ast::Expr::This(this) => {
                 if self.typescript && self.this.last() == Some(&This::Plain) {
                     self.report(
-                        "implicit-this",
+                        Lint::ImplicitThis,
                         this.span,
                         "`this` implicitly has type `any` in a plain function".into(),
                         Some(

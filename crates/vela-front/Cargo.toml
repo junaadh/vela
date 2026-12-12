@@ -3,7 +3,12 @@ name = "vela-front"
 version = "0.1.0"
 edition.workspace = true
 
+[features]
+# Lint and group names as clap values, for command lines and their completions.
+clap = ["dep:clap"]
+
 [dependencies]
+clap = { version = "4", optional = true }
 vela-ir = { path = "../vela-ir" }
 swc_common = "28"
 swc_ecma_ast = "31"

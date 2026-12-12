@@ -1,96 +1,220 @@
-use std::ffi::OsStr;
-use std::path::Path;
+//! The `vela` command line.
+
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueHint};
+use std::path::PathBuf;
 use vela::diagnostic::Style;
-use vela::lint::{Level, LintConfig};
+use vela::lint::{Level, Lint, LintConfig, Selector};
 use vela::{Error, Options, Rt, Value};
+
+/// Runs JavaScript and TypeScript.
+#[derive(Parser)]
+#[command(name = "vela", version, about, propagate_version = true)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Compile and run a file; prints the value of its last expression statement.
+    Run(Compile),
+    /// Print a file's IR (text form).
+    EmitIr(Compile),
+    /// Print a file's bytecode.
+    Dis(Compile),
+    /// Run IR text, from `emit-ir`.
+    RunIr {
+        #[arg(value_hint = ValueHint::FilePath)]
+        file: PathBuf,
+        /// The function to call.
+        #[arg(default_value = vela_front::ENTRY)]
+        entry: String,
+    },
+    /// List every lint and lint group, with its default level.
+    Lints,
+    /// Print a shell completion script: `vela completions zsh > ~/.zfunc/_vela`.
+    Completions { shell: clap_complete::Shell },
+}
+
+/// A source file to compile, and how.
+#[derive(Args)]
+struct Compile {
+    /// A `.js` or `.ts` file.
+    #[arg(value_hint = ValueHint::FilePath)]
+    file: PathBuf,
+    /// Ignore type annotations and inference: run only the generic code.
+    #[arg(long)]
+    no_types: bool,
+    /// Allow a lint or group: never report it (`vela lints` lists them).
+    #[arg(
+        short = 'A',
+        long = "allow",
+        value_name = "LINT",
+        hide_possible_values = true
+    )]
+    allow: Vec<Selector>,
+    /// Warn on a lint or group.
+    #[arg(
+        short = 'W',
+        long = "warn",
+        value_name = "LINT",
+        hide_possible_values = true
+    )]
+    warn: Vec<Selector>,
+    /// Deny a lint or group: it stops the compile (`-D warnings` denies every warning).
+    #[arg(
+        short = 'D',
+        long = "deny",
+        value_name = "LINT",
+        hide_possible_values = true
+    )]
+    deny: Vec<Selector>,
+}
 
 fn main() -> std::process::ExitCode {
     use std::io::IsTerminal;
     let style = Style {
         color: std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none(),
     };
-    if let Err(error) = run(style) {
-        eprintln!("{}", vela::diagnostic::render(error.as_ref(), style));
-        std::process::ExitCode::FAILURE
-    } else {
-        std::process::ExitCode::SUCCESS
+    let matches = Cli::command().get_matches();
+    let lints = lint_settings(&matches);
+    let cli = match Cli::from_arg_matches(&matches) {
+        Ok(cli) => cli,
+        Err(error) => error.exit(),
+    };
+    match run(cli, lints, style) {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{}", vela::diagnostic::render(error.as_ref(), style));
+            std::process::ExitCode::FAILURE
+        }
     }
 }
 
-const USAGE: &str = "usage: vela run [options] <file.js|file.ts>
-       vela emit-ir [options] <file.js|file.ts>
-       vela dis [options] <file.js|file.ts>
-       vela run-ir <file.vir> [entry]
+/// `-A`, `-W` and `-D` in the order given: a later one overrides an earlier one, as in
+/// rustc.
+fn lint_settings(matches: &clap::ArgMatches) -> LintConfig {
+    let mut config = LintConfig::new();
+    let Some((_, matches)) = matches.subcommand() else {
+        return config;
+    };
+    let mut settings = Vec::new();
+    for (id, level) in [
+        ("allow", Level::Allow),
+        ("warn", Level::Warn),
+        ("deny", Level::Deny),
+    ] {
+        let (Ok(Some(values)), Some(indices)) =
+            (matches.try_get_many::<Selector>(id), matches.indices_of(id))
+        else {
+            continue;
+        };
+        settings.extend(
+            values
+                .copied()
+                .zip(indices)
+                .map(|(selector, at)| (at, selector, level)),
+        );
+    }
+    settings.sort_by_key(|&(at, ..)| at);
+    for (_, selector, level) in settings {
+        config.set(selector, level);
+    }
+    config
+}
 
-options:
-  --no-types      run without typed code
-  -A <lint>       allow a lint or group (pedantic, unused, strict, all)
-  -W <lint>       warn on it
-  -D <lint>       deny it (`-D warnings` denies every warning)";
-
-/// Prints the lints the last compile reported.
-fn report(rt: &Rt, style: Style) {
+fn run(cli: Cli, lints: LintConfig, style: Style) -> Result<(), Error> {
+    let mut rt = Rt::new();
+    let (compile, action) = match cli.command {
+        Command::Run(compile) => (compile, Action::Run),
+        Command::EmitIr(compile) => (compile, Action::EmitIr),
+        Command::Dis(compile) => (compile, Action::Dis),
+        Command::RunIr { file, entry } => {
+            let module = vela_ir::text::parse(&std::fs::read_to_string(file)?)?;
+            print_result(rt.run_ir(module, &entry)?);
+            return Ok(());
+        }
+        Command::Lints => {
+            print_lints();
+            return Ok(());
+        }
+        Command::Completions { shell } => {
+            clap_complete::generate(shell, &mut Cli::command(), "vela", &mut std::io::stdout());
+            return Ok(());
+        }
+    };
+    if compile.no_types {
+        rt.set_options(Options {
+            use_type_evidence: false,
+        });
+    }
+    rt.set_lints(lints);
+    let compiled = rt.compile_file(&compile.file);
     for diagnostic in rt.take_diagnostics() {
         eprintln!("{}\n", vela::diagnostic::render_lint(&diagnostic, style));
     }
-}
-
-fn run(style: Style) -> Result<(), Error> {
-    let mut args = std::env::args_os().skip(1);
-    let command = args.next().ok_or(USAGE)?;
-    let mut rt = Rt::new();
-    if command == "run-ir" {
-        let path = args.next().ok_or(USAGE)?;
-        let entry = args.next();
-        let entry = entry
-            .as_deref()
-            .unwrap_or_else(|| OsStr::new(vela_front::ENTRY));
-        if args.next().is_some() {
-            return Err(USAGE.into());
-        }
-        let result = rt.run_ir(
-            vela_ir::text::parse(&std::fs::read_to_string(path)?)?,
-            entry.to_str().ok_or("entry name must be Unicode")?,
-        )?;
-        print_result(result);
-        return Ok(());
-    }
-    let mut lints = LintConfig::new();
-    let mut path = None;
-    while let Some(arg) = args.next() {
-        let arg = arg.to_str().ok_or("arguments must be Unicode")?.to_string();
-        let level = match arg.as_str() {
-            "--no-types" => {
-                rt.set_options(Options {
-                    use_type_evidence: false,
-                });
-                continue;
-            }
-            "-A" => Level::Allow,
-            "-W" => Level::Warn,
-            "-D" => Level::Deny,
-            _ if path.is_none() && !arg.starts_with('-') => {
-                path = Some(arg);
-                continue;
-            }
-            _ => return Err(USAGE.into()),
-        };
-        let name = args.next().ok_or(USAGE)?;
-        lints.set(name.to_str().ok_or("lint names are Unicode")?, level)?;
-    }
-    rt.set_lints(lints);
-    let path = path.ok_or(USAGE)?;
-    let path = Path::new(&path);
-    let compiled = rt.compile_file(path);
-    report(&rt, style);
     let module = compiled?;
-    match command.to_str() {
-        Some("run") => print_result(rt.run_ir(module, vela_front::ENTRY)?),
-        Some("emit-ir") => print!("{}", vela_ir::text::print(&module)),
-        Some("dis") => print!("{}", vela::Program::new(module)?.disassemble()),
-        _ => return Err(USAGE.into()),
+    match action {
+        Action::Run => print_result(rt.run_ir(module, vela_front::ENTRY)?),
+        Action::EmitIr => print!("{}", vela_ir::text::print(&module)),
+        Action::Dis => print!("{}", vela::Program::new(module)?.disassemble()),
     }
     Ok(())
+}
+
+enum Action {
+    Run,
+    EmitIr,
+    Dis,
+}
+
+/// The lints and groups, as `rustc -W help` lists them.
+fn print_lints() {
+    let width = Selector::all()
+        .iter()
+        .map(|s| s.name().len())
+        .max()
+        .unwrap_or(0);
+    println!("Lints, with their default level:\n");
+    for &lint in Lint::ALL {
+        let mut notes = Vec::new();
+        if let Some(flag) = lint.tsconfig() {
+            notes.push(format!("tsconfig: {flag}"));
+        }
+        if lint.typescript_only() {
+            notes.push(".ts only".into());
+        }
+        let notes = if notes.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", notes.join(", "))
+        };
+        println!(
+            "  {:width$}  {:5}  {}{notes}",
+            lint.name(),
+            lint.default_level().name(),
+            lint.description(),
+        );
+    }
+    println!("\nGroups:\n");
+    for selector in Selector::all() {
+        if let Selector::Group(group) = selector {
+            let members: Vec<&str> = match group {
+                vela::lint::Group::All | vela::lint::Group::Warnings => Vec::new(),
+                _ => group.lints().map(Lint::name).collect(),
+            };
+            let members = if members.is_empty() {
+                String::new()
+            } else {
+                format!(": {}", members.join(", "))
+            };
+            println!(
+                "  {:width$}  {}{members}",
+                group.name(),
+                group.description()
+            );
+        }
+    }
 }
 
 fn print_result(result: Value) {
