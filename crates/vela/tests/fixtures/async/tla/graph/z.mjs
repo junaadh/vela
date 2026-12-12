@@ -1,0 +1,1 @@
+import { log } from "./log.mjs"; import "./y.mjs"; import "./x.mjs"; log.push("z");

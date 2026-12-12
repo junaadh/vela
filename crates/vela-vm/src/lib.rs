@@ -158,6 +158,10 @@ enum Params<'a> {
 /// notices an interrupt.
 const FUEL: u64 = 1 << 16;
 
+/// What a run whose main module still awaits at its top level ends with, once nothing
+/// is left to settle it (Node's exit code 13).
+pub const UNSETTLED_TOP_LEVEL_AWAIT: &str = "Detected unsettled top-level await";
+
 #[derive(Debug)]
 pub enum RunError {
     InvalidIr(Vec<VerifyError>),
@@ -663,9 +667,25 @@ impl Vm {
         self.export(program, result, 0)
     }
 
-    /// The result [Vm::start] kept.
+    /// The result [Vm::start] kept. With a top-level `await` (`vela_ir::ASYNC_ENTRY`) it
+    /// is the promise of the main module's completion value (in a one-element array, so a
+    /// thenable is not followed): that value once it settled.
     pub fn result(&self, program: &Program) -> Result<Value, RunError> {
-        self.export(program, self.heap.held(), 0)
+        let held = self.heap.held();
+        if !program.has_function(vela_ir::ASYNC_ENTRY) {
+            return self.export(program, held, 0);
+        }
+        match self.heap.settled(held) {
+            None => Err(RunError::InvalidOperation(UNSETTLED_TOP_LEVEL_AWAIT)),
+            Some(Ok(boxed)) => {
+                let value = self.heap.element(boxed, Val::num(0.0)).unwrap_or(Val::UNDEFINED);
+                self.export(program, value, 0)
+            }
+            Some(Err(reason)) => Err(RunError::Uncaught {
+                value: self.export(program, reason, 0)?,
+                summary: None,
+            }),
+        }
     }
 
     /// Promises from a host's async functions not settled yet. Each keeps a loop alive.

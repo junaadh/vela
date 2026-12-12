@@ -1,0 +1,1 @@
+import { log } from "./log.mjs"; import { a } from "./a.mjs"; log.push("c sees " + a);

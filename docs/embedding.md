@@ -27,7 +27,11 @@ loop {
 ```
 
 `run.run_until_idle()` does that loop itself, sleeping while it waits, with a pool of up
-to four scoped worker threads. `rt.interrupter()` gives a `Send` handle that stops the
+to four scoped worker threads. `run.result()` then copies out the main module's result.
+When a module awaits at its top level, that is the main module's completion value once it
+has run: a rejection is `RunError::Uncaught`, and a main module still waiting when the loop
+is idle is `RunError::InvalidOperation(UNSETTLED_TOP_LEVEL_AWAIT)` (the `vela` CLI exits
+with 13 for it, as Node does). `rt.interrupter()` gives a `Send` handle that stops the
 run from another (scoped) thread. The loop follows Node's phases; see
 [async.md](async.md).
 

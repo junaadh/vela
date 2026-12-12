@@ -107,7 +107,12 @@ fn main() -> std::process::ExitCode {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{}", vela::diagnostic::render(error.as_ref(), style));
-            std::process::ExitCode::FAILURE
+            // Node's code for a main module still awaiting at its top level.
+            let unsettled = matches!(
+                error.downcast_ref::<vela::RunError>(),
+                Some(vela::RunError::InvalidOperation(vela::UNSETTLED_TOP_LEVEL_AWAIT))
+            );
+            if unsettled { std::process::ExitCode::from(13) } else { std::process::ExitCode::FAILURE }
         }
     }
 }

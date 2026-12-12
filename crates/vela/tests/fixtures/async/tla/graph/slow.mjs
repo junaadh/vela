@@ -1,0 +1,1 @@
+import { log } from "./log.mjs"; log.push("slow start"); await null; await null; log.push("slow end");

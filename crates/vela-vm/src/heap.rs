@@ -3056,7 +3056,6 @@ impl Heap {
     }
 
     /// `array[i]` for an index in range; `None` for anything else. No calls.
-    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
     #[inline(always)]
     pub(crate) fn element(&self, target: Val, key: Val) -> Option<Val> {
         let index = match target.unpack() {

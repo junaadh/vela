@@ -1126,6 +1126,19 @@ export function failed(code, message, typeError) {
   throw error;
 }
 
+// `require` of an ES module that awaits at its top level (or imports one that does).
+export function requireAsyncModule(filename, parent) {
+  const stack = [];
+  for (let cursor = parent; cursor; cursor = parents.get(cursor)) {
+    stack.push(cursor.filename || cursor.id);
+  }
+  let message =
+    "require() cannot be used on an ESM graph with top-level await. Use import() instead. To see where the top-level await comes from, use --experimental-print-required-tla.\nRequired module: " +
+    filename;
+  if (stack.length > 0) message += "\nRequire stack:\n- " + stack.join("\n- ");
+  failed("ERR_REQUIRE_ASYNC_MODULE", message, false);
+}
+
 // Before Node 22.12, `require` of an ES module throws.
 export function requireModuleError(filename, parent) {
   const error = new Error(

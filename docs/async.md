@@ -169,6 +169,22 @@ functions (docs/napi.md) and Node's I/O.
    whose inner `return()` is done does not await the value again. The tests compare logs
    of every path with Node 26 (`tests/fixtures/async/generators*.js`).
 6. Top-level `await`: async module evaluation, as the spec's cyclic module records do.
+   Done 2026-12-13. A module with `await` or `for await` outside every function (which
+   also makes a `.js` file an ES module, as Node's detection does) compiles its initializer
+   as an async body whose promise settles when the module has run. When the graph has one,
+   the entry hands the initializers, in evaluation order, to the prelude's
+   `evaluateModules` (`builtins/modules.ts`) with which ones await and what each imports.
+   A module none of whose dependencies is still running runs at its turn, a module that
+   awaits up to its first `await`; the rest wait, and run when their last pending
+   dependency finishes, in evaluation order (AsyncModuleExecutionFulfilled,
+   GatherAvailableAncestors). A rejection fails every module waiting on it. The entry
+   returns a promise of the main module's completion value, and the program carries
+   `vela_ir::ASYNC_ENTRY` so `Vm::result` reads that promise once the loop is idle:
+   fulfilled, its value; rejected, an uncaught error; pending, "Detected unsettled
+   top-level await" (exit code 13 in the CLI). `require` of an ES module whose graph awaits
+   throws `ERR_REQUIRE_ASYNC_MODULE` with Node's message and require stack. The tests
+   compare graphs with shared and nested awaiting dependencies against Node 26's tick logs
+   (`tests/fixtures/async/tla/`).
 7. Async stack traces (`at async f`), and the debugger's view of suspended frames.
 
 Each step's tests compare ordering logs with Node 26.

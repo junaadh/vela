@@ -1,0 +1,1 @@
+import { log } from "./log.mjs"; import "./d.mjs"; log.push("e after d");

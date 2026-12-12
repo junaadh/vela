@@ -1,0 +1,1 @@
+import { log } from "./log.mjs"; log.push("d start"); await 1; log.push("d end"); export const d = 1;

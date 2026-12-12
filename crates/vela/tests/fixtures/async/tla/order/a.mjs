@@ -1,0 +1,1 @@
+import { log } from "./log.mjs"; log.push("a start"); await null; log.push("a mid"); await new Promise((r) => setTimeout(r, 0)); log.push("a end"); export const a = "A";

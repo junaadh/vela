@@ -43,6 +43,10 @@ pub struct TypeSlot {
     pub evidence: Evidence,
 }
 
+/// A function a program has when its entry's result is a promise (a module awaits at
+/// its top level): the host reads the value it settles with, once the loop is done.
+pub const ASYNC_ENTRY: &str = "@async_entry";
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Module {
     pub version: u16,

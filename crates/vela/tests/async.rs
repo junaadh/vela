@@ -130,3 +130,34 @@ fn async_generator_ticks_and_closing_match_node() {
 fn async_generators_in_typed_code() {
     agree("generators_typed.ts", "sum 20|v0/1|v2/2|v4/3|returned 3");
 }
+
+#[test]
+fn top_level_await_runs_modules_in_node_order() {
+    // A module that awaits holds back only the modules that import it; the others run
+    // at their turn, between its ticks (`log.mjs` counts them).
+    agree(
+        "tla/order/main.mjs",
+        "a start|b sync|d start|t1|a mid|d end|t2|e after d|t3|t4|t5|t6|t7|t8|t9|t10|t11|t12|a end|c sees A|main start|main got 5|x1|x2|g1|g2|main end",
+    );
+    // Shared dependencies that await, a module waiting on two, one that awaits after
+    // its own dependencies finish (GatherAvailableAncestors' order).
+    agree(
+        "tla/graph/main.mjs",
+        "fast start|slow start|t1|fast end|t2|w|slow end|t3|y|x|t4|x after|t5|z|main|t6|t7|main after|t8|t9|t10|t11|t12",
+    );
+}
+
+#[test]
+fn top_level_await_results_and_errors() {
+    agree("tla/errors/value.mjs", "42");
+    agree("tla/errors/detected.js", "detected");
+    agree("tla/errors/typed.ts", "v42/6");
+    agree(
+        "tla/errors/require.cjs",
+        "Error [ERR_REQUIRE_ASYNC_MODULE]: require() cannot be used on an ESM graph with top-level await. Use import() instead. To see where the top-level await comes from, use --experimental-print-required-tla.|code|true|ERR_REQUIRE_ASYNC_MODULE",
+    );
+    fails("tla/errors/rejects.mjs", "5");
+    fails("tla/errors/rejected-dependency.mjs", "5");
+    fails("tla/errors/throws-after.mjs", "sync after tla");
+    fails("tla/errors/unsettled.mjs", "Detected unsettled top-level await");
+}

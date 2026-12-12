@@ -1,0 +1,1 @@
+const out = []; try { require("./tla.mjs"); } catch (e) { out.push(String(e).split("\n")[0], Object.keys(e).join(), String(String(e).split("\n")[1].endsWith("tla.mjs"))); } try { require("./mid.mjs"); } catch (e) { out.push(e.code); } module.exports = out;

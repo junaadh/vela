@@ -679,6 +679,35 @@ pub(crate) fn has_module_syntax(body: &[ast::ModuleItem]) -> bool {
     body.iter().any(|item| matches!(item, ast::ModuleItem::ModuleDecl(_)))
 }
 
+/// Whether `body` has `await` or `for await` outside every function: a top-level await.
+pub(crate) fn has_top_level_await(body: &[ast::ModuleItem]) -> bool {
+    use swc_ecma_visit::{Visit, VisitWith};
+    struct Finder(bool);
+    impl Visit for Finder {
+        fn visit_await_expr(&mut self, _: &ast::AwaitExpr) {
+            self.0 = true;
+        }
+        fn visit_for_of_stmt(&mut self, statement: &ast::ForOfStmt) {
+            self.0 |= statement.is_await;
+            statement.visit_children_with(self);
+        }
+        // Their bodies are functions of their own.
+        fn visit_function(&mut self, _: &ast::Function) {}
+        fn visit_arrow_expr(&mut self, _: &ast::ArrowExpr) {}
+        fn visit_constructor(&mut self, _: &ast::Constructor) {}
+        fn visit_getter_prop(&mut self, _: &ast::GetterProp) {}
+        fn visit_setter_prop(&mut self, _: &ast::SetterProp) {}
+        fn visit_class_prop(&mut self, property: &ast::ClassProp) {
+            property.key.visit_with(self);
+        }
+        fn visit_private_prop(&mut self, _: &ast::PrivateProp) {}
+        fn visit_static_block(&mut self, _: &ast::StaticBlock) {}
+    }
+    let mut finder = Finder(false);
+    body.visit_with(&mut finder);
+    finder.0
+}
+
 /// Whether `body` uses CommonJS's bindings (`require`, `module`, `exports`,
 /// `__filename`, `__dirname`) without declaring them.
 pub(crate) fn uses_commonjs(body: &[ast::ModuleItem]) -> bool {

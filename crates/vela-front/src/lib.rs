@@ -103,6 +103,9 @@ struct Source {
     commonjs: bool,
     /// A `.json` file: a CommonJS module whose `module.exports` is its value.
     json: bool,
+    /// An ES module with `await` (or `for await`) at its top level: its body runs as an
+    /// async function, and the modules that import it wait for it.
+    top_level_await: bool,
 }
 
 impl Source {
@@ -123,6 +126,7 @@ impl Source {
             start: BytePos(0),
             body: Vec::new(),
             wants_prelude: mentions_prelude(&content),
+            top_level_await: false,
             lints: None,
             lengths: HashMap::new(),
             commonjs: false,
@@ -192,8 +196,17 @@ impl Source {
         source.commonjs = match kind {
             modules::Kind::CommonJs => true,
             modules::Kind::Module => false,
-            modules::Kind::Detect => !modules::has_module_syntax(&parsed.body) && modules::uses_commonjs(&parsed.body),
+            // Node's detection: a top-level `await` is module syntax too.
+            modules::Kind::Detect => {
+                !modules::has_module_syntax(&parsed.body)
+                    && !modules::has_top_level_await(&parsed.body)
+                    && modules::uses_commonjs(&parsed.body)
+            }
         };
+        if !source.commonjs && modules::has_top_level_await(&parsed.body) {
+            source.top_level_await = true;
+            source.wants_prelude = true;
+        }
         if source.commonjs {
             // Its `require` throws an `Error` for an unknown specifier.
             source.wants_prelude = true;
@@ -455,6 +468,10 @@ struct Compiler {
     /// The host module the unit being added is the source of.
     adding_host: Option<String>,
     initializers: Vec<String>,
+    /// With a top-level `await` in the graph, the modules' initializers in evaluation
+    /// order, whether each awaits at its top level, and each one's dependencies (by
+    /// position in this list): what `evaluateModules` runs.
+    module_plan: Option<Vec<(String, bool, Vec<usize>)>>,
     next_module: usize,
     /// Globals numbered so far, across modules.
     next_global: u32,
@@ -704,6 +721,7 @@ const PRELUDE_SOURCE: &str = concat!(
     include_str!("builtins/generator.ts"),
     include_str!("builtins/promise.ts"),
     include_str!("builtins/asyncgenerator.ts"),
+    include_str!("builtins/modules.ts"),
     include_str!("builtins/timers.ts"),
     include_str!("builtins/intrinsics.ts"),
 );
@@ -1243,6 +1261,7 @@ impl Compiler {
             ("%cjs_rt_load_module", "loadModule"),
             ("%cjs_rt_not_found", "notFound"),
             ("%cjs_rt_module_error", "requireModuleError"),
+            ("%cjs_rt_async_module", "requireAsyncModule"),
             ("%cjs_rt_failed", "failed"),
             ("%cjs_rt_value", "value"),
         ] {
@@ -1360,6 +1379,33 @@ impl Compiler {
         text
     }
 
+    /// Whether ES module `index`, or one it imports, awaits at its top level: `require`
+    /// cannot run it.
+    fn graph_awaits(&self, index: usize) -> bool {
+        let mut seen = HashSet::new();
+        let mut stack = vec![index];
+        while let Some(at) = stack.pop() {
+            if !seen.insert(at) {
+                continue;
+            }
+            let unit = &self.units[at];
+            if unit.source.top_level_await {
+                return true;
+            }
+            for (specifier, _) in &unit.requests {
+                if unit.lazy.contains(specifier) {
+                    continue;
+                }
+                if let Some(Dependency::Module(dependency)) = unit.resolved.get(specifier)
+                    && self.units[*dependency].commonjs.is_none()
+                {
+                    stack.push(*dependency);
+                }
+            }
+        }
+        false
+    }
+
     /// The loader, `require` and initializer of CommonJS module `index`, once its
     /// dependencies are known.
     fn build_commonjs(&mut self, index: usize) {
@@ -1382,7 +1428,9 @@ impl Compiler {
                 Some(Dependency::Module(dependency)) => {
                     let dependency = *dependency;
                     let (dependency_file, dependency_dir, dependency_paths) = self.commonjs_location(dependency);
-                    let value = if self.target.require_module() {
+                    let value = if self.target.require_module() && self.graph_awaits(dependency) {
+                        format!("$$vela_cjs_rt_async_module({dependency_file}, parent)")
+                    } else if self.target.require_module() {
                         let init = format!("{}:@init", self.units[dependency].id);
                         bindings.push((local.clone(), Binds::Namespace(dependency)));
                         bindings.push((format!("%req_init:{at}"), Binds::Function(init)));
@@ -1533,6 +1581,26 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         let mut order = Vec::new();
         let mut visited = HashSet::new();
         evaluation_order(&units, entry, &mut visited, &mut order);
+        if order.iter().any(|&index| units[index].source.top_level_await) {
+            let position: HashMap<usize, usize> = order.iter().enumerate().map(|(at, &index)| (index, at)).collect();
+            let plan = order
+                .iter()
+                .map(|&index| {
+                    let unit = &units[index];
+                    let dependencies = unit
+                        .requests
+                        .iter()
+                        .filter(|(specifier, _)| !unit.lazy.contains(specifier))
+                        .filter_map(|(specifier, _)| match unit.resolved.get(specifier) {
+                            Some(Dependency::Module(dependency)) => position.get(dependency).copied(),
+                            _ => None,
+                        })
+                        .collect();
+                    (inits[index].clone(), unit.source.top_level_await, dependencies)
+                })
+                .collect();
+            self.module_plan = Some(plan);
+        }
         self.initializers.extend(order.into_iter().map(|index| inits[index].clone()));
         self.units = units;
         Ok(())
@@ -1749,6 +1817,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 ("%async_close_check", "asyncCloseCheck"),
                 ("%async_close_throwing", "asyncCloseThrowing"),
                 ("%async_close_none", "asyncCloseNone"),
+                ("%module_done", "moduleDone"),
             ] {
                 if let Some(global) = prelude.get(name) {
                     globals.insert(alias.into(), *global);
@@ -1781,10 +1850,16 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             }
         }
         let init = format!("{id}:@init");
+        // With a top-level `await`, an async body: its promise settles when the module
+        // has run (`evaluateModules` waits for it).
+        let meta = Meta {
+            is_async: source.top_level_await,
+            ..Meta::default()
+        };
         self.module.functions.extend(compile_function(
             init.clone(),
             "<module>".into(),
-            Meta::default(),
+            meta,
             &context,
             None,
             &[],
@@ -1859,7 +1934,11 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 });
             }
         }
+        let planned: HashSet<String> = self.module_plan.iter().flatten().map(|(init, _, _)| init.clone()).collect();
         for function in self.initializers {
+            if planned.contains(&function) {
+                continue;
+            }
             instructions.push(Instruction {
                 dst: reg(),
                 op: Op::Call {
@@ -1867,6 +1946,47 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                     args: vec![],
                 },
                 loc: Loc::default(),
+            });
+        }
+        let mut emit = |instructions: &mut Vec<Instruction>, op: Op| {
+            let dst = reg();
+            instructions.push(Instruction {
+                dst,
+                op,
+                loc: Loc::default(),
+            });
+            dst
+        };
+        let async_entry = self.module_plan.is_some();
+        if let Some(plan) = self.module_plan.take() {
+            // A top-level `await` somewhere: the prelude's `evaluateModules` runs the
+            // modules (those that wait for one later), and the entry's result is the
+            // promise of the main module's completion value.
+            let evaluate = self
+                .prelude_globals
+                .as_ref()
+                .and_then(|globals| globals.get("evaluateModules"))
+                .expect("a module with a top-level await loads the prelude")
+                .slot;
+            let mut inits = Vec::new();
+            let mut flags = Vec::new();
+            let mut lists = Vec::new();
+            for (function, awaits, dependencies) in plan {
+                inits.push(emit(&mut instructions, Op::Closure { function, captures: vec![] }));
+                flags.push(emit(&mut instructions, Op::ConstBoolean(awaits)));
+                let items: Vec<Reg> = dependencies
+                    .into_iter()
+                    .map(|at| emit(&mut instructions, Op::ConstNumber(at as f64)))
+                    .collect();
+                lists.push(emit(&mut instructions, Op::NewArray(items)));
+            }
+            let inits = emit(&mut instructions, Op::NewArray(inits));
+            let flags = emit(&mut instructions, Op::NewArray(flags));
+            let lists = emit(&mut instructions, Op::NewArray(lists));
+            let callee = emit(&mut instructions, Op::GlobalGet(evaluate));
+            emit(&mut instructions, Op::CallValue {
+                callee,
+                args: vec![inits, flags, lists],
             });
         }
         let result = instructions
@@ -1921,6 +2041,36 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             }],
             type_slots: vec![],
         });
+        if async_entry {
+            // The mark that the entry's result is a promise (see `vela_ir::ASYNC_ENTRY`).
+            self.module.functions.push(Function {
+                name: vela_ir::ASYNC_ENTRY.into(),
+                display: String::new(),
+                file: String::new(),
+                locals: 0,
+                captures: 0,
+                rest: false,
+                names: Vec::new(),
+                js_name: String::new(),
+                length: 0,
+                constructible: false,
+                fresh: false,
+                generator: false,
+                is_async: false,
+                blocks: vec![Block {
+                    id: BlockId(0),
+                    params: vec![],
+                    instructions: vec![Instruction {
+                        dst: Reg(0),
+                        op: Op::Undefined,
+                        loc: Loc::default(),
+                    }],
+                    terminator: Terminator::Return(Reg(0)),
+                    loc: Loc::default(),
+                }],
+                type_slots: vec![],
+            });
+        }
         // `APPLY(f, this, args)`, for the host to call functions.
         {
             let (callee, this, args, result) = (Reg(0), Reg(1), Reg(2), Reg(3));
@@ -2219,6 +2369,8 @@ struct Builder<'a> {
     children: Vec<Function>,
     next_closure: u32,
     completion: Option<Reg>,
+    /// An async module initializer's completion value, in a local.
+    completion_slot: Option<u32>,
     /// Local writes lowered so far; numbers the resume points.
     sites: usize,
     /// Generic copy: resume points by write site.
@@ -2492,6 +2644,7 @@ impl<'a> Builder<'a> {
             next_reg,
             next_block: first_block + 1,
             completion: None,
+            completion_slot: None,
             locals: 0,
             captures: 0,
             children: vec![],
@@ -2583,6 +2736,18 @@ impl<'a> Builder<'a> {
             let generator = self.async_generator();
             if self.reachable {
                 self.emit(Op::TryExit(1));
+                if let Some(slot) = self.completion_slot {
+                    // The module's completion value, for the program's result.
+                    let value = match self.completion {
+                        Some(_) => self.emit(Op::LocalGet(slot)),
+                        None => self.emit(Op::Undefined),
+                    };
+                    let helper = self.read_hidden("%module_done");
+                    self.emit(Op::CallValue {
+                        callee: helper,
+                        args: vec![value],
+                    });
+                }
                 let value = self.emit(Op::Undefined);
                 self.async_settle(if generator { "%agen_complete" } else { "%async_resolve" }, promise, value);
             }
@@ -3333,6 +3498,10 @@ impl<'a> Builder<'a> {
                 // Only top-level, straight-line expression statements define the CLI result.
                 if self.name.ends_with(":@init") && self.scopes.len() == 1 {
                     self.completion = Some(value.reg);
+                    // Across `await`s it lives in a local.
+                    if let Some(slot) = self.completion_slot {
+                        self.emit(Op::LocalSet(slot, value.reg));
+                    }
                 }
             }
             ast::Stmt::Return(statement) => {
@@ -4768,6 +4937,10 @@ impl<'a> Builder<'a> {
     /// async generator) is in local `slot`.
     fn open_async_body(&mut self, slot: u32) {
         self.async_promise = Some(slot);
+        if self.name.ends_with(":@init") {
+            let undefined = self.emit(Op::Undefined);
+            self.completion_slot = Some(self.hidden_local(undefined));
+        }
         let handler = self.block();
         self.async_handler = Some(handler);
         self.emit(Op::TryEnter(handler));

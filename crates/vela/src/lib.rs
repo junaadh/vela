@@ -9,7 +9,7 @@ pub use vela_host::{
     IntoArgs, IntoJs, JsString, JsValue, Kind, Member, MemberKind, Methods, Object, ObjectExt, Persistent, Resolver, Task,
     Throw, Typed, TypedArray,
 };
-pub use vela_vm::{BigInt, Limits, Program, RunError, StackFrame, Stats, Vm};
+pub use vela_vm::{BigInt, Limits, Program, RunError, StackFrame, Stats, UNSETTLED_TOP_LEVEL_AWAIT, Vm};
 
 pub use vela_front::{ENTRY, LoaderConfig, Options, TargetConfig, lint};
 pub use vela_vm::Value;

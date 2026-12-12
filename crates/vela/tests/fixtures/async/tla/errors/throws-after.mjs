@@ -1,0 +1,1 @@
+import "./tla.mjs"; throw new TypeError("sync after tla");

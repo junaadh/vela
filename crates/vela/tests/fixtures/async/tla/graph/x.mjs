@@ -1,0 +1,1 @@
+import { log } from "./log.mjs"; import "./slow.mjs"; log.push("x"); await null; log.push("x after");

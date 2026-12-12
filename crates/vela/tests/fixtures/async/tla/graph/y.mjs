@@ -1,0 +1,1 @@
+import { log } from "./log.mjs"; import "./fast.mjs"; import "./slow.mjs"; log.push("y");

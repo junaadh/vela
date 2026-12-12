@@ -1,0 +1,1 @@
+export const log = []; let p = Promise.resolve(); for (let i = 1; i <= 12; i++) { p = p.then(() => log.push("t" + i)); }

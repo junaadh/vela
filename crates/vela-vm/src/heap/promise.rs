@@ -426,6 +426,17 @@ impl Heap {
         self.promises.held
     }
 
+    /// How promise `value` settled: `None` while pending (or for anything else), else
+    /// its value or its rejection reason.
+    pub(crate) fn settled(&self, value: Val) -> Option<Result<Val, Val>> {
+        let rec = &self.promises.items[self.promise_index(value)? as usize];
+        match rec.state {
+            FULFILLED => Some(Ok(rec.result)),
+            REJECTED => Some(Err(rec.result)),
+            _ => None,
+        }
+    }
+
     /// `value[atom]` when reading it runs nothing: through data properties only. `None`
     /// when it meets an accessor, or for a value whose properties this does not read
     /// (a function).
