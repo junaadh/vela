@@ -24,6 +24,8 @@ pub(crate) const NATIVES: &[&str] = &[
     "isArray", "keys", "forInKeys", "deleteProperty",
     // Names
     "notDefined", "assignConst",
+    // Classes
+    "classCall",
 ];
 
 /// The index of native `name`.
@@ -261,6 +263,16 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
                 error: "assignment to a constant",
                 message: format!("cannot assign to '{name}': it is a constant"),
             })
+        }
+        // `classCall(class, how)`: a built-in class callable without `new`; `how` is 1 to
+        // run its constructor with no `this`, 2 to construct.
+        "classCall" => {
+            let how = match arg(1).as_num() {
+                Some(2.0) => crate::heap::ClassCall::Construct,
+                _ => crate::heap::ClassCall::Constructor,
+            };
+            heap.set_class_call(arg(0), how);
+            Ok(Val::UNDEFINED)
         }
         "deleteProperty" => {
             heap.delete(pool, arg(0), arg(1))?;

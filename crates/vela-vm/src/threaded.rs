@@ -759,6 +759,40 @@ handler! {
         let class = cx.vm.heap.constructor(value);
         if class.is_some() {
             spend!();
+            // A `TypeError`, but for the built-in classes that allow it.
+            match cx.vm.heap.class_call(value) {
+                None => fail!(RunError::InvalidOperation("class constructor called without new")),
+                Some(crate::heap::ClassCall::Construct) => {
+                    let ops = &cx.program.operands;
+                    let at = args as usize + 1;
+                    let mut values = vec![value];
+                    for &slot in &ops[at + 1..at + 1 + ops[at] as usize] {
+                        values.push(r!(slot));
+                    }
+                    let helper = cx.vm.heap.intrinsics[crate::heap::CONSTRUCT];
+                    let entered = cx.vm.enter_spread(
+                        cx.program,
+                        helper,
+                        Val::UNDEFINED,
+                        &values,
+                        cx.program.empty_args,
+                        cx.base,
+                        cx.top,
+                        pc + 1,
+                        dst.into(),
+                        &cx.limits,
+                    );
+                    let (base, top, entry) = match entered {
+                        Ok(callee) => callee,
+                        Err(error) => fail!(error),
+                    };
+                    cx.base = base;
+                    cx.top = top;
+                    refresh!();
+                    next!(entry)
+                }
+                Some(crate::heap::ClassCall::Constructor) => {}
+            }
         }
         let (func, captures) = match class.unwrap_or(value).unpack() {
             V::Fn(func) => (func, None),

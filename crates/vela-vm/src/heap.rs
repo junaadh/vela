@@ -250,7 +250,19 @@ pub(crate) const ARRAY_PROTO: usize = 4;
 pub(crate) const STRING_PROTO: usize = 5;
 pub(crate) const NUMBER_PROTO: usize = 6;
 pub(crate) const OBJECT_OPERATOR: usize = 7;
-const INTRINSICS: usize = 8;
+/// `construct(class, ...args)`: `new class(...args)`, for built-in classes that construct
+/// when called without `new` (`Error("x")`).
+pub(crate) const CONSTRUCT: usize = 8;
+const INTRINSICS: usize = 9;
+
+/// What a built-in class does when called without `new`. Every other class throws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ClassCall {
+    /// Runs its constructor with no `this`: `String(x)`, `Number(x)`, `Array(n)`.
+    Constructor,
+    /// Constructs, as `new` would: `Error(message)`.
+    Construct,
+}
 
 /// The error classes the VM instantiates, indexing `Heap::intrinsics`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -382,6 +394,9 @@ pub(crate) struct Heap {
     pub(crate) intrinsics: [Val; INTRINSICS],
     /// `Math.random`'s state.
     rng: u64,
+    /// The built-in classes callable without `new`, by object index. The prelude's
+    /// classes are globals, so their indices are never reused.
+    class_calls: HashMap<u32, ClassCall>,
     pub(crate) units: Chunks<u16>,
     pub(crate) blocks: Slab<Block>,
     pub(crate) cells: Slab<Val>,
@@ -411,6 +426,7 @@ impl Heap {
     /// Empties the heap for a new top-level call and creates `globals` uninitialized cells.
     pub(crate) fn reset(&mut self, globals: u32) {
         self.intrinsics = [Val::UNDEFINED; INTRINSICS];
+        self.class_calls.clear();
         self.units.clear();
         self.blocks.clear();
         self.cells.clear();
@@ -917,6 +933,21 @@ impl Heap {
             return Ok((Val::UNDEFINED, None));
         }
         Ok((self.get(pool, proto, atom)?.0, None))
+    }
+
+    /// Lets built-in `class` be called without `new`, as `how` says.
+    pub(crate) fn set_class_call(&mut self, class: Val, how: ClassCall) {
+        if let V::Object(index) = class.unpack() {
+            self.class_calls.insert(index, how);
+        }
+    }
+
+    /// What calling `class` without `new` does; `None` (a `TypeError`) for most classes.
+    pub(crate) fn class_call(&self, class: Val) -> Option<ClassCall> {
+        let V::Object(index) = class.unpack() else {
+            return None;
+        };
+        self.class_calls.get(&index).copied()
     }
 
     /// Whether the prelude registered intrinsic `intrinsic`.
@@ -1544,8 +1575,15 @@ impl Heap {
         Ok(keys)
     }
 
-    /// A number in [0, 1) from a generator seeded the same way for every heap.
+    /// A number in [0, 1), as `Math.random`: a generator seeded unpredictably the first
+    /// time a heap needs one (from the standard library's random hash keys).
     pub(crate) fn random(&mut self) -> f64 {
+        if self.rng == 0 {
+            use std::hash::{BuildHasher, Hasher};
+            let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+            hasher.write_usize(std::ptr::from_ref(self) as usize);
+            self.rng = hasher.finish() | 1;
+        }
         // SplitMix64.
         self.rng = self.rng.wrapping_add(0x9e37_79b9_7f4a_7c15);
         let mut z = self.rng;

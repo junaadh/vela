@@ -151,6 +151,7 @@ fn runtime_help(error: &RunError) -> Option<&'static str> {
         "local variable read before initialization" | "global read before initialization" => {
             Some("a `let`, `const` or class is used before the line that declares it ran")
         }
+        "class constructor called without new" => Some("create one with `new`"),
         "is not defined" => Some("nothing in scope declares this name: check its spelling"),
         "assignment to a constant" => Some("declare it with `let` to reassign it"),
         _ => None,

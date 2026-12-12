@@ -137,3 +137,19 @@ fn every_operator_converts_objects() {
         "-2,15,1.6666666666666667,2,9,-3,-4,1,7,6,6,2,2,true,true,false,true,true,true,false,true,false,3,14,true,true,NaN,false,4,5,TypeError | v3v5v3v5v5v3v5v3v3v3v3v3v5v3v5v3v5v3v5v5v3v5v3v5v5v3v3v3v3v3v4v4v4v4v4v5v5v5v5v5v5",
     );
 }
+
+#[test]
+fn classes_called_without_new() {
+    agree(
+        "class P { constructor(x) { this.x = x; } } function run() { const out = []; try { P(1); } catch (e) { out.push(e.name); } const e1 = Error(\"a\"); const e2 = TypeError(\"b\"); out.push(e1 instanceof Error, e1.message, e2 instanceof TypeError, e2 instanceof Error, e2.name, String(12), Number(\"3\") + 1, Boolean(\"\"), Array(3).length, Array(1, 2).join()); try { throw RangeError(\"r\"); } catch (e) { out.push(e.name + \":\" + e.message); } return out.join(\",\"); }",
+        "TypeError,true,a,true,true,TypeError,12,4,false,3,1,2,RangeError:r",
+    );
+}
+
+#[test]
+fn math_random_is_in_range_and_varies() {
+    agree(
+        "function run() { const xs = []; for (let i = 0; i < 100; i++) { xs.push(Math.random()); } return xs.every((x) => x >= 0 && x < 1) && distinct(xs) > 90; } function distinct(xs) { const seen = {}; let n = 0; for (const x of xs) { if (!(x in seen)) { seen[x] = 1; n++; } } return n; }",
+        "true",
+    );
+}

@@ -31,7 +31,7 @@ use vela_ir::{Module, Type, VerifyError, verify};
 
 use load::{FuncInfo, Insn, target};
 pub use load::StackFrame;
-use heap::{ClosureRec, ErrorKind, Heap, number_units};
+use heap::{ClassCall, ClosureRec, ErrorKind, Heap, number_units};
 use value::{
     Pool, Str, V, Val, less_eq, loose_eq, strict_eq, to_number, type_index, units,
 };
@@ -395,6 +395,7 @@ fn catchable(error: &RunError) -> Option<ErrorKind> {
             | "cannot set properties of undefined or null"
             | "cannot convert undefined or null to object"
             | "cannot delete this property"
+            | "class constructor called without new"
             | "assignment to a constant"
             | "cannot create a property on a primitive"
             | "function coercion is outside the prototype"
@@ -1387,10 +1388,41 @@ impl Vm {
                     let args = args + 1;
                     tick!();
                     count!(calls);
-                    // A class called without `new` runs its constructor with no `this`:
-                    // what the prelude's `String(x)` and `Number(x)` are.
+                    // A class called without `new`: a `TypeError`, but for the built-in
+                    // classes that allow it (`String(x)`, `Error(message)`).
                     let value = r!(callee);
                     let class = self.heap.constructor(value);
+                    if class.is_some() {
+                        match self.heap.class_call(value) {
+                            None => {
+                                return Err(RunError::InvalidOperation(
+                                    "class constructor called without new",
+                                ));
+                            }
+                            Some(ClassCall::Construct) => {
+                                let at = args as usize;
+                                let mut values = vec![value];
+                                for &slot in &ops[at + 1..at + 1 + ops[at] as usize] {
+                                    values.push(r!(slot));
+                                }
+                                let helper = self.heap.intrinsics[heap::CONSTRUCT];
+                                (base, top, pc) = self.enter_spread(
+                                    program,
+                                    helper,
+                                    Val::UNDEFINED,
+                                    &values,
+                                    program.empty_args,
+                                    base,
+                                    top,
+                                    pc,
+                                    dst.into(),
+                                    &limits,
+                                )?;
+                                continue;
+                            }
+                            Some(ClassCall::Constructor) => {}
+                        }
+                    }
                     let (func, captures) = match class.unwrap_or(value).unpack() {
                         V::Fn(func) => (func, None),
                         V::Closure(index) => {

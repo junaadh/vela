@@ -226,6 +226,16 @@ ReferenceError.prototype.name = "ReferenceError";
 class SyntaxError extends Error {}
 SyntaxError.prototype.name = "SyntaxError";
 
+// `Error("x")` is `new Error("x")`.
+for (const ErrorClass of [Error, TypeError, RangeError, ReferenceError, SyntaxError]) {
+  __vela_native("classCall", ErrorClass, 2);
+}
+
+// `new cls(...args)`, for the classes above when called without `new`.
+function construct(cls, ...args) {
+  return new cls(...args);
+}
+
 const NaN = 0 / 0;
 const Infinity = 1 / 0;
 
@@ -903,6 +913,11 @@ class Object {
   }
 }
 
+// `String(x)`, `Number(x)`, `Boolean(x)` and `Array(n)` run their constructors.
+for (const Callable of [Boolean, Number, String, Array]) {
+  __vela_native("classCall", Callable, 1);
+}
+
 __vela_intrinsics(
   Error,
   TypeError,
@@ -912,4 +927,5 @@ __vela_intrinsics(
   String.prototype,
   Number.prototype,
   objectOperator,
+  construct,
 );
