@@ -6,7 +6,7 @@ use std::path::Path;
 use vela_host::{Module, Registry};
 pub use vela_vm::{Limits, Program, RunError, StackFrame, Stats, Vm};
 
-pub use vela_front::{ENTRY, Options, lint};
+pub use vela_front::{ENTRY, Options, TargetConfig, lint};
 pub use vela_vm::{Value, ValueRef};
 
 pub mod diagnostic;
@@ -33,6 +33,7 @@ pub struct Rt {
     host: Registry,
     options: Options,
     lints: lint::LintConfig,
+    target: TargetConfig,
     /// What the lints reported in the last compile.
     diagnostics: RefCell<Vec<lint::Diagnostic>>,
     limits: Limits,
@@ -55,6 +56,7 @@ impl Rt {
                 use_type_evidence: true,
             },
             lints: lint::LintConfig::new(),
+            target: TargetConfig::new(),
             diagnostics: RefCell::default(),
             limits: Limits::default(),
             vm: RefCell::new(Vm::new()),
@@ -69,6 +71,12 @@ impl Rt {
     /// Lint levels over each file's `tsconfig.json` and `package.json` (see [lint]).
     pub fn set_lints(&mut self, lints: lint::LintConfig) {
         self.lints = lints;
+    }
+
+    /// The Node and TypeScript versions to follow, over each program's `package.json`
+    /// (`"vela": { "node": "22" }`); the latest of each by default.
+    pub fn set_target(&mut self, target: TargetConfig) {
+        self.target = target;
     }
 
     /// What the lints reported in the last compile, warnings and denied lints; emptied.
@@ -103,7 +111,7 @@ impl Rt {
 
     pub fn compile_file(&self, path: impl AsRef<Path>) -> Result<vela_ir::Module, Error> {
         let path = path.as_ref();
-        let compiled = vela_front::compile(path, None, self.options, &self.lints)
+        let compiled = vela_front::compile(path, None, self.options, &self.lints, &self.target)
             .map_err(|error| error as Error)?;
         self.checked(path, compiled)
     }
@@ -127,7 +135,7 @@ impl Rt {
         self.sources
             .borrow_mut()
             .insert(path.as_ref().display().to_string(), source.to_string());
-        let compiled = vela_front::compile(path.as_ref(), Some(source), self.options, &self.lints)
+        let compiled = vela_front::compile(path.as_ref(), Some(source), self.options, &self.lints, &self.target)
             .map_err(|error| error as Error)?;
         let module = self.checked(path.as_ref(), compiled)?;
         self.run_ir(module, vela_front::ENTRY)

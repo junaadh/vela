@@ -4,7 +4,7 @@ use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueHint};
 use std::path::PathBuf;
 use vela::diagnostic::Style;
 use vela::lint::{Level, Lint, LintConfig, Selector};
-use vela::{Error, Options, Rt, Value};
+use vela::{Error, Options, Rt, TargetConfig, Value};
 
 /// Runs JavaScript and TypeScript.
 #[derive(Parser)]
@@ -45,6 +45,14 @@ struct Compile {
     /// Ignore type annotations and inference: run only the generic code.
     #[arg(long)]
     no_types: bool,
+    /// Follow this Node release's semantics, the newest the range allows (`22`,
+    /// `^24.14`); over `package.json`'s `vela.node`, then `engines.node`.
+    #[arg(long, value_name = "RANGE")]
+    node: Option<String>,
+    /// Follow this TypeScript release's semantics; over `package.json`'s
+    /// `vela.typescript`, then its `typescript` dependency.
+    #[arg(long, value_name = "RANGE")]
+    typescript: Option<String>,
     /// Allow a lint or group: never report it (`vela lints` lists them).
     #[arg(
         short = 'A',
@@ -104,9 +112,10 @@ fn lint_settings(matches: &clap::ArgMatches) -> LintConfig {
         ("warn", Level::Warn),
         ("deny", Level::Deny),
     ] {
-        let (Ok(Some(values)), Some(indices)) =
-            (matches.try_get_many::<Selector>(id), matches.indices_of(id))
-        else {
+        let Ok(Some(values)) = matches.try_get_many::<Selector>(id) else {
+            continue;
+        };
+        let Some(indices) = matches.indices_of(id) else {
             continue;
         };
         settings.extend(
@@ -149,6 +158,14 @@ fn run(cli: Cli, lints: LintConfig, style: Style) -> Result<(), Error> {
         });
     }
     rt.set_lints(lints);
+    let mut target = TargetConfig::new();
+    if let Some(range) = &compile.node {
+        target.node(range).map_err(|message| format!("--node: {message}"))?;
+    }
+    if let Some(range) = &compile.typescript {
+        target.typescript(range).map_err(|message| format!("--typescript: {message}"))?;
+    }
+    rt.set_target(target);
     let compiled = rt.compile_file(&compile.file);
     for diagnostic in rt.take_diagnostics() {
         eprintln!("{}\n", vela::diagnostic::render_lint(&diagnostic, style));
@@ -220,5 +237,22 @@ fn print_lints() {
 fn print_result(result: Value) {
     if result != Value::Undefined {
         println!("{}", String::from_utf16_lossy(&result.to_utf16()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn commands_without_lint_flags_do_not_panic() {
+        for args in [
+            vec!["vela", "run-ir", "program.vir"],
+            vec!["vela", "lints"],
+            vec!["vela", "completions", "zsh"],
+        ] {
+            let matches = Cli::command().try_get_matches_from(args).unwrap();
+            lint_settings(&matches);
+        }
     }
 }

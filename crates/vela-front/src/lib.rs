@@ -9,13 +9,16 @@ use swc_common::{BytePos, DUMMY_SP, FileName, SourceMap, Span, Spanned};
 use swc_ecma_ast as ast;
 use swc_ecma_parser::{Syntax, parse_file_as_module};
 
+mod commonjs;
 mod desugar;
 mod modules;
 pub mod lint;
+pub mod target;
 mod typescript;
 use vela_ir::*;
 
 pub use lint::{Diagnostic, Level, LintConfig};
+pub use target::TargetConfig;
 
 pub const ENTRY: &str = "@entry";
 
@@ -87,6 +90,10 @@ struct Source {
     lints: Option<lint::FileLints>,
     /// The `length` of functions whose parameters desugaring rewrote, by their start.
     lengths: HashMap<BytePos, u32>,
+    /// A CommonJS module (see `modules::kind`): its body runs on its first `require`.
+    commonjs: bool,
+    /// A `.json` file: a CommonJS module whose `module.exports` is its value.
+    json: bool,
 }
 
 impl Source {
@@ -94,6 +101,12 @@ impl Source {
     /// array patterns over non-arrays to the iterator protocol, which the prelude, where
     /// they are always arrays, does without.
     fn parse(path: &Path, content: String, lint: bool, iteration: bool) -> Result<Self> {
+        let json = path.extension().is_some_and(|extension| extension == "json");
+        let (content, lint) = if json {
+            (modules::json_module(&content, &path.display().to_string()), false)
+        } else {
+            (content, lint)
+        };
         let mut source = Self {
             name: path.display().to_string(),
             map: Arc::default(),
@@ -103,10 +116,12 @@ impl Source {
             wants_prelude: mentions_prelude(&content),
             lints: None,
             lengths: HashMap::new(),
+            commonjs: false,
+            json,
         };
         let syntax = match path.extension().and_then(|ext| ext.to_str()) {
             Some("ts" | "mts" | "cts") => Syntax::Typescript(Default::default()),
-            Some("js" | "mjs" | "cjs") => Syntax::Es(Default::default()),
+            Some("js" | "mjs" | "cjs" | "json") => Syntax::Es(Default::default()),
             _ => return Err(source.error(None, "expected a .js, .mjs, .ts or .mts source file")),
         };
         let file = source
@@ -114,19 +129,67 @@ impl Source {
             .new_source_file(FileName::Real(path.to_owned()).into(), content);
         source.start = file.start_pos;
         let typescript = matches!(syntax, Syntax::Typescript(_));
-        let mut errors = Vec::new();
+        let kind = if json {
+            modules::Kind::CommonJs
+        } else if iteration {
+            modules::kind(path)
+        } else {
+            modules::Kind::Module
+        };
         let comments = swc_common::comments::SingleThreadedComments::default();
-        let parsed = parse_file_as_module(
-            &file,
-            syntax,
-            ast::EsVersion::latest(),
-            Some(&comments),
-            &mut errors,
-        )
-        .map_err(|error| source.error(Some(error.span()), error.kind().msg()))?;
-        if let Some(error) = errors.first() {
-            return Err(source.error(Some(error.span()), error.kind().msg()));
+        // JavaScript CommonJS is a function body: `return` may end it.
+        let as_commonjs = || {
+            let mut errors = Vec::new();
+            let script = swc_ecma_parser::parse_file_as_commonjs(
+                &file,
+                syntax,
+                ast::EsVersion::latest(),
+                Some(&comments),
+                &mut errors,
+            )?;
+            match errors.into_iter().next() {
+                Some(error) => Err(error),
+                None => Ok(ast::Module {
+                    span: script.span,
+                    body: script.body.into_iter().map(ast::ModuleItem::Stmt).collect(),
+                    shebang: script.shebang,
+                }),
+            }
+        };
+        let as_module = || {
+            let mut errors = Vec::new();
+            let module = parse_file_as_module(
+                &file,
+                syntax,
+                ast::EsVersion::latest(),
+                Some(&comments),
+                &mut errors,
+            )?;
+            match errors.into_iter().next() {
+                Some(error) => Err(error),
+                None => Ok(module),
+            }
+        };
+        let parse_error = |error: swc_ecma_parser::error::Error| source.error(Some(error.span()), error.kind().msg());
+        let parsed = match kind {
+            modules::Kind::CommonJs if !typescript => as_commonjs().map_err(parse_error)?,
+            modules::Kind::Detect if !typescript => match as_module() {
+                Ok(module) => module,
+                // A top-level `return`: CommonJS.
+                Err(error) => as_commonjs().map_err(|_| parse_error(error))?,
+            },
+            _ => as_module().map_err(parse_error)?,
+        };
+        source.commonjs = match kind {
+            modules::Kind::CommonJs => true,
+            modules::Kind::Module => false,
+            modules::Kind::Detect => !modules::has_module_syntax(&parsed.body) && modules::uses_commonjs(&parsed.body),
+        };
+        if source.commonjs {
+            // Its `require` throws an `Error` for an unknown specifier.
+            source.wants_prelude = true;
         }
+        let known_globals = if source.commonjs { commonjs_global_names() } else { prelude_global_names() };
         let (module, lints) = swc_common::GLOBALS.set(&Default::default(), || {
             use swc_ecma_visit::VisitMutWith;
             let mut module = parsed;
@@ -139,7 +202,7 @@ impl Source {
                     &source.text,
                     source.start,
                     typescript,
-                    prelude_global_names(),
+                    known_globals,
                     &source.map,
                     marks,
                 )
@@ -158,7 +221,14 @@ impl Source {
         {
             modules::Declarations::collect(&parse_declarations(&declarations)?).apply(&mut body);
         }
-        modules::normalize_exports(&mut body).map_err(|(span, message)| source.error(Some(span), message))?;
+        if json {
+            modules::own_proto_keys(&mut body);
+        }
+        if source.commonjs {
+            modules::commonjs_typescript(&mut body).map_err(|(span, message)| source.error(Some(span), message))?;
+        } else {
+            modules::normalize_exports(&mut body).map_err(|(span, message)| source.error(Some(span), message))?;
+        }
         let desugared = desugar::patterns(&mut body, iteration)
             .map_err(|(span, message)| source.error(Some(span), message))?;
         source.lengths = desugared.lengths;
@@ -175,7 +245,7 @@ impl Source {
         }
         let at = self.map.lookup_char_pos(span.lo);
         let lo = (span.lo.0 - self.start.0) as usize;
-        let hi = ((span.hi.0.saturating_sub(self.start.0)) as usize).clamp(lo, self.text.len());
+        let hi = ((span.hi.0.saturating_sub(self.start.0)) as usize).min(self.text.len()).max(lo);
         let covered = self.text.get(lo..hi).unwrap_or_default();
         let len = covered.split('\n').next().unwrap_or_default().chars().count();
         Some(Loc {
@@ -237,6 +307,12 @@ struct Unit {
     resolved: HashMap<String, Dependency>,
     /// The global of its namespace object, once something imports it as one.
     namespace: Option<Global>,
+    /// A CommonJS module: what its source requires and exports.
+    commonjs: Option<commonjs::CommonJs>,
+    /// Specifiers only `require` asks for: loaded, but not evaluated before this module.
+    lazy: HashSet<String>,
+    /// Its file, for `__filename` and `__dirname`.
+    path: Option<PathBuf>,
 }
 
 #[derive(Clone)]
@@ -279,6 +355,54 @@ enum Dependency {
     Host(String),
     /// Only a declaration file.
     Types(PathBuf),
+    /// Nothing: a `require` that throws when it runs.
+    Missing,
+}
+
+/// `module.exports` as a CommonJS module's export (Node 23 on).
+const MODULE_EXPORTS: &str = "module.exports";
+
+/// Exports `name` from CommonJS module `unit`, read from its `module.exports` once it
+/// ran (`%cjs_named:i`), unless it is already exported: whether it was new.
+fn export_commonjs_name(unit: &mut Unit, next_global: &mut u32, name: &str) -> bool {
+    if name == modules::DEFAULT || unit.exports.contains_key(name) {
+        return false;
+    }
+    let info = unit.commonjs.as_mut().expect("a CommonJS module");
+    let local = format!("%cjs_named:{}", info.names.len());
+    info.names.push(name.to_string());
+    unit.globals.insert(
+        local.clone(),
+        Global {
+            slot: *next_global,
+            mutable: false,
+        },
+    );
+    *next_global += 1;
+    unit.exports.insert(name.to_string(), (Export::Local(local), DUMMY_SP));
+    true
+}
+
+/// Gives synthesized names their declared forms: `%req_0` is `%req:0`, `%cjs_named_0`
+/// is `%cjs_named:0` (a parser takes neither `:` nor `%` in a name).
+fn rename_internal(statements: &mut [ast::Stmt]) {
+    use swc_ecma_visit::{VisitMut, VisitMutWith};
+    struct Rename;
+    impl VisitMut for Rename {
+        fn visit_mut_ident(&mut self, ident: &mut ast::Ident) {
+            for prefix in ["%req_init_", "%req_", "%cjs_named_"] {
+                if let Some(rest) = ident.sym.strip_prefix(prefix)
+                    && rest.chars().all(|c| c.is_ascii_digit())
+                {
+                    ident.sym = format!("{}:{rest}", &prefix[..prefix.len() - 1]).into();
+                    return;
+                }
+            }
+        }
+    }
+    for statement in statements {
+        statement.visit_mut_with(&mut Rename);
+    }
 }
 
 /// Module `index` and its dependencies, dependencies first, each once.
@@ -288,6 +412,9 @@ fn evaluation_order(units: &[Unit], index: usize, visited: &mut HashSet<usize>, 
     }
     let unit = &units[index];
     for (specifier, _) in &unit.requests {
+        if unit.lazy.contains(specifier) {
+            continue;
+        }
         if let Some(Dependency::Module(dependency)) = unit.resolved.get(specifier) {
             evaluation_order(units, *dependency, visited, order);
         }
@@ -298,6 +425,8 @@ fn evaluation_order(units: &[Unit], index: usize, visited: &mut HashSet<usize>, 
 #[derive(Default)]
 struct Compiler {
     module: Module,
+    /// The Node and TypeScript whose semantics the program follows.
+    target: target::Target,
     /// Every module of the program, in load order.
     units: Vec<Unit>,
     by_path: HashMap<PathBuf, usize>,
@@ -305,6 +434,14 @@ struct Compiler {
     next_module: usize,
     /// Globals numbered so far, across modules.
     next_global: u32,
+    /// The `var` globals: `undefined` from the program's start.
+    var_slots: Vec<u32>,
+    /// Modules a CommonJS module requires: their initializers run once, when first asked.
+    required_modules: HashSet<usize>,
+    /// The program's entry module.
+    entry: Option<usize>,
+    /// The CommonJS loader's module, once a CommonJS module needs it.
+    commonjs_runtime: Option<usize>,
     options: Options,
     /// The prelude's globals, once a module needed it.
     prelude_globals: Option<Globals>,
@@ -365,6 +502,16 @@ fn prelude_names() -> HashSet<String> {
         }
     }
     names
+}
+
+/// The prelude's globals and CommonJS's own bindings, for a CommonJS module's lints.
+fn commonjs_global_names() -> &'static HashSet<String> {
+    static NAMES: std::sync::OnceLock<HashSet<String>> = std::sync::OnceLock::new();
+    NAMES.get_or_init(|| {
+        let mut names = prelude_global_names().clone();
+        names.extend(["require", "module", "exports", "__filename", "__dirname"].map(String::from));
+        names
+    })
 }
 
 /// The names the prelude declares as globals: its classes and `const`s.
@@ -511,9 +658,22 @@ pub fn compile(
     content: Option<&str>,
     options: Options,
     lints: &LintConfig,
+    target: &TargetConfig,
 ) -> Result<Compiled> {
+    let dir = match path.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
+        _ => PathBuf::from("."),
+    };
+    let target = target::Target::resolve(&dir, target).map_err(|(manifest, message)| {
+        Box::new(CompileError {
+            source: manifest.map_or_else(|| "the command line".into(), |path| path.display().to_string()),
+            message,
+            ..Default::default()
+        })
+    })?;
     let mut compiler = Compiler {
         options,
+        target,
         lint_settings: Some(lints.clone()),
         ..Default::default()
     };
@@ -559,12 +719,12 @@ fn unless_denied(compiled: Compiled) -> Result<Module> {
 /// Compiles `content` as the file at `path`. Lints that are denied fail it; warnings
 /// are dropped: use [`compile`] to see them.
 pub fn compile_source(path: &Path, content: &str, options: Options) -> Result<Module> {
-    unless_denied(compile(path, Some(content), options, &LintConfig::new())?)
+    unless_denied(compile(path, Some(content), options, &LintConfig::new(), &TargetConfig::new())?)
 }
 
 /// Compiles the file at `path`, as [`compile_source`] does.
 pub fn compile_file(path: &Path, options: Options) -> Result<Module> {
-    unless_denied(compile(path, None, options, &LintConfig::new())?)
+    unless_denied(compile(path, None, options, &LintConfig::new(), &TargetConfig::new())?)
 }
 
 impl Compiler {
@@ -608,6 +768,7 @@ impl Compiler {
         self.next_module += 1;
         let mut unit = self.declare(source, id)?;
         unit.base = base;
+        unit.path = path.clone();
         let index = self.units.len();
         if let Some(path) = path {
             self.by_path.insert(path, index);
@@ -616,14 +777,27 @@ impl Compiler {
         self.units.push(unit);
         for (specifier, span) in requests {
             let relative = specifier.starts_with("./") || specifier.starts_with("../") || specifier.starts_with('/');
-            let dependency = if relative {
+            let dependency = if specifier == commonjs::RUNTIME_SPECIFIER {
+                Dependency::Module(self.commonjs_runtime()?)
+            } else if relative {
                 let unit = &self.units[index];
                 let Some(base) = unit.base.clone() else {
                     return Err(unit.source.error(Some(span), "relative imports require compile_file"));
                 };
                 match modules::resolve(&base, &specifier) {
+                    // Node imports JSON only with `with { type: "json" }`.
+                    Some(modules::Found::Code(path))
+                        if !unit.lazy.contains(&specifier) && path.extension().is_some_and(|extension| extension == "json") =>
+                    {
+                        return Err(unit.source.error(
+                            Some(span),
+                            format!("'{specifier}' is JSON: importing it needs `with {{ type: \"json\" }}`, which Vela does not support yet (`require` loads it)"),
+                        ));
+                    }
                     Some(modules::Found::Code(path)) => Dependency::Module(self.load(&path)?),
                     Some(modules::Found::Types(path)) => Dependency::Types(path),
+                    // `require` of what is not there: `MODULE_NOT_FOUND` when it runs.
+                    None if unit.lazy.contains(&specifier) => Dependency::Missing,
                     None => {
                         return Err(unit.source.error(Some(span), format!("cannot find module '{specifier}'")));
                     }
@@ -654,6 +828,9 @@ impl Compiler {
     /// `var` and classes, numbered across modules), its imports and exports, and what
     /// it needs loaded. Nothing is resolved across modules yet.
     fn declare(&mut self, source: Source, id: String) -> Result<Unit> {
+        if source.commonjs {
+            return self.declare_commonjs(source, id);
+        }
         let mut unit = Unit {
             id: id.clone(),
             ..Unit::default()
@@ -802,7 +979,10 @@ impl Compiler {
             }
             let slot = self.next_global;
             self.next_global += 1;
-            unit.globals.insert(name, Global { slot, mutable, var });
+            if var {
+                self.var_slots.push(slot);
+            }
+            unit.globals.insert(name, Global { slot, mutable });
             Ok(())
         };
         let mut vars = Vec::new();
@@ -847,10 +1027,288 @@ impl Compiler {
         Ok(unit)
     }
 
+    /// A CommonJS module: its body becomes `%cjs_body(exports, require, module, __filename,
+    /// __dirname)`, which the shared loader (`commonjs::RUNTIME`) runs on the first
+    /// `require` (or import), once. Its exports for modules that import it: `default`
+    /// (and from Node 23 `'module.exports'`) is `module.exports`, and each name its
+    /// source visibly exports (see `commonjs::CommonJs`) is that own property, read once
+    /// it ran, as Node gives them.
+    fn declare_commonjs(&mut self, mut source: Source, id: String) -> Result<Unit> {
+        let mut info = if source.json {
+            commonjs::CommonJs::default()
+        } else {
+            commonjs::CommonJs::read(&source.body, &source.text, source.start, self.target.merve_lexer())
+        };
+        let statements: Vec<ast::Stmt> = std::mem::take(&mut source.body)
+            .into_iter()
+            .filter_map(|item| match item {
+                ast::ModuleItem::Stmt(statement) => Some(statement),
+                ast::ModuleItem::ModuleDecl(_) => None,
+            })
+            .collect();
+        let mut wrapper = modules::synthesize("function $$vela_cjs_body(exports, require, module, __filename, __dirname) {}");
+        if let Some(ast::Stmt::Decl(ast::Decl::Fn(function))) = wrapper.first_mut()
+            && let Some(body) = &mut function.function.body
+        {
+            body.stmts = statements;
+        }
+        source.body = wrapper.into_iter().map(ast::ModuleItem::Stmt).collect();
+        let mut unit = Unit {
+            id: id.clone(),
+            ..Unit::default()
+        };
+        for function in ["%cjs_body", "%cjs_load", "%cjs_run", "%cjs_require", "%cjs_resolve"] {
+            unit.symbols.insert(function.into(), Callee::Local(format!("{id}:{function}")));
+        }
+        // The loader's functions.
+        for (local, export) in [
+            ("%cjs_rt_load", "load"),
+            ("%cjs_rt_load_module", "loadModule"),
+            ("%cjs_rt_not_found", "notFound"),
+            ("%cjs_rt_module_error", "requireModuleError"),
+            ("%cjs_rt_value", "value"),
+        ] {
+            unit.imports.insert(
+                local.into(),
+                Import {
+                    specifier: commonjs::RUNTIME_SPECIFIER.into(),
+                    kind: ImportKind::Name(export.into()),
+                    span: DUMMY_SP,
+                },
+            );
+        }
+        unit.requests.push((commonjs::RUNTIME_SPECIFIER.into(), DUMMY_SP));
+        for name in ["%cjs_exports", "%cjs_default"] {
+            unit.globals.insert(
+                name.into(),
+                Global {
+                    slot: self.next_global,
+                    mutable: false,
+                },
+            );
+            self.next_global += 1;
+        }
+        unit.exports.insert(modules::DEFAULT.into(), (Export::Local("%cjs_default".into()), DUMMY_SP));
+        if self.target.module_exports_export() {
+            unit.exports.insert(MODULE_EXPORTS.into(), (Export::Local("%cjs_default".into()), DUMMY_SP));
+        }
+        for (specifier, span) in &info.requires {
+            unit.requests.push((specifier.clone(), *span));
+            unit.lazy.insert(specifier.clone());
+        }
+        let names = std::mem::take(&mut info.names);
+        unit.source = source;
+        unit.commonjs = Some(info);
+        for name in names {
+            export_commonjs_name(&mut unit, &mut self.next_global, &name);
+        }
+        Ok(unit)
+    }
+
+    /// A CommonJS module also exports the names of the CommonJS modules it re-exports
+    /// (`module.exports = require("x")`, ...), as Node reads them before running it.
+    fn link_reexports(&mut self) {
+        loop {
+            let mut added = false;
+            for index in 0..self.units.len() {
+                let Some(info) = &self.units[index].commonjs else { continue };
+                for specifier in info.reexports.clone() {
+                    let Some(Dependency::Module(dependency)) = self.units[index].resolved.get(&specifier) else {
+                        continue;
+                    };
+                    let Some(names) = self.units[*dependency].commonjs.as_ref().map(|info| info.names.clone()) else {
+                        continue;
+                    };
+                    for name in names {
+                        added |= export_commonjs_name(&mut self.units[index], &mut self.next_global, &name);
+                    }
+                }
+            }
+            if !added {
+                break;
+            }
+        }
+    }
+
+    /// The file a module was loaded from, its directory and `node_modules` lookup paths,
+    /// as JavaScript literals.
+    fn commonjs_location(&self, index: usize) -> (String, String, String) {
+        let unit = &self.units[index];
+        let filename = unit.path.as_ref().map_or_else(|| unit.source.name.clone(), |path| path.display().to_string());
+        let dir = unit.path.as_ref().and_then(|path| path.parent()).map(Path::to_path_buf);
+        let dirname = dir.as_ref().map_or_else(|| ".".into(), |dir| dir.display().to_string());
+        let paths: Vec<String> = dir
+            .as_deref()
+            .map(commonjs::node_module_paths)
+            .unwrap_or_default()
+            .iter()
+            .map(|path| modules::quote(path))
+            .collect();
+        (modules::quote(&filename), modules::quote(&dirname), format!("[{}]", paths.join(", ")))
+    }
+
+    /// What `require` gives for ES module `dependency` (bound as `%req:{at}`), as Node
+    /// 22.12 on: its `'module.exports'` export if it has one; its namespace when it has
+    /// no default export (or has `__esModule`); else a namespace with `__esModule: true`
+    /// added, so code compiled from ES modules finds the default export.
+    fn module_for_require(&mut self, dependency: usize, at: usize) -> String {
+        let namespace = format!("$$vela_req_{at}");
+        let mut names = Vec::new();
+        self.export_names(dependency, &mut HashSet::new(), &mut names);
+        names.sort();
+        names.dedup();
+        if names.iter().any(|name| name == MODULE_EXPORTS) {
+            return format!("{namespace}[{}]", modules::quote(MODULE_EXPORTS));
+        }
+        if !names.iter().any(|name| name == modules::DEFAULT) || names.iter().any(|name| name == "__esModule") {
+            return namespace;
+        }
+        let mut keys: Vec<String> = names
+            .into_iter()
+            .filter(|name| !matches!(self.export_target(dependency, name, &mut HashSet::new()), None | Some(Binds::Host { .. })))
+            .collect();
+        keys.push("__esModule".into());
+        keys.sort();
+        let mut text = String::from("(() => { const facade = $$vela_namespace_object(); ");
+        for key in keys {
+            let quoted = modules::quote(&key);
+            if key == "__esModule" {
+                text.push_str("$$vela_define_getter(facade, \"__esModule\", () => true); ");
+            } else {
+                text.push_str(&format!("$$vela_define_getter(facade, {quoted}, () => {namespace}[{quoted}]); "));
+            }
+        }
+        text.push_str("$$vela_seal_namespace(facade); return facade; })()");
+        text
+    }
+
+    /// The loader, `require` and initializer of CommonJS module `index`, once its
+    /// dependencies are known.
+    fn build_commonjs(&mut self, index: usize) {
+        let Some(info) = self.units[index].commonjs.clone() else { return };
+        let (file, dir, paths) = self.commonjs_location(index);
+        let main = self.entry == Some(index);
+        let mut dispatch = String::new();
+        let mut resolve = String::new();
+        let mut bindings = Vec::new();
+        for (at, (specifier, _)) in info.requires.iter().enumerate() {
+            let local = format!("%req:{at}");
+            let (value, resolved) = match self.units[index].resolved.get(specifier) {
+                Some(Dependency::Module(dependency)) if self.units[*dependency].commonjs.is_some() => {
+                    let dependency = *dependency;
+                    let loader = format!("{}:%cjs_load", self.units[dependency].id);
+                    bindings.push((local.clone(), Binds::Function(loader)));
+                    (format!("$$vela_req_{at}(parent, false)"), self.commonjs_location(dependency).0)
+                }
+                // An ES module runs when first required, once (`guard_evaluation`).
+                Some(Dependency::Module(dependency)) => {
+                    let dependency = *dependency;
+                    let (dependency_file, dependency_dir, dependency_paths) = self.commonjs_location(dependency);
+                    let value = if self.target.require_module() {
+                        let init = format!("{}:@init", self.units[dependency].id);
+                        bindings.push((local.clone(), Binds::Namespace(dependency)));
+                        bindings.push((format!("%req_init:{at}"), Binds::Function(init)));
+                        self.required_modules.insert(dependency);
+                        let exports = self.module_for_require(dependency, at);
+                        format!(
+                            "$$vela_cjs_rt_load_module({dependency_file}, {dependency_dir}, {dependency_paths}, parent, () => {{ $$vela_req_init_{at}(); return {exports}; }})"
+                        )
+                    } else {
+                        format!("$$vela_cjs_rt_module_error({dependency_file}, parent)")
+                    };
+                    (value, dependency_file)
+                }
+                Some(Dependency::Missing) => continue,
+                _ => (
+                    format!(
+                        "(() => {{ throw new Error({}); }})()",
+                        modules::quote(&format!("'{specifier}' cannot be required: it is not a JavaScript module"))
+                    ),
+                    modules::quote(specifier),
+                ),
+            };
+            let quoted = modules::quote(specifier);
+            dispatch.push_str(&format!("  if (specifier === {quoted}) return {value};\n"));
+            resolve.push_str(&format!("  if (specifier === {quoted}) return {resolved};\n"));
+        }
+        let named: String = info
+            .names
+            .iter()
+            .enumerate()
+            .map(|(at, name)| format!("const $$vela_cjs_named_{at} = $$vela_cjs_rt_value($$vela_cjs_exports, {});\n", modules::quote(name)))
+            .collect();
+        // The entry has no parent (`null`); a module an ES module imports, `undefined`.
+        let parent = if main { "null" } else { "undefined" };
+        let text = format!(
+            "function $$vela_cjs_load(parent, isMain) {{
+  return $$vela_cjs_rt_load({file}, {dir}, {paths}, parent, isMain, $$vela_cjs_require, $$vela_cjs_resolve, $$vela_cjs_run);
+}}
+function $$vela_cjs_run(module, require) {{
+  $$vela_call($$vela_cjs_body, module.exports, module.exports, require, module, {file}, {dir});
+}}
+function $$vela_cjs_require(specifier, parent) {{
+{dispatch}  return $$vela_cjs_rt_not_found(specifier, parent);
+}}
+function $$vela_cjs_resolve(specifier, parent) {{
+{resolve}  return $$vela_cjs_rt_not_found(specifier, parent);
+}}
+const $$vela_cjs_exports = $$vela_cjs_load({parent}, {main});
+const $$vela_cjs_default = $$vela_cjs_exports;
+{named}$$vela_cjs_exports;
+"
+        );
+        let mut statements = modules::synthesize(&text);
+        // `%req_0` and `%cjs_named_0` back to the names declared for them.
+        rename_internal(&mut statements);
+        for (local, target) in bindings {
+            self.bind(index, local, target);
+        }
+        self.units[index]
+            .source
+            .body
+            .extend(statements.into_iter().map(ast::ModuleItem::Stmt));
+    }
+
+    /// The loader every CommonJS module imports from: a module of its own, made once.
+    fn commonjs_runtime(&mut self) -> Result<usize> {
+        if let Some(index) = self.commonjs_runtime {
+            return Ok(index);
+        }
+        let source = Source::parse(Path::new("vela:commonjs.js"), commonjs::RUNTIME.into(), false, false)?;
+        let index = self.add(None, source, None)?;
+        self.commonjs_runtime = Some(index);
+        Ok(index)
+    }
+
+    /// Makes module `index`'s initializer run once: `require` may call it before its
+    /// turn, and the program's entry calls it again.
+    fn guard_evaluation(&mut self, index: usize) {
+        let slot = self.next_global;
+        self.next_global += 1;
+        self.var_slots.push(slot);
+        let unit = &mut self.units[index];
+        unit.globals.insert(
+            "%evaluated".into(),
+            Global {
+                slot,
+                mutable: true,
+            },
+        );
+        let guard = modules::synthesize("if ($$vela_evaluated) { return; } $$vela_evaluated = true;");
+        for (at, statement) in guard.into_iter().enumerate() {
+            unit.source.body.insert(at, ast::ModuleItem::Stmt(statement));
+        }
+    }
+
     /// Links every module's imports to what they name and compiles the graph from
     /// `entry`. Modules initialize dependencies first, in import order, each once, as
     /// JavaScript evaluates them; in a cycle, the module reached first runs last.
     fn link_and_compile(&mut self, entry: usize) -> Result<()> {
+        self.entry = Some(entry);
+        self.link_reexports();
+        for index in 0..self.units.len() {
+            self.build_commonjs(index);
+        }
         for index in 0..self.units.len() {
             let imports: Vec<(String, Import)> = self.units[index]
                 .imports
@@ -876,6 +1334,9 @@ impl Compiler {
                 built.insert(index);
                 self.build_namespace(index)?;
             }
+        }
+        for index in std::mem::take(&mut self.required_modules) {
+            self.guard_evaluation(index);
         }
         let units = std::mem::take(&mut self.units);
         let mut inits = Vec::with_capacity(units.len());
@@ -915,6 +1376,7 @@ impl Compiler {
                 }),
                 _ => Err(error("host imports require named functions".into())),
             },
+            Some(Dependency::Missing) => Err(error(format!("cannot find module '{}'", import.specifier))),
             Some(Dependency::Types(path)) => Err(error(format!(
                 "'{}' has only type declarations ({}): nothing to import at run time",
                 import.specifier,
@@ -1024,7 +1486,6 @@ impl Compiler {
         let global = Global {
             slot: self.next_global,
             mutable: false,
-            var: false,
         };
         self.next_global += 1;
         self.units[index].namespace = Some(global);
@@ -1163,19 +1624,40 @@ impl Compiler {
     }
 
     fn finish(mut self) -> Module {
-        let instructions: Vec<_> = self
-            .initializers
-            .into_iter()
-            .enumerate()
-            .map(|(index, function)| Instruction {
-                dst: Reg(index as u32),
+        // Every module's `var` globals are `undefined` from the start, as JavaScript makes
+        // them at instantiation: a module required lazily (CommonJS) or read in a cycle
+        // before its body ran sees them so.
+        let mut instructions = Vec::new();
+        let mut next = 0;
+        let mut reg = || {
+            next += 1;
+            Reg(next - 1)
+        };
+        if !self.var_slots.is_empty() {
+            let undefined = reg();
+            instructions.push(Instruction {
+                dst: undefined,
+                op: Op::Undefined,
+                loc: Loc::default(),
+            });
+            for &slot in &self.var_slots {
+                instructions.push(Instruction {
+                    dst: reg(),
+                    op: Op::GlobalInit(slot, undefined),
+                    loc: Loc::default(),
+                });
+            }
+        }
+        for function in self.initializers {
+            instructions.push(Instruction {
+                dst: reg(),
                 op: Op::Call {
                     function,
                     args: vec![],
                 },
                 loc: Loc::default(),
-            })
-            .collect();
+            });
+        }
         let result = instructions
             .last()
             .expect("source graph always has an initializer")
@@ -1311,8 +1793,6 @@ type Globals = HashMap<String, Global>;
 struct Global {
     slot: u32,
     mutable: bool,
-    /// Declared with `var`: `undefined` from the start of the module's code.
-    var: bool,
 }
 
 /// The names `var` declares in `statements`, nested blocks included and nested functions
@@ -2054,7 +2534,9 @@ impl<'a> Builder<'a> {
             },
             _ => value,
         };
-        let binding = self.binding(symbol).expect("caller resolved the binding");
+        let binding = self
+            .binding(symbol)
+            .unwrap_or_else(|| panic!("caller resolved the binding `{symbol}`"));
         let slot = binding.slot;
         if binding.global {
             self.emit(if init {
@@ -2156,16 +2638,8 @@ impl<'a> Builder<'a> {
     fn hoist_vars(&mut self, statements: &[&ast::Stmt]) -> Result<()> {
         let mut names = Vec::new();
         var_names(statements.iter().copied(), &mut names);
+        // Module-level ones are `undefined` from the program's start (see `finish`).
         if self.module_scope() {
-            let mut slots: Vec<u32> = (self.context.globals.values())
-                .filter(|global| global.var)
-                .map(|global| global.slot)
-                .collect();
-            slots.sort_unstable();
-            for slot in slots {
-                let undefined = self.emit(Op::Undefined);
-                self.emit(Op::GlobalInit(slot, undefined));
-            }
             return Ok(());
         }
         for name in names {
@@ -4046,6 +4520,15 @@ impl<'a> Builder<'a> {
                 };
                 Ok(self.value(op, Type::Value))
             }
+            // `%call(f, this, ...args)`: `f` called with that `this`.
+            "%call" => {
+                let [callee, this, rest @ ..] = args else {
+                    return Err(self.error(name, "%call needs a function and a receiver"));
+                };
+                let callee = self.expr(&callee.expr)?.reg;
+                let this = self.expr(&this.expr)?.reg;
+                self.call_with_this(callee, this, rest)
+            }
             "%is_array" => {
                 let value = self.expr(&args[0].expr)?.reg;
                 let op = Op::Native {
@@ -4595,8 +5078,12 @@ impl<'a> Builder<'a> {
                 let ast::Callee::Expr(callee) = &call.callee else {
                     return Err(self.error(call, "unsupported call target"));
                 };
+                // The compiler's own operations; a `%` name it declared (CommonJS's
+                // `%cjs_load`) is an ordinary call.
                 if let ast::Expr::Ident(name) = &**callee
-                    && (name.sym.starts_with('%')
+                    && ((name.sym.starts_with('%')
+                        && self.binding(name.sym.as_str()).is_none()
+                        && !self.context.symbols.contains_key(name.sym.as_str()))
                         || (self.context.prelude && name.sym.starts_with("__vela_")))
                 {
                     return self.intrinsic(name, &call.args);

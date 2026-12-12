@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use swc_common::{DUMMY_SP, Span, SyntaxContext};
+use swc_common::{DUMMY_SP, Span, Spanned, SyntaxContext};
 use swc_ecma_ast as ast;
 
 /// The local name of an anonymous default export. `default` is a reserved word, so no
@@ -279,10 +279,10 @@ pub(crate) fn resolve(dir: &Path, specifier: &str) -> Option<Found> {
         .iter()
         .any(|extension| file_name.ends_with(extension));
     if !has_extension {
-        for extension in [".ts", ".tsx", ".mts", ".js", ".mjs", ".cjs"] {
+        for extension in [".ts", ".tsx", ".mts", ".js", ".mjs", ".cjs", ".json"] {
             candidates.push(target.with_file_name(format!("{file_name}{extension}")));
         }
-        for index in ["index.ts", "index.tsx", "index.js", "index.mjs"] {
+        for index in ["index.ts", "index.tsx", "index.js", "index.mjs", "index.json"] {
             candidates.push(target.join(index));
         }
     }
@@ -579,5 +579,492 @@ fn annotate<'a>(params: impl Iterator<Item = &'a mut ast::Pat>, signature: &Sign
         if binding.type_ann.is_none() && !declared.id.optional && declared.id.sym != "this" {
             binding.type_ann = declared.type_ann.clone();
         }
+    }
+}
+
+/// How a source file is loaded, before its syntax is known.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Kind {
+    /// An ES module: `.mjs`, `.mts`, or `"type": "module"`.
+    Module,
+    /// CommonJS: `.cjs`, `.cts`, or a `.js` under `"type": "commonjs"`.
+    CommonJs,
+    /// Neither said: the syntax decides, as Node's detection does. A file with `import`
+    /// or `export` is a module; one that uses `require`, `module` or `exports` and
+    /// neither is CommonJS.
+    Detect,
+}
+
+/// How `path` loads: by extension, then the nearest `package.json`'s `"type"`. A
+/// TypeScript file with module syntax is a module whatever the package says, as `tsc`
+/// compiles it.
+pub(crate) fn kind(path: &Path) -> Kind {
+    let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+    if name.ends_with(".cjs") || name.ends_with(".cts") {
+        return Kind::CommonJs;
+    }
+    if name.ends_with(".mjs") || name.ends_with(".mts") {
+        return Kind::Module;
+    }
+    let typescript = name.ends_with(".ts");
+    match package_type(path.parent()) {
+        Some(kind) if kind == "module" => Kind::Module,
+        Some(kind) if kind == "commonjs" && !typescript => Kind::CommonJs,
+        _ => Kind::Detect,
+    }
+}
+
+/// The `"type"` of the nearest `package.json` above `dir`.
+fn package_type(mut dir: Option<&Path>) -> Option<String> {
+    while let Some(here) = dir {
+        let manifest = here.join("package.json");
+        if manifest.is_file() {
+            return package_field(&manifest, "type");
+        }
+        dir = here.parent();
+    }
+    None
+}
+
+/// A top-level string field of the JSON object at `path` (a `package.json`).
+pub(crate) fn package_field(path: &Path, field: &str) -> Option<String> {
+    let object = json_object(path)?;
+    object.props.iter().find_map(|prop| {
+        let ast::PropOrSpread::Prop(prop) = prop else { return None };
+        let ast::Prop::KeyValue(pair) = &**prop else { return None };
+        let ast::PropName::Str(key) = &pair.key else { return None };
+        if key.value.as_str()? != field {
+            return None;
+        }
+        match &*pair.value {
+            ast::Expr::Lit(ast::Lit::Str(value)) => value.value.as_str().map(str::to_string),
+            _ => None,
+        }
+    })
+}
+
+/// The JSON object in the file at `path`, parsed as a JavaScript expression.
+pub(crate) fn json_object(path: &Path) -> Option<ast::ObjectLit> {
+    let text = std::fs::read_to_string(path).ok()?;
+    match *json_value(&text)? {
+        ast::Expr::Object(object) => Some(object),
+        _ => None,
+    }
+}
+
+/// `text` (JSON) as the expression it reads as.
+pub(crate) fn json_value(text: &str) -> Option<Box<ast::Expr>> {
+    let map: swc_common::sync::Lrc<swc_common::SourceMap> = Default::default();
+    let file = map.new_source_file(swc_common::FileName::Anon.into(), format!("({text})"));
+    let mut errors = Vec::new();
+    let expr = swc_ecma_parser::parse_file_as_expr(
+        &file,
+        swc_ecma_parser::Syntax::Es(Default::default()),
+        ast::EsVersion::latest(),
+        None,
+        &mut errors,
+    )
+    .ok()?;
+    if !errors.is_empty() {
+        return None;
+    }
+    match *expr {
+        ast::Expr::Paren(paren) => Some(paren.expr),
+        other => Some(Box::new(other)),
+    }
+}
+
+/// Whether `body` has module syntax (`import`, `export`).
+pub(crate) fn has_module_syntax(body: &[ast::ModuleItem]) -> bool {
+    body.iter().any(|item| matches!(item, ast::ModuleItem::ModuleDecl(_)))
+}
+
+/// Whether `body` uses CommonJS's bindings (`require`, `module`, `exports`,
+/// `__filename`, `__dirname`) without declaring them.
+pub(crate) fn uses_commonjs(body: &[ast::ModuleItem]) -> bool {
+    use swc_ecma_visit::{Visit, VisitWith};
+    struct Finder(bool);
+    impl Visit for Finder {
+        fn visit_ident(&mut self, ident: &ast::Ident) {
+            if matches!(&*ident.sym, "require" | "module" | "exports" | "__filename" | "__dirname") {
+                self.0 = true;
+            }
+        }
+    }
+    let mut finder = Finder(false);
+    body.visit_with(&mut finder);
+    finder.0
+}
+
+/// Statements parsed from `text`, a script in which every name starting `$$vela_` is
+/// renamed to start with `%`: the compiler's own names, which no program can write.
+pub(crate) fn synthesize(text: &str) -> Vec<ast::Stmt> {
+    use swc_ecma_visit::{VisitMut, VisitMutWith};
+    struct Rename;
+    impl VisitMut for Rename {
+        fn visit_mut_ident(&mut self, ident: &mut ast::Ident) {
+            ident.span = DUMMY_SP;
+            if let Some(rest) = ident.sym.strip_prefix("$$vela_") {
+                ident.sym = format!("%{rest}").into();
+            }
+        }
+        // Positions in a scratch file: none of the module's.
+        fn visit_mut_span(&mut self, span: &mut Span) {
+            *span = DUMMY_SP;
+        }
+    }
+    let map: swc_common::sync::Lrc<swc_common::SourceMap> = Default::default();
+    let file = map.new_source_file(swc_common::FileName::Anon.into(), text.to_string());
+    let mut errors = Vec::new();
+    let syntax = swc_ecma_parser::Syntax::Es(swc_ecma_parser::EsSyntax {
+        // A module's initializer may end early (`Compiler::guard_evaluation`).
+        allow_return_outside_function: true,
+        ..Default::default()
+    });
+    let mut script = swc_ecma_parser::parse_file_as_script(
+        &file,
+        syntax,
+        ast::EsVersion::latest(),
+        None,
+        &mut errors,
+    )
+    .expect("synthesized code parses");
+    assert!(errors.is_empty(), "synthesized code parses");
+    script.visit_mut_with(&mut Rename);
+    script.body
+}
+
+/// `text` as a JavaScript string literal.
+pub(crate) fn quote(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            c if (c as u32) < 0x20 || c == '\u{2028}' || c == '\u{2029}' => {
+                out.push_str(&format!("\\u{:04x}", c as u32));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// A CommonJS module's TypeScript forms in CommonJS terms: `import x = require("m")` is
+/// `const x = require("m")`, `export = value` is `module.exports = value`. Module syntax
+/// is an error, as it is in Node.
+pub(crate) fn commonjs_typescript(body: &mut [ast::ModuleItem]) -> Result<(), (Span, &'static str)> {
+    for item in body.iter_mut() {
+        let ast::ModuleItem::ModuleDecl(declaration) = item else {
+            continue;
+        };
+        let replacement = match declaration {
+            ast::ModuleDecl::TsImportEquals(import) if import.is_type_only => {
+                ast::Stmt::Empty(ast::EmptyStmt { span: import.span })
+            }
+            ast::ModuleDecl::TsImportEquals(import) => {
+                let ast::TsModuleRef::TsExternalModuleRef(reference) = &import.module_ref else {
+                    return Err((import.span, "`import x = Namespace.Name` is unsupported"));
+                };
+                let mut statements = synthesize(&format!(
+                    "const {} = require({});",
+                    import.id.sym,
+                    quote(reference.expr.value.as_str().unwrap_or_default())
+                ));
+                statements.remove(0)
+            }
+            ast::ModuleDecl::TsExportAssignment(export) => ast::Stmt::Expr(ast::ExprStmt {
+                span: export.span,
+                expr: Box::new(ast::Expr::Assign(ast::AssignExpr {
+                    span: export.span,
+                    op: ast::AssignOp::Assign,
+                    left: ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(ast::MemberExpr {
+                        span: export.span,
+                        obj: Box::new(ast::Expr::Ident(ident("module"))),
+                        prop: ast::MemberProp::Ident(ast::IdentName::new("exports".into(), DUMMY_SP)),
+                    })),
+                    right: export.expr.clone(),
+                })),
+            }),
+            ast::ModuleDecl::ExportNamed(export) if export.type_only => ast::Stmt::Empty(ast::EmptyStmt { span: export.span }),
+            ast::ModuleDecl::Import(import) if import.type_only => ast::Stmt::Empty(ast::EmptyStmt { span: import.span }),
+            other => {
+                return Err((
+                    other.span(),
+                    "`import` and `export` cannot be used in a CommonJS module (a .cjs or .cts file, or a .js file under \"type\": \"commonjs\")",
+                ));
+            }
+        };
+        *item = ast::ModuleItem::Stmt(replacement);
+    }
+    Ok(())
+}
+
+/// A `.json` file as a CommonJS module: `module.exports = (value);`, or when it is not
+/// JSON, a module that throws the `SyntaxError` Node's `JSON.parse` would (`file: why`).
+pub(crate) fn json_module(text: &str, file: &str) -> String {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    match json_error(text) {
+        None => format!("module.exports = (\n{text}\n);"),
+        Some(why) => format!("throw new SyntaxError({});", quote(&format!("{file}: {why}"))),
+    }
+}
+
+/// Why `text` is not JSON (RFC 8259, as `JSON.parse` reads it), in V8's words, if
+/// it is not.
+fn json_error(text: &str) -> Option<String> {
+    enum Problem {
+        End,
+        Token,
+        At(&'static str),
+    }
+    struct Reader<'a> {
+        bytes: &'a [u8],
+        at: usize,
+    }
+    impl Reader<'_> {
+        fn peek(&self) -> Option<u8> {
+            self.bytes.get(self.at).copied()
+        }
+        fn unexpected(&self) -> Problem {
+            if self.at >= self.bytes.len() { Problem::End } else { Problem::Token }
+        }
+        fn white(&mut self) {
+            while matches!(self.peek(), Some(b' ' | b'\t' | b'\n' | b'\r')) {
+                self.at += 1;
+            }
+        }
+        fn literal(&mut self, word: &str) -> Result<(), Problem> {
+            for &expected in word.as_bytes() {
+                if self.peek() != Some(expected) {
+                    return Err(self.unexpected());
+                }
+                self.at += 1;
+            }
+            Ok(())
+        }
+        fn digits(&mut self, missing: &'static str) -> Result<(), Problem> {
+            if !self.peek().is_some_and(|byte| byte.is_ascii_digit()) {
+                return Err(Problem::At(missing));
+            }
+            while self.peek().is_some_and(|byte| byte.is_ascii_digit()) {
+                self.at += 1;
+            }
+            Ok(())
+        }
+        fn number(&mut self) -> Result<(), Problem> {
+            if self.peek() == Some(b'-') {
+                self.at += 1;
+            }
+            match self.peek() {
+                Some(b'0') => {
+                    self.at += 1;
+                    if self.peek().is_some_and(|byte| byte.is_ascii_digit()) {
+                        return Err(Problem::At("Unexpected number"));
+                    }
+                }
+                _ => self.digits("No number after minus sign")?,
+            }
+            if self.peek() == Some(b'.') {
+                self.at += 1;
+                self.digits("Unterminated fractional number")?;
+            }
+            if matches!(self.peek(), Some(b'e' | b'E')) {
+                self.at += 1;
+                if matches!(self.peek(), Some(b'+' | b'-')) {
+                    self.at += 1;
+                }
+                self.digits("Exponent part is missing a number")?;
+            }
+            Ok(())
+        }
+        fn string(&mut self) -> Result<(), Problem> {
+            self.at += 1;
+            loop {
+                match self.peek() {
+                    None => return Err(Problem::At("Unterminated string")),
+                    Some(b'"') => {
+                        self.at += 1;
+                        return Ok(());
+                    }
+                    Some(b'\\') => {
+                        self.at += 1;
+                        match self.peek() {
+                            Some(b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't') => self.at += 1,
+                            Some(b'u') => {
+                                self.at += 1;
+                                for _ in 0..4 {
+                                    if !self.peek().is_some_and(|byte| byte.is_ascii_hexdigit()) {
+                                        return Err(Problem::At("Bad Unicode escape"));
+                                    }
+                                    self.at += 1;
+                                }
+                            }
+                            _ => return Err(Problem::At("Bad escaped character")),
+                        }
+                    }
+                    Some(byte) if byte < 0x20 => return Err(Problem::At("Bad control character in string literal")),
+                    Some(_) => self.at += 1,
+                }
+            }
+        }
+        fn value(&mut self) -> Result<(), Problem> {
+            self.white();
+            match self.peek() {
+                Some(b'{') => {
+                    self.at += 1;
+                    self.white();
+                    if self.peek() == Some(b'}') {
+                        self.at += 1;
+                        return Ok(());
+                    }
+                    loop {
+                        self.white();
+                        if self.peek() != Some(b'"') {
+                            return Err(Problem::At("Expected double-quoted property name"));
+                        }
+                        self.string()?;
+                        self.white();
+                        if self.peek() != Some(b':') {
+                            return Err(Problem::At("Expected ':' after property name"));
+                        }
+                        self.at += 1;
+                        self.value()?;
+                        self.white();
+                        match self.peek() {
+                            Some(b',') => self.at += 1,
+                            Some(b'}') => {
+                                self.at += 1;
+                                return Ok(());
+                            }
+                            _ => return Err(Problem::At("Expected ',' or '}' after property value")),
+                        }
+                    }
+                }
+                Some(b'[') => {
+                    self.at += 1;
+                    self.white();
+                    if self.peek() == Some(b']') {
+                        self.at += 1;
+                        return Ok(());
+                    }
+                    loop {
+                        self.value()?;
+                        self.white();
+                        match self.peek() {
+                            Some(b',') => self.at += 1,
+                            Some(b']') => {
+                                self.at += 1;
+                                return Ok(());
+                            }
+                            _ => return Err(Problem::At("Expected ',' or ']' after array element")),
+                        }
+                    }
+                }
+                Some(b'"') => self.string(),
+                Some(b't') => self.literal("true"),
+                Some(b'f') => self.literal("false"),
+                Some(b'n') => self.literal("null"),
+                Some(b'-' | b'0'..=b'9') => self.number(),
+                _ => Err(self.unexpected()),
+            }
+        }
+    }
+    let mut reader = Reader { bytes: text.as_bytes(), at: 0 };
+    let problem = match reader.value() {
+        Ok(()) => {
+            reader.white();
+            if reader.at == reader.bytes.len() {
+                return None;
+            }
+            Problem::At("Unexpected non-whitespace character after JSON")
+        }
+        Err(problem) => problem,
+    };
+    // Positions count UTF-16 units, as JavaScript strings do.
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let before = &text[..reader.at.min(text.len())];
+    let at = before.encode_utf16().count();
+    Some(match problem {
+        Problem::End => "Unexpected end of JSON input".into(),
+        Problem::At(what) => {
+            let line = before.matches('\n').count() + 1;
+            let column = before.rsplit('\n').next().unwrap_or_default().encode_utf16().count() + 1;
+            let what = if what.ends_with("JSON") { what.to_string() } else { format!("{what} in JSON") };
+            format!("{what} at position {at} (line {line} column {column})")
+        }
+        Problem::Token => {
+            let token = text[reader.at..].chars().next().unwrap_or_default();
+            // V8 quotes the whole text when short, else ten units each side of the token.
+            const CONTEXT: usize = 10;
+            let slice = |from: usize, to: usize| String::from_utf16_lossy(&units[from..to]);
+            let context = if units.len() < CONTEXT * 2 + 1 {
+                format!("\"{}\"", slice(0, units.len()))
+            } else {
+                let from = at.saturating_sub(CONTEXT);
+                let to = (at + CONTEXT).min(units.len());
+                let prefix = if from == 0 { "" } else { "..." };
+                let suffix = if to == units.len() { "" } else { "..." };
+                format!("{prefix}\"{}\"{suffix}", slice(from, to))
+            };
+            format!("Unexpected token '{token}', {context} is not valid JSON")
+        }
+    })
+}
+
+/// `"__proto__": value` in a JSON object is an own property, as `JSON.parse` makes
+/// it, not the object's prototype: `["__proto__"]: value`.
+pub(crate) fn own_proto_keys(body: &mut Vec<ast::ModuleItem>) {
+    use swc_ecma_visit::{VisitMut, VisitMutWith};
+    struct Keys;
+    impl VisitMut for Keys {
+        fn visit_mut_prop_name(&mut self, key: &mut ast::PropName) {
+            if let ast::PropName::Str(text) = key
+                && text.value.as_str() == Some("__proto__")
+            {
+                let span = text.span;
+                *key = ast::PropName::Computed(ast::ComputedPropName {
+                    span,
+                    expr: Box::new(ast::Expr::Lit(ast::Lit::Str(text.clone()))),
+                });
+            }
+        }
+    }
+    body.visit_mut_with(&mut Keys);
+}
+
+#[cfg(test)]
+mod json_tests {
+    use super::json_error;
+
+    #[test]
+    fn errors_read_as_v8_writes_them() {
+        let cases = [
+            ("{\"a\" 1}", "Expected ':' after property name in JSON at position 5 (line 1 column 6)"),
+            ("[1 2]", "Expected ',' or ']' after array element in JSON at position 3 (line 1 column 4)"),
+            ("tru", "Unexpected end of JSON input"),
+            ("\"abc", "Unterminated string in JSON at position 4 (line 1 column 5)"),
+            ("\"a\\qb\"", "Bad escaped character in JSON at position 3 (line 1 column 4)"),
+            ("\"a\\u12g4\"", "Bad Unicode escape in JSON at position 6 (line 1 column 7)"),
+            ("\"a\tb\"", "Bad control character in string literal in JSON at position 2 (line 1 column 3)"),
+            ("01", "Unexpected number in JSON at position 1 (line 1 column 2)"),
+            ("1.", "Unterminated fractional number in JSON at position 2 (line 1 column 3)"),
+            ("-", "No number after minus sign in JSON at position 1 (line 1 column 2)"),
+            ("{\"a\":1} x", "Unexpected non-whitespace character after JSON at position 8 (line 1 column 9)"),
+            ("", "Unexpected end of JSON input"),
+            ("  ", "Unexpected end of JSON input"),
+            ("{\"a\":1", "Expected ',' or '}' after property value in JSON at position 6 (line 1 column 7)"),
+            ("[1,]", "Unexpected token ']', \"[1,]\" is not valid JSON"),
+            ("{\"x\":\n  @}", "Unexpected token '@', \"{\"x\":\n  @}\" is not valid JSON"),
+            ("xxxxxabcdefghijklmnopqrstuvwxyz0123456789", "Unexpected token 'x', \"xxxxxabcde\"... is not valid JSON"),
+        ];
+        for (text, message) in cases {
+            assert_eq!(json_error(text).as_deref(), Some(message), "{text:?}");
+        }
+        // Lone surrogates, `__proto__` and any number are JSON.
+        assert_eq!(json_error("{\"s\": \"\\ud800\", \"__proto__\": [1e400, -0, {}]}"), None);
     }
 }
