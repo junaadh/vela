@@ -35,6 +35,9 @@ const JOB_CAPABILITY: f64 = 5.0;
 /// Resume the async function suspended on task owner `slots[0]` with `slots[1]`, in mode
 /// `slots[2]` (`RESUME_FULFILLED` or `RESUME_REJECTED`).
 const JOB_RESUME: f64 = 6.0;
+/// Resume the async generator `slots[0]` the same way: through the prelude's
+/// `asyncGeneratorRun`, which serves its queue after.
+const JOB_RESUME_GENERATOR: f64 = 7.0;
 
 /// The resume modes of an async function's task (`__vela_resume`): a generator's are 0
 /// to 2, so neither can resume the other's.
@@ -770,7 +773,8 @@ impl Heap {
                     if reaction.resume {
                         let mode = if rejected { RESUME_REJECTED } else { RESUME_FULFILLED };
                         self.write_slots(slots, &[reaction.derived, argument, Val::num(mode)])?;
-                        return Ok(Val::num(JOB_RESUME));
+                        let kind = if self.is_promise(reaction.derived) { JOB_RESUME } else { JOB_RESUME_GENERATOR };
+                        return Ok(Val::num(kind));
                     }
                     let handler = if rejected {
                         reaction.on_rejected

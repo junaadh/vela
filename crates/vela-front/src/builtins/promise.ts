@@ -52,6 +52,8 @@ function runMicrotasks(): void {
       resolveThenableJob(slots[0], slots[1], slots[2]);
     } else if (kind === 6) {
       __vela_resume(slots[0], slots[1], slots[2] as number);
+    } else if (kind === 7) {
+      asyncGeneratorRun(slots[0] as object, slots[1], slots[2] as number);
     } else if (kind === 4) {
       resolvePromise(slots[0], slots[1]);
     } else {

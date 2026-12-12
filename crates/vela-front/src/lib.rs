@@ -703,6 +703,7 @@ const PRELUDE_SOURCE: &str = concat!(
     include_str!("builtins/typedarray.ts"),
     include_str!("builtins/generator.ts"),
     include_str!("builtins/promise.ts"),
+    include_str!("builtins/asyncgenerator.ts"),
     include_str!("builtins/timers.ts"),
     include_str!("builtins/intrinsics.ts"),
 );
@@ -1735,6 +1736,19 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 ("%async_await", "asyncAwait"),
                 ("%async_resolve", "asyncResolve"),
                 ("%async_reject", "asyncReject"),
+                ("%new_async_generator", "newAsyncGenerator"),
+                ("%agen_yield", "asyncGeneratorYield"),
+                ("%agen_complete", "asyncGeneratorComplete"),
+                ("%agen_fail", "asyncGeneratorFail"),
+                ("%agen_delegate_step", "asyncDelegateStep"),
+                ("%agen_delegate_after", "asyncDelegateAfter"),
+                ("%agen_delegate_value", "asyncDelegateValue"),
+                ("%async_iterator", "asyncIteratorOf"),
+                ("%for_await_done", "forAwaitDone"),
+                ("%async_close", "asyncCloseStart"),
+                ("%async_close_check", "asyncCloseCheck"),
+                ("%async_close_throwing", "asyncCloseThrowing"),
+                ("%async_close_none", "asyncCloseNone"),
             ] {
                 if let Some(global) = prelude.get(name) {
                     globals.insert(alias.into(), *global);
@@ -1789,9 +1803,6 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             .ok_or_else(|| source.error(Some(function.span), "function requires a body"))?;
         if declaration.declare {
             return Err(source.error(Some(function.span), "a declared function has no body to run"));
-        }
-        if function.is_async && function.is_generator {
-            return Err(source.error(Some(function.span), "async generators are not supported yet"));
         }
         let params: Vec<_> = function
             .params
@@ -2258,6 +2269,17 @@ struct Builder<'a> {
     rest: bool,
 }
 
+/// How leaving a loop's region closes its iterator.
+#[derive(Clone, Copy)]
+enum Close {
+    /// `for...of`: the iterator in the second local, unless the first (typed) says the
+    /// loop runs over an array. No VM handler.
+    Sync(u32, u32),
+    /// `for await`: the iterator in this local, through `AsyncIteratorClose`, which awaits.
+    /// The region is also a VM handler, whose throws close the iterator too.
+    Async(u32),
+}
+
 #[derive(Clone)]
 struct Loop {
     /// Where `break` goes.
@@ -2279,9 +2301,8 @@ struct Loop {
 struct TryRegion {
     /// Lowered again on every path that leaves the region.
     finally: Option<ast::BlockStmt>,
-    /// The loop's `is_array` and `iterator` locals (see `iterator_setup`): leaving it
-    /// closes the iterator. Such a region has no handler in the VM.
-    close: Option<(u32, u32)>,
+    /// The loop's iterator, which leaving the region closes.
+    close: Option<Close>,
 }
 
 type Body<'s, 'a> = &'s dyn Fn(&mut Builder<'a>) -> Result<()>;
@@ -2559,16 +2580,17 @@ impl<'a> Builder<'a> {
 
     fn seal_end(&mut self) {
         if let (Some(promise), Some(handler)) = (self.async_promise, self.async_handler) {
+            let generator = self.async_generator();
             if self.reachable {
                 self.emit(Op::TryExit(1));
                 let value = self.emit(Op::Undefined);
-                self.async_settle("%async_resolve", promise, value);
+                self.async_settle(if generator { "%agen_complete" } else { "%async_resolve" }, promise, value);
             }
             // A throw out of the body (or its parameters' defaults) rejects the promise.
             let thrown = self.reg();
             self.open_with(handler, vec![(thrown, Type::Value)]);
             self.live.clear();
-            self.async_settle("%async_reject", promise, thrown);
+            self.async_settle(if generator { "%agen_fail" } else { "%async_reject" }, promise, thrown);
             return;
         }
         if self.reachable {
@@ -3138,9 +3160,6 @@ impl<'a> Builder<'a> {
             .body
             .as_ref()
             .ok_or_else(|| self.error(function, "function requires a body"))?;
-        if function.is_async && function.is_generator {
-            return Err(self.error(function, "async generators are not supported yet"));
-        }
         let params: Vec<_> = function
             .params
             .iter()
@@ -3318,6 +3337,11 @@ impl<'a> Builder<'a> {
             }
             ast::Stmt::Return(statement) => {
                 let reg = match &statement.arg {
+                    // An async generator awaits what it returns, inside its `try`s.
+                    Some(expression) if self.async_generator() => {
+                        let value = self.expr(expression)?.reg;
+                        self.await_value(value)?.reg
+                    }
                     Some(expression) => self.expr(expression)?.reg,
                     None => self.emit(Op::Undefined),
                 };
@@ -3563,10 +3587,15 @@ impl<'a> Builder<'a> {
         let mut result = Ok(());
         while self.tries.len() > keep && self.reachable {
             let region = self.tries.pop().expect("a region above keep");
-            if let Some((is_array, iterator)) = region.close {
-                self.close_iterator(is_array, iterator);
-            } else {
-                self.emit(Op::TryExit(1));
+            match region.close {
+                Some(Close::Sync(is_array, iterator)) => self.close_iterator(is_array, iterator),
+                Some(Close::Async(iterator)) => {
+                    self.emit(Op::TryExit(1));
+                    self.async_close(iterator)?;
+                }
+                None => {
+                    self.emit(Op::TryExit(1));
+                }
             }
             if let Some(finally) = &region.finally {
                 self.live.clear();
@@ -3838,9 +3867,143 @@ impl<'a> Builder<'a> {
     /// `for (x of iterable)` over an array or string: an index loop that reads the length
     /// on every iteration, as the array iterator does, so elements pushed during the loop
     /// are visited. A `let` or `const` is a fresh binding per iteration.
+    /// `for await (x of iterable)`: over its async iterator (a sync one wrapped), each
+    /// `next()` result awaited. Leaving the body by `break`, `return` or `throw`
+    /// closes the iterator (AsyncIteratorClose, which awaits `return()`'s result).
+    fn for_await_statement(&mut self, statement: &ast::ForOfStmt) -> Result<()> {
+        if self.async_promise.is_none() {
+            return Err(self.error(statement, "for await is only valid in async functions"));
+        }
+        self.scopes.push(Scope::new());
+        self.live.clear();
+        let iterable = self.expr(&statement.right)?.reg;
+        let helper = self.read_hidden("%async_iterator");
+        let iterator = self.emit(Op::CallValue {
+            callee: helper,
+            args: vec![iterable],
+        });
+        let next = self.emit(Op::GetProp(iterator, "next".encode_utf16().collect()));
+        let iterator = self.hidden_local(iterator);
+        let next = self.hidden_local(next);
+        let undefined = self.emit(Op::Undefined);
+        let result = self.hidden_local(undefined);
+        let header = self.block();
+        let read = self.block();
+        let body = self.block();
+        let continued = self.block();
+        let exit = self.block();
+        let handler = self.block();
+        self.jump_if_reachable(header);
+        self.open(header);
+        self.live.clear();
+        let target = self.emit(Op::LocalGet(iterator));
+        let callee = self.emit(Op::LocalGet(next));
+        let step = self.emit(Op::CallThis {
+            callee,
+            this: target,
+            args: vec![],
+        });
+        let step = self.await_value(step)?.reg;
+        self.live.clear();
+        self.emit(Op::LocalSet(result, step));
+        let check = self.read_hidden("%for_await_done");
+        let done = self.emit(Op::CallValue {
+            callee: check,
+            args: vec![step],
+        });
+        let done = self.emit(Op::Truthy(done));
+        self.branch(done, exit, read);
+        self.open(read);
+        let step = self.emit(Op::LocalGet(result));
+        let value = self.emit(Op::GetProp(step, "value".encode_utf16().collect()));
+        self.seal(Terminator::Jump(Target {
+            block: body,
+            args: vec![value],
+        }));
+        let element = self.reg();
+        self.open_with(body, vec![(element, Type::Value)]);
+        self.live = vec![(element, Type::Value)];
+        self.scopes.push(Scope::new());
+        self.emit(Op::TryEnter(handler));
+        self.tries.push(TryRegion {
+            finally: None,
+            close: Some(Close::Async(iterator)),
+        });
+        self.closes_on_exit = true;
+        let outcome = self.for_of_body(statement, iterator, 0, Some(element), exit, continued);
+        self.tries.pop();
+        self.scopes.pop();
+        outcome?;
+        // The end of the body, and `continue`: still in the region, which ends here.
+        self.jump_if_reachable(continued);
+        self.open(continued);
+        self.emit(Op::TryExit(1));
+        self.jump_if_reachable(header);
+        // A throw out of the body: the iterator closes, its errors ignored, then the
+        // throw goes on.
+        let thrown = self.reg();
+        self.open_with(handler, vec![(thrown, Type::Value)]);
+        self.live.clear();
+        let thrown = self.hidden_local(thrown);
+        let close = self.read_hidden("%async_close_throwing");
+        let target = self.emit(Op::LocalGet(iterator));
+        let pending = self.emit(Op::CallValue {
+            callee: close,
+            args: vec![target],
+        });
+        let none = self.read_hidden("%async_close_none");
+        let nothing = self.emit(Op::StrictEq(pending, none));
+        let pending = self.hidden_local(pending);
+        let wait = self.block();
+        let rethrow = self.block();
+        self.branch(nothing, rethrow, wait);
+        self.open(wait);
+        let pending = self.emit(Op::LocalGet(pending));
+        self.await_raw(pending)?;
+        self.jump_if_reachable(rethrow);
+        self.open(rethrow);
+        let thrown = self.emit(Op::LocalGet(thrown));
+        self.seal(Terminator::Throw(thrown));
+        self.completion = None;
+        self.open(exit);
+        self.scopes.pop();
+        Ok(())
+    }
+
+    /// AsyncIteratorClose after a normal completion (`break`, `return`, `continue` to
+    /// an outer loop): `return()`, if there is one, its result awaited, which must be an
+    /// object.
+    fn async_close(&mut self, iterator: u32) -> Result<()> {
+        self.live.clear();
+        let close = self.read_hidden("%async_close");
+        let target = self.emit(Op::LocalGet(iterator));
+        let pending = self.emit(Op::CallValue {
+            callee: close,
+            args: vec![target],
+        });
+        let none = self.read_hidden("%async_close_none");
+        let nothing = self.emit(Op::StrictEq(pending, none));
+        let pending = self.hidden_local(pending);
+        let wait = self.block();
+        let after = self.block();
+        self.branch(nothing, after, wait);
+        self.open(wait);
+        let pending = self.emit(Op::LocalGet(pending));
+        let closed = self.await_value(pending)?.reg;
+        self.live.clear();
+        let check = self.read_hidden("%async_close_check");
+        self.emit(Op::CallValue {
+            callee: check,
+            args: vec![closed],
+        });
+        self.jump_if_reachable(after);
+        self.open(after);
+        Ok(())
+    }
+
     fn for_of_statement(&mut self, statement: &ast::ForOfStmt) -> Result<()> {
         if statement.is_await {
-            return Err(self.error(statement, "for await is unsupported"));
+            return self.for_await_statement(statement);
         }
         self.scopes.push(Scope::new());
         self.live.clear();
@@ -3921,7 +4084,7 @@ impl<'a> Builder<'a> {
         if let Some((is_array, iterator)) = protocol {
             self.tries.push(TryRegion {
                 finally: None,
-                close: Some((is_array, iterator)),
+                close: Some(Close::Sync(is_array, iterator)),
             });
             self.closes_on_exit = true;
         }
@@ -4517,12 +4680,14 @@ impl<'a> Builder<'a> {
         if let Some(promise) = self.async_promise {
             // Out through every `finally` and the body's own `try`: then the promise
             // resolves with the value, and the frame returns it (to the caller, or to
-            // whoever resumed it, which ignores it).
+            // whoever resumed it, which ignores it). An async generator completes its
+            // request instead.
             let slot = self.hidden_local(reg);
             self.leave_tries(0)?;
             if self.reachable {
                 let value = self.emit(Op::LocalGet(slot));
-                self.async_settle("%async_resolve", promise, value);
+                let helper = if self.async_generator() { "%agen_complete" } else { "%async_resolve" };
+                self.async_settle(helper, promise, value);
             }
             return Ok(());
         }
@@ -4561,19 +4726,33 @@ impl<'a> Builder<'a> {
         }
         let callee = self.read_hidden("%callee");
         let proto = self.emit(Op::GetProp(callee, "prototype".encode_utf16().collect()));
-        let helper = self.read_hidden("%new_generator");
+        let helper = self.read_hidden(if self.meta.is_async { "%new_async_generator" } else { "%new_generator" });
         let generator = self.emit(Op::CallValue {
             callee: helper,
             args: vec![proto],
         });
+        if !self.meta.is_async {
+            self.emit(Op::Suspend(generator));
+            return Ok(());
+        }
+        // An async generator: its object owns the task its `await`s resume, and its
+        // body runs inside a `try` whose throws complete it (`asyncGeneratorFail`).
+        // Its parameters' defaults ran before, so their throws reach the caller.
+        let slot = self.hidden_local(generator);
         self.emit(Op::Suspend(generator));
+        self.open_async_body(slot);
         Ok(())
+    }
+
+    /// Whether the function is an async generator.
+    fn async_generator(&self) -> bool {
+        self.meta.generator && self.meta.is_async
     }
 
     /// An async function, after its parameters are bound and before their defaults run:
     /// makes its promise and opens the `try` around the rest, which rejects it.
     fn start_async(&mut self) {
-        if !self.meta.is_async {
+        if !self.meta.is_async || self.meta.generator {
             return;
         }
         let helper = self.read_hidden("%async_start");
@@ -4582,6 +4761,12 @@ impl<'a> Builder<'a> {
             args: vec![],
         });
         let slot = self.hidden_local(promise);
+        self.open_async_body(slot);
+    }
+
+    /// Opens the `try` around an async body whose task's owner (the promise, or the
+    /// async generator) is in local `slot`.
+    fn open_async_body(&mut self, slot: u32) {
         self.async_promise = Some(slot);
         let handler = self.block();
         self.async_handler = Some(handler);
@@ -4612,17 +4797,33 @@ impl<'a> Builder<'a> {
         let Some(slot) = self.async_promise else {
             return Err(self.error(expression, "await is only supported in async functions"));
         };
+        let _ = slot;
         let value = self.expr(&expression.arg)?.reg;
+        self.await_value(value)
+    }
+
+    /// `Await(value)` without its throw: suspends until `value` settles. The value it
+    /// settled with, and how (0 fulfilled, 1 rejected), both in the open block.
+    fn await_raw(&mut self, value: Reg) -> Result<(Reg, Reg)> {
+        let Some(slot) = self.async_promise else {
+            return Err(self.context.source.error(None, "await is only supported in async functions"));
+        };
         let helper = self.read_hidden("%async_await");
-        let promise = self.emit(Op::LocalGet(slot));
+        let owner = self.emit(Op::LocalGet(slot));
         self.emit(Op::CallValue {
             callee: helper,
-            args: vec![promise, value],
+            args: vec![owner, value],
         });
+        let sent = self.emit(Op::Suspend(owner));
+        let mode = self.emit(Op::ResumeMode);
+        Ok((sent, mode))
+    }
+
+    /// `Await(value)`: its fulfillment value, or its rejection reason thrown here.
+    fn await_value(&mut self, value: Reg) -> Result<ExprValue> {
         let start = self.live.clone();
         let mut pass: Vec<Reg> = start.iter().map(|&(reg, _)| reg).collect();
-        let sent = self.emit(Op::Suspend(promise));
-        let mode = self.emit(Op::ResumeMode);
+        let (sent, mode) = self.await_raw(value)?;
         let zero = self.emit(Op::ConstNumber(0.0));
         let fulfilled = self.emit(Op::StrictEq(mode, zero));
         let next = self.block();
@@ -4662,9 +4863,15 @@ impl<'a> Builder<'a> {
     /// returns that from here, through every `finally`.
     fn suspend_point(&mut self, result: Reg) -> Result<ExprValue> {
         let start = self.live.clone();
-        let mut pass: Vec<Reg> = start.iter().map(|&(reg, _)| reg).collect();
         let sent = self.emit(Op::Suspend(result));
         let mode = self.emit(Op::ResumeMode);
+        self.resumption(start, sent, mode)
+    }
+
+    /// After a suspension at a `yield` (the values live before it, `start`): `sent`
+    /// as the expression's value in mode 0, thrown in mode 1, returned in mode 2.
+    fn resumption(&mut self, start: Vec<(Reg, Type)>, sent: Reg, mode: Reg) -> Result<ExprValue> {
+        let mut pass: Vec<Reg> = start.iter().map(|&(reg, _)| reg).collect();
         let zero = self.emit(Op::ConstNumber(0.0));
         let resumed = self.emit(Op::StrictEq(mode, zero));
         let next = self.block();
@@ -4718,14 +4925,193 @@ impl<'a> Builder<'a> {
                 Some(argument) => self.expr(argument)?.reg,
                 None => self.emit(Op::Undefined),
             };
+            if self.async_generator() {
+                return self.async_yield_star(iterable);
+            }
             return self.yield_star(iterable);
         }
         let value = match &expression.arg {
             Some(argument) => self.expr(argument)?.reg,
             None => self.emit(Op::Undefined),
         };
+        if self.async_generator() {
+            // `AsyncGeneratorYield(? Await(value))`.
+            let value = self.await_value(value)?.reg;
+            self.live.pop();
+            let start = self.live.clone();
+            let (sent, mode) = self.async_yield(value)?;
+            let sent = self.emit(Op::LocalGet(sent));
+            let mode = self.emit(Op::LocalGet(mode));
+            return self.resumption(start, sent, mode);
+        }
         let result = self.iterator_result(value, false);
         self.suspend_point(result)
+    }
+
+    /// AsyncGeneratorYield(value): settles the request at the head of the queue with
+    /// `{ value, done: false }` and suspends; its resumer (`asyncGeneratorRun`) goes on
+    /// at once when more requests wait. The locals of what it was resumed with and how
+    /// (0, 1, 2), a `return`'s value awaited (AsyncGeneratorUnwrapYieldResumption: a
+    /// rejection makes it a throw).
+    fn async_yield(&mut self, value: Reg) -> Result<(u32, u32)> {
+        let owner = self.async_promise.expect("an async generator has its object");
+        let start = self.live.clone();
+        let pass: Vec<Reg> = start.iter().map(|&(reg, _)| reg).collect();
+        let helper = self.read_hidden("%agen_yield");
+        let generator = self.emit(Op::LocalGet(owner));
+        self.emit(Op::CallValue {
+            callee: helper,
+            args: vec![generator, value],
+        });
+        let undefined = self.emit(Op::Undefined);
+        let sent = self.emit(Op::Suspend(undefined));
+        let mode = self.emit(Op::ResumeMode);
+        let sent = self.hidden_local(sent);
+        let mode_slot = self.hidden_local(mode);
+        let two = self.emit(Op::ConstNumber(2.0));
+        let returning = self.emit(Op::StrictEq(mode, two));
+        let unwrap = self.block();
+        let after = self.block();
+        self.seal(Terminator::Branch {
+            condition: returning,
+            on_true: Target {
+                block: unwrap,
+                args: pass.clone(),
+            },
+            on_false: Target {
+                block: after,
+                args: pass.clone(),
+            },
+        });
+        self.open_with(unwrap, start.clone());
+        let value = self.emit(Op::LocalGet(sent));
+        let (awaited, how) = self.await_raw(value)?;
+        self.emit(Op::LocalSet(sent, awaited));
+        let one = self.emit(Op::ConstNumber(1.0));
+        let rejected = self.emit(Op::StrictEq(how, one));
+        let thrown = self.block();
+        self.seal(Terminator::Branch {
+            condition: rejected,
+            on_true: Target {
+                block: thrown,
+                args: pass.clone(),
+            },
+            on_false: Target {
+                block: after,
+                args: pass.clone(),
+            },
+        });
+        self.open_with(thrown, start.clone());
+        let one = self.emit(Op::ConstNumber(1.0));
+        self.emit(Op::LocalSet(mode_slot, one));
+        self.seal(Terminator::Jump(Target {
+            block: after,
+            args: pass,
+        }));
+        self.open_with(after, start.clone());
+        self.live = start;
+        Ok((sent, mode_slot))
+    }
+
+    /// `yield* iterable` in an async generator: over its async iterator (a sync one
+    /// wrapped), each step's result awaited; `asyncDelegateStep` calls the method the
+    /// resumption asks for, `asyncDelegateAfter` reads the awaited result: 0 yield its
+    /// value (not awaited), 1 done (the expression's value), 2 return the value.
+    fn async_yield_star(&mut self, iterable: Reg) -> Result<ExprValue> {
+        let owner = self.async_promise.expect("an async generator has its object");
+        let start = self.live.clone();
+        let pass: Vec<Reg> = start.iter().map(|&(reg, _)| reg).collect();
+        let get_iterator = self.read_hidden("%async_iterator");
+        let iterator = self.emit(Op::CallValue {
+            callee: get_iterator,
+            args: vec![iterable],
+        });
+        let next = self.emit(Op::GetProp(iterator, "next".encode_utf16().collect()));
+        let iterator = self.hidden_local(iterator);
+        let next = self.hidden_local(next);
+        let undefined = self.emit(Op::Undefined);
+        let received = self.hidden_local(undefined);
+        let zero = self.emit(Op::ConstNumber(0.0));
+        let mode = self.hidden_local(zero);
+        let undefined = self.emit(Op::Undefined);
+        let value = self.hidden_local(undefined);
+        let looped = self.block();
+        self.seal(Terminator::Jump(Target {
+            block: looped,
+            args: pass.clone(),
+        }));
+        self.open_with(looped, start.clone());
+        self.live = start.clone();
+        let step = self.read_hidden("%agen_delegate_step");
+        let generator = self.emit(Op::LocalGet(owner));
+        let mut args = vec![generator];
+        args.extend([iterator, next, received, mode].map(|slot| self.emit(Op::LocalGet(slot))));
+        let pending = self.emit(Op::CallValue { callee: step, args });
+        let result = self.await_value(pending)?.reg;
+        self.live = start.clone();
+        let after = self.read_hidden("%agen_delegate_after");
+        let generator = self.emit(Op::LocalGet(owner));
+        let code = self.emit(Op::CallValue {
+            callee: after,
+            args: vec![generator, result],
+        });
+        let read = self.read_hidden("%agen_delegate_value");
+        let generator = self.emit(Op::LocalGet(owner));
+        let read = self.emit(Op::CallValue {
+            callee: read,
+            args: vec![generator],
+        });
+        self.emit(Op::LocalSet(value, read));
+        let code = self.hidden_local(code);
+        let blocks = [self.block(), self.block(), self.block()];
+        // A chain of tests: 0, 1, else 2.
+        for (n, &target) in blocks.iter().enumerate().take(2) {
+            let code = self.emit(Op::LocalGet(code));
+            let expected = self.emit(Op::ConstNumber(n as f64));
+            let matched = self.emit(Op::StrictEq(code, expected));
+            let otherwise = if n == 1 { blocks[2] } else { self.block() };
+            self.seal(Terminator::Branch {
+                condition: matched,
+                on_true: Target {
+                    block: target,
+                    args: pass.clone(),
+                },
+                on_false: Target {
+                    block: otherwise,
+                    args: pass.clone(),
+                },
+            });
+            if n < 1 {
+                self.open_with(otherwise, start.clone());
+            }
+        }
+        // 0: yield the inner value; what the generator is resumed with goes in.
+        self.open_with(blocks[0], start.clone());
+        self.live = start.clone();
+        let inner = self.emit(Op::LocalGet(value));
+        let (sent, how) = self.async_yield(inner)?;
+        let sent = self.emit(Op::LocalGet(sent));
+        let how = self.emit(Op::LocalGet(how));
+        self.emit(Op::LocalSet(received, sent));
+        self.emit(Op::LocalSet(mode, how));
+        self.seal(Terminator::Jump(Target {
+            block: looped,
+            args: pass.clone(),
+        }));
+        // 2: the generator returns.
+        self.open_with(blocks[2], start.clone());
+        self.live.clear();
+        let inner = self.emit(Op::LocalGet(value));
+        self.return_value(inner)?;
+        // 1: done, the expression's value.
+        self.open_with(blocks[1], start.clone());
+        self.live = start;
+        let result = self.emit(Op::LocalGet(value));
+        self.live.push((result, Type::Value));
+        Ok(ExprValue {
+            reg: result,
+            ty: Type::Value,
+        })
     }
 
     /// `yield* iterable`: each result of the inner iterator goes out as it is, and
@@ -5043,9 +5429,6 @@ impl<'a> Builder<'a> {
             .body
             .as_ref()
             .ok_or_else(|| self.error(function, "method requires a body"))?;
-        if function.is_async && function.is_generator {
-            return Err(self.error(function, "async generators are not supported yet"));
-        }
         self.generator_next = function.is_generator;
         self.async_next = function.is_async;
         let params: Vec<_> = function.params.iter().map(|parameter| &parameter.pat).collect();

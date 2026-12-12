@@ -303,7 +303,12 @@ pub(crate) const TYPED_SET: usize = 18;
 pub(crate) const TYPED_PROTOS: usize = 19;
 /// `BigInt.prototype`, where a BigInt's properties come from.
 pub(crate) const BIGINT_PROTO: usize = 20;
-const INTRINSICS: usize = 21;
+/// `%AsyncGeneratorPrototype%`: what an async generator function's `prototype` inherits
+/// from.
+pub(crate) const ASYNC_GENERATOR_PROTO: usize = 21;
+/// `%AsyncGeneratorFunction.prototype%`: what async generator functions inherit from.
+pub(crate) const ASYNC_GENERATOR_FUNCTION_PROTO: usize = 22;
+const INTRINSICS: usize = 23;
 
 /// No object, where an object index is optional.
 pub(crate) const NO_OBJECT: u32 = u32::MAX;
@@ -912,6 +917,7 @@ impl Heap {
                             && let Some(task) = self.tasks.items.get(rec.task as usize)
                         {
                             work.extend_from_slice(task.live());
+                            work.push(task.data);
                         }
                         if rec.promise != NO_PROMISE {
                             self.promises.trace(rec.promise, &mut work);
@@ -1032,14 +1038,17 @@ impl Heap {
         }
     }
 
-    /// A new task for object `owner`, which must have none: its index.
+    /// A new task for object `owner`, which must have none (or one made ahead, still
+    /// empty: an async generator's): its index.
     pub(crate) fn new_task(&mut self, owner: Val) -> Option<u32> {
         let V::Object(owner) = owner.unpack() else {
             return None;
         };
         let rec = self.objects.items.get(owner as usize)?;
         if rec.task != NO_TASK {
-            return None;
+            let task = self.tasks.items.get(rec.task as usize)?;
+            let empty = task.state == crate::task::TaskState::Start && task.top == 0 && task.regs.is_empty();
+            return empty.then_some(rec.task);
         }
         let index = self.tasks.alloc(owner);
         self.objects.items[owner as usize].task = index;
@@ -1054,14 +1063,46 @@ impl Heap {
         }
     }
 
+    /// `newAsyncGenerator(proto, record)`: an async generator object, its task made
+    /// ahead (its frame moves there at its first suspension) holding the prelude's
+    /// `record`.
+    pub(crate) fn new_async_generator(&mut self, proto: Val, record: Val) -> Result<Val, RunError> {
+        let object = self.new_object_proto(proto)?;
+        let index = self
+            .new_task(object)
+            .ok_or(RunError::InvalidOperation("an async generator needs a new object"))?;
+        let task = &mut self.tasks.items[index as usize];
+        task.asynchronous = true;
+        task.data = record;
+        Ok(object)
+    }
+
+    /// `asyncGeneratorRecord(value)`: the prelude's record of async generator `value`;
+    /// `undefined` for anything else.
+    pub(crate) fn async_generator_record(&self, value: Val) -> Val {
+        let index = self.task_of(value);
+        match self.tasks.items.get(index as usize) {
+            Some(task) if task.asynchronous && task.state != crate::task::TaskState::Free => task.data,
+            _ => Val::UNDEFINED,
+        }
+    }
+
+    /// Whether `index` is an async generator's task.
+    pub(crate) fn is_async_generator_task(&self, index: u32) -> bool {
+        self.tasks.items.get(index as usize).is_some_and(|task| task.asynchronous)
+    }
+
     /// `taskState(value)`: 0 not started, 1 suspended, 2 running, 3 done; `undefined` for
     /// anything but a generator object.
     pub(crate) fn task_state(&self, value: Val) -> Val {
-        // An async function's task is not a generator's.
+        // An async function's task is not a generator's, nor an async generator's.
         if self.is_promise(value) {
             return Val::UNDEFINED;
         }
         let index = self.task_of(value);
+        if self.is_async_generator_task(index) {
+            return Val::UNDEFINED;
+        }
         match self.tasks.items.get(index as usize).map(|task| task.state) {
             Some(crate::task::TaskState::Start) => Val::num(0.0),
             Some(crate::task::TaskState::Suspended) => Val::num(1.0),
@@ -1462,7 +1503,9 @@ impl Heap {
         };
         let proto = intrinsic(
             self,
-            if generator {
+            if generator && is_async {
+                ASYNC_GENERATOR_FUNCTION_PROTO
+            } else if generator {
                 GENERATOR_FUNCTION_PROTO
             } else if is_async {
                 ASYNC_FUNCTION_PROTO
@@ -1504,7 +1547,8 @@ impl Heap {
             self.add_property(index, PROTOTYPE, prototype, shape::WRITABLE)?;
         } else if generator {
             // Its generators' prototype, with no `constructor`.
-            let prototype = self.new_object_proto(intrinsic(self, GENERATOR_PROTO))?;
+            let which = if is_async { ASYNC_GENERATOR_PROTO } else { GENERATOR_PROTO };
+            let prototype = self.new_object_proto(intrinsic(self, which))?;
             self.add_property(index, PROTOTYPE, prototype, shape::WRITABLE)?;
         }
         Ok(Some(index))

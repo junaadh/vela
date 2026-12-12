@@ -105,3 +105,28 @@ fn async_functions_bring_in_the_prelude() {
 fn an_unhandled_rejection_ends_the_run() {
     fails("unhandled.js", "TypeError: async bad");
 }
+
+#[test]
+fn async_generators_match_node() {
+    // The request queue, `return` and `throw` in every state, `yield*`, `for await`
+    // over async, array and sync iterables, closing on `break` and `throw`, the errors.
+    agree(
+        "generators.js",
+        r##"[object AsyncGenerator] function true|g1 start|queued true|got b|{"value":1,"done":false}|{"value":2,"done":false}|{"value":3,"done":true}|{"done":true}|t1|t2|n1 1|t3|n2 2|n3 true|t4|t5|t6|g3 {"value":"p","done":false}|g4 boom|g4 after {"done":true}|g5 finally|g5 finally2|g5 ret {"value":9,"done":true}|g5 next {"done":true}|g6 ret {"value":5,"done":true}|g6 throw t6|g7 caught x|g7 {"value":2,"done":false}|g8 r8|g8b caught r8b|g8b {"value":1,"done":true}|g9 caught rr|g9 {"done":true}|n1|n2|nums closed|va|vb|s1|s2|sync return|nums closed|caught body|inner got X|outer r iret|{"value":"i1","done":false}|{"value":"s1","done":false}|{"value":"s2","done":false}|{"done":true}|{"done":true}|u1|u2|f1|u3|u4|f2|u5|f done|u6|u7|u8|TypeError: 5 is not async iterable|[object AsyncGeneratorFunction] [object AsyncGenerator] AsyncGenerator|TypeError: Method [AsyncGenerator].prototype.next called on incompatible receiver #<Object>|TypeError: Method [AsyncGenerator].prototype.next called on incompatible receiver [object Generator]|TypeError: Method [Generator].prototype.next called on incompatible receiver [object AsyncGenerator]|object false|false|TypeError: Iterator result 5 is not an object|d2 return|TypeError: The iterator does not provide a 'throw' method.|sync param"##,
+    );
+}
+
+#[test]
+fn async_generator_ticks_and_closing_match_node() {
+    // `yield*`'s ticks (returns through it too), requests while the body runs or
+    // awaits, `async *` methods, labeled `continue` out of `for await`, closing errors.
+    agree(
+        "generators_more.js",
+        r##"a1|a2|a3|A1 {"value":1,"done":false}|a4|r2|a5|A2 {"done":true}|a6|a7|a8|a9|a10|b1|b2|b3|b4|b5|inner2 finally|b6|outer2 finally|b7|B {"value":7,"done":true}|b8|b9|b10|c1|c2|c3|c4|c5|c6|C {"value":8,"done":true}|c7|c8|c9|c10|d1|d2|d3|d4|d5|C2 {"value":9,"done":true}|d6|d7|d8|d9|d10|slow start|slow mid|D1 {"value":"x","done":false}|D2 {"value":"early","done":true}|D3 {"done":true}|E {"value":true,"done":false}|E2 1,2,s|E3 [object AsyncGeneratorFunction] gen object|F 11|src1 closed|F 21|src2 closed|G closed|G 1|H TypeError: Iterator result 5 is not an object|rej return|H2 orig|rej return|H3 close|I Iterator result 3 is not an object|syncRej return|J sv|K closed|K 10,20|inner5 caught boom|L {"value":2,"done":false}|M symbol Symbol(Symbol.asyncIterator) true|N true true false true|O 1,2,30,|p1|p2|p3|pv0|p4|p5|p6|pv1|p7|p8|p9|pv2|p10|p11|p12"##,
+    );
+}
+
+#[test]
+fn async_generators_in_typed_code() {
+    agree("generators_typed.ts", "sum 20|v0/1|v2/2|v4/3|returned 3");
+}

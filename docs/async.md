@@ -151,7 +151,23 @@ functions (docs/napi.md) and Node's I/O.
    threads sleep with `park` and wake with `unpark`. Completions carry their run's number, so a
    resolver left over from an earlier run settles nothing. Native interop on top of it
    (typed host functions, handles, `Persistent`, `run.call`): [embedding.md](embedding.md).
-5. Async generators, `for await`, `Symbol.asyncIterator`.
+5. Async generators, `for await`, `Symbol.asyncIterator`. **Done 2026-12-13**: an async
+   generator's body runs on a task as a generator's does, and its `await`s use async
+   functions' native resume reaction with the generator object as the owner. The task
+   is made with the object (`newAsyncGenerator`), marked asynchronous, and holds the
+   prelude's record of the generator's state and request queue (`builtins/asyncgenerator.ts`,
+   the specification's AsyncGenerator* steps as written). The VM resumes such a task only
+   in its own modes: 3 and 4 from an `await`, 5 to 7 for a request (`next`, `throw`,
+   `return`); a generator's `next` (modes 0 to 2) refuses it, and its `next` refuses a
+   generator. `yield` settles the request at the head of the queue and suspends;
+   `asyncGeneratorRun`, which every resumption goes through (`nextJob` hands an async
+   generator's resumption over as kind 7), resumes it at once while requests wait, as
+   AsyncGeneratorYield continues without suspending. `yield*` and `for await` are loops in
+   the compiled body around small prelude steps, since their `await`s must suspend the
+   body; `for await`'s body is a VM `try` region, so a `throw` closes the iterator too.
+   One difference from the specification text that Node shows: a `return` through `yield*`
+   whose inner `return()` is done does not await the value again. The tests compare logs
+   of every path with Node 26 (`tests/fixtures/async/generators*.js`).
 6. Top-level `await`: async module evaluation, as the spec's cyclic module records do.
 7. Async stack traces (`at async f`), and the debugger's view of suspended frames.
 

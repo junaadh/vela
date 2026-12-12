@@ -13,9 +13,12 @@ function describeReceiver(value: unknown): string {
   if (value === null || (typeof value !== "object" && typeof value !== "function")) {
     return stringOf(value);
   }
+  // V8's: the constructor's name, else what `Object.prototype.toString` gives.
   const ctor = (value as Properties).constructor as { name?: unknown } | undefined;
-  const name = typeof ctor === "function" && typeof ctor.name === "string" && ctor.name !== "" ? ctor.name : "Object";
-  return "#<" + name + ">";
+  if (typeof ctor === "function" && typeof ctor.name === "string" && ctor.name !== "") {
+    return "#<" + ctor.name + ">";
+  }
+  return Object.prototype.toString.call(value) as string;
 }
 
 // The store behind `receiver`, which must be a collection of `kind`.

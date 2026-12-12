@@ -13,6 +13,7 @@ function newSymbol(description?: unknown): symbol {
 class Symbol {
   // Defined below, once the class exists.
   declare static readonly iterator: unique symbol;
+  declare static readonly asyncIterator: unique symbol;
   declare static readonly toStringTag: unique symbol;
   declare static readonly species: unique symbol;
   declare static readonly toPrimitive: unique symbol;
@@ -53,6 +54,7 @@ __vela_native("classCall", Symbol, 1);
 __vela_native("setIntrinsic", 11, Symbol.prototype);
 // The well-known symbols the library uses.
 __vela_native("defineProperty", Symbol, "iterator", newSymbol("Symbol.iterator"), 0);
+__vela_native("defineProperty", Symbol, "asyncIterator", newSymbol("Symbol.asyncIterator"), 0);
 __vela_native("defineProperty", Symbol, "toStringTag", newSymbol("Symbol.toStringTag"), 0);
 __vela_native("defineProperty", Symbol, "species", newSymbol("Symbol.species"), 0);
 __vela_native("defineProperty", Symbol, "toPrimitive", newSymbol("Symbol.toPrimitive"), 0);

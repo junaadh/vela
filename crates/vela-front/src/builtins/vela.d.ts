@@ -72,6 +72,8 @@ declare function __vela_native<T>(name: "setPrototype", target: T, proto: object
 declare function __vela_native(name: "createObject", proto: object | null): object;
 declare function __vela_native(name: "taskState", generator: unknown): number | undefined;
 declare function __vela_native(name: "taskEnd", generator: unknown): void;
+declare function __vela_native(name: "newAsyncGenerator", proto: object, record: object): object;
+declare function __vela_native(name: "asyncGeneratorRecord", generator: unknown): object | undefined;
 declare function __vela_native(name: "isConstructor", value: unknown): boolean;
 declare function __vela_native(name: "getterOf", target: unknown, key: PropertyKey): unknown;
 

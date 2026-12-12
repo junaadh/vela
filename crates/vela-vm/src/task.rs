@@ -39,6 +39,11 @@ pub(crate) struct Task {
     pub resumer: Frame,
     /// Running: the frames of the stacks below it, for the call depth limit.
     pub depth: u32,
+    /// An async generator's: resumed by its own modes and by `await`, never by a
+    /// generator's `next`.
+    pub asynchronous: bool,
+    /// What the prelude keeps for an async generator (its state and request queue).
+    pub data: Val,
 }
 
 impl Task {
@@ -84,6 +89,8 @@ impl Tasks {
                 dst: 0,
             },
             depth: 0,
+            asynchronous: false,
+            data: Val::UNDEFINED,
         };
         match self.free.pop() {
             Some(index) => {
@@ -115,6 +122,7 @@ impl Tasks {
             self.finish(index);
         }
         self.items[index as usize].state = TaskState::Free;
+        self.items[index as usize].data = Val::UNDEFINED;
         self.free.push(index);
     }
 
