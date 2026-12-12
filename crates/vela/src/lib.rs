@@ -5,8 +5,9 @@ use std::collections::HashMap;
 use std::path::Path;
 use vela_host::{Completion, Module, Registry};
 pub use vela_host::{
-    Array, ArrayExt, Cx, Declarations, ErrorKind, Export, FromJs, Function, HostError, HostFn, Interrupter, IntoArgs, IntoJs,
-    JsString, JsValue, Kind, Object, ObjectExt, Persistent, Resolver, Task, Throw,
+    Array, ArrayExt, Cx, Declarations, ErrorKind, Export, FromJs, Function, HostClass, HostError, HostFn, Interrupter,
+    IntoArgs, IntoJs, JsString, JsValue, Kind, Member, MemberKind, Methods, Object, ObjectExt, Persistent, Resolver, Task,
+    Throw,
 };
 pub use vela_vm::{Limits, Program, RunError, StackFrame, Stats, Vm};
 
@@ -15,8 +16,12 @@ pub use vela_vm::Value;
 
 pub mod diagnostic;
 
-/// `#[vela::object]` and `#[vela::function]`: see the `vela_macros` crate.
-pub use vela_macros::{function, object};
+/// `#[vela::object]`, `#[vela::function]`, `#[vela::class]` and `#[vela::methods]`: see the
+/// `vela_macros` crate.
+pub use vela_macros::{class, function, methods, object};
+
+#[doc(hidden)]
+pub use vela_host::__class;
 
 /// The exports of `#[vela::function]`s, for [vela_host::Module::functions]:
 /// `rt.module("math").functions(vela::functions![add, geometry::area])?`.
@@ -122,6 +127,7 @@ impl Rt {
     fn loader_config(&self) -> LoaderConfig {
         LoaderConfig {
             hosts: Some(self.host.names()),
+            host_sources: self.host.sources(),
             ..self.loader.clone()
         }
     }

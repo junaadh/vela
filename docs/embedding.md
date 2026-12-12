@@ -141,6 +141,63 @@ argument must be ...`). A `&mut Cx` parameter is the context, a last `Resolver<R
 it async. Next to the function it makes a hidden module of the same name, which holds the
 registration (functions and modules do not share a namespace).
 
+## Rust values as JavaScript objects: `#[vela::class]`
+
+```rust
+/// Counts things.
+#[vela::class]
+struct Counter { count: u32, step: u32 }
+
+#[vela::methods]
+impl Counter {
+    #[vela(constructor)]
+    pub fn new(start: u32) -> Counter { Counter { count: start, step: 1 } }
+    pub fn increment(&mut self) -> u32 { self.count += self.step; self.count }
+    #[vela(getter)]
+    pub fn count(&self) -> u32 { self.count }
+    #[vela(setter)]
+    pub fn set_step(&mut self, step: u32) { self.step = step; }
+    pub fn absorb(&mut self, other: &mut Counter) { self.count += std::mem::take(&mut other.count); }
+    pub fn zero() -> Counter { Counter { count: 0, step: 1 } }
+}
+
+rt.module("app").class::<Counter>()?;
+```
+
+```ts
+import { Counter } from "app";
+const c = new Counter(5);
+c.increment();            // 6
+c.step = 10;
+class Fancy extends Counter {}   // subclasses, instanceof and prototypes work as for any class
+```
+
+- Each object carries its Rust value, which JavaScript cannot see or reach. The value is
+  dropped when the collector frees the object, or when the next run starts.
+- The `pub` functions of the `#[vela::methods]` block are the members:
+  - `#[vela(constructor)]` makes the constructor (returning `Self` or `Result<Self, E>`);
+  - a function with `&self` or `&mut self` is a method;
+  - `#[vela(getter)]` and `#[vela(setter)]` make accessors (`get_` and `set_` prefixes
+    are dropped);
+  - a function without `self` is a static method;
+  - names are camelCased; `#[vela(name = "...")]` sets one, `#[vela(skip)]` leaves one out.
+- A class without a constructor cannot be made with `new` (`TypeError: Illegal
+  constructor`). Its objects come from host functions returning `T` (any function whose
+  result is the class).
+- Parameters convert as for host functions. `&str` and `&[T]` work as such, and
+  `&Other` or `&mut Other` takes an object of another (or the same) class, borrowed for the
+  call. A method called on something else throws `TypeError: Illegal invocation`, and
+  passing the object a method is already using (`c.absorb(c)`) throws instead of
+  aliasing.
+- The declaration has `export class Counter { constructor(start: number); ... }` with the
+  doc comments.
+- How it works: the host gives the module as TypeScript source. The front end compiles it
+  like any module, so classes are real classes; each member calls a host export, which
+  takes the value out of the object for the call and puts it back after. A method call
+  costs about 40 ns (a plain JavaScript method about 18); making an object about 100 ns.
+- Not yet: async methods, generic classes, and `&Class` parameters in
+  `#[vela::function]`s.
+
 ## Keeping values: `Persistent`
 
 `Persistent<T>` roots a value in the VM's handle table until it is dropped, for a

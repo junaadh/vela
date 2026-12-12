@@ -42,7 +42,7 @@ pub fn number_text(n: f64) -> String {
     number_units(n, &mut units);
     String::from_utf16_lossy(&units)
 }
-pub use api::{Array, Cx, Function, JsString, JsValue, Key, Kind, Object, Root, Throw, with_utf8};
+pub use api::{Array, Cx, Function, JsString, JsValue, Key, Kind, Object, Root, Throw, Unhosted, with_utf8};
 use value::{
     Pool, Str, V, Val, less_eq, loose_eq, strict_eq, to_number, type_index, units,
 };

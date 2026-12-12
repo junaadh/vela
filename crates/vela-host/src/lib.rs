@@ -15,7 +15,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::Thread;
 pub use vela_vm::api::ErrorKind;
-pub use vela_vm::{Array, Cx, Function, JsString, JsValue, Kind, Object, Root, Throw, Value};
+pub use vela_vm::{Array, Cx, Function, JsString, JsValue, Kind, Object, Root, Throw, Unhosted, Value};
+use std::any::Any;
 use vela_vm::{Host, with_utf8};
 
 /// Named TypeScript declarations a module's types need (interfaces, from `#[derive(Js)]`),
@@ -736,6 +737,8 @@ pub struct Export {
     names: &'static [&'static str],
     doc: &'static str,
     signature: fn(&mut Declarations) -> (Vec<String>, String),
+    /// Left out of the declaration: a class's members, which its class declares.
+    hidden: bool,
 }
 
 /// An export once registered, its types known.
@@ -747,6 +750,7 @@ struct Registered {
     /// promise settles with.
     params: Vec<String>,
     result: String,
+    hidden: bool,
 }
 
 impl Export {
@@ -759,6 +763,7 @@ impl Export {
             names: &[],
             doc: "",
             signature: F::signature,
+            hidden: false,
         }
     }
 
@@ -771,6 +776,7 @@ impl Export {
             names: &[],
             doc: "",
             signature: F::signature,
+            hidden: false,
         }
     }
 
@@ -783,6 +789,11 @@ impl Export {
     /// A doc comment for the declaration.
     pub fn doc(mut self, doc: &'static str) -> Export {
         self.doc = doc;
+        self
+    }
+
+    fn hidden(mut self) -> Export {
+        self.hidden = true;
         self
     }
 }
@@ -841,6 +852,8 @@ struct Shared {
 pub struct Registry {
     modules: BTreeMap<String, BTreeMap<String, u32>>,
     exports: Vec<Registered>,
+    /// Each module's classes.
+    classes: BTreeMap<String, Vec<ClassInfo>>,
     /// The interfaces the exports' types name.
     declarations: Declarations,
     shared: Shared,
@@ -855,6 +868,7 @@ impl Default for Registry {
         Self {
             modules: BTreeMap::new(),
             exports: Vec::new(),
+            classes: BTreeMap::new(),
             declarations: Declarations::default(),
             shared: Shared {
                 sender,
@@ -966,6 +980,7 @@ pub struct Module<'a> {
     names: &'a mut BTreeMap<String, u32>,
     exports: &'a mut Vec<Registered>,
     declarations: &'a mut Declarations,
+    classes: &'a mut Vec<ClassInfo>,
 }
 
 #[derive(Debug)]
@@ -981,10 +996,12 @@ impl std::error::Error for RegistrationError {}
 
 impl Registry {
     pub fn module(&mut self, name: impl Into<String>) -> Module<'_> {
+        let name = name.into();
         Module {
-            names: self.modules.entry(name.into()).or_default(),
+            names: self.modules.entry(name.clone()).or_default(),
             exports: &mut self.exports,
             declarations: &mut self.declarations,
+            classes: self.classes.entry(name).or_default(),
         }
     }
 
@@ -1033,6 +1050,37 @@ impl Registry {
         self.modules.keys().cloned().collect()
     }
 
+    /// The modules that are TypeScript source over their host functions, by name: those
+    /// with classes, whose source declares them.
+    pub fn sources(&self) -> BTreeMap<String, String> {
+        let mut sources = BTreeMap::new();
+        for (name, classes) in &self.classes {
+            if classes.is_empty() {
+                continue;
+            }
+            let exports = &self.modules[name];
+            let mut hidden = Vec::new();
+            let mut public = Vec::new();
+            for (export, &id) in exports {
+                if self.exports[id as usize].hidden {
+                    hidden.push(export.as_str());
+                } else if is_identifier(export) {
+                    public.push(export.as_str());
+                }
+            }
+            let mut source = String::new();
+            writeln!(source, "import {{ {} }} from {};", hidden.join(", "), quote(name)).unwrap();
+            if !public.is_empty() {
+                writeln!(source, "export {{ {} }} from {};", public.join(", "), quote(name)).unwrap();
+            }
+            for class in classes {
+                class.source(&mut source);
+            }
+            sources.insert(name.clone(), source);
+        }
+        sources
+    }
+
     pub fn declaration(&self, name: &str) -> Option<String> {
         let exports = self.modules.get(name)?;
         let mut output = format!("declare module {} {{\n", quote(name));
@@ -1041,8 +1089,14 @@ impl Registry {
                 writeln!(output, "  {line}").unwrap();
             }
         }
+        for class in self.classes.get(name).into_iter().flatten() {
+            class.declare(&mut output);
+        }
         for (index, (name, &id)) in exports.iter().enumerate() {
             let export = &self.exports[id as usize];
+            if export.hidden {
+                continue;
+            }
             let params: Vec<String> = export
                 .params
                 .iter()
@@ -1052,19 +1106,7 @@ impl Registry {
                     None => format!("arg{i}: {ty}"),
                 })
                 .collect();
-            if !export.doc.is_empty() {
-                let lines: Vec<&str> = export.doc.lines().map(str::trim).collect();
-                match lines.as_slice() {
-                    [line] => writeln!(output, "  /** {line} */").unwrap(),
-                    lines => {
-                        writeln!(output, "  /**").unwrap();
-                        for line in lines {
-                            writeln!(output, "   * {line}").unwrap();
-                        }
-                        writeln!(output, "   */").unwrap();
-                    }
-                }
-            }
+            write_doc(&mut output, export.doc, "  ");
             let result = match export.call {
                 Call::Sync(_) => export.result.clone(),
                 Call::Async(_) => format!("Promise<{}>", export.result),
@@ -1075,6 +1117,31 @@ impl Registry {
         output.push_str("}\n");
         Some(output)
     }
+}
+
+/// `doc` as a TSDoc comment, each line after `indent`.
+fn write_doc(output: &mut String, doc: &str, indent: &str) {
+    if doc.is_empty() {
+        return;
+    }
+    let lines: Vec<&str> = doc.lines().map(str::trim).collect();
+    match lines.as_slice() {
+        [line] => writeln!(output, "{indent}/** {line} */").unwrap(),
+        lines => {
+            writeln!(output, "{indent}/**").unwrap();
+            for line in lines {
+                writeln!(output, "{indent} * {line}").unwrap();
+            }
+            writeln!(output, "{indent} */").unwrap();
+        }
+    }
+}
+
+/// Whether `text` is a plain JavaScript identifier.
+fn is_identifier(text: &str) -> bool {
+    let mut chars = text.chars();
+    chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_' || c == '$')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
 }
 
 fn quote(text: &str) -> String {
@@ -1328,6 +1395,7 @@ impl Module<'_> {
             doc: export.doc,
             params,
             result,
+            hidden: export.hidden,
         };
         match self.names.entry(export.name) {
             std::collections::btree_map::Entry::Occupied(entry) => Err(RegistrationError(format!(
@@ -1340,6 +1408,239 @@ impl Module<'_> {
                 Ok(self)
             }
         }
+    }
+}
+
+/// A Rust type whose values JavaScript holds as objects of a class: what
+/// `#[vela::class]` implements. Each object carries its value; the value is dropped when
+/// the object is collected.
+pub trait HostClass: Any + Sized {
+    /// The class's name in JavaScript.
+    const NAME: &'static str;
+    /// Its doc comment, for the declaration.
+    const DOC: &'static str = "";
+}
+
+/// A class's constructor, methods and accessors: what `#[vela::methods]` implements.
+pub trait Methods: HostClass {
+    fn members() -> Vec<Member>;
+}
+
+/// What a class member is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MemberKind {
+    /// `new C(...)`: its export takes the new object first.
+    Constructor,
+    /// A method of the instances: its export takes `this` first.
+    Method,
+    /// A method of the class.
+    Static,
+    /// `get name()`: its export takes `this`.
+    Getter,
+    /// `set name(value)`: its export takes `this` and the value.
+    Setter,
+}
+
+/// One member of a host class: see [Methods].
+pub struct Member {
+    kind: MemberKind,
+    name: &'static str,
+    export: Export,
+}
+
+impl Member {
+    pub fn new(kind: MemberKind, name: &'static str, export: Export) -> Member {
+        Member { kind, name, export }
+    }
+}
+
+/// A class as declared and as its module's source defines it.
+struct ClassInfo {
+    name: &'static str,
+    doc: &'static str,
+    members: Vec<MemberInfo>,
+}
+
+struct MemberInfo {
+    kind: MemberKind,
+    name: &'static str,
+    /// The export that does the work.
+    export: String,
+    /// Names and types of the parameters, `this` left out.
+    params: Vec<(String, String)>,
+    result: String,
+    asynchronous: bool,
+    doc: &'static str,
+}
+
+impl ClassInfo {
+    fn declare(&self, output: &mut String) {
+        write_doc(output, self.doc, "  ");
+        writeln!(output, "  export class {} {{", self.name).unwrap();
+        for member in &self.members {
+            write_doc(output, member.doc, "    ");
+            let params: Vec<String> = member.params.iter().map(|(name, ty)| format!("{name}: {ty}")).collect();
+            let params = params.join(", ");
+            let result = if member.asynchronous {
+                format!("Promise<{}>", member.result)
+            } else {
+                member.result.clone()
+            };
+            let line = match member.kind {
+                MemberKind::Constructor => format!("constructor({params});"),
+                MemberKind::Method => format!("{}({params}): {result};", member.name),
+                MemberKind::Static => format!("static {}({params}): {result};", member.name),
+                MemberKind::Getter => format!("get {}(): {result};", member.name),
+                MemberKind::Setter => format!("set {}({params});", member.name),
+            };
+            writeln!(output, "    {line}").unwrap();
+        }
+        writeln!(output, "  }}").unwrap();
+    }
+
+    /// The class in its module's source: each member calls its export.
+    fn source(&self, output: &mut String) {
+        writeln!(output, "export class {} {{", self.name).unwrap();
+        if !self.members.iter().any(|member| member.kind == MemberKind::Constructor) {
+            writeln!(output, "  constructor() {{ throw new TypeError(\"Illegal constructor\"); }}").unwrap();
+        }
+        for member in &self.members {
+            let params: Vec<String> = (0..member.params.len()).map(|i| format!("a{i}")).collect();
+            let declared: Vec<String> = params.iter().map(|param| format!("{param}?: unknown")).collect();
+            let declared = declared.join(", ");
+            let with_this: Vec<&str> = std::iter::once("this").chain(params.iter().map(String::as_str)).collect();
+            let with_this = with_this.join(", ");
+            let export = &member.export;
+            let line = match member.kind {
+                MemberKind::Constructor => format!("constructor({declared}) {{ {export}({with_this}); }}"),
+                MemberKind::Method => format!("{}({declared}) {{ return {export}({with_this}); }}", member.name),
+                MemberKind::Static => format!("static {}({declared}) {{ return {export}({}); }}", member.name, params.join(", ")),
+                MemberKind::Getter => format!("get {}() {{ return {export}(this); }}", member.name),
+                MemberKind::Setter => format!("set {}(a0: unknown) {{ {export}(this, a0); }}", member.name),
+            };
+            writeln!(output, "  {line}").unwrap();
+        }
+        writeln!(output, "}}").unwrap();
+        writeln!(output, "${}$init({}.prototype);", self.name, self.name).unwrap();
+    }
+}
+
+impl Module<'_> {
+    /// Registers host class `T` (see [HostClass] and [Methods]): JavaScript imports it
+    /// by its name, makes objects of it with `new` when it has a constructor, and gets
+    /// them from functions that return a `T`.
+    pub fn class<T: Methods>(&mut self) -> Result<&mut Self, RegistrationError> {
+        let name = T::NAME;
+        if self.classes.iter().any(|class| class.name == name) {
+            return Err(RegistrationError(format!("host class {name} already registered")));
+        }
+        let init = Export::new(format!("${name}$init"), |cx: &mut Cx<'_>, proto: Object| cx.set_class::<T>(proto));
+        self.add(init.hidden())?;
+        let mut members = Vec::new();
+        for member in T::members() {
+            let prefix = match member.kind {
+                MemberKind::Constructor => "new",
+                MemberKind::Method => "m",
+                MemberKind::Static => "s",
+                MemberKind::Getter => "get",
+                MemberKind::Setter => "set",
+            };
+            let export_name = format!("${name}${prefix}${}", member.name);
+            let mut export = member.export;
+            export.name = export_name.clone();
+            let (types, result) = (export.signature)(self.declarations);
+            let skip = usize::from(member.kind != MemberKind::Static);
+            let params = types
+                .iter()
+                .enumerate()
+                .skip(skip)
+                .map(|(i, ty)| {
+                    let name = export.names.get(i).map_or_else(|| format!("arg{i}"), |name| name.to_string());
+                    (name, ty.clone())
+                })
+                .collect();
+            members.push(MemberInfo {
+                kind: member.kind,
+                name: member.name,
+                export: export_name,
+                params,
+                result,
+                asynchronous: matches!(export.call, Call::Async(_)),
+                doc: export.doc,
+            });
+            self.add(export.hidden())?;
+        }
+        self.classes.push(ClassInfo {
+            name,
+            doc: T::DOC,
+            members,
+        });
+        Ok(self)
+    }
+}
+
+/// Support for the code `#[vela::class]` and `#[vela::methods]` generate.
+#[doc(hidden)]
+pub mod __class {
+    use super::*;
+
+    /// Takes out the `T` that `value` (`this`, or an argument) carries.
+    pub fn take<T: HostClass>(cx: &mut Cx<'_>, value: JsValue) -> Result<Box<T>, Throw> {
+        cx.take_hosted::<T>(value).map_err(|unhosted| match unhosted {
+            Unhosted::Missing => Throw::type_error("Illegal invocation"),
+            Unhosted::InUse => Throw::type_error(format!(
+                "this {} is already in use by the call: pass another one",
+                T::NAME
+            )),
+        })
+    }
+
+    pub fn put<T: HostClass>(cx: &mut Cx<'_>, value: JsValue, hosted: Box<T>) {
+        cx.put_hosted(value, hosted);
+    }
+
+    /// Makes the new object (`this` in the constructor) carry `value`.
+    pub fn construct<T: HostClass, C: Constructed<T>>(cx: &mut Cx<'_>, this: JsValue, value: C) -> Result<(), Throw> {
+        let value = value.constructed()?;
+        cx.attach(this, value)
+    }
+
+    /// What a constructor may return: the value, or a result of it.
+    pub trait Constructed<T> {
+        fn constructed(self) -> Result<T, Throw>;
+    }
+
+    impl<T: HostClass> Constructed<T> for T {
+        fn constructed(self) -> Result<T, Throw> {
+            Ok(self)
+        }
+    }
+
+    impl<T: HostClass, E: Into<HostError>> Constructed<T> for Result<T, E> {
+        fn constructed(self) -> Result<T, Throw> {
+            self.map_err(|error| error.into().0)
+        }
+    }
+
+    /// An argument that must be an object of class `T`, borrowed for the call.
+    pub struct Instance<T>(pub JsValue, PhantomData<fn() -> T>);
+
+    impl<T: HostClass> FromJs for Instance<T> {
+        fn from_js(cx: &mut Cx<'_>, value: JsValue) -> Result<Self, Throw> {
+            if cx.hosts::<T>(value) {
+                Ok(Instance(value, PhantomData))
+            } else {
+                Err(expected(cx, &format!("an instance of {}", T::NAME), value))
+            }
+        }
+        fn ts_type(_: &mut Declarations) -> String {
+            T::NAME.to_string()
+        }
+    }
+
+    /// A class's object made for a `T` a host function returns.
+    pub fn into_js<T: HostClass>(value: T, cx: &mut Cx<'_>) -> Result<JsValue, Throw> {
+        Ok(cx.new_hosted(value)?.value())
     }
 }
 

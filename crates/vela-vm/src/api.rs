@@ -10,7 +10,9 @@
 //!
 //! Reads run no JavaScript: a getter met on the way is an error, as is a proxy would be.
 
+pub use crate::heap::hosted::Unhosted;
 use crate::heap::{self, Heap};
+use std::any::{Any, TypeId};
 use std::sync::atomic::{AtomicU32, Ordering};
 use crate::value::{V, Val, units};
 use crate::{Program, RunError, Vm};
@@ -242,6 +244,62 @@ impl<'a> Cx<'a> {
         let pool = self.program.pool();
         let val = self.vm.heap.error_value(pool, kind.heap(), message)?;
         Ok(Object(self.handle(val)))
+    }
+
+    /// Gives `object` a Rust value to carry: a host object. JavaScript cannot see or reach
+    /// the value; the host takes it out with [Cx::take_hosted] for the length of a call.
+    /// It is dropped when the object is collected, or when the next run starts.
+    pub fn attach<T: Any>(&mut self, object: impl Into<JsValue>, value: T) -> Result<(), Throw> {
+        let object = self.val(object)?;
+        if self.vm.heap.attach(object, Box::new(value)) {
+            Ok(())
+        } else {
+            Err(Throw::type_error("Illegal invocation"))
+        }
+    }
+
+    /// A new object carrying `value`, an instance of the class recorded for `T` with
+    /// [Cx::set_class] (its constructor is not called).
+    pub fn new_hosted<T: Any>(&mut self, value: T) -> Result<Object, Throw> {
+        let Some(proto) = self.vm.heap.class(TypeId::of::<T>()) else {
+            return Err(Throw::type_error(format!(
+                "no class is registered for {}",
+                std::any::type_name::<T>()
+            )));
+        };
+        let object = self.vm.heap.new_object_proto(proto)?;
+        self.vm.heap.attach(object, Box::new(value));
+        Ok(Object(self.handle(object)))
+    }
+
+    /// Takes the `T` that `value` carries out of it, until [Cx::put_hosted] puts it back:
+    /// meanwhile another take of it fails with [Unhosted::InUse].
+    pub fn take_hosted<T: Any>(&mut self, value: impl Into<JsValue>) -> Result<Box<T>, Unhosted> {
+        let value = self.val(value).map_err(|_| Unhosted::Missing)?;
+        self.vm.heap.take_hosted(value)
+    }
+
+    /// Puts back what [Cx::take_hosted] took from `value`.
+    pub fn put_hosted<T: Any>(&mut self, value: impl Into<JsValue>, hosted: Box<T>) {
+        if let Ok(value) = self.val(value) {
+            self.vm.heap.put_back(value, hosted);
+        }
+    }
+
+    /// Whether `value` is an object carrying a `T`.
+    pub fn hosts<T: Any>(&self, value: impl Into<JsValue>) -> bool {
+        self.val(value).is_ok_and(|value| self.vm.heap.hosts::<T>(value))
+    }
+
+    /// Records `proto` as the prototype of new objects carrying a `T` ([Cx::new_hosted]),
+    /// for the rest of the run.
+    pub fn set_class<T: Any>(&mut self, proto: impl Into<JsValue>) -> Result<(), Throw> {
+        let proto = self.val(proto)?;
+        if !matches!(proto.unpack(), V::Object(_)) {
+            return Err(Throw::type_error("a class prototype must be an object"));
+        }
+        self.vm.heap.set_class(TypeId::of::<T>(), proto);
+        Ok(())
     }
 
     pub fn kind(&self, value: impl Into<JsValue>) -> Result<Kind, Throw> {

@@ -20,6 +20,7 @@ use crate::value::{
 use std::collections::{HashMap, HashSet};
 
 mod collections;
+pub(crate) mod hosted;
 mod promise;
 mod timers;
 
@@ -248,7 +249,13 @@ pub(crate) struct ObjectRec {
     pub task: u32,
     /// A promise: its record in `Heap::promises`; `NO_PROMISE` for every other object.
     pub promise: u32,
+    /// A host object: the slot of the Rust value it carries (see `hosted`); `NO_HOST`
+    /// for every other object.
+    pub host: u32,
 }
+
+/// Not a host object.
+pub(crate) const NO_HOST: u32 = u32::MAX;
 
 /// Not a generator object.
 pub(crate) const NO_TASK: u32 = u32::MAX;
@@ -503,6 +510,8 @@ pub(crate) struct ClosureRec {
 /// capacity, so a warmed-up VM does not allocate.
 #[derive(Default)]
 pub(crate) struct Heap {
+    /// The Rust values host objects carry.
+    pub(crate) hosted: hosted::Hosted,
     /// What the prelude registered (see [`ARRAY_PROTO`]); `undefined` before. Roots.
     pub(crate) intrinsics: [Val; INTRINSICS],
     /// `Math.random`'s state.
@@ -574,6 +583,7 @@ impl Heap {
         self.tasks.clear();
         self.promises.clear();
         self.timers.clear();
+        self.hosted.clear();
         self.units.clear();
         self.blocks.clear();
         self.cells.clear();
@@ -848,6 +858,7 @@ impl Heap {
         work.extend(self.tasks.running.iter().map(|&task| Val::object(self.tasks.items[task as usize].owner)));
         self.promises.roots(&mut work);
         self.timers.roots(&mut work);
+        self.hosted.roots(&mut work);
         while let Some(value) = work.pop() {
             match value.unpack() {
                 V::Str(S::Heap { block, .. }) => {
@@ -917,7 +928,11 @@ impl Heap {
         let slots = &mut self.slots;
         let tasks = &mut self.tasks;
         let promises = &mut self.promises;
+        let hosted = &mut self.hosted;
         let objects = self.objects.sweep(|rec| {
+            if rec.host != NO_HOST {
+                hosted.release(rec.host);
+            }
             slots.release(rec.start, rec.capacity);
             if rec.task != NO_TASK {
                 tasks.release(rec.task);
@@ -929,6 +944,7 @@ impl Heap {
         live += self.tasks.bytes();
         live += self.promises.bytes();
         live += self.timers.bytes();
+        live += self.hosted.count() * size_of::<usize>() * 2;
         live += objects * size_of::<ObjectRec>();
         let slots = &mut self.slots;
         let arrays = self.arrays.sweep(|rec| slots.release(rec.start, rec.capacity));
@@ -1037,6 +1053,7 @@ impl Heap {
             instances: NO_SHAPE,
             task: NO_TASK,
             promise: NO_PROMISE,
+            host: NO_HOST,
         });
         self.allocated += size_of::<ObjectRec>() + capacity as usize * size_of::<Val>();
         Ok(Val::object(index))
@@ -1170,6 +1187,7 @@ impl Heap {
             instances: NO_SHAPE,
             task: NO_TASK,
             promise: NO_PROMISE,
+            host: NO_HOST,
         })?;
         self.allocated += size_of::<ObjectRec>() + capacity as usize * size_of::<Val>();
         Some(Val::object(index))

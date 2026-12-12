@@ -324,6 +324,9 @@ struct Unit {
     lazy: HashSet<String>,
     /// Its file, for `__filename` and `__dirname`.
     path: Option<PathBuf>,
+    /// The host module it is the source of (see `LoaderConfig::host_sources`): an
+    /// import of that name in it is the host's own module.
+    host: Option<String>,
 }
 
 #[derive(Clone)]
@@ -447,6 +450,10 @@ struct Compiler {
     /// Every module of the program, in load order.
     units: Vec<Unit>,
     by_path: HashMap<PathBuf, usize>,
+    /// The units of host modules with sources, by name.
+    by_host: HashMap<String, usize>,
+    /// The host module the unit being added is the source of.
+    adding_host: Option<String>,
     initializers: Vec<String>,
     next_module: usize,
     /// Globals numbered so far, across modules.
@@ -842,6 +849,7 @@ impl Compiler {
         let mut unit = self.declare(source, id)?;
         unit.base = base;
         unit.path = path.clone();
+        unit.host = self.adding_host.take();
         let index = self.units.len();
         if let Some(path) = path {
             self.by_path.insert(path, index);
@@ -852,6 +860,11 @@ impl Compiler {
             let relative = specifier.starts_with("./") || specifier.starts_with("../") || specifier.starts_with('/');
             let dependency = if specifier == commonjs::RUNTIME_SPECIFIER {
                 Dependency::Module(self.commonjs_runtime()?)
+            } else if self.units[index].host.as_ref() == Some(&specifier) {
+                self.units[index].source.wants_prelude = true;
+                Dependency::Host(specifier.clone())
+            } else if self.loader.host_sources.contains_key(&specifier) {
+                Dependency::Module(self.host_source(&specifier)?)
             } else if relative {
                 let unit = &self.units[index];
                 let Some(base) = unit.base.clone() else {
@@ -873,6 +886,19 @@ impl Compiler {
             };
             self.units[index].resolved.insert(specifier, dependency);
         }
+        Ok(index)
+    }
+
+    /// The unit of host module `name`, compiled from the source the host gave for it.
+    fn host_source(&mut self, name: &str) -> Result<usize> {
+        if let Some(&index) = self.by_host.get(name) {
+            return Ok(index);
+        }
+        let content = self.loader.host_sources[name].clone();
+        let source = Source::parse(Path::new(&format!("host:{name}.ts")), content, false, true)?;
+        self.adding_host = Some(name.to_string());
+        let index = self.add(None, source, None)?;
+        self.by_host.insert(name.to_string(), index);
         Ok(index)
     }
 

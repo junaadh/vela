@@ -22,6 +22,10 @@ pub struct LoaderConfig {
     /// The host modules registered, when known: an `import` of a bare name that is
     /// neither a package nor one of these is `ERR_MODULE_NOT_FOUND`.
     pub hosts: Option<Vec<String>>,
+    /// Host modules that are TypeScript source over the host's functions, by name
+    /// (classes are): an import of the name loads the source, in which an import of the
+    /// same name is the host's functions.
+    pub host_sources: std::collections::BTreeMap<String, String>,
 }
 
 /// `path` as Node knows a module: the file its symbolic links lead to, or with

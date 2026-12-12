@@ -1,0 +1,144 @@
+//! Rust values that host objects carry (see `api::Cx::attach`). An object's record
+//! names its value's slot here (`ObjectRec::host`); the collector drops the value when
+//! it frees the object, and a reset drops them all. A host call takes a value out while
+//! it uses it and puts it back after, so two uses of one value at once are refused
+//! instead of aliased.
+
+use super::{Heap, NO_HOST, V, Val};
+use std::any::{Any, TypeId};
+
+/// The slots of host values.
+#[derive(Default)]
+pub(crate) struct Hosted {
+    slots: Vec<Slot>,
+    free: Vec<u32>,
+    /// Each host class's prototype, by the Rust type its objects carry. Roots.
+    classes: Vec<(TypeId, Val)>,
+}
+
+enum Slot {
+    Free,
+    /// Taken out by a host call in progress, of the type given.
+    Taken(TypeId),
+    Value(Box<dyn Any>),
+}
+
+/// Why a host value could not be taken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unhosted {
+    /// The value is not an object carrying a value of the type asked for.
+    Missing,
+    /// It is, but a call in progress is using it.
+    InUse,
+}
+
+impl Hosted {
+    pub(crate) fn clear(&mut self) {
+        self.slots.clear();
+        self.free.clear();
+        self.classes.clear();
+    }
+
+    fn alloc(&mut self, value: Box<dyn Any>) -> u32 {
+        match self.free.pop() {
+            Some(index) => {
+                self.slots[index as usize] = Slot::Value(value);
+                index
+            }
+            None => {
+                self.slots.push(Slot::Value(value));
+                (self.slots.len() - 1) as u32
+            }
+        }
+    }
+
+    /// Drops the value in slot `index`, whose object was collected.
+    pub(crate) fn release(&mut self, index: u32) {
+        if let Some(slot) = self.slots.get_mut(index as usize) {
+            *slot = Slot::Free;
+            self.free.push(index);
+        }
+    }
+
+    pub(crate) fn roots(&self, work: &mut Vec<Val>) {
+        work.extend(self.classes.iter().map(|&(_, proto)| proto));
+    }
+
+    pub(crate) fn count(&self) -> usize {
+        self.slots.len() - self.free.len()
+    }
+}
+
+impl Heap {
+    /// The slot of the value `object` carries, if it is an object that carries one.
+    fn host_slot(&self, object: Val) -> Option<u32> {
+        let V::Object(index) = object.unpack() else {
+            return None;
+        };
+        let rec = self.objects.get(index)?;
+        (rec.host != NO_HOST).then_some(rec.host)
+    }
+
+    /// Gives `object` `value` to carry: false if it is not an object or already
+    /// carries one.
+    pub(crate) fn attach(&mut self, object: Val, value: Box<dyn Any>) -> bool {
+        let V::Object(index) = object.unpack() else {
+            return false;
+        };
+        match self.objects.get(index) {
+            Some(rec) if rec.host == NO_HOST => {}
+            _ => return false,
+        }
+        self.allocated += std::mem::size_of_val(&*value);
+        let slot = self.hosted.alloc(value);
+        self.objects.items[index as usize].host = slot;
+        true
+    }
+
+    /// Takes out the `T` `object` carries, for [Heap::put_back].
+    pub(crate) fn take_hosted<T: Any>(&mut self, object: Val) -> Result<Box<T>, Unhosted> {
+        let slot = self.host_slot(object).ok_or(Unhosted::Missing)?;
+        let entry = &mut self.hosted.slots[slot as usize];
+        match entry {
+            Slot::Value(value) if value.is::<T>() => {}
+            Slot::Taken(id) if *id == TypeId::of::<T>() => return Err(Unhosted::InUse),
+            _ => return Err(Unhosted::Missing),
+        }
+        let Slot::Value(value) = std::mem::replace(entry, Slot::Taken(TypeId::of::<T>())) else {
+            unreachable!("checked above")
+        };
+        Ok(value.downcast().expect("checked above"))
+    }
+
+    /// Puts back what [Heap::take_hosted] took from `object`.
+    pub(crate) fn put_back<T: Any>(&mut self, object: Val, value: Box<T>) {
+        if let Some(slot) = self.host_slot(object)
+            && let Some(entry) = self.hosted.slots.get_mut(slot as usize)
+            && matches!(entry, Slot::Taken(_))
+        {
+            *entry = Slot::Value(value);
+        }
+    }
+
+    /// Whether `object` carries a `T`, in use or not.
+    pub(crate) fn hosts<T: Any>(&self, object: Val) -> bool {
+        self.host_slot(object).is_some_and(|slot| match &self.hosted.slots[slot as usize] {
+            Slot::Value(value) => value.is::<T>(),
+            Slot::Taken(id) => *id == TypeId::of::<T>(),
+            Slot::Free => false,
+        })
+    }
+
+    /// Records `proto` as the prototype of the objects that carry a `T`.
+    pub(crate) fn set_class(&mut self, id: TypeId, proto: Val) {
+        match self.hosted.classes.iter_mut().find(|(class, _)| *class == id) {
+            Some(entry) => entry.1 = proto,
+            None => self.hosted.classes.push((id, proto)),
+        }
+    }
+
+    /// The prototype recorded for objects that carry a `T`.
+    pub(crate) fn class(&self, id: TypeId) -> Option<Val> {
+        self.hosted.classes.iter().find(|(class, _)| *class == id).map(|&(_, proto)| proto)
+    }
+}

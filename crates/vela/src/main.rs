@@ -189,6 +189,7 @@ fn run(cli: Cli, lints: LintConfig, style: Style) -> Result<(), Error> {
         preserve_symlinks: compile.preserve_symlinks,
         preserve_symlinks_main: compile.preserve_symlinks_main,
         hosts: None,
+        host_sources: Default::default(),
     });
     let compiled = rt.compile_file(&compile.file);
     for diagnostic in rt.take_diagnostics() {
