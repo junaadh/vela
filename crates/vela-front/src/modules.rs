@@ -754,6 +754,85 @@ pub(crate) fn value_uses(body: &[ast::ModuleItem], names: &HashSet<String>) -> H
     finder.found
 }
 
+/// The names `body` assigns anywhere (`x = 1`, `x += 1`, `x++`, `[x] = a`,
+/// `for (x of a)`), whatever binding each means: a cheap, conservative test.
+pub(crate) fn assigned_names(body: &[ast::ModuleItem]) -> HashSet<String> {
+    use swc_ecma_visit::{Visit, VisitWith};
+    struct Finder(HashSet<String>);
+    impl Finder {
+        fn pattern(&mut self, pattern: &ast::Pat) {
+            match pattern {
+                ast::Pat::Ident(name) => {
+                    self.0.insert(name.id.sym.to_string());
+                }
+                ast::Pat::Array(array) => array.elems.iter().flatten().for_each(|item| self.pattern(item)),
+                ast::Pat::Object(object) => {
+                    for prop in &object.props {
+                        match prop {
+                            ast::ObjectPatProp::KeyValue(pair) => self.pattern(&pair.value),
+                            ast::ObjectPatProp::Assign(short) => {
+                                self.0.insert(short.key.sym.to_string());
+                            }
+                            ast::ObjectPatProp::Rest(rest) => self.pattern(&rest.arg),
+                        }
+                    }
+                }
+                ast::Pat::Rest(rest) => self.pattern(&rest.arg),
+                ast::Pat::Assign(assign) => self.pattern(&assign.left),
+                _ => {}
+            }
+        }
+    }
+    impl Visit for Finder {
+        fn visit_assign_target(&mut self, target: &ast::AssignTarget) {
+            match target {
+                ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(name)) => {
+                    self.0.insert(name.id.sym.to_string());
+                }
+                ast::AssignTarget::Pat(pattern) => {
+                    let pattern: ast::Pat = pattern.clone().into();
+                    self.pattern(&pattern);
+                }
+                _ => {}
+            }
+            target.visit_children_with(self);
+        }
+        fn visit_update_expr(&mut self, update: &ast::UpdateExpr) {
+            if let ast::Expr::Ident(name) = &*update.arg {
+                self.0.insert(name.sym.to_string());
+            }
+            update.visit_children_with(self);
+        }
+        fn visit_for_head(&mut self, head: &ast::ForHead) {
+            if let ast::ForHead::Pat(pattern) = head {
+                self.pattern(pattern);
+            }
+            head.visit_children_with(self);
+        }
+    }
+    let mut finder = Finder(HashSet::new());
+    body.visit_with(&mut finder);
+    finder.0
+}
+
+/// Whether anything is decorated (`@dec class`, `@dec method()`, ...) or is an
+/// `accessor` field: the decorators pass lowers both.
+pub(crate) fn has_decorators(module: &ast::Module) -> bool {
+    use swc_ecma_visit::{Visit, VisitWith};
+    struct Finder(bool);
+    impl Visit for Finder {
+        fn visit_decorator(&mut self, _: &ast::Decorator) {
+            self.0 = true;
+        }
+        fn visit_auto_accessor(&mut self, _: &ast::AutoAccessor) {
+            self.0 = true;
+        }
+    }
+    let mut finder = Finder(false);
+    module.visit_with(&mut finder);
+    finder.0
+}
+
 /// Whether `body` puts a function under a computed key (`{ [k]() {} }`, `{ [k]: () => {} }`,
 /// a class's `[k]() {}`): it takes the key as its name through the prelude's `nameByKey`.
 pub(crate) fn has_computed_function_key(body: &[ast::ModuleItem]) -> bool {
@@ -780,6 +859,12 @@ pub(crate) fn has_computed_function_key(body: &[ast::ModuleItem]) -> bool {
                 ast::Prop::KeyValue(property) => computed(&property.key) && function_value(&property.value),
                 _ => false,
             };
+            prop.visit_children_with(self);
+        }
+        // A computed field key is converted once, by the prelude's `toPropertyKey`.
+        fn visit_class_prop(&mut self, prop: &ast::ClassProp) {
+            self.0 |= matches!(&prop.key, ast::PropName::Computed(key)
+                if !matches!(&*key.expr, ast::Expr::Lit(ast::Lit::Str(_) | ast::Lit::Num(_))));
             prop.visit_children_with(self);
         }
         fn visit_class_method(&mut self, method: &ast::ClassMethod) {

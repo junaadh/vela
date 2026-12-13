@@ -194,6 +194,8 @@ function toPropertyKey(value: unknown): string | symbol {
   const key = toPrimitive(value, true);
   return typeof key === "symbol" ? key : stringOf(key);
 }
+// What modules call it by (`%to_property_key`): a prelude global, which a function is not.
+const toPropertyKeyGlobal = toPropertyKey;
 
 // CopyDataProperties: `{ ...source }` and object rest, when `source` has getters (the
 // VM copies plain data itself). Own enumerable keys in order, then symbols, each read

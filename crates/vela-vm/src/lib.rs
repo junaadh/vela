@@ -419,6 +419,7 @@ fn catchable(error: &RunError) -> Option<ErrorKind> {
             | heap::bigint::NEGATIVE_EXPONENT
             | heap::bigint::TOO_BIG => Some(ErrorKind::RangeError),
             "'in' needs an object on the right"
+            | heap::PRIVATE_MEMBER
             | "cannot read properties of undefined or null"
             | "cannot set properties of undefined or null"
             | "Cannot convert undefined or null to object"

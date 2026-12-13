@@ -107,6 +107,9 @@ struct Source {
     /// An ES module with `await` (or `for await`) at its top level: its body runs as an
     /// async function, and the modules that import it wait for it.
     top_level_await: bool,
+    /// Names something assigns (`x = ...`, `x++`): a class declared under one is a
+    /// binding that changes (as `experimentalDecorators` makes them), not a constant.
+    assigned: HashSet<String>,
 }
 
 impl Source {
@@ -133,18 +136,25 @@ impl Source {
             lengths: HashMap::new(),
             commonjs: false,
             json,
+            assigned: HashSet::new(),
+        };
+        // Decorators and `accessor` fields parse everywhere: tsc and bundlers run them.
+        let es = swc_ecma_parser::EsSyntax {
+            decorators: true,
+            decorators_before_export: true,
+            auto_accessors: true,
+            ..Default::default()
+        };
+        let ts = swc_ecma_parser::TsSyntax {
+            decorators: true,
+            ..Default::default()
         };
         let syntax = match path.extension().and_then(|ext| ext.to_str()) {
-            Some("ts" | "mts" | "cts") => Syntax::Typescript(Default::default()),
-            Some("tsx") => Syntax::Typescript(swc_ecma_parser::TsSyntax {
-                tsx: true,
-                ..Default::default()
-            }),
-            Some("js" | "mjs" | "cjs" | "json") => Syntax::Es(Default::default()),
-            Some("jsx") => Syntax::Es(swc_ecma_parser::EsSyntax {
-                jsx: true,
-                ..Default::default()
-            }),
+            Some("ts" | "mts" | "cts") => Syntax::Typescript(ts),
+            Some("tsx") => Syntax::Typescript(swc_ecma_parser::TsSyntax { tsx: true, ..ts }),
+            Some("json") => Syntax::Es(Default::default()),
+            Some("js" | "mjs" | "cjs") => Syntax::Es(es),
+            Some("jsx") => Syntax::Es(swc_ecma_parser::EsSyntax { jsx: true, ..es }),
             _ => return Err(source.error(None, "expected a .js, .mjs, .cjs, .jsx, .ts, .mts, .cts or .tsx source file")),
         };
         let file = source
@@ -279,6 +289,32 @@ impl Source {
                 lints.extend(versions::check(&module, &source.text, source.start, typescript, &target));
                 lints
             });
+            // Decorators, lowered as tsc lowers them (helpers inlined), types still there.
+            if modules::has_decorators(&module) {
+                use swc_ecma_ast::Pass;
+                use swc_ecma_transforms_base::helpers::{HELPERS, Helpers, inject_helpers};
+                let legacy = typescript && lint::legacy_decorators(path.parent().unwrap_or(Path::new(".")));
+                let mut program = ast::Program::Module(module);
+                HELPERS.set(&Helpers::new(false), || {
+                    if legacy {
+                        swc_ecma_transforms_proposal::decorators::decorators(swc_ecma_transforms_proposal::decorators::Config {
+                            legacy: true,
+                            emit_metadata: false,
+                            use_define_for_class_fields: true,
+                        })
+                        .process(&mut program);
+                    } else {
+                        swc_ecma_transforms_proposal::decorator_2023_11::decorator_2023_11().process(&mut program);
+                    }
+                    inject_helpers(marks.0).process(&mut program);
+                });
+                // Each class's generated names (`_initProto`, ...) apart: Vela binds by name.
+                swc_ecma_transforms_base::hygiene::hygiene().process(&mut program);
+                let ast::Program::Module(lowered) = program else {
+                    unreachable!("a module stays a module")
+                };
+                module = lowered;
+            }
             if typescript {
                 module = typescript::lower(module, marks);
             } else if !json {
@@ -311,6 +347,7 @@ impl Source {
         source.lengths = desugared.lengths;
         // `for...of`, generators and async functions need the prelude's helpers too.
         source.wants_prelude |= iteration && (desugared.iterates || has_for_of(&body));
+        source.assigned = modules::assigned_names(&body);
         source.body = body;
         Ok(source)
     }
@@ -1386,7 +1423,8 @@ impl Compiler {
             if let ast::Stmt::Decl(ast::Decl::Class(class)) = statement
                 && !class.declare
             {
-                declare(&mut unit, &class.ident, false, false)?;
+                let mutable = source.assigned.contains(class.ident.sym.as_str());
+                declare(&mut unit, &class.ident, mutable, false)?;
                 continue;
             }
             let ast::Stmt::Decl(ast::Decl::Var(declaration)) = statement else {
@@ -2341,6 +2379,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 ("%dynamic_import_unknown", "dynamicImportUnknown"),
                 ("%make_import_meta", "makeImportMeta"),
                 ("%name_by_key", "nameByKeyGlobal"),
+                ("%to_property_key", "toPropertyKeyGlobal"),
             ] {
                 if let Some(global) = prelude.get(name) {
                     globals.insert(alias.into(), *global);
@@ -2716,10 +2755,13 @@ fn uses_this(params: &[&ast::Pat], statements: &[ast::Stmt]) -> bool {
 /// this.x = x; this.y = y; }`. Setting them to `undefined` first is then unobservable
 /// (`this` has not escaped while the right sides do not mention it), so it is skipped and
 /// the object takes the same structures either way.
-fn assigned_first(fields: &[ast::ClassProp], statements: &[ast::Stmt]) -> bool {
+fn assigned_first(fields: &[FieldInit], statements: &[ast::Stmt]) -> bool {
     !fields.is_empty()
         && fields.len() <= statements.len()
         && fields.iter().zip(statements).all(|(field, statement)| {
+            let FieldInit::Public(field) = field else {
+                return false;
+            };
             let name = match &field.key {
                 ast::PropName::Ident(name) => name.sym.as_str(),
                 ast::PropName::Str(name) => match name.value.as_str() {
@@ -2757,12 +2799,43 @@ fn units(text: &str) -> Vec<u16> {
 }
 
 /// Where an assignment or update writes.
+/// What a class's constructor sets up on each instance, in order (see `init_fields`).
+#[derive(Clone)]
+enum FieldInit {
+    /// `name = value`, or `[key] = value` with the key evaluated when the class was (the
+    /// key then reads its `%fkey<n>` binding).
+    Public(ast::ClassProp),
+    /// `#name = value`.
+    Private(ast::PrivateProp),
+    /// Private method `#name` (`method`), or its getter and setter, added before the
+    /// fields: the functions are in the bindings `private_function` names.
+    Method { name: String, method: bool, getter: bool, setter: bool },
+}
+
+/// A class's static field or block, run after its methods are defined.
+enum StaticElement<'a> {
+    Field(Key, &'a ast::ClassProp),
+    Private(&'a ast::PrivateProp),
+    Block(&'a ast::StaticBlock),
+}
+
+/// The binding holding private method `#name`'s function (or its getter or setter).
+fn private_function(name: &str, kind: ast::MethodKind) -> String {
+    match kind {
+        ast::MethodKind::Method => format!("%#{name}:fn"),
+        ast::MethodKind::Getter => format!("%#{name}:get"),
+        ast::MethodKind::Setter => format!("%#{name}:set"),
+    }
+}
+
 enum Place {
     Local(ast::Ident),
     /// A named property of the object in the register.
     Prop(Reg, Vec<u16>),
     /// A computed property: object and key registers.
     Index(Reg, Reg),
+    /// A private member `#x`: object and private-name symbol registers.
+    Private(Reg, Reg),
 }
 
 #[derive(Clone, Copy)]
@@ -2893,6 +2966,8 @@ struct Builder<'a> {
     /// The next closure's `name` when it is not what `name_hint` ends in (`"a.b"`, a
     /// class's `get x`); set with `name_hint` by `name_next`.
     js_name_next: Option<String>,
+    /// A derived class's constructor: `super()` may replace `this`, which it returns.
+    derived_ctor: bool,
     context: &'a Context<'a>,
     mode: Mode,
     blocks: Vec<Block>,
@@ -2957,7 +3032,7 @@ struct Builder<'a> {
     generic_slots: HashSet<u32>,
     /// In a class constructor: the instance fields, initialized at entry, or after each
     /// `super()` in a derived class.
-    class_fields: Vec<ast::ClassProp>,
+    class_fields: Vec<FieldInit>,
     /// The last parameter is `...rest`.
     rest: bool,
 }
@@ -3171,6 +3246,7 @@ impl<'a> Builder<'a> {
             loc: Loc::default(),
             name_hint: None,
             js_name_next: None,
+            derived_ctor: false,
             context,
             mode,
             blocks: vec![],
@@ -3310,7 +3386,11 @@ impl<'a> Builder<'a> {
             return;
         }
         if self.reachable {
-            let reg = self.completion.unwrap_or_else(|| self.emit(Op::Undefined));
+            let reg = match self.completion {
+                Some(reg) => reg,
+                None if self.derived_ctor => self.this_value(),
+                None => self.emit(Op::Undefined),
+            };
             let reg = if self.meta.generator { self.iterator_result(reg, true) } else { reg };
             self.seal(Terminator::Return(reg));
         }
@@ -3799,7 +3879,8 @@ impl<'a> Builder<'a> {
                 ast::Stmt::Decl(ast::Decl::Class(declaration))
                     if !declaration.declare && !self.module_scope() =>
                 {
-                    self.declare(&declaration.ident, None, false)?;
+                    let mutable = self.context.source.assigned.contains(declaration.ident.sym.as_str());
+                    self.declare(&declaration.ident, None, mutable)?;
                 }
                 _ => {}
             }
@@ -4047,7 +4128,7 @@ impl<'a> Builder<'a> {
             ast::Stmt::Decl(ast::Decl::Fn(_)) => {}
             ast::Stmt::Decl(ast::Decl::Class(declaration)) if !declaration.declare => {
                 self.name_hint = Some(declaration.ident.sym.to_string());
-                let class = self.class(&declaration.class)?;
+                let class = self.class(&declaration.class, Some(&declaration.ident))?;
                 self.store(declaration.ident.sym.as_str(), class, true);
             }
             ast::Stmt::Expr(expression) => {
@@ -4068,7 +4149,17 @@ impl<'a> Builder<'a> {
                         let value = self.expr(expression)?.reg;
                         self.await_value(value)?.reg
                     }
+                    // A derived constructor returns an object, or else its `this`.
+                    Some(expression) if self.derived_ctor => {
+                        let value = self.expr(expression)?.reg;
+                        let this = self.this_value();
+                        self.emit(Op::Native {
+                            name: "superResult".into(),
+                            args: vec![this, value],
+                        })
+                    }
                     Some(expression) => self.expr(expression)?.reg,
+                    None if self.derived_ctor => self.this_value(),
                     None => self.emit(Op::Undefined),
                 };
                 self.return_value(reg)?;
@@ -5339,6 +5430,13 @@ impl<'a> Builder<'a> {
             Place::Local(name) => self.read(name)?,
             Place::Prop(object, name) => (Op::GetProp(*object, name.clone()), Type::Value),
             Place::Index(object, key) => (Op::GetIndex(*object, *key), Type::Value),
+            Place::Private(object, key) => (
+                Op::Native {
+                    name: "privateGet".into(),
+                    args: vec![*object, *key],
+                },
+                Type::Value,
+            ),
         };
         let old = self.emit(read);
         // A number steps by 1; anything else by 1 of its numeric type (`1n` for a BigInt).
@@ -6074,6 +6172,15 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// The symbol of private name `#x`, as the enclosing class made it.
+    fn private_key(&mut self, name: &ast::PrivateName) -> Result<Reg> {
+        match self.binding(&format!("%#{}", name.name)) {
+            // Live: a logical assignment (`this.#x ??= v`) uses it across a branch.
+            Some(binding) => Ok(self.value(Op::LocalGet(binding.slot), Type::Value).reg),
+            None => Err(self.error(name, format!("SyntaxError: Private field '#{}' must be declared in an enclosing class", name.name))),
+        }
+    }
+
     /// The parent class, in a derived class's constructor and methods.
     fn parent_class(&mut self, node: &impl Spanned) -> Result<Reg> {
         match self.binding("%parent") {
@@ -6085,7 +6192,12 @@ impl<'a> Builder<'a> {
     /// `super.name`: the parent prototype's property (instance methods and constructors).
     fn super_get(&mut self, member: &ast::SuperPropExpr) -> Result<Reg> {
         let parent = self.parent_class(member)?;
-        let prototype = self.emit(Op::GetProp(parent, units("prototype")));
+        // In static code the parent class itself; elsewhere its prototype.
+        let prototype = if self.binding("%static_home").is_some() {
+            parent
+        } else {
+            self.emit(Op::GetProp(parent, units("prototype")))
+        };
         let key = match &member.prop {
             ast::SuperProp::Ident(name) => self.emit(Op::ConstString(name.sym.encode_utf16().collect())),
             ast::SuperProp::Computed(computed) => self.expr(&computed.expr)?.reg,
@@ -6103,7 +6215,8 @@ impl<'a> Builder<'a> {
     fn super_call(&mut self, call: &ast::CallExpr) -> Result<ExprValue> {
         let parent = self.parent_class(call)?;
         let this = self.this_value();
-        self.call_with_this(parent, this, &call.args)?;
+        let result = self.call_with_this(parent, this, &call.args)?.reg;
+        let this = self.adopt_super_result(this, result);
         self.after_super()?;
         Ok(ExprValue {
             reg: this,
@@ -6111,44 +6224,152 @@ impl<'a> Builder<'a> {
         })
     }
 
+    /// After `super(...)`: the object the parent constructor returned, when it returned
+    /// one, is `this` from then on (`Array`'s array, a function's own object).
+    fn adopt_super_result(&mut self, this: Reg, result: Reg) -> Reg {
+        let this = self.emit(Op::Native {
+            name: "superResult".into(),
+            args: vec![this, result],
+        });
+        if let Some(binding) = self.binding("this") {
+            self.emit(Op::LocalSet(binding.slot, this));
+        }
+        this
+    }
+
     fn after_super(&mut self) -> Result<()> {
         let fields = self.class_fields.clone();
         self.init_fields(&fields)
     }
 
-    /// `this.name = value` for each instance field, in order.
-    fn init_fields(&mut self, fields: &[ast::ClassProp]) -> Result<()> {
+    /// Sets up `this` as its class says: private methods added, then each field defined
+    /// (`this.name = value`, `#name` added) in order.
+    fn init_fields(&mut self, fields: &[FieldInit]) -> Result<()> {
         for field in fields {
-            let key = self.key(&field.key)?;
-            let value = match &field.value {
-                Some(value) => self.expr(value)?.reg,
-                None => self.emit(Op::Undefined),
-            };
-            let this = self.this_value();
-            self.define(this, key, value);
+            match field {
+                FieldInit::Public(field) => {
+                    let key = self.key(&field.key)?;
+                    let value = match &field.value {
+                        Some(value) => {
+                            let named = anonymous_function(value);
+                            if named {
+                                self.name_next(static_key(&field.key));
+                            }
+                            let value = self.expr(value)?.reg;
+                            if let (true, Key::Value(key), None) = (named, &key, static_key(&field.key)) {
+                                self.name_by_key(value, *key, "");
+                            }
+                            value
+                        }
+                        None => self.emit(Op::Undefined),
+                    };
+                    let this = self.this_value();
+                    self.define(this, key, value);
+                }
+                FieldInit::Private(prop) => {
+                    let value = match &prop.value {
+                        Some(value) => {
+                            if anonymous_function(value) {
+                                self.name_next(Some(format!("#{}", prop.key.name)));
+                            }
+                            self.expr(value)?.reg
+                        }
+                        None => self.emit(Op::Undefined),
+                    };
+                    let this = self.this_value();
+                    let symbol = self.read_hidden(&format!("%#{}", prop.key.name));
+                    let method = self.emit(Op::ConstBoolean(false));
+                    self.emit(Op::Native {
+                        name: "privateAdd".into(),
+                        args: vec![this, symbol, value, method],
+                    });
+                }
+                FieldInit::Method { name, method, getter, setter } => {
+                    let this = self.this_value();
+                    let symbol = self.read_hidden(&format!("%#{name}"));
+                    if *method {
+                        let function = self.read_hidden(&private_function(name, ast::MethodKind::Method));
+                        let method = self.emit(Op::ConstBoolean(true));
+                        self.emit(Op::Native {
+                            name: "privateAdd".into(),
+                            args: vec![this, symbol, function, method],
+                        });
+                    } else {
+                        let get = if *getter {
+                            self.read_hidden(&private_function(name, ast::MethodKind::Getter))
+                        } else {
+                            self.emit(Op::Undefined)
+                        };
+                        let set = if *setter {
+                            self.read_hidden(&private_function(name, ast::MethodKind::Setter))
+                        } else {
+                            self.emit(Op::Undefined)
+                        };
+                        self.emit(Op::Native {
+                            name: "privateAddAccessor".into(),
+                            args: vec![this, symbol, get, set],
+                        });
+                    }
+                }
+            }
         }
         Ok(())
     }
 
     /// A class declaration or expression. The class is an object holding its constructor;
     /// methods live on `prototype`, static members on the class itself.
-    fn class(&mut self, class: &ast::Class) -> Result<ExprValue> {
+    /// A class, named `name` when it has one: inside it, `name` is the class itself.
+    fn class(&mut self, class: &ast::Class, name: Option<&ast::Ident>) -> Result<ExprValue> {
         if !class.decorators.is_empty() {
             return Err(self.error(&class.decorators[0], "decorators are unsupported"));
         }
         self.scopes.push(Scope::new());
-        let result = self.class_body(class);
+        let result = self.class_body(class, name);
         self.scopes.pop();
         result
     }
 
-    fn class_body(&mut self, class: &ast::Class) -> Result<ExprValue> {
+    fn class_body(&mut self, class: &ast::Class, inner_name: Option<&ast::Ident>) -> Result<ExprValue> {
+        // Static fields and blocks run before a declaration's binding is set, and see the
+        // class by its name: an inner binding then (others read the outer one, set before
+        // any method runs).
+        let runs_static = class.body.iter().any(|member| match member {
+            ast::ClassMember::ClassProp(field) => field.is_static && field.value.is_some(),
+            ast::ClassMember::PrivateProp(prop) => prop.is_static && prop.value.is_some(),
+            ast::ClassMember::StaticBlock(_) => true,
+            _ => false,
+        });
+        let inner_slot = match inner_name {
+            Some(name) if runs_static => Some(self.hidden_binding(name.sym.as_str())),
+            _ => None,
+        };
         // A class names itself below; its constructor is named by `name_hint` alone.
         self.js_name_next = None;
         let class_name = self
             .name_hint
             .take()
             .unwrap_or_else(|| "<anonymous>".into());
+        // Its private names: a new symbol each per evaluation of the class (`%#x`).
+        let mut private_names: Vec<String> = Vec::new();
+        for member in &class.body {
+            let name = match member {
+                ast::ClassMember::PrivateProp(prop) => &prop.key.name,
+                ast::ClassMember::PrivateMethod(method) => &method.key.name,
+                _ => continue,
+            };
+            if !private_names.iter().any(|known| known == name.as_str()) {
+                private_names.push(name.to_string());
+            }
+        }
+        for name in &private_names {
+            let description = self.emit(Op::ConstString(units(&format!("#{name}"))));
+            let symbol = self.emit(Op::Native {
+                name: "newPrivateSymbol".into(),
+                args: vec![description],
+            });
+            let slot = self.hidden_binding(&format!("%#{name}"));
+            self.emit(Op::LocalInit(slot, symbol));
+        }
         let derived = class.super_class.is_some();
         let mut parent_class = None;
         let prototype = match &class.super_class {
@@ -6157,30 +6378,74 @@ impl<'a> Builder<'a> {
                 parent_class = Some(parent);
                 let slot = self.hidden_binding("%parent");
                 self.emit(Op::LocalInit(slot, parent));
-                let inherited = self.emit(Op::GetProp(parent, units("prototype")));
-                self.emit(Op::NewObjectProto(inherited))
+                // A constructor or `null`, with an object or `null` as its `prototype`.
+                let inherited = self.emit(Op::Native {
+                    name: "classHeritage".into(),
+                    args: vec![parent],
+                });
+                self.emit(Op::Native {
+                    name: "createObject".into(),
+                    args: vec![inherited],
+                })
             }
             None => self.emit(Op::NewObject),
         };
+        // The bindings the constructor reads, declared before it is made: computed field
+        // keys (`%fkey<n>`, evaluated with the class) and instance private methods.
         let mut constructor = None;
         let mut fields = Vec::new();
-        for member in &class.body {
+        let mut methods = Vec::new();
+        let mut field_keys = HashMap::new();
+        for (at, member) in class.body.iter().enumerate() {
             match member {
                 ast::ClassMember::Constructor(ctor) => constructor = Some(ctor),
                 ast::ClassMember::ClassProp(field) if field.declare || field.is_abstract => {}
-                ast::ClassMember::ClassProp(field) => {
-                    if let ast::PropName::Computed(key) = &field.key {
-                        return Err(self.error(key, "computed field names are unsupported"));
+                ast::ClassMember::ClassProp(field) if !field.is_static => {
+                    let mut field = field.clone();
+                    if let ast::PropName::Computed(key) = &mut field.key
+                        && static_key(&ast::PropName::Computed(key.clone())).is_none()
+                    {
+                        let name = format!("%fkey{at}");
+                        self.hidden_binding(&name);
+                        *key.expr = ast::Expr::Ident(ast::Ident::new_no_ctxt(name.as_str().into(), DUMMY_SP));
+                        field_keys.insert(at, name);
                     }
-                    if !field.is_static {
-                        fields.push(field.clone());
+                    fields.push(FieldInit::Public(field));
+                }
+                ast::ClassMember::PrivateProp(prop) if !prop.is_static => fields.push(FieldInit::Private(prop.clone())),
+                ast::ClassMember::PrivateMethod(method) if !method.is_static && !method.is_abstract => {
+                    let name = method.key.name.to_string();
+                    let (getter, setter) = match method.kind {
+                        ast::MethodKind::Method => (false, false),
+                        ast::MethodKind::Getter => (true, false),
+                        ast::MethodKind::Setter => (false, true),
+                    };
+                    self.hidden_binding(&private_function(&name, method.kind));
+                    match methods.iter_mut().find(|known: &&mut (String, bool, bool, bool)| known.0 == name) {
+                        Some(known) => {
+                            known.2 |= getter;
+                            known.3 |= setter;
+                        }
+                        None => methods.push((name, !getter && !setter, getter, setter)),
                     }
                 }
-                ast::ClassMember::Method(_) => {}
-                ast::ClassMember::Empty(_) | ast::ClassMember::TsIndexSignature(_) => {}
+                ast::ClassMember::ClassProp(_)
+                | ast::ClassMember::PrivateProp(_)
+                | ast::ClassMember::PrivateMethod(_)
+                | ast::ClassMember::Method(_)
+                | ast::ClassMember::StaticBlock(_)
+                | ast::ClassMember::Empty(_)
+                | ast::ClassMember::TsIndexSignature(_) => {}
                 other => return Err(self.error(other, "unsupported class member")),
             }
         }
+        // Each instance gets the private methods first, then its fields in order.
+        let mut inits: Vec<FieldInit> = methods
+            .into_iter()
+            .map(|(name, method, getter, setter)| FieldInit::Method { name, method, getter, setter })
+            .collect();
+        inits.extend(fields);
+        let fields = inits;
         self.name_hint = Some(format!("new {class_name}"));
         let ctor = self.class_constructor(constructor, &fields, derived)?;
         let class_value = self.value(Op::MakeClass(ctor.reg), Type::Value);
@@ -6216,16 +6481,14 @@ impl<'a> Builder<'a> {
             args: vec![cls, parent],
         });
         self.define_with(prototype, Key::Name(units("constructor")), cls, METHOD);
-        for member in &class.body {
+        // The elements in order: methods defined, field keys evaluated. Static fields and
+        // blocks run after, in order, each as a method of the class.
+        let mut statics = Vec::new();
+        let mut static_privates: Vec<(String, ast::MethodKind)> = Vec::new();
+        for (at, member) in class.body.iter().enumerate() {
             match member {
                 ast::ClassMember::Method(method) if !method.is_abstract => {
                     let function = &method.function;
-                    if method.is_static
-                        && Mentions::of(|names| names.function(function))
-                            .is_some_and(|names| names.contains("%parent"))
-                    {
-                        return Err(self.error(method, "super in static methods is unsupported"));
-                    }
                     let key = self.key(&method.key)?;
                     if let Some(name) = static_key(&method.key) {
                         self.name_hint = Some(format!("{class_name}.{name}"));
@@ -6235,7 +6498,11 @@ impl<'a> Builder<'a> {
                             ast::MethodKind::Setter => format!("set {name}"),
                         });
                     }
-                    let closure = self.method(function)?;
+                    let closure = if method.is_static {
+                        self.in_static(|this| this.method(function))?
+                    } else {
+                        self.method(function)?
+                    };
                     let prefix = match method.kind {
                         ast::MethodKind::Method => "",
                         ast::MethodKind::Getter => "get",
@@ -6250,20 +6517,180 @@ impl<'a> Builder<'a> {
                         ast::MethodKind::Setter => self.define_accessor(target, key, None, Some(closure.reg), 4),
                     }
                 }
-                ast::ClassMember::ClassProp(field)
-                    if field.is_static && !field.declare && !field.is_abstract =>
-                {
-                    let key = self.key(&field.key)?;
-                    let value = match &field.value {
-                        Some(value) => self.expr(value)?.reg,
-                        None => self.emit(Op::Undefined),
+                ast::ClassMember::PrivateMethod(method) if !method.is_abstract => {
+                    let name = method.key.name.to_string();
+                    let shown = match method.kind {
+                        ast::MethodKind::Method => format!("#{name}"),
+                        ast::MethodKind::Getter => format!("get #{name}"),
+                        ast::MethodKind::Setter => format!("set #{name}"),
                     };
-                    self.define(cls, key, value);
+                    self.name_hint = Some(format!("{class_name}.#{name}"));
+                    self.js_name_next = Some(shown);
+                    let closure = if method.is_static {
+                        self.in_static(|this| this.method(&method.function))?
+                    } else {
+                        self.method(&method.function)?
+                    };
+                    let binding = private_function(&name, method.kind);
+                    let slot = match self.binding(&binding) {
+                        Some(binding) => binding.slot,
+                        None => self.hidden_binding(&binding),
+                    };
+                    self.emit(Op::LocalInit(slot, closure.reg));
+                    if method.is_static {
+                        static_privates.push((name, method.kind));
+                    }
                 }
+                ast::ClassMember::ClassProp(field) if !field.declare && !field.is_abstract => {
+                    let computed = match &field.key {
+                        ast::PropName::Computed(key) if static_key(&field.key).is_none() => {
+                            let key = self.expr(&key.expr)?.reg;
+                            let convert = self.read_hidden("%to_property_key");
+                            Some(self.emit(Op::CallValue {
+                                callee: convert,
+                                args: vec![key],
+                            }))
+                        }
+                        _ => None,
+                    };
+                    if field.is_static {
+                        let key = match computed {
+                            Some(key) => Key::Value(key),
+                            None => self.key(&field.key)?,
+                        };
+                        statics.push(StaticElement::Field(key, field));
+                    } else if let (Some(key), Some(name)) = (computed, field_keys.get(&at)) {
+                        let slot = self.binding(name).expect("declared above").slot;
+                        self.emit(Op::LocalInit(slot, key));
+                    }
+                }
+                ast::ClassMember::PrivateProp(prop) if prop.is_static => statics.push(StaticElement::Private(prop)),
+                ast::ClassMember::StaticBlock(block) => statics.push(StaticElement::Block(block)),
                 _ => {}
             }
         }
+        if let Some(slot) = inner_slot {
+            self.emit(Op::LocalInit(slot, cls));
+        }
+        // Static private methods, on the class before its static fields.
+        let mut added: Vec<String> = Vec::new();
+        for (name, _) in &static_privates {
+            if added.contains(name) {
+                continue;
+            }
+            added.push(name.clone());
+            let symbol = self.read_hidden(&format!("%#{name}"));
+            let kinds: Vec<ast::MethodKind> = static_privates.iter().filter(|(n, _)| n == name).map(|(_, kind)| *kind).collect();
+            if kinds.contains(&ast::MethodKind::Method) {
+                let function = self.read_hidden(&private_function(name, ast::MethodKind::Method));
+                let method = self.emit(Op::ConstBoolean(true));
+                self.emit(Op::Native {
+                    name: "privateAdd".into(),
+                    args: vec![cls, symbol, function, method],
+                });
+            } else {
+                let mut pair = Vec::new();
+                for kind in [ast::MethodKind::Getter, ast::MethodKind::Setter] {
+                    pair.push(if kinds.contains(&kind) {
+                        self.read_hidden(&private_function(name, kind))
+                    } else {
+                        self.emit(Op::Undefined)
+                    });
+                }
+                self.emit(Op::Native {
+                    name: "privateAddAccessor".into(),
+                    args: vec![cls, symbol, pair[0], pair[1]],
+                });
+            }
+        }
+        for element in statics {
+            match element {
+                StaticElement::Field(key, field) => {
+                    let value = self.static_value(cls, field.value.as_deref(), static_key(&field.key))?;
+                    // Under a computed key, an anonymous function takes the key's name.
+                    if let (Key::Value(key), Some(initializer)) = (&key, field.value.as_deref())
+                        && anonymous_function(initializer)
+                        && static_key(&field.key).is_none()
+                    {
+                        self.name_by_key(value, *key, "");
+                    }
+                    self.define(cls, key, value);
+                }
+                StaticElement::Private(prop) => {
+                    let value = self.static_value(cls, prop.value.as_deref(), Some(format!("#{}", prop.key.name)))?;
+                    let symbol = self.read_hidden(&format!("%#{}", prop.key.name));
+                    let method = self.emit(Op::ConstBoolean(false));
+                    self.emit(Op::Native {
+                        name: "privateAdd".into(),
+                        args: vec![cls, symbol, value, method],
+                    });
+                }
+                StaticElement::Block(block) => {
+                    self.name_hint = Some("<static_initializer>".into());
+                    let statements = block.body.stmts.clone();
+                    self.in_static(|this| {
+                        let mentions = Mentions::of(|names| {
+                            names.closure(|names| {
+                                names.functions += 1;
+                                names.stmts(&statements)
+                            })
+                        });
+                        let closure = this.closure(&[], mentions, true, &|child| child.statements(&statements))?;
+                        this.emit(Op::CallThis {
+                            callee: closure.reg,
+                            this: cls,
+                            args: Vec::new(),
+                        });
+                        Ok(())
+                    })?;
+                }
+            }
+        }
         Ok(class_value)
+    }
+
+    /// Runs `f` where `super` means the parent class itself (static methods, static field
+    /// initializers and blocks), not its prototype.
+    fn in_static<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        self.scopes.push(Scope::new());
+        let slot = self.hidden_binding("%static_home");
+        let marker = self.emit(Op::ConstBoolean(true));
+        self.emit(Op::LocalInit(slot, marker));
+        let result = f(self);
+        self.scopes.pop();
+        result
+    }
+
+    /// A static field's value: its initializer run as a method of class `cls` (`this`
+    /// the class), named `name` when it is an anonymous function; `undefined` without one.
+    fn static_value(&mut self, cls: Reg, value: Option<&ast::Expr>, name: Option<String>) -> Result<Reg> {
+        let Some(value) = value else {
+            return Ok(self.emit(Op::Undefined));
+        };
+        let statement = ast::Stmt::Return(ast::ReturnStmt {
+            span: DUMMY_SP,
+            arg: Some(Box::new(value.clone())),
+        });
+        let named = anonymous_function(value).then_some(name).flatten();
+        self.in_static(|this| {
+            let statements = [statement];
+            let mentions = Mentions::of(|names| {
+                names.closure(|names| {
+                    names.functions += 1;
+                    names.stmts(&statements)
+                })
+            });
+            this.name_hint = Some("<static_initializer>".into());
+            let closure = this.closure(&[], mentions, true, &|child| {
+                child.name_next(named.clone());
+                child.statements(&statements)
+            })?;
+            Ok(this.emit(Op::CallThis {
+                callee: closure.reg,
+                this: cls,
+                args: Vec::new(),
+            }))
+        })
     }
 
     /// A method: a function with its own `this`.
@@ -6291,7 +6718,7 @@ impl<'a> Builder<'a> {
     fn class_constructor(
         &mut self,
         ctor: Option<&ast::Constructor>,
-        fields: &[ast::ClassProp],
+        fields: &[FieldInit],
         derived: bool,
     ) -> Result<ExprValue> {
         let Some(ctor) = ctor else {
@@ -6327,11 +6754,13 @@ impl<'a> Builder<'a> {
                 let this = child.this_value();
                 let args = child.binding("%args").expect("rest parameter").slot;
                 let args = child.emit(Op::LocalGet(args));
-                child.emit(Op::CallSpread {
+                let result = child.emit(Op::CallSpread {
                     callee: parent,
                     this,
                     args,
                 });
+                child.derived_ctor = true;
+                child.adopt_super_result(this, result);
                 child.after_super()
             });
         };
@@ -6360,6 +6789,7 @@ impl<'a> Builder<'a> {
         let assigned = !derived && assigned_first(fields, &body.stmts);
         self.closure(&params, mentions, true, &|child| {
             child.class_fields = fields.to_vec();
+            child.derived_ctor = derived;
             if !derived && !assigned {
                 child.init_fields(fields)?;
             }
@@ -6613,9 +7043,7 @@ impl<'a> Builder<'a> {
                 }
                 key => Place::Index(object, self.expr(key)?.reg),
             },
-            ast::MemberProp::PrivateName(name) => {
-                return Err(self.error(name, "private names are unsupported"));
-            }
+            ast::MemberProp::PrivateName(name) => Place::Private(object, self.private_key(name)?),
         })
     }
 
@@ -6628,6 +7056,13 @@ impl<'a> Builder<'a> {
             }
             Place::Prop(object, name) => self.value(Op::GetProp(*object, name.clone()), Type::Value),
             Place::Index(object, key) => self.value(Op::GetIndex(*object, *key), Type::Value),
+            Place::Private(object, key) => self.value(
+                Op::Native {
+                    name: "privateGet".into(),
+                    args: vec![*object, *key],
+                },
+                Type::Value,
+            ),
         })
     }
 
@@ -6647,6 +7082,7 @@ impl<'a> Builder<'a> {
             Place::Prop(_, name) => self.emit(Op::ConstString(name)),
             Place::Index(_, key) => key,
             Place::Local(_) => unreachable!("a member is never a local"),
+            Place::Private(..) => return Err(self.error(member, "SyntaxError: Private fields can not be deleted")),
         };
         let op = Op::Native {
             name: "deleteProperty".into(),
@@ -6805,6 +7241,13 @@ impl<'a> Builder<'a> {
             }
             Place::Index(object, key) => {
                 self.emit(Op::SetIndex(*object, *key, value.reg));
+                value
+            }
+            Place::Private(object, key) => {
+                self.emit(Op::Native {
+                    name: "privateSet".into(),
+                    args: vec![*object, *key, value.reg],
+                });
                 value
             }
         }
@@ -7045,6 +7488,23 @@ impl<'a> Builder<'a> {
             {
                 return self.logical(binary);
             }
+            // `#x in object`: whether the object has that private member.
+            ast::Expr::Bin(binary)
+                if binary.op == ast::BinaryOp::In && matches!(&*binary.left, ast::Expr::PrivateName(_)) =>
+            {
+                let ast::Expr::PrivateName(name) = &*binary.left else {
+                    unreachable!("matched above")
+                };
+                let object = self.expr(&binary.right)?.reg;
+                let key = self.private_key(name)?;
+                (
+                    Op::Native {
+                        name: "privateHas".into(),
+                        args: vec![object, key],
+                    },
+                    Type::Boolean,
+                )
+            }
             ast::Expr::Bin(binary) => {
                 let left = self.expr(&binary.left)?;
                 let right = self.expr(&binary.right)?;
@@ -7078,7 +7538,7 @@ impl<'a> Builder<'a> {
                 if let Some(name) = &class.ident {
                     self.name_hint = Some(name.sym.to_string());
                 }
-                return self.class(&class.class);
+                return self.class(&class.class, class.ident.as_ref());
             }
             ast::Expr::New(new) => {
                 let callee = self.expr(&new.callee)?.reg;
@@ -7157,6 +7617,23 @@ impl<'a> Builder<'a> {
                     let value = self.value(Op::CallMethod { object, name, args }, Type::Value);
                     self.loc = outer;
                     return Ok(value);
+                }
+                // `object.#m(...)`: the private method, called with `object` as `this`.
+                if let ast::Expr::Member(member) = &**callee
+                    && let ast::MemberProp::PrivateName(name) = &member.prop
+                {
+                    let object = self.expr(&member.obj)?.reg;
+                    let key = self.private_key(name)?;
+                    let method = self
+                        .value(
+                            Op::Native {
+                                name: "privateGet".into(),
+                                args: vec![object, key],
+                            },
+                            Type::Value,
+                        )
+                        .reg;
+                    return self.call_with_this(method, object, &call.args);
                 }
                 if has_spread(&call.args) {
                     if let ast::Expr::Ident(ident) = &**callee
@@ -7298,7 +7775,10 @@ impl Mentions {
             ast::Expr::TsNonNull(value) => self.expr(&value.expr)?,
             ast::Expr::Unary(unary) => self.expr(&unary.arg)?,
             ast::Expr::Bin(binary) => {
-                self.expr(&binary.left)?;
+                match &*binary.left {
+                    ast::Expr::PrivateName(name) => self.mention(&format!("%#{}", name.name)),
+                    left => self.expr(left)?,
+                }
                 self.expr(&binary.right)?;
             }
             ast::Expr::Assign(assignment) => {
@@ -7409,8 +7889,10 @@ impl Mentions {
 
     fn member(&mut self, member: &ast::MemberExpr) -> Option<()> {
         self.expr(&member.obj)?;
-        if let ast::MemberProp::Computed(computed) = &member.prop {
-            self.expr(&computed.expr)?;
+        match &member.prop {
+            ast::MemberProp::Computed(computed) => self.expr(&computed.expr)?,
+            ast::MemberProp::PrivateName(name) => self.mention(&format!("%#{}", name.name)),
+            ast::MemberProp::Ident(_) => {}
         }
         Some(())
     }
@@ -7437,17 +7919,39 @@ impl Mentions {
     /// `super`: the parent class, and `this`.
     fn super_use(&mut self) {
         self.mention("%parent");
+        self.mention("%static_home");
         self.this();
     }
 
     /// A class's instance field initializers, which run in its constructor.
-    fn class_fields(&mut self, fields: &[ast::ClassProp]) -> Option<()> {
+    fn class_fields(&mut self, fields: &[FieldInit]) -> Option<()> {
         self.closure(|names| {
             names.functions += 1;
-            let result = fields
-                .iter()
-                .filter_map(|field| field.value.as_deref())
-                .try_for_each(|value| names.expr(value));
+            let result = fields.iter().try_for_each(|field| match field {
+                FieldInit::Public(field) => {
+                    if let ast::PropName::Computed(key) = &field.key {
+                        names.expr(&key.expr)?;
+                    }
+                    field.value.as_deref().map_or(Some(()), |value| names.expr(value))
+                }
+                FieldInit::Private(prop) => {
+                    names.mention(&format!("%#{}", prop.key.name));
+                    prop.value.as_deref().map_or(Some(()), |value| names.expr(value))
+                }
+                FieldInit::Method { name, method, getter, setter } => {
+                    names.mention(&format!("%#{name}"));
+                    for (has, kind) in [
+                        (*method, ast::MethodKind::Method),
+                        (*getter, ast::MethodKind::Getter),
+                        (*setter, ast::MethodKind::Setter),
+                    ] {
+                        if has {
+                            names.mention(&private_function(name, kind));
+                        }
+                    }
+                    Some(())
+                }
+            });
             names.functions -= 1;
             result
         })

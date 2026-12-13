@@ -315,7 +315,7 @@ fn unsupported_forms_report_errors() {
     // The parser rejects these before lowering does.
     rejects("function f() { break; } f();", "'break' statement");
     rejects("function f() { continue; } f();", "'continue' statement");
-    rejects("class A { #p = 1; }", "unsupported class member");
+    rejects("class A { m() { return this.#q; } }", "must be declared in an enclosing class");
     rejects("function f() { const x = 1; x++; return x; } f();", "it is a constant");
     rejects("function f() { let x = 1; return delete x; } f();", "deleting a variable");
     rejects("function f() { return String.raw`x`; } f();", "unsupported expression");

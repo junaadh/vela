@@ -97,6 +97,10 @@ natives! {
     ACCESSOR_PAIR = "accessorPair",
     SUPER_GET = "superGet",
     CLASS_PARENT = "classParent",
+    CLASS_HERITAGE = "classHeritage",
+    SUPER_RESULT = "superResult",
+    CUSTOM_PROTO = "customProto",
+    ARRAY_BUILTIN = "arrayBuiltin",
     PROTOTYPE_OF = "prototypeOf",
     SET_PROTOTYPE = "setPrototype",
     CREATE_OBJECT = "createObject",
@@ -110,6 +114,12 @@ natives! {
     PUSH_HOLE = "pushHole",
     // Map and Set
     NEW_PRIVATE_SYMBOL = "newPrivateSymbol",
+    // Class private members (`#x`)
+    PRIVATE_GET = "privateGet",
+    PRIVATE_SET = "privateSet",
+    PRIVATE_ADD = "privateAdd",
+    PRIVATE_ADD_ACCESSOR = "privateAddAccessor",
+    PRIVATE_HAS = "privateHas",
     COLLECTION_NEW = "collectionNew",
     COLLECTION_GET = "collectionGet",
     COLLECTION_HAS = "collectionHas",
@@ -493,6 +503,17 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
         id::NEW_SYMBOL => heap.new_symbol(pool, arg(0)),
         id::HOLEY => Ok(Val::bool(heap.holey(arg(0)))),
         id::NEW_PRIVATE_SYMBOL => heap.new_private_symbol(pool, arg(0)),
+        // `privateGet(object, name)`: `object.#x`, `name` the private name's symbol.
+        id::PRIVATE_GET => heap.private_get(pool, arg(0), arg(1)),
+        // `privateSet(object, name, value)`: `object.#x = value`.
+        id::PRIVATE_SET => heap.private_set(pool, arg(0), arg(1), arg(2)).map(|()| arg(2)),
+        // `privateAdd(object, name, value, method)`: a private field (or, with `method`
+        // true, a private method) added to `object`, extensible or not.
+        id::PRIVATE_ADD => heap.private_add(pool, arg(0), arg(1), arg(2), arg(3).truthy()).map(|()| Val::UNDEFINED),
+        // `privateAddAccessor(object, name, getter, setter)`.
+        id::PRIVATE_ADD_ACCESSOR => heap.private_add_accessor(pool, arg(0), arg(1), arg(2), arg(3)).map(|()| Val::UNDEFINED),
+        // `privateHas(object, name)`: `#x in object`.
+        id::PRIVATE_HAS => heap.private_has(pool, arg(0), arg(1)).map(Val::bool),
         id::SEAL_NAMESPACE => heap.seal_namespace(pool, arg(0)),
         id::TASK_STATE => Ok(heap.task_state(arg(0))),
         id::NEW_ASYNC_GENERATOR => heap.new_async_generator(arg(0), arg(1)),
@@ -606,9 +627,32 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
         // `classParent(class, parent)`: the class inherits `parent`'s static members, or
         // `Function.prototype`'s when `parent` is undefined.
         id::CLASS_PARENT => {
-            heap.set_class_parent(pool, arg(0), arg(1))?;
+            // `extends null`: statics from `Function.prototype`, as a base class's.
+            let parent = if arg(1) == Val::NULL { Val::UNDEFINED } else { arg(1) };
+            heap.set_class_parent(pool, arg(0), parent)?;
             Ok(arg(0))
         }
+        // `classHeritage(parent)`: what a class `extends`, checked: the prototype its
+        // instances' prototype inherits from (an object, or `null` for `extends null`).
+        id::CLASS_HERITAGE => heap.class_heritage(pool, arg(0)),
+        // `superResult(this, result)`: what a parent constructor returned when it is an
+        // object, else `this`.
+        // `customProto(a)`: whether array `a` has a prototype of its own (a subclass's).
+        id::CUSTOM_PROTO => Ok(Val::bool(heap.custom_proto(arg(0)))),
+        // `arrayBuiltin(array, name, args)`: the VM's own method `name` of an array (`push`,
+        // `slice`, ...), what `Array.prototype`'s methods of that name run.
+        id::ARRAY_BUILTIN => {
+            let atom = heap.key(pool, arg(1))?;
+            let values: Vec<Val> = match arg(2).unpack() {
+                V::Array(list) => heap.elements(list).iter().map(|value| value.unhole()).collect(),
+                _ => Vec::new(),
+            };
+            Ok(heap.call_builtin_direct(pool, arg(0), atom, &values)?.unwrap_or(Val::UNDEFINED))
+        }
+        id::SUPER_RESULT => Ok(match arg(1).unpack() {
+            V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_) => arg(1),
+            _ => arg(0),
+        }),
         // `superGet(home, key, this)`: `super[key]`, read on `home`, a getter run on `this`.
         id::SUPER_GET => {
             let atom = heap.key(pool, arg(1))?;

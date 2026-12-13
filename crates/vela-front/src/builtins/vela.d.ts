@@ -58,6 +58,9 @@ declare function __vela_native(name: "trimStart", text: unknown): string;
 // Objects and properties. `flags`: writable 1, enumerable 2, configurable 4, accessor 8.
 declare function __vela_native(name: "isArray", value: unknown): value is unknown[];
 declare function __vela_native(name: "holey", value: unknown): boolean;
+declare function __vela_native(name: "customProto", value: unknown): boolean;
+// The VM's own array method `name` on `array` (`push`, `pop`, `slice`, `indexOf`, `includes`).
+declare function __vela_native(name: "arrayBuiltin", array: unknown, method: string, args: unknown[]): any;
 declare function __vela_native(name: "keys", value: unknown): string[];
 declare function __vela_native(name: "ownNames", value: unknown): string[];
 declare function __vela_native(name: "ownSymbols", value: unknown): symbol[];

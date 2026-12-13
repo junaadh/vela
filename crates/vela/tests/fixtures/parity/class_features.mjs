@@ -1,0 +1,18 @@
+// Private names, static blocks and fields, computed field names, static super.
+const out = [];
+const log = (...a) => out.push(a.join(" "));
+{ const console = { log }; class A { #x = 1; static has(o){ return #x in o; } static get(o){ return o.#x; } } class B {} console.log(A.has(new A()), A.has(new B())); try { A.get(new B()); } catch (e) { console.log(e.constructor.name, e.message); } try { A.has(1); } catch (e) { console.log(e.constructor.name); } }
+{ const console = { log }; class C { #n = 2; #double() { return this.#n * 2; } get #v() { return this.#n; } set #v(x) { this.#n = x; } run() { this.#v = 5; return [this.#double(), this.#v, this.#double.name, typeof this.#double]; } static #s = 7; static #sm() { return C.#s; } static s() { return this.#sm(); } } console.log(new C().run().join(), C.s()); }
+{ const console = { log }; class D { #m() {} get #g() { return 1; } set #s(v) {} t(){ try { this.#m = 1; } catch (e) { console.log(e.constructor.name, e.message); } try { this.#g = 1; } catch (e) { console.log(e.constructor.name, e.message); } try { this.#s; } catch (e) { console.log(e.constructor.name, e.message); } } } new D().t(); }
+{ const console = { log }; class E { #c = 0; #o = null; inc() { this.#c++; ++this.#c; this.#c += 10; this.#c **= 1; return this.#c; } opt(o) { return o?.#c; } nul() { this.#o ??= 4; this.#o ||= 9; return this.#o; } } const e = new E(); console.log(e.inc(), e.opt(undefined), e.opt(e), e.nul()); }
+{ const console = { log }; class F { #x = 1; constructor(){ Object.freeze(this); } set(){ this.#x = 2; return this.#x; } } const f = new F(); console.log(f.set(), Object.isFrozen(f), Object.keys(f).length, JSON.stringify(f), Object.getOwnPropertySymbols(f).length); }
+{ const console = { log }; class Base { constructor(o) { return o; } } class Stamp extends Base { #tag = "t"; static tag(o) { return o.#tag; } } const o = {}; new Stamp(o); console.log(Stamp.tag(o)); try { new Stamp(o); } catch (e) { console.log(e.constructor.name, e.message); } }
+{ const console = { log }; class O { #p = "outer"; m() { const self = this; class I { #q = 1; read(x) { return x.#p + this.#q; } } return new I().read(self); } } console.log(new O().m()); }
+{ const console = { log }; class P { #v = 3; f = () => this.#v; static #k = 9; static g = () => P.#k; } console.log(new P().f(), P.g()); }
+{ const console = { log }; class S { static a = 1; static b = this.a + 1; static c = () => this.b; static { this.d = this.c() * 10; } } console.log(S.a, S.b, S.c(), S.d); }
+{ const console = { log }; const seen = []; const k = (n) => { seen.push("k" + n); return n; }; class T { [k(1)] = seen.push("i1"); static [k(2)] = seen.push("s2"); [k(3)]() {} static { seen.push("blk"); } static [k(4)] = seen.push("s4"); } seen.push("made"); new T(); console.log(seen.join()); }
+{ const console = { log }; class A { static who() { return "A"; } static v = 5; } class B extends A { static w = super.who() + super.v; static { this.z = super.who(); } static who() { return "B" + super.who(); } } console.log(B.w, B.z, B.who()); }
+{ const console = { log }; const s = Symbol("sy"); class N { a = function(){}; b = () => {}; ["c" + 1] = () => {}; [s] = function(){}; #p = () => {}; static d = class {}; static e = function(){}; pn(){ return this.#p.name; } } const n = new N(); console.log(n.a.name, n.b.name, n.c1.name, n[s].name, n.pn(), N.d.name, N.e.name); }
+{ const console = { log }; let i = 0; const key = () => "k" + (i++); class Q { [key()] = 1; } new Q(); new Q(); console.log(i, Object.keys(new Q()).join()); }
+{ const console = { log }; const K = class Named { static self = Named; who() { return Named.name; } }; console.log(K.self === K, new K().who(), typeof Named); }
+out.join(" | ");

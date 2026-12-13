@@ -387,6 +387,9 @@ pub(crate) const FROZEN: u8 = 4;
 pub(crate) const HOLEY: u8 = 8;
 /// The array is a `Map`'s or `Set`'s store (see `collections`).
 pub(crate) const COLLECTION: u8 = 16;
+/// The array's prototype is not `Array.prototype` (an instance of a subclass of `Array`):
+/// it is its property object's prototype. Fast paths leave such arrays to the slow ones.
+pub(crate) const CUSTOM_PROTO: u8 = 32;
 /// What `Object.freeze` and the like set.
 const INTEGRITY: u8 = NOT_EXTENSIBLE | SEALED | FROZEN;
 
@@ -403,6 +406,9 @@ pub(crate) const SYMBOL_TO_NUMBER: &str = "cannot convert a Symbol value to a nu
 /// What a property access returns when it met a getter or setter: the call it needs is in
 /// `Heap::pending`, for the instruction to make. Anywhere else, it is an error.
 pub(crate) const ACCESSOR_CALL: &str = "a getter or setter cannot run here";
+
+/// The error class marker of a private member's `TypeError` (see `Heap::private_get`).
+pub(crate) const PRIVATE_MEMBER: &str = "private member";
 
 /// A getter or setter call an access needs: the function, its `this`, and the value a
 /// setter receives.
@@ -1388,7 +1394,7 @@ impl Heap {
                             return Ok((value, None));
                         }
                     }
-                    return self.inherited_from(pool, ARRAY_PROTO, atom, target);
+                    return self.array_inherited(pool, index, atom, target);
                 };
                 let value = if i < rec.len {
                     self.slots.data[(rec.start + i) as usize]
@@ -1396,7 +1402,7 @@ impl Heap {
                     Val::UNDEFINED
                 };
                 if value == Val::HOLE {
-                    return self.inherited_from(pool, ARRAY_PROTO, atom, target);
+                    return self.array_inherited(pool, index, atom, target);
                 }
                 Ok((value, None))
             }
@@ -1424,6 +1430,34 @@ impl Heap {
 
     /// A primitive's or an array's property `atom` from the prototype the prelude
     /// registered at `intrinsic`. Not cached: the caches key on object structures.
+    /// What array `index` inherits under `atom`: from `Array.prototype`, or from its own
+    /// prototype when it has one (`CUSTOM_PROTO`).
+    fn array_inherited(&mut self, pool: Pool<'_>, index: u32, atom: u32, receiver: Val) -> Result<(Val, Option<Ic>), RunError> {
+        let rec = self.array(index)?;
+        if rec.flags & CUSTOM_PROTO == 0 {
+            return self.inherited_from(pool, ARRAY_PROTO, atom, receiver);
+        }
+        let props = self.object(rec.props)?;
+        Ok((self.inherited(props.shape, atom, receiver)?.0, None))
+    }
+
+    /// Whether `target` is an array with a prototype other than `Array.prototype`.
+    pub(crate) fn custom_proto(&self, target: Val) -> bool {
+        matches!(target.unpack(), V::Array(index) if self.array(index).is_ok_and(|rec| rec.flags & CUSTOM_PROTO != 0))
+    }
+
+    /// Array `index`'s prototype: `Array.prototype` unless it was given another.
+    fn array_proto(&self, index: u32) -> Result<Val, RunError> {
+        let rec = self.array(index)?;
+        if rec.flags & CUSTOM_PROTO == 0 {
+            return Ok(self.intrinsics[ARRAY_PROTO]);
+        }
+        Ok(match self.shapes.proto(self.object(rec.props)?.shape) {
+            NO_PROTO => Val::NULL,
+            proto => Val::object(proto),
+        })
+    }
+
     fn inherited_from(
         &mut self,
         _pool: Pool<'_>,
@@ -1607,6 +1641,7 @@ impl Heap {
                 NO_PROTO => Val::NULL,
                 proto => Val::object(proto),
             },
+            V::Array(index) if self.array(index)?.flags & CUSTOM_PROTO != 0 => self.array_proto(index)?,
             V::Array(_) => intrinsic(self, ARRAY_PROTO),
             V::Str(_) => intrinsic(self, STRING_PROTO),
             V::Num(_) => intrinsic(self, NUMBER_PROTO),
@@ -1629,6 +1664,9 @@ impl Heap {
             V::Null => NO_PROTO,
             _ => return Err(RunError::InvalidOperation("a prototype must be an object or null")),
         };
+        if let V::Array(array) = target.unpack() {
+            return self.set_array_prototype(pool, array, proto);
+        }
         let V::Object(index) = target.unpack() else {
             return Err(RunError::InvalidOperation("setting the prototype of this value is unsupported"));
         };
@@ -1647,6 +1685,41 @@ impl Heap {
         let extensible = self.shapes.extensible(rec.shape);
         self.caches_stale = true;
         self.reshape_onto(index, proto, extensible, |_, flags| Some(flags))
+    }
+
+    /// `Object.setPrototypeOf(array, proto)`: kept as its property object's prototype.
+    fn set_array_prototype(&mut self, pool: Pool<'_>, array: u32, proto: u32) -> Result<(), RunError> {
+        let rec = self.array(array)?;
+        let standard = matches!(self.intrinsics[ARRAY_PROTO].unpack(), V::Object(index) if index == proto);
+        if rec.flags & CUSTOM_PROTO == 0 && standard {
+            return Ok(());
+        }
+        if rec.flags & NOT_EXTENSIBLE != 0 {
+            return Err(RunError::InvalidOperation(NOT_EXTENDABLE));
+        }
+        let props = self.array_props(pool, array)?;
+        let extensible = self.shapes.extensible(self.object(props)?.shape);
+        self.reshape_onto(props, proto, extensible, |_, flags| Some(flags))?;
+        self.arrays.items[array as usize].flags |= CUSTOM_PROTO;
+        self.caches_stale = true;
+        Ok(())
+    }
+
+    /// Whether a prototype of array `index` before `Array.prototype` has its own `atom`.
+    fn overridden(&mut self, index: u32, atom: u32) -> Result<bool, RunError> {
+        let array_proto = match self.intrinsics[ARRAY_PROTO].unpack() {
+            V::Object(proto) => proto,
+            _ => NO_PROTO,
+        };
+        let mut at = self.shapes.proto(self.object(self.array(index)?.props)?.shape);
+        while at != NO_PROTO && at != array_proto {
+            let rec = self.object(at)?;
+            if self.shapes.property(rec.shape, atom).is_some() {
+                return Ok(true);
+            }
+            at = self.shapes.proto(rec.shape);
+        }
+        Ok(false)
     }
 
     /// Gives object `target` (a class) the prototype `parent` (a class or function), or
@@ -1864,7 +1937,7 @@ impl Heap {
                     self.shapes.slot(props.shape, atom).is_some()
                 });
             // Otherwise what `Array.prototype` and its chain have (`"push" in a`).
-            let proto = self.intrinsics[ARRAY_PROTO];
+            let proto = self.array_proto(index)?;
             return Ok(own || (matches!(proto.unpack(), V::Object(_)) && self.has(pool, proto, atom)?));
         }
         let V::Object(index) = target.unpack() else {
@@ -2252,6 +2325,25 @@ impl Heap {
     /// `target.atom(args)` when `target` is an array or a string, whose methods are
     /// built in; `None` for anything else.
     pub(crate) fn call_builtin(
+        &mut self,
+        pool: Pool<'_>,
+        target: Val,
+        atom: u32,
+        args: &[Val],
+    ) -> Result<Option<Val>, RunError> {
+        // A subclass instance whose class (or one between) has its own method by that
+        // name: the method is called, not the built-in; `slice` makes the subclass's.
+        if let V::Array(index) = target.unpack()
+            && self.array(index)?.flags & CUSTOM_PROTO != 0
+            && (atom == SLICE || self.overridden(index, atom)?)
+        {
+            return Ok(None);
+        }
+        self.call_builtin_direct(pool, target, atom, args)
+    }
+
+    /// A built-in method of a primitive or an array, whatever its prototype says.
+    pub(crate) fn call_builtin_direct(
         &mut self,
         pool: Pool<'_>,
         target: Val,
@@ -2829,14 +2921,208 @@ impl Heap {
         })
     }
 
+    /// `class extends parent`: the object the new prototype inherits from, `null` for
+    /// `extends null`; a `TypeError` when `parent` is not a constructor or its
+    /// `prototype` is neither an object nor `null`.
+    pub(crate) fn class_heritage(&mut self, pool: Pool<'_>, parent: Val) -> Result<Val, RunError> {
+        if parent == Val::NULL {
+            return Ok(Val::NULL);
+        }
+        // V8 shows a function's source; Vela has no source text for functions.
+        let shown = |heap: &mut Self, value: Val| match value.unpack() {
+            V::Symbol(_) => "Symbol()".to_string(),
+            V::Fn(_) | V::Closure(_) => "function".to_string(),
+            V::Object(_) | V::Array(_) => "[object Object]".to_string(),
+            _ => heap.to_units(pool, value).map(|units| String::from_utf16_lossy(&units)).unwrap_or_default(),
+        };
+        let callable = match parent.unpack() {
+            V::Fn(_) | V::Closure(_) => self.constructible(pool, parent),
+            V::Object(_) => self.constructor(parent).is_some(),
+            _ => false,
+        };
+        if !callable {
+            let shown = shown(self, parent);
+            return Err(RunError::Detailed {
+                error: "value is not a constructor",
+                message: format!("Class extends value {shown} is not a constructor or null"),
+            });
+        }
+        let holder = self.as_object(pool, parent)?;
+        let proto = self.get(pool, holder, PROTOTYPE)?.0;
+        match proto.unpack() {
+            V::Null => Ok(proto),
+            V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_) => self.as_object(pool, proto),
+            _ => {
+                let shown = shown(self, proto);
+                Err(RunError::Detailed {
+                    error: "value is not a constructor",
+                    message: format!("Class extends value does not have valid prototype property {shown}"),
+                })
+            }
+        }
+    }
+
+    /// The object holding `target`'s own properties, for a private member: the object
+    /// itself, a function's or an array's property object (made when `create`).
+    fn private_holder(&mut self, pool: Pool<'_>, target: Val, create: bool) -> Result<Option<u32>, RunError> {
+        let target = match target.unpack() {
+            V::Fn(_) | V::Closure(_) => self.as_object(pool, target)?,
+            _ => target,
+        };
+        Ok(match target.unpack() {
+            V::Object(index) => Some(index),
+            V::Array(index) if create => Some(self.array_props(pool, index)?),
+            V::Array(index) => Some(self.array(index)?.props).filter(|&props| props != NO_OBJECT),
+            _ => None,
+        })
+    }
+
+    /// The name of private symbol `name` (`#x`), for error messages.
+    fn private_name(&mut self, pool: Pool<'_>, name: Val) -> String {
+        let description = self.symbol_description(name);
+        self.to_units(pool, description).map(|units| String::from_utf16_lossy(&units)).unwrap_or_default()
+    }
+
+    /// A `TypeError` about a private member.
+    fn private_error(message: String) -> RunError {
+        RunError::Detailed {
+            error: PRIVATE_MEMBER,
+            message,
+        }
+    }
+
+    /// `target`'s own private member `name`: its slot in the holder and its attributes.
+    fn private_own(&mut self, pool: Pool<'_>, target: Val, name: Val) -> Result<Option<(u32, u32, u8)>, RunError> {
+        let atom = self.key(pool, name)?;
+        let Some(holder) = self.private_holder(pool, target, false)? else {
+            return Ok(None);
+        };
+        let rec = self.object(holder)?;
+        Ok(self.shapes.property(rec.shape, atom).map(|(slot, flags)| (holder, slot, flags)))
+    }
+
+    /// `target.#x` (`name` its private symbol): a field's value, a method, or what a
+    /// getter returns; a `TypeError` when `target` does not have it.
+    pub(crate) fn private_get(&mut self, pool: Pool<'_>, target: Val, name: Val) -> Result<Val, RunError> {
+        let Some((holder, slot, flags)) = self.private_own(pool, target, name)? else {
+            let name = self.private_name(pool, name);
+            return Err(Self::private_error(format!(
+                "Cannot read private member {name} from an object whose class did not declare it"
+            )));
+        };
+        let value = self.slots.data[(self.object(holder)?.start + slot) as usize];
+        if flags & shape::ACCESSOR == 0 {
+            return Ok(value);
+        }
+        let has_getter = matches!(value.unpack(), V::Array(pair) if self.elements(pair).first().is_some_and(|&g| g != Val::UNDEFINED));
+        if !has_getter {
+            let name = self.private_name(pool, name);
+            return Err(Self::private_error(format!("'{name}' was defined without a getter")));
+        }
+        self.getter(value, target)
+    }
+
+    /// `target.#x = value`: a field written (frozen or not), a setter called; a
+    /// `TypeError` for a method, an accessor without a setter, or a member `target` lacks.
+    pub(crate) fn private_set(&mut self, pool: Pool<'_>, target: Val, name: Val, value: Val) -> Result<(), RunError> {
+        let Some((holder, slot, flags)) = self.private_own(pool, target, name)? else {
+            let name = self.private_name(pool, name);
+            return Err(Self::private_error(format!(
+                "Cannot write private member {name} to an object whose class did not declare it"
+            )));
+        };
+        let at = (self.object(holder)?.start + slot) as usize;
+        if flags & shape::ACCESSOR != 0 {
+            let pair = self.slots.data[at];
+            let has_setter = matches!(pair.unpack(), V::Array(p) if self.elements(p).get(1).is_some_and(|&s| s != Val::UNDEFINED));
+            if !has_setter {
+                let name = self.private_name(pool, name);
+                return Err(Self::private_error(format!("'{name}' was defined without a setter")));
+            }
+            return self.setter(pair, target, value).map(drop);
+        }
+        if flags & shape::WRITABLE == 0 {
+            let name = self.private_name(pool, name);
+            return Err(Self::private_error(format!("Private method '{name}' is not writable")));
+        }
+        self.slots.data[at] = value;
+        Ok(())
+    }
+
+    /// Adds private member `name` to `target` (a field, writable; a method, not), whether
+    /// or not `target` is extensible; a `TypeError` when it has it already.
+    pub(crate) fn private_add(&mut self, pool: Pool<'_>, target: Val, name: Val, value: Val, method: bool) -> Result<(), RunError> {
+        let holder = self.private_new(pool, target, name)?;
+        let atom = self.key(pool, name)?;
+        let flags = if method { 0 } else { shape::WRITABLE };
+        self.add_private_property(holder, atom, value, flags)
+    }
+
+    /// Adds private accessor `name` (its getter and setter, either `undefined`).
+    pub(crate) fn private_add_accessor(&mut self, pool: Pool<'_>, target: Val, name: Val, getter: Val, setter: Val) -> Result<(), RunError> {
+        let holder = self.private_new(pool, target, name)?;
+        let atom = self.key(pool, name)?;
+        let pair = self.new_array([getter, setter].into_iter())?;
+        self.add_private_property(holder, atom, pair, shape::ACCESSOR)
+    }
+
+    /// The holder a new private member of `target` goes in: a `TypeError` when it has
+    /// that member already, or is not an object.
+    fn private_new(&mut self, pool: Pool<'_>, target: Val, name: Val) -> Result<u32, RunError> {
+        if self.private_own(pool, target, name)?.is_some() {
+            let name = self.private_name(pool, name);
+            return Err(Self::private_error(format!("Cannot initialize {name} twice on the same object")));
+        }
+        match self.private_holder(pool, target, true)? {
+            Some(holder) => Ok(holder),
+            None => Err(Self::private_error("Cannot define a private member on a primitive".into())),
+        }
+    }
+
+    /// Adds a property even to a non-extensible object: private members are not
+    /// properties JavaScript can see, so `preventExtensions` does not stop them.
+    fn add_private_property(&mut self, holder: u32, atom: u32, value: Val, flags: u8) -> Result<(), RunError> {
+        let rec = self.object(holder)?;
+        let extensible = self.shapes.extensible(rec.shape);
+        if !extensible {
+            self.reshape(holder, true, |_, flags| Some(flags))?;
+        }
+        self.add_property(holder, atom, value, flags)?;
+        if !extensible {
+            self.reshape(holder, false, |_, flags| Some(flags))?;
+        }
+        self.caches_stale = true;
+        Ok(())
+    }
+
+    /// `#x in target`: whether `target` has private member `name`; a `TypeError` when
+    /// `target` is not an object.
+    pub(crate) fn private_has(&mut self, pool: Pool<'_>, target: Val, name: Val) -> Result<bool, RunError> {
+        if !matches!(target.unpack(), V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_)) {
+            let name = self.private_name(pool, name);
+            let shown = match target.unpack() {
+                V::Str(_) => format!("\"{}\"", String::from_utf16_lossy(&self.to_units(pool, target)?)),
+                V::Symbol(_) => "Symbol()".to_string(),
+                _ => String::from_utf16_lossy(&self.to_units(pool, target)?),
+            };
+            return Err(Self::private_error(format!("Cannot use 'in' operator to search for '{name}' in {shown}")));
+        }
+        Ok(self.private_own(pool, target, name)?.is_some())
+    }
+
     /// `Object.preventExtensions` (level 1), `seal` (2) or `freeze` (3) on `target`.
     pub(crate) fn restrict(&mut self, pool: Pool<'_>, target: Val, level: u8) -> Result<(), RunError> {
         self.caches_stale = true;
         let target = self.as_object(pool, target)?;
         match target.unpack() {
             V::Object(index) => {
-                // Freezing leaves accessors as they are, but not configurable.
-                self.reshape(index, false, |_, flags| {
+                // Freezing leaves accessors as they are, but not configurable; private
+                // members as they are.
+                let private = self.private_atoms.clone();
+                self.reshape(index, false, |name, flags| {
+                    if private.contains(&name) {
+                        return Some(flags);
+                    }
                     Some(match level {
                         1 => flags,
                         2 => flags & !shape::CONFIGURABLE,
@@ -2879,7 +3165,11 @@ impl Heap {
                     if flags & shape::EXPORT != 0 { flags | shape::WRITABLE } else { flags }
                 };
                 !self.shapes.extensible(rec.shape)
-                    && self.shapes.properties(rec.shape).iter().all(|&(_, flags)| effective(flags) & needs == 0)
+                    && self
+                        .shapes
+                        .properties(rec.shape)
+                        .iter()
+                        .all(|&(name, flags)| self.private_atoms.contains(&name) || effective(flags) & needs == 0)
             }
             V::Array(index) => {
                 let rec = self.array(index)?;
@@ -3113,7 +3403,7 @@ impl Heap {
         // functions at their property object's prototype.
         let mut proto = match value.unpack() {
             V::Object(index) => self.shapes.proto(self.object(index)?.shape),
-            V::Array(_) => match self.intrinsics[ARRAY_PROTO].unpack() {
+            V::Array(index) => match self.array_proto(index)?.unpack() {
                 V::Object(proto) => proto,
                 _ => NO_PROTO,
             },

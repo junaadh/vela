@@ -1004,6 +1004,14 @@ pub(crate) fn jsx_options(dir: &Path) -> swc_ecma_transforms_react::Options {
     }
 }
 
+/// Whether the nearest `tsconfig.json` turns on `experimentalDecorators`: TypeScript's
+/// older decorators, not the standard ones.
+pub(crate) fn legacy_decorators(dir: &Path) -> bool {
+    find_up(dir, "tsconfig.json")
+        .and_then(|path| tsconfig_options(&path, 0).ok())
+        .is_some_and(|options| options.get("experimentalDecorators").and_then(|value| value.as_bool()) == Some(true))
+}
+
 /// `compilerOptions` of a `tsconfig.json`, following `extends`.
 fn tsconfig_options(
     path: &Path,
@@ -1976,7 +1984,10 @@ impl Visit for Checker<'_> {
         }
         self.scopes.pop();
     }
-    fn visit_decorator(&mut self, _: &ast::Decorator) {}
+    // A decorator reads its expression (`@logged` uses `logged`).
+    fn visit_decorator(&mut self, decorator: &ast::Decorator) {
+        decorator.expr.visit_with(self);
+    }
 
     fn visit_block_stmt(&mut self, block: &ast::BlockStmt) {
         self.push();
@@ -2088,6 +2099,28 @@ impl Visit for Checker<'_> {
     }
 
     fn visit_class(&mut self, class: &ast::Class) {
+        // Decorators first, as they evaluate: the class's, then its members'.
+        struct Decorators<'a>(Vec<&'a ast::Expr>);
+        impl<'a> Decorators<'a> {
+            fn of(class: &'a ast::Class) -> Vec<&'a ast::Expr> {
+                let mut found = Decorators(class.decorators.iter().map(|d| &*d.expr).collect());
+                for member in &class.body {
+                    let list: &[ast::Decorator] = match member {
+                        ast::ClassMember::Method(method) => &method.function.decorators,
+                        ast::ClassMember::PrivateMethod(method) => &method.function.decorators,
+                        ast::ClassMember::ClassProp(prop) => &prop.decorators,
+                        ast::ClassMember::PrivateProp(prop) => &prop.decorators,
+                        ast::ClassMember::AutoAccessor(accessor) => &accessor.decorators,
+                        _ => &[],
+                    };
+                    found.0.extend(list.iter().map(|d| &*d.expr));
+                }
+                found.0
+            }
+        }
+        for decorator in Decorators::of(class) {
+            decorator.visit_with(self);
+        }
         if let Some(parent) = &class.super_class {
             parent.visit_with(self);
         }

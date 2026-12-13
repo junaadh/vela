@@ -127,3 +127,13 @@ fn import_of_a_specifier_pattern() {
     // is Node's error for a module that is not there.
     agree("dynamic/pattern.mjs", "hello | bonjour | hallo | bonjour | hallo | true | ERR_MODULE_NOT_FOUND | xx.mjs");
 }
+
+#[test]
+fn class_private_names_static_elements_and_computed_fields() {
+    agree("class_features.mjs", "true false | TypeError Cannot read private member #x from an object whose class did not declare it | TypeError | 10,5,#double,function 7 | TypeError Private method '#m' is not writable | TypeError '#g' was defined without a setter | TypeError '#s' was defined without a getter | 12  12 4 | 2 true 0 {} 0 | t | TypeError Cannot initialize #tag twice on the same object | outer1 | 3 9 | 1 2 2 20 | k1,k2,k3,k4,s2,blk,s4,made,i1 | A5 A BA | a b c1 [sy] #p d e | 1 k0 | true Named undefined");
+}
+
+#[test]
+fn classes_extend_functions_built_ins_and_null() {
+    agree("class_extends.mjs", "hi3 true | b | 2 true true true | 2 1 true | TypeError Class extends value 3 is not a constructor or null | TypeError Class extends value does not have valid prototype property 3 | true 12 2 true false 3 [1,2,3] true 0,1,2 | false true | 20 1 | null object true");
+}

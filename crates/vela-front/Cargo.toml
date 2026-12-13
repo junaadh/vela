@@ -17,8 +17,13 @@ serde_json = "1"
 # Regular expression literals are checked as they parse, as JavaScript's early errors are.
 regress = { version = "0.12", default-features = false, features = ["backend-pikevm", "std", "utf16", "prohibit-unsafe"] }
 swc_ecma_lints = { version = "39", features = ["non_critical_lints"] }
-swc_ecma_transforms_base = "52"
+# `inline-helpers`: what lowering needs (decorators' `_apply_decs_2311`) is written into
+# the module, not imported from `@swc/helpers`.
+swc_ecma_transforms_base = { version = "52", features = ["inline-helpers"] }
 swc_ecma_transforms_typescript = "58"
+# Decorators, which Vela runs though Node does not: TypeScript 5's (the 2023-11
+# proposal), or `experimentalDecorators`'.
+swc_ecma_transforms_proposal = "52"
 # JSX and TSX, which Vela runs though Node does not.
 swc_ecma_transforms_react = "58"
 swc_ecma_parser = { version = "48.1", default-features = false, features = ["typescript", "stacker"] }
