@@ -31,6 +31,7 @@
     "modules.ts",
     "regexp.ts",
     "date.ts",
+    "json.ts",
     "timers.ts",
     "intrinsics.ts"
   ]

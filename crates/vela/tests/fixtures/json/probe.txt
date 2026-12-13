@@ -1,0 +1,68 @@
+prims 1 0 null null "a\"b\\c\n\t\u0001 " true null   
+lone "\ud800 \udc00 😀"
+object {"1":"one","2":"two","b":1,"a":[1,"x",null,null,null],"d":{"e":{}}}
+indent {
+  "a": [
+    1,
+    {
+      "b": 2
+    }
+  ],
+  "c": [],
+  "d": {}
+}
+indent-str [
+--1,
+--[
+----2
+--]
+]
+indent-big {
+          "a": 1
+}
+indent-long {
+0123456789"a": 1
+}
+replacer-fn {"a":10,"b":"x","c":{"d":20}}
+replacer-this @ a@a b@b
+replacer-arr {"a":1,"c":{"a":3},"1":"n"}
+toJSON {"x":"key=x","d":"1970-01-01T00:00:00.000Z"}
+toJSON-arr ["0"]
+cycle ! TypeError
+bigint ! TypeError
+bigint-toJSON {"n":"12"}
+nested-undef [null,null,null]
+top-undef undefined
+sparse [1,null,3]
+getters {"a":5}
+nonenum {"a":1}
+symkey {"a":2}
+parse-basic {"a":[1,2500,0,"xA\n",true,false,null],"b":{}} true
+parse-order 1,2,b,a 5
+parse-proto __proto__,true,
+parse-err1 ! SyntaxError
+parse-err2 ! SyntaxError
+parse-err3 ! SyntaxError
+parse-err4 ! SyntaxError
+parse-err5 ! SyntaxError
+parse-err6 ! SyntaxError
+parse-err7 ! SyntaxError
+parse-err8 ! SyntaxError
+parse-err9 ! SyntaxError
+parse-num Infinity,0,0.1,1.2345678901234568e+29
+parse-coerce 1,,true,7
+parse-lone 55296
+reviver {"a":101,"b":[102,null],"c":{"d":104}}
+reviver-order b,a,0,c,root
+reviver-ctx a:{"source":"1.0"} 0:{"source":"2"} 1:{"source":"\"x\""} b:{} c:{"source":"null"} :{}
+reviver-modified a:{"source":"1"} b:{} :{}
+reviver-delete [1,null,3]
+raw {"big":12345678901234567890} true false true true null
+raw-bad1 ! SyntaxError
+raw-bad2 ! SyntaxError
+raw-bad3 ! SyntaxError
+meta [object JSON] object 0 2 3 parse parse,stringify,rawJSON,isRawJSON
+roundtrip true
+date "2026-01-02T00:00:00.000Z" {"d":null}
+map {}{}
+typed {"0":1,"1":2}

@@ -25,6 +25,7 @@ mod collections;
 pub(crate) mod hosted;
 mod promise;
 pub(crate) mod date;
+pub(crate) mod json;
 pub(crate) mod regexp;
 mod timers;
 
@@ -2106,7 +2107,16 @@ impl Heap {
                 }
             }
             V::Array(index) => {
-                if let Some(i) = array_index(key) {
+                // An index as a number or as its canonical name (`delete a["1"]`).
+                let element = match array_index(key) {
+                    Some(i) => Some(i),
+                    None if matches!(key.unpack(), V::Str(_)) => {
+                        let atom = self.key(pool, key)?;
+                        index_name(self.atoms.name(pool, atom))
+                    }
+                    None => None,
+                };
+                if let Some(i) = element {
                     let rec = self.array(index)?;
                     if i < rec.len && rec.flags & (SEALED | FROZEN) != 0 {
                         return Err(undeletable());

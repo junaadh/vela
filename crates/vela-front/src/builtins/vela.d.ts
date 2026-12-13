@@ -90,6 +90,8 @@ declare function __vela_native(name: "promiseResolveFast", promise: unknown, res
 declare function __vela_native(name: "promiseResolveWith", value: unknown): unknown;
 declare function __vela_native(name: "enqueueThenable", promise: unknown, thenable: unknown, then: unknown): void;
 declare function __vela_native(name: "enqueueCallback", callback: unknown): void;
+declare function __vela_native(name: "jsonParse", text: string, sources: boolean): unknown[] | string;
+declare function __vela_native(name: "jsonQuote", text: string): string;
 declare function __vela_native(name: "dateNow"): number;
 declare function __vela_native(name: "dateOffset", time: number, local: boolean): number;
 declare function __vela_native(name: "dateZoneName", time: number): string;

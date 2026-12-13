@@ -343,6 +343,8 @@ struct Unit {
     commonjs: Option<commonjs::CommonJs>,
     /// Specifiers only `require` asks for: loaded, but not evaluated before this module.
     lazy: HashSet<String>,
+    /// Specifiers imported `with { type: "json" }`.
+    json: HashSet<String>,
     /// Its file, for `__filename` and `__dirname`.
     path: Option<PathBuf>,
     /// The host module it is the source of (see `LoaderConfig::host_sources`): an
@@ -740,6 +742,7 @@ const PRELUDE_SOURCE: &str = concat!(
     include_str!("builtins/modules.ts"),
     include_str!("builtins/regexp.ts"),
     include_str!("builtins/date.ts"),
+    include_str!("builtins/json.ts"),
     include_str!("builtins/timers.ts"),
     include_str!("builtins/intrinsics.ts"),
 );
@@ -1005,11 +1008,29 @@ impl Compiler {
     fn load_found(&mut self, index: usize, specifier: &str, span: Span, path: &Path) -> Result<Dependency> {
         let unit = &self.units[index];
         let lazy = unit.lazy.contains(specifier);
+        let wants_json = unit.json.contains(specifier);
         match path.extension().and_then(|extension| extension.to_str()) {
+            // The module `require` makes of it too, so both see one object; a file that
+            // is not JSON is an error before anything runs, as in Node.
+            Some("json") if wants_json => {
+                let content = std::fs::read_to_string(path).unwrap_or_default();
+                if let Some(why) = modules::json_error(content.strip_prefix('\u{feff}').unwrap_or(&content)) {
+                    return Err(Box::new(CompileError {
+                        source: path.display().to_string(),
+                        message: format!("SyntaxError: {why}"),
+                        ..Default::default()
+                    }));
+                }
+                Ok(Dependency::Module(self.load(path)?))
+            }
             // Node imports JSON only with `with { type: "json" }`.
             Some("json") if !lazy => Err(unit.source.error(
                 Some(span),
-                format!("'{specifier}' is JSON: importing it needs `with {{ type: \"json\" }}`, which Vela does not support yet (`require` loads it)"),
+                format!("'{specifier}' is JSON: importing it needs `with {{ type: \"json\" }}` [ERR_IMPORT_ATTRIBUTE_MISSING]"),
+            )),
+            _ if wants_json => Err(unit.source.error(
+                Some(span),
+                format!("'{specifier}' is not JSON, but its import says `type: \"json\"` [ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE]"),
             )),
             Some("node") if lazy => Ok(Dependency::Failed {
                 code: "ERR_DLOPEN_FAILED",
@@ -1078,15 +1099,15 @@ impl Compiler {
                 }
                 ast::ModuleItem::Stmt(statement) => statements.push(statement),
                 ast::ModuleItem::ModuleDecl(ast::ModuleDecl::Import(import)) => {
-                    if import.with.is_some() {
-                        return Err(source.error(Some(import.span), "import attributes are unsupported"));
-                    }
                     if import.type_only {
                         continue;
                     }
                     let specifier = import.src.value.as_str().ok_or_else(|| {
                         source.error(Some(import.src.span), "module name must be valid UTF-8")
                     })?;
+                    if modules::json_attribute(&source, import.with.as_deref())? {
+                        unit.json.insert(specifier.to_string());
+                    }
                     request(&mut unit, specifier, import.span);
                     for specifier_item in &import.specifiers {
                         let (local, kind, span) = match specifier_item {
@@ -1130,6 +1151,9 @@ impl Compiler {
                             let specifier = src.value.as_str().ok_or_else(|| {
                                 source.error(Some(src.span), "module name must be valid UTF-8")
                             })?;
+                            if modules::json_attribute(&source, export.with.as_deref())? {
+                                unit.json.insert(specifier.to_string());
+                            }
                             request(&mut unit, specifier, export.span);
                             Some(specifier.to_string())
                         }
@@ -1174,6 +1198,9 @@ impl Compiler {
                     let specifier = export.src.value.as_str().ok_or_else(|| {
                         source.error(Some(export.src.span), "module name must be valid UTF-8")
                     })?;
+                    if modules::json_attribute(&source, export.with.as_deref())? {
+                        unit.json.insert(specifier.to_string());
+                    }
                     request(&mut unit, specifier, export.span);
                     unit.stars.push(specifier.to_string());
                 }
@@ -1304,7 +1331,8 @@ impl Compiler {
             self.next_global += 1;
         }
         unit.exports.insert(modules::DEFAULT.into(), (Export::Local("%cjs_default".into()), DUMMY_SP));
-        if self.target.module_exports_export() {
+        // A JSON module's namespace has `default` alone.
+        if self.target.module_exports_export() && !source.json {
             unit.exports.insert(MODULE_EXPORTS.into(), (Export::Local("%cjs_default".into()), DUMMY_SP));
         }
         for (specifier, span) in &info.requires {

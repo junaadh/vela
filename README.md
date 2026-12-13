@@ -320,11 +320,11 @@ Vela supports a growing subset of JavaScript and TypeScript. The π example cove
 | Functions | Declarations, arrows, closures, recursion, default and rest parameters, spread arguments, `this`, `arguments`, generators, and async functions and generators. |
 | Control flow | `if`, loops, `for...of`, `for await`, `for...in`, `switch`, labels, `break`, `continue`, and `try`/`catch`/`finally` with thrown values and catchable runtime errors. |
 | Objects and classes | Computed properties, getters and setters, spread, prototype lookup, class fields, inheritance, `super`, static members, `new`, and `instanceof`. |
-| Standard library | Common array and string methods, `Object` utilities, `Math`, numeric conversions, error classes, `Symbol`, `RegExp` (every flag, named groups, lookbehind), `Date` (local time from the system's zone database), `Map`, `Set`, `WeakMap`, `Promise`, timers, `BigInt`, `ArrayBuffer`, typed arrays, and `DataView`. |
+| Standard library | Common array and string methods, `Object` utilities, `Math`, numeric conversions, error classes, `Symbol`, `RegExp` (every flag, named groups, lookbehind), `Date` (local time from the system's zone database), `JSON`, `Map`, `Set`, `WeakMap`, `Promise`, timers, `BigInt`, `ArrayBuffer`, typed arrays, and `DataView`. |
 | TypeScript | Primitive type evidence with guarded fallback, interfaces and type aliases erased at compile time, destructuring, enums, namespaces, and parameter properties. |
-| Modules and hosting | ES modules with top-level `await`, CommonJS, packages from `node_modules`, host modules with functions, async functions and classes, generated host declarations, typed-array and BigInt interop, and values returned to Rust. |
+| Modules and hosting | ES modules with top-level `await` and JSON imports, CommonJS, packages from `node_modules`, host modules with functions, async functions and classes, generated host declarations, typed-array and BigInt interop, and values returned to Rust. |
 
-Current gaps include `JSON`, `Intl`, JSON imports and JSX. Some supported features differ from JavaScript in edge cases. See [docs/language.md](docs/language.md) for the feature-by-feature status before relying on a particular behavior.
+Current gaps include `Intl`, `import()`, `import.meta` and JSX. Some supported features differ from JavaScript in edge cases. See [docs/language.md](docs/language.md) for the feature-by-feature status before relying on a particular behavior.
 
 The VM provides configurable limits for steps, call depth, and live heap size. Its execution heap is garbage collected; each top-level call starts with fresh module state. Host values are copied across the boundary, so retained JavaScript object identity is not available through the public API.
 

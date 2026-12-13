@@ -133,6 +133,8 @@ natives! {
     DATE_OFFSET = "dateOffset",
     DATE_ZONE_NAME = "dateZoneName",
     DATE_PARSE = "dateParse",
+    JSON_PARSE = "jsonParse",
+    JSON_QUOTE = "jsonQuote",
     // Promises
     IS_CONSTRUCTOR = "isConstructor",
     GETTER_OF = "getterOf",
@@ -502,6 +504,8 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
         id::DATE_OFFSET => heap.date_offset(arg(0), arg(1)),
         id::DATE_ZONE_NAME => heap.date_zone_name(pool, arg(0)),
         id::DATE_PARSE => heap.date_parse(pool, arg(0)),
+        id::JSON_PARSE => heap.json_parse(pool, arg(0), arg(1)),
+        id::JSON_QUOTE => heap.json_quote(pool, arg(0)),
         id::TASK_END => {
             heap.end_task(arg(0));
             Ok(Val::UNDEFINED)

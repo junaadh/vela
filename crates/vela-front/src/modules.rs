@@ -892,16 +892,57 @@ pub(crate) fn commonjs_typescript(body: &mut [ast::ModuleItem]) -> Result<(), (S
 /// A `.json` file as a CommonJS module: `module.exports = (value);`, or when it is not
 /// JSON, a module that throws the `SyntaxError` Node's `JSON.parse` would (`file: why`).
 pub(crate) fn json_module(text: &str, file: &str) -> String {
+    json_source(text, file, "module.exports = ")
+}
+
+/// `binding` followed by the file's value, read by `JSON.parse` (so `"__proto__"` is
+/// a key like any other, as it is not in an object literal), or the `SyntaxError` the
+/// file is.
+fn json_source(text: &str, file: &str, binding: &str) -> String {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     match json_error(text) {
-        None => format!("module.exports = (\n{text}\n);"),
+        None => format!("{binding}JSON.parse({});", quote(text)),
         Some(why) => format!("throw new SyntaxError({});", quote(&format!("{file}: {why}"))),
     }
 }
 
+/// Whether import attributes `with` say `type: "json"`: the only attribute Node knows,
+/// and the only type it takes besides none.
+pub(crate) fn json_attribute(source: &crate::Source, with: Option<&ast::ObjectLit>) -> crate::Result<bool> {
+    let Some(with) = with else {
+        return Ok(false);
+    };
+    let mut json = false;
+    for prop in &with.props {
+        let ast::PropOrSpread::Prop(prop) = prop else {
+            return Err(source.error(Some(with.span), "import attributes must be plain keys and strings"));
+        };
+        let ast::Prop::KeyValue(pair) = &**prop else {
+            return Err(source.error(Some(with.span), "import attributes must be plain keys and strings"));
+        };
+        let key = match &pair.key {
+            ast::PropName::Ident(name) => name.sym.to_string(),
+            ast::PropName::Str(name) => name.value.to_string_lossy().into_owned(),
+            _ => return Err(source.error(Some(with.span), "import attributes must be plain keys and strings")),
+        };
+        let ast::Expr::Lit(ast::Lit::Str(value)) = &*pair.value else {
+            return Err(source.error(Some(with.span), "import attributes must be plain keys and strings"));
+        };
+        let value = value.value.to_string_lossy().into_owned();
+        if key != "type" || value != "json" {
+            return Err(source.error(
+                Some(with.span),
+                format!("Import attribute \"{key}\" with value \"{value}\" is not supported [ERR_IMPORT_ATTRIBUTE_UNSUPPORTED]"),
+            ));
+        }
+        json = true;
+    }
+    Ok(json)
+}
+
 /// Why `text` is not JSON (RFC 8259, as `JSON.parse` reads it), in V8's words, if
 /// it is not.
-fn json_error(text: &str) -> Option<String> {
+pub(crate) fn json_error(text: &str) -> Option<String> {
     enum Problem {
         End,
         Token,
