@@ -80,7 +80,7 @@ fn runtime_errors_show_the_code_and_the_stack() {
   |
   = stack: at area (case.ts:3:10)
            at main (case.ts:6:10)
-           at <module> (case.ts:8:1)"#,
+           at case.ts:8:1"#,
     );
 }
 
@@ -97,7 +97,7 @@ fn uncaught_errors_show_their_class_and_message() {
   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ thrown here
   |
   = stack: at check (case.ts:2:14)
-           at <module> (case.ts:5:1)"#,
+           at case.ts:5:1"#,
     );
 }
 
@@ -111,7 +111,7 @@ fn uncaught_values_show_where_they_were_thrown() {
 1 | throw "boom";
   | ^^^^^^^^^^^^^ thrown here
   |
-  = stack: at <module> (case.ts:1:1)"#,
+  = stack: at case.ts:1:1"#,
     );
 }
 
@@ -126,7 +126,7 @@ fn limits_show_where_the_script_was() {
   |   ^^^^^^^^^^^
   |
   = stack: at loop (case.ts:2:3)
-           at <module> (case.ts:4:1)
+           at case.ts:4:1
   = help: the script ran past its step budget (`Limits::steps`): a loop that never ends?"#,
     );
 }
@@ -165,9 +165,9 @@ fn errors_carry_their_stack() {
         r#"TypeError: bad
     at make (case.ts:2:10)
     at run (case.ts:5:13)
-    at <module> (case.ts:13:1)|TypeError: cannot read properties of null (reading 'x')
+    at case.ts:13:1|TypeError: cannot read properties of null (reading 'x')
     at run (case.ts:7:5)
-    at <module> (case.ts:13:1)"#,
+    at case.ts:13:1"#,
     );
 }
 

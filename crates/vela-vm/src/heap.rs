@@ -1698,7 +1698,7 @@ impl Heap {
         let object = |v: Val| matches!(v.unpack(), V::Object(_));
         let applies = if equality {
             let primitive = |v: Val| {
-                matches!(v.unpack(), V::Num(_) | V::Str(_) | V::Bool(_))
+                matches!(v.unpack(), V::Num(_) | V::Str(_) | V::Bool(_) | V::Symbol(_))
             };
             (object(a) && primitive(b)) || (object(b) && primitive(a))
         } else {

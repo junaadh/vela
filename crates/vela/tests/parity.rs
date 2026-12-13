@@ -98,3 +98,15 @@ fn a_module_run_on_demand_runs_its_imports_first() {
 fn a_top_level_await_waits_for_an_immediate() {
     agree("dynamic/immediate.mjs", "after an immediate");
 }
+
+#[test]
+fn symbols_convert_through_symbol_prototype_to_primitive() {
+    agree("symbol_primitive.mjs", "false,false,true,[Symbol.toPrimitive],1 | Symbol | [object Symbol] | true,true,false,false,false | TypeError | Symbol.prototype [ @@toPrimitive ] requires that 'this' be a Symbol | true");
+}
+
+#[test]
+fn module_stack_frames_read_as_node_writes_them() {
+    // An ES module's frames carry its URL and its top level shows no name; a CommonJS
+    // module's code is `Object.<anonymous>` at its path, without Vela's wrappers.
+    agree("stack/main.mjs", "    at f (URL:4:23) ;     at URL:6:9 |     at f (URL:4:23) ;     at arrow (URL:5:21) ;     at URL:6:25 |     at URL:6:45 |     at g (FILE:1:23) ;     at Object.<anonymous> (FILE:3:25) |     at Object.<anonymous> (FILE:3:50)");
+}

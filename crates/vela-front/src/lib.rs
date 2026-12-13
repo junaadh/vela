@@ -498,6 +498,17 @@ fn rename_internal(statements: &mut [ast::Stmt]) {
     }
 }
 
+/// Whether IR function `name` (of a CommonJS module) is one of the functions Vela wraps it in
+/// (its `@init`, `%cjs_load`, ...), which Node's traces do not show. Its body,
+/// `%cjs_body`, is the module's code.
+fn commonjs_wrapper(name: &str) -> bool {
+    let mut parts = name.split(':');
+    let (Some(_module), Some(function), None) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    function == "@init" || (function.starts_with("%cjs_") && function != "%cjs_body")
+}
+
 /// Names `%host_value` (from `$$vela_host_value`) `global`.
 fn rename_host_value(statements: &mut [ast::Stmt], global: &str) {
     use swc_ecma_visit::{VisitMut, VisitMutWith};
@@ -2272,9 +2283,15 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             generator: function.is_generator,
             is_async: function.is_async,
         };
+        // A CommonJS module's code, as Node's traces call it.
+        let display = if declaration.ident.sym == "%cjs_body" {
+            "Object.<anonymous>".to_string()
+        } else {
+            declaration.ident.sym.to_string()
+        };
         self.module.functions.extend(compile_function(
             name,
-            declaration.ident.sym.to_string(),
+            display,
             meta,
             context,
             None,
@@ -3157,10 +3174,15 @@ impl<'a> Builder<'a> {
     /// The generic copy's function, with the typed copy's blocks placed first as the entry.
     fn into_functions(mut self, mut fast: Vec<Block>, type_slots: Vec<TypeSlot>) -> Vec<Function> {
         fast.append(&mut self.blocks);
-        let file = if self.context.prelude {
+        let source = self.context.source;
+        let file = if self.context.prelude || source.name.starts_with("vela:") || (source.commonjs && commonjs_wrapper(&self.name)) {
+            // No frame: the library's code and the wrappers Vela puts around CommonJS.
             String::new()
+        } else if !source.commonjs && Path::new(&source.name).is_absolute() {
+            // Node names an ES module's frames by its URL, a CommonJS module's by its path.
+            modules::file_url(&source.name)
         } else {
-            self.context.source.name.clone()
+            source.name.clone()
         };
         self.children.push(Function {
             name: self.name,

@@ -1538,6 +1538,8 @@ handlers! {
             (V::Bool(x), V::Bool(y)) => x == y,
             // `null` and `undefined` equal each other and nothing else.
             (p, q) if nullish(p) || nullish(q) => nullish(p) && nullish(q),
+            // An object and a symbol: the object converts first (`Object(s) == s`).
+            (V::Object(_), V::Symbol(_)) | (V::Symbol(_), V::Object(_)) => slow!(op_compare_slow),
             // Two objects (or arrays, functions, symbols): the same one.
             (V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_) | V::Symbol(_), V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_) | V::Symbol(_)) => x == y,
             _ => slow!(op_compare_slow),

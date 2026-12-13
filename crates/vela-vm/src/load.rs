@@ -399,7 +399,8 @@ impl StackFrame {
         }
         let anonymous = match self.function.strip_prefix("async ") {
             Some(rest) => (rest == "<anonymous>").then_some("async "),
-            None => (self.function == "<anonymous>").then_some(""),
+            // A module's top level shows only where it is, as Node writes it.
+            None => (self.function == "<anonymous>" || self.function == "<module>").then_some(""),
         };
         match anonymous {
             Some(prefix) => format!("{prefix}{file}:{}:{}", self.line, self.column),

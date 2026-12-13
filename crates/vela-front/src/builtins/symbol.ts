@@ -82,3 +82,19 @@ __vela_native("defineProperty", Symbol, "search", newSymbol("Symbol.search"), 0)
 __vela_native("defineProperty", Symbol, "split", newSymbol("Symbol.split"), 0);
 // The VM tags module namespace objects with it.
 __vela_native("setIntrinsic", 13, Symbol.toStringTag);
+
+// Symbol.prototype[Symbol.toPrimitive](hint): the symbol, whatever the hint. A wrapper
+// (`Object(symbol)`) converts to the symbol it holds through it.
+const symbolToPrimitive = function (this: unknown, hint: unknown): symbol {
+  if (typeof this === "symbol") {
+    return this;
+  }
+  const boxed = primitiveOf(this);
+  if (typeof boxed !== "symbol") {
+    throw new TypeError("Symbol.prototype [ @@toPrimitive ] requires that 'this' be a Symbol");
+  }
+  return boxed;
+};
+__vela_native("defineProperty", symbolToPrimitive, "name", "[Symbol.toPrimitive]", 4);
+__vela_native("defineProperty", Symbol.prototype, Symbol.toPrimitive, symbolToPrimitive, 4);
+__vela_native("defineProperty", Symbol.prototype, Symbol.toStringTag, "Symbol", 4);

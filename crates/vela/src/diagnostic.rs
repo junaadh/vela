@@ -133,7 +133,7 @@ fn run_error(
         title = title.id(kind.as_str());
     }
     let frames = error.frames();
-    let text = frames.first().and_then(|frame| Some((frame, source(&frame.file)?)));
+    let text = frames.first().and_then(|frame| Some((frame, source(&path_of(&frame.file))?)));
     let mut group = match &text {
         Some((frame, text)) if frame.line != 0 => {
             let span = span_of(text, frame);
@@ -213,7 +213,40 @@ fn span_of(text: &str, frame: &StackFrame) -> std::ops::Range<usize> {
 }
 
 /// `path` relative to the working directory when it is under it.
+/// The path a frame's file names: an ES module's is its `file://` URL, as in Node.
+fn path_of(file: &str) -> String {
+    let Some(rest) = file.strip_prefix("file://") else {
+        return file.to_string();
+    };
+    let bytes = rest.as_bytes();
+    let mut path = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        let escaped = (bytes[at] == b'%')
+            .then(|| bytes.get(at + 1..at + 3))
+            .flatten()
+            .and_then(|hex| u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok());
+        match escaped {
+            Some(byte) => {
+                path.push(byte);
+                at += 3;
+            }
+            None => {
+                path.push(bytes[at]);
+                at += 1;
+            }
+        }
+    }
+    let path = String::from_utf8_lossy(&path).into_owned();
+    // `file:///C:/x` is `C:/x`.
+    match path.as_bytes() {
+        [b'/', drive, b':', ..] if drive.is_ascii_alphabetic() => path[1..].to_string(),
+        _ => path,
+    }
+}
+
 pub(crate) fn shown(path: &str) -> String {
+    let path = &path_of(path);
     std::env::current_dir()
         .ok()
         .and_then(|dir| Path::new(path).strip_prefix(dir).ok().map(|p| p.display().to_string()))
