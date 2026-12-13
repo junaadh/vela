@@ -1,8 +1,8 @@
 // Last: the calls without `new` and the classes the VM itself needs (`__vela_intrinsics`).
 // Part of the prelude: see `builtins` in vela-front/src/lib.rs for the order.
 
-// `String(x)`, `Number(x)`, `Boolean(x)` and `Array(n)` run their constructors.
-for (const Callable of [Boolean, Number, String, Array]) {
+// `Object(x)`, `String(x)`, `Number(x)`, `Boolean(x)` and `Array(n)` run their constructors.
+for (const Callable of [Object, Boolean, Number, String, Array]) {
   __vela_native("classCall", Callable, 1);
 }
 

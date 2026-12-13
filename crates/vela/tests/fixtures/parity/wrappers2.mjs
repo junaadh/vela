@@ -1,0 +1,16 @@
+const r = [];
+const t = (f) => { try { r.push(String(f())); } catch (e) { r.push(e.constructor.name); } };
+t(() => new Number(1) == 1);
+t(() => new Number(1) === 1);
+t(() => JSON.stringify([new Number(3), new String("x"), new Boolean(false), Object(2)]));
+t(() => Object.prototype.toString.call(new Number(1)) + Object.prototype.toString.call(new String("")) + Object.prototype.toString.call(Object(Symbol())));
+t(() => (5).toFixed(2) + (255).toString(16) + true.toString());
+t(() => Number.prototype.valueOf.call("x"));
+t(() => JSON.stringify(Object()) + JSON.stringify(new Object()) + JSON.stringify(Object(null)));
+t(() => Object.keys(new String("ab")).join());
+t(() => new String("ab") + new String("cd"));
+t(() => `${new Number(7)}`);
+t(() => !!new Boolean(false));
+t(() => new Number(5) * 2);
+t(() => Object(1n) + 1n);
+r.join(" ");

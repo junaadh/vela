@@ -136,6 +136,66 @@ const closeIterator = (iterator: unknown): void => {
   }
 };
 
+// An array pattern with defaults over an iterator (see `expand_stepwise` in
+// vela-front/src/desugar.rs): the iterator and whether it is done, stepped once per
+// element as the element binds.
+interface PatternRecord {
+  iterator: Properties;
+  done: boolean;
+}
+
+const patternIterator = (value: unknown): PatternRecord => ({ iterator: getIterator(value) as unknown as Properties, done: false });
+
+// The next value, or undefined once the iterator is done.
+const patternStep = (record: PatternRecord): unknown => {
+  if (record.done) {
+    return undefined;
+  }
+  const result = __vela_call(record.iterator.next, record.iterator) as Properties;
+  if (result === null || (typeof result !== "object" && typeof result !== "function")) {
+    record.done = true;
+    throw new TypeError("Iterator result " + stringOf(result) + " is not an object");
+  }
+  if (result.done) {
+    record.done = true;
+    return undefined;
+  }
+  return result.value;
+};
+
+// A rest element: everything left.
+const patternRest = (record: PatternRecord): unknown[] => {
+  const out: unknown[] = [];
+  while (!record.done) {
+    const value = patternStep(record);
+    if (!record.done) {
+      out.push(value);
+    }
+  }
+  return out;
+};
+
+// After the last element: the iterator closes unless it is done.
+const patternClose = (record: PatternRecord): void => {
+  if (!record.done) {
+    record.done = true;
+    closeIterator(record.iterator);
+  }
+};
+
+// IteratorClose after a throw: `return()` if there is one, and whatever it does (throws,
+// returns a non-object) ignored, so the first throw is the one that goes on.
+const closeIteratorThrowing = (iterator: unknown): void => {
+  try {
+    const close = (iterator as Properties).return;
+    if (close !== undefined && close !== null) {
+      __vela_call(close, iterator);
+    }
+  } catch (ignored) {
+    // The loop's own throw wins.
+  }
+};
+
 // What `value`'s iterator gives, in an array: everything for spread and an array pattern
 // with a rest element, else the first `count` (an array pattern's length), the iterator
 // then closed through its `return` if it is not done.

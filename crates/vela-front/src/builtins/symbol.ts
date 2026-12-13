@@ -45,15 +45,27 @@ class Symbol {
     return description !== undefined && table[description] === symbol ? description : undefined;
   }
   get description(): string | undefined {
-    return __vela_native("symbolDescription", this);
+    return __vela_native("symbolDescription", thisSymbolValue(this, "description"));
   }
   toString(): string {
-    const description: string | undefined = __vela_native("symbolDescription", this);
+    const description: string | undefined = __vela_native("symbolDescription", thisSymbolValue(this, "toString"));
     return "Symbol(" + (description === undefined ? "" : description) + ")";
   }
-  valueOf(): this {
-    return this;
+  valueOf(): symbol {
+    return thisSymbolValue(this, "valueOf");
   }
+}
+
+// thisSymbolValue: a symbol, or the one a wrapper (`Object(symbol)`) holds.
+function thisSymbolValue(value: unknown, method: string): symbol {
+  if (typeof value === "symbol") {
+    return value;
+  }
+  const boxed = primitiveOf(value);
+  if (typeof boxed !== "symbol") {
+    throw new TypeError("Symbol.prototype." + method + " requires that 'this' be a Symbol");
+  }
+  return boxed;
 }
 __vela_native("classCall", Symbol, 1);
 __vela_native("setIntrinsic", 11, Symbol.prototype);

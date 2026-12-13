@@ -1163,6 +1163,35 @@ pub(crate) fn own_proto_keys(body: &mut Vec<ast::ModuleItem>) {
     body.visit_mut_with(&mut Keys);
 }
 
+/// Whether `module` (marked by swc's resolver, types lowered away) reads or writes a name
+/// nothing declares and `known` does not have: one only the global object could hold.
+pub(crate) fn has_free_names(
+    module: &ast::Module,
+    unresolved: swc_common::Mark,
+    known: &std::collections::HashSet<String>,
+) -> bool {
+    use swc_ecma_visit::{Visit, VisitWith};
+    struct Free<'a> {
+        unresolved: SyntaxContext,
+        known: &'a std::collections::HashSet<String>,
+        found: bool,
+    }
+    impl Visit for Free<'_> {
+        fn visit_ident(&mut self, ident: &ast::Ident) {
+            if ident.ctxt == self.unresolved && ident.sym != "undefined" && !self.known.contains(ident.sym.as_str()) {
+                self.found = true;
+            }
+        }
+    }
+    let mut free = Free {
+        unresolved: SyntaxContext::empty().apply_mark(unresolved),
+        known,
+        found: false,
+    };
+    module.visit_with(&mut free);
+    free.found
+}
+
 #[cfg(test)]
 mod json_tests {
     use super::json_error;
@@ -1195,3 +1224,4 @@ mod json_tests {
         assert_eq!(json_error("{\"s\": \"\\ud800\", \"__proto__\": [1e400, -0, {}]}"), None);
     }
 }
+

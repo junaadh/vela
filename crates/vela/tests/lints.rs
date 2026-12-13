@@ -229,7 +229,7 @@ fn warnings_render_like_rustc() {
         .expect("undeclared-name");
     assert_eq!(
         vela::diagnostic::render_lint(undeclared, vela::diagnostic::Style::default()),
-        r#"warning[undeclared-name]: `totl` is not declared: a ReferenceError when this runs
+        r#"warning[undeclared-name]: `totl` is not declared: a ReferenceError when this runs, unless `globalThis` has it by then
  --> case.ts:2:6
   |
 2 | "" + totl;

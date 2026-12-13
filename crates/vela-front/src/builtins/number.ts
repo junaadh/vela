@@ -14,13 +14,18 @@ class Number {
   declare static readonly parseInt: (string: string, radix?: number) => number;
   declare static readonly parseFloat: (string: string) => number;
   // `Number()` is 0, `Number(undefined)` is NaN.
+  // `new Number(x)` is a wrapper holding that number.
   constructor(...values: unknown[]) {
-    if (values.length === 0) {
-      return 0;
+    let value = 0;
+    if (values.length > 0) {
+      // A BigInt converts here, though nowhere implicitly.
+      const primitive = toPrimitive(values[0], false);
+      value = typeof primitive === "bigint" ? __vela_native("bigintToNumber", primitive) : __vela_native("toNumber", primitive);
     }
-    // A BigInt converts here, though nowhere implicitly.
-    const primitive = toPrimitive(values[0], false);
-    return typeof primitive === "bigint" ? __vela_native("bigintToNumber", primitive) : __vela_native("toNumber", primitive);
+    if (this === undefined) {
+      return value;
+    }
+    hide(this, primitiveSlot, value);
   }
   static isNaN(value: unknown): boolean {
     return typeof value === "number" && value !== value;
@@ -35,14 +40,26 @@ class Number {
     return Number.isInteger(value) && __vela_native("abs", value) <= 9007199254740991;
   }
   toFixed(fractionDigits?: number): string {
-    return __vela_native("toFixed", this, fractionDigits === undefined ? 0 : fractionDigits);
+    return __vela_native("toFixed", thisNumberValue(this, "toFixed"), fractionDigits === undefined ? 0 : fractionDigits);
   }
   toString(radix?: number): string {
-    return __vela_native("numberToString", this, radix);
+    return __vela_native("numberToString", thisNumberValue(this, "toString"), radix);
   }
-  valueOf(): this {
-    return this;
+  valueOf(): number {
+    return thisNumberValue(this, "valueOf");
   }
+}
+
+// thisNumberValue: a number, or the one a `Number` wrapper holds.
+function thisNumberValue(value: unknown, method: string): number {
+  if (typeof value === "number") {
+    return value;
+  }
+  const boxed = primitiveOf(value);
+  if (typeof boxed !== "number") {
+    throw new TypeError("Number.prototype." + method + " requires that 'this' be a Number");
+  }
+  return boxed;
 }
 // Constants: read-only, not enumerable, not configurable.
 __vela_native("defineProperty", Number, "MAX_SAFE_INTEGER", 9007199254740991, 0);

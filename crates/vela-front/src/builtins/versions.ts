@@ -1,6 +1,6 @@
 // Last but one: the built-ins the target Node does not have yet go, so a program run as
 // Node 18 sees what Node 18 has (`typeof [].toSorted` is "undefined" there, and feature
-// checks take their fallbacks). `__vela_node_version` is the target, as
+// checks take their fallbacks), `globalThis` included. `__vela_node_version` is the target, as
 // major * 10000 + minor * 100 + patch, written in when the prelude compiles. Globals
 // (`Float16Array`) are left out by the compiler instead: see `gated_globals` in
 // vela-front/src/target.rs. Versions are MDN's browser-compat-data's.
@@ -34,3 +34,4 @@ withdraw(220000, Set.prototype, [
 ]);
 withdraw(230000, Promise, ["try"]);
 withdraw(240000, DataView.prototype, ["getFloat16", "setFloat16"]);
+withdraw(240000, globalObject, ["Float16Array"]);

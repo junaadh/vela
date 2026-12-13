@@ -311,7 +311,9 @@ pub(crate) const BIGINT_PROTO: usize = 20;
 pub(crate) const ASYNC_GENERATOR_PROTO: usize = 21;
 /// `%AsyncGeneratorFunction.prototype%`: what async generator functions inherit from.
 pub(crate) const ASYNC_GENERATOR_FUNCTION_PROTO: usize = 22;
-const INTRINSICS: usize = 23;
+/// `Boolean.prototype`, where a boolean's methods come from.
+pub(crate) const BOOLEAN_PROTO: usize = 23;
+const INTRINSICS: usize = 24;
 
 /// No object, where an object index is optional.
 pub(crate) const NO_OBJECT: u32 = u32::MAX;
@@ -1409,6 +1411,7 @@ impl Heap {
             V::Num(_) => self.inherited_from(pool, NUMBER_PROTO, atom, target),
             V::Symbol(_) => self.inherited_from(pool, SYMBOL_PROTO, atom, target),
             V::BigInt(_) => self.inherited_from(pool, BIGINT_PROTO, atom, target),
+            V::Bool(_) => self.inherited_from(pool, BOOLEAN_PROTO, atom, target),
             V::Undefined | V::Null | V::Uninit | V::Cell(_) => Err(RunError::InvalidOperation(
                 "cannot read properties of undefined or null",
             )),
@@ -1416,7 +1419,6 @@ impl Heap {
                 let object = self.as_object(pool, target)?;
                 Ok((self.get_on(pool, object, atom, target)?, None))
             }
-            _ => Ok((Val::UNDEFINED, None)),
         }
     }
 
@@ -1609,6 +1611,8 @@ impl Heap {
             V::Str(_) => intrinsic(self, STRING_PROTO),
             V::Num(_) => intrinsic(self, NUMBER_PROTO),
             V::BigInt(_) => intrinsic(self, BIGINT_PROTO),
+            V::Bool(_) => intrinsic(self, BOOLEAN_PROTO),
+            V::Symbol(_) => intrinsic(self, SYMBOL_PROTO),
             V::Undefined | V::Null => {
                 return Err(RunError::InvalidOperation("Cannot convert undefined or null to object"));
             }

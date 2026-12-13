@@ -199,6 +199,7 @@ impl Desugar {
                 let value = self.defaulted(src, assign.right.clone(), steps);
                 self.expand(&assign.left, value, steps);
             }
+            ast::Pat::Array(array) if self.iteration && stepwise(array, &src) => self.expand_stepwise(array, src, steps),
             ast::Pat::Array(array) => {
                 let rest = array.elems.iter().any(|element| matches!(element, Some(ast::Pat::Rest(_))));
                 let src = self.iterable_taking(src, (!rest).then_some(array.elems.len()));
@@ -338,6 +339,83 @@ impl Desugar {
                 self.expand(pattern, ident(&name), steps);
             }
             _ => self.expand(pattern, value, steps),
+        }
+    }
+
+    /// An array pattern with defaults, one iterator step per element as it binds, so each
+    /// default runs between the steps as in JavaScript (`[a = f()] = it` calls `next()`,
+    /// then `f`). An array is read by index; anything else goes through
+    /// `%pattern_iterator`, `%pattern_step` and `%pattern_rest`, and is closed after
+    /// the last element unless done (`%pattern_close`).
+    fn expand_stepwise(
+        &mut self,
+        array: &ast::ArrayPat,
+        src: Box<ast::Expr>,
+        steps: &mut Vec<(Target, Box<ast::Expr>)>,
+    ) {
+        self.iterates = true;
+        let source = self.fresh("d");
+        steps.push((Target::Temp(source.clone()), src));
+        let record = self.fresh("d");
+        steps.push((
+            Target::Temp(record.clone()),
+            cond(
+                call("%is_array", [ident(&source)]),
+                Box::new(ast::Expr::Lit(ast::Lit::Null(ast::Null { span: DUMMY_SP }))),
+                call("%pattern_iterator", [ident(&source)]),
+            ),
+        ));
+        let indexed = |record: &str| {
+            Box::new(ast::Expr::Bin(ast::BinExpr {
+                span: DUMMY_SP,
+                op: ast::BinaryOp::EqEqEq,
+                left: ident(record),
+                right: Box::new(ast::Expr::Lit(ast::Lit::Null(ast::Null { span: DUMMY_SP }))),
+            }))
+        };
+        let mut rest = false;
+        for (i, element) in array.elems.iter().enumerate() {
+            let at = Box::new(member(ident(&source), computed_key(*number(i as f64))));
+            let step = cond(indexed(&record), at, call("%pattern_step", [ident(&record)]));
+            match element {
+                // A hole still takes a step.
+                None => {
+                    let skipped = self.fresh("d");
+                    steps.push((Target::Temp(skipped), step));
+                }
+                Some(ast::Pat::Rest(pattern)) => {
+                    rest = true;
+                    let copy = Box::new(ast::Expr::Array(ast::ArrayLit {
+                        span: DUMMY_SP,
+                        elems: vec![Some(ast::ExprOrSpread {
+                            spread: Some(DUMMY_SP),
+                            expr: ident(&source),
+                        })],
+                    }));
+                    let slice = Box::new(ast::Expr::Call(ast::CallExpr {
+                        span: pattern.span,
+                        ctxt: SyntaxContext::empty(),
+                        callee: ast::Callee::Expr(Box::new(member(
+                            copy,
+                            ast::MemberProp::Ident(ast::IdentName::new("slice".into(), DUMMY_SP)),
+                        ))),
+                        args: vec![arg(number(i as f64))],
+                        type_args: None,
+                    }));
+                    let remaining = cond(indexed(&record), slice, call("%pattern_rest", [ident(&record)]));
+                    self.expand_named(&pattern.arg, remaining, steps);
+                }
+                Some(element) => self.expand_named(element, step, steps),
+            }
+        }
+        if !rest {
+            let closed = self.fresh("d");
+            let close = cond(
+                indexed(&record),
+                ident(&record),
+                call("%pattern_close", [ident(&record)]),
+            );
+            steps.push((Target::Temp(closed), close));
         }
     }
 
@@ -692,6 +770,28 @@ impl VisitMut for Desugar {
             expr: Box::new(ast::Expr::Seq(ast::SeqExpr { span, exprs })),
         });
     }
+}
+
+/// Whether an array pattern binds step by step (see `expand_stepwise`): it has a
+/// default, and its source may be something other than an array.
+fn stepwise(array: &ast::ArrayPat, src: &ast::Expr) -> bool {
+    let defaults = array.elems.iter().any(|element| matches!(element, Some(ast::Pat::Assign(_))));
+    let known_array = match src {
+        ast::Expr::Array(_) => true,
+        ast::Expr::Ident(name) => name.sym.starts_with("%params") || name.sym == "arguments",
+        _ => false,
+    };
+    defaults && !known_array
+}
+
+/// `test ? cons : alt`.
+fn cond(test: Box<ast::Expr>, cons: Box<ast::Expr>, alt: Box<ast::Expr>) -> Box<ast::Expr> {
+    Box::new(ast::Expr::Cond(ast::CondExpr {
+        span: DUMMY_SP,
+        test,
+        cons,
+        alt,
+    }))
 }
 
 fn ident(name: &str) -> Box<ast::Expr> {

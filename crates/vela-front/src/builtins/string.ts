@@ -5,8 +5,17 @@
 
 class String {
   // `String()` is "", `String(undefined)` is "undefined".
+  // `new String(x)` is a wrapper holding that string, its characters own properties.
   constructor(...values: unknown[]) {
-    return values.length === 0 ? "" : stringOf(values[0]);
+    const value = values.length === 0 ? "" : stringOf(values[0]);
+    if (this === undefined) {
+      return value;
+    }
+    hide(this, primitiveSlot, value);
+    for (let i = 0; i < value.length; i++) {
+      __vela_native("defineProperty", this, "" + i, value[i], 2);
+    }
+    __vela_native("defineProperty", this, "length", value.length, 0);
   }
   static fromCharCode(...codes: number[]): string {
     let out = "";
@@ -141,7 +150,7 @@ class String {
     return __vela_native("toUpperCase", this);
   }
   toString(): string {
-    return "" + this;
+    return thisStringValue(this, "toString");
   }
   trim(): string {
     return __vela_native("trim", this);
@@ -153,8 +162,20 @@ class String {
     return __vela_native("trimStart", this);
   }
   valueOf(): string {
-    return "" + this;
+    return thisStringValue(this, "valueOf");
   }
+}
+
+// thisStringValue: a string, or the one a `String` wrapper holds.
+function thisStringValue(value: unknown, method: string): string {
+  if (typeof value === "string") {
+    return value;
+  }
+  const boxed = primitiveOf(value);
+  if (typeof boxed !== "string") {
+    throw new TypeError("String.prototype." + method + " requires that 'this' be a String");
+  }
+  return boxed;
 }
 
 // What `padStart` and `padEnd` add to `text`.

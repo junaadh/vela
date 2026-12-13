@@ -1441,7 +1441,7 @@ impl<'g> Checker<'g> {
         self.report(
             Lint::UndeclaredName,
             ident.span,
-            format!("`{name}` is not declared: a ReferenceError when this runs"),
+            format!("`{name}` is not declared: a ReferenceError when this runs, unless `globalThis` has it by then"),
             help.or_else(|| {
                 Some("declare it with `let`, `const` or `function`, or import it".into())
             }),

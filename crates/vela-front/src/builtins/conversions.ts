@@ -117,6 +117,19 @@ function toPrimitive(value: unknown, preferString: boolean, hint?: string): Prim
 // An operator with an object operand: the VM calls this instead, with the operator's
 // code (`operator_operands` in vela-vm) and the operands. Each object converts through
 // `valueOf` or `toString`, left first; the operator applies to the primitives.
+// A template literal's substitution: ToString, which asks an object for a primitive
+// with the hint "string" (an addition's would be "default").
+// (A `const`, so the compiler can reach it: see `%template_string`.)
+const templateString = (value: unknown): string => {
+  if (typeof value === "string") {
+    return value;
+  }
+  if (typeof value === "symbol") {
+    throw new TypeError("Cannot convert a Symbol value to a string");
+  }
+  return "" + (toPrimitive(value, true, "string") as string);
+};
+
 function objectOperator(op: number, a: unknown, b: unknown): unknown {
   // The operators apply to whatever primitives these are, as JavaScript does: `any`
   // here is the point, not a gap.

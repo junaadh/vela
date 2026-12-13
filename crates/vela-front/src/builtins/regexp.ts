@@ -129,14 +129,14 @@ function regexpBuiltinExec(R: RegExpSlots, S: string): MatchArray | null {
   const length = S.length;
   let lastIndex = toLength(R.lastIndex);
   const flags = R[regexpFlags];
-  const global = flags.indexOf("g") >= 0;
+  const isGlobal = flags.indexOf("g") >= 0;
   const sticky = flags.indexOf("y") >= 0;
   const hasIndices = flags.indexOf("d") >= 0;
-  if (!global && !sticky) {
+  if (!isGlobal && !sticky) {
     lastIndex = 0;
   }
   const fail = (): null => {
-    if (global || sticky) {
+    if (isGlobal || sticky) {
       R.lastIndex = 0;
     }
     return null;
@@ -151,7 +151,7 @@ function regexpBuiltinExec(R: RegExpSlots, S: string): MatchArray | null {
   const count = found[0] as number;
   const start = found[1] as number;
   const end = found[2] as number;
-  if (global || sticky) {
+  if (isGlobal || sticky) {
     R.lastIndex = end;
   }
   const A: MatchArray = [];
@@ -430,9 +430,9 @@ class RegExp {
     const flags = stringOf(R.flags);
     const matcher = new C(R, flags);
     matcher.lastIndex = toLength(R.lastIndex);
-    const global = flags.indexOf("g") >= 0;
+    const isGlobal = flags.indexOf("g") >= 0;
     const fullUnicode = flags.indexOf("u") >= 0 || flags.indexOf("v") >= 0;
-    return new RegExpStringIterator(matcher, S, global, fullUnicode);
+    return new RegExpStringIterator(matcher, S, isGlobal, fullUnicode);
   }
   [Symbol.replace](string: unknown, replaceValue: unknown): string {
     const rx = regexpReceiver(this, "[Symbol.replace]");
@@ -441,9 +441,9 @@ class RegExp {
     const functionalReplace = typeof replaceValue === "function";
     const replaceText = functionalReplace ? "" : stringOf(replaceValue);
     const flags = stringOf(rx.flags);
-    const global = flags.indexOf("g") >= 0;
+    const isGlobal = flags.indexOf("g") >= 0;
     let fullUnicode = false;
-    if (global) {
+    if (isGlobal) {
       fullUnicode = flags.indexOf("u") >= 0 || flags.indexOf("v") >= 0;
       rx.lastIndex = 0;
     }
@@ -454,7 +454,7 @@ class RegExp {
         break;
       }
       results.push(result);
-      if (!global) {
+      if (!isGlobal) {
         break;
       }
       const matchStr = stringOf(result[0]);
@@ -638,12 +638,12 @@ class RegExpStringIterator extends IteratorBase<unknown> {
   declare [matcherSlot]: Properties;
   declare [matchedSlot]: string;
   declare [matchStateSlot]: number;
-  constructor(matcher: Properties, text: string, global: boolean, unicode: boolean) {
+  constructor(matcher: Properties, text: string, isGlobal: boolean, unicode: boolean) {
     super();
     hide(this, matcherSlot, matcher);
     hide(this, matchedSlot, text);
     // 0 done, 1 one match, 2 global, 3 global and full Unicode.
-    hide(this, matchStateSlot, global ? (unicode ? 3 : 2) : 1);
+    hide(this, matchStateSlot, isGlobal ? (unicode ? 3 : 2) : 1);
   }
   next(): IteratorResult<unknown> {
     const state = this[matchStateSlot];

@@ -3,10 +3,14 @@
 
 // The BigInt a `BigInt.prototype` method runs on.
 function thisBigIntValue(value: unknown, method: string): bigint {
-  if (typeof value !== "bigint") {
+  if (typeof value === "bigint") {
+    return value;
+  }
+  const boxed = primitiveOf(value);
+  if (typeof boxed !== "bigint") {
     throw new TypeError("BigInt.prototype." + method + " requires that 'this' be a BigInt");
   }
-  return value;
+  return boxed;
 }
 
 // Throws what `BigInt(primitive)` throws when the VM gave no BigInt for it.

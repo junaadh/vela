@@ -71,6 +71,15 @@ function serializeProperty(state: JsonState, key: string, holder: Properties): s
   if (state.replacer !== undefined) {
     value = __vela_call(state.replacer, holder, key, value);
   }
+  // Wrappers: `new Number(1)` is 1, `new String("a")` is "a".
+  const boxed = primitiveOf(value);
+  if (typeof boxed === "number") {
+    value = toNumber(value);
+  } else if (typeof boxed === "string") {
+    value = stringOf(value);
+  } else if (typeof boxed === "boolean" || typeof boxed === "bigint") {
+    value = boxed;
+  }
   if (value === null) {
     return "null";
   }

@@ -239,7 +239,7 @@ impl Source {
         } else {
             known_globals
         };
-        let (module, lints) = swc_common::GLOBALS.set(&Default::default(), || {
+        let (module, lints, free) = swc_common::GLOBALS.set(&Default::default(), || {
             use swc_ecma_visit::VisitMutWith;
             let mut module = parsed;
             let marks = (swc_common::Mark::new(), swc_common::Mark::new());
@@ -281,9 +281,12 @@ impl Source {
             } else if !json {
                 jsdoc::apply(&mut module, &comments);
             }
-            (module, lints)
+            // A name nothing declares is looked up on the prelude's `globalThis`.
+            let free = modules::has_free_names(&module, marks.0, known_globals);
+            (module, lints, free)
         });
         source.lints = lints;
+        source.wants_prelude |= free;
         let mut body = module.body;
         // A JavaScript file's declaration file (`a.d.ts` beside `a.js`) is its types.
         if !typescript
@@ -556,7 +559,7 @@ fn mentions_prelude(text: &str) -> bool {
 
 /// The prelude's globals and its classes' method names.
 fn prelude_names() -> HashSet<String> {
-    let mut names: HashSet<String> = HashSet::from(["try".to_string()]);
+    let mut names: HashSet<String> = HashSet::from(["try".to_string(), "globalThis".to_string()]);
     let map = SourceMap::default();
     let file = map.new_source_file(
         FileName::Custom("prelude.ts".into()).into(),
@@ -632,7 +635,8 @@ fn prelude_global_names() -> &'static HashSet<String> {
             &mut Vec::new(),
         )
         .expect("the prelude parses");
-        let mut names = HashSet::new();
+        // `globalThis` is the prelude's `globalObject`.
+        let mut names = HashSet::from(["globalThis".to_string()]);
         for item in &module.body {
             match item {
                 ast::ModuleItem::Stmt(ast::Stmt::Decl(ast::Decl::Class(class))) => {
@@ -783,6 +787,7 @@ const PRELUDE_SOURCE: &str = concat!(
     include_str!("builtins/date.ts"),
     include_str!("builtins/json.ts"),
     include_str!("builtins/timers.ts"),
+    include_str!("builtins/global.ts"),
     include_str!("builtins/versions.ts"),
     include_str!("builtins/intrinsics.ts"),
 );
@@ -1891,6 +1896,11 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 ("%delegate_yield", "delegateYield"),
                 ("%yield_iterator", "yieldIterator"),
                 ("%close_iterator", "closeIterator"),
+                ("%close_iterator_throwing", "closeIteratorThrowing"),
+                ("%pattern_iterator", "patternIterator"),
+                ("%pattern_step", "patternStep"),
+                ("%pattern_rest", "patternRest"),
+                ("%pattern_close", "patternClose"),
                 ("%async_start", "asyncStart"),
                 ("%async_await", "asyncAwait"),
                 ("%async_resolve", "asyncResolve"),
@@ -1910,6 +1920,10 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 ("%async_close_none", "asyncCloseNone"),
                 ("%module_done", "moduleDone"),
                 ("%regexp_literal", "regexpLiteral"),
+                ("%template_string", "templateString"),
+                ("%global_get", "globalGet"),
+                ("%global_typeof", "globalTypeof"),
+                ("%global_set", "globalSet"),
             ] {
                 if let Some(global) = prelude.get(name) {
                     globals.insert(alias.into(), *global);
@@ -1921,6 +1935,13 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 if !symbols.contains_key(name) && !globals.contains_key(name) && !gated.contains(&name.as_str()) {
                     globals.insert(name.clone(), *global);
                 }
+            }
+            // The prelude's `globalObject` (TypeScript reserves the name) is `globalThis`.
+            if let Some(global) = prelude.get("globalObject")
+                && !symbols.contains_key("globalThis")
+                && !globals.contains_key("globalThis")
+            {
+                globals.insert("globalThis".into(), *global);
             }
         }
         let context = Context {
@@ -2790,6 +2811,15 @@ impl<'a> Builder<'a> {
         let loc = self.loc;
         self.current.instructions.push(Instruction { dst, op, loc });
         dst
+    }
+
+    /// `value` with the type it has now: a resume block since it was made may have
+    /// widened it (see `write_site`).
+    fn refreshed(&self, value: ExprValue) -> ExprValue {
+        match self.live.iter().rev().find(|&&(reg, _)| reg == value.reg) {
+            Some(&(reg, ty)) => ExprValue { reg, ty },
+            None => value,
+        }
     }
 
     fn value(&mut self, op: Op, ty: Type) -> ExprValue {
@@ -3882,6 +3912,8 @@ impl<'a> Builder<'a> {
         let array = self.emit(Op::TypedGet(is_array, Type::Boolean));
         self.branch(array, after, close);
         self.open(close);
+        // The iterator path's `try` region (see `for_of_statement`) ends first.
+        self.emit(Op::TryExit(1));
         let helper = self.read_hidden("%close_iterator");
         let target = self.emit(Op::LocalGet(iterator));
         self.emit(Op::CallValue {
@@ -4299,6 +4331,9 @@ impl<'a> Builder<'a> {
         let body = self.block();
         let next = self.block();
         let exit = self.block();
+        // A throw out of the body on the iterator path closes the iterator: that path
+        // enters a `try` region before each pass (arrays need none, and skip it).
+        let handler = protocol.map(|_| self.block());
         self.jump_if_reachable(header);
         self.open(header);
         let element = match protocol {
@@ -4325,6 +4360,7 @@ impl<'a> Builder<'a> {
                 self.open(read);
                 let step = self.emit(Op::LocalGet(result));
                 let value = self.emit(Op::GetProp(step, "value".encode_utf16().collect()));
+                self.emit(Op::TryEnter(handler.expect("the iterator path has a handler")));
                 self.seal(Terminator::Jump(Target {
                     block: body,
                     args: vec![value],
@@ -4371,11 +4407,38 @@ impl<'a> Builder<'a> {
         result?;
         self.jump_if_reachable(next);
         self.open(next);
+        // The end of a pass, and `continue`: the iterator path's region ends here.
+        if let Some((is_array, _)) = protocol {
+            let leave = self.block();
+            let step = self.block();
+            let array = self.emit(Op::TypedGet(is_array, Type::Boolean));
+            self.branch(array, step, leave);
+            self.open(leave);
+            self.emit(Op::TryExit(1));
+            self.jump_if_reachable(step);
+            self.open(step);
+        }
         let i = self.emit(Op::TypedGet(index, Type::Number));
         let one = self.emit(Op::ConstNumber(1.0));
         let i = self.emit(Op::NumberAdd(i, one));
         self.emit(Op::TypedSet(index, i));
         self.jump_if_reachable(header);
+        // A throw out of the body (or its binding): the iterator closes, whatever its
+        // `return` does ignored, and the throw goes on (IteratorClose).
+        if let (Some(handler), Some((_, iterator))) = (handler, protocol) {
+            let thrown = self.reg();
+            self.open_with(handler, vec![(thrown, Type::Value)]);
+            self.live.clear();
+            let thrown = self.hidden_local(thrown);
+            let close = self.read_hidden("%close_iterator_throwing");
+            let target = self.emit(Op::LocalGet(iterator));
+            self.emit(Op::CallValue {
+                callee: close,
+                args: vec![target],
+            });
+            let thrown = self.emit(Op::LocalGet(thrown));
+            self.seal(Terminator::Throw(thrown));
+        }
         self.completion = None;
         self.open(exit);
         self.scopes.pop();
@@ -4523,8 +4586,19 @@ impl<'a> Builder<'a> {
         {
             (Op::Undefined, Type::Value)
         } else {
-            // Nothing declares it: a `ReferenceError` if this runs, as in JavaScript.
+            // Nothing declares it: the global object's property (`globalThis.x = 1`
+            // then `x`), else a `ReferenceError` if this runs, as in JavaScript.
             let name = self.emit(Op::ConstString(ident.sym.encode_utf16().collect()));
+            if self.context.globals.contains_key("%global_get") {
+                let helper = self.read_hidden("%global_get");
+                return Ok((
+                    Op::CallValue {
+                        callee: helper,
+                        args: vec![name],
+                    },
+                    Type::Value,
+                ));
+            }
             let op = Op::Native {
                 name: "notDefined".into(),
                 args: vec![name],
@@ -4559,6 +4633,9 @@ impl<'a> Builder<'a> {
         node: &impl Spanned,
     ) -> Result<(Op, Type)> {
         use ast::BinaryOp::*;
+        // The right operand may have started a resume block (a local write in the
+        // generic copy), which made every live value, the left one too, a Value.
+        let left = self.refreshed(left);
         let (a, b) = (left.reg, right.reg);
         let both = |ty| left.ty == ty && right.ty == ty;
         let numeric = both(Type::Number);
@@ -4759,7 +4836,17 @@ impl<'a> Builder<'a> {
         let first = text(self, &template.quasis[0])?;
         let mut result = self.value(Op::ConstString(first), Type::String);
         for (expression, element) in template.exprs.iter().zip(&template.quasis[1..]) {
-            let value = self.expr(expression)?;
+            let mut value = self.expr(expression)?;
+            // ToString, not an addition's ToPrimitive: an object gets the hint "string".
+            // (Without the prelude, nothing in the file can change an object's hint.)
+            if value.ty == Type::Value && self.context.globals.contains_key("%template_string") {
+                let helper = self.read_hidden("%template_string");
+                let op = Op::CallValue {
+                    callee: helper,
+                    args: vec![value.reg],
+                };
+                value = self.value(op, Type::Value);
+            }
             let (op, ty) = self.binary(ast::BinaryOp::Add, result, value, template)?;
             result = self.value(op, ty);
             let units = text(self, element)?;
@@ -6215,6 +6302,16 @@ impl<'a> Builder<'a> {
         match place {
             // Assigning a name nothing declares, or a `const`, throws when it runs.
             Place::Local(name) => match self.binding(name.sym.as_str()) {
+                // The global object's property, when it has one.
+                None if self.context.globals.contains_key("%global_set") => {
+                    let helper = self.read_hidden("%global_set");
+                    let key = self.emit(Op::ConstString(name.sym.encode_utf16().collect()));
+                    self.emit(Op::CallValue {
+                        callee: helper,
+                        args: vec![key, value.reg],
+                    });
+                    value
+                }
                 None => {
                     self.fail_at_runtime("notDefined", &name.sym);
                     value
@@ -6368,7 +6465,20 @@ impl<'a> Builder<'a> {
                 if unary.op == ast::UnaryOp::TypeOf
                     && matches!(unary.arg.unwrap_parens(), ast::Expr::Ident(name) if self.undeclared(&name.sym)) =>
             {
-                (Op::ConstString("undefined".encode_utf16().collect()), Type::String)
+                match unary.arg.unwrap_parens() {
+                    ast::Expr::Ident(name) if self.context.globals.contains_key("%global_typeof") => {
+                        let helper = self.read_hidden("%global_typeof");
+                        let key = self.emit(Op::ConstString(name.sym.encode_utf16().collect()));
+                        (
+                            Op::CallValue {
+                                callee: helper,
+                                args: vec![key],
+                            },
+                            Type::Value,
+                        )
+                    }
+                    _ => (Op::ConstString("undefined".encode_utf16().collect()), Type::String),
+                }
             }
             ast::Expr::Unary(unary) => {
                 let value = self.expr(&unary.arg)?;

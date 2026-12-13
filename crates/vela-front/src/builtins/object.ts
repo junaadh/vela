@@ -29,7 +29,51 @@ function refuseElementViews(value: unknown, verb: string): void {
   }
 }
 
+// A wrapper object's primitive (`new Number(1)`, `Object(1n)`): its [[NumberData]],
+// [[StringData]], [[BooleanData]], [[BigIntData]] or [[SymbolData]].
+const primitiveSlot: unique symbol = __vela_native("newPrivateSymbol", "PrimitiveValue");
+
+// The primitive a wrapper object holds, else undefined.
+function primitiveOf(value: unknown): unknown {
+  if ((typeof value !== "object" && typeof value !== "function") || value === null) {
+    return undefined;
+  }
+  return (value as Record<PropertyKey, unknown>)[primitiveSlot];
+}
+
+// ToObject: an object as it is, a primitive in a new wrapper.
+function toObject(value: unknown): object {
+  if ((typeof value === "object" && value !== null) || typeof value === "function") {
+    return value as object;
+  }
+  if (value === undefined || value === null) {
+    throw new TypeError("Cannot convert undefined or null to object");
+  }
+  if (typeof value === "number") {
+    return new Number(value);
+  }
+  if (typeof value === "string") {
+    return new String(value);
+  }
+  if (typeof value === "boolean") {
+    return new Boolean(value);
+  }
+  const proto = typeof value === "bigint" ? BigInt.prototype : Symbol.prototype;
+  const wrapper = __vela_native("createObject", proto) as object;
+  hide(wrapper, primitiveSlot, value);
+  return wrapper;
+}
+
 class Object {
+  // `Object(value)` and `new Object(value)`: ToObject, or a new object for nothing.
+  constructor(value?: unknown) {
+    if (value !== undefined && value !== null) {
+      return toObject(value);
+    }
+    if (this === undefined) {
+      return __vela_native("createObject", Object.prototype) as Object;
+    }
+  }
   // `Object.prototype.__proto__`: the prototype, read and set through the chain.
   get __proto__(): object | null {
     return __vela_native("prototypeOf", this);
@@ -86,6 +130,9 @@ class Object {
       builtin = "Boolean";
     } else if (typeof this === "symbol") {
       builtin = "Symbol";
+    } else if (primitiveOf(this) !== undefined) {
+      const boxed = typeof primitiveOf(this);
+      builtin = boxed === "string" ? "String" : boxed === "number" ? "Number" : boxed === "boolean" ? "Boolean" : boxed === "bigint" ? "BigInt" : "Symbol";
     } else if (this instanceof Error) {
       builtin = "Error";
     } else if (isRegExpObject(this)) {
