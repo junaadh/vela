@@ -1,0 +1,9 @@
+{
+  "private": true,
+  "engines": {
+    "node": "^18"
+  },
+  "devDependencies": {
+    "typescript": "^4.5.2"
+  }
+}

@@ -52,6 +52,10 @@ function internalize(holder: Properties, name: string, reviver: Reviver, record:
   } else if (__vela_native("isArray", record) && Object.is((record as unknown[])[1], val)) {
     context.source = (record as unknown[])[0];
   }
+  // The `context` argument is Node 21's.
+  if (__vela_node_version < 210000) {
+    return __vela_call(reviver, holder, name, val);
+  }
   return __vela_call(reviver, holder, name, val, context);
 }
 

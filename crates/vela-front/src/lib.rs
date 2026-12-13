@@ -15,6 +15,7 @@ mod packages;
 mod desugar;
 mod modules;
 pub mod lint;
+mod versions;
 pub mod target;
 mod typescript;
 use vela_ir::*;
@@ -112,10 +113,11 @@ impl Source {
     /// Parses `content`; `lint` runs the lints on it too. `iteration` lowers spread and
     /// array patterns over non-arrays to the iterator protocol, which the prelude, where
     /// they are always arrays, does without.
-    fn parse(path: &Path, content: String, lint: bool, iteration: bool) -> Result<Self> {
+    /// `lint`: the target to check the file against, when its lints run.
+    fn parse(path: &Path, content: String, lint: Option<target::Target>, iteration: bool) -> Result<Self> {
         let json = path.extension().is_some_and(|extension| extension == "json");
         let (content, lint) = if json {
-            (modules::json_module(&content, &path.display().to_string()), false)
+            (modules::json_module(&content, &path.display().to_string()), None)
         } else {
             (content, lint)
         };
@@ -229,6 +231,14 @@ impl Source {
             source.wants_prelude = true;
         }
         let known_globals = if source.commonjs { commonjs_global_names() } else { prelude_global_names() };
+        let gated = lint.map(|target| target.gated_globals()).unwrap_or_default();
+        let narrowed: HashSet<String>;
+        let known_globals = if gated.iter().any(|name| known_globals.contains(*name)) {
+            narrowed = known_globals.iter().filter(|name| !gated.contains(&name.as_str())).cloned().collect();
+            &narrowed
+        } else {
+            known_globals
+        };
         let (module, lints) = swc_common::GLOBALS.set(&Default::default(), || {
             use swc_ecma_visit::VisitMutWith;
             let mut module = parsed;
@@ -251,8 +261,8 @@ impl Source {
                 };
                 module = lowered;
             }
-            let lints = lint.then(|| {
-                lint::check(
+            let lints = lint.map(|target| {
+                let mut lints = lint::check(
                     &mut module,
                     &comments,
                     &source.text,
@@ -261,7 +271,10 @@ impl Source {
                     known_globals,
                     &source.map,
                     marks,
-                )
+                );
+                // Before TypeScript's syntax is lowered away: `satisfies` and the like.
+                lints.extend(versions::check(&module, &source.text, source.start, typescript, &target));
+                lints
             });
             if typescript {
                 module = typescript::lower(module, marks);
@@ -770,6 +783,7 @@ const PRELUDE_SOURCE: &str = concat!(
     include_str!("builtins/date.ts"),
     include_str!("builtins/json.ts"),
     include_str!("builtins/timers.ts"),
+    include_str!("builtins/versions.ts"),
     include_str!("builtins/intrinsics.ts"),
 );
 
@@ -822,7 +836,7 @@ pub fn compile(
     };
     match content {
         Some(content) => {
-            let source = Source::parse(path, content.into(), true, true)?;
+            let source = Source::parse(path, content.into(), Some(compiler.target), true)?;
             let base = path.parent().filter(|dir| dir.is_dir()).map(Path::to_path_buf);
             let entry = compiler.add(None, source, base)?;
             compiler.link_and_compile(entry)?;
@@ -890,7 +904,7 @@ impl Compiler {
             return Ok(index);
         }
         let content = std::fs::read_to_string(&path).map_err(io_error)?;
-        let lint = self.lint_settings.is_some();
+        let lint = self.lint_settings.is_some().then_some(self.target);
         let source = Source::parse(&path, content, lint, true)?;
         let base = path.parent().map(Path::to_path_buf);
         self.add(Some(path), source, base)
@@ -974,7 +988,7 @@ impl Compiler {
             return Ok(index);
         }
         let content = self.loader.host_sources[name].clone();
-        let source = Source::parse(Path::new(&format!("host:{name}.ts")), content, false, true)?;
+        let source = Source::parse(Path::new(&format!("host:{name}.ts")), content, None, true)?;
         self.adding_host = Some(name.to_string());
         let index = self.add(None, source, None)?;
         self.by_host.insert(name.to_string(), index);
@@ -1075,7 +1089,12 @@ impl Compiler {
         if let Some(globals) = &self.prelude_globals {
             return Ok(globals.clone());
         }
-        let mut source = Source::parse(Path::new("builtins.ts"), PRELUDE_SOURCE.into(), false, false)?;
+        // The target Node version in place of its name, padded to the name's length so
+        // every position after it stays where it was.
+        const NODE_VERSION: &str = "__vela_node_version";
+        let number = format!("{:<width$}", self.target.node_number(), width = NODE_VERSION.len());
+        let text = PRELUDE_SOURCE.replace(NODE_VERSION, &number);
+        let mut source = Source::parse(Path::new("builtins.ts"), text, None, false)?;
         source.wants_prelude = false;
         let unit = self.declare(source, PRELUDE.into())?;
         let init = self.compile_unit(&unit)?;
@@ -1580,7 +1599,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         if let Some(index) = self.commonjs_runtime {
             return Ok(index);
         }
-        let source = Source::parse(Path::new("vela:commonjs.js"), commonjs::RUNTIME.into(), false, false)?;
+        let source = Source::parse(Path::new("vela:commonjs.js"), commonjs::RUNTIME.into(), None, false)?;
         let index = self.add(None, source, None)?;
         self.commonjs_runtime = Some(index);
         Ok(index)
@@ -1896,8 +1915,10 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                     globals.insert(alias.into(), *global);
                 }
             }
+            // Not the globals the target Node does not have yet (`Float16Array` before 24).
+            let gated = self.target.gated_globals();
             for (name, global) in prelude {
-                if !symbols.contains_key(name) && !globals.contains_key(name) {
+                if !symbols.contains_key(name) && !globals.contains_key(name) && !gated.contains(&name.as_str()) {
                     globals.insert(name.clone(), *global);
                 }
             }

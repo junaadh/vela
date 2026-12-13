@@ -1,4 +1,5 @@
-//! Which Node and TypeScript a program's semantics follow, where they differ by version:
+//! Which Node and TypeScript a program's semantics follow, where they differ by version
+//! (Node 18 on, TypeScript 4.0 on):
 //! `"vela": { "node": "22", "typescript": "5.4" }` in the nearest `package.json`, else
 //! its `engines.node` and its `typescript` dependency, else the latest of each.
 
@@ -62,6 +63,40 @@ impl Target {
         self.node >= Version::new(22, 12, 0)
     }
 
+    /// The Node version as one number, `major * 10000 + minor * 100 + patch`, which the
+    /// prelude compares with to leave out what that Node does not have.
+    pub(crate) fn node_number(&self) -> u32 {
+        let Version { major, minor, patch } = self.node;
+        major * 10_000 + minor.min(99) * 100 + patch.min(99)
+    }
+
+    /// The prelude's globals the target Node does not have yet, which programs do not
+    /// see (MDN's browser-compat-data's versions).
+    pub(crate) fn gated_globals(&self) -> &'static [&'static str] {
+        if self.node < Version::new(24, 0, 0) { &["Float16Array"] } else { &[] }
+    }
+
+    /// Whether the target Node is `since` or later.
+    pub(crate) fn node_at_least(&self, since: Version) -> bool {
+        self.node >= since
+    }
+
+    /// Whether the target TypeScript is `since` or later.
+    pub(crate) fn typescript_at_least(&self, since: Version) -> bool {
+        self.typescript >= since
+    }
+
+    /// Node reads import attributes (`with { type: "json" }`): 18.20 (not 19) and 20.10 on.
+    pub(crate) fn import_with(&self) -> bool {
+        let node = self.node;
+        node >= Version::new(20, 10, 0) || (node >= Version::new(18, 20, 0) && node.major == 18)
+    }
+
+    /// Node reads import assertions (`assert { type: "json" }`): until 22, which removed them.
+    pub(crate) fn import_assert(&self) -> bool {
+        self.node < Version::new(22, 0, 0)
+    }
+
     /// The target for the program whose entry is in `dir`: `config`'s ranges first,
     /// then the nearest `package.json`, then the latest versions.
     pub(crate) fn resolve(
@@ -97,6 +132,11 @@ impl Target {
                     // A dependency's `workspace:*` or git URL says nothing of the version.
                     if !pointer.starts_with("/vela/") && parse_range(range).is_none() {
                         continue;
+                    }
+                    // What the project was written for, not a request: a range outside
+                    // what Vela follows runs as the nearest version it does.
+                    if !pointer.starts_with("/vela/") {
+                        return Ok(runtime.nearest(range));
                     }
                     return runtime
                         .pick(range)
@@ -177,6 +217,12 @@ impl Runtime {
     /// the latest: any version behaves as the last of these at or before it.
     fn releases(self) -> &'static [Version] {
         const NODE: &[Version] = &[
+            Version::new(18, 0, 0),
+            Version::new(18, 20, 0),
+            Version::new(19, 0, 0),
+            Version::new(20, 0, 0),
+            Version::new(20, 10, 0),
+            Version::new(21, 0, 0),
             Version::new(22, 0, 0),
             Version::new(22, 12, 0),
             Version::new(23, 0, 0),
@@ -188,7 +234,14 @@ impl Runtime {
             Version::new(26, 12, 1),
         ];
         const TYPESCRIPT: &[Version] = &[
+            Version::new(4, 0, 0),
+            Version::new(4, 1, 0),
+            Version::new(4, 3, 0),
+            Version::new(4, 5, 0),
+            Version::new(4, 7, 0),
+            Version::new(4, 9, 0),
             Version::new(5, 0, 0),
+            Version::new(5, 2, 0),
             Version::new(6, 0, 0),
             Version::new(7, 0, 0),
             Version::new(7, 0, 2),
@@ -225,6 +278,19 @@ impl Runtime {
                     latest
                 )
             })
+    }
+}
+
+impl Runtime {
+    /// The newest version Vela follows that `range` allows; for a range wholly before
+    /// them (TypeScript `^4.5`, Node `18`), the oldest; wholly after, the latest.
+    fn nearest(self, range: &str) -> Version {
+        self.pick(range).unwrap_or_else(|_| {
+            let oldest = self.releases()[0];
+            let before = parse_range(range)
+                .is_some_and(|alternatives| alternatives.iter().all(|&(_, high)| high <= oldest));
+            if before { oldest } else { self.latest() }
+        })
     }
 }
 
@@ -413,7 +479,14 @@ mod tests {
         assert_eq!(node("22.0.0 - 24.13"), Ok(Version::new(24, 0, 0)));
         assert_eq!(node("v25.6.0"), Ok(Version::new(25, 6, 0)));
         assert_eq!(node("^25.2.0-rc.1"), Ok(Version::new(25, 6, 1)));
-        assert!(node("^18").unwrap_err().contains("allows no Node version"));
+        assert!(node("^16").unwrap_err().contains("allows no Node version"));
+        assert_eq!(node("^18"), Ok(Version::new(18, 20, 0)));
+        assert_eq!(node("20.9"), Ok(Version::new(20, 9, 0)));
+        assert_eq!(Runtime::Node.nearest("^16"), Version::new(18, 0, 0));
+        assert_eq!(Runtime::Node.nearest(">=40"), Runtime::Node.latest());
+        assert_eq!(Runtime::TypeScript.nearest("^4.5.2"), Version::new(4, 9, 0));
+        assert_eq!(Runtime::TypeScript.nearest("^3.9"), Version::new(4, 0, 0));
+        assert_eq!(Runtime::TypeScript.nearest("~5.4.2"), Version::new(5, 4, 2));
         assert!(node(">=27").is_err());
         assert!(node("latest!").is_err());
         assert_eq!(
@@ -442,5 +515,13 @@ mod tests {
         assert!(at(23, 0, 0).module_exports_export());
         assert!(!at(22, 11, 0).require_module());
         assert!(at(22, 12, 0).require_module());
+        assert!(!at(18, 19, 0).import_with());
+        assert!(at(18, 20, 3).import_with());
+        assert!(!at(19, 9, 0).import_with());
+        assert!(!at(20, 9, 0).import_with());
+        assert!(at(20, 10, 0).import_with());
+        assert!(at(21, 7, 3).import_assert());
+        assert!(!at(22, 0, 0).import_assert());
+        assert_eq!(at(18, 20, 3).node_number(), 182_003);
     }
 }

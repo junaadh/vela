@@ -238,6 +238,10 @@ lints! {
     DefaultParamLast = "default-param-last" {
         default: Allow, groups: [Pedantic], tsconfig: None, typescript_only: false, swc: Some("default-param-last"),
     }
+    /// Syntax newer than the project's Node or TypeScript: they would reject the file, but Vela runs it
+    TooNewForTarget = "too-new-for-target" {
+        default: Warn, groups: [], tsconfig: None, typescript_only: false, swc: None,
+    }
     /// A lint setting that names no lint or group, or a malformed vela: comment
     UnknownLint = "unknown-lint" {
         default: Warn, groups: [], tsconfig: None, typescript_only: false, swc: None,
@@ -489,6 +493,13 @@ pub(crate) struct FileLints {
     file: Settings,
     /// `// vela: ...`: the byte range it covers, and its settings.
     lines: Vec<(Range<usize>, Settings)>,
+}
+
+impl FileLints {
+    /// Adds findings another check made.
+    pub(crate) fn extend(&mut self, findings: Vec<Finding>) {
+        self.findings.extend(findings);
+    }
 }
 
 /// Reads `allow(a, b) warn(c)`; `None` when malformed.

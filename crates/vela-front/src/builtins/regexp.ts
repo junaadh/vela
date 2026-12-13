@@ -92,7 +92,9 @@ function regexpInitialize(target: RegExpSlots, pattern: unknown, flags: unknown)
   let seen = "";
   for (let i = 0; i < flagText.length; i++) {
     const flag = flagText[i];
-    if ("dgimsuvy".indexOf(flag) < 0 || seen.indexOf(flag) >= 0) {
+    // `v` is Node 20's; a literal with it still runs (the `too-new-for-target` lint).
+    const known = __vela_node_version >= 200000 || regexpFromLiteral ? "dgimsuvy" : "dgimsuy";
+    if (known.indexOf(flag) < 0 || seen.indexOf(flag) >= 0) {
       throw new SyntaxError("Invalid flags supplied to RegExp constructor '" + flagText + "'");
     }
     seen += flag;
@@ -111,8 +113,16 @@ function regexpInitialize(target: RegExpSlots, pattern: unknown, flags: unknown)
   return target;
 }
 
-// A regular expression literal's value: a new RegExp each time it is evaluated.
-const regexpLiteral = (pattern: string, flags: string): RegExp => new RegExp(pattern, flags);
+// A regular expression literal's value: a new RegExp each time it is evaluated. (A
+// literal's pattern and flags are valid, checked when it compiled, so nothing throws
+// between setting and clearing `regexpFromLiteral`.)
+let regexpFromLiteral = false;
+const regexpLiteral = (pattern: string, flags: string): RegExp => {
+  regexpFromLiteral = true;
+  const literal = new RegExp(pattern, flags);
+  regexpFromLiteral = false;
+  return literal;
+};
 
 // RegExpBuiltinExec.
 function regexpBuiltinExec(R: RegExpSlots, S: string): MatchArray | null {

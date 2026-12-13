@@ -102,7 +102,7 @@ fn package_json_picks_the_node_version() {
     agree("target/main.mjs", "default,get");
     let error = run_with("badrange/main.cjs", true, None).unwrap_err();
     assert!(
-        error.contains("`^18` allows no Node version Vela follows"),
+        error.contains("`^16` allows no Node version Vela follows"),
         "{error}"
     );
 }

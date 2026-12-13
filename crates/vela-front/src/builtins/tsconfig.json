@@ -33,6 +33,7 @@
     "date.ts",
     "json.ts",
     "timers.ts",
+    "versions.ts",
     "intrinsics.ts"
   ]
 }

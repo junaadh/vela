@@ -1,0 +1,36 @@
+// Last but one: the built-ins the target Node does not have yet go, so a program run as
+// Node 18 sees what Node 18 has (`typeof [].toSorted` is "undefined" there, and feature
+// checks take their fallbacks). `__vela_node_version` is the target, as
+// major * 10000 + minor * 100 + patch, written in when the prelude compiles. Globals
+// (`Float16Array`) are left out by the compiler instead: see `gated_globals` in
+// vela-front/src/target.rs. Versions are MDN's browser-compat-data's.
+// Part of the prelude: see `builtins` in vela-front/src/lib.rs for the order.
+
+function withdraw(since: number, owner: object, names: string[]): void {
+  if (__vela_node_version >= since) {
+    return;
+  }
+  for (const name of names) {
+    delete (owner as Record<string, unknown>)[name];
+  }
+}
+
+withdraw(200000, Array.prototype, ["toReversed", "toSorted", "toSpliced", "with"]);
+withdraw(200000, TypedArray.prototype, ["toReversed", "toSorted", "with"]);
+withdraw(200000, ArrayBuffer.prototype, ["maxByteLength", "resizable"]);
+withdraw(210000, ArrayBuffer.prototype, ["detached"]);
+withdraw(210000, JSON, ["rawJSON", "isRawJSON"]);
+withdraw(210000, Object, ["groupBy"]);
+withdraw(210000, Map, ["groupBy"]);
+withdraw(220000, Promise, ["withResolvers"]);
+withdraw(220000, Set.prototype, [
+  "union",
+  "intersection",
+  "difference",
+  "symmetricDifference",
+  "isSubsetOf",
+  "isSupersetOf",
+  "isDisjointFrom",
+]);
+withdraw(230000, Promise, ["try"]);
+withdraw(240000, DataView.prototype, ["getFloat16", "setFloat16"]);

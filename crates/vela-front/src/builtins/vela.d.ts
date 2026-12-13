@@ -158,6 +158,9 @@ declare function __vela_native(name: "dataSet", view: unknown, kind: number, byt
 declare function __vela_call(f: unknown, thisArg: unknown, ...args: unknown[]): unknown;
 /** Registers the classes the VM itself needs, in the order it expects. */
 declare function __vela_intrinsics(...classes: unknown[]): void;
+// The target Node version, major * 10000 + minor * 100 + patch: the compiler writes the
+// number in place of this name (see `Compiler::prelude`).
+declare const __vela_node_version: number;
 // Runs suspended generator `generator`, sending `value` with `mode` (0 next, 1 throw,
 // 2 return): what it yields, or returns.
 declare function __vela_resume(generator: unknown, value: unknown, mode: number): unknown;
