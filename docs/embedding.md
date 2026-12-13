@@ -366,6 +366,12 @@ fn ramp(n: u32) -> Typed<u8> {
   resolve to, for `import` and for `require` on every target; `node:internal/*` only
   other sources can import. Such sources see the prelude's internal bindings, as
   Node's library sees `primordials`.
+- `Rt::add_source(name, text)` does the same on a runtime.
+- Node's built-in modules: with the `node` feature (on by default), `Rt::new` gives
+  the registry the `vela-node` crate's ports of Node's library (`vela_node::install`):
+  TypeScript sources named `node:*` and the Rust host functions they call
+  (`vela:node/process`). When the sources include `node:internal/bootstrap/node`, it
+  runs before a program that uses the prelude, as Node's bootstrap does.
 - Native addons: with the `napi` feature (on by default), `Rt::new` registers
   `vela:addons` and `require` of a `.node` file loads it through Node-API (see
   docs/napi.md). The addon finds Node-API's functions in the executable, so an

@@ -50,6 +50,9 @@ class Number {
   }
 }
 
+// %Number.prototype% is itself a Number object, holding +0.
+hide(Number.prototype, primitiveSlot, 0);
+
 // thisNumberValue: a number, or the one a `Number` wrapper holds.
 function thisNumberValue(value: unknown, method: string): number {
   if (typeof value === "number") {

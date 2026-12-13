@@ -90,7 +90,7 @@ impl Default for Rt {
 
 impl Rt {
     pub fn new() -> Self {
-        #[allow(unused_mut)] // Without native addons, nothing more is registered.
+        #[allow(unused_mut)] // Without addons or Node's modules, nothing more is registered.
         let mut rt = Self {
             host: Registry::default(),
             options: Options {
@@ -106,6 +106,8 @@ impl Rt {
         };
         #[cfg(feature = "napi")]
         rt.register_addons();
+        #[cfg(feature = "node")]
+        vela_node::install(&mut rt.host);
         rt
     }
 
@@ -176,6 +178,12 @@ impl Rt {
 
     pub fn module(&mut self, name: impl Into<String>) -> Module<'_> {
         self.host.module(name)
+    }
+
+    /// A module given as TypeScript source (see [`Registry::add_source`]): it sees the
+    /// prelude's internals, `primordials` among them, as Node's own library does.
+    pub fn add_source(&mut self, name: impl Into<String>, text: impl Into<String>) {
+        self.host.add_source(name, text);
     }
 
     pub fn declaration(&self, module: &str) -> Option<String> {

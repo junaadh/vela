@@ -1,0 +1,24 @@
+{
+  "compilerOptions": {
+    "target": "esnext",
+    "lib": [
+      "esnext"
+    ],
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noEmit": true,
+    "types": [],
+    "skipLibCheck": true,
+    "paths": {
+      "node:*": [
+        "./lib/*"
+      ]
+    }
+  },
+  "include": [
+    "lib/**/*.ts",
+    "typings/primordials.d.ts",
+    "typings/vela.d.ts"
+  ]
+}

@@ -18,6 +18,8 @@ class Boolean {
 }
 
 __vela_native("setIntrinsic", 23, Boolean.prototype);
+// %Boolean.prototype% is itself a Boolean object, holding false.
+hide(Boolean.prototype, primitiveSlot, false);
 
 // thisBooleanValue: a boolean, or the one a `Boolean` wrapper holds.
 function thisBooleanValue(value: unknown, method: string): boolean {

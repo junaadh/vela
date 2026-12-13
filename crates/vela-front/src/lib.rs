@@ -674,6 +674,9 @@ struct Compiler {
     host_namespaces: HashMap<(usize, String), String>,
     /// The program's entry module.
     entry: Option<usize>,
+    /// Node's bootstrap (`node:internal/bootstrap/node`), when the host gives it: it runs
+    /// before the entry, as Node's does before a program.
+    bootstrap: Option<usize>,
     /// Whether that module is CommonJS (its jobs run in Node's order for one).
     entry_commonjs: bool,
     /// The CommonJS loader's module, once a CommonJS module needs it.
@@ -962,6 +965,9 @@ const PRELUDE: &str = "prelude";
 /// One file per area under `builtins/`, compiled as one module in this order: each
 /// file's top-level code may use what the files before it define. Written in the subset
 /// Vela compiles, so no local may reuse a global's name.
+/// The host source that sets up `process` and the rest before a program runs.
+const BOOTSTRAP: &str = "node:internal/bootstrap/node";
+
 const PRELUDE_SOURCE: &str = concat!(
     include_str!("builtins/object.ts"),
     include_str!("builtins/function.ts"),
@@ -992,6 +998,7 @@ const PRELUDE_SOURCE: &str = concat!(
     include_str!("builtins/global.ts"),
     include_str!("builtins/versions.ts"),
     include_str!("builtins/intrinsics.ts"),
+    include_str!("builtins/primordials.ts"),
 );
 
 /// A compiled program and what the lints reported about it.
@@ -1041,18 +1048,20 @@ pub fn compile(
         loader: loader.clone(),
         ..Default::default()
     };
-    match content {
+    let entry = match content {
         Some(content) => {
             let source = Source::parse(path, content.into(), Some(compiler.target), true)?;
             let base = path.parent().filter(|dir| dir.is_dir()).map(Path::to_path_buf);
-            let entry = compiler.add(None, source, base)?;
-            compiler.link_and_compile(entry)?;
+            compiler.add(None, source, base)?
         }
-        None => {
-            let entry = compiler.load_as(path, loader.preserve_symlinks_main)?;
-            compiler.link_and_compile(entry)?;
-        }
+        None => compiler.load_as(path, loader.preserve_symlinks_main)?,
+    };
+    // Node's bootstrap sets up what the prelude holds (`process`): a program that does not
+    // use the prelude has nothing for it to set up.
+    if loader.host_sources.contains_key(BOOTSTRAP) && compiler.units.iter().any(|unit| unit.source.wants_prelude) {
+        compiler.bootstrap = Some(compiler.host_source(BOOTSTRAP)?);
     }
+    compiler.link_and_compile(entry)?;
     let diagnostics = std::mem::take(&mut compiler.diagnostics);
     Ok(Compiled {
         module: compiler.finish(),
@@ -1192,8 +1201,26 @@ impl Compiler {
                 Dependency::Host(specifier.clone())
             } else if let Some(name) = self.builtin_source(index, &specifier) {
                 Dependency::Module(self.host_source(&name)?)
-            } else if self.loader.host_sources.contains_key(&specifier) {
+            } else if self.loader.host_sources.contains_key(&specifier)
+                && (!specifier.starts_with("node:internal/") || self.units[index].host.is_some())
+            {
                 Dependency::Module(self.host_source(&specifier)?)
+            } else if let Some(name) = specifier.strip_prefix("node:")
+                && !packages::BUILTINS.contains(&name)
+                && !self.is_host(&specifier)
+            {
+                // Not a name Node has (`node:nope`), or one only its own modules may ask
+                // for (`node:internal/...`).
+                let message = format!("No such built-in module: {specifier}");
+                let unit = &self.units[index];
+                if !unit.lazy.contains(&specifier) {
+                    return Err(unit.source.error(Some(span), format!("{message} [ERR_UNKNOWN_BUILTIN_MODULE]")));
+                }
+                Dependency::Failed {
+                    code: "ERR_UNKNOWN_BUILTIN_MODULE",
+                    message,
+                    type_error: false,
+                }
             } else if relative {
                 let unit = &self.units[index];
                 let Some(base) = unit.base.clone() else {
@@ -2263,6 +2290,9 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         }
         let mut order = Vec::new();
         let mut visited = HashSet::new();
+        if let Some(bootstrap) = self.bootstrap {
+            evaluation_order(&units, bootstrap, &mut visited, &mut order);
+        }
         evaluation_order(&units, entry, &mut visited, &mut order);
         if order.iter().any(|&index| units[index].source.top_level_await) {
             let position: HashMap<usize, usize> = order.iter().enumerate().map(|(at, &index)| (index, at)).collect();

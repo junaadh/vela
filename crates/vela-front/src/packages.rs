@@ -112,7 +112,7 @@ impl Problem {
 }
 
 /// Node's built-in modules: these names never resolve to a package.
-const BUILTINS: &[&str] = &[
+pub(crate) const BUILTINS: &[&str] = &[
     "_http_agent",
     "_http_client",
     "_http_common",

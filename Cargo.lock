@@ -1791,6 +1791,7 @@ dependencies = [
  "vela-ir",
  "vela-macros",
  "vela-napi",
+ "vela-node",
  "vela-vm",
 ]
 
@@ -1853,6 +1854,14 @@ version = "0.1.0"
 dependencies = [
  "num-bigint",
  "num-traits",
+ "vela-vm",
+]
+
+[[package]]
+name = "vela-node"
+version = "0.1.0"
+dependencies = [
+ "vela-host",
  "vela-vm",
 ]
 

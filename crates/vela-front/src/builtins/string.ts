@@ -193,6 +193,10 @@ class String {
   }
 }
 
+// %String.prototype% is itself a String object, holding "", with its `length` 0.
+hide(String.prototype, primitiveSlot, "");
+__vela_native("defineProperty", String.prototype, "length", 0, 0);
+
 // thisStringValue: a string, or the one a `String` wrapper holds.
 function thisStringValue(value: unknown, method: string): string {
   if (typeof value === "string") {

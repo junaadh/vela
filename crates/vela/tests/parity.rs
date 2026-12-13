@@ -193,3 +193,11 @@ fn what_node_library_code_relies_on() {
     // and the prelude's own bindings out of a program's reach.
     agree("node_lib_prerequisites.mjs", "slice=el232 ; slice null TypeError: String.prototype.slice called on null or undefined ; fast paths=23|-1|4|false ; captureStackTrace=X: m false ; captureStackTrace bad TypeError: invalid_argument ; stackTraceLimit={\"value\":10,\"writable\":true,\"enumerable\":true,\"configurable\":true} ; descriptors=a,b,Symbol(s) function 0,1,length ; hidden=undefined,undefined,undefined,undefined");
 }
+
+#[cfg(feature = "node")]
+#[test]
+fn node_bootstrap_and_built_in_names() {
+    // `process` set up by Node's bootstrap (from the host), `node:internal/*` and names
+    // Node does not have refused, and the prototypes that are wrapper objects.
+    agree("node_bootstrap.cjs", "process=string,string,string,string,wrappedCwd ; internal ERR_UNKNOWN_BUILTIN_MODULE: No such built-in module: node:internal/constants ; unknown ERR_UNKNOWN_BUILTIN_MODULE: No such built-in module: node:nope ; String.prototype=\"\"00 ; Number.prototype=0 ; Boolean.prototype=false ; primordials=undefined");
+}

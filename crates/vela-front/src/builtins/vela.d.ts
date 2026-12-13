@@ -222,3 +222,8 @@ interface RegExp {}
 // What `strictBindCallApply` types `call`, `apply` and `bind` against.
 interface CallableFunction extends Function {}
 interface NewableFunction extends Function {}
+
+// What `async function*` returns, as TypeScript names it (primordials.ts makes one).
+interface AsyncIterableIterator<T> {
+  readonly [Symbol.toStringTag]?: T;
+}

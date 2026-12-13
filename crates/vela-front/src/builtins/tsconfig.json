@@ -37,6 +37,7 @@
     "timers.ts",
     "global.ts",
     "versions.ts",
-    "intrinsics.ts"
+    "intrinsics.ts",
+    "primordials.ts"
   ]
 }
