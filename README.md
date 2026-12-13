@@ -408,7 +408,7 @@ The example exercises:
   - a `#[vela::object]` argument;
   - a `#[vela::class]` with a constructor, methods and a getter.
 
-For repeated calls into compiled code, use `Rt::compile_file`, `Program::new`, and `Rt::call`. The embedding API also supports generated TypeScript declarations, execution limits, runtime counters, handles, `Persistent` roots, and an event loop a host can drive a turn at a time; see [docs/embedding.md](docs/embedding.md). The standalone `vela` CLI can run source files that do not require a registered host module.
+For repeated calls into compiled code, use `Rt::compile_file`, `Program::new`, and `Rt::call`. The embedding API also supports generated TypeScript declarations, execution limits, runtime counters, handles, `Persistent` roots, and an event loop a host can drive a turn at a time; see [docs/embedding.md](docs/embedding.md). The standalone `vela` CLI (below) can run source files that do not require a registered host module.
 
 ## What is implemented
 
@@ -420,13 +420,52 @@ Vela supports a growing subset of JavaScript and TypeScript. The π example cove
 | Functions | Declarations, arrows, closures, recursion, default and rest parameters, spread arguments, `this`, `arguments`, generators, and async functions and generators. |
 | Control flow | `if`, loops, `for...of`, `for await`, `for...in`, `switch`, labels, `break`, `continue`, and `try`/`catch`/`finally` with thrown values and catchable runtime errors. |
 | Objects and classes | Computed properties, getters and setters, spread, prototype lookup, class fields, inheritance, `super`, static members, `new`, and `instanceof`. |
-| Standard library | Common array and string methods, `Object` utilities, `Math`, numeric conversions, error classes, `Symbol`, `RegExp` (every flag, named groups, lookbehind), `Date` (local time from the system's zone database), `JSON`, `Map`, `Set`, `WeakMap`, `Promise`, timers, `BigInt`, `ArrayBuffer`, typed arrays, and `DataView`. |
+| Standard library | Common array and string methods, `Object` utilities, `Math`, numeric conversions, error classes, `Symbol`, `RegExp` (every flag, named groups, lookbehind), `Date` (local time from the system's zone database), `JSON`, `Map`, `Set`, `WeakMap`, `Promise`, timers, `BigInt`, `ArrayBuffer`, typed arrays, `DataView`, `Reflect`, and the URI functions (`encodeURIComponent`, ...). |
 | TypeScript and JSX | `.tsx` and `.jsx` (which Node cannot run) with TypeScript's `jsx` settings; primitive type evidence with guarded fallback, interfaces and type aliases erased at compile time, destructuring, enums, namespaces, and parameter properties. |
-| Modules and hosting | ES modules with top-level `await` and JSON imports, CommonJS, packages from `node_modules`, host modules with functions, async functions and classes, generated host declarations, typed-array and BigInt interop, and values returned to Rust. |
+| Modules and hosting | ES modules with top-level `await` and JSON imports, CommonJS (and `createRequire`), packages from `node_modules`, Node's built-in modules (below), host modules with functions, async functions and classes, generated host declarations, typed-array and BigInt interop, and values returned to Rust. |
 
-Current gaps include `Intl` and `import()` of a specifier only known at run time. Some supported features differ from JavaScript in edge cases. See [docs/language.md](docs/language.md) for the feature-by-feature status before relying on a particular behavior.
+Current gaps include `Intl`, `Proxy`, `WeakRef`, `SharedArrayBuffer`, and `import()` of a specifier only known at run time. Some supported features differ from JavaScript in edge cases. See [docs/language.md](docs/language.md) for the feature-by-feature status before relying on a particular behavior.
 
 The VM provides configurable limits for steps, call depth, and live heap size. Its execution heap is garbage collected; each top-level call starts with fresh module state. Host values are copied across the boundary, so retained JavaScript object identity is not available through the public API.
+
+## The command line
+
+```sh
+cargo install --path crates/vela   # or: cargo run --release -p vela -- <command>
+vela run app.ts                    # compile and run; prints the last expression's value
+vela repl                          # interactive TypeScript and JavaScript
+vela lints                         # every lint and its default level
+vela emit-ir app.ts / vela dis app.ts   # the IR and bytecode Vela makes
+```
+
+Problems the compiler can see are lints, as in Clippy, never refusals: `-A`, `-W` and `-D` set their levels (`-D warnings`). `--node 22` and `--typescript 5.4` pick which release's semantics to follow (also read from `package.json`), and `--conditions` and `--preserve-symlinks` resolve packages as Node's flags do.
+
+`vela repl` is an editor that understands the code as you type it, without running it:
+
+- **Completion from live values:** `[].ma` offers `map`, `"hello".to` offers `toUpperCase`, `new Date().get` offers `getFullYear`, and a session variable's members come from the object itself. Getters and functions are never called to find them.
+- **Signatures while you type a call:** `path.join(` shows `join(...args: string[]): string`, from the function's own TypeScript source or the built-ins' declarations; it follows the innermost open call.
+- **Imports:** `node:` built-ins, installed packages (their `exports` subpaths), relative files one folder at a time, and the names a module exports inside `import { }`.
+- **Previews:** the value of a side-effect-free expression appears under the line before you press Enter.
+- **Editing:** syntax highlighting, multi-line input that indents to its open brackets, ↑/↓ through the suggestion menu or the history, which is kept in `~/.vela_repl_history` (`VELA_REPL_HISTORY` moves or disables it). `_` is the last result; values print as Node's `util.inspect` prints them (maps, sets, promises, typed arrays).
+
+## Node's built-in modules
+
+With the `node` feature (on by default), `node:*` modules are Node 26's own library, ported to typed TypeScript in [crates/vela-node/lib](crates/vela-node/lib) with Node's structure kept (`primordials`, `internal/*`); where Node calls into C++, the port calls a Rust host function. Ported so far:
+
+| Module | Notes |
+|---|---|
+| `assert`, `assert/strict` | Node's `AssertionError` diffs and deep equality. |
+| `buffer` | `Buffer`, `atob`, `btoa` (also globals); encoding, search and comparison in Rust. |
+| `console` | The global `console` too: groups, tables, timers, counters, `%` formats. |
+| `diagnostics_channel`, `events` | As Node's. |
+| `module` | `builtinModules`, `isBuiltin`, and `createRequire(import.meta.url)` in ES modules. |
+| `os` | Every function, with the system calls in Rust (`vela-sys`). |
+| `path` | All of it but `matchesGlob`. |
+| `process` | An `EventEmitter` with `exit`, `beforeExit`, `uncaughtException`, `argv`, `env`, `hrtime`, `stdout`/`stderr`, and the rest of its core. |
+| `querystring`, `url` | WHATWG `URL` and `URLSearchParams` (also globals), legacy `parse`/`format`, `fileURLToPath`, `pathToFileURL`. |
+| `util`, `util/types` | Node's whole `inspect` and `format`. |
+
+Node's own test suite runs against Vela (`crates/vela/tests/node_suite.rs`, `VELA_NODE_SUITE=report`); 185 of Node 26.12.1's 5179 tests pass so far, with the list in [tests/node/passing.txt](tests/node/passing.txt) guarding against regressions. `fs`, `stream`, `timers/promises`, `child_process`, `net`, `vm` and `node:test` are next.
 
 ## Development and benchmarks
 

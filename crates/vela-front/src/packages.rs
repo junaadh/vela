@@ -9,6 +9,9 @@ use swc_ecma_ast as ast;
 
 use crate::modules;
 
+#[cfg(feature = "clap")]
+pub(crate) mod completion;
+
 /// How modules are found, as Node's flags set it.
 #[derive(Clone, Debug, Default)]
 pub struct LoaderConfig {

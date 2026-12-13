@@ -15,6 +15,8 @@ pub use vela_front::{ENTRY, LoaderConfig, Options, TargetConfig, lint};
 pub use vela_vm::Value;
 
 pub mod diagnostic;
+#[cfg(feature = "cli")]
+pub mod session;
 
 /// `#[vela::object]`, `#[vela::function]`, `#[vela::class]` and `#[vela::methods]`: see the
 /// `vela_macros` crate.

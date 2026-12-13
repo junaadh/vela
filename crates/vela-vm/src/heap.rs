@@ -506,7 +506,14 @@ pub(crate) struct Atoms {
 }
 
 impl Atoms {
-    fn clear(&mut self) {
+    // A new batch of bytecode must number its property names after all
+    // computed keys and symbols already in use by the running heap.
+    pub(crate) fn append_to(&self, out: &mut crate::load::Lowered) {
+        out.atoms.extend(self.names.iter().cloned());
+        out.atom_ids.extend(self.ids.iter().map(|(name, id)| (name.clone(), *id)));
+    }
+
+    pub(crate) fn clear(&mut self) {
         self.ids.clear();
         self.names.clear();
     }
@@ -618,6 +625,7 @@ pub(crate) struct Heap {
     key: Vec<u16>,
     /// Cells `0..globals` are the module globals: always live.
     globals: u32,
+    pub(crate) interactive_cells: Vec<Val>,
     /// Bytes allocated since the last collection, and the amount that makes one due.
     allocated: usize,
     trigger: usize,
@@ -660,6 +668,7 @@ impl Heap {
             self.cells.alloc(Val::UNINIT);
         }
         self.globals = globals;
+        self.interactive_cells.clear();
         self.allocated = 0;
         self.trigger = MIN_TRIGGER;
         self.collections = 0;
@@ -920,6 +929,7 @@ impl Heap {
         let mut work = std::mem::take(&mut self.work);
         work.extend_from_slice(roots);
         work.extend((0..self.globals).map(Val::cell));
+        work.extend_from_slice(&self.interactive_cells);
         work.extend(self.shapes.protos().map(Val::object));
         work.extend(self.intrinsics);
         work.extend_from_slice(&self.handles);
@@ -2045,6 +2055,26 @@ impl Heap {
                 proto => shape = self.object(proto)?.shape,
             }
         }
+    }
+
+    /// Non-index names for the editor. Avoid allocating a JS string for
+    /// every index of an array or typed array on each keystroke.
+    pub(crate) fn completion_keys(&mut self, pool: Pool<'_>, value: Val) -> Result<Vec<u32>, RunError> {
+        let value = self.as_object(pool, value)?;
+        let mut keys = Vec::new();
+        let index = match value.unpack() {
+            V::Object(index) => index,
+            V::Array(index) => {
+                keys.push(LENGTH);
+                self.array(index)?.props
+            }
+            V::Str(_) => return Ok(vec![LENGTH]),
+            _ => return Ok(keys),
+        };
+        if index != NO_OBJECT {
+            keys.extend(self.shapes.names(self.object(index)?.shape).into_iter().filter(|&atom| !self.is_symbol_atom(atom)));
+        }
+        Ok(keys)
     }
 
     /// An object's properties in order, as (name, value).

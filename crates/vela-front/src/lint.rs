@@ -2510,3 +2510,6 @@ impl Checker<'_> {
         self.scopes.pop();
     }
 }
+
+#[cfg(feature = "clap")]
+pub mod repl;

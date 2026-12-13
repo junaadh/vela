@@ -73,8 +73,16 @@ impl<'rt> Run<'rt> {
         rt.host.next_run();
         rt.exit_code.set(None);
         let started = rt.vm()?.start(program, entry, &[], &rt.host, rt.limits);
+        let mut run = Self::new(rt, program, false);
+        if let Err(error) = started {
+            run.recover(Box::new(error))?;
+        }
+        Ok(run)
+    }
+
+    pub(crate) fn new(rt: &'rt Rt, program: &'rt Program, interactive: bool) -> Self {
         let turns = program.has_function(vela_front::TURN);
-        let mut run = Run {
+        Run {
             rt,
             program,
             turns,
@@ -82,13 +90,10 @@ impl<'rt> Run<'rt> {
             first: true,
             // The main module may have queued immediates: the first turn tells.
             left: if turns { IMMEDIATES | REFED_IMMEDIATES } else { 0 },
-            exited: false,
+            // An idle prompt is still a live process. Skip beforeExit and exit.
+            exited: interactive,
             jobs: Vec::new(),
-        };
-        if let Err(error) = started {
-            run.recover(Box::new(error))?;
         }
-        Ok(run)
     }
 
     /// A throw nothing caught, as Node takes one: its 'uncaughtException' listeners may

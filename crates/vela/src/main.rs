@@ -1,5 +1,7 @@
 //! The `vela` command line.
 
+mod repl;
+
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueHint};
 use std::path::PathBuf;
 use vela::diagnostic::Style;
@@ -16,6 +18,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Start an interactive TypeScript and JavaScript session.
+    Repl,
     /// Compile and run a file; prints the value of its last expression statement.
     Run(Compile),
     /// Print a file's IR (text form).
@@ -158,6 +162,7 @@ fn lint_settings(matches: &clap::ArgMatches) -> LintConfig {
 fn run(cli: Cli, lints: LintConfig, style: Style) -> Result<i32, Error> {
     let mut rt = Rt::new();
     let (compile, action) = match cli.command {
+        Command::Repl => return repl::run(style),
         Command::Run(compile) => (compile, Action::Run),
         Command::EmitIr(compile) => (compile, Action::EmitIr),
         Command::Dis(compile) => (compile, Action::Dis),
@@ -307,6 +312,7 @@ mod tests {
         for args in [
             vec!["vela", "run-ir", "program.vir"],
             vec!["vela", "lints"],
+            vec!["vela", "repl"],
             vec!["vela", "completions", "zsh"],
         ] {
             let matches = Cli::command().try_get_matches_from(args).unwrap();

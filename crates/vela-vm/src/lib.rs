@@ -17,6 +17,8 @@
 //! warmed-up VM runs numeric and closure code without allocating.
 
 mod dis;
+mod interactive;
+pub use interactive::{Inspection, Interactive};
 mod load;
 mod snapshot;
 mod native;
@@ -660,6 +662,8 @@ pub(crate) struct Catch {
 /// Reusable execution state.
 #[derive(Default)]
 pub struct Vm {
+    /// During an editor preview only bootstrap functions may execute.
+    preview_functions: Option<usize>,
     regs: Vec<Val>,
     frames: Vec<Frame>,
     /// Active `try` regions, innermost last, across all frames.
@@ -938,15 +942,19 @@ impl Vm {
     /// is the promise of the main module's completion value (in a one-element array, so a
     /// thenable is not followed): that value once it settled.
     pub fn result(&self, program: &Program) -> Result<Value, RunError> {
+        self.export(program, self.completion(program)?, 0)
+    }
+
+    fn completion(&self, program: &Program) -> Result<Val, RunError> {
         let held = self.heap.held();
         if !program.has_function(vela_ir::ASYNC_ENTRY) {
-            return self.export(program, held, 0);
+            return Ok(held);
         }
         match self.heap.settled(held) {
             None => Err(RunError::InvalidOperation(UNSETTLED_TOP_LEVEL_AWAIT)),
             Some(Ok(boxed)) => {
                 let value = self.heap.element(boxed, Val::num(0.0)).unwrap_or(Val::UNDEFINED);
-                self.export(program, value, 0)
+                Ok(value)
             }
             Some(Err(reason)) => Err(RunError::Uncaught {
                 value: self.export(program, reason, 0)?,
@@ -1050,7 +1058,10 @@ impl Vm {
     /// Runs `func`, its frame at `base` with its arguments in place, in the interpreter
     /// this VM uses.
     fn run_any<H: Host>(&mut self, program: &Program, func: u32, host: &H, limits: Limits, base: usize) -> Result<Val, RunError> {
-        if self.counting {
+        if self.preview_functions.is_some() {
+            // Route every preview call through the checked frame entry below.
+            self.run::<_, false>(program, func, host, limits, base)
+        } else if self.counting {
             self.run::<_, true>(program, func, host, limits, base)
         } else {
             #[cfg(feature = "threaded")]
@@ -1429,6 +1440,9 @@ impl Vm {
         }
         // A plain call's receiver. Method and constructor calls set theirs after entering.
         self.this_arg = Val::UNDEFINED;
+        if self.preview_functions.is_some_and(|end| callee as usize >= end) {
+            return Err(RunError::InvalidOperation("preview would execute user code"));
+        }
         let info = &program.funcs[callee as usize];
         if info.callee {
             self.callee = function;

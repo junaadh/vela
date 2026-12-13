@@ -1,0 +1,776 @@
+//! Interactive compilation. Each submission is a module with the previous
+//! prompt's bindings in scope. Only its new functions have to be lowered.
+use crate::*;
+
+pub mod editor;
+
+#[derive(Default)]
+pub struct Scope {
+    globals: Globals,
+    symbols: HashMap<String, Callee>,
+    lexical: HashSet<String>,
+    modules: Vec<Arc<CachedModule>>,
+    next_module: usize,
+    next_global: u32,
+}
+
+// A file's namespace and export bindings point into the session heap.
+// CommonJS files share the cache in the loader module itself.
+struct CachedModule {
+    id: String,
+    path: Option<PathBuf>,
+    namespace: Global,
+    top_level_await: bool,
+    globals: Globals,
+    symbols: HashMap<String, Callee>,
+}
+
+impl CachedModule {
+    fn save(unit: &Unit) -> Self {
+        // build_namespace has already resolved star exports and aliases.
+        let exported = |name: &String| name.starts_with("%export:");
+        Self {
+            id: unit.id.clone(),
+            path: unit.path.clone(),
+            top_level_await: unit.source.top_level_await,
+            namespace: unit.namespace.expect("interactive modules have namespaces"),
+            globals: unit
+                .globals
+                .iter()
+                .filter(|(n, _)| exported(n))
+                .map(|(n, g)| (n.clone(), *g))
+                .collect(),
+            symbols: unit
+                .symbols
+                .iter()
+                .filter(|(n, _)| exported(n))
+                .map(|(n, f)| (n.clone(), f.clone()))
+                .collect(),
+        }
+    }
+
+    fn register(&self, compiler: &mut Compiler) {
+        let index = compiler.units.len();
+        if let Some(path) = &self.path {
+            compiler.by_path.insert(path.clone(), index);
+        } else {
+            compiler.commonjs_runtime = Some(index);
+        }
+        let mut unit = Unit {
+            id: self.id.clone(),
+            path: self.path.clone(),
+            namespace: Some(self.namespace),
+            globals: self.globals.clone(),
+            symbols: self.symbols.clone(),
+            source: Source {
+                wants_prelude: true,
+                top_level_await: self.top_level_await,
+                ..Source::default()
+            },
+            ..Unit::default()
+        };
+        for local in unit.globals.keys().chain(unit.symbols.keys()) {
+            let name = local.strip_prefix("%export:").unwrap();
+            unit.exports
+                .insert(name.into(), (Export::Local(local.clone()), DUMMY_SP));
+        }
+        compiler.units.push(unit);
+    }
+}
+
+pub enum ExportBinding<'a> {
+    Slot(u32),
+    Function(&'a str),
+}
+
+impl Scope {
+    /// Keep the bootstrap formatter callable by the host only.
+    pub fn take_formatter(&mut self) -> Option<String> {
+        self.globals.remove("replInspect");
+        self.symbols.remove("replInspect");
+        match self.symbols.remove("replFormat")? {
+            Callee::Local(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    fn declarations(&self, source: &Source) -> Result<HashSet<String>> {
+        let mut lexical = self.lexical.clone();
+        let mut check = |id: &ast::Ident, is_lexical: bool| -> Result<()> {
+            let name = id.sym.as_str();
+            if id.span.is_dummy() || name.starts_with('%') {
+                return Ok(());
+            }
+            if self.lexical.contains(name)
+                || (is_lexical && (self.globals.contains_key(name) || self.symbols.contains_key(name)))
+            {
+                return Err(source.error(
+                    Some(id.span),
+                    format!("SyntaxError: Identifier '{name}' has already been declared"),
+                ));
+            }
+            if is_lexical {
+                lexical.insert(name.to_owned());
+            }
+            Ok(())
+        };
+        for item in &source.body {
+            match item {
+                ast::ModuleItem::Stmt(ast::Stmt::Decl(decl)) => match decl {
+                    ast::Decl::Var(var) => {
+                        for binding in &var.decls {
+                            for id in super::pattern_names(&binding.name) {
+                                check(id, var.kind != ast::VarDeclKind::Var)?;
+                            }
+                        }
+                    }
+                    ast::Decl::Class(class) => check(&class.ident, true)?,
+                    ast::Decl::Fn(function) => check(&function.ident, false)?,
+                    _ => {}
+                },
+                ast::ModuleItem::ModuleDecl(ast::ModuleDecl::Import(import)) => {
+                    for spec in &import.specifiers {
+                        check(spec.local(), true)?;
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(lexical)
+    }
+
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.globals
+            .keys()
+            .chain(self.symbols.keys())
+            .map(String::as_str)
+            .filter(|s| !s.starts_with('%'))
+    }
+
+    pub fn slot(&self, name: &str) -> Option<u32> {
+        self.globals.get(name).map(|g| g.slot)
+    }
+
+    pub fn function(&self, name: &str) -> Option<&str> {
+        match self.symbols.get(name)? {
+            Callee::Local(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// Read namespace exports through their immutable binding metadata.
+    /// Ordinary object accessors remain off limits to the editor.
+    pub fn namespace_export(&self, slot: u32, name: &str) -> Option<ExportBinding<'_>> {
+        if let Some(module) = self.modules.iter().find(|module| module.namespace.slot == slot) {
+            let local = format!("%export:{name}");
+            if let Some(global) = module.globals.get(&local) {
+                return Some(ExportBinding::Slot(global.slot));
+            }
+            return match module.symbols.get(&local)? {
+                Callee::Local(id) => Some(ExportBinding::Function(id)),
+                _ => None,
+            };
+        }
+        let library = Library::shared()?;
+        let module = library.units.iter().find(|unit| unit.namespace == slot)?;
+        match &module.exports.iter().find(|(key, _)| key == name)?.1 {
+            LibraryExport::Global(global) => Some(ExportBinding::Slot(global.slot)),
+            LibraryExport::Function(id) => Some(ExportBinding::Function(id)),
+            LibraryExport::Namespace(id) => library
+                .units
+                .iter()
+                .find(|unit| &unit.name == id)
+                .map(|unit| ExportBinding::Slot(unit.namespace)),
+            LibraryExport::Host { .. } => None,
+        }
+    }
+
+    pub fn global_object(&self) -> Option<u32> {
+        Some(Prelude::shared().ok()?.globals.get("globalObject")?.slot)
+    }
+
+    pub fn slots(&self) -> u32 {
+        self.next_global
+    }
+
+    pub fn compile(
+        &self,
+        path: &Path,
+        text: &str,
+        loader: LoaderConfig,
+        options: Options,
+        config: &TargetConfig,
+    ) -> Result<(Self, Module)> {
+        let dir = path.parent().unwrap_or(Path::new("."));
+        let target = target::Target::resolve(dir, config).map_err(|(_, message)| {
+            Box::new(CompileError {
+                message,
+                ..Default::default()
+            })
+        })?;
+        let prelude = Prelude::shared()?;
+        let library = Library::shared().filter(|lib| lib.fits(&loader, options, &target));
+        let first = self.next_module == 0;
+        let mut compiler = Compiler {
+            next_global: self
+                .next_global
+                .max(library.map_or(prelude.next_global, |lib| lib.next_global)),
+            next_module: self.next_module,
+            library,
+            loader,
+            target,
+            options,
+            ..Default::default()
+        };
+        if !first {
+            compiler.prelude_globals = Some(prelude.globals.clone());
+            compiler.prelude_public = prelude.public.clone();
+            compiler.library_used = library.is_some();
+        }
+        let mut source = Source::parse(path, prepare(text), Some(target), true)?;
+        restore_imports(&mut source, text);
+        if text.contains("import") || text.contains("require") || text.contains("export") {
+            for module in &self.modules {
+                module.register(&mut compiler);
+            }
+        }
+        let lexical = if first {
+            HashSet::new()
+        } else {
+            self.declarations(&source)?
+        };
+        let declaration = matches!(
+            source.body.last(),
+            Some(ast::ModuleItem::Stmt(ast::Stmt::Decl(_)))
+        );
+        if text.contains("require") && modules::uses_commonjs(&source.body) {
+            let helper = Source::parse(
+                path,
+                "import {createRequire} from 'node:module'; const require = createRequire(import.meta.url);"
+                    .into(),
+                Some(target),
+                true,
+            )?;
+            source.body.splice(..0, helper.body);
+        }
+        if declaration {
+            source.body.extend(
+                modules::synthesize("void 0;")
+                    .into_iter()
+                    .map(ast::ModuleItem::Stmt),
+            );
+        }
+        source.wants_prelude = true;
+        let location = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+        let entry = compiler.add(None, source, location.parent().map(Path::to_owned))?;
+        compiler.units[entry].path = Some(location);
+        let unit = &mut compiler.units[entry];
+        for (name, span) in &unit.requests {
+            if matches!(unit.resolved.get(name), Some(Dependency::Host(_)))
+                && packages::is_builtin(name)
+                && !compiler
+                    .loader
+                    .hosts
+                    .as_ref()
+                    .is_some_and(|hosts| hosts.contains(name))
+            {
+                let code = "ERR_UNKNOWN_BUILTIN_MODULE";
+                let message = format!("Built-in module '{name}' is unavailable in Vela");
+                if !unit.lazy.contains(name) {
+                    return Err(unit.source.error(Some(*span), format!("{message} [{code}]")));
+                }
+                // A require must throw at its call site and import() must
+                // return a rejected promise, so callers can handle either.
+                unit.resolved.insert(
+                    name.clone(),
+                    Dependency::Failed {
+                        code,
+                        message,
+                        type_error: false,
+                    },
+                );
+            }
+        }
+        let declared = |name: &String| {
+            unit.globals.contains_key(name)
+                || unit.symbols.contains_key(name)
+                || unit.imports.contains_key(name)
+        };
+        let globals: Vec<_> = self.globals.iter().filter(|(n, _)| !declared(n)).collect();
+        let symbols: Vec<_> = self.symbols.iter().filter(|(n, _)| !declared(n)).collect();
+        unit.globals
+            .extend(globals.into_iter().map(|(n, g)| (n.clone(), *g)));
+        unit.symbols
+            .extend(symbols.into_iter().map(|(n, f)| (n.clone(), f.clone())));
+        if first && compiler.loader.host_sources.contains_key(BOOTSTRAP) {
+            compiler.bootstrap = Some(compiler.host_source(BOOTSTRAP)?);
+        }
+        let mut modules = self.modules.clone();
+        let mut new_modules = Vec::new();
+        for index in entry + 1..compiler.units.len() {
+            let unit = &compiler.units[index];
+            if compiler.commonjs_runtime == Some(index) || (unit.path.is_some() && unit.commonjs.is_none()) {
+                // The async evaluation plan already schedules dependencies.
+                // A synchronous guard must not also invoke those initializers.
+                if compiler.graph_awaits(index) {
+                    compiler.async_lazy.insert(index);
+                }
+                compiler.namespace_global(index);
+                // Use the compiler's normal once-only initializer for both
+                // static and lazy imports, including later submissions.
+                compiler.required_modules.insert(index);
+                new_modules.push(index);
+            }
+        }
+        compiler.link_and_compile(entry)?;
+        // The stubs participate in linking only. Their real, guarded functions
+        // already exist in the VM and retain their original module ids.
+        if entry != 0 {
+            let cached: HashSet<_> = self.modules.iter().map(|m| m.id.as_str()).collect();
+            compiler
+                .module
+                .functions
+                .retain(|f| !f.name.split_once(':').is_some_and(|(id, _)| cached.contains(id)));
+        }
+        for index in new_modules {
+            modules.push(Arc::new(CachedModule::save(&compiler.units[index])));
+        }
+        let unit = &mut compiler.units[entry];
+        let scope = Self {
+            modules,
+            lexical,
+            globals: std::mem::take(&mut unit.globals),
+            symbols: std::mem::take(&mut unit.symbols),
+            next_module: compiler.next_module,
+            next_global: compiler.next_global,
+        };
+        // finish() emits a one-time initialization of the target Node version.
+        if !first && let Some(globals) = &mut compiler.prelude_globals {
+            globals.remove(NODE_VERSION);
+        }
+        Ok((scope, compiler.finish()))
+    }
+}
+
+/// One editor line. Refresh on the next prompt so installs and edits show up.
+pub struct ImportCompletions {
+    dir: PathBuf,
+    installed: std::cell::OnceCell<Vec<String>>,
+    subpaths: HashMap<(String, bool), packages::completion::Subpaths>,
+    exports: HashMap<String, Vec<String>>,
+}
+
+fn package_dirs(dir: &Path) -> impl Iterator<Item = (String, PathBuf)> {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            if name.starts_with('.')
+                || !name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "@-_~.".contains(c))
+            {
+                return None;
+            }
+            let kind = entry.file_type().ok()?;
+            (kind.is_dir() || (kind.is_symlink() && entry.path().is_dir())).then(|| (name, entry.path()))
+        })
+}
+
+impl ImportCompletions {
+    pub fn new(dir: PathBuf) -> Self {
+        Self {
+            dir,
+            installed: Default::default(),
+            subpaths: HashMap::new(),
+            exports: HashMap::new(),
+        }
+    }
+
+    pub fn installed(&self) -> &[String] {
+        self.installed.get_or_init(|| {
+            let mut names = Vec::new();
+            for root in commonjs::node_module_paths(&self.dir) {
+                for (name, path) in package_dirs(Path::new(&root)) {
+                    if name.starts_with('@') {
+                        for (child, _) in package_dirs(&path) {
+                            names.push(format!("{name}/{child}"));
+                        }
+                    } else if !packages::is_builtin(&name) {
+                        names.push(name);
+                    }
+                }
+            }
+            names.sort();
+            names.dedup();
+            names
+        })
+    }
+
+    pub fn directory(&self) -> &Path {
+        &self.dir
+    }
+
+    pub fn package_names(&mut self, prefix: &str, require: bool) -> &[String] {
+        let Some(name) = self
+            .installed()
+            .iter()
+            .find(|name| {
+                prefix
+                    .strip_prefix(name.as_str())
+                    .is_some_and(|tail| tail.starts_with('/'))
+            })
+            .cloned()
+        else {
+            return self.installed();
+        };
+        let package_len = name.len();
+        self.subpaths
+            .entry((name, require))
+            .or_insert_with_key(|(name, _)| {
+                let mode = if require {
+                    packages::Mode::Require
+                } else {
+                    packages::Mode::Import
+                };
+                let module_sync = target::Target::resolve(&self.dir, &TargetConfig::default())
+                    .is_ok_and(|target| target.require_module());
+                packages::completion::subpaths(&self.dir, name, mode, module_sync)
+            })
+            .names(package_len, prefix)
+    }
+
+    /// Parse a placeholder in the gap so empty lists, comments and aliases
+    /// use the same grammar as a submitted import. Only complete the source name.
+    pub fn named_imports(&mut self, left: &str, right: &str) -> Option<Vec<String>> {
+        let module = parse(&format!("{left}__vela_completion{right}"))?;
+        // parse() uses a fresh source map whose first byte is position 1.
+        let cursor = left.len() + 1;
+        for item in module.body {
+            let ast::ModuleItem::ModuleDecl(ast::ModuleDecl::Import(import)) = item else {
+                continue;
+            };
+            if import.type_only || !(import.span.lo.0 as usize..import.span.hi.0 as usize).contains(&cursor) {
+                continue;
+            }
+            let mut used = HashSet::new();
+            let mut found = false;
+            for spec in &import.specifiers {
+                if let ast::ImportSpecifier::Named(named) = spec {
+                    if named.span.lo.0 as usize == cursor && !named.is_type_only {
+                        found = true;
+                    } else if let Some(name) = &named.imported {
+                        used.insert(export_name(name)?);
+                    } else {
+                        used.insert(named.local.sym.as_str());
+                    }
+                }
+            }
+            if !found {
+                return None;
+            }
+            let specifier = import.src.value.as_str()?;
+            let names = self.exports.entry(specifier.to_owned()).or_insert_with(|| {
+                let mut names = Vec::new();
+                if let Ok(target) = target::Target::resolve(&self.dir, &TargetConfig::default()) {
+                    collect_exports(
+                        &self.dir,
+                        specifier,
+                        packages::Mode::Import,
+                        target,
+                        &mut HashSet::new(),
+                        &mut names,
+                    );
+                }
+                names.retain(|name| name != "default");
+                names.sort();
+                names.dedup();
+                names
+            });
+            return Some(
+                names
+                    .iter()
+                    .filter(|name| !used.contains(name.as_str()))
+                    .cloned()
+                    .collect(),
+            );
+        }
+        None
+    }
+}
+
+fn export_name(name: &ast::ModuleExportName) -> Option<&str> {
+    match name {
+        ast::ModuleExportName::Ident(id) => Some(id.sym.as_str()),
+        ast::ModuleExportName::Str(s) => s.value.as_str(),
+    }
+}
+
+// Read module metadata without instantiating code. Limit the re-export graph
+// and individual source sizes so a completion cannot walk an entire project.
+fn collect_exports(
+    dir: &Path,
+    specifier: &str,
+    mode: packages::Mode,
+    target: target::Target,
+    seen: &mut HashSet<PathBuf>,
+    out: &mut Vec<String>,
+) {
+    if packages::is_builtin(specifier) {
+        let bare = specifier.strip_prefix("node:").unwrap_or(specifier);
+        if !bare.starts_with("internal/")
+            && let Some(unit) = Library::shared().and_then(|lib| {
+                lib.units
+                    .iter()
+                    .find(|unit| unit.name.strip_prefix("node:") == Some(bare))
+            })
+        {
+            out.extend(unit.exports.iter().map(|(name, _)| name.clone()));
+        }
+        return;
+    }
+    if seen.len() >= 32 {
+        return;
+    }
+    let path = if specifier.starts_with("./") || specifier.starts_with("../") {
+        let Some(modules::Found::Code(path)) = modules::resolve(dir, specifier) else {
+            return;
+        };
+        path
+    } else {
+        let conditions = packages::conditions(mode, target.require_module(), &[]);
+        let Ok(Some(path)) = packages::resolve(specifier, dir, mode, &conditions, false) else {
+            return;
+        };
+        path
+    };
+    let Ok(path) = path.canonicalize() else { return };
+    if !seen.insert(path.clone())
+        || !path.metadata().is_ok_and(|m| m.is_file() && m.len() <= 1_048_576)
+        || path.extension().is_some_and(|ext| ext == "node" || ext == "json")
+    {
+        return;
+    }
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return;
+    };
+    let Ok(source) = Source::parse(&path, text, None, true) else {
+        return;
+    };
+    let Some(dir) = path.parent() else { return };
+    if source.commonjs {
+        let info = commonjs::CommonJs::read(&source.body, &source.text, source.start, target.merve_lexer());
+        out.extend(info.names);
+        for dep in info.reexports {
+            collect_exports(dir, &dep, packages::Mode::Require, target, seen, out);
+        }
+        return;
+    }
+    for item in source.body {
+        match item {
+            ast::ModuleItem::ModuleDecl(ast::ModuleDecl::ExportNamed(list)) => {
+                for spec in &list.specifiers {
+                    let name = match spec {
+                        ast::ExportSpecifier::Named(n) if !n.is_type_only => {
+                            n.exported.as_ref().unwrap_or(&n.orig)
+                        }
+                        ast::ExportSpecifier::Namespace(n) => &n.name,
+                        _ => continue,
+                    };
+                    if let Some(name) = export_name(name) {
+                        out.push(name.to_owned());
+                    }
+                }
+            }
+            ast::ModuleItem::ModuleDecl(ast::ModuleDecl::ExportAll(all)) => {
+                if let Some(src) = all.src.value.as_str() {
+                    collect_exports(dir, src, packages::Mode::Import, target, seen, out);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+pub fn complete_input(text: &str) -> bool {
+    parse(text).is_some()
+}
+
+fn parse(text: &str) -> Option<ast::Module> {
+    let map = SourceMap::default();
+    let file = map.new_source_file(FileName::Anon.into(), text.to_owned());
+    let mut errors = Vec::new();
+    let module = parse_file_as_module(
+        &file,
+        Syntax::Typescript(swc_ecma_parser::TsSyntax {
+            decorators: true,
+            ..Default::default()
+        }),
+        ast::EsVersion::latest(),
+        None,
+        &mut errors,
+    )
+    .ok()?;
+    errors.is_empty().then_some(module)
+}
+
+// TypeScript erases imports used only at later prompts. Restore the
+// original value imports, keeping all source spans and type-only erasure.
+fn restore_imports(source: &mut Source, text: &str) {
+    if !text.contains("import") {
+        return;
+    }
+    let Some(module) = parse(text) else {
+        return;
+    };
+    let mut imports = Vec::new();
+    for item in module.body {
+        if let ast::ModuleItem::ModuleDecl(ast::ModuleDecl::Import(mut import)) = item
+            && !import.type_only
+        {
+            let side_effect = import.specifiers.is_empty();
+            import.specifiers.retain(|spec| !spec.is_type_only());
+            if side_effect || !import.specifiers.is_empty() {
+                imports.push(ast::ModuleItem::ModuleDecl(ast::ModuleDecl::Import(import)));
+            }
+        }
+    }
+    if imports.is_empty() {
+        return;
+    }
+    source
+        .body
+        .retain(|item| !matches!(item, ast::ModuleItem::ModuleDecl(ast::ModuleDecl::Import(_))));
+    source.body.splice(..0, imports);
+}
+
+fn prepare(text: &str) -> String {
+    if text.trim_start().starts_with('{') && parse(&format!("({text}\n)")).is_some() {
+        return format!("({text}\n)");
+    }
+    text.to_owned()
+}
+
+/// A preview is either a data read or a closed expression. Generate only
+/// literal data, operators and built-in conversions in the disposable VM.
+pub enum Preview {
+    Read(Vec<String>),
+    Expression(String),
+}
+
+fn member_key(prop: &ast::MemberProp) -> Option<String> {
+    Some(match prop {
+        ast::MemberProp::Ident(key) => key.sym.to_string(),
+        ast::MemberProp::Computed(key) => match &*key.expr {
+            ast::Expr::Lit(ast::Lit::Num(n)) => n.value.to_string(),
+            ast::Expr::Lit(ast::Lit::Str(s)) => s.value.as_str()?.to_string(),
+            _ => return None,
+        },
+        _ => return None,
+    })
+}
+
+fn path(expr: &ast::Expr) -> Option<Vec<String>> {
+    match expr.unwrap_parens() {
+        ast::Expr::Ident(name) => Some(vec![name.sym.to_string()]),
+        ast::Expr::Member(member) => {
+            let mut names = path(&member.obj)?;
+            names.push(member_key(&member.prop)?);
+            Some(names)
+        }
+        _ => None,
+    }
+}
+
+pub fn preview(scope: &Scope, text: &str, read: impl Fn(&[String]) -> Option<String>) -> Option<Preview> {
+    if text.len() > 512 {
+        return None;
+    }
+    let module = parse(&prepare(text))?;
+    let [ast::ModuleItem::Stmt(ast::Stmt::Expr(stmt))] = &module.body[..] else {
+        return None;
+    };
+    if let Some(names) = path(&stmt.expr) {
+        return Some(Preview::Read(names));
+    }
+    expression(scope, &stmt.expr, &read).map(Preview::Expression)
+}
+
+fn expression(
+    scope: &Scope,
+    expr: &ast::Expr,
+    read: &impl Fn(&[String]) -> Option<String>,
+) -> Option<String> {
+    use ast::{Expr, Lit};
+    let sub = |e: &Expr| expression(scope, e, read);
+    Some(match expr.unwrap_parens() {
+        Expr::Lit(Lit::Num(n)) => n.value.to_string(),
+        Expr::Lit(Lit::Bool(b)) => b.value.to_string(),
+        Expr::Lit(Lit::Null(_)) => "null".into(),
+        Expr::Lit(Lit::Str(s)) => serde_json::to_string(s.value.as_str()?).ok()?,
+        Expr::Ident(_) | Expr::Member(_) => read(&path(expr)?)?,
+        Expr::Bin(b) => format!("({} {} {})", sub(&b.left)?, b.op.as_str(), sub(&b.right)?),
+        Expr::Unary(u) if u.op != ast::UnaryOp::Delete => format!("({} {})", u.op.as_str(), sub(&u.arg)?),
+        Expr::TsAs(a) => sub(&a.expr)?,
+        Expr::Call(call) => {
+            let ast::Callee::Expr(callee) = &call.callee else {
+                return None;
+            };
+            let Expr::Ident(id) = callee.unwrap_parens() else {
+                return None;
+            };
+            let name = id.sym.as_str();
+            // A session binding shadows the corresponding prelude conversion.
+            if !matches!(name, "Number" | "Boolean" | "String")
+                || scope.globals.contains_key(name)
+                || scope.symbols.contains_key(name)
+            {
+                return None;
+            }
+            let mut args = Vec::new();
+            for arg in &call.args {
+                if arg.spread.is_some() {
+                    return None;
+                }
+                args.push(sub(&arg.expr)?);
+            }
+            format!("{name}({})", args.join(","))
+        }
+        Expr::Array(a) => {
+            let mut items = vec![];
+            for item in &a.elems {
+                let item = item.as_ref()?;
+                if item.spread.is_some() {
+                    return None;
+                }
+                items.push(sub(&item.expr)?);
+            }
+            format!("[{}]", items.join(","))
+        }
+        Expr::Object(o) => {
+            let mut props = vec![];
+            for prop in &o.props {
+                let ast::PropOrSpread::Prop(p) = prop else {
+                    return None;
+                };
+                let ast::Prop::KeyValue(pair) = &**p else {
+                    return None;
+                };
+                let key = match &pair.key {
+                    ast::PropName::Ident(n) => n.sym.as_str(),
+                    ast::PropName::Str(s) => s.value.as_str()?,
+                    _ => return None,
+                };
+                props.push(format!(
+                    "{}:{}",
+                    serde_json::to_string(key).ok()?,
+                    sub(&pair.value)?
+                ));
+            }
+            format!("({{{}}})", props.join(","))
+        }
+        _ => return None,
+    })
+}
