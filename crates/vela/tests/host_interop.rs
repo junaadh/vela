@@ -472,3 +472,27 @@ fn declarations() {
         assert!(declaration.contains(wanted), "{wanted} in\n{declaration}");
     }
 }
+
+#[test]
+fn host_module_namespaces() {
+    // A host module of functions only: `import * as` and `import()` give the same
+    // sealed namespace object, a function per export.
+    let mut rt = Rt::new();
+    rt.module("math")
+        .function("twice", |x: f64| x * 2.0)
+        .unwrap()
+        .function("greet", |name: &str| format!("hi {name}"))
+        .unwrap();
+    let source = r#"
+        import * as m from "math";
+        const d: any = await import("math");
+        [
+            Object.keys(m).join(), String(d === m), m.twice(4), d.greet("x"), m[Symbol.toStringTag],
+            String(Object.isExtensible(m)), [1, 2].map(m.twice).join(), m.greet.name,
+        ].join(" ");
+    "#;
+    assert_eq!(
+        rt.run_source(std::path::Path::new("main.ts"), source).map_err(|error| error.to_string()),
+        Ok(Value::from("greet,twice true 8 hi x Module false 2,4 greet"))
+    );
+}

@@ -196,6 +196,7 @@ fn run(cli: Cli, lints: LintConfig, style: Style) -> Result<(), Error> {
         hosts: None,
         host_sources: Default::default(),
         prelude_hosts: None,
+        host_exports: None,
     });
     let compiled = rt.compile_file(&compile.file);
     for diagnostic in rt.take_diagnostics() {

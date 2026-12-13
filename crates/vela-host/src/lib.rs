@@ -1347,6 +1347,22 @@ impl Registry {
         self.modules.keys().cloned().collect()
     }
 
+    /// Each module's exports by name, sorted, without the hidden ones (a class's members):
+    /// what its namespace object (`import * as m`, `import("m")`) holds.
+    pub fn exports(&self) -> std::collections::BTreeMap<String, Vec<String>> {
+        self.modules
+            .iter()
+            .map(|(name, exports)| {
+                let shown = exports
+                    .iter()
+                    .filter(|&(_, &id)| !self.exports[id as usize].hidden)
+                    .map(|(export, _)| export.clone())
+                    .collect();
+                (name.clone(), shown)
+            })
+            .collect()
+    }
+
     /// The modules an importer needs the prelude for: those with async functions (their
     /// promises are the prelude's) or whose types name `ArrayBuffer` or a typed array.
     pub fn prelude_modules(&self) -> std::collections::BTreeSet<String> {

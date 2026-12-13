@@ -1273,6 +1273,10 @@ pub(crate) struct Dynamic {
     pub(crate) meta: Option<Span>,
     /// The string literals `import.meta.resolve` is called with.
     pub(crate) resolves: Vec<String>,
+    /// For an `import(...)` whose specifier is a pattern (`\`./locales/${lang}.js\``,
+    /// `"./locales/" + lang + ".js"`) starting with `./` or `../`: its literal parts, with
+    /// anything between each two, by the import's position.
+    pub(crate) patterns: HashMap<usize, Vec<String>>,
 }
 
 /// Rewrites `import(x)` into `%dyn:i(x)` (the loader makes each what its specifier
@@ -1286,6 +1290,11 @@ pub(crate) fn dynamic_imports(body: &mut [ast::ModuleItem]) -> Dynamic {
             match expr {
                 ast::Expr::Call(call) if matches!(call.callee, ast::Callee::Import(_)) => {
                     let specifier = call.args.first().and_then(|first| literal(&first.expr));
+                    if specifier.is_none()
+                        && let Some(parts) = call.args.first().and_then(|first| pattern(&first.expr))
+                    {
+                        self.0.patterns.insert(self.0.imports.len(), parts);
+                    }
                     let name = format!("%dyn:{}", self.0.imports.len());
                     self.0.imports.push((specifier, call.span));
                     call.callee = ast::Callee::Expr(Box::new(ast::Expr::Ident(ast::Ident::new_no_ctxt(name.into(), DUMMY_SP))));
@@ -1316,14 +1325,119 @@ pub(crate) fn dynamic_imports(body: &mut [ast::ModuleItem]) -> Dynamic {
             ast::Expr::Tpl(template) if template.exprs.is_empty() => {
                 template.quasis.first().and_then(|quasi| quasi.cooked.as_ref()).and_then(|text| text.as_str().map(str::to_owned))
             }
+            // `"./a" + "/b.js"`: a constant.
+            ast::Expr::Bin(bin) if bin.op == ast::BinaryOp::Add => Some(literal(&bin.left)? + &literal(&bin.right)?),
+            ast::Expr::Paren(inner) => literal(&inner.expr),
             _ => None,
         }
+    }
+    // A template or a `+` chain that starts with a relative path: its literal parts,
+    // a wildcard between each two.
+    fn pattern(expr: &ast::Expr) -> Option<Vec<String>> {
+        let parts = match expr {
+            ast::Expr::Tpl(template) => template
+                .quasis
+                .iter()
+                .map(|quasi| quasi.cooked.as_ref().and_then(|text| text.as_str().map(str::to_owned)))
+                .collect::<Option<Vec<String>>>()?,
+            ast::Expr::Bin(_) => {
+                // `"lit" + x + "lit"`: concatenation from the left, as the first term is
+                // a string.
+                fn terms<'a>(expr: &'a ast::Expr, out: &mut Vec<&'a ast::Expr>) {
+                    match expr {
+                        ast::Expr::Bin(bin) if bin.op == ast::BinaryOp::Add => {
+                            terms(&bin.left, out);
+                            out.push(&bin.right);
+                        }
+                        ast::Expr::Paren(inner) if out.is_empty() => terms(&inner.expr, out),
+                        other => out.push(other),
+                    }
+                }
+                let mut list = Vec::new();
+                terms(expr, &mut list);
+                // The first term is a string, so every `+` concatenates.
+                literal(list.first()?)?;
+                let mut parts = vec![String::new()];
+                for term in list {
+                    match literal(term) {
+                        Some(text) => parts.last_mut().expect("never empty").push_str(&text),
+                        None => parts.push(String::new()),
+                    }
+                }
+                parts
+            }
+            _ => return None,
+        };
+        (parts.len() > 1 && (parts[0].starts_with("./") || parts[0].starts_with("../"))).then_some(parts)
     }
     let mut rewrite = Rewrite(Dynamic::default());
     for item in body {
         item.visit_mut_with(&mut rewrite);
     }
     rewrite.0
+}
+
+/// Whether `text` is `parts` with anything between each two (a dynamic import pattern).
+pub(crate) fn pattern_matches(text: &str, parts: &[String]) -> bool {
+    let (Some(first), Some(last)) = (parts.first(), parts.last()) else {
+        return false;
+    };
+    if parts.len() == 1 {
+        return text == first;
+    }
+    let Some(mut rest) = text.strip_prefix(first.as_str()) else {
+        return false;
+    };
+    let Some(end) = rest.len().checked_sub(last.len()).filter(|&end| rest.is_char_boundary(end) && rest[end..] == **last) else {
+        return false;
+    };
+    rest = &rest[..end];
+    for middle in &parts[1..parts.len() - 1] {
+        match rest.find(middle.as_str()) {
+            Some(at) => rest = &rest[at + middle.len()..],
+            None => return false,
+        }
+    }
+    true
+}
+
+/// The most files one dynamic import pattern may match.
+const PATTERN_FILES: usize = 2000;
+
+/// The specifiers of the files under `base` that dynamic import pattern `parts` can name:
+/// those in or below the directory its first part names, outside `node_modules` and
+/// hidden directories, that a module can be (not type declarations), sorted.
+pub(crate) fn pattern_files(base: &std::path::Path, parts: &[String]) -> Vec<String> {
+    let first = &parts[0];
+    let prefix = &first[..first.rfind('/').map_or(0, |at| at + 1)];
+    let mut found = Vec::new();
+    let mut stack = vec![(base.join(prefix), prefix.to_string())];
+    while let Some((dir, spec)) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        let mut entries: Vec<_> = entries.flatten().collect();
+        entries.sort_by_key(|entry| entry.file_name());
+        for entry in entries {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let path = entry.path();
+            if path.is_dir() {
+                if name != "node_modules" && !name.starts_with('.') {
+                    stack.push((path, format!("{spec}{name}/")));
+                }
+                continue;
+            }
+            let loadable = [".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".jsx", ".tsx", ".json"].iter().any(|ext| name.ends_with(ext))
+                && ![".d.ts", ".d.mts", ".d.cts"].iter().any(|ext| name.ends_with(ext));
+            let specifier = format!("{spec}{name}");
+            if loadable && pattern_matches(&specifier, parts) {
+                found.push(specifier);
+                if found.len() >= PATTERN_FILES {
+                    return found;
+                }
+            }
+        }
+    }
+    found.sort();
+    found
 }
 
 /// `path` as a `file:` URL, encoded as Node's `pathToFileURL` encodes it.

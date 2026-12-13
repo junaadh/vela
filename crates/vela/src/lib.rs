@@ -130,6 +130,7 @@ impl Rt {
             hosts: Some(self.host.names()),
             host_sources: self.host.sources(),
             prelude_hosts: Some(self.host.prelude_modules()),
+            host_exports: Some(self.host.exports()),
             ..self.loader.clone()
         }
     }

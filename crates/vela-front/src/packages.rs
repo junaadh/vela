@@ -30,6 +30,9 @@ pub struct LoaderConfig {
     /// whose promises are the prelude's, or with `ArrayBuffer`s or typed arrays in their
     /// types. Importing one brings it in. Unknown (`None`): every host module does.
     pub prelude_hosts: Option<std::collections::BTreeSet<String>>,
+    /// Each host module's exports, when known: `import * as m` and `import("m")` of a host
+    /// module make a namespace object of them. Unknown (`None`): neither is possible.
+    pub host_exports: Option<std::collections::BTreeMap<String, Vec<String>>>,
 }
 
 /// `path` as Node knows a module: the file its symbolic links lead to, or with

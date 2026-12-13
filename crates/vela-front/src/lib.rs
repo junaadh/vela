@@ -397,6 +397,9 @@ struct Unit {
     host: Option<String>,
     /// Its `import(...)` calls and `import.meta`, rewritten (see `modules::dynamic_imports`).
     dynamic: modules::Dynamic,
+    /// For each dynamic import pattern (by the import's position): the specifiers of the
+    /// files it can name, loaded with the rest.
+    dynamic_candidates: HashMap<usize, Vec<String>>,
     /// Specifiers only `import(...)` asks for: loaded as `import` loads them, not
     /// evaluated before this module, and a promise rejected when they are not there.
     dynamic_only: HashSet<String>,
@@ -509,6 +512,24 @@ fn commonjs_wrapper(name: &str) -> bool {
     function == "@init" || (function.starts_with("%cjs_") && function != "%cjs_body")
 }
 
+/// The most arguments a host function used as a value passes on.
+const HOST_VALUE_ARGS: usize = 10;
+
+/// A function value calling host function `callee` (the name the module calls it by),
+/// named `export`: it passes on as many arguments as it is given, at most
+/// `HOST_VALUE_ARGS`.
+fn host_value_text(callee: &str, export: &str) -> String {
+    let mut cases = String::new();
+    for count in 0..=HOST_VALUE_ARGS {
+        let args: Vec<String> = (0..count).map(|at| format!("args[{at}]")).collect();
+        cases.push_str(&format!("case {count}: return {callee}({}); ", args.join(", ")));
+    }
+    let name = modules::quote(export);
+    format!(
+        "({{ [{name}](...args) {{ switch (args.length) {{ {cases}default: throw new RangeError(\"Vela passes at most {HOST_VALUE_ARGS} arguments to a host function used as a value\"); }} }} }})[{name}]"
+    )
+}
+
 /// Names `%host_value` (from `$$vela_host_value`) `global`.
 fn rename_host_value(statements: &mut [ast::Stmt], global: &str) {
     use swc_ecma_visit::{VisitMut, VisitMutWith};
@@ -566,6 +587,12 @@ struct Compiler {
     var_slots: Vec<u32>,
     /// Modules a CommonJS module requires: their initializers run once, when first asked.
     required_modules: HashSet<usize>,
+    /// Modules run on demand by an `import()` whose graph awaits at its top level: the
+    /// prelude's `dynamicImportGraph` runs them in order, so they do not run their own
+    /// imports first.
+    async_lazy: HashSet<usize>,
+    /// The global of each host module namespace a module made, by module and name.
+    host_namespaces: HashMap<(usize, String), String>,
     /// The program's entry module.
     entry: Option<usize>,
     /// Whether that module is CommonJS (its jobs run in Node's order for one).
@@ -993,6 +1020,19 @@ impl Compiler {
                 unit.requests.push((specifier.clone(), *span));
                 unit.lazy.insert(specifier.clone());
                 unit.dynamic_only.insert(specifier.clone());
+            }
+        }
+        if let Some(base) = &base {
+            for (&at, parts) in &dynamic.patterns {
+                let candidates = modules::pattern_files(base, parts);
+                for specifier in &candidates {
+                    if !unit.requests.iter().any(|(known, _)| known == specifier) {
+                        unit.requests.push((specifier.clone(), dynamic.imports[at].1));
+                        unit.lazy.insert(specifier.clone());
+                        unit.dynamic_only.insert(specifier.clone());
+                    }
+                }
+                unit.dynamic_candidates.insert(at, candidates);
             }
         }
         unit.dynamic = dynamic;
@@ -1680,50 +1720,29 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             return;
         }
         let parent_name = self.units[index].path.as_ref().map_or_else(|| self.units[index].source.name.clone(), |path| path.display().to_string());
-        let failed = |code: &str, message: String, type_error: bool| {
-            format!("(specifier) => $$vela_dynamic_import_failed({}, {}, {type_error})", modules::quote(code), modules::quote(&message))
-        };
         let mut callees = Vec::with_capacity(imports.len());
         for (at, (specifier, _)) in imports.iter().enumerate() {
-            let Some(specifier) = specifier else {
-                callees.push("(specifier) => $$vela_dynamic_import_unknown(specifier)".to_string());
-                continue;
-            };
-            let text = match self.units[index].resolved.get(specifier) {
-                Some(Dependency::Module(dependency)) if self.units[*dependency].commonjs.is_none() && self.graph_awaits(*dependency) => failed(
-                    "ERR_VELA_UNSUPPORTED",
-                    format!("import('{specifier}'): Vela cannot yet import() a module that awaits at its top level (or imports one that does)"),
-                    false,
-                ),
-                Some(Dependency::Module(dependency)) => {
-                    let dependency = *dependency;
-                    let init = format!("{}:@init", self.units[dependency].id);
-                    self.bind(index, format!("%dimp_{at}"), Binds::Namespace(dependency));
-                    self.bind(index, format!("%dimp_init_{at}"), Binds::Function(init));
-                    self.required_modules.insert(dependency);
-                    format!("(specifier) => $$vela_dynamic_import(() => {{ $$vela_dimp_init_{at}(); return $$vela_dimp_{at}; }})")
-                }
-                Some(Dependency::Failed { code, message, type_error }) => failed(code, message.clone(), *type_error),
-                Some(Dependency::Host(module)) => failed(
-                    "ERR_VELA_UNSUPPORTED",
-                    format!("import('{module}'): Vela cannot yet import() a host module; import it with `import {{ ... }} from`"),
-                    false,
-                ),
-                Some(Dependency::Types(path)) => failed(
-                    "ERR_MODULE_NOT_FOUND",
-                    format!("'{specifier}' has only type declarations ({}): nothing to import at run time", path.display()),
-                    false,
-                ),
-                Some(Dependency::Missing) | None => {
-                    let relative = specifier.starts_with("./") || specifier.starts_with("../") || specifier.starts_with('/');
-                    let message = match &self.units[index].base {
-                        Some(base) if relative => {
-                            format!("Cannot find module '{}' imported from {parent_name}", base.join(specifier).display())
+            let text = match specifier {
+                Some(specifier) => self.dynamic_callee(index, &at.to_string(), specifier, &parent_name),
+                None => match self.units[index].dynamic_candidates.get(&at).cloned() {
+                    // A pattern: the file whose specifier the string is, else Node's error
+                    // for a module that is not there.
+                    Some(candidates) => {
+                        let mut text = String::from("(specifier) => { switch (specifier) { ");
+                        for (c, candidate) in candidates.iter().enumerate() {
+                            let callee = self.dynamic_callee(index, &format!("{at}_{c}"), candidate, &parent_name);
+                            text.push_str(&format!("case {}: return ({callee})(specifier); ", modules::quote(candidate)));
                         }
-                        _ => format!("Cannot find package '{specifier}' imported from {parent_name}"),
-                    };
-                    failed("ERR_MODULE_NOT_FOUND", message, false)
-                }
+                        let base = self.units[index].base.as_ref().map_or_else(String::new, |base| base.display().to_string());
+                        text.push_str(&format!(
+                            "default: return $$vela_dynamic_import_missing(specifier, {}, {}); }} }}",
+                            modules::quote(&base),
+                            modules::quote(&parent_name)
+                        ));
+                        text
+                    }
+                    None => "(specifier) => $$vela_dynamic_import_unknown(specifier)".to_string(),
+                },
             };
             callees.push(text);
         }
@@ -1753,11 +1772,129 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         }
     }
 
+    /// What `import(specifier)` in module `index` does, for a specifier the loader saw:
+    /// its bindings are named after `at`.
+    fn dynamic_callee(&mut self, index: usize, at: &str, specifier: &str, parent_name: &str) -> String {
+        let failed = |code: &str, message: String, type_error: bool| {
+            format!("(specifier) => $$vela_dynamic_import_failed({}, {}, {type_error})", modules::quote(code), modules::quote(&message))
+        };
+    match self.units[index].resolved.get(specifier) {
+            Some(Dependency::Module(dependency)) if self.units[*dependency].commonjs.is_none() && self.graph_awaits(*dependency) => {
+                // Its graph in evaluation order (the module last), run as async
+                // module evaluation runs it.
+                let dependency = *dependency;
+                let mut order = Vec::new();
+                evaluation_order(&self.units, dependency, &mut HashSet::new(), &mut order);
+                let position: HashMap<usize, usize> = order.iter().enumerate().map(|(at, &module)| (module, at)).collect();
+                let (mut ids, mut inits, mut awaits, mut lists) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+                for (k, &module) in order.iter().enumerate() {
+                    let unit = &self.units[module];
+                    let dependencies: Vec<String> = unit
+                        .requests
+                        .iter()
+                        .filter(|(specifier, _)| !unit.lazy.contains(specifier))
+                        .filter_map(|(specifier, _)| match unit.resolved.get(specifier) {
+                            Some(Dependency::Module(dependency)) => position.get(dependency).map(usize::to_string),
+                            _ => None,
+                        })
+                        .collect();
+                    ids.push(module.to_string());
+                    awaits.push(unit.source.top_level_await.to_string());
+                    lists.push(format!("[{}]", dependencies.join(", ")));
+                    inits.push(format!("$$vela_dimp_{at}_init_{k}"));
+                    let init = format!("{}:@init", unit.id);
+                    if self.graph_awaits(module) {
+                        self.async_lazy.insert(module);
+                    }
+                    self.required_modules.insert(module);
+                    self.bind(index, format!("%dimp_{at}_init_{k}"), Binds::Function(init));
+                }
+                self.bind(index, format!("%dimp_{at}"), Binds::Namespace(dependency));
+                format!(
+                    "(specifier) => $$vela_dynamic_import_graph(() => $$vela_dimp_{at}, [{}], [{}], [{}], [{}])",
+                    ids.join(", "),
+                    inits.join(", "),
+                    awaits.join(", "),
+                    lists.join(", ")
+                )
+            }
+            Some(Dependency::Module(dependency)) => {
+                let dependency = *dependency;
+                let init = format!("{}:@init", self.units[dependency].id);
+                self.bind(index, format!("%dimp_{at}"), Binds::Namespace(dependency));
+                self.bind(index, format!("%dimp_init_{at}"), Binds::Function(init));
+                self.required_modules.insert(dependency);
+                format!("(specifier) => $$vela_dynamic_import(() => {{ $$vela_dimp_init_{at}(); return $$vela_dimp_{at}; }})")
+            }
+            Some(Dependency::Failed { code, message, type_error }) => failed(code, message.clone(), *type_error),
+            Some(Dependency::Host(module)) => {
+                let module = module.clone();
+                match self.host_namespace(index, &module) {
+                    Some(global) => format!("(specifier) => $$vela_dynamic_import(() => $$vela_{})", &global[1..]),
+                    None => failed(
+                        "ERR_VELA_UNSUPPORTED",
+                        format!("import('{module}'): the host did not say what this module exports"),
+                        false,
+                    ),
+                }
+            }
+            Some(Dependency::Types(path)) => failed(
+                "ERR_MODULE_NOT_FOUND",
+                format!("'{specifier}' has only type declarations ({}): nothing to import at run time", path.display()),
+                false,
+            ),
+            Some(Dependency::Missing) | None => {
+                let relative = specifier.starts_with("./") || specifier.starts_with("../") || specifier.starts_with('/');
+                let message = match &self.units[index].base {
+                    Some(base) if relative => {
+                        format!("Cannot find module '{}' imported from {parent_name}", base.join(specifier).display())
+                    }
+                    _ => format!("Cannot find package '{specifier}' imported from {parent_name}"),
+                };
+                failed("ERR_MODULE_NOT_FOUND", message, false)
+            }
+    }
+    }
+
+    /// The global holding host module `module`'s namespace object in module `index`
+    /// (`import * as m`, `import("m")`), made when the module starts: a function value
+    /// per export, sealed as a module namespace is. `None` when its exports are unknown.
+    fn host_namespace(&mut self, index: usize, module: &str) -> Option<String> {
+        if let Some(global) = self.host_namespaces.get(&(index, module.to_string())) {
+            return Some(global.clone());
+        }
+        let exports = self.loader.host_exports.as_ref()?.get(module)?.clone();
+        let slot = self.next_global;
+        self.next_global += 1;
+        self.var_slots.push(slot);
+        let n = slot;
+        let mut text = format!("$$vela_host_ns_{n} = (() => {{ const ns = $$vela_namespace_object(); ");
+        for (k, export) in exports.iter().enumerate() {
+            self.units[index].symbols.insert(
+                format!("%hns_{n}_{k}"),
+                Callee::Host {
+                    module: module.to_string(),
+                    export: export.clone(),
+                },
+            );
+            let value = host_value_text(&format!("$$vela_hns_{n}_{k}"), export);
+            text.push_str(&format!("const f{k} = {value}; $$vela_define_getter(ns, {}, () => f{k}); ", modules::quote(export)));
+        }
+        text.push_str("$$vela_seal_namespace(ns); return ns; })();");
+        let global = format!("%host_ns_{n}");
+        let unit = &mut self.units[index];
+        unit.globals.insert(global.clone(), Global { slot, mutable: true });
+        for (at, statement) in modules::synthesize(&text).into_iter().enumerate() {
+            unit.source.body.insert(at, ast::ModuleItem::Stmt(statement));
+        }
+        self.host_namespaces.insert((index, module.to_string()), global.clone());
+        Some(global)
+    }
+
     /// A function value for each host function module `index` imports, made when the
     /// module starts, for reads that do not call it (`[1, 2].map(hostFn)`): it passes
     /// on as many arguments as it is given (at most `HOST_VALUE_ARGS`).
     fn host_values(&mut self, index: usize) {
-        const HOST_VALUE_ARGS: usize = 10;
         let mut hosts: Vec<(String, String)> = self.units[index]
             .symbols
             .iter()
@@ -1772,15 +1909,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         hosts.retain(|(local, _)| used.contains(local));
         hosts.sort();
         for (local, export) in hosts {
-            let mut cases = String::new();
-            for count in 0..=HOST_VALUE_ARGS {
-                let args: Vec<String> = (0..count).map(|at| format!("args[{at}]")).collect();
-                cases.push_str(&format!("case {count}: return {local}({}); ", args.join(", ")));
-            }
-            let name = modules::quote(&export);
-            let text = format!(
-                "$$vela_host_value = ({{ [{name}](...args) {{ switch (args.length) {{ {cases}default: throw new RangeError(\"Vela passes at most {HOST_VALUE_ARGS} arguments to a host function used as a value\"); }} }} }})[{name}];"
-            );
+            let text = format!("$$vela_host_value = {};", host_value_text(&local, &export));
             let slot = self.next_global;
             self.next_global += 1;
             self.var_slots.push(slot);
@@ -1894,6 +2023,18 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 .map(|(local, import)| (local.clone(), import.clone()))
                 .collect();
             for (local, import) in imports {
+                // `import * as m` of a host module: its namespace object.
+                if matches!(import.kind, ImportKind::Namespace)
+                    && let Some(module) = match self.units[index].resolved.get(&import.specifier) {
+                        Some(Dependency::Host(module)) => Some(module.clone()),
+                        _ => None,
+                    }
+                    && let Some(global) = self.host_namespace(index, &module)
+                {
+                    let global = self.units[index].globals[&global];
+                    self.bind(index, local, Binds::Global(global));
+                    continue;
+                }
                 let target = self.import_target(index, &import, &mut HashSet::new())?;
                 self.bind(index, local, target);
             }
@@ -1933,7 +2074,9 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                     _ => None,
                 })
                 .collect();
-            self.guard_evaluation(index, &dependencies);
+            // Run in order by `dynamicImportGraph` instead, those that wait.
+            let own = if self.async_lazy.contains(&index) { &[][..] } else { &dependencies[..] };
+            self.guard_evaluation(index, own);
             pending.extend(dependencies);
         }
         let units = std::mem::take(&mut self.units);
@@ -2193,6 +2336,8 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 ("%global_set", "globalSet"),
                 ("%dynamic_import", "dynamicImport"),
                 ("%dynamic_import_failed", "dynamicImportFailed"),
+                ("%dynamic_import_graph", "dynamicImportGraph"),
+                ("%dynamic_import_missing", "dynamicImportMissing"),
                 ("%dynamic_import_unknown", "dynamicImportUnknown"),
                 ("%make_import_meta", "makeImportMeta"),
                 ("%name_by_key", "nameByKeyGlobal"),

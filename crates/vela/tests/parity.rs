@@ -110,3 +110,20 @@ fn module_stack_frames_read_as_node_writes_them() {
     // module's code is `Object.<anonymous>` at its path, without Vela's wrappers.
     agree("stack/main.mjs", "    at f (URL:4:23) ;     at URL:6:9 |     at f (URL:4:23) ;     at arrow (URL:5:21) ;     at URL:6:25 |     at URL:6:45 |     at g (FILE:1:23) ;     at Object.<anonymous> (FILE:3:25) |     at Object.<anonymous> (FILE:3:50)");
 }
+
+#[test]
+fn import_of_a_module_graph_that_awaits() {
+    // Run as async module evaluation runs it: each module once, a failure remembered.
+    agree(
+        "dynamic/tla_main.mjs",
+        "leaf start,leaf done,mid 42,fail start | 84 | 42 | RangeError: from a module | from a module | doubled",
+    );
+    agree("dynamic/tla_shared.mjs", "leaf start,leaf done,mid 42 | 42 | 84");
+}
+
+#[test]
+fn import_of_a_specifier_pattern() {
+    // The loader compiles every file the pattern can name; a string naming none of them
+    // is Node's error for a module that is not there.
+    agree("dynamic/pattern.mjs", "hello | bonjour | hallo | bonjour | hallo | true | ERR_MODULE_NOT_FOUND | xx.mjs");
+}

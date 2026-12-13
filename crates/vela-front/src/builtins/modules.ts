@@ -16,11 +16,12 @@ const moduleDone = (value: unknown): void => {
 // that awaits, to its first `await`. The others wait, and run once the last of those
 // finishes, in evaluation order. A promise of the main module's completion value, in a
 // one-element array; when it rejects, the run ends with its reason.
-const evaluateModules = (inits: unknown[], awaits: boolean[], dependencies: number[][]): object => {
+// With `fatal` false (an `import()`), a failure rejects the promise and ends nothing.
+const evaluateModules = (inits: unknown[], awaits: boolean[], dependencies: number[][], fatal: boolean = true): object => {
   const count = inits.length;
   const main = count - 1;
   const top = newPromise();
-  __vela_native(
+  if (fatal) __vela_native(
     "performThen",
     top,
     undefined,
@@ -132,9 +133,18 @@ const evaluateModules = (inits: unknown[], awaits: boolean[], dependencies: numb
       state[i] = 1;
     } else if (awaits[i]) {
       start(i);
-    } else {
+    } else if (fatal) {
       // A throw here ends the run, as it would without a top-level await.
       evaluated(i, (inits[i] as Callable)());
+    } else {
+      let value: unknown;
+      try {
+        value = (inits[i] as Callable)();
+      } catch (error) {
+        failed(i, error);
+        continue;
+      }
+      evaluated(i, value);
     }
   }
   return top;
@@ -151,6 +161,39 @@ const dynamicImport = (load: () => unknown): unknown =>
     }) as Promise<void>
   ).then(load);
 
+// `import(x)` of a module whose graph awaits at its top level: in the next turn, as
+// `dynamicImport`, the graph (`ids`, `inits`, `awaits`, `dependencies`, in evaluation
+// order, the module last) runs as async module evaluation runs it; the promise resolves
+// to the namespace once the module has run, or rejects with what it threw. A module
+// already running (asked for by another `import()`) is waited for, not run again.
+const runningModules: Record<number, unknown> = {};
+const dynamicImportGraph = (
+  namespace: () => unknown,
+  ids: number[],
+  inits: unknown[],
+  awaits: boolean[],
+  dependencies: number[][],
+): unknown => {
+  const runs = inits.map((init: unknown, at: number): unknown => {
+    if (!awaits[at]) {
+      return init;
+    }
+    return (): unknown => {
+      const id = ids[at];
+      if (!(id in runningModules)) {
+        runningModules[id] = (init as Callable)();
+      }
+      return runningModules[id];
+    };
+  });
+  const turn = (
+    new Promise<void>((resolve: () => void): void => {
+      setImmediate(resolve);
+    }) as Promise<void>
+  ).then((): unknown => evaluateModules(runs, awaits, dependencies, false)) as Promise<unknown>;
+  return turn.then(namespace);
+};
+
 // `import(x)` of what the loader could not load: a promise rejected with Node's
 // resolution error (`code` an own property, `toString` "Error [CODE]: message").
 const dynamicImportFailed = (code: string, message: string, typeError: boolean): unknown => {
@@ -160,6 +203,22 @@ const dynamicImportFailed = (code: string, message: string, typeError: boolean):
   }, 3);
   (error as unknown as Properties).code = code;
   return Promise.reject(error);
+};
+
+// `import(pattern)` for a string that names none of the files the pattern matched when
+// the program was compiled: Node's error for a module that is not there, the path
+// resolved against the importer's directory `base`.
+const dynamicImportMissing = (specifier: unknown, base: string, parent: string): unknown => {
+  const text = stringOf(specifier);
+  const segments: string[] = [];
+  for (const segment of (text.startsWith("/") ? text : base + "/" + text).split("/")) {
+    if (segment === "..") {
+      segments.pop();
+    } else if (segment !== "." && segment !== "") {
+      segments.push(segment);
+    }
+  }
+  return dynamicImportFailed("ERR_MODULE_NOT_FOUND", "Cannot find module '/" + segments.join("/") + "' imported from " + parent, false);
 };
 
 // `import(x)` where `x` is not a string literal: Vela loads modules when it compiles.
