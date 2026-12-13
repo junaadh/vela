@@ -16,7 +16,7 @@ use crate::heap::{self, Heap};
 use std::any::{Any, TypeId};
 use std::sync::atomic::{AtomicU32, Ordering};
 use crate::value::{V, Val, units};
-use crate::{Program, RunError, Vm};
+use crate::{Host, Limits, Program, RunError, Vm};
 
 /// A JavaScript value, for the scope that made it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -54,7 +54,7 @@ handle!(
     Array
 );
 handle!(
-    /// A function: callable with `Run::call` once its host call is over.
+    /// A function: callable with [Cx::call] inside a host call, or `Run::call` between runs.
     Function
 );
 handle!(
@@ -233,7 +233,22 @@ impl std::error::Error for Throw {}
 pub struct Cx<'a> {
     pub(crate) vm: &'a mut Vm,
     pub(crate) program: &'a Program,
+    /// Inside a host call: what lets it call JavaScript ([Cx::call]).
+    pub(crate) inside: Option<Inside<'a>>,
 }
+
+/// A host call in progress: its host, the run's limits, and where its caller's frame
+/// ends, above which JavaScript it calls runs.
+#[derive(Clone, Copy)]
+pub(crate) struct Inside<'a> {
+    pub(crate) host: &'a dyn Host,
+    pub(crate) limits: Limits,
+    pub(crate) top: usize,
+}
+
+/// A place on the handle stack ([Cx::push_handle]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Handle(pub u32);
 
 /// The error for a typed array or buffer made before the prelude defined their classes.
 fn no_prelude() -> Throw {
@@ -264,6 +279,66 @@ impl<'a> Cx<'a> {
             )));
         }
         Ok(value.val)
+    }
+
+    /// Calls `function` with `this` and `args`, running JavaScript now; only inside a
+    /// host call (between runs, `Run::call` does it). What it returns, or what it throws
+    /// as [Throw::Value], which a host function returns to throw it on. JavaScript running
+    /// spends every handle made before: keep what is needed after on the handle stack
+    /// ([Cx::push_handle]) or rooted ([Cx::root]).
+    pub fn call(&mut self, function: impl Into<JsValue>, this: impl Into<JsValue>, args: &[JsValue]) -> Result<JsValue, Throw> {
+        let Some(inside) = self.inside else {
+            return Err(Throw::Vm(RunError::InvalidOperation(
+                "JavaScript is called from a host call, or between runs through Run::call",
+            )));
+        };
+        let callee = self.val(function)?;
+        let this = self.val(this)?;
+        let mut vals = Vec::with_capacity(args.len());
+        for &arg in args {
+            vals.push(self.val(arg)?);
+        }
+        let outcome = self
+            .vm
+            .call_nested(self.program, &inside.host, inside.limits, inside.top, callee, this, &vals)?;
+        match outcome {
+            Ok(value) => Ok(self.handle(value)),
+            Err(value) => Err(Throw::Value(self.handle(value))),
+        }
+    }
+
+    /// Whether [Cx::call] can run JavaScript here: inside a host call.
+    pub fn can_call(&self) -> bool {
+        self.inside.is_some()
+    }
+
+    /// Keeps `value` alive, and reachable through [Cx::handle_at] after JavaScript runs,
+    /// until the stack is cut below it ([Cx::truncate_handles]): handle scopes, as
+    /// Node-API's are.
+    pub fn push_handle(&mut self, value: impl Into<JsValue>) -> Result<Handle, Throw> {
+        let val = self.val(value)?;
+        let handles = &mut self.vm.heap.handles;
+        let index = u32::try_from(handles.len()).map_err(|_| Throw::range_error("too many handles"))?;
+        handles.push(val);
+        Ok(Handle(index))
+    }
+
+    /// The value at `handle`, as a handle for this scope.
+    pub fn handle_at(&self, handle: Handle) -> Result<JsValue, Throw> {
+        match self.vm.heap.handles.get(handle.0 as usize) {
+            Some(&val) => Ok(self.handle(val)),
+            None => Err(Throw::Vm(RunError::InvalidOperation("a handle outside its scope"))),
+        }
+    }
+
+    /// How many values the handle stack holds: where a scope that begins now starts.
+    pub fn handles_len(&self) -> usize {
+        self.vm.heap.handles.len()
+    }
+
+    /// Ends the scopes above `len`: their values may be collected.
+    pub fn truncate_handles(&mut self, len: usize) {
+        self.vm.heap.handles.truncate(len);
     }
 
     pub fn undefined(&self) -> JsValue {

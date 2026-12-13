@@ -147,6 +147,26 @@ pub trait Host {
     }
 }
 
+/// A host behind a reference is a host: what lets the threaded interpreter, which holds
+/// a `&dyn Host`, use code generic over `H: Host`.
+impl<T: Host + ?Sized> Host for &T {
+    fn resolve(&self, module: &str, export: &str) -> Option<u32> {
+        (**self).resolve(module, export)
+    }
+    fn call(&self, id: u32, cx: &mut Cx<'_>, args: &[JsValue]) -> Result<JsValue, Throw> {
+        (**self).call(id, cx, args)
+    }
+    fn is_async(&self, id: u32) -> bool {
+        (**self).is_async(id)
+    }
+    fn call_async(&self, id: u32, cx: &mut Cx<'_>, args: &[JsValue], slot: u32) -> Result<(), Throw> {
+        (**self).call_async(id, cx, args, slot)
+    }
+    fn interrupted(&self) -> bool {
+        (**self).interrupted()
+    }
+}
+
 /// A call's arguments: copied in, or values already in the heap.
 #[derive(Clone, Copy)]
 enum Params<'a> {
@@ -523,6 +543,43 @@ pub struct Vm {
     thrown: Option<Val>,
     /// The host's field keys, by id (see `api::Key`).
     keys: Vec<api::KeyCache>,
+    /// How many host calls into JavaScript (`Cx::call`) are running, one inside another.
+    nesting: u32,
+    /// The generators that were running when the innermost host call into JavaScript
+    /// began: a return or a throw at the bottom of its stack does not leave them.
+    task_floor: usize,
+    /// What a call into JavaScript from a host call threw, on its way out of it (see
+    /// `NESTED_THROW`).
+    nested_thrown: Option<Val>,
+}
+
+/// The error that carries a value thrown out of a host's call into JavaScript
+/// (`Vm::nested_thrown`) to that call.
+const NESTED_THROW: &str = "a value thrown out of a host's call";
+
+/// The program's function that calls a function for the host (`vela_front::APPLY`).
+const APPLY: &str = "@apply";
+
+/// The native stack a host call into JavaScript leaves for what it runs: with less, it is
+/// a RangeError, as in V8 (each nested call takes some of the native stack, with the
+/// host's own frames between).
+const NEST_STACK: usize = 256 * 1024;
+
+/// What a call into JavaScript from a host call sets aside: the state of the run it
+/// interrupts, put back when it returns.
+struct Interrupted {
+    frames: Vec<Frame>,
+    handlers: Vec<Catch>,
+    outer_depth: usize,
+    task_floor: usize,
+    this_arg: Val,
+    callee: Val,
+    resume_mode: Val,
+    fault_pc: usize,
+    operator_result: Option<usize>,
+    getter_result: Option<usize>,
+    pending: Option<heap::Pending>,
+    uncaught_frames: Vec<StackFrame>,
 }
 
 /// The error that carries a host's thrown value (`Vm::thrown`) to the `catch`.
@@ -775,17 +832,23 @@ impl Vm {
             let rest = params.get(fixed..).unwrap_or_default().to_vec();
             self.regs[info.locals as usize + fixed] = self.heap.new_array(rest.into_iter())?;
         }
+        self.run_any(program, func, host, limits, 0)
+    }
+
+    /// Runs `func`, its frame at `base` with its arguments in place, in the interpreter
+    /// this VM uses.
+    fn run_any<H: Host>(&mut self, program: &Program, func: u32, host: &H, limits: Limits, base: usize) -> Result<Val, RunError> {
         if self.counting {
-            self.run::<_, true>(program, func, host, limits)
+            self.run::<_, true>(program, func, host, limits, base)
         } else {
             #[cfg(feature = "threaded")]
             {
-                threaded::run_threaded(self, program, func, host, limits)
+                threaded::run_threaded(self, program, func, host, limits, base)
             }
 
             #[cfg(not(feature = "threaded"))]
             {
-                self.run::<_, false>(program, func, host, limits)
+                self.run::<_, false>(program, func, host, limits, base)
             }
         }
     }
@@ -793,7 +856,14 @@ impl Vm {
     /// Calls host export `id` with `host_args`: its result, or for an async export a new
     /// promise (see [Host::call_async]). What it throws comes back as the error that
     /// throws it.
-    pub(crate) fn host_call<H: Host + ?Sized>(&mut self, program: &Program, host: &H, id: u32) -> Result<Val, RunError> {
+    pub(crate) fn host_call<H: Host>(
+        &mut self,
+        program: &Program,
+        host: &H,
+        id: u32,
+        top: usize,
+        limits: Limits,
+    ) -> Result<Val, RunError> {
         let vals = std::mem::take(&mut self.host_args);
         let mut args = std::mem::take(&mut self.host_values);
         args.clear();
@@ -802,7 +872,11 @@ impl Vm {
         let result = if host.is_async(id) {
             match self.heap.new_host_promise() {
                 Ok((promise, slot)) => {
-                    let mut cx = Cx { vm: self, program };
+                    let mut cx = Cx {
+                        vm: self,
+                        program,
+                        inside: Some(api::Inside { host, limits, top }),
+                    };
                     match host.call_async(id, &mut cx, &args, slot) {
                         Ok(()) => Ok(promise),
                         Err(thrown) => {
@@ -814,7 +888,11 @@ impl Vm {
                 Err(error) => Err(Throw::Vm(error)),
             }
         } else {
-            let mut cx = Cx { vm: self, program };
+            let mut cx = Cx {
+                vm: self,
+                program,
+                inside: Some(api::Inside { host, limits, top }),
+            };
             host.call(id, &mut cx, &args).and_then(|value| cx.val(value))
         };
         self.host_args = vals;
@@ -840,7 +918,88 @@ impl Vm {
     /// The host's access to the heap between runs: handles from it are good until
     /// JavaScript runs again.
     pub fn cx<'a>(&'a mut self, program: &'a Program) -> Cx<'a> {
-        Cx { vm: self, program }
+        Cx {
+            vm: self,
+            program,
+            inside: None,
+        }
+    }
+
+    /// Calls `callee` with `this` and `args` from inside a host call, whose caller's frame
+    /// ends at `top`: JavaScript runs in frames above it, and the host call goes on once
+    /// the callee returns. What the callee returns, or (`Err`) what it throws, as
+    /// JavaScript would see it; errors JavaScript cannot catch (limits, interrupts) end
+    /// the call and the run.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn call_nested<H: Host>(
+        &mut self,
+        program: &Program,
+        host: &H,
+        limits: Limits,
+        top: usize,
+        callee: Val,
+        this: Val,
+        args: &[Val],
+    ) -> Result<Result<Val, Val>, RunError> {
+        if stacker::remaining_stack().is_some_and(|left| left < NEST_STACK) {
+            let error = self.heap.error_value(program.pool(), ErrorKind::RangeError, "Maximum call stack size exceeded")?;
+            return Ok(Err(error));
+        }
+        let func = *program
+            .names
+            .get(APPLY)
+            .ok_or(RunError::InvalidOperation("a program without its apply function"))?;
+        let info = &program.funcs[func as usize];
+        let list = self.heap.new_array(args.iter().copied())?;
+        // `APPLY(callee, this, list)`, in a frame above the caller's.
+        let (base, locals) = (top, info.locals as usize);
+        let end = base + info.frame as usize;
+        if self.regs.len() < end {
+            self.regs.resize(end, Val::UNDEFINED);
+        }
+        self.regs[base..base + locals].fill(Val::UNINIT);
+        self.regs[base + locals..base + locals + 3].copy_from_slice(&[callee, this, list]);
+        let saved = Interrupted {
+            frames: std::mem::take(&mut self.frames),
+            handlers: std::mem::take(&mut self.handlers),
+            outer_depth: self.outer_depth,
+            task_floor: self.task_floor,
+            this_arg: self.this_arg,
+            callee: self.callee,
+            resume_mode: self.resume_mode,
+            fault_pc: self.fault_pc,
+            operator_result: self.operator_result.take(),
+            getter_result: self.getter_result.take(),
+            pending: self.heap.pending.take(),
+            uncaught_frames: std::mem::take(&mut self.uncaught_frames),
+        };
+        // The interrupted frames count against the call depth.
+        self.outer_depth += saved.frames.len() + 1;
+        self.task_floor = self.heap.tasks.running.len();
+        self.nesting += 1;
+        // JavaScript runs: the host's handles are spent.
+        self.epoch = self.epoch.wrapping_add(1);
+        let result = self.run_any(program, func, host, limits, base);
+        self.nesting -= 1;
+        self.frames = saved.frames;
+        self.handlers = saved.handlers;
+        self.outer_depth = saved.outer_depth;
+        self.task_floor = saved.task_floor;
+        self.this_arg = saved.this_arg;
+        self.callee = saved.callee;
+        self.resume_mode = saved.resume_mode;
+        self.fault_pc = saved.fault_pc;
+        self.operator_result = saved.operator_result;
+        self.getter_result = saved.getter_result;
+        self.heap.pending = saved.pending;
+        self.uncaught_frames = saved.uncaught_frames;
+        match result {
+            Ok(value) => Ok(Ok(value)),
+            Err(error) if matches!(error.inner(), RunError::InvalidOperation(message) if *message == NESTED_THROW) => {
+                Ok(Err(self.nested_thrown.take().unwrap_or(Val::UNDEFINED)))
+            }
+            Err(error) => Err(error),
+        }
     }
 
     /// Calls `function` with `this` and `args` in the heap the last [Vm::start] made,
@@ -902,7 +1061,7 @@ impl Vm {
     /// stays a decrement and a branch.
     #[cold]
     #[inline(never)]
-    pub(crate) fn refuel<H: Host + ?Sized>(&mut self, host: &H) -> Result<u64, RunError> {
+    pub(crate) fn refuel<H: Host>(&mut self, host: &H) -> Result<u64, RunError> {
         if host.interrupted() {
             return Err(RunError::Interrupted);
         }
@@ -1106,15 +1265,16 @@ impl Vm {
         Ok(frame)
     }
 
-    fn run<H: Host + ?Sized, const COUNT: bool>(
+    fn run<H: Host, const COUNT: bool>(
         &mut self,
         program: &Program,
         func: u32,
         host: &H,
         limits: Limits,
+        base: usize,
     ) -> Result<Val, RunError> {
         let info = &program.funcs[func as usize];
-        let (mut pc, mut base, mut top) = (info.entry as usize, 0, info.frame as usize);
+        let (mut pc, mut base, mut top) = (info.entry as usize, base, base + info.frame as usize);
         let mut steps = 0;
         let result = loop {
             match self.run_from::<_, COUNT, false>(
@@ -1143,6 +1303,9 @@ impl Vm {
         error: RunError,
         limits: &Limits,
     ) -> Result<(usize, usize, usize), RunError> {
+        if matches!(&error, RunError::InvalidOperation(message) if *message == NESTED_THROW) {
+            return Err(error);
+        }
         if let Some(call) = self.accessor_call(&error) {
             return self.resume_accessor(program, call, limits);
         }
@@ -1178,9 +1341,14 @@ impl Vm {
         // Uncaught in a generator: it ends, and the error goes on where it was resumed.
         let handler = loop {
             if let Some(handler) = self.handlers.pop() {
-                break handler;
+                break Some(handler);
             }
             if self.leave_task().is_none() {
+                // Out of a host's call into JavaScript: back to the host as an error
+                // object, as a `catch` would see it.
+                if self.nesting > 0 {
+                    break None;
+                }
                 return Err(traced(error, frames));
             }
         };
@@ -1195,6 +1363,10 @@ impl Vm {
             self.heap
                 .set_named(program.pool(), value, "stack", &stack_text(&header, &frames))?;
         }
+        let Some(handler) = handler else {
+            self.nested_thrown = Some(value);
+            return Err(RunError::InvalidOperation(NESTED_THROW));
+        };
         self.frames.truncate(handler.frames as usize);
         let (base, top) = (handler.base as usize, handler.top as usize);
         self.regs[base + handler.slot as usize] = value;
@@ -1213,6 +1385,11 @@ impl Vm {
                 return Ok((handler.pc as usize, base, top));
             }
             if self.leave_task().is_none() {
+                // Out of a host's call into JavaScript: back to the host, as it is.
+                if self.nesting > 0 {
+                    self.nested_thrown = Some(value);
+                    return Err(RunError::InvalidOperation(NESTED_THROW));
+                }
                 let summary = self.heap.error_summary(program.pool(), value)?;
                 // Where nothing on the stack says where it came from (a rejection), the
                 // error's own `stack`, which Node prints.
@@ -1232,6 +1409,10 @@ impl Vm {
     /// resumed it. The resumption, as the frame a return goes back to; `None` when no
     /// generator is running.
     fn leave_task(&mut self) -> Option<Frame> {
+        // Below the floor: generators a host call into JavaScript interrupted.
+        if self.heap.tasks.running.len() <= self.task_floor {
+            return None;
+        }
         let index = self.heap.tasks.running.pop()?;
         let task = &mut self.heap.tasks.items[index as usize];
         std::mem::swap(&mut self.regs, &mut task.regs);
@@ -1254,6 +1435,7 @@ impl Vm {
         top: usize,
     ) -> Result<(usize, usize, usize), RunError> {
         if self.frames.is_empty()
+            && self.heap.tasks.running.len() > self.task_floor
             && let Some(index) = self.heap.tasks.running.pop()
         {
             // At the bottom of its own stack: swap back to the resumer's.
@@ -1803,7 +1985,7 @@ impl Vm {
 
     #[inline(always)]
     #[allow(clippy::too_many_arguments)]
-    fn run_from<H: Host + ?Sized, const COUNT: bool, const HANDBACK: bool>(
+    fn run_from<H: Host, const COUNT: bool, const HANDBACK: bool>(
         &mut self,
         program: &Program,
         host: &H,
@@ -2322,7 +2504,7 @@ impl Vm {
                     let Some(id) = self.links[import as usize] else {
                         return Err(host_error("unknown host export".into()));
                     };
-                    r!(dst) = self.host_call(program, host, id)?;
+                    r!(dst) = self.host_call(program, host, id, top, limits)?;
                 }
                 Insn::NewObject { dst } => r!(dst) = self.heap.new_object(0)?,
                 Insn::GetProp { dst, site: index } => {

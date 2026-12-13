@@ -345,7 +345,12 @@ fn ramp(n: u32) -> Typed<u8> {
 - Nothing locks, and nothing is reference-counted between threads except futures' wakers.
   Resolvers borrow the runtime (`'rt`), completions go through a channel drained only
   with `try_recv`, and the loop parks.
-- A host function cannot call JavaScript synchronously while JavaScript is calling it;
-  keep the function (`Persistent`) and call it from the loop with `run.call`.
+- A host function can call JavaScript while JavaScript is calling it:
+  `cx.call(function, this, &args)` gives what it returns, or what it throws as
+  `Throw::Value` (return that to throw it on). JavaScript running spends the handles
+  made before it: keep what is needed after on the handle stack
+  (`cx.push_handle(value)`, `cx.handle_at(handle)`, `cx.truncate_handles(len)`) or
+  rooted. Calls nested too deep throw a `RangeError`. Between runs, `run.call` does
+  it.
 - Host imports are called directly (`add(1, 2)`); one used as a value (`const f = add`)
   is not supported yet.

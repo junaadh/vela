@@ -17,4 +17,7 @@ num-bigint = "0.4"
 num-traits = "0.2"
 regress = { version = "0.12", default-features = false, features = ["backend-pikevm", "std", "utf16", "prohibit-unsafe"] }
 ryu-js = "1"
+# How much native stack is left, so that host calls into JavaScript nested too deep are a
+# RangeError rather than an overflow.
+stacker = "0.1"
 vela-ir = { path = "../vela-ir" }

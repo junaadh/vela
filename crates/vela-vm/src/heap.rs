@@ -574,6 +574,9 @@ pub(crate) struct Heap {
     rng: u64,
     /// The getter or setter call the last access needs (see `ACCESSOR_CALL`).
     pub(crate) pending: Option<Pending>,
+    /// The host's handle stack (`api::Cx::push_handle`): values native code holds across
+    /// calls into JavaScript. Roots.
+    pub(crate) handles: Vec<Val>,
     /// An attribute changed in a way the inline caches may not see (an accessor
     /// defined, a property made read-only): the VM empties them.
     pub(crate) caches_stale: bool,
@@ -629,6 +632,7 @@ impl Heap {
     /// Empties the heap for a new top-level call and creates `globals` uninitialized cells.
     pub(crate) fn reset(&mut self, globals: u32) {
         self.intrinsics = [Val::UNDEFINED; INTRINSICS];
+        self.handles.clear();
         self.class_calls.clear();
         self.fn_objects.clear();
         self.object_root = ROOT;
@@ -918,6 +922,7 @@ impl Heap {
         work.extend((0..self.globals).map(Val::cell));
         work.extend(self.shapes.protos().map(Val::object));
         work.extend(self.intrinsics);
+        work.extend_from_slice(&self.handles);
         work.extend(self.constructing.iter().flat_map(|&(object, callee)| [object, callee]));
         work.extend(self.symbols.iter().map(|&(description, _)| description));
         work.extend(self.fn_objects.iter().filter(|&&index| index != NO_OBJECT).map(|&index| Val::object(index)));

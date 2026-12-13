@@ -50,18 +50,17 @@ return `napi_generic_failure` with a last-error message saying so.
 
 ### How (from reading the VM, 2026-12-12)
 
-- **Nested runs.** `Vm::enter_spread` already enters a callee with a receiver, values and
-  a return pc. A nested call reserves one slot above the current frame's `top`, enters
-  the callee with its return pc at a new `Exit { src }` instruction placed at a fixed pc
-  at the end of every program, and runs the `match` loop (`run_from`) until `Exit`
-  hands back the value. `op_return` stays as it is (frameless); the threaded
-  interpreter needs no handler for `Exit` or `HostInvoke`: instructions without one
-  already fall back to the `match` loop.
-- **Throw floors.** `Vm` gets `handler_floor` (and the nested call remembers
-  `frames.len()`): `Insn::Throw` and `Vm::catch` take a handler only above the floor,
-  else the nested run ends with the thrown value (VM errors JavaScript can catch become
-  their Error object, as `catch` makes it). Frames and handlers are truncated back to
-  the floor afterwards.
+- **Nested runs (done 2026-12-13: `Cx::call`, `Vm::call_nested`).** The host call's
+  `Cx` carries the host, the limits and its caller's frame `top`. A nested call sets
+  aside the frame and handler stacks (and the per-instruction state: `this_arg`, a
+  pending accessor call, ...), writes `@apply(callee, this, args)`'s frame at `top`
+  and runs it with the interpreter the VM uses, from an empty frame stack, so its
+  bottom return ends it as a top-level run's does; then puts everything back. A
+  `throw` nothing inside catches, and a VM error JavaScript could catch (as the
+  Error object `catch` would make), come back as `Throw::Value`; limits and
+  interrupts end the outer run too. `task_floor` keeps a return or throw at the
+  bottom from leaving a generator the host call was made in. Too deep (less than
+  256 KiB of native stack left, `stacker`) is a `RangeError`, as in V8.
 - **Host functions** are closures over one trampoline function the loader adds to every
   program: rest parameters, its captured cells holding numbers (which dispatcher, then
   the payload: a C function pointer and its data pointer as 32-bit halves), body
@@ -69,10 +68,11 @@ return `napi_generic_failure` with a last-error message saying so.
   caller before the callee's first instruction) and the rest array, and calls
   `Host::invoke(cx)` with a `HostCx` over `&mut Vm`. Calls, `new`, `typeof`,
   `name` and `length` then work through the existing paths.
-- **Roots.** The collector's roots are `regs[..top]`; a nested run's frames sit above
-  the outer ones, so they are covered. Values native code holds go in `Vm::handles`,
-  added to the roots. After a host call the threaded handler must reload its `regs`
-  pointer (`refresh!`): a nested run may have grown `regs`.
+- **Roots (done 2026-12-13).** The collector's roots are `regs[..top]`; a nested run's
+  frames sit above the outer ones, so they are covered. Values native code holds go on
+  the heap's handle stack (`Cx::push_handle`, `handle_at`, `truncate_handles`), a
+  root. After a host call the threaded handler reloads its `regs` pointer
+  (`refresh!`): a nested run may have grown `regs`.
 - **Wrap and finalizers** need an object slot for the host pointer and a list of
   wrapped objects the sweep checks.
 

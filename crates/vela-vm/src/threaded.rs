@@ -43,6 +43,7 @@ pub(crate) fn run_threaded(
     func: u32,
     host: &dyn Host,
     limits: Limits,
+    base: usize,
 ) -> Result<Val, RunError> {
     let info = &program.funcs[func as usize];
     let pc = info.entry as usize;
@@ -53,14 +54,14 @@ pub(crate) fn run_threaded(
         program,
         host,
         limits,
-        base: 0,
-        top: len,
+        base,
+        top: base + len,
         // Taken from the budget as they are needed: see `Vm::refuel`.
         steps: 0,
         outcome: None,
     };
     // Taken after `cx` exists, from the `Vm` that `cx` now holds.
-    let regs = cx.vm.regs.as_mut_ptr();
+    let (regs, len) = frame(&mut cx);
     TABLE[code[pc].tag() as usize](code, pc, regs, len, &mut cx);
     let done = loop {
         match cx.outcome.take().expect("every run ends by setting an outcome") {
@@ -297,7 +298,7 @@ macro_rules! handler {
                 () => {
                     match $cx.steps.checked_sub(1) {
                         Some(left) => $cx.steps = left,
-                        None => match $cx.vm.refuel($cx.host) {
+                        None => match $cx.vm.refuel(&$cx.host) {
                             Ok(left) => $cx.steps = left,
                             Err(error) => fail!(error),
                         },
@@ -549,7 +550,7 @@ handler! {
     /// that has a handler again.
     fn fallback(code, pc, cx) {
         let exit = cx.vm.run_from::<_, false, true>(
-            cx.program, cx.host, cx.limits, pc, cx.base, cx.top, &mut cx.steps,
+            cx.program, &cx.host, cx.limits, pc, cx.base, cx.top, &mut cx.steps,
         );
         match exit {
             // Not `fail!`: the `match` loop recorded the failing instruction already.
@@ -1892,12 +1893,13 @@ handlers! {
         let Some(id) = cx.vm.links[import as usize] else {
             fail!(host_error("unknown host export".into()))
         };
-        let value = match cx.vm.host_call(cx.program, cx.host, id) {
+        let value = match cx.vm.host_call(cx.program, &cx.host, id, cx.top, cx.limits) {
             Ok(value) => value,
             Err(error) => fail!(error),
         };
-        // The host can't reach `vm.regs` (it gets `Args`), and `import` touches only
-        // `vm.heap`: the frame is where it was.
+        // The host may have called JavaScript (`Cx::call`), whose frames may have grown
+        // `vm.regs`: the frame is where it was, but maybe not its registers.
+        refresh!();
         w!(dst, value);
         safepoint!();
         next!(pc + 1)
