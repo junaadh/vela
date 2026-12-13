@@ -966,18 +966,24 @@ impl Heap {
     /// `nextUnhandled(slots)`: whether a rejected promise is still unhandled, its reason
     /// in `slots[0]`. Either way the list is emptied.
     pub(crate) fn next_unhandled(&mut self, slots: Val) -> Result<bool, RunError> {
-        let rejected = std::mem::take(&mut self.promises.rejected);
-        let reason = rejected.iter().find_map(|&promise| {
+        // The first rejection still not handled, with its promise; those after it stay
+        // listed for the next call (each is reported, as Node reports each).
+        let mut rejected = std::mem::take(&mut self.promises.rejected);
+        let found = rejected.iter().enumerate().find_map(|(at, &promise)| {
             let index = self.promise_index(promise)?;
             let rec = &self.promises.items[index as usize];
-            (!rec.handled).then_some(rec.result)
+            (!rec.handled).then_some((at, rec.result, promise))
         });
-        let mut rejected = rejected;
-        rejected.clear();
+        let Some((at, reason, promise)) = found else {
+            rejected.clear();
+            self.promises.rejected = rejected;
+            return Ok(false);
+        };
+        rejected.drain(..=at);
         self.promises.rejected = rejected;
-        match (reason, slots.unpack()) {
-            (Some(reason), V::Array(slots)) => {
-                self.write_slots(slots, &[reason])?;
+        match slots.unpack() {
+            V::Array(slots) => {
+                self.write_slots(slots, &[reason, promise])?;
                 Ok(true)
             }
             _ => Ok(false),

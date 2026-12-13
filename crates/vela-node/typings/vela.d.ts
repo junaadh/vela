@@ -140,6 +140,13 @@ interface VelaInternalBindings {
      * `process`'s 'beforeExit' and 'exit' there.
      */
     setExitHooks(beforeExit: () => void, exit: () => number, fatal: (error: unknown) => number): void;
+    /**
+     * How a rejection nothing handled is reported: true when a listener took it, else
+     * it ends the program as an uncaught exception (Node's `--unhandled-rejections=throw`).
+     */
+    setRejectionHook(emit: (reason: unknown, promise: unknown) => boolean): void;
+    /** How a timer reports a delay outside 1 to 2^31 - 1 (Node's Timeout*Warning). */
+    setTimerWarning(emit: (message: string, type: string) => void): void;
   };
 }
 declare function internalBinding<T extends keyof VelaInternalBindings>(binding: T): VelaInternalBindings[T];
@@ -167,6 +174,12 @@ interface VelaBuiltins {
   'node:internal/querystring': typeof import('node:internal/querystring');
   'node:url': typeof import('node:url');
   'node:internal/url': typeof import('node:internal/url');
+  'node:fs': typeof import('node:fs');
+  'node:internal/fs/utils': typeof import('node:internal/fs/utils');
+  'node:internal/fs/read/context': typeof import('node:internal/fs/read/context');
+  'node:internal/fs/rimraf': typeof import('node:internal/fs/rimraf');
+  'node:internal/event_target': typeof import('node:internal/event_target');
+  'node:internal/abort_controller': typeof import('node:internal/abort_controller');
 }
 declare function require<Id extends keyof VelaBuiltins>(id: Id): VelaBuiltins[Id];
 declare function require(id: string): unknown;
@@ -303,6 +316,110 @@ interface VelaProcess extends VelaEmitter {
 
 declare const process: VelaProcess;
 
+
+declare module 'vela:node/fs' {
+  // Node's `internalBinding('fs')` calls, as host functions (crates/vela-node/src/fs.rs).
+  // Each `name` runs at once: its value, or `undefined` with `ctx` filled in when the
+  // system call failed. Each `nameAsync` runs on the worker pool: `[0, value]`, or
+  // `[errno]` (libuv's negative number). Paths are strings; descriptors numbers.
+  /** What an async call settles with: `[0, value]`, or `[errno]`. */
+  type Outcome<T> = [errno: number, value?: T];
+  /** Node's `fs.constants` for this platform, in Node's order. */
+  export function constants(): Record<string, number>;
+  export function open(path: string, flags: number, mode: number, ctx: VelaUVContext): number | undefined;
+  export function openAsync(path: string, flags: number, mode: number): Promise<Outcome<number>>;
+  export function close(fd: number, ctx: VelaUVContext): void;
+  export function closeAsync(fd: number): Promise<Outcome<void>>;
+  /** Reads into `buffer[offset, offset + length)`, at `position` (-1: the file's offset). */
+  export function read(fd: number, buffer: Uint8Array, offset: number, length: number, position: number,
+                       ctx: VelaUVContext): number | undefined;
+  /** The bytes read: up to `length`, at `position` (-1: the file's offset). */
+  export function readAsync(fd: number, length: number, position: number): Promise<Outcome<Uint8Array>>;
+  export function write(fd: number, buffer: Uint8Array, offset: number, length: number, position: number,
+                        ctx: VelaUVContext): number | undefined;
+  export function writeAsync(fd: number, bytes: Uint8Array, position: number): Promise<Outcome<number>>;
+  /** Node's `statValues` layout: dev, mode, nlink, uid, gid, rdev, blksize, ino, size, blocks, then seconds and nanoseconds of atime, mtime, ctime, birthtime. */
+  export function fstat(fd: number, ctx: VelaUVContext): Float64Array | undefined;
+  export function fstatAsync(fd: number): Promise<Outcome<Float64Array>>;
+  export function stat(path: string, ctx: VelaUVContext): Float64Array | undefined;
+  export function statAsync(path: string): Promise<Outcome<Float64Array>>;
+  export function lstat(path: string, ctx: VelaUVContext): Float64Array | undefined;
+  export function lstatAsync(path: string): Promise<Outcome<Float64Array>>;
+  /** type, bsize, blocks, bfree, bavail, files, ffree. */
+  export function statfs(path: string, ctx: VelaUVContext): Float64Array | undefined;
+  export function statfsAsync(path: string): Promise<Outcome<Float64Array>>;
+  export function access(path: string, mode: number, ctx: VelaUVContext): void;
+  export function accessAsync(path: string, mode: number): Promise<Outcome<void>>;
+  export function rename(from: string, to: string, ctx: VelaUVContext): void;
+  export function renameAsync(from: string, to: string): Promise<Outcome<void>>;
+  export function ftruncate(fd: number, length: number, ctx: VelaUVContext): void;
+  export function ftruncateAsync(fd: number, length: number): Promise<Outcome<void>>;
+  export function rmdir(path: string, ctx: VelaUVContext): void;
+  export function rmdirAsync(path: string): Promise<Outcome<void>>;
+  export function unlink(path: string, ctx: VelaUVContext): void;
+  export function unlinkAsync(path: string): Promise<Outcome<void>>;
+  export function fsync(fd: number, ctx: VelaUVContext): void;
+  export function fsyncAsync(fd: number): Promise<Outcome<void>>;
+  export function fdatasync(fd: number, ctx: VelaUVContext): void;
+  export function fdatasyncAsync(fd: number): Promise<Outcome<void>>;
+  /** With `recursive`, the first directory made (none when none was missing). */
+  export function mkdir(path: string, mode: number, recursive: boolean, ctx: VelaUVContext): string | undefined;
+  export function mkdirAsync(path: string, mode: number, recursive: boolean): Promise<Outcome<string | undefined>>;
+  /** The entries' names and their `UV_DIRENT_*` types. */
+  export function readdir(path: string, ctx: VelaUVContext): [names: string[], types: number[]] | undefined;
+  export function readdirAsync(path: string): Promise<Outcome<[names: string[], types: number[]]>>;
+  export function readlink(path: string, ctx: VelaUVContext): string | undefined;
+  export function readlinkAsync(path: string): Promise<Outcome<string>>;
+  export function symlink(target: string, path: string, ctx: VelaUVContext): void;
+  export function symlinkAsync(target: string, path: string): Promise<Outcome<void>>;
+  export function link(existing: string, path: string, ctx: VelaUVContext): void;
+  export function linkAsync(existing: string, path: string): Promise<Outcome<void>>;
+  export function chmod(path: string, mode: number, ctx: VelaUVContext): void;
+  export function chmodAsync(path: string, mode: number): Promise<Outcome<void>>;
+  export function fchmod(fd: number, mode: number, ctx: VelaUVContext): void;
+  export function fchmodAsync(fd: number, mode: number): Promise<Outcome<void>>;
+  export function chown(path: string, uid: number, gid: number, ctx: VelaUVContext): void;
+  export function chownAsync(path: string, uid: number, gid: number): Promise<Outcome<void>>;
+  export function fchown(fd: number, uid: number, gid: number, ctx: VelaUVContext): void;
+  export function fchownAsync(fd: number, uid: number, gid: number): Promise<Outcome<void>>;
+  export function lchown(path: string, uid: number, gid: number, ctx: VelaUVContext): void;
+  export function lchownAsync(path: string, uid: number, gid: number): Promise<Outcome<void>>;
+  /** Times in seconds. */
+  export function utimes(path: string, atime: number, mtime: number, ctx: VelaUVContext): void;
+  export function utimesAsync(path: string, atime: number, mtime: number): Promise<Outcome<void>>;
+  export function futimes(fd: number, atime: number, mtime: number, ctx: VelaUVContext): void;
+  export function futimesAsync(fd: number, atime: number, mtime: number): Promise<Outcome<void>>;
+  export function lutimes(path: string, atime: number, mtime: number, ctx: VelaUVContext): void;
+  export function lutimesAsync(path: string, atime: number, mtime: number): Promise<Outcome<void>>;
+  export function realpath(path: string, ctx: VelaUVContext): string | undefined;
+  export function realpathAsync(path: string): Promise<Outcome<string>>;
+  export function mkdtemp(prefix: string, ctx: VelaUVContext): string | undefined;
+  export function mkdtempAsync(prefix: string): Promise<Outcome<string>>;
+  export function copyFile(src: string, dest: string, mode: number, ctx: VelaUVContext): void;
+  export function copyFileAsync(src: string, dest: string, mode: number): Promise<Outcome<void>>;
+  /** A whole file's bytes: opened with `flags`, read, closed. */
+  export function readFile(path: string, flags: number, ctx: VelaUVContext): Uint8Array | undefined;
+  export function readFileAsync(path: string, flags: number): Promise<Outcome<Uint8Array>>;
+  /** The rest of an open file's bytes. */
+  export function readFileFd(fd: number, ctx: VelaUVContext): Uint8Array | undefined;
+  export function readFileFdAsync(fd: number): Promise<Outcome<Uint8Array>>;
+  export function readFileUtf8(path: string, flags: number, ctx: VelaUVContext): string | undefined;
+  export function readFileUtf8Async(path: string, flags: number): Promise<Outcome<string>>;
+  export function readFileUtf8Fd(fd: number, ctx: VelaUVContext): string | undefined;
+  export function readFileUtf8FdAsync(fd: number): Promise<Outcome<string>>;
+  export function writeFileUtf8(path: string, data: string, flags: number, mode: number, ctx: VelaUVContext): void;
+  export function writeFileUtf8Async(path: string, data: string, flags: number, mode: number): Promise<Outcome<void>>;
+  export function writeFile(path: string, data: Uint8Array, flags: number, mode: number, ctx: VelaUVContext): void;
+  export function writeFileAsync(path: string, data: Uint8Array, flags: number, mode: number): Promise<Outcome<void>>;
+  export function writeFileUtf8Fd(fd: number, data: string, ctx: VelaUVContext): void;
+  export function writeFileUtf8FdAsync(fd: number, data: string): Promise<Outcome<void>>;
+  /** Whether `access(path, F_OK)` succeeds. */
+  export function existsSync(path: string): boolean;
+  /** Node's `InternalModuleStat`: 0 for a file, 1 for a directory, else a negative errno. */
+  export function internalModuleStat(path: string): number;
+  /** Node's `RmSync`: 0; -1 for a directory without `recursive`; else the errno it ended with. */
+  export function rmSync(path: string, maxRetries: number, recursive: boolean, retryDelay: number): number;
+}
 
 declare module 'vela:node/buffer' {
   // Node's `internalBinding('buffer')` (src/node_buffer.cc, src/string_bytes.cc): the
@@ -474,105 +591,6 @@ declare module 'vela:node/trace_events' {
 // Node's modules the ported ones `require` lazily before they are ported themselves: the
 // part of each they use, as Node's code has it. An ambient module hides a real one from the
 // checker, so delete each of these when its lib/ file comes.
-
-declare module 'node:internal/event_target' {
-  import type EventEmitter from 'node:events';
-  import type { AbortSignal } from 'node:internal/abort_controller';
-
-  export const kEvents: unique symbol;
-  export const kIsBeingDispatched: unique symbol;
-  export const kResistStopPropagation: unique symbol;
-  export const kTarget: unique symbol;
-  export const kTrustEvent: unique symbol;
-
-  /** A listener as `addEventListener` takes it: a function, or an object with `handleEvent`. */
-  export type EventListener =
-    ((this: EventTarget, event: Event) => unknown) | { handleEvent(event: Event): unknown };
-
-  export interface EventListenerOptions {
-    __proto__?: null;
-    capture?: boolean;
-  }
-
-  export interface AddEventListenerOptions extends EventListenerOptions {
-    once?: boolean;
-    passive?: boolean;
-    signal?: AbortSignal;
-    /** Node's: the listener runs even after `stopImmediatePropagation()`. */
-    [kResistStopPropagation]?: boolean;
-  }
-
-  /** One registered listener: a node of the list that starts at its type's root. */
-  export interface Listener {
-    readonly next: Listener | undefined;
-    /** The callback; for a weak listener, a `WeakRef` to it. */
-    readonly listener: (EventListener & { deref?: undefined }) | WeakRef<EventListener & object> | undefined;
-  }
-
-  /** The head of an event type's listeners. */
-  export interface ListenerRoot {
-    readonly size: number;
-    readonly next: Listener | undefined;
-  }
-
-  export interface EventInit {
-    __proto__?: null;
-    bubbles?: boolean;
-    cancelable?: boolean;
-    composed?: boolean;
-    /** Node's: the event is trusted (`isTrusted`). */
-    [kTrustEvent]?: boolean;
-  }
-
-  export class Event {
-    constructor(type: string, options?: EventInit | null);
-    readonly type: string;
-    readonly isTrusted: boolean;
-    readonly target: EventTarget | null;
-    readonly currentTarget: EventTarget | null;
-    readonly defaultPrevented: boolean;
-    readonly timeStamp: number;
-    preventDefault(): void;
-    stopPropagation(): void;
-    stopImmediatePropagation(): void;
-    [kTarget]: EventTarget | null;
-    [kIsBeingDispatched]: boolean;
-  }
-
-  export class EventTarget {
-    /**
-     * `type` goes through Web IDL's DOMString conversion: any value is made a string, and
-     * a symbol throws a TypeError.
-     */
-    addEventListener(type: string | symbol, listener: EventListener | null, options?: AddEventListenerOptions | boolean): void;
-    removeEventListener(type: string | symbol, listener: EventListener | null, options?: EventListenerOptions | boolean): void;
-    dispatchEvent(event: Event): boolean;
-    /** Each event type's listeners. The types are strings: a symbol finds nothing. */
-    [kEvents]: Map<string | symbol, ListenerRoot>;
-    [EventEmitter.kMaxEventTargetListeners]: number;
-    [EventEmitter.kMaxEventTargetListenersWarned]: boolean;
-  }
-
-  export function isEventTarget(value: unknown): value is EventTarget;
-}
-
-declare module 'node:internal/abort_controller' {
-  import type { EventTarget } from 'node:internal/event_target';
-
-  export class AbortSignal extends EventTarget {
-    readonly aborted: boolean;
-    readonly reason: unknown;
-    throwIfAborted(): void;
-    static abort(reason?: unknown): AbortSignal;
-    static timeout(delay: number): AbortSignal;
-    static any(signals: AbortSignal[]): AbortSignal;
-  }
-
-  export class AbortController {
-    readonly signal: AbortSignal;
-    abort(reason?: unknown): void;
-  }
-}
 
 declare module 'node:internal/process/task_queues' {
   /** Node's `queueMicrotask`, which runs the callback in the async context it was queued in. */

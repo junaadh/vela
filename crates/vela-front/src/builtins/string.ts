@@ -109,7 +109,9 @@ class String {
   }
   lastIndexOf(searchString: string, position?: number): number {
     const text = "" + searchString;
-    let i = position === undefined ? this.length - text.length : toInteger(position);
+    // A position that is NaN (undefined among them) is +Infinity: the whole string.
+    const at = toNumber(position);
+    let i = at !== at ? this.length - text.length : toInteger(at);
     if (i > this.length - text.length) {
       i = this.length - text.length;
     }
@@ -232,6 +234,20 @@ class String {
   }
   toLowerCase(): string {
     return __vela_native("toLowerCase", this);
+  }
+  // A rest parameter, so that `length` is 0, as the specification has it.
+  normalize(...args: unknown[]): string {
+    if (this === undefined || this === null) {
+      throw new TypeError("String.prototype.normalize called on null or undefined");
+    }
+    const form = args[0];
+    const text = stringOf(this);
+    const f = form === undefined ? "NFC" : stringOf(form);
+    const index = f === "NFC" ? 0 : f === "NFD" ? 1 : f === "NFKC" ? 2 : f === "NFKD" ? 3 : -1;
+    if (index < 0) {
+      throw new RangeError("The normalization form should be one of NFC, NFD, NFKC, NFKD.");
+    }
+    return __vela_native("normalize", text, index);
   }
   toUpperCase(): string {
     return __vela_native("toUpperCase", this);

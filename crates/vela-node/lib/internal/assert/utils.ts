@@ -189,7 +189,8 @@ function innerOk(fn: Function, ...args: unknown[]): void {
       messageArgs = ['No value argument passed to `assert.ok()`'];
     } else if (args.length === 1 || args[1] == null) {
       generatedMessage = true;
-      messageArgs = [getErrMessage(fn)];
+      const errMessage = getErrMessage(fn);
+      messageArgs = errMessage === undefined ? [] : [errMessage];
     } else {
       messageArgs = args.slice(1);
     }

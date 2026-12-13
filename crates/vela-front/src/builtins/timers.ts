@@ -27,10 +27,38 @@ const timerState = {
   refedImmediates: 0,
 };
 
-// `after *= 1`, then outside 1 to TIMEOUT_MAX: 1.
+// How a delay outside 1 to TIMEOUT_MAX is reported: Node's bootstrap sets it
+// (`internalBinding('vela_loop').setTimerWarning`) to `process.emitWarning`. Node warns
+// of a negative delay and of NaN once per process.
+const timerWarnings: {
+  emit: ((message: string, type: string) => void) | undefined;
+  negative: boolean;
+  nan: boolean;
+} = { emit: undefined, negative: false, nan: false };
+
+// Node's Timeout constructor: `after *= 1` (undefined is 1), then outside 1 to
+// TIMEOUT_MAX: 1, with Node's warning.
 function timerDelay(after: unknown): number {
+  if (after === undefined) {
+    return 1;
+  }
   const ms = toNumber(after);
-  return ms >= 1 && ms <= TIMEOUT_MAX ? ms : 1;
+  if (ms >= 1 && ms <= TIMEOUT_MAX) {
+    return ms;
+  }
+  const emit = timerWarnings.emit;
+  if (emit !== undefined) {
+    if (ms > TIMEOUT_MAX) {
+      emit(ms + " does not fit into a 32-bit signed integer.\nTimeout duration was set to 1.", "TimeoutOverflowWarning");
+    } else if (ms < 0 && !timerWarnings.negative) {
+      timerWarnings.negative = true;
+      emit(ms + " is a negative number.\nTimeout duration was set to 1.", "TimeoutNegativeWarning");
+    } else if (ms !== ms && !timerWarnings.nan) {
+      timerWarnings.nan = true;
+      emit(ms + " is not a number.\nTimeout duration was set to 1.", "TimeoutNaNWarning");
+    }
+  }
+  return 1;
 }
 
 // What `setTimeout` and `setInterval` return.
@@ -91,6 +119,9 @@ class Timeout {
     clearTimeout(this);
     return this;
   }
+  [Symbol.dispose](): void {
+    clearTimeout(this);
+  }
   [Symbol.toPrimitive](): number {
     const id = this[timerAsyncId];
     if (!this[timerKnown]) {
@@ -106,7 +137,9 @@ function scheduleTimer(timer: Timeout, start: number): void {
   const at = start < 0 ? __vela_native("loopNow", false) : start;
   timer._idleStart = at;
   timer._destroyed = false;
-  timer[timerRecord] = __vela_native("timerStart", timer, timer._idleTimeout, timer[timerRefed], at);
+  // Node's insert truncates, so that sub-millisecond accuracy is not assumed.
+  const msecs = timer._idleTimeout;
+  timer[timerRecord] = __vela_native("timerStart", timer, msecs - (msecs % 1), timer[timerRefed], at);
 }
 
 // Node's `unenroll`: unscheduled for good.
@@ -121,21 +154,34 @@ function unenrollTimer(timer: Timeout): void {
 }
 
 // A timer the VM found due (its record already freed), with `this` the timer. An
-// interval goes back on the schedule from when it started running.
+// interval goes back on the schedule from when it started running. As in Node's
+// listOnTimeout, `_repeat` is read after the callback ran, so a callback may make its
+// timeout an interval (or stop one).
 function runTimer(timer: Timeout): void {
   timer[timerRecord] = -1;
-  const repeat = timer._repeat;
-  const start = repeat !== null ? __vela_native("loopNow", false) : 0;
+  // Node's listOnTimeout: a timer whose callback was taken away is done with.
+  if (!timer._onTimeout) {
+    if (!timer._destroyed) {
+      timer._destroyed = true;
+      if (timer[timerKnown]) {
+        timerState.known[timer[timerAsyncId]] = undefined;
+      }
+    }
+    return;
+  }
+  const start = __vela_native("loopNow", false);
   const callback = timer._onTimeout as Callable;
   const args = timer._timerArgs;
   try {
     if (args === undefined) {
       __vela_call(callback, timer);
     } else {
-      callback.apply(timer, args);
+      // Not `callback.apply`: a program may have replaced it.
+      __vela_call(callback, timer, ...args);
     }
   } finally {
-    if (repeat !== null && timer._idleTimeout !== -1) {
+    const repeat = timer._repeat;
+    if (repeat && timer._idleTimeout !== -1) {
       timer._idleTimeout = repeat;
       if (timer[timerRecord] === -1) {
         scheduleTimer(timer, start);
@@ -219,6 +265,9 @@ class Immediate {
   hasRef(): boolean {
     return !!this[timerRefed];
   }
+  [Symbol.dispose](): void {
+    clearImmediate(this);
+  }
 }
 
 // Done with, run or cleared: it no longer keeps the loop running.
@@ -294,7 +343,7 @@ const loopTurn = (phase: number, first: boolean, thrown?: unknown): number => {
         if (args === undefined) {
           __vela_call(callback, immediate);
         } else {
-          callback.apply(immediate, args);
+          __vela_call(callback, immediate, ...args);
         }
         runJobs(false);
       }
@@ -313,9 +362,16 @@ const loopTurn = (phase: number, first: boolean, thrown?: unknown): number => {
     if (hook === undefined) {
       return 1;
     }
-    const code = hook(thrown);
-    if (code < 0) {
-      runJobs(false);
+    // The queues go on after a throw a listener handled; one that throws again is
+    // another uncaught exception, as Node delivers each.
+    let code = hook(thrown);
+    while (code < 0) {
+      try {
+        runJobs(false);
+        break;
+      } catch (error) {
+        code = hook(error);
+      }
     }
     return code;
   } else {

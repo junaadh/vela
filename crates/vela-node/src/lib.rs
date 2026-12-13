@@ -8,6 +8,7 @@
 //! [install] gives a registry both.
 
 mod buffer;
+mod fs;
 mod url;
 
 use std::io::Write;
@@ -421,6 +422,7 @@ pub fn install(registry: &mut Registry) {
         .expect("vela:node/errors registers once");
     install_os(registry);
     buffer::install(registry);
+    fs::install(registry);
     url::install(registry);
 }
 

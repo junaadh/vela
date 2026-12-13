@@ -29,6 +29,7 @@ const {
   ReflectApply,
   ReflectConstruct,
   ReflectGet,
+  RegExpPrototypeExec,
   RegExpPrototypeSymbolReplace,
   SafeSet,
   SafeWeakRef,
@@ -44,6 +45,7 @@ const {
 const { isNativeError, isPromise } = internalBinding('types');
 
 const isWindows: boolean = process.platform === 'win32';
+const isMacOS: boolean = process.platform === 'darwin';
 
 const customInspectSymbol: unique symbol = SymbolFor('nodejs.util.inspect.custom') as never;
 
@@ -147,6 +149,10 @@ function getConstructorOf(obj: object | null): Function | null {
 // primordial is the method as it was before any program ran.
 function SideEffectFreeRegExpPrototypeSymbolReplace(regex: RegExp, string: string, replacement: string): string {
   return RegExpPrototypeSymbolReplace(regex, string, replacement);
+}
+
+function SideEffectFreeRegExpPrototypeExec(regex: RegExp, string: string): RegExpExecArray | null {
+  return RegExpPrototypeExec(regex, string);
 }
 
 /** Node's `DOMException` (internal/per_context/domexception). */
@@ -314,8 +320,10 @@ function deprecate<F extends DeprecatableFunction>(
   modifyPrototype = true,
 ): DeprecatedFunction<F> {
   // Lazy-load to avoid a circular dependency.
+  // Vela: the module held in a declared binding, as TypeScript needs to call an assertion.
+  const validators: typeof import('node:internal/validators') = lazyValidators();
   if (code !== undefined)
-    lazyValidators().validateString(code, 'code');
+    validators.validateString(code, 'code');
 
   const emitDeprecationWarning = getDeprecationWarningEmitter(
     code, msg, deprecated, useEmitSync,
@@ -396,7 +404,9 @@ type Promisified = (...args: unknown[]) => Promise<unknown>;
 
 function promisify(original: Promisifiable): Promisified {
   // Lazy-load to avoid a circular dependency.
-  const { validateFunction } = lazyValidators();
+  // Vela: the module held in a declared binding, as TypeScript needs to call an assertion.
+  const validators: typeof import('node:internal/validators') = lazyValidators();
+  const validateFunction: typeof validators.validateFunction = validators.validateFunction;
 
   validateFunction(original, 'original');
 
@@ -461,6 +471,25 @@ function spliceOne<T>(list: T[], index: number): void {
   for (; index + 1 < list.length; index++)
     list[index] = list[index + 1];
   list.pop();
+}
+
+/** What `once` takes: whether the wrapper keeps giving back the first call's value. */
+interface OnceOptions {
+  preserveReturnValue?: boolean;
+}
+
+function once<This, Args extends unknown[], R>(callback: (this: This, ...args: Args) => R,
+                                               { preserveReturnValue = false }: OnceOptions = kEmptyObject):
+  (this: This, ...args: Args) => R | undefined {
+  let called = false;
+  let returnValue: R | undefined;
+  return function(this: This, ...args: Args): R | undefined {
+    if (called) return returnValue;
+    called = true;
+    const result = ReflectApply(callback, this, args);
+    returnValue = preserveReturnValue ? result : undefined;
+    return result;
+  };
 }
 
 /**
@@ -649,6 +678,9 @@ export {
   promisify,
   removeColors,
   isWindows,
+  isMacOS,
+  once,
+  SideEffectFreeRegExpPrototypeExec,
   kEmptyObject,
   kEnumerableProperty,
   getConstructorOf,

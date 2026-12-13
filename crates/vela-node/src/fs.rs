@@ -1,0 +1,338 @@
+//! Node's `internalBinding('fs')` as host functions (`vela:node/fs`), made as libuv makes
+//! its `uv_fs_*` calls (`vela_sys::fs` and `std`).
+//!
+//! Each call is registered twice. `name` runs at once and, when the system call fails,
+//! returns `undefined` with `ctx` filled in as Node's `CollectUVExceptionInfo` fills it;
+//! `nameAsync` runs on the worker pool, as libuv's threadpool runs it, and its promise
+//! settles with `[0, value]` or `[errno]` (libuv's negative number). The port
+//! (`node:internal/vela/fs_binding`) makes Node's errors of these, and Node's binding shape:
+//! `FSReqCallback`, `kUsePromises`, `statValues`.
+//!
+//! Calls that read into or write from a program's buffer use it in place when they run at
+//! once. On the pool they cannot reach the VM's memory: `readAsync` gives the bytes it
+//! read, for the port to copy, and `writeAsync` is given a copy.
+
+use crate::{checked, uv_error};
+use std::io;
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt, PermissionsExt};
+use vela_host::{Registry, Resolver, Typed, TypedArray};
+use vela_vm::{Cx, Object, Throw};
+use vela_sys::fs as sys;
+
+/// What an async call settles with: `[0, value]`, or `[errno]`.
+type Outcome<T> = (f64, Option<T>);
+
+fn outcome<T>(result: io::Result<T>) -> Outcome<T> {
+    match result {
+        Ok(value) => (0.0, Some(value)),
+        Err(error) => (f64::from(uv_error(error.raw_os_error().unwrap_or(crate::EINVAL)).0), None),
+    }
+}
+
+/// libuv's `UV_DIRENT_*` for a directory entry's type.
+fn dirent_type(kind: std::fs::FileType) -> f64 {
+    if kind.is_file() {
+        1.0
+    } else if kind.is_dir() {
+        2.0
+    } else if kind.is_symlink() {
+        3.0
+    } else if kind.is_fifo() {
+        4.0
+    } else if kind.is_socket() {
+        5.0
+    } else if kind.is_char_device() {
+        6.0
+    } else if kind.is_block_device() {
+        7.0
+    } else {
+        0.0
+    }
+}
+
+/// `uv_fs_scandir`: the names (without `.` and `..`) and their `UV_DIRENT_*` types.
+fn readdir(path: &str) -> io::Result<(Vec<String>, Vec<f64>)> {
+    let mut names = Vec::new();
+    let mut types = Vec::new();
+    for entry in std::fs::read_dir(path)? {
+        let entry = entry?;
+        names.push(entry.file_name().to_string_lossy().into_owned());
+        types.push(entry.file_type().map_or(0.0, dirent_type));
+    }
+    Ok((names, types))
+}
+
+/// `uv_fs_mkdir`, or Node's `MKDirpSync` when `recursive`: then the first directory it
+/// made (none when all were there).
+fn mkdir(path: &str, mode: u32, recursive: bool) -> io::Result<Option<String>> {
+    if !recursive {
+        return std::fs::DirBuilder::new().mode(mode).create(path).map(|()| None);
+    }
+    let mut missing = Vec::new();
+    let mut at = std::path::Path::new(path);
+    loop {
+        match std::fs::metadata(at) {
+            Ok(meta) if meta.is_dir() => break,
+            // Node: a file where a directory should be is EEXIST, or ENOTDIR above the leaf.
+            Ok(_) => {
+                // EEXIST and ENOTDIR are the same numbers on Linux and macOS.
+                return Err(io::Error::from_raw_os_error(if missing.is_empty() { 17 } else { 20 }));
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                missing.push(at);
+                match at.parent() {
+                    Some(parent) if !parent.as_os_str().is_empty() => at = parent,
+                    _ => break,
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    let first = missing.last().map(|dir| dir.display().to_string());
+    for dir in missing.iter().rev() {
+        match std::fs::DirBuilder::new().mode(mode).create(dir) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists && std::fs::metadata(dir).is_ok_and(|m| m.is_dir()) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(first)
+}
+
+/// `uv_fs_copyfile`: `COPYFILE_EXCL` (1) refuses an existing destination. Cloning
+/// (`FICLONE`, `FICLONE_FORCE`) is what `std::fs::copy` does where the system can.
+fn copy_file(src: &str, dest: &str, mode: i32) -> io::Result<()> {
+    if mode & 1 != 0 && std::fs::symlink_metadata(dest).is_ok() {
+        return Err(io::Error::from_raw_os_error(17));
+    }
+    std::fs::copy(src, dest).map(drop)
+}
+
+/// `uv_fs_symlink`: the type flags only matter on Windows.
+fn symlink(target: &str, path: &str) -> io::Result<()> {
+    std::os::unix::fs::symlink(target, path)
+}
+
+fn chmod(path: &str, mode: u32) -> io::Result<()> {
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+}
+
+/// A whole file's bytes, read through `fd` from where it is, as Node's `ReadFileUtf8`.
+fn read_all(fd: i32) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let mut chunk = vec![0; 64 * 1024];
+    loop {
+        let read = sys::read(fd, &mut chunk, -1)?;
+        if read == 0 {
+            return Ok(bytes);
+        }
+        bytes.extend_from_slice(&chunk[..read]);
+    }
+}
+
+fn write_all(fd: i32, mut bytes: &[u8]) -> io::Result<()> {
+    while !bytes.is_empty() {
+        let written = sys::write(fd, bytes, -1)?;
+        bytes = &bytes[written..];
+    }
+    Ok(())
+}
+
+/// Node's `ReadFileUtf8` of a path: opened with `flags`, read whole, closed.
+fn read_file(path: &str, flags: i32) -> io::Result<Vec<u8>> {
+    let fd = sys::open(path, flags, 0o666)?;
+    let bytes = read_all(fd);
+    let closed = sys::close(fd);
+    let bytes = bytes?;
+    closed.map(|()| bytes)
+}
+
+fn write_file(path: &str, data: &[u8], flags: i32, mode: u32) -> io::Result<()> {
+    let fd = sys::open(path, flags, mode)?;
+    let written = write_all(fd, data);
+    let closed = sys::close(fd);
+    written.and(closed)
+}
+
+/// Node's `InternalModuleStat`: 0 for a file, 1 for a directory, else a negative errno.
+fn internal_module_stat(path: &str) -> f64 {
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.is_dir() => 1.0,
+        Ok(_) => 0.0,
+        Err(error) => f64::from(uv_error(error.raw_os_error().unwrap_or(2)).0),
+    }
+}
+
+/// Node's `RmSync`: what it decided before trying (gone, or a directory without
+/// `recursive`), else the errno `std::filesystem` ended with (0 when it worked).
+fn rm(path: &str, mut retries: i32, recursive: bool, delay: i32) -> Result<(), RmError> {
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(_) => return Err(RmError::Errno(13)),
+    };
+    if meta.is_dir() && !recursive {
+        return Err(RmError::IsDir);
+    }
+    let mut attempt = 1;
+    let mut last;
+    loop {
+        let result = if meta.is_dir() {
+            std::fs::remove_dir_all(path)
+        } else {
+            std::fs::remove_file(path)
+        };
+        match result {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => last = error.raw_os_error().unwrap_or(0),
+        }
+        // EBUSY, EMFILE, ENFILE, ENOTEMPTY, EPERM: tried again.
+        let retryable = matches!(last, 16 | 24 | 23 | 1) || last == if cfg!(target_os = "macos") { 66 } else { 39 };
+        if !retryable || retries <= 0 {
+            break;
+        }
+        if delay > 0 {
+            std::thread::sleep(std::time::Duration::from_secs((attempt * delay / 1000) as u64));
+        }
+        retries -= 1;
+        attempt += 1;
+    }
+    Err(RmError::Errno(last))
+}
+
+enum RmError {
+    IsDir,
+    Errno(i32),
+}
+
+/// Registers a call that may fail with an errno, at once (`ctx`) and on the pool.
+macro_rules! fs_call {
+    ($module:ident, $name:literal, $syscall:literal, |$($arg:ident: $ty:ty),*| -> $ret:ty $body:block) => {
+        $module
+            .function($name, |cx: &mut Cx, $($arg: $ty,)* ctx: Object| -> Result<Option<$ret>, Throw> {
+                let result: io::Result<$ret> = $body;
+                checked(cx, ctx, result, $syscall)
+            })?
+            .async_function(concat!($name, "Async"), |$($arg: $ty,)* resolver: Resolver<Outcome<$ret>>| {
+                resolver.spawn_blocking(move || {
+                    let result: io::Result<$ret> = $body;
+                    Ok::<_, String>(outcome(result))
+                })
+            })?
+    };
+}
+
+fn register(registry: &mut Registry) -> Result<(), vela_host::RegistrationError> {
+    let module = &mut registry.module("vela:node/fs");
+    module.function("constants", |cx: &mut Cx| -> Result<vela_vm::JsValue, Throw> {
+        let object = cx.new_object()?;
+        for (name, value) in sys::fs_constants() {
+            let value = cx.number(value as f64);
+            cx.set(object, name, value)?;
+        }
+        Ok(object.value())
+    })?;
+    fs_call!(module, "open", "open", |path: String, flags: f64, mode: f64| -> f64 {
+        sys::open(&path, flags as i32, mode as u32).map(f64::from)
+    });
+    fs_call!(module, "close", "close", |fd: f64| -> () { sys::close(fd as i32) });
+    // In place: `length` bytes into `buffer` from `offset`, which the port checked.
+    module.function(
+        "read",
+        |cx: &mut Cx, fd: f64, buffer: TypedArray<u8>, offset: f64, length: f64, position: f64, ctx: Object| -> Result<Option<f64>, Throw> {
+            let bytes = cx.slice_mut(buffer)?;
+            let end = (offset + length).min(bytes.len() as f64) as usize;
+            let target = &mut bytes[(offset as usize).min(end)..end];
+            let result = sys::read(fd as i32, target, position as i64).map(|n| n as f64);
+            checked(cx, ctx, result, "read")
+        },
+    )?;
+    module.async_function("readAsync", |fd: f64, length: f64, position: f64, resolver: Resolver<Outcome<Typed<u8>>>| {
+        resolver.spawn_blocking(move || {
+            let mut bytes = vec![0; length as usize];
+            let result = sys::read(fd as i32, &mut bytes, position as i64).map(|n| {
+                bytes.truncate(n);
+                Typed(bytes)
+            });
+            Ok::<_, String>(outcome(result))
+        })
+    })?;
+    module.function(
+        "write",
+        |cx: &mut Cx, fd: f64, buffer: TypedArray<u8>, offset: f64, length: f64, position: f64, ctx: Object| -> Result<Option<f64>, Throw> {
+            let bytes = cx.slice(buffer)?;
+            let end = (offset + length).min(bytes.len() as f64) as usize;
+            let source = &bytes[(offset as usize).min(end)..end];
+            let result = sys::write(fd as i32, source, position as i64).map(|n| n as f64);
+            checked(cx, ctx, result, "write")
+        },
+    )?;
+    module.async_function("writeAsync", |fd: f64, bytes: Typed<u8>, position: f64, resolver: Resolver<Outcome<f64>>| {
+        resolver.spawn_blocking(move || Ok::<_, String>(outcome(sys::write(fd as i32, &bytes, position as i64).map(|n| n as f64))))
+    })?;
+    fs_call!(module, "fstat", "fstat", |fd: f64| -> Typed<f64> { sys::fstat(fd as i32).map(|s| Typed(s.to_vec())) });
+    fs_call!(module, "stat", "stat", |path: String| -> Typed<f64> { sys::stat(&path).map(|s| Typed(s.to_vec())) });
+    fs_call!(module, "lstat", "lstat", |path: String| -> Typed<f64> { sys::lstat(&path).map(|s| Typed(s.to_vec())) });
+    fs_call!(module, "statfs", "statfs", |path: String| -> Typed<f64> { sys::statfs(&path).map(|s| Typed(s.to_vec())) });
+    fs_call!(module, "access", "access", |path: String, mode: f64| -> () { sys::access(&path, mode as i32) });
+    fs_call!(module, "rename", "rename", |from: String, to: String| -> () { std::fs::rename(&from, &to) });
+    fs_call!(module, "ftruncate", "ftruncate", |fd: f64, length: f64| -> () { sys::ftruncate(fd as i32, length as i64) });
+    fs_call!(module, "rmdir", "rmdir", |path: String| -> () { std::fs::remove_dir(&path) });
+    fs_call!(module, "unlink", "unlink", |path: String| -> () { std::fs::remove_file(&path) });
+    fs_call!(module, "fsync", "fsync", |fd: f64| -> () { sys::fsync(fd as i32) });
+    fs_call!(module, "fdatasync", "fdatasync", |fd: f64| -> () { sys::fdatasync(fd as i32) });
+    fs_call!(module, "mkdir", "mkdir", |path: String, mode: f64, recursive: bool| -> Option<String> {
+        mkdir(&path, mode as u32, recursive)
+    });
+    fs_call!(module, "readdir", "scandir", |path: String| -> (Vec<String>, Vec<f64>) { readdir(&path) });
+    fs_call!(module, "readlink", "readlink", |path: String| -> String {
+        std::fs::read_link(&path).map(|target| target.display().to_string())
+    });
+    fs_call!(module, "symlink", "symlink", |target: String, path: String| -> () { symlink(&target, &path) });
+    fs_call!(module, "link", "link", |existing: String, path: String| -> () { std::fs::hard_link(&existing, &path) });
+    fs_call!(module, "chmod", "chmod", |path: String, mode: f64| -> () { chmod(&path, mode as u32) });
+    fs_call!(module, "fchmod", "fchmod", |fd: f64, mode: f64| -> () { sys::fchmod(fd as i32, mode as u32) });
+    fs_call!(module, "chown", "chown", |path: String, uid: f64, gid: f64| -> () { sys::chown(&path, uid as i64 as u32, gid as i64 as u32) });
+    fs_call!(module, "fchown", "fchown", |fd: f64, uid: f64, gid: f64| -> () { sys::fchown(fd as i32, uid as i64 as u32, gid as i64 as u32) });
+    fs_call!(module, "lchown", "lchown", |path: String, uid: f64, gid: f64| -> () { sys::lchown(&path, uid as i64 as u32, gid as i64 as u32) });
+    fs_call!(module, "utimes", "utime", |path: String, atime: f64, mtime: f64| -> () { sys::utimes(&path, atime, mtime, true) });
+    fs_call!(module, "futimes", "futime", |fd: f64, atime: f64, mtime: f64| -> () { sys::futimes(fd as i32, atime, mtime) });
+    fs_call!(module, "lutimes", "lutime", |path: String, atime: f64, mtime: f64| -> () { sys::utimes(&path, atime, mtime, false) });
+    fs_call!(module, "realpath", "realpath", |path: String| -> String {
+        std::fs::canonicalize(&path).map(|real| real.display().to_string())
+    });
+    fs_call!(module, "mkdtemp", "mkdtemp", |prefix: String| -> String { sys::mkdtemp(&prefix) });
+    fs_call!(module, "copyFile", "copyfile", |src: String, dest: String, mode: f64| -> () { copy_file(&src, &dest, mode as i32) });
+    fs_call!(module, "readFile", "open", |path: String, flags: f64| -> Typed<u8> { read_file(&path, flags as i32).map(Typed) });
+    fs_call!(module, "readFileFd", "read", |fd: f64| -> Typed<u8> { read_all(fd as i32).map(Typed) });
+    fs_call!(module, "readFileUtf8", "open", |path: String, flags: f64| -> String {
+        read_file(&path, flags as i32).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+    });
+    fs_call!(module, "readFileUtf8Fd", "read", |fd: f64| -> String {
+        read_all(fd as i32).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+    });
+    fs_call!(module, "writeFileUtf8", "open", |path: String, data: String, flags: f64, mode: f64| -> () {
+        write_file(&path, data.as_bytes(), flags as i32, mode as u32)
+    });
+    fs_call!(module, "writeFile", "open", |path: String, data: Typed<u8>, flags: f64, mode: f64| -> () {
+        write_file(&path, &data, flags as i32, mode as u32)
+    });
+    fs_call!(module, "writeFileUtf8Fd", "write", |fd: f64, data: String| -> () { write_all(fd as i32, data.as_bytes()) });
+    module.function("existsSync", |_: &mut Cx, path: String| -> bool { sys::access(&path, 0).is_ok() })?;
+    module.function("internalModuleStat", |_: &mut Cx, path: String| -> f64 { internal_module_stat(&path) })?;
+    // Node's RmSync: `-1` when the path is a directory and `recursive` is not set (the
+    // port throws ERR_FS_EISDIR), the errno it ended with, or 0.
+    module.function("rmSync", |_: &mut Cx, path: String, retries: f64, recursive: bool, delay: f64| -> f64 {
+        match rm(&path, retries as i32, recursive, delay as i32) {
+            Ok(()) => 0.0,
+            Err(RmError::IsDir) => -1.0,
+            Err(RmError::Errno(errno)) => f64::from(errno),
+        }
+    })?;
+    Ok(())
+}
+
+pub(crate) fn install(registry: &mut Registry) {
+    register(registry).expect("vela:node/fs registers once");
+}

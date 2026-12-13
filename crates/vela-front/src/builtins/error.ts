@@ -7,6 +7,9 @@
 // the errors it throws the same (`install_stack`).
 const stackValue = __vela_native("newPrivateSymbol", "stack");
 const stackFrames = __vela_native("newPrivateSymbol", "stack frames");
+// `[[ErrorData]]` brand for `Error.isError` and `util.types.isNativeError`. Added only by
+// `Error`'s constructor (and VM-raised errors), never by `Error.captureStackTrace`.
+const errorData = __vela_native("newPrivateSymbol", "error data");
 // V8's `SetPrepareStackTraceCallback`: what writes `stack` when it is first read, given
 // the realm's global, the error and its frames. Node's bootstrap sets it (through
 // `internalBinding('errors')` there; here the built-ins call this directly). The frames
@@ -55,6 +58,7 @@ __vela_native("setIntrinsic", 28, stackGetter);
 __vela_native("setIntrinsic", 29, stackSetter);
 __vela_native("setIntrinsic", 30, stackValue);
 __vela_native("setIntrinsic", 31, stackFrames);
+__vela_native("setIntrinsic", 32, errorData);
 
 class Error {
   declare stack: string;
@@ -66,6 +70,7 @@ class Error {
     __vela_native("privateAdd", this, stackValue, undefined, false);
     // Where the error was made: the frames below the constructors.
     __vela_native("privateAdd", this, stackFrames, __vela_stack(), false);
+    __vela_native("privateAdd", this, errorData, true, false);
     if (message !== undefined) {
       __vela_native("defineProperty", this, "message", "" + message, 5);
     }
@@ -91,6 +96,10 @@ class Error {
       __vela_native("privateAdd", target, stackValue, undefined, false);
       __vela_native("privateAdd", target, stackFrames, __vela_stack(), false);
     }
+  }
+  // ES2026 `Error.isError(arg)`: true iff `arg` has the `[[ErrorData]]` brand.
+  static isError(arg: unknown): boolean {
+    return (typeof arg === "object" || typeof arg === "function") && arg !== null && __vela_native("privateHas", arg, errorData);
   }
   // V8's frame count for `stack`; Vela keeps every frame for now.
   declare static stackTraceLimit: number;

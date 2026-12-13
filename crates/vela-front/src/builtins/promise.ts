@@ -89,15 +89,31 @@ const runJobs = (esModule: boolean): void => {
   } while (jobQueues.ticks.length > 0 || unhandledRejections());
 };
 
-// Node's `processPromiseRejections` in `throw` mode: the first rejection still not
-// handled is thrown as an uncaught exception; an error (anything with an own `stack`)
-// as it is, anything else wrapped as Node wraps it.
+// How a rejection nothing handled is reported first: Node's bootstrap sets it
+// (`internalBinding('vela_loop').setRejectionHook`) to emit `process`'s
+// 'unhandledRejection', true when a listener took it.
+const rejectionHook: { emit: ((reason: unknown, promise: unknown) => boolean) | undefined } = { emit: undefined };
+
+// Node's `processPromiseRejections` in `throw` mode: each rejection still not handled
+// goes to 'unhandledRejection'; the first no listener took is thrown as an uncaught
+// exception, an error (anything with an own `stack`) as it is, anything else wrapped
+// as Node wraps it.
 function unhandledRejections(): boolean {
-  if (!__vela_native("nextUnhandled", jobSlots)) {
-    return false;
+  let reason: unknown;
+  for (;;) {
+    if (!__vela_native("nextUnhandled", jobSlots)) {
+      return false;
+    }
+    reason = jobSlots[0];
+    const promise = jobSlots[1];
+    jobSlots[0] = jobSlots[1] = undefined;
+    const emit = rejectionHook.emit;
+    if (emit === undefined || !emit(reason, promise)) {
+      break;
+    }
+    // A listener may have queued work: the job queues run before the next one.
+    return true;
   }
-  const reason = jobSlots[0];
-  jobSlots[0] = undefined;
   if (reason !== null && typeof reason === "object" && Object.prototype.hasOwnProperty.call(reason, "stack")) {
     throw reason;
   }

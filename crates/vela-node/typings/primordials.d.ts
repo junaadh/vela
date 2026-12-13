@@ -142,7 +142,8 @@ declare namespace primordials {
   export const ArrayPrototypeUnshiftApply: UncurryThisStaticApply<typeof Array.prototype.unshift>
   export const ArrayPrototypeSlice: UncurryThis<typeof Array.prototype.slice>
   export const ArrayPrototypeSort: UncurryThis<typeof Array.prototype.sort>
-  export const ArrayPrototypeSplice: UncurryThis<typeof Array.prototype.splice>
+  export function ArrayPrototypeSplice<T>(self: T[], start: number, deleteCount?: number): T[];
+  export function ArrayPrototypeSplice<T>(self: T[], start: number, deleteCount: number, ...items: T[]): T[];
   export const ArrayPrototypeToSorted: UncurryThis<typeof Array.prototype.toSorted>
   export const ArrayPrototypeIncludes: UncurryThis<typeof Array.prototype.includes>
   export const ArrayPrototypeIndexOf: UncurryThis<typeof Array.prototype.indexOf>
@@ -158,7 +159,9 @@ declare namespace primordials {
   export function ArrayPrototypeMap<T, U>(self: readonly T[], callbackfn: (value: T, index: number, array: T[]) => U, thisArg?: unknown): U[];
   export const ArrayPrototypeEvery: UncurryThis<typeof Array.prototype.every>
   export const ArrayPrototypeSome: UncurryThis<typeof Array.prototype.some>
-  export const ArrayPrototypeReduce: UncurryThis<typeof Array.prototype.reduce>
+  // `reduce` is generic, which UncurryThis loses: its signatures, uncurried.
+  export function ArrayPrototypeReduce<T>(self: readonly T[], callbackfn: (previousValue: T, currentValue: T, currentIndex: number, array: T[]) => T): T;
+  export function ArrayPrototypeReduce<T, U>(self: readonly T[], callbackfn: (previousValue: U, currentValue: T, currentIndex: number, array: T[]) => U, initialValue: U): U;
   export const ArrayPrototypeReduceRight: UncurryThis<typeof Array.prototype.reduceRight>
   export const ArrayPrototypeToLocaleString: UncurryThis<typeof Array.prototype.toLocaleString>
   export const ArrayPrototypeToString: UncurryThis<typeof Array.prototype.toString>
@@ -167,6 +170,8 @@ declare namespace primordials {
   export const ArrayBufferPrototype: typeof ArrayBuffer.prototype
   export const ArrayBufferIsView: typeof ArrayBuffer.isView
   export const ArrayBufferPrototypeGetDetached: UncurryGetter<typeof ArrayBuffer.prototype, 'detached'>;
+  /** The `resizable` getter: a TypeError for anything but an ArrayBuffer (Node's code uses it as the brand check). */
+  export function ArrayBufferPrototypeGetResizable(self: unknown): boolean;
   export const ArrayBufferPrototypeSlice: UncurryThis<typeof ArrayBuffer.prototype.slice>
   export const ArrayBufferPrototypeTransfer: UncurryThis<typeof ArrayBuffer.prototype.transfer>
   export const ArrayBufferPrototypeGetByteLength: UncurryGetter<typeof ArrayBuffer.prototype , "byteLength">;
@@ -265,6 +270,7 @@ declare namespace primordials {
   export const ErrorPrototype: typeof Error.prototype
   // @ts-ignore
   export const ErrorCaptureStackTrace: typeof Error.captureStackTrace
+  export function ErrorIsError(arg: unknown): arg is Error;
   export const ErrorPrototypeToString: UncurryThis<typeof Error.prototype.toString>
   export import EvalError = globalThis.EvalError;
   export const EvalErrorPrototype: typeof EvalError.prototype
@@ -566,6 +572,10 @@ declare namespace primordials {
   export const PromisePrototypeCatch: UncurryThis<typeof Promise.prototype.catch>
   export const PromisePrototypeFinally: UncurryThis<typeof Promise.prototype.finally>
   export const PromiseWithResolvers: typeof Promise.withResolvers
+  /** `promise.finally(onFinally)` through a SafePromise, so a patched `then` is not used. */
+  export function SafePromisePrototypeFinally<T>(promise: Promise<T>, onFinally?: (() => void) | null): Promise<T>;
+  /** `Promise.race(promises)` through a SafePromise, optionally mapping each entry first. */
+  export function SafePromiseRace<T>(promises: readonly (T | PromiseLike<T>)[], mapFn?: ((value: T | PromiseLike<T>, index: number) => T | PromiseLike<T>) | null): Promise<T>;
   export import Proxy = globalThis.Proxy
   export import Iterator = globalThis.Iterator
   export const IteratorFrom: typeof Iterator.from

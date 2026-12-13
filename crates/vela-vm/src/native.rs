@@ -73,6 +73,7 @@ natives! {
     CHAR_CODE_AT = "charCodeAt",
     TO_UPPER_CASE = "toUpperCase",
     TO_LOWER_CASE = "toLowerCase",
+    NORMALIZE = "normalize",
     TRIM = "trim",
     TRIM_START = "trimStart",
     TRIM_END = "trimEnd",
@@ -360,6 +361,39 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
             };
             let text: Vec<u16> = text.encode_utf16().collect();
             heap.alloc_str(&text)
+        }
+        id::NORMALIZE => {
+            // `form`: 0 NFC, 1 NFD, 2 NFKC, 3 NFKD (the prelude checked it). Lone
+            // surrogates stay as they are, as V8 leaves them; the runs between them are
+            // normalized.
+            let text = heap.to_units(pool, arg(0))?;
+            let form = num(heap, 1)? as u32;
+            let mut out: Vec<u16> = Vec::with_capacity(text.len());
+            let mut run = String::new();
+            let flush = |run: &mut String, out: &mut Vec<u16>| {
+                if run.is_empty() {
+                    return;
+                }
+                let normalized = match form {
+                    0 => icu_normalizer::ComposingNormalizerBorrowed::new_nfc().normalize(run),
+                    1 => icu_normalizer::DecomposingNormalizerBorrowed::new_nfd().normalize(run),
+                    2 => icu_normalizer::ComposingNormalizerBorrowed::new_nfkc().normalize(run),
+                    _ => icu_normalizer::DecomposingNormalizerBorrowed::new_nfkd().normalize(run),
+                };
+                out.extend(normalized.encode_utf16());
+                run.clear();
+            };
+            for unit in char::decode_utf16(text.iter().copied()) {
+                match unit {
+                    Ok(c) => run.push(c),
+                    Err(lone) => {
+                        flush(&mut run, &mut out);
+                        out.push(lone.unpaired_surrogate());
+                    }
+                }
+            }
+            flush(&mut run, &mut out);
+            heap.alloc_str(&out)
         }
         id::TRIM | id::TRIM_START | id::TRIM_END => {
             let text = heap.to_units(pool, arg(0))?;

@@ -19,6 +19,7 @@
   "include": [
     "lib/**/*.ts",
     "typings/primordials.d.ts",
-    "typings/vela.d.ts"
+    "typings/vela.d.ts",
+    "typings/timers.d.ts"
   ]
 }

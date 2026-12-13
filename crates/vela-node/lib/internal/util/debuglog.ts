@@ -113,6 +113,11 @@ function debuglogImpl(enabled: boolean | undefined, set: string): DebugImpl {
 // be accessed.
 function debuglog(set: string, cb?: DebugLoggerCallback): DebugLogger {
   function init(): void {
+    // Vela: Node calls initializeDebugEnv during pre-execution; initialize lazily on first
+    // use so startup pays nothing when no debug logger is called.
+    if (testEnabled === undefined) {
+      initializeDebugEnv(process.env.NODE_DEBUG);
+    }
     set = StringPrototypeToUpperCase(set);
     enabled = testEnabled(set);
   }

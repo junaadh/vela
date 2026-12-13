@@ -14,6 +14,8 @@ bytemuck = "1"
 foldhash = "0.2"
 # `Date`'s local time zone, from the system's zone database.
 jiff = { version = "1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+# `String.prototype.normalize` (already built for `url`'s IDNA).
+icu_normalizer = "2"
 num-bigint = "0.4"
 num-traits = "0.2"
 regress = { version = "0.12", default-features = false, features = ["backend-pikevm", "std", "utf16", "prohibit-unsafe"] }

@@ -105,25 +105,35 @@ function typedKindFor(value: unknown, getter: string): number {
   return kind;
 }
 
-// TypedArraySpeciesCreate: a new typed array of `count` zeros, made by `like`'s
-// `constructor[Symbol.species]` (a subclass, say), else of `like`'s kind.
-function typedCreate(like: unknown, count: number): TypedArray {
+// SpeciesConstructor of a typed array: `like`'s `constructor[Symbol.species]` (a
+// subclass, say), else its own kind's constructor (`undefined` then).
+function typedSpeciesOf(like: unknown): (new (...args: unknown[]) => TypedArray) | undefined {
   const fallback = typedClasses[__vela_native("viewKind", like)];
   const C = (like as Properties).constructor;
   if (C === fallback || C === undefined) {
-    return new fallback(count);
+    return undefined;
   }
   if (C === null || (typeof C !== "object" && typeof C !== "function")) {
     throw new TypeError("object.constructor is not an object");
   }
   const S = (C as Properties)[Symbol.species];
   if (S === undefined || S === null) {
-    return new fallback(count);
+    return undefined;
   }
   if (!__vela_native("isConstructor", S)) {
     throw new TypeError("object.constructor[Symbol.species] is not a constructor");
   }
-  const made = new (S as new (n: number) => TypedArray)(count);
+  return S as new (...args: unknown[]) => TypedArray;
+}
+
+// TypedArraySpeciesCreate: a new typed array of `count` zeros, made by `like`'s
+// `constructor[Symbol.species]` (a subclass, say), else of `like`'s kind.
+function typedCreate(like: unknown, count: number): TypedArray {
+  const S = typedSpeciesOf(like);
+  if (S === undefined) {
+    return new typedClasses[__vela_native("viewKind", like)](count);
+  }
+  const made = new S(count);
   if (typedLength(made) < count) {
     throw new TypeError("Derived TypedArray constructor created an array which was too small");
   }
@@ -562,9 +572,25 @@ class TypedArray {
     const first = relative(start, len, 0);
     const last = relative(end, len, len);
     const count = last > first ? last - first : 0;
-    const C = typedClasses[kind] as unknown as new (b: unknown, o: number, n: number) => TypedArray;
     const offset: number = __vela_native("viewOffset", this);
-    return new C(__vela_native("viewBuffer", this), offset + first * typedSizes[kind], count);
+    const buffer = __vela_native("viewBuffer", this);
+    const begin = offset + first * typedSizes[kind];
+    // TypedArraySpeciesCreate with the buffer, offset and length: Buffer's subarray is a
+    // Buffer, a subclass's is the subclass.
+    const S = typedSpeciesOf(this);
+    if (S === undefined) {
+      const C = typedClasses[kind] as unknown as new (b: unknown, o: number, n: number) => TypedArray;
+      return new C(buffer, begin, count);
+    }
+    const made = new S(buffer, begin, count);
+    const madeKind: number = __vela_native("viewKind", made);
+    if (madeKind < 0 || madeKind === DATA_VIEW_KIND) {
+      throw new TypeError("this is not a typed array.");
+    }
+    if ((madeKind >= BIGINT_KIND) !== (kind >= BIGINT_KIND)) {
+      throw new TypeError("Content type of the species-created typed array does not match");
+    }
+    return made;
   }
   toReversed(): TypedArray {
     const len = typedLength(this);

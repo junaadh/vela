@@ -327,7 +327,33 @@ pub(crate) const STACK_GETTER: usize = 28;
 pub(crate) const STACK_SETTER: usize = 29;
 pub(crate) const STACK_VALUE: usize = 30;
 pub(crate) const STACK_FRAMES: usize = 31;
-const INTRINSICS: usize = 32;
+/// Private brand (`[[ErrorData]]`) placed on genuine `Error` instances (and VM-raised
+/// errors), checked by `Error.isError` and `util.types.isNativeError`.
+pub(crate) const ERROR_DATA: usize = 32;
+const INTRINSICS: usize = 33;
+
+/// Fixed-size table of prelude-registered intrinsics (`[Val; INTRINSICS]` exceeds std's
+/// 32-element `Default` impl).
+pub(crate) struct Intrinsics([Val; INTRINSICS]);
+
+impl Default for Intrinsics {
+    fn default() -> Self {
+        Self([Val::UNDEFINED; INTRINSICS])
+    }
+}
+
+impl std::ops::Deref for Intrinsics {
+    type Target = [Val; INTRINSICS];
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Intrinsics {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
 
 /// No object, where an object index is optional.
 pub(crate) const NO_OBJECT: u32 = u32::MAX;
@@ -573,7 +599,7 @@ pub(crate) struct Heap {
     /// The local time zone `Date` uses, read from the system the first time it needs it.
     zone: Option<jiff::tz::TimeZone>,
     /// What the prelude registered (see [`ARRAY_PROTO`]); `undefined` before. Roots.
-    pub(crate) intrinsics: [Val; INTRINSICS],
+    pub(crate) intrinsics: Intrinsics,
     /// The object `new` made last and the constructor it calls, until the construction
     /// ends: what `new.target` is in a function whose `this` is that object. Roots.
     pub(crate) constructing: Option<(Val, Val)>,
@@ -639,7 +665,7 @@ pub(crate) struct Heap {
 impl Heap {
     /// Empties the heap for a new top-level call and creates `globals` uninitialized cells.
     pub(crate) fn reset(&mut self, globals: u32) {
-        self.intrinsics = [Val::UNDEFINED; INTRINSICS];
+        *self.intrinsics = [Val::UNDEFINED; INTRINSICS];
         self.handles.clear();
         self.class_calls.clear();
         self.fn_objects.clear();
@@ -931,7 +957,7 @@ impl Heap {
         work.extend((0..self.globals).map(Val::cell));
         work.extend_from_slice(&self.interactive_cells);
         work.extend(self.shapes.protos().map(Val::object));
-        work.extend(self.intrinsics);
+        work.extend(*self.intrinsics);
         work.extend_from_slice(&self.handles);
         work.extend(self.constructing.iter().flat_map(|&(object, callee)| [object, callee]));
         work.extend(self.symbols.iter().map(|&(description, _)| description));
@@ -3450,6 +3476,10 @@ impl Heap {
         self.private_add(pool, object, self.intrinsics[STACK_VALUE], Val::UNDEFINED, false)?;
         let frames = self.alloc_str(frames)?;
         self.private_add(pool, object, self.intrinsics[STACK_FRAMES], frames, false)?;
+        let error_data = self.intrinsics[ERROR_DATA];
+        if error_data != Val::UNDEFINED {
+            self.private_add(pool, object, error_data, Val::TRUE, false)?;
+        }
         Ok(true)
     }
 

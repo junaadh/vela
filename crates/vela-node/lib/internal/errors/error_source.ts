@@ -11,6 +11,7 @@ const {
   RegExpPrototypeExec,
   StringPrototypeSlice,
   StringPrototypeSplit,
+  StringPrototypeStartsWith,
 } = primordials;
 
 /** Where the top frame of a captured stack trace is, as V8's message for it gives it. */
@@ -37,6 +38,9 @@ function getErrorSourcePositions(error: object): ErrorSourcePositions {
     const frame = RegExpPrototypeExec(/^\s+at (?:.* \()?(.+):(\d+):(\d+)\)?$/, lines[i]);
     if (frame === null) continue;
     const scriptResourceName = frame[1];
+    // Vela: Error.captureStackTrace does not trim up to constructorOpt yet, so skip
+    // built-in `host:` frames to land on the caller's source frame.
+    if (StringPrototypeStartsWith(scriptResourceName, 'host:')) continue;
     const lineNumber = +frame[2];
     return {
       sourceLine: readSourceLine(scriptResourceName, lineNumber),

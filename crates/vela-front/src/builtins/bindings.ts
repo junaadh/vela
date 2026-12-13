@@ -79,9 +79,12 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
       // A generator object, sync or async: one the VM runs as a task.
       isGeneratorObject: (value: unknown): boolean =>
         __vela_native("taskState", value) !== undefined || __vela_native("asyncGeneratorRecord", value) !== undefined,
-      // Vela keeps no [[ErrorData]] apart from the prototype chain yet, nor marks
-      // arguments objects: an approximation until it does.
-      isNativeError: (value: unknown): boolean => value instanceof Error,
+      // `[[ErrorData]]` brand: true for Error/DOMException instances, false for plain
+      // objects inheriting from Error.prototype or passed to Error.captureStackTrace.
+      isNativeError: (value: unknown): boolean =>
+        (typeof value === "object" || typeof value === "function") &&
+        value !== null &&
+        __vela_native("privateHas", value, errorData),
       isArgumentsObject: (_value: unknown): boolean => false,
       // A module namespace: null prototype, not extensible, tagged "Module".
       isModuleNamespaceObject: (value: unknown): boolean =>
@@ -193,8 +196,14 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
       getCallSites: (frameCount: number): object[] => {
         const lines = ("" + (new Error().stack ?? "")).split("\n");
         const sites: object[] = [];
-        // lines[0] is the message, [1] this function, [2] util.getCallSites.
-        for (let i = 3; i < lines.length && sites.length < frameCount; i++) {
+        // lines[0] is the message; the prelude's own frames are not in a stack, so the
+        // sites start after util.getCallSites's frame.
+        let first = 1;
+        while (first < lines.length && !lines[first].trim().startsWith("at getCallSites ")) {
+          first++;
+        }
+        first = first < lines.length ? first + 1 : 1;
+        for (let i = first; i < lines.length && sites.length < frameCount; i++) {
           const line = lines[i].trim();
           if (!line.startsWith("at ")) {
             continue;
@@ -368,6 +377,14 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
         exitHooks.beforeExit = beforeExit;
         exitHooks.exit = exit;
         exitHooks.fatal = fatal;
+      },
+      // How a rejection nothing handled is reported before it ends the program.
+      setRejectionHook: (emit: (reason: unknown, promise: unknown) => boolean): void => {
+        rejectionHook.emit = emit;
+      },
+      // How a timer reports a delay it could not use (Node's Timeout*Warning).
+      setTimerWarning: (emit: (message: string, type: string) => void): void => {
+        timerWarnings.emit = emit;
       },
     },
   };

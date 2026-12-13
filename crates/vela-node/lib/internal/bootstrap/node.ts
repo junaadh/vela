@@ -237,6 +237,17 @@ internalBinding('vela_loop').setExitHooks(function emitBeforeExit(): void {
   return -1;
 });
 
+// Node's process/promises.js `processPromiseRejections` in throw mode: 'unhandledRejection'
+// first; without a listener the prelude throws the reason.
+internalBinding('vela_loop').setRejectionHook(function emitUnhandledRejection(reason: unknown, promise: unknown): boolean {
+  return process.emit('unhandledRejection', reason, promise);
+});
+
+// Node's Timeout constructor warns through `process.emitWarning`.
+internalBinding('vela_loop').setTimerWarning(function emitTimerWarning(message: string, type: string): void {
+  process.emitWarning(message, type);
+});
+
 // `console` and `global`, as Node's bootstrap/node.js sets them up.
 globalThis.global = globalThis;
 // Node's exposed-wildcard.js (`exposeNamespace`), then pre_execution.js's
@@ -272,6 +283,16 @@ initializeGlobalConsole(globalConsole);
     value: URLSearchParams,
   });
 }
+
+// Node's exposed-wildcard.js: `DOMException` (`exposeLazyDOMExceptionProperty`),
+// `AbortController` and `AbortSignal` (`exposeLazyInterfaces`), `Event` and
+// `EventTarget` (`exposeInterface`), and `CustomEvent` (`exposeLazyInterfaces`): writable,
+// configurable, not enumerable. Vela: all read from their modules the first time they are
+// asked for (Node loads event_target for `Event` and `EventTarget` at startup), as
+// accessors that become data properties then.
+defineLazyProperties(globalThis, () => require('node:internal/per_context/domexception'), ['DOMException'], false);
+defineLazyProperties(globalThis, () => require('node:internal/abort_controller'), ['AbortController', 'AbortSignal'], false);
+defineLazyProperties(globalThis, () => require('node:internal/event_target'), ['Event', 'EventTarget', 'CustomEvent'], false);
 
 // Node's bootstrap/node.js `setupBuffer`: `Buffer` as an accessor, "so that we have a
 // deprecation path for these in ES Modules"; then exposed-window-or-worker.js's `atob`

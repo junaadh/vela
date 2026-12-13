@@ -457,15 +457,20 @@ With the `node` feature (on by default), `node:*` modules are Node 26's own libr
 | `assert`, `assert/strict` | Node's `AssertionError` diffs and deep equality. |
 | `buffer` | `Buffer`, `atob`, `btoa` (also globals); encoding, search and comparison in Rust. |
 | `console` | The global `console` too: groups, tables, timers, counters, `%` formats. |
-| `diagnostics_channel`, `events` | As Node's. |
+| `diagnostics_channel`, `events` | As Node's, plus global `EventTarget`, `AbortController`, and `AbortSignal`. |
+| `fs`, `fs/promises` | Core sync, callback, and promise APIs, `FileHandle`, `ReadStream`, `WriteStream`, and `rimraf`, backed by `vela-sys` (`vela:node/fs`). |
 | `module` | `builtinModules`, `isBuiltin`, and `createRequire(import.meta.url)` in ES modules. |
 | `os` | Every function, with the system calls in Rust (`vela-sys`). |
 | `path` | All of it but `matchesGlob`. |
-| `process` | An `EventEmitter` with `exit`, `beforeExit`, `uncaughtException`, `argv`, `env`, `hrtime`, `stdout`/`stderr`, and the rest of its core. |
+| `process` | An `EventEmitter` with `exit`, `beforeExit`, `uncaughtException`, `unhandledRejection`, `argv`, `env`, `hrtime`, `stdout`/`stderr`, and the rest of its core. |
 | `querystring`, `url` | WHATWG `URL` and `URLSearchParams` (also globals), legacy `parse`/`format`, `fileURLToPath`, `pathToFileURL`. |
-| `util`, `util/types` | Node's whole `inspect` and `format`. |
+| `readline`, `readline/promises` | `Interface`, `createInterface`, `Readline`, `emitKeypressEvents`, and terminal cursor helpers. |
+| `stream`, `stream/promises`, `stream/consumers` | `Readable`, `Writable`, `Duplex`, `Transform`, `PassThrough`, `pipeline`, `finished`, `compose`, `duplexPair`, and stream operators. |
+| `string_decoder` | `StringDecoder` (UTF-8, UTF-16LE, base64, latin1, hex). |
+| `timers`, `timers/promises` | `setTimeout`, `setInterval`, `setImmediate`, `scheduler`, and abortable promise timers. |
+| `util`, `util/types` | Node's whole `inspect`, `format`, `getCallSites`, and type checks. |
 
-Node's own test suite runs against Vela (`crates/vela/tests/node_suite.rs`, `VELA_NODE_SUITE=report`); 185 of Node 26.12.1's 5179 tests pass so far, with the list in [tests/node/passing.txt](tests/node/passing.txt) guarding against regressions. `fs`, `stream`, `timers/promises`, `child_process`, `net`, `vm` and `node:test` are next.
+Node's own test suite runs against Vela (`crates/vela/tests/node_suite.rs`, `VELA_NODE_SUITE=report`); 644 of Node 26.12.1's 5179 tests pass so far, with the list in [tests/node/passing.txt](tests/node/passing.txt) guarding against regressions. `child_process`, `http`, `net`, `worker_threads`, `vm` and `node:test` are next.
 
 ## Development and benchmarks
 

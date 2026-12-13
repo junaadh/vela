@@ -8749,6 +8749,15 @@ impl<'a> Builder<'a> {
                         .reg;
                     return self.call_with_this(method, object, &call.args);
                 }
+                // `object[key](...)`: the method is called with `object` as `this`.
+                if let ast::Expr::Member(member) = &**callee
+                    && let ast::MemberProp::Computed(key) = &member.prop
+                {
+                    let object = self.expr(&member.obj)?.reg;
+                    let key = self.expr(&key.expr)?.reg;
+                    let method = self.value(Op::GetIndex(object, key), Type::Value).reg;
+                    return self.call_with_this(method, object, &call.args);
+                }
                 if has_spread(&call.args) {
                     if let ast::Expr::Ident(ident) = &**callee
                         && self.binding(ident.sym.as_str()).is_none()
@@ -8759,15 +8768,6 @@ impl<'a> Builder<'a> {
                     let function = self.expr(callee)?.reg;
                     let this = self.value(Op::Undefined, Type::Value).reg;
                     return self.call_with_this(function, this, &call.args);
-                }
-                // `object[key](...)`: the method is called with `object` as `this`.
-                if let ast::Expr::Member(member) = &**callee
-                    && let ast::MemberProp::Computed(key) = &member.prop
-                {
-                    let object = self.expr(&member.obj)?.reg;
-                    let key = self.expr(&key.expr)?.reg;
-                    let method = self.value(Op::GetIndex(object, key), Type::Value).reg;
-                    return self.call_with_this(method, object, &call.args);
                 }
                 // A module function, unless a local binding shadows its name.
                 let direct = match &**callee {

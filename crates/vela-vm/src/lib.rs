@@ -1670,6 +1670,10 @@ impl Vm {
                 }
                 return Err(match self.export(program, value, 0) {
                     Ok(value) => RunError::Uncaught { value, summary },
+                    // Cyclic or deeply nested own properties (such as AssertionError.actual =
+                    // Object.prototype) must not hide the error itself when we already have
+                    // its summary.
+                    Err(_) if summary.is_some() => RunError::Uncaught { value: Value::Undefined, summary },
                     Err(error) => error,
                 });
             }

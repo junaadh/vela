@@ -49,7 +49,13 @@ const signals: Record<string, number> = osSignals();
  */
 interface Validator<T, Extra extends unknown[] = []> {
   (value: unknown, name: string, ...extra: Extra): asserts value is T;
-  withoutStackTrace: (value: unknown, name: string, ...extra: Extra) => void;
+  withoutStackTrace(value: unknown, name: string, ...extra: Extra): asserts value is T;
+}
+
+/** validateBuffer: a Validator whose `name` has a default. */
+interface BufferValidator {
+  (buffer: unknown, name?: string): asserts buffer is ArrayBufferView;
+  withoutStackTrace(buffer: unknown, name?: string): asserts buffer is ArrayBufferView;
 }
 
 /**
@@ -127,7 +133,7 @@ const validateInteger: Validator<number, [min?: number, max?: number]> = hideSta
  */
 
 /** @type {validateInt32} */
-const validateInt32 = hideStackFrames(
+const validateInt32: Validator<number, [min?: number, max?: number]> = hideStackFrames(
   (value: any, name: string, min = -2147483648, max = 2147483647) => {
     // The defaults for min and max correspond to the limits of 32-bit integers.
     if (typeof value !== 'number') {
@@ -151,7 +157,7 @@ const validateInt32 = hideStackFrames(
  */
 
 /** @type {validateUint32} */
-const validateUint32 = hideStackFrames((value: any, name: string, positive = false) => {
+const validateUint32: Validator<number, [positive?: boolean]> = hideStackFrames((value: any, name: string, positive = false) => {
   if (typeof value !== 'number') {
     throw new ERR_INVALID_ARG_TYPE(name, 'number', value);
   }
@@ -174,7 +180,7 @@ const validateUint32 = hideStackFrames((value: any, name: string, positive = fal
  */
 
 /** @type {validateString} */
-const validateString = hideStackFrames((value: any, name: string) => {
+const validateString: Validator<string> = hideStackFrames((value: any, name: string) => {
   if (typeof value !== 'string')
     throw new ERR_INVALID_ARG_TYPE(name, 'string', value);
 });
@@ -238,7 +244,7 @@ const validateOneOf = hideStackFrames((value: any, name: string, oneOf: unknown[
  */
 
 /** @type {validateBoolean} */
-const validateBoolean = hideStackFrames((value: any, name: string) => {
+const validateBoolean: Validator<boolean> = hideStackFrames((value: any, name: string) => {
   if (typeof value !== 'boolean')
     throw new ERR_INVALID_ARG_TYPE(name, 'boolean', value);
 });
@@ -261,7 +267,7 @@ const kValidateObjectAllowObjectsAndNull = kValidateObjectAllowNullable |
  */
 
 /** @type {validateObject} */
-const validateObject = hideStackFrames(
+const validateObject: Validator<object | null, [options?: number]> = hideStackFrames(
   (value: any, name: string, options = kValidateObjectNone) => {
     if (options === kValidateObjectNone) {
       if (value === null || ArrayIsArray(value)) {
@@ -415,7 +421,7 @@ const validateSignalName = hideStackFrames((signal: any, name = 'signal') => {
  */
 
 /** @type {validateBuffer} */
-const validateBuffer = hideStackFrames((buffer: any, name = 'buffer') => {
+const validateBuffer: BufferValidator = hideStackFrames((buffer: any, name = 'buffer') => {
   if (!isArrayBufferView(buffer)) {
     throw new ERR_INVALID_ARG_TYPE(name,
                                    ['Buffer', 'TypedArray', 'DataView'],
@@ -480,7 +486,7 @@ const validateAbortSignal = hideStackFrames((signal: any, name: string) => {
  */
 
 /** @type {validateFunction} */
-const validateFunction = hideStackFrames((value: any, name: string) => {
+const validateFunction: Validator<(...args: never[]) => unknown> = hideStackFrames((value: any, name: string) => {
   if (typeof value !== 'function')
     throw new ERR_INVALID_ARG_TYPE(name, 'Function', value);
 });
@@ -670,6 +676,7 @@ const checkRangesOrGetDefault = hideStackFrames(
   },
 );
 
+export type { Validator };
 export {
   isInt32,
   isUint32,

@@ -283,32 +283,56 @@ fn integer(offset: f64) -> i64 {
 }
 
 /// What `IndexOfString` and `IndexOfBuffer` share once the needle is bytes (or, for UCS2,
-/// code units): -1, or the match's byte index. `haystack` is already cut at `end`.
-fn index_of(haystack: &[u8], needle: Needle, offset: f64, forward: bool) -> f64 {
-    let haystack_length = haystack.len();
+/// code units): -1, or the match's byte index. `haystack_length` is what Node takes as
+/// the haystack's length (for `IndexOfString` in UCS2, rounded down to whole units),
+/// `end` the search's exclusive bound; `align` is `IndexOfString`'s rounding of a UCS2
+/// forward search's start up to a whole unit.
+fn index_of(haystack: &[u8], haystack_length: usize, needle: Needle, offset: f64, forward: bool, end: f64, align: bool) -> f64 {
     let needle_length = needle.byte_length();
+    let ucs2 = matches!(needle, Needle::Units(_));
+    // search_end is the exclusive upper bound of the search range.
+    let mut search_end = integer(end).clamp(0, haystack_length as i64) as usize;
+    if ucs2 {
+        search_end &= !1;
+    }
     let opt_offset = index_of_offset(haystack_length, integer(offset), needle_length as i64, forward);
     if needle_length == 0 {
-        return opt_offset as f64;
+        // String#indexOf() and String#lastIndexOf(), clamped to search_end.
+        return opt_offset.min(search_end as i64) as f64;
     }
     if haystack_length == 0 || opt_offset <= -1 {
         return -1.0;
     }
-    let offset = opt_offset as usize;
-    if (forward && needle_length + offset > haystack_length) || needle_length > haystack_length {
+    let mut offset = opt_offset as usize;
+    // A backward search starts within the search range.
+    if !forward && offset >= search_end {
+        if search_end == 0 {
+            return -1.0;
+        }
+        offset = search_end - 1;
+    } else if forward && offset >= search_end {
+        return -1.0;
+    }
+    if align && ucs2 && forward {
+        offset += offset % 2;
+        if offset >= search_end {
+            return -1.0;
+        }
+    }
+    if (forward && needle_length + offset > search_end) || needle_length > search_end {
         return -1.0;
     }
     let result = match needle {
         Needle::Units(units) => {
-            if haystack_length < 2 || units.is_empty() {
+            if search_end < 2 || units.is_empty() {
                 return -1.0;
             }
-            let decoded: Vec<u16> = haystack.as_chunks::<2>().0.iter().map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect();
+            let decoded: Vec<u16> = haystack[..search_end].as_chunks::<2>().0.iter().map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect();
             search(&decoded, &units, offset / 2, forward) * 2
         }
-        Needle::Bytes(bytes) => search(haystack, &bytes, offset, forward),
+        Needle::Bytes(bytes) => search(&haystack[..search_end], &bytes, offset, forward),
     };
-    if result == haystack_length { -1.0 } else { result as f64 }
+    if result >= search_end { -1.0 } else { result as f64 }
 }
 
 /// A search's needle: bytes, or (for UCS2) UTF-16 code units.
@@ -324,16 +348,6 @@ impl Needle {
             Needle::Units(units) => units.len() * 2,
         }
     }
-}
-
-/// The part of `buf` a search covers: up to `end` (clamped), and for UCS2 a whole number
-/// of code units.
-fn haystack_of(cx: &Cx, buf: TypedArray<u8>, end: f64, encoding: u8) -> Result<Vec<u8>, Throw> {
-    let mut bytes = bytes_of(cx, buf, 0.0, end)?;
-    if encoding == UCS2 {
-        bytes.truncate(bytes.len() & !1);
-    }
-    Ok(bytes)
 }
 
 /// Fills `target` from `start` to `end` with `pattern` repeated, as Node's `Fill` does
@@ -516,14 +530,16 @@ pub fn install(registry: &mut Registry) {
                 "indexOfString",
                 |cx: &mut Cx, buf: TypedArray<u8>, needle: JsString, offset: f64, encoding: f64, forward: bool, end: f64| -> Result<f64, Throw> {
                     let encoding = encoding as u8;
-                    let haystack = haystack_of(cx, buf, end, encoding)?;
                     let units = cx.units(needle)?;
                     let needle = match encoding {
                         UCS2 => Needle::Units(units.to_vec()),
                         UTF8 => Needle::Bytes(utf8_encode(units, usize::MAX)),
                         _ => Needle::Bytes(one_byte(units, usize::MAX)),
                     };
-                    Ok(index_of(&haystack, needle, offset, forward))
+                    let haystack = cx.slice(buf)?;
+                    // Rounded down to whole code units in UCS2.
+                    let length = if encoding == UCS2 { haystack.len() & !1 } else { haystack.len() };
+                    Ok(index_of(haystack, length, needle, offset, forward, end, true))
                 },
             )
         })
@@ -531,33 +547,18 @@ pub fn install(registry: &mut Registry) {
             module.function(
                 "indexOfBuffer",
                 |cx: &mut Cx, buf: TypedArray<u8>, needle: TypedArray<u8>, offset: f64, encoding: f64, forward: bool, end: f64| -> Result<f64, Throw> {
-                    let encoding = encoding as u8;
-                    // UCS2 searches whole code units, but the haystack's length is all of it.
-                    let haystack = bytes_of(cx, buf, 0.0, end)?;
+                    let haystack = cx.slice(buf)?.to_vec();
                     let needle = cx.slice(needle)?;
-                    let needle_length = needle.len();
-                    let haystack_length = haystack.len();
-                    let opt_offset = index_of_offset(haystack_length, integer(offset), needle_length as i64, forward);
-                    if needle_length == 0 {
-                        return Ok(opt_offset as f64);
-                    }
-                    if haystack_length == 0 || opt_offset <= -1 {
-                        return Ok(-1.0);
-                    }
-                    let offset = opt_offset as usize;
-                    if (forward && needle_length + offset > haystack_length) || needle_length > haystack_length {
-                        return Ok(-1.0);
-                    }
-                    let result = if encoding == UCS2 {
-                        if haystack_length < 2 || needle_length < 2 {
+                    let needle = if encoding as u8 == UCS2 {
+                        // Whole code units of the needle; one byte alone is no match.
+                        if needle.len() == 1 {
                             return Ok(-1.0);
                         }
-                        let units = |bytes: &[u8]| -> Vec<u16> { bytes.as_chunks::<2>().0.iter().map(|p| u16::from_le_bytes([p[0], p[1]])).collect() };
-                        search(&units(&haystack), &units(needle), offset / 2, forward) * 2
+                        Needle::Units(needle.as_chunks::<2>().0.iter().map(|p| u16::from_le_bytes([p[0], p[1]])).collect())
                     } else {
-                        search(&haystack, needle, offset, forward)
+                        Needle::Bytes(needle.to_vec())
                     };
-                    Ok(if result == haystack_length { -1.0 } else { result as f64 })
+                    Ok(index_of(&haystack, haystack.len(), needle, offset, forward, end, false))
                 },
             )
         })
@@ -566,17 +567,21 @@ pub fn install(registry: &mut Registry) {
                 "indexOfNumber",
                 |cx: &mut Cx, buf: TypedArray<u8>, needle: f64, offset: f64, forward: bool, end: f64| -> Result<f64, Throw> {
                     let bytes = cx.slice(buf)?;
-                    let bytes = &bytes[..clamp(end, bytes.len())];
                     let opt_offset = index_of_offset(bytes.len(), integer(offset), 1, forward);
                     if opt_offset <= -1 || bytes.is_empty() {
                         return Ok(-1.0);
                     }
                     let offset = opt_offset as usize;
+                    // search_end is the exclusive upper bound of the search range.
+                    let search_end = integer(end).clamp(0, bytes.len() as i64) as usize;
                     let needle = needle as u32 as u8;
                     let found = if forward {
-                        bytes[offset..].iter().position(|&b| b == needle).map(|i| i + offset)
+                        if offset >= search_end {
+                            return Ok(-1.0);
+                        }
+                        bytes[offset..search_end].iter().position(|&b| b == needle).map(|i| i + offset)
                     } else {
-                        bytes[..=offset].iter().rposition(|&b| b == needle)
+                        bytes[..(offset + 1).min(search_end)].iter().rposition(|&b| b == needle)
                     };
                     Ok(found.map_or(-1.0, |i| i as f64))
                 },
