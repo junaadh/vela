@@ -323,52 +323,13 @@ impl Source {
             if modules::has_using(&module) {
                 use swc_ecma_ast::Pass;
                 use swc_ecma_transforms_base::helpers::{HELPERS, Helpers, inject_helpers};
-                modules::split_exports_for_using(&mut module);
                 let mut program = ast::Program::Module(module);
                 let helpers = Helpers::new(false);
-                let base = swc_common::SyntaxContext::empty().apply_mark(helpers.mark());
-                // The top-level variables before the helpers come in.
-                let top_vars = |program: &ast::Program| -> HashSet<String> {
-                    let ast::Program::Module(module) = program else { return HashSet::new() };
-                    let mut names = HashSet::new();
-                    for item in &module.body {
-                        if let ast::ModuleItem::Stmt(ast::Stmt::Decl(ast::Decl::Var(declaration))) = item {
-                            for declarator in &declaration.decls {
-                                if let ast::Pat::Ident(binding) = &declarator.name {
-                                    names.insert(binding.id.sym.to_string());
-                                }
-                            }
-                        }
-                    }
-                    names
-                };
-                let mut before = HashSet::new();
                 HELPERS.set(&helpers, || {
                     swc_ecma_transforms_proposal::explicit_resource_management::explicit_resource_management()
                         .process(&mut program);
-                    before = top_vars(&program);
                     inject_helpers(marks.0).process(&mut program);
                 });
-                // swc 52.0.1 marks each statement of a helper apart, so a helper's top-level
-                // `var _SuppressedError` and its use in `_ts_dispose_resources` differ, and
-                // hygiene would rename only the declaration. Its uses have the helpers' base
-                // context: the helpers' declarations get it too (fixed in
-                // swc_ecma_transforms_base 52.0.4).
-                if let ast::Program::Module(lowered) = &mut program {
-                    for item in &mut lowered.body {
-                        if let ast::ModuleItem::Stmt(ast::Stmt::Decl(ast::Decl::Var(declaration))) = item
-                            && declaration.span.is_dummy()
-                        {
-                            for declarator in &mut declaration.decls {
-                                if let ast::Pat::Ident(binding) = &mut declarator.name
-                                    && !before.contains(binding.id.sym.as_str())
-                                {
-                                    binding.id.ctxt = base;
-                                }
-                            }
-                        }
-                    }
-                }
                 swc_ecma_transforms_base::hygiene::hygiene().process(&mut program);
                 let ast::Program::Module(lowered) = program else {
                     unreachable!("a module stays a module")
