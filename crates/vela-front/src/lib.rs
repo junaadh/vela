@@ -754,52 +754,9 @@ fn mentions_prelude(text: &str) -> bool {
 
 /// The prelude's globals and its classes' method names.
 fn prelude_names() -> HashSet<String> {
-    let mut names: HashSet<String> = HashSet::from(["try".to_string(), "globalThis".to_string()]);
-    let map = SourceMap::default();
-    let file = map.new_source_file(
-        FileName::Custom("prelude.ts".into()).into(),
-        PRELUDE_SOURCE.to_string(),
-    );
-    let module = parse_file_as_module(
-        &file,
-        Syntax::Typescript(Default::default()),
-        ast::EsVersion::latest(),
-        None,
-        &mut Vec::new(),
-    )
-    .expect("the prelude parses");
-    for item in &module.body {
-        match item {
-            ast::ModuleItem::Stmt(ast::Stmt::Decl(ast::Decl::Class(class))) => {
-                names.insert(class.ident.sym.to_string());
-                for member in &class.class.body {
-                    // Static methods are reached through the class's name.
-                    if let ast::ClassMember::Method(method) = member
-                        && !method.is_static
-                        && let ast::PropName::Ident(name) = &method.key
-                    {
-                        names.insert(name.sym.to_string());
-                    }
-                    // A `declare`d method the prelude installs another way (`String#split`).
-                    if let ast::ClassMember::ClassProp(prop) = member
-                        && prop.declare
-                        && !prop.is_static
-                        && let ast::PropName::Ident(name) = &prop.key
-                    {
-                        names.insert(name.sym.to_string());
-                    }
-                }
-            }
-            ast::ModuleItem::Stmt(ast::Stmt::Decl(ast::Decl::Var(declaration))) => {
-                for declarator in &declaration.decls {
-                    if let ast::Pat::Ident(binding) = &declarator.name {
-                        names.insert(binding.id.sym.to_string());
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
+    let (mut names, methods) = scan_prelude();
+    names.extend(methods);
+    names.extend(["try", "globalThis"].map(String::from));
     names
 }
 
@@ -817,38 +774,68 @@ fn commonjs_global_names() -> &'static HashSet<String> {
 fn prelude_global_names() -> &'static HashSet<String> {
     static NAMES: std::sync::OnceLock<HashSet<String>> = std::sync::OnceLock::new();
     NAMES.get_or_init(|| {
-        let map = SourceMap::default();
-        let file = map.new_source_file(
-            FileName::Custom("prelude.ts".into()).into(),
-            PRELUDE_SOURCE.to_string(),
-        );
-        let module = parse_file_as_module(
-            &file,
-            Syntax::Typescript(Default::default()),
-            ast::EsVersion::latest(),
-            None,
-            &mut Vec::new(),
-        )
-        .expect("the prelude parses");
         // `globalThis` is the prelude's `globalObject`.
-        let mut names = HashSet::from(["globalThis".to_string()]);
-        for item in &module.body {
-            match item {
-                ast::ModuleItem::Stmt(ast::Stmt::Decl(ast::Decl::Class(class))) => {
-                    names.insert(class.ident.sym.to_string());
-                }
-                ast::ModuleItem::Stmt(ast::Stmt::Decl(ast::Decl::Var(declaration))) => {
-                    for declarator in &declaration.decls {
-                        if let ast::Pat::Ident(binding) = &declarator.name {
-                            names.insert(binding.id.sym.to_string());
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
+        let mut names = scan_prelude().0;
+        names.insert("globalThis".to_string());
         names
     })
+}
+
+/// The prelude's top-level classes and variables, and its classes' instance method names
+/// (`declare`d ones too: methods the prelude installs another way, as `String#split`).
+/// A line scan, not a parse: parsing the prelude costs every program milliseconds. It
+/// relies on the prelude's formatting (declarations at column 0, class members at two
+/// spaces); `scan_matches_parse` checks it against a parse.
+fn scan_prelude() -> (HashSet<String>, HashSet<String>) {
+    fn ident(text: &str) -> &str {
+        let end = text
+            .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+            .unwrap_or(text.len());
+        &text[..end]
+    }
+    let (mut globals, mut methods) = (HashSet::new(), HashSet::new());
+    let mut in_class = false;
+    for line in PRELUDE_SOURCE.lines() {
+        if in_class {
+            if line.starts_with('}') {
+                in_class = false;
+            } else if let Some(member) = line.strip_prefix("  ")
+                && !member.starts_with(' ')
+            {
+                let mut rest = member;
+                let declared = rest.starts_with("declare ");
+                for word in ["declare ", "async ", "get ", "set "] {
+                    if let Some(after) = rest.strip_prefix(word)
+                        && !after.starts_with('(')
+                    {
+                        rest = after;
+                    }
+                }
+                if rest.starts_with("static ") || rest.starts_with('#') {
+                    continue;
+                }
+                let rest = rest.strip_prefix('*').unwrap_or(rest);
+                let name = ident(rest);
+                let after = rest[name.len()..].trim_start_matches('?');
+                let method = after.starts_with('(') || after.starts_with('<');
+                if !name.is_empty() && name != "constructor" && (method || (declared && after.starts_with(':'))) {
+                    methods.insert(name.to_string());
+                }
+            }
+            continue;
+        }
+        let line = line.strip_prefix("declare ").unwrap_or(line);
+        if let Some(rest) = line.strip_prefix("class ").or_else(|| line.strip_prefix("abstract class ")) {
+            globals.insert(ident(rest).to_string());
+            in_class = !line.trim_end().ends_with('}');
+        } else if let Some(rest) = ["const ", "let ", "var "].iter().find_map(|kw| line.strip_prefix(kw)) {
+            let name = ident(rest);
+            if !name.is_empty() {
+                globals.insert(name.to_string());
+            }
+        }
+    }
+    (globals, methods)
 }
 
 /// A method's attributes: writable and configurable, not enumerable.
@@ -8514,4 +8501,107 @@ fn public_globals(body: &[ast::ModuleItem]) -> HashSet<String> {
         }
     }
     names
+}
+
+#[cfg(test)]
+mod scan_tests {
+    use super::*;
+
+    fn parsed_names() -> HashSet<String> {
+        let mut names: HashSet<String> = HashSet::from(["try".to_string(), "globalThis".to_string()]);
+        let map = SourceMap::default();
+        let file = map.new_source_file(
+            FileName::Custom("prelude.ts".into()).into(),
+            PRELUDE_SOURCE.to_string(),
+        );
+        let module = parse_file_as_module(
+            &file,
+            Syntax::Typescript(Default::default()),
+            ast::EsVersion::latest(),
+            None,
+            &mut Vec::new(),
+        )
+        .expect("the prelude parses");
+        for item in &module.body {
+            match item {
+                ast::ModuleItem::Stmt(ast::Stmt::Decl(ast::Decl::Class(class))) => {
+                    names.insert(class.ident.sym.to_string());
+                    for member in &class.class.body {
+                        // Static methods are reached through the class's name.
+                        if let ast::ClassMember::Method(method) = member
+                            && !method.is_static
+                            && let ast::PropName::Ident(name) = &method.key
+                        {
+                            names.insert(name.sym.to_string());
+                        }
+                        // A `declare`d method the prelude installs another way (`String#split`).
+                        if let ast::ClassMember::ClassProp(prop) = member
+                            && prop.declare
+                            && !prop.is_static
+                            && let ast::PropName::Ident(name) = &prop.key
+                        {
+                            names.insert(name.sym.to_string());
+                        }
+                    }
+                }
+                ast::ModuleItem::Stmt(ast::Stmt::Decl(ast::Decl::Var(declaration))) => {
+                    for declarator in &declaration.decls {
+                        if let ast::Pat::Ident(binding) = &declarator.name {
+                            names.insert(binding.id.sym.to_string());
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        names
+    }
+
+    fn parsed_global_names() -> HashSet<String> {
+        let map = SourceMap::default();
+        let file = map.new_source_file(
+            FileName::Custom("prelude.ts".into()).into(),
+            PRELUDE_SOURCE.to_string(),
+        );
+        let module = parse_file_as_module(
+            &file,
+            Syntax::Typescript(Default::default()),
+            ast::EsVersion::latest(),
+            None,
+            &mut Vec::new(),
+        )
+        .expect("the prelude parses");
+        // `globalThis` is the prelude's `globalObject`.
+        let mut names = HashSet::from(["globalThis".to_string()]);
+        for item in &module.body {
+            match item {
+                ast::ModuleItem::Stmt(ast::Stmt::Decl(ast::Decl::Class(class))) => {
+                    names.insert(class.ident.sym.to_string());
+                }
+                ast::ModuleItem::Stmt(ast::Stmt::Decl(ast::Decl::Var(declaration))) => {
+                    for declarator in &declaration.decls {
+                        if let ast::Pat::Ident(binding) = &declarator.name {
+                            names.insert(binding.id.sym.to_string());
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        names
+    }
+
+    #[test]
+    fn scan_matches_parse() {
+        let diff = |parsed: &HashSet<String>, scanned: &HashSet<String>| {
+            let mut missing: Vec<String> = parsed.difference(scanned).cloned().collect();
+            let mut extra: Vec<String> = scanned.difference(parsed).cloned().collect();
+            missing.sort();
+            extra.sort();
+            (missing, extra)
+        };
+        let none = (Vec::<String>::new(), Vec::<String>::new());
+        assert_eq!(diff(&parsed_names(), &prelude_names()), none, "names: (missing, extra)");
+        assert_eq!(diff(&parsed_global_names(), prelude_global_names()), none, "globals: (missing, extra)");
+    }
 }
