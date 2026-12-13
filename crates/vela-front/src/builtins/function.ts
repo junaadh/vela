@@ -22,6 +22,24 @@ class Function {
   }
 }
 __vela_native("setIntrinsic", 9, Function.prototype);
+
+// A function put under a computed key takes the key as its `name` (SetFunctionName): a
+// symbol gives "[description]", or "" with none; accessors add "get " or "set ". Returns
+// the key converted once, for the definition to use.
+function nameByKey(f: unknown, key: unknown, prefix: string): string | symbol {
+  const property = toPropertyKey(key);
+  let name: string;
+  if (typeof property === "symbol") {
+    const description: string | undefined = __vela_native("symbolDescription", property);
+    name = description === undefined ? "" : "[" + description + "]";
+  } else {
+    name = property;
+  }
+  __vela_native("defineProperty", f, "name", prefix === "" ? name : prefix + " " + name, 4);
+  return property;
+}
+// What modules call it by (`%name_by_key`): a prelude global, which a function is not.
+const nameByKeyGlobal = nameByKey;
 // Made before `Function.prototype` was there.
 __vela_native("classParent", Object, undefined);
 __vela_native("classParent", Function, undefined);

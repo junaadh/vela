@@ -2,7 +2,7 @@
 //! TypeScript resolves them, and a JavaScript file's `.d.ts` applied to it as type
 //! evidence.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use swc_common::{DUMMY_SP, Span, Spanned, SyntaxContext};
 use swc_ecma_ast as ast;
@@ -715,6 +715,77 @@ pub(crate) fn has_regex_literal(body: &[ast::ModuleItem]) -> bool {
     impl Visit for Finder {
         fn visit_regex(&mut self, _: &ast::Regex) {
             self.0 = true;
+        }
+    }
+    let mut finder = Finder(false);
+    body.visit_with(&mut finder);
+    finder.0
+}
+
+/// Which of `names` `body` reads as values rather than only calls (`f` in `[1].map(f)`,
+/// not in `f(1)`). Shadowing is not looked at: a name it counts may never need it.
+pub(crate) fn value_uses(body: &[ast::ModuleItem], names: &HashSet<String>) -> HashSet<String> {
+    use swc_ecma_visit::{Visit, VisitWith};
+    struct Finder<'a> {
+        names: &'a HashSet<String>,
+        found: HashSet<String>,
+    }
+    impl Visit for Finder<'_> {
+        fn visit_call_expr(&mut self, call: &ast::CallExpr) {
+            match &call.callee {
+                ast::Callee::Expr(callee) if matches!(&**callee, ast::Expr::Ident(_)) => call.args.visit_with(self),
+                _ => call.visit_children_with(self),
+            }
+        }
+        fn visit_ident(&mut self, ident: &ast::Ident) {
+            if self.names.contains(ident.sym.as_str()) {
+                self.found.insert(ident.sym.to_string());
+            }
+        }
+        // Not reads: an import's own names, and property names.
+        fn visit_import_decl(&mut self, _: &ast::ImportDecl) {}
+        fn visit_ident_name(&mut self, _: &ast::IdentName) {}
+    }
+    let mut finder = Finder {
+        names,
+        found: HashSet::new(),
+    };
+    body.visit_with(&mut finder);
+    finder.found
+}
+
+/// Whether `body` puts a function under a computed key (`{ [k]() {} }`, `{ [k]: () => {} }`,
+/// a class's `[k]() {}`): it takes the key as its name through the prelude's `nameByKey`.
+pub(crate) fn has_computed_function_key(body: &[ast::ModuleItem]) -> bool {
+    use swc_ecma_visit::{Visit, VisitWith};
+    struct Finder(bool);
+    fn function_value(value: &ast::Expr) -> bool {
+        match value {
+            ast::Expr::Arrow(_) | ast::Expr::Fn(_) | ast::Expr::Class(_) => true,
+            ast::Expr::Paren(inner) => function_value(&inner.expr),
+            _ => false,
+        }
+    }
+    impl Visit for Finder {
+        fn visit_prop(&mut self, prop: &ast::Prop) {
+            let computed = |key: &ast::PropName| match key {
+                // A literal key names it when it compiles.
+                ast::PropName::Computed(key) => !matches!(&*key.expr, ast::Expr::Lit(ast::Lit::Str(_) | ast::Lit::Num(_))),
+                _ => false,
+            };
+            self.0 |= match prop {
+                ast::Prop::Method(method) => computed(&method.key),
+                ast::Prop::Getter(getter) => computed(&getter.key),
+                ast::Prop::Setter(setter) => computed(&setter.key),
+                ast::Prop::KeyValue(property) => computed(&property.key) && function_value(&property.value),
+                _ => false,
+            };
+            prop.visit_children_with(self);
+        }
+        fn visit_class_method(&mut self, method: &ast::ClassMethod) {
+            self.0 |= matches!(&method.key, ast::PropName::Computed(key)
+                if !matches!(&*key.expr, ast::Expr::Lit(ast::Lit::Str(_) | ast::Lit::Num(_))));
+            method.visit_children_with(self);
         }
     }
     let mut finder = Finder(false);

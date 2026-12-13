@@ -293,3 +293,11 @@ fn proto_accessor_and_literals() {
         "functionfunctionfalsetrueTypeError",
     );
 }
+
+#[test]
+fn functions_take_their_computed_keys_as_names() {
+    agree(
+        "const k = \"x\"; const s = Symbol(\"d\"); const e = Symbol(); function run() { const o: any = { get [k]() { return 1; }, set [s](v: any) {}, [e]() {}, [k + 2]: () => {}, [k + 3]: function named() {}, 1.5: () => {}, [\"a.b\"]() {}, [Symbol.iterator]() {}, [1 + 1]() {} }; class C { [k]() {} static [s]() {} get [e]() { return 1; } \"str\"() {} 7() {} get g() { return 1; } } let n = 0; const key = { toString() { n++; return \"t\"; } }; const p: any = { [key as any]() {} }; return [Object.getOwnPropertyDescriptor(o, \"x\")!.get!.name, Object.getOwnPropertyDescriptor(o, s)!.set!.name, JSON.stringify(o[e].name), o.x2.name, o.x3.name, o[\"1.5\"].name, o[\"a.b\"].name, o[Symbol.iterator].name, o[2].name, (C.prototype as any).x.name, (C as any)[s].name, JSON.stringify(Object.getOwnPropertyDescriptor(C.prototype, e)!.get!.name), (C.prototype as any).str.name, (C.prototype as any)[7].name, Object.getOwnPropertyDescriptor(C.prototype, \"g\")!.get!.name, p.t.name, n].join(\"|\"); }",
+        "get x|set [d]|\"\"|x2|named|1.5|a.b|[Symbol.iterator]|2|x|[d]|\"get \"|str|7|get g|t|1",
+    );
+}

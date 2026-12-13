@@ -65,7 +65,9 @@ pub trait IntoJs {
     fn ts_type(declarations: &mut Declarations) -> String;
 }
 
-/// How a value is shown in a conversion error, as Node shows it.
+/// How a value is shown in a conversion error, as Node shows it (its
+/// `determineSpecificType`). Getters are not run: an object whose `constructor` is one
+/// is shown as one without a constructor.
 pub fn describe(cx: &mut Cx<'_>, value: JsValue) -> String {
     match cx.kind(value) {
         Ok(Kind::Undefined) => "undefined".into(),
@@ -73,29 +75,78 @@ pub fn describe(cx: &mut Cx<'_>, value: JsValue) -> String {
         Ok(Kind::Boolean) => format!("type boolean ({})", cx.as_bool(value).ok().flatten().unwrap_or(false)),
         Ok(Kind::Number) => {
             let n = cx.as_number(value).ok().flatten().unwrap_or(f64::NAN);
+            if n == 0.0 && n.is_sign_negative() {
+                return "type number (-0)".into();
+            }
             format!("type number ({})", vela_vm::number_text(n))
         }
         Ok(Kind::String) => {
-            let text = cx
+            let units: Vec<u16> = cx
                 .as_string(value)
                 .ok()
                 .flatten()
-                .and_then(|s| cx.to_rust_string(s).ok())
+                .and_then(|s| cx.units(s).ok().map(<[u16]>::to_vec))
                 .unwrap_or_default();
-            let shown: String = text.chars().take(25).collect();
-            let more = if shown.len() < text.len() { "..." } else { "" };
-            format!("type string ('{shown}'{more})")
+            // Longer than 28 code units: the first 25 and "...".
+            let text = if units.len() > 28 {
+                String::from_utf16_lossy(&units[..25]) + "..."
+            } else {
+                String::from_utf16_lossy(&units)
+            };
+            if text.contains('\'') {
+                format!("type string ({})", json_quote(&text))
+            } else {
+                format!("type string ('{text}')")
+            }
         }
-        Ok(Kind::Symbol) => "type symbol".into(),
+        Ok(Kind::Symbol) => {
+            let description = cx.symbol_description(value).ok().flatten().unwrap_or_default();
+            format!("type symbol (Symbol({description}))")
+        }
         Ok(Kind::BigInt) => {
             let n = cx.as_bigint(value).ok().flatten().unwrap_or_default();
             format!("type bigint ({n}n)")
         }
-        Ok(Kind::Array) => "an instance of Array".into(),
-        Ok(Kind::Function) => "function".into(),
-        Ok(Kind::Object) => "an instance of Object".into(),
+        Ok(Kind::Function) => format!("function {}", own_name(cx, value).unwrap_or_default()),
+        Ok(Kind::Array | Kind::Object) => {
+            let constructor = cx.get(value, "constructor").ok().filter(|&constructor| matches!(cx.kind(constructor), Ok(Kind::Function | Kind::Object)));
+            match constructor.and_then(|constructor| own_name(cx, constructor)) {
+                Some(name) => format!("an instance of {name}"),
+                None => {
+                    let empty = cx.as_object(value).ok().flatten().is_none_or(|object| cx.keys(object).is_ok_and(|keys| keys.is_empty()));
+                    if empty { "[Object: null prototype] {}".into() } else { "[Object: null prototype]".into() }
+                }
+            }
+        }
         Err(_) => "a stale handle".into(),
     }
+}
+
+/// A function's `name`, when it is a string (and not behind a getter).
+fn own_name(cx: &mut Cx<'_>, function: JsValue) -> Option<String> {
+    let name = cx.get(function, "name").ok()?;
+    let name = cx.as_string(name).ok().flatten()?;
+    cx.to_rust_string(name).ok()
+}
+
+/// `text` as `JSON.stringify` writes a string.
+fn json_quote(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 /// The error for `value` where `expected` was wanted.

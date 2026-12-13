@@ -299,7 +299,7 @@ fn host_functions_take_and_return_bigints() {
         Ok(Value::from(
             "15511210043330985984000000 | bigint | 31 | 2 | 4611686018427387903 | 0,2 | \
              The \"n\" argument must be of type bigint. Received type number (5) | \
-             The \"words\" argument must be an instance of BigInt64Array. Received an instance of Object"
+             The \"words\" argument must be an instance of BigInt64Array. Received an instance of Float64Array"
         ))
     );
 }

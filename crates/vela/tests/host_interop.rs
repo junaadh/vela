@@ -325,6 +325,49 @@ fn class_arguments_in_functions() {
 }
 
 #[test]
+fn wrong_arguments_are_described_as_node_describes_them() {
+    let source = r#"
+        import { transfer, Account } from "app";
+        class Foo {}
+        const a = new Account(1);
+        const values: unknown[] = [
+            new Foo(), [], new Map(), Object.create(null), Object.assign(Object.create(null), { a: 1 }),
+            function bar() {}, Symbol("s"), Symbol(), -0, "a'b", "x".repeat(28), "x".repeat(29), 5n,
+        ];
+        values.map((value) => {
+            try { transfer(value as Account, a, 1); return "ok"; } catch (e) { return (e as Error).message.replace(/^.*Received /, ""); }
+        }).join(" | ");
+    "#;
+    assert_eq!(
+        run(source).unwrap(),
+        Value::from(
+            "an instance of Foo | an instance of Array | an instance of Map | [Object: null prototype] {} | \
+             [Object: null prototype] | function bar | type symbol (Symbol(s)) | type symbol (Symbol()) | \
+             type number (-0) | type string (\"a'b\") | type string ('xxxxxxxxxxxxxxxxxxxxxxxxxxxx') | \
+             type string ('xxxxxxxxxxxxxxxxxxxxxxxxx...') | type bigint (5n)"
+        )
+    );
+}
+
+#[test]
+fn host_functions_as_values() {
+    let source = r#"
+        import { shout, dot } from "app";
+        const call = (fn: Function, ...args: unknown[]) => fn(...args);
+        const f = shout;
+        [
+            String(f === shout),
+            typeof shout,
+            shout.name,
+            call(shout, ["a", "b"], "-"),
+            String(call(dot, new Float64Array([1, 2]), new Float64Array([3, 4]))),
+            [["x", "y"]].map((xs) => f(xs, "+")).join(),
+        ].join(" ");
+    "#;
+    assert_eq!(run(source).unwrap(), Value::from("true function shout A-B 11 X+Y"));
+}
+
+#[test]
 fn async_methods() {
     let source = r#"
         import { Client } from "app";

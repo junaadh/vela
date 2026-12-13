@@ -387,6 +387,21 @@ impl<'a> Cx<'a> {
         })
     }
 
+    /// The description of symbol `value` (`Symbol("a")` is `Some("a")`); `None` for a
+    /// symbol without one or for what is not a symbol.
+    pub fn symbol_description(&mut self, value: JsValue) -> Result<Option<String>, Throw> {
+        let val = self.val(value)?;
+        if !matches!(val.unpack(), V::Symbol(_)) {
+            return Ok(None);
+        }
+        let description = self.vm.heap.symbol_description(val);
+        if !matches!(description.unpack(), V::Str(_)) {
+            return Ok(None);
+        }
+        let handle = self.handle(description);
+        self.to_rust_string(JsString(handle)).map(Some)
+    }
+
     pub fn as_number(&self, value: JsValue) -> Result<Option<f64>, Throw> {
         Ok(self.val(value)?.as_num())
     }

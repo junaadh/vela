@@ -222,6 +222,9 @@ impl Source {
                 return Err(source.error(Some(span), format!("SyntaxError: {reason}")));
             }
         }
+        if modules::has_computed_function_key(&parsed.body) {
+            source.wants_prelude = true;
+        }
         if !source.commonjs && modules::has_top_level_await(&parsed.body) {
             source.top_level_await = true;
             source.wants_prelude = true;
@@ -495,6 +498,22 @@ fn rename_internal(statements: &mut [ast::Stmt]) {
     }
 }
 
+/// Names `%host_value` (from `$$vela_host_value`) `global`.
+fn rename_host_value(statements: &mut [ast::Stmt], global: &str) {
+    use swc_ecma_visit::{VisitMut, VisitMutWith};
+    struct Rename<'a>(&'a str);
+    impl VisitMut for Rename<'_> {
+        fn visit_mut_ident(&mut self, ident: &mut ast::Ident) {
+            if ident.sym == "%host_value" {
+                ident.sym = self.0.into();
+            }
+        }
+    }
+    for statement in statements {
+        statement.visit_mut_with(&mut Rename(global));
+    }
+}
+
 /// Module `index` and its dependencies, dependencies first, each once.
 fn evaluation_order(units: &[Unit], index: usize, visited: &mut HashSet<usize>, order: &mut Vec<usize>) {
     if !visited.insert(index) {
@@ -708,6 +727,14 @@ fn static_key(key: &ast::PropName) -> Option<String> {
             &name.value.as_wtf8().to_ill_formed_utf16().collect::<Vec<_>>(),
         )),
         ast::PropName::Num(number) => Some(vela_number_name(number.value)),
+        // `["a"]` and `[1]` are known too.
+        ast::PropName::Computed(computed) => match &*computed.expr {
+            ast::Expr::Lit(ast::Lit::Str(name)) => Some(String::from_utf16_lossy(
+                &name.value.as_wtf8().to_ill_formed_utf16().collect::<Vec<_>>(),
+            )),
+            ast::Expr::Lit(ast::Lit::Num(number)) => Some(vela_number_name(number.value)),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -1715,6 +1742,48 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         }
     }
 
+    /// A function value for each host function module `index` imports, made when the
+    /// module starts, for reads that do not call it (`[1, 2].map(hostFn)`): it passes
+    /// on as many arguments as it is given (at most `HOST_VALUE_ARGS`).
+    fn host_values(&mut self, index: usize) {
+        const HOST_VALUE_ARGS: usize = 10;
+        let mut hosts: Vec<(String, String)> = self.units[index]
+            .symbols
+            .iter()
+            .filter_map(|(local, callee)| match callee {
+                Callee::Host { export, .. } if !local.starts_with('%') => Some((local.clone(), export.clone())),
+                _ => None,
+            })
+            .collect();
+        // Only those read as values: a module that just calls them makes none.
+        let names = hosts.iter().map(|(local, _)| local.clone()).collect();
+        let used = modules::value_uses(&self.units[index].source.body, &names);
+        hosts.retain(|(local, _)| used.contains(local));
+        hosts.sort();
+        for (local, export) in hosts {
+            let mut cases = String::new();
+            for count in 0..=HOST_VALUE_ARGS {
+                let args: Vec<String> = (0..count).map(|at| format!("args[{at}]")).collect();
+                cases.push_str(&format!("case {count}: return {local}({}); ", args.join(", ")));
+            }
+            let name = modules::quote(&export);
+            let text = format!(
+                "$$vela_host_value = ({{ [{name}](...args) {{ switch (args.length) {{ {cases}default: throw new RangeError(\"Vela passes at most {HOST_VALUE_ARGS} arguments to a host function used as a value\"); }} }} }})[{name}];"
+            );
+            let slot = self.next_global;
+            self.next_global += 1;
+            self.var_slots.push(slot);
+            let global = format!("%host_value:{local}");
+            let unit = &mut self.units[index];
+            unit.globals.insert(global.clone(), Global { slot, mutable: true });
+            let mut statements = modules::synthesize(&text);
+            rename_host_value(&mut statements, &global);
+            for (at, statement) in statements.into_iter().enumerate() {
+                unit.source.body.insert(at, ast::ModuleItem::Stmt(statement));
+            }
+        }
+    }
+
     /// Module `index`'s `import.meta` (`%import_meta`), made when it starts to run.
     fn link_import_meta(&mut self, index: usize, entry: usize) {
         if self.units[index].dynamic.meta.is_none() {
@@ -1817,6 +1886,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 let target = self.import_target(index, &import, &mut HashSet::new())?;
                 self.bind(index, local, target);
             }
+            self.host_values(index);
         }
         // Namespace objects, built at the start of their module's initialization. Making
         // one can ask for more (`export * as`).
@@ -2114,6 +2184,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 ("%dynamic_import_failed", "dynamicImportFailed"),
                 ("%dynamic_import_unknown", "dynamicImportUnknown"),
                 ("%make_import_meta", "makeImportMeta"),
+                ("%name_by_key", "nameByKeyGlobal"),
             ] {
                 if let Some(global) = prelude.get(name) {
                     globals.insert(alias.into(), *global);
@@ -2657,6 +2728,9 @@ struct Builder<'a> {
     /// The display name for the next closure: set where a function gets a name from its
     /// context (`const f = () => ...`, a method), taken by `closure`.
     name_hint: Option<String>,
+    /// The next closure's `name` when it is not what `name_hint` ends in (`"a.b"`, a
+    /// class's `get x`); set with `name_hint` by `name_next`.
+    js_name_next: Option<String>,
     context: &'a Context<'a>,
     mode: Mode,
     blocks: Vec<Block>,
@@ -2934,6 +3008,7 @@ impl<'a> Builder<'a> {
             display: String::new(),
             loc: Loc::default(),
             name_hint: None,
+            js_name_next: None,
             context,
             mode,
             blocks: vec![],
@@ -3671,6 +3746,7 @@ impl<'a> Builder<'a> {
             .name_hint
             .take()
             .unwrap_or_else(|| "<anonymous>".into());
+        let exact_name = self.js_name_next.take();
         let constructible = std::mem::take(&mut self.constructible_next);
         let generator = std::mem::take(&mut self.generator_next);
         let is_async = std::mem::take(&mut self.async_next);
@@ -3699,7 +3775,7 @@ impl<'a> Builder<'a> {
         {
             self.captured.extend(&captures);
             let meta = Meta {
-                js_name: js_name(&display),
+                js_name: exact_name.unwrap_or_else(|| js_name(&display)),
                 length: length.unwrap_or_else(|| desugar::param_length(params.iter().copied())),
                 constructible,
                 fresh: true,
@@ -4771,6 +4847,10 @@ impl<'a> Builder<'a> {
                 },
                 Type::Value,
             )
+        } else if let Some(Callee::Host { .. }) = self.context.symbols.get(ident.sym.as_str())
+            && let Some(global) = self.context.globals.get(&format!("%host_value:{}", ident.sym))
+        {
+            (Op::GlobalGet(global.slot), Type::Value)
         } else if ident.sym == "undefined"
             && !self.context.symbols.contains_key("undefined")
         {
@@ -5173,6 +5253,33 @@ impl<'a> Builder<'a> {
             ast::PropName::Num(n) => Key::Value(self.emit(Op::ConstNumber(n.value))),
             ast::PropName::Computed(computed) => Key::Value(self.expr(&computed.expr)?.reg),
             key => return Err(self.error(key, "unsupported property name")),
+        })
+    }
+
+    /// Names `closure` after a computed `key` when the code runs (the prelude's
+    /// `nameByKey`), with `prefix` ("get", "set" or ""); the key converted once.
+    /// The next closure's name, for traces and its `name` alike.
+    fn name_next(&mut self, name: Option<String>) {
+        self.js_name_next.clone_from(&name);
+        self.name_hint = name;
+    }
+
+    fn computed_name(&mut self, written: &ast::PropName, key: Key, closure: Reg, prefix: &str) -> Key {
+        match (written, key) {
+            (ast::PropName::Computed(_), Key::Value(key)) if static_key(written).is_none() => {
+                Key::Value(self.name_by_key(closure, key, prefix))
+            }
+            (_, key) => key,
+        }
+    }
+
+    fn name_by_key(&mut self, closure: Reg, key: Reg, prefix: &str) -> Reg {
+        // The prelude names its own functions with `nameByKey` directly (hoisted).
+        let helper = self.read_hidden(if self.context.prelude { "nameByKey" } else { "%name_by_key" });
+        let prefix = self.emit(Op::ConstString(units(prefix)));
+        self.emit(Op::CallValue {
+            callee: helper,
+            args: vec![closure, key, prefix],
         })
     }
 
@@ -5869,6 +5976,8 @@ impl<'a> Builder<'a> {
     }
 
     fn class_body(&mut self, class: &ast::Class) -> Result<ExprValue> {
+        // A class names itself below; its constructor is named by `name_hint` alone.
+        self.js_name_next = None;
         let class_name = self
             .name_hint
             .take()
@@ -5951,10 +6060,21 @@ impl<'a> Builder<'a> {
                         return Err(self.error(method, "super in static methods is unsupported"));
                     }
                     let key = self.key(&method.key)?;
-                    if let ast::PropName::Ident(name) = &method.key {
-                        self.name_hint = Some(format!("{class_name}.{}", name.sym));
+                    if let Some(name) = static_key(&method.key) {
+                        self.name_hint = Some(format!("{class_name}.{name}"));
+                        self.js_name_next = Some(match method.kind {
+                            ast::MethodKind::Method => name,
+                            ast::MethodKind::Getter => format!("get {name}"),
+                            ast::MethodKind::Setter => format!("set {name}"),
+                        });
                     }
                     let closure = self.method(function)?;
+                    let prefix = match method.kind {
+                        ast::MethodKind::Method => "",
+                        ast::MethodKind::Getter => "get",
+                        ast::MethodKind::Setter => "set",
+                    };
+                    let key = self.computed_name(&method.key, key, closure.reg, prefix);
                     let target = if method.is_static { cls } else { prototype };
                     match method.kind {
                         ast::MethodKind::Method => self.define_with(target, key, closure.reg, METHOD),
@@ -6565,7 +6685,7 @@ impl<'a> Builder<'a> {
                         // ignores anything else, as the `__proto__` setter does.
                         Some(name) => {
                             if anonymous_function(&property.value) {
-                                self.name_hint = Some(String::from_utf16_lossy(&name));
+                                self.name_next(Some(String::from_utf16_lossy(&name)));
                             }
                             let value = self.expr(&property.value)?;
                             self.emit(Op::SetProp(object.reg, name, value.reg));
@@ -6579,29 +6699,42 @@ impl<'a> Builder<'a> {
                                 ast::PropName::Computed(computed) => self.expr(&computed.expr)?,
                                 key => return Err(self.error(key, "unsupported property name")),
                             };
+                            let named = anonymous_function(&property.value);
+                            if named {
+                                self.name_next(static_key(&property.key));
+                            }
                             let value = self.expr(&property.value)?;
+                            let key = match &property.key {
+                                ast::PropName::Computed(_) if named && static_key(&property.key).is_none() => {
+                                    self.name_by_key(value.reg, key.reg, "")
+                                }
+                                _ => key.reg,
+                            };
                             // Defined, so a computed `"__proto__"` is an own property.
-                            self.define_with(object.reg, Key::Value(key.reg), value.reg, 7);
+                            self.define_with(object.reg, Key::Value(key), value.reg, 7);
                         }
                     }
                 }
                 ast::Prop::Method(method) => {
                     let key = self.key(&method.key)?;
-                    self.name_hint = static_key(&method.key);
+                    self.name_next(static_key(&method.key));
                     let closure = self.method(&method.function)?;
+                    let key = self.computed_name(&method.key, key, closure.reg, "");
                     self.define_with(object.reg, key, closure.reg, 7);
                 }
                 // Accessors in a literal: enumerable and configurable.
                 ast::Prop::Getter(getter) => {
                     let key = self.key(&getter.key)?;
-                    self.name_hint = static_key(&getter.key).map(|name| format!("get {name}"));
+                    self.name_next(static_key(&getter.key).map(|name| format!("get {name}")));
                     let closure = self.method(&getter.function)?;
+                    let key = self.computed_name(&getter.key, key, closure.reg, "get");
                     self.define_accessor(object.reg, key, Some(closure.reg), None, 2 | 4);
                 }
                 ast::Prop::Setter(setter) => {
                     let key = self.key(&setter.key)?;
-                    self.name_hint = static_key(&setter.key).map(|name| format!("set {name}"));
+                    self.name_next(static_key(&setter.key).map(|name| format!("set {name}")));
                     let closure = self.method(&setter.function)?;
+                    let key = self.computed_name(&setter.key, key, closure.reg, "set");
                     self.define_accessor(object.reg, key, None, Some(closure.reg), 2 | 4);
                 }
                 other => return Err(self.error(other, "unsupported property")),
