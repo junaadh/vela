@@ -44,6 +44,15 @@ const {
 const signals: Record<string, number> = osSignals();
 
 /**
+ * A validator that throws Node's error unless `value` is a `T`; to TypeScript, an
+ * assertion about `value` (which needs the declared type on the validator's binding).
+ */
+interface Validator<T, Extra extends unknown[] = []> {
+  (value: unknown, name: string, ...extra: Extra): asserts value is T;
+  withoutStackTrace: (value: unknown, name: string, ...extra: Extra) => void;
+}
+
+/**
  * @param {*} value
  * @returns {boolean}
  */
@@ -97,7 +106,7 @@ function parseFileMode(value: any, name: string, def?: number): number {
  */
 
 /** @type {validateInteger} */
-const validateInteger = hideStackFrames(
+const validateInteger: Validator<number, [min?: number, max?: number]> = hideStackFrames(
   (value: any, name: string, min = NumberMIN_SAFE_INTEGER, max = NumberMAX_SAFE_INTEGER) => {
     if (typeof value !== 'number')
       throw new ERR_INVALID_ARG_TYPE(name, 'number', value);

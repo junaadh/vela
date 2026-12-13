@@ -1718,9 +1718,11 @@ impl Compiler {
 
     /// The host's source for Node built-in `specifier` (`fs` and `node:fs` are one
     /// module, `node:fs`) when it gave one. Node's internal modules (`node:internal/...`)
-    /// are there only for the built-ins themselves, as in Node.
+    /// are there only for the built-ins themselves, as in Node. A host module the embedder
+    /// registered under the bare name (`rt.module("events")`) is theirs: it wins over
+    /// Node's for `events`, never for `node:events`.
     fn builtin_source(&self, index: usize, specifier: &str) -> Option<String> {
-        if !packages::is_builtin(specifier) {
+        if !packages::is_builtin(specifier) || (!specifier.starts_with("node:") && self.is_host(specifier)) {
             return None;
         }
         let name = format!("node:{}", specifier.strip_prefix("node:").unwrap_or(specifier));
@@ -2754,7 +2756,14 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             // A built-in source's `require`: the module's initializer, then its namespace.
             for (at, specifier) in self.units[index].host_requires.clone().into_iter().enumerate() {
                 let Some(&Dependency::Module(dependency)) = self.units[index].resolved.get(&specifier) else {
-                    return Err(self.units[index].source.error(None, format!("cannot require '{specifier}': not a built-in source")));
+                    // A module not ported yet: Node has all of its own, so its lazy
+                    // `require` never fails; here it throws when it runs.
+                    let Some(&global) = self.prelude()?.get("missingBuiltin") else {
+                        return Err(self.units[index].source.error(None, format!("cannot require '{specifier}': not a built-in source")));
+                    };
+                    self.bind(index, format!("%hreq_init:{at}"), Binds::Global(global));
+                    self.bind(index, format!("%hreq_ns:{at}"), Binds::Global(global));
+                    continue;
                 };
                 let init = format!("{}:@init", self.units[dependency].id);
                 self.bind(index, format!("%hreq_init:{at}"), Binds::Function(init));
@@ -3480,9 +3489,10 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 type_slots: vec![],
             });
         }
-        // `TURN(phase, first)`: one phase of an event loop turn, the prelude's `loopTurn`.
+        // `TURN(phase, first, thrown)`: one phase of an event loop turn, the prelude's
+        // `loopTurn`.
         if let Some(turn) = self.prelude_globals.as_ref().and_then(|globals| globals.get("loopTurn")) {
-            let (phase, first, callee, result) = (Reg(0), Reg(1), Reg(2), Reg(3));
+            let (phase, first, thrown, callee, result) = (Reg(0), Reg(1), Reg(2), Reg(3), Reg(4));
             self.module.functions.push(Function {
                 name: TURN.into(),
                 display: String::new(),
@@ -3492,7 +3502,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 rest: false,
                 names: Vec::new(),
                 js_name: String::new(),
-                length: 2,
+                length: 3,
                 constructible: false,
                 fresh: false,
                 generator: false,
@@ -3500,7 +3510,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 source: None,
                 blocks: vec![Block {
                     id: BlockId(0),
-                    params: vec![(phase, Type::Value), (first, Type::Value)],
+                    params: vec![(phase, Type::Value), (first, Type::Value), (thrown, Type::Value)],
                     instructions: vec![
                         Instruction {
                             dst: callee,
@@ -3511,7 +3521,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                             dst: result,
                             op: Op::CallValue {
                                 callee,
-                                args: vec![phase, first],
+                                args: vec![phase, first, thrown],
                             },
                             loc: Loc::default(),
                         },
@@ -7812,13 +7822,14 @@ impl<'a> Builder<'a> {
                 });
             }
         };
-        let op = if has_spread(args) {
-            // A spread may branch (`%is_array(x) ? x : %iterable(x)`): keep both across.
-            for reg in [callee, this] {
-                if !self.live.iter().any(|&(live, _)| live == reg) {
-                    self.live.push((reg, Type::Value));
-                }
+        // The arguments may branch (a spread's `%is_array(x) ? x : %iterable(x)`, a
+        // conditional): keep both across. `super(c ? a : b)` reads `this` before them.
+        for reg in [callee, this] {
+            if !self.live.iter().any(|&(live, _)| live == reg) {
+                self.live.push((reg, Type::Value));
             }
+        }
+        let op = if has_spread(args) {
             let array = self.spread_array(args.iter().map(Some))?;
             arm(self);
             Op::CallSpread {

@@ -9,6 +9,11 @@ name = "vela"
 path = "src/main.rs"
 required-features = ["cli"]
 
+# Runs the `vela` binary with Node's library in it.
+[[test]]
+name = "node_suite"
+required-features = ["cli", "node"]
+
 [features]
 default = ["threaded", "cli", "napi", "node"]
 threaded = ["vela-vm/threaded"]

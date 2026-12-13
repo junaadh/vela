@@ -240,6 +240,20 @@ pub enum RunError {
         kind: api::ErrorKind,
         message: String,
     },
+    /// The program ended itself with this exit code (Node's `process.exit`): it unwinds
+    /// every frame, and no `try` catches it.
+    Exit(i32),
+}
+
+impl RunError {
+    /// The code a program ended itself with ([RunError::Exit]), through a trace.
+    pub fn exit_code(&self) -> Option<i32> {
+        match self {
+            RunError::Exit(code) => Some(*code),
+            RunError::Traced { error, .. } => error.exit_code(),
+            _ => None,
+        }
+    }
 }
 
 impl fmt::Display for RunError {
@@ -266,6 +280,7 @@ impl fmt::Display for RunError {
             Self::CallLimit => write!(f, "call depth limit exceeded"),
             Self::HeapLimit => write!(f, "heap limit exceeded"),
             Self::Interrupted => write!(f, "execution interrupted"),
+            Self::Exit(code) => write!(f, "the program exited with code {code}"),
             Self::Thrown { kind, message } => write!(f, "{}: {message}", kind.heap().name()),
             Self::Uncaught {
                 summary: Some(summary),
@@ -575,6 +590,8 @@ pub(crate) fn catchable(error: &RunError) -> Option<ErrorKind> {
     match error {
         RunError::Detailed { error, .. } => catchable(&RunError::InvalidOperation(error)),
         RunError::Host { .. } => Some(ErrorKind::Error),
+        // V8's stack overflow: a RangeError JavaScript may catch.
+        RunError::CallLimit => Some(ErrorKind::RangeError),
         RunError::Thrown { kind, .. } => Some(kind.heap()),
         RunError::InvalidOperation(message) => match *message {
             "local variable read before initialization"
@@ -893,6 +910,27 @@ impl Vm {
         limits: Limits,
     ) -> Result<Value, RunError> {
         let result = self.invoke(program, name, Params::Values(args), host, limits, false)?;
+        self.export(program, result, 0)
+    }
+
+    /// [Vm::call_in_run] with one more argument after `args`: the value the last throw
+    /// nothing caught left ([RunError::Uncaught] carries a copy), itself, so that the
+    /// host's loop can hand it to JavaScript (Node's 'uncaughtException'). `undefined`
+    /// when there is none, or it was handed on already.
+    pub fn call_with_uncaught(
+        &mut self,
+        program: &Program,
+        name: &str,
+        args: &[Value],
+        host: &impl Host,
+        limits: Limits,
+    ) -> Result<Value, RunError> {
+        let mut vals = Vec::with_capacity(args.len() + 1);
+        for arg in args {
+            vals.push(self.import(program, arg, 0)?);
+        }
+        vals.push(self.heap.take_uncaught());
+        let result = self.invoke(program, name, Params::Vals(&vals), host, limits, false)?;
         self.export(program, result, 0)
     }
 
@@ -1571,6 +1609,7 @@ impl Vm {
         };
         let message = match &error {
             RunError::Thrown { message, .. } => message.clone(),
+            RunError::CallLimit => "Maximum call stack size exceeded".to_string(),
             error => error.to_string(),
         };
         let value = self.heap.error_value(program.pool(), kind, &message)?;
@@ -1607,6 +1646,7 @@ impl Vm {
                     self.nested_thrown = Some(value);
                     return Err(RunError::InvalidOperation(NESTED_THROW));
                 }
+                self.heap.set_uncaught(value);
                 let summary = self.heap.error_summary(program.pool(), value)?;
                 // Where nothing on the stack says where it came from (a rejection), the
                 // error's own `stack`, which Node prints.

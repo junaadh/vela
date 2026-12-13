@@ -7,8 +7,148 @@
 //! port imports host functions written here in Rust instead (`vela:node/process`, ...).
 //! [install] gives a registry both.
 
+use std::io::Write;
+use std::sync::OnceLock;
+use std::time::Instant;
 use vela_host::Registry;
-use vela_vm::{Cx, JsValue, Throw};
+use vela_vm::{Cx, JsValue, RunError, Throw};
+
+/// libuv's errors: name, errno on Linux, errno on macOS (libuv's own codes, negative, the
+/// same on both), and `uv_strerror`'s message. libuv's error number is minus the errno.
+const UV_ERRORS: &[(&str, i32, i32, &str)] = &[
+    ("E2BIG", 7, 7, "argument list too long"),
+    ("EACCES", 13, 13, "permission denied"),
+    ("EADDRINUSE", 98, 48, "address already in use"),
+    ("EADDRNOTAVAIL", 99, 49, "address not available"),
+    ("EAFNOSUPPORT", 97, 47, "address family not supported"),
+    ("EAGAIN", 11, 35, "resource temporarily unavailable"),
+    ("EAI_ADDRFAMILY", -3000, -3000, "address family not supported"),
+    ("EAI_AGAIN", -3001, -3001, "temporary failure"),
+    ("EAI_BADFLAGS", -3002, -3002, "bad ai_flags value"),
+    ("EAI_BADHINTS", -3013, -3013, "invalid value for hints"),
+    ("EAI_CANCELED", -3003, -3003, "request canceled"),
+    ("EAI_FAIL", -3004, -3004, "permanent failure"),
+    ("EAI_FAMILY", -3005, -3005, "ai_family not supported"),
+    ("EAI_MEMORY", -3006, -3006, "out of memory"),
+    ("EAI_NODATA", -3007, -3007, "no address"),
+    ("EAI_NONAME", -3008, -3008, "unknown node or service"),
+    ("EAI_OVERFLOW", -3009, -3009, "argument buffer overflow"),
+    ("EAI_PROTOCOL", -3014, -3014, "resolved protocol is unknown"),
+    ("EAI_SERVICE", -3010, -3010, "service not available for socket type"),
+    ("EAI_SOCKTYPE", -3011, -3011, "socket type not supported"),
+    ("EALREADY", 114, 37, "connection already in progress"),
+    ("EBADF", 9, 9, "bad file descriptor"),
+    ("EBUSY", 16, 16, "resource busy or locked"),
+    ("ECANCELED", 125, 89, "operation canceled"),
+    ("ECHARSET", -4080, -4080, "invalid Unicode character"),
+    ("ECONNABORTED", 103, 53, "software caused connection abort"),
+    ("ECONNREFUSED", 111, 61, "connection refused"),
+    ("ECONNRESET", 104, 54, "connection reset by peer"),
+    ("EDESTADDRREQ", 89, 39, "destination address required"),
+    ("EEXIST", 17, 17, "file already exists"),
+    ("EFAULT", 14, 14, "bad address in system call argument"),
+    ("EFBIG", 27, 27, "file too large"),
+    ("EHOSTUNREACH", 113, 65, "host is unreachable"),
+    ("EINTR", 4, 4, "interrupted system call"),
+    ("EINVAL", 22, 22, "invalid argument"),
+    ("EIO", 5, 5, "i/o error"),
+    ("EISCONN", 106, 56, "socket is already connected"),
+    ("EISDIR", 21, 21, "illegal operation on a directory"),
+    ("ELOOP", 40, 62, "too many symbolic links encountered"),
+    ("EMFILE", 24, 24, "too many open files"),
+    ("EMSGSIZE", 90, 40, "message too long"),
+    ("ENAMETOOLONG", 36, 63, "name too long"),
+    ("ENETDOWN", 100, 50, "network is down"),
+    ("ENETUNREACH", 101, 51, "network is unreachable"),
+    ("ENFILE", 23, 23, "file table overflow"),
+    ("ENOBUFS", 105, 55, "no buffer space available"),
+    ("ENODEV", 19, 19, "no such device"),
+    ("ENOENT", 2, 2, "no such file or directory"),
+    ("ENOMEM", 12, 12, "not enough memory"),
+    ("ENONET", 64, -4056, "machine is not on the network"),
+    ("ENOPROTOOPT", 92, 42, "protocol not available"),
+    ("ENOSPC", 28, 28, "no space left on device"),
+    ("ENOSYS", 38, 78, "function not implemented"),
+    ("ENOTCONN", 107, 57, "socket is not connected"),
+    ("ENOTDIR", 20, 20, "not a directory"),
+    ("ENOTEMPTY", 39, 66, "directory not empty"),
+    ("ENOTSOCK", 88, 38, "socket operation on non-socket"),
+    ("ENOTSUP", 95, 45, "operation not supported on socket"),
+    ("EOVERFLOW", 75, 84, "value too large for defined data type"),
+    ("EPERM", 1, 1, "operation not permitted"),
+    ("EPIPE", 32, 32, "broken pipe"),
+    ("EPROTO", 71, 100, "protocol error"),
+    ("EPROTONOSUPPORT", 93, 43, "protocol not supported"),
+    ("EPROTOTYPE", 91, 41, "protocol wrong type for socket"),
+    ("ERANGE", 34, 34, "result too large"),
+    ("EROFS", 30, 30, "read-only file system"),
+    ("ESHUTDOWN", 108, 58, "cannot send after transport endpoint shutdown"),
+    ("ESPIPE", 29, 29, "invalid seek"),
+    ("ESRCH", 3, 3, "no such process"),
+    ("ETIMEDOUT", 110, 60, "connection timed out"),
+    ("ETXTBSY", 26, 26, "text file is busy"),
+    ("EXDEV", 18, 18, "cross-device link not permitted"),
+    ("UNKNOWN", -4094, -4094, "unknown error"),
+    ("EOF", -4095, -4095, "end of file"),
+    ("ENXIO", 6, 6, "no such device or address"),
+    ("EMLINK", 31, 31, "too many links"),
+    ("EHOSTDOWN", 112, 64, "host is down"),
+    ("EREMOTEIO", 121, -4030, "remote I/O error"),
+    ("ENOTTY", 25, 25, "inappropriate ioctl for device"),
+    ("EFTYPE", -4028, 79, "inappropriate file type or format"),
+    ("EILSEQ", 84, 92, "illegal byte sequence"),
+    ("ESOCKTNOSUPPORT", 94, 44, "socket type not supported"),
+    ("ENODATA", 61, 96, "no data available"),
+    ("EUNATCH", 49, -4023, "protocol driver not attached"),
+];
+
+/// libuv's error number for `errno`'s row: minus the platform's errno.
+fn uv_code(linux: i32, macos: i32) -> i32 {
+    let errno = if cfg!(target_os = "macos") { macos } else { linux };
+    if errno < 0 { errno } else { -errno }
+}
+
+/// `process.argv` as the embedder gave it ([set_argv]).
+static ARGV: OnceLock<Vec<String>> = OnceLock::new();
+
+/// When this process's `process.hrtime` and `process.uptime` count from.
+static ORIGIN: OnceLock<Instant> = OnceLock::new();
+
+/// Sets `process.argv`: the program (`process.execPath`), the entry file's absolute path,
+/// then the program's own arguments, as Node's are. Once per process, before a run; without
+/// it `process.argv` is `[process.execPath]`.
+pub fn set_argv(args: Vec<String>) {
+    let _ = ARGV.set(args);
+}
+
+fn exec_path() -> String {
+    std::env::current_exe().map(|path| path.display().to_string()).unwrap_or_default()
+}
+
+fn strings(cx: &mut Cx, items: &[String]) -> Result<JsValue, Throw> {
+    let mut values = Vec::with_capacity(items.len());
+    for item in items {
+        values.push(cx.string(item)?.value());
+    }
+    Ok(cx.array_of(&values)?.value())
+}
+
+/// Writes `bytes` to file descriptor `fd` (1 or 2), whole, as Node's synchronous stdio
+/// does. A closed pipe drops the output, as it does for Node's stdout.
+fn write_fd(fd: f64, bytes: &[u8]) -> Result<(), Throw> {
+    let result = match fd as i32 {
+        1 => {
+            let mut out = std::io::stdout().lock();
+            out.write_all(bytes).and_then(|()| out.flush())
+        }
+        2 => std::io::stderr().lock().write_all(bytes),
+        other => return Err(Throw::error(format!("EBADF: bad file descriptor, write (fd {other})"))),
+    };
+    match result {
+        Err(error) if error.kind() != std::io::ErrorKind::BrokenPipe => Err(Throw::error(format!("write failed: {error}"))),
+        _ => Ok(()),
+    }
+}
 
 /// The ported modules: `(name, source)`.
 pub const SOURCES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/sources.rs"));
@@ -69,6 +209,7 @@ pub fn registry() -> Registry {
 
 /// Registers Node's built-in modules and the host functions they call.
 pub fn install(registry: &mut Registry) {
+    ORIGIN.get_or_init(Instant::now);
     for &(name, source) in SOURCES {
         registry.add_source(name, source);
     }
@@ -96,7 +237,185 @@ pub fn install(registry: &mut Registry) {
                 Ok(cx.array_of(&values)?.value())
             })
         })
+        .and_then(|module| {
+            // Node's `process.reallyExit`: the run ends here with `code`; no `try` catches it.
+            module.function("reallyExit", |_: &mut Cx, code: f64| -> Result<(), Throw> {
+                Err(Throw::Vm(RunError::Exit(code as i32)))
+            })
+        })
+        .and_then(|module| {
+            // libuv's uv_os_umask: sets the mask, giving the one before (read when
+            // `mask` is undefined, by setting it back).
+            module.function("umask", |_: &mut Cx, mask: Option<f64>| -> f64 {
+                use rustix::fs::Mode;
+                let old = match mask {
+                    Some(mask) => rustix::process::umask(Mode::from_raw_mode(mask as u32 as _)),
+                    None => {
+                        let old = rustix::process::umask(Mode::empty());
+                        rustix::process::umask(old);
+                        old
+                    }
+                };
+                f64::from(old.as_raw_mode() as u32)
+            })
+        })
+        .and_then(|module| {
+            // Node's process_methods.chdir: 0, or libuv's (negative) error number.
+            module.function("chdir", |_: &mut Cx, directory: String| -> f64 {
+                match std::env::set_current_dir(&directory) {
+                    Ok(()) => 0.0,
+                    Err(error) => f64::from(-error.raw_os_error().unwrap_or(22)),
+                }
+            })
+        })
+        .and_then(|module| {
+            // Node's process._kill (uv_kill): 0, or libuv's (negative) error number.
+            module.function("kill", |_: &mut Cx, pid: f64, signal: f64| -> f64 {
+                use rustix::process::{Pid, Signal};
+                let (pid, signal) = (pid as i32, signal as i32);
+                let errno = |error: rustix::io::Errno| f64::from(-error.raw_os_error());
+                let result = if signal == 0 {
+                    match Pid::from_raw(pid.unsigned_abs() as i32) {
+                        Some(target) if pid > 0 => rustix::process::test_kill_process(target),
+                        Some(target) => rustix::process::test_kill_process_group(target),
+                        None => rustix::process::test_kill_current_process_group(),
+                    }
+                } else {
+                    let Some(signal) = Signal::from_named_raw(signal) else {
+                        return errno(rustix::io::Errno::INVAL);
+                    };
+                    match Pid::from_raw(pid.unsigned_abs() as i32) {
+                        Some(target) if pid > 0 => rustix::process::kill_process(target, signal),
+                        Some(target) => rustix::process::kill_process_group(target, signal),
+                        None => rustix::process::kill_current_process_group(signal),
+                    }
+                };
+                match result {
+                    Ok(()) => 0.0,
+                    Err(error) => errno(error),
+                }
+            })
+        })
+        .and_then(|module| module.function("getuid", |_: &mut Cx| -> f64 { f64::from(rustix::process::getuid().as_raw()) }))
+        .and_then(|module| module.function("geteuid", |_: &mut Cx| -> f64 { f64::from(rustix::process::geteuid().as_raw()) }))
+        .and_then(|module| module.function("getgid", |_: &mut Cx| -> f64 { f64::from(rustix::process::getgid().as_raw()) }))
+        .and_then(|module| module.function("getegid", |_: &mut Cx| -> f64 { f64::from(rustix::process::getegid().as_raw()) }))
+        .and_then(|module| {
+            // Node's process.abort: ends the process at once, as abort(3) does.
+            module.function("abort", |_: &mut Cx| -> Result<(), Throw> { std::process::abort() })
+        })
+        .and_then(|module| module.function("writeString", |_: &mut Cx, fd: f64, text: String| write_fd(fd, text.as_bytes())))
+        .and_then(|module| {
+            module.function("writeBytes", |_: &mut Cx, fd: f64, bytes: vela_host::Typed<u8>| write_fd(fd, &bytes))
+        })
+        .and_then(|module| {
+            module.function("isatty", |_: &mut Cx, fd: f64| -> bool {
+                use std::io::IsTerminal;
+                match fd as i32 {
+                    0 => std::io::stdin().is_terminal(),
+                    1 => std::io::stdout().is_terminal(),
+                    2 => std::io::stderr().is_terminal(),
+                    _ => false,
+                }
+            })
+        })
+        .and_then(|module| {
+            module.function("argv", |cx: &mut Cx| -> Result<JsValue, Throw> {
+                match ARGV.get() {
+                    Some(argv) => strings(cx, argv),
+                    None => strings(cx, &[exec_path()]),
+                }
+            })
+        })
+        .and_then(|module| module.function("execPath", |_: &mut Cx| -> String { exec_path() }))
+        .and_then(|module| module.function("velaVersion", |_: &mut Cx| -> String { env!("CARGO_PKG_VERSION").to_string() }))
+        .and_then(|module| module.function("pid", |_: &mut Cx| -> f64 { f64::from(std::process::id()) }))
+        .and_then(|module| {
+            module.function("ppid", |_: &mut Cx| -> f64 {
+                #[cfg(unix)]
+                return f64::from(std::os::unix::process::parent_id());
+                #[cfg(not(unix))]
+                return 0.0;
+            })
+        })
+        .and_then(|module| {
+            // Seconds and nanoseconds since an arbitrary point, as Node's `process.hrtime()`.
+            module.function("hrtime", |cx: &mut Cx| -> Result<JsValue, Throw> {
+                let elapsed = ORIGIN.get_or_init(Instant::now).elapsed();
+                let parts = [cx.number(elapsed.as_secs() as f64), cx.number(f64::from(elapsed.subsec_nanos()))];
+                Ok(cx.array_of(&parts)?.value())
+            })
+        })
+        .and_then(|module| {
+            module.function("uptime", |_: &mut Cx| -> f64 { ORIGIN.get_or_init(Instant::now).elapsed().as_secs_f64() })
+        })
         .expect("vela:node/process registers once");
+    // Node's `internalBinding('trace_events')`: Vela does not trace, so nothing is
+    // recorded and no category is enabled.
+    registry
+        .module("vela:node/trace_events")
+        .function("trace", |_: &mut Cx, _phase: f64, _category: String, _name: String, _id: f64, _data: Option<f64>| {})
+        .and_then(|module| module.function("isTraceCategoryEnabled", |_: &mut Cx, _category: String| -> bool { false }))
+        .and_then(|module| {
+            module.function("getCategoryEnabledBuffer", |_: &mut Cx, _category: String| -> Option<vela_host::Typed<u8>> { None })
+        })
+        .and_then(|module| module.function("usePerfetto", |_: &mut Cx| -> bool { false }))
+        .expect("vela:node/trace_events registers once");
+    // Node's `BuiltinModule.exists`: whether `id` (no `node:`) is a built-in module.
+    registry
+        .module("vela:node/builtins")
+        .function("exists", |_: &mut Cx, id: String| -> bool {
+            SOURCES.iter().any(|(name, _)| name.strip_prefix("node:").is_some_and(|name| name.strip_suffix(".ts").unwrap_or(name) == id))
+        })
+        .expect("vela:node/builtins registers once");
+    // Node's `internalBinding('icu').getStringWidth`: the columns a string takes in a
+    // terminal, by Unicode's East Asian Width (Unicode 16 tables).
+    registry
+        .module("vela:node/icu")
+        .function(
+            "getStringWidth",
+            |_: &mut Cx, text: String, ambiguous_as_full_width: Option<bool>, _expand_emoji_sequence: Option<bool>| -> f64 {
+                use unicode_width::UnicodeWidthStr;
+                let width = if ambiguous_as_full_width == Some(true) { text.width_cjk() } else { text.width() };
+                width as f64
+            },
+        )
+        .expect("vela:node/icu registers once");
+    // Node's `internalBinding('diagnostics_channel')`: the channels Node's C++ publishes
+    // to. Vela's host publishes to none yet.
+    registry
+        .module("vela:node/diagnostics_channel")
+        .function("subscribers", |cx: &mut Cx| -> Result<JsValue, Throw> { Ok(cx.new_typed_array::<u32>(&[])?.value()) })
+        .and_then(|module| module.function("linkNativeChannel", |_: &mut Cx, _callback: JsValue| {}))
+        .and_then(|module| module.function("notifyChannelActive", |_: &mut Cx, _index: f64| {}))
+        .and_then(|module| module.function("notifyChannelInactive", |_: &mut Cx, _index: f64| {}))
+        .expect("vela:node/diagnostics_channel registers once");
+    // Node's `internalBinding('uv')`: libuv's error numbers, names and messages.
+    registry
+        .module("vela:node/uv")
+        .function("errorList", |_: &mut Cx| -> Vec<(f64, String, String)> {
+            UV_ERRORS.iter().map(|&(name, linux, macos, message)| (f64::from(uv_code(linux, macos)), name.to_string(), message.to_string())).collect()
+        })
+        .and_then(|module| {
+            module.function("getErrorMessage", |_: &mut Cx, err: f64| -> String {
+                let err = err as i32;
+                UV_ERRORS
+                    .iter()
+                    .find(|&&(_, linux, macos, _)| uv_code(linux, macos) == err)
+                    .map(|&(_, _, _, message)| message.to_string())
+                    .unwrap_or_else(|| format!("Unknown system error {err}"))
+            })
+        })
+        .expect("vela:node/uv registers once");
+    // Node's `internalBinding('errors')` source lookup: line `line` (1-based) of file `path`.
+    registry
+        .module("vela:node/errors")
+        .function("sourceLine", |_: &mut Cx, path: String, line: f64| -> Option<String> {
+            let path = path.strip_prefix("file://").unwrap_or(&path);
+            let text = std::fs::read_to_string(path).ok()?;
+            text.lines().nth((line as usize).checked_sub(1)?).map(str::to_string)
+        })
+        .expect("vela:node/errors registers once");
     registry
         .module("vela:node/os")
         .function("signals", |cx: &mut Cx| -> Result<JsValue, Throw> {

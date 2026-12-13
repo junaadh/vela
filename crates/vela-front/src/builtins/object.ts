@@ -239,9 +239,37 @@ class Object {
     const value = "value" in descriptor ? descriptor.value : had ? (target as Properties)[key] : undefined;
     return __vela_native("defineProperty", target, key, value, flags);
   }
-  static defineProperties<T>(target: T, descriptors: Record<string, PropertyDescriptor>): T {
-    for (const key of __vela_native("keys", descriptors) as string[]) {
-      Object.defineProperty(target, key, descriptors[key]);
+  // ObjectDefineProperties: every own enumerable key of `descriptors`, symbols too, each
+  // descriptor read and checked (ToPropertyDescriptor) before any is defined.
+  static defineProperties<T>(target: T, descriptors: Record<PropertyKey, PropertyDescriptor>): T {
+    if ((typeof target !== "object" && typeof target !== "function") || target === null) {
+      throw new TypeError("Object.defineProperties called on non-object");
+    }
+    const props = toObject(descriptors) as Properties;
+    const keys: PropertyKey[] = [...__vela_native("ownNames", props), ...__vela_native("ownSymbols", props)];
+    const pending: [PropertyKey, PropertyDescriptor][] = [];
+    for (const key of keys) {
+      const flags = __vela_native("propertyFlags", props, key);
+      if (flags < 0 || (flags & 2) === 0) {
+        continue;
+      }
+      const descriptor = props[key];
+      if (typeof descriptor !== "object" || descriptor === null) {
+        throw new TypeError("Property description must be an object: " + stringOf(descriptor));
+      }
+      const fields = descriptor as Properties;
+      if (("get" in fields || "set" in fields) && ("value" in fields || "writable" in fields)) {
+        throw new TypeError("Invalid property descriptor. Cannot both specify accessors and a value or writable attribute");
+      }
+      for (const name of ["get", "set"]) {
+        if (name in fields && fields[name] !== undefined && typeof fields[name] !== "function") {
+          throw new TypeError(name === "get" ? "Getter must be a function" : "Setter must be a function");
+        }
+      }
+      pending.push([key, descriptor as PropertyDescriptor]);
+    }
+    for (const [key, descriptor] of pending) {
+      Object.defineProperty(target, key, descriptor);
     }
     return target;
   }

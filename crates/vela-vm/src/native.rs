@@ -158,6 +158,9 @@ natives! {
     PROMISE_INIT = "promiseInit",
     NEW_PROMISE = "newPromise",
     IS_PROMISE = "isPromise",
+    PROMISE_STATE = "promiseState",
+    PROMISE_RESULT = "promiseResult",
+    PROMISE_MARK_HANDLED = "promiseMarkHandled",
     PROMISE_THEN = "promiseThen",
     PERFORM_THEN = "performThen",
     PROMISE_FULFILL = "promiseFulfill",
@@ -443,6 +446,21 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
         id::PROMISE_INIT => heap.promise_init(arg(0)).map(|()| Val::UNDEFINED),
         id::NEW_PROMISE => heap.new_promise(),
         id::IS_PROMISE => Ok(Val::bool(heap.is_promise(arg(0)))),
+        // V8's Promise::State: 0 pending, 1 fulfilled, 2 rejected.
+        id::PROMISE_STATE => Ok(Val::num(match heap.settled(arg(0)) {
+            None => 0.0,
+            Some(Ok(_)) => 1.0,
+            Some(Err(_)) => 2.0,
+        })),
+        id::PROMISE_MARK_HANDLED => {
+            heap.mark_handled(arg(0));
+            Ok(Val::UNDEFINED)
+        }
+        // What a settled promise holds; `undefined` while it is pending.
+        id::PROMISE_RESULT => Ok(match heap.settled(arg(0)) {
+            None => Val::UNDEFINED,
+            Some(Ok(value) | Err(value)) => value,
+        }),
         id::PROMISE_THEN => heap.promise_then(arg(0), arg(1), arg(2)),
         id::PERFORM_THEN => heap
             .promise_perform_then([arg(0), arg(1), arg(2), arg(3), arg(4), arg(5)])

@@ -196,6 +196,9 @@ pub(crate) struct Promises {
     host_free: Vec<u32>,
     /// What a run's entry returned, kept for after its event loop.
     held: Val,
+    /// The last value a throw left uncaught, for the host's loop to hand to Node's
+    /// 'uncaughtException' (see `Vm::call_with_uncaught`).
+    uncaught: Val,
     /// The host's rooted values (`api::Root`), by slot (`UNDEFINED` when free).
     handles: Vec<Val>,
     handle_free: Vec<u32>,
@@ -221,6 +224,7 @@ impl Default for Promises {
             host: Vec::new(),
             host_free: Vec::new(),
             held: Val::UNDEFINED,
+            uncaught: Val::UNDEFINED,
             handles: Vec::new(),
             handle_free: Vec::new(),
         }
@@ -267,7 +271,7 @@ impl Promises {
         out.push(self.resumed);
         out.extend(self.combinations.values().map(|&(promise, _, _)| promise));
         out.extend_from_slice(&self.rejected);
-        out.extend([self.class, self.proto, self.then, self.species_getter, self.held]);
+        out.extend([self.class, self.proto, self.then, self.species_getter, self.held, self.uncaught]);
         out.extend(self.host.iter().copied().filter(|value| *value != Val::UNDEFINED));
         out.extend(self.handles.iter().copied().filter(|value| *value != Val::UNDEFINED));
     }
@@ -455,6 +459,15 @@ impl Heap {
         self.promises.held
     }
 
+    pub(crate) fn set_uncaught(&mut self, value: Val) {
+        self.promises.uncaught = value;
+    }
+
+    /// The value the last uncaught throw left, once.
+    pub(crate) fn take_uncaught(&mut self) -> Val {
+        std::mem::replace(&mut self.promises.uncaught, Val::UNDEFINED)
+    }
+
     /// `traceCombination(element, promise, which, index)`: `element` is the element
     /// function at `index` of the combination whose promise is `promise`.
     pub(crate) fn trace_combination(&mut self, element: Val, promise: Val, which: Val, index: Val) -> Val {
@@ -543,6 +556,14 @@ impl Heap {
             FULFILLED => Some(Ok(rec.result)),
             REJECTED => Some(Err(rec.result)),
             _ => None,
+        }
+    }
+
+    /// Marks promise `value` as handled, as a reaction would (Node's
+    /// `markPromiseAsHandled`): its rejection is not reported as unhandled.
+    pub(crate) fn mark_handled(&mut self, value: Val) {
+        if let Some(index) = self.promise_index(value) {
+            self.promises.items[index as usize].handled = true;
         }
     }
 

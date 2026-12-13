@@ -80,6 +80,9 @@ pub struct Rt {
     vm: RefCell<Vm>,
     /// Text of sources given as strings, for showing their code in errors.
     sources: RefCell<HashMap<String, String>>,
+    /// The exit code the last run's program ended with, once its loop ran out of work and
+    /// ran Node's 'exit' (see [Rt::exit_code]).
+    exit_code: std::cell::Cell<Option<i32>>,
 }
 
 impl Default for Rt {
@@ -104,6 +107,7 @@ impl Rt {
             limits: Limits::default(),
             vm: RefCell::new(Vm::new()),
             sources: RefCell::default(),
+            exit_code: std::cell::Cell::new(None),
         };
         #[cfg(feature = "napi")]
         rt.register_addons();
@@ -275,6 +279,14 @@ impl Rt {
     /// Runs `entry` of `module`, then its event loop until nothing keeps it alive.
     pub fn run_ir(&self, module: vela_ir::Module, entry: &str) -> Result<Value, Error> {
         self.run_program(&Program::new(module)?, entry)
+    }
+
+    /// The exit code the last run ended with: what Node's 'exit' gave once its event loop
+    /// ran out of work (`process.exitCode`). `None` while it runs, for a program without
+    /// Node's `process`, and when the run failed: `process.exit` fails it with
+    /// [RunError::Exit] (see [RunError::exit_code]).
+    pub fn exit_code(&self) -> Option<i32> {
+        self.exit_code.get()
     }
 
     /// Runs `entry` of `program`, then its event loop until nothing keeps it alive.

@@ -406,13 +406,19 @@ fn ramp(n: u32) -> Typed<u8> {
   A Node built-in's name (`node:path`) given this way is what `path` and `node:path`
   resolve to, for `import` and for `require` on every target; `node:internal/*` only
   other sources can import. Such sources see the prelude's internal bindings, as
-  Node's library sees `primordials`.
+  Node's library sees `primordials`. A host module registered under the bare name
+  (`rt.module("events")`) is the embedder's choice: `events` resolves to it, while
+  `node:events` stays Node's (2026-12-13).
 - `Rt::add_source(name, text)` does the same on a runtime.
 - Node's built-in modules: with the `node` feature (on by default), `Rt::new` gives
   the registry the `vela-node` crate's ports of Node's library (`vela_node::install`):
   TypeScript sources named `node:*` and the Rust host functions they call
   (`vela:node/process`). When the sources include `node:internal/bootstrap/node`, it
-  runs before a program that uses the prelude, as Node's bootstrap does.
+  runs before a program that uses the prelude, as Node's bootstrap does. Its
+  `process` decides how a run ends: `Rt::exit_code()` is the code a run left
+  (`process.exitCode`, `process.exit(n)`, 1 for an error no `'uncaughtException'`
+  listener handled), and `process.exit()` ends the run with `RunError::Exit(code)`,
+  which no `catch` stops (2026-12-13).
 - Native addons: with the `napi` feature (on by default), `Rt::new` registers
   `vela:addons` and `require` of a `.node` file loads it through Node-API (see
   docs/napi.md). The addon finds Node-API's functions in the executable, so an

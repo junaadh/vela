@@ -126,6 +126,7 @@ declare namespace primordials {
   export const ArrayFrom: typeof Array.from
   export const ArrayFromAsync: typeof Array.fromAsync
   export const ArrayOf: typeof Array.of
+  export const ArrayPrototypeAt: UncurryThis<typeof Array.prototype.at>
   export const ArrayPrototypeConcat: UncurryThis<typeof Array.prototype.concat>
   export const ArrayPrototypeCopyWithin: UncurryThis<typeof Array.prototype.copyWithin>
   export const ArrayPrototypeFill: UncurryThis<typeof Array.prototype.fill>
@@ -153,7 +154,8 @@ declare namespace primordials {
   export const ArrayPrototypeFilter: UncurryThis<typeof Array.prototype.filter>
   export const ArrayPrototypeFlat: UncurryThis<typeof Array.prototype.flat>
   export const ArrayPrototypeFlatMap: UncurryThis<typeof Array.prototype.flatMap>
-  export const ArrayPrototypeMap: UncurryThis<typeof Array.prototype.map>
+  // Array.prototype.map with its type parameter, which UncurryThis would lose.
+  export function ArrayPrototypeMap<T, U>(self: readonly T[], callbackfn: (value: T, index: number, array: T[]) => U, thisArg?: unknown): U[];
   export const ArrayPrototypeEvery: UncurryThis<typeof Array.prototype.every>
   export const ArrayPrototypeSome: UncurryThis<typeof Array.prototype.some>
   export const ArrayPrototypeReduce: UncurryThis<typeof Array.prototype.reduce>
@@ -269,6 +271,9 @@ declare namespace primordials {
   export import Float32Array = globalThis.Float32Array;
   export const Float32ArrayPrototype: typeof Float32Array.prototype
   export const Float32ArrayBYTES_PER_ELEMENT: typeof Float32Array.BYTES_PER_ELEMENT
+  export import Float16Array = globalThis.Float16Array;
+  export const Float16ArrayPrototype: typeof Float16Array.prototype
+  export const Float16ArrayBYTES_PER_ELEMENT: typeof Float16Array.BYTES_PER_ELEMENT
   export import Float64Array = globalThis.Float64Array;
   export const Float64ArrayPrototype: typeof Float64Array.prototype
   export const Float64ArrayBYTES_PER_ELEMENT: typeof Float64Array.BYTES_PER_ELEMENT
@@ -336,7 +341,10 @@ declare namespace primordials {
   export const ObjectSeal: typeof Object.seal
   export const ObjectCreate: typeof Object.create
   export const ObjectDefineProperties: typeof Object.defineProperties
-  export const ObjectDefineProperty: typeof Object.defineProperty
+  // Object.defineProperty, typed with what it defines when the key is known: an accessor
+  // with a getter, or a value, of type V (the plain signature for anything else).
+  export function ObjectDefineProperty<T extends object, K extends string | symbol, V>(o: T, p: K, attributes: { __proto__?: null; get(): V; set?(value: V): void; configurable?: boolean; enumerable?: boolean }): T & { readonly [P in K]: V };
+  export function ObjectDefineProperty<T>(o: T, p: PropertyKey, attributes: PropertyDescriptor & ThisType<any>): T;
   export const ObjectFreeze: typeof Object.freeze
   export const ObjectGetPrototypeOf: typeof Object.getPrototypeOf
   export const ObjectSetPrototypeOf: typeof Object.setPrototypeOf
@@ -371,7 +379,10 @@ declare namespace primordials {
   export const RegExpPrototypeGetSource: UncurryGetter<typeof RegExp.prototype, "source">;
   export const RegExpPrototypeGetSticky: UncurryGetter<typeof RegExp.prototype, "sticky">;
   export const RegExpPrototypeGetUnicode: UncurryGetter<typeof RegExp.prototype, "unicode">;
-  export const RegExpPrototypeSymbolReplace: UncurryMethod<typeof RegExp.prototype, typeof Symbol.replace>
+  // RegExp.prototype[Symbol.replace]'s overloads (as lib.es2015.symbol.wellknown.d.ts has
+  // them), which UncurryMethod would cut to the last one.
+  export function RegExpPrototypeSymbolReplace(self: RegExp, string: string, replaceValue: string): string;
+  export function RegExpPrototypeSymbolReplace(self: RegExp, string: string, replacer: (substring: string, ...args: any[]) => string): string;
   export const RegExpPrototypeSymbolSplit: UncurryMethod<typeof RegExp.prototype, typeof Symbol.split>
   export const SafeArrayPrototypePushApply: typeof ArrayPrototypePushApply;
   export import Set = globalThis.Set;
@@ -420,11 +431,16 @@ declare namespace primordials {
   export const StringPrototypePadEnd: UncurryThis<typeof String.prototype.padEnd>
   export const StringPrototypePadStart: UncurryThis<typeof String.prototype.padStart>
   export const StringPrototypeRepeat: UncurryThis<typeof String.prototype.repeat>
-  export const StringPrototypeReplace: UncurryThis<typeof String.prototype.replace>
+  // String.prototype.replace's overloads, which UncurryThis would cut to the last one.
+  export function StringPrototypeReplace(self: string, searchValue: string | RegExp, replaceValue: string): string;
+  export function StringPrototypeReplace(self: string, searchValue: string | RegExp, replacer: (substring: string, ...args: any[]) => string): string;
   export const StringPrototypeSearch: UncurryThis<typeof String.prototype.search>
   export const StringPrototypeSlice: UncurryThis<typeof String.prototype.slice>
   export const StringPrototypeSmall: UncurryThis<typeof String.prototype.small>
-  export const StringPrototypeSplit: UncurryThis<typeof String.prototype.split>
+  // String.prototype.split's overloads, which UncurryThis would cut to the last one.
+  // `self` is made a string, as `this` is in the method (null and undefined throw).
+  export function StringPrototypeSplit(self: unknown, separator: string | RegExp, limit?: number): string[];
+  export function StringPrototypeSplit(self: unknown, splitter: { [Symbol.split](string: string, limit?: number): string[] }, limit?: number): string[];
   export const StringPrototypeStrike: UncurryThis<typeof String.prototype.strike>
   export const StringPrototypeSub: UncurryThis<typeof String.prototype.sub>
   export const StringPrototypeSubstr: UncurryThis<typeof String.prototype.substr>
@@ -443,7 +459,9 @@ declare namespace primordials {
   export const StringPrototypeToUpperCase: UncurryThis<typeof String.prototype.toUpperCase>
   export const StringPrototypeToWellFormed: UncurryThis<typeof String.prototype.toWellFormed>
   export const StringPrototypeValueOf: UncurryThis<typeof String.prototype.valueOf>
-  export const StringPrototypeReplaceAll: UncurryThis<typeof String.prototype.replaceAll>
+  // String.prototype.replaceAll's overloads, which UncurryThis would cut to the last one.
+  export function StringPrototypeReplaceAll(self: string, searchValue: string | RegExp, replaceValue: string): string;
+  export function StringPrototypeReplaceAll(self: string, searchValue: string | RegExp, replacer: (substring: string, ...args: any[]) => string): string;
   export import Symbol = globalThis.Symbol;
   export const SymbolPrototype: typeof Symbol.prototype
   export const SymbolFor: typeof Symbol.for
@@ -539,7 +557,12 @@ declare namespace primordials {
   export const PromiseReject: typeof Promise.reject
   export const PromiseAllSettled: typeof Promise.allSettled
   export const PromiseAny: typeof Promise.any
-  export const PromisePrototypeThen: UncurryThis<typeof Promise.prototype.then>
+  // `then` is generic, which UncurryThis loses: its signature, uncurried.
+  export function PromisePrototypeThen<T, Fulfilled = T, Rejected = never>(
+    self: Promise<T>,
+    onFulfilled?: ((value: T) => Fulfilled | PromiseLike<Fulfilled>) | null,
+    onRejected?: ((reason: unknown) => Rejected | PromiseLike<Rejected>) | null,
+  ): Promise<Fulfilled | Rejected>;
   export const PromisePrototypeCatch: UncurryThis<typeof Promise.prototype.catch>
   export const PromisePrototypeFinally: UncurryThis<typeof Promise.prototype.finally>
   export const PromiseWithResolvers: typeof Promise.withResolvers

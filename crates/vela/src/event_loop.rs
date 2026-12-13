@@ -47,6 +47,8 @@ pub struct Run<'rt> {
     first: bool,
     /// What the last turn left (`IMMEDIATES`, `REFED_IMMEDIATES`).
     left: u32,
+    /// The loop ran out of work and ran 'exit' (phase 4 of `loopTurn`).
+    exited: bool,
     jobs: Vec<Job<'rt>>,
 }
 
@@ -69,9 +71,10 @@ impl<'rt> Run<'rt> {
         rt.host.clear_interrupt();
         // Resolvers of an earlier run send completions that this one ignores.
         rt.host.next_run();
-        rt.vm()?.start(program, entry, &[], &rt.host, rt.limits)?;
+        rt.exit_code.set(None);
+        let started = rt.vm()?.start(program, entry, &[], &rt.host, rt.limits);
         let turns = program.has_function(vela_front::TURN);
-        Ok(Run {
+        let mut run = Run {
             rt,
             program,
             turns,
@@ -79,8 +82,41 @@ impl<'rt> Run<'rt> {
             first: true,
             // The main module may have queued immediates: the first turn tells.
             left: if turns { IMMEDIATES | REFED_IMMEDIATES } else { 0 },
+            exited: false,
             jobs: Vec::new(),
-        })
+        };
+        if let Err(error) = started {
+            run.recover(Box::new(error))?;
+        }
+        Ok(run)
+    }
+
+    /// A throw nothing caught, as Node takes one: its 'uncaughtException' listeners may
+    /// handle it, and then the loop goes on; else 'exit' is emitted (the exit code is
+    /// [Rt::exit_code]) and the run fails with the error. Other errors (a limit, an
+    /// interrupt, `process.exit`) end the run as they are.
+    fn recover(&mut self, error: Error) -> Result<(), Error> {
+        let uncaught = |error: &RunError| match error {
+            RunError::Traced { error, .. } => matches!(**error, RunError::Uncaught { .. }),
+            error => matches!(error, RunError::Uncaught { .. }),
+        };
+        if !self.turns || self.exited || !error.downcast_ref::<RunError>().is_some_and(uncaught) {
+            return Err(error);
+        }
+        free_dropped(&mut *self.rt.vm()?, self.program);
+        let args = [Value::Number(5.0), Value::Boolean(self.first)];
+        let code = self.rt.vm()?.call_with_uncaught(self.program, vela_front::TURN, &args, &self.rt.host, self.rt.limits)?;
+        match code {
+            Value::Number(code) if code < 0.0 => Ok(()),
+            code => {
+                self.exited = true;
+                self.rt.exit_code.set(Some(match code {
+                    Value::Number(code) => code as i32,
+                    _ => 1,
+                }));
+                Err(error)
+            }
+        }
     }
 
     /// What the program's entry returned (with what the loop did to it since).
@@ -97,7 +133,10 @@ impl<'rt> Run<'rt> {
             let outcome = loop {
                 let state = match self.poll() {
                     Ok(state) => state,
-                    Err(error) => break Err(error),
+                    Err(error) => match self.recover(error) {
+                        Ok(()) => Poll::Ready,
+                        Err(error) => break Err(error),
+                    },
                 };
                 for job in self.jobs.drain(..) {
                     pool.dispatch(job);
@@ -178,6 +217,18 @@ impl<'rt> Run<'rt> {
             match self.phase {
                 Phase::Timers => {
                     if !self.alive()? {
+                        if self.turns && !self.exited {
+                            // Node's 'beforeExit': its listeners may queue more work, and
+                            // then the loop goes on.
+                            self.turn(3)?;
+                            if self.alive()? {
+                                continue;
+                            }
+                            // Node's 'exit': what it gives is the process's exit code.
+                            self.exited = true;
+                            let code = self.call_turn(4)?;
+                            self.rt.exit_code.set(Some(code as i32));
+                        }
                         return Ok(Poll::Idle);
                     }
                     self.turn(0)?;
@@ -220,23 +271,34 @@ impl<'rt> Run<'rt> {
     }
 
     fn turn(&mut self, phase: u8) -> Result<(), Error> {
-        free_dropped(&mut *self.rt.vm()?, self.program);
         if !self.turns {
+            free_dropped(&mut *self.rt.vm()?, self.program);
             return Ok(());
         }
-        let args = [Value::Number(phase.into()), Value::Boolean(self.first)];
-        let left = self.rt.vm()?.call_in_run(
+        self.left = self.call_turn(phase)? as u32;
+        Ok(())
+    }
+
+    /// Calls the prelude's `loopTurn` for `phase`: what it returns.
+    fn call_turn(&mut self, phase: u8) -> Result<f64, Error> {
+        self.call_turn_with(phase, Value::Undefined)
+    }
+
+    /// Calls the prelude's `loopTurn` for `phase`, with `thrown`: what it returns.
+    fn call_turn_with(&mut self, phase: u8, thrown: Value) -> Result<f64, Error> {
+        free_dropped(&mut *self.rt.vm()?, self.program);
+        let args = [Value::Number(phase.into()), Value::Boolean(self.first), thrown];
+        let value = self.rt.vm()?.call_in_run(
             self.program,
             vela_front::TURN,
             &args,
             &self.rt.host,
             self.rt.limits,
         )?;
-        self.left = match left {
-            Value::Number(left) => left as u32,
-            _ => 0,
-        };
-        Ok(())
+        Ok(match value {
+            Value::Number(value) => value,
+            _ => 0.0,
+        })
     }
 
     /// Takes what resolvers sent: settles promises, and keeps tasks for the pool.

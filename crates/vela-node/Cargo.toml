@@ -10,3 +10,6 @@ license = "MIT"
 [dependencies]
 vela-vm = { path = "../vela-vm", default-features = false }
 vela-host = { path = "../vela-host" }
+unicode-width = "0.2"
+# Safe wrappers of the system calls `process` makes (umask, kill, the ids).
+rustix = { version = "1", features = ["process", "fs"] }

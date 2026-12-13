@@ -1240,6 +1240,11 @@ enum This {
     Plain,
 }
 
+/// Globals Node's bootstrap (`node:internal/bootstrap/node`) puts on `globalThis` before
+/// a program runs, which no declaration names. Without Node's modules (`node` off) they
+/// are missing at run time, and these lints say nothing of it.
+const HOST_GLOBALS: [&str; 2] = ["console", "global"];
+
 struct Checker<'g> {
     typescript: bool,
     /// The scope swc's resolver gives names nothing declares.
@@ -1386,6 +1391,7 @@ impl<'g> Checker<'g> {
             None if under_typeof
                 || name == "undefined"
                 || self.globals.contains(name)
+                || HOST_GLOBALS.contains(&name)
                 || ident.ctxt != self.unresolved => {}
             None => self.undeclared(ident),
         }
@@ -1395,7 +1401,7 @@ impl<'g> Checker<'g> {
     fn write(&mut self, ident: &ast::Ident) {
         let name = ident.sym.as_str();
         let Some(id) = self.resolve(name) else {
-            if !self.globals.contains(name) && ident.ctxt == self.unresolved {
+            if !self.globals.contains(name) && !HOST_GLOBALS.contains(&name) && ident.ctxt == self.unresolved {
                 self.undeclared(ident);
             }
             return;
@@ -1436,6 +1442,7 @@ impl<'g> Checker<'g> {
         }
     }
 
+    /// Reports `ident`, which nothing declares.
     fn undeclared(&mut self, ident: &ast::Ident) {
         let name = ident.sym.as_str();
         let visible: Vec<String> = self

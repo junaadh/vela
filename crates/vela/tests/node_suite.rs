@@ -1,0 +1,311 @@
+//! Node's own tests (test/parallel and test/sequential of Node 26.12.1) run with `vela`.
+//!
+//! `tests/node/fetch.sh` puts them in `target/node-suite`; without them this test says so
+//! and passes. By default it runs the tests in `tests/node/passing.txt` and fails if one
+//! of them no longer passes. With `VELA_NODE_SUITE=report` it runs all of them, one at a
+//! time, and rewrites `passing.txt` and `tests/node/status.md` (passes and failures per
+//! module, and the commonest reasons). `VELA_NODE_SUITE=<substring>` runs only the tests
+//! whose names have it and prints each one's output.
+//!
+//! A test passes as it does under Node's tools/test.py: it exits with 0 (a test that
+//! skips itself prints `1..0 # Skipped` and counts as skipped). Node's test/common needs
+//! modules Vela lacks: the runner gives its files a `require` that hands out stand-ins
+//! for those (`tests/node/require-shim.js`), so only tests that use them fail.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+const TIMEOUT: Duration = Duration::from_secs(10);
+const MARK: &str = "// vela: patched by crates/vela/tests/node_suite.rs\n";
+
+fn workspace() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().expect("the workspace")
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Outcome {
+    Pass,
+    Skip,
+    Fail(String),
+}
+
+/// Gives each of test/common's files the shim's `require`, once.
+fn patch_common(suite: &Path, shim: &str) {
+    let common = suite.join("test/common");
+    let mut dirs = vec![common];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).expect("test/common").flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            if path.extension().and_then(|e| e.to_str()) != Some("js") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).expect("a test/common file");
+            if text.starts_with(MARK) {
+                continue;
+            }
+            let body = guard_builtin_requires(&text);
+            // Keep 'use strict' first, so it still applies.
+            let (head, rest) = match body.strip_prefix("'use strict';\n") {
+                Some(rest) => ("'use strict';\n", rest),
+                None => ("", body.as_str()),
+            };
+            let patched = format!("{MARK}{head}{shim}\n{rest}");
+            std::fs::write(&path, patched).expect("patching test/common");
+        }
+    }
+}
+
+/// `require('fs')` as `__velaRequire('fs', () => require('fs'))`: the literal `require`
+/// stays, for the compiler to see, and the shim hands out a stand-in when it throws.
+/// Relative requires are left as they are.
+fn guard_builtin_requires(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("require(") {
+        let (before, after) = rest.split_at(at);
+        out.push_str(before);
+        let call = &after["require(".len()..];
+        let preceded = before.chars().last().is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.' || c == '$');
+        let quote = call.chars().next().filter(|c| *c == '\'' || *c == '"');
+        let literal = quote.and_then(|quote| {
+            let end = call[1..].find(quote)? + 1;
+            let name = &call[1..end];
+            call[end + 1..].starts_with(')').then_some(name)
+        });
+        match literal {
+            Some(name) if !preceded && !name.starts_with('.') && !name.starts_with('/') => {
+                out.push_str(&format!("__velaRequire('{name}', () => require('{name}'))"));
+                rest = &call[name.len() + 3..];
+            }
+            _ => {
+                out.push_str("require(");
+                rest = call;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The `// Flags:` a test asks Node for: Vela has none of Node's flags yet.
+fn flags(text: &str) -> Option<String> {
+    text.lines().take(30).find_map(|line| line.trim().strip_prefix("// Flags:").map(|flags| flags.trim().to_string()))
+}
+
+fn run_one(vela: &Path, suite: &Path, test: &str, scratch: &Path) -> (Outcome, String) {
+    let path = suite.join(test);
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    if let Some(flags) = flags(&text) {
+        return (Outcome::Fail(format!("needs node flags: {flags}")), String::new());
+    }
+    let log = scratch.join("output.txt");
+    let file = std::fs::File::create(&log).expect("the output file");
+    let mut child = Command::new(vela)
+        .args(["run", "-A", "all"])
+        .arg(&path)
+        .current_dir(suite)
+        .env("NODE_SKIP_FLAG_CHECK", "1")
+        .stdin(Stdio::null())
+        .stdout(file.try_clone().expect("the output file"))
+        .stderr(file)
+        .spawn()
+        .expect("vela runs");
+    let start = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("waiting on vela") {
+            break Some(status);
+        }
+        if start.elapsed() > TIMEOUT {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    let output = std::fs::read_to_string(&log).unwrap_or_default();
+    let outcome = match status {
+        None => Outcome::Fail("timed out".into()),
+        Some(status) if status.success() => {
+            if output.contains("1..0 # Skipped") { Outcome::Skip } else { Outcome::Pass }
+        }
+        Some(status) => Outcome::Fail(reason(&output, status.code())),
+    };
+    (outcome, output)
+}
+
+/// A failure's reason, made general enough to count: its first error line, without what
+/// is particular to the test (paths, numbers, quoted text).
+fn reason(output: &str, code: Option<i32>) -> String {
+    let line = output
+        .lines()
+        .find(|line| line.starts_with("error[") || line.starts_with("error:") || line.contains("Error:") || line.contains("Error ["))
+        .map(str::trim)
+        .unwrap_or("");
+    if line.is_empty() {
+        return match code {
+            Some(code) => format!("exit code {code}"),
+            None => "killed by a signal".into(),
+        };
+    }
+    let mut general = String::new();
+    let mut quote: Option<char> = None;
+    for c in line.chars() {
+        match quote {
+            Some(q) if c == q => {
+                general.push(c);
+                quote = None;
+            }
+            Some(_) => {}
+            None if c == '\'' || c == '`' || c == '"' => {
+                general.push(c);
+                quote = Some(c);
+            }
+            None if c.is_ascii_digit() => {
+                if !general.ends_with('N') {
+                    general.push('N');
+                }
+            }
+            None => general.push(c),
+        }
+    }
+    general.chars().take(140).collect()
+}
+
+/// `test-<module>-...`: the module a test is about.
+fn module_of(test: &str) -> String {
+    let name = test.rsplit('/').next().unwrap_or(test);
+    let name = name.strip_prefix("test-").unwrap_or(name);
+    name.split(['-', '.']).next().unwrap_or(name).to_string()
+}
+
+fn all_tests(suite: &Path) -> Vec<String> {
+    let mut tests = Vec::new();
+    for dir in ["test/parallel", "test/sequential"] {
+        let Ok(entries) = std::fs::read_dir(suite.join(dir)) else { continue };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with("test-") && (name.ends_with(".js") || name.ends_with(".mjs") || name.ends_with(".cjs")) {
+                tests.push(format!("{dir}/{name}"));
+            }
+        }
+    }
+    tests.sort();
+    tests
+}
+
+#[test]
+fn node_suite() {
+    let root = workspace();
+    let suite = root.join("target/node-suite");
+    if !suite.join("test/parallel").is_dir() {
+        eprintln!("node_suite: Node's tests are not fetched; run tests/node/fetch.sh");
+        return;
+    }
+    let vela = PathBuf::from(env!("CARGO_BIN_EXE_vela"));
+    let shim = std::fs::read_to_string(root.join("tests/node/require-shim.js")).expect("the shim");
+    patch_common(&suite, &shim);
+    let scratch = std::env::temp_dir().join(format!("vela-node-suite-{}", std::process::id()));
+    std::fs::create_dir_all(&scratch).expect("a scratch directory");
+    let passing_path = root.join("tests/node/passing.txt");
+    let passing: Vec<String> = std::fs::read_to_string(&passing_path)
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(String::from)
+        .collect();
+    let mode = std::env::var("VELA_NODE_SUITE").unwrap_or_default();
+    match mode.as_str() {
+        "" => {
+            let mut regressed = Vec::new();
+            for test in &passing {
+                let (outcome, output) = run_one(&vela, &suite, test, &scratch);
+                if matches!(outcome, Outcome::Fail(_)) {
+                    eprintln!("--- {test}\n{output}");
+                    regressed.push(test.clone());
+                }
+            }
+            assert!(regressed.is_empty(), "{} of Node's tests no longer pass: {regressed:?}", regressed.len());
+        }
+        "report" => report(&root, &suite, &vela, &scratch, &passing),
+        filter => {
+            for test in all_tests(&suite).iter().filter(|test| test.contains(filter)) {
+                let (outcome, output) = run_one(&vela, &suite, test, &scratch);
+                println!("=== {test}: {outcome:?}\n{output}");
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
+fn report(root: &Path, suite: &Path, vela: &Path, scratch: &Path, before: &[String]) {
+    let tests = all_tests(suite);
+    let mut passed = Vec::new();
+    let mut skipped = 0;
+    let mut modules: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+    let mut reasons: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let start = Instant::now();
+    for (index, test) in tests.iter().enumerate() {
+        let (outcome, _) = run_one(vela, suite, test, scratch);
+        let entry = modules.entry(module_of(test)).or_default();
+        entry.1 += 1;
+        match outcome {
+            Outcome::Pass => {
+                entry.0 += 1;
+                passed.push(test.clone());
+            }
+            Outcome::Skip => skipped += 1,
+            Outcome::Fail(reason) => reasons.entry(reason).or_default().push(test.clone()),
+        }
+        if index % 250 == 249 {
+            eprintln!("node_suite: {}/{} run, {} pass ({:.0?})", index + 1, tests.len(), passed.len(), start.elapsed());
+        }
+    }
+    let lost: Vec<&String> = before.iter().filter(|test| !passed.contains(test)).collect();
+    let mut text = String::from("# Passing tests from Node 26.12.1's suite (written by node_suite.rs in report mode)\n");
+    for test in &passed {
+        text.push_str(test);
+        text.push('\n');
+    }
+    std::fs::write(root.join("tests/node/passing.txt"), text).expect("passing.txt");
+
+    let failed = tests.len() - passed.len() - skipped;
+    let mut status = format!(
+        "# Node's test suite under Vela\n\nNode 26.12.1's test/parallel and test/sequential, run by\n`crates/vela/tests/node_suite.rs` (see there for how). Written by its report mode.\n\n\
+         | | tests |\n|---|---|\n| total | {} |\n| pass | {} |\n| skip | {} |\n| fail | {} |\n\n",
+        tests.len(),
+        passed.len(),
+        skipped,
+        failed,
+    );
+    let mut ranked: Vec<(&String, &Vec<String>)> = reasons.iter().collect();
+    ranked.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(b.0)));
+    status.push_str("## Commonest failures\n\n| tests | reason | e.g. |\n|---|---|---|\n");
+    for (reason, tests) in ranked.iter().take(60) {
+        let example = tests[0].rsplit('/').next().unwrap_or("");
+        status.push_str(&format!("| {} | {} | {} |\n", tests.len(), reason.replace('|', "\\|"), example));
+    }
+    status.push_str("\n## By module\n\n| module | pass | of |\n|---|---|---|\n");
+    let mut by_size: Vec<(&String, &(usize, usize))> = modules.iter().collect();
+    by_size.sort_by(|a, b| b.1 .1.cmp(&a.1 .1).then(a.0.cmp(b.0)));
+    for (module, (pass, total)) in by_size {
+        status.push_str(&format!("| {module} | {pass} | {total} |\n"));
+    }
+    std::fs::write(root.join("tests/node/status.md"), status).expect("status.md");
+    eprintln!(
+        "node_suite: {} pass, {} skip, {} fail of {} in {:.0?}; {} that passed before no longer do: {:?}",
+        passed.len(),
+        skipped,
+        failed,
+        tests.len(),
+        start.elapsed(),
+        lost.len(),
+        lost
+    );
+}

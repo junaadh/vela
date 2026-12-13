@@ -6,6 +6,36 @@
 // built-in sources see the name, as only Node's library sees Node's.
 // Part of the prelude, after primordials.ts.
 
+// What a built-in source's `require` of a module Vela has not ported yet calls: Node has
+// all of its own, so there the lazy `require` never fails; here it throws when it runs.
+const missingBuiltin = (): never => {
+  const error = new Error("Cannot find module: a built-in module Vela has not ported yet");
+  (error as unknown as Properties).code = "MODULE_NOT_FOUND";
+  throw error;
+};
+
+// Node's buffer compare: the bytes two views cover, the shorter length first, then by
+// length.
+function compareViews(a: TypedArray | DataView, b: TypedArray | DataView): number {
+  // Elements read as `a[i]` (typedarray.ts's `Elements`).
+  const left = new Uint8Array(a.buffer, a.byteOffset, a.byteLength) as unknown as Elements;
+  const right = new Uint8Array(b.buffer, b.byteOffset, b.byteLength) as unknown as Elements;
+  const leftLength = a.byteLength;
+  const rightLength = b.byteLength;
+  const length = leftLength < rightLength ? leftLength : rightLength;
+  for (let i = 0; i < length; i++) {
+    if (left[i] !== right[i]) {
+      return left[i] < right[i] ? -1 : 1;
+    }
+  }
+  return leftLength === rightLength ? 0 : leftLength < rightLength ? -1 : 1;
+}
+
+// Whether `value` is an object with the hidden slot `slot` (a collection's store, say).
+function hasSlot(value: unknown, slot: symbol): boolean {
+  return value !== null && (typeof value === "object" || typeof value === "function") && (value as Properties)[slot] !== undefined;
+}
+
 const internalBinding = (function makeInternalBinding(): (name: string) => object {
   const AsyncFunction = Reflect.getPrototypeOf(async function () {});
   const AsyncGeneratorFunction = Reflect.getPrototypeOf(async function* () {});
@@ -32,9 +62,296 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
       isBigIntObject: (value: unknown): boolean => typeof primitiveOf(value) === "bigint",
       isSymbolObject: (value: unknown): boolean => typeof primitiveOf(value) === "symbol",
       isBoxedPrimitive: (value: unknown): boolean => primitiveOf(value) !== undefined,
+      // Collections and their iterators, by the store slot each kind has.
+      isMap: (value: unknown): boolean => hasSlot(value, mapStore),
+      isSet: (value: unknown): boolean => hasSlot(value, setStore),
+      isWeakMap: (value: unknown): boolean => hasSlot(value, weakMapStore),
+      isWeakSet: (value: unknown): boolean => hasSlot(value, weakSetStore),
+      // A collection iterator's `kindSlot` holds `kind * 2 + stride - 1`: stride 2 for a Map's.
+      isMapIterator: (value: unknown): boolean => hasSlot(value, kindSlot) && ((value as Properties)[kindSlot] as number) % 2 === 1,
+      isSetIterator: (value: unknown): boolean => hasSlot(value, kindSlot) && ((value as Properties)[kindSlot] as number) % 2 === 0,
+      isArrayBuffer: (value: unknown): boolean => __vela_native("bufferLength", value) >= 0,
+      isAnyArrayBuffer: (value: unknown): boolean => __vela_native("bufferLength", value) >= 0,
+      // Vela has no SharedArrayBuffer, Proxy or External yet.
+      isSharedArrayBuffer: (_value: unknown): boolean => false,
+      isProxy: (_value: unknown): boolean => false,
+      isExternal: (_value: unknown): boolean => false,
+      // A generator object, sync or async: one the VM runs as a task.
+      isGeneratorObject: (value: unknown): boolean =>
+        __vela_native("taskState", value) !== undefined || __vela_native("asyncGeneratorRecord", value) !== undefined,
+      // Vela keeps no [[ErrorData]] apart from the prototype chain yet, nor marks
+      // arguments objects: an approximation until it does.
+      isNativeError: (value: unknown): boolean => value instanceof Error,
+      isArgumentsObject: (_value: unknown): boolean => false,
+      // A module namespace: null prototype, not extensible, tagged "Module".
+      isModuleNamespaceObject: (value: unknown): boolean =>
+        value !== null &&
+        typeof value === "object" &&
+        __vela_native("prototypeOf", value) === null &&
+        !Object.isExtensible(value) &&
+        (value as Properties)[Symbol.toStringTag] === "Module",
     },
     errors: {
       setPrepareStackTraceCallback,
+      // Node's C++ TriggerUncaughtException: `error` goes uncaught, as a throw nothing
+      // catches does ('uncaughtException' listeners, else the process exits).
+      triggerUncaughtException: (error: unknown, _fromPromise: boolean): never => {
+        throw error;
+      },
+    },
+    util: {
+      // V8's PropertyFilter flags, for getOwnNonIndexProperties.
+      constants: {
+        kPending: 0,
+        kFulfilled: 1,
+        kRejected: 2,
+        kExiting: 0,
+        kExitCode: 1,
+        kHasExitCode: 2,
+        ALL_PROPERTIES: 0,
+        ONLY_WRITABLE: 1,
+        ONLY_ENUMERABLE: 2,
+        ONLY_CONFIGURABLE: 4,
+        SKIP_STRINGS: 8,
+        SKIP_SYMBOLS: 16,
+        kDisallowCloneAndTransfer: 0,
+        kTransferable: 1,
+        kCloneable: 2,
+      },
+      // V8's GetOwnPropertyNames with KeyCollectionMode::kOwnOnly and
+      // IndexFilter::kSkipIndices: own keys that are not array indices, strings then
+      // symbols, as `filter` allows.
+      getOwnNonIndexProperties: (object: object, filter: number): PropertyKey[] => {
+        const keys: PropertyKey[] = [];
+        const consider = (key: PropertyKey): void => {
+          const flags = __vela_native("propertyFlags", object, key);
+          if (flags < 0) {
+            return;
+          }
+          if ((filter & 1) !== 0 && (flags & 1) === 0) {
+            return;
+          }
+          if ((filter & 2) !== 0 && (flags & 2) === 0) {
+            return;
+          }
+          if ((filter & 4) !== 0 && (flags & 4) === 0) {
+            return;
+          }
+          keys.push(key);
+        };
+        if ((filter & 8) === 0) {
+          const names = __vela_native("ownNames", object);
+          for (let i = 0; i < names.length; i++) {
+            const name = names[i];
+            // An array index: the canonical form of an integer below 2 ** 32 - 1.
+            const index = +name;
+            if (index >>> 0 === index && index !== 4294967295 && "" + index === name) {
+              continue;
+            }
+            consider(name);
+          }
+        }
+        if ((filter & 16) === 0) {
+          const symbols = __vela_native("ownSymbols", object) as symbol[];
+          for (let i = 0; i < symbols.length; i++) {
+            consider(symbols[i]);
+          }
+        }
+        return keys;
+      },
+      // V8's Promise::State and Promise::Result: `[state, result]`, or `[state]` while
+      // pending; `undefined` for what is not a promise.
+      getPromiseDetails: (promise: unknown): [number, unknown?] | undefined => {
+        if (!__vela_native("isPromise", promise)) {
+          return undefined;
+        }
+        const state = __vela_native("promiseState", promise);
+        return state === 0 ? [state] : [state, __vela_native("promiseResult", promise)];
+      },
+      markPromiseAsHandled: (promise: unknown): void => {
+        __vela_native("promiseMarkHandled", promise);
+      },
+      // The frames of the caller's stack, from its `Error` stack text: `frameCount` of
+      // them, after the frame that called `util.getCallSites` and this one.
+      getCallSites: (frameCount: number): object[] => {
+        const lines = ("" + (new Error().stack ?? "")).split("\n");
+        const sites: object[] = [];
+        // lines[0] is the message, [1] this function, [2] util.getCallSites.
+        for (let i = 3; i < lines.length && sites.length < frameCount; i++) {
+          const line = lines[i].trim();
+          if (!line.startsWith("at ")) {
+            continue;
+          }
+          let rest = line.slice(3);
+          let functionName = "";
+          const open = rest.lastIndexOf(" (");
+          if (open >= 0 && rest.endsWith(")")) {
+            functionName = rest.slice(0, open);
+            rest = rest.slice(open + 2, -1);
+          }
+          const column = rest.lastIndexOf(":");
+          const row = rest.lastIndexOf(":", column - 1);
+          const columnNumber = column > 0 ? +rest.slice(column + 1) : 0;
+          sites.push({
+            functionName,
+            scriptId: "0",
+            scriptName: row > 0 ? rest.slice(0, row) : rest,
+            lineNumber: row > 0 ? +rest.slice(row + 1, column) : 0,
+            columnNumber,
+            column: columnNumber,
+          });
+        }
+        return sites;
+      },
+      // Node's Dotenv::ParseContent: `KEY=value` lines; `export ` prefixes; `#` comments;
+      // single, double (with \n escapes) and backtick quotes; later lines win.
+      parseEnv: (content: string): Record<string, string> => {
+        const result: Record<string, string> = {};
+        const text = content.split("\r\n").join("\n").split("\r").join("\n");
+        let at = 0;
+        while (at < text.length) {
+          let end = text.indexOf("\n", at);
+          if (end < 0) {
+            end = text.length;
+          }
+          let line = text.slice(at, end).trim();
+          at = end + 1;
+          if (line === "" || line[0] === "#") {
+            continue;
+          }
+          if (line.startsWith("export ")) {
+            line = line.slice(7).trim();
+          }
+          const equals = line.indexOf("=");
+          if (equals <= 0) {
+            continue;
+          }
+          const key = line.slice(0, equals).trim();
+          let value = line.slice(equals + 1).trim();
+          const quote = value[0];
+          if (quote === '"' || quote === "'" || quote === "`") {
+            // A quoted value may run over lines, to its closing quote.
+            let close = value.indexOf(quote, 1);
+            while (close < 0 && at <= text.length) {
+              let next = text.indexOf("\n", at);
+              if (next < 0) {
+                next = text.length;
+              }
+              value += "\n" + text.slice(at, next);
+              at = next + 1;
+              close = value.indexOf(quote, 1);
+              if (next >= text.length) {
+                break;
+              }
+            }
+            if (close > 0) {
+              value = value.slice(1, close);
+              if (quote === '"') {
+                value = value.split("\\n").join("\n");
+              }
+            }
+          } else {
+            const hash = value.indexOf(" #");
+            if (hash >= 0) {
+              value = value.slice(0, hash).trim();
+            } else if (value[0] === "#") {
+              value = "";
+            }
+          }
+          result[key] = value;
+        }
+        return result;
+      },
+      // Vela has no Proxy yet: nothing is one.
+      getProxyDetails: (_value: unknown, _showProxy?: boolean): undefined => undefined,
+      // V8's Object::GetConstructorName: the name of the constructor up the prototype
+      // chain, else "Object".
+      getConstructorName: (value: object): string => {
+        let object: object | null = value;
+        while (object !== null) {
+          const flags = __vela_native("propertyFlags", object, "constructor");
+          if (flags >= 0) {
+            const ctor = (object as Properties).constructor;
+            if (typeof ctor === "function") {
+              const name: unknown = Reflect.get(ctor, "name");
+              if (typeof name === "string" && name !== "") {
+                return name;
+              }
+            }
+          }
+          object = __vela_native("prototypeOf", object);
+        }
+        return "Object";
+      },
+      // Vela has no External values.
+      getExternalValue: (_value: unknown): bigint => 0n,
+      // V8's PreviewEntries: what a Map, Set, WeakMap or WeakSet, or an iterator over a
+      // Map or Set, holds from where it is, without advancing it. Pairs come flat
+      // (`[k0, v0, k1, v1]`); with `isIterator`, `[entries, isKeyValue]`.
+      previewEntries: (value: unknown, isIterator?: boolean): unknown[] | [unknown[], boolean] => {
+        const entries: unknown[] = [];
+        let isKeyValue = false;
+        const collect = (store: Store, stride: number, from: number, kind: number): void => {
+          eachEntry(store, (at) => {
+            if (at < from) {
+              return;
+            }
+            const key = store[at * stride];
+            const entryValue = store[at * stride + stride - 1];
+            if (kind === 0) {
+              entries.push(key);
+            } else if (kind === 1) {
+              entries.push(entryValue);
+            } else {
+              entries.push(key, entryValue);
+            }
+          });
+        };
+        if (value !== null && typeof value === "object") {
+          const object = value as Properties;
+          const iterated = object[iteratedSlot] as Store | undefined;
+          if (iterated !== undefined || nextIndexSlot in object) {
+            if (iterated !== undefined) {
+              const mode = object[kindSlot] as number;
+              const stride = (mode % 2) + 1;
+              const kind = (mode - stride + 1) / 2;
+              collect(iterated, stride, object[nextIndexSlot] as number, kind);
+              isKeyValue = kind === 2;
+            }
+          } else {
+            const map = (object[mapStore] ?? object[weakMapStore]) as Store | undefined;
+            const set = (object[setStore] ?? object[weakSetStore]) as Store | undefined;
+            if (map !== undefined) {
+              collect(map, 2, 0, 2);
+              isKeyValue = true;
+            } else if (set !== undefined) {
+              collect(set, 1, 0, 1);
+            }
+          }
+        }
+        return isIterator === true ? [entries, isKeyValue] : entries;
+      },
+    },
+    buffer: {
+      // Node's buffer.compare: the bytes of two ArrayBufferViews, the shorter length
+      // first, then by length.
+      compare: (a: unknown, b: unknown): number => {
+        // Node's THROW_AND_RETURN_UNLESS_BUFFER.
+        if (__vela_native("viewKind", a) < 0 || __vela_native("viewKind", b) < 0) {
+          const error = new TypeError("argument must be a buffer");
+          (error as unknown as Properties).code = "ERR_INVALID_ARG_TYPE";
+          throw error;
+        }
+        return compareViews(a as TypedArray | DataView, b as TypedArray | DataView);
+      },
+    },
+    // Vela's: what the host's loop runs when nothing is left (see `exitHooks`).
+    vela_loop: {
+      setExitHooks: (beforeExit: () => void, exit: () => number, fatal: (error: unknown) => number): void => {
+        exitHooks.beforeExit = beforeExit;
+        exitHooks.exit = exit;
+        exitHooks.fatal = fatal;
+      },
     },
   };
   for (const name of Reflect.ownKeys(bindings)) {

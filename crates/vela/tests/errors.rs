@@ -73,14 +73,19 @@ fn limits_and_uncaught_errors_still_end_the_call() {
     // The step limit is not an exception: a `catch` cannot keep a script running.
     fails("try { for (;;) {} } catch (e) {}", "step limit");
     fails(
-        "function f() { return f(); } try { f(); } catch (e) {}",
-        "call",
-    );
-    fails(
         "const o = undefined; o.x;",
         "cannot read properties of undefined",
     );
     fails("new (() => 1)();", "a function is not a constructor");
+}
+
+#[test]
+fn stack_overflow_is_a_catchable_range_error() {
+    // As V8's: recursion past the call depth throws a RangeError a `catch` sees.
+    agree(
+        "function f() { return f(); }\nfunction run() { try { f(); return \"none\"; } catch (e) { return e.name + \":\" + (e instanceof RangeError) + \":\" + e.message; } }",
+        "RangeError:true:Maximum call stack size exceeded",
+    );
 }
 
 #[test]

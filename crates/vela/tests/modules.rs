@@ -84,6 +84,13 @@ fn declarations_type_javascript() {
     }));
 }
 
+/// A function of the prelude or of Node's library (units `L0`, `L1`, `L0n`, ...), not the
+/// program's.
+fn built_in(name: &str) -> bool {
+    let unit = name.split(':').next().unwrap_or("");
+    unit == "prelude" || unit.strip_prefix('L').is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+}
+
 #[test]
 fn jsdoc_types_javascript() {
     // `@param {number}` and `@param {string}` give typed copies behind guards, as a
@@ -94,7 +101,7 @@ fn jsdoc_types_javascript() {
         let function = ir
             .functions
             .iter()
-            .find(|function| !function.name.starts_with("prelude") && function.name.ends_with(suffix))
+            .find(|function| !built_in(&function.name) && function.name.ends_with(suffix))
             .unwrap();
         function
             .blocks

@@ -94,6 +94,10 @@ declare function __vela_native(name: "promiseSetup", cls: unknown, then: unknown
 declare function __vela_native(name: "promiseInit", promise: unknown): void;
 declare function __vela_native(name: "newPromise"): object;
 declare function __vela_native(name: "isPromise", value: unknown): boolean;
+// V8's Promise::State: 0 pending, 1 fulfilled, 2 rejected; and what a settled one holds.
+declare function __vela_native(name: "promiseState", promise: unknown): number;
+declare function __vela_native(name: "promiseResult", promise: unknown): unknown;
+declare function __vela_native(name: "promiseMarkHandled", promise: unknown): void;
 declare function __vela_native(name: "promiseThen", promise: unknown, onFulfilled: unknown, onRejected: unknown): unknown;
 declare function __vela_native(name: "performThen", promise: unknown, onFulfilled: unknown, onRejected: unknown, derived: unknown, resolve: unknown, reject: unknown): void;
 declare function __vela_native(name: "promiseFulfill", promise: unknown, value: unknown): void;

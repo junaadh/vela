@@ -243,14 +243,32 @@ const clearImmediate = function clearImmediate(immediate: unknown): void {
   immediate._onImmediate = null;
 };
 
+// What runs when nothing keeps the loop alive (phases 3 and 4 of `loopTurn`), and when a
+// throw goes uncaught (phase 5). Node's bootstrap sets them
+// (`internalBinding('vela_loop').setExitHooks`) to emit `process`'s 'beforeExit', 'exit'
+// and 'uncaughtException'; `exit` gives the exit code, `fatal` -1 when a listener handled
+// the throw, else the exit code (after emitting 'exit').
+const exitHooks: {
+  beforeExit: (() => void) | undefined;
+  exit: (() => number) | undefined;
+  fatal: ((error: unknown) => number) | undefined;
+} = {
+  beforeExit: undefined,
+  exit: undefined,
+  fatal: undefined,
+};
+
 // One phase of an event loop turn, which the host's loop (`Run::poll` in Rust) calls
 // in Node's order: 0 runs the timers due (on the first turn waiting for a timer due within
 // a millisecond, so that a zero timeout from the main module runs before an immediate),
 // 1 the check phase (the immediates queued before it began), 2 only the job queues, after
 // the host settled promises in the poll phase. The `nextTick` queue and the microtasks
 // run after each callback. Returns what is left: 1 when immediates are queued, plus 2
-// when one of them keeps the loop alive.
-const loopTurn = (phase: number, first: boolean): number => {
+// when one of them keeps the loop alive. When nothing is left, the host calls phase 3
+// ('beforeExit', whose listeners may queue more work: the loop goes on if they did), then
+// phase 4 ('exit'), which returns the exit code instead. Phase 5 is a throw nothing caught
+// (`thrown`): -1 when a listener handled it, so the loop goes on, else the exit code.
+const loopTurn = (phase: number, first: boolean, thrown?: unknown): number => {
   if (phase === 0) {
     const now = __vela_native("loopNow", first);
     for (;;) {
@@ -281,6 +299,25 @@ const loopTurn = (phase: number, first: boolean): number => {
         runJobs(false);
       }
     }
+  } else if (phase === 3) {
+    const hook = exitHooks.beforeExit;
+    if (hook !== undefined) {
+      hook();
+    }
+    runJobs(false);
+  } else if (phase === 4) {
+    const hook = exitHooks.exit;
+    return hook === undefined ? 0 : hook();
+  } else if (phase === 5) {
+    const hook = exitHooks.fatal;
+    if (hook === undefined) {
+      return 1;
+    }
+    const code = hook(thrown);
+    if (code < 0) {
+      runJobs(false);
+    }
+    return code;
   } else {
     runJobs(false);
   }

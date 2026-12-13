@@ -1,112 +1,248 @@
 // Ported from Node.js v26.12.1, lib/internal/util/types.js (MIT: see crates/vela-node/LICENSE).
 // The code is Node's; Vela's changes are types, ES module imports and exports in place of
-// `require` and `module.exports`, and host functions where Node calls into C++.
-// isKeyObject and isCryptoKey come with crypto.
+// `require` and `module.exports` (each member by name, and the object as the default).
 
 const {
   ArrayBufferIsView,
+  ObjectDefineProperties,
   TypedArrayPrototypeGetSymbolToStringTag,
 } = primordials;
 
-function isDataView(value: unknown): boolean {
+/** A test of a value's kind, as `util.types` has them. */
+export type TypeCheck = (value: unknown) => boolean;
+
+/** Node's `require('internal/crypto/keys')`, the part these use. */
+interface InternalCryptoKeys {
+  isKeyObject(obj: unknown): boolean;
+  isCryptoKey(obj: unknown): boolean;
+}
+
+function isDataView(value: unknown): value is DataView {
   return ArrayBufferIsView(value) && TypedArrayPrototypeGetSymbolToStringTag(value) === undefined;
 }
 
-function isTypedArray(value: unknown): boolean {
+function isTypedArray(value: unknown): value is TypedArray {
   return TypedArrayPrototypeGetSymbolToStringTag(value) !== undefined;
 }
 
-function isUint8Array(value: unknown): boolean {
+function isUint8Array(value: unknown): value is Uint8Array {
   return TypedArrayPrototypeGetSymbolToStringTag(value) === 'Uint8Array';
 }
 
-function isUint8ClampedArray(value: unknown): boolean {
+function isUint8ClampedArray(value: unknown): value is Uint8ClampedArray {
   return TypedArrayPrototypeGetSymbolToStringTag(value) === 'Uint8ClampedArray';
 }
 
-function isUint16Array(value: unknown): boolean {
+function isUint16Array(value: unknown): value is Uint16Array {
   return TypedArrayPrototypeGetSymbolToStringTag(value) === 'Uint16Array';
 }
 
-function isUint32Array(value: unknown): boolean {
+function isUint32Array(value: unknown): value is Uint32Array {
   return TypedArrayPrototypeGetSymbolToStringTag(value) === 'Uint32Array';
 }
 
-function isInt8Array(value: unknown): boolean {
+function isInt8Array(value: unknown): value is Int8Array {
   return TypedArrayPrototypeGetSymbolToStringTag(value) === 'Int8Array';
 }
 
-function isInt16Array(value: unknown): boolean {
+function isInt16Array(value: unknown): value is Int16Array {
   return TypedArrayPrototypeGetSymbolToStringTag(value) === 'Int16Array';
 }
 
-function isInt32Array(value: unknown): boolean {
+function isInt32Array(value: unknown): value is Int32Array {
   return TypedArrayPrototypeGetSymbolToStringTag(value) === 'Int32Array';
 }
 
-function isFloat16Array(value: unknown): boolean {
+function isFloat16Array(value: unknown): value is Float16Array {
   return TypedArrayPrototypeGetSymbolToStringTag(value) === 'Float16Array';
 }
 
-function isFloat32Array(value: unknown): boolean {
+function isFloat32Array(value: unknown): value is Float32Array {
   return TypedArrayPrototypeGetSymbolToStringTag(value) === 'Float32Array';
 }
 
-function isFloat64Array(value: unknown): boolean {
+function isFloat64Array(value: unknown): value is Float64Array {
   return TypedArrayPrototypeGetSymbolToStringTag(value) === 'Float64Array';
 }
 
-function isBigInt64Array(value: unknown): boolean {
+function isBigInt64Array(value: unknown): value is BigInt64Array {
   return TypedArrayPrototypeGetSymbolToStringTag(value) === 'BigInt64Array';
 }
 
-function isBigUint64Array(value: unknown): boolean {
+function isBigUint64Array(value: unknown): value is BigUint64Array {
   return TypedArrayPrototypeGetSymbolToStringTag(value) === 'BigUint64Array';
 }
 
-
-// Vela: Node spreads the binding into module.exports; an ES module names each.
+const binding = internalBinding('types');
 const {
-  isAsyncFunction,
+  isExternal,
+  isDate,
+  isArgumentsObject,
   isBigIntObject,
   isBooleanObject,
-  isBoxedPrimitive,
-  isDate,
-  isGeneratorFunction,
   isNumberObject,
-  isPromise,
-  isRegExp,
   isStringObject,
   isSymbolObject,
-} = internalBinding('types');
+  isNativeError,
+  isRegExp,
+  isAsyncFunction,
+  isGeneratorFunction,
+  isGeneratorObject,
+  isPromise,
+  isMap,
+  isSet,
+  isMapIterator,
+  isSetIterator,
+  isWeakMap,
+  isWeakSet,
+  isArrayBuffer,
+  isSharedArrayBuffer,
+  isProxy,
+  isModuleNamespaceObject,
+  isAnyArrayBuffer,
+  isBoxedPrimitive,
+} = binding;
 
 const isArrayBufferView: (value: unknown) => value is ArrayBufferView = ArrayBufferIsView;
 
-export {
-  isArrayBufferView,
-  isAsyncFunction,
-  isBigInt64Array,
-  isBigIntObject,
-  isBigUint64Array,
-  isBooleanObject,
-  isBoxedPrimitive,
-  isDataView,
+let isCryptoKeyFn: TypeCheck | undefined;
+let isKeyObjectFn: TypeCheck | undefined;
+
+function isKeyObject(obj: unknown): boolean {
+  if (!process.versions.openssl) {
+    return false;
+  }
+
+  if (!isKeyObjectFn) {
+    ({ isKeyObject: isKeyObjectFn } = require('node:internal/crypto/keys') as InternalCryptoKeys);
+  }
+
+  return isKeyObjectFn(obj);
+}
+
+function isCryptoKey(obj: unknown): boolean {
+  if (!process.versions.openssl) {
+    return false;
+  }
+
+  if (!isCryptoKeyFn) {
+    ({ isCryptoKey: isCryptoKeyFn } = require('node:internal/crypto/keys') as InternalCryptoKeys);
+  }
+
+  return isCryptoKeyFn(obj);
+}
+
+/** `util.types`: Node's `module.exports` of this module. */
+export interface UtilTypes {
+  [name: string]: TypeCheck;
+}
+
+// Vela: Node spreads `internalBinding('types')` into `module.exports`; the binding's
+// members are written out here, in the order V8's binding has them (its `isDataView`
+// is replaced, in place, by the one above).
+const types: UtilTypes = {
+  isExternal,
   isDate,
+  isArgumentsObject,
+  isBigIntObject,
+  isBooleanObject,
+  isNumberObject,
+  isStringObject,
+  isSymbolObject,
+  isNativeError,
+  isRegExp,
+  isAsyncFunction,
+  isGeneratorFunction,
+  isGeneratorObject,
+  isPromise,
+  isMap,
+  isSet,
+  isMapIterator,
+  isSetIterator,
+  isWeakMap,
+  isWeakSet,
+  isArrayBuffer,
+  isDataView,
+  isSharedArrayBuffer,
+  isProxy,
+  isModuleNamespaceObject,
+  isAnyArrayBuffer,
+  isBoxedPrimitive,
+  isArrayBufferView,
+  isTypedArray,
+  isUint8Array,
+  isUint8ClampedArray,
+  isUint16Array,
+  isUint32Array,
+  isInt8Array,
+  isInt16Array,
+  isInt32Array,
   isFloat16Array,
   isFloat32Array,
   isFloat64Array,
-  isGeneratorFunction,
-  isInt16Array,
-  isInt32Array,
-  isInt8Array,
+  isBigInt64Array,
+  isBigUint64Array,
+};
+
+ObjectDefineProperties(types, {
+  isKeyObject: {
+    __proto__: null,
+    configurable: false,
+    enumerable: true,
+    value: isKeyObject,
+  },
+  isCryptoKey: {
+    __proto__: null,
+    configurable: false,
+    enumerable: true,
+    value: isCryptoKey,
+  },
+});
+
+export default types;
+export {
+  types as 'module.exports',
+  isExternal,
+  isDate,
+  isArgumentsObject,
+  isBigIntObject,
+  isBooleanObject,
   isNumberObject,
-  isPromise,
-  isRegExp,
   isStringObject,
   isSymbolObject,
+  isNativeError,
+  isRegExp,
+  isAsyncFunction,
+  isGeneratorFunction,
+  isGeneratorObject,
+  isPromise,
+  isMap,
+  isSet,
+  isMapIterator,
+  isSetIterator,
+  isWeakMap,
+  isWeakSet,
+  isArrayBuffer,
+  isDataView,
+  isSharedArrayBuffer,
+  isProxy,
+  isModuleNamespaceObject,
+  isAnyArrayBuffer,
+  isBoxedPrimitive,
+  isArrayBufferView,
   isTypedArray,
-  isUint16Array,
-  isUint32Array,
   isUint8Array,
   isUint8ClampedArray,
+  isUint16Array,
+  isUint32Array,
+  isInt8Array,
+  isInt16Array,
+  isInt32Array,
+  isFloat16Array,
+  isFloat32Array,
+  isFloat64Array,
+  isBigInt64Array,
+  isBigUint64Array,
+  isKeyObject,
+  isCryptoKey,
 };

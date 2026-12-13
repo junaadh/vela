@@ -104,7 +104,12 @@ fn main() -> std::process::ExitCode {
         Err(error) => error.exit(),
     };
     match run(cli, lints, style) {
-        Ok(()) => std::process::ExitCode::SUCCESS,
+        // As Node's exit codes: the low byte.
+        Ok(code) => std::process::ExitCode::from(code as u8),
+        // `process.exit(code)`: what it says is not an error.
+        Err(error) if let Some(code) = error.downcast_ref::<vela::RunError>().and_then(vela::RunError::exit_code) => {
+            std::process::ExitCode::from(code as u8)
+        }
         Err(error) => {
             eprintln!("{}", vela::diagnostic::render(error.as_ref(), style));
             // Node's code for a main module still awaiting at its top level.
@@ -150,7 +155,7 @@ fn lint_settings(matches: &clap::ArgMatches) -> LintConfig {
     config
 }
 
-fn run(cli: Cli, lints: LintConfig, style: Style) -> Result<(), Error> {
+fn run(cli: Cli, lints: LintConfig, style: Style) -> Result<i32, Error> {
     let mut rt = Rt::new();
     let (compile, action) = match cli.command {
         Command::Run(compile) => (compile, Action::Run),
@@ -159,15 +164,15 @@ fn run(cli: Cli, lints: LintConfig, style: Style) -> Result<(), Error> {
         Command::RunIr { file, entry } => {
             let module = vela_ir::text::parse(&std::fs::read_to_string(file)?)?;
             print_result(rt.run_ir(module, &entry)?);
-            return Ok(());
+            return Ok(0);
         }
         Command::Lints => {
             print_lints();
-            return Ok(());
+            return Ok(0);
         }
         Command::Completions { shell } => {
             clap_complete::generate(shell, &mut Cli::command(), "vela", &mut std::io::stdout());
-            return Ok(());
+            return Ok(0);
         }
     };
     // As `node` runs: no step budget unless asked for (embedders keep `Limits`' default).
@@ -204,11 +209,32 @@ fn run(cli: Cli, lints: LintConfig, style: Style) -> Result<(), Error> {
     }
     let compiled = compiled?;
     match action {
-        Action::Run => print_result(rt.run_program(&rt.link(compiled)?, vela_front::ENTRY)?),
+        Action::Run => {
+            // Node's `process.argv`: the program, then the entry file's absolute path.
+            #[cfg(feature = "node")]
+            vela_node::set_argv(vec![
+                std::env::current_exe().map(|path| path.display().to_string()).unwrap_or_default(),
+                std::path::absolute(&compile.file).unwrap_or_else(|_| compile.file.clone()).display().to_string(),
+            ]);
+            match rt.run_program(&rt.link(compiled)?, vela_front::ENTRY) {
+                Ok(result) => print_result(result),
+                // A throw nothing caught, after Node's 'exit': with the code it left.
+                Err(error) if error.downcast_ref::<vela::RunError>().and_then(vela::RunError::exit_code).is_none() => {
+                    let Some(code) = rt.exit_code() else {
+                        return Err(error);
+                    };
+                    eprintln!("{}", vela::diagnostic::render(error.as_ref(), style));
+                    return Ok(code);
+                }
+                Err(error) => return Err(error),
+            }
+            // What Node's 'exit' left in `process.exitCode`.
+            return Ok(rt.exit_code().unwrap_or(0));
+        }
         Action::EmitIr => print!("{}", vela_ir::text::print(&compiled.into_module())),
         Action::Dis => print!("{}", vela::Program::new(compiled.into_module())?.disassemble()),
     }
-    Ok(())
+    Ok(0)
 }
 
 enum Action {

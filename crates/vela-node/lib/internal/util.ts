@@ -3,11 +3,39 @@
 // `require` and `module.exports`, and host functions where Node calls into C++.
 // So far what the ported modules use; the rest comes with the modules that need it.
 
+import assert from 'node:internal/assert';
+import { uvErrmapGet, uvGetErrorMap } from 'node:internal/errors';
+import { signals as osSignals } from 'vela:node/os';
+import {
+  getErrorMessage as uvGetErrorMessage,
+} from 'vela:node/uv';
+
 const {
+  ArrayPrototypePush,
+  Error,
+  FunctionPrototypeSymbolHasInstance,
+  ObjectDefineProperties,
+  ObjectDefineProperty,
   ObjectFreeze,
+  ObjectGetOwnPropertyDescriptor,
+  ObjectGetOwnPropertyDescriptors,
+  ObjectGetPrototypeOf,
+  ObjectKeys,
+  ObjectSetPrototypeOf,
+  ObjectValues,
+  Promise,
+  ReflectApply,
+  ReflectConstruct,
+  SafeSet,
+  SafeWeakRef,
+  StringPrototypeReplace,
   StringPrototypeToLowerCase,
+  Symbol,
   SymbolFor,
+  SymbolPrototypeGetDescription,
 } = primordials;
+
+const { isNativeError, isPromise } = internalBinding('types');
 
 const isWindows: boolean = process.platform === 'win32';
 
@@ -78,7 +106,245 @@ function slowCases(enc: string): string | undefined {
   }
 }
 
+function isError(e: unknown): e is Error {
+  // An error could be an instance of Error while not being a native error
+  // or could be from a different realm and not be instance of Error but still
+  // be a native error.
+  return isNativeError(e) || FunctionPrototypeSymbolHasInstance(Error, e);
+}
+
 const kEmptyObject: Readonly<object> = ObjectFreeze({ __proto__: null });
+
+const colorRegExp = /\x1b\[\d\d?m/g; // eslint-disable-line no-control-regex
+
+function removeColors(str: string): string {
+  return StringPrototypeReplace(str, colorRegExp, '');
+}
+
+// The built-in Array#join is slower in v8 6.0
+function join(output: readonly unknown[], separator: string): string {
+  let str = '';
+  if (output.length !== 0) {
+    const lastIndex = output.length - 1;
+    for (let i = 0; i < lastIndex; i++) {
+      // It is faster not to use a template string here
+      str += output[i];
+      str += separator;
+    }
+    str += output[lastIndex];
+  }
+  return str;
+}
+
+// Keep a list of deprecation codes that have been warned on so we only warn on
+// each one once.
+const codesWarned = new SafeSet<string>();
+
+/** Node's `require('internal/validators')` (lazily: validators imports this module). */
+type InternalValidators = typeof import('node:internal/validators');
+
+let validators: InternalValidators | undefined;
+function lazyValidators(): InternalValidators {
+  validators ??= require('node:internal/validators');
+  return validators;
+}
+
+/** Emits a deprecation (or experimental) warning the first time it is called. */
+type DeprecationWarningEmitter = (arg?: unknown) => void;
+
+function getDeprecationWarningEmitter(
+  code: string | undefined,
+  msg: string,
+  deprecated: Function | undefined,
+  useEmitSync?: boolean,
+  shouldEmitWarning: (arg?: unknown) => boolean = () => true,
+): DeprecationWarningEmitter {
+  let warned = false;
+  return function(arg) {
+    if (!warned && shouldEmitWarning(arg)) {
+      warned = true;
+      if (code === 'ExperimentalWarning') {
+        process.emitWarning(msg, code, deprecated);
+      } else if (code !== undefined) {
+        if (!codesWarned.has(code)) {
+          const emitWarning = useEmitSync ?
+            require('node:internal/process/warning').emitWarningSync :
+            process.emitWarning;
+          emitWarning(msg, 'DeprecationWarning', code, deprecated);
+          codesWarned.add(code);
+        }
+      } else {
+        process.emitWarning(msg, 'DeprecationWarning', deprecated);
+      }
+    }
+  };
+}
+
+/** A function as `deprecate` takes one: called, or constructed, with any arguments. */
+type DeprecatableFunction = (...args: never[]) => unknown;
+
+/** What `deprecate` returns for `F`: a function called (and constructed) as `F` is. */
+type DeprecatedFunction<F extends DeprecatableFunction> = (...args: Parameters<F>) => ReturnType<F>;
+
+// Mark that a method should not be used.
+// Returns a modified function which warns once by default.
+// If --no-deprecation is set, then it is a no-op.
+function deprecate<F extends DeprecatableFunction>(
+  fn: F,
+  msg: string,
+  code?: string,
+  useEmitSync?: boolean,
+  modifyPrototype = true,
+): DeprecatedFunction<F> {
+  // Lazy-load to avoid a circular dependency.
+  if (code !== undefined)
+    lazyValidators().validateString(code, 'code');
+
+  const emitDeprecationWarning = getDeprecationWarningEmitter(
+    code, msg, deprecated, useEmitSync,
+  );
+
+  function deprecated(this: unknown, ...args: Parameters<F>): ReturnType<F> {
+    if (!process.noDeprecation) {
+      emitDeprecationWarning();
+    }
+    if (new.target) {
+      return ReflectConstruct(fn, args, new.target);
+    }
+    return ReflectApply(fn, this, args);
+  }
+
+  if (modifyPrototype) {
+    // The wrapper will keep the same prototype as fn to maintain prototype chain
+    // Modifying the prototype does alter the object chains, and as observed in
+    // most cases, it slows the code.
+    ObjectSetPrototypeOf(deprecated, fn);
+    if (fn.prototype) {
+      // Setting this (rather than using Object.setPrototype, as above) ensures
+      // that calling the unwrapped constructor gives an instanceof the wrapped
+      // constructor.
+      deprecated.prototype = fn.prototype;
+    }
+
+    ObjectDefineProperty(deprecated, 'length', {
+      __proto__: null,
+      ...ObjectGetOwnPropertyDescriptor(fn, 'length'),
+    });
+  }
+
+  return deprecated;
+}
+
+let signalsByName: Record<string, number> | undefined;
+
+function convertProcessSignalToExitCode(signalCode: string): number {
+  // Vela: Node's `internalBinding('constants').os.signals`, from the host.
+  const signals = signalsByName ??= osSignals();
+  // Lazy-load to avoid a circular dependency.
+  lazyValidators().validateOneOf(signalCode, 'signalCode', ObjectKeys(signals));
+
+  // POSIX standard: exit code for signal termination is 128 + signal number.
+  return 128 + signals[signalCode];
+}
+
+function getSystemErrorMessage(err: number): string {
+  return uvGetErrorMessage(err);
+}
+
+function getSystemErrorName(err: number): string {
+  const entry = uvErrmapGet(err);
+  return entry ? entry[0] : `Unknown system error ${err}`;
+}
+
+function getSystemErrorMap(): Map<number, [name: string, message: string]> {
+  return uvGetErrorMap();
+}
+
+const kCustomPromisifiedSymbol: unique symbol =
+  SymbolFor('nodejs.util.promisify.custom') as typeof kCustomPromisifiedSymbol;
+const kCustomPromisifyArgsSymbol: unique symbol =
+  Symbol('customPromisifyArgs') as typeof kCustomPromisifyArgsSymbol;
+
+/** A function `promisify` makes a promise of: one taking a callback last, or one with its own promise version. */
+interface Promisifiable {
+  (...args: never[]): unknown;
+  /** The promise version to use (`util.promisify.custom`). */
+  [kCustomPromisifiedSymbol]?: Promisified;
+  /** Names for the callback's results when there is more than one (`fs.read`'s). */
+  [kCustomPromisifyArgsSymbol]?: readonly string[];
+}
+
+/** What `promisify` returns: the function, with a promise in place of the callback. */
+type Promisified = (...args: unknown[]) => Promise<unknown>;
+
+function promisify(original: Promisifiable): Promisified {
+  // Lazy-load to avoid a circular dependency.
+  const { validateFunction } = lazyValidators();
+
+  validateFunction(original, 'original');
+
+  if (original[kCustomPromisifiedSymbol]) {
+    const fn = original[kCustomPromisifiedSymbol];
+
+    validateFunction(fn, 'util.promisify.custom');
+
+    return ObjectDefineProperty(fn, kCustomPromisifiedSymbol, {
+      __proto__: null,
+      value: fn, enumerable: false, writable: false, configurable: true,
+    });
+  }
+
+  // Names to create an object from in case the callback receives multiple
+  // arguments, e.g. ['bytesRead', 'buffer'] for fs.read.
+  const argumentNames = original[kCustomPromisifyArgsSymbol];
+
+  function fn(this: unknown, ...args: unknown[]): Promise<unknown> {
+    return new Promise((resolve, reject) => {
+      ArrayPrototypePush(args, (err: unknown, ...values: unknown[]) => {
+        if (err) {
+          return reject(err);
+        }
+        if (argumentNames !== undefined && values.length > 1) {
+          const obj: Record<string, unknown> = {};
+          for (let i = 0; i < argumentNames.length; i++)
+            obj[argumentNames[i]] = values[i];
+          resolve(obj);
+        } else {
+          resolve(values[0]);
+        }
+      });
+      if (isPromise(ReflectApply(original, this, args))) {
+        process.emitWarning('Calling promisify on a function that returns a Promise is likely a mistake.',
+                            'DeprecationWarning', 'DEP0174');
+      }
+    });
+  }
+
+  ObjectSetPrototypeOf(fn, ObjectGetPrototypeOf(original));
+
+  ObjectDefineProperty(fn, kCustomPromisifiedSymbol, {
+    __proto__: null,
+    value: fn, enumerable: false, writable: false, configurable: true,
+  });
+
+  const descriptors = ObjectGetOwnPropertyDescriptors(original);
+  const propertiesValues = ObjectValues(descriptors);
+  for (let i = 0; i < propertiesValues.length; i++) {
+    // We want to use null-prototype objects to not rely on globally mutable
+    // %Object.prototype%.
+    ObjectSetPrototypeOf(propertiesValues[i], null);
+  }
+  return ObjectDefineProperties(fn, descriptors);
+}
+
+promisify.custom = kCustomPromisifiedSymbol;
+
+// As `ArrayPrototypeSplice(list, index, 1)`, faster: no array of the removed items.
+function spliceOne<T>(list: T[], index: number): void {
+  for (; index + 1 < list.length; index++)
+    list[index] = list[index + 1];
+  list.pop();
+}
 
 /**
  * Helper function to lazy-load an initialize-once value.
@@ -98,10 +364,116 @@ function getLazy<T>(initializer: () => T): () => T {
   };
 }
 
+/**
+ * Defines `key` on `obj` as an own data property (writable, enumerable, configurable),
+ * whatever setters the prototype chain has.
+ */
+function setOwnProperty<T>(obj: object, key: PropertyKey, value: T): T {
+  ObjectDefineProperty(obj, key, {
+    __proto__: null,
+    configurable: true,
+    enumerable: true,
+    value,
+    writable: true,
+  });
+  return value;
+}
+
+/**
+ * A reference to an object that is weak while nothing counts on it (refCount 0) and
+ * strong while something does.
+ */
+class WeakReference<T extends object> {
+  #weak: WeakRef<T> | null = null;
+  // eslint-disable-next-line no-unused-private-class-members
+  #strong: T | null = null;
+  #refCount = 0;
+  // Vela: no `WeakRef` yet, so the reference holds its object strongly, as Vela's
+  // `WeakMap` does: without `WeakRef` or finalizers a program cannot tell. Once Vela
+  // has `WeakRef`, this is unused.
+  #held: T | undefined = undefined;
+  constructor(object: T) {
+    if (SafeWeakRef !== undefined) {
+      this.#weak = new SafeWeakRef(object);
+    } else {
+      this.#held = object;
+    }
+  }
+
+  incRef(): number {
+    this.#refCount++;
+    if (this.#refCount === 1) {
+      const derefed = this.#deref();
+      if (derefed !== undefined) {
+        this.#strong = derefed;
+      }
+    }
+    return this.#refCount;
+  }
+
+  decRef(): number {
+    this.#refCount--;
+    if (this.#refCount === 0) {
+      this.#strong = null;
+    }
+    return this.#refCount;
+  }
+
+  get(): T | undefined {
+    return this.#deref();
+  }
+
+  #deref(): T | undefined {
+    return this.#weak !== null ? this.#weak.deref() : this.#held;
+  }
+}
+
+/**
+ * Names `fn` `name`, or `[description]` for a symbol, as Node's internal/util does.
+ */
+function assignFunctionName<T extends Function>(
+  name: string | symbol,
+  fn: T,
+  descriptor: PropertyDescriptor = kEmptyObject,
+): T {
+  let functionName: string;
+  if (typeof name !== 'string') {
+    const symbolDescription = SymbolPrototypeGetDescription(name);
+    assert(symbolDescription !== undefined, 'Attempted to name function after descriptionless Symbol');
+    functionName = `[${symbolDescription}]`;
+  } else {
+    functionName = name;
+  }
+  return ObjectDefineProperty(fn, 'name', {
+    __proto__: null,
+    writable: false,
+    enumerable: false,
+    configurable: true,
+    ...ObjectGetOwnPropertyDescriptor(fn, 'name'),
+    ...descriptor,
+    value: functionName,
+  });
+}
+
 export {
+  assignFunctionName,
+  WeakReference,
+  convertProcessSignalToExitCode,
   customInspectSymbol,
+  deprecate,
   getLazy,
+  getSystemErrorMap,
+  getSystemErrorMessage,
+  getSystemErrorName,
+  isError,
+  join,
+  kCustomPromisifyArgsSymbol as customPromisifyArgs,
+  getDeprecationWarningEmitter,
+  promisify,
+  removeColors,
   isWindows,
   kEmptyObject,
   normalizeEncoding,
+  setOwnProperty,
+  spliceOne,
 };

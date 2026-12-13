@@ -1862,6 +1862,8 @@ dependencies = [
 name = "vela-node"
 version = "0.1.0"
 dependencies = [
+ "rustix",
+ "unicode-width",
  "vela-host",
  "vela-vm",
 ]

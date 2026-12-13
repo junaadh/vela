@@ -880,9 +880,10 @@ fn member(object: Box<ast::Expr>, prop: ast::MemberProp) -> ast::Expr {
 }
 
 /// A built-in source's (`node:*`) `const { A, B: c } = primordials` as `const A =
-/// lazyPrimordial("A"), c = lazyPrimordial("B")`: the prelude makes each copy the first
-/// time it is asked for (see builtins/primordials.ts). Any other use of `primordials` is
-/// every copy (`allPrimordials()`).
+/// lazyPrimordial("A"), c = lazyPrimordial("B")`, and `primordials.A` read as
+/// `lazyPrimordial("A")`: the prelude makes each copy the first time it is asked for
+/// (see builtins/primordials.ts). Any other use of `primordials` is every copy
+/// (`allPrimordials()`).
 pub(crate) fn lazy_primordials(body: &mut [ast::ModuleItem]) {
     use swc_ecma_visit::{VisitMut, VisitMutWith};
 
@@ -973,6 +974,15 @@ pub(crate) fn lazy_primordials(body: &mut [ast::ModuleItem]) {
                 && name.sym == "primordials"
             {
                 *expr = *call("allPrimordials", []);
+                return;
+            }
+            // `primordials.A`, read (a write is an assignment target, not an expression).
+            if let ast::Expr::Member(member) = expr
+                && let ast::Expr::Ident(object) = &*member.obj
+                && object.sym == "primordials"
+                && let ast::MemberProp::Ident(name) = &member.prop
+            {
+                *expr = *call("lazyPrimordial", [string(&name.sym)]);
                 return;
             }
             expr.visit_mut_children_with(self);

@@ -5,8 +5,10 @@
 // the ported modules use, in Node's order; the rest come with the modules that throw them.
 
 import assert from 'node:internal/assert';
+import { errorList as uvErrorList } from 'vela:node/uv';
 
 const {
+  AggregateError,
   ArrayIsArray,
   ArrayPrototypeIncludes,
   ArrayPrototypeIndexOf,
@@ -19,6 +21,11 @@ const {
   Error,
   ErrorCaptureStackTrace,
   ErrorPrototypeToString,
+  MapPrototypeGet,
+  MapPrototypeSet,
+  Object,
+  ReflectGet,
+  ReflectSet,
   SafeWeakMap,
   JSONStringify,
   MathAbs,
@@ -27,10 +34,12 @@ const {
   ObjectDefineProperty,
   ObjectGetOwnPropertyDescriptor,
   ObjectIsExtensible,
+  ObjectKeys,
   ObjectPrototypeHasOwnProperty,
   RangeError,
   ReflectApply,
   RegExpPrototypeExec,
+  SafeArrayIterator,
   SafeMap,
   String,
   StringPrototypeEndsWith,
@@ -181,6 +190,45 @@ function isErrorStackTraceLimitWritable(): boolean | undefined {
     desc.writable :
     desc.set !== undefined;
 }
+
+// What aggregateTwoErrors reads of a thrown value (anything can be thrown; usually an Error).
+interface AggregatedError {
+  errors?: unknown;
+  message?: string;
+  code?: unknown;
+}
+
+const aggregateTwoErrors = (innerError: unknown, outerError: unknown): unknown => {
+  if (innerError && outerError && innerError !== outerError) {
+    const outer: AggregatedError = outerError;
+    if (ArrayIsArray(outer.errors)) {
+      // If `outerError` is already an `AggregateError`.
+      ArrayPrototypePush(outer.errors, innerError);
+      return outerError;
+    }
+    let err: AggregateError & { code?: unknown };
+    if (isErrorStackTraceLimitWritable()) {
+      const limit = Error.stackTraceLimit;
+      Error.stackTraceLimit = 0;
+      // eslint-disable-next-line no-restricted-syntax
+      err = new AggregateError(new SafeArrayIterator([
+        outerError,
+        innerError,
+      ]), outer.message);
+      Error.stackTraceLimit = limit;
+      ErrorCaptureStackTrace(err, aggregateTwoErrors);
+    } else {
+      // eslint-disable-next-line no-restricted-syntax
+      err = new AggregateError(new SafeArrayIterator([
+        outerError,
+        innerError,
+      ]), outer.message);
+    }
+    err.code = outer.code;
+    return err;
+  }
+  return innerError || outerError;
+};
 
 // This is a special error type that is only used for the E function.
 class HideStackFramesError extends Error {
@@ -401,6 +449,22 @@ function addNumericalSeparator(val: string): string {
   return `${StringPrototypeSlice(val, 0, i)}${res}`;
 }
 
+const kEnhanceStackBeforeInspector: unique symbol =
+  Symbol('kEnhanceStackBeforeInspector') as typeof kEnhanceStackBeforeInspector;
+
+class AbortError extends Error {
+  declare code: string;
+
+  constructor(message = 'The operation was aborted', options: ErrorOptions | undefined = undefined) {
+    if (options !== undefined && typeof options !== 'object') {
+      throw new codes.ERR_INVALID_ARG_TYPE('options', 'Object', options);
+    }
+    super(message, options);
+    this.code = 'ABORT_ERR';
+    this.name = 'AbortError';
+  }
+}
+
 /**
  * This creates a generic Node.js error.
  * If no error code is set, this also triggers a CI failure.
@@ -486,7 +550,235 @@ function formatList(array: string[], type = 'and'): string {
   }
 }
 
+
+/** ERR_FALSY_VALUE_REJECTION's error, which carries the falsy reason. */
+interface FalsyValueRejectionError extends Error {
+  reason?: unknown;
+}
+
+let maxStack_ErrorName: unknown;
+let maxStack_ErrorMessage: unknown;
+
+/**
+ * Returns true if \`err.name\` and \`err.message\` are equal to engine-specific
+ * values indicating max call stack size has been exceeded.
+ * "Maximum call stack size exceeded" in V8.
+ */
+function isStackOverflowError(err: unknown): boolean {
+  if (maxStack_ErrorMessage === undefined) {
+    try {
+      function overflowStack(): void { overflowStack(); }
+      overflowStack();
+    } catch (err) {
+      maxStack_ErrorMessage = ReflectGet(Object(err), 'message', err);
+      maxStack_ErrorName = ReflectGet(Object(err), 'name', err);
+    }
+  }
+
+  // Vela: Node's `err && err.name === ... && err.message === ...`, the properties read
+  // as `err.name` reads them of any value.
+  return Boolean(err) &&
+    ReflectGet(Object(err), 'name', err) === maxStack_ErrorName &&
+    ReflectGet(Object(err), 'message', err) === maxStack_ErrorMessage;
+}
+
+let uvErrmap: Map<number, [name: string, message: string]> | undefined;
+
+/**
+ * Node's `internalBinding('uv').getErrorMap()`: every libuv error, number to
+ * `[name, message]`, as a new Map. Vela's host gives them as a list.
+ */
+function uvGetErrorMap(): Map<number, [name: string, message: string]> {
+  // A plain Map, as V8's (`util.getSystemErrorMap()` gives it to programs).
+  const map = new Map<number, [name: string, message: string]>();
+  const list = uvErrorList();
+  for (let i = 0; i < list.length; i++) {
+    const { 0: err, 1: name, 2: message } = list[i];
+    MapPrototypeSet(map, err, [name, message]);
+  }
+  return map;
+}
+
+// Vela: Node caches the map on its `internalBinding('uv')` object; here, in this module.
+function uvErrmapGet(name: number): [name: string, message: string] | undefined {
+  uvErrmap ??= uvGetErrorMap();
+  return MapPrototypeGet(uvErrmap, name);
+}
+
+/** What `ExceptionWithHostPort` takes for a permission model error in place of an errno. */
+interface PermissionModelError {
+  code?: unknown;
+  message?: unknown;
+}
+
+function isPermissionModelError(err: number | PermissionModelError): err is PermissionModelError {
+  return typeof err !== 'number' && Boolean(err.code) && err.code === 'ERR_ACCESS_DENIED';
+}
+
+const uvUnmappedError: [name: string, message: string] = ['UNKNOWN', 'unknown error'];
+
+/** What a libuv call that failed says of itself (`UVException`'s `ctx`). */
+interface UVExceptionContext {
+  errno: number;
+  syscall: string;
+  message?: string;
+  path?: string | { toString(): string };
+  dest?: string | { toString(): string };
+  [key: string]: unknown;
+}
+
+/**
+ * This creates an error compatible with errors produced in the C++
+ * function UVException using a context object with data assembled in C++.
+ * The goal is to migrate them to ERR_* errors later when compatibility is
+ * not a concern.
+ */
+class UVException extends Error {
+  declare errno: number;
+  declare code: string;
+  declare syscall: string;
+  declare path?: string;
+  declare dest?: string;
+
+  constructor(ctx: UVExceptionContext) {
+    const { 0: code, 1: uvmsg } = uvErrmapGet(ctx.errno) || uvUnmappedError;
+    let message = `${code}: ${ctx.message || uvmsg}, ${ctx.syscall}`;
+
+    let path: string | undefined;
+    let dest: string | undefined;
+    if (ctx.path) {
+      path = ctx.path.toString();
+      message += ` '${path}'`;
+    }
+    if (ctx.dest) {
+      dest = ctx.dest.toString();
+      message += ` -> '${dest}'`;
+    }
+
+    super(message);
+
+    for (const prop of ObjectKeys(ctx)) {
+      if (prop === 'message' || prop === 'path' || prop === 'dest') {
+        continue;
+      }
+      ReflectSet(this, prop, ctx[prop]);
+    }
+
+    this.code = code;
+    if (path) {
+      this.path = path;
+    }
+    if (dest) {
+      this.dest = dest;
+    }
+  }
+
+  get ['constructor'](): ErrorConstructor {
+    return Error;
+  }
+}
+
+let util: typeof import('node:util') | undefined;
+
+class ErrnoException extends Error {
+  declare errno: number;
+  declare code: string;
+  declare syscall: string;
+
+  /**
+   * @param err - A libuv error number
+   * @param syscall
+   * @param original err
+   */
+  constructor(err: number, syscall: string, original?: string) {
+    // TODO(joyeecheung): We have to use the type-checked
+    // getSystemErrorName(err) to guard against invalid arguments from users.
+    // This can be replaced with [ code ] = errmap.get(err) when this method
+    // is no longer exposed to user land.
+    util ??= require('node:util');
+    const code = util.getSystemErrorName(err);
+    const message = original ?
+      `${syscall} ${code} ${original}` : `${syscall} ${code}`;
+
+    super(message);
+
+    this.errno = err;
+    this.code = code;
+    this.syscall = syscall;
+  }
+
+  get ['constructor'](): ErrorConstructor {
+    return Error;
+  }
+}
+
+/**
+ * Deprecated, new Error is `UVExceptionWithHostPort()`
+ * New function added the error description directly
+ * from C++. this method for backwards compatibility
+ */
+class ExceptionWithHostPort extends Error {
+  declare errno: number | PermissionModelError;
+  declare code: unknown;
+  declare syscall: string;
+  declare address: string | undefined;
+  declare port: number | undefined;
+
+  /**
+   * @param err - A libuv error number
+   * @param syscall
+   * @param address
+   * @param port
+   * @param additional
+   */
+  constructor(err: number | PermissionModelError, syscall: string, address?: string, port?: number, additional?: string) {
+    // TODO(joyeecheung): We have to use the type-checked
+    // getSystemErrorName(err) to guard against invalid arguments from users.
+    // This can be replaced with [ code ] = errmap.get(err) when this method
+    // is no longer exposed to user land.
+    util ??= require('node:util');
+    let code: unknown;
+    let details = '';
+    // True when permission model is enabled
+    if (isPermissionModelError(err)) {
+      code = err.code;
+      details = ` ${err.message}`;
+    } else {
+      code = util.getSystemErrorName(err);
+      if (port && port > 0) {
+        details = ` ${address}:${port}`;
+      } else if (address) {
+        details = ` ${address}`;
+      }
+      if (additional) {
+        details += ` - Local (${additional})`;
+      }
+    }
+    super(`${syscall} ${code}${details}`);
+
+    this.errno = err;
+    this.code = code;
+    this.syscall = syscall;
+    this.address = address;
+    if (port) {
+      this.port = port;
+    }
+  }
+
+  get ['constructor'](): ErrorConstructor {
+    return Error;
+  }
+}
+
 export {
+  AbortError,
+  ErrnoException,
+  UVException,
+  ExceptionWithHostPort,
+  isStackOverflowError,
+  uvErrmapGet,
+  uvGetErrorMap,
+  aggregateTwoErrors,
   codes,
   defaultPrepareStackTrace,
   ErrorPrepareStackTrace,
@@ -499,6 +791,7 @@ export {
   genericNodeError,
   hideStackFrames,
   isErrorStackTraceLimitWritable,
+  kEnhanceStackBeforeInspector,
   kIsNodeError,
 };
 
@@ -519,6 +812,12 @@ export {
 //
 // Note: Node.js specific errors must begin with the prefix ERR_
 
+E('ERR_AMBIGUOUS_ARGUMENT', 'The "%s" argument is ambiguous. %s', TypeError);
+E('ERR_CONSTRUCT_CALL_REQUIRED', 'Class constructor %s cannot be invoked without `new`', TypeError);
+E('ERR_FALSY_VALUE_REJECTION', function(this: FalsyValueRejectionError, reason: unknown) {
+  this.reason = reason;
+  return 'Promise was rejected with falsy value';
+}, Error, HideStackFramesError);
 E('ERR_ILLEGAL_CONSTRUCTOR', 'Illegal constructor', TypeError);
 E('ERR_INTERNAL_ASSERTION', (message?: string) => {
   const suffix = 'This is caused by either a bug in Node.js ' +
@@ -659,6 +958,14 @@ E('ERR_SOCKET_BAD_PORT', (name: string, port: unknown, allowZero = true) => {
   const operator = allowZero ? '>=' : '>';
   return `${name} should be ${operator} 0 and < 65536. Received ${determineSpecificType(port)}.`;
 }, RangeError, HideStackFramesError);
+E('ERR_UNHANDLED_ERROR',
+  // Using a default argument here is important so the argument is not counted
+  // towards `Function#length`.
+  (err: unknown = undefined) => {
+    const msg = 'Unhandled error.';
+    if (err === undefined) return msg;
+    return `${msg} (${err})`;
+  }, Error);
 E('ERR_UNKNOWN_BUILTIN_MODULE', 'No such built-in module: %s', Error);
 E('ERR_UNKNOWN_ENCODING', 'Unknown encoding: %s', TypeError);
 E('ERR_UNKNOWN_SIGNAL', 'Unknown signal: %s', TypeError, HideStackFramesError);
