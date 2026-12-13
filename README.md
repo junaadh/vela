@@ -424,7 +424,7 @@ Vela supports a growing subset of JavaScript and TypeScript. The π example cove
 | TypeScript and JSX | `.tsx` and `.jsx` (which Node cannot run) with TypeScript's `jsx` settings; primitive type evidence with guarded fallback, interfaces and type aliases erased at compile time, destructuring, enums, namespaces, and parameter properties. |
 | Modules and hosting | ES modules with top-level `await` and JSON imports, CommonJS, packages from `node_modules`, host modules with functions, async functions and classes, generated host declarations, typed-array and BigInt interop, and values returned to Rust. |
 
-Current gaps include `Intl`, `import()` and `import.meta`. Some supported features differ from JavaScript in edge cases. See [docs/language.md](docs/language.md) for the feature-by-feature status before relying on a particular behavior.
+Current gaps include `Intl` and `import()` of a specifier only known at run time. Some supported features differ from JavaScript in edge cases. See [docs/language.md](docs/language.md) for the feature-by-feature status before relying on a particular behavior.
 
 The VM provides configurable limits for steps, call depth, and live heap size. Its execution heap is garbage collected; each top-level call starts with fresh module state. Host values are copied across the boundary, so retained JavaScript object identity is not available through the public API.
 

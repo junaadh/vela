@@ -37,6 +37,14 @@ pub struct Target {
     pub typescript: Version,
 }
 
+/// What `import.meta` has besides `url` (see [`Target::import_meta`]).
+#[derive(Clone, Copy)]
+pub(crate) struct ImportMeta {
+    pub(crate) resolve: bool,
+    pub(crate) paths: bool,
+    pub(crate) main: bool,
+}
+
 impl Default for Target {
     fn default() -> Self {
         Self {
@@ -90,6 +98,19 @@ impl Target {
     pub(crate) fn import_with(&self) -> bool {
         let node = self.node;
         node >= Version::new(20, 10, 0) || (node >= Version::new(18, 20, 0) && node.major == 18)
+    }
+
+    /// Which of `import.meta`'s properties beyond `url` the target Node has: `resolve`
+    /// (18.19, 20.6 on), `filename` and `dirname` (20.11, 21.2 on), `main` (22.18,
+    /// 24.2 on).
+    pub(crate) fn import_meta(&self) -> ImportMeta {
+        let node = self.node;
+        let from = |backport: Version, since: Version| node >= since || (node.major == backport.major && node >= backport);
+        ImportMeta {
+            resolve: from(Version::new(18, 19, 0), Version::new(20, 6, 0)),
+            paths: from(Version::new(20, 11, 0), Version::new(21, 2, 0)),
+            main: from(Version::new(22, 18, 0), Version::new(24, 2, 0)),
+        }
     }
 
     /// Node reads import assertions (`assert { type: "json" }`): until 22, which removed them.
@@ -218,15 +239,21 @@ impl Runtime {
     fn releases(self) -> &'static [Version] {
         const NODE: &[Version] = &[
             Version::new(18, 0, 0),
+            Version::new(18, 19, 0),
             Version::new(18, 20, 0),
             Version::new(19, 0, 0),
             Version::new(20, 0, 0),
+            Version::new(20, 6, 0),
             Version::new(20, 10, 0),
+            Version::new(20, 11, 0),
             Version::new(21, 0, 0),
+            Version::new(21, 2, 0),
             Version::new(22, 0, 0),
             Version::new(22, 12, 0),
+            Version::new(22, 18, 0),
             Version::new(23, 0, 0),
             Version::new(24, 0, 0),
+            Version::new(24, 2, 0),
             Version::new(24, 14, 0),
             Version::new(25, 0, 0),
             Version::new(25, 6, 1),
@@ -470,13 +497,13 @@ mod tests {
     fn picks_the_newest_allowed_release() {
         assert_eq!(node("*"), Ok(Runtime::Node.latest()));
         assert_eq!(node(">=18"), Ok(Runtime::Node.latest()));
-        assert_eq!(node("22"), Ok(Version::new(22, 12, 0)));
+        assert_eq!(node("22"), Ok(Version::new(22, 18, 0)));
         assert_eq!(node("22.5"), Ok(Version::new(22, 5, 0)));
         assert_eq!(node("^22.0.0 || ^24.0.0"), Ok(Version::new(24, 14, 0)));
         assert_eq!(node("~24.13.1"), Ok(Version::new(24, 13, 1)));
-        assert_eq!(node(">=22 <23"), Ok(Version::new(22, 12, 0)));
+        assert_eq!(node(">=22 <23"), Ok(Version::new(22, 18, 0)));
         assert_eq!(node(">= 23.1 < 25"), Ok(Version::new(24, 14, 0)));
-        assert_eq!(node("22.0.0 - 24.13"), Ok(Version::new(24, 0, 0)));
+        assert_eq!(node("22.0.0 - 24.13"), Ok(Version::new(24, 2, 0)));
         assert_eq!(node("v25.6.0"), Ok(Version::new(25, 6, 0)));
         assert_eq!(node("^25.2.0-rc.1"), Ok(Version::new(25, 6, 1)));
         assert!(node("^16").unwrap_err().contains("allows no Node version"));

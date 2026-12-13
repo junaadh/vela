@@ -70,13 +70,15 @@ impl<'rt> Run<'rt> {
         // Resolvers of an earlier run send completions that this one ignores.
         rt.host.next_run();
         rt.vm()?.start(program, entry, &[], &rt.host, rt.limits)?;
+        let turns = program.has_function(vela_front::TURN);
         Ok(Run {
             rt,
             program,
-            turns: program.has_function(vela_front::TURN),
+            turns,
             phase: Phase::Timers,
             first: true,
-            left: 0,
+            // The main module may have queued immediates: the first turn tells.
+            left: if turns { IMMEDIATES | REFED_IMMEDIATES } else { 0 },
             jobs: Vec::new(),
         })
     }

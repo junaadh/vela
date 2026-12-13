@@ -139,3 +139,146 @@ const evaluateModules = (inits: unknown[], awaits: boolean[], dependencies: numb
   }
   return top;
 };
+
+// `import(x)` of a module the loader found: it runs (once) in the event loop's next
+// turn, after the jobs already queued, as in Node, where loading it waits on the file;
+// the promise resolves to its namespace. Resolving checks for `then`, as JavaScript's
+// does, so a module exporting `then` is awaited through it.
+const dynamicImport = (load: () => unknown): unknown =>
+  (
+    new Promise<void>((resolve: () => void): void => {
+      setImmediate(resolve);
+    }) as Promise<void>
+  ).then(load);
+
+// `import(x)` of what the loader could not load: a promise rejected with Node's
+// resolution error (`code` an own property, `toString` "Error [CODE]: message").
+const dynamicImportFailed = (code: string, message: string, typeError: boolean): unknown => {
+  const error = typeError ? new TypeError(message) : new Error(message);
+  __vela_native("defineProperty", error, "toString", function (this: Properties): string {
+    return stringOf(this.name) + " [" + code + "]: " + stringOf(this.message);
+  }, 3);
+  (error as unknown as Properties).code = code;
+  return Promise.reject(error);
+};
+
+// `import(x)` where `x` is not a string literal: Vela loads modules when it compiles.
+const dynamicImportUnknown = (specifier: unknown): unknown =>
+  (Promise.resolve() as Promise<void>).then((): never => {
+    const name = stringOf(specifier);
+    throw new Error("import('" + name + "'): Vela loads modules before the program runs, so import() needs a string literal it can see");
+  });
+
+// `import.meta`: a null-prototype object with Node's properties, in Node's order.
+// `has`: 1 `resolve`, 2 `filename` and `dirname`, 4 `main`, as the target Node has them.
+// `resolved`: what each bare specifier `import.meta.resolve` is called with resolved to.
+const makeImportMeta = (
+  url: string,
+  filename: string,
+  dirname: string,
+  main: boolean,
+  resolved: Record<string, string>,
+  has: number,
+): object => {
+  const meta = __vela_native("createObject", null) as Properties;
+  if ((has & 2) !== 0) {
+    meta.dirname = dirname;
+    meta.filename = filename;
+  }
+  if ((has & 4) !== 0) {
+    meta.main = main;
+  }
+  if ((has & 1) !== 0) {
+    meta.resolve = (specifier: unknown): string => resolveModuleUrl(stringOf(specifier), url, resolved, filename);
+  }
+  meta.url = url;
+  return meta;
+};
+
+// `import.meta.resolve(specifier)`: a URL as is, a path against the module's URL
+// (whether or not the file exists, as in Node), a bare name as the loader resolved it.
+function resolveModuleUrl(specifier: string, base: string, resolved: Record<string, string>, filename: string): string {
+  if (Object.prototype.hasOwnProperty.call(resolved, specifier)) {
+    return resolved[specifier];
+  }
+  if (hasScheme(specifier)) {
+    return specifier;
+  }
+  const relative = specifier === "." || specifier === ".." || specifier.startsWith("./") || specifier.startsWith("../");
+  if (!relative && !specifier.startsWith("/")) {
+    const error = new Error("Cannot find package '" + specifier + "' imported from " + filename);
+    (error as unknown as Properties).code = "ERR_MODULE_NOT_FOUND";
+    throw error;
+  }
+  let end = specifier.length;
+  for (let i = 0; i < specifier.length; i++) {
+    if (specifier[i] === "?" || specifier[i] === "#") {
+      end = i;
+      break;
+    }
+  }
+  const path = specifier.slice(0, end);
+  const basePath = base.slice("file://".length);
+  const joined = path.startsWith("/") ? path : basePath.slice(0, basePath.lastIndexOf("/") + 1) + path;
+  const segments: string[] = [];
+  const parts = joined.split("/");
+  for (let i = 1; i < parts.length; i++) {
+    const part = parts[i];
+    const last = i === parts.length - 1;
+    if (part === "..") {
+      segments.pop();
+      if (last) {
+        segments.push("");
+      }
+    } else if (part === ".") {
+      if (last) {
+        segments.push("");
+      }
+    } else {
+      segments.push(part);
+    }
+  }
+  return "file:///" + urlEncode(segments.join("/"), true) + urlEncode(specifier.slice(end), false);
+}
+
+// Whether `text` starts with a URL scheme (`node:`, `file:`, `data:`).
+function hasScheme(text: string): boolean {
+  const colon = text.indexOf(":");
+  if (colon < 1) {
+    return false;
+  }
+  for (let i = 0; i < colon; i++) {
+    const c = text.charCodeAt(i);
+    const letter = (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+    if (!letter && (i === 0 || !((c >= 48 && c <= 57) || c === 43 || c === 45 || c === 46))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Percent-encodes what a URL's path (or its query and fragment) cannot hold as is.
+function urlEncode(text: string, path: boolean): string {
+  const hex = "0123456789ABCDEF";
+  const special = path ? " \"<>`{}" : " \"<>`";
+  let out = "";
+  for (const char of text) {
+    const code = char.codePointAt(0) as number;
+    if (code > 32 && code < 127 && !special.includes(char)) {
+      out += char;
+      continue;
+    }
+    const bytes: number[] =
+      code < 0x80
+        ? [code]
+        : code < 0x800
+          ? [0xc0 | (code >> 6), 0x80 | (code & 63)]
+          : code < 0x10000
+            ? [0xe0 | (code >> 12), 0x80 | ((code >> 6) & 63), 0x80 | (code & 63)]
+            : [0xf0 | (code >> 18), 0x80 | ((code >> 12) & 63), 0x80 | ((code >> 6) & 63), 0x80 | (code & 63)];
+    for (const byte of bytes) {
+      out += "%" + hex[byte >> 4] + hex[byte & 15];
+    }
+  }
+  return out;
+}

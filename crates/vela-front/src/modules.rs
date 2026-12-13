@@ -1192,6 +1192,86 @@ pub(crate) fn has_free_names(
     free.found
 }
 
+/// What a module's dynamic imports and `import.meta` became (see [`dynamic_imports`]).
+#[derive(Default, Clone)]
+pub(crate) struct Dynamic {
+    /// Each `import(...)`, now a call to `%dyn:i`: its specifier when it is a string
+    /// literal, and where it is.
+    pub(crate) imports: Vec<(Option<String>, Span)>,
+    /// Where `import.meta` is used, now `%import_meta`.
+    pub(crate) meta: Option<Span>,
+    /// The string literals `import.meta.resolve` is called with.
+    pub(crate) resolves: Vec<String>,
+}
+
+/// Rewrites `import(x)` into `%dyn:i(x)` (the loader makes each what its specifier
+/// resolved to) and `import.meta` into `%import_meta`.
+pub(crate) fn dynamic_imports(body: &mut [ast::ModuleItem]) -> Dynamic {
+    use swc_ecma_visit::{VisitMut, VisitMutWith};
+    struct Rewrite(Dynamic);
+    impl VisitMut for Rewrite {
+        fn visit_mut_expr(&mut self, expr: &mut ast::Expr) {
+            expr.visit_mut_children_with(self);
+            match expr {
+                ast::Expr::Call(call) if matches!(call.callee, ast::Callee::Import(_)) => {
+                    let specifier = call.args.first().and_then(|first| literal(&first.expr));
+                    let name = format!("%dyn:{}", self.0.imports.len());
+                    self.0.imports.push((specifier, call.span));
+                    call.callee = ast::Callee::Expr(Box::new(ast::Expr::Ident(ast::Ident::new_no_ctxt(name.into(), DUMMY_SP))));
+                }
+                ast::Expr::Call(call) => {
+                    if let ast::Callee::Expr(callee) = &call.callee
+                        && let ast::Expr::Member(member) = &**callee
+                        && let ast::Expr::Ident(object) = &*member.obj
+                        && object.sym == "%import_meta"
+                        && let ast::MemberProp::Ident(prop) = &member.prop
+                        && prop.sym == "resolve"
+                        && let Some(specifier) = call.args.first().and_then(|first| literal(&first.expr))
+                    {
+                        self.0.resolves.push(specifier);
+                    }
+                }
+                ast::Expr::MetaProp(meta) if meta.kind == ast::MetaPropKind::ImportMeta => {
+                    self.0.meta.get_or_insert(meta.span);
+                    *expr = ast::Expr::Ident(ast::Ident::new_no_ctxt("%import_meta".into(), DUMMY_SP));
+                }
+                _ => {}
+            }
+        }
+    }
+    fn literal(expr: &ast::Expr) -> Option<String> {
+        match expr {
+            ast::Expr::Lit(ast::Lit::Str(text)) => text.value.as_str().map(str::to_owned),
+            ast::Expr::Tpl(template) if template.exprs.is_empty() => {
+                template.quasis.first().and_then(|quasi| quasi.cooked.as_ref()).and_then(|text| text.as_str().map(str::to_owned))
+            }
+            _ => None,
+        }
+    }
+    let mut rewrite = Rewrite(Dynamic::default());
+    for item in body {
+        item.visit_mut_with(&mut rewrite);
+    }
+    rewrite.0
+}
+
+/// `path` as a `file:` URL, encoded as Node's `pathToFileURL` encodes it.
+pub(crate) fn file_url(path: &str) -> String {
+    let mut url = String::from("file://");
+    if !path.starts_with('/') {
+        url.push('/');
+    }
+    for byte in path.bytes() {
+        let plain = byte.is_ascii_graphic() && !b"\"#%<>?[\\]^`{|}~".contains(&byte);
+        if plain {
+            url.push(byte as char);
+        } else {
+            url.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    url
+}
+
 #[cfg(test)]
 mod json_tests {
     use super::json_error;

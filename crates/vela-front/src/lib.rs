@@ -392,6 +392,11 @@ struct Unit {
     /// The host module it is the source of (see `LoaderConfig::host_sources`): an
     /// import of that name in it is the host's own module.
     host: Option<String>,
+    /// Its `import(...)` calls and `import.meta`, rewritten (see `modules::dynamic_imports`).
+    dynamic: modules::Dynamic,
+    /// Specifiers only `import(...)` asks for: loaded as `import` loads them, not
+    /// evaluated before this module, and a promise rejected when they are not there.
+    dynamic_only: HashSet<String>,
 }
 
 #[derive(Clone)]
@@ -933,7 +938,26 @@ impl Compiler {
         }
         let id = self.next_module.to_string();
         self.next_module += 1;
+        let dynamic = modules::dynamic_imports(&mut source.body);
+        if let Some(span) = dynamic.meta
+            && source.commonjs
+        {
+            return Err(source.error(Some(span), "SyntaxError: Cannot use 'import.meta' outside a module"));
+        }
+        if !dynamic.imports.is_empty() || dynamic.meta.is_some() {
+            source.wants_prelude = true;
+        }
         let mut unit = self.declare(source, id)?;
+        for (specifier, span) in &dynamic.imports {
+            if let Some(specifier) = specifier
+                && !unit.requests.iter().any(|(known, _)| known == specifier)
+            {
+                unit.requests.push((specifier.clone(), *span));
+                unit.lazy.insert(specifier.clone());
+                unit.dynamic_only.insert(specifier.clone());
+            }
+        }
+        unit.dynamic = dynamic;
         unit.base = base;
         unit.path = path.clone();
         unit.host = self.adding_host.take();
@@ -1007,7 +1031,7 @@ impl Compiler {
     fn package(&mut self, index: usize, specifier: &str, span: Span) -> Result<Dependency> {
         let unit = &self.units[index];
         let lazy = unit.lazy.contains(specifier);
-        let mode = if lazy { packages::Mode::Require } else { packages::Mode::Import };
+        let mode = if lazy && !unit.dynamic_only.contains(specifier) { packages::Mode::Require } else { packages::Mode::Import };
         let base = unit.base.clone().unwrap_or_default();
         let parent = unit.path.clone().unwrap_or_default();
         let conditions = packages::conditions(mode, self.target.require_module(), &self.loader.conditions);
@@ -1610,9 +1634,148 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         Ok(index)
     }
 
-    /// Makes module `index`'s initializer run once: `require` may call it before its
-    /// turn, and the program's entry calls it again.
-    fn guard_evaluation(&mut self, index: usize) {
+    /// Makes each `import(...)` of module `index` (`%dyn:i(...)`) what its specifier
+    /// resolved to: a module (run when first imported, once), or a rejected promise.
+    fn link_dynamic_imports(&mut self, index: usize) {
+        let imports = self.units[index].dynamic.imports.clone();
+        if imports.is_empty() {
+            return;
+        }
+        let parent_name = self.units[index].path.as_ref().map_or_else(|| self.units[index].source.name.clone(), |path| path.display().to_string());
+        let failed = |code: &str, message: String, type_error: bool| {
+            format!("(specifier) => $$vela_dynamic_import_failed({}, {}, {type_error})", modules::quote(code), modules::quote(&message))
+        };
+        let mut callees = Vec::with_capacity(imports.len());
+        for (at, (specifier, _)) in imports.iter().enumerate() {
+            let Some(specifier) = specifier else {
+                callees.push("(specifier) => $$vela_dynamic_import_unknown(specifier)".to_string());
+                continue;
+            };
+            let text = match self.units[index].resolved.get(specifier) {
+                Some(Dependency::Module(dependency)) if self.units[*dependency].commonjs.is_none() && self.graph_awaits(*dependency) => failed(
+                    "ERR_VELA_UNSUPPORTED",
+                    format!("import('{specifier}'): Vela cannot yet import() a module that awaits at its top level (or imports one that does)"),
+                    false,
+                ),
+                Some(Dependency::Module(dependency)) => {
+                    let dependency = *dependency;
+                    let init = format!("{}:@init", self.units[dependency].id);
+                    self.bind(index, format!("%dimp_{at}"), Binds::Namespace(dependency));
+                    self.bind(index, format!("%dimp_init_{at}"), Binds::Function(init));
+                    self.required_modules.insert(dependency);
+                    format!("(specifier) => $$vela_dynamic_import(() => {{ $$vela_dimp_init_{at}(); return $$vela_dimp_{at}; }})")
+                }
+                Some(Dependency::Failed { code, message, type_error }) => failed(code, message.clone(), *type_error),
+                Some(Dependency::Host(module)) => failed(
+                    "ERR_VELA_UNSUPPORTED",
+                    format!("import('{module}'): Vela cannot yet import() a host module; import it with `import {{ ... }} from`"),
+                    false,
+                ),
+                Some(Dependency::Types(path)) => failed(
+                    "ERR_MODULE_NOT_FOUND",
+                    format!("'{specifier}' has only type declarations ({}): nothing to import at run time", path.display()),
+                    false,
+                ),
+                Some(Dependency::Missing) | None => {
+                    let relative = specifier.starts_with("./") || specifier.starts_with("../") || specifier.starts_with('/');
+                    let message = match &self.units[index].base {
+                        Some(base) if relative => {
+                            format!("Cannot find module '{}' imported from {parent_name}", base.join(specifier).display())
+                        }
+                        _ => format!("Cannot find package '{specifier}' imported from {parent_name}"),
+                    };
+                    failed("ERR_MODULE_NOT_FOUND", message, false)
+                }
+            };
+            callees.push(text);
+        }
+        let mut expressions: Vec<Box<ast::Expr>> = callees
+            .iter()
+            .map(|text| match modules::synthesize(&format!("({text});")).pop() {
+                Some(ast::Stmt::Expr(statement)) => statement.expr,
+                _ => unreachable!("an expression statement"),
+            })
+            .collect();
+        use swc_ecma_visit::{VisitMut, VisitMutWith};
+        struct Replace<'a>(&'a mut [Box<ast::Expr>]);
+        impl VisitMut for Replace<'_> {
+            fn visit_mut_callee(&mut self, callee: &mut ast::Callee) {
+                callee.visit_mut_children_with(self);
+                if let ast::Callee::Expr(expr) = callee
+                    && let ast::Expr::Ident(name) = &**expr
+                    && let Some(at) = name.sym.strip_prefix("%dyn:").and_then(|at| at.parse::<usize>().ok())
+                {
+                    *expr = self.0[at].clone();
+                }
+            }
+        }
+        let mut replace = Replace(&mut expressions);
+        for item in &mut self.units[index].source.body {
+            item.visit_mut_with(&mut replace);
+        }
+    }
+
+    /// Module `index`'s `import.meta` (`%import_meta`), made when it starts to run.
+    fn link_import_meta(&mut self, index: usize, entry: usize) {
+        if self.units[index].dynamic.meta.is_none() {
+            return;
+        }
+        let has = self.target.import_meta();
+        let unit = &self.units[index];
+        let filename = unit.path.as_ref().map_or_else(|| unit.source.name.clone(), |path| path.display().to_string());
+        let dirname = unit.path.as_ref().and_then(|path| path.parent()).map_or_else(|| ".".to_string(), |dir| dir.display().to_string());
+        let url = modules::file_url(&filename);
+        // What the bare names `import.meta.resolve` is called with resolve to.
+        let mut resolved = Vec::new();
+        if let Some(base) = unit.base.clone() {
+            let conditions = packages::conditions(packages::Mode::Import, self.target.require_module(), &self.loader.conditions);
+            for specifier in &unit.dynamic.resolves {
+                let bare = !(specifier.starts_with('.') || specifier.starts_with('/') || specifier.contains(':'));
+                if !bare {
+                    continue;
+                }
+                let found = if packages::is_builtin(specifier) {
+                    Some(format!("node:{specifier}"))
+                } else {
+                    match packages::resolve(specifier, &base, packages::Mode::Import, &conditions, self.loader.preserve_symlinks) {
+                        Ok(Some(path)) => Some(modules::file_url(&path.display().to_string())),
+                        _ => None,
+                    }
+                };
+                if let Some(found) = found {
+                    resolved.push(format!("{}: {}", modules::quote(specifier), modules::quote(&found)));
+                }
+            }
+        }
+        let flags = u8::from(has.resolve) | (u8::from(has.paths) << 1) | (u8::from(has.main) << 2);
+        let text = format!(
+            "$$vela_import_meta = $$vela_make_import_meta({}, {}, {}, {}, {{ {} }}, {flags});",
+            modules::quote(&url),
+            modules::quote(&filename),
+            modules::quote(&dirname),
+            index == entry,
+            resolved.join(", ")
+        );
+        let slot = self.next_global;
+        self.next_global += 1;
+        self.var_slots.push(slot);
+        let unit = &mut self.units[index];
+        unit.globals.insert("%import_meta".into(), Global { slot, mutable: true });
+        for (at, statement) in modules::synthesize(&text).into_iter().enumerate() {
+            unit.source.body.insert(at, ast::ModuleItem::Stmt(statement));
+        }
+    }
+
+    /// Makes module `index`'s initializer run once, after those of `dependencies` (its
+    /// imports): `require` or `import()` may call it before its turn, and the program's
+    /// entry calls it again.
+    fn guard_evaluation(&mut self, index: usize, dependencies: &[usize]) {
+        let mut text = String::from("if ($$vela_evaluated) { return; } $$vela_evaluated = true;");
+        for (at, &dependency) in dependencies.iter().enumerate() {
+            let init = format!("{}:@init", self.units[dependency].id);
+            self.bind(index, format!("%dep_init_{at}"), Binds::Function(init));
+            text.push_str(&format!(" $$vela_dep_init_{at}();"));
+        }
         let slot = self.next_global;
         self.next_global += 1;
         self.var_slots.push(slot);
@@ -1624,7 +1787,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 mutable: true,
             },
         );
-        let guard = modules::synthesize("if ($$vela_evaluated) { return; } $$vela_evaluated = true;");
+        let guard = modules::synthesize(&text);
         for (at, statement) in guard.into_iter().enumerate() {
             unit.source.body.insert(at, ast::ModuleItem::Stmt(statement));
         }
@@ -1639,6 +1802,10 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         self.link_reexports();
         for index in 0..self.units.len() {
             self.build_commonjs(index);
+        }
+        for index in 0..self.units.len() {
+            self.link_dynamic_imports(index);
+            self.link_import_meta(index, entry);
         }
         for index in 0..self.units.len() {
             let imports: Vec<(String, Import)> = self.units[index]
@@ -1666,8 +1833,27 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 self.build_namespace(index)?;
             }
         }
-        for index in std::mem::take(&mut self.required_modules) {
-            self.guard_evaluation(index);
+        // A module `require` or `import()` runs on demand runs its own imports first,
+        // and so on down: each of them runs once, whoever asks first.
+        let mut pending: Vec<usize> = std::mem::take(&mut self.required_modules).into_iter().collect();
+        pending.sort_unstable();
+        let mut guarded = HashSet::new();
+        while let Some(index) = pending.pop() {
+            if !guarded.insert(index) {
+                continue;
+            }
+            let unit = &self.units[index];
+            let dependencies: Vec<usize> = unit
+                .requests
+                .iter()
+                .filter(|(specifier, _)| !unit.lazy.contains(specifier))
+                .filter_map(|(specifier, _)| match unit.resolved.get(specifier) {
+                    Some(Dependency::Module(dependency)) => Some(*dependency),
+                    _ => None,
+                })
+                .collect();
+            self.guard_evaluation(index, &dependencies);
+            pending.extend(dependencies);
         }
         let units = std::mem::take(&mut self.units);
         let mut inits = Vec::with_capacity(units.len());
@@ -1924,6 +2110,10 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 ("%global_get", "globalGet"),
                 ("%global_typeof", "globalTypeof"),
                 ("%global_set", "globalSet"),
+                ("%dynamic_import", "dynamicImport"),
+                ("%dynamic_import_failed", "dynamicImportFailed"),
+                ("%dynamic_import_unknown", "dynamicImportUnknown"),
+                ("%make_import_meta", "makeImportMeta"),
             ] {
                 if let Some(global) = prelude.get(name) {
                     globals.insert(alias.into(), *global);

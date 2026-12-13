@@ -130,3 +130,22 @@ fn flags_outside_what_vela_follows_are_errors() {
     assert!(target.node("18.0").is_ok());
     assert!(target.typescript("4.0").is_ok());
 }
+
+#[test]
+fn import_meta_has_the_target_nodes_properties() {
+    for (node, expected) in [
+        ("18.0", "url"),
+        ("18", "resolve,url"),
+        ("20.5", "url"),
+        ("20.6", "resolve,url"),
+        ("20", "dirname,filename,resolve,url"),
+        ("21.1", "resolve,url"),
+        ("22.17", "dirname,filename,resolve,url"),
+        ("22", "dirname,filename,main,resolve,url"),
+        ("24.1", "dirname,filename,resolve,url"),
+        ("24", "dirname,filename,main,resolve,url"),
+    ] {
+        let (value, _) = run("meta.mjs", Some(node), None);
+        assert_eq!(value, Ok(Value::from(expected)), "Node {node}");
+    }
+}
