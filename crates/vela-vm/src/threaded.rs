@@ -1207,7 +1207,12 @@ handler! {
             }
         }
         match cx.vm.heap.new_object_proto(r!(proto)) {
-            Ok(object) => w!(dst, object),
+            Ok(object) => {
+                w!(dst, object);
+                if callee != crate::load::NO_CALLEE {
+                    cx.vm.heap.constructing = Some((object, r!(callee)));
+                }
+            }
             Err(error) => fail!(error),
         }
         safepoint!();
@@ -1996,6 +2001,9 @@ handlers! {
             slow!(op_new_object_proto_slow)
         };
         w!(dst, object);
+        if callee != crate::load::NO_CALLEE {
+            cx.vm.heap.constructing = Some((object, r!(callee)));
+        }
         if cx.vm.heap.due() {
             slow!(op_collect_slow)
         }
@@ -2004,8 +2012,9 @@ handlers! {
 
     ConstructResult { dst, value, obj } => fn op_construct_result(code, pc, cx) {
         check!(dst, value, obj);
+        cx.vm.heap.constructing = None;
         let result = match r!(value).unpack() {
-            V::Object(_) | V::Array(_) => r!(value),
+            V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_) => r!(value),
             _ => r!(obj),
         };
         w!(dst, result);

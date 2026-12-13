@@ -90,6 +90,11 @@ pub fn parse(source: &str) -> Result<Module, ParseError> {
             if is_async {
                 parts.next();
             }
+            let mut source = None;
+            if parts.as_slice().first().is_some_and(|part| *part == "source") {
+                parts.next();
+                source = Some(crate::SourceText::new(&self::name(required(&mut parts)?)?));
+            }
             let mut names = Vec::new();
             if parts.as_slice().first().is_some_and(|part| *part == "names") {
                 parts.next();
@@ -112,6 +117,7 @@ pub fn parse(source: &str) -> Result<Module, ParseError> {
                 fresh,
                 generator,
                 is_async,
+                source,
                 blocks: vec![],
                 type_slots: vec![],
             };
@@ -812,6 +818,9 @@ pub fn print(module: &Module) -> String {
         }
         if function.is_async {
             out.push_str(" async");
+        }
+        if let Some(source) = &function.source {
+            write!(out, " source {}", quote(source.get().encode_utf16())).unwrap();
         }
         if function.names.iter().any(|name| !name.is_empty()) {
             out.push_str(" names");

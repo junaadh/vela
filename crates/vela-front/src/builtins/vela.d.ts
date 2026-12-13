@@ -59,6 +59,8 @@ declare function __vela_native(name: "trimStart", text: unknown): string;
 declare function __vela_native(name: "isArray", value: unknown): value is unknown[];
 declare function __vela_native(name: "holey", value: unknown): boolean;
 declare function __vela_native(name: "customProto", value: unknown): boolean;
+declare function __vela_native(name: "armNewTarget", object: unknown, target: unknown): void;
+declare function __vela_native(name: "functionSource", value: unknown): string | null | undefined;
 // The VM's own array method `name` on `array` (`push`, `pop`, `slice`, `indexOf`, `includes`).
 declare function __vela_native(name: "arrayBuiltin", array: unknown, method: string, args: unknown[]): any;
 declare function __vela_native(name: "keys", value: unknown): string[];

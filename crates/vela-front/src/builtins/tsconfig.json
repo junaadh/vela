@@ -32,6 +32,7 @@
     "regexp.ts",
     "date.ts",
     "json.ts",
+    "reflect.ts",
     "timers.ts",
     "global.ts",
     "versions.ts",

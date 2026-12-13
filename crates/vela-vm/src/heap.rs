@@ -15,7 +15,7 @@ use crate::RunError;
 use crate::shape::{self, NO_PROTO, ROOT, Shapes};
 use crate::value::{
     INCLUDES, INDEX_OF, JOIN, LENGTH, OBJECT_STRING, POP, PROTOTYPE, PUSH, Pool, S, SLICE, V, Val,
-    coercion, strict_eq, to_number, units,
+    strict_eq, to_number, units,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -333,6 +333,8 @@ pub(crate) struct FnMeta {
     pub generator: bool,
     /// An async function.
     pub is_async: bool,
+    /// Its source text (`None`: built in, shown as `[native code]`).
+    pub source: Option<vela_ir::SourceText>,
 }
 
 /// What a built-in class does when called without `new`. Every other class throws.
@@ -551,6 +553,9 @@ pub(crate) struct Heap {
     zone: Option<jiff::tz::TimeZone>,
     /// What the prelude registered (see [`ARRAY_PROTO`]); `undefined` before. Roots.
     pub(crate) intrinsics: [Val; INTRINSICS],
+    /// The object `new` made last and the constructor it calls, until the construction
+    /// ends: what `new.target` is in a function whose `this` is that object. Roots.
+    pub(crate) constructing: Option<(Val, Val)>,
     /// `Math.random`'s state.
     rng: u64,
     /// The getter or setter call the last access needs (see `ACCESSOR_CALL`).
@@ -835,8 +840,14 @@ impl Heap {
 
     #[inline(never)]
     fn concat_slow(&mut self, pool: Pool<'_>, a: Val, b: Val) -> Result<Val, RunError> {
+        // Without the prelude's conversion: a function is its source text.
         if a.is_function() || b.is_function() {
-            return Err(coercion());
+            let part = |heap: &mut Self, value: Val| {
+                if value.is_function() { Ok(heap.function_text(pool, value)) } else { heap.to_units(pool, value) }
+            };
+            let mut text = part(self, a)?;
+            text.extend(part(self, b)?);
+            return self.alloc_str(&text);
         }
         if matches!(a.unpack(), V::Symbol(_)) || matches!(b.unpack(), V::Symbol(_)) {
             return Err(RunError::InvalidOperation(SYMBOL_TO_STRING));
@@ -893,6 +904,7 @@ impl Heap {
         work.extend((0..self.globals).map(Val::cell));
         work.extend(self.shapes.protos().map(Val::object));
         work.extend(self.intrinsics);
+        work.extend(self.constructing.iter().flat_map(|&(object, callee)| [object, callee]));
         work.extend(self.symbols.iter().map(|&(description, _)| description));
         work.extend(self.fn_objects.iter().filter(|&&index| index != NO_OBJECT).map(|&index| Val::object(index)));
         // A running generator's object may be reachable only from the stack it swapped out.
@@ -1306,10 +1318,7 @@ impl Heap {
             V::Object(_) => name.extend_from_slice(pool.get(OBJECT_STRING)),
             V::Array(index) => name.extend(self.joined(pool, index)?),
             V::BigInt(_) => name.extend(self.bigint_units(key, 10).unwrap_or_default()),
-            V::Fn(_) | V::Closure(_) => {
-                self.key = name;
-                return Err(coercion());
-            }
+            V::Fn(_) | V::Closure(_) => name.extend(self.function_text(pool, key)),
             V::Symbol(id) => {
                 self.key = name;
                 return self
@@ -1439,6 +1448,51 @@ impl Heap {
         }
         let props = self.object(rec.props)?;
         Ok((self.inherited(props.shape, atom, receiver)?.0, None))
+    }
+
+    /// `new.target` in a function called with `this`: the constructor, when `new` made
+    /// `this` (and has not finished); else `undefined`.
+    pub(crate) fn new_target(&self, this: Val) -> Val {
+        match self.constructing {
+            Some((object, callee)) if object == this => callee,
+            _ => Val::UNDEFINED,
+        }
+    }
+
+    /// `Function.prototype.toString` of `target`: its source text, `Some(None)` for a
+    /// built-in (the prelude shows `[native code]`), `None` for a non-function.
+    pub(crate) fn function_source(&self, pool: Pool<'_>, target: Val) -> Option<Option<Vec<u16>>> {
+        let target = match target.unpack() {
+            // A class: its constructor's, which is the class's text.
+            V::Object(_) => self.constructor(target)?,
+            _ => target,
+        };
+        let func = match target.unpack() {
+            V::Fn(func) => func,
+            V::Closure(index) => self.closure(index)?.func,
+            _ => return None,
+        };
+        let meta = pool.fns.get(func as usize)?;
+        Some(meta.source.as_ref().map(|source| source.get().encode_utf16().collect()))
+    }
+
+    /// A function as a string (its `toString`): its source text, or V8's text for a
+    /// built-in.
+    pub(crate) fn function_text(&self, pool: Pool<'_>, target: Val) -> Vec<u16> {
+        match self.function_source(pool, target) {
+            Some(Some(text)) => text,
+            _ => {
+                let name = match target.unpack() {
+                    V::Fn(func) => Some(func),
+                    V::Closure(index) => self.closure(index).map(|rec| rec.func),
+                    _ => None,
+                }
+                .and_then(|func| pool.fns.get(func as usize))
+                .map(|meta| String::from_utf16_lossy(&meta.name))
+                .unwrap_or_default();
+                format!("function {name}() {{ [native code] }}").encode_utf16().collect()
+            }
+        }
     }
 
     /// Whether `target` is an array with a prototype other than `Array.prototype`.
@@ -1768,7 +1822,8 @@ impl Heap {
     /// with a primitive other than `null` and `undefined`.
     #[inline]
     pub(crate) fn object_operator(&self, a: Val, b: Val, equality: bool) -> Option<Val> {
-        let object = |v: Val| matches!(v.unpack(), V::Object(_));
+        // Functions convert as objects do (`f + ""` is their source text).
+        let object = |v: Val| matches!(v.unpack(), V::Object(_) | V::Fn(_) | V::Closure(_));
         let applies = if equality {
             let primitive = |v: Val| {
                 matches!(v.unpack(), V::Num(_) | V::Str(_) | V::Bool(_) | V::Symbol(_))
@@ -2301,7 +2356,7 @@ impl Heap {
             V::Object(_) => out.extend_from_slice(pool.get(OBJECT_STRING)),
             V::Array(index) => self.join_into(pool, index, &[u16::from(b',')], out, seen)?,
             V::BigInt(_) => out.extend(self.bigint_units(value, 10).unwrap_or_default()),
-            V::Fn(_) | V::Closure(_) => return Err(coercion()),
+            V::Fn(_) | V::Closure(_) => out.extend(self.function_text(pool, value)),
             V::Symbol(_) => return Err(RunError::InvalidOperation(SYMBOL_TO_STRING)),
             V::Uninit | V::Cell(_) => {
                 return Err(RunError::InvalidOperation("internal slot used as a value"));
@@ -2379,7 +2434,7 @@ impl Heap {
                         && self
                             .elements(index)
                             .iter()
-                            .any(|value| matches!(value.unpack(), V::Object(_))) =>
+                            .any(|value| matches!(value.unpack(), V::Object(_) | V::Fn(_) | V::Closure(_))) =>
                     {
                         return Ok(None);
                     }

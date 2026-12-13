@@ -137,3 +137,23 @@ fn class_private_names_static_elements_and_computed_fields() {
 fn classes_extend_functions_built_ins_and_null() {
     agree("class_extends.mjs", "hi3 true | b | 2 true true true | 2 1 true | TypeError Class extends value 3 is not a constructor or null | TypeError Class extends value does not have valid prototype property 3 | true 12 2 true false 3 [1,2,3] true 0,1,2 | false true | 20 1 | null object true");
 }
+
+#[test]
+fn functions_convert_to_their_source_text() {
+    agree("function_source.mjs", "function f(a, b) { return a + b; } | (x) => x * 2 | m(a) { return a; } | async am() {} | *gen() {} | get g() { return 1; } | [\"c\" + 1]() {} | class K { constructor(x) { this.x = x; } static s() { return 1; } get v() { return 2; } #p() {} } | s() { return 1; } | get v() { return 2; } | function max() { [native code] } | function () { [native code] } | function push() { [native code] } | string | true | true | TypeError | Function.prototype.toString requires that 'this' be a Function");
+}
+
+#[test]
+fn tagged_templates_and_string_raw() {
+    agree("tagged_templates.mjs", "{\"s\":[\"a\",\"b\",\"c\"],\"raw\":[\"a\",\"b\",\"c\"],\"v\":[1,\"x\"],\"frozen\":true,\"arr\":true} | {\"s\":[\"\\nA\"],\"raw\":[\"\\\\n\\\\u{41}\"],\"v\":[],\"frozen\":true,\"arr\":true} | C:\\path\\${1+1}\\n | x1y2z | {\"s\":[null],\"raw\":[\"bad \\\\unicode\"],\"v\":[],\"frozen\":true,\"arr\":true} | true | false | o-5 | in! | <p>HI THERE</p> | 0 | false");
+}
+
+#[test]
+fn new_target_through_super_and_arrows() {
+    agree("new_target.mjs", "true | function | false | undefined | true | true | A | B | C | C:C | abstract | true | false | true | true | true | function | true | true | function | true | true | function | D");
+}
+
+#[test]
+fn reflect_operations() {
+    agree("reflect.mjs", "a,g,s,hidden,Symbol(k) | true | 10 | 70 | true | 5 | false | true | 9 | false | false | true | false | false | true | true | false | false | 5 | t | 4 | Q | true | 3 | 0 | TypeError | Reflect.get called on non-object | TypeError | [object Reflect] | [object Reflect] | object");
+}

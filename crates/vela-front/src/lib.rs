@@ -352,6 +352,19 @@ impl Source {
         Ok(source)
     }
 
+    /// The text `span` covers, as a function's source text; `None` for generated code.
+    fn text_of(&self, span: Span) -> Option<SourceText> {
+        if span.is_dummy() || span.lo < self.start || span.hi < span.lo {
+            return None;
+        }
+        let (start, end) = (span.lo.0 - self.start.0, span.hi.0 - self.start.0);
+        (end as usize <= self.text.len()).then(|| SourceText {
+            text: self.text.clone(),
+            start,
+            end,
+        })
+    }
+
     /// Where `span` starts, and how much of its first line it covers.
     fn locate(&self, span: Span) -> Option<Loc> {
         if span.is_dummy() || span.lo < self.start {
@@ -893,6 +906,7 @@ const PRELUDE_SOURCE: &str = concat!(
     include_str!("builtins/regexp.ts"),
     include_str!("builtins/date.ts"),
     include_str!("builtins/json.ts"),
+    include_str!("builtins/reflect.ts"),
     include_str!("builtins/timers.ts"),
     include_str!("builtins/global.ts"),
     include_str!("builtins/versions.ts"),
@@ -2380,6 +2394,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 ("%make_import_meta", "makeImportMeta"),
                 ("%name_by_key", "nameByKeyGlobal"),
                 ("%to_property_key", "toPropertyKeyGlobal"),
+                ("%template_object", "templateObjectGlobal"),
             ] {
                 if let Some(global) = prelude.get(name) {
                     globals.insert(alias.into(), *global);
@@ -2466,6 +2481,8 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             fresh: false,
             generator: function.is_generator,
             is_async: function.is_async,
+            source: Some(function.span),
+            new_target: uses_new_target(&body.stmts),
         };
         // A CommonJS module's code, as Node's traces call it.
         let display = if declaration.ident.sym == "%cjs_body" {
@@ -2609,6 +2626,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             fresh: false,
             generator: false,
             is_async: false,
+            source: None,
             blocks: vec![Block {
                 id: BlockId(0),
                 params: vec![],
@@ -2634,6 +2652,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 fresh: false,
                 generator: false,
                 is_async: false,
+                source: None,
                 blocks: vec![Block {
                     id: BlockId(0),
                     params: vec![],
@@ -2665,6 +2684,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 fresh: false,
                 generator: false,
                 is_async: false,
+                source: None,
                 blocks: vec![Block {
                     id: BlockId(0),
                     params: vec![(callee, Type::Value), (this, Type::Value), (args, Type::Value)],
@@ -2696,6 +2716,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 fresh: false,
                 generator: false,
                 is_async: false,
+                source: None,
                 blocks: vec![Block {
                     id: BlockId(0),
                     params: vec![(phase, Type::Value), (first, Type::Value)],
@@ -2738,6 +2759,47 @@ enum Key {
     Name(Vec<u16>),
     /// Computed or numeric: the VM converts the value.
     Value(Reg),
+}
+
+/// Whether a function body reads `new.target`, directly or in an arrow (a nested
+/// function or class has its own).
+fn uses_new_target(statements: &[ast::Stmt]) -> bool {
+    use swc_ecma_visit::{Visit, VisitWith};
+    struct Finder(bool);
+    impl Visit for Finder {
+        fn visit_meta_prop_expr(&mut self, meta: &ast::MetaPropExpr) {
+            self.0 |= meta.kind == ast::MetaPropKind::NewTarget;
+        }
+        fn visit_function(&mut self, _: &ast::Function) {}
+        fn visit_class(&mut self, _: &ast::Class) {}
+    }
+    let mut finder = Finder(false);
+    statements.visit_with(&mut finder);
+    finder.0
+}
+
+/// Whether a body calls or constructs anything besides `super(...)` (its arguments
+/// count): a conservative test.
+fn calls_anything(statements: &[ast::Stmt]) -> bool {
+    use swc_ecma_visit::{Visit, VisitWith};
+    struct Finder(bool);
+    impl Visit for Finder {
+        fn visit_call_expr(&mut self, call: &ast::CallExpr) {
+            self.0 |= !matches!(call.callee, ast::Callee::Super(_));
+            call.visit_children_with(self);
+        }
+        fn visit_new_expr(&mut self, _: &ast::NewExpr) {
+            self.0 = true;
+        }
+        fn visit_tagged_tpl(&mut self, _: &ast::TaggedTpl) {
+            self.0 = true;
+        }
+        fn visit_function(&mut self, _: &ast::Function) {}
+        fn visit_arrow_expr(&mut self, _: &ast::ArrowExpr) {}
+    }
+    let mut finder = Finder(false);
+    statements.visit_with(&mut finder);
+    finder.0
 }
 
 /// Whether a function body uses its own `this` (or `super`), directly or through
@@ -2968,6 +3030,10 @@ struct Builder<'a> {
     js_name_next: Option<String>,
     /// A derived class's constructor: `super()` may replace `this`, which it returns.
     derived_ctor: bool,
+    /// The next closure's source text (see `Meta::source`).
+    source_next: Option<Span>,
+    /// The next closure reads `new.target` (see `Meta::new_target`).
+    new_target_next: bool,
     context: &'a Context<'a>,
     mode: Mode,
     blocks: Vec<Block>,
@@ -3089,6 +3155,10 @@ struct Meta {
     /// An async function: its body runs inside a `try` that rejects its promise, and
     /// `await` suspends it (see `start_async`).
     is_async: bool,
+    /// Where its source text is, for `Function.prototype.toString`.
+    source: Option<Span>,
+    /// Its body reads `new.target` (outside nested non-arrow functions).
+    new_target: bool,
 }
 
 /// A function's `name` property from the name traces show: `Point.norm` is `norm`,
@@ -3247,6 +3317,8 @@ impl<'a> Builder<'a> {
             name_hint: None,
             js_name_next: None,
             derived_ctor: false,
+            source_next: None,
+            new_target_next: false,
             context,
             mode,
             blocks: vec![],
@@ -3423,6 +3495,11 @@ impl<'a> Builder<'a> {
             fresh: self.meta.fresh,
             generator: self.meta.generator,
             is_async: self.meta.is_async,
+            source: self
+                .meta
+                .source
+                .filter(|_| !self.context.prelude)
+                .and_then(|span| self.context.source.text_of(span)),
             blocks: fast,
             type_slots,
         });
@@ -3973,6 +4050,8 @@ impl<'a> Builder<'a> {
         self.generator_next = function.is_generator;
         self.async_next = function.is_async;
         self.length_hint(function.span);
+        self.source_next.get_or_insert(function.span);
+        self.new_target_next = uses_new_target(&body.stmts);
         self.closure(&params, mentions, binds_this, &|child| {
             child.statements(&body.stmts)
         })
@@ -3999,6 +4078,8 @@ impl<'a> Builder<'a> {
         let generator = std::mem::take(&mut self.generator_next);
         let is_async = std::mem::take(&mut self.async_next);
         let length = self.length_next.take();
+        let source = self.source_next.take();
+        let new_target = std::mem::take(&mut self.new_target_next);
         let mut inherited = Vec::new();
         let mut captures = Vec::new();
         // Innermost first: where a name is shadowed, the closure sees the inner binding.
@@ -4029,6 +4110,8 @@ impl<'a> Builder<'a> {
                 fresh: true,
                 generator,
                 is_async,
+                source,
+                new_target,
             };
             let functions = compile_function(
                 name.clone(),
@@ -5351,6 +5434,53 @@ impl<'a> Builder<'a> {
         result
     }
 
+    /// `tag``a${x}b``: `tag(strings, x)`, `strings` the site's template object (see
+    /// the prelude's `templateObject`); a member tag (`o.f````) is called on `o`.
+    fn tagged_template(&mut self, tagged: &ast::TaggedTpl) -> Result<ExprValue> {
+        let (callee, this) = match &*tagged.tag {
+            ast::Expr::Member(member) if !matches!(member.prop, ast::MemberProp::PrivateName(_)) => {
+                let object = self.expr(&member.obj)?.reg;
+                let place = self.place_on(object, &member.prop)?;
+                (self.load(&place)?.reg, object)
+            }
+            ast::Expr::Member(member) => {
+                let object = self.expr(&member.obj)?.reg;
+                let ast::MemberProp::PrivateName(name) = &member.prop else {
+                    unreachable!("matched above")
+                };
+                let key = self.private_key(name)?;
+                let place = Place::Private(object, key);
+                (self.load(&place)?.reg, object)
+            }
+            ast::Expr::SuperProp(member) => {
+                let method = self.super_get(member)?;
+                (method, self.this_value())
+            }
+            tag => {
+                let callee = self.expr(tag)?.reg;
+                (callee, self.value(Op::Undefined, Type::Value).reg)
+            }
+        };
+        let site = format!("{}:{}", self.context.source.name, tagged.span.lo.0);
+        let mut args = vec![self.value(Op::ConstString(units(&site)), Type::String).reg];
+        for element in &tagged.tpl.quasis {
+            let cooked = match &element.cooked {
+                Some(cooked) => self.value(Op::ConstString(cooked.to_ill_formed_utf16().collect()), Type::String).reg,
+                None => self.value(Op::Undefined, Type::Value).reg,
+            };
+            args.push(cooked);
+            let raw = self.value(Op::ConstString(units(&element.raw)), Type::String).reg;
+            args.push(raw);
+        }
+        let helper = self.read_hidden("%template_object");
+        let strings = self.value(Op::CallValue { callee: helper, args }, Type::Value).reg;
+        let mut values = vec![strings];
+        for expression in &tagged.tpl.exprs {
+            values.push(self.expr(expression)?.reg);
+        }
+        Ok(self.value(Op::CallThis { callee, this, args: values }, Type::Value))
+    }
+
     /// An untagged template literal: the strings and the values converted to strings,
     /// concatenated left to right.
     fn template(&mut self, template: &ast::Tpl) -> Result<ExprValue> {
@@ -6137,12 +6267,24 @@ impl<'a> Builder<'a> {
     }
 
     fn bind_this(&mut self, binds: bool) {
-        if !binds {
+        if !binds && !self.meta.new_target {
             return;
         }
         let value = self.emit(Op::This);
-        let slot = self.hidden_binding("this");
-        self.emit(Op::LocalInit(slot, value));
+        if binds {
+            let slot = self.hidden_binding("this");
+            self.emit(Op::LocalInit(slot, value));
+        }
+        // `new.target`, read first: the constructor `new` called, when it made `this`
+        // (also through `super()`, which passes the same object); else `undefined`.
+        if self.meta.new_target {
+            let target = self.emit(Op::Native {
+                name: "newTarget".into(),
+                args: vec![value],
+            });
+            let slot = self.hidden_binding("%new_target");
+            self.emit(Op::LocalInit(slot, target));
+        }
     }
 
     /// A binding user code cannot name (`this`, `%parent`), in the innermost scope. It may
@@ -6215,7 +6357,7 @@ impl<'a> Builder<'a> {
     fn super_call(&mut self, call: &ast::CallExpr) -> Result<ExprValue> {
         let parent = self.parent_class(call)?;
         let this = self.this_value();
-        let result = self.call_with_this(parent, this, &call.args)?.reg;
+        let result = self.call_with_this_armed(parent, this, &call.args, true)?.reg;
         let this = self.adopt_super_result(this, result);
         self.after_super()?;
         Ok(ExprValue {
@@ -6447,6 +6589,7 @@ impl<'a> Builder<'a> {
         inits.extend(fields);
         let fields = inits;
         self.name_hint = Some(format!("new {class_name}"));
+        self.source_next = Some(class.span);
         let ctor = self.class_constructor(constructor, &fields, derived)?;
         let class_value = self.value(Op::MakeClass(ctor.reg), Type::Value);
         let cls = class_value.reg;
@@ -6498,6 +6641,7 @@ impl<'a> Builder<'a> {
                             ast::MethodKind::Setter => format!("set {name}"),
                         });
                     }
+                    self.method_source(method.key.span(), function.span.hi);
                     let closure = if method.is_static {
                         self.in_static(|this| this.method(function))?
                     } else {
@@ -6526,6 +6670,7 @@ impl<'a> Builder<'a> {
                     };
                     self.name_hint = Some(format!("{class_name}.#{name}"));
                     self.js_name_next = Some(shown);
+                    self.method_source(method.key.span, method.function.span.hi);
                     let closure = if method.is_static {
                         self.in_static(|this| this.method(&method.function))?
                     } else {
@@ -6704,7 +6849,42 @@ impl<'a> Builder<'a> {
         let params: Vec<_> = function.params.iter().map(|parameter| &parameter.pat).collect();
         let mentions = Mentions::of(|names| names.function(function));
         self.length_hint(function.span);
+        self.source_next.get_or_insert(function.span);
+        self.new_target_next = uses_new_target(&body.stmts);
         self.closure(&params, mentions, true, &|child| child.statements(&body.stmts))
+    }
+
+    /// The next closure's source text: a method's, from its key (with `async`, `*`,
+    /// `get` or `set` before it, as V8 shows it; not `static`) to `hi`.
+    fn method_source(&mut self, key: Span, hi: BytePos) {
+        let source = &self.context.source;
+        if key.is_dummy() || key.lo < source.start {
+            return;
+        }
+        let text = source.text.as_bytes();
+        let mut lo = (key.lo.0 - source.start.0) as usize;
+        let skip_space = |at: usize| {
+            let mut at = at;
+            while at > 0 && text[at - 1].is_ascii_whitespace() {
+                at -= 1;
+            }
+            at
+        };
+        let at = skip_space(lo);
+        if at > 0 && text[at - 1] == b'*' {
+            lo = at - 1;
+        }
+        let at = skip_space(lo);
+        for word in [&b"async"[..], b"get", b"set"] {
+            if at >= word.len()
+                && &text[at - word.len()..at] == word
+                && (at == word.len() || !(text[at - word.len() - 1].is_ascii_alphanumeric() || text[at - word.len() - 1] == b'_' || text[at - word.len() - 1] == b'$'))
+            {
+                lo = at - word.len();
+                break;
+            }
+        }
+        self.source_next = Some(Span::new(BytePos(lo as u32 + source.start.0), hi));
     }
 
     /// The next closure's `length`, when desugaring rewrote the parameters of the
@@ -6787,6 +6967,9 @@ impl<'a> Builder<'a> {
             })
         });
         let assigned = !derived && assigned_first(fields, &body.stmts);
+        // A derived constructor that may construct something before `super()` passes its
+        // `new.target` on to the parent itself (see `super_call`).
+        self.new_target_next = uses_new_target(&body.stmts) || (derived && calls_anything(&body.stmts));
         self.closure(&params, mentions, true, &|child| {
             child.class_fields = fields.to_vec();
             child.derived_ctor = derived;
@@ -6804,6 +6987,30 @@ impl<'a> Builder<'a> {
         this: Reg,
         args: &[ast::ExprOrSpread],
     ) -> Result<ExprValue> {
+        self.call_with_this_armed(callee, this, args, false)
+    }
+
+    /// `call_with_this`; with `arm` (`super(...)`), once the arguments have run (and
+    /// perhaps used `new`), the parent is told this constructor's `new.target` again.
+    fn call_with_this_armed(
+        &mut self,
+        callee: Reg,
+        this: Reg,
+        args: &[ast::ExprOrSpread],
+        arm: bool,
+    ) -> Result<ExprValue> {
+        let arm = |builder: &mut Self| {
+            if !arm {
+                return;
+            }
+            if let Some(binding) = builder.binding("%new_target") {
+                let target = builder.emit(Op::LocalGet(binding.slot));
+                builder.emit(Op::Native {
+                    name: "armNewTarget".into(),
+                    args: vec![this, target],
+                });
+            }
+        };
         let op = if has_spread(args) {
             // A spread may branch (`%is_array(x) ? x : %iterable(x)`): keep both across.
             for reg in [callee, this] {
@@ -6812,6 +7019,7 @@ impl<'a> Builder<'a> {
                 }
             }
             let array = self.spread_array(args.iter().map(Some))?;
+            arm(self);
             Op::CallSpread {
                 callee,
                 this,
@@ -6819,6 +7027,7 @@ impl<'a> Builder<'a> {
             }
         } else {
             let args = self.arguments(args)?;
+            arm(self);
             Op::CallThis { callee, this, args }
         };
         Ok(self.value(op, Type::Value))
@@ -7328,6 +7537,7 @@ impl<'a> Builder<'a> {
                 ast::Prop::Method(method) => {
                     let key = self.key(&method.key)?;
                     self.name_next(static_key(&method.key));
+                    self.method_source(method.key.span(), method.function.span.hi);
                     let closure = self.method(&method.function)?;
                     let key = self.computed_name(&method.key, key, closure.reg, "");
                     self.define_with(object.reg, key, closure.reg, 7);
@@ -7336,6 +7546,7 @@ impl<'a> Builder<'a> {
                 ast::Prop::Getter(getter) => {
                     let key = self.key(&getter.key)?;
                     self.name_next(static_key(&getter.key).map(|name| format!("get {name}")));
+                    self.source_next = Some(getter.span);
                     let closure = self.method(&getter.function)?;
                     let key = self.computed_name(&getter.key, key, closure.reg, "get");
                     self.define_accessor(object.reg, key, Some(closure.reg), None, 2 | 4);
@@ -7343,6 +7554,7 @@ impl<'a> Builder<'a> {
                 ast::Prop::Setter(setter) => {
                     let key = self.key(&setter.key)?;
                     self.name_next(static_key(&setter.key).map(|name| format!("set {name}")));
+                    self.source_next = Some(setter.span);
                     let closure = self.method(&setter.function)?;
                     let key = self.computed_name(&setter.key, key, closure.reg, "set");
                     self.define_accessor(object.reg, key, None, Some(closure.reg), 2 | 4);
@@ -7437,6 +7649,14 @@ impl<'a> Builder<'a> {
             ast::Expr::Yield(expression) => return self.yield_expr(expression),
             ast::Expr::Await(expression) => return self.await_expr(expression),
             ast::Expr::Tpl(template) => return self.template(template),
+            ast::Expr::TaggedTpl(tagged) => return self.tagged_template(tagged),
+            ast::Expr::MetaProp(meta) if meta.kind == ast::MetaPropKind::NewTarget => {
+                return Ok(match self.binding("%new_target") {
+                    Some(binding) => self.value(Op::LocalGet(binding.slot), Type::Value),
+                    // Outside a function (a class field's initializer, say): undefined.
+                    None => self.value(Op::Undefined, Type::Value),
+                });
+            }
             // `a, b`: evaluates both, the value is `b`.
             ast::Expr::Seq(sequence) => {
                 let mut last = None;
@@ -7456,6 +7676,7 @@ impl<'a> Builder<'a> {
                     }
                 });
                 self.length_hint(arrow.span);
+                self.source_next = Some(arrow.span);
                 self.async_next = arrow.is_async;
                 return self.closure(&params, mentions, false, &|child| {
                     match &*arrow.body {
@@ -7881,6 +8102,13 @@ impl Mentions {
                     self.expr(expression)?;
                 }
             }
+            ast::Expr::TaggedTpl(tagged) => {
+                self.expr(&tagged.tag)?;
+                for expression in &tagged.tpl.exprs {
+                    self.expr(expression)?;
+                }
+            }
+            ast::Expr::MetaProp(meta) if meta.kind == ast::MetaPropKind::NewTarget => self.mention("%new_target"),
             ast::Expr::Fn(function) => self.function(&function.function)?,
             _ => return None,
         }

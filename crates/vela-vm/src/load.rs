@@ -528,6 +528,7 @@ pub(crate) fn lower(module: &Module) -> Result<Lowered, RunError> {
                 fresh: function.fresh,
                 generator: function.generator,
                 is_async: function.is_async,
+                source: function.source.clone(),
             })
             .collect(),
         names,

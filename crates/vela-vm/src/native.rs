@@ -101,6 +101,9 @@ natives! {
     SUPER_RESULT = "superResult",
     CUSTOM_PROTO = "customProto",
     ARRAY_BUILTIN = "arrayBuiltin",
+    FUNCTION_SOURCE = "functionSource",
+    NEW_TARGET = "newTarget",
+    ARM_NEW_TARGET = "armNewTarget",
     PROTOTYPE_OF = "prototypeOf",
     SET_PROTOTYPE = "setPrototype",
     CREATE_OBJECT = "createObject",
@@ -428,7 +431,6 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
         // `classCall(class, how)`: a built-in class callable without `new`; `how` is 1 to
         // run its constructor with no `this`, 2 to construct.
         // Whether `new` may call function `value` (a class, or a constructible function).
-        id::IS_CONSTRUCTOR => Ok(Val::bool(heap.constructible(pool, arg(0)))),
         // `getterOf(object, key)`: the getter of an own accessor property, or `undefined`.
         id::GETTER_OF => {
             let atom = heap.key(pool, arg(1))?;
@@ -639,6 +641,29 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
         // object, else `this`.
         // `customProto(a)`: whether array `a` has a prototype of its own (a subclass's).
         id::CUSTOM_PROTO => Ok(Val::bool(heap.custom_proto(arg(0)))),
+        // `newTarget(this)`: `new.target` (see `Heap::new_target`).
+        id::NEW_TARGET => Ok(heap.new_target(arg(0))),
+        // `isConstructor(f)`: whether `new f()` may run (a class, an ordinary function;
+        // not an arrow, a method or a non-function).
+        id::IS_CONSTRUCTOR => Ok(Val::bool(match arg(0).unpack() {
+            V::Fn(_) | V::Closure(_) => heap.constructible(pool, arg(0)),
+            V::Object(_) => heap.constructor(arg(0)).is_some(),
+            _ => false,
+        })),
+        // `armNewTarget(this, target)`: before `super(...)`, the parent's `new.target`.
+        id::ARM_NEW_TARGET => {
+            if arg(1) != Val::UNDEFINED {
+                heap.constructing = Some((arg(0), arg(1)));
+            }
+            Ok(Val::UNDEFINED)
+        }
+        // `functionSource(f)`: `f`'s source text (`Function.prototype.toString`), `null`
+        // for a built-in, `undefined` when `f` is not a function.
+        id::FUNCTION_SOURCE => match heap.function_source(pool, arg(0)) {
+            Some(Some(text)) => heap.alloc_str(&text),
+            Some(None) => Ok(Val::NULL),
+            None => Ok(Val::UNDEFINED),
+        },
         // `arrayBuiltin(array, name, args)`: the VM's own method `name` of an array (`push`,
         // `slice`, ...), what `Array.prototype`'s methods of that name run.
         id::ARRAY_BUILTIN => {

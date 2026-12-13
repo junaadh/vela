@@ -62,6 +62,7 @@ installGlobals({
   isFinite,
   isNaN,
   JSON,
+  Reflect,
   Math,
   parseFloat,
   parseInt,

@@ -5,6 +5,43 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::Arc;
+
+/// A function's source text, as `Function.prototype.toString` gives it: a range of its
+/// file's text, which every function of the file shares.
+#[derive(Clone)]
+pub struct SourceText {
+    pub text: Arc<str>,
+    /// Byte offsets into `text`.
+    pub start: u32,
+    pub end: u32,
+}
+
+impl SourceText {
+    pub fn get(&self) -> &str {
+        self.text.get(self.start as usize..self.end as usize).unwrap_or_default()
+    }
+}
+
+impl SourceText {
+    /// Text of its own (the IR text form's `source "..."`).
+    pub fn new(text: &str) -> Self {
+        SourceText { text: Arc::from(text), start: 0, end: text.len() as u32 }
+    }
+}
+
+/// Equal when the text is, wherever it sits in its file.
+impl PartialEq for SourceText {
+    fn eq(&self, other: &Self) -> bool {
+        self.get() == other.get()
+    }
+}
+
+impl fmt::Debug for SourceText {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "SourceText({}..{})", self.start, self.end)
+    }
+}
 
 pub mod text;
 
@@ -106,6 +143,9 @@ pub struct Function {
     /// Each evaluation makes a new function object, as for nested functions; a module's
     /// own functions are one value each.
     pub fresh: bool,
+    /// Its source text; `None` for built-in (prelude) and generated functions, which
+    /// show as `function name() { [native code] }`.
+    pub source: Option<SourceText>,
     pub blocks: Vec<Block>,
     pub type_slots: Vec<TypeSlot>,
 }

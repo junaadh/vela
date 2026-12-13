@@ -20,6 +20,20 @@ class Function {
     __vela_native("defineProperty", bound_, "length", length > 0 ? length : 0, 4);
     return bound_;
   }
+  // The function's source text, as written; a built-in or bound function shows as V8
+  // shows one.
+  toString(): string {
+    const source: string | null | undefined = __vela_native("functionSource", this);
+    if (source === undefined) {
+      throw new TypeError("Function.prototype.toString requires that 'this' be a Function");
+    }
+    if (source !== null) {
+      return source;
+    }
+    const name: unknown = (this as { name?: unknown }).name;
+    const shown = typeof name === "string" && !name.startsWith("bound ") ? name : "";
+    return "function " + shown + "() { [native code] }";
+  }
 }
 __vela_native("setIntrinsic", 9, Function.prototype);
 

@@ -76,8 +76,8 @@ function isPrimitive(value: unknown): value is Primitive {
 // string is wanted; with neither (`Object.create(null)`), a TypeError. `hint` is `"default"` for `+` and `==`, else what
 // `preferString` says.
 function toPrimitive(value: unknown, preferString: boolean, hint?: string): Primitive {
-  if (typeof value !== "object" || value === null || __vela_native("isArray", value)) {
-    // Arrays convert in the VM (their joined elements); functions do not convert.
+  if ((typeof value !== "object" && typeof value !== "function") || value === null || __vela_native("isArray", value)) {
+    // Arrays convert in the VM (their joined elements).
     return value as Primitive;
   }
   const exotic = (value as Properties)[Symbol.toPrimitive];

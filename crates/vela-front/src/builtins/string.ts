@@ -17,6 +17,25 @@ class String {
     }
     __vela_native("defineProperty", this, "length", value.length, 0);
   }
+  // `String.raw``a${b}``: the strings as written, the values between them.
+  static raw(template: { raw: ArrayLike<unknown> }, ...substitutions: unknown[]): string {
+    if (template === undefined || template === null) {
+      throw new TypeError("Cannot convert undefined or null to object");
+    }
+    const raw = template.raw;
+    if (raw === undefined || raw === null) {
+      throw new TypeError("Cannot convert undefined or null to object");
+    }
+    const len = toLength(raw.length);
+    let out = "";
+    for (let i = 0; i < len; i++) {
+      out += stringOf(raw[i]);
+      if (i + 1 < len && i < substitutions.length) {
+        out += stringOf(substitutions[i]);
+      }
+    }
+    return out;
+  }
   static fromCharCode(...codes: number[]): string {
     let out = "";
     for (const code of codes) {
@@ -192,3 +211,29 @@ function padding(text: string, maxLength: number, fillString: string | undefined
   return out.slice(0, target - text.length);
 }
 
+// A tagged template's first argument: the cooked strings (`undefined` for one with an
+// invalid escape) with their raw forms as `raw`, both frozen, and the same object every
+// time that call site runs. `parts` are cooked and raw strings in turn.
+let templateObjects: Map<string, readonly (string | undefined)[]> | undefined;
+function templateObject(site: string, ...parts: (string | undefined)[]): readonly (string | undefined)[] {
+  if (templateObjects === undefined) {
+    templateObjects = new Map();
+  }
+  const known = templateObjects.get(site);
+  if (known !== undefined) {
+    return known;
+  }
+  const cooked: (string | undefined)[] = [];
+  const raw: string[] = [];
+  for (let i = 0; i < parts.length; i += 2) {
+    cooked.push(parts[i]);
+    raw.push(parts[i + 1] as string);
+  }
+  Object.freeze(raw);
+  __vela_native("defineProperty", cooked, "raw", raw, 0);
+  Object.freeze(cooked);
+  templateObjects.set(site, cooked);
+  return cooked;
+}
+// What modules call it by (`%template_object`): a prelude global, which a function is not.
+const templateObjectGlobal = templateObject;

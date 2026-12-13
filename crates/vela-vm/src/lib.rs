@@ -436,7 +436,6 @@ fn catchable(error: &RunError) -> Option<ErrorKind> {
             | "attributes on array elements are unsupported"
             | "assignment to a constant"
             | "cannot create a property on a primitive"
-            | "function coercion is outside the prototype"
             | "named properties on arrays are unsupported"
             | "right side of instanceof is not callable"
             | "a prototype must be an object or null"
@@ -2553,11 +2552,15 @@ impl Vm {
                         return Err(RunError::InvalidOperation("value is not a constructor"));
                     }
                     r!(dst) = self.heap.new_object_proto(r!(proto))?;
+                    if callee != load::NO_CALLEE {
+                        self.heap.constructing = Some((r!(dst), r!(callee)));
+                    }
                 }
                 Insn::MakeClass { dst, ctor } => r!(dst) = self.heap.make_class(r!(ctor))?,
                 Insn::ConstructResult { dst, value, obj } => {
+                    self.heap.constructing = None;
                     r!(dst) = match r!(value).unpack() {
-                        V::Object(_) | V::Array(_) => r!(value),
+                        V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_) => r!(value),
                         _ => r!(obj),
                     };
                 }

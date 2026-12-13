@@ -359,10 +359,6 @@ pub(crate) fn units<'a>(pool: Pool<'a>, heap: &'a Heap, s: S) -> &'a [u16] {
     }
 }
 
-pub(crate) fn coercion() -> RunError {
-    RunError::InvalidOperation("function coercion is outside the prototype")
-}
-
 /// What `typeof` returns, indexed by [`type_index`]. The loader makes these string
 /// constants `TYPE_NAME_IDS..`, so `typeof` never allocates.
 pub(crate) const TYPE_NAMES: [&str; 8] =
@@ -486,8 +482,12 @@ pub(crate) fn loose_eq(pool: Pool<'_>, heap: &Heap, a: Val, b: Val) -> Result<bo
         (other, V::Bool(y)) if !matches!(other, V::Bool(_)) => {
             return loose_eq(pool, heap, a, Val::num(f64::from(u8::from(y))));
         }
-        (V::Fn(_) | V::Closure(_), V::Num(_) | V::Str(_))
-        | (V::Num(_) | V::Str(_), V::Fn(_) | V::Closure(_)) => return Err(coercion()),
+        // A function converts to its source text.
+        (V::Fn(_) | V::Closure(_), V::Str(s)) | (V::Str(s), V::Fn(_) | V::Closure(_)) => {
+            let function = if a.is_function() { a } else { b };
+            heap.function_text(pool, function) == units(pool, heap, s)
+        }
+        (V::Fn(_) | V::Closure(_), V::Num(_)) | (V::Num(_), V::Fn(_) | V::Closure(_)) => false,
         // Two objects compare by identity (below); an object and a primitive compare
         // after the object is converted.
         (V::Object(_) | V::Array(_), V::Num(_) | V::Str(_))
@@ -565,7 +565,8 @@ pub(crate) fn to_number(pool: Pool<'_>, heap: &Heap, v: Val) -> Result<f64, RunE
         V::Object(_) => f64::NAN,
         // `[]` is 0, `[5]` is 5, `[1, 2]` is NaN: the joined string, converted.
         V::Array(index) => parse_number(&heap.joined(pool, index)?),
-        V::Fn(_) | V::Closure(_) => return Err(coercion()),
+        // Its source text, which is never a number.
+        V::Fn(_) | V::Closure(_) => f64::NAN,
         V::Symbol(_) => {
             return Err(RunError::InvalidOperation(crate::heap::SYMBOL_TO_NUMBER));
         }

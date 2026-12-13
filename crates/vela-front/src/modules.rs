@@ -861,6 +861,11 @@ pub(crate) fn has_computed_function_key(body: &[ast::ModuleItem]) -> bool {
             };
             prop.visit_children_with(self);
         }
+        // A tagged template's strings object comes from the prelude's `templateObject`.
+        fn visit_tagged_tpl(&mut self, tagged: &ast::TaggedTpl) {
+            self.0 = true;
+            tagged.visit_children_with(self);
+        }
         // A computed field key is converted once, by the prelude's `toPropertyKey`.
         fn visit_class_prop(&mut self, prop: &ast::ClassProp) {
             self.0 |= matches!(&prop.key, ast::PropName::Computed(key)
