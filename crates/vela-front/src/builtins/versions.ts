@@ -34,4 +34,4 @@ withdraw(220000, Set.prototype, [
 ]);
 withdraw(230000, Promise, ["try"]);
 withdraw(240000, DataView.prototype, ["getFloat16", "setFloat16"]);
-withdraw(240000, globalObject, ["Float16Array"]);
+withdraw(240000, globalObject, ["Float16Array", "SuppressedError", "DisposableStack", "AsyncDisposableStack"]);

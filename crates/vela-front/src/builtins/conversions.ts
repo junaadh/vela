@@ -174,6 +174,11 @@ function objectOperator(op: number, a: unknown, b: unknown): unknown {
       return x <= y;
     case 8:
       return x == y;
+    // `a > b` and `a >= b`: `a` converted first, then compared as `b < a` and `b <= a`.
+    case 21:
+      return x > y;
+    case 22:
+      return x >= y;
     case 11:
       return x & y;
     case 12:

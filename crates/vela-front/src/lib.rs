@@ -143,6 +143,7 @@ impl Source {
             decorators: true,
             decorators_before_export: true,
             auto_accessors: true,
+            explicit_resource_management: true,
             ..Default::default()
         };
         let ts = swc_ecma_parser::TsSyntax {
@@ -204,7 +205,10 @@ impl Source {
                 None => Ok(module),
             }
         };
-        let parse_error = |error: swc_ecma_parser::error::Error| source.error(Some(error.span()), error.kind().msg());
+        // Code that does not parse is a `SyntaxError`, as in JavaScript.
+        let parse_error = |error: swc_ecma_parser::error::Error| {
+            source.error(Some(error.span()), format!("SyntaxError: {}", error.kind().msg()))
+        };
         let parsed = match kind {
             modules::Kind::CommonJs if !typescript => as_commonjs().map_err(parse_error)?,
             modules::Kind::Detect if !typescript => match as_module() {
@@ -309,6 +313,62 @@ impl Source {
                     inject_helpers(marks.0).process(&mut program);
                 });
                 // Each class's generated names (`_initProto`, ...) apart: Vela binds by name.
+                swc_ecma_transforms_base::hygiene::hygiene().process(&mut program);
+                let ast::Program::Module(lowered) = program else {
+                    unreachable!("a module stays a module")
+                };
+                module = lowered;
+            }
+            // `using` and `await using`, lowered as tsc lowers them (helpers inlined).
+            if modules::has_using(&module) {
+                use swc_ecma_ast::Pass;
+                use swc_ecma_transforms_base::helpers::{HELPERS, Helpers, inject_helpers};
+                modules::split_exports_for_using(&mut module);
+                let mut program = ast::Program::Module(module);
+                let helpers = Helpers::new(false);
+                let base = swc_common::SyntaxContext::empty().apply_mark(helpers.mark());
+                // The top-level variables before the helpers come in.
+                let top_vars = |program: &ast::Program| -> HashSet<String> {
+                    let ast::Program::Module(module) = program else { return HashSet::new() };
+                    let mut names = HashSet::new();
+                    for item in &module.body {
+                        if let ast::ModuleItem::Stmt(ast::Stmt::Decl(ast::Decl::Var(declaration))) = item {
+                            for declarator in &declaration.decls {
+                                if let ast::Pat::Ident(binding) = &declarator.name {
+                                    names.insert(binding.id.sym.to_string());
+                                }
+                            }
+                        }
+                    }
+                    names
+                };
+                let mut before = HashSet::new();
+                HELPERS.set(&helpers, || {
+                    swc_ecma_transforms_proposal::explicit_resource_management::explicit_resource_management()
+                        .process(&mut program);
+                    before = top_vars(&program);
+                    inject_helpers(marks.0).process(&mut program);
+                });
+                // swc 52.0.1 marks each statement of a helper apart, so a helper's top-level
+                // `var _SuppressedError` and its use in `_ts_dispose_resources` differ, and
+                // hygiene would rename only the declaration. Its uses have the helpers' base
+                // context: the helpers' declarations get it too (fixed in
+                // swc_ecma_transforms_base 52.0.4).
+                if let ast::Program::Module(lowered) = &mut program {
+                    for item in &mut lowered.body {
+                        if let ast::ModuleItem::Stmt(ast::Stmt::Decl(ast::Decl::Var(declaration))) = item
+                            && declaration.span.is_dummy()
+                        {
+                            for declarator in &mut declaration.decls {
+                                if let ast::Pat::Ident(binding) = &mut declarator.name
+                                    && !before.contains(binding.id.sym.as_str())
+                                {
+                                    binding.id.ctxt = base;
+                                }
+                            }
+                        }
+                    }
+                }
                 swc_ecma_transforms_base::hygiene::hygiene().process(&mut program);
                 let ast::Program::Module(lowered) = program else {
                     unreachable!("a module stays a module")
@@ -662,6 +722,54 @@ struct Compiler {
 /// Whether `text` names something the prelude defines: one of its globals, a method of
 /// its classes (`.map`, `.toFixed`), or `try` (whose `catch` receives its errors).
 /// Matching words, not code: a mention in a comment includes the prelude for nothing.
+/// The prelude's helpers modules reach under names no program can write (`%async_start`),
+/// and the prelude's own names for them.
+const HIDDEN_ALIASES: &[(&str, &str)] = &[
+    ("%iterable", "iterableOf"),
+    ("%get_iterator", "getIterator"),
+    ("%new_generator", "newGenerator"),
+    ("%delegate_yield", "delegateYield"),
+    ("%yield_iterator", "yieldIterator"),
+    ("%close_iterator", "closeIterator"),
+    ("%close_iterator_throwing", "closeIteratorThrowing"),
+    ("%pattern_iterator", "patternIterator"),
+    ("%pattern_step", "patternStep"),
+    ("%pattern_rest", "patternRest"),
+    ("%pattern_close", "patternClose"),
+    ("%async_start", "asyncStart"),
+    ("%async_await", "asyncAwait"),
+    ("%async_resolve", "asyncResolve"),
+    ("%async_reject", "asyncReject"),
+    ("%new_async_generator", "newAsyncGenerator"),
+    ("%agen_yield", "asyncGeneratorYield"),
+    ("%agen_complete", "asyncGeneratorComplete"),
+    ("%agen_fail", "asyncGeneratorFail"),
+    ("%agen_delegate_step", "asyncDelegateStep"),
+    ("%agen_delegate_after", "asyncDelegateAfter"),
+    ("%agen_delegate_value", "asyncDelegateValue"),
+    ("%async_iterator", "asyncIteratorOf"),
+    ("%for_await_done", "forAwaitDone"),
+    ("%async_close", "asyncCloseStart"),
+    ("%async_close_check", "asyncCloseCheck"),
+    ("%async_close_throwing", "asyncCloseThrowing"),
+    ("%async_close_none", "asyncCloseNone"),
+    ("%module_done", "moduleDone"),
+    ("%regexp_literal", "regexpLiteral"),
+    ("%template_string", "templateString"),
+    ("%global_get", "globalGet"),
+    ("%global_typeof", "globalTypeof"),
+    ("%global_set", "globalSet"),
+    ("%dynamic_import", "dynamicImport"),
+    ("%dynamic_import_failed", "dynamicImportFailed"),
+    ("%dynamic_import_graph", "dynamicImportGraph"),
+    ("%dynamic_import_missing", "dynamicImportMissing"),
+    ("%dynamic_import_unknown", "dynamicImportUnknown"),
+    ("%make_import_meta", "makeImportMeta"),
+    ("%name_by_key", "nameByKeyGlobal"),
+    ("%to_property_key", "toPropertyKeyGlobal"),
+    ("%template_object", "templateObjectGlobal"),
+];
+
 fn mentions_prelude(text: &str) -> bool {
     static NAMES: std::sync::OnceLock<HashSet<String>> = std::sync::OnceLock::new();
     let names = NAMES.get_or_init(prelude_names);
@@ -907,6 +1015,7 @@ const PRELUDE_SOURCE: &str = concat!(
     include_str!("builtins/date.ts"),
     include_str!("builtins/json.ts"),
     include_str!("builtins/reflect.ts"),
+    include_str!("builtins/disposable.ts"),
     include_str!("builtins/timers.ts"),
     include_str!("builtins/global.ts"),
     include_str!("builtins/versions.ts"),
@@ -2351,51 +2460,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         // The prelude's classes, unless the module declares the name itself.
         if let Some(prelude) = &prelude {
             // Its iterator helpers, under names no program can write.
-            for (alias, name) in [
-                ("%iterable", "iterableOf"),
-                ("%get_iterator", "getIterator"),
-                ("%new_generator", "newGenerator"),
-                ("%delegate_yield", "delegateYield"),
-                ("%yield_iterator", "yieldIterator"),
-                ("%close_iterator", "closeIterator"),
-                ("%close_iterator_throwing", "closeIteratorThrowing"),
-                ("%pattern_iterator", "patternIterator"),
-                ("%pattern_step", "patternStep"),
-                ("%pattern_rest", "patternRest"),
-                ("%pattern_close", "patternClose"),
-                ("%async_start", "asyncStart"),
-                ("%async_await", "asyncAwait"),
-                ("%async_resolve", "asyncResolve"),
-                ("%async_reject", "asyncReject"),
-                ("%new_async_generator", "newAsyncGenerator"),
-                ("%agen_yield", "asyncGeneratorYield"),
-                ("%agen_complete", "asyncGeneratorComplete"),
-                ("%agen_fail", "asyncGeneratorFail"),
-                ("%agen_delegate_step", "asyncDelegateStep"),
-                ("%agen_delegate_after", "asyncDelegateAfter"),
-                ("%agen_delegate_value", "asyncDelegateValue"),
-                ("%async_iterator", "asyncIteratorOf"),
-                ("%for_await_done", "forAwaitDone"),
-                ("%async_close", "asyncCloseStart"),
-                ("%async_close_check", "asyncCloseCheck"),
-                ("%async_close_throwing", "asyncCloseThrowing"),
-                ("%async_close_none", "asyncCloseNone"),
-                ("%module_done", "moduleDone"),
-                ("%regexp_literal", "regexpLiteral"),
-                ("%template_string", "templateString"),
-                ("%global_get", "globalGet"),
-                ("%global_typeof", "globalTypeof"),
-                ("%global_set", "globalSet"),
-                ("%dynamic_import", "dynamicImport"),
-                ("%dynamic_import_failed", "dynamicImportFailed"),
-                ("%dynamic_import_graph", "dynamicImportGraph"),
-                ("%dynamic_import_missing", "dynamicImportMissing"),
-                ("%dynamic_import_unknown", "dynamicImportUnknown"),
-                ("%make_import_meta", "makeImportMeta"),
-                ("%name_by_key", "nameByKeyGlobal"),
-                ("%to_property_key", "toPropertyKeyGlobal"),
-                ("%template_object", "templateObjectGlobal"),
-            ] {
+            for &(alias, name) in HIDDEN_ALIASES {
                 if let Some(global) = prelude.get(name) {
                     globals.insert(alias.into(), *global);
                 }
@@ -4290,6 +4355,12 @@ impl<'a> Builder<'a> {
                 self.jump_if_reachable(next);
             }
             ast::Stmt::Labeled(statement) => self.labeled_statement(statement)?,
+            // Without a debugger attached, as Node runs: nothing.
+            ast::Stmt::Debugger(_) => {}
+            // Modules, and so all Vela code, are strict.
+            ast::Stmt::With(_) => {
+                return Err(self.error(statement, "SyntaxError: Strict mode code may not include a with statement"));
+            }
             _ => return Err(self.error(statement, "unsupported statement")),
         }
         Ok(())
@@ -5270,11 +5341,11 @@ impl<'a> Builder<'a> {
             Lt if numeric => (Op::NumberLess(a, b), Type::Boolean),
             Lt => (Op::JsLess(a, b), Type::Boolean),
             Gt if numeric => (Op::NumberLess(b, a), Type::Boolean),
-            Gt => (Op::JsLess(b, a), Type::Boolean),
+            Gt => (Op::JsGreater(a, b), Type::Boolean),
             LtEq if numeric => (Op::NumberLessEq(a, b), Type::Boolean),
             LtEq => (Op::JsLessEq(a, b), Type::Boolean),
             GtEq if numeric => (Op::NumberLessEq(b, a), Type::Boolean),
-            GtEq => (Op::JsLessEq(b, a), Type::Boolean),
+            GtEq => (Op::JsGreaterEq(a, b), Type::Boolean),
             EqEqEq => (Op::StrictEq(a, b), Type::Boolean),
             EqEq => (Op::LooseEq(a, b), Type::Boolean),
             NotEqEq => (Op::Not(self.emit(Op::StrictEq(a, b))), Type::Boolean),
@@ -5911,6 +5982,11 @@ impl<'a> Builder<'a> {
 
     /// A binding only the compiler names (`%callee`, a prelude helper), read.
     fn read_hidden(&mut self, name: &str) -> Reg {
+        // The prelude has these under their own names (an `async` method of its own).
+        let name = match HIDDEN_ALIASES.iter().find(|(alias, _)| *alias == name) {
+            Some((_, own)) if self.context.prelude => own,
+            _ => name,
+        };
         let ident = ast::Ident::new_no_ctxt(name.into(), swc_common::DUMMY_SP);
         let (op, _) = self.read(&ident).expect("reading a name does not fail");
         self.emit(op)

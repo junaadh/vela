@@ -109,6 +109,15 @@ function flatten(items: ArrayLike<unknown>, depth: number, out: unknown[]): unkn
 }
 
 // Appends `source`'s elements to `out`; with `keepHoles`, a hole stays a hole.
+// IsConcatSpreadable: `[Symbol.isConcatSpreadable]` says, else whether it is an array.
+function isConcatSpreadable(value: unknown): boolean {
+  if ((typeof value !== "object" && typeof value !== "function") || value === null) {
+    return false;
+  }
+  const spreadable = (value as Properties)[Symbol.isConcatSpreadable];
+  return spreadable !== undefined ? !!spreadable : __vela_native("isArray", value);
+}
+
 function appendAll<T>(out: T[], source: ArrayLike<T>, keepHoles: boolean): void {
   if (!keepHoles || !__vela_native("holey", source)) {
     for (let i = 0; i < source.length; i++) {
@@ -214,12 +223,25 @@ class Array<T> {
     return i < 0 || i >= len ? undefined : this[i];
   }
   concat(...items: (T | ArrayLike<T>)[]): T[] {
-    const out = this.slice();
-    for (const part of items) {
-      if (__vela_native("isArray", part)) {
+    // `this` first, as one more item: an array as the VM copies it, when it spreads.
+    const native = __vela_native("isArray", this) && isConcatSpreadable(this);
+    const out: T[] = native ? this.slice() : [];
+    for (const part of native ? items : [this, ...items]) {
+      if (!isConcatSpreadable(part)) {
+        out.push(part as T);
+      } else if (__vela_native("isArray", part)) {
         appendAll(out, part as T[], true);
       } else {
-        out.push(part as T);
+        // An array-like that asks to be spread: its elements, absent ones left as holes.
+        const source = part as ArrayLike<T>;
+        const start = out.length;
+        const length = toLength(source.length);
+        for (let i = 0; i < length; i++) {
+          if (i in source) {
+            out[start + i] = source[i];
+          }
+        }
+        out.length = start + length;
       }
     }
     return species(this, out);
@@ -652,3 +674,10 @@ class Array<T> {
 
 // Arrays iterate their values, as `values()` does: the same function.
 __vela_native("defineProperty", Array.prototype, Symbol.iterator, Array.prototype.values, 5);
+
+// The names `with` would not bind from an array (ES2015 on), on a null-prototype object.
+const arrayUnscopables = __vela_native("createObject", null) as Properties;
+for (const name of ["at", "copyWithin", "entries", "fill", "find", "findIndex", "findLast", "findLastIndex", "flat", "flatMap", "includes", "keys", "toReversed", "toSorted", "toSpliced", "values"]) {
+  arrayUnscopables[name] = true;
+}
+__vela_native("defineProperty", Array.prototype, Symbol.unscopables, arrayUnscopables, 4);

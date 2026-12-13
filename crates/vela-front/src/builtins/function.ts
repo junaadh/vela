@@ -1,6 +1,10 @@
 // `Function.prototype`: `call`, `apply` and `bind`.
 // Part of the prelude: see `builtins` in vela-front/src/lib.rs for the order.
 
+// The private name a bound function keeps its target under (the VM's `instanceof` reads it).
+const boundTarget = __vela_native("newPrivateSymbol", "bound target");
+__vela_native("setIntrinsic", 27, boundTarget);
+
 // What every function inherits: `call`, `apply` and `bind`.
 class Function {
   call(thisArg?: unknown, ...args: unknown[]): unknown {
@@ -14,8 +18,28 @@ class Function {
   }
   bind(thisArg?: unknown, ...bound: unknown[]): (...args: unknown[]) => unknown {
     const target = this;
-    const bound_ = (...args: unknown[]): unknown => __vela_call(target, thisArg, ...bound, ...args);
-    __vela_native("defineProperty", bound_, "name", "bound " + target.name, 4);
+    if (typeof target !== "function") {
+      throw new TypeError("Bind must be called on a function");
+    }
+    let bound_: (...args: unknown[]) => unknown;
+    if (__vela_native("isConstructor", target)) {
+      // A constructor's bound function is one too: `new` constructs the target, whose
+      // `new.target` is the target itself when `new` named the bound function.
+      const made = function (...args: unknown[]): unknown {
+        if (new.target !== undefined) {
+          return Reflect.construct(target, [...bound, ...args], new.target === made ? target : new.target);
+        }
+        return __vela_call(target, thisArg, ...bound, ...args);
+      };
+      __vela_native("noPrototype", made);
+      bound_ = made;
+    } else {
+      bound_ = (...args: unknown[]): unknown => __vela_call(target, thisArg, ...bound, ...args);
+    }
+    // For `instanceof`, which asks the target.
+    __vela_native("privateAdd", bound_, boundTarget, target, false);
+    const name: unknown = target.name;
+    __vela_native("defineProperty", bound_, "name", "bound " + (typeof name === "string" ? name : ""), 4);
     const length = target.length - bound.length;
     __vela_native("defineProperty", bound_, "length", length > 0 ? length : 0, 4);
     return bound_;

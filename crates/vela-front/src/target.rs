@@ -81,7 +81,11 @@ impl Target {
     /// The prelude's globals the target Node does not have yet, which programs do not
     /// see (MDN's browser-compat-data's versions).
     pub(crate) fn gated_globals(&self) -> &'static [&'static str] {
-        if self.node < Version::new(24, 0, 0) { &["Float16Array"] } else { &[] }
+        if self.node < Version::new(24, 0, 0) {
+            &["Float16Array", "SuppressedError", "DisposableStack", "AsyncDisposableStack"]
+        } else {
+            &[]
+        }
     }
 
     /// Whether the target Node is `since` or later.

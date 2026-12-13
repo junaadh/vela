@@ -157,3 +157,23 @@ fn new_target_through_super_and_arrows() {
 fn reflect_operations() {
     agree("reflect.mjs", "a,g,s,hidden,Symbol(k) | true | 10 | 70 | true | 5 | false | true | 9 | false | false | true | false | false | true | true | false | false | 5 | t | 4 | Q | true | 3 | 0 | TypeError | Reflect.get called on non-object | TypeError | [object Reflect] | [object Reflect] | object");
 }
+
+#[test]
+fn greater_than_converts_its_left_operand_first() {
+    agree("comparison_order.mjs", "true | ab | true | ab | true | ab | false | ab | 3 | xyxyxyxy | s[object Object]s10 | true | true | true | false | true | false | false | true | true | false | 10");
+}
+
+#[test]
+fn bound_constructors_has_instance_error_causes_and_lazy_stacks() {
+    agree("bound_instanceof_errors.mjs", "1 | 2 | true | true | true | length,name | false | bound F | 1 | 7 | true | true | TypeError | TypeError | 2 | bound bound F | true | true | false | true | false | function | [Symbol.hasInstance] | true | TypeError | number 1 is not a function | [1,\"a\",\"b\",[9,8],2,null,3] | 4 | false | 16 |  | symbol | symbol | Symbol(Symbol.hasInstance) | 42 | stack,message,cause | false | true | stack,message,cause,errors | c | E: m | Error: changed | Error: x | 7 | function | false | true | true | true | Renamed | function | 0 | 5 | 1 | 2 | true");
+}
+
+#[test]
+fn using_declarations_and_disposable_stacks() {
+    agree("using.mjs", "body,db,da | SuppressedError | x | SuppressedError | y | body | dy,dx | TypeError | TypeError | ret | df | it,d1,it,d2 | true | false | adopt7,defer,du | true | [object DisposableStack] | ReferenceError | stack,message,error,suppressed | 1 | 2 | msg | 3 | true | gbody,dsyncb,async a | deferA,ds | true | symbol");
+}
+
+#[test]
+fn top_level_using_keeps_exports_in_place() {
+    agree("using_exports/main.mjs", "42 | 2 | 3 | 20 | 1 | 3 | lib 2 3 20 13,disposed");
+}

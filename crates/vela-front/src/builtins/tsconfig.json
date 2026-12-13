@@ -33,6 +33,7 @@
     "date.ts",
     "json.ts",
     "reflect.ts",
+    "disposable.ts",
     "timers.ts",
     "global.ts",
     "versions.ts",

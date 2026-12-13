@@ -544,6 +544,9 @@ fn operator_operands(insn: Insn) -> Option<(f64, u16, u16, Option<u16>)> {
         Insn::Less { dst, a, b } => (6.0, a, b, Some(dst)),
         Insn::JumpIfNotLess { a, b, .. } => (6.0, a, b, None),
         Insn::LessEq { dst, a, b } => (7.0, a, b, Some(dst)),
+        Insn::Greater { dst, a, b } => (21.0, a, b, Some(dst)),
+        Insn::JumpIfNotGreater { a, b, .. } => (21.0, a, b, None),
+        Insn::GreaterEq { dst, a, b } => (22.0, a, b, Some(dst)),
         Insn::LooseEq { dst, a, b } => (LOOSE_EQ, a, b, Some(dst)),
         Insn::Neg { dst, src } => (9.0, src, src, Some(dst)),
         Insn::BitNot { dst, src } => (10.0, src, src, Some(dst)),
@@ -1186,9 +1189,12 @@ impl Vm {
             error => error.to_string(),
         };
         let value = self.heap.error_value(program.pool(), kind, &message)?;
-        let header = format!("{}: {message}", kind.name());
-        self.heap
-            .set_named(program.pool(), value, "stack", &stack_text(&header, &frames))?;
+        // The header comes when `stack` is first read, as for any error.
+        if !self.heap.set_stack_frames(program.pool(), value, &stack_text("", &frames))? {
+            let header = format!("{}: {message}", kind.name());
+            self.heap
+                .set_named(program.pool(), value, "stack", &stack_text(&header, &frames))?;
+        }
         self.frames.truncate(handler.frames as usize);
         let (base, top) = (handler.base as usize, handler.top as usize);
         self.regs[base + handler.slot as usize] = value;
@@ -1211,7 +1217,7 @@ impl Vm {
                 // Where nothing on the stack says where it came from (a rejection), the
                 // error's own `stack`, which Node prints.
                 if summary.is_some() {
-                    let stack = self.heap.named_text(program.pool(), value, "stack")?;
+                    let stack = self.heap.stack_text(program.pool(), value)?;
                     self.uncaught_frames = stack.map(|stack| StackFrame::parse_stack(&stack)).unwrap_or_default();
                 }
                 return Err(match self.export(program, value, 0) {
@@ -1482,9 +1488,12 @@ impl Vm {
         let top = base + frame;
         let scratch = (frame as u32).saturating_sub(1);
         let (dst, ret) = match program.code.get(here) {
-            Some(Insn::GetProp { dst, .. } | Insn::GetIndex { dst, .. } | Insn::Native { dst, .. }) => {
-                (u32::from(*dst), here + 1)
-            }
+            Some(
+                Insn::GetProp { dst, .. }
+                | Insn::GetIndex { dst, .. }
+                | Insn::Native { dst, .. }
+                | Insn::InstanceOf { dst, .. },
+            ) => (u32::from(*dst), here + 1),
             Some(Insn::SetProp { .. } | Insn::SetIndex { .. }) => (scratch, here + 1),
             Some(Insn::CallMethod { .. }) => {
                 self.getter_result = Some(here);
@@ -1974,6 +1983,13 @@ impl Vm {
                     }
                     r!(dst) = Val::bool(less!(a, b));
                 }
+                Insn::Greater { dst, a, b } => {
+                    count!(generic_ops);
+                    if !(r!(a).is_num() && r!(b).is_num()) {
+                        objects!();
+                    }
+                    r!(dst) = Val::bool(less!(b, a));
+                }
                 Insn::Neg { dst, src } => {
                     count!(generic_ops);
                     if !r!(src).is_num() {
@@ -2010,6 +2026,13 @@ impl Vm {
                         objects!();
                     }
                     r!(dst) = Val::bool(less_eq(pool, &self.heap, r!(a), r!(b))?);
+                }
+                Insn::GreaterEq { dst, a, b } => {
+                    count!(generic_ops);
+                    if !(r!(a).is_num() && r!(b).is_num()) {
+                        objects!();
+                    }
+                    r!(dst) = Val::bool(less_eq(pool, &self.heap, r!(b), r!(a))?);
                 }
                 Insn::LessEqNum { dst, a, b } => {
                     count!(typed_ops);
@@ -2551,7 +2574,8 @@ impl Vm {
                     if callee != load::NO_CALLEE && !self.heap.constructible(pool, r!(callee)) {
                         return Err(RunError::InvalidOperation("value is not a constructor"));
                     }
-                    r!(dst) = self.heap.new_object_proto(r!(proto))?;
+                    let prototype = if callee != load::NO_CALLEE { self.heap.instance_proto(r!(proto)) } else { r!(proto) };
+                    r!(dst) = self.heap.new_object_proto(prototype)?;
                     if callee != load::NO_CALLEE {
                         self.heap.constructing = Some((r!(dst), r!(callee)));
                     }
@@ -2587,6 +2611,26 @@ impl Vm {
                         },
                     };
                     if !less {
+                        jump!(target(here, offset.into()));
+                    }
+                }
+                Insn::JumpIfNotGreater { a, b, target: offset } => {
+                    count!(generic_ops);
+                    let greater = match (r!(a).as_num(), r!(b).as_num()) {
+                        (Some(x), Some(y)) => x > y,
+                        _ => match self.take_operator_result(here, top) {
+                            Some(result) => result.truthy(),
+                            None => {
+                                if self.object_operation(insn, base, top).is_some() {
+                                    self.operator_result = Some(here);
+                                    pc = here;
+                                    objects!();
+                                }
+                                less!(b, a)
+                            }
+                        },
+                    };
+                    if !greater {
                         jump!(target(here, offset.into()));
                     }
                 }

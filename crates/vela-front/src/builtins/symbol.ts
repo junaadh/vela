@@ -22,6 +22,11 @@ class Symbol {
   declare static readonly replace: unique symbol;
   declare static readonly search: unique symbol;
   declare static readonly split: unique symbol;
+  declare static readonly hasInstance: unique symbol;
+  declare static readonly isConcatSpreadable: unique symbol;
+  declare static readonly unscopables: unique symbol;
+  declare static readonly dispose: unique symbol;
+  declare static readonly asyncDispose: unique symbol;
   constructor(description?: unknown) {
     if (this !== undefined) {
       throw new TypeError("Symbol is not a constructor");
@@ -80,6 +85,32 @@ __vela_native("defineProperty", Symbol, "matchAll", newSymbol("Symbol.matchAll")
 __vela_native("defineProperty", Symbol, "replace", newSymbol("Symbol.replace"), 0);
 __vela_native("defineProperty", Symbol, "search", newSymbol("Symbol.search"), 0);
 __vela_native("defineProperty", Symbol, "split", newSymbol("Symbol.split"), 0);
+__vela_native("defineProperty", Symbol, "hasInstance", newSymbol("Symbol.hasInstance"), 0);
+__vela_native("defineProperty", Symbol, "isConcatSpreadable", newSymbol("Symbol.isConcatSpreadable"), 0);
+__vela_native("defineProperty", Symbol, "unscopables", newSymbol("Symbol.unscopables"), 0);
+__vela_native("defineProperty", Symbol, "dispose", newSymbol("Symbol.dispose"), 0);
+__vela_native("defineProperty", Symbol, "asyncDispose", newSymbol("Symbol.asyncDispose"), 0);
+__vela_native("setIntrinsic", 26, Symbol.hasInstance);
+
+// Function.prototype[Symbol.hasInstance](value): OrdinaryHasInstance, which `instanceof`
+// uses for a class without one of its own (the VM, without calling this).
+const functionHasInstance = function (this: unknown, value: unknown): boolean {
+  return __vela_native("ordinaryHasInstance", this, value);
+};
+__vela_native("defineProperty", functionHasInstance, "name", "[Symbol.hasInstance]", 4);
+__vela_native("defineProperty", Function.prototype, Symbol.hasInstance, functionHasInstance, 0);
+__vela_native("setIntrinsic", 24, functionHasInstance);
+
+// `value instanceof C` when `C` has a `[Symbol.hasInstance]` of its own: the VM calls this
+// with `C` as `this`.
+const instanceOfCall = function (this: unknown, value: unknown): boolean {
+  const method = (this as Properties)[Symbol.hasInstance];
+  if (typeof method !== "function") {
+    throw new TypeError(shownValue(method) + " is not a function");
+  }
+  return !!__vela_call(method, this, value);
+};
+__vela_native("setIntrinsic", 25, instanceOfCall);
 // The VM tags module namespace objects with it.
 __vela_native("setIntrinsic", 13, Symbol.toStringTag);
 

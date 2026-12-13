@@ -104,6 +104,8 @@ natives! {
     FUNCTION_SOURCE = "functionSource",
     NEW_TARGET = "newTarget",
     ARM_NEW_TARGET = "armNewTarget",
+    NO_PROTOTYPE = "noPrototype",
+    ORDINARY_HAS_INSTANCE = "ordinaryHasInstance",
     PROTOTYPE_OF = "prototypeOf",
     SET_PROTOTYPE = "setPrototype",
     CREATE_OBJECT = "createObject",
@@ -650,6 +652,13 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
             V::Object(_) => heap.constructor(arg(0)).is_some(),
             _ => false,
         })),
+        // `noPrototype(f)`: `f` without the `prototype` its kind has (a bound function).
+        id::NO_PROTOTYPE => {
+            heap.function_object_made(pool, arg(0), false)?;
+            Ok(arg(0))
+        }
+        // `ordinaryHasInstance(class, value)`: `Function.prototype[Symbol.hasInstance]`.
+        id::ORDINARY_HAS_INSTANCE => heap.ordinary_has_instance(pool, arg(1), arg(0)).map(Val::bool),
         // `armNewTarget(this, target)`: before `super(...)`, the parent's `new.target`.
         id::ARM_NEW_TARGET => {
             if arg(1) != Val::UNDEFINED {

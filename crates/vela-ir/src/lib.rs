@@ -271,10 +271,14 @@ pub enum Op {
     JsMul(Reg, Reg),
     JsDiv(Reg, Reg),
     JsLess(Reg, Reg),
+    /// `a > b`: `b < a`, converting `a` first, as JavaScript does.
+    JsGreater(Reg, Reg),
     Truthy(Reg),
     JsNeg(Reg),
     /// `a <= b`: false when either side converts to NaN, so not `!(b < a)`.
     JsLessEq(Reg, Reg),
+    /// `a >= b`: `b <= a`, converting `a` first.
+    JsGreaterEq(Reg, Reg),
     NumberLessEq(Reg, Reg),
     /// `a % b`: the remainder takes the sign of `a`.
     JsRem(Reg, Reg),
@@ -649,7 +653,7 @@ fn verify_function(function: &Function, names: &HashMap<&str, u32>, errors: &mut
                     }
                     Op::TryExit(_) => (vec![], None, Type::Value),
                     Op::JsNumeric(_, a, b) => (vec![*a, *b], Some(Type::Value), arithmetic(ty_of(a), ty_of(b))),
-                    Op::JsLessEq(a, b) | Op::StrictEq(a, b) | Op::LooseEq(a, b) => {
+                    Op::JsLessEq(a, b) | Op::JsGreaterEq(a, b) | Op::StrictEq(a, b) | Op::LooseEq(a, b) => {
                         (vec![*a, *b], Some(Type::Value), Type::Boolean)
                     }
                     Op::JsRem(a, b) => (vec![*a, *b], Some(Type::Value), arithmetic(ty_of(a), ty_of(b))),
@@ -699,7 +703,7 @@ fn verify_function(function: &Function, names: &HashMap<&str, u32>, errors: &mut
                     Op::JsSub(a, b) | Op::JsMul(a, b) | Op::JsDiv(a, b) => {
                         (vec![*a, *b], Some(Type::Value), arithmetic(ty_of(a), ty_of(b)))
                     }
-                    Op::JsLess(a, b) => (vec![*a, *b], Some(Type::Value), Type::Boolean),
+                    Op::JsLess(a, b) | Op::JsGreater(a, b) => (vec![*a, *b], Some(Type::Value), Type::Boolean),
                     Op::NumberAdd(a, b)
                     | Op::NumberSub(a, b)
                     | Op::NumberMul(a, b)

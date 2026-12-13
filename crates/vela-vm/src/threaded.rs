@@ -113,6 +113,8 @@ fn compare_slow(cx: &mut Cx<'_>, insn: Insn, a: Val, b: Val) -> Result<bool, Run
     let strings = &cx.vm.heap;
     match insn {
         Insn::LessEq { .. } => crate::value::less_eq(pool, strings, a, b),
+        Insn::GreaterEq { .. } => crate::value::less_eq(pool, strings, b, a),
+        Insn::Greater { .. } => crate::value::less(pool, strings, b, a, false),
         Insn::StrictEq { .. } => Ok(crate::value::strict_eq(pool, strings, a, b)),
         Insn::LooseEq { .. } => crate::value::loose_eq(pool, strings, a, b),
         _ => unreachable!("compare_slow reached from a non-comparison instruction"),
@@ -641,6 +643,8 @@ handler! {
         let insn = unsafe { *code.get_unchecked(pc) };
         let (dst, a, b) = match insn {
             Insn::LessEq { dst, a, b }
+            | Insn::GreaterEq { dst, a, b }
+            | Insn::Greater { dst, a, b }
             | Insn::StrictEq { dst, a, b }
             | Insn::LooseEq { dst, a, b } => (dst, a, b),
             _ => unreachable!("op_compare_slow reached from a non-comparison instruction"),
@@ -681,6 +685,36 @@ handler! {
         };
         w!(dst, value);
         next!(pc + 1)
+    }
+}
+
+handler! {
+    /// `jng` when the operands are not both numbers.
+    // Never inlined: inlined, its calls would put the stack frame back in the fast handler.
+    #[inline(never)]
+    fn op_jng_slow(code, pc, cx) {
+        decode!(Insn::JumpIfNotGreater { a, b, target });
+        check!(a, b);
+        let greater = match cx.vm.take_operator_result(pc, cx.top) {
+            Some(result) => result.truthy(),
+            None => {
+                // SAFETY: as in `decode!`.
+                let insn = unsafe { *code.get_unchecked(pc) };
+                if cx.vm.object_operation(insn, cx.base, cx.top).is_some() {
+                    cx.vm.operator_result = Some(pc);
+                }
+                object_operator!(pc);
+                match less_slow(cx, r!(b), r!(a)) {
+                    Ok(greater) => greater,
+                    Err(error) => fail!(error),
+                }
+            }
+        };
+        if !greater {
+            jump!(crate::load::target(pc, target.into()))
+        } else {
+            next!(pc + 1)
+        }
     }
 }
 
@@ -1206,7 +1240,8 @@ handler! {
                 fail!(RunError::InvalidOperation("value is not a constructor"))
             }
         }
-        match cx.vm.heap.new_object_proto(r!(proto)) {
+        let proto = if callee != crate::load::NO_CALLEE { cx.vm.heap.instance_proto(r!(proto)) } else { r!(proto) };
+        match cx.vm.heap.new_object_proto(proto) {
             Ok(object) => {
                 w!(dst, object);
                 if callee != crate::load::NO_CALLEE {
@@ -1385,6 +1420,24 @@ handlers! {
     }
     Div { dst, a, b } => fn op_div(code, pc, cx) {
         arith!(dst, a, b, |x, y| x / y)
+    }
+    Greater { dst, a, b } => fn op_greater(code, pc, cx) {
+        check!(dst, a, b);
+        let result = match (r!(a).unpack(), r!(b).unpack()) {
+            (V::Num(x), V::Num(y)) => x > y,
+            _ => slow!(op_compare_slow),
+        };
+        w!(dst, Val::bool(result));
+        next!(pc + 1)
+    }
+    GreaterEq { dst, a, b } => fn op_greater_eq(code, pc, cx) {
+        check!(dst, a, b);
+        let result = match (r!(a).unpack(), r!(b).unpack()) {
+            (V::Num(x), V::Num(y)) => x >= y,
+            _ => slow!(op_compare_slow),
+        };
+        w!(dst, Val::bool(result));
+        next!(pc + 1)
     }
     Less { dst, a, b } => fn op_less(code, pc, cx) {
         check!(dst, a, b);
@@ -1768,6 +1821,19 @@ handlers! {
         };
         // Not less, NaN included, takes the jump.
         if !less {
+            jump!(crate::load::target(pc, target.into()))
+        } else {
+            next!(pc + 1)
+        }
+    }
+
+    JumpIfNotGreater { a, b, target } => fn op_jng(code, pc, cx) {
+        check!(a, b);
+        let greater = match (r!(a).unpack(), r!(b).unpack()) {
+            (V::Num(x), V::Num(y)) => x > y,
+            _ => slow!(op_jng_slow),
+        };
+        if !greater {
             jump!(crate::load::target(pc, target.into()))
         } else {
             next!(pc + 1)

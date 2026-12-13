@@ -165,8 +165,10 @@ impl Line<'_> {
             Div { dst, a, b } => self.bin("div", dst, a, b),
             DivNum { dst, a, b } => self.bin("div.num", dst, a, b),
             Less { dst, a, b } => self.bin("less", dst, a, b),
+            Greater { dst, a, b } => self.bin("greater", dst, a, b),
             LessNum { dst, a, b } => self.bin("less.num", dst, a, b),
             LessEq { dst, a, b } => self.bin("lte", dst, a, b),
+            GreaterEq { dst, a, b } => self.bin("gte", dst, a, b),
             LessEqNum { dst, a, b } => self.bin("lte.num", dst, a, b),
             Rem { dst, a, b } => self.bin("rem", dst, a, b),
             RemNum { dst, a, b } => self.bin("rem.num", dst, a, b),
@@ -314,6 +316,7 @@ impl Line<'_> {
                 op("br", format!("{cond} ? {t} : {f}"))
             }
             JumpIfNotLess { a, b, target } => self.jnl("jnl", a, b, target),
+            JumpIfNotGreater { a, b, target } => self.jnl("jng", a, b, target),
             JumpIfNotLessNum { a, b, target } => self.jnl("jnl.num", a, b, target),
             GuardOne {
                 ty,

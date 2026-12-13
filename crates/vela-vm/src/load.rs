@@ -61,9 +61,13 @@ pub(crate) enum Insn {
     Mul { dst: u16, a: u16, b: u16 },
     Div { dst: u16, a: u16, b: u16 },
     Less { dst: u16, a: u16, b: u16 },
+    /// `a > b`: `b < a`, but an object operand converts `a` first.
+    Greater { dst: u16, a: u16, b: u16 },
     Neg { dst: u16, src: u16 },
     Truthy { dst: u16, src: u16 },
     LessEq { dst: u16, a: u16, b: u16 },
+    /// `a >= b`: `b <= a`, converting `a` first.
+    GreaterEq { dst: u16, a: u16, b: u16 },
     LessEqNum { dst: u16, a: u16, b: u16 },
     Rem { dst: u16, a: u16, b: u16 },
     RemNum { dst: u16, a: u16, b: u16 },
@@ -115,6 +119,8 @@ pub(crate) enum Insn {
     Branch { cond: u16, on_true: i16, on_false: i16 },
     /// Fused `js_less` + `branch`: jumps when `a < b` is false, falls through otherwise.
     JumpIfNotLess { a: u16, b: u16, target: i16 },
+    /// Fused `js_greater` + `branch`: jumps when `a > b` is false.
+    JumpIfNotGreater { a: u16, b: u16, target: i16 },
     /// Fused `number_less` + `branch`.
     JumpIfNotLessNum { a: u16, b: u16, target: i16 },
     /// A type guard on one value. A guard on several values is a chain of these, each
@@ -235,9 +241,11 @@ impl Insn {
             | Mul { dst, .. }
             | Div { dst, .. }
             | Less { dst, .. }
+            | Greater { dst, .. }
             | Neg { dst, .. }
             | Truthy { dst, .. }
             | LessEq { dst, .. }
+            | GreaterEq { dst, .. }
             | LessEqNum { dst, .. }
             | Rem { dst, .. }
             | RemNum { dst, .. }
@@ -300,6 +308,7 @@ impl Insn {
             | Jump { .. }
             | Branch { .. }
             | JumpIfNotLess { .. }
+            | JumpIfNotGreater { .. }
             | JumpIfNotLessNum { .. }
             | GuardOne { .. }
             | Return { .. }
@@ -844,11 +853,12 @@ impl<'a> FunctionLowering<'a> {
                 on_true, on_false, ..
             } if fused => {
                 let (a, b) = match block.instructions[last].op {
-                    Op::NumberLess(a, b) | Op::JsLess(a, b) => (self.slot(a), self.slot(b)),
+                    Op::NumberLess(a, b) | Op::JsLess(a, b) | Op::JsGreater(a, b) => (self.slot(a), self.slot(b)),
                     _ => unreachable!("only comparisons are fused"),
                 };
                 let pc = self.emit(match block.instructions[last].op {
                     Op::NumberLess(..) => Insn::JumpIfNotLessNum { a, b, target: 0 },
+                    Op::JsGreater(..) => Insn::JumpIfNotGreater { a, b, target: 0 },
                     _ => Insn::JumpIfNotLess { a, b, target: 0 },
                 });
                 // The true edge falls through, unless the false edge needs a move stub there.
@@ -993,6 +1003,11 @@ impl<'a> FunctionLowering<'a> {
                 a: r(a),
                 b: r(b),
             },
+            Op::JsGreater(a, b) => Insn::Greater {
+                dst,
+                a: r(a),
+                b: r(b),
+            },
             Op::Truthy(src) => Insn::Truthy { dst, src: r(src) },
             Op::Not(src) => Insn::Not { dst, src: r(src) },
             Op::TypeOf(src) => Insn::TypeOf { dst, src: r(src) },
@@ -1027,6 +1042,11 @@ impl<'a> FunctionLowering<'a> {
                 }
             }
             Op::JsLessEq(a, b) => Insn::LessEq {
+                dst,
+                a: r(a),
+                b: r(b),
+            },
+            Op::JsGreaterEq(a, b) => Insn::GreaterEq {
                 dst,
                 a: r(a),
                 b: r(b),
@@ -1392,6 +1412,7 @@ fn patch(insn: &mut Insn, pc: usize, field: Field, target: usize) -> Result<(), 
         | (Insn::Branch { on_false: to, .. }, Field::False)
         | (Insn::GuardOne { on_other: to, .. }, Field::False)
         | (Insn::JumpIfNotLess { target: to, .. }, Field::False)
+        | (Insn::JumpIfNotGreater { target: to, .. }, Field::False)
         | (Insn::JumpIfNotLessNum { target: to, .. }, Field::False) => *to = short()?,
         _ => unreachable!("fixup does not match instruction"),
     }
@@ -1424,7 +1445,9 @@ fn operands(op: &Op) -> Vec<Reg> {
         | Op::JsMul(a, b)
         | Op::JsDiv(a, b)
         | Op::JsLess(a, b)
+        | Op::JsGreater(a, b)
         | Op::JsLessEq(a, b)
+        | Op::JsGreaterEq(a, b)
         | Op::NumberLessEq(a, b)
         | Op::JsRem(a, b)
         | Op::NumberRem(a, b)
@@ -1537,7 +1560,7 @@ fn plan(
         {
             plan.fuse[index] = last.dst == *condition
                 && once(condition)
-                && matches!(last.op, Op::NumberLess(..) | Op::JsLess(..));
+                && matches!(last.op, Op::NumberLess(..) | Op::JsLess(..) | Op::JsGreater(..));
         }
 
         // Where each local is written, as (instruction index, slot).

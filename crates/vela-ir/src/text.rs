@@ -484,7 +484,7 @@ fn parse_op(mut parts: Parts<'_>) -> Result<Op, String> {
             });
         }
         "js_add" | "js_sub" | "js_mul" | "js_div" | "js_less" | "number_add" | "number_sub"
-        | "number_mul" | "number_div" | "number_less" | "string_add" | "js_less_eq"
+        | "number_mul" | "number_div" | "number_less" | "string_add" | "js_less_eq" | "js_greater" | "js_greater_eq"
         | "number_less_eq" | "js_rem" | "number_rem" | "strict_eq" | "loose_eq" => {
             let a = reg(required(&mut parts)?)?;
             let b = reg(required(&mut parts)?)?;
@@ -494,12 +494,14 @@ fn parse_op(mut parts: Parts<'_>) -> Result<Op, String> {
                 "js_mul" => Op::JsMul(a, b),
                 "js_div" => Op::JsDiv(a, b),
                 "js_less" => Op::JsLess(a, b),
+                "js_greater" => Op::JsGreater(a, b),
                 "number_add" => Op::NumberAdd(a, b),
                 "number_sub" => Op::NumberSub(a, b),
                 "number_mul" => Op::NumberMul(a, b),
                 "number_div" => Op::NumberDiv(a, b),
                 "number_less" => Op::NumberLess(a, b),
                 "js_less_eq" => Op::JsLessEq(a, b),
+                "js_greater_eq" => Op::JsGreaterEq(a, b),
                 "number_less_eq" => Op::NumberLessEq(a, b),
                 "js_rem" => Op::JsRem(a, b),
                 "number_rem" => Op::NumberRem(a, b),
@@ -615,6 +617,7 @@ fn write_op(out: &mut String, op: &Op) {
         Op::JsMul(a, b) => ("js_mul", a, b),
         Op::JsDiv(a, b) => ("js_div", a, b),
         Op::JsLess(a, b) => ("js_less", a, b),
+        Op::JsGreater(a, b) => ("js_greater", a, b),
         Op::NumberAdd(a, b) => ("number_add", a, b),
         Op::NumberSub(a, b) => ("number_sub", a, b),
         Op::NumberMul(a, b) => ("number_mul", a, b),
@@ -622,6 +625,7 @@ fn write_op(out: &mut String, op: &Op) {
         Op::NumberLess(a, b) => ("number_less", a, b),
         Op::StringAdd(a, b) => ("string_add", a, b),
         Op::JsLessEq(a, b) => ("js_less_eq", a, b),
+        Op::JsGreaterEq(a, b) => ("js_greater_eq", a, b),
         Op::NumberLessEq(a, b) => ("number_less_eq", a, b),
         Op::JsRem(a, b) => ("js_rem", a, b),
         Op::NumberRem(a, b) => ("number_rem", a, b),

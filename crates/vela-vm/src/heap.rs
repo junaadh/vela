@@ -313,7 +313,21 @@ pub(crate) const ASYNC_GENERATOR_PROTO: usize = 21;
 pub(crate) const ASYNC_GENERATOR_FUNCTION_PROTO: usize = 22;
 /// `Boolean.prototype`, where a boolean's methods come from.
 pub(crate) const BOOLEAN_PROTO: usize = 23;
-const INTRINSICS: usize = 24;
+/// `Function.prototype[Symbol.hasInstance]`: a class that has only this one needs no call
+/// for `instanceof`.
+pub(crate) const FUNCTION_HAS_INSTANCE: usize = 24;
+/// The prelude's `instanceOfCall`: calls a class's own `[Symbol.hasInstance]`.
+pub(crate) const INSTANCE_OF_CALL: usize = 25;
+pub(crate) const HAS_INSTANCE_SYMBOL: usize = 26;
+/// The private name a bound function keeps its target under.
+pub(crate) const BOUND_TARGET: usize = 27;
+/// Errors' own `stack` accessor, and the private names behind it: the frames, until the
+/// first read makes the "Name: message" header and keeps the text under the other.
+pub(crate) const STACK_GETTER: usize = 28;
+pub(crate) const STACK_SETTER: usize = 29;
+pub(crate) const STACK_VALUE: usize = 30;
+pub(crate) const STACK_FRAMES: usize = 31;
+const INTRINSICS: usize = 32;
 
 /// No object, where an object index is optional.
 pub(crate) const NO_OBJECT: u32 = u32::MAX;
@@ -1596,6 +1610,12 @@ impl Heap {
     /// can call, `prototype` (an object whose `constructor` is `f`). It inherits from
     /// `Function.prototype`. `None` when `f` is not a function.
     pub(crate) fn function_object(&mut self, pool: Pool<'_>, f: Val) -> Result<Option<u32>, RunError> {
+        self.function_object_made(pool, f, true)
+    }
+
+    /// `function_object`, where a constructor gets a `prototype` only when `prototype` is
+    /// set (a bound function has none).
+    pub(crate) fn function_object_made(&mut self, pool: Pool<'_>, f: Val, prototype: bool) -> Result<Option<u32>, RunError> {
         let func = match f.unpack() {
             V::Fn(func) => {
                 if let Some(&index) = self.fn_objects.get(func as usize)
@@ -1658,7 +1678,7 @@ impl Heap {
         let name = self.alloc_str(name)?;
         let atom = named(self, "name")?;
         self.add_property(index, atom, name, shape::CONFIGURABLE)?;
-        if constructible {
+        if constructible && prototype {
             let prototype = self.new_object(1)?;
             let V::Object(prototype_index) = prototype.unpack() else {
                 unreachable!("new_object makes an object")
@@ -2549,6 +2569,18 @@ impl Heap {
     }
 
     /// An object whose prototype is `proto`: an object, or `null` for none.
+    /// What `new F()` makes its object from: `F.prototype` when that is an object, else
+    /// `Object.prototype` (a bound function has none; `F.prototype = null` or `5` too).
+    pub(crate) fn instance_proto(&self, proto: Val) -> Val {
+        match proto.unpack() {
+            V::Object(_) => proto,
+            _ => match self.intrinsics[OBJECT_PROTO].unpack() {
+                V::Object(_) => self.intrinsics[OBJECT_PROTO],
+                _ => proto,
+            },
+        }
+    }
+
     pub(crate) fn new_object_proto(&mut self, proto: Val) -> Result<Val, RunError> {
         let proto = match proto.unpack() {
             V::Object(index) => {
@@ -3336,7 +3368,9 @@ impl Heap {
         let class = self.intrinsics[kind as usize];
         let object = if self.constructor(class).is_some() {
             let prototype = self.get(pool, class, PROTOTYPE)?.0;
-            self.new_object_proto(prototype)?
+            let object = self.new_object_proto(prototype)?;
+            self.install_stack(pool, object, &[])?;
+            object
         } else {
             let object = self.new_object(2)?;
             self.set_named(pool, object, "name", kind.name())?;
@@ -3344,6 +3378,62 @@ impl Heap {
         };
         self.set_named(pool, object, "message", message)?;
         Ok(object)
+    }
+
+    /// Gives `object` the own `stack` accessor errors have, with `frames` (lines, each
+    /// starting with a line break) for the header to come before at the first read. False
+    /// before the prelude registered it.
+    pub(crate) fn install_stack(&mut self, pool: Pool<'_>, object: Val, frames: &[u16]) -> Result<bool, RunError> {
+        let getter = self.intrinsics[STACK_GETTER];
+        if getter == Val::UNDEFINED {
+            return Ok(false);
+        }
+        let name: Vec<u16> = "stack".encode_utf16().collect();
+        let name = self.alloc_str(&name)?;
+        let atom = self.key(pool, name)?;
+        let setter = self.intrinsics[STACK_SETTER];
+        self.define_accessor(pool, object, atom, getter, setter, 3, 4)?;
+        self.private_add(pool, object, self.intrinsics[STACK_VALUE], Val::UNDEFINED, false)?;
+        let frames = self.alloc_str(frames)?;
+        self.private_add(pool, object, self.intrinsics[STACK_FRAMES], frames, false)?;
+        Ok(true)
+    }
+
+    /// Sets the frames of an error `install_stack` set up; false for any other value.
+    pub(crate) fn set_stack_frames(&mut self, pool: Pool<'_>, object: Val, frames: &str) -> Result<bool, RunError> {
+        let slot = self.intrinsics[STACK_FRAMES];
+        if slot == Val::UNDEFINED || !matches!(object.unpack(), V::Object(_)) || !self.private_has(pool, object, slot)? {
+            return Ok(false);
+        }
+        let frames: Vec<u16> = frames.encode_utf16().collect();
+        let frames = self.alloc_str(&frames)?;
+        self.private_set(pool, object, slot, frames)?;
+        Ok(true)
+    }
+
+    /// An error's `stack` text without running its getter: the frames under a stand-in
+    /// header while it was never read, else what it was read or set as.
+    pub(crate) fn stack_text(&mut self, pool: Pool<'_>, object: Val) -> Result<Option<String>, RunError> {
+        let slot = self.intrinsics[STACK_FRAMES];
+        if slot != Val::UNDEFINED && matches!(object.unpack(), V::Object(_)) && self.private_has(pool, object, slot)? {
+            let frames = self.private_get(pool, object, slot)?;
+            if let V::Str(s) = frames.unpack() {
+                return Ok(Some(format!("Error{}", String::from_utf16_lossy(units(pool, self, s)))));
+            }
+            let value = self.private_get(pool, object, self.intrinsics[STACK_VALUE])?;
+            return Ok(match value.unpack() {
+                V::Str(s) => Some(String::from_utf16_lossy(units(pool, self, s))),
+                _ => None,
+            });
+        }
+        match self.named_text(pool, object, "stack") {
+            Ok(text) => Ok(text),
+            // A getter of its own: not run here.
+            Err(_) => {
+                self.pending = None;
+                Ok(None)
+            }
+        }
     }
 
     /// "Name: message" for an instance of `Error`, as its `toString` gives; `None` for
@@ -3356,7 +3446,7 @@ impl Heap {
         let class = self.intrinsics[ErrorKind::Error as usize];
         if !matches!(value.unpack(), V::Object(_))
             || self.constructor(class).is_none()
-            || !self.instance_of(pool, value, class)?
+            || !self.ordinary_has_instance(pool, value, class)?
         {
             return Ok(None);
         }
@@ -3436,18 +3526,57 @@ impl Heap {
         (call != Val::UNDEFINED).then_some(call)
     }
 
-    /// `value instanceof class`: whether `class.prototype` is on `value`'s chain.
+    /// `value instanceof class` (InstanceofOperator): a `[Symbol.hasInstance]` of `class`
+    /// other than `Function.prototype`'s is called (left in `pending`, as a getter is),
+    /// else whether `class.prototype` is on `value`'s chain.
     pub(crate) fn instance_of(
         &mut self,
         pool: Pool<'_>,
         value: Val,
         class: Val,
     ) -> Result<bool, RunError> {
+        let symbol = self.intrinsics[HAS_INSTANCE_SYMBOL];
+        if symbol != Val::UNDEFINED && matches!(class.unpack(), V::Object(_) | V::Fn(_) | V::Closure(_)) {
+            let atom = self.key(pool, symbol)?;
+            let method = self.get(pool, class, atom)?.0;
+            if !matches!(method.unpack(), V::Undefined | V::Null) && method != self.intrinsics[FUNCTION_HAS_INSTANCE] {
+                self.pending = Some(Pending {
+                    function: self.intrinsics[INSTANCE_OF_CALL],
+                    this: class,
+                    value: Some(value),
+                });
+                return Err(RunError::InvalidOperation(ACCESSOR_CALL));
+            }
+        }
         let callable = self.constructor(class).is_some() || matches!(class.unpack(), V::Fn(_) | V::Closure(_));
         if !callable {
             return Err(RunError::InvalidOperation(
                 "right side of instanceof is not callable",
             ));
+        }
+        self.ordinary_has_instance(pool, value, class)
+    }
+
+    /// OrdinaryHasInstance: false for a `class` that is not callable; a bound function's
+    /// target decides for it; else whether `class.prototype` is on `value`'s chain.
+    pub(crate) fn ordinary_has_instance(
+        &mut self,
+        pool: Pool<'_>,
+        value: Val,
+        class: Val,
+    ) -> Result<bool, RunError> {
+        let bound = self.intrinsics[BOUND_TARGET];
+        if let V::Closure(index) = class.unpack()
+            && bound != Val::UNDEFINED
+            && self.closure(index).is_some_and(|rec| rec.props != NO_OBJECT)
+            && self.private_has(pool, class, bound)?
+        {
+            let target = self.private_get(pool, class, bound)?;
+            return self.instance_of(pool, value, target);
+        }
+        let callable = self.constructor(class).is_some() || matches!(class.unpack(), V::Fn(_) | V::Closure(_));
+        if !callable {
+            return Ok(false);
         }
         let V::Object(target) = self.get(pool, class, PROTOTYPE)?.0.unpack() else {
             return Err(RunError::InvalidOperation(

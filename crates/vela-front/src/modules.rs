@@ -833,6 +833,98 @@ pub(crate) fn has_decorators(module: &ast::Module) -> bool {
     finder.0
 }
 
+/// Whether `module` declares with `using` or `await using`.
+pub(crate) fn has_using(module: &ast::Module) -> bool {
+    use swc_ecma_visit::{Visit, VisitWith};
+    struct Finder(bool);
+    impl Visit for Finder {
+        fn visit_using_decl(&mut self, _: &ast::UsingDecl) {
+            self.0 = true;
+        }
+    }
+    let mut finder = Finder(false);
+    module.visit_with(&mut finder);
+    finder.0
+}
+
+/// Before `using` is lowered: in a module with a top-level `using`, whose body swc's pass
+/// wraps in a `try`, each `export const x = ...` (`let`, `var`, `class`, `export default
+/// expression`) becomes the declaration where it was and an `export { x }`. swc's pass would
+/// leave the declaration after the `try`, so the code before it would read it in its TDZ.
+pub(crate) fn split_exports_for_using(module: &mut ast::Module) {
+    let top_level_using = module.body.iter().any(|item| {
+        matches!(item, ast::ModuleItem::Stmt(ast::Stmt::Decl(ast::Decl::Using(_))))
+    });
+    if !top_level_using {
+        return;
+    }
+    let mut body = Vec::with_capacity(module.body.len());
+    let mut exports = Vec::new();
+    let named = |local: ast::Ident, exported: Option<&str>| {
+        ast::ExportSpecifier::Named(ast::ExportNamedSpecifier {
+            span: DUMMY_SP,
+            orig: ast::ModuleExportName::Ident(local),
+            exported: exported.map(|name| ast::ModuleExportName::Ident(ast::Ident::new_no_ctxt(name.into(), DUMMY_SP))),
+            is_type_only: false,
+        })
+    };
+    for item in std::mem::take(&mut module.body) {
+        match item {
+            ast::ModuleItem::ModuleDecl(ast::ModuleDecl::ExportDecl(export))
+                if matches!(export.decl, ast::Decl::Var(_) | ast::Decl::Class(_)) =>
+            {
+                match &export.decl {
+                    ast::Decl::Var(declaration) => {
+                        use swc_ecma_visit::{Visit, VisitWith};
+                        struct Names(Vec<ast::Ident>);
+                        impl Visit for Names {
+                            fn visit_binding_ident(&mut self, binding: &ast::BindingIdent) {
+                                self.0.push(binding.id.clone());
+                            }
+                            // A default value is an expression, not a binding.
+                            fn visit_expr(&mut self, _: &ast::Expr) {}
+                        }
+                        let mut names = Names(Vec::new());
+                        for declarator in &declaration.decls {
+                            declarator.name.visit_with(&mut names);
+                        }
+                        exports.extend(names.0.into_iter().map(|ident| named(ident, None)));
+                    }
+                    ast::Decl::Class(class) => exports.push(named(class.ident.clone(), None)),
+                    _ => unreachable!("matched above"),
+                }
+                body.push(ast::ModuleItem::Stmt(ast::Stmt::Decl(export.decl)));
+            }
+            ast::ModuleItem::ModuleDecl(ast::ModuleDecl::ExportDefaultExpr(export)) => {
+                let local = ast::Ident::new_no_ctxt("%default_export".into(), DUMMY_SP);
+                body.push(ast::ModuleItem::Stmt(ast::Stmt::Decl(ast::Decl::Var(Box::new(ast::VarDecl {
+                    span: export.span,
+                    kind: ast::VarDeclKind::Const,
+                    decls: vec![ast::VarDeclarator {
+                        span: export.span,
+                        name: ast::Pat::Ident(local.clone().into()),
+                        init: Some(export.expr),
+                        definite: false,
+                    }],
+                    ..Default::default()
+                })))));
+                exports.push(named(local, Some("default")));
+            }
+            item => body.push(item),
+        }
+    }
+    if !exports.is_empty() {
+        body.push(ast::ModuleItem::ModuleDecl(ast::ModuleDecl::ExportNamed(ast::NamedExport {
+            span: DUMMY_SP,
+            specifiers: exports,
+            src: None,
+            type_only: false,
+            with: None,
+        })));
+    }
+    module.body = body;
+}
+
 /// Whether `body` puts a function under a computed key (`{ [k]() {} }`, `{ [k]: () => {} }`,
 /// a class's `[k]() {}`): it takes the key as its name through the prelude's `nameByKey`.
 pub(crate) fn has_computed_function_key(body: &[ast::ModuleItem]) -> bool {
@@ -865,6 +957,10 @@ pub(crate) fn has_computed_function_key(body: &[ast::ModuleItem]) -> bool {
         fn visit_tagged_tpl(&mut self, tagged: &ast::TaggedTpl) {
             self.0 = true;
             tagged.visit_children_with(self);
+        }
+        // `using` disposes through `Symbol.dispose` and `SuppressedError`.
+        fn visit_using_decl(&mut self, _: &ast::UsingDecl) {
+            self.0 = true;
         }
         // A computed field key is converted once, by the prelude's `toPropertyKey`.
         fn visit_class_prop(&mut self, prop: &ast::ClassProp) {

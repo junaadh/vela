@@ -1,17 +1,61 @@
 // `Error` and its subclasses.
 // Part of the prelude: see `builtins` in vela-front/src/lib.rs for the order.
 
+// `stack`: an own accessor on each error, as V8 has it, one getter and setter for all.
+// The frames are taken when the error is made, the "Name: message" header when `stack` is
+// first read, so a `name` or `message` set after the constructor is in it. The VM gives
+// the errors it throws the same (`install_stack`).
+const stackValue = __vela_native("newPrivateSymbol", "stack");
+const stackFrames = __vela_native("newPrivateSymbol", "stack frames");
+const stackGetter = function (this: unknown): unknown {
+  if ((typeof this !== "object" && typeof this !== "function") || this === null || !__vela_native("privateHas", this, stackFrames)) {
+    return undefined;
+  }
+  const frames = __vela_native("privateGet", this, stackFrames);
+  if (frames !== undefined) {
+    const text = describe(this as ErrorLike) + frames;
+    __vela_native("privateSet", this, stackFrames, undefined);
+    __vela_native("privateSet", this, stackValue, text);
+  }
+  return __vela_native("privateGet", this, stackValue);
+};
+// Kept where the getter finds it, on the object it is set on (one inheriting from an
+// error too, which gets no own property, as in V8).
+const stackSetter = function (this: unknown, value: unknown): void {
+  if ((typeof this !== "object" && typeof this !== "function") || this === null) {
+    return;
+  }
+  if (__vela_native("privateHas", this, stackFrames)) {
+    __vela_native("privateSet", this, stackFrames, undefined);
+    __vela_native("privateSet", this, stackValue, value);
+  } else {
+    __vela_native("privateAdd", this, stackFrames, undefined, false);
+    __vela_native("privateAdd", this, stackValue, value, false);
+  }
+};
+__vela_native("defineProperty", stackGetter, "name", "", 4);
+__vela_native("defineProperty", stackSetter, "name", "", 4);
+__vela_native("setIntrinsic", 28, stackGetter);
+__vela_native("setIntrinsic", 29, stackSetter);
+__vela_native("setIntrinsic", 30, stackValue);
+__vela_native("setIntrinsic", 31, stackFrames);
+
 class Error {
   declare stack: string;
   declare message: string;
-  constructor(message?: unknown) {
+  declare cause: unknown;
+  constructor(message?: unknown, ...rest: unknown[]) {
     // Own, but not enumerable, and `stack` before `message`, as V8 makes them.
-    __vela_native("defineProperty", this, "stack", "", 5);
+    __vela_native("defineAccessor", this, "stack", stackGetter, stackSetter, 3, 4);
+    __vela_native("privateAdd", this, stackValue, undefined, false);
+    // Where the error was made: the frames below the constructors.
+    __vela_native("privateAdd", this, stackFrames, __vela_stack(), false);
     if (message !== undefined) {
       __vela_native("defineProperty", this, "message", "" + message, 5);
     }
-    // Where the error was made: the frames below the constructors.
-    this.stack = describe(this) + __vela_stack();
+    // InstallErrorCause: `new Error(message, { cause })`. A rest parameter, so
+    // `Error.length` stays 1.
+    installCause(this, rest[0]);
   }
   toString(): string {
     return describe(this);
@@ -42,15 +86,36 @@ __vela_native("defineProperty", URIError.prototype, "name", "URIError", 5);
 // array of what `errors` iterates, made after `message`.
 class AggregateError extends Error {
   declare errors: unknown[];
-  constructor(errors: unknown, message?: unknown) {
+  constructor(errors: unknown, message?: unknown, ...rest: unknown[]) {
     super(message);
+    installCause(this, rest[0]);
     __vela_native("defineProperty", this, "errors", iterableOf(errors), 5);
   }
 }
 __vela_native("defineProperty", AggregateError.prototype, "name", "AggregateError", 5);
 
+// One error thrown while another was on its way (`using` disposal): `error` the new one,
+// `suppressed` the one before, own and not enumerable after `message`.
+class SuppressedError extends Error {
+  declare error: unknown;
+  declare suppressed: unknown;
+  constructor(error: unknown, suppressed: unknown, message?: unknown) {
+    super(message);
+    __vela_native("defineProperty", this, "error", error, 5);
+    __vela_native("defineProperty", this, "suppressed", suppressed, 5);
+  }
+}
+__vela_native("defineProperty", SuppressedError.prototype, "name", "SuppressedError", 5);
+
+// `cause` from the options an error is made with: own, not enumerable, when they have one.
+function installCause(error: object, options: unknown): void {
+  if (((typeof options === "object" && options !== null) || typeof options === "function") && "cause" in (options as object)) {
+    __vela_native("defineProperty", error, "cause", (options as { cause?: unknown }).cause, 5);
+  }
+}
+
 // `Error("x")` is `new Error("x")`.
-for (const ErrorClass of [Error, TypeError, RangeError, ReferenceError, SyntaxError, EvalError, URIError, AggregateError]) {
+for (const ErrorClass of [Error, TypeError, RangeError, ReferenceError, SyntaxError, EvalError, URIError, AggregateError, SuppressedError]) {
   __vela_native("classCall", ErrorClass, 2);
 }
 
