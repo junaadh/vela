@@ -19,4 +19,6 @@ regress = { version = "0.12", default-features = false, features = ["backend-pik
 swc_ecma_lints = { version = "39", features = ["non_critical_lints"] }
 swc_ecma_transforms_base = "52"
 swc_ecma_transforms_typescript = "58"
+# JSX and TSX, which Vela runs though Node does not.
+swc_ecma_transforms_react = "58"
 swc_ecma_parser = { version = "48.1", default-features = false, features = ["typescript", "stacker"] }

@@ -252,8 +252,8 @@ pub(crate) enum Found {
 
 /// Resolves a relative specifier from `dir` as TypeScript (`moduleResolution: bundler`)
 /// does: the file itself; `./a.js` written for `a.ts` (and `.mjs` for `.mts`, `.cjs`
-/// for `.cts`); without an extension, `a.ts`, `a.tsx`, `a.mts`, `a.js`, `a.mjs`, then
-/// `a/index.ts` and `a/index.js`; failing those, `a.d.ts` (types only).
+/// for `.cts`); without an extension, `a.ts`, `a.tsx`, `a.mts`, `a.js`, `a.jsx`, `a.mjs`,
+/// then `a/index.ts` and `a/index.js` (and `.tsx`, `.jsx`); failing those, `a.d.ts` (types only).
 pub(crate) fn resolve(dir: &Path, specifier: &str) -> Option<Found> {
     let target = dir.join(specifier);
     if target.is_file() && !is_declaration_file(&target) {
@@ -279,10 +279,10 @@ pub(crate) fn resolve(dir: &Path, specifier: &str) -> Option<Found> {
         .iter()
         .any(|extension| file_name.ends_with(extension));
     if !has_extension {
-        for extension in [".ts", ".tsx", ".mts", ".js", ".mjs", ".cjs", ".json"] {
+        for extension in [".ts", ".tsx", ".mts", ".js", ".jsx", ".mjs", ".cjs", ".json"] {
             candidates.push(target.with_file_name(format!("{file_name}{extension}")));
         }
-        for index in ["index.ts", "index.tsx", "index.js", "index.mjs", "index.json"] {
+        for index in ["index.ts", "index.tsx", "index.js", "index.jsx", "index.mjs", "index.json"] {
             candidates.push(target.join(index));
         }
     }

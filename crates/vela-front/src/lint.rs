@@ -970,6 +970,29 @@ fn find_up(dir: &Path, name: &str) -> Option<PathBuf> {
     None
 }
 
+/// How JSX compiles for files under `dir`, from the nearest `tsconfig.json`'s `jsx`,
+/// `jsxImportSource`, `jsxFactory` and `jsxFragmentFactory`, as TypeScript reads them.
+/// Without a setting (where `tsc` would refuse JSX), the automatic runtime from
+/// `react`; `preserve` and `react-native`, which leave JSX for another tool, also
+/// compile with it, since Vela runs the file itself.
+pub(crate) fn jsx_options(dir: &Path) -> swc_ecma_transforms_react::Options {
+    use swc_ecma_transforms_react::{Options, Runtime};
+    let options = find_up(dir, "tsconfig.json")
+        .and_then(|path| tsconfig_options(&path, 0).ok())
+        .unwrap_or_default();
+    let text = |key: &str| options.get(key).and_then(|value| value.as_str()).map(str::to_owned);
+    let mode = text("jsx").unwrap_or_default().to_ascii_lowercase();
+    let classic = mode == "react";
+    Options {
+        runtime: Some(if classic { Runtime::Classic } else { Runtime::Automatic }),
+        development: Some(mode == "react-jsxdev"),
+        import_source: text("jsxImportSource").map(Into::into),
+        pragma: text("jsxFactory").map(Into::into),
+        pragma_frag: text("jsxFragmentFactory").map(Into::into),
+        ..Options::default()
+    }
+}
+
 /// `compilerOptions` of a `tsconfig.json`, following `extends`.
 fn tsconfig_options(
     path: &Path,
@@ -1380,7 +1403,9 @@ impl<'g> Checker<'g> {
             binding.kind,
             Kind::Let | Kind::Const | Kind::Class | Kind::Enum | Kind::Param
         ) && binding.function == *self.functions.last().unwrap_or(&0)
-            && ident.span.lo < binding.ready;
+            && ident.span.lo < binding.ready
+            // Names a transform wrote (JSX's `React.Fragment`) have no place in the text.
+            && !ident.span.is_dummy();
         if dead {
             let name = binding.name.clone();
             self.report(

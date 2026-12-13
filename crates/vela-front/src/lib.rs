@@ -134,14 +134,23 @@ impl Source {
         };
         let syntax = match path.extension().and_then(|ext| ext.to_str()) {
             Some("ts" | "mts" | "cts") => Syntax::Typescript(Default::default()),
+            Some("tsx") => Syntax::Typescript(swc_ecma_parser::TsSyntax {
+                tsx: true,
+                ..Default::default()
+            }),
             Some("js" | "mjs" | "cjs" | "json") => Syntax::Es(Default::default()),
-            _ => return Err(source.error(None, "expected a .js, .mjs, .ts or .mts source file")),
+            Some("jsx") => Syntax::Es(swc_ecma_parser::EsSyntax {
+                jsx: true,
+                ..Default::default()
+            }),
+            _ => return Err(source.error(None, "expected a .js, .mjs, .cjs, .jsx, .ts, .mts, .cts or .tsx source file")),
         };
         let file = source
             .map
             .new_source_file(FileName::Real(path.to_owned()).into(), content);
         source.start = file.start_pos;
         let typescript = matches!(syntax, Syntax::Typescript(_));
+        let jsx = matches!(path.extension().and_then(|ext| ext.to_str()), Some("jsx" | "tsx"));
         let kind = if json {
             modules::Kind::CommonJs
         } else if iteration {
@@ -225,6 +234,23 @@ impl Source {
             let mut module = parsed;
             let marks = (swc_common::Mark::new(), swc_common::Mark::new());
             module.visit_mut_with(&mut swc_ecma_transforms_base::resolver(marks.0, marks.1, typescript));
+            // JSX first: the lints then see the factory (`h`, `React`) used, and the
+            // TypeScript pass keeps the imports the calls use.
+            if jsx {
+                use swc_ecma_ast::Pass;
+                let options = lint::jsx_options(path.parent().unwrap_or(Path::new(".")));
+                let mut program = ast::Program::Module(module);
+                // `react-jsxdev`: each element is told where it is written.
+                if options.development == Some(true) {
+                    swc_ecma_transforms_react::jsx_src(true, source.map.clone()).process(&mut program);
+                }
+                swc_ecma_transforms_react::jsx(source.map.clone(), Some(&comments), options, marks.1, marks.0)
+                    .process(&mut program);
+                let ast::Program::Module(lowered) = program else {
+                    unreachable!("a module stays a module")
+                };
+                module = lowered;
+            }
             let lints = lint.then(|| {
                 lint::check(
                     &mut module,
