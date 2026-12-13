@@ -7,13 +7,29 @@
 // the errors it throws the same (`install_stack`).
 const stackValue = __vela_native("newPrivateSymbol", "stack");
 const stackFrames = __vela_native("newPrivateSymbol", "stack frames");
+// V8's `SetPrepareStackTraceCallback`: what writes `stack` when it is first read, given
+// the realm's global, the error and its frames. Node's bootstrap sets it (through
+// `internalBinding('errors')` there; here the built-ins call this directly). The frames
+// are their text (`fn (file:1:2)`) for now, where V8 gives CallSite objects.
+let prepareStackTraceCallback: ((global: object, error: object, trace: string[]) => unknown) | undefined;
+function setPrepareStackTraceCallback(callback: (global: object, error: object, trace: string[]) => unknown): void {
+  prepareStackTraceCallback = callback;
+}
 const stackGetter = function (this: unknown): unknown {
   if ((typeof this !== "object" && typeof this !== "function") || this === null || !__vela_native("privateHas", this, stackFrames)) {
     return undefined;
   }
   const frames = __vela_native("privateGet", this, stackFrames);
   if (frames !== undefined) {
-    const text = describe(this as ErrorLike) + frames;
+    let text: unknown;
+    if (prepareStackTraceCallback === undefined) {
+      text = describe(this as ErrorLike) + frames;
+    } else {
+      // Taken before the callback runs, so a read of `stack` inside it finds no frames.
+      __vela_native("privateSet", this, stackFrames, undefined);
+      const trace = (frames as string) === "" ? [] : (frames as string).slice("\n    at ".length).split("\n    at ");
+      text = prepareStackTraceCallback(globalObject, this as object, trace);
+    }
     __vela_native("privateSet", this, stackFrames, undefined);
     __vela_native("privateSet", this, stackValue, text);
   }

@@ -199,5 +199,18 @@ fn what_node_library_code_relies_on() {
 fn node_bootstrap_and_built_in_names() {
     // `process` set up by Node's bootstrap (from the host), `node:internal/*` and names
     // Node does not have refused, and the prototypes that are wrapper objects.
-    agree("node_bootstrap.cjs", "process=string,string,string,string,wrappedCwd ; internal ERR_UNKNOWN_BUILTIN_MODULE: No such built-in module: node:internal/constants ; unknown ERR_UNKNOWN_BUILTIN_MODULE: No such built-in module: node:nope ; String.prototype=\"\"00 ; Number.prototype=0 ; Boolean.prototype=false ; primordials=undefined");
+    agree("node_bootstrap.cjs", "process=string,string,string,string,wrappedCwd ; internal ERR_UNKNOWN_BUILTIN_MODULE: No such built-in module: node:internal/constants ; unknown ERR_UNKNOWN_BUILTIN_MODULE: No such built-in module: node:nope ; String.prototype=\"\"00 ; Number.prototype=0 ; Boolean.prototype=false ; primordials=undefinedundefined");
+}
+
+#[cfg(feature = "node")]
+#[test]
+fn node_path_through_require() {
+    // Node's lib/path.js, ported: posix and win32, errors from its validators.
+    agree("node_path.cjs", "same=true\njoin=[\"/a/c/d\",\".\",\"a/b/\",\"C:\\\\b\"]\nnormalize=[\"/a/c\",\"./\",\"C:\\\\a\\\\c\",\"\\\\\\\\server\\\\share\\\\x\"]\nresolve=[\"/a/c\",\"/y/z\",true]\nrelative=[\"../../c\",\"\",\"..\\\\c\"]\ndirname=[\"/a/b\",\".\",\"/\",\"C:\\\\a\"]\nbasename=[\"b.txt\",\"b\",\"b\",\"y\"]\nextname=[\".c\",\"\",\".\",\"\"]\nparse=[{\"root\":\"/\",\"dir\":\"/home/u\",\"base\":\"file.txt\",\"ext\":\".txt\",\"name\":\"file\"},{\"root\":\"C:\\\\\",\"dir\":\"C:\\\\path\\\\dir\",\"base\":\"file.txt\",\"ext\":\".txt\",\"name\":\"file\"}]\nformat=[\"/a/b.c\",\"/x.y\",\"C:\\\\d\\\\f\"]\nisAbsolute=[true,false,true,true]\nnamespaced=[\"/a\",\"\\\\\\\\?\\\\C:\\\\a\"]\nprops=[\"/\",\":\",\"\\\\\",\";\",\"function\"]\nbad join TypeError ERR_INVALID_ARG_TYPE: The \"path\" argument must be of type string. Received type number (1)\nbad format TypeError ERR_INVALID_ARG_TYPE: The \"pathObject\" argument must be of type object. Received null\nbad basename TypeError ERR_INVALID_ARG_TYPE: The \"suffix\" argument must be of type string. Received type number (2)\nstack=\"TypeError [ERR_INVALID_ARG_TYPE]: The \\\"path\\\" argument must be of type string. Received type number (1)\"");
+}
+
+#[cfg(feature = "node")]
+#[test]
+fn node_path_through_import() {
+    agree("node_path_esm.mjs", "true,/,true,object,true,y.z");
 }

@@ -14,5 +14,5 @@ t("unknown", () => require("node:nope"));
 t("String.prototype", () => JSON.stringify(String.prototype.toString()) + String.prototype.length + [...String.prototype].length);
 t("Number.prototype", () => Number.prototype.valueOf());
 t("Boolean.prototype", () => Boolean.prototype.valueOf());
-t("primordials", () => typeof primordials);
+t("primordials", () => typeof primordials + typeof internalBinding);
 module.exports = out.join(" ; ");

@@ -999,6 +999,7 @@ const PRELUDE_SOURCE: &str = concat!(
     include_str!("builtins/versions.ts"),
     include_str!("builtins/intrinsics.ts"),
     include_str!("builtins/primordials.ts"),
+    include_str!("builtins/bindings.ts"),
 );
 
 /// A compiled program and what the lints reported about it.
@@ -1187,6 +1188,10 @@ impl Compiler {
         let index = self.units.len();
         if let Some(path) = path {
             self.by_path.insert(path, index);
+        }
+        // Before its imports, which can come back to it (a cycle among host sources).
+        if let Some(name) = &unit.host {
+            self.by_host.insert(name.clone(), index);
         }
         let requests = unit.requests.clone();
         self.units.push(unit);
@@ -3226,6 +3231,8 @@ struct Builder<'a> {
     children: Vec<Function>,
     next_closure: u32,
     completion: Option<Reg>,
+    /// The type `completion` had when made, to carry it through branches.
+    completion_ty: Type,
     /// An async module initializer's completion value, in a local.
     completion_slot: Option<u32>,
     /// Local writes lowered so far; numbers the resume points.
@@ -3509,6 +3516,7 @@ impl<'a> Builder<'a> {
             next_reg,
             next_block: first_block + 1,
             completion: None,
+            completion_ty: Type::Value,
             completion_slot: None,
             locals: 0,
             captures: 0,
@@ -4164,6 +4172,11 @@ impl<'a> Builder<'a> {
             if self.scopes.len() == 1 && !declaration {
                 self.completion = None;
             }
+            // A declaration that branches (`const x = a ? b : c`) carries the value
+            // before it through its blocks.
+            if declaration && let Some(reg) = self.completion {
+                self.live.push((reg, self.completion_ty));
+            }
             if !self.reachable {
                 let id = self.block();
                 self.open(id);
@@ -4394,6 +4407,7 @@ impl<'a> Builder<'a> {
                 // Only top-level, straight-line expression statements define the CLI result.
                 if self.name.ends_with(":@init") && self.scopes.len() == 1 {
                     self.completion = Some(value.reg);
+                    self.completion_ty = value.ty;
                     // Across `await`s it lives in a local.
                     if let Some(slot) = self.completion_slot {
                         self.emit(Op::LocalSet(slot, value.reg));

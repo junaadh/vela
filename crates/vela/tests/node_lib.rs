@@ -1,0 +1,31 @@
+//! Node's library as ported (`vela-node`), against what Node gives.
+//!
+//! Internal modules (`node:internal/*`) only the built-ins can import, so each fixture
+//! `<name>.ts` is added as a trusted source (`probe:<name>`) that imports them, and run
+//! through `<name>.mjs`. `<name>.node.js` is the same checks for
+//! `node --expose-internals`, which gave the expected text.
+#![cfg(feature = "node")]
+
+use std::path::PathBuf;
+use vela::{Rt, Value};
+
+fn fixture(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/node_lib").join(name)
+}
+
+fn agree(name: &str, expected: &str) {
+    let probe = std::fs::read_to_string(fixture(&format!("{name}.ts"))).unwrap();
+    let mut rt = Rt::new();
+    rt.add_source(format!("probe:{name}"), probe);
+    let got = rt.run(fixture(&format!("{name}.mjs"))).map_err(|error| error.to_string());
+    let got = match got {
+        Ok(Value::String(units)) => String::from_utf16_lossy(&units),
+        other => panic!("{name}: {other:?}"),
+    };
+    assert_eq!(got, expected, "{name}");
+}
+
+#[test]
+fn errors_validators_and_inspect() {
+    agree("internals", "str TypeError ERR_INVALID_ARG_TYPE: The \"path\" argument must be of type string. Received type number (5)\nstr2=undefined\nobj TypeError ERR_INVALID_ARG_TYPE: The \"options\" argument must be of type object. Received null\narr TypeError ERR_INVALID_ARG_TYPE: The \"options\" argument must be of type object. Received an instance of Array\nint RangeError ERR_OUT_OF_RANGE: The value of \"n\" is out of range. It must be an integer. Received 1.5\nint2 RangeError ERR_OUT_OF_RANGE: The value of \"n\" is out of range. It must be >= -9007199254740991 && <= 9007199254740991. Received 1_152_921_504_606_847_000\noneof TypeError ERR_INVALID_ARG_VALUE: The argument 'mode' must be one of: 'a', 'b'. Received 'c'\nsig TypeError ERR_UNKNOWN_SIGNAL: Unknown signal: sigint (signals must use all capital letters)\nnum RangeError ERR_OUT_OF_RANGE: The value of \"x\" is out of range. It must be >= 0 && <= 10. Received NaN\nfmt=a:42:7:{\"a\":1} 'z'\ninsp=\"it's \\n\"\ninsp2=[ 1, 'a', { b: -0, c: 10n } ]\ntoString=TypeError [ERR_INVALID_ARG_TYPE]: The \"a\" argument must be of type string. Received type number (1)\ninst=The \"a\" argument must be of type string. Received an instance of Map\nfn=The \"a\" argument must be of type string or an instance of Buffer or URL. Received function foo\nstack=TypeError [ERR_INVALID_ARG_TYPE]: The \"p\" argument must be of type string. Received type number (1)");
+}

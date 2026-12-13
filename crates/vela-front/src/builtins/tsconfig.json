@@ -38,6 +38,7 @@
     "global.ts",
     "versions.ts",
     "intrinsics.ts",
-    "primordials.ts"
+    "primordials.ts",
+    "bindings.ts"
   ]
 }

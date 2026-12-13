@@ -15,6 +15,41 @@ interface PropertyDescriptor {
   __proto__?: null;
 }
 
+// What Node's typings leave out: the safe classes primordials.js makes, and V8's
+// additions to `Error`.
+declare namespace primordials {
+  export const SafeMap: MapConstructor;
+  export const SafeSet: SetConstructor;
+  export const SafeWeakMap: WeakMapConstructor;
+  export const SafeWeakSet: WeakSetConstructor;
+  export const SafeArrayIterator: new <T>(array: T[]) => IterableIterator<T>;
+  export const SafeStringIterator: new (string: string) => IterableIterator<string>;
+  export const AsyncFunctionPrototype: object;
+  export const AsyncGeneratorFunctionPrototype: object;
+  export const GeneratorFunctionPrototype: object;
+}
+
+interface ErrorConstructor {
+  stackTraceLimit: number;
+  captureStackTrace(target: object, constructorOpt?: Function): void;
+}
+
+// Node's `internalBinding`, for the bindings the prelude gives (see its bindings.ts);
+// Node's typings give their types.
+interface VelaInternalBindings {
+  types: import('./internalBinding/types').TypesBinding;
+  errors: {
+    /** V8's SetPrepareStackTraceCallback. The trace is the frames' text for now. */
+    setPrepareStackTraceCallback(callback: (global: object, error: Error, trace: string[]) => unknown): void;
+  };
+}
+declare function internalBinding<T extends keyof VelaInternalBindings>(binding: T): VelaInternalBindings[T];
+
+declare module 'vela:node/os' {
+  /** Node's `internalBinding('constants').os.signals`: name to number. */
+  export function signals(): Record<string, number>;
+}
+
 declare const process: {
   platform: string;
   arch: string;
