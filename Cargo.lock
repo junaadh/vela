@@ -1756,6 +1756,7 @@ dependencies = [
  "form_urlencoded",
  "idna",
  "percent-encoding",
+ "serde",
 ]
 
 [[package]]
@@ -1862,10 +1863,20 @@ dependencies = [
 name = "vela-node"
 version = "0.1.0"
 dependencies = [
+ "idna",
  "rustix",
  "unicode-width",
+ "url",
  "vela-host",
+ "vela-sys",
  "vela-vm",
+]
+
+[[package]]
+name = "vela-sys"
+version = "0.1.0"
+dependencies = [
+ "libc",
 ]
 
 [[package]]

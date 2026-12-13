@@ -173,6 +173,23 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
       },
       // The frames of the caller's stack, from its `Error` stack text: `frameCount` of
       // them, after the frame that called `util.getCallSites` and this one.
+      // Node's IsInsideNodeModules: whether the innermost frame of the program's own code
+      // (a file's, not Node's library's) within the `frameLimit` innermost frames is in a
+      // node_modules directory; `defaultValue` when none is. The frames are read as the
+      // VM keeps them, so no `Error.prepareStackTrace` runs (it may call back in here).
+      isInsideNodeModules: (frameLimit: number, defaultValue?: boolean): boolean => {
+        const frames = __vela_stack().split("\n    at ");
+        for (let i = 1; i < frames.length && i <= frameLimit; i++) {
+          const frame = frames[i];
+          const open = frame.lastIndexOf(" (");
+          const location = open >= 0 && frame.endsWith(")") ? frame.slice(open + 2, -1) : frame;
+          if (!(location.startsWith("/") || location.startsWith("file:") || location.includes("\\"))) {
+            continue;
+          }
+          return location.includes("/node_modules/") || location.includes("\\node_modules\\");
+        }
+        return defaultValue === true;
+      },
       getCallSites: (frameCount: number): object[] => {
         const lines = ("" + (new Error().stack ?? "")).split("\n");
         const sites: object[] = [];

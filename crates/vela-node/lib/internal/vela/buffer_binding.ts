@@ -1,0 +1,303 @@
+// Vela's own: Node's `internalBinding('buffer')` (src/node_buffer.cc) as node:buffer and
+// node:internal/buffer use it. The byte work is the host's (`vela:node/buffer`, in Rust);
+// what Node's C++ checks before doing it, and the errors it throws then, are here: an
+// argument that is not a view or a string, an index that is negative or past the end
+// ("Index out of range"), a string longer than V8 makes. Node's C++ reads any view (or,
+// for some, an ArrayBuffer); the host reads a Uint8Array, so others are viewed as one.
+
+import { encodingsMap, normalizeEncoding } from 'node:internal/util';
+import { isArrayBufferView, isUint8Array } from 'node:internal/util/types';
+import * as host from 'vela:node/buffer';
+
+const {
+  MathTrunc,
+  NumberIsNaN,
+  ObjectAssign,
+  TypedArrayPrototypeFill,
+  Uint8Array,
+} = primordials;
+
+/** An error as Node's C++ makes one (src/node_errors.h): its class, with `code` set. */
+interface NativeError extends Error {
+  code: string;
+}
+
+/** The constructors of the errors Node's C++ throws. */
+type NativeErrorClass = ErrorConstructor | TypeErrorConstructor | RangeErrorConstructor;
+
+function nativeError(Base: NativeErrorClass, code: string, message: string): NativeError {
+  return ObjectAssign(new Base(message), { code });
+}
+
+// V8's `v8::TypedArray::kMaxByteLength` and `v8::String::kMaxLength` on 64-bit hosts.
+const kMaxLength = 2 ** 53 - 1;
+const kStringMaxLength = 2 ** 29 - 24;
+
+const UTF8 = encodingsMap.utf8;
+
+/** The bytes `view` covers (or all of `buffer`), as a Uint8Array the host reads. */
+function bytesOf(view: ArrayBufferView | ArrayBufferLike): Uint8Array {
+  if (isUint8Array(view)) return view;
+  if (isArrayBufferView(view)) return new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+  return new Uint8Array(view);
+}
+
+// THROW_AND_RETURN_UNLESS_BUFFER: any view.
+function viewOf(value: unknown): Uint8Array {
+  if (!isArrayBufferView(value)) {
+    throw nativeError(TypeError, 'ERR_INVALID_ARG_TYPE', 'argument must be a buffer');
+  }
+  return bytesOf(value);
+}
+
+// V8's `Value::IntegerValue`: ToNumber (a BigInt or Symbol throws), truncated, NaN as 0.
+function integerValue(value: unknown): number {
+  if (typeof value === 'bigint') {
+    throw new TypeError('Cannot convert a BigInt value to a number');
+  }
+  const number = MathTrunc(Number(value));
+  return NumberIsNaN(number) ? 0 : number;
+}
+
+// Node's ParseArrayIndex with THROW_AND_RETURN_IF_OOB: `fallback` for undefined.
+function parseArrayIndex(value: unknown, fallback: number): number {
+  if (value === undefined) return fallback;
+  const index = integerValue(value);
+  if (index < 0) {
+    throw nativeError(RangeError, 'ERR_OUT_OF_RANGE', 'Index out of range');
+  }
+  return index;
+}
+
+function stringTooLong(): NativeError {
+  return nativeError(Error, 'ERR_STRING_TOO_LONG',
+                     `Cannot create a string longer than 0x${kStringMaxLength.toString(16)} characters`);
+}
+
+/** A slice function, as Node's `StringSlice<encoding>`. */
+type Slice = (buf: unknown, start?: unknown, end?: unknown) => string;
+
+// Node's StringSlice: the string `slice` makes of `buf[start, end)`, too long when
+// `lengthOf` the bytes passes V8's limit (UTF-8 is checked once decoded).
+function makeSlice(slice: (buf: Uint8Array, start: number, end: number) => string,
+                   lengthOf: (bytes: number) => number): Slice {
+  return function(buf, start, end) {
+    const bytes = viewOf(buf);
+    const length = bytes.byteLength;
+    if (length === 0) return '';
+    const from = parseArrayIndex(start, 0);
+    let to = parseArrayIndex(end, length);
+    if (to < from) to = from;
+    if (to > length) {
+      throw nativeError(RangeError, 'ERR_OUT_OF_RANGE', 'Index out of range');
+    }
+    if (lengthOf(to - from) > kStringMaxLength) throw stringTooLong();
+    const string = slice(bytes, from, to);
+    if (string.length > kStringMaxLength) throw stringTooLong();
+    return string;
+  };
+}
+
+const sameLength = (bytes: number): number => bytes;
+const asciiSlice = makeSlice(host.asciiSlice, sameLength);
+const latin1Slice = makeSlice(host.latin1Slice, sameLength);
+// UTF-8 decodes to at most as many code units as it has bytes: checked once decoded.
+const utf8Slice = makeSlice(host.utf8Slice, () => 0);
+const ucs2Slice = makeSlice(host.ucs2Slice, (bytes) => MathTrunc(bytes / 2));
+const hexSlice = makeSlice(host.hexSlice, (bytes) => bytes * 2);
+const base64Slice = makeSlice(host.base64Slice, (bytes) => MathTrunc((bytes + 2) / 3) * 4);
+const base64urlSlice = makeSlice(host.base64urlSlice, (bytes) => MathTrunc((bytes * 4 + 2) / 3));
+
+/** A write function, as Node's `SlowWriteString<encoding>`. */
+type Write = (buf: unknown, string: unknown, offset?: unknown, length?: unknown) => number;
+
+// Node's SlowWriteString: `string` encoded into `buf` from `offset`, at most `length`
+// bytes (and no further than the end): the count written.
+function makeWrite(encoding: number): Write {
+  return function(buf, string, offset, length) {
+    const bytes = viewOf(buf);
+    if (typeof string !== 'string') {
+      throw nativeError(TypeError, 'ERR_INVALID_ARG_TYPE', 'argument must be a string');
+    }
+    const byteLength = bytes.byteLength;
+    const start = parseArrayIndex(offset, 0);
+    if (start > byteLength) {
+      throw nativeError(RangeError, 'ERR_BUFFER_OUT_OF_BOUNDS', '"offset" is outside of buffer bounds');
+    }
+    let maxLength = parseArrayIndex(length, byteLength - start);
+    if (maxLength > byteLength - start) maxLength = byteLength - start;
+    if (maxLength === 0) return 0;
+    return host.write(bytes, string, start, maxLength, encoding);
+  };
+}
+
+const asciiWriteStatic = makeWrite(encodingsMap.ascii);
+const latin1WriteStatic = makeWrite(encodingsMap.latin1);
+const utf8WriteStatic = makeWrite(UTF8);
+const ucs2Write = makeWrite(encodingsMap.utf16le);
+const hexWrite = makeWrite(encodingsMap.hex);
+const base64Write = makeWrite(encodingsMap.base64);
+const base64urlWrite = makeWrite(encodingsMap.base64url);
+
+function byteLengthUtf8(string: string): number {
+  return host.byteLengthUtf8(string);
+}
+
+function compare(a: unknown, b: unknown): number {
+  return host.compare(viewOf(a), viewOf(b));
+}
+
+// Node's CompareOffset.
+function compareOffset(source: unknown, target: unknown, targetStart?: unknown, sourceStart?: unknown,
+                       targetEnd?: unknown, sourceEnd?: unknown): number {
+  const sourceBytes = viewOf(source);
+  const targetBytes = viewOf(target);
+  const targetStartIndex = parseArrayIndex(targetStart, 0);
+  const sourceStartIndex = parseArrayIndex(sourceStart, 0);
+  const targetEndIndex = parseArrayIndex(targetEnd, targetBytes.byteLength);
+  const sourceEndIndex = parseArrayIndex(sourceEnd, sourceBytes.byteLength);
+  if (sourceStartIndex > sourceBytes.byteLength) {
+    throw nativeError(RangeError, 'ERR_OUT_OF_RANGE', 'The value of "sourceStart" is out of range.');
+  }
+  if (targetStartIndex > targetBytes.byteLength) {
+    throw nativeError(RangeError, 'ERR_OUT_OF_RANGE', 'The value of "targetStart" is out of range.');
+  }
+  return host.compareOffset(sourceBytes, targetBytes, targetStartIndex, sourceStartIndex, targetEndIndex,
+                            sourceEndIndex);
+}
+
+// Node's SlowCopy: the indices are the caller's to check.
+function copy(source: ArrayBufferView, target: ArrayBufferView, targetStart: number, sourceStart: number,
+              count: number): number {
+  return host.copy(bytesOf(source), bytesOf(target), targetStart, sourceStart, count);
+}
+
+// V8's `Value::Uint32Value`.
+function uint32Value(value: unknown): number {
+  if (typeof value === 'bigint') {
+    throw new TypeError('Cannot convert a BigInt value to a number');
+  }
+  return Number(value) >>> 0;
+}
+
+// Node's Fill: -2 when the range is out of bounds, -1 when `value` gives no bytes to fill
+// with; a view's bytes, a string encoded as `encoding`, anything else as a byte.
+function fill(buf: unknown, value: unknown, start: unknown, end: unknown, encoding?: unknown): number {
+  const bytes = viewOf(buf);
+  const from = parseArrayIndex(start, 0);
+  const to = parseArrayIndex(end, 0);
+  if (from > to || to > bytes.byteLength) return -2;
+  if (isArrayBufferView(value)) {
+    return host.fillBuffer(bytes, bytesOf(value), from, to);
+  }
+  if (typeof value !== 'string') {
+    TypedArrayPrototypeFill(bytes, uint32Value(value) & 255, from, to);
+    return 0;
+  }
+  const name = normalizeEncoding(encoding);
+  const number = name === undefined ? UTF8 : encodingsMap[name];
+  return host.fillString(bytes, value, from, to, number);
+}
+
+function isAscii(input: ArrayBufferView | ArrayBufferLike): boolean {
+  return host.isAscii(bytesOf(input));
+}
+
+function isUtf8(input: ArrayBufferView | ArrayBufferLike): boolean {
+  return host.isUtf8(bytesOf(input));
+}
+
+function isLatin1(input: string): boolean {
+  return host.isLatin1(input);
+}
+
+function stringLengthUtf8(input: ArrayBufferView | ArrayBufferLike): number {
+  return host.stringLengthUtf8(bytesOf(input));
+}
+
+function indexOfString(buf: ArrayBufferView, needle: string, byteOffset: number, encoding: number, dir: boolean,
+                       end: unknown): number {
+  return host.indexOfString(viewOf(buf), needle, byteOffset, encoding, dir, integerValue(end));
+}
+
+function indexOfBuffer(buf: ArrayBufferView, needle: ArrayBufferView, byteOffset: number, encoding: number,
+                       dir: boolean, end: unknown): number {
+  return host.indexOfBuffer(viewOf(buf), viewOf(needle), byteOffset, encoding, dir, integerValue(end));
+}
+
+function indexOfNumber(buf: ArrayBufferView, needle: number, byteOffset: number, dir: boolean, end: unknown): number {
+  return host.indexOfNumber(viewOf(buf), needle, byteOffset, dir, integerValue(end));
+}
+
+function swap16(buf: ArrayBufferView): void {
+  host.swap16(viewOf(buf));
+}
+
+function swap32(buf: ArrayBufferView): void {
+  host.swap32(viewOf(buf));
+}
+
+function swap64(buf: ArrayBufferView): void {
+  host.swap64(viewOf(buf));
+}
+
+function atob(input: string): string | -1 | -2 | -3 {
+  return host.atob(input);
+}
+
+function btoa(input: string): string | -1 {
+  return host.btoa(input);
+}
+
+// Node's CreateUnsafeArrayBuffer: memory left as the allocator gives it. Vela's
+// ArrayBuffers start zeroed.
+function createUnsafeArrayBuffer(size: number): ArrayBuffer {
+  return new ArrayBuffer(size);
+}
+
+function arrayBufferAlignedOffset(buffer: ArrayBuffer, alignment: number): number {
+  return host.arrayBufferAlignedOffset(buffer, alignment);
+}
+
+// Node's SetDetachKey: an ArrayBuffer only `key` may detach. Vela transfers no
+// ArrayBuffers (no workers or `transfer()` yet), so there is nothing to keep it from.
+function setDetachKey(_buffer: ArrayBuffer, _key: symbol): void {}
+
+export {
+  arrayBufferAlignedOffset,
+  asciiSlice,
+  asciiWriteStatic,
+  atob,
+  base64Slice,
+  base64Write,
+  base64urlSlice,
+  base64urlWrite,
+  btoa,
+  byteLengthUtf8,
+  compare,
+  compareOffset,
+  copy,
+  createUnsafeArrayBuffer,
+  fill,
+  hexSlice,
+  hexWrite,
+  indexOfBuffer,
+  indexOfNumber,
+  indexOfString,
+  isAscii,
+  isLatin1,
+  isUtf8,
+  kMaxLength,
+  kStringMaxLength,
+  latin1Slice,
+  latin1WriteStatic,
+  setDetachKey,
+  stringLengthUtf8,
+  swap16,
+  swap32,
+  swap64,
+  ucs2Slice,
+  ucs2Write,
+  utf8Slice,
+  utf8WriteStatic,
+};

@@ -7,11 +7,14 @@
 //! port imports host functions written here in Rust instead (`vela:node/process`, ...).
 //! [install] gives a registry both.
 
+mod buffer;
+mod url;
+
 use std::io::Write;
 use std::sync::OnceLock;
 use std::time::Instant;
 use vela_host::Registry;
-use vela_vm::{Cx, JsValue, RunError, Throw};
+use vela_vm::{Cx, JsValue, Object, RunError, Throw};
 
 /// libuv's errors: name, errno on Linux, errno on macOS (libuv's own codes, negative, the
 /// same on both), and `uv_strerror`'s message. libuv's error number is minus the errno.
@@ -416,15 +419,169 @@ pub fn install(registry: &mut Registry) {
             text.lines().nth((line as usize).checked_sub(1)?).map(str::to_string)
         })
         .expect("vela:node/errors registers once");
+    install_os(registry);
+    buffer::install(registry);
+    url::install(registry);
+}
+
+/// libuv's error for system error `errno`: its (negative) number, name and message.
+fn uv_error(errno: i32) -> (i32, &'static str, &'static str) {
+    UV_ERRORS
+        .iter()
+        .find(|&&(_, linux, macos, _)| if cfg!(target_os = "macos") { macos } else { linux } == errno)
+        .map_or((-errno, "UNKNOWN", "unknown error"), |&(name, linux, macos, message)| (uv_code(linux, macos), name, message))
+}
+
+/// What Node's `CollectUVExceptionInfo` puts in a binding's `ctx` when `syscall` failed:
+/// `errno` (libuv's number), `code`, `message` and `syscall`.
+fn fill_context(cx: &mut Cx, ctx: Object, error: &std::io::Error, syscall: &str) -> Result<(), Throw> {
+    let (errno, code, message) = uv_error(error.raw_os_error().unwrap_or(EINVAL));
+    let errno = cx.number(f64::from(errno));
+    cx.set(ctx, "errno", errno)?;
+    let code = cx.string(code)?;
+    cx.set(ctx, "code", code)?;
+    let message = cx.string(message)?;
+    cx.set(ctx, "message", message)?;
+    let syscall = cx.string(syscall)?;
+    cx.set(ctx, "syscall", syscall)
+}
+
+/// EINVAL, the same on Linux and macOS: for an error with no errno.
+const EINVAL: i32 = 22;
+
+/// A binding's result, as Node's: the value, or `undefined` with `ctx` filled in.
+fn checked<T>(cx: &mut Cx, ctx: Object, result: std::io::Result<T>, syscall: &str) -> Result<Option<T>, Throw> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error) => fill_context(cx, ctx, &error, syscall).map(|()| None),
+    }
+}
+
+/// A name to number table as a plain object.
+fn constants_object(cx: &mut Cx, table: impl IntoIterator<Item = (&'static str, f64)>) -> Result<JsValue, Throw> {
+    let object = cx.new_object()?;
+    for (name, number) in table {
+        let number = cx.number(number);
+        cx.set(object, name, number)?;
+    }
+    Ok(object.value())
+}
+
+/// One CPU as Node's binding lists it: model, speed (MHz), then user, nice, sys, idle and
+/// irq times (ms).
+type CpuRecord = (String, f64, f64, f64, f64, f64, f64);
+
+/// One interface address as Node's binding lists it: name, address, netmask, family, MAC,
+/// internal, scope id (-1 for none).
+/// uid, gid, username, homedir, shell: what `os.userInfo()` reads.
+type UserRecord = (f64, f64, String, String, Option<String>);
+type InterfaceRecord = (String, String, String, String, String, bool, f64);
+
+/// Node's `internalBinding('os')` and `internalBinding('constants').os`, from libuv's calls
+/// (`vela_sys`).
+fn install_os(registry: &mut Registry) {
     registry
         .module("vela:node/os")
         .function("signals", |cx: &mut Cx| -> Result<JsValue, Throw> {
-            let object = cx.new_object()?;
-            for &(name, number) in signals() {
-                let number = cx.number(f64::from(number));
-                cx.set(object, name, number)?;
-            }
-            Ok(object.value())
+            constants_object(cx, signals().iter().map(|&(name, number)| (name, f64::from(number))))
+        })
+        .and_then(|module| {
+            module.function("errno", |cx: &mut Cx| -> Result<JsValue, Throw> {
+                constants_object(cx, vela_sys::errno_constants().into_iter().map(|(name, n)| (name, f64::from(n))))
+            })
+        })
+        .and_then(|module| {
+            module.function("dlopen", |cx: &mut Cx| -> Result<JsValue, Throw> {
+                constants_object(cx, vela_sys::dlopen_constants().into_iter().map(|(name, n)| (name, f64::from(n))))
+            })
+        })
+        .and_then(|module| {
+            module.function("getCPUs", |_: &mut Cx| -> Vec<CpuRecord> {
+                vela_sys::cpu_info()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|cpu| {
+                        let ms = |n: u64| n as f64;
+                        (cpu.model, ms(cpu.speed), ms(cpu.user), ms(cpu.nice), ms(cpu.sys), ms(cpu.idle), ms(cpu.irq))
+                    })
+                    .collect()
+            })
+        })
+        .and_then(|module| module.function("getFreeMem", |_: &mut Cx| -> f64 { vela_sys::free_memory() as f64 }))
+        .and_then(|module| module.function("getTotalMem", |_: &mut Cx| -> f64 { vela_sys::total_memory() as f64 }))
+        .and_then(|module| module.function("getLoadAvg", |_: &mut Cx| -> Vec<f64> { vela_sys::load_average().to_vec() }))
+        .and_then(|module| {
+            module.function("getAvailableParallelism", |_: &mut Cx| -> f64 {
+                std::thread::available_parallelism().map_or(1.0, |n| n.get() as f64)
+            })
+        })
+        .and_then(|module| module.function("isBigEndian", |_: &mut Cx| -> bool { cfg!(target_endian = "big") }))
+        .and_then(|module| {
+            // Type, version, release and machine (`uv_os_uname`).
+            module.function("getOSInformation", |_: &mut Cx| -> Vec<String> {
+                vela_sys::uname().map_or_else(
+                    |_| vec![String::new(); 4],
+                    |names| vec![names.sysname, names.version, names.release, names.machine],
+                )
+            })
+        })
+        .and_then(|module| {
+            module.function("getUptime", |cx: &mut Cx, ctx: Object| -> Result<Option<f64>, Throw> {
+                checked(cx, ctx, vela_sys::uptime(), "uv_uptime")
+            })
+        })
+        .and_then(|module| {
+            module.function("getHostname", |cx: &mut Cx, ctx: Object| -> Result<Option<String>, Throw> {
+                checked(cx, ctx, vela_sys::hostname(), "uv_os_gethostname")
+            })
+        })
+        .and_then(|module| {
+            // The user database's home directory (`uv_os_homedir` once `HOME` is unset).
+            module.function("getPasswdHome", |cx: &mut Cx, ctx: Object| -> Result<Option<String>, Throw> {
+                checked(cx, ctx, vela_sys::passwd().map(|user| user.homedir), "uv_os_homedir")
+            })
+        })
+        .and_then(|module| {
+            module.function("getInterfaceAddresses", |cx: &mut Cx, ctx: Object| -> Result<Option<Vec<InterfaceRecord>>, Throw> {
+                let addresses = vela_sys::interface_addresses().map(|addresses| {
+                    addresses
+                        .into_iter()
+                        .map(|a| {
+                            let mac = a.mac.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(":");
+                            let family = if a.address.is_ipv4() { "IPv4" } else { "IPv6" };
+                            let scope = a.scope_id.map_or(-1.0, f64::from);
+                            (a.name, a.address.to_string(), a.netmask.to_string(), family.to_string(), mac, a.internal, scope)
+                        })
+                        .collect()
+                });
+                checked(cx, ctx, addresses, "uv_interface_addresses")
+            })
+        })
+        .and_then(|module| {
+            module.function("getPriority", |cx: &mut Cx, pid: f64, ctx: Object| -> Result<Option<f64>, Throw> {
+                checked(cx, ctx, vela_sys::get_priority(pid as i32).map(f64::from), "uv_os_getpriority")
+            })
+        })
+        .and_then(|module| {
+            module.function("setPriority", |cx: &mut Cx, pid: f64, priority: f64, ctx: Object| -> Result<f64, Throw> {
+                let result = vela_sys::set_priority(pid as i32, priority as i32);
+                Ok(match checked(cx, ctx, result, "uv_os_setpriority")? {
+                    Some(()) => 0.0,
+                    None => -1.0,
+                })
+            })
+        })
+        .and_then(|module| {
+            // uid, gid, username, homedir, shell (`uv_os_get_passwd`).
+            module.function(
+                "getUserInfo",
+                |cx: &mut Cx, ctx: Object| -> Result<Option<UserRecord>, Throw> {
+                    let user = vela_sys::passwd().map(|user| {
+                        (f64::from(user.uid), f64::from(user.gid), user.username, user.homedir, user.shell)
+                    });
+                    checked(cx, ctx, user, "uv_os_get_passwd")
+                },
+            )
         })
         .expect("vela:node/os registers once");
 }

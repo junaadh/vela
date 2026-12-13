@@ -418,7 +418,11 @@ fn ramp(n: u32) -> Typed<u8> {
   `process` decides how a run ends: `Rt::exit_code()` is the code a run left
   (`process.exitCode`, `process.exit(n)`, 1 for an error no `'uncaughtException'`
   listener handled), and `process.exit()` ends the run with `RunError::Exit(code)`,
-  which no `catch` stops (2026-12-13).
+  which no `catch` stops (2026-12-13). Host functions that ask the operating system
+  (`os.cpus()`, `os.networkInterfaces()`, ...) go through the `vela-sys` crate, the
+  only one with `unsafe` FFI to libc; they fail as libuv does, filling the context
+  object Node's bindings take (`errno`, `code`, `syscall`) and returning
+  `undefined`. A host function may return a tuple of up to eight values (2026-12-14).
 - Native addons: with the `napi` feature (on by default), `Rt::new` registers
   `vela:addons` and `require` of a `.node` file loads it through Node-API (see
   docs/napi.md). The addon finds Node-API's functions in the executable, so an

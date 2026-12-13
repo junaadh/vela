@@ -9,6 +9,7 @@ import EventEmitter from 'node:events';
 import { initializeGlobalConsole } from 'node:internal/console/constructor';
 import { prepareStackTraceCallback } from 'node:internal/errors';
 import { UVException } from 'node:internal/errors';
+import { defineLazyProperties } from 'node:internal/util';
 import { exit, hrtime, hrtimeBigInt, kill, kNoFailure, reallyExit } from 'node:internal/process/per_thread';
 import { StdioWriteStream } from 'node:internal/process/stdio';
 import { emitWarning, onWarning } from 'node:internal/process/warning';
@@ -249,6 +250,48 @@ ObjectDefineProperty(globalThis, 'console', {
   configurable: true,
 });
 initializeGlobalConsole(globalConsole);
+
+// Node's exposed-wildcard.js (`exposeInterface`): `URL` and `URLSearchParams`, and
+// exposed-window-or-worker.js's `installObjectURLMethods`. (`URLPattern`, which it also
+// exposes, is not ported yet.)
+{
+  const { URL, URLSearchParams, installObjectURLMethods } = require('node:internal/url');
+  installObjectURLMethods();
+  ObjectDefineProperty(globalThis, 'URL', {
+    __proto__: null,
+    writable: true,
+    enumerable: false,
+    configurable: true,
+    value: URL,
+  });
+  ObjectDefineProperty(globalThis, 'URLSearchParams', {
+    __proto__: null,
+    writable: true,
+    enumerable: false,
+    configurable: true,
+    value: URLSearchParams,
+  });
+}
+
+// Node's bootstrap/node.js `setupBuffer`: `Buffer` as an accessor, "so that we have a
+// deprecation path for these in ES Modules"; then exposed-window-or-worker.js's `atob`
+// and `btoa`, read from node:buffer when first asked for.
+{
+  const { Buffer } = require('node:buffer');
+  let _Buffer = Buffer;
+  ObjectDefineProperty(globalThis, 'Buffer', {
+    __proto__: null,
+    get(): typeof Buffer {
+      return _Buffer;
+    },
+    set(value: typeof Buffer) {
+      _Buffer = value;
+    },
+    enumerable: false,
+    configurable: true,
+  });
+  defineLazyProperties(globalThis, () => require('node:buffer'), ['atob', 'btoa']);
+}
 
 // Node's internal/bootstrap/realm.js: error stacks as Node writes them
 // (`TypeError [ERR_X]: ...` for its own errors, `Error.prepareStackTrace` honoured).

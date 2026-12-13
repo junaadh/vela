@@ -140,7 +140,14 @@ impl ElementKind {
 
     /// The element in `bytes` (of its size), in the platform's byte order unless
     /// `little` says.
+    /// A NaN comes back canonical (the bytes can hold any NaN, and Vela boxes values in
+    /// the others).
     pub(crate) fn decode(self, bytes: &[u8], little: Option<bool>) -> f64 {
+        let n = self.decode_raw(bytes, little);
+        if n.is_nan() { f64::NAN } else { n }
+    }
+
+    fn decode_raw(self, bytes: &[u8], little: Option<bool>) -> f64 {
         let mut b = [0u8; 8];
         b[..bytes.len()].copy_from_slice(bytes);
         let n = bytes.len();

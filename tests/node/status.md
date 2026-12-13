@@ -6,50 +6,48 @@ Node 26.12.1's test/parallel and test/sequential, run by
 | | tests |
 |---|---|
 | total | 5179 |
-| pass | 98 |
-| skip | 1043 |
-| fail | 4038 |
+| pass | 185 |
+| skip | 1059 |
+| fail | 3935 |
 
 ## Commonest failures
 
 | tests | reason | e.g. |
 |---|---|---|
-| 2172 | error[Error]: '' cannot be required: it is not a JavaScript module | test-abortsignal-cloneable.js |
+| 2182 | error[Error]: '' cannot be required: it is not a JavaScript module | test-abortsignal-cloneable.js |
 | 323 | needs node flags: --expose-internals | test-assert-myers-diff.js |
 | 142 | needs node flags: --experimental-quic --no-warnings | test-quic-address-validation.mjs |
-| 133 | error[Error]: module.createRequire: unknown host export | test-child-process-fork-url.mjs |
+| 126 | error[TypeError]: an object has no method '' | test-child-process-cwd.js |
 | 118 | needs node flags: --experimental-quic --experimental-stream-iter --no-warnings | test-quic-callback-error-onstream-async.mjs |
 | 109 | needs node flags: --experimental-vfs | test-vfs-access-modes.js |
-| 85 | error[TypeError]: an object has no method '' | test-buffer-tostring-rangeerror.js |
-| 75 | error[Error]: No such built-in module: node:test | test-arm-math-illegal-instruction.js |
-| 56 | error[TypeError]: cannot read properties of undefined (reading '') | test-bootstrap-modules.js |
+| 81 | error[Error]: No such built-in module: node:test | test-arm-math-illegal-instruction.js |
+| 55 | error[TypeError]: cannot read properties of undefined (reading '') | test-bootstrap-modules.js |
+| 52 | error[Error]: Cannot find module: a built-in module Vela has not ported yet | test-assert-async.js |
 | 52 | needs node flags: --expose-gc | test-abort-controller-any-timeout.js |
-| 51 | error[Error]: Cannot find module: a built-in module Vela has not ported yet | test-assert-async.js |
 | 51 | needs node flags: --experimental-stream-iter | test-fs-promises-file-handle-pull.js |
 | 48 | error: No such built-in module: node:test [ERR_UNKNOWN_BUILTIN_MODULE] | test-abortsignal-any.mjs |
 | 44 | needs node flags: --experimental-dtls --no-warnings | test-dtls-alpn-validation.mjs |
-| 39 | error[ReferenceError]: Buffer is not defined | test-buffer-arraybuffer.js |
 | 23 | needs node flags: --expose-internals --no-warnings | test-accessor-properties.js |
 | 22 | error: host imports require named functions | test-child-process-prototype-tampering.mjs |
+| 22 | error[Error]: Cannot find module '' | test-benchmark-cli.js |
 | 22 | needs node flags: --experimental-bench --no-warnings | test-bench-auto-run.js |
 | 22 | needs node flags: --experimental-vm-modules | test-util-inspect-namespace.js |
 | 20 | needs node flags: --no-warnings | test-blob-createobjecturl.js |
-| 19 | error[Error]: Cannot find module '' | test-benchmark-cli.js |
-| 17 | error[TypeError]: undefined is not a function | test-buffer-constructor-node-modules.js |
+| 18 | error[TypeError]: undefined is not a function | test-buffer-constructor-node-modules.js |
+| 17 | error[AssertionError]: Expected values to be strictly deep-equal: | test-buffer-tostring-rangeerror.js |
 | 16 | needs node flags: --permission --allow-fs-read=* | test-permission-child-process-cli.js |
-| 15 | error[AssertionError]: Expected values to be strictly deep-equal: | test-buffer-new.js |
-| 15 | error[ReferenceError]: URLSearchParams is not defined | test-whatwg-url-custom-searchparams-append.js |
 | 14 | needs node flags: --no-warnings --expose-internals | test-blob.js |
 | 12 | needs node flags: --experimental-vfs --expose-internals | test-vfs-invalid-package-json.js |
 | 12 | needs node flags: --expose-internals --no-warnings --allow-natives-syntax | test-buffer-isutf8-isascii-fast.js |
 | 10 | needs node flags: --permission --allow-fs-read=* --allow-child-process | test-permission-drop-diagnostics-channel.js |
+| 8 | error[AssertionError]: Expected values to be strictly equal: | test-buffer-indexof.js |
 | 8 | needs node flags: --experimental-dtls --no-warnings --expose-internals | test-dtls-accessors.mjs |
 | 8 | needs node flags: --inspect=0 --experimental-network-inspection | test-inspector-network-arbitrary-data.js |
 | 8 | needs node flags: --pending-deprecation | test-crypto-gcm-explicit-short-tag.js |
-| 7 | error[AssertionError]: Expected values to be strictly equal: | test-error-prepare-stack-trace.js |
-| 7 | error[ReferenceError]: URL is not defined | test-whatwg-url-custom-deepequal.js |
 | 7 | needs node flags: --experimental-web-worker | test-webworker-blob-module-url.js |
+| 6 | error[Error]: import(''): the host did not say what this module exports | test-fs-promises-watch-ignore-function.mjs |
 | 6 | error[ReferenceError]: EventTarget is not defined | test-eventtarget-custom-inspect-does-not-throw.js |
+| 6 | error[TypeError]: a function has no method '' | test-module-globalpaths-nodepath.js |
 | 6 | needs node flags: --experimental-shadow-realm | test-shadow-realm-allowed-builtin-modules.js |
 | 5 | exit code 1 | test-module-loading-deprecated.js |
 | 5 | needs node flags: --abort-on-uncaught-exception | test-process-exception-capture-should-abort-on-uncaught.js |
@@ -57,15 +55,17 @@ Node 26.12.1's test/parallel and test/sequential, run by
 | 5 | needs node flags: --expose_gc | test-abortsignal-drop-settled-signals.mjs |
 | 5 | needs node flags: --no-use-system-ca | test-tls-get-ca-certificates-worker-no-use-system-ca.js |
 | 5 | needs node flags: --permission --allow-fs-read=* --allow-fs-write=* --allow-child-process | test-permission-fs-read-entrypoint.js |
+| 4 | error[ReferenceError]: DOMException is not defined | test-btoa-atob.js |
 | 4 | error[ReferenceError]: ReadableStream is not defined | test-webstreams-clone-unref.js |
-| 4 | error[TypeError]: cannot add a property to a non-extensible object | test-buffer-inspect.js |
 | 4 | needs node flags: --experimental-vm-modules --js-source-phase-imports | test-vm-module-linkmodulerequests-circular.js |
 | 4 | needs node flags: --expose-internals --experimental-quic --no-warnings | test-quic-endpoint-state-transitions.mjs |
 | 4 | needs node flags: --permission --allow-fs-read=* --allow-fs-write=* | test-permission-drop-fs-all.js |
 | 4 | needs node flags: --unhandled-rejections=none | test-promise-unhandled-silent-no-hook.js |
-| 3 | error[ReferenceError]: DOMException is not defined | test-domexception-cause.js |
+| 3 | error: object nested too deeply or cyclic | test-file.js |
 | 3 | error[ReferenceError]: MessageChannel is not defined | test-messagechannel.js |
+| 3 | error[ReferenceError]: SharedArrayBuffer is not defined | test-buffer-copy.js |
 | 3 | error[ReferenceError]: TextDecoder is not defined | test-global-encoder.js |
+| 3 | error[TypeError]: a function is not a constructor | test-stream-readable-to-web.mjs |
 | 3 | needs node flags: --enable-source-maps | test-runner-source-maps-invalid-json.js |
 | 3 | needs node flags: --experimental-quic | test-quic-datagram-drop-oldest.mjs |
 | 3 | needs node flags: --experimental-stream-iter --expose-gc | test-stream-iter-broadcast-waiter-cleanup.js |
@@ -101,15 +101,15 @@ Node 26.12.1's test/parallel and test/sequential, run by
 | dgram | 0 | 83 |
 | permission | 0 | 80 |
 | inspector | 0 | 79 |
-| buffer | 1 | 75 |
-| diagnostics | 11 | 72 |
-| whatwg | 0 | 72 |
+| buffer | 42 | 75 |
+| diagnostics | 12 | 72 |
+| whatwg | 22 | 72 |
 | https | 0 | 70 |
-| timers | 12 | 61 |
+| timers | 15 | 61 |
 | async | 0 | 56 |
 | dtls | 0 | 53 |
 | domain | 0 | 50 |
-| module | 0 | 38 |
+| module | 2 | 38 |
 | util | 6 | 37 |
 | perf | 0 | 34 |
 | dns | 0 | 32 |
@@ -131,7 +131,7 @@ Node 26.12.1's test/parallel and test/sequential, run by
 | fastutf8stream | 0 | 17 |
 | path | 12 | 17 |
 | performance | 0 | 15 |
-| url | 0 | 15 |
+| url | 6 | 15 |
 | assert | 0 | 14 |
 | webstreams | 0 | 14 |
 | common | 0 | 13 |
@@ -140,13 +140,13 @@ Node 26.12.1's test/parallel and test/sequential, run by
 | cpu | 0 | 11 |
 | pipe | 0 | 11 |
 | stdin | 1 | 11 |
-| next | 4 | 10 |
+| next | 5 | 10 |
 | shadow | 0 | 10 |
 | errors | 0 | 9 |
-| events | 2 | 9 |
+| events | 3 | 9 |
 | global | 1 | 9 |
 | file | 0 | 8 |
-| os | 0 | 8 |
+| os | 3 | 8 |
 | stdout | 1 | 7 |
 | webworker | 0 | 7 |
 | error | 0 | 6 |
@@ -168,7 +168,7 @@ Node 26.12.1's test/parallel and test/sequential, run by
 | inspect | 0 | 4 |
 | preload | 0 | 4 |
 | promises | 0 | 4 |
-| querystring | 0 | 4 |
+| querystring | 3 | 4 |
 | source | 0 | 4 |
 | stream3 | 0 | 4 |
 | string | 0 | 4 |
@@ -201,10 +201,10 @@ Node 26.12.1's test/parallel and test/sequential, run by
 | env | 0 | 2 |
 | esm | 0 | 2 |
 | eventsource | 1 | 2 |
-| exception | 0 | 2 |
+| exception | 2 | 2 |
 | fetch | 0 | 2 |
 | force | 0 | 2 |
-| handle | 0 | 2 |
+| handle | 1 | 2 |
 | heapsnapshot | 0 | 2 |
 | intl | 0 | 2 |
 | memory | 0 | 2 |
@@ -310,7 +310,7 @@ Node 26.12.1's test/parallel and test/sequential, run by
 | stack | 0 | 1 |
 | strace | 0 | 1 |
 | streams | 0 | 1 |
-| stringbytes | 0 | 1 |
+| stringbytes | 1 | 1 |
 | sys | 0 | 1 |
 | testpy | 0 | 1 |
 | tojson | 0 | 1 |

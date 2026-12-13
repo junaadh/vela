@@ -492,6 +492,9 @@ struct Unit {
     library: Option<&'static LibraryUnit>,
     /// A built-in source's `require`d specifiers, in order (see `modules::host_requires`).
     host_requires: Vec<String>,
+    /// An ES module that calls `createRequire`: what the `require`s it makes are
+    /// called with (see `modules::created_requires`).
+    created_requires: Option<Vec<String>>,
 }
 
 #[derive(Clone)]
@@ -587,6 +590,32 @@ fn rename_internal(statements: &mut [ast::Stmt]) {
     }
     for statement in statements {
         statement.visit_mut_with(&mut Rename);
+    }
+}
+
+/// Gives `unit` the CommonJS loader's functions (`commonjs::RUNTIME`), as `%cjs_rt_*`.
+fn import_commonjs_runtime(unit: &mut Unit) {
+    for (local, export) in [
+        ("%cjs_rt_load", "load"),
+        ("%cjs_rt_load_module", "loadModule"),
+        ("%cjs_rt_not_found", "notFound"),
+        ("%cjs_rt_module_error", "requireModuleError"),
+        ("%cjs_rt_async_module", "requireAsyncModule"),
+        ("%cjs_rt_failed", "failed"),
+        ("%cjs_rt_value", "value"),
+        ("%cjs_rt_create_require", "createRequire"),
+    ] {
+        unit.imports.insert(
+            local.into(),
+            Import {
+                specifier: commonjs::RUNTIME_SPECIFIER.into(),
+                kind: ImportKind::Name(export.into()),
+                span: DUMMY_SP,
+            },
+        );
+    }
+    if !unit.requests.iter().any(|(known, _)| known == commonjs::RUNTIME_SPECIFIER) {
+        unit.requests.push((commonjs::RUNTIME_SPECIFIER.into(), DUMMY_SP));
     }
 }
 
@@ -1614,7 +1643,25 @@ impl Compiler {
         if !host_requires.is_empty() {
             source.wants_prelude = true;
         }
+        let created = if source.commonjs || self.adding_host.is_some() {
+            None
+        } else {
+            modules::created_requires(&mut source.body)
+        };
+        if created.is_some() {
+            source.wants_prelude = true;
+        }
         let mut unit = self.declare(source, id)?;
+        if let Some(created) = created {
+            for (specifier, span) in &created.requires {
+                if !unit.requests.iter().any(|(known, _)| known == specifier) {
+                    unit.requests.push((specifier.clone(), *span));
+                    unit.lazy.insert(specifier.clone());
+                }
+            }
+            import_commonjs_runtime(&mut unit);
+            unit.created_requires = Some(created.requires.into_iter().map(|(specifier, _)| specifier).collect());
+        }
         for (specifier, span) in &host_requires {
             if !unit.requests.iter().any(|(known, _)| known == specifier) {
                 unit.requests.push((specifier.clone(), *span));
@@ -1659,7 +1706,7 @@ impl Compiler {
         let requests = unit.requests.clone();
         self.units.push(unit);
         for (specifier, span) in requests {
-            let relative = specifier.starts_with("./") || specifier.starts_with("../") || specifier.starts_with('/');
+            let relative = modules::is_relative(&specifier);
             let dependency = if specifier == commonjs::RUNTIME_SPECIFIER {
                 Dependency::Module(self.commonjs_runtime()?)
             } else if self.units[index].host.as_ref() == Some(&specifier) {
@@ -2155,26 +2202,7 @@ impl Compiler {
         for function in ["%cjs_body", "%cjs_load", "%cjs_run", "%cjs_require", "%cjs_resolve"] {
             unit.symbols.insert(function.into(), Callee::Local(format!("{id}:{function}")));
         }
-        // The loader's functions.
-        for (local, export) in [
-            ("%cjs_rt_load", "load"),
-            ("%cjs_rt_load_module", "loadModule"),
-            ("%cjs_rt_not_found", "notFound"),
-            ("%cjs_rt_module_error", "requireModuleError"),
-            ("%cjs_rt_async_module", "requireAsyncModule"),
-            ("%cjs_rt_failed", "failed"),
-            ("%cjs_rt_value", "value"),
-        ] {
-            unit.imports.insert(
-                local.into(),
-                Import {
-                    specifier: commonjs::RUNTIME_SPECIFIER.into(),
-                    kind: ImportKind::Name(export.into()),
-                    span: DUMMY_SP,
-                },
-            );
-        }
-        unit.requests.push((commonjs::RUNTIME_SPECIFIER.into(), DUMMY_SP));
+        import_commonjs_runtime(&mut unit);
         for name in ["%cjs_exports", "%cjs_default"] {
             unit.globals.insert(
                 name.into(),
@@ -2307,16 +2335,14 @@ impl Compiler {
         false
     }
 
-    /// The loader, `require` and initializer of CommonJS module `index`, once its
-    /// dependencies are known.
-    fn build_commonjs(&mut self, index: usize) {
-        let Some(info) = self.units[index].commonjs.clone() else { return };
-        let (file, dir, paths) = self.commonjs_location(index);
-        let main = self.entry == Some(index);
+    /// How `require` of each of `specifiers` goes in module `index` (a CommonJS module's
+    /// own, or one an ES module made with `createRequire`): the body of its dispatch
+    /// function, of its `require.resolve`, and the bindings they use (`%req:N`, ...).
+    fn require_table(&mut self, index: usize, specifiers: &[String]) -> (String, String, Vec<(String, Binds)>) {
         let mut dispatch = String::new();
         let mut resolve = String::new();
         let mut bindings = Vec::new();
-        for (at, (specifier, _)) in info.requires.iter().enumerate() {
+        for (at, specifier) in specifiers.iter().enumerate() {
             let local = format!("%req:{at}");
             let (value, resolved) = match self.units[index].resolved.get(specifier) {
                 Some(Dependency::Module(dependency)) if self.units[*dependency].commonjs.is_some() => {
@@ -2367,6 +2393,55 @@ impl Compiler {
             dispatch.push_str(&format!("  if (specifier === {quoted}) return {value};\n"));
             resolve.push_str(&format!("  if (specifier === {quoted}) return {resolved};\n"));
         }
+        (dispatch, resolve, bindings)
+    }
+
+    /// An ES module's `createRequire`: each `%create_require(filename)` becomes the
+    /// loader's `createRequire` over the specifiers its `require`s were seen to ask for.
+    fn build_created_require(&mut self, index: usize) {
+        let Some(specifiers) = self.units[index].created_requires.clone() else { return };
+        let (dispatch, resolve, bindings) = self.require_table(index, &specifiers);
+        let text = format!(
+            "((filename) => $$vela_cjs_rt_create_require(filename, function (specifier, parent) {{
+{dispatch}  return $$vela_cjs_rt_not_found(specifier, parent);
+}}, function (specifier, parent) {{
+{resolve}  return $$vela_cjs_rt_not_found(specifier, parent);
+}}));"
+        );
+        let mut statements = modules::synthesize(&text);
+        rename_internal(&mut statements);
+        let Some(ast::Stmt::Expr(statement)) = statements.pop() else {
+            unreachable!("an expression statement")
+        };
+        for (local, target) in bindings {
+            self.bind(index, local, target);
+        }
+        use swc_ecma_visit::{VisitMut, VisitMutWith};
+        struct Replace(Box<ast::Expr>);
+        impl VisitMut for Replace {
+            fn visit_mut_callee(&mut self, callee: &mut ast::Callee) {
+                callee.visit_mut_children_with(self);
+                if let ast::Callee::Expr(expr) = callee
+                    && matches!(&**expr, ast::Expr::Ident(name) if name.sym == "%create_require")
+                {
+                    *expr = self.0.clone();
+                }
+            }
+        }
+        let mut replace = Replace(statement.expr);
+        for item in &mut self.units[index].source.body {
+            item.visit_mut_with(&mut replace);
+        }
+    }
+
+    /// The loader, `require` and initializer of CommonJS module `index`, once its
+    /// dependencies are known.
+    fn build_commonjs(&mut self, index: usize) {
+        let Some(info) = self.units[index].commonjs.clone() else { return };
+        let (file, dir, paths) = self.commonjs_location(index);
+        let main = self.entry == Some(index);
+        let specifiers: Vec<String> = info.requires.iter().map(|(specifier, _)| specifier.clone()).collect();
+        let (dispatch, resolve, mut bindings) = self.require_table(index, &specifiers);
         let named: String = info
             .names
             .iter()
@@ -2558,7 +2633,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 false,
             ),
             Some(Dependency::Missing) | None => {
-                let relative = specifier.starts_with("./") || specifier.starts_with("../") || specifier.starts_with('/');
+                let relative = modules::is_relative(specifier);
                 let message = match &self.units[index].base {
                     Some(base) if relative => {
                         format!("Cannot find module '{}' imported from {parent_name}", base.join(specifier).display())
@@ -2725,6 +2800,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         self.link_reexports();
         for index in 0..self.units.len() {
             self.build_commonjs(index);
+            self.build_created_require(index);
         }
         for index in 0..self.units.len() {
             self.link_dynamic_imports(index);
@@ -7408,6 +7484,10 @@ impl<'a> Builder<'a> {
         // (fixed); `constructor` and methods not enumerable. A subclass inherits its
         // parent's static members; a base class, `Function.prototype`'s.
         let length = constructor.map_or(0, |ctor| {
+            // Desugaring rewrote the parameters of one that reads `arguments` or has patterns.
+            if let Some(&length) = self.context.source.lengths.get(&ctor.span.lo) {
+                return length as usize;
+            }
             ctor.params
                 .iter()
                 .take_while(|param| match param {
@@ -7781,6 +7861,7 @@ impl<'a> Builder<'a> {
         // A derived constructor that may construct something before `super()` passes its
         // `new.target` on to the parent itself (see `super_call`).
         self.new_target_next = uses_new_target(&body.stmts) || (derived && calls_anything(&body.stmts));
+        self.length_hint(ctor.span);
         self.closure(&params, mentions, true, &|child| {
             child.class_fields = fields.to_vec();
             child.derived_ctor = derived;
@@ -8530,13 +8611,13 @@ impl<'a> Builder<'a> {
                 };
                 let object = self.expr(&binary.right)?.reg;
                 let key = self.private_key(name)?;
-                (
-                    Op::Native {
-                        name: "privateHas".into(),
-                        args: vec![object, key],
-                    },
-                    Type::Boolean,
-                )
+                // A native call's result is a Value to the IR; `Truthy` makes the boolean it
+                // is one, so a `&&` or `?:` that joins it with other booleans type-checks.
+                let has = self.emit(Op::Native {
+                    name: "privateHas".into(),
+                    args: vec![object, key],
+                });
+                (Op::Truthy(has), Type::Boolean)
             }
             ast::Expr::Bin(binary) => {
                 let left = self.expr(&binary.left)?;

@@ -27,10 +27,12 @@ fn agree(name: &str, expected: &str) {
 
 #[test]
 fn global_this_holds_the_built_ins_and_undeclared_names() {
-    // Node also has web APIs (`fetch`, `crypto`, ...) that Vela does not.
+    // Node also has web APIs (`fetch`, `crypto`, ...) that Vela does not. `atob` and
+    // `btoa` come with Node's library (`buffer`).
+    let web = if cfg!(feature = "node") { "atob+btoa+" } else { "" };
     agree(
         "global_this.mjs",
-        "object | true | function | true | 42 | number | undefined | 43 | ReferenceError: nope is not defined | ReferenceError | global+clearImmediate+setImmediate+clearInterval+clearTimeout+setInterval+setTimeout+queueMicrotask+answer | false | undefined | function",
+        &format!("object | true | function | true | 42 | number | undefined | 43 | ReferenceError: nope is not defined | ReferenceError | global+clearImmediate+setImmediate+clearInterval+clearTimeout+setInterval+setTimeout+queueMicrotask+{web}answer | false | undefined | function"),
     );
     agree("global_read.mjs", "from a string");
 }

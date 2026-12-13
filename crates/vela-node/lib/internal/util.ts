@@ -4,7 +4,7 @@
 // So far what the ported modules use; the rest comes with the modules that need it.
 
 import assert from 'node:internal/assert';
-import { uvErrmapGet, uvGetErrorMap } from 'node:internal/errors';
+import { isErrorStackTraceLimitWritable, uvErrmapGet, uvGetErrorMap } from 'node:internal/errors';
 import { signals as osSignals } from 'vela:node/os';
 import {
   getErrorMessage as uvGetErrorMessage,
@@ -13,7 +13,9 @@ import {
 const {
   ArrayPrototypePush,
   Error,
+  ErrorCaptureStackTrace,
   FunctionPrototypeSymbolHasInstance,
+  NumberParseInt,
   ObjectDefineProperties,
   ObjectDefineProperty,
   ObjectFreeze,
@@ -26,9 +28,13 @@ const {
   Promise,
   ReflectApply,
   ReflectConstruct,
+  ReflectGet,
+  RegExpPrototypeSymbolReplace,
   SafeSet,
   SafeWeakRef,
+  StringPrototypeIncludes,
   StringPrototypeReplace,
+  StringPrototypeSlice,
   StringPrototypeToLowerCase,
   Symbol,
   SymbolFor,
@@ -114,6 +120,117 @@ function isError(e: unknown): e is Error {
 }
 
 const kEmptyObject: Readonly<object> = ObjectFreeze({ __proto__: null });
+
+const kEnumerableProperty: PropertyDescriptor = ObjectFreeze({
+  __proto__: null,
+  enumerable: true,
+});
+
+/** The nearest named `constructor` along `obj`'s prototype chain, or null. */
+function getConstructorOf(obj: object | null): Function | null {
+  while (obj) {
+    const descriptor = ObjectGetOwnPropertyDescriptor(obj, 'constructor');
+    if (descriptor !== undefined &&
+        typeof descriptor.value === 'function' &&
+        descriptor.value.name !== '') {
+      return descriptor.value;
+    }
+
+    obj = ObjectGetPrototypeOf(obj);
+  }
+
+  return null;
+}
+
+// Vela: Node runs these with a RegExp from a fresh realm (`getCrossRealmRegex`), so a
+// program's changes to RegExp.prototype cannot reach them. Vela has no second realm; the
+// primordial is the method as it was before any program ran.
+function SideEffectFreeRegExpPrototypeSymbolReplace(regex: RegExp, string: string, replacement: string): string {
+  return RegExpPrototypeSymbolReplace(regex, string, replacement);
+}
+
+/** Node's `DOMException` (internal/per_context/domexception). */
+type DOMExceptionConstructor = typeof import('node:internal/per_context/domexception').DOMException;
+
+let _DOMException: DOMExceptionConstructor | undefined;
+// Vela: Node's `internalBinding('messaging').DOMException` is the class of
+// internal/per_context/domexception, required here.
+const lazyDOMExceptionClass = (): DOMExceptionConstructor => {
+  _DOMException ??= require('node:internal/per_context/domexception').DOMException;
+  return _DOMException;
+};
+
+const lazyDOMException = (message: string, name: string): Error => {
+  const DOMException = lazyDOMExceptionClass();
+  if (isErrorStackTraceLimitWritable()) {
+    const limit = Error.stackTraceLimit;
+    Error.stackTraceLimit = 0;
+    const ex = new DOMException(message, name);
+    Error.stackTraceLimit = limit;
+    ErrorCaptureStackTrace(ex, lazyDOMException);
+    return ex;
+  }
+  return new DOMException(message, name);
+};
+
+/**
+ * Node's `internalBinding('util').defineLazyProperties`: each of `keys` on `target`,
+ * read from the module `load` gives the first time it is asked for. Vela: `load` stands
+ * for Node's module id, as built-ins require only literal names; and the properties are
+ * accessors (as Node's were in JavaScript), where Node's C++ makes lazy data properties.
+ */
+function defineLazyProperties(target: object, load: () => object, keys: string[], enumerable = true): void {
+  const descriptors: PropertyDescriptorMap = {};
+  let mod: object | undefined;
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    let lazyLoadedValue: unknown;
+    function set(value: unknown): void {
+      ObjectDefineProperty(target, key, {
+        __proto__: null,
+        writable: true,
+        value,
+      });
+    }
+    ObjectDefineProperty(set, 'name', {
+      __proto__: null,
+      value: `set ${key}`,
+    });
+    function get(): unknown {
+      mod ??= load();
+      if (lazyLoadedValue === undefined) {
+        lazyLoadedValue = ReflectGet(mod, key);
+        set(lazyLoadedValue);
+      }
+      return lazyLoadedValue;
+    }
+    ObjectDefineProperty(get, 'name', {
+      __proto__: null,
+      value: `get ${key}`,
+    });
+    descriptors[key] = {
+      __proto__: null,
+      configurable: true,
+      enumerable,
+      get,
+      set,
+    };
+  }
+  ObjectDefineProperties(target, descriptors);
+}
+
+// Node's `internalBinding('string_decoder').encodings`, in the order of src/node.h's
+// `enum encoding`: each encoding's number, as the buffer bindings take it.
+const encodings = ['ascii', 'utf8', 'base64', 'utf16le', 'latin1', 'hex', 'buffer', 'base64url'];
+// Vela: Node's `{ __proto__: null }`, which TypeScript would read as a property.
+const encodingsMap: Record<string, number> = {};
+ObjectSetPrototypeOf(encodingsMap, null);
+for (let i = 0; i < encodings.length; ++i)
+  encodingsMap[encodings[i]] = i;
+
+// Used by the buffer module to capture an internal reference to the
+// default isEncoding implementation, just in case userland overrides it.
+const kIsEncodingSymbol: symbol = Symbol('kIsEncodingSymbol');
 
 const colorRegExp = /\x1b\[\d\d?m/g; // eslint-disable-line no-control-regex
 
@@ -455,13 +572,73 @@ function assignFunctionName<T extends Function>(
   });
 }
 
+// Returns the number of ones in the binary representation of the decimal
+// number.
+function countBinaryOnes(n: number): number {
+  // Count the number of bits set in parallel, which is faster than looping
+  n = n - ((n >>> 1) & 0x55555555);
+  n = (n & 0x33333333) + ((n >>> 2) & 0x33333333);
+  return ((n + (n >>> 4) & 0xF0F0F0F) * 0x1010101) >>> 24;
+}
+
+function getCIDR(address: string, netmask: string, family: string): string | null {
+  let ones = 0;
+  let split = '.';
+  let range = 10;
+  let groupLength = 8;
+  let hasZeros = false;
+  let lastPos = 0;
+
+  if (family === 'IPv6') {
+    split = ':';
+    range = 16;
+    groupLength = 16;
+  }
+
+  for (let i = 0; i < netmask.length; i++) {
+    if (netmask[i] !== split) {
+      if (i + 1 < netmask.length) {
+        continue;
+      }
+      i++;
+    }
+    const part = StringPrototypeSlice(netmask, lastPos, i);
+    lastPos = i + 1;
+    if (part !== '') {
+      if (hasZeros) {
+        if (part !== '0') {
+          return null;
+        }
+      } else {
+        const binary = NumberParseInt(part, range);
+        const binaryOnes = countBinaryOnes(binary);
+        ones += binaryOnes;
+        if (binaryOnes !== groupLength) {
+          if (StringPrototypeIncludes(binary.toString(2), '01')) {
+            return null;
+          }
+          hasZeros = true;
+        }
+      }
+    }
+  }
+
+  return `${address}/${ones}`;
+}
+
 export {
   assignFunctionName,
+  getCIDR,
   WeakReference,
   convertProcessSignalToExitCode,
   customInspectSymbol,
   deprecate,
   getLazy,
+  defineLazyProperties,
+  encodingsMap,
+  kIsEncodingSymbol,
+  lazyDOMException,
+  lazyDOMExceptionClass,
   getSystemErrorMap,
   getSystemErrorMessage,
   getSystemErrorName,
@@ -473,6 +650,9 @@ export {
   removeColors,
   isWindows,
   kEmptyObject,
+  kEnumerableProperty,
+  getConstructorOf,
+  SideEffectFreeRegExpPrototypeSymbolReplace,
   normalizeEncoding,
   setOwnProperty,
   spliceOne,

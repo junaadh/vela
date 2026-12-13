@@ -74,6 +74,13 @@ export interface UtilBinding {
    */
   getCallSites(frameCount: number): CallSite[];
   /**
+   * Node's `internalBinding('util').isInsideNodeModules`: whether the innermost frame of
+   * the program's own code (not Node's library's) among the `frameLimit` innermost frames
+   * of the stack is in a `node_modules` directory; `defaultValue` (false) when none is.
+   * Runs no `Error.prepareStackTrace`.
+   */
+  isInsideNodeModules(frameLimit: number, defaultValue?: boolean): boolean;
+  /**
    * Node's `internalBinding('util').parseEnv` (its `Dotenv::ParseContent`): the variables
    * a `.env` file's text sets, as a plain object, later lines overriding earlier ones.
    */

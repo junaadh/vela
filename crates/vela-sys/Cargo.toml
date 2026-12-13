@@ -1,0 +1,11 @@
+[package]
+name = "vela-sys"
+version = "0.1.0"
+edition.workspace = true
+license = "MIT"
+
+# The system calls Vela's Node built-ins make that no safe crate wraps, made as libuv
+# makes them (Node gets these from libuv). The crate's FFI is its only unsafe code.
+
+[dependencies]
+libc = "0.2"

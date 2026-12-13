@@ -308,6 +308,12 @@ const { lazyPrimordial, allPrimordials } = (function makePrimordials(): {
       () => Reflect.getPrototypeOf((Reflect.getPrototypeOf(async function* () {}) as AnyFunction).prototype),
     ],
     ["GeneratorFunctionPrototype", () => Reflect.getPrototypeOf(function* () {})],
+    // Vela: %IteratorPrototype%, which Node copies as `Iterator.prototype`; without the
+    // `Iterator` global, from an array iterator's prototype chain.
+    [
+      "IteratorPrototype",
+      () => present("Iterator") ? undefined : Reflect.getPrototypeOf(Reflect.getPrototypeOf((Array.prototype as AnyFunction)[Symbol.iterator]()) as object),
+    ],
     ["MapIteratorPrototype", () => Reflect.getPrototypeOf((new Map() as AnyFunction)[Symbol.iterator]())],
     ["RegExpStringIteratorPrototype", () => Reflect.getPrototypeOf((RegExp.prototype as AnyFunction)[Symbol.matchAll]())],
     ["SetIteratorPrototype", () => Reflect.getPrototypeOf((new Set() as AnyFunction)[Symbol.iterator]())],

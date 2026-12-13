@@ -1037,6 +1037,102 @@ function makeRequire(module, resolveRequest) {
   return require;
 }
 
+// Node's `Module._nodeModulePaths` on POSIX: each directory from `from` up, with
+// `node_modules` appended, skipping directories that are themselves `node_modules`.
+function nodeModulePaths(from) {
+  if (from === "/") return ["/node_modules"];
+  const paths = [];
+  const parts = from.split("/");
+  for (let i = parts.length; i > 1; i--) {
+    if (parts[i - 1] === "node_modules") continue;
+    paths.push(parts.slice(0, i).join("/") + "/node_modules");
+  }
+  paths.push("/node_modules");
+  return paths;
+}
+
+const createRequireError = "must be a file URL object, file URL string, or absolute path string";
+
+function invalidFilename(filename) {
+  const error = new TypeError("The argument 'filename' " + createRequireError + ". Received " + inspectArgument(filename));
+  error.code = "ERR_INVALID_ARG_VALUE";
+  Object.defineProperty(error, "toString", {
+    value: function () {
+      return this.name + " [ERR_INVALID_ARG_VALUE]: " + this.message;
+    },
+    writable: true,
+    configurable: true,
+  });
+  throw error;
+}
+
+// How Node's ERR_INVALID_ARG_VALUE shows the value (`util.inspect`), for what
+// `createRequire` is given.
+function inspectArgument(value) {
+  if (typeof value === "string") return value.indexOf("'") === -1 ? "'" + value + "'" : quoted(value);
+  if (typeof value === "bigint") return value + "n";
+  if (typeof value === "symbol") return String(value);
+  if (typeof value === "function") return "[Function: " + value.name + "]";
+  if (value === null || typeof value !== "object") return String(value);
+  return Object.prototype.toString.call(value);
+}
+
+// Node's `fileURLToPath` on POSIX, for a `file:` URL (a string or a URL object).
+function fileURLToPath(url) {
+  const href = typeof url === "string" ? url : url.href;
+  if (!href.startsWith("file:")) {
+    const error = new TypeError("The URL must be of scheme file");
+    error.code = "ERR_INVALID_URL_SCHEME";
+    throw error;
+  }
+  let rest = href.slice(5);
+  if (rest.startsWith("//")) {
+    rest = rest.slice(2);
+    const slash = rest.indexOf("/");
+    const host = slash === -1 ? rest : rest.slice(0, slash);
+    if (host !== "" && host !== "localhost") {
+      const error = new TypeError('File URL host must be "localhost" or empty on darwin');
+      error.code = "ERR_INVALID_FILE_URL_HOST";
+      throw error;
+    }
+    rest = slash === -1 ? "/" : rest.slice(slash);
+  }
+  const end = rest.search(/[?#]/);
+  const pathname = end === -1 ? rest : rest.slice(0, end);
+  if (/%2f/i.test(pathname)) {
+    const error = new TypeError("File URL path must not include encoded / characters");
+    error.code = "ERR_INVALID_FILE_URL_PATH";
+    throw error;
+  }
+  return decodeURIComponent(pathname);
+}
+
+// Node's `Module.createRequire(filename)`: a `require` as a module at `filename` would
+// have; `dispatch` and `resolveRequest` are what the compiler saw it asked for.
+export function createRequire(filename, dispatch, resolveRequest) {
+  let filepath;
+  const isURL = filename !== null && typeof filename === "object" && typeof filename.href === "string" && typeof filename.protocol === "string";
+  if (isURL || (typeof filename === "string" && !filename.startsWith("/"))) {
+    try {
+      filepath = fileURLToPath(filename);
+    } catch {
+      invalidFilename(filename);
+    }
+  } else if (typeof filename !== "string") {
+    invalidFilename(filename);
+  } else {
+    filepath = filename;
+  }
+  const proxyPath = filepath.endsWith("/") ? filepath + "noop.js" : filepath;
+  const slash = proxyPath.lastIndexOf("/");
+  const dirname = slash <= 0 ? "/" : proxyPath.slice(0, slash);
+  const module = new Module(proxyPath, dirname, undefined);
+  module.filename = proxyPath;
+  module.paths = nodeModulePaths(dirname);
+  loaders.set(module, dispatch);
+  return makeRequire(module, resolveRequest);
+}
+
 // A module that threw while loading is forgotten: the next `require` tries again.
 function forget(filename, module, parent) {
   delete cache[filename];

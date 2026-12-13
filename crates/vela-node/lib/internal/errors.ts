@@ -31,6 +31,7 @@ const {
   MathAbs,
   NumberIsInteger,
   ObjectAssign,
+  ObjectDefineProperties,
   ObjectDefineProperty,
   ObjectGetOwnPropertyDescriptor,
   ObjectIsExtensible,
@@ -48,6 +49,7 @@ const {
   StringPrototypeSlice,
   StringPrototypeToLowerCase,
   Symbol,
+  SymbolFor,
   TypeError,
   URIError,
 } = primordials;
@@ -357,6 +359,164 @@ function makeNodeErrorWithCode(Base: ErrorClass, key: string): NodeErrorClass {
   }
 }
 
+/** What a failed libuv call says of itself: the context a `SystemError` is made from. */
+interface SystemErrorContext {
+  errno: number;
+  code: string;
+  message: string;
+  syscall: string;
+  path?: string | { toString(): string } | null;
+  dest?: string | { toString(): string } | null;
+  [key: string]: unknown;
+}
+
+// A specialized Error that includes an additional info property with
+// additional information about the error condition.
+// It has the properties present in a UVException but with a custom error
+// message followed by the uv error code and uv error message.
+// It also has its own error code with the original uv error context put into
+// `err.info`.
+// The context passed into this error must have .code, .syscall and .message,
+// and may have .path and .dest.
+class SystemError extends Error {
+  declare code: string;
+  declare info: SystemErrorContext;
+  declare errno: number;
+  declare syscall: string;
+  declare path?: string;
+  declare dest?: string;
+
+  constructor(key: string, context: SystemErrorContext) {
+    super();
+    const prefix = getMessage(key, [], this);
+    let message = `${prefix}: ${context.syscall} returned ` +
+                  `${context.code} (${context.message})`;
+
+    if (context.path !== undefined)
+      message += ` ${context.path}`;
+    if (context.dest !== undefined)
+      message += ` => ${context.dest}`;
+
+    this.code = key;
+
+    ObjectDefineProperties(this, {
+      [kIsNodeError]: {
+        __proto__: null,
+        value: true,
+        enumerable: false,
+        writable: false,
+        configurable: true,
+      },
+      name: {
+        __proto__: null,
+        value: 'SystemError',
+        enumerable: false,
+        writable: true,
+        configurable: true,
+      },
+      message: {
+        __proto__: null,
+        value: message,
+        enumerable: false,
+        writable: true,
+        configurable: true,
+      },
+      info: {
+        __proto__: null,
+        value: context,
+        enumerable: true,
+        configurable: true,
+        writable: false,
+      },
+      errno: {
+        __proto__: null,
+        get() {
+          return context.errno;
+        },
+        set: (value: number) => {
+          context.errno = value;
+        },
+        enumerable: true,
+        configurable: true,
+      },
+      syscall: {
+        __proto__: null,
+        get() {
+          return context.syscall;
+        },
+        set: (value: string) => {
+          context.syscall = value;
+        },
+        enumerable: true,
+        configurable: true,
+      },
+    });
+
+    if (context.path !== undefined) {
+      // TODO(BridgeAR): Investigate why and when the `.toString()` was
+      // introduced. The `path` and `dest` properties in the context seem to
+      // always be of type string. We should probably just remove the
+      // `.toString()` and `Buffer.from()` operations and set the value on the
+      // context as the user did.
+      ObjectDefineProperty(this, 'path', {
+        __proto__: null,
+        get() {
+          return context.path != null ?
+            context.path.toString() : context.path;
+        },
+        set: (value: { toString(): string } | null | undefined) => {
+          context.path = value ?
+            lazyBuffer().from(value.toString()) : undefined;
+        },
+        enumerable: true,
+        configurable: true,
+      });
+    }
+
+    if (context.dest !== undefined) {
+      ObjectDefineProperty(this, 'dest', {
+        __proto__: null,
+        get() {
+          return context.dest != null ?
+            context.dest.toString() : context.dest;
+        },
+        set: (value: { toString(): string } | null | undefined) => {
+          context.dest = value ?
+            lazyBuffer().from(value.toString()) : undefined;
+        },
+        enumerable: true,
+        configurable: true,
+      });
+    }
+  }
+
+  override toString(): string {
+    return `${this.name} [${this.code}]: ${this.message}`;
+  }
+
+  [SymbolFor('nodejs.util.inspect.custom')](recurseTimes: number, ctx: object): string {
+    return lazyInternalUtilInspect().inspect(this, {
+      ...ctx,
+      getters: true,
+      customInspect: false,
+    });
+  }
+}
+
+function makeSystemErrorWithCode(key: string): NodeErrorClass {
+  return class NodeError extends SystemError {
+    constructor(ctx: SystemErrorContext) {
+      super(key, ctx);
+    }
+  } as NodeErrorClass;
+}
+
+let buffer: typeof import('node:buffer') | undefined;
+function lazyBuffer(): typeof import('node:buffer').Buffer {
+  buffer ??= require('node:buffer');
+  return buffer.Buffer;
+}
+
 /**
  * This function removes unnecessary frames from Node.js core errors.
  */
@@ -377,10 +537,13 @@ function hideStackFrames<T extends (...args: any[]) => unknown>(fn: T): T & { wi
 // Utility function for registering the error codes. Only used here. Exported
 // *only* to allow for testing.
 function E(sym: string, val: MessageBuilder, def: ErrorClass, ...otherClasses: ErrorClass[]): void {
-  // Vela: no SystemError yet, so every code is made by makeNodeErrorWithCode.
   messages.set(sym, val);
 
-  const ErrClass = makeNodeErrorWithCode(def, sym);
+  // Special case for SystemError that formats the error message differently
+  // The SystemErrors only have SystemError as their base classes.
+  const ErrClass = def === SystemError ?
+    makeSystemErrorWithCode(sym) :
+    makeNodeErrorWithCode(def, sym);
 
   if (otherClasses.length !== 0) {
     if (otherClasses.includes(HideStackFramesError)) {
@@ -554,6 +717,12 @@ function formatList(array: string[], type = 'and'): string {
 /** ERR_FALSY_VALUE_REJECTION's error, which carries the falsy reason. */
 interface FalsyValueRejectionError extends Error {
   reason?: unknown;
+}
+
+/** ERR_INVALID_URL's and ERR_INVALID_FILE_URL_PATH's error, which carries the input (and base). */
+interface InvalidURLError extends Error {
+  input?: unknown;
+  base?: unknown;
 }
 
 let maxStack_ErrorName: unknown;
@@ -813,6 +982,16 @@ export {
 // Note: Node.js specific errors must begin with the prefix ERR_
 
 E('ERR_AMBIGUOUS_ARGUMENT', 'The "%s" argument is ambiguous. %s', TypeError);
+E('ERR_ARG_NOT_ITERABLE', '%s must be iterable', TypeError);
+E('ERR_BUFFER_OUT_OF_BOUNDS',
+  // Using a default argument here is important so the argument is not counted
+  // towards `Function#length`.
+  (name: string | undefined = undefined) => {
+    if (name) {
+      return `"${name}" is outside of buffer bounds`;
+    }
+    return 'Attempt to access memory outside buffer bounds';
+  }, RangeError);
 E('ERR_CONSTRUCT_CALL_REQUIRED', 'Class constructor %s cannot be invoked without `new`', TypeError);
 E('ERR_FALSY_VALUE_REJECTION', function(this: FalsyValueRejectionError, reason: unknown) {
   this.reason = reason;
@@ -905,6 +1084,14 @@ E('ERR_INVALID_ARG_VALUE', (name: string, value: unknown, reason = 'is invalid')
   const type = StringPrototypeIncludes(name, '.') ? 'property' : 'argument';
   return `The ${type} '${name}' ${reason}. Received ${inspected}`;
 }, TypeError, RangeError, HideStackFramesError);
+E('ERR_INVALID_BUFFER_SIZE',
+  'Buffer size must be a multiple of %s', RangeError);
+E('ERR_INVALID_FILE_URL_HOST',
+  'File URL host must be "localhost" or empty on %s', TypeError);
+E('ERR_INVALID_FILE_URL_PATH', function(this: InvalidURLError, reason: string, input: unknown) {
+  this.input = input;
+  return `File URL path ${reason}`;
+}, TypeError);
 E('ERR_INVALID_RETURN_VALUE', (input: string, name: string, value: unknown) => {
   const type = determineSpecificType(value);
 
@@ -913,7 +1100,29 @@ E('ERR_INVALID_RETURN_VALUE', (input: string, name: string, value: unknown) => {
 }, TypeError, RangeError);
 E('ERR_INVALID_STATE', 'Invalid state: %s', Error, TypeError, RangeError);
 E('ERR_INVALID_THIS', 'Value of "this" must be of type %s', TypeError, HideStackFramesError);
+E('ERR_INVALID_TUPLE', '%s must be an iterable %s tuple', TypeError);
 E('ERR_INVALID_URI', 'URI malformed', URIError);
+E('ERR_INVALID_URL', function(this: InvalidURLError, input: unknown, base: unknown = null) {
+  this.input = input;
+
+  if (base != null) {
+    this.base = base;
+  }
+
+  // Don't include URL in message.
+  // (See https://github.com/nodejs/node/pull/38614)
+  return 'Invalid URL';
+}, TypeError);
+E('ERR_INVALID_URL_SCHEME',
+  (expected: string | string[]) => {
+    if (typeof expected === 'string')
+      expected = [expected];
+    assert(expected.length <= 2);
+    const res = expected.length === 2 ?
+      `one of scheme ${expected[0]} or ${expected[1]}` :
+      `of scheme ${expected[0]}`;
+    return `The URL must be ${res}`;
+  }, TypeError);
 E('ERR_METHOD_NOT_IMPLEMENTED', 'The %s method is not implemented', Error);
 E('ERR_MISSING_ARGS',
   (...args: (string | string[])[]) => {
@@ -931,6 +1140,8 @@ E('ERR_MISSING_ARGS',
     return `${msg} must be specified`;
   }, TypeError);
 E('ERR_MISSING_OPTION', '%s is required', TypeError);
+E('ERR_NO_CRYPTO',
+  'Node.js is not compiled with OpenSSL crypto support', Error);
 E('ERR_OPERATION_FAILED', 'Operation failed: %s', Error, TypeError);
 E('ERR_OUT_OF_RANGE',
   (str: string, range: string, input: unknown, replaceDefaultBoolean = false) => {
@@ -958,6 +1169,7 @@ E('ERR_SOCKET_BAD_PORT', (name: string, port: unknown, allowZero = true) => {
   const operator = allowZero ? '>=' : '>';
   return `${name} should be ${operator} 0 and < 65536. Received ${determineSpecificType(port)}.`;
 }, RangeError, HideStackFramesError);
+E('ERR_SYSTEM_ERROR', 'A system error occurred', SystemError, HideStackFramesError);
 E('ERR_UNHANDLED_ERROR',
   // Using a default argument here is important so the argument is not counted
   // towards `Function#length`.

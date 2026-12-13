@@ -43,6 +43,23 @@ class String {
     }
     return out;
   }
+  // Each a code point (an integer up to 0x10FFFF), a surrogate pair past 0xFFFF.
+  static fromCodePoint(...codePoints: number[]): string {
+    let out = "";
+    for (const value of codePoints) {
+      const codePoint = toNumber(value);
+      if (codePoint !== codePoint || codePoint < 0 || codePoint > 0x10ffff || __vela_native("trunc", codePoint) !== codePoint) {
+        throw new RangeError("Invalid code point " + stringOf(codePoint));
+      }
+      if (codePoint <= 0xffff) {
+        out += __vela_native("fromCharCode", codePoint);
+      } else {
+        const offset = codePoint - 0x10000;
+        out += __vela_native("fromCharCode", 0xd800 + (offset >> 10)) + __vela_native("fromCharCode", 0xdc00 + (offset & 0x3ff));
+      }
+    }
+    return out;
+  }
   [Symbol.iterator](): IterableIterator<string> {
     if (this === undefined || this === null) {
       throw new TypeError("String.prototype[Symbol.iterator] called on null or undefined");
@@ -170,6 +187,49 @@ class String {
     const n = length === undefined ? this.length - a : toInteger(length);
     return n <= 0 ? "" : this.slice(a, a + n);
   }
+  isWellFormed(): boolean {
+    if (this === undefined || this === null) {
+      throw new TypeError("String.prototype.isWellFormed called on null or undefined");
+    }
+    const text = stringOf(this);
+    for (let i = 0; i < text.length; i++) {
+      const unit: number = __vela_native("charCodeAt", text, i);
+      if (unit >= 0xd800 && unit <= 0xdbff) {
+        const next: number = i + 1 < text.length ? __vela_native("charCodeAt", text, i + 1) : 0;
+        if (next < 0xdc00 || next > 0xdfff) {
+          return false;
+        }
+        i++;
+      } else if (unit >= 0xdc00 && unit <= 0xdfff) {
+        return false;
+      }
+    }
+    return true;
+  }
+  // Each lone surrogate becomes U+FFFD.
+  toWellFormed(): string {
+    if (this === undefined || this === null) {
+      throw new TypeError("String.prototype.toWellFormed called on null or undefined");
+    }
+    const text = stringOf(this);
+    let out = "";
+    let from = 0;
+    for (let i = 0; i < text.length; i++) {
+      const unit: number = __vela_native("charCodeAt", text, i);
+      if (unit >= 0xd800 && unit <= 0xdbff) {
+        const next: number = i + 1 < text.length ? __vela_native("charCodeAt", text, i + 1) : 0;
+        if (next >= 0xdc00 && next <= 0xdfff) {
+          i++;
+          continue;
+        }
+      } else if (unit < 0xdc00 || unit > 0xdfff) {
+        continue;
+      }
+      out += text.slice(from, i) + __vela_native("fromCharCode", 0xfffd);
+      from = i + 1;
+    }
+    return from === 0 ? text : out + text.slice(from);
+  }
   toLowerCase(): string {
     return __vela_native("toLowerCase", this);
   }
@@ -196,6 +256,9 @@ class String {
 // %String.prototype% is itself a String object, holding "", with its `length` 0.
 hide(String.prototype, primitiveSlot, "");
 __vela_native("defineProperty", String.prototype, "length", 0, 0);
+// As the specification has them: one named parameter each.
+__vela_native("defineProperty", String.fromCharCode, "length", 1, 4);
+__vela_native("defineProperty", String.fromCodePoint, "length", 1, 4);
 
 // thisStringValue: a string, or the one a `String` wrapper holds.
 function thisStringValue(value: unknown, method: string): string {

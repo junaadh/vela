@@ -229,6 +229,14 @@ class Object {
       const configurable = "configurable" in descriptor ? (descriptor.configurable ? 4 : 0) : had ? old & 4 : 0;
       return __vela_native("defineAccessor", target, key, descriptor.get, descriptor.set, which, enumerable | configurable);
     }
+    // A generic descriptor (no value, writable, get or set) leaves an accessor an accessor:
+    // only its enumerable and configurable change (ValidateAndApplyPropertyDescriptor).
+    if (had && (old & 8) !== 0 && !("value" in descriptor) && !("writable" in descriptor)) {
+      const pair = __vela_native("accessorPair", target, key);
+      const enumerable = "enumerable" in descriptor ? (descriptor.enumerable ? 2 : 0) : old & 2;
+      const configurable = "configurable" in descriptor ? (descriptor.configurable ? 4 : 0) : old & 4;
+      return __vela_native("defineAccessor", target, key, pair[0], pair[1], 3, enumerable | configurable);
+    }
     const attribute = (name: string, bit: number): number => {
       if (name in descriptor) {
         return (descriptor as Properties)[name] ? bit : 0;

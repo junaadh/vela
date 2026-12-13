@@ -548,9 +548,10 @@ impl VisitMut for Desugar {
             })
             .collect();
         if let (Some(params), Some(body)) = (plain, &mut constructor.body)
-            && has_patterns(params.iter())
+            && (uses_arguments(body) || has_patterns(params.iter()))
         {
-            let name = self.fresh("params");
+            let name = if uses_arguments(body) { "arguments".to_string() } else { self.fresh("params") };
+            self.lengths.insert(constructor.span.lo, param_length(params.iter()));
             let span = params.first().map_or(DUMMY_SP, |param| param.span());
             let (rest, prologue) = bind_from_rest(params, &name, span);
             constructor.params = vec![ast::ParamOrTsParamProp::Param(ast::Param {

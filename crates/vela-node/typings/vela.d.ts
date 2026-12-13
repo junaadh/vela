@@ -88,6 +88,7 @@ interface Disposable {
 // additions to `Error`.
 declare namespace primordials {
   export const SafeMap: MapConstructor;
+  export const StringPrototypeAt: (self: string, index: number) => string | undefined;
   export const SafeSet: SetConstructor;
   export const SafeWeakMap: WeakMapConstructor;
   export const SafeWeakSet: WeakSetConstructor;
@@ -150,6 +151,10 @@ declare var global: typeof globalThis;
 // module the built-ins require lazily gets an entry in `VelaBuiltins`, which gives the
 // namespace its type; others are `unknown`.
 interface VelaBuiltins {
+  'node:buffer': typeof import('node:buffer');
+  'node:os': typeof import('node:os');
+  'node:internal/per_context/domexception': typeof import('node:internal/per_context/domexception');
+  'node:module': typeof import('node:module');
   'node:internal/validators': typeof import('node:internal/validators');
   'node:util': typeof import('node:util');
   'node:internal/util/colors': typeof import('node:internal/util/colors');
@@ -158,13 +163,51 @@ interface VelaBuiltins {
   'node:internal/util/inspect': typeof import('node:internal/util/inspect');
   'node:internal/console/global': typeof import('node:internal/console/global');
   'node:internal/process/warning': typeof import('node:internal/process/warning');
+  'node:querystring': typeof import('node:querystring');
+  'node:internal/querystring': typeof import('node:internal/querystring');
+  'node:url': typeof import('node:url');
+  'node:internal/url': typeof import('node:internal/url');
 }
 declare function require<Id extends keyof VelaBuiltins>(id: Id): VelaBuiltins[Id];
 declare function require(id: string): unknown;
 
+/** What a binding puts in its `ctx` when the call failed (Node's `CollectUVExceptionInfo`). */
+interface VelaUVContext {
+  errno?: number;
+  code?: string;
+  message?: string;
+  syscall?: string;
+}
+
 declare module 'vela:node/os' {
   /** Node's `internalBinding('constants').os.signals`: name to number. */
   export function signals(): Record<string, number>;
+  /** Node's `internalBinding('constants').os.errno`. */
+  export function errno(): Record<string, number>;
+  /** Node's `internalBinding('constants').os.dlopen`. */
+  export function dlopen(): Record<string, number>;
+  /** Each logical CPU (`uv_cpu_info`): model, speed (MHz), user, nice, sys, idle, irq (ms). */
+  export function getCPUs(): [model: string, speed: number, user: number, nice: number, sys: number, idle: number, irq: number][];
+  export function getFreeMem(): number;
+  export function getTotalMem(): number;
+  /** The 1, 5 and 15 minute load averages. */
+  export function getLoadAvg(): number[];
+  export function getAvailableParallelism(): number;
+  export function isBigEndian(): boolean;
+  /** `uv_os_uname`: type, version, release, machine. */
+  export function getOSInformation(): [type: string, version: string, release: string, machine: string];
+  export function getUptime(ctx: VelaUVContext): number | undefined;
+  export function getHostname(ctx: VelaUVContext): string | undefined;
+  /** The user database's home directory, for `uv_os_homedir` when `HOME` is unset. */
+  export function getPasswdHome(ctx: VelaUVContext): string | undefined;
+  /** `uv_interface_addresses`: name, address, netmask, family, MAC, internal, scope id (-1: none). */
+  export function getInterfaceAddresses(ctx: VelaUVContext):
+    [name: string, address: string, netmask: string, family: string, mac: string, internal: boolean, scopeid: number][] | undefined;
+  export function getPriority(pid: number, ctx: VelaUVContext): number | undefined;
+  /** 0, or -1 with `ctx` filled in. */
+  export function setPriority(pid: number, priority: number, ctx: VelaUVContext): number;
+  /** `uv_os_get_passwd` of the effective user: uid, gid, username, homedir, shell. */
+  export function getUserInfo(ctx: VelaUVContext): [uid: number, gid: number, username: string, homedir: string, shell: string | null] | undefined;
 }
 
 /** A listener of an event emitter. */
@@ -260,6 +303,102 @@ interface VelaProcess extends VelaEmitter {
 
 declare const process: VelaProcess;
 
+
+declare module 'vela:node/buffer' {
+  // Node's `internalBinding('buffer')` (src/node_buffer.cc, src/string_bytes.cc): the
+  // byte work, in place on a Uint8Array. `encoding` is Node's number for it
+  // (`encodingsMap`). Indices are the caller's to check; out of range ones are clamped.
+  /** V8's `Utf8Length`: the UTF-8 bytes of `string`, a lone surrogate as U+FFFD. */
+  export function byteLengthUtf8(string: string): number;
+  /** `memcmp` over the shorter length, then the lengths: -1, 0 or 1. */
+  export function compare(a: Uint8Array, b: Uint8Array): number;
+  /** `compare` of `source[sourceStart, sourceEnd)` with `target[targetStart, targetEnd)`. */
+  export function compareOffset(source: Uint8Array, target: Uint8Array, targetStart: number, sourceStart: number,
+    targetEnd: number, sourceEnd: number): number;
+  /** Copies `count` bytes (overlap allowed): the count copied. */
+  export function copy(source: Uint8Array, target: Uint8Array, targetStart: number, sourceStart: number, count: number): number;
+  /**
+   * Fills `buf[start, end)` with `value` encoded, repeated: -2 when the range is out of
+   * bounds, -1 when `value` encodes to no bytes, else the bytes one copy takes.
+   */
+  export function fillString(buf: Uint8Array, value: string, start: number, end: number, encoding: number): number;
+  /** `fillString` with the bytes of `value`. */
+  export function fillBuffer(buf: Uint8Array, value: Uint8Array, start: number, end: number): number;
+  export function isAscii(view: Uint8Array): boolean;
+  /** Whether the bytes are well-formed UTF-8. */
+  export function isUtf8(view: Uint8Array): boolean;
+  /** Whether each code unit is at most U+00FF. */
+  export function isLatin1(string: string): boolean;
+  /** The length of the string `utf8Slice` makes of the bytes. */
+  export function stringLengthUtf8(view: Uint8Array): number;
+  /**
+   * Node's `IndexOfString`: `needle` encoded as `encoding` (UTF-8, UCS-2 or latin1),
+   * searched for in `buf[0, end)` from `offset`, forward or back: its index, or -1.
+   */
+  export function indexOfString(buf: Uint8Array, needle: string, offset: number, encoding: number, forward: boolean,
+    end: number): number;
+  /** Node's `IndexOfBuffer`: as `indexOfString`, of the bytes of `needle`. */
+  export function indexOfBuffer(buf: Uint8Array, needle: Uint8Array, offset: number, encoding: number, forward: boolean,
+    end: number): number;
+  /** Node's `IndexOfNumber`: the byte `needle & 0xFF`. */
+  export function indexOfNumber(buf: Uint8Array, needle: number, offset: number, forward: boolean, end: number): number;
+  export function swap16(buf: Uint8Array): void;
+  export function swap32(buf: Uint8Array): void;
+  export function swap64(buf: Uint8Array): void;
+  /**
+   * WHATWG's forgiving-base64 decode, as a latin1 string; -2 for a character that does
+   * not belong, -1 for one left over.
+   */
+  export function atob(input: string): string | -1 | -2;
+  /** Base64 of the string's latin1 bytes; -1 when a character is past U+00FF. */
+  export function btoa(input: string): string | -1;
+  export function asciiSlice(buf: Uint8Array, start: number, end: number): string;
+  export function latin1Slice(buf: Uint8Array, start: number, end: number): string;
+  export function ucs2Slice(buf: Uint8Array, start: number, end: number): string;
+  export function utf8Slice(buf: Uint8Array, start: number, end: number): string;
+  export function hexSlice(buf: Uint8Array, start: number, end: number): string;
+  export function base64Slice(buf: Uint8Array, start: number, end: number): string;
+  export function base64urlSlice(buf: Uint8Array, start: number, end: number): string;
+  /**
+   * Node's `StringBytes::Write`: `string` as `encoding` into `buf` at `offset`, at most
+   * `length` bytes (UTF-8 and UCS-2 whole characters; hex up to the first bad pair;
+   * base64 and base64url leniently): the count written.
+   */
+  export function write(buf: Uint8Array, string: string, offset: number, length: number, encoding: number): number;
+  /** How far into `buffer` its bytes start at a multiple of `alignment`. */
+  export function arrayBufferAlignedOffset(buffer: ArrayBuffer, alignment: number): number;
+}
+
+declare module 'vela:node/url' {
+  // Node's `internalBinding('url')` (src/node_url.cc), parsing as ada does. Each function
+  // that parses writes the URL's components into `components` (Node's `urlComponents`):
+  // protocol_end, username_end, host_start, host_end, port, pathname_start, search_start,
+  // hash_start and scheme_type, with 4294967295 for a part the URL omits.
+  /** The href of `input` parsed against `base` (which must parse), or undefined when it fails. */
+  export function parse(components: Uint32Array, input: string, base?: string): string | undefined;
+  /** Whether `input` parses against `base`. */
+  export function canParse(input: string, base?: string): boolean;
+  /**
+   * `href` with the part `action` names (Node's kProtocol 0 .. kHref 9) set to `value` as
+   * the URL's setter sets it; undefined when the setter refuses the value.
+   */
+  export function update(components: Uint32Array, href: string, action: number, value: string): string | undefined;
+  /** url.format of a WHATWG URL: `href` without the parts not wanted, its host in Unicode when `unicode`. */
+  export function format(href: string, hash: boolean, unicode: boolean, search: boolean, auth: boolean): string;
+  /**
+   * The file: URL of the absolute path `path` (a Windows path when `windows`), with
+   * `hostname` as its host on Windows; undefined when it does not parse.
+   */
+  export function pathToFileURL(components: Uint32Array, path: string, windows: boolean, hostname?: string): string | undefined;
+  /** The ASCII form of a domain, as the URL parser makes a host; '' when it is not one. */
+  export function domainToASCII(domain: string): string;
+  /** The Unicode form of a domain; '' when it is not one. */
+  export function domainToUnicode(domain: string): string;
+  /** The serialized origin of `input`, which must parse. */
+  export function getOrigin(input: string): string | undefined;
+  /** Node's `internalBinding('encoding_binding').toASCII` (ada::idna::to_ascii): '' when it fails. */
+  export function toASCII(input: string): string;
+}
 
 declare module 'vela:node/builtins' {
   /**

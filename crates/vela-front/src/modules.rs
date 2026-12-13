@@ -255,6 +255,24 @@ pub(crate) enum Found {
 /// for `.cts`); without an extension, `a.ts`, `a.tsx`, `a.mts`, `a.js`, `a.jsx`, `a.mjs`,
 /// then `a/index.ts` and `a/index.js` (and `.tsx`, `.jsx`); failing those, `a.d.ts` (types only).
 pub(crate) fn resolve(dir: &Path, specifier: &str) -> Option<Found> {
+    // `.`, `..` and `x/`: a directory (Node's LOAD_AS_DIRECTORY), so its index file.
+    if specifier == "." || specifier == ".." || specifier.ends_with('/') {
+        let mut directory = PathBuf::new();
+        for component in dir.join(specifier).components() {
+            match component {
+                std::path::Component::CurDir => {}
+                std::path::Component::ParentDir => {
+                    directory.pop();
+                }
+                other => directory.push(other),
+            }
+        }
+        return ["index.ts", "index.tsx", "index.js", "index.jsx", "index.mjs", "index.json"]
+            .iter()
+            .map(|index| directory.join(index))
+            .find(|path| path.is_file())
+            .map(Found::Code);
+    }
     let target = dir.join(specifier);
     if target.is_file() && !is_declaration_file(&target) {
         return Some(Found::Code(target));
@@ -953,6 +971,174 @@ fn regex_error(pattern: &str, flags: &str) -> Option<String> {
     regress::Regex::with_flags(pattern, engine)
         .err()
         .map(|error| format!("Invalid regular expression: /{pattern}/{flags}: {}", error.text))
+}
+
+/// Whether `specifier` names a file relative to the module (or an absolute path), as
+/// Node's resolvers read it: `/x`, `./x`, `../x`, and `.` and `..` themselves.
+pub(crate) fn is_relative(specifier: &str) -> bool {
+    specifier.starts_with('/') || specifier.starts_with("./") || specifier.starts_with("../") || specifier == "." || specifier == ".."
+}
+
+/// A string literal's text (`"x"`, or `\`x\`` with nothing substituted).
+fn string_literal(expr: &ast::Expr) -> Option<String> {
+    match expr {
+        ast::Expr::Lit(ast::Lit::Str(text)) => text.value.as_str().map(str::to_owned),
+        ast::Expr::Tpl(template) if template.exprs.is_empty() => {
+            template.quasis.first().and_then(|quasi| quasi.cooked.as_ref()).and_then(|text| text.as_str().map(str::to_owned))
+        }
+        _ => None,
+    }
+}
+
+/// What `created_requires` found: the specifiers the `require` functions an ES module made
+/// with `createRequire` are called with (string literals), in source order.
+pub(crate) struct CreatedRequires {
+    pub(crate) requires: Vec<(String, Span)>,
+}
+
+/// An ES module's `createRequire` (imported from `module` or `node:module`, by name or
+/// as `module.createRequire`): each call becomes `%create_require(filename)`, which the
+/// compiler makes from the specifiers the functions it returns are called with:
+/// `require("x")` and `require.resolve("x")` with a string literal, through a variable
+/// it was assigned to. Those load with the module, as a CommonJS module's `require`s do.
+/// The import of `createRequire` goes when nothing else uses it. `None` when the module
+/// does not call it.
+pub(crate) fn created_requires(body: &mut [ast::ModuleItem]) -> Option<CreatedRequires> {
+    use swc_ecma_visit::{Visit, VisitMut, VisitMutWith, VisitWith};
+    const CREATE: &str = "%create_require";
+    let module_specifier = |import: &ast::ImportDecl| matches!(import.src.value.as_str(), Some("module" | "node:module"));
+    let mut direct: HashSet<String> = HashSet::new();
+    let mut namespaces: HashSet<String> = HashSet::new();
+    for item in body.iter() {
+        let ast::ModuleItem::ModuleDecl(ast::ModuleDecl::Import(import)) = item else { continue };
+        if import.type_only || !module_specifier(import) {
+            continue;
+        }
+        for specifier in &import.specifiers {
+            match specifier {
+                ast::ImportSpecifier::Named(named) if !named.is_type_only => {
+                    let imported = match &named.imported {
+                        Some(ast::ModuleExportName::Ident(name)) => name.sym.to_string(),
+                        Some(ast::ModuleExportName::Str(name)) => name.value.as_str().unwrap_or_default().to_string(),
+                        None => named.local.sym.to_string(),
+                    };
+                    if imported == "createRequire" {
+                        direct.insert(named.local.sym.to_string());
+                    }
+                }
+                ast::ImportSpecifier::Default(default) => {
+                    namespaces.insert(default.local.sym.to_string());
+                }
+                ast::ImportSpecifier::Namespace(namespace) => {
+                    namespaces.insert(namespace.local.sym.to_string());
+                }
+                ast::ImportSpecifier::Named(_) => {}
+            }
+        }
+    }
+    if direct.is_empty() && namespaces.is_empty() {
+        return None;
+    }
+    // The calls, rewritten.
+    struct Rewrite<'a> {
+        direct: &'a HashSet<String>,
+        namespaces: &'a HashSet<String>,
+        found: bool,
+    }
+    impl VisitMut for Rewrite<'_> {
+        fn visit_mut_call_expr(&mut self, call: &mut ast::CallExpr) {
+            call.visit_mut_children_with(self);
+            let ast::Callee::Expr(callee) = &call.callee else { return };
+            let creates = match &**callee {
+                ast::Expr::Ident(name) => self.direct.contains(&*name.sym),
+                ast::Expr::Member(member) => {
+                    matches!(&*member.obj, ast::Expr::Ident(name) if self.namespaces.contains(&*name.sym))
+                        && matches!(&member.prop, ast::MemberProp::Ident(prop) if prop.sym == "createRequire")
+                }
+                _ => false,
+            };
+            if creates {
+                call.callee = ast::Callee::Expr(Box::new(ast::Expr::Ident(ident(CREATE))));
+                self.found = true;
+            }
+        }
+    }
+    let mut rewrite = Rewrite { direct: &direct, namespaces: &namespaces, found: false };
+    for item in body.iter_mut() {
+        if !matches!(item, ast::ModuleItem::ModuleDecl(ast::ModuleDecl::Import(_))) {
+            item.visit_mut_with(&mut rewrite);
+        }
+    }
+    if !rewrite.found {
+        return None;
+    }
+    // The variables holding a made `require`, and the specifiers they are called with.
+    struct Calls {
+        holders: HashSet<String>,
+        requires: Vec<(String, Span)>,
+        used: HashSet<String>,
+    }
+    impl Visit for Calls {
+        fn visit_var_declarator(&mut self, declarator: &ast::VarDeclarator) {
+            if let ast::Pat::Ident(name) = &declarator.name
+                && let Some(init) = &declarator.init
+                && let ast::Expr::Call(call) = &**init
+                && matches!(&call.callee, ast::Callee::Expr(callee) if matches!(&**callee, ast::Expr::Ident(i) if i.sym == CREATE))
+            {
+                self.holders.insert(name.id.sym.to_string());
+            }
+            declarator.visit_children_with(self);
+        }
+        fn visit_ident(&mut self, name: &ast::Ident) {
+            self.used.insert(name.sym.to_string());
+        }
+    }
+    let mut calls = Calls { holders: HashSet::new(), requires: Vec::new(), used: HashSet::new() };
+    for item in body.iter() {
+        if !matches!(item, ast::ModuleItem::ModuleDecl(ast::ModuleDecl::Import(_))) {
+            item.visit_with(&mut calls);
+        }
+    }
+    struct Requires<'a> {
+        holders: &'a HashSet<String>,
+        requires: Vec<(String, Span)>,
+    }
+    impl Visit for Requires<'_> {
+        fn visit_call_expr(&mut self, call: &ast::CallExpr) {
+            if let ast::Callee::Expr(callee) = &call.callee
+                && match &**callee {
+                    ast::Expr::Ident(name) => self.holders.contains(&*name.sym),
+                    ast::Expr::Member(member) => {
+                        matches!(&*member.obj, ast::Expr::Ident(name) if self.holders.contains(&*name.sym))
+                            && matches!(&member.prop, ast::MemberProp::Ident(prop) if prop.sym == "resolve")
+                    }
+                    _ => false,
+                }
+                && let Some(specifier) = call.args.first().and_then(|first| string_literal(&first.expr))
+                && !self.requires.iter().any(|(known, _)| *known == specifier)
+            {
+                self.requires.push((specifier, call.span));
+            }
+            call.visit_children_with(self);
+        }
+    }
+    let mut requires = Requires { holders: &calls.holders, requires: std::mem::take(&mut calls.requires) };
+    for item in body.iter() {
+        item.visit_with(&mut requires);
+    }
+    // `createRequire` imported by name and now unused: its import goes, so that the
+    // host's `module` is not asked for an export it does not have.
+    for item in body.iter_mut() {
+        let ast::ModuleItem::ModuleDecl(ast::ModuleDecl::Import(import)) = item else { continue };
+        if !module_specifier(import) {
+            continue;
+        }
+        import.specifiers.retain(|specifier| match specifier {
+            ast::ImportSpecifier::Named(named) => !(direct.contains(&*named.local.sym) && !calls.used.contains(&*named.local.sym)),
+            _ => true,
+        });
+    }
+    Some(CreatedRequires { requires: requires.requires })
 }
 
 /// Whether `body` uses CommonJS's bindings (`require`, `module`, `exports`,
