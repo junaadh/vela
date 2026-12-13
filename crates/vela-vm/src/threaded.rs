@@ -984,8 +984,8 @@ handler! {
             Ok(found) => found,
             Err(error) => accessor_or_fail!(error, u32::from(dst)),
         };
-        if let (Some(ic), Some(entry)) = (ic, cx.vm.sites.get_mut(site as usize)) {
-            entry.ic = ic;
+        if let Some(ic) = ic {
+            cx.vm.cache(site as usize, ic);
         }
         w!(dst, value);
         next!(pc + 1)
@@ -1005,9 +1005,7 @@ handler! {
             Ok(ic) => ic,
             Err(error) => accessor_or_fail!(error, (cx.top - cx.base) as u32 - 1),
         };
-        if let Some(entry) = cx.vm.sites.get_mut(site as usize) {
-            entry.ic = ic;
-        }
+        cx.vm.cache(site as usize, ic);
         // Growing the object's storage allocated.
         safepoint!();
         next!(pc + 1)
@@ -1145,8 +1143,8 @@ handler! {
             Some(callee) => callee,
             None => match cx.vm.heap.get(pool, target, s.atom) {
                 Ok((callee, ic)) => {
-                    if let (Some(ic), Some(entry)) = (ic, cx.vm.sites.get_mut(site)) {
-                        entry.ic = ic;
+                    if let Some(ic) = ic {
+                        cx.vm.cache(site, ic);
                     }
                     callee
                 }

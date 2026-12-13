@@ -8,7 +8,7 @@
 // Changes for Vela:
 // - Lazy, as JavaScriptCore makes its built-ins: Node copies every built-in when it
 //   starts (about 1,500 bound functions). Vela records the originals then (each
-//   source's own property descriptors, no binding) and makes a copy the first time a
+//   source's own properties, read by one `ownSnapshot` native call; no binding) and makes a copy the first time a
 //   built-in module asks for it by name (`lazyPrimordial`). Vela's compiler turns a
 //   built-in module's `const { ArrayPrototypeMap } = primordials` into such a request;
 //   any other use of `primordials` gets them all (`allPrimordials`). A name means what
@@ -114,6 +114,8 @@ const { lazyPrimordial, allPrimordials } = (function makePrimordials(): {
   const GETTER = 1;
   const SETTER = 2;
   const APPLY = 3;
+  // The accessor bit of a property's flags (see `propertyFlags`).
+  const ACCESSOR = 8;
 
   // A source Node copies under `prefix`: its own properties, as they were before any
   // program ran, and the names of their copies once one was asked for (each a property
@@ -122,8 +124,9 @@ const { lazyPrimordial, allPrimordials } = (function makePrimordials(): {
     prefix: string;
     mode: number;
     source: object;
-    keys: (string | symbol)[];
-    descriptors: PropertyDescriptor[];
+    // The source's own properties when the group was made: (key, flags, value) triples
+    // from `ownSnapshot`, an accessor's value its [getter, setter] pair.
+    snapshot: unknown[];
     order: number;
     names: Record<string, number> | undefined;
   }
@@ -141,12 +144,8 @@ const { lazyPrimordial, allPrimordials } = (function makePrimordials(): {
   }
 
   function addGroup(source: object, prefix: string, mode: number): void {
-    const keys = ReflectOwnKeys(source);
-    const descriptors: PropertyDescriptor[] = [];
-    for (let i = 0; i < keys.length; i++) {
-      descriptors[i] = ReflectGetOwnPropertyDescriptor(source, keys[i]) as PropertyDescriptor;
-    }
-    const group: Group = { prefix, mode, source, keys, descriptors, order: order++, names: undefined };
+    const snapshot = __vela_native("ownSnapshot", source);
+    const group: Group = { prefix, mode, source, snapshot, order: order++, names: undefined };
     groups[groups.length] = group;
     const list = byPrefix[prefix];
     if (list === undefined) {
@@ -163,13 +162,12 @@ const { lazyPrimordial, allPrimordials } = (function makePrimordials(): {
       return group.names;
     }
     const names = record<number>();
-    const { prefix, keys, descriptors } = group;
-    for (let i = 0; i < keys.length; i++) {
-      const newKey = getNewKey(keys[i]);
-      const desc = descriptors[i];
-      if ("get" in desc) {
+    const { prefix, snapshot } = group;
+    for (let i = 0; i * 3 < snapshot.length; i++) {
+      const newKey = getNewKey(snapshot[i * 3] as string | symbol);
+      if (((snapshot[i * 3 + 1] as number) & ACCESSOR) !== 0) {
         names[prefix + "Get" + newKey] = i * 4 + GETTER;
-        if (desc.set !== undefined) {
+        if ((snapshot[i * 3 + 2] as unknown[])[1] !== undefined) {
           names[prefix + "Set" + newKey] = i * 4 + SETTER;
         }
       } else {
@@ -186,15 +184,15 @@ const { lazyPrimordial, allPrimordials } = (function makePrimordials(): {
 
   // The copy `code` (from `namesOf`) names.
   function make(group: Group, code: number): unknown {
-    const desc = group.descriptors[(code - (code % 4)) / 4];
+    const at = ((code - (code % 4)) / 4) * 3 + 2;
     const what = code % 4;
     if (what === GETTER) {
-      return uncurry(desc.get as AnyFunction);
+      return uncurry((group.snapshot[at] as AnyFunction[])[0]);
     }
     if (what === SETTER) {
-      return uncurry(desc.set as AnyFunction);
+      return uncurry((group.snapshot[at] as AnyFunction[])[1]);
     }
-    const value = desc.value;
+    const value = group.snapshot[at];
     if (what === APPLY) {
       // `source` is bound as the `this` so that the static `this` points
       // to the object it was defined on,

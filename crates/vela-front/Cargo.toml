@@ -10,6 +10,7 @@ clap = ["dep:clap"]
 [dependencies]
 clap = { version = "4", optional = true }
 vela-ir = { path = "../vela-ir" }
+rustc-hash = "2"
 swc_common = "28"
 swc_ecma_ast = "31"
 swc_ecma_visit = "31"

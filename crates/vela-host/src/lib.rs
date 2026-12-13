@@ -8,7 +8,7 @@
 //! value across turns with [Persistent].
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1071,6 +1071,9 @@ pub struct Registry {
     natives: RefCell<Vec<vela_vm::NativeFn>>,
     /// Modules given as source text ([Registry::add_source]), by name.
     texts: BTreeMap<String, String>,
+    /// Those of `texts` that name `ArrayBuffer` or a typed array (see
+    /// [Registry::prelude_modules]): found when they are added, not on every compile.
+    buffer_texts: BTreeSet<String>,
 }
 
 impl Default for Registry {
@@ -1091,6 +1094,7 @@ impl Default for Registry {
             run: std::cell::Cell::new(0),
             natives: RefCell::default(),
             texts: BTreeMap::new(),
+            buffer_texts: BTreeSet::new(),
         }
     }
 }
@@ -1385,10 +1389,15 @@ impl Registry {
             .map(|(name, _)| name.clone())
             .collect();
         // A class's members are hidden exports of its module, covered above; its source
-        // may name the types too.
-        for (name, source) in self.sources() {
-            if mentions_buffers(&source) {
-                modules.insert(name);
+        // may name the types too. A module's class source replaces its text.
+        for name in &self.buffer_texts {
+            if !self.classes.get(name).is_some_and(|classes| !classes.is_empty()) {
+                modules.insert(name.clone());
+            }
+        }
+        for (name, classes) in &self.classes {
+            if !classes.is_empty() && mentions_buffers(&self.class_source(name, classes)) {
+                modules.insert(name.clone());
             }
         }
         modules
@@ -1399,37 +1408,48 @@ impl Registry {
     pub fn sources(&self) -> BTreeMap<String, String> {
         let mut sources = self.texts.clone();
         for (name, classes) in &self.classes {
-            if classes.is_empty() {
-                continue;
+            if !classes.is_empty() {
+                sources.insert(name.clone(), self.class_source(name, classes));
             }
-            let exports = &self.modules[name];
-            let mut hidden = Vec::new();
-            let mut public = Vec::new();
-            for (export, &id) in exports {
-                if self.exports[id as usize].hidden {
-                    hidden.push(export.as_str());
-                } else if is_identifier(export) {
-                    public.push(export.as_str());
-                }
-            }
-            let mut source = String::new();
-            writeln!(source, "import {{ {} }} from {};", hidden.join(", "), quote(name)).unwrap();
-            if !public.is_empty() {
-                writeln!(source, "export {{ {} }} from {};", public.join(", "), quote(name)).unwrap();
-            }
-            for class in classes {
-                class.source(&mut source);
-            }
-            sources.insert(name.clone(), source);
         }
         sources
+    }
+
+    /// The source of module `name`, which has `classes`: its exports, and the classes
+    /// declared over their hidden members.
+    fn class_source(&self, name: &str, classes: &[ClassInfo]) -> String {
+        let exports = &self.modules[name];
+        let mut hidden = Vec::new();
+        let mut public = Vec::new();
+        for (export, &id) in exports {
+            if self.exports[id as usize].hidden {
+                hidden.push(export.as_str());
+            } else if is_identifier(export) {
+                public.push(export.as_str());
+            }
+        }
+        let mut source = String::new();
+        writeln!(source, "import {{ {} }} from {};", hidden.join(", "), quote(name)).unwrap();
+        if !public.is_empty() {
+            writeln!(source, "export {{ {} }} from {};", public.join(", "), quote(name)).unwrap();
+        }
+        for class in classes {
+            class.source(&mut source);
+        }
+        source
     }
 
     /// Module `name` as TypeScript (or JavaScript) source: compiled with the program that
     /// imports or requires it. It may import host modules, and other source modules by
     /// name. Node's built-in modules (`node:path`, ...) are given this way.
     pub fn add_source(&mut self, name: impl Into<String>, text: impl Into<String>) {
-        self.texts.insert(name.into(), text.into());
+        let (name, text) = (name.into(), text.into());
+        if mentions_buffers(&text) {
+            self.buffer_texts.insert(name.clone());
+        } else {
+            self.buffer_texts.remove(&name);
+        }
+        self.texts.insert(name, text);
     }
 
     pub fn declaration(&self, name: &str) -> Option<String> {
@@ -1497,8 +1517,16 @@ fn write_doc(output: &mut String, doc: &str, indent: &str) {
 /// Whether TypeScript type text names `ArrayBuffer` or a typed array, which the prelude
 /// defines.
 fn mentions_buffers(ts: &str) -> bool {
-    ts.split(|c: char| !c.is_ascii_alphanumeric())
-        .any(|word| word == "ArrayBuffer" || (word.len() > 5 && word.ends_with("Array") && word != "ReadonlyArray"))
+    // Words are runs of ASCII letters and digits. Every word that qualifies holds
+    // "Array", so only the words around its matches are looked at: a substring search,
+    // not a walk over every word of Node's library.
+    let bytes = ts.as_bytes();
+    ts.match_indices("Array").any(|(at, _)| {
+        let start = bytes[..at].iter().rposition(|b| !b.is_ascii_alphanumeric()).map_or(0, |i| i + 1);
+        let end = bytes[at..].iter().position(|b| !b.is_ascii_alphanumeric()).map_or(bytes.len(), |i| at + i);
+        let word = &ts[start..end];
+        word == "ArrayBuffer" || (word.len() > 5 && word.ends_with("Array") && word != "ReadonlyArray")
+    })
 }
 
 /// Whether `text` is a plain JavaScript identifier.
@@ -2127,5 +2155,34 @@ impl Host for Registry {
     fn native(&self, id: u32) -> Option<vela_vm::NativeFn> {
         // A clone of the `Rc`: the body may make functions itself while it runs.
         self.natives.borrow().get(id as usize).cloned()
+    }
+}
+
+#[cfg(test)]
+mod mentions_tests {
+    use super::mentions_buffers;
+
+    #[test]
+    fn finds_the_words_that_name_buffers() {
+        // The words split out the long way, as the search must agree with.
+        let slow = |ts: &str| {
+            ts.split(|c: char| !c.is_ascii_alphanumeric())
+                .any(|word| word == "ArrayBuffer" || (word.len() > 5 && word.ends_with("Array") && word != "ReadonlyArray"))
+        };
+        for text in [
+            "",
+            "Array<T>",
+            "x: Uint8Array",
+            "ArrayBuffer",
+            "ArrayBufferLike",
+            "ReadonlyArray<number>",
+            "Array.isArray(x)",
+            "éUint8Array",
+            "MyArrayThing, Array",
+            "SharedArrayBuffer",
+            "ReadonlyArray ReadonlyArray Float64Array",
+        ] {
+            assert_eq!(mentions_buffers(text), slow(text), "{text}");
+        }
     }
 }

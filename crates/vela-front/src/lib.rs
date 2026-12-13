@@ -774,8 +774,7 @@ fn mentions_prelude(text: &str) -> bool {
 
 /// The prelude's globals and its classes' method names.
 fn prelude_names() -> HashSet<String> {
-    let (mut names, methods) = scan_prelude();
-    names.extend(methods);
+    let mut names: HashSet<String> = PRELUDE_GLOBALS.iter().chain(PRELUDE_METHODS).map(|name| name.to_string()).collect();
     names.extend(["try", "globalThis"].map(String::from));
     names
 }
@@ -795,68 +794,16 @@ fn prelude_global_names() -> &'static HashSet<String> {
     static NAMES: std::sync::OnceLock<HashSet<String>> = std::sync::OnceLock::new();
     NAMES.get_or_init(|| {
         // `globalThis` is the prelude's `globalObject`.
-        let mut names = scan_prelude().0;
+        let mut names: HashSet<String> = PRELUDE_GLOBALS.iter().map(|name| name.to_string()).collect();
         names.insert("globalThis".to_string());
         names
     })
 }
 
-/// The prelude's top-level classes and variables, and its classes' instance method names
-/// (`declare`d ones too: methods the prelude installs another way, as `String#split`).
-/// A line scan, not a parse: parsing the prelude costs every program milliseconds. It
-/// relies on the prelude's formatting (declarations at column 0, class members at two
-/// spaces); `scan_matches_parse` checks it against a parse.
-fn scan_prelude() -> (HashSet<String>, HashSet<String>) {
-    fn ident(text: &str) -> &str {
-        let end = text
-            .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
-            .unwrap_or(text.len());
-        &text[..end]
-    }
-    let (mut globals, mut methods) = (HashSet::new(), HashSet::new());
-    let mut in_class = false;
-    for line in PRELUDE_SOURCE.lines() {
-        if in_class {
-            if line.starts_with('}') {
-                in_class = false;
-            } else if let Some(member) = line.strip_prefix("  ")
-                && !member.starts_with(' ')
-            {
-                let mut rest = member;
-                let declared = rest.starts_with("declare ");
-                for word in ["declare ", "async ", "get ", "set "] {
-                    if let Some(after) = rest.strip_prefix(word)
-                        && !after.starts_with('(')
-                    {
-                        rest = after;
-                    }
-                }
-                if rest.starts_with("static ") || rest.starts_with('#') {
-                    continue;
-                }
-                let rest = rest.strip_prefix('*').unwrap_or(rest);
-                let name = ident(rest);
-                let after = rest[name.len()..].trim_start_matches('?');
-                let method = after.starts_with('(') || after.starts_with('<');
-                if !name.is_empty() && name != "constructor" && (method || (declared && after.starts_with(':'))) {
-                    methods.insert(name.to_string());
-                }
-            }
-            continue;
-        }
-        let line = line.strip_prefix("declare ").unwrap_or(line);
-        if let Some(rest) = line.strip_prefix("class ").or_else(|| line.strip_prefix("abstract class ")) {
-            globals.insert(ident(rest).to_string());
-            in_class = !line.trim_end().ends_with('}');
-        } else if let Some(rest) = ["const ", "let ", "var "].iter().find_map(|kw| line.strip_prefix(kw)) {
-            let name = ident(rest);
-            if !name.is_empty() {
-                globals.insert(name.to_string());
-            }
-        }
-    }
-    (globals, methods)
-}
+// The prelude's top-level classes and variables (`PRELUDE_GLOBALS`) and its classes'
+// instance method names (`PRELUDE_METHODS`), found by build.rs: scanning the prelude here
+// cost every program start half a millisecond.
+include!(concat!(env!("OUT_DIR"), "/prelude_names.rs"));
 
 /// A method's attributes: writable and configurable, not enumerable.
 const METHOD: u8 = 1 | 4;
@@ -1317,7 +1264,9 @@ impl Library {
     /// of the host function modules it imports.
     fn fingerprint(&self, loader: &LoaderConfig, options: Options) -> u64 {
         use std::hash::{Hash, Hasher};
-        let mut hasher = std::hash::DefaultHasher::new();
+        // Fx, not SipHash: this hashes Node's whole library source on every compile, and
+        // must give the same number in build.rs as when Vela runs.
+        let mut hasher = rustc_hash::FxHasher::default();
         options.use_type_evidence.hash(&mut hasher);
         for unit in &self.units {
             unit.name.hash(&mut hasher);

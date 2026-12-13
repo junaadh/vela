@@ -17,7 +17,7 @@ use crate::value::{
     INCLUDES, INDEX_OF, JOIN, LENGTH, OBJECT_STRING, POP, PROTOTYPE, PUSH, Pool, S, SLICE, V, Val,
     strict_eq, to_number, units,
 };
-use std::collections::{HashMap, HashSet};
+use crate::{FastMap as HashMap, FastSet as HashSet};
 
 pub(crate) mod bigint;
 pub(crate) mod buffers;
@@ -1329,7 +1329,16 @@ impl Heap {
         name.clear();
         let ascii = |name: &mut Vec<u16>, text: &str| name.extend(text.encode_utf16());
         match key.unpack() {
-            V::Str(s) => name.extend_from_slice(units(pool, self, s)),
+            V::Str(s) => {
+                // A name already interned (most are) is found without copying it.
+                let text = units(pool, self, s);
+                let found = pool.atom_ids.get(text).or_else(|| self.atoms.ids.get(text)).copied();
+                if let Some(atom) = found {
+                    self.key = name;
+                    return Ok(atom);
+                }
+                name.extend_from_slice(units(pool, self, s));
+            }
             V::Num(n) => number_units(n, &mut name),
             V::Bool(b) => ascii(&mut name, if b { "true" } else { "false" }),
             V::Null => ascii(&mut name, "null"),
@@ -2734,7 +2743,7 @@ impl Heap {
             return Ok(Vec::new());
         }
         let mut keys = self.own_names(pool, value, false)?;
-        let mut seen: HashSet<Vec<u16>> = HashSet::new();
+        let mut seen: HashSet<Vec<u16>> = HashSet::default();
         for name in self.own_names(pool, value, true)? {
             seen.insert(self.to_units(pool, name)?);
         }

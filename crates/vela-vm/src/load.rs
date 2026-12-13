@@ -368,14 +368,14 @@ pub(crate) struct Lowered {
     pub funcs: Vec<FuncInfo>,
     /// Per function: what JavaScript sees of it as a value.
     pub meta: Vec<crate::heap::FnMeta>,
-    pub names: HashMap<String, u32>,
+    pub names: crate::FastMap<String, u32>,
     pub pool: Vec<u16>,
     pub imports: Vec<(String, String)>,
     /// How many module globals the code uses.
     pub globals: u32,
     /// Interned property names: `ATOM_NAMES` first, then every name the code uses.
     pub atoms: Vec<Box<[u16]>>,
-    pub atom_ids: HashMap<Box<[u16]>, u32>,
+    pub atom_ids: crate::FastMap<Box<[u16]>, u32>,
     /// Named property accesses, indexed by `Insn::GetProp` and `Insn::SetProp`.
     pub sites: Vec<Site>,
     pub debug: DebugInfo,
@@ -750,7 +750,7 @@ impl Lowered {
             };
             Some(crate::heap::FnMeta { name, length, constructible, fresh, generator, is_async, source })
         })?;
-        let mut names = HashMap::with_capacity(funcs.len());
+        let mut names = crate::FastMap::with_capacity_and_hasher(funcs.len(), Default::default());
         for index in 0..funcs.len() {
             names.insert(input.string()?, index as u32);
         }
@@ -837,12 +837,12 @@ impl Lowered {
             strs: Vec::new(),
             funcs: Vec::new(),
             meta: Vec::new(),
-            names: HashMap::new(),
+            names: Default::default(),
             pool: Vec::new(),
             imports: Vec::new(),
             globals: 0,
             atoms: Vec::new(),
-            atom_ids: HashMap::new(),
+            atom_ids: Default::default(),
             sites: Vec::new(),
             debug: DebugInfo::default(),
             empty_args: 0,

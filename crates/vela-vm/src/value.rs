@@ -7,7 +7,6 @@ use crate::RunError;
 use crate::heap::Heap;
 use crate::heap::bigint::Operand;
 use std::borrow::Cow;
-use std::collections::HashMap;
 use vela_ir::NumericOp;
 
 /// A string constant's code units: a range of the program's pool.
@@ -336,7 +335,7 @@ pub(crate) struct Pool<'a> {
     pub units: &'a [u16],
     pub strs: &'a [Str],
     pub atoms: &'a [Box<[u16]>],
-    pub atom_ids: &'a HashMap<Box<[u16]>, u32>,
+    pub atom_ids: &'a crate::FastMap<Box<[u16]>, u32>,
     /// Per function, what JavaScript sees of it as a value.
     pub fns: &'a [crate::heap::FnMeta],
 }

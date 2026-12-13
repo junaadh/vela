@@ -19,7 +19,7 @@
 //! a table, which moves to the child when a property is added (as in JSC), so filling an
 //! object one property at a time stays O(1) per property.
 
-use std::collections::HashMap;
+use crate::FastMap as HashMap;
 
 /// The empty structure with no prototype.
 pub(crate) const ROOT: u32 = 0;
@@ -74,7 +74,7 @@ impl Shape {
             proto,
             root: id,
             widest: 0,
-            transitions: HashMap::new(),
+            transitions: HashMap::default(),
             table: None,
         }
     }
@@ -90,7 +90,7 @@ impl Default for Shapes {
     fn default() -> Self {
         Shapes {
             shapes: vec![Shape::root(NO_PROTO, ROOT, true)],
-            roots: HashMap::new(),
+            roots: HashMap::default(),
         }
     }
 }
@@ -187,7 +187,7 @@ impl Shapes {
     }
 
     fn build(&self, shape: u32) -> HashMap<u32, (u32, u8)> {
-        let mut table = HashMap::with_capacity(self.shapes[shape as usize].len as usize);
+        let mut table = HashMap::with_capacity_and_hasher(self.shapes[shape as usize].len as usize, Default::default());
         let mut id = shape;
         while self.shapes[id as usize].len > 0 {
             let s = &self.shapes[id as usize];
@@ -223,7 +223,7 @@ impl Shapes {
             proto,
             root,
             widest: 0,
-            transitions: HashMap::new(),
+            transitions: HashMap::default(),
             table,
         });
         self.shapes[shape as usize].transitions.insert((atom, flags), child);

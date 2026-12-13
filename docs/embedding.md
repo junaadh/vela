@@ -54,6 +54,19 @@ debug tables (source positions, names for traces) the first time a stack trace o
 error's position needs them. Most of the prelude never runs in a given program, so it is
 never read.
 
+Other work is done when Vela is built, or done once, rather than on every start:
+
+- The prelude's global and method names come from a build-time scan (vela-front's
+  build.rs), not a scan of the prelude's source at startup.
+- Node's primordials record each built-in's own properties with one native call
+  (`ownSnapshot`) instead of a descriptor object per property.
+- Changing a property's attributes (`defineProperty`, `freeze`, a prototype change)
+  empties only the inline caches that were filled since the last such change. Before, it
+  emptied every site in the program, including the prelude's and the library's, and the
+  prelude makes such changes many times while it starts.
+- Property-name interning and the VM's own tables hash with foldhash, which is seeded per
+  process. They used SipHash before.
+
 `run.run_until_idle()` does that loop itself, sleeping while it waits, with a pool of up
 to four scoped worker threads. `run.result()` then copies out the main module's result.
 When a module awaits at its top level, that is the main module's completion value once it

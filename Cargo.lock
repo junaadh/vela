@@ -1815,6 +1815,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "regress",
+ "rustc-hash",
  "serde_json",
  "swc_common",
  "swc_ecma_ast",
@@ -1870,6 +1871,7 @@ name = "vela-vm"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "foldhash",
  "jiff",
  "num-bigint",
  "num-traits",

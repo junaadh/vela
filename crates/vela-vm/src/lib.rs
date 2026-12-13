@@ -28,6 +28,11 @@ mod task;
 mod value;
 
 use std::collections::HashMap;
+
+/// The VM's own hash maps: foldhash, seeded per process, which hashes far faster than
+/// the standard library's SipHash (interning property names is most of it).
+pub(crate) type FastMap<K, V> = HashMap<K, V, foldhash::fast::RandomState>;
+pub(crate) type FastSet<K> = std::collections::HashSet<K, foldhash::fast::RandomState>;
 use std::fmt;
 use vela_ir::{Module, Type, VerifyError, verify};
 
@@ -360,13 +365,13 @@ pub struct Program {
     bigints: Box<[BigInt]>,
     strs: Box<[Str]>,
     funcs: Box<[FuncInfo]>,
-    names: HashMap<String, u32>,
+    names: FastMap<String, u32>,
     pool: Box<[u16]>,
     imports: Box<[(String, String)]>,
     /// Module globals: the first cells of the heap at every top-level call.
     globals: u32,
     atoms: Box<[Box<[u16]>]>,
-    atom_ids: HashMap<Box<[u16]>, u32>,
+    atom_ids: FastMap<Box<[u16]>, u32>,
     sites: Box<[load::Site]>,
     /// The debug tables, whole: read when first asked for (see [Program::debug]).
     debug: std::sync::OnceLock<load::DebugInfo>,
@@ -646,6 +651,11 @@ pub struct Vm {
     scratch: Vec<u32>,
     /// The program's named property sites with this call's inline caches.
     sites: Vec<load::Site>,
+    /// The sites whose cache was filled since the caches were last emptied, each once:
+    /// what `flush_caches` empties. A program (the prelude and Node's library with it)
+    /// has far more sites than a run fills, and the prelude changes attributes often
+    /// while it starts.
+    filled: Vec<u32>,
     heap: Heap,
     links: Vec<Option<u32>>,
     host_args: Vec<Val>,
@@ -947,6 +957,7 @@ impl Vm {
             // Cached structures die with the heap: start from the program's empty caches.
             self.sites.clear();
             self.sites.extend_from_slice(&program.sites);
+            self.filled.clear();
             self.links.clear();
             self.links.extend(
                 program
@@ -1849,7 +1860,7 @@ impl Vm {
         }
         let (callee, ic) = self.heap.get(pool, target, self.sites[site].atom)?;
         if let Some(ic) = ic {
-            self.sites[site].ic = ic;
+            self.cache(site, ic);
         }
         Ok(callee)
     }
@@ -1977,10 +1988,22 @@ impl Vm {
     #[cold]
     #[inline(never)]
     pub(crate) fn flush_caches(&mut self) {
-        for site in &mut self.sites {
-            site.ic = heap::Ic::EMPTY;
+        for &site in &self.filled {
+            self.sites[site as usize].ic = heap::Ic::EMPTY;
         }
+        self.filled.clear();
         self.heap.caches_stale = false;
+    }
+
+    /// Fills site `site`'s inline cache with `ic`, noting it for `flush_caches`.
+    #[inline]
+    pub(crate) fn cache(&mut self, site: usize, ic: heap::Ic) {
+        if let Some(entry) = self.sites.get_mut(site) {
+            if entry.ic.shape == heap::Ic::EMPTY.shape {
+                self.filled.push(site as u32);
+            }
+            entry.ic = ic;
+        }
     }
 
     /// The callee a getter gave the method call at `pc`, once.
@@ -2726,7 +2749,7 @@ impl Vm {
                         None => {
                             let (value, ic) = self.heap.get(pool, target, site.atom)?;
                             if let Some(ic) = ic {
-                                self.sites[index as usize].ic = ic;
+                                self.cache(index as usize, ic);
                             }
                             value
                         }
@@ -2736,7 +2759,8 @@ impl Vm {
                     let site = self.sites[index as usize];
                     let (target, value) = (r!(site.obj), r!(src));
                     if self.heap.set_cached(target, site.ic, value).is_none() {
-                        self.sites[index as usize].ic = self.heap.set(pool, target, site.atom, value)?;
+                        let ic = self.heap.set(pool, target, site.atom, value)?;
+                        self.cache(index as usize, ic);
                     }
                 }
                 Insn::GetIndex { dst, obj, key } => {
@@ -2944,7 +2968,7 @@ impl Vm {
                         }
                         Ok(None) => self.heap.get(pool, target, site.atom).and_then(|(callee, ic)| {
                             if let Some(ic) = ic {
-                                self.sites[index].ic = ic;
+                                self.cache(index, ic);
                             }
                             *steps = match steps.checked_sub(1) {
                                 Some(left) => left,
