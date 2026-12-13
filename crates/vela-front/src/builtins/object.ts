@@ -91,7 +91,8 @@ class Object {
     __vela_native("setPrototype", this, proto);
   }
   hasOwnProperty(key: PropertyKey): boolean {
-    return __vela_native("propertyFlags", this, key) >= 0;
+    const property = toPropertyKey(key);
+    return __vela_native("propertyFlags", toObject(this), property) >= 0;
   }
   isPrototypeOf(value: unknown): boolean {
     if ((typeof value !== "object" && typeof value !== "function") || value === null) {
@@ -263,6 +264,10 @@ class Object {
       enumerable: (flags & 2) !== 0,
       configurable: (flags & 4) !== 0,
     };
+  }
+  static hasOwn(target: unknown, key: PropertyKey): boolean {
+    const object = toObject(target);
+    return __vela_native("propertyFlags", object, toPropertyKey(key)) >= 0;
   }
   static getOwnPropertyNames(target: unknown): string[] {
     return __vela_native("ownNames", target);

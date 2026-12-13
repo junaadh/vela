@@ -355,5 +355,16 @@ fn ramp(n: u32) -> Typed<u8> {
 - `cx.new_function(name, length, |cx, call| ...)` makes a function whose body is Rust:
   callable and constructible, given `call.this`, `call.new_target` (`undefined` unless
   `new`) and `call.args`. Its `toString` is `function name() { [native code] }`.
+- While JavaScript can run (inside a host call), `cx.get_value(object, key)` and
+  `cx.set_value(object, key, value)` take any key and call getters and setters;
+  `cx.instance_of(value, class)` calls `Symbol.hasInstance`; `cx.strict_equals(a, b)` is
+  `===`; `cx.catch(thrown)` turns a `Throw` into what a `catch` would see (an Error object
+  for `Throw::Error`).
+- Native addons: with the `napi` feature (on by default), `Rt::new` registers
+  `vela:addons` and `require` of a `.node` file loads it through Node-API (see
+  docs/napi.md). The addon finds Node-API's functions in the executable, so an
+  embedder's binary must export its symbols: link it with `-Wl,-export_dynamic` on
+  macOS or `-Wl,--export-dynamic` on Linux, as `crates/vela/build.rs` does for Vela's
+  own.
 - Host imports are called directly (`add(1, 2)`); one used as a value (`const f = add`)
   is not supported yet.

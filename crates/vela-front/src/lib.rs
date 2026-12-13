@@ -123,8 +123,12 @@ impl Source {
     /// `lint`: the target to check the file against, when its lints run.
     fn parse(path: &Path, content: String, lint: Option<target::Target>, iteration: bool) -> Result<Self> {
         let json = path.extension().is_some_and(|extension| extension == "json");
+        // A native addon arrives as its module's text (`modules::addon_module`).
+        let addon = path.extension().is_some_and(|extension| extension == "node");
         let (content, lint) = if json {
             (modules::json_module(&content, &path.display().to_string()), None)
+        } else if addon {
+            (content, None)
         } else {
             (content, lint)
         };
@@ -158,7 +162,7 @@ impl Source {
             Some("ts" | "mts" | "cts") => Syntax::Typescript(ts),
             Some("tsx") => Syntax::Typescript(swc_ecma_parser::TsSyntax { tsx: true, ..ts }),
             Some("json") => Syntax::Es(Default::default()),
-            Some("js" | "mjs" | "cjs") => Syntax::Es(es),
+            Some("js" | "mjs" | "cjs" | "node") => Syntax::Es(es),
             Some("jsx") => Syntax::Es(swc_ecma_parser::EsSyntax { jsx: true, ..es }),
             _ => return Err(source.error(None, "expected a .js, .mjs, .cjs, .jsx, .ts, .mts, .cts or .tsx source file")),
         };
@@ -168,7 +172,7 @@ impl Source {
         source.start = file.start_pos;
         let typescript = matches!(syntax, Syntax::Typescript(_));
         let jsx = matches!(path.extension().and_then(|ext| ext.to_str()), Some("jsx" | "tsx"));
-        let kind = if json {
+        let kind = if json || addon {
             modules::Kind::CommonJs
         } else if iteration {
             modules::kind(path)
@@ -1103,7 +1107,11 @@ impl Compiler {
         if let Some(&index) = self.by_path.get(&path) {
             return Ok(index);
         }
-        let content = std::fs::read_to_string(&path).map_err(io_error)?;
+        let content = if path.extension().is_some_and(|extension| extension == "node") {
+            modules::addon_module(&path.display().to_string(), self.target.node_number())
+        } else {
+            std::fs::read_to_string(&path).map_err(io_error)?
+        };
         let lint = self.lint_settings.is_some().then_some(self.target);
         let source = Source::parse(&path, content, lint, true)?;
         let base = path.parent().map(Path::to_path_buf);
@@ -1240,7 +1248,7 @@ impl Compiler {
         let conditions = packages::conditions(mode, self.target.require_module(), &self.loader.conditions);
         match packages::resolve(specifier, &base, mode, &conditions, self.loader.preserve_symlinks) {
             Ok(Some(path)) => self.load_found(index, specifier, span, &path),
-            Ok(None) if lazy => Ok(Dependency::Missing),
+            Ok(None) if lazy && !self.is_host(specifier) => Ok(Dependency::Missing),
             Ok(None) if self.loader.hosts.as_ref().is_some_and(|hosts| !hosts.iter().any(|host| host == specifier)) => {
                 let mut error = unit.source.error(
                     Some(span),
@@ -1304,6 +1312,8 @@ impl Compiler {
                 Some(span),
                 format!("'{specifier}' is not JSON, but its import says `type: \"json\"` [ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE]"),
             )),
+            // A host that loads native addons (`vela:addons`): a module of its exports.
+            Some("node") if self.loads_addons() => Ok(Dependency::Module(self.load(path)?)),
             Some("node") if lazy => Ok(Dependency::Failed {
                 code: "ERR_DLOPEN_FAILED",
                 message: format!("Vela cannot load native addons: {}", path.display()),
@@ -1314,6 +1324,16 @@ impl Compiler {
                 .error(Some(span), format!("'{specifier}' is a native addon ({}), which Vela cannot load", path.display()))),
             _ => Ok(Dependency::Module(self.load(path)?)),
         }
+    }
+
+    /// Whether the host registered `vela:addons`, which loads native addons.
+    fn loads_addons(&self) -> bool {
+        self.is_host("vela:addons")
+    }
+
+    /// Whether the host registered a module named `specifier`.
+    fn is_host(&self, specifier: &str) -> bool {
+        self.loader.hosts.as_ref().is_some_and(|hosts| hosts.iter().any(|host| host == specifier))
     }
 
     /// The prelude's globals, compiled the first time a module wants them.
@@ -1818,6 +1838,16 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         let mut statements = modules::synthesize(&text);
         // `%req_0` and `%cjs_named_0` back to the names declared for them.
         rename_internal(&mut statements);
+        // A native addon's module loads it through the host (`modules::addon_module`).
+        if self.units[index].path.as_ref().is_some_and(|path| path.extension().is_some_and(|extension| extension == "node")) {
+            bindings.push((
+                modules::ADDON_LOAD.to_string(),
+                Binds::Host {
+                    module: "vela:addons".to_string(),
+                    export: "load".to_string(),
+                },
+            ));
+        }
         for (local, target) in bindings {
             self.bind(index, local, target);
         }

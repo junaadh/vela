@@ -1790,6 +1790,7 @@ dependencies = [
  "vela-host",
  "vela-ir",
  "vela-macros",
+ "vela-napi",
  "vela-vm",
 ]
 
@@ -1844,6 +1845,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "vela-napi"
+version = "0.1.0"
+dependencies = [
+ "num-bigint",
+ "num-traits",
+ "vela-vm",
 ]
 
 [[package]]

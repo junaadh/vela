@@ -2,7 +2,31 @@
 
 How Vela loads `.node` addons: shared libraries written against Node-API, by hand in
 C/C++ or with napi-rs (SWC, Rolldown and Prisma's engines are built with it). Planned
-2026-12-12; the user allowed `unsafe` FFI for this, kept out of the VM.
+2026-12-12; the user allowed `unsafe` FFI for this, kept out of the VM. Written from
+Node-API's documented contract (`node_api.h`, `js_native_api.h` and Node's
+documentation), not from Node's or napi-rs's code.
+
+## Status (2026-12-13)
+
+`require` of a `.node` file loads the addon and gives its exports, on macOS and Linux,
+when the embedder has the `napi` feature (the `vela` command does). The synchronous core
+works and matches Node 26 on a C addon that uses about a hundred of the functions
+(`crates/vela/tests/addons.rs`): values of every type, strings in each encoding, BigInt
+words, objects and properties (keys, getters, setters, filters), arrays, functions and
+calls in both directions, `new`, classes (`napi_define_class`, static members,
+`Illegal invocation` for a foreign receiver, subclasses), errors with codes, exceptions
+thrown and caught both ways, handle scopes and escapable scopes, references, `napi_wrap`
+with finalizers, externals, type tags, instance data, promises, dates, array buffers,
+typed arrays, data views and buffers (`Uint8Array`s: Vela has no `Buffer` yet).
+`napi_get_version` says 10, as Node 26; `napi_get_node_version` the target Node.
+
+Not yet: async work and thread-safe functions (they need the event loop to take work
+from other threads), `napi_get_uv_event_loop`, `napi_run_script` (no `eval`), memory
+the addon owns (`napi_create_external_arraybuffer` and `napi_create_external_buffer`
+return `napi_no_external_buffers_allowed`, which Node-API allows, and addons fall back
+to copying), detaching array buffers, shared array buffers, weak references (a
+reference at count 0 stays strong), and freeing the functions an addon made (the host
+keeps their bodies).
 
 ## What an addon expects
 
@@ -75,28 +99,61 @@ return `napi_generic_failure` with a last-error message saying so.
   the heap's handle stack (`Cx::push_handle`, `handle_at`, `truncate_handles`), a
   root. After a host call the threaded handler reloads its `regs` pointer
   (`refresh!`): a nested run may have grown `regs`.
-- **Wrap and finalizers** need an object slot for the host pointer and a list of
-  wrapped objects the sweep checks.
+- **Wrap and finalizers (done 2026-12-13).** An object's host value (`Cx::attach`, one
+  per object, dropped when the object is collected) is `vela-napi`'s record of what
+  Node-API keeps on it: the wrapped pointer, an external's data, its type tag, the
+  finalizers. Dropping it queues each finalizer on its environment; they run at the
+  next safe point (when the addon's callback returns), never inside the collector.
+- **Operations JavaScript defines** (done 2026-12-13): `Cx::get_value` and
+  `Cx::set_value` (any key, getters and setters called), `Cx::instance_of`
+  (`Symbol.hasInstance` called), `Cx::strict_equals`, `Cx::catch` (what a `catch`
+  would see of a `Throw`) and `Cx::set_handle` (an escapable scope's slot). The rest
+  (`Reflect.ownKeys`, `Object.defineProperty`, `new Promise`, ...) `vela-napi` calls
+  through `globalThis`, so it behaves as the built-ins do, as the target Node has them.
 
 None of this may slow the paths that do not use it: the threaded handlers keep their
 frameless fast paths, and the checks go on slow paths only.
 
 ## The `vela-napi` crate (unsafe)
 
-- `napi_env` points to an `Env` (one per addon), `napi_value` is a handle index,
-  `napi_ref` an index into the reference table.
-- The functions are `#[no_mangle] extern "C"`; the `vela` binary links the crate and is
-  linked so it exports them (`-export_dynamic` on macOS, `--export-dynamic` on Linux).
-  An embedder's binary needs the same, documented.
-- `dlopen` and `dlsym` are declared directly (no crate).
-- `require` of a `.node` file loads it once per path and gives its exports, as Node.
+- `napi_env` points to an `Env`, one per load of an addon, never freed (Node keeps an
+  addon's environment for the life of the process). It holds the `Cx` of the call into
+  the addon in progress (the module initializer, a native function, a finalizer) as a
+  pointer for that call's length: Node-API functions called at any other time return
+  `napi_cannot_run_js`.
+- `napi_value` is a place on the VM's handle stack, plus one (so `NULL` is none). Each
+  call of a native function opens a scope there for its arguments and what it makes;
+  `napi_open_handle_scope` is the stack's length, an escapable scope reserves its first
+  slot for the escaping value. `napi_ref` is an index into the reference table (a
+  rooted value and a count).
+- Native functions are `Cx::new_function` closures: they push the arguments, call the
+  addon's callback, then hand back what it returned, or throw the exception it left
+  pending (`napi_throw`, or a JavaScript exception a call it made did not clear). A
+  Node-API function that may run JavaScript returns `napi_pending_exception` while one
+  is pending, as in Node. Functions made for properties and classes have no name, as
+  Node's.
+- The functions are `#[no_mangle] extern "C"` (all 161 that Node 26's headers declare);
+  `crates/vela/build.rs` links the `vela` executables, tests and examples so they
+  export them (`-export_dynamic` on macOS, `--export-dynamic` on Linux). An embedder's
+  executable needs the same flag.
+- `dlopen` (`RTLD_LAZY`, as Node) and `dlsym` are declared directly (no crate). An
+  addon registers either with `napi_register_module_v1` or from a static constructor
+  with `napi_module_register`, caught while `dlopen` runs. No symbol: Node's "Module
+  did not self-register"; a library that does not load: `ERR_DLOPEN_FAILED`.
+- In the front end, a `.node` file is a CommonJS module whose text is made, not read:
+  `module.exports = $$vela_addon_load(path, globalThis, node)`, the call bound to the
+  host's `vela:addons` `load` (registered by `Rt::new` with the `napi` feature). So
+  `require` loads it once per path, as Node, and an embedder without the feature
+  keeps `ERR_DLOPEN_FAILED`.
 
 ## Stages
 
-1. VM items 1–4; the synchronous core of Node-API (values, objects, functions, classes,
-   errors and exceptions, wrap, references, instance data, cleanup hooks). Tests build
-   small C addons with the system C compiler against vendored Node-API headers (MIT),
-   and compare with Node.
+1. (Done 2026-12-13.) VM items 1–4; the synchronous core of Node-API (values, objects,
+   functions, classes, errors and exceptions, wrap, references, instance data, cleanup
+   hooks). The test builds a C addon with the system C compiler against the installed
+   Node's headers (`VELA_NODE_INCLUDE` to point elsewhere; skipped without them) and
+   compares with what Node 26 prints.
 2. With async/await and an event loop: promises, `napi_async_work`, thread-safe
    functions.
-3. With `ArrayBuffer` and typed arrays: buffers, `napi_create_buffer` and the rest.
+3. Buffers: copies done in stage 1; memory the addon owns, detaching, `Buffer` itself.
+4. A real napi-rs package from npm.

@@ -363,6 +363,109 @@ impl<'a> Cx<'a> {
         Ok(Function(self.handle(function)))
     }
 
+    /// `object[key]` as JavaScript reads it: `key` a string, number or symbol (anything
+    /// else converted as a property key is, without calling `toString`), and a getter met
+    /// on the way called (running JavaScript, so only inside a host call).
+    pub fn get_value(&mut self, object: impl Into<JsValue>, key: impl Into<JsValue>) -> Result<JsValue, Throw> {
+        let target = self.val(object)?;
+        let key = self.val(key)?;
+        let pool = self.program.pool();
+        let atom = self.vm.heap.key(pool, key)?;
+        match self.vm.heap.get(pool, target, atom) {
+            Ok((val, _)) => Ok(self.handle(if val == Val::HOLE { Val::UNDEFINED } else { val })),
+            Err(RunError::InvalidOperation(message)) if message == heap::ACCESSOR_CALL => {
+                let pending = self.vm.heap.pending.take().ok_or(Throw::Vm(RunError::InvalidOperation(message)))?;
+                let (getter, this) = (self.handle(pending.function), self.handle(pending.this));
+                self.call(getter, this, &[])
+            }
+            Err(error) => Err(Throw::Vm(error)),
+        }
+    }
+
+    /// `object[key] = value` as JavaScript writes it, a setter met on the way called.
+    pub fn set_value(
+        &mut self,
+        object: impl Into<JsValue>,
+        key: impl Into<JsValue>,
+        value: impl Into<JsValue>,
+    ) -> Result<(), Throw> {
+        let target = self.val(object)?;
+        let key = self.val(key)?;
+        let value = self.val(value)?;
+        let pool = self.program.pool();
+        let atom = self.vm.heap.key(pool, key)?;
+        match self.vm.heap.set(pool, target, atom, value) {
+            Ok(_) => Ok(()),
+            Err(RunError::InvalidOperation(message)) if message == heap::ACCESSOR_CALL => {
+                let pending = self.vm.heap.pending.take().ok_or(Throw::Vm(RunError::InvalidOperation(message)))?;
+                let (setter, this) = (self.handle(pending.function), self.handle(pending.this));
+                let value = self.handle(pending.value.unwrap_or(value));
+                self.call(setter, this, &[value]).map(|_| ())
+            }
+            Err(error) => Err(Throw::Vm(error)),
+        }
+    }
+
+    /// `value instanceof class`: `class[Symbol.hasInstance]` called when it has its own.
+    pub fn instance_of(&mut self, value: impl Into<JsValue>, class: impl Into<JsValue>) -> Result<bool, Throw> {
+        let value = self.val(value)?;
+        let class = self.val(class)?;
+        let pool = self.program.pool();
+        match self.vm.heap.instance_of(pool, value, class) {
+            Ok(result) => Ok(result),
+            Err(RunError::InvalidOperation(message)) if message == heap::ACCESSOR_CALL => {
+                let pending = self.vm.heap.pending.take().ok_or(Throw::Vm(RunError::InvalidOperation(message)))?;
+                let (check, this) = (self.handle(pending.function), self.handle(pending.this));
+                let value = self.handle(pending.value.unwrap_or(value));
+                let result = self.call(check, this, &[value])?;
+                Ok(self.as_bool(result)?.unwrap_or(false))
+            }
+            Err(error) => Err(Throw::Vm(error)),
+        }
+    }
+
+    /// `a === b`.
+    pub fn strict_equals(&self, a: impl Into<JsValue>, b: impl Into<JsValue>) -> Result<bool, Throw> {
+        let (a, b) = (self.val(a)?, self.val(b)?);
+        Ok(crate::value::strict_eq(self.program.pool(), &self.vm.heap, a, b))
+    }
+
+    /// What a `catch` would see of `thrown`: the value thrown, or the Error object for an
+    /// error the host or the VM raised. Errors JavaScript cannot catch (limits, a broken
+    /// program) stay errors.
+    pub fn catch(&mut self, thrown: Throw) -> Result<JsValue, Throw> {
+        match thrown {
+            Throw::Value(value) => {
+                self.val(value)?;
+                Ok(value)
+            }
+            Throw::Error { kind, message } => Ok(self.new_error(kind, &message)?.value()),
+            Throw::Vm(error) => match crate::catchable(&error) {
+                Some(kind) => {
+                    let message = match &error {
+                        RunError::Thrown { message, .. } => message.clone(),
+                        error => error.to_string(),
+                    };
+                    let value = self.vm.heap.error_value(self.program.pool(), kind, &message)?;
+                    Ok(self.handle(value))
+                }
+                None => Err(Throw::Vm(error)),
+            },
+        }
+    }
+
+    /// Puts `value` at `handle` on the handle stack: an escapable scope's slot.
+    pub fn set_handle(&mut self, handle: Handle, value: impl Into<JsValue>) -> Result<(), Throw> {
+        let val = self.val(value)?;
+        match self.vm.heap.handles.get_mut(handle.0 as usize) {
+            Some(slot) => {
+                *slot = val;
+                Ok(())
+            }
+            None => Err(Throw::Vm(RunError::InvalidOperation("a handle outside its scope"))),
+        }
+    }
+
     /// Whether [Cx::call] can run JavaScript here: inside a host call.
     pub fn can_call(&self) -> bool {
         self.inside.is_some()

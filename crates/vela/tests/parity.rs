@@ -177,3 +177,11 @@ fn using_declarations_and_disposable_stacks() {
 fn top_level_using_keeps_exports_in_place() {
     agree("using_exports/main.mjs", "42 | 2 | 3 | 20 | 1 | 3 | lib 2 3 20 13,disposed");
 }
+
+#[test]
+fn has_own_converts_object_and_key_in_order() {
+    agree(
+        "has_own.mjs",
+        "true | false | true | true | true | key | true | key | true | false | true | key | Cannot convert undefined or null to object | TypeError | 2 | hasOwn",
+    );
+}

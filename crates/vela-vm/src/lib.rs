@@ -434,7 +434,7 @@ pub(crate) struct Frame {
 /// An active `try` region: where a `throw` resumes, and the frame it unwinds to.
 /// The class a `catch` sees for an error the VM raised, or `None` when JavaScript code
 /// cannot catch it: resource limits, and errors that mean the program or the VM is broken.
-fn catchable(error: &RunError) -> Option<ErrorKind> {
+pub(crate) fn catchable(error: &RunError) -> Option<ErrorKind> {
     match error {
         RunError::Detailed { error, .. } => catchable(&RunError::InvalidOperation(error)),
         RunError::Host { .. } => Some(ErrorKind::Error),

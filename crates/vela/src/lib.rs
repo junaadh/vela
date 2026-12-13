@@ -90,7 +90,8 @@ impl Default for Rt {
 
 impl Rt {
     pub fn new() -> Self {
-        Self {
+        #[allow(unused_mut)] // Without native addons, nothing more is registered.
+        let mut rt = Self {
             host: Registry::default(),
             options: Options {
                 use_type_evidence: true,
@@ -102,7 +103,22 @@ impl Rt {
             limits: Limits::default(),
             vm: RefCell::new(Vm::new()),
             sources: RefCell::default(),
-        }
+        };
+        #[cfg(feature = "napi")]
+        rt.register_addons();
+        rt
+    }
+
+    /// `vela:addons`, which loads native addons (`require` of a `.node` file): Node-API,
+    /// from `vela-napi`.
+    #[cfg(feature = "napi")]
+    fn register_addons(&mut self) {
+        self.host
+            .module("vela:addons")
+            .function("load", |cx: &mut Cx, path: String, global: JsValue, node: f64| {
+                vela_napi::load(cx, &path, global, node as u32)
+            })
+            .expect("vela:addons registers once");
     }
 
     pub fn set_options(&mut self, options: Options) {

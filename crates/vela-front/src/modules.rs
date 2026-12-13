@@ -847,6 +847,17 @@ pub(crate) fn has_using(module: &ast::Module) -> bool {
     finder.0
 }
 
+/// What the module of a native addon calls to load it: `load` of the host's `vela:addons`.
+pub(crate) const ADDON_LOAD: &str = "$$vela_addon_load";
+
+/// The module a native addon (`.node`) is: CommonJS whose `module.exports` is what the
+/// host's `vela:addons` loads from `path`, given `globalThis` (the built-ins Node-API
+/// calls) and the target Node version (`major * 10000 + minor * 100 + patch`).
+pub(crate) fn addon_module(path: &str, node: u32) -> String {
+    let path = serde_json::to_string(path).unwrap_or_default();
+    format!("module.exports = {ADDON_LOAD}({path}, globalThis, {node});\n")
+}
+
 /// Whether `body` puts a function under a computed key (`{ [k]() {} }`, `{ [k]: () => {} }`,
 /// a class's `[k]() {}`): it takes the key as its name through the prelude's `nameByKey`.
 pub(crate) fn has_computed_function_key(body: &[ast::ModuleItem]) -> bool {
