@@ -211,6 +211,12 @@ fn node_path_through_require() {
 
 #[cfg(feature = "node")]
 #[test]
+fn node_library_ignores_patched_builtins() {
+    agree("node_patched_builtins.cjs", "[\"/a/c\",\"y\",\".gz\",\"../c\"]");
+}
+
+#[cfg(feature = "node")]
+#[test]
 fn node_path_through_import() {
     agree("node_path_esm.mjs", "true,/,true,object,true,y.z");
 }

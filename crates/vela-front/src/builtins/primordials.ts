@@ -1,15 +1,21 @@
 // `primordials`: the built-ins as they are before any program runs, copied so that the
-// built-in modules (`node:*`) and the prelude itself call them, not what a program may
-// have put in their place (`Array.prototype.push = ...`). Only the prelude and the
-// host's built-in sources see the name.
+// built-in modules (`node:*`) call them, not what a program may have put in their place
+// (`Array.prototype.push = ...`). Only the prelude and the host's built-in sources see
+// them.
 //
 // From Node.js (lib/internal/per_context/primordials.js, v26.12.1), MIT:
 // Copyright Node.js contributors. All rights reserved. See crates/vela-node/LICENSE.
-// Changes for Vela: run once inside a function (its names would otherwise meet the
-// prelude's own `Map`, `Set`, ...); `globalThis` is the prelude's `globalObject`; the
-// globals Vela does not have yet are left out (`Proxy`, `Atomics`, `WeakRef`,
-// `FinalizationRegistry`, `Iterator`, `escape`, `unescape`, and so the safe classes
-// made from them); `eval` is not there at all.
+// Changes for Vela:
+// - Lazy, as JavaScriptCore makes its built-ins: Node copies every built-in when it
+//   starts (about 1,500 bound functions). Vela records the originals then (each
+//   source's own property descriptors, no binding) and makes a copy the first time a
+//   built-in module asks for it by name (`lazyPrimordial`). Vela's compiler turns a
+//   built-in module's `const { ArrayPrototypeMap } = primordials` into such a request;
+//   any other use of `primordials` gets them all (`allPrimordials`). A name means what
+//   Node's eager copy makes it mean: where two copies give it, the later one.
+// - `globalThis` is the prelude's `globalObject`; the globals Vela does not have yet are
+//   left out (`Proxy`, `Atomics`, `WeakRef`, `FinalizationRegistry`, `Iterator`,
+//   `escape`, `unescape`, and so the safe classes made from them); `eval` is not there.
 // Part of the prelude, last: after intrinsics.ts, when every built-in is in place and
 // literals have their prototypes.
 
@@ -20,8 +26,10 @@ type AnyFunction = any;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Primordials = Record<string | symbol, any>;
 
-const primordials: Primordials = (function makePrimordials(): Primordials {
-  const primordials: Primordials = {};
+const { lazyPrimordial, allPrimordials } = (function makePrimordials(): {
+  lazyPrimordial: (name: string) => AnyFunction;
+  allPrimordials: () => Primordials;
+} {
   const globals = globalObject as Record<string, unknown>;
 
   const {
@@ -35,19 +43,38 @@ const primordials: Primordials = (function makePrimordials(): Primordials {
   // and `Function.prototype.call` after it may have been mutated by users.
   const { apply, bind, call } = Function.prototype;
   const uncurryThis = bind.bind(call) as (fn: AnyFunction) => AnyFunction;
-  primordials.uncurryThis = uncurryThis;
 
   // `applyBind` is equivalent to `func => Function.prototype.apply.bind(func)`.
   // It is using `bind.bind(apply)` to avoid using `Function.prototype.bind`
   // and `Function.prototype.apply` after it may have been mutated by users.
   const applyBind = bind.bind(apply) as (fn: AnyFunction, self?: unknown) => AnyFunction;
-  primordials.applyBind = applyBind;
+
+  // Vela: what the lazy copies are made with, taken before any program runs, and called
+  // with `__vela_call` (one call, where an uncurried function is two).
+  const slice = String.prototype.slice;
+  const ObjectFreeze = Object.freeze;
+  const symbolDescription = (Reflect.getOwnPropertyDescriptor(Symbol.prototype, "description") as PropertyDescriptor)
+    .get as AnyFunction;
+  // Vela: a copy as `uncurryThis` makes it, in one function: `bind.bind(call)(fn)` is a
+  // bound `call`, two calls deep, and slow to make. Named and sized as that one is.
+  function uncurry(fn: AnyFunction): AnyFunction {
+    const uncurried = (self: unknown, ...args: unknown[]): unknown => __vela_call(fn, self, ...args);
+    __vela_native("defineProperty", uncurried, "length", 1, 4);
+    __vela_native("defineProperty", uncurried, "name", "bound call", 4);
+    return uncurried;
+  }
+  function bindTo(fn: AnyFunction, self: unknown): AnyFunction {
+    return __vela_call(bind, fn, self);
+  }
+  // A record keyed by name, with no prototype a program could add names to.
+  const record = <T>(): Record<string, T> => __vela_native("createObject", null) as Record<string, T>;
 
   // Methods that accept a variable number of arguments, and thus it's useful to
   // also create `${prefix}${key}Apply`, which uses `Function.prototype.apply`,
   // instead of `Function.prototype.call`, and thus doesn't require iterator
   // destructuring.
-  const varargsMethods = [
+  const varargsMethods = record<boolean>();
+  for (const name of [
     // 'ArrayPrototypeConcat' is omitted, because it performs the spread
     // on its own for arrays and array-likes with a truthy
     // @@isConcatSpreadable symbol property.
@@ -63,119 +90,149 @@ const primordials: Primordials = (function makePrimordials(): Primordials {
     "StringFromCodePoint",
     "StringPrototypeConcat",
     "TypedArrayOf",
-  ];
+  ]) {
+    varargsMethods[name] = true;
+  }
 
   function getNewKey(key: string | symbol): string {
-    return typeof key === "symbol"
-      ? `Symbol${(key.description as string)[7].toUpperCase()}${(key.description as string).slice(8)}`
-      : `${key[0].toUpperCase()}${key.slice(1)}`;
+    if (typeof key === "symbol") {
+      const description = __vela_call(symbolDescription, key) as string;
+      return "Symbol" + __vela_native("toUpperCase", description[7]) + __vela_call(slice, description, 8);
+    }
+    return __vela_native("toUpperCase", key[0]) + __vela_call(slice, key, 1);
   }
 
-  function copyAccessor(dest: Primordials, prefix: string, key: string, { enumerable, get, set }: PropertyDescriptor): void {
-    ReflectDefineProperty(dest, `${prefix}Get${key}`, {
-      __proto__: null,
-      value: uncurryThis(get as AnyFunction),
-      enumerable,
-    } as PropertyDescriptor);
-    if (set !== undefined) {
-      ReflectDefineProperty(dest, `${prefix}Set${key}`, {
-        __proto__: null,
-        value: uncurryThis(set),
-        enumerable,
-      } as PropertyDescriptor);
+  // How Node copies a source: `copyPropsRenamed` (its values as they are),
+  // `copyPropsRenamedBound` (functions bound to the source) or `copyPrototype`
+  // (functions uncurried).
+  const RENAMED = 0;
+  const BOUND = 1;
+  const PROTOTYPE = 2;
+
+  // What a copy is of: a property's value, its getter or setter, or its `apply` form.
+  const VALUE = 0;
+  const GETTER = 1;
+  const SETTER = 2;
+  const APPLY = 3;
+
+  // A source Node copies under `prefix`: its own properties, as they were before any
+  // program ran, and the names of their copies once one was asked for (each a property
+  // index times 4 plus what the copy is of).
+  interface Group {
+    prefix: string;
+    mode: number;
+    source: object;
+    keys: (string | symbol)[];
+    descriptors: PropertyDescriptor[];
+    order: number;
+    names: Record<string, number> | undefined;
+  }
+
+  const groups: Group[] = [];
+  const byPrefix = record<Group[]>();
+  // What Node sets by name (`primordials[name] = ...`), each with its place in Node's order.
+  const direct = record<unknown>();
+  const directOrder = record<number>();
+  let order = 0;
+
+  function setDirect(name: string, value: unknown): void {
+    direct[name] = value;
+    directOrder[name] = order++;
+  }
+
+  function addGroup(source: object, prefix: string, mode: number): void {
+    const keys = ReflectOwnKeys(source);
+    const descriptors: PropertyDescriptor[] = [];
+    for (let i = 0; i < keys.length; i++) {
+      descriptors[i] = ReflectGetOwnPropertyDescriptor(source, keys[i]) as PropertyDescriptor;
+    }
+    const group: Group = { prefix, mode, source, keys, descriptors, order: order++, names: undefined };
+    groups[groups.length] = group;
+    const list = byPrefix[prefix];
+    if (list === undefined) {
+      byPrefix[prefix] = [group];
+    } else {
+      list[list.length] = group;
     }
   }
 
-  function copyPropsRenamed(src: object, dest: Primordials, prefix: string): void {
-    for (const key of ReflectOwnKeys(src)) {
-      const newKey = getNewKey(key);
-      const desc = ReflectGetOwnPropertyDescriptor(src, key) as PropertyDescriptor;
+  // The names a group's copies have, as Node's copy functions name them: a later
+  // property's copy replaces an earlier one's of the same name.
+  function namesOf(group: Group): Record<string, number> {
+    if (group.names !== undefined) {
+      return group.names;
+    }
+    const names = record<number>();
+    const { prefix, keys, descriptors } = group;
+    for (let i = 0; i < keys.length; i++) {
+      const newKey = getNewKey(keys[i]);
+      const desc = descriptors[i];
       if ("get" in desc) {
-        copyAccessor(dest, prefix, newKey, desc);
+        names[prefix + "Get" + newKey] = i * 4 + GETTER;
+        if (desc.set !== undefined) {
+          names[prefix + "Set" + newKey] = i * 4 + SETTER;
+        }
       } else {
-        const name = `${prefix}${newKey}`;
-        ReflectDefineProperty(dest, name, { __proto__: null, ...desc } as PropertyDescriptor);
-        if (varargsMethods.includes(name)) {
-          ReflectDefineProperty(dest, `${name}Apply`, {
-            __proto__: null,
-            // `src` is bound as the `this` so that the static `this` points
-            // to the object it was defined on,
-            // e.g.: `ArrayOfApply` gets a `this` of `Array`:
-            value: applyBind(desc.value, src),
-          } as PropertyDescriptor);
+        const name = prefix + newKey;
+        names[name] = i * 4 + VALUE;
+        if (varargsMethods[name] === true) {
+          names[name + "Apply"] = i * 4 + APPLY;
         }
       }
     }
+    group.names = names;
+    return names;
   }
 
-  function copyPropsRenamedBound(src: object, dest: Primordials, prefix: string): void {
-    for (const key of ReflectOwnKeys(src)) {
-      const newKey = getNewKey(key);
-      const desc = ReflectGetOwnPropertyDescriptor(src, key) as PropertyDescriptor;
-      if ("get" in desc) {
-        copyAccessor(dest, prefix, newKey, desc);
-      } else {
-        const { value } = desc;
-        if (typeof value === "function") {
-          desc.value = value.bind(src);
-        }
-
-        const name = `${prefix}${newKey}`;
-        ReflectDefineProperty(dest, name, { __proto__: null, ...desc } as PropertyDescriptor);
-        if (varargsMethods.includes(name)) {
-          ReflectDefineProperty(dest, `${name}Apply`, {
-            __proto__: null,
-            value: applyBind(value, src),
-          } as PropertyDescriptor);
-        }
-      }
+  // The copy `code` (from `namesOf`) names.
+  function make(group: Group, code: number): unknown {
+    const desc = group.descriptors[(code - (code % 4)) / 4];
+    const what = code % 4;
+    if (what === GETTER) {
+      return uncurry(desc.get as AnyFunction);
     }
-  }
-
-  function copyPrototype(src: object, dest: Primordials, prefix: string): void {
-    for (const key of ReflectOwnKeys(src)) {
-      const newKey = getNewKey(key);
-      const desc = ReflectGetOwnPropertyDescriptor(src, key) as PropertyDescriptor;
-      if ("get" in desc) {
-        copyAccessor(dest, prefix, newKey, desc);
-      } else {
-        const { value } = desc;
-        if (typeof value === "function") {
-          desc.value = uncurryThis(value);
-        }
-
-        const name = `${prefix}${newKey}`;
-        ReflectDefineProperty(dest, name, { __proto__: null, ...desc } as PropertyDescriptor);
-        if (varargsMethods.includes(name)) {
-          ReflectDefineProperty(dest, `${name}Apply`, {
-            __proto__: null,
-            value: applyBind(value),
-          } as PropertyDescriptor);
-        }
-      }
+    if (what === SETTER) {
+      return uncurry(desc.set as AnyFunction);
     }
+    const value = desc.value;
+    if (what === APPLY) {
+      // `source` is bound as the `this` so that the static `this` points
+      // to the object it was defined on,
+      // e.g.: `ArrayOfApply` gets a `this` of `Array`:
+      return group.mode === PROTOTYPE ? applyBind(value) : applyBind(value, group.source);
+    }
+    if (typeof value !== "function" || group.mode === RENAMED) {
+      return value;
+    }
+    return group.mode === BOUND ? bindTo(value, group.source) : uncurry(value);
   }
 
   // Vela: the names below that Vela does not have yet are skipped.
   const present = (name: string): boolean => globals[name] !== undefined;
 
+  setDirect("uncurryThis", uncurryThis);
+  setDirect("applyBind", applyBind);
+
   // Create copies of configurable value properties of the global object
-  ["Proxy", "globalThis"].forEach((name) => {
-    primordials[name] = name === "globalThis" ? globalObject : globals[name];
-  });
+  setDirect("Proxy", globals.Proxy);
+  setDirect("globalThis", globalObject);
 
   // Create copies of URI handling functions
-  ["decodeURI", "decodeURIComponent", "encodeURI", "encodeURIComponent"].filter(present).forEach((name) => {
-    primordials[name] = globals[name];
-  });
+  for (const name of ["decodeURI", "decodeURIComponent", "encodeURI", "encodeURIComponent"]) {
+    if (present(name)) {
+      setDirect(name, globals[name]);
+    }
+  }
 
   // Create copies of the namespace objects
-  ["Atomics", "JSON", "Math", "Proxy", "Reflect"].filter(present).forEach((name) => {
-    copyPropsRenamed(globals[name] as object, primordials, name);
-  });
+  for (const name of ["Atomics", "JSON", "Math", "Proxy", "Reflect"]) {
+    if (present(name)) {
+      addGroup(globals[name] as object, name, RENAMED);
+    }
+  }
 
   // Create copies of intrinsic objects
-  [
+  for (const name of [
     "AggregateError",
     "Array",
     "ArrayBuffer",
@@ -215,136 +272,203 @@ const primordials: Primordials = (function makePrimordials(): Primordials {
     "WeakMap",
     "WeakRef",
     "WeakSet",
-  ].filter(present).forEach((name) => {
-    const original = globals[name] as AnyFunction;
-    primordials[name] = original;
-    copyPropsRenamed(original, primordials, name);
-    copyPrototype(original.prototype, primordials, `${name}Prototype`);
-  });
+  ]) {
+    if (present(name)) {
+      const original = globals[name] as AnyFunction;
+      setDirect(name, original);
+      addGroup(original, name, RENAMED);
+      addGroup(original.prototype, name + "Prototype", PROTOTYPE);
+    }
+  }
 
   // Create copies of intrinsic objects whose static methods require the
   // constructor to be passed as the receiver.
-  [
-    // Refs: https://tc39.es/ecma-262/#sec-promise.all
-    "Promise",
-  ].forEach((name) => {
-    const original = globals[name] as AnyFunction;
-    primordials[name] = original;
-    copyPropsRenamedBound(original, primordials, name);
-    copyPrototype(original.prototype, primordials, `${name}Prototype`);
-  });
+  // Refs: https://tc39.es/ecma-262/#sec-promise.all
+  setDirect("Promise", Promise);
+  addGroup(Promise, "Promise", BOUND);
+  addGroup(Promise.prototype, "PromisePrototype", PROTOTYPE);
 
   // Create copies of abstract intrinsic objects that are not directly exposed
   // on the global object, and whose static methods require a valid subclass
   // constructor to be passed as the receiver.
-  [
-    // Refs: https://tc39.es/ecma262/#sec-%typedarray%-intrinsic-object
-    { name: "TypedArray", original: Reflect.getPrototypeOf(Uint8Array) as AnyFunction },
-  ].forEach(({ name, original }) => {
-    primordials[name] = original;
-    copyPrototype(original, primordials, name);
-    copyPrototype(original.prototype, primordials, `${name}Prototype`);
-  });
+  // Refs: https://tc39.es/ecma262/#sec-%typedarray%-intrinsic-object
+  const TypedArray = Reflect.getPrototypeOf(Uint8Array) as AnyFunction;
+  setDirect("TypedArray", TypedArray);
+  addGroup(TypedArray, "TypedArray", PROTOTYPE);
+  addGroup(TypedArray.prototype, "TypedArrayPrototype", PROTOTYPE);
 
   // Create copies of abstract intrinsic prototypes that are not directly exposed
   // on the global object and which do not have corresponding constructors.
-  // Vela: each made by a function, and left out when what it needs is not there.
-  [
-    {
-      name: "ArrayIteratorPrototype",
-      original: () => Reflect.getPrototypeOf((Array.prototype as AnyFunction)[Symbol.iterator]()),
-    },
-    {
-      name: "AsyncFunctionPrototype",
-      original: () => Reflect.getPrototypeOf(async function () {}),
-    },
-    {
-      name: "AsyncGeneratorFunctionPrototype",
-      original: () => Reflect.getPrototypeOf(async function* () {}),
-    },
-    {
-      name: "AsyncIteratorPrototype",
-      original: () => Reflect.getPrototypeOf((Reflect.getPrototypeOf(async function* () {}) as AnyFunction).prototype),
-    },
-    {
-      name: "GeneratorFunctionPrototype",
-      original: () => Reflect.getPrototypeOf(function* () {}),
-    },
-    {
-      name: "IteratorHelperPrototype",
-      original: () => primordials.IteratorPrototypeDrop && Reflect.getPrototypeOf(primordials.IteratorPrototypeDrop({ __proto__: null }, null)),
-    },
-    {
-      name: "MapIteratorPrototype",
-      original: () => Reflect.getPrototypeOf(new primordials.Map()[Symbol.iterator]()),
-    },
-    {
-      name: "RegExpStringIteratorPrototype",
-      original: () => Reflect.getPrototypeOf(primordials.RegExp.prototype[Symbol.matchAll]()),
-    },
-    {
-      name: "SetIteratorPrototype",
-      original: () => Reflect.getPrototypeOf(new primordials.Set()[Symbol.iterator]()),
-    },
-    {
-      name: "StringIteratorPrototype",
-      original: () => Reflect.getPrototypeOf((String.prototype as AnyFunction)[Symbol.iterator]()),
-    },
-    {
-      name: "WrapForValidIteratorPrototype",
-      original: () => primordials.IteratorFrom && Reflect.getPrototypeOf(primordials.IteratorFrom({ __proto__: null })),
-    },
-  ].forEach(({ name, original: make }) => {
-    const original = make() as object | null | undefined;
-    if (original === undefined || original === null) {
-      return;
+  // Vela: each made by a function, and left out when what it needs is not there
+  // (`IteratorHelperPrototype` and `WrapForValidIteratorPrototype` need `Iterator`).
+  const abstractPrototypes: [string, () => unknown][] = [
+    ["ArrayIteratorPrototype", () => Reflect.getPrototypeOf((Array.prototype as AnyFunction)[Symbol.iterator]())],
+    ["AsyncFunctionPrototype", () => Reflect.getPrototypeOf(async function () {})],
+    ["AsyncGeneratorFunctionPrototype", () => Reflect.getPrototypeOf(async function* () {})],
+    [
+      "AsyncIteratorPrototype",
+      () => Reflect.getPrototypeOf((Reflect.getPrototypeOf(async function* () {}) as AnyFunction).prototype),
+    ],
+    ["GeneratorFunctionPrototype", () => Reflect.getPrototypeOf(function* () {})],
+    ["MapIteratorPrototype", () => Reflect.getPrototypeOf((new Map() as AnyFunction)[Symbol.iterator]())],
+    ["RegExpStringIteratorPrototype", () => Reflect.getPrototypeOf((RegExp.prototype as AnyFunction)[Symbol.matchAll]())],
+    ["SetIteratorPrototype", () => Reflect.getPrototypeOf((new Set() as AnyFunction)[Symbol.iterator]())],
+    ["StringIteratorPrototype", () => Reflect.getPrototypeOf((String.prototype as AnyFunction)[Symbol.iterator]())],
+  ];
+  for (const [name, makePrototype] of abstractPrototypes) {
+    const original = makePrototype() as object | null | undefined;
+    if (original !== undefined && original !== null) {
+      setDirect(name, original);
+      addGroup(original, name, PROTOTYPE);
     }
-    primordials[name] = original;
-    copyPrototype(original, primordials, name);
-  });
+  }
 
-  const {
-    Array: ArrayConstructor,
-    ArrayPrototypeForEach,
-    ArrayPrototypeMap,
-    ArrayPrototypePushApply,
-    ArrayPrototypeSlice,
-    FunctionPrototypeCall,
-    Map,
-    ObjectDefineProperties,
-    ObjectDefineProperty,
-    ObjectFreeze,
-    ObjectSetPrototypeOf,
-    Promise,
-    PromisePrototypeThen,
-    PromiseResolve,
-    ReflectApply,
-    ReflectConstruct,
-    ReflectGet,
-    ReflectSet,
-    RegExp,
-    RegExpPrototype,
-    RegExpPrototypeExec,
-    RegExpPrototypeGetDotAll,
-    RegExpPrototypeGetFlags,
-    RegExpPrototypeGetGlobal,
-    RegExpPrototypeGetHasIndices,
-    RegExpPrototypeGetIgnoreCase,
-    RegExpPrototypeGetMultiline,
-    RegExpPrototypeGetSource,
-    RegExpPrototypeGetSticky,
-    RegExpPrototypeGetUnicode,
-    Set,
-    SymbolIterator,
-    SymbolMatch,
-    SymbolMatchAll,
-    SymbolReplace,
-    SymbolSearch,
-    SymbolSpecies,
-    SymbolSplit,
-    WeakMap,
-    WeakSet,
-  } = primordials;
+  // The copies made so far, by name.
+  const made = record<unknown>();
+  const madeAny = record<boolean>();
+  // The safe classes and helpers Node makes from the copies, made together the first
+  // time one is asked for.
+  let tail: Primordials | undefined;
+  const tailOrder = order++;
+  const TAIL_NAMES = [
+    "SafeArrayIterator",
+    "SafeStringIterator",
+    "makeSafe",
+    "SafeMap",
+    "SafeWeakMap",
+    "SafeSet",
+    "SafeWeakSet",
+    "SafePromisePrototypeFinally",
+    "SafePromiseAll",
+    "SafePromiseAllReturnArrayLike",
+    "SafePromiseAllReturnVoid",
+    "SafePromiseAllSettled",
+    "SafePromiseAllSettledReturnVoid",
+    "SafePromiseAny",
+    "SafePromiseRace",
+    "hardenRegExp",
+    "SafeStringPrototypeSearch",
+    "SafeArrayPrototypePushApply",
+  ];
+  const tailNames = record<boolean>();
+  for (const name of TAIL_NAMES) {
+    tailNames[name] = true;
+  }
+
+  // The copy Node's `primordials` has under `name`; `undefined` for a name it has not.
+  function lazyPrimordial(name: string): AnyFunction {
+    if (madeAny[name] === true) {
+      return made[name];
+    }
+    let value: unknown = undefined;
+    let best = -1;
+    if (tailNames[name] === true) {
+      best = tailOrder;
+      value = makeTail()[name];
+    }
+    if (best < 0 && name in direct) {
+      best = directOrder[name];
+      value = direct[name];
+    }
+    // The groups whose prefix `name` starts with: a copy's name is its prefix, then a
+    // key whose first character was upper-cased (or has no case).
+    let group: Group | undefined;
+    let code = -1;
+    for (let end = 1; end < name.length; end++) {
+      const c: number = __vela_native("charCodeAt", name, end);
+      if (c >= 97 && c <= 122) {
+        continue;
+      }
+      const list = byPrefix[__vela_call(slice, name, 0, end) as string];
+      if (list === undefined) {
+        continue;
+      }
+      for (let i = 0; i < list.length; i++) {
+        const candidate = list[i];
+        const found = namesOf(candidate)[name];
+        if (found !== undefined && candidate.order > best) {
+          best = candidate.order;
+          group = candidate;
+          code = found;
+        }
+      }
+    }
+    if (group !== undefined) {
+      value = make(group, code);
+    }
+    made[name] = value;
+    madeAny[name] = true;
+    return value;
+  }
+
+  // Every copy, as Node's frozen `primordials` object has them.
+  let all: Primordials | undefined;
+  function allPrimordials(): Primordials {
+    if (all !== undefined) {
+      return all;
+    }
+    const object = record<unknown>() as Primordials;
+    for (const name in direct) {
+      object[name] = lazyPrimordial(name);
+    }
+    for (let i = 0; i < groups.length; i++) {
+      for (const name in namesOf(groups[i])) {
+        object[name] = lazyPrimordial(name);
+      }
+    }
+    for (let i = 0; i < TAIL_NAMES.length; i++) {
+      object[TAIL_NAMES[i]] = lazyPrimordial(TAIL_NAMES[i]);
+    }
+    all = ObjectFreeze(object);
+    return all;
+  }
+
+  function makeTail(): Primordials {
+    if (tail !== undefined) {
+      return tail;
+    }
+    const made: Primordials = record<unknown>() as Primordials;
+    tail = made;
+  const ArrayConstructor = lazyPrimordial("Array");
+  const ArrayPrototypeForEach = lazyPrimordial("ArrayPrototypeForEach");
+  const ArrayPrototypeMap = lazyPrimordial("ArrayPrototypeMap");
+  const ArrayPrototypePushApply = lazyPrimordial("ArrayPrototypePushApply");
+  const ArrayPrototypeSlice = lazyPrimordial("ArrayPrototypeSlice");
+  const FunctionPrototypeCall = lazyPrimordial("FunctionPrototypeCall");
+  const Map = lazyPrimordial("Map");
+  const ObjectDefineProperties = lazyPrimordial("ObjectDefineProperties");
+  const ObjectDefineProperty = lazyPrimordial("ObjectDefineProperty");
+  const ObjectFreeze = lazyPrimordial("ObjectFreeze");
+  const ObjectSetPrototypeOf = lazyPrimordial("ObjectSetPrototypeOf");
+  const Promise = lazyPrimordial("Promise");
+  const PromisePrototypeThen = lazyPrimordial("PromisePrototypeThen");
+  const PromiseResolve = lazyPrimordial("PromiseResolve");
+  const ReflectApply = lazyPrimordial("ReflectApply");
+  const ReflectConstruct = lazyPrimordial("ReflectConstruct");
+  const ReflectGet = lazyPrimordial("ReflectGet");
+  const ReflectSet = lazyPrimordial("ReflectSet");
+  const RegExp = lazyPrimordial("RegExp");
+  const RegExpPrototype = lazyPrimordial("RegExpPrototype");
+  const RegExpPrototypeExec = lazyPrimordial("RegExpPrototypeExec");
+  const RegExpPrototypeGetDotAll = lazyPrimordial("RegExpPrototypeGetDotAll");
+  const RegExpPrototypeGetFlags = lazyPrimordial("RegExpPrototypeGetFlags");
+  const RegExpPrototypeGetGlobal = lazyPrimordial("RegExpPrototypeGetGlobal");
+  const RegExpPrototypeGetHasIndices = lazyPrimordial("RegExpPrototypeGetHasIndices");
+  const RegExpPrototypeGetIgnoreCase = lazyPrimordial("RegExpPrototypeGetIgnoreCase");
+  const RegExpPrototypeGetMultiline = lazyPrimordial("RegExpPrototypeGetMultiline");
+  const RegExpPrototypeGetSource = lazyPrimordial("RegExpPrototypeGetSource");
+  const RegExpPrototypeGetSticky = lazyPrimordial("RegExpPrototypeGetSticky");
+  const RegExpPrototypeGetUnicode = lazyPrimordial("RegExpPrototypeGetUnicode");
+  const Set = lazyPrimordial("Set");
+  const SymbolIterator = lazyPrimordial("SymbolIterator");
+  const SymbolMatch = lazyPrimordial("SymbolMatch");
+  const SymbolMatchAll = lazyPrimordial("SymbolMatchAll");
+  const SymbolReplace = lazyPrimordial("SymbolReplace");
+  const SymbolSearch = lazyPrimordial("SymbolSearch");
+  const SymbolSpecies = lazyPrimordial("SymbolSpecies");
+  const SymbolSplit = lazyPrimordial("SymbolSplit");
+  const WeakMap = lazyPrimordial("WeakMap");
+  const WeakSet = lazyPrimordial("WeakSet");
 
   /**
    * Creates a class that can be safely iterated over.
@@ -372,13 +496,13 @@ const primordials: Primordials = (function makePrimordials(): Primordials {
     return SafeIterator;
   };
 
-  primordials.SafeArrayIterator = createSafeIterator(
-    primordials.ArrayPrototypeSymbolIterator,
-    primordials.ArrayIteratorPrototypeNext,
+  made.SafeArrayIterator = createSafeIterator(
+    lazyPrimordial("ArrayPrototypeSymbolIterator"),
+    lazyPrimordial("ArrayIteratorPrototypeNext"),
   );
-  primordials.SafeStringIterator = createSafeIterator(
-    primordials.StringPrototypeSymbolIterator,
-    primordials.StringIteratorPrototypeNext,
+  made.SafeStringIterator = createSafeIterator(
+    lazyPrimordial("StringPrototypeSymbolIterator"),
+    lazyPrimordial("StringIteratorPrototypeNext"),
   );
 
   const copyProps = (src: object, dest: object) => {
@@ -422,26 +546,26 @@ const primordials: Primordials = (function makePrimordials(): Primordials {
     ObjectFreeze(safe);
     return safe;
   };
-  primordials.makeSafe = makeSafe;
+  made.makeSafe = makeSafe;
 
   // Subclass the constructors because we need to use their prototype
   // methods later.
-  primordials.SafeMap = makeSafe(
+  made.SafeMap = makeSafe(
     Map,
     class SafeMap extends Map {},
-    primordials.MapIteratorPrototypeNext,
+    lazyPrimordial("MapIteratorPrototypeNext"),
   );
-  primordials.SafeWeakMap = makeSafe(
+  made.SafeWeakMap = makeSafe(
     WeakMap,
     class SafeWeakMap extends WeakMap {},
   );
 
-  primordials.SafeSet = makeSafe(
+  made.SafeSet = makeSafe(
     Set,
     class SafeSet extends Set {},
-    primordials.SetIteratorPrototypeNext,
+    lazyPrimordial("SetIteratorPrototypeNext"),
   );
-  primordials.SafeWeakSet = makeSafe(
+  made.SafeWeakSet = makeSafe(
     WeakSet,
     class SafeWeakSet extends WeakSet {},
   );
@@ -456,7 +580,7 @@ const primordials: Primordials = (function makePrimordials(): Primordials {
    * rejected). The resolved value cannot be modified from the callback.
    * Prefer using async functions when possible.
    */
-  primordials.SafePromisePrototypeFinally = (thisPromise: unknown, onFinally: AnyFunction | undefined | null) =>
+  made.SafePromisePrototypeFinally = (thisPromise: unknown, onFinally: AnyFunction | undefined | null) =>
     // Wrapping on a new Promise is necessary to not expose the SafePromise
     // prototype to user-land.
     new Promise((a: AnyFunction, b: AnyFunction) =>
@@ -466,7 +590,7 @@ const primordials: Primordials = (function makePrimordials(): Primordials {
     );
 
   const arrayToSafePromiseIterable = (promises: unknown[], mapFn?: AnyFunction | null) =>
-    new primordials.SafeArrayIterator(
+    new made.SafeArrayIterator(
       ArrayPrototypeMap(
         promises,
         (promise: unknown, i: number) =>
@@ -474,7 +598,7 @@ const primordials: Primordials = (function makePrimordials(): Primordials {
       ),
     );
 
-  primordials.SafePromiseAll = (promises: unknown[], mapFn?: AnyFunction | null) =>
+  made.SafePromiseAll = (promises: unknown[], mapFn?: AnyFunction | null) =>
     // Wrapping on a new Promise is necessary to not expose the SafePromise
     // prototype to user-land.
     new Promise((a: AnyFunction, b: AnyFunction) =>
@@ -486,7 +610,7 @@ const primordials: Primordials = (function makePrimordials(): Primordials {
    * results as `Promise.all` but without prototype pollution, and the return
    * value is not a genuine Array but an array-like object.
    */
-  primordials.SafePromiseAllReturnArrayLike = (promises: ArrayLike<unknown>, mapFn?: AnyFunction | null) =>
+  made.SafePromiseAllReturnArrayLike = (promises: ArrayLike<unknown>, mapFn?: AnyFunction | null) =>
     new Promise((resolve: AnyFunction, reject: AnyFunction) => {
       const { length } = promises;
 
@@ -508,7 +632,7 @@ const primordials: Primordials = (function makePrimordials(): Primordials {
    * Should only be used when we only care about waiting for all the promises to
    * resolve, not what value they resolve to.
    */
-  primordials.SafePromiseAllReturnVoid = (promises: ArrayLike<unknown>, mapFn?: AnyFunction | null) =>
+  made.SafePromiseAllReturnVoid = (promises: ArrayLike<unknown>, mapFn?: AnyFunction | null) =>
     new Promise((resolve: AnyFunction, reject: AnyFunction) => {
       let pendingPromises = promises.length;
       if (pendingPromises === 0) resolve();
@@ -523,7 +647,7 @@ const primordials: Primordials = (function makePrimordials(): Primordials {
       }
     });
 
-  primordials.SafePromiseAllSettled = (promises: unknown[], mapFn?: AnyFunction | null) =>
+  made.SafePromiseAllSettled = (promises: unknown[], mapFn?: AnyFunction | null) =>
     // Wrapping on a new Promise is necessary to not expose the SafePromise
     // prototype to user-land.
     new Promise((a: AnyFunction, b: AnyFunction) =>
@@ -534,7 +658,7 @@ const primordials: Primordials = (function makePrimordials(): Primordials {
    * Should only be used when we only care about waiting for all the promises to
    * settle, not what value they resolve or reject to.
    */
-  primordials.SafePromiseAllSettledReturnVoid = (promises: ArrayLike<unknown>, mapFn?: AnyFunction | null) =>
+  made.SafePromiseAllSettledReturnVoid = (promises: ArrayLike<unknown>, mapFn?: AnyFunction | null) =>
     new Promise((resolve: AnyFunction) => {
       let pendingPromises = promises.length;
       if (pendingPromises === 0) resolve();
@@ -547,14 +671,14 @@ const primordials: Primordials = (function makePrimordials(): Primordials {
       }
     });
 
-  primordials.SafePromiseAny = (promises: unknown[], mapFn?: AnyFunction | null) =>
+  made.SafePromiseAny = (promises: unknown[], mapFn?: AnyFunction | null) =>
     // Wrapping on a new Promise is necessary to not expose the SafePromise
     // prototype to user-land.
     new Promise((a: AnyFunction, b: AnyFunction) =>
       SafePromise.any(arrayToSafePromiseIterable(promises, mapFn)).then(a, b),
     );
 
-  primordials.SafePromiseRace = (promises: unknown[], mapFn?: AnyFunction | null) =>
+  made.SafePromiseRace = (promises: unknown[], mapFn?: AnyFunction | null) =>
     // Wrapping on a new Promise is necessary to not expose the SafePromise
     // prototype to user-land.
     new Promise((a: AnyFunction, b: AnyFunction) =>
@@ -589,7 +713,7 @@ const primordials: Primordials = (function makePrimordials(): Primordials {
   }
   ObjectSetPrototypeOf(RegExpLikeForStringSplitting.prototype, null);
 
-  primordials.hardenRegExp = function hardenRegExp(pattern: RegExp): RegExp {
+  made.hardenRegExp = function hardenRegExp(pattern: RegExp): RegExp {
     ObjectDefineProperties(pattern, {
       [SymbolMatch]: {
         __proto__: null,
@@ -677,7 +801,7 @@ const primordials: Primordials = (function makePrimordials(): Primordials {
     return pattern;
   };
 
-  primordials.SafeStringPrototypeSearch = (str: string, regexp: RegExp): number => {
+  made.SafeStringPrototypeSearch = (str: string, regexp: RegExp): number => {
     regexp.lastIndex = 0;
     const match = RegExpPrototypeExec(regexp, str);
     return match ? match.index : -1;
@@ -688,7 +812,7 @@ const primordials: Primordials = (function makePrimordials(): Primordials {
    * Use this function when `items` can be arbitrarily large, this function splits
    * it into chunks of size 2**16 making stack overflow less likely.
    */
-  primordials.SafeArrayPrototypePushApply = (arr: unknown[], items: unknown[]): number => {
+  made.SafeArrayPrototypePushApply = (arr: unknown[], items: unknown[]): number => {
     let end = 0x10000;
     if (end < items.length) {
       let start = 0;
@@ -701,7 +825,8 @@ const primordials: Primordials = (function makePrimordials(): Primordials {
     return ArrayPrototypePushApply(arr, items);
   };
 
-  ObjectSetPrototypeOf(primordials, null);
-  ObjectFreeze(primordials);
-  return primordials;
+    return made;
+  }
+
+  return { lazyPrimordial, allPrimordials };
 })();

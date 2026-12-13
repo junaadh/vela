@@ -205,7 +205,7 @@ fn host_functions_return_class_objects_and_the_collector_drops_them() {
     let source = r#"
         import { token, Token } from "app";
         let last = 0;
-        for (let i = 0; i < 20000; i++) {
+        for (let i = 0; i < 60000; i++) {
             const t = token();
             if (!(t instanceof Token)) throw new Error("not a Token");
             last = t.id;
@@ -214,9 +214,11 @@ fn host_functions_return_class_objects_and_the_collector_drops_them() {
     "#;
     assert_eq!(
         rt.run_source("main.ts", source).unwrap(),
-        Value::Number(20000.0)
+        Value::Number(60000.0)
     );
-    assert!(dropped.get() > 10000, "only {} dropped", dropped.get());
+    // The collector runs when the heap has grown by a margin, so up to a margin's worth
+    // of tokens can still be waiting when the loop ends; most must be gone.
+    assert!(dropped.get() > 30000, "only {} dropped", dropped.get());
 }
 
 #[test]

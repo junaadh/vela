@@ -371,6 +371,11 @@ impl Source {
         } else {
             modules::normalize_exports(&mut body).map_err(|(span, message)| source.error(Some(span), message))?;
         }
+        // A built-in source (`node:*`, given by the host) asks for each primordial it
+        // destructures by name, before destructuring is lowered.
+        if source.name.starts_with("host:") {
+            desugar::lazy_primordials(&mut body);
+        }
         let desugared = desugar::patterns(&mut body, iteration)
             .map_err(|(span, message)| source.error(Some(span), message))?;
         source.lengths = desugared.lengths;

@@ -879,6 +879,111 @@ fn member(object: Box<ast::Expr>, prop: ast::MemberProp) -> ast::Expr {
     })
 }
 
+/// A built-in source's (`node:*`) `const { A, B: c } = primordials` as `const A =
+/// lazyPrimordial("A"), c = lazyPrimordial("B")`: the prelude makes each copy the first
+/// time it is asked for (see builtins/primordials.ts). Any other use of `primordials` is
+/// every copy (`allPrimordials()`).
+pub(crate) fn lazy_primordials(body: &mut [ast::ModuleItem]) {
+    use swc_ecma_visit::{VisitMut, VisitMutWith};
+
+    fn string(value: &str) -> Box<ast::Expr> {
+        Box::new(ast::Expr::Lit(ast::Lit::Str(ast::Str {
+            span: DUMMY_SP,
+            value: value.into(),
+            raw: None,
+        })))
+    }
+
+    /// The declarators `declarator` becomes, when it destructures `primordials` by names.
+    fn split(declaration: &ast::VarDeclarator) -> Option<Vec<ast::VarDeclarator>> {
+        let ast::Pat::Object(pattern) = &declaration.name else {
+            return None;
+        };
+        let Some(ast::Expr::Ident(source)) = declaration.init.as_deref() else {
+            return None;
+        };
+        if source.sym != "primordials" {
+            return None;
+        }
+        let mut out = Vec::with_capacity(pattern.props.len());
+        for prop in &pattern.props {
+            let (key, binding) = match prop {
+                ast::ObjectPatProp::Assign(ast::AssignPatProp { key, value: None, .. }) => (key.sym.to_string(), key.clone()),
+                ast::ObjectPatProp::KeyValue(ast::KeyValuePatProp { key, value }) => {
+                    let key = match key {
+                        ast::PropName::Ident(name) => name.sym.to_string(),
+                        ast::PropName::Str(name) => name.value.to_string_lossy().into_owned(),
+                        _ => return None,
+                    };
+                    let ast::Pat::Ident(binding) = &**value else {
+                        return None;
+                    };
+                    (key, binding.clone())
+                }
+                _ => return None,
+            };
+            let span = binding.span;
+            out.push(declarator(ast::Pat::Ident(binding), Some(call("lazyPrimordial", [string(&key)])), span));
+        }
+        Some(out)
+    }
+
+    /// Whether the source declares a `primordials` of its own somewhere.
+    fn declares(body: &[ast::ModuleItem]) -> bool {
+        use swc_ecma_visit::{Visit, VisitWith};
+        struct Declares(bool);
+        impl Visit for Declares {
+            fn visit_binding_ident(&mut self, binding: &ast::BindingIdent) {
+                self.0 |= binding.id.sym == "primordials";
+            }
+            fn visit_fn_decl(&mut self, declaration: &ast::FnDecl) {
+                self.0 |= declaration.ident.sym == "primordials";
+                declaration.visit_children_with(self);
+            }
+            fn visit_class_decl(&mut self, declaration: &ast::ClassDecl) {
+                self.0 |= declaration.ident.sym == "primordials";
+                declaration.visit_children_with(self);
+            }
+        }
+        let mut found = Declares(false);
+        body.visit_with(&mut found);
+        found.0
+    }
+
+    if declares(body) {
+        return;
+    }
+
+    struct Lazy;
+    impl VisitMut for Lazy {
+        fn visit_mut_var_decl(&mut self, declaration: &mut ast::VarDecl) {
+            let mut out = Vec::with_capacity(declaration.decls.len());
+            for declarator in declaration.decls.drain(..) {
+                match split(&declarator) {
+                    Some(split) => out.extend(split),
+                    None => out.push(declarator),
+                }
+            }
+            declaration.decls = out;
+            declaration.visit_mut_children_with(self);
+        }
+
+        fn visit_mut_expr(&mut self, expr: &mut ast::Expr) {
+            if let ast::Expr::Ident(name) = expr
+                && name.sym == "primordials"
+            {
+                *expr = *call("allPrimordials", []);
+                return;
+            }
+            expr.visit_mut_children_with(self);
+        }
+    }
+
+    for item in body {
+        item.visit_mut_with(&mut Lazy);
+    }
+}
+
 fn computed_key(key: ast::Expr) -> ast::MemberProp {
     ast::MemberProp::Computed(ast::ComputedPropName {
         span: DUMMY_SP,
