@@ -48,6 +48,12 @@ version that hides none of the globals they name. Otherwise (another `Options`, 
 that registers its own `node:path`) the program compiles the sources it is given, as
 before.
 
+The embedded bytecode is read lazily: linking reads only what it needs (the functions'
+names, sizes and constants). Each function's code is read the first time it runs, and the
+debug tables (source positions, names for traces) the first time a stack trace or an
+error's position needs them. Most of the prelude never runs in a given program, so it is
+never read.
+
 `run.run_until_idle()` does that loop itself, sleeping while it waits, with a pool of up
 to four scoped worker threads. `run.result()` then copies out the main module's result.
 When a module awaits at its top level, that is the main module's completion value once it

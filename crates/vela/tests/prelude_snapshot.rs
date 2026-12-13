@@ -36,8 +36,10 @@ fn node_library_compiles_the_same_every_time() {
 fn the_prelude_bytecode_reads_back() {
     let prelude = vela_front::Prelude::compile().expect("the prelude compiles");
     let base = vela_vm::Base::new(prelude.module().expect("compiled").clone()).expect("the prelude lowers");
-    let bytes = base.to_bytes();
-    let read = vela_vm::Base::from_bytes(&bytes).expect("the bytes read back");
+    // Read as the runtime reads the embedded copy: from bytes that outlive it.
+    let bytes: &'static [u8] = Box::leak(base.to_bytes().into_boxed_slice());
+    let read = vela_vm::Base::from_bytes(bytes).expect("the bytes read back");
+    // Written back, it is read whole first: every function's code and the debug tables.
     assert!(read.to_bytes() == bytes, "the bytecode changed on the way through bytes");
     assert!(vela_vm::Base::from_bytes(&bytes[..bytes.len() - 1]).is_none());
 }

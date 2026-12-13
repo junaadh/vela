@@ -181,6 +181,9 @@ pub(crate) enum Insn {
     CallMethodSpread { dst: u16, args: u32 },
     /// `args`: `[len, slots...]`.
     Intrinsics { dst: u16, args: u32 },
+    /// Code not read yet from the embedded bytecode (see [Lazy]): running it reads
+    /// function `func`'s code over it, and runs that instead.
+    Undecoded { func: u32 },
 }
 }
 
@@ -319,7 +322,8 @@ impl Insn {
             | TryExit { .. }
             | Throw { .. }
             | SetProp { .. }
-            | SetIndex { .. } => None,
+            | SetIndex { .. }
+            | Undecoded { .. } => None,
         }
     }
 }
@@ -377,6 +381,67 @@ pub(crate) struct Lowered {
     pub debug: DebugInfo,
     /// An empty operand list, for calls whose arguments are not in one.
     pub empty_args: u32,
+    /// For a base read from bytes: the code and debug tables still to read. Its
+    /// functions' code is [Insn::Undecoded] until they first run, and `debug` holds only
+    /// what was lowered onto it.
+    pub lazy: Option<Lazy>,
+}
+
+/// What a base read from bytes ([crate::Base::from_bytes]) reads only when it is needed:
+/// a function's code when the function first runs, the debug tables when a trace or an
+/// error's position needs them. Most of the prelude never runs in a given program.
+#[derive(Clone)]
+pub(crate) struct Lazy {
+    /// The functions' code, as [Lowered::put] wrote it.
+    pub code: &'static [u8],
+    /// Per function of the base: where its code starts in `code`.
+    pub code_at: Box<[u32]>,
+    /// How many instructions and functions are the base's.
+    pub code_len: u32,
+    pub functions: u32,
+    /// Its debug tables, as [Lowered::put] wrote them.
+    pub debug: &'static [u8],
+}
+
+impl Lazy {
+    /// Function `func`'s code: `count` instructions, each given to `put`.
+    pub(crate) fn read_code(&self, func: usize, count: usize, mut put: impl FnMut(Insn)) -> Option<()> {
+        let start = *self.code_at.get(func)? as usize;
+        let mut input = Reader { input: self.code.get(start..)? };
+        for _ in 0..count {
+            match Insn::get(&mut input)? {
+                // Never written: only a read base makes them.
+                Insn::Undecoded { .. } => return None,
+                insn => put(insn),
+            }
+        }
+        Some(())
+    }
+
+    /// The base's debug tables.
+    pub(crate) fn read_debug(&self) -> Option<DebugInfo> {
+        let input = &mut Reader { input: self.debug };
+        let locs = input.list(|input| Some(Loc { line: input.u32()?, column: input.u32()?, len: input.u32()? }))?;
+        let starts = input.u32s()?;
+        let labels = input.list(|input| Some((input.string()?.into(), input.string()?.into())))?;
+        let names = input.list(|input| {
+            let names: Vec<Box<str>> = input.list(|input| Some(input.string()?.into()))?;
+            Some(names.into_boxed_slice())
+        })?;
+        Some(DebugInfo { locs, starts, labels, names })
+    }
+
+    /// Debug tables for the base that say nothing (its own did not read): the right size,
+    /// so what was lowered after it still finds its own.
+    pub(crate) fn blank_debug(&self, funcs: &[FuncInfo]) -> DebugInfo {
+        let functions = self.functions as usize;
+        DebugInfo {
+            locs: vec![Loc::default(); self.code_len as usize],
+            starts: funcs.iter().take(functions).map(|info| info.entry).collect(),
+            labels: vec![(Box::from(""), Box::from("")); functions],
+            names: vec![Box::default(); functions],
+        }
+    }
 }
 
 /// Where bytecode came from, for stack traces. Never read while code runs normally.
@@ -461,6 +526,14 @@ impl StackFrame {
 }
 
 impl DebugInfo {
+    /// `self` with `after`'s tables, for the code and functions that follow its own.
+    pub(crate) fn append(&mut self, after: &DebugInfo) {
+        self.locs.extend_from_slice(&after.locs);
+        self.starts.extend_from_slice(&after.starts);
+        self.labels.extend(after.labels.iter().cloned());
+        self.names.extend(after.names.iter().cloned());
+    }
+
     /// The source name of local `slot` in the function holding `pc`.
     pub(crate) fn local_name(&self, pc: usize, slot: u16) -> Option<&str> {
         let func = self.starts.partition_point(|&start| start as usize <= pc);
@@ -521,10 +594,28 @@ impl Lowered {
 impl Lowered {
     /// Writes it as snapshot bytes. Inline caches are written empty.
     pub(crate) fn put(&self, out: &mut Writer) {
-        out.len(self.code.len());
-        for insn in &self.code {
-            insn.put(out);
+        assert!(self.lazy.is_none(), "a base read from bytes is written after it is read whole");
+        // The code, then where each function's starts in it: read one function at a time.
+        assert!(
+            self.funcs.first().is_none_or(|info| info.entry == 0)
+                && self.funcs.windows(2).all(|pair| pair[0].entry <= pair[1].entry),
+            "functions are lowered in order"
+        );
+        let mut code = Writer::default();
+        let mut code_at = Vec::with_capacity(self.funcs.len());
+        for (pc, insn) in self.code.iter().enumerate() {
+            while code_at.len() < self.funcs.len() && self.funcs[code_at.len()].entry as usize == pc {
+                code_at.push(code.out.len() as u32);
+            }
+            insn.put(&mut code);
         }
+        while code_at.len() < self.funcs.len() {
+            code_at.push(code.out.len() as u32);
+        }
+        out.len(self.code.len());
+        out.len(code.out.len());
+        out.out.extend_from_slice(&code.out);
+        out.u32s(&code_at);
         out.u32s(&self.operands);
         out.len(self.nums.len());
         for &num in &self.nums {
@@ -602,32 +693,39 @@ impl Lowered {
             out.u16(site.obj);
             out.u32(site.atom);
         }
+        // The debug tables, a section of their own: read when first needed.
         let debug = &self.debug;
-        out.len(debug.locs.len());
+        let mut tables = Writer::default();
+        tables.len(debug.locs.len());
         for loc in &debug.locs {
-            out.u32(loc.line);
-            out.u32(loc.column);
-            out.u32(loc.len);
+            tables.u32(loc.line);
+            tables.u32(loc.column);
+            tables.u32(loc.len);
         }
-        out.u32s(&debug.starts);
-        out.len(debug.labels.len());
+        tables.u32s(&debug.starts);
+        tables.len(debug.labels.len());
         for (label, file) in &debug.labels {
-            out.str(label);
-            out.str(file);
+            tables.str(label);
+            tables.str(file);
         }
-        out.len(debug.names.len());
+        tables.len(debug.names.len());
         for names in &debug.names {
-            out.len(names.len());
+            tables.len(names.len());
             for name in names {
-                out.str(name);
+                tables.str(name);
             }
         }
+        out.len(tables.out.len());
+        out.out.extend_from_slice(&tables.out);
         out.u32(self.empty_args);
     }
 
     /// Reads what [Self::put] wrote.
-    pub(crate) fn get(input: &mut Reader<'_>) -> Option<Self> {
-        let code = input.list(Insn::get)?;
+    pub(crate) fn get(input: &mut Reader<'static>) -> Option<Self> {
+        let code_len = input.len()?;
+        let code_size = input.len()?;
+        let code_bytes = input.bytes(code_size)?;
+        let code_at = input.u32s()?;
         let operands = input.u32s()?;
         let nums = input.list(Reader::f64)?;
         let bigints = input.list(|input| num_bigint::BigInt::parse_bytes(input.string()?.as_bytes(), 16))?;
@@ -662,14 +760,28 @@ impl Lowered {
         let atoms: Vec<Box<[u16]>> = input.list(|input| Some(input.units()?.into()))?;
         let atom_ids = atoms.iter().enumerate().map(|(id, atom)| (atom.clone(), id as u32)).collect();
         let sites = input.list(|input| Some(Site { obj: input.u16()?, atom: input.u32()?, ic: crate::heap::Ic::EMPTY }))?;
-        let locs = input.list(|input| Some(Loc { line: input.u32()?, column: input.u32()?, len: input.u32()? }))?;
-        let starts = input.u32s()?;
-        let labels = input.list(|input| Some((input.string()?.into(), input.string()?.into())))?;
-        let debug_names = input.list(|input| {
-            let names: Vec<Box<str>> = input.list(|input| Some(input.string()?.into()))?;
-            Some(names.into_boxed_slice())
-        })?;
+        let debug_size = input.len()?;
+        let debug_bytes = input.bytes(debug_size)?;
         let empty_args = input.u32()?;
+        // Each function's code is read when it first runs: until then, `Undecoded`.
+        let in_order = funcs.first().is_none_or(|info| info.entry == 0)
+            && funcs.windows(2).all(|pair| pair[0].entry <= pair[1].entry)
+            && funcs.last().is_none_or(|info| info.entry as usize <= code_len);
+        if !in_order || code_at.len() != funcs.len() || (funcs.is_empty() && code_len > 0) {
+            return None;
+        }
+        let mut code = vec![Insn::Undecoded { func: 0 }; code_len];
+        for (func, info) in funcs.iter().enumerate() {
+            let end = funcs.get(func + 1).map_or(code_len, |next| next.entry as usize);
+            code[info.entry as usize..end].fill(Insn::Undecoded { func: func as u32 });
+        }
+        let lazy = Lazy {
+            code: code_bytes,
+            code_at: code_at.into(),
+            code_len: u32::try_from(code_len).ok()?,
+            functions: u32::try_from(funcs.len()).ok()?,
+            debug: debug_bytes,
+        };
         Some(Lowered {
             code,
             operands,
@@ -685,9 +797,28 @@ impl Lowered {
             atoms,
             atom_ids,
             sites,
-            debug: DebugInfo { locs, starts, labels, names: debug_names },
+            debug: DebugInfo::default(),
             empty_args,
+            lazy: Some(lazy),
         })
+    }
+
+    /// Everything read: the code of every function, and the debug tables.
+    pub(crate) fn read_whole(&mut self) -> Option<()> {
+        let Some(lazy) = self.lazy.take() else { return Some(()) };
+        for func in 0..lazy.functions as usize {
+            let start = self.funcs[func].entry as usize;
+            let end = self.funcs.get(func + 1).map_or(lazy.code_len as usize, |next| next.entry as usize);
+            let mut pc = start;
+            lazy.read_code(func, end - start, |insn| {
+                self.code[pc] = insn;
+                pc += 1;
+            })?;
+        }
+        let mut debug = lazy.read_debug()?;
+        debug.append(&self.debug);
+        self.debug = debug;
+        Some(())
     }
 }
 
@@ -715,6 +846,7 @@ impl Lowered {
             sites: Vec::new(),
             debug: DebugInfo::default(),
             empty_args: 0,
+            lazy: None,
         };
         for name in ATOM_NAMES {
             let units: Vec<u16> = name.encode_utf16().collect();

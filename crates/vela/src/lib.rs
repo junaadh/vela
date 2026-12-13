@@ -212,6 +212,11 @@ impl Rt {
         if !compiled.prelude {
             return Ok(Program::new(compiled.module)?);
         }
+        // A base of its own, read from the embedded bytes (little is read up front):
+        // nothing to copy.
+        if let Some(base) = vela_vm::Base::from_bytes(PRELUDE_BASE) {
+            return Ok(Program::link_owned(base, compiled.module)?);
+        }
         Ok(Program::link(prelude_base(self)?, compiled.module)?)
     }
 
@@ -336,15 +341,12 @@ fn preset_prelude() {
     });
 }
 
-/// The prelude's bytecode, read once per process: what programs that use it are linked
-/// with. Lowered now if the embedded copy does not read.
+/// The prelude's bytecode lowered in this process, once, for when the embedded copy does
+/// not read (see [Rt::link]).
 fn prelude_base(rt: &Rt) -> Result<&'static vela_vm::Base, Error> {
     static BASE: std::sync::OnceLock<Result<vela_vm::Base, String>> = std::sync::OnceLock::new();
     BASE.get_or_init(|| {
-        if let Some(base) = vela_vm::Base::from_bytes(PRELUDE_BASE) {
-            return Ok(base);
-        }
-        // Then the library was not preset (see `preset_prelude`): programs do not use it.
+        // The embedded bytes did not read (see `Rt::link`): the library was not preset (see `preset_prelude`): programs do not use it.
         let prelude = vela_front::Prelude::shared().map_err(|error| error.to_string())?;
         let mut module = prelude.module().map_err(|error| error.to_string())?.clone();
         // With the library's functions, compiled from the sources this runtime has.

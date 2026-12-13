@@ -14,7 +14,7 @@ use crate::{
 };
 
 pub(crate) type Handler = for<'c, 'x, 'a> extern "rust-preserve-none" fn(
-    &'c [Insn],     // code,
+    &'c [std::cell::Cell<Insn>], // code,
     usize,          // pc
     *mut Val,       // regs: register 0 of the current frame
     usize,          // len: registers in the current frame
@@ -62,7 +62,7 @@ pub(crate) fn run_threaded(
     };
     // Taken after `cx` exists, from the `Vm` that `cx` now holds.
     let (regs, len) = frame(&mut cx);
-    TABLE[code[pc].tag() as usize](code, pc, regs, len, &mut cx);
+    TABLE[code[pc].get().tag() as usize](code, pc, regs, len, &mut cx);
     let done = loop {
         match cx.outcome.take().expect("every run ends by setting an outcome") {
             Err(error) => {
@@ -74,7 +74,7 @@ pub(crate) fn run_threaded(
                 cx.base = base;
                 cx.top = top;
                 let (regs, len) = frame(&mut cx);
-                TABLE[code[pc].tag() as usize](code, pc, regs, len, &mut cx);
+                TABLE[code[pc].get().tag() as usize](code, pc, regs, len, &mut cx);
             }
             done => break done,
         }
@@ -238,7 +238,7 @@ macro_rules! handler {
         #[rustc_align(64)]
         #[allow(unused_mut, unused_variables, unused_assignments, unused_macros)]
         extern "rust-preserve-none" fn $name(
-            $code: &[Insn],
+            $code: &[std::cell::Cell<Insn>],
             $pc: usize,
             mut regs: *mut Val,
             mut len: usize,
@@ -248,7 +248,7 @@ macro_rules! handler {
                 ($d($d pattern:tt)*) => {
                     // SAFETY: whoever jumped here checked `$pc` against `code.len()` (`next!`,
                     // or `run_threaded` for the first instruction).
-                    let insn = unsafe { *$code.get_unchecked($pc) };
+                    let insn = unsafe { $code.get_unchecked($pc) }.get();
                     let $d($d pattern)* = insn else {
                         // SAFETY: `TABLE` and the handlers come from the same list in
                         // `handlers!`, so a handler only ever sees its own variant.
@@ -340,7 +340,7 @@ macro_rules! handler {
                         fail!(RunError::InvalidOperation("jump outside the code"));
                     }
                     // SAFETY: just checked.
-                    let tag = unsafe { $code.get_unchecked(to) }.tag();
+                    let tag = unsafe { $code.get_unchecked(to) }.get().tag();
                     become TABLE[tag as usize]($code, to, regs, len, $cx)
                 }};
             }
@@ -369,7 +369,7 @@ macro_rules! handler {
             macro_rules! object_operator {
                 ($d ret:expr) => {
                     // SAFETY: as in `decode!`.
-                    let insn = unsafe { *$code.get_unchecked($pc) };
+                    let insn = unsafe { $code.get_unchecked($pc) }.get();
                     if let Some((helper, args, dst)) =
                         $cx.vm.object_operation(insn, $cx.base, $cx.top)
                     {
@@ -596,7 +596,7 @@ handler! {
     fn op_arith_slow(code, pc, cx) {
         // SAFETY: as in `decode!`: `pc` was checked before the fast handler ran.
         let (dst, a, b, op) =
-            match unsafe { *code.get_unchecked(pc) } {
+            match unsafe { code.get_unchecked(pc) }.get() {
                 Insn::Sub { dst, a, b } => (dst, a, b, Arith::Sub),
                 Insn::Mul { dst, a, b } => (dst, a, b, Arith::Mul),
                 Insn::Div { dst, a, b } => (dst, a, b, Arith::Div),
@@ -641,7 +641,7 @@ handler! {
     #[inline(never)]
     fn op_compare_slow(code, pc, cx) {
         // SAFETY: as in `decode!`: `pc` was checked before the fast handler ran.
-        let insn = unsafe { *code.get_unchecked(pc) };
+        let insn = unsafe { code.get_unchecked(pc) }.get();
         let (dst, a, b) = match insn {
             Insn::LessEq { dst, a, b }
             | Insn::GreaterEq { dst, a, b }
@@ -669,7 +669,7 @@ handler! {
     #[inline(never)]
     fn op_numeric_slow(code, pc, cx) {
         // SAFETY: as in `decode!`: `pc` was checked before the fast handler ran.
-        let insn = unsafe { *code.get_unchecked(pc) };
+        let insn = unsafe { code.get_unchecked(pc) }.get();
         let Some((op, dst, a, b)) = insn.numeric() else {
             unreachable!("op_numeric_slow reached from a non-numeric instruction")
         };
@@ -700,7 +700,7 @@ handler! {
             Some(result) => result.truthy(),
             None => {
                 // SAFETY: as in `decode!`.
-                let insn = unsafe { *code.get_unchecked(pc) };
+                let insn = unsafe { code.get_unchecked(pc) }.get();
                 if cx.vm.object_operation(insn, cx.base, cx.top).is_some() {
                     cx.vm.operator_result = Some(pc);
                 }
@@ -732,7 +732,7 @@ handler! {
                 // A call on an object operand comes back to this instruction, which then
                 // takes its result.
                 // SAFETY: as in `decode!`.
-                let insn = unsafe { *code.get_unchecked(pc) };
+                let insn = unsafe { code.get_unchecked(pc) }.get();
                 if cx.vm.object_operation(insn, cx.base, cx.top).is_some() {
                     cx.vm.operator_result = Some(pc);
                 }
@@ -758,7 +758,7 @@ handler! {
     #[inline(never)]
     fn op_numeric_unary_slow(code, pc, cx) {
         // SAFETY: as in `decode!`: `pc` was checked before the fast handler ran.
-        let (dst, src, op) = match unsafe { *code.get_unchecked(pc) } {
+        let (dst, src, op) = match unsafe { code.get_unchecked(pc) }.get() {
             Insn::ToNumber { dst, src } => (dst, src, Arith::ToNumber),
             Insn::ToNumeric { dst, src } => (dst, src, Arith::ToNumeric),
             Insn::Inc { dst, src } => (dst, src, Arith::Inc),

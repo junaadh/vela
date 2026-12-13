@@ -352,7 +352,9 @@ const MAX_DEPTH: usize = 64;
 
 /// A verified module lowered to bytecode. Immutable and reusable across executions.
 pub struct Program {
-    code: Box<[Insn]>,
+    /// Cells: a function read lazily from bytes ([load::Lazy]) is written in when it first
+    /// runs, while the run reads the rest. A `Cell<Insn>` reads as an `Insn` does.
+    code: Box<[std::cell::Cell<Insn>]>,
     operands: Box<[u32]>,
     nums: Box<[f64]>,
     bigints: Box<[BigInt]>,
@@ -366,10 +368,15 @@ pub struct Program {
     atoms: Box<[Box<[u16]>]>,
     atom_ids: HashMap<Box<[u16]>, u32>,
     sites: Box<[load::Site]>,
-    debug: load::DebugInfo,
+    /// The debug tables, whole: read when first asked for (see [Program::debug]).
+    debug: std::sync::OnceLock<load::DebugInfo>,
+    /// Until then, those of what was lowered onto a lazily read base.
+    own_debug: load::DebugInfo,
     empty_args: u32,
     /// Per function, what JavaScript sees of it as a value.
     fn_meta: Box<[heap::FnMeta]>,
+    /// What of a base read from bytes is still to read.
+    lazy: Option<load::Lazy>,
 }
 
 /// Functions lowered once and shared by programs lowered after them ([Program::link]):
@@ -380,6 +387,9 @@ pub struct Base {
     /// Each function's name and capture count, for checking calls to it.
     externs: Vec<(String, u32)>,
 }
+
+/// Bytes that do not read as Vela bytecode, met while running.
+const UNREADABLE: RunError = RunError::InvalidOperation("the embedded bytecode does not read");
 
 impl Base {
     pub fn new(module: Module) -> Result<Self, RunError> {
@@ -394,7 +404,13 @@ impl Base {
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = snapshot::Writer::default();
         out.out.extend_from_slice(SNAPSHOT_MAGIC);
-        self.lowered.put(&mut out);
+        if self.lowered.lazy.is_some() {
+            let mut whole = self.lowered.clone();
+            whole.read_whole().expect("bytes that read once read whole");
+            whole.put(&mut out);
+        } else {
+            self.lowered.put(&mut out);
+        }
         out.len(self.externs.len());
         for (name, captures) in &self.externs {
             out.str(name);
@@ -403,8 +419,10 @@ impl Base {
         out.out
     }
 
-    /// What [Base::to_bytes] wrote; `None` for other bytes.
-    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+    /// What [Base::to_bytes] wrote; `None` for other bytes. Only what linking needs is
+    /// read now: each function's code is read from `bytes` when it first runs, the debug
+    /// tables when a trace needs them.
+    pub fn from_bytes(bytes: &'static [u8]) -> Option<Self> {
         let mut input = snapshot::Reader { input: bytes.strip_prefix(SNAPSHOT_MAGIC)? };
         let lowered = load::Lowered::get(&mut input)?;
         let externs = input.list(|input| Some((input.string()?, input.u32()?)))?;
@@ -444,9 +462,66 @@ impl Program {
         Ok(Self::from_lowered(load::lower_onto(base.lowered.clone(), &module)?))
     }
 
+    /// [Program::link], with a base of its own: nothing copied.
+    pub fn link_owned(base: Base, module: Module) -> Result<Self, RunError> {
+        let linked = base.externs.iter().map(|(name, captures)| (name.as_str(), *captures));
+        vela_ir::verify_linked(&module, linked).map_err(RunError::InvalidIr)?;
+        Ok(Self::from_lowered(load::lower_onto(base.lowered, &module)?))
+    }
+
+    /// Reads function `func`'s code from the bytes the base came from: its
+    /// [Insn::Undecoded] ran.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn read_function(&self, func: u32) -> Result<(), RunError> {
+        let lazy = self.lazy.as_ref().ok_or(UNREADABLE)?;
+        let func = func as usize;
+        if func >= lazy.functions as usize {
+            return Err(UNREADABLE);
+        }
+        let start = self.funcs[func].entry as usize;
+        let end = match self.funcs.get(func + 1) {
+            Some(next) if func + 1 < lazy.functions as usize => next.entry as usize,
+            _ => lazy.code_len as usize,
+        };
+        let mut cells = self.code.get(start..end).ok_or(UNREADABLE)?.iter();
+        lazy.read_code(func, end - start, |insn| {
+            if let Some(cell) = cells.next() {
+                cell.set(insn);
+            }
+        })
+        .ok_or(UNREADABLE)
+    }
+
+    /// Every function's code read, for a listing of all of it.
+    pub(crate) fn read_all(&self) {
+        let Some(lazy) = &self.lazy else { return };
+        for func in 0..lazy.functions {
+            let entry = self.funcs[func as usize].entry as usize;
+            if matches!(self.code.get(entry).map(std::cell::Cell::get), Some(Insn::Undecoded { .. })) {
+                let _ = self.read_function(func);
+            }
+        }
+    }
+
+    /// Where the code came from, for traces: the base's tables read the first time.
+    pub(crate) fn debug(&self) -> &load::DebugInfo {
+        self.debug.get_or_init(|| {
+            let Some(lazy) = &self.lazy else { return self.own_debug.clone() };
+            let mut debug = lazy.read_debug().unwrap_or_else(|| lazy.blank_debug(&self.funcs));
+            debug.append(&self.own_debug);
+            debug
+        })
+    }
+
     fn from_lowered(lowered: load::Lowered) -> Self {
+        // Without a lazy base, the tables are whole already.
+        let (debug, own_debug) = match lowered.lazy {
+            Some(_) => (std::sync::OnceLock::new(), lowered.debug),
+            None => (std::sync::OnceLock::from(lowered.debug), load::DebugInfo::default()),
+        };
         Self {
-            code: lowered.code.into(),
+            code: lowered.code.into_iter().map(std::cell::Cell::new).collect(),
             operands: lowered.operands.into(),
             nums: lowered.nums.into(),
             bigints: lowered.bigints.into(),
@@ -459,9 +534,11 @@ impl Program {
             atoms: lowered.atoms.into(),
             atom_ids: lowered.atom_ids,
             sites: lowered.sites.into(),
-            debug: lowered.debug,
+            debug,
+            own_debug,
             empty_args: lowered.empty_args,
             fn_meta: lowered.meta.into(),
+            lazy: lowered.lazy,
         }
     }
 
@@ -1753,7 +1830,7 @@ impl Vm {
         pc: usize,
         limits: &Limits,
     ) -> Result<Option<(usize, usize, usize)>, RunError> {
-        let insn = program.code[self.fault_pc];
+        let insn = program.code[self.fault_pc].get();
         let Some((helper, args, dst)) = self.object_operation(insn, base, top) else {
             return Ok(None);
         };
@@ -1791,20 +1868,20 @@ impl Vm {
     ) -> Result<(usize, usize, usize), RunError> {
         let here = self.fault_pc;
         let base = self.frames.last().map_or(0, |frame| frame.top as usize);
-        let func = program.debug.starts.partition_point(|&start| start as usize <= here);
+        let func = program.funcs.partition_point(|info| info.entry as usize <= here);
         let frame = func
             .checked_sub(1)
             .and_then(|func| program.funcs.get(func))
             .map_or(0, |info| info.frame as usize);
         let top = base + frame;
         let scratch = (frame as u32).saturating_sub(1);
-        let (dst, ret) = match program.code.get(here) {
+        let (dst, ret) = match program.code.get(here).map(std::cell::Cell::get) {
             Some(
                 Insn::GetProp { dst, .. }
                 | Insn::GetIndex { dst, .. }
                 | Insn::Native { dst, .. }
                 | Insn::InstanceOf { dst, .. },
-            ) => (u32::from(*dst), here + 1),
+            ) => (u32::from(dst), here + 1),
             Some(Insn::SetProp { .. } | Insn::SetIndex { .. }) => (scratch, here + 1),
             Some(Insn::CallMethod { .. }) => {
                 self.getter_result = Some(here);
@@ -1856,11 +1933,11 @@ impl Vm {
     #[inline(never)]
     fn spread_with_getters(&mut self, program: &Program, limits: &Limits) -> Result<(usize, usize, usize), RunError> {
         let here = self.fault_pc;
-        let Some(&Insn::CopyProps { dst, args }) = program.code.get(here) else {
+        let Some(Insn::CopyProps { dst, args }) = program.code.get(here).map(std::cell::Cell::get) else {
             return Err(RunError::InvalidOperation(heap::SPREAD_GETTERS));
         };
         let base = self.frames.last().map_or(0, |frame| frame.top as usize);
-        let func = program.debug.starts.partition_point(|&start| start as usize <= here);
+        let func = program.funcs.partition_point(|info| info.entry as usize <= here);
         let frame = func
             .checked_sub(1)
             .and_then(|func| program.funcs.get(func))
@@ -1941,7 +2018,7 @@ impl Vm {
     }
 
     fn detail_message(&self, program: &Program, plain: &'static str) -> Option<String> {
-        let insn = *program.code.get(self.fault_pc)?;
+        let insn = program.code.get(self.fault_pc)?.get();
         // Callee frames start at their caller's `top`.
         let base = self.frames.last().map_or(0, |frame| frame.top as usize);
         let reg = |slot: u32| {
@@ -2012,7 +2089,7 @@ impl Vm {
                 "invalid initialization or assignment to a local",
                 Insn::SetLocal { slot, .. } | Insn::SetCell { slot, .. },
             ) => {
-                let name = program.debug.local_name(self.fault_pc, slot)?;
+                let name = program.debug().local_name(self.fault_pc, slot)?;
                 format!("cannot access '{name}' before initialization")
             }
             ("value is not a constructor", Insn::NewObjectProto { callee, .. }) if callee != load::NO_CALLEE => {
@@ -2059,7 +2136,7 @@ impl Vm {
         let callers = self.frames.iter().rev().map(|frame| (frame.ret_pc as usize).saturating_sub(1));
         let mut frames: Vec<StackFrame> = std::iter::once(pc)
             .chain(callers)
-            .filter_map(|pc| program.debug.frame(pc))
+            .filter_map(|pc| program.debug().frame(pc))
             .take(TRACE_FRAMES)
             .collect();
         self.async_frames(program, &mut frames);
@@ -2087,7 +2164,7 @@ impl Vm {
             };
             promise = match step {
                 heap::AsyncStep::Await { pc, next } => {
-                    if let Some(mut frame) = program.debug.frame((pc as usize).saturating_sub(1)) {
+                    if let Some(mut frame) = program.debug().frame((pc as usize).saturating_sub(1)) {
                         frame.function = format!("async {}", frame.function);
                         frames.push(frame);
                     }
@@ -2205,17 +2282,22 @@ impl Vm {
                 self.heap.collect(&self.regs[..top], limits.heap_bytes)?;
             }
             #[cfg(feature = "threaded")]
-            if HANDBACK && threaded::THREADED[code[pc].tag() as usize] {
+            if HANDBACK && threaded::THREADED[code[pc].get().tag() as usize] {
                 return Ok(Exit::Handback { pc, base, top });
             }
 
-            let insn = code[pc];
+            let insn = code[pc].get();
             // Jump offsets count from the instruction itself.
             let here = pc;
             self.fault_pc = here;
             pc += 1;
             count!(instructions);
             match insn {
+                // First run of a function read lazily: its code, then it.
+                Insn::Undecoded { func } => {
+                    program.read_function(func)?;
+                    pc = here;
+                }
                 Insn::Undef { dst } => r!(dst) = Val::UNDEFINED,
                 Insn::Null { dst } => r!(dst) = Val::NULL,
                 Insn::Bool { dst, value } => r!(dst) = Val::bool(value),

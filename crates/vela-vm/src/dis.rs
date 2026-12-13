@@ -17,6 +17,7 @@ use crate::{
 impl Program {
     /// The bytecode as text: each function's instructions, numbered by pc.
     pub fn disassemble(&self) -> String {
+        self.read_all();
         let mut out = String::new();
         for (i, info) in self.funcs.iter().enumerate() {
             let start = info.entry as usize;
@@ -42,7 +43,7 @@ impl Program {
                     pc,
                     notes: Vec::new(),
                 };
-                let text = line.insn(self.code[pc]);
+                let text = line.insn(self.code[pc].get());
                 if line.notes.is_empty() {
                     writeln!(out, "{pc:5}  {text}").unwrap();
                 } else {
@@ -59,15 +60,15 @@ impl Program {
     /// are written by declarations and by the call itself, which no instruction shows).
     fn constants(&self, info: &FuncInfo, range: Range<usize>) -> HashMap<u32, String> {
         let mut writes: HashMap<u32, u32> = HashMap::new();
-        for insn in &self.code[range.clone()] {
+        for insn in self.code[range.clone()].iter().map(std::cell::Cell::get) {
             if let Some(dst) = insn.dst() {
                 *writes.entry(u32::from(dst)).or_default() += 1;
             }
         }
         let first_free = info.locals + info.params;
         let mut constants = HashMap::new();
-        for insn in &self.code[range] {
-            let (dst, text) = match *insn {
+        for insn in self.code[range].iter().map(std::cell::Cell::get) {
+            let (dst, text) = match insn {
                 Insn::Undef { dst } => (dst, "undefined".to_owned()),
                 Insn::Null { dst } => (dst, "null".to_owned()),
                 Insn::Bool { dst, value } => (dst, value.to_string()),
@@ -120,6 +121,7 @@ impl Line<'_> {
         use Insn::*;
         let p = self.program;
         match insn {
+            Undecoded { func } => op("undecoded", format!("f{func}")),
             // dst only
             Undef { dst } => op("undef", format!("r{dst}")),
             Null { dst } => op("null", format!("r{dst}")),
