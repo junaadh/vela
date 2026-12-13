@@ -18,6 +18,7 @@
 
 mod dis;
 mod load;
+mod snapshot;
 mod native;
 #[cfg(feature = "threaded")]
 mod threaded;
@@ -371,6 +372,49 @@ pub struct Program {
     fn_meta: Box<[heap::FnMeta]>,
 }
 
+/// Functions lowered once and shared by programs lowered after them ([Program::link]):
+/// the prelude, which every program that uses a built-in needs.
+#[derive(Clone)]
+pub struct Base {
+    lowered: load::Lowered,
+    /// Each function's name and capture count, for checking calls to it.
+    externs: Vec<(String, u32)>,
+}
+
+impl Base {
+    pub fn new(module: Module) -> Result<Self, RunError> {
+        verify(&module).map_err(RunError::InvalidIr)?;
+        let lowered = load::lower(&module)?;
+        let externs = module.functions.iter().map(|function| (function.name.clone(), function.captures)).collect();
+        Ok(Self { lowered, externs })
+    }
+
+    /// It as bytes, for [Base::from_bytes] in the same build of Vela: how the prelude,
+    /// lowered when Vela is built, is embedded in it.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = snapshot::Writer::default();
+        out.out.extend_from_slice(SNAPSHOT_MAGIC);
+        self.lowered.put(&mut out);
+        out.len(self.externs.len());
+        for (name, captures) in &self.externs {
+            out.str(name);
+            out.u32(*captures);
+        }
+        out.out
+    }
+
+    /// What [Base::to_bytes] wrote; `None` for other bytes.
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let mut input = snapshot::Reader { input: bytes.strip_prefix(SNAPSHOT_MAGIC)? };
+        let lowered = load::Lowered::get(&mut input)?;
+        let externs = input.list(|input| Some((input.string()?, input.u32()?)))?;
+        input.input.is_empty().then_some(Self { lowered, externs })
+    }
+}
+
+/// What a [Base::to_bytes] snapshot starts with.
+const SNAPSHOT_MAGIC: &[u8] = b"vela-base\x01";
+
 impl Program {
     /// Whether the program has a function named `name` to call.
     pub fn has_function(&self, name: &str) -> bool {
@@ -389,8 +433,19 @@ impl Program {
 
     pub fn new(module: Module) -> Result<Self, RunError> {
         verify(&module).map_err(RunError::InvalidIr)?;
-        let lowered = load::lower(&module)?;
-        Ok(Self {
+        Ok(Self::from_lowered(load::lower(&module)?))
+    }
+
+    /// `module` lowered after `base`, whose functions its code calls and names: the
+    /// prelude, lowered once for every program (see [Base]).
+    pub fn link(base: &Base, module: Module) -> Result<Self, RunError> {
+        let linked = base.externs.iter().map(|(name, captures)| (name.as_str(), *captures));
+        vela_ir::verify_linked(&module, linked).map_err(RunError::InvalidIr)?;
+        Ok(Self::from_lowered(load::lower_onto(base.lowered.clone(), &module)?))
+    }
+
+    fn from_lowered(lowered: load::Lowered) -> Self {
+        Self {
             code: lowered.code.into(),
             operands: lowered.operands.into(),
             nums: lowered.nums.into(),
@@ -407,7 +462,7 @@ impl Program {
             debug: lowered.debug,
             empty_args: lowered.empty_args,
             fn_meta: lowered.meta.into(),
-        })
+        }
     }
 
     /// Runs one call on a fresh VM. Embedders that call repeatedly should keep a [Vm].

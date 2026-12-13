@@ -19,6 +19,11 @@ napi = ["dep:vela-napi"]
 # Node's built-in modules (`node:path`, ...), ported from Node's own library.
 node = ["dep:vela-node"]
 
+[build-dependencies]
+# The prelude is compiled and lowered when Vela is built (see build.rs).
+vela-front = { path = "../vela-front" }
+vela-vm = { path = "../vela-vm", default-features = false }
+
 [dependencies]
 vela-ir = { path = "../vela-ir" }
 vela-vm = { path = "../vela-vm", default-features = false }

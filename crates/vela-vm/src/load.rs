@@ -19,11 +19,13 @@ use vela_ir::{
 };
 
 use crate::RunError;
+use crate::snapshot::{Reader, Writer, insns};
 use crate::value::{ATOM_NAMES, EMPTY, OBJECT_STRING, Str, TYPE_NAME_IDS, TYPE_NAMES};
 
 /// `NewObjectProto` for an object no `new` asked for (a class's prototype).
 pub(crate) const NO_CALLEE: u16 = u16::MAX;
 
+insns! {
 /// One bytecode instruction, 8 bytes: a tag byte, then operands at fixed offsets.
 ///
 /// - Slots are frame-relative register numbers, `u16`: a frame has at most 65,536.
@@ -180,6 +182,7 @@ pub(crate) enum Insn {
     /// `args`: `[len, slots...]`.
     Intrinsics { dst: u16, args: u32 },
 }
+}
 
 impl Insn {
     /// The operator, destination and operands of `**`, a bitwise operator, or `~` (whose
@@ -333,6 +336,7 @@ pub(crate) struct Site {
     pub ic: crate::heap::Ic,
 }
 
+#[derive(Clone)]
 pub(crate) struct FuncInfo {
     pub entry: u32,
     pub locals: u32,
@@ -346,6 +350,7 @@ pub(crate) struct FuncInfo {
     pub callee: bool,
 }
 
+#[derive(Clone)]
 pub(crate) struct Lowered {
     pub code: Vec<Insn>,
     pub operands: Vec<u32>,
@@ -375,7 +380,7 @@ pub(crate) struct Lowered {
 }
 
 /// Where bytecode came from, for stack traces. Never read while code runs normally.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct DebugInfo {
     /// Per instruction: its source location.
     pub locs: Vec<Loc>,
@@ -513,65 +518,246 @@ impl Lowered {
     }
 }
 
-pub(crate) fn lower(module: &Module) -> Result<Lowered, RunError> {
-    let names: HashMap<String, u32> = module
-        .functions
-        .iter()
-        .enumerate()
-        .map(|(i, f)| (f.name.clone(), i as u32))
-        .collect();
-    let mut out = Lowered {
-        code: Vec::new(),
-        operands: Vec::new(),
-        nums: Vec::new(),
-        bigints: Vec::new(),
-        strs: Vec::new(),
-        funcs: Vec::with_capacity(module.functions.len()),
-        meta: module
-            .functions
-            .iter()
-            .map(|function| crate::heap::FnMeta {
-                name: function.js_name.encode_utf16().collect(),
-                length: function.length,
-                constructible: function.constructible,
-                fresh: function.fresh,
-                generator: function.generator,
-                is_async: function.is_async,
-                source: function.source.clone(),
-            })
-            .collect(),
-        names,
-        pool: Vec::new(),
-        imports: Vec::new(),
-        globals: 0,
-        atoms: Vec::new(),
-        atom_ids: HashMap::new(),
-        sites: Vec::new(),
-        debug: DebugInfo::default(),
-        empty_args: 0,
-    };
-    for name in ATOM_NAMES {
-        let units: Vec<u16> = name.encode_utf16().collect();
-        out.atom(&units);
+impl Lowered {
+    /// Writes it as snapshot bytes. Inline caches are written empty.
+    pub(crate) fn put(&self, out: &mut Writer) {
+        out.len(self.code.len());
+        for insn in &self.code {
+            insn.put(out);
+        }
+        out.u32s(&self.operands);
+        out.len(self.nums.len());
+        for &num in &self.nums {
+            out.f64(num);
+        }
+        out.len(self.bigints.len());
+        for bigint in &self.bigints {
+            out.str(&bigint.to_str_radix(16));
+        }
+        out.len(self.strs.len());
+        for s in &self.strs {
+            out.u32(s.start);
+            out.u32(s.len);
+        }
+        out.len(self.funcs.len());
+        for f in &self.funcs {
+            for value in [f.entry, f.locals, f.captures, f.params, f.frame] {
+                out.u32(value);
+            }
+            out.bool(f.rest);
+            out.bool(f.callee);
+        }
+        // Sources: each distinct text once.
+        let mut texts: Vec<&std::sync::Arc<str>> = Vec::new();
+        for meta in &self.meta {
+            if let Some(source) = &meta.source
+                && !texts.iter().any(|text| std::sync::Arc::ptr_eq(text, &source.text))
+            {
+                texts.push(&source.text);
+            }
+        }
+        out.len(texts.len());
+        for text in &texts {
+            out.str(text);
+        }
+        out.len(self.meta.len());
+        for meta in &self.meta {
+            out.units(&meta.name);
+            out.u32(meta.length);
+            for flag in [meta.constructible, meta.fresh, meta.generator, meta.is_async] {
+                out.bool(flag);
+            }
+            match &meta.source {
+                None => out.bool(false),
+                Some(source) => {
+                    out.bool(true);
+                    let text = texts.iter().position(|text| std::sync::Arc::ptr_eq(text, &source.text));
+                    out.len(text.expect("every source text is written"));
+                    out.u32(source.start);
+                    out.u32(source.end);
+                }
+            }
+        }
+        // `names` is each function's IR name, in function order.
+        let mut names = vec![""; self.funcs.len()];
+        for (name, &index) in &self.names {
+            names[index as usize] = name;
+        }
+        for name in names {
+            out.str(name);
+        }
+        out.units(&self.pool);
+        out.len(self.imports.len());
+        for (module, export) in &self.imports {
+            out.str(module);
+            out.str(export);
+        }
+        out.u32(self.globals);
+        out.len(self.atoms.len());
+        for atom in &self.atoms {
+            out.units(atom);
+        }
+        out.len(self.sites.len());
+        for site in &self.sites {
+            out.u16(site.obj);
+            out.u32(site.atom);
+        }
+        let debug = &self.debug;
+        out.len(debug.locs.len());
+        for loc in &debug.locs {
+            out.u32(loc.line);
+            out.u32(loc.column);
+            out.u32(loc.len);
+        }
+        out.u32s(&debug.starts);
+        out.len(debug.labels.len());
+        for (label, file) in &debug.labels {
+            out.str(label);
+            out.str(file);
+        }
+        out.len(debug.names.len());
+        for names in &debug.names {
+            out.len(names.len());
+            for name in names {
+                out.str(name);
+            }
+        }
+        out.u32(self.empty_args);
     }
-    out.strs.push(Str { start: 0, len: 0 });
-    debug_assert_eq!(out.strs.len() as u32, EMPTY + 1);
-    debug_assert_eq!(out.strs.len() as u32, TYPE_NAME_IDS);
-    for name in TYPE_NAMES {
+
+    /// Reads what [Self::put] wrote.
+    pub(crate) fn get(input: &mut Reader<'_>) -> Option<Self> {
+        let code = input.list(Insn::get)?;
+        let operands = input.u32s()?;
+        let nums = input.list(Reader::f64)?;
+        let bigints = input.list(|input| num_bigint::BigInt::parse_bytes(input.string()?.as_bytes(), 16))?;
+        let strs = input.list(|input| Some(Str { start: input.u32()?, len: input.u32()? }))?;
+        let funcs = input.list(|input| {
+            let [entry, locals, captures, params, frame] =
+                [input.u32()?, input.u32()?, input.u32()?, input.u32()?, input.u32()?];
+            Some(FuncInfo { entry, locals, captures, params, frame, rest: input.bool()?, callee: input.bool()? })
+        })?;
+        let texts: Vec<std::sync::Arc<str>> = input.list(|input| Some(input.string()?.into()))?;
+        let meta = input.list(|input| {
+            let name = input.units()?;
+            let length = input.u32()?;
+            let [constructible, fresh, generator, is_async] = [input.bool()?, input.bool()?, input.bool()?, input.bool()?];
+            let source = match input.bool()? {
+                false => None,
+                true => Some(vela_ir::SourceText {
+                    text: texts.get(input.len()?)?.clone(),
+                    start: input.u32()?,
+                    end: input.u32()?,
+                }),
+            };
+            Some(crate::heap::FnMeta { name, length, constructible, fresh, generator, is_async, source })
+        })?;
+        let mut names = HashMap::with_capacity(funcs.len());
+        for index in 0..funcs.len() {
+            names.insert(input.string()?, index as u32);
+        }
+        let pool = input.units()?;
+        let imports = input.list(|input| Some((input.string()?, input.string()?)))?;
+        let globals = input.u32()?;
+        let atoms: Vec<Box<[u16]>> = input.list(|input| Some(input.units()?.into()))?;
+        let atom_ids = atoms.iter().enumerate().map(|(id, atom)| (atom.clone(), id as u32)).collect();
+        let sites = input.list(|input| Some(Site { obj: input.u16()?, atom: input.u32()?, ic: crate::heap::Ic::EMPTY }))?;
+        let locs = input.list(|input| Some(Loc { line: input.u32()?, column: input.u32()?, len: input.u32()? }))?;
+        let starts = input.u32s()?;
+        let labels = input.list(|input| Some((input.string()?.into(), input.string()?.into())))?;
+        let debug_names = input.list(|input| {
+            let names: Vec<Box<str>> = input.list(|input| Some(input.string()?.into()))?;
+            Some(names.into_boxed_slice())
+        })?;
+        let empty_args = input.u32()?;
+        Some(Lowered {
+            code,
+            operands,
+            nums,
+            bigints,
+            strs,
+            funcs,
+            meta,
+            names,
+            pool,
+            imports,
+            globals,
+            atoms,
+            atom_ids,
+            sites,
+            debug: DebugInfo { locs, starts, labels, names: debug_names },
+            empty_args,
+        })
+    }
+}
+
+pub(crate) fn lower(module: &Module) -> Result<Lowered, RunError> {
+    lower_onto(Lowered::fresh(), module)
+}
+
+impl Lowered {
+    /// Nothing lowered yet: the atoms and strings every program has.
+    pub(crate) fn fresh() -> Self {
+        let mut out = Lowered {
+            code: Vec::new(),
+            operands: Vec::new(),
+            nums: Vec::new(),
+            bigints: Vec::new(),
+            strs: Vec::new(),
+            funcs: Vec::new(),
+            meta: Vec::new(),
+            names: HashMap::new(),
+            pool: Vec::new(),
+            imports: Vec::new(),
+            globals: 0,
+            atoms: Vec::new(),
+            atom_ids: HashMap::new(),
+            sites: Vec::new(),
+            debug: DebugInfo::default(),
+            empty_args: 0,
+        };
+        for name in ATOM_NAMES {
+            let units: Vec<u16> = name.encode_utf16().collect();
+            out.atom(&units);
+        }
+        out.strs.push(Str { start: 0, len: 0 });
+        debug_assert_eq!(out.strs.len() as u32, EMPTY + 1);
+        debug_assert_eq!(out.strs.len() as u32, TYPE_NAME_IDS);
+        for name in TYPE_NAMES {
+            out.strs.push(Str {
+                start: out.pool.len() as u32,
+                len: name.len() as u32,
+            });
+            out.pool.extend(name.encode_utf16());
+        }
+        debug_assert_eq!(out.strs.len() as u32, OBJECT_STRING);
+        let object = "[object Object]";
         out.strs.push(Str {
             start: out.pool.len() as u32,
-            len: name.len() as u32,
+            len: object.len() as u32,
         });
-        out.pool.extend(name.encode_utf16());
+        out.pool.extend(object.encode_utf16());
+        out
     }
-    debug_assert_eq!(out.strs.len() as u32, OBJECT_STRING);
-    let object = "[object Object]";
-    out.strs.push(Str {
-        start: out.pool.len() as u32,
-        len: object.len() as u32,
-    });
-    out.pool.extend(object.encode_utf16());
-    let mut import_ids = HashMap::new();
+}
+
+/// Lowers `module`'s functions after those `out` holds (the prelude's, lowered once),
+/// which its code may call and name: one program of both.
+pub(crate) fn lower_onto(mut out: Lowered, module: &Module) -> Result<Lowered, RunError> {
+    let first = out.funcs.len() as u32;
+    out.names.extend(module.functions.iter().enumerate().map(|(i, f)| (f.name.clone(), first + i as u32)));
+    out.funcs.reserve(module.functions.len());
+    out.meta.extend(module.functions.iter().map(|function| crate::heap::FnMeta {
+        name: function.js_name.encode_utf16().collect(),
+        length: function.length,
+        constructible: function.constructible,
+        fresh: function.fresh,
+        generator: function.generator,
+        is_async: function.is_async,
+        source: function.source.clone(),
+    }));
+    let mut import_ids: HashMap<(String, String), u32> =
+        out.imports.iter().enumerate().map(|(i, import)| (import.clone(), i as u32)).collect();
     for function in &module.functions {
         let info = FunctionLowering::new(function, &mut out, &mut import_ids).run()?;
         out.debug.starts.push(info.entry);

@@ -90,6 +90,7 @@ impl Default for Rt {
 
 impl Rt {
     pub fn new() -> Self {
+        preset_prelude();
         #[allow(unused_mut)] // Without addons or Node's modules, nothing more is registered.
         let mut rt = Self {
             host: Registry::default(),
@@ -160,16 +161,16 @@ impl Rt {
     }
 
     /// Keeps `compiled`'s reports, and fails when one is a denied lint.
-    fn checked(&self, path: &Path, compiled: vela_front::Compiled) -> Result<vela_ir::Module, Error> {
+    fn checked(&self, path: &Path, mut compiled: vela_front::Compiled) -> Result<vela_front::Compiled, Error> {
         let denied = compiled.denied();
-        *self.diagnostics.borrow_mut() = compiled.diagnostics;
+        *self.diagnostics.borrow_mut() = std::mem::take(&mut compiled.diagnostics);
         if denied > 0 {
             return Err(Box::new(LintsDenied {
                 source: diagnostic::shown(&path.display().to_string()),
                 count: denied,
             }));
         }
-        Ok(compiled.module)
+        Ok(compiled)
     }
 
     pub fn set_limits(&mut self, limits: Limits) {
@@ -190,25 +191,42 @@ impl Rt {
         self.host.declaration(module)
     }
 
+    /// The program at `path` compiled, with the prelude's functions when it uses them:
+    /// one module, as `emit-ir` prints it.
     pub fn compile_file(&self, path: impl AsRef<Path>) -> Result<vela_ir::Module, Error> {
+        Ok(self.compile(path)?.into_module())
+    }
+
+    /// The program at `path` compiled, its functions apart from the prelude's: what
+    /// [Rt::link] makes a [Program] of.
+    pub fn compile(&self, path: impl AsRef<Path>) -> Result<vela_front::Compiled, Error> {
         let path = path.as_ref();
         let compiled = vela_front::compile(path, None, self.options, &self.lints, &self.target, &self.loader_config())
             .map_err(|error| error as Error)?;
         self.checked(path, compiled)
     }
 
+    /// A compiled program ready to run, linked with the prelude when it uses it. The
+    /// prelude is lowered once per process and shared.
+    pub fn link(&self, compiled: vela_front::Compiled) -> Result<Program, Error> {
+        if !compiled.prelude {
+            return Ok(Program::new(compiled.module)?);
+        }
+        Ok(Program::link(prelude_base()?, compiled.module)?)
+    }
+
     /// Runs the program at `path` and its event loop until nothing keeps it alive: its
     /// entry's result, read once the loop is done.
     pub fn run(&self, path: impl AsRef<Path>) -> Result<Value, Error> {
-        self.run_ir(self.compile_file(path)?, vela_front::ENTRY)
+        self.run_program(&self.load(path)?, vela_front::ENTRY)
     }
 
     /// Compiles `source`, shown as `path`, to [Rt::start] it.
     pub fn load_source(&self, path: impl AsRef<Path>, source: &str) -> Result<Program, Error> {
-        Ok(Program::new(self.compile_source(path.as_ref(), source)?)?)
+        self.link(self.compile_source(path.as_ref(), source)?)
     }
 
-    fn compile_source(&self, path: &Path, source: &str) -> Result<vela_ir::Module, Error> {
+    fn compile_source(&self, path: &Path, source: &str) -> Result<vela_front::Compiled, Error> {
         self.sources
             .borrow_mut()
             .insert(path.display().to_string(), source.to_string());
@@ -219,7 +237,7 @@ impl Rt {
 
     /// Compiles the program at `path`, to [Rt::start] it.
     pub fn load(&self, path: impl AsRef<Path>) -> Result<Program, Error> {
-        Ok(Program::new(self.compile_file(path)?)?)
+        self.link(self.compile(path)?)
     }
 
     /// Runs `program`'s main module and the job queues after it. Its event loop runs
@@ -246,14 +264,17 @@ impl Rt {
     }
 
     pub fn run_source(&self, path: impl AsRef<Path>, source: &str) -> Result<Value, Error> {
-        let module = self.compile_source(path.as_ref(), source)?;
-        self.run_ir(module, vela_front::ENTRY)
+        self.run_program(&self.load_source(path, source)?, vela_front::ENTRY)
     }
 
     /// Runs `entry` of `module`, then its event loop until nothing keeps it alive.
     pub fn run_ir(&self, module: vela_ir::Module, entry: &str) -> Result<Value, Error> {
-        let program = Program::new(module)?;
-        let mut run = Run::start(self, &program, entry)?;
+        self.run_program(&Program::new(module)?, entry)
+    }
+
+    /// Runs `entry` of `program`, then its event loop until nothing keeps it alive.
+    pub fn run_program(&self, program: &Program, entry: &str) -> Result<Value, Error> {
+        let mut run = Run::start(self, program, entry)?;
         run.run_until_idle()?;
         run.result()
     }
@@ -293,4 +314,34 @@ impl Rt {
             .try_borrow_mut()
             .map_err(|_| "re-entrant calls into the runtime are not supported")?)
     }
+}
+
+/// The prelude as Vela's build compiled it (see build.rs): what programs compile against,
+/// and its bytecode.
+const PRELUDE_META: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/prelude.meta"));
+const PRELUDE_BASE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/prelude.base"));
+
+/// Makes the prelude Vela's build compiled the one programs compile against, once per
+/// process.
+fn preset_prelude() {
+    static PRESET: std::sync::Once = std::sync::Once::new();
+    PRESET.call_once(|| {
+        vela_front::Prelude::preset(PRELUDE_META);
+    });
+}
+
+/// The prelude's bytecode, read once per process: what programs that use it are linked
+/// with. Lowered now if the embedded copy does not read.
+fn prelude_base() -> Result<&'static vela_vm::Base, Error> {
+    static BASE: std::sync::OnceLock<Result<vela_vm::Base, String>> = std::sync::OnceLock::new();
+    BASE.get_or_init(|| {
+        if let Some(base) = vela_vm::Base::from_bytes(PRELUDE_BASE) {
+            return Ok(base);
+        }
+        let prelude = vela_front::Prelude::shared().map_err(|error| error.to_string())?;
+        let module = prelude.module().map_err(|error| error.to_string())?;
+        vela_vm::Base::new(module.clone()).map_err(|error| error.to_string())
+    })
+    .as_ref()
+    .map_err(|message| message.clone().into())
 }

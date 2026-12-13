@@ -198,15 +198,15 @@ fn run(cli: Cli, lints: LintConfig, style: Style) -> Result<(), Error> {
         prelude_hosts: None,
         host_exports: None,
     });
-    let compiled = rt.compile_file(&compile.file);
+    let compiled = rt.compile(&compile.file);
     for diagnostic in rt.take_diagnostics() {
         eprintln!("{}\n", vela::diagnostic::render_lint(&diagnostic, style));
     }
-    let module = compiled?;
+    let compiled = compiled?;
     match action {
-        Action::Run => print_result(rt.run_ir(module, vela_front::ENTRY)?),
-        Action::EmitIr => print!("{}", vela_ir::text::print(&module)),
-        Action::Dis => print!("{}", vela::Program::new(module)?.disassemble()),
+        Action::Run => print_result(rt.run_program(&rt.link(compiled)?, vela_front::ENTRY)?),
+        Action::EmitIr => print!("{}", vela_ir::text::print(&compiled.into_module())),
+        Action::Dis => print!("{}", vela::Program::new(compiled.into_module())?.disassemble()),
     }
     Ok(())
 }

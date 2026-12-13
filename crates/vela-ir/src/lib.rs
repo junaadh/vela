@@ -477,6 +477,12 @@ impl fmt::Display for VerifyError {
 impl std::error::Error for VerifyError {}
 
 pub fn verify(module: &Module) -> Result<(), Vec<VerifyError>> {
+    verify_linked(module, std::iter::empty())
+}
+
+/// [`verify`] for a module whose code may also call `linked`: functions of another
+/// module it is lowered after, by name and capture count.
+pub fn verify_linked<'a>(module: &'a Module, linked: impl IntoIterator<Item = (&'a str, u32)>) -> Result<(), Vec<VerifyError>> {
     let mut errors = Vec::new();
     if module.version != IR_VERSION {
         errors.push(VerifyError {
@@ -488,7 +494,7 @@ pub fn verify(module: &Module) -> Result<(), Vec<VerifyError>> {
             ),
         });
     }
-    let mut names = HashMap::new();
+    let mut names: HashMap<&str, u32> = linked.into_iter().collect();
     for function in &module.functions {
         if names
             .insert(function.name.as_str(), function.captures)

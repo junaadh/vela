@@ -26,6 +26,19 @@ loop {
 }
 ```
 
+`rt.compile(path)` and `rt.link(compiled)` are the two halves of `rt.load`, and
+`rt.run_program(&program, vela_front::ENTRY)` runs one: a host can show a compile's
+warnings (`rt.take_diagnostics()`) before it links. `rt.compile_file(path)` gives the
+whole program as one IR module, the prelude's functions included, as `vela emit-ir`
+prints it.
+
+The prelude (the built-ins written in TypeScript) is compiled and lowered to bytecode when
+Vela is built (`crates/vela/build.rs`), as JavaScriptCore compiles its built-ins, and
+embedded: a program that uses a built-in is compiled against it and linked with its
+bytecode (`vela_vm::Program::link`, `vela_vm::Base`), so it is not compiled at every
+start. A process that uses `vela_front` without `Rt` compiles it the first time instead
+(`vela_front::Prelude::shared`).
+
 `run.run_until_idle()` does that loop itself, sleeping while it waits, with a pool of up
 to four scoped worker threads. `run.result()` then copies out the main module's result.
 When a module awaits at its top level, that is the main module's completion value once it

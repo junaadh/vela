@@ -333,7 +333,7 @@ const INTRINSICS: usize = 32;
 pub(crate) const NO_OBJECT: u32 = u32::MAX;
 
 /// What JavaScript sees of a function as a value, from the program.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct FnMeta {
     /// Its `name` property.
     pub name: Vec<u16>,

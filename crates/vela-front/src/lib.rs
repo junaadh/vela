@@ -992,12 +992,168 @@ const PRELUDE_SOURCE: &str = concat!(
 /// A compiled program and what the lints reported about it.
 #[derive(Debug)]
 pub struct Compiled {
+    /// The program's functions: linked with the prelude's when `prelude` (see
+    /// [`Compiled::into_module`]).
     pub module: Module,
+    /// Whether the program uses the prelude.
+    pub prelude: bool,
     /// Warnings and denied lints, in source order per file.
     pub diagnostics: Vec<Diagnostic>,
 }
 
+/// The prelude compiled on its own, the same for every program: what a program compiled
+/// against it needs, and its functions. Its globals are numbered first, so its code does
+/// not depend on the program's; programs number theirs after them. The target Node
+/// version, which it reads as `__vela_node_version`, is a global the program's entry
+/// sets before the prelude runs.
+///
+/// Vela compiles it when it is built and embeds the result ([Prelude::preset]): its
+/// functions, lowered (`vela_vm::Base`), and this.
+pub struct Prelude {
+    /// Its functions: compiled when asked for, when it came from [Prelude::preset].
+    module: std::sync::OnceLock<Module>,
+    globals: Globals,
+    /// What it installs on `globalThis`: the bindings programs see.
+    public: HashSet<String>,
+    var_slots: Vec<u32>,
+    /// Its initializer.
+    init: String,
+    /// Globals it numbered: a program's start after them.
+    next_global: u32,
+}
+
+static SHARED_PRELUDE: std::sync::OnceLock<std::result::Result<Prelude, String>> = std::sync::OnceLock::new();
+
+impl Prelude {
+    /// Compiles the prelude.
+    pub fn compile() -> Result<Self> {
+        let mut compiler = Compiler::default();
+        let mut source = Source::parse(Path::new("builtins.ts"), PRELUDE_SOURCE.into(), None, false)?;
+        source.wants_prelude = false;
+        let public = public_globals(&source.body);
+        let mut unit = compiler.declare(source, PRELUDE.into())?;
+        let slot = compiler.next_global;
+        compiler.next_global += 1;
+        unit.globals.insert(NODE_VERSION.into(), Global { slot, mutable: false });
+        let init = compiler.compile_unit(&unit)?;
+        Ok(Self {
+            module: std::sync::OnceLock::from(compiler.module),
+            globals: unit.globals,
+            public,
+            var_slots: compiler.var_slots,
+            init,
+            next_global: compiler.next_global,
+        })
+    }
+
+    /// The prelude this process compiles programs against: the one [Prelude::preset]
+    /// gave, else compiled the first time it is asked for.
+    pub fn shared() -> Result<&'static Self> {
+        SHARED_PRELUDE
+            .get_or_init(|| Prelude::compile().map_err(|error| error.to_string()))
+            .as_ref()
+            .map_err(|message| {
+                Box::new(CompileError {
+                    source: "builtins.ts".into(),
+                    message: message.clone(),
+                    ..Default::default()
+                })
+            })
+    }
+
+    /// Makes what [Prelude::to_bytes] wrote (when Vela was built) the shared prelude,
+    /// unless one is already: no compiling it. Whether `bytes` were such.
+    pub fn preset(bytes: &[u8]) -> bool {
+        match Self::from_bytes(bytes) {
+            Some(prelude) => {
+                let _ = SHARED_PRELUDE.set(Ok(prelude));
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Its functions, compiled now if it came from [Prelude::preset].
+    pub fn module(&self) -> Result<&Module> {
+        if let Some(module) = self.module.get() {
+            return Ok(module);
+        }
+        let compiled = Prelude::compile()?;
+        debug_assert_eq!(compiled.next_global, self.next_global, "the prelude compiles the same each time");
+        let module = compiled.module.into_inner().unwrap_or_default();
+        Ok(self.module.get_or_init(|| module))
+    }
+
+    /// What a program compiled against it needs, as text: one item per line.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = format!("vela-prelude 1\ninit {}\nnext {}\n", self.init, self.next_global);
+        let mut globals: Vec<_> = self.globals.iter().collect();
+        globals.sort_by_key(|(_, global)| global.slot);
+        for (name, global) in globals {
+            out += &format!("global {name} {} {}\n", global.slot, u8::from(global.mutable));
+        }
+        let mut public: Vec<_> = self.public.iter().collect();
+        public.sort();
+        for name in public {
+            out += &format!("public {name}\n");
+        }
+        for slot in &self.var_slots {
+            out += &format!("var {slot}\n");
+        }
+        out.into_bytes()
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let text = std::str::from_utf8(bytes).ok()?;
+        let mut lines = text.lines();
+        if lines.next()? != "vela-prelude 1" {
+            return None;
+        }
+        let mut prelude = Prelude {
+            module: std::sync::OnceLock::new(),
+            globals: Globals::new(),
+            public: HashSet::new(),
+            var_slots: Vec::new(),
+            init: String::new(),
+            next_global: 0,
+        };
+        for line in lines {
+            let mut words = line.split(' ');
+            match (words.next()?, words.next()?) {
+                ("init", name) => prelude.init = name.into(),
+                ("next", count) => prelude.next_global = count.parse().ok()?,
+                ("global", name) => {
+                    let slot = words.next()?.parse().ok()?;
+                    let mutable = words.next()? == "1";
+                    prelude.globals.insert(name.into(), Global { slot, mutable });
+                }
+                ("public", name) => {
+                    prelude.public.insert(name.into());
+                }
+                ("var", slot) => prelude.var_slots.push(slot.parse().ok()?),
+                _ => return None,
+            }
+        }
+        Some(prelude)
+    }
+}
+
+/// The global the prelude reads the target Node version from (`major * 10000 + minor *
+/// 100 + patch`).
+const NODE_VERSION: &str = "__vela_node_version";
+
 impl Compiled {
+    /// The program's functions with the prelude's, when it uses the prelude: one
+    /// module, for `vela_vm::Program::new`.
+    pub fn into_module(self) -> Module {
+        let mut module = self.module;
+        if self.prelude {
+            let prelude = Prelude::shared().and_then(Prelude::module).expect("a program that used the prelude compiled it");
+            module.functions.splice(0..0, prelude.functions.iter().cloned());
+        }
+        module
+    }
+
     /// How many lints are denied: the program should not run.
     pub fn denied(&self) -> usize {
         self.diagnostics
@@ -1034,6 +1190,8 @@ pub fn compile(
         target,
         lint_settings: Some(lints.clone()),
         loader: loader.clone(),
+        // The prelude's globals come first (see `Prelude`).
+        next_global: Prelude::shared()?.next_global,
         ..Default::default()
     };
     let entry = match content {
@@ -1051,16 +1209,17 @@ pub fn compile(
     }
     compiler.link_and_compile(entry)?;
     let diagnostics = std::mem::take(&mut compiler.diagnostics);
+    let prelude = compiler.prelude_globals.is_some();
     Ok(Compiled {
         module: compiler.finish(),
+        prelude,
         diagnostics,
     })
 }
 
 /// The first denied lint of `compiled` as an error, or its module.
-fn unless_denied(compiled: Compiled) -> Result<Module> {
-    let denied = compiled
-        .diagnostics
+fn unless_denied(mut compiled: Compiled) -> Result<Module> {
+    let denied = std::mem::take(&mut compiled.diagnostics)
         .into_iter()
         .find(|diagnostic| diagnostic.level == Level::Deny);
     match denied {
@@ -1073,7 +1232,7 @@ fn unless_denied(compiled: Compiled) -> Result<Module> {
             text: diagnostic.text,
             help: diagnostic.help,
         })),
-        None => Ok(compiled.module),
+        None => Ok(compiled.into_module()),
     }
 }
 
@@ -1374,24 +1533,18 @@ impl Compiler {
         self.loader.hosts.as_ref().is_some_and(|hosts| hosts.iter().any(|host| host == specifier))
     }
 
-    /// The prelude's globals, compiled the first time a module wants them.
+    /// The prelude's globals, the first time a module wants them: from the prelude
+    /// compiled once ([Prelude::shared]), whose functions the program is linked with.
     fn prelude(&mut self) -> Result<Globals> {
         if let Some(globals) = &self.prelude_globals {
             return Ok(globals.clone());
         }
-        // The target Node version in place of its name, padded to the name's length so
-        // every position after it stays where it was.
-        const NODE_VERSION: &str = "__vela_node_version";
-        let number = format!("{:<width$}", self.target.node_number(), width = NODE_VERSION.len());
-        let text = PRELUDE_SOURCE.replace(NODE_VERSION, &number);
-        let mut source = Source::parse(Path::new("builtins.ts"), text, None, false)?;
-        source.wants_prelude = false;
-        self.prelude_public = public_globals(&source.body);
-        let unit = self.declare(source, PRELUDE.into())?;
-        let init = self.compile_unit(&unit)?;
-        self.initializers.push(init);
-        self.prelude_globals = Some(unit.globals.clone());
-        Ok(unit.globals)
+        let prelude = Prelude::shared()?;
+        self.prelude_public = prelude.public.clone();
+        self.var_slots.extend(&prelude.var_slots);
+        self.initializers.push(prelude.init.clone());
+        self.prelude_globals = Some(prelude.globals.clone());
+        Ok(prelude.globals.clone())
     }
 
     /// A module's own bindings: its functions, its globals (module-level `let`, `const`,
@@ -2634,6 +2787,20 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                     loc: Loc::default(),
                 });
             }
+        }
+        // The target Node version, which the prelude reads as it runs.
+        if let Some(version) = self.prelude_globals.as_ref().and_then(|globals| globals.get(NODE_VERSION)) {
+            let number = reg();
+            instructions.push(Instruction {
+                dst: number,
+                op: Op::ConstNumber(f64::from(self.target.node_number())),
+                loc: Loc::default(),
+            });
+            instructions.push(Instruction {
+                dst: reg(),
+                op: Op::GlobalInit(version.slot, number),
+                loc: Loc::default(),
+            });
         }
         let planned: HashSet<String> = self.module_plan.iter().flatten().map(|(init, _, _)| init.clone()).collect();
         for function in self.initializers {
