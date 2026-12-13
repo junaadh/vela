@@ -393,7 +393,7 @@ class Array<T> {
   }
   slice(start?: number, end?: number): T[] {
     if (__vela_native("isArray", this)) {
-      return species(this, __vela_native("arrayBuiltin", this, "slice", [start, end]) as T[]);
+      return species(this, __vela_native("arrayBuiltin", this, "slice", [position(start), position(end)]) as T[]);
     }
     const source = this as unknown as ArrayLike<T>;
     const len = toLength(source.length);
@@ -412,7 +412,7 @@ class Array<T> {
     if (__vela_native("isArray", this)) {
       return fromIndex === undefined
         ? __vela_native("arrayBuiltin", this, "indexOf", [needle])
-        : __vela_native("arrayBuiltin", this, "indexOf", [needle, fromIndex]);
+        : __vela_native("arrayBuiltin", this, "indexOf", [needle, position(fromIndex)]);
     }
     const source = this as unknown as ArrayLike<T>;
     const len = toLength(source.length);
@@ -427,7 +427,7 @@ class Array<T> {
     if (__vela_native("isArray", this)) {
       return fromIndex === undefined
         ? __vela_native("arrayBuiltin", this, "includes", [needle])
-        : __vela_native("arrayBuiltin", this, "includes", [needle, fromIndex]);
+        : __vela_native("arrayBuiltin", this, "includes", [needle, position(fromIndex)]);
     }
     const source = this as unknown as ArrayLike<T>;
     const len = toLength(source.length);

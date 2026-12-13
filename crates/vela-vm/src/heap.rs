@@ -2431,7 +2431,17 @@ impl Heap {
         args: &[Val],
     ) -> Result<Option<Val>, RunError> {
         let arg = |i: usize| args.get(i).copied().unwrap_or(Val::UNDEFINED);
+        // A position that is an object converts through its `valueOf` or `toString`,
+        // which run JavaScript: the prelude's method, which converts it first.
+        let runs_code = |value: Val| matches!(value.unpack(), V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_));
+        let converts = match atom {
+            INDEX_OF | INCLUDES => runs_code(arg(1)),
+            SLICE => runs_code(arg(0)) || runs_code(arg(1)),
+            _ => false,
+        };
         match target.unpack() {
+            V::Array(_) if converts && self.registered(ARRAY_PROTO) => Ok(None),
+            V::Str(_) if converts && self.registered(STRING_PROTO) => Ok(None),
             V::Array(index) => {
                 let rec = self.array(index)?;
                 let len = rec.len as usize;

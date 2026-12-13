@@ -60,7 +60,26 @@ class Error {
   toString(): string {
     return describe(this);
   }
+  // V8's `Error.captureStackTrace(target)`: a `stack` on `target` as an error made here
+  // would have. Frames above `constructorOpt` are not left out yet.
+  static captureStackTrace(target: unknown, constructorOpt?: unknown): void {
+    if ((typeof target !== "object" && typeof target !== "function") || target === null) {
+      throw new TypeError("invalid_argument");
+    }
+    void constructorOpt;
+    __vela_native("defineAccessor", target, "stack", stackGetter, stackSetter, 3, 4);
+    if (__vela_native("privateHas", target, stackFrames)) {
+      __vela_native("privateSet", target, stackValue, undefined);
+      __vela_native("privateSet", target, stackFrames, __vela_stack());
+    } else {
+      __vela_native("privateAdd", target, stackValue, undefined, false);
+      __vela_native("privateAdd", target, stackFrames, __vela_stack(), false);
+    }
+  }
+  // V8's frame count for `stack`; Vela keeps every frame for now.
+  declare static stackTraceLimit: number;
 }
+__vela_native("defineProperty", Error, "stackTraceLimit", 10, 7);
 __vela_native("defineProperty", Error.prototype, "name", "Error", 5);
 __vela_native("defineProperty", Error.prototype, "message", "", 5);
 

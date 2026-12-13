@@ -245,6 +245,18 @@ class Object {
     }
     return target;
   }
+  static getOwnPropertyDescriptors(target: unknown): Record<PropertyKey, PropertyDescriptor> {
+    const object = toObject(target);
+    const out: Record<PropertyKey, PropertyDescriptor> = {};
+    const keys: PropertyKey[] = [...__vela_native("ownNames", object), ...__vela_native("ownSymbols", object)];
+    for (const key of keys) {
+      const descriptor = Object.getOwnPropertyDescriptor(object, key);
+      if (descriptor !== undefined) {
+        __vela_native("defineProperty", out, key, descriptor, 7);
+      }
+    }
+    return out;
+  }
   static getOwnPropertyDescriptor(target: unknown, key: PropertyKey): PropertyDescriptor | undefined {
     const flags = __vela_native("propertyFlags", target, key);
     if (flags < 0) {

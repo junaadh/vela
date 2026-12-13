@@ -1069,6 +1069,8 @@ pub struct Registry {
     run: std::cell::Cell<u32>,
     /// The bodies of functions made with `Cx::new_function`, by id.
     natives: RefCell<Vec<vela_vm::NativeFn>>,
+    /// Modules given as source text ([Registry::add_source]), by name.
+    texts: BTreeMap<String, String>,
 }
 
 impl Default for Registry {
@@ -1088,6 +1090,7 @@ impl Default for Registry {
             futures: RefCell::default(),
             run: std::cell::Cell::new(0),
             natives: RefCell::default(),
+            texts: BTreeMap::new(),
         }
     }
 }
@@ -1394,7 +1397,7 @@ impl Registry {
     /// The modules that are TypeScript source over their host functions, by name: those
     /// with classes, whose source declares them.
     pub fn sources(&self) -> BTreeMap<String, String> {
-        let mut sources = BTreeMap::new();
+        let mut sources = self.texts.clone();
         for (name, classes) in &self.classes {
             if classes.is_empty() {
                 continue;
@@ -1420,6 +1423,13 @@ impl Registry {
             sources.insert(name.clone(), source);
         }
         sources
+    }
+
+    /// Module `name` as TypeScript (or JavaScript) source: compiled with the program that
+    /// imports or requires it. It may import host modules, and other source modules by
+    /// name. Node's built-in modules (`node:path`, ...) are given this way.
+    pub fn add_source(&mut self, name: impl Into<String>, text: impl Into<String>) {
+        self.texts.insert(name.into(), text.into());
     }
 
     pub fn declaration(&self, name: &str) -> Option<String> {

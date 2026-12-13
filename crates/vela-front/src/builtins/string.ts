@@ -136,18 +136,26 @@ class String {
   declare search: (regexp: unknown) => number;
   declare split: (separator: unknown, limit?: number) => string[];
   // The VM searches for a primitive itself; an object needle converts here first.
-  indexOf(searchString: string, position?: number): number {
-    return this.indexOf(stringOf(searchString), position);
+  indexOf(searchString: string, from?: number): number {
+    return this.indexOf(stringOf(searchString), position(from));
   }
-  includes(searchString: string, position?: number): boolean {
+  includes(searchString: string, from?: number): boolean {
     rejectRegExp(searchString, "includes");
-    return this.indexOf(stringOf(searchString), position) >= 0;
+    return this.indexOf(stringOf(searchString), position(from)) >= 0;
   }
   startsWith(searchString: string, position?: number): boolean {
     rejectRegExp(searchString, "startsWith");
     const text = "" + searchString;
     const start = relative(position, this.length, 0);
     return this.slice(start, start + text.length) === text;
+  }
+  slice(start?: number, end?: number): string {
+    if (this === undefined || this === null) {
+      throw new TypeError("String.prototype.slice called on null or undefined");
+    }
+    const text: string = typeof this === "string" ? this : stringOf(this);
+    const from = toInteger(start);
+    return end === undefined ? text.slice(from) : text.slice(from, toInteger(end));
   }
   substring(start: number, end?: number): string {
     const len = this.length;

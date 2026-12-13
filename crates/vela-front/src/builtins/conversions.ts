@@ -244,3 +244,9 @@ function relative(value: unknown, len: number, fallback: number): number {
   }
   return n > len ? len : n;
 }
+
+// A position argument (`slice`'s start, `indexOf`'s fromIndex) with an object converted
+// to a number (`valueOf`, `toString`): the VM's fast paths take the rest.
+function position<T>(value: T): T | number {
+  return (typeof value === "object" && value !== null) || typeof value === "function" ? +(value as unknown as number) : value;
+}

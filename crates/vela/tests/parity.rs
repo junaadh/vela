@@ -185,3 +185,11 @@ fn has_own_converts_object_and_key_in_order() {
         "true | false | true | true | true | key | true | key | true | false | true | key | Cannot convert undefined or null to object | TypeError | 2 | hasOwn",
     );
 }
+
+#[test]
+fn what_node_library_code_relies_on() {
+    // `String.prototype.slice` as a function, `Error.captureStackTrace`,
+    // `Object.getOwnPropertyDescriptors`, object positions converted on the fast paths,
+    // and the prelude's own bindings out of a program's reach.
+    agree("node_lib_prerequisites.mjs", "slice=el232 ; slice null TypeError: String.prototype.slice called on null or undefined ; fast paths=23|-1|4|false ; captureStackTrace=X: m false ; captureStackTrace bad TypeError: invalid_argument ; stackTraceLimit={\"value\":10,\"writable\":true,\"enumerable\":true,\"configurable\":true} ; descriptors=a,b,Symbol(s) function 0,1,length ; hidden=undefined,undefined,undefined,undefined");
+}

@@ -360,6 +360,12 @@ fn ramp(n: u32) -> Typed<u8> {
   `cx.instance_of(value, class)` calls `Symbol.hasInstance`; `cx.strict_equals(a, b)` is
   `===`; `cx.catch(thrown)` turns a `Throw` into what a `catch` would see (an Error object
   for `Throw::Error`).
+- `registry.add_source(name, text)` gives a module as TypeScript source, compiled with
+  the program that imports it; it may import host modules and other sources by name.
+  A Node built-in's name (`node:path`) given this way is what `path` and `node:path`
+  resolve to, for `import` and for `require` on every target; `node:internal/*` only
+  other sources can import. Such sources see the prelude's internal bindings, as
+  Node's library sees `primordials`.
 - Native addons: with the `napi` feature (on by default), `Rt::new` registers
   `vela:addons` and `require` of a `.node` file loads it through Node-API (see
   docs/napi.md). The addon finds Node-API's functions in the executable, so an

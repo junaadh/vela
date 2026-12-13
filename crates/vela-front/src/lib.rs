@@ -682,6 +682,9 @@ struct Compiler {
     options: Options,
     /// The prelude's globals, once a module needed it.
     prelude_globals: Option<Globals>,
+    /// The prelude's bindings programs see: what it installs on `globalThis`. The rest
+    /// (`primordials`, its helpers) only the prelude and the host's built-in sources see.
+    prelude_public: HashSet<String>,
     /// The caller's lint settings; `None`: no lints.
     lint_settings: Option<LintConfig>,
     /// What the lints reported, with levels.
@@ -1187,6 +1190,8 @@ impl Compiler {
                     self.units[index].source.wants_prelude = true;
                 }
                 Dependency::Host(specifier.clone())
+            } else if let Some(name) = self.builtin_source(index, &specifier) {
+                Dependency::Module(self.host_source(&name)?)
             } else if self.loader.host_sources.contains_key(&specifier) {
                 Dependency::Module(self.host_source(&specifier)?)
             } else if relative {
@@ -1214,6 +1219,20 @@ impl Compiler {
             self.units[index].resolved.insert(specifier, dependency);
         }
         Ok(index)
+    }
+
+    /// The host's source for Node built-in `specifier` (`fs` and `node:fs` are one
+    /// module, `node:fs`) when it gave one. Node's internal modules (`node:internal/...`)
+    /// are there only for the built-ins themselves, as in Node.
+    fn builtin_source(&self, index: usize, specifier: &str) -> Option<String> {
+        if !packages::is_builtin(specifier) {
+            return None;
+        }
+        let name = format!("node:{}", specifier.strip_prefix("node:").unwrap_or(specifier));
+        if name.starts_with("node:internal/") && self.units[index].host.is_none() {
+            return None;
+        }
+        self.loader.host_sources.contains_key(&name).then_some(name)
     }
 
     /// Whether host module `name` may need the prelude (async functions settle its
@@ -1348,6 +1367,7 @@ impl Compiler {
         let text = PRELUDE_SOURCE.replace(NODE_VERSION, &number);
         let mut source = Source::parse(Path::new("builtins.ts"), text, None, false)?;
         source.wants_prelude = false;
+        self.prelude_public = public_globals(&source.body);
         let unit = self.declare(source, PRELUDE.into())?;
         let init = self.compile_unit(&unit)?;
         self.initializers.push(init);
@@ -1774,7 +1794,8 @@ impl Compiler {
                     let (dependency_file, dependency_dir, dependency_paths) = self.commonjs_location(dependency);
                     let value = if self.target.require_module() && self.graph_awaits(dependency) {
                         format!("$$vela_cjs_rt_async_module({dependency_file}, parent)")
-                    } else if self.target.require_module() {
+                    } else if self.target.require_module() || self.units[dependency].host.is_some() {
+                        // Built-in modules the host gives as source are `require`d on every target.
                         let init = format!("{}:@init", self.units[dependency].id);
                         bindings.push((local.clone(), Binds::Namespace(dependency)));
                         bindings.push((format!("%req_init:{at}"), Binds::Function(init)));
@@ -2462,8 +2483,12 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             }
             // Not the globals the target Node does not have yet (`Float16Array` before 24).
             let gated = self.target.gated_globals();
+            // A program sees the public globals; the prelude and the built-ins (sources
+            // the host gives, as `node:*`) see every binding, `primordials` among them.
+            let trusted = id == PRELUDE || unit.host.is_some();
             for (name, global) in prelude {
-                if !symbols.contains_key(name) && !globals.contains_key(name) && !gated.contains(&name.as_str()) {
+                let visible = trusted || self.prelude_public.contains(name) || name.starts_with("$$vela_") || name.starts_with('%');
+                if visible && !symbols.contains_key(name) && !globals.contains_key(name) && !gated.contains(&name.as_str()) {
                     globals.insert(name.clone(), *global);
                 }
             }
@@ -8416,4 +8441,33 @@ fn annotation(binding: &ast::BindingIdent) -> Option<Type> {
         ast::TsKeywordTypeKind::TsBooleanKeyword => Some(Type::Boolean),
         _ => None,
     }
+}
+
+/// The names the prelude's `installGlobals({ ... }, flags)` calls put on `globalThis`.
+fn public_globals(body: &[ast::ModuleItem]) -> HashSet<String> {
+    let mut names = HashSet::new();
+    for item in body {
+        let ast::ModuleItem::Stmt(ast::Stmt::Expr(statement)) = item else { continue };
+        let ast::Expr::Call(call) = &*statement.expr else { continue };
+        let ast::Callee::Expr(callee) = &call.callee else { continue };
+        if !matches!(&**callee, ast::Expr::Ident(name) if name.sym == "installGlobals") {
+            continue;
+        }
+        let Some(ast::Expr::Object(object)) = call.args.first().map(|arg| &*arg.expr) else { continue };
+        for property in &object.props {
+            let ast::PropOrSpread::Prop(property) = property else { continue };
+            match &**property {
+                ast::Prop::Shorthand(name) => {
+                    names.insert(name.sym.to_string());
+                }
+                ast::Prop::KeyValue(pair) => {
+                    if let ast::PropName::Ident(name) = &pair.key {
+                        names.insert(name.sym.to_string());
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    names
 }
