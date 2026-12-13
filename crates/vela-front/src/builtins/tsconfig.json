@@ -30,6 +30,7 @@
     "asyncgenerator.ts",
     "modules.ts",
     "regexp.ts",
+    "date.ts",
     "timers.ts",
     "intrinsics.ts"
   ]

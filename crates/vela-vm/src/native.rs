@@ -129,6 +129,10 @@ natives! {
     TRACE_COMBINATION = "traceCombination",
     REGEXP_COMPILE = "regexpCompile",
     REGEXP_EXEC = "regexpExec",
+    DATE_NOW = "dateNow",
+    DATE_OFFSET = "dateOffset",
+    DATE_ZONE_NAME = "dateZoneName",
+    DATE_PARSE = "dateParse",
     // Promises
     IS_CONSTRUCTOR = "isConstructor",
     GETTER_OF = "getterOf",
@@ -494,6 +498,10 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
         id::TRACE_COMBINATION => Ok(heap.trace_combination(arg(0), arg(1), arg(2), arg(3))),
         id::REGEXP_COMPILE => heap.regexp_compile(pool, arg(0), arg(1)),
         id::REGEXP_EXEC => heap.regexp_exec(pool, arg(0), arg(1), arg(2)),
+        id::DATE_NOW => Ok(heap.date_now()),
+        id::DATE_OFFSET => heap.date_offset(arg(0), arg(1)),
+        id::DATE_ZONE_NAME => heap.date_zone_name(pool, arg(0)),
+        id::DATE_PARSE => heap.date_parse(pool, arg(0)),
         id::TASK_END => {
             heap.end_task(arg(0));
             Ok(Val::UNDEFINED)

@@ -739,6 +739,7 @@ const PRELUDE_SOURCE: &str = concat!(
     include_str!("builtins/asyncgenerator.ts"),
     include_str!("builtins/modules.ts"),
     include_str!("builtins/regexp.ts"),
+    include_str!("builtins/date.ts"),
     include_str!("builtins/timers.ts"),
     include_str!("builtins/intrinsics.ts"),
 );

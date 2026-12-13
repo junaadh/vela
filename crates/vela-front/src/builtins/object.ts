@@ -90,6 +90,8 @@ class Object {
       builtin = "Error";
     } else if (isRegExpObject(this)) {
       builtin = "RegExp";
+    } else if (isDateObject(this)) {
+      builtin = "Date";
     }
     // `Symbol.toStringTag` wins (`"[object Map]"`, `"[object GeneratorFunction]"`).
     const tag = (this as Properties)[Symbol.toStringTag];

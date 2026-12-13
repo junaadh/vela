@@ -90,6 +90,10 @@ declare function __vela_native(name: "promiseResolveFast", promise: unknown, res
 declare function __vela_native(name: "promiseResolveWith", value: unknown): unknown;
 declare function __vela_native(name: "enqueueThenable", promise: unknown, thenable: unknown, then: unknown): void;
 declare function __vela_native(name: "enqueueCallback", callback: unknown): void;
+declare function __vela_native(name: "dateNow"): number;
+declare function __vela_native(name: "dateOffset", time: number, local: boolean): number;
+declare function __vela_native(name: "dateZoneName", time: number): string;
+declare function __vela_native(name: "dateParse", text: string): number;
 declare function __vela_native(name: "regexpCompile", source: string, flags: string): number | string;
 declare function __vela_native(name: "regexpExec", matcher: number, subject: string, from: number): unknown[] | null;
 declare function __vela_native(name: "traceCombination", element: unknown, promise: unknown, which: number, index: number): void;

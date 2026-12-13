@@ -24,6 +24,7 @@ pub(crate) mod buffers;
 mod collections;
 pub(crate) mod hosted;
 mod promise;
+pub(crate) mod date;
 pub(crate) mod regexp;
 mod timers;
 
@@ -537,6 +538,8 @@ pub(crate) struct Heap {
     bigints: bigint::Bigints,
     /// The regular expressions compiled so far.
     regexps: regexp::Regexps,
+    /// The local time zone `Date` uses, read from the system the first time it needs it.
+    zone: Option<jiff::tz::TimeZone>,
     /// What the prelude registered (see [`ARRAY_PROTO`]); `undefined` before. Roots.
     pub(crate) intrinsics: [Val; INTRINSICS],
     /// `Math.random`'s state.
