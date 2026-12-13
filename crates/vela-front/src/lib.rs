@@ -487,6 +487,11 @@ struct Unit {
     /// Specifiers only `import(...)` asks for: loaded as `import` loads them, not
     /// evaluated before this module, and a promise rejected when they are not there.
     dynamic_only: HashSet<String>,
+    /// A module of the precompiled [Library]: its functions are already compiled, and it
+    /// is only linked against (no source).
+    library: Option<&'static LibraryUnit>,
+    /// A built-in source's `require`d specifiers, in order (see `modules::host_requires`).
+    host_requires: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -697,6 +702,16 @@ struct Compiler {
     lint_settings: Option<LintConfig>,
     /// What the lints reported, with levels.
     diagnostics: Vec<Diagnostic>,
+    /// What its modules' numbers start with: `L` in the [Library], whose function names
+    /// must not meet a program's.
+    id_prefix: &'static str,
+    /// The precompiled host modules, when they are the ones this program's host gives.
+    library: Option<&'static Library>,
+    /// Whether a module of [Compiler::library] is in the program.
+    library_used: bool,
+    /// What builds the library namespace objects the program asks for (see
+    /// [LibraryUnit::namespace_init]): they run before the modules.
+    namespace_inits: Vec<String>,
 }
 
 /// Whether `text` names something the prelude defines: one of its globals, a method of
@@ -1004,6 +1019,9 @@ pub struct Compiled {
     pub prelude: bool,
     /// Warnings and denied lints, in source order per file.
     pub diagnostics: Vec<Diagnostic>,
+    /// When the program uses the [Library]: what it was compiled with, should its
+    /// functions have to be compiled (see [Compiled::into_module]).
+    library: Option<Box<(LoaderConfig, Options)>>,
 }
 
 /// The prelude compiled on its own, the same for every program: what a program compiled
@@ -1143,6 +1161,319 @@ impl Prelude {
     }
 }
 
+/// Node's library (the host's built-in sources: `node:path`, `node:internal/errors`,
+/// ...) compiled on its own, after the prelude and the same for every program, as the
+/// prelude is ([Prelude]). Its globals come after the prelude's; a program's after its.
+/// A program that imports one of its modules is linked against it, not compiled with
+/// it: each module comes with its namespace object built and its initializer run at
+/// most once (its imports' first), whoever asks for it.
+///
+/// Vela compiles it when it is built ([Library::to_bytes]) and its functions go into the
+/// same bytecode as the prelude's. A program compiles against it only when its host gives
+/// those very sources and the same compile options ([Library::fits]); otherwise it
+/// compiles them as before.
+pub struct Library {
+    module: std::sync::OnceLock<Module>,
+    units: Vec<LibraryUnit>,
+    var_slots: Vec<u32>,
+    next_global: u32,
+    /// The host function modules its sources import (`vela:node/process`).
+    hosts: Vec<String>,
+    /// Of what it was compiled from (see [Library::fingerprint]).
+    fingerprint: u64,
+}
+
+/// One module of the [Library].
+struct LibraryUnit {
+    /// Its host name (`node:path`).
+    name: String,
+    /// Its functions' prefix (`L3`).
+    id: String,
+    /// Whether it uses the prelude.
+    prelude: bool,
+    /// The global holding its namespace object.
+    namespace: u32,
+    /// What builds that object, when the library itself never asks for it: a program that
+    /// does runs it first thing. Otherwise the module builds it as it starts.
+    namespace_init: Option<String>,
+    /// The library modules it imports, in order: its initializer runs theirs first.
+    deps: Vec<String>,
+    /// What it exports, `export *` included, sorted.
+    exports: Vec<(String, LibraryExport)>,
+}
+
+/// What a [LibraryUnit] exports under one name.
+enum LibraryExport {
+    Function(String),
+    Global(Global),
+    Host { module: String, export: String },
+    /// Another library module's namespace object.
+    Namespace(String),
+}
+
+static SHARED_LIBRARY: std::sync::OnceLock<Library> = std::sync::OnceLock::new();
+
+impl Library {
+    /// Compiles every source `loader` gives (`host_sources`) as one library.
+    pub fn compile(loader: &LoaderConfig, options: Options) -> Result<Self> {
+        let prelude = Prelude::shared()?;
+        let mut compiler = Compiler {
+            options,
+            loader: loader.clone(),
+            next_global: prelude.next_global,
+            id_prefix: "L",
+            ..Default::default()
+        };
+        for name in loader.host_sources.keys() {
+            compiler.host_source(name)?;
+        }
+        let count = compiler.units.len();
+        let mut namespace_inits = vec![None; count];
+        if count > 0 {
+            // Every module as a program could ask for it: on demand, and by namespace.
+            for index in 0..count {
+                compiler.required_modules.insert(index);
+            }
+            compiler.link_and_compile(0)?;
+            let unasked: Vec<usize> = (0..count).filter(|&index| compiler.units[index].namespace.is_none()).collect();
+            for &index in &unasked {
+                compiler.namespace_global(index);
+            }
+            for index in unasked {
+                namespace_inits[index] = Some(compiler.namespace_builder(index)?);
+            }
+        }
+        let library_error = |message: String| {
+            Box::new(CompileError {
+                source: "the host's built-in sources".into(),
+                message,
+                ..Default::default()
+            })
+        };
+        let host_name = |compiler: &Compiler, index: usize| {
+            compiler.units[index]
+                .host
+                .clone()
+                .ok_or_else(|| library_error(format!("{} is not a host source", compiler.units[index].source.name)))
+        };
+        let mut units = Vec::with_capacity(count);
+        let mut hosts = Vec::new();
+        for index in 0..count {
+            let unit = &compiler.units[index];
+            let mut deps = Vec::new();
+            for (specifier, _) in &unit.requests {
+                match unit.resolved.get(specifier) {
+                    Some(Dependency::Module(dependency)) if !unit.lazy.contains(specifier) => {
+                        deps.push(host_name(&compiler, *dependency)?);
+                    }
+                    Some(Dependency::Host(module)) => hosts.push(module.clone()),
+                    _ => {}
+                }
+            }
+            let mut names = Vec::new();
+            compiler.export_names(index, &mut HashSet::new(), &mut names);
+            names.sort();
+            names.dedup();
+            let mut exports = Vec::new();
+            for name in names {
+                let export = match compiler.export_target(index, &name, &mut HashSet::new()) {
+                    None => continue,
+                    Some(Binds::Function(function)) => LibraryExport::Function(function),
+                    Some(Binds::Global(global)) => LibraryExport::Global(global),
+                    Some(Binds::Host { module, export }) => LibraryExport::Host { module, export },
+                    Some(Binds::Namespace(dependency)) => LibraryExport::Namespace(host_name(&compiler, dependency)?),
+                };
+                exports.push((name, export));
+            }
+            let unit = &compiler.units[index];
+            units.push(LibraryUnit {
+                name: host_name(&compiler, index)?,
+                id: unit.id.clone(),
+                prelude: unit.source.wants_prelude,
+                namespace: unit.namespace.expect("every library module has one").slot,
+                namespace_init: namespace_inits[index].take(),
+                deps,
+                exports,
+            });
+        }
+        hosts.sort();
+        hosts.dedup();
+        let prelude_slots: HashSet<u32> = prelude.var_slots.iter().copied().collect();
+        let var_slots = compiler.var_slots.iter().copied().filter(|slot| !prelude_slots.contains(slot)).collect();
+        let mut library = Self {
+            module: std::sync::OnceLock::new(),
+            units,
+            var_slots,
+            next_global: compiler.next_global,
+            hosts,
+            fingerprint: 0,
+        };
+        library.fingerprint = library.fingerprint(loader, options);
+        let _ = library.module.set(compiler.module);
+        Ok(library)
+    }
+
+    /// Of what compiling the library reads: its sources, the options, and what it knows
+    /// of the host function modules it imports.
+    fn fingerprint(&self, loader: &LoaderConfig, options: Options) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::hash::DefaultHasher::new();
+        options.use_type_evidence.hash(&mut hasher);
+        for unit in &self.units {
+            unit.name.hash(&mut hasher);
+            loader.host_sources.get(&unit.name).hash(&mut hasher);
+        }
+        for host in &self.hosts {
+            host.hash(&mut hasher);
+            loader.prelude_hosts.as_ref().map(|hosts| hosts.contains(host)).hash(&mut hasher);
+            loader.host_exports.as_ref().and_then(|exports| exports.get(host)).hash(&mut hasher);
+        }
+        hasher.finish()
+    }
+
+    /// Whether a program compiled with `loader`, `options` and `target` compiles its
+    /// host sources to just this: the same sources, nothing of theirs hidden by the target
+    /// Node version, and no host function module they import turned into a source.
+    fn fits(&self, loader: &LoaderConfig, options: Options, target: &target::Target) -> bool {
+        if self.units.is_empty() || self.hosts.iter().any(|host| loader.host_sources.contains_key(host)) {
+            return false;
+        }
+        let gated = target.gated_globals();
+        let hidden = !gated.is_empty()
+            && self.units.iter().any(|unit| {
+                loader
+                    .host_sources
+                    .get(&unit.name)
+                    .is_some_and(|source| gated.iter().any(|name| source.contains(name)))
+            });
+        !hidden && self.fingerprint(loader, options) == self.fingerprint
+    }
+
+    /// The library programs compile against: the one [Library::preset] gave. Never
+    /// compiled on demand: without it, a program compiles the host's sources itself.
+    fn shared() -> Option<&'static Self> {
+        SHARED_LIBRARY.get()
+    }
+
+    /// The library [Library::preset] gave, if any.
+    pub fn preset_one() -> Option<&'static Self> {
+        Self::shared()
+    }
+
+    /// Makes what [Library::to_bytes] wrote the shared library, unless one is already.
+    /// Whether `bytes` were such.
+    pub fn preset(bytes: &[u8]) -> bool {
+        match Self::from_bytes(bytes) {
+            Some(library) => {
+                let _ = SHARED_LIBRARY.set(library);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Its functions, compiled now (from `loader`'s sources) if it came from
+    /// [Library::preset].
+    pub fn module(&self, loader: &LoaderConfig, options: Options) -> Result<&Module> {
+        if let Some(module) = self.module.get() {
+            return Ok(module);
+        }
+        let compiled = Library::compile(loader, options)?;
+        debug_assert_eq!(compiled.next_global, self.next_global, "the library compiles the same each time");
+        let module = compiled.module.into_inner().unwrap_or_default();
+        Ok(self.module.get_or_init(|| module))
+    }
+
+    /// What a program compiled against it needs, as text: one item per line, its fields
+    /// apart by tabs.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = format!("vela-library 1\nfingerprint\t{}\nnext\t{}\n", self.fingerprint, self.next_global);
+        for host in &self.hosts {
+            out += &format!("host\t{host}\n");
+        }
+        for slot in &self.var_slots {
+            out += &format!("var\t{slot}\n");
+        }
+        for unit in &self.units {
+            let namespace_init = unit.namespace_init.as_deref().unwrap_or("-");
+            out += &format!(
+                "unit\t{}\t{}\t{}\t{}\t{namespace_init}\n",
+                unit.name,
+                unit.id,
+                u8::from(unit.prelude),
+                unit.namespace
+            );
+            for dep in &unit.deps {
+                out += &format!("dep\t{dep}\n");
+            }
+            for (name, export) in &unit.exports {
+                out += &match export {
+                    LibraryExport::Function(function) => format!("export\t{name}\tf\t{function}\n"),
+                    LibraryExport::Global(global) => {
+                        format!("export\t{name}\tg\t{}\t{}\n", global.slot, u8::from(global.mutable))
+                    }
+                    LibraryExport::Host { module, export } => format!("export\t{name}\th\t{module}\t{export}\n"),
+                    LibraryExport::Namespace(module) => format!("export\t{name}\tn\t{module}\n"),
+                };
+            }
+        }
+        out.into_bytes()
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let text = std::str::from_utf8(bytes).ok()?;
+        let mut lines = text.lines();
+        if lines.next()? != "vela-library 1" {
+            return None;
+        }
+        let mut library = Library {
+            module: std::sync::OnceLock::new(),
+            units: Vec::new(),
+            var_slots: Vec::new(),
+            next_global: 0,
+            hosts: Vec::new(),
+            fingerprint: 0,
+        };
+        for line in lines {
+            let fields: Vec<&str> = line.split('\t').collect();
+            match fields[..] {
+                ["fingerprint", value] => library.fingerprint = value.parse().ok()?,
+                ["next", count] => library.next_global = count.parse().ok()?,
+                ["host", name] => library.hosts.push(name.into()),
+                ["var", slot] => library.var_slots.push(slot.parse().ok()?),
+                ["unit", name, id, prelude, namespace, namespace_init] => library.units.push(LibraryUnit {
+                    name: name.into(),
+                    id: id.into(),
+                    prelude: prelude == "1",
+                    namespace: namespace.parse().ok()?,
+                    namespace_init: (namespace_init != "-").then(|| namespace_init.into()),
+                    deps: Vec::new(),
+                    exports: Vec::new(),
+                }),
+                ["dep", name] => library.units.last_mut()?.deps.push(name.into()),
+                ["export", name, kind, ref rest @ ..] => {
+                    let export = match (kind, rest) {
+                        ("f", [function]) => LibraryExport::Function((*function).into()),
+                        ("g", [slot, mutable]) => LibraryExport::Global(Global {
+                            slot: slot.parse().ok()?,
+                            mutable: *mutable == "1",
+                        }),
+                        ("h", [module, export]) => LibraryExport::Host {
+                            module: (*module).into(),
+                            export: (*export).into(),
+                        },
+                        ("n", [module]) => LibraryExport::Namespace((*module).into()),
+                        _ => return None,
+                    };
+                    library.units.last_mut()?.exports.push((name.into(), export));
+                }
+                _ => return None,
+            }
+        }
+        Some(library)
+    }
+}
+
 /// The global the prelude reads the target Node version from (`major * 10000 + minor *
 /// 100 + patch`).
 const NODE_VERSION: &str = "__vela_node_version";
@@ -1152,6 +1483,14 @@ impl Compiled {
     /// module, for `vela_vm::Program::new`.
     pub fn into_module(self) -> Module {
         let mut module = self.module;
+        if let Some(library) = self.library {
+            let (loader, options) = *library;
+            let functions = Library::shared()
+                .expect("a program that used the library had it")
+                .module(&loader, options)
+                .expect("the library compiled when Vela was built");
+            module.functions.splice(0..0, functions.functions.iter().cloned());
+        }
         if self.prelude {
             let prelude = Prelude::shared().and_then(Prelude::module).expect("a program that used the prelude compiled it");
             module.functions.splice(0..0, prelude.functions.iter().cloned());
@@ -1199,6 +1538,11 @@ pub fn compile(
         next_global: Prelude::shared()?.next_global,
         ..Default::default()
     };
+    // Then the library's, when this program can link against it.
+    if let Some(library) = Library::shared().filter(|library| library.fits(loader, options, &compiler.target)) {
+        compiler.library = Some(library);
+        compiler.next_global = library.next_global;
+    }
     let entry = match content {
         Some(content) => {
             let source = Source::parse(path, content.into(), Some(compiler.target), true)?;
@@ -1214,11 +1558,14 @@ pub fn compile(
     }
     compiler.link_and_compile(entry)?;
     let diagnostics = std::mem::take(&mut compiler.diagnostics);
-    let prelude = compiler.prelude_globals.is_some();
+    // The library's code is in the prelude's bytecode: a program using it links with it.
+    let library = compiler.library_used.then(|| Box::new((loader.clone(), options)));
+    let prelude = compiler.prelude_globals.is_some() || library.is_some();
     Ok(Compiled {
         module: compiler.finish(),
         prelude,
         diagnostics,
+        library,
     })
 }
 
@@ -1298,7 +1645,7 @@ impl Compiler {
                 source.start,
             ));
         }
-        let id = self.next_module.to_string();
+        let id = format!("{}{}", self.id_prefix, self.next_module);
         self.next_module += 1;
         let dynamic = modules::dynamic_imports(&mut source.body);
         if let Some(span) = dynamic.meta
@@ -1309,7 +1656,23 @@ impl Compiler {
         if !dynamic.imports.is_empty() || dynamic.meta.is_some() {
             source.wants_prelude = true;
         }
+        // A built-in source `require`s as Node's internal modules do.
+        let host_requires = if self.adding_host.is_some() {
+            modules::host_requires(&mut source.body)
+        } else {
+            Vec::new()
+        };
+        if !host_requires.is_empty() {
+            source.wants_prelude = true;
+        }
         let mut unit = self.declare(source, id)?;
+        for (specifier, span) in &host_requires {
+            if !unit.requests.iter().any(|(known, _)| known == specifier) {
+                unit.requests.push((specifier.clone(), *span));
+                unit.lazy.insert(specifier.clone());
+            }
+        }
+        unit.host_requires = host_requires.into_iter().map(|(specifier, _)| specifier).collect();
         for (specifier, span) in &dynamic.imports {
             if let Some(specifier) = specifier
                 && !unit.requests.iter().any(|(known, _)| known == specifier)
@@ -1424,10 +1787,56 @@ impl Compiler {
         self.loader.prelude_hosts.as_ref().is_none_or(|hosts| hosts.contains(name))
     }
 
+    /// A unit for [Library] module `unit`, and for the library modules it imports.
+    fn library_unit(&mut self, unit: &'static LibraryUnit) -> Result<usize> {
+        let index = self.units.len();
+        let source = Source {
+            name: format!("host:{}.ts", unit.name),
+            wants_prelude: unit.prelude,
+            ..Source::default()
+        };
+        self.units.push(Unit {
+            id: unit.id.clone(),
+            source,
+            host: Some(unit.name.clone()),
+            namespace: Some(Global {
+                slot: unit.namespace,
+                mutable: false,
+            }),
+            library: Some(unit),
+            ..Unit::default()
+        });
+        // Before its imports, which can come back to it.
+        self.by_host.insert(unit.name.clone(), index);
+        for dep in &unit.deps {
+            let dependency = self.host_source(dep)?;
+            let unit = &mut self.units[index];
+            unit.requests.push((dep.clone(), DUMMY_SP));
+            unit.resolved.insert(dep.clone(), Dependency::Module(dependency));
+        }
+        Ok(index)
+    }
+
+    /// The library's globals (`var`s, evaluation flags) start out `undefined` in a
+    /// program that uses one of its modules.
+    fn use_library(&mut self) {
+        if !self.library_used
+            && let Some(library) = self.library
+        {
+            self.library_used = true;
+            self.var_slots.extend(&library.var_slots);
+        }
+    }
+
     /// The unit of host module `name`, compiled from the source the host gave for it.
     fn host_source(&mut self, name: &str) -> Result<usize> {
         if let Some(&index) = self.by_host.get(name) {
             return Ok(index);
+        }
+        if let Some(library) = self.library
+            && let Some(unit) = library.units.iter().find(|unit| unit.name == name)
+        {
+            return self.library_unit(unit);
         }
         let content = self.loader.host_sources[name].clone();
         let source = Source::parse(Path::new(&format!("host:{name}.ts")), content, None, true)?;
@@ -2393,13 +2802,27 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 self.bind(index, local, target);
             }
             self.host_values(index);
+            // A built-in source's `require`: the module's initializer, then its namespace.
+            for (at, specifier) in self.units[index].host_requires.clone().into_iter().enumerate() {
+                let Some(&Dependency::Module(dependency)) = self.units[index].resolved.get(&specifier) else {
+                    return Err(self.units[index].source.error(None, format!("cannot require '{specifier}': not a built-in source")));
+                };
+                let init = format!("{}:@init", self.units[dependency].id);
+                self.bind(index, format!("%hreq_init:{at}"), Binds::Function(init));
+                self.bind(index, format!("%hreq_ns:{at}"), Binds::Namespace(dependency));
+                self.required_modules.insert(dependency);
+            }
         }
         // Namespace objects, built at the start of their module's initialization. Making
         // one can ask for more (`export * as`).
         let mut built = HashSet::new();
         loop {
             let wanted: Vec<usize> = (0..self.units.len())
-                .filter(|&index| self.units[index].namespace.is_some() && !built.contains(&index))
+                .filter(|&index| {
+                    let unit = &self.units[index];
+                    // A library module built its own.
+                    unit.namespace.is_some() && unit.library.is_none() && !built.contains(&index)
+                })
                 .collect();
             if wanted.is_empty() {
                 break;
@@ -2415,7 +2838,8 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         pending.sort_unstable();
         let mut guarded = HashSet::new();
         while let Some(index) = pending.pop() {
-            if !guarded.insert(index) {
+            // A library module's initializer runs once already, its imports first.
+            if !guarded.insert(index) || self.units[index].library.is_some() {
                 continue;
             }
             let unit = &self.units[index];
@@ -2464,6 +2888,8 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 .collect();
             self.module_plan = Some(plan);
         }
+        // After the prelude's initializer (their objects are its), before any module.
+        self.initializers.append(&mut self.namespace_inits);
         self.initializers.extend(order.into_iter().map(|index| inits[index].clone()));
         self.units = units;
         Ok(())
@@ -2509,6 +2935,18 @@ const $$vela_cjs_default = $$vela_cjs_exports;
     fn export_target(&mut self, index: usize, name: &str, visiting: &mut HashSet<(usize, String)>) -> Option<Binds> {
         if !visiting.insert((index, name.to_string())) {
             return None;
+        }
+        if let Some(library) = self.units[index].library {
+            let (_, export) = library.exports.iter().find(|(export, _)| export == name)?;
+            return Some(match export {
+                LibraryExport::Function(function) => Binds::Function(function.clone()),
+                LibraryExport::Global(global) => Binds::Global(*global),
+                LibraryExport::Host { module, export } => Binds::Host {
+                    module: module.clone(),
+                    export: export.clone(),
+                },
+                LibraryExport::Namespace(module) => Binds::Namespace(self.host_source(module).ok()?),
+            });
         }
         let unit = &self.units[index];
         match unit.exports.get(name).map(|(export, _)| export.clone()) {
@@ -2562,6 +3000,10 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             return;
         }
         let unit = &self.units[index];
+        if let Some(library) = unit.library {
+            out.extend(library.exports.iter().map(|(name, _)| name.clone()));
+            return;
+        }
         out.extend(unit.exports.keys().cloned());
         for specifier in &unit.stars {
             if let Some(Dependency::Module(dependency)) = unit.resolved.get(specifier) {
@@ -2600,6 +3042,12 @@ const $$vela_cjs_default = $$vela_cjs_exports;
     /// The global holding module `index`'s namespace object, made on first use.
     fn namespace_global(&mut self, index: usize) -> Global {
         if let Some(global) = self.units[index].namespace {
+            // A library module's that is built on request: the program builds it first.
+            if let Some(init) = self.units[index].library.and_then(|unit| unit.namespace_init.as_ref())
+                && !self.namespace_inits.contains(init)
+            {
+                self.namespace_inits.push(init.clone());
+            }
             return global;
         }
         let global = Global {
@@ -2641,9 +3089,54 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         Ok(())
     }
 
+    /// A function, apart from module `index`, that builds its namespace object as
+    /// [Compiler::build_namespace] does: for the [Library], whose programs seldom ask for
+    /// one. Its name.
+    fn namespace_builder(&mut self, index: usize) -> Result<String> {
+        let mut names = Vec::new();
+        self.export_names(index, &mut HashSet::new(), &mut names);
+        names.sort();
+        names.dedup();
+        let module = &self.units[index];
+        let builder = Unit {
+            id: format!("{}n", module.id),
+            source: Source {
+                name: module.source.name.clone(),
+                wants_prelude: true,
+                ..Source::default()
+            },
+            host: module.host.clone(),
+            ..Unit::default()
+        };
+        let global = module.namespace.expect("asked for");
+        let at = self.units.len();
+        self.units.push(builder);
+        let mut readable = Vec::new();
+        for name in names {
+            let target = match self.export_target(index, &name, &mut HashSet::new()) {
+                None | Some(Binds::Host { .. }) => continue,
+                Some(target) => target,
+            };
+            let alias = format!("%export:{name}");
+            self.bind(at, alias.clone(), target);
+            readable.push((name, alias));
+        }
+        let mut builder = self.units.pop().expect("pushed above");
+        builder.globals.insert(modules::NAMESPACE.into(), global);
+        builder.source.body = modules::namespace_statements(&readable).into_iter().map(ast::ModuleItem::Stmt).collect();
+        self.compile_unit(&builder)
+    }
+
     /// Compiles one declared and linked module: its functions and its initializer,
     /// whose name it returns.
     fn compile_unit(&mut self, unit: &Unit) -> Result<String> {
+        if let Some(library) = unit.library {
+            if library.prelude {
+                self.prelude()?;
+            }
+            self.use_library();
+            return Ok(format!("{}:@init", library.id));
+        }
         let source = &unit.source;
         let id = &unit.id;
         let prelude = if source.wants_prelude {

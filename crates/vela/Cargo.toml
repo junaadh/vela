@@ -20,9 +20,10 @@ napi = ["dep:vela-napi"]
 node = ["dep:vela-node"]
 
 [build-dependencies]
-# The prelude is compiled and lowered when Vela is built (see build.rs).
+# The prelude and Node's library are compiled and lowered when Vela is built (see build.rs).
 vela-front = { path = "../vela-front" }
 vela-vm = { path = "../vela-vm", default-features = false }
+vela-node = { path = "../vela-node", optional = true }
 
 [dependencies]
 vela-ir = { path = "../vela-ir" }

@@ -1400,6 +1400,51 @@ pub(crate) struct Dynamic {
 
 /// Rewrites `import(x)` into `%dyn:i(x)` (the loader makes each what its specifier
 /// resolved to) and `import.meta` into `%import_meta`.
+/// `require("specifier")` in a built-in source, as Node's internal modules `require`
+/// one another: the module is loaded with the program but runs the first time the call
+/// does (once), and the call is its namespace object. Each becomes
+/// `(%hreq_init:N(), %hreq_ns:N)`; the specifiers, in order.
+pub(crate) fn host_requires(body: &mut [ast::ModuleItem]) -> Vec<(String, Span)> {
+    use swc_ecma_visit::{VisitMut, VisitMutWith};
+    struct Rewrite(Vec<(String, Span)>);
+    impl VisitMut for Rewrite {
+        fn visit_mut_expr(&mut self, expr: &mut ast::Expr) {
+            expr.visit_mut_children_with(self);
+            let ast::Expr::Call(call) = expr else { return };
+            let ast::Callee::Expr(callee) = &call.callee else { return };
+            let ast::Expr::Ident(name) = &**callee else { return };
+            let [argument] = &call.args[..] else { return };
+            let ast::Expr::Lit(ast::Lit::Str(text)) = &*argument.expr else { return };
+            let Some(specifier) = text.value.as_str() else { return };
+            if name.sym != "require" || argument.spread.is_some() {
+                return;
+            }
+            let at = self.0.len();
+            self.0.push((specifier.to_owned(), call.span));
+            let ident = |name: String| Box::new(ast::Expr::Ident(ast::Ident::new_no_ctxt(name.into(), DUMMY_SP)));
+            let init = ast::Expr::Call(ast::CallExpr {
+                span: DUMMY_SP,
+                ctxt: swc_common::SyntaxContext::empty(),
+                callee: ast::Callee::Expr(ident(format!("%hreq_init:{at}"))),
+                args: Vec::new(),
+                type_args: None,
+            });
+            *expr = ast::Expr::Paren(ast::ParenExpr {
+                span: call.span,
+                expr: Box::new(ast::Expr::Seq(ast::SeqExpr {
+                    span: DUMMY_SP,
+                    exprs: vec![Box::new(init), ident(format!("%hreq_ns:{at}"))],
+                })),
+            });
+        }
+    }
+    let mut rewrite = Rewrite(Vec::new());
+    for item in body.iter_mut() {
+        item.visit_mut_with(&mut rewrite);
+    }
+    rewrite.0
+}
+
 pub(crate) fn dynamic_imports(body: &mut [ast::ModuleItem]) -> Dynamic {
     use swc_ecma_visit::{VisitMut, VisitMutWith};
     struct Rewrite(Dynamic);

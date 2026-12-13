@@ -212,7 +212,7 @@ impl Rt {
         if !compiled.prelude {
             return Ok(Program::new(compiled.module)?);
         }
-        Ok(Program::link(prelude_base()?, compiled.module)?)
+        Ok(Program::link(prelude_base(self)?, compiled.module)?)
     }
 
     /// Runs the program at `path` and its event loop until nothing keeps it alive: its
@@ -320,27 +320,39 @@ impl Rt {
 /// and its bytecode.
 const PRELUDE_META: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/prelude.meta"));
 const PRELUDE_BASE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/prelude.base"));
+/// Node's library as the build compiled it (with the `node` feature; else empty): its
+/// bytecode is in `PRELUDE_BASE`.
+const LIBRARY_META: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/library.meta"));
 
 /// Makes the prelude Vela's build compiled the one programs compile against, once per
 /// process.
 fn preset_prelude() {
     static PRESET: std::sync::Once = std::sync::Once::new();
     PRESET.call_once(|| {
-        vela_front::Prelude::preset(PRELUDE_META);
+        // The library's bytecode is the prelude's (see `prelude_base`).
+        if vela_front::Prelude::preset(PRELUDE_META) {
+            vela_front::Library::preset(LIBRARY_META);
+        }
     });
 }
 
 /// The prelude's bytecode, read once per process: what programs that use it are linked
 /// with. Lowered now if the embedded copy does not read.
-fn prelude_base() -> Result<&'static vela_vm::Base, Error> {
+fn prelude_base(rt: &Rt) -> Result<&'static vela_vm::Base, Error> {
     static BASE: std::sync::OnceLock<Result<vela_vm::Base, String>> = std::sync::OnceLock::new();
     BASE.get_or_init(|| {
         if let Some(base) = vela_vm::Base::from_bytes(PRELUDE_BASE) {
             return Ok(base);
         }
+        // Then the library was not preset (see `preset_prelude`): programs do not use it.
         let prelude = vela_front::Prelude::shared().map_err(|error| error.to_string())?;
-        let module = prelude.module().map_err(|error| error.to_string())?;
-        vela_vm::Base::new(module.clone()).map_err(|error| error.to_string())
+        let mut module = prelude.module().map_err(|error| error.to_string())?.clone();
+        // With the library's functions, compiled from the sources this runtime has.
+        if let Some(library) = vela_front::Library::preset_one() {
+            let functions = library.module(&rt.loader_config(), rt.options).map_err(|error| error.to_string())?;
+            module.functions.extend(functions.functions.iter().cloned());
+        }
+        vela_vm::Base::new(module).map_err(|error| error.to_string())
     })
     .as_ref()
     .map_err(|message| message.clone().into())

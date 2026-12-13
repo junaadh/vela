@@ -3,8 +3,6 @@
 // directory and environment from the host, and error stacks are Node's. Vela's own code, not a port: Node's file sets up far more,
 // and the rest comes as the modules that need it are ported.
 
-// Formats the messages of Node's errors (see lazyInternalUtilInspect in internal/errors).
-import 'node:internal/util/inspect';
 import { prepareStackTraceCallback } from 'node:internal/errors';
 import { arch, cwd, environment, platform } from 'vela:node/process';
 

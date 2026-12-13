@@ -45,6 +45,10 @@ interface VelaInternalBindings {
 }
 declare function internalBinding<T extends keyof VelaInternalBindings>(binding: T): VelaInternalBindings[T];
 
+// Node's internal `require`: a built-in module, run the first time it is asked for (its
+// namespace object). Only for the built-in sources, and only with a literal name.
+declare function require(id: string): unknown;
+
 declare module 'vela:node/os' {
   /** Node's `internalBinding('constants').os.signals`: name to number. */
   export function signals(): Record<string, number>;

@@ -11,6 +11,27 @@ fn the_prelude_compiles_the_same_every_time() {
     assert!(print(&first) == print(&second), "the prelude's functions differ between compiles");
 }
 
+/// Node's library as the build compiles it (see build.rs): a program compiled against the
+/// build's copy runs the build's bytecode, so compiling it again must give the same.
+#[cfg(feature = "node")]
+#[test]
+fn node_library_compiles_the_same_every_time() {
+    let registry = vela_node::registry();
+    let loader = vela::LoaderConfig {
+        hosts: Some(registry.names()),
+        host_sources: registry.sources(),
+        prelude_hosts: Some(registry.prelude_modules()),
+        host_exports: Some(registry.exports()),
+        ..Default::default()
+    };
+    let options = vela::Options { use_type_evidence: true };
+    let first = vela_front::Library::compile(&loader, options).expect("the library compiles");
+    let second = vela_front::Library::compile(&loader, options).expect("the library compiles");
+    assert_eq!(first.to_bytes(), second.to_bytes());
+    let print = |library: &vela_front::Library| vela_ir::text::print(library.module(&loader, options).expect("compiled"));
+    assert!(print(&first) == print(&second), "the library's functions differ between compiles");
+}
+
 #[test]
 fn the_prelude_bytecode_reads_back() {
     let prelude = vela_front::Prelude::compile().expect("the prelude compiles");

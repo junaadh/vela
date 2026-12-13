@@ -39,6 +39,15 @@ bytecode (`vela_vm::Program::link`, `vela_vm::Base`), so it is not compiled at e
 start. A process that uses `vela_front` without `Rt` compiles it the first time instead
 (`vela_front::Prelude::shared`).
 
+With the `node` feature, Node's library (`vela-node`'s sources: `node:path`,
+`node:internal/*`) is compiled the same way, its bytecode with the prelude's
+(`vela_front::Library`): a program that imports `node:path` links against it instead of
+compiling its modules. A program uses it only when it would compile those sources to the
+same code: the same sources under the same names, the same `Options`, and a target Node
+version that hides none of the globals they name. Otherwise (another `Options`, a host
+that registers its own `node:path`) the program compiles the sources it is given, as
+before.
+
 `run.run_until_idle()` does that loop itself, sleeping while it waits, with a pool of up
 to four scoped worker threads. `run.result()` then copies out the main module's result.
 When a module awaits at its top level, that is the main module's completion value once it

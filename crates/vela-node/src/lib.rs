@@ -59,6 +59,14 @@ pub fn signals() -> &'static [(&'static str, u8)] {
     }
 }
 
+/// A registry with only what [install] registers: what Vela's build compiles Node's
+/// library against.
+pub fn registry() -> Registry {
+    let mut registry = Registry::default();
+    install(&mut registry);
+    registry
+}
+
 /// Registers Node's built-in modules and the host functions they call.
 pub fn install(registry: &mut Registry) {
     for &(name, source) in SOURCES {

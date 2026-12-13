@@ -163,17 +163,11 @@ function ErrorPrepareStackTrace(error: ErrorLike, trace: unknown[]): string {
 }
 
 
-// Vela: Node requires internal/util/inspect here, lazily, when a message needs it. An ES
-// module cannot load one lazily, and importing it would make a cycle (inspect imports
-// validators, which reads `codes` as it loads), so inspect hands itself over as it loads
-// (the end of internal/util/inspect); the bootstrap loads it.
 type InternalUtilInspect = typeof import('node:internal/util/inspect');
 let internalUtilInspect: InternalUtilInspect | null = null;
 function lazyInternalUtilInspect(): InternalUtilInspect {
-  return internalUtilInspect as InternalUtilInspect;
-}
-function setInternalUtilInspect(module: InternalUtilInspect): void {
-  internalUtilInspect = module;
+  internalUtilInspect ??= require('node:internal/util/inspect') as InternalUtilInspect;
+  return internalUtilInspect;
 }
 
 function isErrorStackTraceLimitWritable(): boolean | undefined {
@@ -499,7 +493,6 @@ export {
   overrideStackTrace,
   prepareStackTraceCallback,
   setInternalPrepareStackTrace,
-  setInternalUtilInspect,
   determineSpecificType,
   E,
   formatList,

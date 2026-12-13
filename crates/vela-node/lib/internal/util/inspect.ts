@@ -5,7 +5,6 @@
 // `formatObjectInterim` (Vela's, marked below) writes in a simpler form until the rest of
 // inspect.js (formatValue, formatRaw and what they use) is ported.
 
-import { setInternalUtilInspect } from 'node:internal/errors';
 import { customInspectSymbol } from 'node:internal/util';
 import { kValidateObjectAllowArray, validateObject } from 'node:internal/validators';
 
@@ -683,12 +682,3 @@ export {
   inspectDefaultOptions,
   stylizeNoColor,
 };
-
-// Vela: what internal/errors asks for lazily in Node (see lazyInternalUtilInspect there).
-setInternalUtilInspect({
-  format,
-  formatWithOptions,
-  inspect,
-  inspectDefaultOptions,
-  stylizeNoColor,
-});
