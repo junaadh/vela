@@ -4,13 +4,15 @@ Vela is an experimental JavaScript and TypeScript runtime for Rust applications.
 
 Vela is a research prototype. See the [language guide](docs/language.md) for supported features and known differences from JavaScript.
 
-## One example: a three-part check of π with a Rust host
+## One example: a five-part check of π with a Rust host
 
-This example checks π three independent ways and records each claim in a ledger kept by a Rust class:
+This example checks π five independent ways. A Rust class keeps the ledger of claims and a TSX component writes the report:
 
-1. **Machin = Størmer.** TypeScript evaluates Machin's formula, `π = 16·atan(1/5) − 4·atan(1/239)`, in exact fixed-point `BigInt` arithmetic. Rust evaluates Størmer's four-term formula, `π/4 = 44·atan(1/57) + 7·atan(1/239) − 12·atan(1/682) + 24·atan(1/12943)`, with `vela::BigInt` on a worker thread. The two agree to 60 digits.
+1. **Machin = Størmer.** TypeScript reads Machin's formula, `π = 16·atan(1/5) − 4·atan(1/239)`, from a JSON import and evaluates it in exact fixed-point `BigInt` arithmetic. Rust evaluates Størmer's four-term formula, `π/4 = 44·atan(1/57) + 7·atan(1/239) − 12·atan(1/682) + 24·atan(1/12943)`, with `vela::BigInt` on a worker thread. The two agree to 60 digits.
 2. **Simpson converges at order 6.** Rust samples `4 / (1 + x²)` on worker threads and returns `Float64Array`s; a Rust function applies Simpson's weights in place through a `&mut [f64]`; an async generator streams the estimates. Halving the step divides the error by 2⁶ = 64, not the textbook 2⁴ = 16, because the integrand's third derivative vanishes at both endpoints and the leading error term cancels.
 3. **The 60 digits round to `Math.PI`.**
+4. **The Feynman point.** Over 800 digits, a regular expression with a named group, a backreference and the `d` flag finds six 9s starting at decimal 762.
+5. **The formulas' dates.** `Date.parse` reads the publication years from the JSON file, and the gap comes out at 190 years.
 
 The program's last statements run under top-level `await`: the BigInt series, Størmer's digits and the Simpson refinement run together under one `Promise.all`.
 
@@ -18,19 +20,26 @@ The TypeScript program is [examples/pi.ts](examples/pi.ts):
 
 ```ts
 import { applySimpsonWeights, Ledger, simpsonSamples, stormerDigits } from "proof";
+import table from "./formulas.json" with { type: "json" };
+import { type ClaimView, Report } from "./report.tsx";
 
-// Three independent checks of π, each recorded as a claim in a Rust ledger.
+// Five independent checks of π, each recorded as a claim in a Rust ledger.
 //
-// 1. Machin's formula, π = 16·atan(1/5) − 4·atan(1/239), evaluated here in exact
-//    fixed-point BigInt arithmetic, agrees to 60 digits with Størmer's four-term formula,
+// 1. Machin's formula, π = 16·atan(1/5) − 4·atan(1/239), read from formulas.json and
+//    evaluated here in exact fixed-point BigInt arithmetic, agrees to 60 digits with
+//    Størmer's four-term formula,
 //    π/4 = 44·atan(1/57) + 7·atan(1/239) − 12·atan(1/682) + 24·atan(1/12943), which
 //    Rust evaluates on a worker thread.
 // 2. Composite Simpson integration of 4 / (1 + x²) on [0, 1] converges at order 6, not
 //    the textbook 4: the integrand's third derivative vanishes at both endpoints, so the
 //    leading error term cancels and halving the step divides the error by 2⁶ = 64.
 // 3. The 60-digit value, cut to 16 significant digits, is the double `Math.PI`.
+// 4. Six 9s in a row begin at the 762nd decimal (the Feynman point), found by a regular
+//    expression with a backreference over 800 digits.
+// 5. The two formulas were published 190 years apart (dates from formulas.json).
 
 const DIGITS = 60;
+const MANY = 800; // digits for the Feynman point
 const GUARD = 10; // extra digits that absorb the series' truncation errors
 
 /** atan(1/x) · one, by its Taylor series: Σ (−1)ᵏ / ((2k + 1) · x^(2k+1)). */
@@ -46,10 +55,21 @@ function atanInverse(x: bigint, one: bigint): bigint {
   return sum;
 }
 
-/** ⌊π · 10^digits⌋ by Machin's formula. */
-async function machinDigits(digits: number): Promise<bigint> {
+interface Formula {
+  name: string;
+  published: string;
+  terms: [number, number][]; // π = Σ coefficient · atan(1/x)
+}
+
+const [machinFormula, stormerFormula] = table.formulas as Formula[];
+
+/** ⌊π · 10^digits⌋ by a formula's terms. */
+async function formulaDigits(formula: Formula, digits: number): Promise<bigint> {
   const one = 10n ** BigInt(digits + GUARD);
-  const pi = 16n * atanInverse(5n, one) - 4n * atanInverse(239n, one);
+  let pi = 0n;
+  for (const [coefficient, x] of formula.terms) {
+    pi += BigInt(coefficient) * atanInverse(BigInt(x), one);
+  }
   return pi / 10n ** BigInt(GUARD);
 }
 
@@ -87,55 +107,145 @@ const digitsText = (pi: bigint): string => {
 };
 
 // Both Rust jobs run on the worker pool at once, while the BigInt series runs here.
-const [machin, stormer, estimates] = await Promise.all([
-  machinDigits(DIGITS),
+const [many, stormer, estimates] = await Promise.all([
+  formulaDigits(machinFormula, MANY),
   stormerDigits(DIGITS),
   collect(refine(8, 4)),
 ]);
 
+const machin = many / 10n ** BigInt(MANY - DIGITS);
 const ledger = new Ledger();
+const claims: ClaimView[] = [];
+const record = (claim: ClaimView): void => {
+  ledger.record(claim);
+  claims.push(claim);
+};
 
-ledger.record({
+record({
   statement: `Machin = Størmer to ${DIGITS} digits`,
   holds: machin === stormer,
   evidence: digitsText(machin),
 });
 
 const orders = estimates.slice(1).map((estimate, i) => Math.log2(estimates[i].error / estimate.error));
-ledger.record({
+record({
   statement: "Simpson converges at order 6",
   holds: orders.every((order) => Math.abs(order - 6) < 0.05),
   evidence: orders.map((order) => order.toFixed(3)).join(", "),
 });
 
 const rounded = Number(machin / 10n ** BigInt(DIGITS - 15)) / 1e15;
-ledger.record({
+record({
   statement: "the BigInt value rounds to Math.PI",
   holds: rounded === Math.PI,
   evidence: `${rounded}`,
 });
 
-ledger.report();
+// The Feynman point: a digit and five more of it, with the `d` flag's indices.
+const decimals = digitsText(many).split(".")[1];
+const run = /(?<digit>\d)\k<digit>{5}/d.exec(decimals);
+const [start, end] = run?.indices?.[0] ?? [0, 0];
+record({
+  statement: "six 9s begin at decimal 762",
+  holds: run?.groups?.digit === "9" && start + 1 === 762,
+  evidence: `${run?.[0]} at decimals ${start + 1}–${end}`,
+});
+
+const year = (formula: Formula): Date => new Date(Date.parse(formula.published));
+const [then, later] = [year(machinFormula), year(stormerFormula)];
+const years = Math.round((later.getTime() - then.getTime()) / (365.2425 * 24 * 3600 * 1000));
+record({
+  statement: `${stormerFormula.name} came ${years} years after ${machinFormula.name}`,
+  holds: years === later.getUTCFullYear() - then.getUTCFullYear() && years === 190,
+  evidence: `${then.toISOString().slice(0, 10)} → ${later.toISOString().slice(0, 10)}`,
+});
+
+const summary = JSON.stringify({ target: table.target, claims: claims.length, proven: ledger.proven, digits: MANY });
+// report.tsx's component, called as the function it is.
+Report({ claims, proven: ledger.proven }) + "\n" + summary;
 ```
 
-The Rust runner is [crates/vela/examples/pi.rs](crates/vela/examples/pi.rs). It registers the `proof` host module: two async host functions that settle their promises from the worker pool (`Resolver::spawn_blocking`), a typed-array slice function, a `#[vela::object]` struct that crosses as a plain object, and a `#[vela::class]` whose objects carry a Rust value. It runs the program with and without type evidence and checks that both give the same report:
+The report is [examples/report.tsx](examples/report.tsx). Node cannot run TSX; Vela compiles it the way TypeScript's `jsx` settings say. Here the pragmas pick the classic runtime with the file's own `h`, so no React is involved:
+
+```tsx
+// The ledger as text, written as JSX. The pragmas pick the classic runtime with this
+// file's own `h`, so no React is needed: elements are strings, components functions.
+/** @jsxRuntime classic */
+/** @jsx h */
+/** @jsxFrag Fragment */
+
+type Child = string | number | boolean | null | undefined | Child[];
+type Component<P> = (props: P & { children?: Child[] }) => string;
+
+function h<P>(type: Component<P> | typeof Fragment, props: P | null, ...children: Child[]): string {
+  if (type === Fragment) {
+    return text(children);
+  }
+  return type({ ...(props as P), children });
+}
+
+const Fragment = Symbol("Fragment");
+
+function text(children: Child[]): string {
+  return children
+    .flat(Infinity as 1)
+    .filter((child) => child !== null && child !== undefined && child !== false && child !== true)
+    .join("");
+}
+
+export interface ClaimView {
+  statement: string;
+  holds: boolean;
+  evidence: string;
+}
+
+function Line({ n, claim }: { n: number; claim: ClaimView }): string {
+  return (
+    <>
+      {claim.holds ? "✓" : "✗"} {n}. {claim.statement}: {claim.evidence}
+    </>
+  );
+}
+
+export function Report({ claims, proven }: { claims: ClaimView[]; proven: boolean }): string {
+  const held = claims.filter((claim) => claim.holds).length;
+  const lines = claims.map((claim, i) => <Line n={i + 1} claim={claim} />);
+  return [...lines, <>{held}/{claims.length} claims hold {proven ? "∎" : "not proven"}</>].join("\n");
+}
+```
+
+The formulas are [examples/formulas.json](examples/formulas.json), imported with `with { type: "json" }`:
+
+```json
+{
+  "target": "π",
+  "formulas": [
+    { "name": "Machin", "published": "1706", "terms": [[16, 5], [-4, 239]] },
+    { "name": "Størmer", "published": "1896", "terms": [[176, 57], [28, 239], [-48, 682], [96, 12943]] }
+  ]
+}
+```
+
+The Rust runner is [crates/vela/examples/pi.rs](crates/vela/examples/pi.rs). It registers the `proof` host module: two async host functions that settle their promises from the worker pool (`Resolver::spawn_blocking`), a typed-array slice function, a `#[vela::object]` struct that crosses as a plain object, and a `#[vela::class]` whose objects carry a Rust value. It runs the program from its file, so the JSON and TSX imports resolve beside it, with and without type evidence, and checks that both give the same report:
 
 ```rust
-//! Three independent checks of π: BigInt series in TypeScript against Størmer's formula
-//! in Rust, Simpson integration's order of convergence over typed arrays sampled on Rust
-//! worker threads, and the rounding of the exact digits to `Math.PI`. A Rust class keeps
-//! the ledger of claims.
+//! Five independent checks of π: BigInt series in TypeScript (from formulas in a JSON
+//! import) against Størmer's formula in Rust, Simpson integration's order of convergence
+//! over typed arrays sampled on Rust worker threads, the rounding of the exact digits to
+//! `Math.PI`, the Feynman point found by a regular expression, and the formulas' dates.
+//! A Rust class keeps the ledger of claims; a TSX component writes the report.
 
 use std::convert::Infallible;
 use vela::prelude::*;
 use vela::{Options, Rt, Value};
 
-const SOURCE: &str = include_str!("../../../examples/pi.ts");
-const EXPECTED: &str = "\
-✓ 1. Machin = Størmer to 60 digits: 3.141592653589793238462643383279502884197169399375105820974944
+const EXPECTED: &str = r#"✓ 1. Machin = Størmer to 60 digits: 3.141592653589793238462643383279502884197169399375105820974944
 ✓ 2. Simpson converges at order 6: 5.998, 6.000, 5.999
 ✓ 3. the BigInt value rounds to Math.PI: 3.141592653589793
-3/3 claims hold ∎";
+✓ 4. six 9s begin at decimal 762: 999999 at decimals 762–767
+✓ 5. Størmer came 190 years after Machin: 1706-01-01 → 1896-01-01
+5/5 claims hold ∎
+{"target":"π","claims":5,"proven":true,"digits":800}"#;
 
 /// atan(1/x) · one, by its Taylor series.
 fn atan_inverse(x: u32, one: &BigInt) -> BigInt {
@@ -237,25 +347,6 @@ impl Ledger {
         self.claims.iter().all(|claim| claim.holds)
     }
 
-    /// One line per claim, then the verdict.
-    pub fn report(&self) -> String {
-        let mut lines: Vec<String> = self
-            .claims
-            .iter()
-            .enumerate()
-            .map(|(i, claim)| {
-                let mark = if claim.holds { "✓" } else { "✗" };
-                format!("{mark} {}. {}: {}", i + 1, claim.statement, claim.evidence)
-            })
-            .collect();
-        let held = self.claims.iter().filter(|claim| claim.holds).count();
-        let verdict = if self.proven() { "∎" } else { "not proven" };
-        lines.push(format!(
-            "{held}/{} claims hold {verdict}",
-            self.claims.len()
-        ));
-        lines.join("\n")
-    }
 }
 
 fn run(use_type_evidence: bool) -> Result<Value, vela::Error> {
@@ -268,7 +359,9 @@ fn run(use_type_evidence: bool) -> Result<Value, vela::Error> {
             apply_simpson_weights
         ])?
         .class::<Ledger>()?;
-    rt.run_source("examples/pi.ts", SOURCE)
+    // From the file, so its imports (formulas.json, report.tsx) resolve beside it.
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/pi.ts");
+    rt.run(path)
 }
 
 fn main() -> Result<(), vela::Error> {
@@ -292,15 +385,22 @@ cargo run -q -p vela --example pi
 # ✓ 1. Machin = Størmer to 60 digits: 3.141592653589793238462643383279502884197169399375105820974944
 # ✓ 2. Simpson converges at order 6: 5.998, 6.000, 5.999
 # ✓ 3. the BigInt value rounds to Math.PI: 3.141592653589793
-# 3/3 claims hold ∎
+# ✓ 4. six 9s begin at decimal 762: 999999 at decimals 762–767
+# ✓ 5. Størmer came 190 years after Machin: 1706-01-01 → 1896-01-01
+# 5/5 claims hold ∎
+# {"target":"π","claims":5,"proven":true,"digits":800}
 ```
 
 The example exercises:
 
-- **TypeScript:** interfaces, generics, annotations and a JSDoc comment.
+- **TypeScript:** interfaces, generics, tuple types, type-only imports, annotations and a JSDoc comment.
+- **JSX:** a `.tsx` module with components, fragments, props spreading and a custom factory chosen by pragmas.
+- **Modules:** a JSON import with an import attribute, and a TSX import.
 - **BigInt:** exponentiation, division and `toString`.
+- **RegExp:** named groups, backreferences and the `d` flag's match indices.
+- **Date and JSON:** `Date.parse`, `getTime`, `getUTCFullYear` and `toISOString`; `JSON.stringify`.
 - **Async code:** async functions, an async generator with `for await`, `Promise.all` and top-level `await`.
-- **Other language features:** typed arrays iterated with `for...of`, destructuring, template literals and arrow callbacks.
+- **Other language features:** typed arrays iterated with `for...of`, destructuring, rest and spread, optional chaining and `??`, template literals, `Array.prototype.flat` and arrow callbacks.
 - **The host side:**
   - async host functions completed on Rust worker threads;
   - `vela::BigInt` and `Typed<f64>` results;

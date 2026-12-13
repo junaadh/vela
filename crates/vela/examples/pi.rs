@@ -1,18 +1,20 @@
-//! Three independent checks of π: BigInt series in TypeScript against Størmer's formula
-//! in Rust, Simpson integration's order of convergence over typed arrays sampled on Rust
-//! worker threads, and the rounding of the exact digits to `Math.PI`. A Rust class keeps
-//! the ledger of claims.
+//! Five independent checks of π: BigInt series in TypeScript (from formulas in a JSON
+//! import) against Størmer's formula in Rust, Simpson integration's order of convergence
+//! over typed arrays sampled on Rust worker threads, the rounding of the exact digits to
+//! `Math.PI`, the Feynman point found by a regular expression, and the formulas' dates.
+//! A Rust class keeps the ledger of claims; a TSX component writes the report.
 
 use std::convert::Infallible;
 use vela::prelude::*;
 use vela::{Options, Rt, Value};
 
-const SOURCE: &str = include_str!("../../../examples/pi.ts");
-const EXPECTED: &str = "\
-✓ 1. Machin = Størmer to 60 digits: 3.141592653589793238462643383279502884197169399375105820974944
+const EXPECTED: &str = r#"✓ 1. Machin = Størmer to 60 digits: 3.141592653589793238462643383279502884197169399375105820974944
 ✓ 2. Simpson converges at order 6: 5.998, 6.000, 5.999
 ✓ 3. the BigInt value rounds to Math.PI: 3.141592653589793
-3/3 claims hold ∎";
+✓ 4. six 9s begin at decimal 762: 999999 at decimals 762–767
+✓ 5. Størmer came 190 years after Machin: 1706-01-01 → 1896-01-01
+5/5 claims hold ∎
+{"target":"π","claims":5,"proven":true,"digits":800}"#;
 
 /// atan(1/x) · one, by its Taylor series.
 fn atan_inverse(x: u32, one: &BigInt) -> BigInt {
@@ -114,25 +116,6 @@ impl Ledger {
         self.claims.iter().all(|claim| claim.holds)
     }
 
-    /// One line per claim, then the verdict.
-    pub fn report(&self) -> String {
-        let mut lines: Vec<String> = self
-            .claims
-            .iter()
-            .enumerate()
-            .map(|(i, claim)| {
-                let mark = if claim.holds { "✓" } else { "✗" };
-                format!("{mark} {}. {}: {}", i + 1, claim.statement, claim.evidence)
-            })
-            .collect();
-        let held = self.claims.iter().filter(|claim| claim.holds).count();
-        let verdict = if self.proven() { "∎" } else { "not proven" };
-        lines.push(format!(
-            "{held}/{} claims hold {verdict}",
-            self.claims.len()
-        ));
-        lines.join("\n")
-    }
 }
 
 fn run(use_type_evidence: bool) -> Result<Value, vela::Error> {
@@ -145,7 +128,9 @@ fn run(use_type_evidence: bool) -> Result<Value, vela::Error> {
             apply_simpson_weights
         ])?
         .class::<Ledger>()?;
-    rt.run_source("examples/pi.ts", SOURCE)
+    // From the file, so its imports (formulas.json, report.tsx) resolve beside it.
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/pi.ts");
+    rt.run(path)
 }
 
 fn main() -> Result<(), vela::Error> {

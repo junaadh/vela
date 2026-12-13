@@ -1,0 +1,7 @@
+{
+  "target": "π",
+  "formulas": [
+    { "name": "Machin", "published": "1706", "terms": [[16, 5], [-4, 239]] },
+    { "name": "Størmer", "published": "1896", "terms": [[176, 57], [28, 239], [-48, 682], [96, 12943]] }
+  ]
+}
