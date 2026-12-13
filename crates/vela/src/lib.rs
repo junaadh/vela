@@ -41,7 +41,8 @@ pub mod __derive {
 /// What host code usually needs: `use vela::prelude::*;`.
 pub mod prelude {
     pub use vela_host::{
-        Array, ArrayBuffer, ArrayExt, Cx, ErrorKind, FromJs, Function, IntoJs, JsString, JsValue, Kind, Object, ObjectExt,
+        Array, ArrayBuffer, ArrayExt, Cx, ErrorKind, FromJs, Function, Handle, IntoJs, Invocation, JsString, JsValue, Kind,
+        NativeFn, Object, ObjectExt,
         Persistent, Resolver, Throw, Typed, TypedArray,
     };
     pub use vela_vm::BigInt;

@@ -29,6 +29,44 @@ fn rt(stress: bool) -> Rt {
             }
         })
         .unwrap()
+        // `make(name)`: a function with a native body that sums its arguments, says how
+        // it was called, and calls back the callback it is given.
+        .function("make", |cx: &mut Cx, name: String| -> Result<JsValue, Throw> {
+            let function = cx.new_function(&name, 2, |cx, call| {
+                let mut sum = 0.0;
+                for &arg in call.args {
+                    sum += cx.as_number(arg)?.unwrap_or(0.0);
+                }
+                let construct = cx.kind(call.new_target)? != vela::Kind::Undefined;
+                if construct {
+                    // `new`: `this` is the new object.
+                    cx.set(call.this, "sum", cx.number(sum))?;
+                    return Ok(cx.undefined());
+                }
+                if let Some(&last) = call.args.last()
+                    && cx.as_function(last)?.is_some()
+                {
+                    let this = call.this;
+                    return cx.call(last, this, &[cx.number(sum)]);
+                }
+                Ok(cx.number(sum))
+            })?;
+            Ok(function.value())
+        })
+        .unwrap()
+        // `maker()`: a native function that makes native functions.
+        .function("maker", |cx: &mut Cx| -> Result<JsValue, Throw> {
+            let outer = cx.new_function("maker", 0, |cx, call| {
+                let base = cx.as_number(call.args.first().copied().unwrap_or(cx.undefined()))?.unwrap_or(0.0);
+                let inner = cx.new_function("adder", 1, move |cx, call| {
+                    let x = cx.as_number(call.args.first().copied().unwrap_or(cx.undefined()))?.unwrap_or(0.0);
+                    Ok(cx.number(base + x))
+                })?;
+                Ok(inner.value())
+            })?;
+            Ok(outer.value())
+        })
+        .unwrap()
         // `keep(f)`: an object made before `f` runs, kept on the handle stack through it.
         .function("keep", |cx: &mut Cx, f: JsValue| -> Result<JsValue, Throw> {
             let scope = cx.handles_len();
@@ -117,6 +155,31 @@ fn generators_on_either_side_of_a_host_call() {
         out.join(" ");
     "#;
     assert_eq!(run(source).unwrap(), Value::from("2,3 1 1+2"));
+}
+
+#[test]
+fn functions_with_native_bodies() {
+    let source = r#"
+        import { make, maker } from "host";
+        const add: any = make("add");
+        const out: unknown[] = [add(1, 2, 3), add.name, add.length, typeof add, String(add)];
+        out.push(add.call({ k: 1 }, 4, function (this: { k: number }, s: number) { return s * 10 + this.k; }));
+        const made = new add(5, 6);
+        out.push(made.sum, made instanceof add, Object.getPrototypeOf(made) === add.prototype);
+        out.push(add.bind(null, 100)(1));
+        out.push([1, 2].map((x) => add(x, x)).join(","));
+        out.push(Object.getOwnPropertyNames(add).join(","));
+        const adder: any = maker()(40);
+        out.push(adder(2), adder.name);
+        out.join(" | ");
+    "#;
+    assert_eq!(
+        run(source).unwrap(),
+        Value::from(
+            "6 | add | 2 | function | function add() { [native code] } | 41 | 11 | true | true | 101 | 2,4 | \
+             length,name,prototype | 42 | adder"
+        )
+    );
 }
 
 #[test]

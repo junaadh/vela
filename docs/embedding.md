@@ -352,5 +352,8 @@ fn ramp(n: u32) -> Typed<u8> {
   (`cx.push_handle(value)`, `cx.handle_at(handle)`, `cx.truncate_handles(len)`) or
   rooted. Calls nested too deep throw a `RangeError`. Between runs, `run.call` does
   it.
+- `cx.new_function(name, length, |cx, call| ...)` makes a function whose body is Rust:
+  callable and constructible, given `call.this`, `call.new_target` (`undefined` unless
+  `new`) and `call.args`. Its `toString` is `function name() { [native code] }`.
 - Host imports are called directly (`add(1, 2)`); one used as a value (`const f = add`)
   is not supported yet.

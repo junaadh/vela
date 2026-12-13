@@ -16,8 +16,8 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::Thread;
 pub use vela_vm::api::ErrorKind;
 pub use vela_vm::{
-    Array, ArrayBuffer, Cx, Element, ElementKind, Function, JsString, JsValue, Kind, Object, Root, Throw, TypedArray,
-    Unhosted, Value,
+    Array, ArrayBuffer, Cx, Element, ElementKind, Function, Handle, Invocation, JsString, JsValue, Kind, NativeFn, Object,
+    Root, Throw, TypedArray, Unhosted, Value,
 };
 use std::any::Any;
 use std::future::Future;
@@ -1067,6 +1067,8 @@ pub struct Registry {
     futures: RefCell<Futures>,
     /// Counts runs, so that a completion from an earlier one is told apart.
     run: std::cell::Cell<u32>,
+    /// The bodies of functions made with `Cx::new_function`, by id.
+    natives: RefCell<Vec<vela_vm::NativeFn>>,
 }
 
 impl Default for Registry {
@@ -1085,6 +1087,7 @@ impl Default for Registry {
             receiver,
             futures: RefCell::default(),
             run: std::cell::Cell::new(0),
+            natives: RefCell::default(),
         }
     }
 }
@@ -2102,5 +2105,17 @@ impl Host for Registry {
 
     fn interrupted(&self) -> bool {
         self.interrupt_requested()
+    }
+
+    fn add_native(&self, body: vela_vm::NativeFn) -> Option<u32> {
+        let mut natives = self.natives.borrow_mut();
+        let id = u32::try_from(natives.len()).ok()?;
+        natives.push(body);
+        Some(id)
+    }
+
+    fn native(&self, id: u32) -> Option<vela_vm::NativeFn> {
+        // A clone of the `Rc`: the body may make functions itself while it runs.
+        self.natives.borrow().get(id as usize).cloned()
     }
 }

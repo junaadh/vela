@@ -27,6 +27,10 @@ pub use target::TargetConfig;
 pub const ENTRY: &str = "@entry";
 /// `APPLY(f, this, args)`: calls `f` with `this` and the array `args`, for the host.
 pub const APPLY: &str = "@apply";
+/// The function whose closures are functions with native bodies (`Cx::new_function`): it
+/// hands its callee, `this`, `new.target` and arguments to the host, through the import
+/// the VM links itself.
+pub const NATIVE: &str = "@native";
 /// One phase of an event loop turn, when the program has the prelude: called with the
 /// phase (0 timers, 1 check, 2 the job queues only) and whether this is the loop's first
 /// turn; returns what is left (see the prelude's `loopTurn`).
@@ -2719,6 +2723,66 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                         op: Op::CallSpread { callee, this, args },
                         loc: Loc::default(),
                     }],
+                    terminator: Terminator::Return(result),
+                    loc: Loc::default(),
+                }],
+                type_slots: vec![],
+            });
+        }
+        // `NATIVE(...args)`: the body of every function with a native body, each a closure
+        // whose one cell holds which (see `vela_vm::Cx::new_function`). Constructible, with
+        // no source, so `toString` gives `[native code]` as V8 does for native functions.
+        {
+            let (args, this, callee, target, result) = (Reg(0), Reg(1), Reg(2), Reg(3), Reg(4));
+            self.module.functions.push(Function {
+                name: NATIVE.into(),
+                display: String::new(),
+                file: String::new(),
+                // The captured cell is local 0, never read here: the VM reads it from the
+                // closure.
+                locals: 1,
+                captures: 1,
+                rest: true,
+                names: Vec::new(),
+                js_name: String::new(),
+                length: 0,
+                constructible: true,
+                fresh: false,
+                generator: false,
+                is_async: false,
+                source: None,
+                blocks: vec![Block {
+                    id: BlockId(0),
+                    params: vec![(args, Type::Value)],
+                    instructions: vec![
+                        Instruction {
+                            dst: this,
+                            op: Op::This,
+                            loc: Loc::default(),
+                        },
+                        Instruction {
+                            dst: callee,
+                            op: Op::Callee,
+                            loc: Loc::default(),
+                        },
+                        Instruction {
+                            dst: target,
+                            op: Op::Native {
+                                name: "newTarget".into(),
+                                args: vec![this],
+                            },
+                            loc: Loc::default(),
+                        },
+                        Instruction {
+                            dst: result,
+                            op: Op::HostCall {
+                                module: "vela:native".into(),
+                                export: "call".into(),
+                                args: vec![callee, this, target, args],
+                            },
+                            loc: Loc::default(),
+                        },
+                    ],
                     terminator: Terminator::Return(result),
                     loc: Loc::default(),
                 }],

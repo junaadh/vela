@@ -61,13 +61,15 @@ return `napi_generic_failure` with a last-error message saying so.
   interrupts end the outer run too. `task_floor` keeps a return or throw at the
   bottom from leaving a generator the host call was made in. Too deep (less than
   256 KiB of native stack left, `stacker`) is a `RangeError`, as in V8.
-- **Host functions** are closures over one trampoline function the loader adds to every
-  program: rest parameters, its captured cells holding numbers (which dispatcher, then
-  the payload: a C function pointer and its data pointer as 32-bit halves), body
-  `HostInvoke { dst }` then `Return`. `HostInvoke` reads `this_arg` (set by the
-  caller before the callee's first instruction) and the rest array, and calls
-  `Host::invoke(cx)` with a `HostCx` over `&mut Vm`. Calls, `new`, `typeof`,
-  `name` and `length` then work through the existing paths.
+- **Host functions (done 2026-12-13: `Cx::new_function`).** Closures of one trampoline,
+  `@native`, that vela-front adds to every program: constructible, a rest parameter,
+  one captured cell holding the body's id, no source (so `[native code]`). Its body is
+  `This`, `Callee`, `newTarget(this)` and a `HostCall` of `vela:native`, an import
+  the VM links itself: no new instruction. The host keeps the bodies
+  (`Host::add_native`, `Host::native`; `Registry` holds `Rc`s), and the VM calls
+  one with an `Invocation` (callee, `this`, `new.target`, arguments). Calls, `new`,
+  `bind`, `typeof`, `name` and `length` work through the existing paths. Bodies are
+  never freed yet: that comes with finalizers.
 - **Roots (done 2026-12-13).** The collector's roots are `regs[..top]`; a nested run's
   frames sit above the outer ones, so they are covered. Values native code holds go on
   the heap's handle stack (`Cx::push_handle`, `handle_at`, `truncate_handles`), a

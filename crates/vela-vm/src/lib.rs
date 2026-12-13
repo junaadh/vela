@@ -45,8 +45,8 @@ pub fn number_text(n: f64) -> String {
     String::from_utf16_lossy(&units)
 }
 pub use api::{
-    Array, ArrayBuffer, Cx, Element, ElementKind, Function, JsString, JsValue, Key, Kind, Object, Root, Throw, TypedArray,
-    Unhosted, with_utf8,
+    Array, ArrayBuffer, Cx, Element, ElementKind, Function, Handle, Invocation, JsString, JsValue, Key, Kind, NativeFn,
+    Object, Root, Throw, TypedArray, Unhosted, with_utf8,
 };
 use heap::bigint::Arith;
 use value::{
@@ -145,6 +145,15 @@ pub trait Host {
     fn interrupted(&self) -> bool {
         false
     }
+    /// Keeps `body`, a function's native code ([Cx::new_function]): the id [Host::native]
+    /// gives it back by, or `None` when this host keeps none.
+    fn add_native(&self, _body: NativeFn) -> Option<u32> {
+        None
+    }
+    /// The body [Host::add_native] kept as `id`.
+    fn native(&self, _id: u32) -> Option<NativeFn> {
+        None
+    }
 }
 
 /// A host behind a reference is a host: what lets the threaded interpreter, which holds
@@ -164,6 +173,12 @@ impl<T: Host + ?Sized> Host for &T {
     }
     fn interrupted(&self) -> bool {
         (**self).interrupted()
+    }
+    fn add_native(&self, body: NativeFn) -> Option<u32> {
+        (**self).add_native(body)
+    }
+    fn native(&self, id: u32) -> Option<NativeFn> {
+        (**self).native(id)
     }
 }
 
@@ -560,6 +575,16 @@ const NESTED_THROW: &str = "a value thrown out of a host's call";
 /// The program's function that calls a function for the host (`vela_front::APPLY`).
 const APPLY: &str = "@apply";
 
+/// The program's function that functions with native bodies are closures of
+/// (`vela_front::NATIVE`): it hands its callee, `this`, `new.target` and arguments to
+/// [NATIVE_MODULE].
+pub(crate) const NATIVE: &str = "@native";
+
+/// The import `NATIVE` calls, which the VM links itself (to [NATIVE_LINK]) and answers
+/// with the body the host keeps ([Host::native]).
+const NATIVE_MODULE: &str = "vela:native";
+const NATIVE_LINK: u32 = u32::MAX;
+
 /// The native stack a host call into JavaScript leaves for what it runs: with less, it is
 /// a RangeError, as in V8 (each nested call takes some of the native stack, with the
 /// host's own frames between).
@@ -795,7 +820,13 @@ impl Vm {
                 program
                     .imports
                     .iter()
-                    .map(|(module, export)| host.resolve(module, export)),
+                    .map(|(module, export)| {
+                        if module == NATIVE_MODULE {
+                            Some(NATIVE_LINK)
+                        } else {
+                            host.resolve(module, export)
+                        }
+                    }),
             );
             self.budget = limits.steps;
             self.run = self.run.wrapping_add(1);
@@ -869,7 +900,9 @@ impl Vm {
         args.clear();
         let epoch = self.epoch;
         args.extend(vals.iter().map(|&val| JsValue { val, epoch }));
-        let result = if host.is_async(id) {
+        let result = if id == NATIVE_LINK {
+            self.native_call(program, host, &vals, limits, top)
+        } else if host.is_async(id) {
             match self.heap.new_host_promise() {
                 Ok((promise, slot)) => {
                     let mut cx = Cx {
@@ -900,6 +933,47 @@ impl Vm {
         // The call's handles are spent.
         self.epoch = self.epoch.wrapping_add(1);
         result.map_err(|thrown| self.throw(thrown))
+    }
+
+    /// A call of a function with a native body: `vals` is `[callee, this, new.target,
+    /// arguments]`, from `NATIVE`; the callee's one captured cell holds its body's id.
+    fn native_call<H: Host>(
+        &mut self,
+        program: &Program,
+        host: &H,
+        vals: &[Val],
+        limits: Limits,
+        top: usize,
+    ) -> Result<Val, Throw> {
+        let broken = || Throw::Vm(RunError::InvalidOperation("a native function without its body"));
+        let [callee, this, new_target, list] = vals[..] else {
+            return Err(broken());
+        };
+        let V::Closure(index) = callee.unpack() else {
+            return Err(broken());
+        };
+        let rec = self.heap.closure(index).ok_or_else(broken)?;
+        let cell = *self.heap.captures(rec).and_then(|cells| cells.first()).ok_or_else(broken)?;
+        let id = self.heap.cell_mut(cell).and_then(|value| value.as_num()).ok_or_else(broken)? as u32;
+        let body = host.native(id).ok_or_else(broken)?;
+        let V::Array(list) = list.unpack() else {
+            return Err(broken());
+        };
+        let epoch = self.epoch;
+        let args: Vec<JsValue> = self.heap.elements(list).iter().map(|&val| JsValue { val, epoch }).collect();
+        let handle = |val| JsValue { val, epoch };
+        let call = Invocation {
+            callee: handle(callee),
+            this: handle(this),
+            new_target: handle(new_target),
+            args: &args,
+        };
+        let mut cx = Cx {
+            vm: self,
+            program,
+            inside: Some(api::Inside { host, limits, top }),
+        };
+        body(&mut cx, call).and_then(|value| cx.val(value))
     }
 
     /// The error that throws `thrown` where the host was called.

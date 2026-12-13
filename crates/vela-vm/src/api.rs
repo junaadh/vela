@@ -246,6 +246,19 @@ pub(crate) struct Inside<'a> {
     pub(crate) top: usize,
 }
 
+/// A call of a function whose body is native code ([Cx::new_function]): the function,
+/// its receiver, `new.target` (`undefined` for a plain call) and its arguments.
+pub struct Invocation<'a> {
+    pub callee: JsValue,
+    pub this: JsValue,
+    pub new_target: JsValue,
+    pub args: &'a [JsValue],
+}
+
+/// The body of a function made with [Cx::new_function], kept by the host
+/// ([Host::add_native]).
+pub type NativeFn = std::rc::Rc<dyn Fn(&mut Cx<'_>, Invocation<'_>) -> Result<JsValue, Throw>>;
+
 /// A place on the handle stack ([Cx::push_handle]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Handle(pub u32);
@@ -305,6 +318,49 @@ impl<'a> Cx<'a> {
             Ok(value) => Ok(self.handle(value)),
             Err(value) => Err(Throw::Value(self.handle(value))),
         }
+    }
+
+    /// A new function whose body is `body`, native code: callable, constructible (`new`
+    /// gives it a new object as `this`, and its result unless that is not an object), with
+    /// `name` and `length` as given and `[native code]` as its source. The host keeps the
+    /// body ([Host::add_native]); only inside a host call.
+    pub fn new_function(
+        &mut self,
+        name: &str,
+        length: u32,
+        body: impl Fn(&mut Cx<'_>, Invocation<'_>) -> Result<JsValue, Throw> + 'static,
+    ) -> Result<Function, Throw> {
+        let Some(inside) = self.inside else {
+            return Err(Throw::Vm(RunError::InvalidOperation("native functions are made inside a host call")));
+        };
+        let id = inside
+            .host
+            .add_native(std::rc::Rc::new(body))
+            .ok_or(Throw::Vm(RunError::InvalidOperation("this host keeps no native functions")))?;
+        let pool = self.program.pool();
+        let func = *self
+            .program
+            .names
+            .get(crate::NATIVE)
+            .ok_or(Throw::Vm(RunError::InvalidOperation("a program without its native function")))?;
+        let heap = &mut self.vm.heap;
+        let cell = heap.new_cell();
+        let crate::value::V::Cell(cell) = cell.unpack() else {
+            unreachable!("new_cell makes a cell")
+        };
+        if let Some(slot) = heap.cell_mut(cell) {
+            *slot = Val::num(f64::from(id));
+        }
+        let function = heap.new_closure(func, &[cell])?;
+        heap.function_object(pool, function)?;
+        let length_atom = crate::value::LENGTH;
+        heap.define(pool, function, length_atom, Val::num(f64::from(length)), crate::shape::CONFIGURABLE)?;
+        let units: Vec<u16> = name.encode_utf16().collect();
+        let name = heap.alloc_str(&units)?;
+        let key = heap.alloc_str(&"name".encode_utf16().collect::<Vec<u16>>())?;
+        let name_atom = heap.key(pool, key)?;
+        heap.define(pool, function, name_atom, name, crate::shape::CONFIGURABLE)?;
+        Ok(Function(self.handle(function)))
     }
 
     /// Whether [Cx::call] can run JavaScript here: inside a host call.
