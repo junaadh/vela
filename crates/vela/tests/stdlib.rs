@@ -106,7 +106,7 @@ fn library_errors_are_javascript_errors() {
     );
     agree(
         "function run() { try { Object.keys(null); } catch (e) { return e.name + \": \" + e.message; } }",
-        "TypeError: cannot convert undefined or null to object",
+        "TypeError: Cannot convert undefined or null to object",
     );
 }
 

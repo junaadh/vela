@@ -233,13 +233,31 @@ fn cyclic_arrays_fail_to_cross() {
 }
 
 #[test]
+fn named_properties_on_arrays() {
+    // What `exec` returns is one: an array with `index`, `input` and `groups`.
+    agree(
+        r#"function run() {
+            const a: any = [1, 2];
+            a.name = "n";
+            a[Symbol.iterator] = a[Symbol.iterator];
+            const keys = Object.keys(a).join();
+            const own = Object.getOwnPropertyNames(a).join();
+            const has = "name" in a;
+            delete a.name;
+            Object.defineProperty(a, "hidden", { value: 1 });
+            Object.freeze(a);
+            let threw = false;
+            try { a.hidden = 2; } catch { threw = true; }
+            return [keys, own, has, "name" in a, a.hidden, Object.keys(a).join(), threw, Object.isFrozen(a)].join("|");
+        }"#,
+        "0,1,name|0,1,length,name|true|false|1|0,1|true|true",
+    );
+}
+
+#[test]
 fn array_errors() {
     fails("[1].frobnicate();", "an array has no method 'frobnicate'");
     fails("\"abc\".frobnicate();", "\"abc\" has no method 'frobnicate'");
-    fails(
-        "const a = []; a.name = 1;",
-        "named properties on arrays are unsupported",
-    );
     fails("for (const x of {}) {}", "an object is not iterable");
     fails("const a = []; a[1e9] = 1;", "array too long");
     fails("const a = []; a.length = -1;", "invalid array length");

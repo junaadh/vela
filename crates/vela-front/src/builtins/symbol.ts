@@ -17,6 +17,11 @@ class Symbol {
   declare static readonly toStringTag: unique symbol;
   declare static readonly species: unique symbol;
   declare static readonly toPrimitive: unique symbol;
+  declare static readonly match: unique symbol;
+  declare static readonly matchAll: unique symbol;
+  declare static readonly replace: unique symbol;
+  declare static readonly search: unique symbol;
+  declare static readonly split: unique symbol;
   constructor(description?: unknown) {
     if (this !== undefined) {
       throw new TypeError("Symbol is not a constructor");
@@ -58,5 +63,10 @@ __vela_native("defineProperty", Symbol, "asyncIterator", newSymbol("Symbol.async
 __vela_native("defineProperty", Symbol, "toStringTag", newSymbol("Symbol.toStringTag"), 0);
 __vela_native("defineProperty", Symbol, "species", newSymbol("Symbol.species"), 0);
 __vela_native("defineProperty", Symbol, "toPrimitive", newSymbol("Symbol.toPrimitive"), 0);
+__vela_native("defineProperty", Symbol, "match", newSymbol("Symbol.match"), 0);
+__vela_native("defineProperty", Symbol, "matchAll", newSymbol("Symbol.matchAll"), 0);
+__vela_native("defineProperty", Symbol, "replace", newSymbol("Symbol.replace"), 0);
+__vela_native("defineProperty", Symbol, "search", newSymbol("Symbol.search"), 0);
+__vela_native("defineProperty", Symbol, "split", newSymbol("Symbol.split"), 0);
 // The VM tags module namespace objects with it.
 __vela_native("setIntrinsic", 13, Symbol.toStringTag);

@@ -2,7 +2,6 @@
 // Part of the prelude: see `builtins` in vela-front/src/lib.rs for the order.
 
 // What `replace` calls with each match: `(match, offset, string)`.
-type Replacer = (substring: string, offset: number, string: string) => unknown;
 
 class String {
   // `String()` is "", `String(undefined)` is "undefined".
@@ -57,6 +56,7 @@ class String {
     return out;
   }
   endsWith(searchString: string, endPosition?: number): boolean {
+    rejectRegExp(searchString, "endsWith");
     const text = "" + searchString;
     const end = relative(endPosition, this.length, this.length);
     const start = end - text.length;
@@ -99,30 +99,24 @@ class String {
     }
     return out;
   }
-  replace(this: string, searchValue: string, replaceValue: string | Replacer): string {
-    const text = "" + searchValue;
-    const at = this.indexOf(text);
-    if (at < 0) {
-      return "" + this;
-    }
-    return this.slice(0, at) + replacing(replaceValue, text, at, this) + this.slice(at + text.length);
+  // `match`, `matchAll`, `replace`, `replaceAll`, `search` and `split` take a
+  // pattern: regexp.ts defines them.
+  declare match: (regexp: unknown) => MatchArray | null;
+  declare matchAll: (regexp: unknown) => IteratorBase<MatchArray>;
+  declare replace: (searchValue: unknown, replaceValue: unknown) => string;
+  declare replaceAll: (searchValue: unknown, replaceValue: unknown) => string;
+  declare search: (regexp: unknown) => number;
+  declare split: (separator: unknown, limit?: number) => string[];
+  // The VM searches for a primitive itself; an object needle converts here first.
+  indexOf(searchString: string, position?: number): number {
+    return this.indexOf(stringOf(searchString), position);
   }
-  replaceAll(this: string, searchValue: string, replaceValue: string | Replacer): string {
-    const text = "" + searchValue;
-    let out = "";
-    let from = 0;
-    let at = this.indexOf(text);
-    while (at >= 0) {
-      out += this.slice(from, at) + replacing(replaceValue, text, at, this);
-      from = at + text.length;
-      at = text.length === 0 ? (at < this.length ? at + 1 : -1) : this.indexOf(text, from);
-    }
-    return out + this.slice(from);
-  }
-  split(separator: string, limit?: number): string[] {
-    return __vela_native("split", this, separator, limit);
+  includes(searchString: string, position?: number): boolean {
+    rejectRegExp(searchString, "includes");
+    return this.indexOf(stringOf(searchString), position) >= 0;
   }
   startsWith(searchString: string, position?: number): boolean {
+    rejectRegExp(searchString, "startsWith");
     const text = "" + searchString;
     const start = relative(position, this.length, 0);
     return this.slice(start, start + text.length) === text;
@@ -177,10 +171,3 @@ function padding(text: string, maxLength: number, fillString: string | undefined
   return out.slice(0, target - text.length);
 }
 
-// The text `replace` puts in place of `match` found at `at` in `text`.
-function replacing(replaceValue: string | Replacer, match: string, at: number, text: string): string {
-  if (typeof replaceValue === "function") {
-    return "" + replaceValue(match, at, text);
-  }
-  return "" + replaceValue;
-}

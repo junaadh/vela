@@ -708,6 +708,63 @@ pub(crate) fn has_top_level_await(body: &[ast::ModuleItem]) -> bool {
     finder.0
 }
 
+/// Whether `body` has a regular expression literal.
+pub(crate) fn has_regex_literal(body: &[ast::ModuleItem]) -> bool {
+    use swc_ecma_visit::{Visit, VisitWith};
+    struct Finder(bool);
+    impl Visit for Finder {
+        fn visit_regex(&mut self, _: &ast::Regex) {
+            self.0 = true;
+        }
+    }
+    let mut finder = Finder(false);
+    body.visit_with(&mut finder);
+    finder.0
+}
+
+/// The first regular expression literal in `body` that is not a pattern (or has flags
+/// JavaScript does not have), with the reason: an early `SyntaxError`, as in JavaScript.
+pub(crate) fn invalid_regex(body: &[ast::ModuleItem]) -> Option<(swc_common::Span, String)> {
+    use swc_ecma_visit::{Visit, VisitWith};
+    struct Finder(Option<(swc_common::Span, String)>);
+    impl Visit for Finder {
+        fn visit_regex(&mut self, regex: &ast::Regex) {
+            if self.0.is_none() {
+                self.0 = regex_error(&regex.exp, &regex.flags).map(|reason| (regex.span, reason));
+            }
+        }
+    }
+    let mut finder = Finder(None);
+    body.visit_with(&mut finder);
+    finder.0
+}
+
+/// Why `/pattern/flags` is not a regular expression, if it is not.
+fn regex_error(pattern: &str, flags: &str) -> Option<String> {
+    let mut engine = regress::Flags::default();
+    let mut seen = String::new();
+    for flag in flags.chars() {
+        if !"dgimsuvy".contains(flag) || seen.contains(flag) {
+            return Some(format!("Invalid regular expression flags '{flags}'"));
+        }
+        seen.push(flag);
+        match flag {
+            'i' => engine.icase = true,
+            'm' => engine.multiline = true,
+            's' => engine.dot_all = true,
+            'u' => engine.unicode = true,
+            'v' => engine.unicode_sets = true,
+            _ => {}
+        }
+    }
+    if engine.unicode && engine.unicode_sets {
+        return Some(format!("Invalid regular expression flags '{flags}': 'u' and 'v' exclude each other"));
+    }
+    regress::Regex::with_flags(pattern, engine)
+        .err()
+        .map(|error| format!("Invalid regular expression: /{pattern}/{flags}: {}", error.text))
+}
+
 /// Whether `body` uses CommonJS's bindings (`require`, `module`, `exports`,
 /// `__filename`, `__dirname`) without declaring them.
 pub(crate) fn uses_commonjs(body: &[ast::ModuleItem]) -> bool {

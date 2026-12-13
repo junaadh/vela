@@ -127,6 +127,8 @@ natives! {
     NEW_ASYNC_GENERATOR = "newAsyncGenerator",
     ASYNC_GENERATOR_RECORD = "asyncGeneratorRecord",
     TRACE_COMBINATION = "traceCombination",
+    REGEXP_COMPILE = "regexpCompile",
+    REGEXP_EXEC = "regexpExec",
     // Promises
     IS_CONSTRUCTOR = "isConstructor",
     GETTER_OF = "getterOf",
@@ -490,6 +492,8 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
         id::NEW_ASYNC_GENERATOR => heap.new_async_generator(arg(0), arg(1)),
         id::ASYNC_GENERATOR_RECORD => Ok(heap.async_generator_record(arg(0))),
         id::TRACE_COMBINATION => Ok(heap.trace_combination(arg(0), arg(1), arg(2), arg(3))),
+        id::REGEXP_COMPILE => heap.regexp_compile(pool, arg(0), arg(1)),
+        id::REGEXP_EXEC => heap.regexp_exec(pool, arg(0), arg(1), arg(2)),
         id::TASK_END => {
             heap.end_task(arg(0));
             Ok(Val::UNDEFINED)

@@ -25,6 +25,12 @@
     "map.ts",
     "set.ts",
     "typedarray.ts",
+    "generator.ts",
+    "promise.ts",
+    "asyncgenerator.ts",
+    "modules.ts",
+    "regexp.ts",
+    "timers.ts",
     "intrinsics.ts"
   ]
 }

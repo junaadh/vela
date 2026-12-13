@@ -24,6 +24,7 @@ pub(crate) mod buffers;
 mod collections;
 pub(crate) mod hosted;
 mod promise;
+pub(crate) mod regexp;
 mod timers;
 
 pub(crate) use promise::{AsyncStep, NO_PROMISE, RESUME_FULFILLED, RESUME_REJECTED};
@@ -368,6 +369,9 @@ pub(crate) struct ArrayRec {
     /// `NOT_EXTENSIBLE`, `SEALED` and `FROZEN`: what `Object.freeze` and the like set.
     /// The fast paths leave any array with one set to the slow ones.
     pub flags: u8,
+    /// The object holding its named and symbol-keyed own properties (`match.index`),
+    /// made the first time one is set; `NO_OBJECT` before.
+    pub props: u32,
 }
 
 /// An array's integrity, as `Object.preventExtensions`, `seal` and `freeze` set it.
@@ -531,6 +535,8 @@ pub(crate) struct Heap {
     pub(crate) buffers: buffers::Buffers,
     /// The BigInts too big for a value.
     bigints: bigint::Bigints,
+    /// The regular expressions compiled so far.
+    regexps: regexp::Regexps,
     /// What the prelude registered (see [`ARRAY_PROTO`]); `undefined` before. Roots.
     pub(crate) intrinsics: [Val; INTRINSICS],
     /// `Math.random`'s state.
@@ -930,6 +936,9 @@ impl Heap {
                 V::Array(index) => {
                     if self.arrays.mark(index) {
                         let rec = self.arrays.items[index as usize];
+                        if rec.props != NO_OBJECT {
+                            work.push(Val::object(rec.props));
+                        }
                         let start = rec.start as usize;
                         if let Some(values) = self.slots.data.get(start..start + rec.len as usize) {
                             work.extend_from_slice(values);
@@ -1191,8 +1200,13 @@ impl Heap {
         value: Val,
     ) -> Result<Vec<Val>, RunError> {
         let value = self.as_object(pool, value)?;
-        let V::Object(index) = value.unpack() else {
-            return Ok(Vec::new());
+        let index = match value.unpack() {
+            V::Object(index) => index,
+            V::Array(array) => match self.array(array)?.props {
+                NO_OBJECT => return Ok(Vec::new()),
+                props => props,
+            },
+            _ => return Ok(Vec::new()),
         };
         let rec = self.object(index)?;
         Ok(self
@@ -1358,6 +1372,16 @@ impl Heap {
                     return Ok((Val::num(f64::from(rec.len)), None));
                 }
                 let Some(i) = index_name(self.atoms.name(pool, atom)) else {
+                    if rec.props != NO_OBJECT {
+                        let props = self.object(rec.props)?;
+                        if let Some((slot, flags)) = self.shapes.property(props.shape, atom) {
+                            let value = self.slots.data[(props.start + slot) as usize];
+                            if flags & shape::ACCESSOR != 0 {
+                                return Ok((self.getter(value, target)?, None));
+                            }
+                            return Ok((value, None));
+                        }
+                    }
                     return self.inherited_from(pool, ARRAY_PROTO, atom, target);
                 };
                 let value = if i < rec.len {
@@ -1582,7 +1606,7 @@ impl Heap {
             V::Num(_) => intrinsic(self, NUMBER_PROTO),
             V::BigInt(_) => intrinsic(self, BIGINT_PROTO),
             V::Undefined | V::Null => {
-                return Err(RunError::InvalidOperation("cannot convert undefined or null to object"));
+                return Err(RunError::InvalidOperation("Cannot convert undefined or null to object"));
             }
             _ => Val::NULL,
         })
@@ -1700,9 +1724,8 @@ impl Heap {
             } else if let Some(i) = index_name(self.atoms.name(pool, atom)) {
                 self.set_element(index, i, value)?;
             } else {
-                return Err(RunError::InvalidOperation(
-                    "named properties on arrays are unsupported",
-                ));
+                let props = self.array_props(pool, index)?;
+                self.set(pool, Val::object(props), atom, value)?;
             }
             return Ok(Ic::EMPTY);
         }
@@ -1794,6 +1817,32 @@ impl Heap {
     }
 
     /// `atom in target`.
+    /// The object holding array `index`'s named own properties, made now if it has none
+    /// (as restricted as the array).
+    fn array_props(&mut self, pool: Pool<'_>, index: u32) -> Result<u32, RunError> {
+        let rec = self.array(index)?;
+        if rec.props != NO_OBJECT {
+            return Ok(rec.props);
+        }
+        let integrity = rec.flags & INTEGRITY;
+        let object = self.new_object_proto(Val::NULL)?;
+        let V::Object(props) = object.unpack() else {
+            unreachable!("new_object_proto makes an object")
+        };
+        self.arrays.items[index as usize].props = props;
+        if integrity != 0 {
+            let level = if integrity & FROZEN != 0 {
+                3
+            } else if integrity & SEALED != 0 {
+                2
+            } else {
+                1
+            };
+            self.restrict(pool, object, level)?;
+        }
+        Ok(props)
+    }
+
     pub(crate) fn has(&mut self, pool: Pool<'_>, target: Val, atom: u32) -> Result<bool, RunError> {
         let target = self.as_object(pool, target)?;
         if let V::Array(index) = target.unpack() {
@@ -1801,6 +1850,10 @@ impl Heap {
             let own = atom == LENGTH
                 || index_name(self.atoms.name(pool, atom)).is_some_and(|i| {
                     i < rec.len && self.slots.data[(rec.start + i) as usize] != Val::HOLE
+                })
+                || (rec.props != NO_OBJECT && {
+                    let props = self.object(rec.props)?;
+                    self.shapes.slot(props.shape, atom).is_some()
                 });
             // Otherwise what `Array.prototype` and its chain have (`"push" in a`).
             let proto = self.intrinsics[ARRAY_PROTO];
@@ -1856,6 +1909,7 @@ impl Heap {
             len: len as u32,
             capacity,
             flags: 0,
+            props: NO_OBJECT,
         });
         self.allocated += size_of::<ArrayRec>() + capacity as usize * size_of::<Val>();
         Ok(Val::array(index))
@@ -2063,7 +2117,10 @@ impl Heap {
                 if self.key(pool, key)? == LENGTH {
                     return Err(undeletable());
                 }
-                Ok(())
+                match self.array(index)?.props {
+                    NO_OBJECT => Ok(()),
+                    props => self.delete(pool, Val::object(props), key),
+                }
             }
             V::Str(s) => {
                 let length = units(pool, self, s).len() as u32;
@@ -2074,7 +2131,7 @@ impl Heap {
                 }
             }
             V::Undefined | V::Null => Err(RunError::InvalidOperation(
-                "cannot convert undefined or null to object",
+                "Cannot convert undefined or null to object",
             )),
             _ => Ok(()),
         }
@@ -2263,6 +2320,10 @@ impl Heap {
                 let text = units(pool, self, s).to_vec();
                 let len = text.len();
                 Ok(Some(match atom {
+                    // An object needle converts in the prelude (`includes` rejects a RegExp).
+                    INDEX_OF | INCLUDES if matches!(arg(0).unpack(), V::Object(_)) && self.registered(STRING_PROTO) => {
+                        return Ok(None);
+                    }
                     INDEX_OF | INCLUDES => {
                         let needle = self.to_units(pool, arg(0))?;
                         let from = self.relative(pool, arg(1), len)?;
@@ -2438,10 +2499,16 @@ impl Heap {
                     let length: Vec<u16> = "length".encode_utf16().collect();
                     keys.push(self.alloc_str(&length)?);
                 }
+                if let V::Array(index) = value.unpack()
+                    && self.array(index)?.props != NO_OBJECT
+                {
+                    let props = self.array(index)?.props;
+                    keys.extend(self.own_names(pool, Val::object(props), all)?);
+                }
             }
             V::Undefined | V::Null => {
                 return Err(RunError::InvalidOperation(
-                    "cannot convert undefined or null to object",
+                    "Cannot convert undefined or null to object",
                 ));
             }
             _ => {}
@@ -2565,6 +2632,9 @@ impl Heap {
                         flags |= shape::CONFIGURABLE;
                     }
                     Some(flags)
+                } else if rec.props != NO_OBJECT {
+                    let props = self.object(rec.props)?;
+                    self.shapes.property(props.shape, atom).map(|(_, flags)| flags)
                 } else {
                     None
                 }
@@ -2621,10 +2691,14 @@ impl Heap {
                 }
                 Ok(())
             }
+            V::Array(index) if atom != LENGTH && index_name(self.atoms.name(pool, atom)).is_none() => {
+                let props = self.array_props(pool, index)?;
+                self.define(pool, Val::object(props), atom, value, flags)
+            }
             V::Array(index) if flags == shape::DATA && atom != LENGTH => {
                 match index_name(self.atoms.name(pool, atom)) {
                     Some(i) => self.set_element(index, i, value),
-                    None => Err(RunError::InvalidOperation("named properties on arrays are unsupported")),
+                    None => unreachable!("named keys are defined on the array's own object"),
                 }
             }
             V::Array(_) => Err(RunError::InvalidOperation(
@@ -2658,6 +2732,13 @@ impl Heap {
     ) -> Result<(), RunError> {
         self.caches_stale = true;
         let target = self.as_object(pool, target)?;
+        if let V::Array(array) = target.unpack()
+            && atom != LENGTH
+            && index_name(self.atoms.name(pool, atom)).is_none()
+        {
+            let props = self.array_props(pool, array)?;
+            return self.define_accessor(pool, Val::object(props), atom, getter, setter, which, flags);
+        }
         let V::Object(index) = target.unpack() else {
             return Err(RunError::InvalidOperation("defineProperty needs an object"));
         };
@@ -2753,8 +2834,11 @@ impl Heap {
                     2 => NOT_EXTENSIBLE | SEALED,
                     _ => NOT_EXTENSIBLE | SEALED | FROZEN,
                 };
-                self.array(index)?;
+                let props = self.array(index)?.props;
                 self.arrays.items[index as usize].flags |= set;
+                if props != NO_OBJECT {
+                    self.restrict(pool, Val::object(props), level)?;
+                }
                 Ok(())
             }
             // Primitives are already all three.
@@ -2787,7 +2871,13 @@ impl Heap {
                     2 => SEALED,
                     _ => FROZEN,
                 };
-                rec.flags & bit != 0 || (rec.flags & NOT_EXTENSIBLE != 0 && rec.len == 0)
+                let elements = rec.flags & bit != 0 || (rec.flags & NOT_EXTENSIBLE != 0 && rec.len == 0);
+                let props = rec.props;
+                if props == NO_OBJECT || !elements || level == 1 {
+                    elements
+                } else {
+                    self.restricted(pool, Val::object(props), level)?
+                }
             }
             _ => true,
         })

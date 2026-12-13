@@ -203,6 +203,14 @@ impl Source {
                     && modules::uses_commonjs(&parsed.body)
             }
         };
+        // A regular expression literal is a prelude `RegExp`; one that is not a pattern
+        // is an early `SyntaxError`.
+        if modules::has_regex_literal(&parsed.body) {
+            source.wants_prelude = true;
+            if let Some((span, reason)) = modules::invalid_regex(&parsed.body) {
+                return Err(source.error(Some(span), format!("SyntaxError: {reason}")));
+            }
+        }
         if !source.commonjs && modules::has_top_level_await(&parsed.body) {
             source.top_level_await = true;
             source.wants_prelude = true;
@@ -533,6 +541,14 @@ fn prelude_names() -> HashSet<String> {
                     {
                         names.insert(name.sym.to_string());
                     }
+                    // A `declare`d method the prelude installs another way (`String#split`).
+                    if let ast::ClassMember::ClassProp(prop) = member
+                        && prop.declare
+                        && !prop.is_static
+                        && let ast::PropName::Ident(name) = &prop.key
+                    {
+                        names.insert(name.sym.to_string());
+                    }
                 }
             }
             ast::ModuleItem::Stmt(ast::Stmt::Decl(ast::Decl::Var(declaration))) => {
@@ -722,6 +738,7 @@ const PRELUDE_SOURCE: &str = concat!(
     include_str!("builtins/promise.ts"),
     include_str!("builtins/asyncgenerator.ts"),
     include_str!("builtins/modules.ts"),
+    include_str!("builtins/regexp.ts"),
     include_str!("builtins/timers.ts"),
     include_str!("builtins/intrinsics.ts"),
 );
@@ -1818,6 +1835,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 ("%async_close_throwing", "asyncCloseThrowing"),
                 ("%async_close_none", "asyncCloseNone"),
                 ("%module_done", "moduleDone"),
+                ("%regexp_literal", "regexpLiteral"),
             ] {
                 if let Some(global) = prelude.get(name) {
                     globals.insert(alias.into(), *global);
@@ -6250,6 +6268,19 @@ impl<'a> Builder<'a> {
             ),
             ast::Expr::Lit(ast::Lit::Bool(value)) => (Op::ConstBoolean(value.value), Type::Boolean),
             ast::Expr::Lit(ast::Lit::Null(_)) => (Op::Null, Type::Value),
+            // A new RegExp each time it is evaluated (the prelude's `regexpLiteral`).
+            ast::Expr::Lit(ast::Lit::Regex(regex)) => {
+                let helper = self.read_hidden("%regexp_literal");
+                let pattern = self.value(Op::ConstString(regex.exp.as_str().encode_utf16().collect()), Type::String).reg;
+                let flags = self.value(Op::ConstString(regex.flags.as_str().encode_utf16().collect()), Type::String).reg;
+                (
+                    Op::CallValue {
+                        callee: helper,
+                        args: vec![pattern, flags],
+                    },
+                    Type::Value,
+                )
+            }
             ast::Expr::Paren(value) => return self.expr(&value.expr),
             ast::Expr::TsAs(value) => return self.expr(&value.expr),
             ast::Expr::TsNonNull(value) => return self.expr(&value.expr),

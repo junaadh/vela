@@ -147,10 +147,11 @@ fn syntax_and_unsupported_features_report_errors() {
     let error = rt.run_source(path, "const invalid = ;").unwrap_err();
     assert!(error.to_string().starts_with("example.js:1:"));
 
+    // An invalid regular expression literal is an early error, even where it never runs.
     let error = rt
-        .run_source(path, "function f() { return 1; const x = /re/; }")
+        .run_source(path, "function f() { return 1; const x = /re(/; }")
         .unwrap_err();
-    assert!(error.to_string().contains("unsupported expression"));
+    assert!(error.to_string().contains("SyntaxError: Invalid regular expression: /re(/"));
     let error = rt
         .run_source(path, "const f = () => x; f(); const x = 1;")
         .unwrap_err();

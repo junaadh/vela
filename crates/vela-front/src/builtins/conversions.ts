@@ -73,8 +73,7 @@ function isPrimitive(value: unknown): value is Primitive {
 
 // ToPrimitive: an object as the primitive its `[Symbol.toPrimitive](hint)` gives, else
 // its `valueOf` or `toString`, tried in that order, or the other way round when a
-// string is wanted. Plain objects without either convert as the VM does
-// (`"[object Object]"`). `hint` is `"default"` for `+` and `==`, else what
+// string is wanted; with neither (`Object.create(null)`), a TypeError. `hint` is `"default"` for `+` and `==`, else what
 // `preferString` says.
 function toPrimitive(value: unknown, preferString: boolean, hint?: string): Primitive {
   if (typeof value !== "object" || value === null || __vela_native("isArray", value)) {
@@ -94,9 +93,6 @@ function toPrimitive(value: unknown, preferString: boolean, hint?: string): Prim
   }
   const hasValueOf = typeof value.valueOf === "function";
   const hasToString = typeof value.toString === "function";
-  if (!hasValueOf && !hasToString) {
-    return __vela_native("toString", value);
-  }
   if (!preferString && hasValueOf) {
     const result = value.valueOf();
     if (isPrimitive(result)) {

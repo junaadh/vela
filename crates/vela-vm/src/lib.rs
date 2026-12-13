@@ -421,7 +421,7 @@ fn catchable(error: &RunError) -> Option<ErrorKind> {
             "'in' needs an object on the right"
             | "cannot read properties of undefined or null"
             | "cannot set properties of undefined or null"
-            | "cannot convert undefined or null to object"
+            | "Cannot convert undefined or null to object"
             | "cannot delete this property"
             | "class constructor called without new"
             | "cannot assign to a read-only property"

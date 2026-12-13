@@ -13,5 +13,6 @@ threaded = []
 bytemuck = "1"
 num-bigint = "0.4"
 num-traits = "0.2"
+regress = { version = "0.12", default-features = false, features = ["backend-pikevm", "std", "utf16", "prohibit-unsafe"] }
 ryu-js = "1"
 vela-ir = { path = "../vela-ir" }
