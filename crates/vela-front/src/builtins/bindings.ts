@@ -386,6 +386,14 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
       setTimerWarning: (emit: (message: string, type: string) => void): void => {
         timerWarnings.emit = emit;
       },
+      // Optional async_hooks context capture/restore for timers and immediates.
+      setAsyncContextHooks: (
+        capture: (() => unknown) | undefined,
+        run: ((ctx: unknown, fn: () => void) => void) | undefined,
+      ): void => {
+        timerAsyncHooks.capture = capture;
+        timerAsyncHooks.run = run;
+      },
     },
   };
   for (const name of Reflect.ownKeys(bindings)) {

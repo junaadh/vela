@@ -8,8 +8,14 @@
 //! [install] gives a registry both.
 
 mod buffer;
+mod child_process;
+mod crypto;
+mod dgram;
+mod dns;
 mod fs;
+mod net;
 mod url;
+mod zlib;
 
 use std::io::Write;
 use std::sync::OnceLock;
@@ -422,8 +428,14 @@ pub fn install(registry: &mut Registry) {
         .expect("vela:node/errors registers once");
     install_os(registry);
     buffer::install(registry);
+    child_process::install(registry);
+    crypto::install(registry);
+    dgram::install(registry);
+    dns::install(registry);
     fs::install(registry);
+    net::install(registry);
     url::install(registry);
+    zlib::install(registry);
 }
 
 /// libuv's error for system error `errno`: its (negative) number, name and message.

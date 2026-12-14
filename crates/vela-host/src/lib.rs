@@ -1066,6 +1066,7 @@ pub struct Registry {
     /// The interfaces the exports' types name.
     declarations: Declarations,
     shared: Shared,
+    interrupt_check: Option<Box<dyn Fn() -> bool>>,
     receiver: Receiver<Completion>,
     /// Futures of async host functions.
     futures: RefCell<Futures>,
@@ -1093,6 +1094,7 @@ impl Default for Registry {
                 waker: std::thread::current(),
                 interrupt: AtomicBool::new(false),
             },
+            interrupt_check: None,
             receiver,
             futures: RefCell::default(),
             run: std::cell::Cell::new(0),
@@ -1244,6 +1246,24 @@ impl<R> Drop for Resolver<'_, R> {
     }
 }
 
+impl Resolver<'_, ()> {
+    /// A task that can outlive the current turn (or the interactive session).
+    /// Keep only the completion channel, never a borrow of the runtime.
+    pub fn background_task(mut self, task: Task) -> impl FnOnce() + Send + 'static + use<> {
+        let sender = self.shared.sender.clone();
+        let waker = self.shared.waker.clone();
+        let slot = self.slot;
+        self.settled = true;
+        move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(task))
+                .unwrap_or_else(|_| Box::new(|_| Err(Throw::error("background task panicked"))));
+            if sender.send(Completion::Settle(slot, result)).is_ok() {
+                waker.unpark();
+            }
+        }
+    }
+}
+
 /// A finished pool task: settles its promise.
 pub fn settle_task(resolver: Resolver<'_, ()>, settle: Settler) {
     let mut resolver = resolver;
@@ -1298,6 +1318,12 @@ impl Registry {
     /// A handle that stops the run in progress, from any thread borrowing the registry.
     pub fn interrupter(&self) -> Interrupter<'_> {
         Interrupter { shared: &self.shared }
+    }
+
+    /// An optional nonblocking check on the VM thread at instruction budget
+    /// checkpoints. The callback must not reenter JavaScript.
+    pub fn set_interrupt_check(&mut self, check: impl Fn() -> bool + 'static) {
+        self.interrupt_check = Some(Box::new(check));
     }
 
     /// Whether an interrupt was asked for since [Registry::clear_interrupt].
@@ -2146,7 +2172,7 @@ impl Host for Registry {
     }
 
     fn interrupted(&self) -> bool {
-        self.interrupt_requested()
+        self.interrupt_requested() || self.interrupt_check.as_ref().is_some_and(|check| check())
     }
 
     fn add_native(&self, body: vela_vm::NativeFn) -> Option<u32> {

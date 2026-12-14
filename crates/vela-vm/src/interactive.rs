@@ -221,6 +221,43 @@ impl Vm {
         }
     }
 
+    /// Keep the actual thrown value in a rooted bootstrap cell. The exported
+    /// copy in RunError loses identity, prototypes and non-enumerable fields.
+    pub fn remember_error(&mut self, program: &Program, slot: u32, error: Option<&RunError>) {
+        let thrown = self.heap.take_uncaught();
+        let value = if thrown != Val::UNINIT {
+            thrown
+        } else if let Some(error) = error {
+            // VM faults without a catch handler haven't materialized an Error yet.
+            let (cause, frames) = match error {
+                RunError::Traced { error, frames } => (&**error, frames.as_slice()),
+                other => (other, &[][..]),
+            };
+            let Some(kind) = catchable(cause) else { return };
+            let message = match cause {
+                RunError::Thrown { message, .. } => message.clone(),
+                RunError::CallLimit => "Maximum call stack size exceeded".to_owned(),
+                _ => cause.to_string(),
+            };
+            let Ok(value) = self.heap.error_value(program.pool(), kind, &message) else {
+                return;
+            };
+            let _ = self
+                .heap
+                .set_stack_frames(program.pool(), value, &stack_text("", frames));
+            value
+        } else if program.has_function(vela_ir::ASYNC_ENTRY)
+            && let Some(Err(reason)) = self.heap.settled(self.heap.held())
+        {
+            reason
+        } else {
+            return;
+        };
+        if let Some(cell) = self.heap.cell_mut(slot) {
+            *cell = value;
+        }
+    }
+
     fn save_completion(&mut self, program: &Program, last: Option<u32>) -> Result<Val, RunError> {
         let value = self.completion(program)?;
         if let Some(cell) = last.and_then(|slot| self.heap.cell_mut(slot)) {
@@ -229,12 +266,14 @@ impl Vm {
         Ok(value)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn format_completion(
         &mut self,
         program: &Program,
         last: Option<u32>,
         formatter: &str,
         color: bool,
+        detailed: bool,
         host: &impl Host,
         limits: Limits,
     ) -> Result<Value, RunError> {
@@ -242,7 +281,7 @@ impl Vm {
         let result = self.invoke(
             program,
             formatter,
-            Params::Vals(&[Val::bool(color), value]),
+            Params::Vals(&[Val::bool(color), value, Val::bool(detailed)]),
             host,
             limits,
             false,
@@ -253,6 +292,15 @@ impl Vm {
     pub fn interactive_result(&mut self, program: &Program, last: Option<u32>) -> Result<Value, RunError> {
         let value = self.save_completion(program, last)?;
         self.inspect_value(program, value, 0, &mut 250)
+    }
+
+    /// Only an async module's own completion blocks the next submission.
+    pub fn awaiting_entry(&self, program: &Program) -> bool {
+        program.has_function(vela_ir::ASYNC_ENTRY) && self.heap.settled(self.heap.held()).is_none()
+    }
+
+    pub fn begin_interactive_turn(&mut self) {
+        self.heap.set_uncaught(Val::UNINIT);
     }
 
     pub fn resume_entry(
@@ -272,6 +320,8 @@ impl Vm {
                 }
             }));
         self.budget = limits.steps;
+        // Distinguish an explicit throw of undefined from no throw.
+        self.begin_interactive_turn();
         let result = self.invoke(program, name, Params::Values(&[]), host, limits, false)?;
         self.heap.set_held(result);
         Ok(())

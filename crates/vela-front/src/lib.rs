@@ -3295,7 +3295,11 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         Ok(())
     }
 
-    fn finish(mut self) -> Module {
+    fn finish(self) -> Module {
+        self.finish_with_jobs(None)
+    }
+
+    fn finish_with_jobs(mut self, separate_jobs: Option<&str>) -> Module {
         // Every module's `var` globals are `undefined` from the start, as JavaScript makes
         // them at instantiation: a module required lazily (CommonJS) or read in a cycle
         // before its body ran sees them so.
@@ -3393,33 +3397,8 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             .last()
             .expect("source graph always has an initializer")
             .dst;
-        // Then the job queues, as Node runs them once the main module is done: the
-        // prelude's `runJobs`, when a module needed the prelude. The event loop's turns
-        // come after, from the host, through `TURN`.
-        if let Some(run_jobs) = self.prelude_globals.as_ref().and_then(|globals| globals.get("runJobs")) {
-            let callee = reg();
-            instructions.push(Instruction {
-                dst: callee,
-                op: Op::GlobalGet(run_jobs.slot),
-                loc: Loc::default(),
-            });
-            let es_module = reg();
-            instructions.push(Instruction {
-                dst: es_module,
-                op: Op::ConstBoolean(!self.entry_commonjs),
-                loc: Loc::default(),
-            });
-            instructions.push(Instruction {
-                dst: reg(),
-                op: Op::CallValue {
-                    callee,
-                    args: vec![es_module],
-                },
-                loc: Loc::default(),
-            });
-        }
-        self.module.functions.push(Function {
-            name: ENTRY.into(),
+        let entry = |name: &str, instructions, result| Function {
+            name: name.into(),
             display: String::new(),
             file: String::new(),
             locals: 0,
@@ -3441,7 +3420,40 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 loc: Loc::default(),
             }],
             type_slots: vec![],
-        });
+        };
+        // Then the job queues, as Node runs them once the main module is done: the
+        // prelude's `runJobs`, when a module needed the prelude. The event loop's turns
+        // come after, from the host, through `TURN`.
+        if let Some(run_jobs) = self.prelude_globals.as_ref().and_then(|globals| globals.get("runJobs")) {
+            let mut jobs = Vec::new();
+            let (body, callee, es_module, done) = if separate_jobs.is_some() {
+                (&mut jobs, Reg(0), Reg(1), Reg(2))
+            } else {
+                (&mut instructions, reg(), reg(), reg())
+            };
+            body.push(Instruction {
+                dst: callee,
+                op: Op::GlobalGet(run_jobs.slot),
+                loc: Loc::default(),
+            });
+            body.push(Instruction {
+                dst: es_module,
+                op: Op::ConstBoolean(!self.entry_commonjs),
+                loc: Loc::default(),
+            });
+            body.push(Instruction {
+                dst: done,
+                op: Op::CallValue {
+                    callee,
+                    args: vec![es_module],
+                },
+                loc: Loc::default(),
+            });
+            if let Some(name) = separate_jobs {
+                self.module.functions.push(entry(name, jobs, done));
+            }
+        }
+        self.module.functions.push(entry(ENTRY, instructions, result));
         if async_entry {
             // The mark that the entry's result is a promise (see `vela_ir::ASYNC_ENTRY`).
             self.module.functions.push(Function {

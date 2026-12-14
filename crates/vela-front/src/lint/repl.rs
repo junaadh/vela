@@ -2,7 +2,13 @@
 //! prompt's bindings in scope. Only its new functions have to be lowered.
 use crate::*;
 
+mod declarations;
+pub mod diagnostics;
+pub use declarations::Declarations;
 pub mod editor;
+
+/// Run the submission's job queues after the editor inspects its completion.
+pub const JOBS: &str = "@replJobs";
 
 #[derive(Default)]
 pub struct Scope {
@@ -262,7 +268,12 @@ impl Scope {
         }
         source.wants_prelude = true;
         let location = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
-        let entry = compiler.add(None, source, location.parent().map(Path::to_owned))?;
+        let entry = compiler
+            .add(None, source, location.parent().map(Path::to_owned))
+            .map_err(|mut error| {
+                diagnostics::compile_hint(&mut error);
+                error
+            })?;
         compiler.units[entry].path = Some(location);
         let unit = &mut compiler.units[entry];
         for (name, span) in &unit.requests {
@@ -348,7 +359,7 @@ impl Scope {
         if !first && let Some(globals) = &mut compiler.prelude_globals {
             globals.remove(NODE_VERSION);
         }
-        Ok((scope, compiler.finish()))
+        Ok((scope, compiler.finish_with_jobs((!first).then_some(JOBS))))
     }
 }
 
@@ -444,7 +455,7 @@ impl ImportCompletions {
 
     /// Parse a placeholder in the gap so empty lists, comments and aliases
     /// use the same grammar as a submitted import. Only complete the source name.
-    pub fn named_imports(&mut self, left: &str, right: &str) -> Option<Vec<String>> {
+    pub fn named_imports(&mut self, left: &str, right: &str) -> Option<(String, Vec<String>)> {
         let module = parse(&format!("{left}__vela_completion{right}"))?;
         // parse() uses a fresh source map whose first byte is position 1.
         let cursor = left.len() + 1;
@@ -489,13 +500,14 @@ impl ImportCompletions {
                 names.dedup();
                 names
             });
-            return Some(
+            return Some((
+                specifier.to_owned(),
                 names
                     .iter()
                     .filter(|name| !used.contains(name.as_str()))
                     .cloned()
                     .collect(),
-            );
+            ));
         }
         None
     }
@@ -599,6 +611,20 @@ pub fn complete_input(text: &str) -> bool {
 }
 
 fn parse(text: &str) -> Option<ast::Module> {
+    parse_with_comments(text, None)
+}
+
+fn parse_with_comments(
+    text: &str,
+    comments: Option<&dyn swc_common::comments::Comments>,
+) -> Option<ast::Module> {
+    parse_result(text, comments).ok()
+}
+
+fn parse_result(
+    text: &str,
+    comments: Option<&dyn swc_common::comments::Comments>,
+) -> std::result::Result<ast::Module, swc_ecma_parser::error::Error> {
     let map = SourceMap::default();
     let file = map.new_source_file(FileName::Anon.into(), text.to_owned());
     let mut errors = Vec::new();
@@ -609,11 +635,15 @@ fn parse(text: &str) -> Option<ast::Module> {
             ..Default::default()
         }),
         ast::EsVersion::latest(),
-        None,
+        comments,
         &mut errors,
-    )
-    .ok()?;
-    errors.is_empty().then_some(module)
+    );
+    // An earlier recoverable error is often more precise than the final
+    // failure at a closing delimiter.
+    match errors.into_iter().next() {
+        Some(error) => Err(error),
+        None => module,
+    }
 }
 
 // TypeScript erases imports used only at later prompts. Restore the

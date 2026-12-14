@@ -111,7 +111,7 @@ export interface NodeStream extends EventEmitter {
   aborted?: boolean;
   req?: NodeStream | null;
   socket?: unknown;
-  setHeader?: unknown;
+  setHeader?(...args: never[]): unknown;
   abort?(): void;
   upgradeOrConnect?: unknown;
   _closed?: boolean;

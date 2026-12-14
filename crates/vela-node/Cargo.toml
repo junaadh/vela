@@ -17,3 +17,4 @@ rustix = { version = "1", features = ["process", "fs"] }
 # The WHATWG URL parser and UTS 46 under `URL` (Node uses ada for both).
 url = "2.5"
 idna = "1.1"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }

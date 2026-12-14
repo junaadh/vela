@@ -1,3 +1,5 @@
+use super::pairs::Pairs;
+use super::search::{Search, search};
 use super::syntax::{KEYWORDS, ident, paint, scan};
 use std::io::{self, Read, Write};
 use std::process::{Command, Stdio};
@@ -6,6 +8,8 @@ use vela_front::lint::repl::ImportCompletions;
 
 pub enum Input {
     Line(String),
+    Finish(String),
+    Cancel,
     Exit,
 }
 
@@ -25,12 +29,19 @@ impl Editor {
         let file = match std::env::var_os("VELA_REPL_HISTORY") {
             Some(path) if path.is_empty() => None,
             Some(path) => Some(path.into()),
-            None => std::env::var_os("HOME").map(|home| std::path::Path::new(&home).join(".vela_repl_history")),
+            None => {
+                std::env::var_os("HOME").map(|home| std::path::Path::new(&home).join(".vela_repl_history"))
+            }
         };
         let mut history: Vec<String> = file
             .as_ref()
             .and_then(|file| std::fs::read_to_string(file).ok())
-            .map(|text| text.lines().filter(|line| !line.is_empty()).map(String::from).collect())
+            .map(|text| {
+                text.lines()
+                    .filter(|line| !line.is_empty())
+                    .map(String::from)
+                    .collect()
+            })
             .unwrap_or_default();
         let excess = history.len().saturating_sub(HISTORY_SIZE);
         history.drain(..excess);
@@ -55,9 +66,19 @@ impl Editor {
 }
 
 /// Restore the user's exact terminal settings before executing any JS.
-struct Terminal(String);
+pub(super) struct Terminal(String);
 
-fn stty(args: &[&str]) -> io::Result<String> {
+impl Terminal {
+    pub(super) fn enter() -> io::Result<Self> {
+        let guard = Self(stty(&["-g"])?);
+        stty(&[
+            "-echo", "-icanon", "-isig", "-iexten", "-ixon", "min", "1", "time", "0",
+        ])?;
+        Ok(guard)
+    }
+}
+
+pub(super) fn stty(args: &[&str]) -> io::Result<String> {
     let output = Command::new("stty").args(args).stdin(Stdio::inherit()).output()?;
     if !output.status.success() {
         return Err(io::Error::other(String::from_utf8_lossy(&output.stderr)));
@@ -75,6 +96,7 @@ pub(super) struct Suggestions {
     pub(super) start: usize,
     pub(super) names: Vec<String>,
     pub(super) popup: bool,
+    pub(super) owner: Option<String>,
 }
 
 fn suggestions(
@@ -85,6 +107,27 @@ fn suggestions(
     after: &str,
 ) -> Suggestions {
     use super::syntax::{Context, context};
+    let mut before = before;
+    let mut offset = 0;
+    if source.is_empty()
+        && let Some((command, arg)) = before.split_once(char::is_whitespace)
+    {
+        match command {
+            ".time" | ".inspect" => {
+                offset = before.len() - arg.len();
+                before = arg;
+            }
+            ".load" | ".save" => {
+                let arg = arg.trim_start();
+                let quote = arg.chars().next().filter(|c| matches!(c, '\'' | '"'));
+                let prefix = &arg[usize::from(quote.is_some())..];
+                if prefix.starts_with("./") || prefix.starts_with("../") {
+                    return super::imports::complete(imports, before, quote.unwrap_or('"'), prefix, false);
+                }
+            }
+            _ => {}
+        }
+    }
     let full;
     let input = if source.is_empty() {
         before
@@ -92,64 +135,79 @@ fn suggestions(
         full = format!("{source}{before}");
         &full
     };
-    match context(input) {
+    let context_here = context(input);
+    match context_here {
         Context::Specifier {
             quote,
             prefix,
             require,
         } if prefix.len() <= before.len() => {
-            return super::imports::complete(imports, before, quote, prefix, require);
+            let mut result = super::imports::complete(imports, before, quote, prefix, require);
+            result.start += offset;
+            return result;
         }
         Context::Literal | Context::Specifier { .. } => {
             return Suggestions {
-                start: before.len(),
+                start: offset + before.len(),
                 names: vec![],
                 popup: false,
+                owner: None,
             };
         }
-        Context::Code => {}
+        Context::Code | Context::Type => {}
     }
     if after.is_empty() && input.trim() == "import" && before.ends_with(char::is_whitespace) {
         return Suggestions {
-            start: before.len(),
+            start: offset + before.len(),
             names: imports
                 .installed()
                 .iter()
                 .map(|name| format!("\"{name}\""))
                 .collect(),
             popup: true,
+            owner: None,
         };
     }
     let prefix = before.rsplit(|c| !ident(c)).next().unwrap();
-    let start = before.len() - prefix.len();
+    let start = offset + before.len() - prefix.len();
     let left = &input[..input.len() - prefix.len()];
     let member = left.strip_suffix('.');
     if member.is_none()
         && !after.starts_with(ident)
         && after.contains('}')
         && input.contains("import")
-        && let Some(mut names) = imports.named_imports(left, after)
+        && let Some((module, mut names)) = imports.named_imports(left, after)
     {
-        names.retain(|name| {
-            name.starts_with(prefix)
-                && name.chars().all(ident)
-                && !name.starts_with(|c: char| c.is_ascii_digit())
-        });
+        super::matching::rank(&mut names, prefix);
         return Suggestions {
             start,
             names,
             popup: true,
+            owner: Some(if module.starts_with("node:") {
+                module
+            } else {
+                format!("node:{module}")
+            }),
         };
     }
+    let type_position = if prefix.is_empty() {
+        matches!(context_here, Context::Type)
+    } else {
+        member.is_none() && matches!(context(left), Context::Type)
+    };
+    let mut owner = Some(String::new());
     let mut names = if let Some(object) = member {
         if object.trim().is_empty() {
-            ["help", "clear", "exit"].into_iter().map(String::from).collect()
+            super::COMMANDS.iter().map(|(name, _)| name.to_string()).collect()
         } else {
             let receiver = if object.ends_with('?') { left } else { object };
             super::syntax::receiver(receiver).map_or_else(Vec::new, |path| {
+                owner = Some(path.join("."));
                 session.names(&path.iter().map(String::as_str).collect::<Vec<_>>())
             })
         }
+    } else if type_position {
+        super::matching::types(session)
     } else if prefix.is_empty() {
         vec![]
     } else {
@@ -157,17 +215,20 @@ fn suggestions(
         names.extend(KEYWORDS.split_whitespace().map(String::from));
         names
     };
-    names.retain(|s| {
-        s.starts_with(prefix)
-            && !s.is_empty()
-            && !s.starts_with(|c: char| c.is_ascii_digit())
-            && s.chars().all(ident)
+    super::matching::rank(&mut names, prefix);
+    let popup = names.first().is_some_and(|name| {
+        name != prefix
+            && (type_position
+                || member.is_some_and(|obj| !obj.trim().is_empty())
+                || !name.starts_with(prefix)
+                || session.documentation("", name).is_some())
     });
-    names.sort();
-    names.dedup();
-    let popup =
-        member.is_some_and(|obj| !obj.trim().is_empty()) && names.first().is_some_and(|name| name != prefix);
-    Suggestions { start, names, popup }
+    Suggestions {
+        start,
+        names,
+        popup,
+        owner,
+    }
 }
 
 // Reserve a few rows below the input. Rotating the selection brings even
@@ -214,7 +275,7 @@ impl CallHint {
     }
 }
 
-fn read_char(input: &mut impl Read) -> io::Result<char> {
+pub(super) fn read_char(input: &mut impl Read) -> io::Result<char> {
     let mut bytes = [0; 4];
     input.read_exact(&mut bytes[..1])?;
     let n = bytes[0].leading_ones().clamp(1, 4) as usize;
@@ -227,48 +288,81 @@ fn read_char(input: &mut impl Read) -> io::Result<char> {
 }
 
 impl Editor {
-    pub fn line(&mut self, session: &Session, source: &mut String, color: bool) -> io::Result<Input> {
-        let _terminal = Terminal(stty(&["-g"])?);
+    pub fn line(
+        &mut self,
+        session: &Session,
+        input: &super::input::Reader,
+        source: &mut String,
+        color: bool,
+        editing: bool,
+    ) -> Result<Input, vela::Error> {
         let size = stty(&["size"])?;
         let mut dimensions = size.split_whitespace().filter_map(|n| n.parse::<usize>().ok());
         let height = dimensions.next().filter(|&n| n > 0).unwrap_or(24);
         let width = dimensions.next().filter(|&n| n > 8).unwrap_or(80);
         let max_rows = height.saturating_sub(1).clamp(1, 5);
-        stty(&[
-            "-echo", "-icanon", "-isig", "-iexten", "-ixon", "min", "1", "time", "0",
-        ])?;
-        let mut input = io::stdin().lock();
         let mut out = io::stdout().lock();
         let mut interrupted = false;
         // A continuation line starts indented to its open brackets.
-        let mut line = INDENT.repeat(if source.is_empty() { 0 } else { super::syntax::depth(source) });
+        let mut line = INDENT.repeat(if source.is_empty() {
+            0
+        } else {
+            super::syntax::depth(source)
+        });
         let mut cursor = line.len();
         let mut history = self.history.len();
-        let mut draft = String::new();
+        let mut pairs = Pairs::default();
+        let mut draft = (String::new(), Pairs::default(), 0);
         let mut menu = false;
         let mut selected = 0;
         let mut previous_rows = 1;
         let mut call = CallHint::default();
         let mut imports = ImportCompletions::new(std::env::current_dir()?);
         loop {
-            let prompt = if source.is_empty() { "> " } else { "… " };
+            let prompt = if !editing && source.is_empty() {
+                "> "
+            } else {
+                "… "
+            };
             let before = &line[..cursor];
-            let Suggestions { start, names, popup } =
-                suggestions(&mut imports, session, source, before, &line[cursor..]);
+            let Suggestions {
+                start,
+                names,
+                popup,
+                owner,
+            } = suggestions(&mut imports, session, source, before, &line[cursor..]);
+            let popup = popup || (menu && names.len() > 1);
             let prefix = &before[start..];
             if selected >= names.len() {
                 selected = 0;
             }
-            let completion = names.get(selected).map_or("", |s| &s[prefix.len()..]);
+            let candidate = names.get(selected);
+            let completion = candidate
+                .and_then(|name| name.strip_prefix(prefix))
+                .unwrap_or_default();
+            let doc = if popup {
+                owner
+                    .as_deref()
+                    .zip(candidate)
+                    .and_then(|(owner, name)| session.documentation(owner, name))
+            } else {
+                None
+            };
             let ghost = if color && cursor == line.len() && (!prefix.is_empty() || popup) {
                 completion
             } else {
                 ""
             };
+            let issue = if popup {
+                None
+            } else {
+                super::syntax::diagnostic(source, &line, cursor)
+            };
+            let is_error = issue.is_some();
             let hint = if popup {
                 String::new()
-            } else if menu {
-                names.join("  ")
+            } else if let Some(message) = issue {
+                message
             } else if let Some(signature) = call.get(session, source, before) {
                 signature
             } else if source.is_empty() && !line.is_empty() {
@@ -291,7 +385,18 @@ impl Editor {
                 .collect();
             let column = 3 + before.chars().count() - left;
             let rows = if popup && !names.is_empty() {
-                menu_rows(&names, selected, width - 3, max_rows)
+                let mut rows = menu_rows(
+                    &names,
+                    selected,
+                    width - 3,
+                    max_rows.saturating_sub(usize::from(doc.is_some())).max(1),
+                );
+                if let Some(doc) = &doc
+                    && rows.len() < max_rows
+                {
+                    rows.push(doc.chars().filter(|c| !c.is_control()).take(width - 3).collect());
+                }
+                rows
             } else {
                 vec![hint]
             };
@@ -306,13 +411,60 @@ impl Editor {
             for i in 0..drawn {
                 write!(out, "\n\x1b[2K")?;
                 if let Some(row) = rows.get(i) {
-                    write!(out, "  {}", paint(row, if popup { "36" } else { "90" }, color))?;
+                    write!(
+                        out,
+                        "  {}",
+                        paint(
+                            row,
+                            if is_error {
+                                "31"
+                            } else if popup && !(doc.is_some() && i > 0 && i + 1 == rows.len()) {
+                                "36"
+                            } else {
+                                "90"
+                            },
+                            color
+                        )
+                    )?;
                 }
             }
             write!(out, "\x1b[{drawn}A\r\x1b[{column}G")?;
             previous_rows = rows.len();
             out.flush()?;
-            let key = read_char(&mut input)?;
+            let Some(sequence) = input.next(session, previous_rows)? else {
+                continue;
+            };
+            let mut key = sequence.chars().next().unwrap();
+            let mut run_match = None;
+            if key == '\x12' {
+                for _ in 0..previous_rows {
+                    write!(out, "\x1b[B\x1b[2K")?;
+                }
+                write!(out, "\x1b[{previous_rows}A")?;
+                previous_rows = 1;
+                selected = 0;
+                menu = false;
+                interrupted = false;
+                let action = search(&self.history, || input.next(session, 1), &mut out, width, color)?;
+                match action {
+                    Search::Cancel => continue,
+                    Search::Exit => key = '\x04',
+                    Search::Edit(i) | Search::Run(i) => {
+                        if history == self.history.len() {
+                            draft = (line.clone(), pairs.clone(), cursor);
+                        }
+                        history = i;
+                        if matches!(action, Search::Edit(_)) {
+                            line = self.history[i].clone();
+                            cursor = line.len();
+                            pairs = Pairs::default();
+                            continue;
+                        }
+                        run_match = Some(i);
+                        key = '\r';
+                    }
+                }
+            }
             menu = false;
             let shown = selected;
             if key != '\t' {
@@ -322,6 +474,11 @@ impl Editor {
             interrupted = key == '\x03';
             match key {
                 '\n' | '\r' | '\x03' | '\x04' => {
+                    if let Some(i) = run_match {
+                        line = self.history[i].clone();
+                    } else if matches!(key, '\n' | '\r') {
+                        pairs.continue_line(&mut line, cursor);
+                    }
                     for _ in 0..previous_rows {
                         write!(out, "\x1b[B\x1b[2K")?;
                     }
@@ -333,18 +490,28 @@ impl Editor {
                     previous_rows = 1;
                     if key == '\x03' {
                         writeln!(out, "^C")?;
+                        if editing {
+                            return Ok(Input::Cancel);
+                        }
                         if second_interrupt {
                             return Ok(Input::Exit);
                         }
                         writeln!(out, "Press ^C again or ^D to exit.")?;
                         source.clear();
                         line.clear();
+                        pairs = Pairs::default();
                         cursor = 0;
                         history = self.history.len();
-                        draft.clear();
+                        draft = Default::default();
                         continue;
                     }
                     writeln!(out)?;
+                    if key == '\x04' && editing {
+                        if !line.trim().is_empty() {
+                            self.remember(&line);
+                        }
+                        return Ok(Input::Finish(line));
+                    }
                     if key == '\x04' {
                         return Ok(Input::Exit);
                     }
@@ -353,7 +520,15 @@ impl Editor {
                 }
                 '\t' => {
                     if let Some(first) = names.first() {
-                        let common = names.iter().skip(1).fold(first.as_str(), |common, candidate| {
+                        if !names[selected].starts_with(prefix) {
+                            let choice = &names[selected];
+                            pairs.replace(&mut line, start..cursor, choice);
+                            cursor = start + choice.len();
+                            selected = 0;
+                            continue;
+                        }
+                        let matching = names.iter().take_while(|name| name.starts_with(prefix));
+                        let common = matching.skip(1).fold(first.as_str(), |common, candidate| {
                             let len = common
                                 .chars()
                                 .zip(candidate.chars())
@@ -363,12 +538,13 @@ impl Editor {
                             &common[..len]
                         });
                         if popup && names.len() > 1 && common == prefix {
+                            menu = true;
                             selected = (selected + 1) % names.len();
                             continue;
                         }
                         selected = 0;
                         menu = names.len() > 1;
-                        line.replace_range(start..cursor, common);
+                        pairs.replace(&mut line, start..cursor, common);
                         cursor = start + common.len();
                     }
                 }
@@ -376,29 +552,20 @@ impl Editor {
                 '\x05' => cursor = line.len(),
                 '\x0c' => write!(out, "\x1b[2J\x1b[H")?,
                 '\x15' => {
-                    line.drain(..cursor);
+                    pairs.clear_before(&mut line, cursor);
                     cursor = 0;
                 }
                 '\x08' | '\x7f' if cursor > 0 => {
-                    let prev = before.char_indices().next_back().unwrap().0;
-                    line.drain(prev..cursor);
-                    cursor = prev;
+                    cursor = pairs.backspace(&mut line, cursor);
                 }
                 '\x1b' => {
-                    if read_char(&mut input)? != '[' {
+                    let Some(sequence) = sequence.strip_prefix("\x1b[") else {
                         continue;
-                    }
-                    let mut sequence = String::new();
-                    loop {
-                        let ch = read_char(&mut input)?;
-                        sequence.push(ch);
-                        if ('@'..='~').contains(&ch) || sequence.len() > 16 {
-                            break;
-                        }
-                    }
-                    match sequence.as_str() {
+                    };
+                    match sequence {
                         // With the menu open, the arrows move through it.
                         "A" | "B" if popup && names.len() > 1 => {
+                            menu = true;
                             selected = if sequence == "A" {
                                 (shown + names.len() - 1) % names.len()
                             } else {
@@ -407,43 +574,49 @@ impl Editor {
                         }
                         "A" | "B" => {
                             if history == self.history.len() {
-                                draft = line.clone();
+                                draft = (line.clone(), pairs.clone(), cursor);
                             }
                             history = if sequence == "A" {
                                 history.saturating_sub(1)
                             } else {
                                 (history + 1).min(self.history.len())
                             };
-                            line = self.history.get(history).unwrap_or(&draft).clone();
-                            cursor = line.len();
+                            (line, pairs, cursor) = match self.history.get(history) {
+                                Some(entry) => (entry.clone(), Pairs::default(), entry.len()),
+                                None => draft.clone(),
+                            };
                         }
-                        "D" => cursor = before.char_indices().next_back().map_or(0, |(i, _)| i),
-                        "C" if popup && !completion.is_empty() => {
-                            line.insert_str(cursor, completion);
-                            cursor += completion.len();
+                        "D" => cursor = line[..cursor].char_indices().next_back().map_or(0, |(i, _)| i),
+                        "C" if popup && candidate.is_some_and(|name| name != prefix) => {
+                            let choice = &names[shown];
+                            pairs.replace(&mut line, start..cursor, choice);
+                            cursor = start + choice.len();
                         }
                         "C" if cursor == line.len() => {
-                            line.push_str(ghost);
+                            pairs.replace(&mut line, cursor..cursor, ghost);
                             cursor = line.len();
                         }
                         "C" => cursor += line[cursor..].chars().next().unwrap().len_utf8(),
                         "H" => cursor = 0,
                         "F" => cursor = line.len(),
                         "3~" if cursor < line.len() => {
-                            line.remove(cursor);
+                            let end = cursor + line[cursor..].chars().next().unwrap().len_utf8();
+                            pairs.replace(&mut line, cursor..end, "");
                         }
                         _ => {}
                     }
                 }
                 c if !c.is_control() => {
                     // A closing bracket typed into the indentation goes back a level.
-                    if matches!(c, ')' | ']' | '}') && !line[..cursor].is_empty() && line[..cursor].trim().is_empty() {
+                    if matches!(c, ')' | ']' | '}')
+                        && !line[..cursor].is_empty()
+                        && line[..cursor].trim().is_empty()
+                    {
                         let back = cursor.min(INDENT.len());
-                        line.drain(cursor - back..cursor);
+                        pairs.replace(&mut line, cursor - back..cursor, "");
                         cursor -= back;
                     }
-                    line.insert(cursor, c);
-                    cursor += c.len_utf8();
+                    cursor = pairs.insert(source, &mut line, cursor, c);
                 }
                 _ => {}
             }
@@ -607,6 +780,124 @@ mod tests {
             list.names,
             ["Circle", "answer", "count", "counterNs", "increment", "secret"]
         );
+    }
+
+    #[test]
+    fn type_positions_offer_session_and_utility_types() {
+        let mut session = Session::new().unwrap();
+        for decl in [
+            "interface Person { name: string }",
+            "type UserId = number",
+            "class Vehicle {}",
+            "enum Direction {Left, Right}",
+        ] {
+            session.eval(decl).unwrap();
+        }
+        for input in [
+            "const x: ",
+            "let y:",
+            "user as ",
+            "obj satisfies ",
+            "interface I extends ",
+            "Foo<",
+            "type List = Array<",
+            "function f(x: ",
+            "type X = ",
+        ] {
+            let result = complete(&session, "", input);
+            assert!(result.popup, "{input}");
+            for expected in [
+                "number",
+                "Person",
+                "UserId",
+                "Vehicle",
+                "Direction",
+                "Partial",
+                "Record",
+            ] {
+                assert!(
+                    result.names.iter().any(|n| n == expected),
+                    "{input} missing {expected}"
+                );
+            }
+        }
+        assert_eq!(complete(&session, "", "const user: Pers").names[0], "Person");
+        for expr in [
+            "const obj = { name: ",
+            "a ? b : ",
+            "import { foo as ",
+            "x < ",
+            "// as ",
+        ] {
+            assert!(
+                !complete(&session, "", expr).names.contains(&"Person".into()),
+                "{expr}"
+            );
+        }
+        assert!(
+            !complete(&Session::new().unwrap(), "", "x as Pers")
+                .names
+                .contains(&"Person".into())
+        );
+    }
+
+    #[test]
+    fn ranks_identifiers_and_preserves_session_docs() {
+        let mut names = ["refresh", "readFile", "rfCode", "removeFile", "RF", "reference"]
+            .map(String::from)
+            .to_vec();
+        super::super::matching::rank(&mut names, "rf");
+        assert_eq!(names, ["rfCode", "RF", "readFile", "removeFile"]);
+        let mut session = Session::new().unwrap();
+        session
+            .eval("/** Read a local file. */ function readFile(path: string) { return path }")
+            .unwrap();
+        session
+            .eval("/** An identifier. */ type CustomerId = string")
+            .unwrap();
+        session.eval("/** A documented constant. */").unwrap();
+        session.eval("const documented = 42").unwrap();
+        assert_eq!(
+            session.documentation("", "documented").as_deref(),
+            Some("A documented constant.")
+        );
+        let list = complete(&session, "", "rdfl");
+        assert!(list.popup);
+        assert_eq!(list.names[0], "readFile");
+        assert_eq!(
+            session.documentation("", "readFile").as_deref(),
+            Some("Read a local file.")
+        );
+        assert_eq!(
+            session.documentation("", "CustomerId").as_deref(),
+            Some("An identifier.")
+        );
+        session.eval("function readFile() { return 0 }").unwrap();
+        assert!(session.documentation("", "readFile").is_none());
+    }
+
+    #[test]
+    #[cfg(feature = "node")]
+    fn node_jsdoc_follows_the_selected_import_and_its_alias() {
+        let mut session = Session::new().unwrap();
+        let list = complete_at(&session, "", "import { rdfl", " } from 'node:fs'");
+        assert_eq!(list.names[0], "readFile");
+        let expected = Some("Asynchronously reads the entire contents of a file.");
+        assert_eq!(
+            session
+                .documentation(list.owner.as_deref().unwrap(), &list.names[0])
+                .as_deref(),
+            expected
+        );
+        session.eval("import * as fs from 'node:fs'").unwrap();
+        session
+            .eval("import {readFile as fetchFile} from 'node:fs'")
+            .unwrap();
+        let list = complete(&session, "", "fs.rdfl");
+        assert_eq!(list.start, 3);
+        assert_eq!(list.names[0], "readFile");
+        assert_eq!(session.documentation("fs", "readFile").as_deref(), expected);
+        assert_eq!(session.documentation("", "fetchFile").as_deref(), expected);
     }
 
     #[test]

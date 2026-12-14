@@ -140,7 +140,7 @@ defineValue('pid', pid());
 defineValue('ppid', ppid());
 defineValue('title', 'vela');
 defineValue('version', 'v26.12.1');
-defineValue('versions', ObjectFreeze({ __proto__: null, node: '26.12.1', vela: velaVersion() }));
+defineValue('versions', ObjectFreeze({ __proto__: null, node: '26.12.1', vela: velaVersion(), zlib: '1.3.1', openssl: '3.0.0' }));
 defineValue('release', ObjectFreeze({ __proto__: null, name: 'node' }));
 defineValue('features', ObjectFreeze({ __proto__: null, inspector: false, ipv6: true, tls: false, typescript: 'strip' }));
 defineValue('config', ObjectFreeze({ __proto__: null, target_defaults: ObjectFreeze({ __proto__: null }), variables: ObjectFreeze({ __proto__: null }) }));
@@ -293,6 +293,23 @@ initializeGlobalConsole(globalConsole);
 defineLazyProperties(globalThis, () => require('node:internal/per_context/domexception'), ['DOMException'], false);
 defineLazyProperties(globalThis, () => require('node:internal/abort_controller'), ['AbortController', 'AbortSignal'], false);
 defineLazyProperties(globalThis, () => require('node:internal/event_target'), ['Event', 'EventTarget', 'CustomEvent'], false);
+defineLazyProperties(globalThis, () => require('node:internal/encoding') as object, ['TextEncoder', 'TextDecoder'], false);
+defineLazyProperties(globalThis, () => require('node:crypto') as object, ['crypto'], false);
+defineLazyProperties(
+  globalThis,
+  () => require('node:perf_hooks') as object,
+  [
+    'performance',
+    'Performance',
+    'PerformanceEntry',
+    'PerformanceMark',
+    'PerformanceMeasure',
+    'PerformanceObserver',
+    'PerformanceObserverEntryList',
+    'PerformanceResourceTiming',
+  ],
+  false,
+);
 
 // Node's bootstrap/node.js `setupBuffer`: `Buffer` as an accessor, "so that we have a
 // deprecation path for these in ES Modules"; then exposed-window-or-worker.js's `atob`

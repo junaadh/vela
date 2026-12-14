@@ -147,6 +147,11 @@ interface VelaInternalBindings {
     setRejectionHook(emit: (reason: unknown, promise: unknown) => boolean): void;
     /** How a timer reports a delay outside 1 to 2^31 - 1 (Node's Timeout*Warning). */
     setTimerWarning(emit: (message: string, type: string) => void): void;
+    /** Optional async_hooks context capture/restore for timers and immediates. */
+    setAsyncContextHooks(
+      capture: (() => unknown) | undefined,
+      run: ((ctx: unknown, fn: () => void) => void) | undefined,
+    ): void;
   };
 }
 declare function internalBinding<T extends keyof VelaInternalBindings>(binding: T): VelaInternalBindings[T];
@@ -592,23 +597,141 @@ declare module 'vela:node/trace_events' {
 // part of each they use, as Node's code has it. An ambient module hides a real one from the
 // checker, so delete each of these when its lib/ file comes.
 
+declare function queueMicrotask(callback: () => void): void;
+
+declare module 'vela:node/net' {
+  export function isIP(input: string): number;
+  export function listenTcp(host: string, port: number): [number, number, string, string, number];
+  export function listenUnix(path: string): [number, number];
+  export function accept(id: number): Promise<[number, number, string, string, number, string, string, number]>;
+  export function closeListener(id: number): void;
+  export function connectTcp(host: string, port: number): Promise<[number, number, string, string, number, string, string, number]>;
+  export function connectUnix(path: string): Promise<[number, number, string, string, number, string, string, number]>;
+  export function readSocket(id: number): Promise<[number, number[]]>;
+  export function writeSocket(id: number, data: number[]): Promise<number>;
+  export function shutdownSocket(id: number): Promise<number>;
+  export function closeSocket(id: number): void;
+  export function setNoDelay(id: number, enable: boolean): number;
+}
+
+declare module 'vela:node/child_process' {
+  export function spawnSync(
+    file: string,
+    args: string[],
+    cwd: string,
+    envPairs: string[],
+    stdioModes: string[],
+    input: number[],
+    flags: number[],
+  ): [number, number, number, number[], number[], number];
+
+  export function spawn(
+    file: string,
+    args: string[],
+    cwd: string,
+    envPairs: string[],
+    hasEnv: boolean,
+    stdioModes: string[],
+  ): [number, number, number];
+
+  export function writeStdin(id: number, data: number[]): Promise<number>;
+  export function endStdin(id: number): void;
+  export function readStdout(id: number): Promise<[number, number[]]>;
+  export function readStderr(id: number): Promise<[number, number[]]>;
+  export function waitChild(id: number): Promise<[number, number]>;
+  export function killChild(id: number, sig: number): number;
+}
+
+declare module 'vela:node/dgram' {
+  export function bind(
+    family: number,
+    host: string,
+    port: number,
+  ): [number, number, string, string, number];
+  export function recv(id: number): Promise<[number, number[], string, string, number]>;
+  export function send(
+    id: number,
+    data: number[],
+    host: string,
+    port: number,
+  ): Promise<[number, number]>;
+  export function connect(
+    id: number,
+    host: string,
+    port: number,
+  ): [number, string, string, number];
+  export function disconnect(id: number): number;
+  export function close(id: number): void;
+  export function setBroadcast(id: number, flag: boolean): number;
+  export function setTTL(id: number, ttl: number): number;
+  export function setMulticastTTL(id: number, ttl: number): number;
+  export function setMulticastLoopback(id: number, flag: boolean): number;
+  export function addMembership(id: number, multicast: string, iface: string): number;
+  export function dropMembership(id: number, multicast: string, iface: string): number;
+}
+
+declare module 'vela:node/dns' {
+  export function lookup(
+    hostname: string,
+    family: number,
+  ): Promise<[number, string[], number[]]>;
+  export function lookupService(
+    address: string,
+    port: number,
+  ): Promise<[number, string, string]>;
+}
+
+declare module 'vela:node/zlib' {
+  export function process(
+    mode: number,
+    data: number[],
+    level: number,
+  ): [number, string, number[]];
+  export function processAsync(
+    mode: number,
+    data: number[],
+    level: number,
+  ): Promise<[number, string, number[]]>;
+  export function crc32(data: number[], initial: number): number;
+}
+
+declare module 'vela:node/crypto' {
+  export function getHashes(): string[];
+  export function hash(alg: string, data: number[]): [boolean, string, number[]];
+  export function hmac(alg: string, key: number[], data: number[]): [boolean, string, number[]];
+  export function randomBytes(size: number): [boolean, string, number[]];
+  export function timingSafeEqual(a: number[], b: number[]): boolean;
+  export function pbkdf2Sync(
+    password: number[],
+    salt: number[],
+    iterations: number,
+    keylen: number,
+    digest: string,
+  ): [boolean, string, number[]];
+  export function pbkdf2Async(
+    password: number[],
+    salt: number[],
+    iterations: number,
+    keylen: number,
+    digest: string,
+  ): Promise<[boolean, string, number[]]>;
+  export function hkdfSync(
+    digest: string,
+    ikm: number[],
+    salt: number[],
+    info: number[],
+    keylen: number,
+  ): [boolean, string, number[]];
+  export function hkdfAsync(
+    digest: string,
+    ikm: number[],
+    salt: number[],
+    info: number[],
+    keylen: number,
+  ): Promise<[boolean, string, number[]]>;
+}
+
 declare module 'node:internal/process/task_queues' {
   /** Node's `queueMicrotask`, which runs the callback in the async context it was queued in. */
   export function queueMicrotask(callback: () => void): void;
-}
-
-declare module 'node:async_hooks' {
-  export interface AsyncResourceOptions {
-    triggerAsyncId?: number;
-    requireManualDestroy?: boolean;
-  }
-
-  export class AsyncResource {
-    constructor(type: string, options?: number | AsyncResourceOptions);
-    runInAsyncScope<This, Args extends unknown[], Result>(
-      fn: (this: This, ...args: Args) => Result, thisArg?: This, ...args: Args): Result;
-    emitDestroy(): this;
-    asyncId(): number;
-    triggerAsyncId(): number;
-  }
 }

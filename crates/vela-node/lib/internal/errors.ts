@@ -939,11 +939,38 @@ class ExceptionWithHostPort extends Error {
   }
 }
 
+function inspectWithNoCustomRetry(obj: unknown, options?: Record<string, unknown>): string {
+  const utilInspect = lazyInternalUtilInspect();
+  try {
+    return utilInspect.inspect(obj, options);
+  } catch {
+    return utilInspect.inspect(obj, { ...options, customInspect: false });
+  }
+}
+
+const exitCodes = {
+  __proto__: null,
+  kNoFailure: 0,
+  kGenericUserError: 1,
+  kInternalJSParseFailure: 3,
+  kInternalJSEvaluationFailure: 4,
+  kFatalError: 5,
+  kInvalidFatalExceptionMonkeyPatching: 6,
+  kExceptionInFatalExceptionHandler: 7,
+  kInvalidCommandLineArgument: 9,
+  kBootstrapFailure: 10,
+  kInvalidCommandLineArgument2: 12,
+  kUnsettledTopLevelAwait: 13,
+  kStartupSnapshotFailure: 14,
+} as const;
+
 export {
   AbortError,
   ErrnoException,
   UVException,
   ExceptionWithHostPort,
+  exitCodes,
+  inspectWithNoCustomRetry,
   isStackOverflowError,
   uvErrmapGet,
   uvGetErrorMap,
@@ -983,6 +1010,9 @@ export {
 
 E('ERR_AMBIGUOUS_ARGUMENT', 'The "%s" argument is ambiguous. %s', TypeError);
 E('ERR_ARG_NOT_ITERABLE', '%s must be iterable', TypeError);
+E('ERR_ASYNC_CALLBACK', '%s must be a function', TypeError);
+E('ERR_ASYNC_TYPE', 'Invalid name for async "type": %s', TypeError);
+E('ERR_INVALID_ASYNC_ID', 'Invalid %s value: %s', RangeError);
 E('ERR_BUFFER_OUT_OF_BOUNDS',
   // Using a default argument here is important so the argument is not counted
   // towards `Function#length`.
@@ -993,7 +1023,18 @@ E('ERR_BUFFER_OUT_OF_BOUNDS',
     return 'Attempt to access memory outside buffer bounds';
   }, RangeError);
 E('ERR_CONSTRUCT_CALL_REQUIRED', 'Class constructor %s cannot be invoked without `new`', TypeError);
+E('ERR_CHILD_PROCESS_IPC_REQUIRED', "Forked processes must have an IPC channel, missing value 'ipc' in %s", Error);
+E('ERR_CHILD_PROCESS_STDIO_MAXBUFFER', '%s maxBuffer length exceeded', RangeError);
 E('ERR_DIR_CLOSED', 'Directory handle was closed', Error);
+interface EncodingInvalidError extends TypeError {
+  errno?: number;
+}
+E('ERR_ENCODING_INVALID_ENCODED_DATA', function(this: EncodingInvalidError, encoding: string, ret?: number) {
+  this.errno = ret;
+  return `The encoded data was not valid for encoding ${encoding}`;
+}, TypeError);
+E('ERR_ENCODING_NOT_SUPPORTED', 'The "%s" encoding is not supported', RangeError);
+E('ERR_NO_ICU', '%s is not supported on Node.js compiled without ICU', TypeError);
 E('ERR_DIR_CONCURRENT_OPERATION',
   'Cannot do synchronous work on directory handle with concurrent ' +
   'asynchronous operations', Error);
@@ -1019,6 +1060,17 @@ E('ERR_FS_CP_SYMLINK_TO_SUBDIRECTORY',
 E('ERR_FS_CP_UNKNOWN', 'Cannot copy an unknown file type', SystemError);
 E('ERR_FS_EISDIR', 'Path is a directory', SystemError, HideStackFramesError);
 E('ERR_FS_FILE_TOO_LARGE', 'File size (%s) is greater than 2 GiB', RangeError);
+E('ERR_HTTP_BODY_NOT_ALLOWED', 'Adding content for this request method or response status is not allowed.', Error);
+E('ERR_HTTP_CONTENT_LENGTH_MISMATCH', "Response body's content-length of %s byte(s) does not match the content-length of %s byte(s) set in header", Error);
+E('ERR_HTTP_HEADERS_SENT', 'Cannot %s headers after they are sent to the client', Error);
+E('ERR_HTTP_INVALID_HEADER_VALUE', 'Invalid value "%s" for header "%s"', TypeError);
+E('ERR_HTTP_INVALID_STATUS_CODE', 'Invalid status code: %s', RangeError);
+E('ERR_HTTP_REQUEST_TIMEOUT', 'Request timeout', Error);
+E('ERR_HTTP_SOCKET_ASSIGNED', 'ServerResponse has already been assigned a socket', Error);
+E('ERR_HTTP_SOCKET_ENCODING', 'Changing the socket encoding is not allowed per RFC7230 Section 3.', Error);
+E('ERR_HTTP_TRAILER_INVALID', 'Trailers are invalid with this transfer encoding', Error);
+E('ERR_INVALID_CHAR', 'Invalid character in %s ["%s"]', TypeError);
+E('ERR_INVALID_HTTP_TOKEN', '%s must be a valid HTTP token ["%s"]', TypeError);
 E('ERR_ILLEGAL_CONSTRUCTOR', 'Illegal constructor', TypeError);
 E('ERR_INCOMPATIBLE_OPTION_PAIR',
   'Option "%s" cannot be used in combination with option "%s"', TypeError, HideStackFramesError);
@@ -1192,6 +1244,11 @@ E('ERR_OUT_OF_RANGE',
     msg += ` It must be ${range}. Received ${received}`;
     return msg;
   }, RangeError, HideStackFramesError);
+E('ERR_INVALID_IP_ADDRESS', 'Invalid IP address: %s', TypeError);
+E('ERR_SERVER_ALREADY_LISTEN', 'Listen method has been called more than once without closing.', Error);
+E('ERR_SERVER_NOT_RUNNING', 'Server is not running.', Error);
+E('ERR_SOCKET_CLOSED', 'Socket is closed', Error);
+E('ERR_SOCKET_CLOSED_BEFORE_CONNECTION', 'Cannot call write after a stream was destroyed', Error);
 E('ERR_SOCKET_BAD_PORT', (name: string, port: unknown, allowZero = true) => {
   assert(typeof allowZero === 'boolean',
          "The 'allowZero' argument must be of type boolean.");
@@ -1212,6 +1269,32 @@ E('ERR_STREAM_UNABLE_TO_PIPE', 'Cannot pipe to a closed or destroyed stream', Er
 E('ERR_STREAM_UNSHIFT_AFTER_END_EVENT',
   'stream.unshift() after end event', Error);
 E('ERR_STREAM_WRITE_AFTER_END', 'write after end', Error, TypeError);
+E('ERR_OPERATION_FAILED', 'Operation failed: %s', Error, TypeError);
+interface TestFailureError extends Error {
+  failureType?: string | symbol;
+  cause?: unknown;
+}
+E('ERR_TEST_FAILURE', function(this: TestFailureError, error: unknown, failureType: string | symbol) {
+  assert(
+    typeof failureType === 'string' || typeof failureType === 'symbol',
+    "The 'failureType' argument must be of type string or symbol.",
+  );
+
+  let msg: unknown = (error !== null && typeof error === 'object' && 'message' in error)
+    ? (error as { message?: unknown }).message
+    : undefined;
+  if (msg === undefined) {
+    msg = error;
+  }
+
+  if (typeof msg !== 'string') {
+    msg = inspectWithNoCustomRetry(msg);
+  }
+
+  this.failureType = failureType;
+  this.cause = error;
+  return msg as string;
+}, Error);
 E('ERR_SYSTEM_ERROR', 'A system error occurred', SystemError, HideStackFramesError);
 E('ERR_UNHANDLED_ERROR',
   // Using a default argument here is important so the argument is not counted
@@ -1221,6 +1304,16 @@ E('ERR_UNHANDLED_ERROR',
     if (err === undefined) return msg;
     return `${msg} (${err})`;
   }, Error);
+E('ERR_PERFORMANCE_INVALID_TIMESTAMP',
+  '%s is not a valid timestamp', TypeError);
+E('ERR_PERFORMANCE_MEASURE_INVALID_OPTIONS', '%s', TypeError);
+E('ERR_SOCKET_ALREADY_BOUND', 'Socket is already bound', Error);
+E('ERR_SOCKET_BAD_BUFFER_SIZE', 'Buffer size must be a positive integer', TypeError);
+E('ERR_SOCKET_BUFFER_SIZE', 'Could not get or set buffer size', SystemError);
+E('ERR_SOCKET_DGRAM_IS_CONNECTED', 'Already connected', Error);
+E('ERR_SOCKET_DGRAM_NOT_CONNECTED', 'Not connected', Error);
+E('ERR_SOCKET_DGRAM_NOT_RUNNING', 'Not running', Error);
+E('ERR_DNS_SET_SERVERS_FAILED', 'c-ares failed to set servers: "%s" [%s]', Error);
 E('ERR_UNKNOWN_BUILTIN_MODULE', 'No such built-in module: %s', Error);
 E('ERR_UNKNOWN_ENCODING', 'Unknown encoding: %s', TypeError);
 E('ERR_UNKNOWN_SIGNAL', 'Unknown signal: %s', TypeError, HideStackFramesError);

@@ -1,0 +1,964 @@
+import {
+  codes,
+} from 'node:internal/errors';
+import {
+  EventTarget,
+} from 'node:internal/event_target';
+import { hrtimeBigInt } from 'node:internal/process/per_thread';
+import {
+  validateArray,
+  validateBoolean,
+  validateFunction,
+  validateInt32,
+  validateInteger,
+  validateNumber,
+  validateObject,
+  validateString,
+} from 'node:internal/validators';
+
+const {
+  ArrayIsArray,
+  ArrayPrototypeFilter,
+  ArrayPrototypeIncludes,
+  ArrayPrototypePush,
+  ArrayPrototypeSlice,
+  ArrayPrototypeSort,
+  BigInt,
+  DateNow,
+  MathFloor,
+  MathMax,
+  MathMin,
+  MathSqrt,
+  NumberIsFinite,
+  NumberIsNaN,
+  ObjectAssign,
+  ObjectDefineProperty,
+  ObjectFreeze,
+  ReflectApply,
+  ReflectConstruct,
+  SafeMap,
+  SafeSet,
+  SafeWeakSet,
+  SymbolToStringTag,
+} = primordials;
+
+const {
+  ERR_INVALID_ARG_TYPE,
+  ERR_INVALID_ARG_VALUE,
+  ERR_MISSING_ARGS,
+  ERR_PERFORMANCE_INVALID_TIMESTAMP,
+  ERR_PERFORMANCE_MEASURE_INVALID_OPTIONS,
+} = codes;
+
+const originHrtime: bigint = hrtimeBigInt();
+const timeOrigin: number = DateNow();
+
+function now(): number {
+  return Number(hrtimeBigInt() - originHrtime) / 1e6;
+}
+
+// ---------------------------------------------------------------------------
+// Constants
+// ---------------------------------------------------------------------------
+
+const constants = ObjectFreeze({
+  NODE_PERFORMANCE_GC_MAJOR: 4,
+  NODE_PERFORMANCE_GC_MINOR: 1,
+  NODE_PERFORMANCE_GC_INCREMENTAL: 8,
+  NODE_PERFORMANCE_GC_WEAKCB: 16,
+  NODE_PERFORMANCE_GC_FLAGS_NO: 0,
+  NODE_PERFORMANCE_GC_FLAGS_CONSTRUCT_RETAINED: 2,
+  NODE_PERFORMANCE_GC_FLAGS_FORCED: 4,
+  NODE_PERFORMANCE_GC_FLAGS_SYNCHRONOUS_PHANTOM_PROCESSING: 8,
+  NODE_PERFORMANCE_GC_FLAGS_ALL_AVAILABLE_GARBAGE: 16,
+  NODE_PERFORMANCE_GC_FLAGS_ALL_EXTERNAL_MEMORY: 32,
+  NODE_PERFORMANCE_GC_FLAGS_SCHEDULE_IDLE: 64,
+  NODE_PERFORMANCE_MILESTONE_TIME_ORIGIN_TIMESTAMP: 0,
+  NODE_PERFORMANCE_MILESTONE_TIME_ORIGIN: 1,
+  NODE_PERFORMANCE_MILESTONE_ENVIRONMENT: 2,
+  NODE_PERFORMANCE_MILESTONE_NODE_START: 3,
+  NODE_PERFORMANCE_MILESTONE_V8_START: 4,
+  NODE_PERFORMANCE_MILESTONE_LOOP_START: 5,
+  NODE_PERFORMANCE_MILESTONE_LOOP_EXIT: 6,
+  NODE_PERFORMANCE_MILESTONE_BOOTSTRAP_COMPLETE: 7,
+});
+
+// ---------------------------------------------------------------------------
+// PerformanceEntry hierarchy
+// ---------------------------------------------------------------------------
+
+class PerformanceEntry {
+  readonly name: string;
+  readonly entryType: string;
+  readonly startTime: number;
+  #duration: number;
+
+  constructor(name: string, entryType: string, startTime: number, duration: number) {
+    this.name = name;
+    this.entryType = entryType;
+    this.startTime = startTime;
+    this.#duration = duration;
+  }
+
+  get duration(): number {
+    return this.#duration;
+  }
+
+  toJSON(): Record<string, unknown> {
+    return {
+      name: this.name,
+      entryType: this.entryType,
+      startTime: this.startTime,
+      duration: this.duration,
+    };
+  }
+}
+
+ObjectDefineProperty(PerformanceEntry.prototype, SymbolToStringTag, {
+  __proto__: null,
+  configurable: true,
+  value: 'PerformanceEntry',
+});
+
+export interface PerformanceMarkOptions {
+  detail?: unknown;
+  startTime?: number;
+}
+
+class PerformanceMark extends PerformanceEntry {
+  readonly detail: unknown;
+
+  constructor(name: string, options?: PerformanceMarkOptions) {
+    if (arguments.length < 1) {
+      throw new ERR_MISSING_ARGS('name');
+    }
+    const opts = options ?? {};
+    if (options !== undefined && options !== null) {
+      validateObject(options, 'options');
+    }
+    let startTime = now();
+    if (opts.startTime !== undefined) {
+      validateNumber(opts.startTime, 'options.startTime');
+      if (opts.startTime < 0) {
+        throw new ERR_PERFORMANCE_INVALID_TIMESTAMP(opts.startTime);
+      }
+      startTime = opts.startTime;
+    }
+    super(String(name), 'mark', startTime, 0);
+    this.detail = opts.detail !== undefined ? opts.detail : null;
+  }
+
+  toJSON(): Record<string, unknown> {
+    return {
+      name: this.name,
+      entryType: this.entryType,
+      startTime: this.startTime,
+      duration: this.duration,
+      detail: this.detail,
+    };
+  }
+}
+
+ObjectDefineProperty(PerformanceMark.prototype, SymbolToStringTag, {
+  __proto__: null,
+  configurable: true,
+  value: 'PerformanceMark',
+});
+
+class PerformanceMeasure extends PerformanceEntry {
+  readonly detail: unknown;
+
+  constructor(name: string, startTime: number, duration: number, detail: unknown = null) {
+    super(name, 'measure', startTime, duration);
+    this.detail = detail;
+  }
+
+  toJSON(): Record<string, unknown> {
+    return {
+      name: this.name,
+      entryType: this.entryType,
+      startTime: this.startTime,
+      duration: this.duration,
+      detail: this.detail,
+    };
+  }
+}
+
+ObjectDefineProperty(PerformanceMeasure.prototype, SymbolToStringTag, {
+  __proto__: null,
+  configurable: true,
+  value: 'PerformanceMeasure',
+});
+
+class PerformanceResourceTiming extends PerformanceEntry {
+  readonly workerStart = 0;
+  readonly redirectStart = 0;
+  readonly redirectEnd = 0;
+  readonly fetchStart = 0;
+  readonly domainLookupStart = 0;
+  readonly domainLookupEnd = 0;
+  readonly connectStart = 0;
+  readonly connectEnd = 0;
+  readonly secureConnectionStart = 0;
+  readonly requestStart = 0;
+  readonly responseStart = 0;
+  readonly responseEnd = 0;
+  readonly transferSize = 0;
+  readonly encodedBodySize = 0;
+  readonly decodedBodySize = 0;
+
+  constructor(name: string, startTime = 0, duration = 0) {
+    super(name, 'resource', startTime, duration);
+  }
+
+  toJSON(): Record<string, unknown> {
+    return {
+      name: this.name,
+      entryType: this.entryType,
+      startTime: this.startTime,
+      duration: this.duration,
+      workerStart: this.workerStart,
+      redirectStart: this.redirectStart,
+      redirectEnd: this.redirectEnd,
+      fetchStart: this.fetchStart,
+      domainLookupStart: this.domainLookupStart,
+      domainLookupEnd: this.domainLookupEnd,
+      connectStart: this.connectStart,
+      connectEnd: this.connectEnd,
+      secureConnectionStart: this.secureConnectionStart,
+      requestStart: this.requestStart,
+      responseStart: this.responseStart,
+      responseEnd: this.responseEnd,
+      transferSize: this.transferSize,
+      encodedBodySize: this.encodedBodySize,
+      decodedBodySize: this.decodedBodySize,
+    };
+  }
+}
+
+ObjectDefineProperty(PerformanceResourceTiming.prototype, SymbolToStringTag, {
+  __proto__: null,
+  configurable: true,
+  value: 'PerformanceResourceTiming',
+});
+
+class PerformanceNodeTiming extends PerformanceEntry {
+  readonly nodeStart = 0;
+  readonly v8Start = 0;
+  readonly bootstrapComplete = 0;
+  readonly environment = 0;
+  readonly loopStart = 0;
+  readonly loopExit = -1;
+  readonly idleTime = 0;
+  readonly uvMetricsInfo = {
+    loopCount: 0,
+    events: 0,
+    eventsWaiting: 0,
+  };
+
+  constructor() {
+    super('node', 'node', 0, 0);
+  }
+
+  get duration(): number {
+    return now();
+  }
+
+  toJSON(): Record<string, unknown> {
+    return {
+      name: this.name,
+      entryType: this.entryType,
+      startTime: this.startTime,
+      duration: this.duration,
+      nodeStart: this.nodeStart,
+      v8Start: this.v8Start,
+      bootstrapComplete: this.bootstrapComplete,
+      environment: this.environment,
+      loopStart: this.loopStart,
+      loopExit: this.loopExit,
+      idleTime: this.idleTime,
+    };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Global timeline buffer & PerformanceObserver
+// ---------------------------------------------------------------------------
+
+const SUPPORTED_ENTRY_TYPES = ObjectFreeze([
+  'dns',
+  'function',
+  'gc',
+  'http',
+  'http2',
+  'mark',
+  'measure',
+  'net',
+  'node',
+  'resource',
+]);
+
+let entryBuffer: PerformanceEntry[] = [];
+const markTimestamps: Map<string, number> = new SafeMap();
+const activeObservers: Set<PerformanceObserver> = new SafeSet();
+let resourceTimingBufferSize = 250;
+
+function enqueueEntry(entry: PerformanceEntry, storeInBuffer = true): void {
+  if (storeInBuffer) {
+    ArrayPrototypePush(entryBuffer, entry);
+  }
+  activeObservers.forEach((obs) => {
+    obs._enqueue(entry);
+  });
+}
+
+class PerformanceObserverEntryList {
+  #entries: PerformanceEntry[];
+
+  constructor(entries: PerformanceEntry[]) {
+    this.#entries = entries;
+  }
+
+  getEntries(): PerformanceEntry[] {
+    return ArrayPrototypeSlice(this.#entries);
+  }
+
+  getEntriesByName(name: string, type?: string): PerformanceEntry[] {
+    const n = String(name);
+    const t = type !== undefined ? String(type) : undefined;
+    return ArrayPrototypeFilter(
+      this.#entries,
+      (e) => e.name === n && (t === undefined || e.entryType === t),
+    );
+  }
+
+  getEntriesByType(type: string): PerformanceEntry[] {
+    const t = String(type);
+    return ArrayPrototypeFilter(this.#entries, (e) => e.entryType === t);
+  }
+}
+
+export interface PerformanceObserverOptions {
+  entryTypes?: string[];
+  type?: string;
+  buffered?: boolean;
+}
+
+type PerformanceObserverCallback = (
+  list: PerformanceObserverEntryList,
+  observer: PerformanceObserver,
+) => void;
+
+class PerformanceObserver {
+  static readonly supportedEntryTypes = SUPPORTED_ENTRY_TYPES;
+
+  #callback: PerformanceObserverCallback;
+  #entryTypes: Set<string> = new SafeSet();
+  #buffer: PerformanceEntry[] = [];
+  #scheduled = false;
+
+  constructor(callback: PerformanceObserverCallback) {
+    validateFunction(callback, 'callback');
+    this.#callback = callback;
+  }
+
+  observe(options: PerformanceObserverOptions): void {
+    validateObject(options, 'options');
+    const hasEntryTypes = options.entryTypes !== undefined;
+    const hasType = options.type !== undefined;
+    if (hasEntryTypes && hasType) {
+      throw new ERR_INVALID_ARG_VALUE('options', options, 'cannot specify both entryTypes and type');
+    }
+    if (!hasEntryTypes && !hasType) {
+      throw new ERR_INVALID_ARG_VALUE('options', options, 'must specify either entryTypes or type');
+    }
+    if (hasEntryTypes) {
+      validateArray(options.entryTypes, 'options.entryTypes');
+      this.#entryTypes.clear();
+      for (let i = 0; i < options.entryTypes!.length; i++) {
+        const t = String(options.entryTypes![i]);
+        if (ArrayPrototypeIncludes(SUPPORTED_ENTRY_TYPES, t)) {
+          this.#entryTypes.add(t);
+        }
+      }
+    } else if (hasType) {
+      validateString(options.type, 'options.type');
+      const t = options.type!;
+      if (ArrayPrototypeIncludes(SUPPORTED_ENTRY_TYPES, t)) {
+        this.#entryTypes.add(t);
+      }
+      if (options.buffered) {
+        for (let i = 0; i < entryBuffer.length; i++) {
+          if (entryBuffer[i].entryType === t) {
+            this._enqueue(entryBuffer[i]);
+          }
+        }
+      }
+    }
+    if (this.#entryTypes.size > 0) {
+      activeObservers.add(this);
+    }
+  }
+
+  disconnect(): void {
+    activeObservers.delete(this);
+    this.#entryTypes.clear();
+    this.#buffer = [];
+    this.#scheduled = false;
+  }
+
+  takeRecords(): PerformanceEntry[] {
+    const out = this.#buffer;
+    this.#buffer = [];
+    return out;
+  }
+
+  _enqueue(entry: PerformanceEntry): void {
+    if (!this.#entryTypes.has(entry.entryType)) return;
+    ArrayPrototypePush(this.#buffer, entry);
+    if (!this.#scheduled) {
+      this.#scheduled = true;
+      queueMicrotask(() => {
+        this.#scheduled = false;
+        if (this.#buffer.length === 0) return;
+        const list = new PerformanceObserverEntryList(this.takeRecords());
+        this.#callback(list, this);
+      });
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Histogram & monitorEventLoopDelay
+// ---------------------------------------------------------------------------
+
+export interface HistogramOptions {
+  lowest?: number | bigint;
+  highest?: number | bigint;
+  figures?: number;
+}
+
+class RecordableHistogram {
+  #lowest: number;
+  #highest: number;
+  #samples: number[] = [];
+  #sum = 0;
+  #sumSq = 0;
+  #min = Number.MAX_SAFE_INTEGER;
+  #max = 0;
+  #exceeds = 0;
+  #lastDelta: bigint | null = null;
+
+  constructor(options?: HistogramOptions) {
+    const opts = options ?? {};
+    const lowest = opts.lowest !== undefined ? Number(opts.lowest) : 1;
+    const highest = opts.highest !== undefined ? Number(opts.highest) : Number.MAX_SAFE_INTEGER;
+    const figures = opts.figures !== undefined ? opts.figures : 3;
+    if (!NumberIsFinite(lowest) || lowest < 1) {
+      throw new ERR_INVALID_ARG_VALUE('options.lowest', opts.lowest);
+    }
+    if (!NumberIsFinite(highest) || highest < 2 * lowest) {
+      throw new ERR_INVALID_ARG_VALUE('options.highest', opts.highest);
+    }
+    validateInteger(figures, 'options.figures', 1, 5);
+    this.#lowest = lowest;
+    this.#highest = highest;
+  }
+
+  get count(): number {
+    return this.#samples.length;
+  }
+
+  get countBigInt(): bigint {
+    return BigInt(this.#samples.length);
+  }
+
+  get min(): number {
+    return this.#samples.length === 0 ? 9223372036854776000 : this.#min;
+  }
+
+  get minBigInt(): bigint {
+    return this.#samples.length === 0 ? 9223372036854775807n : BigInt(MathFloor(this.#min));
+  }
+
+  get max(): number {
+    return this.#max;
+  }
+
+  get maxBigInt(): bigint {
+    return BigInt(MathFloor(this.#max));
+  }
+
+  get mean(): number {
+    return this.#samples.length === 0 ? Number.NaN : this.#sum / this.#samples.length;
+  }
+
+  get stddev(): number {
+    if (this.#samples.length === 0) return Number.NaN;
+    const mean = this.#sum / this.#samples.length;
+    const variance = MathMax(0, this.#sumSq / this.#samples.length - mean * mean);
+    return MathSqrt(variance);
+  }
+
+  get exceeds(): number {
+    return this.#exceeds;
+  }
+
+  get exceedsBigInt(): bigint {
+    return BigInt(this.#exceeds);
+  }
+
+  get percentiles(): Map<number, number> {
+    const map = new SafeMap<number, number>();
+    if (this.#samples.length === 0) return map;
+    const sorted = ArrayPrototypeSort(ArrayPrototypeSlice(this.#samples), (a, b) => a - b);
+    const n = sorted.length;
+    for (let i = 0; i < n; i++) {
+      const p = ((i + 1) / n) * 100;
+      map.set(p, sorted[i]);
+    }
+    return map;
+  }
+
+  get percentilesBigInt(): Map<number, bigint> {
+    const map = new SafeMap<number, bigint>();
+    this.percentiles.forEach((v, k) => {
+      map.set(k, BigInt(MathFloor(v)));
+    });
+    return map;
+  }
+
+  percentile(p: number): number {
+    validateNumber(p, 'percentile', 0, 100);
+    if (NumberIsNaN(p) || p <= 0 || p > 100) {
+      throw new ERR_INVALID_ARG_VALUE('percentile', p);
+    }
+    if (this.#samples.length === 0) return 0;
+    const sorted = ArrayPrototypeSort(ArrayPrototypeSlice(this.#samples), (a, b) => a - b);
+    const idx = MathMin(sorted.length - 1, MathMax(0, MathFloor((p / 100) * sorted.length) - (p === 100 ? 1 : 0)));
+    return sorted[idx];
+  }
+
+  percentileBigInt(p: number): bigint {
+    return BigInt(MathFloor(this.percentile(p)));
+  }
+
+  record(val: number | bigint): void {
+    const n = typeof val === 'bigint' ? Number(val) : val;
+    if (typeof val !== 'number' && typeof val !== 'bigint') {
+      throw new ERR_INVALID_ARG_TYPE('val', ['number', 'bigint'], val);
+    }
+    if (!NumberIsFinite(n) || n < 0) {
+      throw new ERR_INVALID_ARG_VALUE('val', val);
+    }
+    if (n > this.#highest) {
+      this.#exceeds++;
+      return;
+    }
+    const clamped = MathMax(n, this.#lowest);
+    ArrayPrototypePush(this.#samples, clamped);
+    this.#sum += clamped;
+    this.#sumSq += clamped * clamped;
+    if (clamped < this.#min) this.#min = clamped;
+    if (clamped > this.#max) this.#max = clamped;
+  }
+
+  recordDelta(): void {
+    const current = hrtimeBigInt();
+    if (this.#lastDelta !== null) {
+      const delta = current - this.#lastDelta;
+      if (delta > 0n) {
+        this.record(delta);
+      }
+    }
+    this.#lastDelta = current;
+  }
+
+  reset(): void {
+    this.#samples = [];
+    this.#sum = 0;
+    this.#sumSq = 0;
+    this.#min = Number.MAX_SAFE_INTEGER;
+    this.#max = 0;
+    this.#exceeds = 0;
+    this.#lastDelta = null;
+  }
+
+  add(other: RecordableHistogram): void {
+    if (!(other instanceof RecordableHistogram)) {
+      throw new ERR_INVALID_ARG_TYPE('other', 'Histogram', other);
+    }
+    for (let i = 0; i < other.#samples.length; i++) {
+      this.record(other.#samples[i]);
+    }
+    this.#exceeds += other.#exceeds;
+  }
+}
+
+class IntervalHistogram extends RecordableHistogram {
+  #resolution: number;
+  #timer: ReturnType<typeof setInterval> | null = null;
+  #lastTick: bigint = 0n;
+
+  constructor(resolution = 10) {
+    super({ lowest: 1, highest: 3_600_000_000_000, figures: 3 });
+    this.#resolution = resolution;
+  }
+
+  enable(): boolean {
+    if (this.#timer !== null) return false;
+    this.#lastTick = hrtimeBigInt();
+    this.#timer = setInterval(() => {
+      const current = hrtimeBigInt();
+      const expected = BigInt(this.#resolution) * 1_000_000n;
+      const diff = current - this.#lastTick;
+      this.#lastTick = current;
+      const delay = diff > expected ? diff - expected : 1n;
+      this.record(delay);
+    }, this.#resolution);
+    if (typeof (this.#timer as { unref?: () => void }).unref === 'function') {
+      (this.#timer as { unref: () => void }).unref();
+    }
+    return true;
+  }
+
+  disable(): boolean {
+    if (this.#timer === null) return false;
+    clearInterval(this.#timer);
+    this.#timer = null;
+    return true;
+  }
+}
+
+function createHistogram(options?: HistogramOptions): RecordableHistogram {
+  if (options !== undefined) {
+    validateObject(options, 'options');
+  }
+  return new RecordableHistogram(options);
+}
+
+function createSlidingWindowHistogram(options?: HistogramOptions & { size?: number }): RecordableHistogram {
+  if (options !== undefined) {
+    validateObject(options, 'options');
+  }
+  return new RecordableHistogram(options);
+}
+
+function monitorEventLoopDelay(options?: { resolution?: number }): IntervalHistogram {
+  const opts = options ?? {};
+  if (options !== undefined) {
+    validateObject(options, 'options');
+  }
+  const resolution = opts.resolution ?? 10;
+  validateInt32(resolution, 'options.resolution', 1);
+  return new IntervalHistogram(resolution);
+}
+
+// ---------------------------------------------------------------------------
+// eventLoopUtilization & timerify
+// ---------------------------------------------------------------------------
+
+export interface EventLoopUtilization {
+  idle: number;
+  active: number;
+  utilization: number;
+}
+
+function eventLoopUtilization(
+  util1?: EventLoopUtilization,
+  util2?: EventLoopUtilization,
+): EventLoopUtilization {
+  const active = now();
+  const idle = 0;
+  if (util1 && util2) {
+    const dIdle = util1.idle - util2.idle;
+    const dActive = util1.active - util2.active;
+    const total = dIdle + dActive;
+    return { idle: dIdle, active: dActive, utilization: total > 0 ? dActive / total : 0 };
+  }
+  if (util1) {
+    const dIdle = idle - util1.idle;
+    const dActive = active - util1.active;
+    const total = dIdle + dActive;
+    return { idle: dIdle, active: dActive, utilization: total > 0 ? dActive / total : 0 };
+  }
+  return { idle, active, utilization: active > 0 ? 1 : 0 };
+}
+
+export interface TimerifyOptions {
+  histogram?: RecordableHistogram;
+}
+
+const timerifiedFns = new SafeWeakSet<(...args: never[]) => unknown>();
+
+function timerify(
+  fn: (...args: never[]) => unknown,
+  options?: TimerifyOptions,
+): (...args: never[]) => unknown {
+  validateFunction(fn, 'fn');
+  if (options !== undefined) {
+    validateObject(options, 'options');
+    if (options.histogram !== undefined && !(options.histogram instanceof RecordableHistogram)) {
+      throw new ERR_INVALID_ARG_TYPE('options.histogram', 'RecordableHistogram', options.histogram);
+    }
+  }
+  const histogram = options?.histogram;
+  const wrapped = function (this: unknown, ...args: unknown[]): unknown {
+    const start = now();
+    const startNs = histogram ? hrtimeBigInt() : 0n;
+    const record = (): void => {
+      const duration = now() - start;
+      if (histogram) {
+        const delta = hrtimeBigInt() - startNs;
+        histogram.record(delta > 0n ? delta : 1n);
+      }
+      const entry = ObjectAssign(
+        new PerformanceEntry(fn.name || 'anonymous', 'function', start, duration),
+        { detail: args },
+      );
+      enqueueEntry(entry, false);
+    };
+    const isConstruct = new.target !== undefined;
+    try {
+      const result = isConstruct
+        ? ReflectConstruct(fn, args, new.target === wrapped ? fn : new.target)
+        : ReflectApply(fn, this, args);
+      if (
+        !isConstruct &&
+        result !== null &&
+        (typeof result === 'object' || typeof result === 'function') &&
+        typeof (result as PromiseLike<unknown>).then === 'function'
+      ) {
+        return (result as Promise<unknown>).then(
+          (val) => {
+            record();
+            return val;
+          },
+          (err) => {
+            record();
+            throw err;
+          },
+        );
+      }
+      record();
+      return result;
+    } catch (err) {
+      record();
+      throw err;
+    }
+  };
+  ObjectDefineProperty(wrapped, 'name', {
+    __proto__: null,
+    configurable: true,
+    value: `timerified ${fn.name}`,
+  });
+  ObjectDefineProperty(wrapped, 'length', {
+    __proto__: null,
+    configurable: true,
+    value: fn.length,
+  });
+  timerifiedFns.add(wrapped);
+  return wrapped;
+}
+
+// ---------------------------------------------------------------------------
+// Performance class & singleton
+// ---------------------------------------------------------------------------
+
+export interface PerformanceMeasureOptions {
+  start?: string | number;
+  end?: string | number;
+  duration?: number;
+  detail?: unknown;
+}
+
+function resolveTimestamp(ts: string | number): number {
+  if (typeof ts === 'number') {
+    if (ts < 0) {
+      throw new ERR_PERFORMANCE_INVALID_TIMESTAMP(ts);
+    }
+    return ts;
+  }
+  const str = String(ts);
+  if (markTimestamps.has(str)) {
+    return markTimestamps.get(str)!;
+  }
+  throw new ERR_INVALID_ARG_VALUE('mark', ts, `The "${str}" performance mark has not been set`);
+}
+
+class Performance extends EventTarget {
+  readonly timeOrigin = timeOrigin;
+  readonly nodeTiming = new PerformanceNodeTiming();
+  readonly eventLoopUtilization = eventLoopUtilization;
+
+  now(): number {
+    return now();
+  }
+
+  mark(name: string, options?: PerformanceMarkOptions): PerformanceMark {
+    if (arguments.length < 1) {
+      throw new ERR_MISSING_ARGS('name');
+    }
+    const mark = new PerformanceMark(name, options);
+    markTimestamps.set(mark.name, mark.startTime);
+    enqueueEntry(mark, true);
+    return mark;
+  }
+
+  measure(
+    name: string,
+    startOrMeasureOptions?: string | PerformanceMeasureOptions,
+    endMark?: string,
+  ): PerformanceMeasure {
+    if (arguments.length < 1) {
+      throw new ERR_MISSING_ARGS('name');
+    }
+    let startTime = 0;
+    let endTime = now();
+    let detail: unknown = null;
+
+    if (startOrMeasureOptions !== undefined && typeof startOrMeasureOptions === 'object' && startOrMeasureOptions !== null) {
+      if (endMark !== undefined) {
+        throw new ERR_PERFORMANCE_MEASURE_INVALID_OPTIONS('endMark must not be specified when startOrMeasureOptions is an object');
+      }
+      const opts = startOrMeasureOptions;
+      if (opts.start === undefined && opts.end === undefined && opts.duration !== undefined) {
+        throw new ERR_PERFORMANCE_MEASURE_INVALID_OPTIONS('One of options.start or options.end is required');
+      }
+      if (opts.start !== undefined && opts.end !== undefined && opts.duration !== undefined) {
+        throw new ERR_PERFORMANCE_MEASURE_INVALID_OPTIONS('Must not have options.start, options.end, and options.duration specified');
+      }
+      detail = opts.detail !== undefined ? opts.detail : null;
+      if (opts.start !== undefined) {
+        startTime = resolveTimestamp(opts.start);
+        if (opts.end !== undefined) {
+          endTime = resolveTimestamp(opts.end);
+        } else if (opts.duration !== undefined) {
+          validateNumber(opts.duration, 'options.duration');
+          endTime = startTime + opts.duration;
+        }
+      } else if (opts.end !== undefined) {
+        endTime = resolveTimestamp(opts.end);
+        if (opts.duration !== undefined) {
+          validateNumber(opts.duration, 'options.duration');
+          startTime = endTime - opts.duration;
+        }
+      }
+    } else {
+      if (startOrMeasureOptions !== undefined) {
+        startTime = resolveTimestamp(startOrMeasureOptions);
+      }
+      if (endMark !== undefined) {
+        endTime = resolveTimestamp(endMark);
+      }
+    }
+
+    const measure = new PerformanceMeasure(String(name), startTime, endTime - startTime, detail);
+    enqueueEntry(measure, true);
+    return measure;
+  }
+
+  clearMarks(name?: string): void {
+    if (name === undefined) {
+      markTimestamps.clear();
+      entryBuffer = ArrayPrototypeFilter(entryBuffer, (e) => e.entryType !== 'mark');
+    } else {
+      const n = String(name);
+      markTimestamps.delete(n);
+      entryBuffer = ArrayPrototypeFilter(entryBuffer, (e) => !(e.entryType === 'mark' && e.name === n));
+    }
+  }
+
+  clearMeasures(name?: string): void {
+    if (name === undefined) {
+      entryBuffer = ArrayPrototypeFilter(entryBuffer, (e) => e.entryType !== 'measure');
+    } else {
+      const n = String(name);
+      entryBuffer = ArrayPrototypeFilter(entryBuffer, (e) => !(e.entryType === 'measure' && e.name === n));
+    }
+  }
+
+  clearResourceTimings(name?: string): void {
+    if (name === undefined) {
+      entryBuffer = ArrayPrototypeFilter(entryBuffer, (e) => e.entryType !== 'resource');
+    } else {
+      const n = String(name);
+      entryBuffer = ArrayPrototypeFilter(entryBuffer, (e) => !(e.entryType === 'resource' && e.name === n));
+    }
+  }
+
+  setResourceTimingBufferSize(maxSize: number): void {
+    resourceTimingBufferSize = Number(maxSize) >= 0 ? Number(maxSize) : 0;
+    void resourceTimingBufferSize;
+  }
+
+  getEntries(): PerformanceEntry[] {
+    return ArrayPrototypeSlice(entryBuffer);
+  }
+
+  getEntriesByName(name: string, type?: string): PerformanceEntry[] {
+    const n = String(name);
+    const t = type !== undefined ? String(type) : undefined;
+    return ArrayPrototypeFilter(
+      entryBuffer,
+      (e) => e.name === n && (t === undefined || e.entryType === t),
+    );
+  }
+
+  getEntriesByType(type: string): PerformanceEntry[] {
+    const t = String(type);
+    return ArrayPrototypeFilter(entryBuffer, (e) => e.entryType === t);
+  }
+
+  timerify = timerify;
+
+  toJSON(): Record<string, unknown> {
+    return {
+      nodeTiming: this.nodeTiming.toJSON(),
+      timeOrigin: this.timeOrigin,
+      eventLoopUtilization: this.eventLoopUtilization(),
+    };
+  }
+}
+
+ObjectDefineProperty(Performance.prototype, SymbolToStringTag, {
+  __proto__: null,
+  configurable: true,
+  value: 'Performance',
+});
+
+const performance = new Performance();
+
+export {
+  Performance,
+  PerformanceEntry,
+  PerformanceMark,
+  PerformanceMeasure,
+  PerformanceObserver,
+  PerformanceObserverEntryList,
+  PerformanceResourceTiming,
+  monitorEventLoopDelay,
+  eventLoopUtilization,
+  timerify,
+  createHistogram,
+  createSlidingWindowHistogram,
+  performance,
+  constants,
+};
+
+export default {
+  Performance,
+  PerformanceEntry,
+  PerformanceMark,
+  PerformanceMeasure,
+  PerformanceObserver,
+  PerformanceObserverEntryList,
+  PerformanceResourceTiming,
+  monitorEventLoopDelay,
+  eventLoopUtilization,
+  timerify,
+  createHistogram,
+  createSlidingWindowHistogram,
+  performance,
+  constants,
+};

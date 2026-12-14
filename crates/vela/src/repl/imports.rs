@@ -66,5 +66,6 @@ pub(super) fn complete(
         start,
         names,
         popup: true,
+        owner: None,
     }
 }

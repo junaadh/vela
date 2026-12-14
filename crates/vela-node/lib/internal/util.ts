@@ -655,8 +655,17 @@ function getCIDR(address: string, netmask: string, family: string): string | nul
   return `${address}/${ones}`;
 }
 
+const experimentalWarnings: Set<string> = new SafeSet();
+function emitExperimentalWarning(feature: string): void {
+  if (experimentalWarnings.has(feature)) return;
+  const msg = `${feature} is an experimental feature and might change at any time`;
+  experimentalWarnings.add(feature);
+  process.emitWarning(msg, 'ExperimentalWarning');
+}
+
 export {
   assignFunctionName,
+  emitExperimentalWarning,
   getCIDR,
   WeakReference,
   convertProcessSignalToExitCode,

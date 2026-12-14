@@ -193,6 +193,205 @@ fn display_preserves_live_objects_promises_and_functions() {
 
 #[cfg(feature = "node")]
 #[test]
+fn promises_print_before_callbacks_and_stay_live_for_await() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_vela"))
+        .arg("repl")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(
+            br#"Promise.resolve(41).then(n => { console.log('job'); return n + 1 })
+_
+await _
+(async () => { await 0; return 3 })()
+await _
+new Promise(resolve => setTimeout(() => resolve(123), 1))
+await _
+({ p: Promise.resolve(1).then(n => n) })
+await _.p
+"#,
+        )
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success() && output.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "Promise { <pending> }
+job
+Promise { 42 }
+42
+Promise { <pending> }
+3
+Promise { <pending> }
+123
+{ p: Promise { <pending> } }
+1
+"
+    );
+}
+
+#[cfg(feature = "node")]
+#[test]
+fn editor_gets_the_result_before_microtasks_and_refreshes_the_preview() {
+    let mut session = Session::new().unwrap();
+    let result = session
+        .submit("Promise.resolve(41).then(n => n + 1)", None, false, false)
+        .unwrap();
+    assert_eq!(result, "Promise { <pending> }");
+    assert_eq!(session.preview_display("_"), Some(result));
+    session.poll_background().unwrap();
+    assert_eq!(session.preview_display("_").as_deref(), Some("Promise { 42 }"));
+    assert_eq!(session.next_turn(), vela::Poll::Idle);
+    assert_eq!(session.eval_display("await _", false).unwrap(), "42");
+}
+
+#[test]
+fn cancelling_an_await_keeps_the_session_and_the_original_promise() {
+    let mut session = Session::new().unwrap();
+    session
+        .eval("let finish; const p = new Promise(r => finish = r); const n = 41; n")
+        .unwrap();
+    assert!(session.eval("throw 'previous'").is_err());
+
+    // Simulate the input thread waking an otherwise idle event loop.
+    let first = std::cell::Cell::new(true);
+    session.set_await_interrupt(move |stage| {
+        if stage == vela::session::AwaitStage::Start {
+            return Ok(false);
+        }
+        if first.replace(false) {
+            std::thread::current().unpark();
+            return Ok(false);
+        }
+        Ok(true)
+    });
+    for source in ["await p", "await new Promise(r => setTimeout(r, 60000))"] {
+        let err = session.eval(source).unwrap_err();
+        assert!(matches!(
+            err.downcast_ref::<vela::RunError>(),
+            Some(vela::RunError::Interrupted)
+        ));
+    }
+    assert_eq!(
+        session.eval("_ === n && _error === 'previous'").unwrap(),
+        Value::Boolean(true)
+    );
+    session.eval("finish(n + 1)").unwrap();
+    assert_eq!(session.eval("await p").unwrap(), Value::Number(42.));
+}
+
+#[test]
+fn interrupting_an_infinite_loop_keeps_the_session() {
+    let mut session = Session::new().unwrap();
+    session.eval("let count = 0; const answer = 41; answer").unwrap();
+    assert!(session.eval("throw 'previous'").is_err());
+
+    let checks = std::rc::Rc::new(std::cell::Cell::new(0u32));
+    let seen = checks.clone();
+    session.set_interrupt_check(move || {
+        let n = seen.get() + 1;
+        seen.set(n);
+        n >= 2
+    });
+
+    let err = session.eval("while (true) { count++; }").unwrap_err();
+    assert!(matches!(
+        err.downcast_ref::<vela::RunError>().map(vela::RunError::inner),
+        Some(vela::RunError::Interrupted)
+    ));
+
+    // Reset the interrupt check and verify the session kept its state and keeps running.
+    checks.set(0);
+    session.set_interrupt_check(|| false);
+    assert_eq!(
+        session.eval("count > 0 && _ === answer && _error === 'previous'").unwrap(),
+        Value::Boolean(true)
+    );
+    assert_eq!(session.eval("answer + 1").unwrap(), Value::Number(42.));
+}
+
+#[cfg(feature = "node")]
+#[test]
+fn background_work_runs_between_lines_and_await_ignores_other_handles() {
+    use std::io::{BufRead, BufReader};
+    use std::time::Duration;
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_vela"))
+        .arg("repl")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let output = BufReader::new(child.stdout.take().unwrap());
+    let (send, lines) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in output.lines().map_while(Result::ok) {
+            if send.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    // Hold stdin open. Each command below depends on the previous result,
+    // including output produced while the editor has no more input.
+    let result = (|| -> Result<(), String> {
+        let expect = |expected: &str| {
+            let got = lines.recv_timeout(Duration::from_secs(5));
+            if got.as_deref() == Ok(expected) {
+                Ok(())
+            } else {
+                Err(format!("waiting for {expected:?}, received {got:?}"))
+            }
+        };
+        for (source, result) in [
+            ("const id = setInterval(() => {}, 60000); 1", "1"),
+            (
+                "let finish; const p = new Promise(r => finish = r); p",
+                "Promise { <pending> }",
+            ),
+            ("setTimeout(() => finish(42), 20); await p", "42"),
+            ("p", "Promise { 42 }"),
+            ("setTimeout(() => console.log('timer'), 20); 2", "2"),
+            ("", "timer"),
+            (
+                "import {readFile} from 'node:fs/promises'; readFile('./Cargo.toml').then(() => console.log('read'))",
+                "Promise { <pending> }",
+            ),
+            ("", "read"),
+            (
+                "clearInterval(id); setTimeout(() => console.log('unref'), 10).unref(); 3",
+                "3",
+            ),
+            ("", "unref"),
+        ] {
+            if !source.is_empty() {
+                writeln!(input, "{source}").map_err(|e| e.to_string())?;
+            }
+            expect(result)?;
+        }
+        Ok(())
+    })();
+    drop(input);
+    if result.is_err() {
+        let _ = child.kill();
+    }
+    let status = child.wait().unwrap();
+    result.unwrap();
+    assert!(status.success());
+}
+
+#[cfg(feature = "node")]
+#[test]
 fn live_inspection_matches_enter_without_overwriting_last_result() {
     let mut s = Session::new().unwrap();
     s.eval("const a = new Date(0)").unwrap();
@@ -330,5 +529,292 @@ fn unavailable_builtins_fail_at_the_right_time() {
         s.eval("let failure; try { require('node:inspector') } catch (e) { failure = e.code }; failure")
             .unwrap(),
         Value::from(code)
+    );
+}
+
+#[test]
+fn last_error_keeps_the_live_throw_and_rejection() {
+    let mut s = Session::new().unwrap();
+    assert_eq!(s.eval("_error").unwrap(), Value::Undefined);
+    s.eval("const original = new Error('kept')").unwrap();
+    s.eval("21 * 2").unwrap();
+    assert!(s.eval("throw original").is_err());
+    assert_eq!(
+        s.eval("_ === 42 && _error === original").unwrap(),
+        Value::Boolean(true)
+    );
+    assert_eq!(s.eval("_error.message").unwrap(), Value::from("kept"));
+    assert!(s.eval("throw 'bad'").is_err());
+    assert_eq!(s.eval("_error").unwrap(), Value::from("bad"));
+    assert!(s.eval("await Promise.reject(original)").is_err());
+    assert_eq!(s.eval("_error === original").unwrap(), Value::Boolean(true));
+    assert!(s.eval("null.missing").is_err());
+    assert_eq!(
+        s.eval("_error instanceof TypeError").unwrap(),
+        Value::Boolean(true)
+    );
+    assert!(s.eval("throw undefined").is_err());
+    assert_eq!(s.eval("_error").unwrap(), Value::Undefined);
+}
+
+#[test]
+fn dot_commands_share_bindings_and_replay_complete_submissions() {
+    let dir = std::env::temp_dir().join(format!("vela-repl-commands-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("dep.ts"), "export const answer = 42").unwrap();
+    std::fs::write(
+        dir.join("input.ts"),
+        "import {answer} from './dep.ts'; const loaded = answer;",
+    )
+    .unwrap();
+    let saved = dir.join("my session");
+    let input = format!(
+        ".editor\nlet counter = 0;\nfunction inc() {{ return ++counter }}\n.end\n.time inc()\n_ + 10\n.save \"{}\"\n.clear\n.load \"{}\"\ncounter\n.load {}\nloaded\n.inspect ({{a:{{b:{{c:{{deep: 87}}}}}}}})\n.inspect\n.load {}/missing.ts\n40 + 2\n.exit\n",
+        saved.display(),
+        saved.display(),
+        dir.join("input.ts").display(),
+        dir.display()
+    );
+    let mut child = Command::new(env!("CARGO_BIN_EXE_vela"))
+        .arg("repl")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+    let output = child.wait_with_output().unwrap();
+    let script = std::fs::read_to_string(&saved).unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    let out = String::from_utf8_lossy(&output.stdout);
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() && err.contains("Cannot load") && !err.contains("error["),
+        "{out}\n{err}"
+    );
+    assert!(script.contains("function inc()") && !script.contains(".time") && !script.contains(".save"));
+    assert!(out.contains("Elapsed: ") && out.contains(" ms\n"), "{out}");
+    assert_eq!(out.lines().filter(|line| *line == "11").count(), 2, "{out}");
+    assert!(out.contains("11\n1\nundefined\n42\n"), "{out}");
+    assert_eq!(out.matches("deep: 87").count(), 2, "{out}");
+    assert!(out.ends_with("42\n"), "{out}");
+}
+
+#[test]
+fn install_hints_follow_the_importer_and_only_suggest_missing_packages() {
+    let dir = std::env::temp_dir().join(format!("vela-repl-install-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let project = dir.join("workspace");
+    let src = project.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(dir.join("yarn.lock"), "").unwrap();
+    // Isolate PATH in a child process so parallel tests keep their own environment.
+    let first = dir.join("first");
+    let second = dir.join("second");
+    std::fs::create_dir(&first).unwrap();
+    std::fs::create_dir(&second).unwrap();
+    let tool = |bin: &std::path::Path, name: &str| {
+        let file = bin.join(if cfg!(windows) {
+            format!("{name}.cmd")
+        } else {
+            name.to_owned()
+        });
+        std::fs::write(&file, "").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    };
+    let failure = |text: &str| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_vela"))
+            .arg("repl")
+            .current_dir(&src)
+            .env("PATH", std::env::join_paths([&first, &second, &first]).unwrap())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        writeln!(child.stdin.take().unwrap(), "{text}").unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        String::from_utf8(output.stderr).unwrap()
+    };
+    #[cfg(unix)]
+    std::fs::write(first.join("npm"), "").unwrap();
+    let missing = "import 'vela-no-pkg'";
+    let error = failure(missing);
+    assert!(
+        error.contains("Cannot find package") && !error.contains("install ") && !error.contains(" add "),
+        "{error}"
+    );
+    tool(&first, "bun");
+    tool(&second, "npm");
+    // The nearest lockfile requests Yarn, but it isn't on PATH.
+    let error = failure(missing);
+    assert!(
+        error.contains("`bun add vela-no-pkg` or `npm install vela-no-pkg`"),
+        "{error}"
+    );
+    assert_eq!(error.matches("bun add").count(), 1);
+    assert!(!error.contains("yarn add"));
+    tool(&second, "pnpm");
+    tool(&second, "yarn");
+    for (lock, manager) in [
+        ("package-lock.json", "npm install"),
+        ("pnpm-lock.yaml", "pnpm add"),
+        ("yarn.lock", "yarn add"),
+        ("bun.lock", "bun add"),
+        ("bun.lockb", "bun add"),
+    ] {
+        let file = project.join(lock);
+        std::fs::write(&file, "").unwrap();
+        let error = failure("import {x} from '@vela-fixture/missing/subpath'");
+        assert!(
+            error.contains(&format!("`{manager} @vela-fixture/missing`")),
+            "{error}"
+        );
+        assert_eq!(
+            error.matches("install ").count(),
+            usize::from(manager == "npm install"),
+            "{error}"
+        );
+        std::fs::remove_file(file).unwrap();
+    }
+    #[cfg(feature = "node")]
+    for text in ["await import('vela-no-pkg/sub')", "require('vela-no-pkg/sub')"] {
+        let error = failure(text);
+        assert!(error.contains("`yarn add vela-no-pkg`"), "{error}");
+    }
+    std::fs::create_dir_all(project.join("node_modules/installed")).unwrap();
+    for text in [
+        "import './missing.ts'",
+        "import 'node:missing'",
+        "import 'installed/missing.js'",
+        "import 'unsafe;name'",
+        "import '--flag'",
+        "import '#missing'",
+        "import 'https://example.com/pkg'",
+    ] {
+        let error = failure(text);
+        assert!(
+            !error.contains("Install the missing package") && !error.contains("npm install"),
+            "{text}: {error}"
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// Reference output from Node v22.23.1 with colors off. Node's REPL also
+// attaches process-specific async-hook IDs to promises; Vela omits those.
+#[cfg(feature = "node")]
+#[test]
+fn collections_and_promises_use_the_same_inspection_in_previews_and_results() {
+    let mut s = Session::new().unwrap();
+    for (binding, value, expected) in [
+        (
+            "entries",
+            "new Map([[1,'one'],[true,2],[{name:'a'},new Set([1,2])]])",
+            "Map(3) { 1 => 'one', true => 2, { name: 'a' } => Set(2) { 1, 2 } }",
+        ),
+        (
+            "unique",
+            "new Set([1,2,2,3,NaN,NaN,-0,'test'])",
+            "Set(6) { 1, 2, 3, NaN, 0, 'test' }",
+        ),
+        (
+            "bytes",
+            "new Uint8Array([1,2,3,4]).subarray(1,3)",
+            "Uint8Array(2) [ 2, 3 ]",
+        ),
+        (
+            "floats",
+            "new Float32Array([0.1,NaN,Infinity,-0])",
+            "Float32Array(4) [ 0.10000000149011612, NaN, Infinity, -0 ]",
+        ),
+        (
+            "big",
+            "new BigInt64Array([1n,-2n])",
+            "BigInt64Array(2) [ 1n, -2n ]",
+        ),
+        ("waiting", "new Promise(()=>{})", "Promise { <pending> }"),
+        (
+            "resolved",
+            "Promise.resolve({a:[1,2]})",
+            "Promise { { a: [ 1, 2 ] } }",
+        ),
+        (
+            "failed",
+            "Promise.reject('oops'); failed.catch(()=>{})",
+            "Promise { <rejected> 'oops' }",
+        ),
+        (
+            "cycle",
+            "new Map(); cycle.set('self', cycle)",
+            "<ref *1> Map(1) { 'self' => [Circular *1] }",
+        ),
+        (
+            "loopSet",
+            "new Set(); loopSet.add(loopSet)",
+            "<ref *1> Set(1) { [Circular *1] }",
+        ),
+    ] {
+        s.eval_display(&format!("const {binding} = {value}"), false)
+            .unwrap();
+        assert_eq!(s.preview_display(binding).as_deref(), Some(expected), "{binding}");
+        assert_eq!(s.eval_display(binding, false).unwrap(), expected, "{binding}");
+    }
+    let large = s.eval_display("new Uint8Array(105)", false).unwrap();
+    assert!(
+        large.starts_with("Uint8Array(105) [\n") && large.ends_with("... 5 more items\n]"),
+        "{large}"
+    );
+}
+
+#[cfg(feature = "node")]
+#[test]
+fn console_table_matches_node_column_widths_and_iteration_labels() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_vela"))
+        .arg("repl")
+        .env("NO_COLOR", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(
+            "console.table([{a:'猫',b:'😄'},{a:'é',b:null}])\nconsole.table(new Map([['hi',1],[3,{x:2}]]))\n"
+                .as_bytes(),
+        )
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success() && output.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "\
+┌─────────┬──────┬──────┐
+│ (index) │ a    │ b    │
+├─────────┼──────┼──────┤
+│ 0       │ '猫' │ '😄' │
+│ 1       │ 'é'  │ null │
+└─────────┴──────┴──────┘
+undefined
+┌───────────────────┬──────┬──────────┐
+│ (iteration index) │ Key  │ Values   │
+├───────────────────┼──────┼──────────┤
+│ 0                 │ 'hi' │ 1        │
+│ 1                 │ 3    │ { x: 2 } │
+└───────────────────┴──────┴──────────┘
+undefined
+"
     );
 }

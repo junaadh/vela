@@ -576,6 +576,9 @@ declare namespace primordials {
   export function SafePromisePrototypeFinally<T>(promise: Promise<T>, onFinally?: (() => void) | null): Promise<T>;
   /** `Promise.race(promises)` through a SafePromise, optionally mapping each entry first. */
   export function SafePromiseRace<T>(promises: readonly (T | PromiseLike<T>)[], mapFn?: ((value: T | PromiseLike<T>, index: number) => T | PromiseLike<T>) | null): Promise<T>;
+  export function SafePromiseAll<T, R = Awaited<T>>(promises: readonly T[], mapFn?: ((value: T, index: number) => R | PromiseLike<R>) | null): Promise<R[]>;
+  export function SafePromiseAllReturnArrayLike<T, R = Awaited<T>>(promises: ArrayLike<T>, mapFn?: ((value: T, index: number) => R | PromiseLike<R>) | null): Promise<R[]>;
+  export function SafePromiseAllReturnVoid<T>(promises: ArrayLike<T>, mapFn?: ((value: T, index: number) => unknown) | null): Promise<void>;
   export import Proxy = globalThis.Proxy
   export import Iterator = globalThis.Iterator
   export const IteratorFrom: typeof Iterator.from

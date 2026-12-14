@@ -96,18 +96,16 @@ struct Compile {
     deny: Vec<Selector>,
 }
 
-fn main() -> std::process::ExitCode {
-    use std::io::IsTerminal;
-    let style = Style {
-        color: std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none(),
-    };
-    let matches = Cli::command().get_matches();
-    let lints = lint_settings(&matches);
-    let cli = match Cli::from_arg_matches(&matches) {
-        Ok(cli) => cli,
-        Err(error) => error.exit(),
-    };
-    match run(cli, lints, style) {
+fn is_vela_subcommand(arg: &str) -> bool {
+    matches!(
+        arg,
+        "repl" | "run" | "emit-ir" | "dis" | "run-ir" | "lints" | "completions" | "help"
+            | "-h" | "--help" | "-V" | "--version"
+    )
+}
+
+fn exit_from_result(res: Result<i32, Error>, style: Style) -> std::process::ExitCode {
+    match res {
         // As Node's exit codes: the low byte.
         Ok(code) => std::process::ExitCode::from(code as u8),
         // `process.exit(code)`: what it says is not an error.
@@ -124,6 +122,236 @@ fn main() -> std::process::ExitCode {
             if unsettled { std::process::ExitCode::from(13) } else { std::process::ExitCode::FAILURE }
         }
     }
+}
+
+fn main() -> std::process::ExitCode {
+    use std::io::IsTerminal;
+    let style = Style {
+        color: std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none(),
+    };
+    let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(first) = raw_args.first()
+        && !is_vela_subcommand(first)
+    {
+        return exit_from_result(run_node_compat(&raw_args, style), style);
+    }
+    let matches = Cli::command().get_matches();
+    let lints = lint_settings(&matches);
+    let cli = match Cli::from_arg_matches(&matches) {
+        Ok(cli) => cli,
+        Err(error) => error.exit(),
+    };
+    exit_from_result(run(cli, lints, style), style)
+}
+
+fn run_node_compat(args: &[String], style: Style) -> Result<i32, Error> {
+    let mut eval_code: Option<String> = None;
+    let mut print_eval = false;
+    let mut input_type: Option<String> = None;
+    let mut preloads: Vec<String> = Vec::new();
+    let mut conditions: Vec<String> = Vec::new();
+    let mut preserve_symlinks = false;
+    let mut preserve_symlinks_main = false;
+    let mut entry_file: Option<PathBuf> = None;
+    let mut script_args: Vec<String> = Vec::new();
+
+    let mut i = 0;
+    while i < args.len() {
+        let arg = &args[i];
+        if arg == "--" {
+            i += 1;
+            if entry_file.is_none() && eval_code.is_none() && i < args.len() {
+                entry_file = Some(PathBuf::from(&args[i]));
+                i += 1;
+            }
+            script_args.extend(args[i..].iter().cloned());
+            break;
+        }
+        if arg == "-v" {
+            println!("v26.12.1");
+            return Ok(0);
+        }
+        if arg == "-e" || arg == "--eval" {
+            i += 1;
+            let code = args.get(i).ok_or_else(|| format!("{arg} requires an argument"))?;
+            eval_code = Some(code.clone());
+            i += 1;
+            continue;
+        }
+        if let Some(code) = arg.strip_prefix("--eval=") {
+            eval_code = Some(code.to_string());
+            i += 1;
+            continue;
+        }
+        if arg == "-p" || arg == "--print" {
+            i += 1;
+            let code = args.get(i).ok_or_else(|| format!("{arg} requires an argument"))?;
+            eval_code = Some(code.clone());
+            print_eval = true;
+            i += 1;
+            continue;
+        }
+        if let Some(code) = arg.strip_prefix("--print=") {
+            eval_code = Some(code.to_string());
+            print_eval = true;
+            i += 1;
+            continue;
+        }
+        if arg == "-r" || arg == "--require" {
+            i += 1;
+            let req = args.get(i).ok_or_else(|| format!("{arg} requires an argument"))?;
+            preloads.push(req.clone());
+            i += 1;
+            continue;
+        }
+        if let Some(req) = arg.strip_prefix("--require=") {
+            preloads.push(req.to_string());
+            i += 1;
+            continue;
+        }
+        if arg == "-C" || arg == "--conditions" {
+            i += 1;
+            if let Some(c) = args.get(i) {
+                conditions.push(c.clone());
+            }
+            i += 1;
+            continue;
+        }
+        if let Some(c) = arg.strip_prefix("--conditions=") {
+            conditions.push(c.to_string());
+            i += 1;
+            continue;
+        }
+        if arg == "--input-type" {
+            i += 1;
+            if let Some(t) = args.get(i) {
+                input_type = Some(t.clone());
+            }
+            i += 1;
+            continue;
+        }
+        if let Some(t) = arg.strip_prefix("--input-type=") {
+            input_type = Some(t.to_string());
+            i += 1;
+            continue;
+        }
+        if arg == "--preserve-symlinks" {
+            preserve_symlinks = true;
+            i += 1;
+            continue;
+        }
+        if arg == "--preserve-symlinks-main" {
+            preserve_symlinks_main = true;
+            i += 1;
+            continue;
+        }
+        if arg.starts_with('-') {
+            // Skip common Node boolean/value flags that Vela doesn't reject.
+            i += 1;
+            continue;
+        }
+        if eval_code.is_some() {
+            script_args.extend(args[i..].iter().cloned());
+            break;
+        }
+        entry_file = Some(PathBuf::from(arg));
+        script_args.extend(args[i + 1..].iter().cloned());
+        break;
+    }
+
+    let mut temp_file: Option<PathBuf> = None;
+    let file_to_run = if let Some(code) = eval_code {
+        let ext = if input_type.as_deref() == Some("module") { "mjs" } else { "cjs" };
+        let path = std::env::temp_dir().join(format!(
+            "vela-eval-{}-{}.{ext}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        let mut full_code = String::new();
+        for preload in &preloads {
+            full_code.push_str(&format!("require({preload:?});\n"));
+        }
+        if print_eval && !code.contains(';') && !code.contains('\n') {
+            full_code.push_str(&format!("console.log(({code}));\n"));
+            print_eval = false;
+        } else {
+            full_code.push_str(&code);
+        }
+        std::fs::write(&path, full_code)?;
+        temp_file = Some(path.clone());
+        path
+    } else if let Some(file) = entry_file {
+        file
+    } else {
+        return repl::run(style);
+    };
+
+    let mut rt = Rt::new();
+    rt.set_limits(vela::Limits {
+        steps: u64::MAX,
+        ..vela::Limits::default()
+    });
+    let mut lints = LintConfig::new();
+    lints.set(Selector::Group(vela::lint::Group::All), Level::Allow);
+    rt.set_lints(lints);
+    rt.set_target(TargetConfig::new());
+    rt.set_loader(vela::LoaderConfig {
+        conditions,
+        preserve_symlinks,
+        preserve_symlinks_main,
+        hosts: None,
+        host_sources: Default::default(),
+        prelude_hosts: None,
+        host_exports: None,
+    });
+    let compiled = rt.compile(&file_to_run);
+    for diagnostic in rt.take_diagnostics() {
+        eprintln!("{}\n", vela::diagnostic::render_lint(&diagnostic, style));
+    }
+    let result = match compiled {
+        Ok(compiled) => {
+            #[cfg(feature = "node")]
+            {
+                let mut argv = vec![
+                    std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default(),
+                ];
+                if temp_file.is_none() {
+                    argv.push(
+                        std::path::absolute(&file_to_run)
+                            .unwrap_or_else(|_| file_to_run.clone())
+                            .display()
+                            .to_string(),
+                    );
+                }
+                argv.extend(script_args);
+                vela_node::set_argv(argv);
+            }
+            match rt.run_program(&rt.link(compiled)?, vela_front::ENTRY) {
+                Ok(val) => {
+                    if print_eval {
+                        print_result(val);
+                    }
+                    Ok(rt.exit_code().unwrap_or(0))
+                }
+                Err(error) if error.downcast_ref::<vela::RunError>().and_then(vela::RunError::exit_code).is_none() => {
+                    if let Some(code) = rt.exit_code() {
+                        eprintln!("{}", vela::diagnostic::render(error.as_ref(), style));
+                        Ok(code)
+                    } else {
+                        Err(error)
+                    }
+                }
+                Err(error) => Err(error),
+            }
+        }
+        Err(err) => Err(err),
+    };
+    if let Some(tmp) = temp_file {
+        let _ = std::fs::remove_file(tmp);
+    }
+    result
 }
 
 /// `-A`, `-W` and `-D` in the order given: a later one overrides an earlier one, as in

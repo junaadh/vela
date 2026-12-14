@@ -16,6 +16,12 @@ const timerRecord: unique symbol = __vela_native("newPrivateSymbol", "timerRecor
 const timerRefed: unique symbol = __vela_native("newPrivateSymbol", "refed");
 const timerAsyncId: unique symbol = __vela_native("newPrivateSymbol", "asyncId");
 const timerKnown: unique symbol = __vela_native("newPrivateSymbol", "hasPrimitive");
+const timerAsyncCtx: unique symbol = __vela_native("newPrivateSymbol", "asyncCtx");
+
+const timerAsyncHooks: {
+  capture: (() => unknown) | undefined;
+  run: ((ctx: unknown, fn: () => void) => void) | undefined;
+} = { capture: undefined, run: undefined };
 
 const timerState = {
   // Node's async ids number every resource; here only timers, from 1.
@@ -75,6 +81,7 @@ class Timeout {
   declare [timerRefed]: boolean;
   declare [timerAsyncId]: number;
   declare [timerKnown]: boolean;
+  declare [timerAsyncCtx]: unknown;
   constructor(callback: unknown, after: number, args: unknown[] | undefined, repeat: boolean) {
     this._idleTimeout = after;
     this._idlePrev = null;
@@ -88,6 +95,7 @@ class Timeout {
     this[timerAsyncId] = timerState.asyncId++;
     this[timerKnown] = false;
     this[timerRecord] = -1;
+    this[timerAsyncCtx] = timerAsyncHooks.capture !== undefined ? timerAsyncHooks.capture() : undefined;
     scheduleTimer(this, -1);
   }
   ref(): this {
@@ -172,12 +180,20 @@ function runTimer(timer: Timeout): void {
   const start = __vela_native("loopNow", false);
   const callback = timer._onTimeout as Callable;
   const args = timer._timerArgs;
-  try {
+  const asyncCtx = timer[timerAsyncCtx];
+  const invoke = () => {
     if (args === undefined) {
       __vela_call(callback, timer);
     } else {
       // Not `callback.apply`: a program may have replaced it.
       __vela_call(callback, timer, ...args);
+    }
+  };
+  try {
+    if (asyncCtx !== undefined && timerAsyncHooks.run !== undefined) {
+      timerAsyncHooks.run(asyncCtx, invoke);
+    } else {
+      invoke();
     }
   } finally {
     const repeat = timer._repeat;
@@ -234,6 +250,7 @@ class Immediate {
   _argv: unknown[] | undefined;
   _destroyed: boolean;
   declare [timerRefed]: boolean | null;
+  declare [timerAsyncCtx]: unknown;
   constructor(callback: unknown, args: unknown[] | undefined) {
     this._idleNext = null;
     this._idlePrev = null;
@@ -241,6 +258,7 @@ class Immediate {
     this._argv = args;
     this._destroyed = false;
     this[timerRefed] = true;
+    this[timerAsyncCtx] = timerAsyncHooks.capture !== undefined ? timerAsyncHooks.capture() : undefined;
     timerState.immediates.push(this);
     timerState.refedImmediates++;
   }
@@ -340,10 +358,18 @@ const loopTurn = (phase: number, first: boolean, thrown?: unknown): number => {
         retireImmediate(immediate);
         const callback = immediate._onImmediate as Callable;
         const args = immediate._argv;
-        if (args === undefined) {
-          __vela_call(callback, immediate);
+        const asyncCtx = immediate[timerAsyncCtx];
+        const invoke = () => {
+          if (args === undefined) {
+            __vela_call(callback, immediate);
+          } else {
+            __vela_call(callback, immediate, ...args);
+          }
+        };
+        if (asyncCtx !== undefined && timerAsyncHooks.run !== undefined) {
+          timerAsyncHooks.run(asyncCtx, invoke);
         } else {
-          __vela_call(callback, immediate, ...args);
+          invoke();
         }
         runJobs(false);
       }

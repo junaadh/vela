@@ -8,8 +8,8 @@
 //! [Run::run_until_idle], each with its own channel that it drains the same way.
 
 use crate::{Completion, Cx, Error, FromJs, IntoArgs, IntoJs, Registry, Resolver, Rt, Task, Value};
-use std::sync::mpsc::{Sender, TryRecvError, channel};
-use std::thread::{Scope, ScopedJoinHandle};
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use vela_vm::{Program, RunError};
 
@@ -44,6 +44,7 @@ pub struct Run<'rt> {
     /// The program has the prelude, so a loop (`TURN`).
     turns: bool,
     phase: Phase,
+    interactive: bool,
     first: bool,
     /// What the last turn left (`IMMEDIATES`, `REFED_IMMEDIATES`).
     left: u32,
@@ -87,7 +88,8 @@ impl<'rt> Run<'rt> {
             program,
             turns,
             phase: Phase::Timers,
-            first: true,
+            interactive,
+            first: !interactive,
             // The main module may have queued immediates: the first turn tells.
             left: if turns { IMMEDIATES | REFED_IMMEDIATES } else { 0 },
             // An idle prompt is still a live process. Skip beforeExit and exit.
@@ -130,37 +132,34 @@ impl<'rt> Run<'rt> {
     }
 
     /// Runs the loop until nothing keeps the program alive, sleeping while it waits, with
-    /// a worker pool for [Resolver::spawn_blocking]. Its threads end with the loop, after
-    /// the tasks they were given.
+    /// a detached worker pool for [Resolver::spawn_blocking] so early exits (`process.exit`
+    /// or uncaught exceptions) return immediately without waiting on blocked syscalls.
     pub fn run_until_idle(&mut self) -> Result<(), Error> {
-        std::thread::scope(|scope| {
-            let mut pool = Pool::new(scope);
-            let outcome = loop {
-                let state = match self.poll() {
-                    Ok(state) => state,
-                    Err(error) => match self.recover(error) {
-                        Ok(()) => Poll::Ready,
-                        Err(error) => break Err(error),
-                    },
-                };
-                for job in self.jobs.drain(..) {
-                    pool.dispatch(job);
-                }
-                match state {
-                    Poll::Idle => break Ok(()),
-                    Poll::Ready => {}
-                    Poll::Wait(Some(deadline)) => {
-                        let now = Instant::now();
-                        if deadline > now {
-                            std::thread::park_timeout(deadline - now);
-                        }
-                    }
-                    Poll::Wait(None) => std::thread::park(),
-                }
+        let pool = Background::default();
+        loop {
+            let state = match self.poll() {
+                Ok(state) => state,
+                Err(error) => match self.recover(error) {
+                    Ok(()) => Poll::Ready,
+                    Err(error) => return Err(error),
+                },
             };
-            pool.stop();
-            outcome
-        })
+            let jobs = std::mem::take(&mut self.jobs);
+            if !jobs.is_empty() {
+                pool.dispatch(jobs);
+            }
+            match state {
+                Poll::Idle => return Ok(()),
+                Poll::Ready => {}
+                Poll::Wait(Some(deadline)) => {
+                    let now = Instant::now();
+                    if deadline > now {
+                        std::thread::park_timeout(deadline - now);
+                    }
+                }
+                Poll::Wait(None) => std::thread::park(),
+            }
+        }
     }
 
     /// `f` with access to the heap between turns: handles from `cx` are good until
@@ -259,6 +258,9 @@ impl<'rt> Run<'rt> {
                         self.turn(1)?;
                     }
                     self.phase = Phase::Timers;
+                    if self.interactive && !self.alive()? {
+                        return Ok(Poll::Idle);
+                    }
                     return Ok(Poll::Ready);
                 }
             }
@@ -267,7 +269,12 @@ impl<'rt> Run<'rt> {
 
     /// Whether a timer, an immediate or a host's unsettled promise keeps the loop going.
     fn alive(&self) -> Result<bool, Error> {
-        let vm = self.rt.vm()?;
+        let mut vm = self.rt.vm()?;
+        // The prompt itself keeps the process alive, so unref'ed callbacks
+        // can still run while the reader is waiting for the next line.
+        if self.interactive && (self.left & IMMEDIATES != 0 || vm.next_timer().is_some()) {
+            return Ok(true);
+        }
         Ok(
             vm.timers_alive()
                 || self.left & REFED_IMMEDIATES != 0
@@ -345,50 +352,45 @@ fn free_dropped(vm: &mut vela_vm::Vm, program: &Program) {
     }
 }
 
-/// The worker pool: threads started as tasks come (at most `WORKERS`, as libuv's
-/// default), each parked until the loop hands it a task through its own channel.
-struct Pool<'scope, 'env: 'scope, 'rt: 'env> {
-    scope: &'scope Scope<'scope, 'env>,
-    workers: Vec<(Sender<Job<'rt>>, ScopedJoinHandle<'scope, ()>)>,
-    next: usize,
+/// Detached on-demand worker pool for blocking host tasks (`accept`, `read`, `wait`, etc.).
+/// Tasks can safely outlive the `Run` that dispatched them on early exit or REPL reset.
+#[derive(Default)]
+pub(crate) struct Background(Arc<Mutex<BackgroundQueue>>);
+
+#[derive(Default)]
+struct BackgroundQueue {
+    pending: VecDeque<Box<dyn FnOnce() + Send>>,
+    running: usize,
 }
 
-const WORKERS: usize = 4;
+const MAX_WORKERS: usize = 64;
 
-impl<'scope, 'env, 'rt> Pool<'scope, 'env, 'rt> {
-    fn new(scope: &'scope Scope<'scope, 'env>) -> Self {
-        Pool {
-            scope,
-            workers: Vec::new(),
-            next: 0,
-        }
-    }
-
-    fn dispatch(&mut self, job: Job<'rt>) {
-        if self.workers.len() < WORKERS && self.next == self.workers.len() {
-            let (sender, receiver) = channel::<Job<'rt>>();
-            let handle = self.scope.spawn(move || {
-                loop {
-                    match receiver.try_recv() {
-                        Ok(job) => job.run(),
-                        Err(TryRecvError::Empty) => std::thread::park(),
-                        Err(TryRecvError::Disconnected) => break,
-                    }
-                }
+impl Background {
+    pub(crate) fn dispatch(&self, jobs: Vec<Job<'_>>) {
+        for job in jobs {
+            let mut queue = self.0.lock().unwrap();
+            queue.pending.push_back(Box::new(job.resolver.background_task(job.task)));
+            if queue.running == MAX_WORKERS {
+                continue;
+            }
+            queue.running += 1;
+            let shared = Arc::clone(&self.0);
+            std::thread::spawn(move || loop {
+                let mut queue = shared.lock().unwrap();
+                let Some(task) = queue.pending.pop_front() else {
+                    queue.running -= 1;
+                    break;
+                };
+                drop(queue);
+                task();
             });
-            self.workers.push((sender, handle));
         }
-        let (sender, handle) = &self.workers[self.next];
-        let _ = sender.send(job);
-        handle.thread().unpark();
-        self.next = (self.next + 1) % WORKERS;
     }
+}
 
-    /// Lets the workers end once their channels are empty.
-    fn stop(self) {
-        for (sender, handle) in self.workers {
-            drop(sender);
-            handle.thread().unpark();
-        }
+impl Drop for Background {
+    fn drop(&mut self) {
+        // A finished run or cleared session has no consumer for queued work.
+        self.0.lock().unwrap().pending.clear();
     }
 }
