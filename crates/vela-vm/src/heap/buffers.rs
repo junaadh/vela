@@ -717,11 +717,7 @@ impl Heap {
         if matches!(value.unpack(), V::Object(_) | V::Fn(_) | V::Closure(_)) || (bigints && matches!(value.unpack(), V::Str(_))) {
             let function = self.intrinsics[super::TYPED_SET];
             let pair = self.new_array([Val::num(n), value].into_iter())?;
-            self.pending = Some(super::Pending {
-                function,
-                this: target,
-                value: Some(pair),
-            });
+            self.pending = Some(super::Pending::setter(function, target, pair));
             return Err(RunError::InvalidOperation(super::ACCESSOR_CALL));
         }
         let Some((_, kind)) = self.typed_array(target) else {

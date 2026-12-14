@@ -281,6 +281,66 @@ class Socket extends EventEmitter {
     return this;
   }
 
+  bindSync(port?: number | BindOptions, address?: string): AddressInfo {
+    if (this.#bound) {
+      throw new ERR_SOCKET_ALREADY_BOUND();
+    }
+    let bindPort = 0;
+    let bindAddr = '';
+    if (port !== null && typeof port === 'object') {
+      if (port.port !== undefined) {
+        bindPort = validatePort(port.port, 'port', true);
+      }
+      if (port.address !== undefined) {
+        validateString(port.address, 'address');
+        bindAddr = port.address;
+      }
+    } else {
+      if (port !== undefined && port !== null) {
+        bindPort = validatePort(port, 'port', true);
+      }
+      if (address !== undefined && address !== null) {
+        validateString(address, 'address');
+        bindAddr = address;
+      }
+    }
+    const errno = this.#ensureBound(bindPort, bindAddr);
+    if (errno !== 0) {
+      throw makeDgramError(errno, 'bind', bindAddr || undefined, bindPort);
+    }
+    this.emit('listening');
+    return this.address();
+  }
+
+  connectSync(port: number, address?: string): void {
+    if (this.#connected) {
+      throw new ERR_SOCKET_DGRAM_IS_CONNECTED();
+    }
+    const portNum = validatePort(port, 'port', false);
+    if (portNum === 0) {
+      throw new ERR_INVALID_ARG_VALUE('port', port, 'must be > 0 and < 65536');
+    }
+    let host = this.#family === 6 ? '::1' : '127.0.0.1';
+    if (address !== undefined && address !== null) {
+      validateString(address, 'address');
+      host = address;
+    }
+    if (!this.#bound) {
+      const bindErr = this.#ensureBound(0, '');
+      if (bindErr !== 0) {
+        throw makeDgramError(bindErr, 'bind');
+      }
+      this.emit('listening');
+    }
+    const [errno, rAddr, rFamily, rPort] = hostConnect(this.#handleId, host, portNum);
+    if (errno !== 0) {
+      throw makeDgramError(errno, 'connect', host, portNum);
+    }
+    this.#connected = true;
+    this.#remoteAddress = { address: rAddr, family: rFamily, port: rPort };
+    this.emit('connect');
+  }
+
   connect(port: number, address?: string | (() => void), callback?: () => void): void {
     if (this.#connected) {
       throw new ERR_SOCKET_DGRAM_IS_CONNECTED();
@@ -527,7 +587,7 @@ class Socket extends EventEmitter {
 
   address(): AddressInfo {
     if (!this.#bound || !this.#address) {
-      throw new ERR_SOCKET_DGRAM_NOT_RUNNING();
+      throw new Error('getsockname EBADF');
     }
     return {
       address: this.#address.address,
@@ -548,7 +608,7 @@ class Socket extends EventEmitter {
   }
 
   setBroadcast(flag: boolean): void {
-    if (!this.#bound) throw new ERR_SOCKET_DGRAM_NOT_RUNNING();
+    if (!this.#bound) throw new Error('setBroadcast EBADF');
     const errno = hostSetBroadcast(this.#handleId, Boolean(flag));
     if (errno !== 0) throw makeDgramError(errno, 'setBroadcast');
   }
@@ -557,8 +617,10 @@ class Socket extends EventEmitter {
     if (typeof ttl !== 'number') {
       throw new ERR_INVALID_ARG_TYPE('ttl', 'number', ttl);
     }
-    validateInt32(ttl, 'ttl', 1, 255);
-    if (!this.#bound) throw new ERR_SOCKET_DGRAM_NOT_RUNNING();
+    if (!this.#bound) throw new Error('setTTL EBADF');
+    if (ttl < 1 || ttl > 255 || !Number.isInteger(ttl)) {
+      throw new Error('setTTL EINVAL');
+    }
     const errno = hostSetTTL(this.#handleId, ttl);
     if (errno !== 0) throw makeDgramError(errno, 'setTTL');
     return ttl;
@@ -568,15 +630,17 @@ class Socket extends EventEmitter {
     if (typeof ttl !== 'number') {
       throw new ERR_INVALID_ARG_TYPE('ttl', 'number', ttl);
     }
-    validateInt32(ttl, 'ttl', 0, 255);
-    if (!this.#bound) throw new ERR_SOCKET_DGRAM_NOT_RUNNING();
+    if (!this.#bound) throw new Error('setMulticastTTL EBADF');
+    if (ttl < 0 || ttl > 255 || !Number.isInteger(ttl)) {
+      throw new Error('setMulticastTTL EINVAL');
+    }
     const errno = hostSetMulticastTTL(this.#handleId, ttl);
     if (errno !== 0) throw makeDgramError(errno, 'setMulticastTTL');
     return ttl;
   }
 
   setMulticastLoopback(flag: boolean): boolean {
-    if (!this.#bound) throw new ERR_SOCKET_DGRAM_NOT_RUNNING();
+    if (!this.#bound) throw new Error('setMulticastLoopback EBADF');
     const b = Boolean(flag);
     const errno = hostSetMulticastLoopback(this.#handleId, b);
     if (errno !== 0) throw makeDgramError(errno, 'setMulticastLoopback');
@@ -591,7 +655,7 @@ class Socket extends EventEmitter {
     if (!multicastAddress) {
       throw new ERR_MISSING_ARGS('multicastAddress');
     }
-    if (!this.#bound) throw new ERR_SOCKET_DGRAM_NOT_RUNNING();
+    if (!this.#bound) throw new Error('addMembership EINVAL');
     const errno = hostAddMembership(this.#handleId, multicastAddress, interfaceAddress ?? '');
     if (errno !== 0) throw makeDgramError(errno, 'addMembership');
   }
@@ -600,7 +664,7 @@ class Socket extends EventEmitter {
     if (!multicastAddress) {
       throw new ERR_MISSING_ARGS('multicastAddress');
     }
-    if (!this.#bound) throw new ERR_SOCKET_DGRAM_NOT_RUNNING();
+    if (!this.#bound) throw new Error('dropMembership EINVAL');
     const errno = hostDropMembership(this.#handleId, multicastAddress, interfaceAddress ?? '');
     if (errno !== 0) throw makeDgramError(errno, 'dropMembership');
   }
@@ -665,12 +729,15 @@ void AbortError;
 void ERR_SOCKET_BAD_BUFFER_SIZE;
 void validateObject;
 
-export {
+const dgramExports = {
   Socket,
   createSocket,
 };
 
-export default {
+export {
   Socket,
   createSocket,
+  dgramExports as 'module.exports',
 };
+
+export default dgramExports;

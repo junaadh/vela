@@ -891,7 +891,7 @@ pub(crate) fn lower_onto(mut out: Lowered, module: &Module) -> Result<Lowered, R
     let mut import_ids: HashMap<(String, String), u32> =
         out.imports.iter().enumerate().map(|(i, import)| (import.clone(), i as u32)).collect();
     for function in &module.functions {
-        let info = FunctionLowering::new(function, &mut out, &mut import_ids).run()?;
+        let info = FunctionLowering::new(function, &mut out, &mut import_ids, None).run()?;
         out.debug.starts.push(info.entry);
         out.debug
             .labels
@@ -904,6 +904,53 @@ pub(crate) fn lower_onto(mut out: Lowered, module: &Module) -> Result<Lowered, R
     out.empty_args = out.operands.len() as u32;
     out.operands.push(0);
     // Constant ids and pool ranges are `u32`.
+    if out.strs.len() > u32::MAX as usize || out.pool.len() > u32::MAX as usize {
+        return Err(RunError::InvalidOperation("string constant pool too large"));
+    }
+    Ok(out)
+}
+
+/// Lowers a dynamically compiled module (e.g. from `eval` or `Function`) whose own
+/// functions start at global id `func_base`, while extern calls resolve against
+/// `extern_names` (the main program's function table).
+pub(crate) fn lower_dynamic(
+    module: &Module,
+    extern_names: &crate::FastMap<String, u32>,
+    func_base: u32,
+) -> Result<Lowered, RunError> {
+    let mut out = Lowered::fresh();
+    out.names.reserve(module.functions.len());
+    out.names.extend(
+        module
+            .functions
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (f.name.clone(), func_base + i as u32)),
+    );
+    out.funcs.reserve(module.functions.len());
+    out.meta.extend(module.functions.iter().map(|function| crate::heap::FnMeta {
+        name: function.js_name.encode_utf16().collect(),
+        length: function.length,
+        constructible: function.constructible,
+        fresh: function.fresh,
+        generator: function.generator,
+        is_async: function.is_async,
+        source: function.source.clone(),
+    }));
+    let mut import_ids: HashMap<(String, String), u32> = HashMap::new();
+    for function in &module.functions {
+        let info = FunctionLowering::new(function, &mut out, &mut import_ids, Some(extern_names)).run()?;
+        out.debug.starts.push(info.entry);
+        out.debug
+            .labels
+            .push((label(function), function.file.as_str().into()));
+        out.debug
+            .names
+            .push(function.names.iter().map(|name| name.as_str().into()).collect());
+        out.funcs.push(info);
+    }
+    out.empty_args = out.operands.len() as u32;
+    out.operands.push(0);
     if out.strs.len() > u32::MAX as usize || out.pool.len() > u32::MAX as usize {
         return Err(RunError::InvalidOperation("string constant pool too large"));
     }
@@ -923,6 +970,7 @@ struct FunctionLowering<'a> {
     function: &'a Function,
     out: &'a mut Lowered,
     import_ids: &'a mut HashMap<(String, String), u32>,
+    extern_names: Option<&'a crate::FastMap<String, u32>>,
     slots: HashMap<Reg, u32>,
     temp: u32,
     captured: Vec<bool>,
@@ -946,6 +994,7 @@ impl<'a> FunctionLowering<'a> {
         function: &'a Function,
         out: &'a mut Lowered,
         import_ids: &'a mut HashMap<(String, String), u32>,
+        extern_names: Option<&'a crate::FastMap<String, u32>>,
     ) -> Self {
         // Escape analysis: a local needs a cell only if a closure can observe it.
         let mut captured = vec![false; function.locals as usize];
@@ -995,42 +1044,190 @@ impl<'a> FunctionLowering<'a> {
         // Dense slots: entry params first, so callers can copy arguments to a fixed range.
         let mut slots = plan.alias;
         let mut next = function.locals;
-        let mut assign = |slots: &mut HashMap<Reg, u32>, reg: Reg| {
-            slots.entry(reg).or_insert_with(|| {
-                next += 1;
-                next - 1
-            });
-        };
         for &(reg, _) in &function.blocks[0].params {
-            assign(&mut slots, reg);
-        }
-        for block in &function.blocks {
-            for &(reg, _) in &block.params {
-                if !plan.coalesce.contains_key(&reg) {
-                    assign(&mut slots, reg);
-                }
-            }
-            for instruction in &block.instructions {
-                assign(&mut slots, instruction.dst);
-            }
-        }
-        // Chains resolve because every argument is assigned or itself coalesced.
-        let mut pending: Vec<Reg> = plan.coalesce.keys().copied().collect();
-        while !pending.is_empty() {
-            let before = pending.len();
-            pending.retain(|param| match slots.get(&plan.coalesce[param]).copied() {
-                Some(slot) => {
-                    slots.insert(*param, slot);
-                    false
-                }
-                None => true,
+            slots.entry(reg).or_insert_with(|| {
+                let slot = next;
+                next += 1;
+                slot
             });
-            if pending.len() == before {
-                // A cycle of unreachable blocks: give them slots of their own.
-                for param in pending.drain(..) {
-                    slots.insert(param, next);
-                    next += 1;
+        }
+
+        // Resolve coalesce chains to their root register so coalesced params share one
+        // live interval and one register slot.
+        let mut root_of: HashMap<Reg, Reg> = HashMap::new();
+        for &param in plan.coalesce.keys() {
+            let mut cur = param;
+            let mut seen = HashSet::new();
+            while let Some(&target) = plan.coalesce.get(&cur) {
+                if !seen.insert(cur) {
+                    break;
                 }
+                cur = target;
+            }
+            root_of.insert(param, cur);
+        }
+        let canon = |reg: Reg| -> Reg { root_of.get(&reg).copied().unwrap_or(reg) };
+
+        // Linear positions across blocks: params at block_start[bi], instructions at
+        // block_start[bi] + 1 + ii, terminator at block_end[bi].
+        let mut block_start = Vec::with_capacity(function.blocks.len());
+        let mut block_end = Vec::with_capacity(function.blocks.len());
+        let mut pos = 1usize; // 0 is reserved for hoisted instructions at entry
+        for block in &function.blocks {
+            block_start.push(pos);
+            pos += 1 + block.instructions.len();
+            block_end.push(pos);
+            pos += 1;
+        }
+        let block_id_to_idx: HashMap<vela_ir::BlockId, usize> = function
+            .blocks
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (b.id, i))
+            .collect();
+
+        let mut intervals: HashMap<Reg, (usize, usize)> = HashMap::new();
+        let mut touch = |reg: Reg, at: usize| {
+            let r = canon(reg);
+            intervals
+                .entry(r)
+                .and_modify(|(s, e)| {
+                    *s = (*s).min(at);
+                    *e = (*e).max(at);
+                })
+                .or_insert((at, at));
+        };
+        for &(bi, ii) in &plan.hoist {
+            touch(function.blocks[bi].instructions[ii].dst, 0);
+        }
+        let mut back_edges: Vec<(usize, usize)> = Vec::new();
+        for (bi, block) in function.blocks.iter().enumerate() {
+            let bstart = block_start[bi];
+            let bend = block_end[bi];
+            for &(reg, _) in &block.params {
+                touch(reg, bstart);
+            }
+            for (ii, instruction) in block.instructions.iter().enumerate() {
+                let at = bstart + 1 + ii;
+                touch(instruction.dst, at);
+                for reg in operands(&instruction.op) {
+                    touch(reg, at);
+                }
+            }
+            let targets: [&Target; 2];
+            let target_slice: &[&Target] = match &block.terminator {
+                Terminator::Return(reg) | Terminator::Throw(reg) => {
+                    touch(*reg, bend);
+                    &[]
+                }
+                Terminator::Jump(target) => {
+                    targets = [target, target];
+                    &targets[..1]
+                }
+                Terminator::Branch {
+                    condition,
+                    on_true,
+                    on_false,
+                } => {
+                    touch(*condition, bend);
+                    targets = [on_true, on_false];
+                    &targets[..]
+                }
+                Terminator::Guard {
+                    values,
+                    on_match,
+                    on_other,
+                    ..
+                } => {
+                    for &reg in values {
+                        touch(reg, bend);
+                    }
+                    targets = [on_match, on_other];
+                    &targets[..]
+                }
+            };
+            for target in target_slice {
+                for &reg in &target.args {
+                    touch(reg, bend);
+                }
+                if let Some(&dest) = block_id_to_idx.get(&target.block)
+                    && dest <= bi
+                {
+                    back_edges.push((dest, bi));
+                }
+            }
+        }
+        // Extend any interval that is live across a loop header to the end of the loop.
+        // Only intervals that span at least one loop header can be affected.
+        if !back_edges.is_empty() {
+            let min_header = back_edges.iter().map(|&(h, _)| block_start[h]).min().unwrap_or(usize::MAX);
+            let max_latch = back_edges.iter().map(|&(_, l)| block_end[l]).max().unwrap_or(0);
+            let candidates: Vec<Reg> = intervals
+                .iter()
+                .filter(|&(_, &(s, e))| s <= max_latch && e >= min_header)
+                .map(|(&r, _)| r)
+                .collect();
+            if !candidates.is_empty() {
+                back_edges.sort_unstable();
+                back_edges.dedup();
+                loop {
+                    let mut changed = false;
+                    for &reg in &candidates {
+                        let (s, e) = intervals.get_mut(&reg).unwrap();
+                        for &(header, latch) in &back_edges {
+                            let h_start = block_start[header];
+                            let l_end = block_end[latch];
+                            if *s <= h_start && *e >= h_start && *e < l_end {
+                                *e = l_end;
+                                changed = true;
+                            }
+                        }
+                    }
+                    if !changed {
+                        break;
+                    }
+                }
+            }
+        }
+
+        // Linear-scan register allocation over live intervals.
+        let mut to_alloc: Vec<(usize, usize, Reg)> = intervals
+            .into_iter()
+            .filter(|(reg, _)| !slots.contains_key(reg))
+            .map(|(reg, (s, e))| (s, e, reg))
+            .collect();
+        to_alloc.sort_unstable_by_key(|&(s, e, reg)| (s, e, reg.0));
+        let mut active: std::collections::BinaryHeap<std::cmp::Reverse<(usize, u32)>> =
+            std::collections::BinaryHeap::new();
+        let mut free_slots: Vec<u32> = Vec::new();
+        for (s, e, reg) in to_alloc {
+            while let Some(&std::cmp::Reverse((end, slot))) = active.peek() {
+                if end < s {
+                    active.pop();
+                    free_slots.push(slot);
+                } else {
+                    break;
+                }
+            }
+            let slot = if let Some(slot) = free_slots.pop() {
+                slot
+            } else {
+                let slot = next;
+                next += 1;
+                slot
+            };
+            slots.insert(reg, slot);
+            active.push(std::cmp::Reverse((e, slot)));
+        }
+        // Propagate assigned slots to all coalesced registers.
+        for (param, root) in root_of {
+            if let Some(&slot) = slots.get(&root) {
+                slots.insert(param, slot);
+            } else {
+                let slot = next;
+                next += 1;
+                slots.insert(root, slot);
+                slots.insert(param, slot);
             }
         }
         let temp = next;
@@ -1044,6 +1241,7 @@ impl<'a> FunctionLowering<'a> {
             function,
             out,
             import_ids,
+            extern_names,
             slots,
             temp,
             captured,
@@ -1125,6 +1323,7 @@ impl<'a> FunctionLowering<'a> {
         self.out
             .names
             .get(name)
+            .or_else(|| self.extern_names.and_then(|m| m.get(name)))
             .copied()
             .ok_or_else(|| RunError::UnknownFunction(name.into()))
     }

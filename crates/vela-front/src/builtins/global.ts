@@ -68,6 +68,7 @@ installGlobals({
   escape,
   unescape,
   JSON,
+  Proxy,
   Reflect,
   SuppressedError,
   DisposableStack,

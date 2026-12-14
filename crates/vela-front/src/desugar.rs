@@ -249,29 +249,48 @@ impl Desugar {
             }
             ast::Pat::Object(object) => {
                 let name = self.named(src, steps);
-                let mut taken = Vec::new();
-                let mut computed = false;
+                let has_rest = object
+                    .props
+                    .iter()
+                    .any(|prop| matches!(prop, ast::ObjectPatProp::Rest(_)));
+                let mut taken: Vec<Box<ast::Expr>> = Vec::new();
                 for prop in &object.props {
                     match prop {
                         ast::ObjectPatProp::KeyValue(prop) => {
                             let key = match &prop.key {
                                 ast::PropName::Ident(key) => {
-                                    taken.push(key.sym.to_string());
+                                    taken.push(Box::new(ast::Expr::Lit(ast::Lit::Str(ast::Str {
+                                        span: DUMMY_SP,
+                                        value: key.sym.as_str().into(),
+                                        raw: None,
+                                    }))));
                                     ast::MemberProp::Ident(key.clone())
                                 }
                                 ast::PropName::Str(key) => {
-                                    if let Some(text) = key.value.as_str() {
-                                        taken.push(text.to_string());
-                                    }
+                                    taken.push(Box::new(ast::Expr::Lit(ast::Lit::Str(key.clone()))));
                                     computed_key(ast::Expr::Lit(ast::Lit::Str(key.clone())))
                                 }
                                 ast::PropName::Num(key) => {
-                                    taken.push(number_key(key.value));
+                                    let num_str = number_key(key.value);
+                                    taken.push(Box::new(ast::Expr::Lit(ast::Lit::Str(ast::Str {
+                                        span: DUMMY_SP,
+                                        value: num_str.as_str().into(),
+                                        raw: None,
+                                    }))));
                                     computed_key(ast::Expr::Lit(ast::Lit::Num(key.clone())))
                                 }
                                 ast::PropName::Computed(key) => {
-                                    computed = true;
-                                    computed_key((*key.expr).clone())
+                                    if has_rest {
+                                        let key_temp = self.fresh("k");
+                                        steps.push((
+                                            Target::Temp(key_temp.clone()),
+                                            key.expr.clone(),
+                                        ));
+                                        taken.push(ident(&key_temp));
+                                        computed_key(*ident(&key_temp))
+                                    } else {
+                                        computed_key((*key.expr).clone())
+                                    }
                                 }
                                 ast::PropName::BigInt(key) => {
                                     self.fail(key.span, "unsupported property name");
@@ -285,7 +304,11 @@ impl Desugar {
                             );
                         }
                         ast::ObjectPatProp::Assign(prop) => {
-                            taken.push(prop.key.id.sym.to_string());
+                            taken.push(Box::new(ast::Expr::Lit(ast::Lit::Str(ast::Str {
+                                span: DUMMY_SP,
+                                value: prop.key.id.sym.as_str().into(),
+                                raw: None,
+                            }))));
                             let value = Box::new(member(
                                 ident(&name),
                                 ast::MemberProp::Ident(ast::IdentName::new(
@@ -300,21 +323,8 @@ impl Desugar {
                             steps.push((Target::Name(prop.key.id.clone()), value));
                         }
                         ast::ObjectPatProp::Rest(rest) => {
-                            if computed {
-                                self.fail(
-                                    rest.span,
-                                    "object rest after a computed key is unsupported",
-                                );
-                                return;
-                            }
                             let mut args = vec![ident(&name)];
-                            args.extend(taken.iter().map(|key| {
-                                Box::new(ast::Expr::Lit(ast::Lit::Str(ast::Str {
-                                    span: DUMMY_SP,
-                                    value: key.as_str().into(),
-                                    raw: None,
-                                })))
-                            }));
+                            args.extend(taken.iter().cloned());
                             self.expand_named(&rest.arg, call("%rest", args), steps);
                         }
                     }

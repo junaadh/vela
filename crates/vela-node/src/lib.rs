@@ -10,11 +10,14 @@
 mod buffer;
 mod child_process;
 mod crypto;
+mod crypto_cipher;
 mod dgram;
 mod dns;
 mod fs;
 mod net;
+mod tls;
 mod url;
+mod wasm;
 mod zlib;
 
 use std::io::Write;
@@ -359,6 +362,14 @@ pub fn install(registry: &mut Registry) {
         .and_then(|module| {
             module.function("uptime", |_: &mut Cx| -> f64 { ORIGIN.get_or_init(Instant::now).elapsed().as_secs_f64() })
         })
+        .and_then(|module| {
+            module.function("getAsyncContext", |cx: &mut Cx| -> JsValue { cx.get_async_context() })
+        })
+        .and_then(|module| {
+            module.function("setAsyncContext", |cx: &mut Cx, val: JsValue| -> Result<JsValue, Throw> {
+                cx.set_async_context(val)
+            })
+        })
         .expect("vela:node/process registers once");
     // Node's `internalBinding('trace_events')`: Vela does not trace, so nothing is
     // recorded and no category is enabled.
@@ -434,7 +445,9 @@ pub fn install(registry: &mut Registry) {
     dns::install(registry);
     fs::install(registry);
     net::install(registry);
+    tls::install(registry);
     url::install(registry);
+    wasm::install(registry);
     zlib::install(registry);
 }
 

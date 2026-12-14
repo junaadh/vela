@@ -115,7 +115,46 @@ impl Rt {
         rt.register_addons();
         #[cfg(feature = "node")]
         vela_node::install(&mut rt.host);
+        rt.register_eval();
         rt
+    }
+
+    /// `vela:eval`, which compiles and evaluates JavaScript source at runtime (`eval`, `Function`,
+    /// dynamic `require` of `.js`/`.cjs` files).
+    fn register_eval(&mut self) {
+        let mut loader = self.loader_config();
+        loader.hosts.as_mut().unwrap().push("vela:eval".into());
+        loader.host_exports.as_mut().unwrap().insert(
+            "vela:eval".into(),
+            vec!["evalCode".into(), "resolveImport".into(), "resolveRequire".into()],
+        );
+        self.host
+            .module("vela:eval")
+            .function("resolveImport", |specifier: String, filename: String| {
+                vela_front::resolve_import_url(&specifier, &filename).unwrap_or_default()
+            })
+            .expect("resolveImport registers once")
+            .function("resolveRequire", |specifier: String, parent_dir: String| {
+                vela_front::resolve_require(&specifier, &parent_dir).unwrap_or_default()
+            })
+            .expect("resolveRequire registers once")
+            .function(
+                "evalCode",
+                move |cx: &mut Cx, code: String, filename: Option<String>| -> Result<JsValue, Throw> {
+                    let fname = filename.unwrap_or_else(|| "<eval>.js".to_string());
+                    let path = std::path::Path::new(&fname);
+                    let (module, prelude_globals) = vela_front::lint::repl::compile_eval(
+                        path,
+                        &code,
+                        if path.extension().is_some_and(|ext| ext == "mjs") { loader.clone() } else { LoaderConfig::default() },
+                        Options { use_type_evidence: true },
+                        &TargetConfig::default(),
+                    )
+                    .map_err(|err| Throw::error(format!("SyntaxError: {err}")))?;
+                    cx.eval_ir_module(module, prelude_globals)
+                },
+            )
+            .expect("vela:eval registers once");
     }
 
     /// `vela:addons`, which loads native addons (`require` of a `.node` file): Node-API,

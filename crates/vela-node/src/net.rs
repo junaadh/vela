@@ -55,16 +55,61 @@ fn listeners() -> &'static Mutex<HashMap<u32, Arc<ListenerHandle>>> {
     LISTENERS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn uv_errno(err: &io::Error) -> f64 {
+pub(crate) fn uv_errno(err: &io::Error) -> f64 {
     f64::from(uv_error(err.raw_os_error().unwrap_or(EINVAL)).0)
 }
 
-fn family_name(addr: &SocketAddr) -> String {
+pub(crate) fn family_name(addr: &SocketAddr) -> String {
     if addr.is_ipv6() {
         "IPv6".to_string()
     } else {
         "IPv4".to_string()
     }
+}
+
+/// Detaches the underlying TCP or Unix stream from a `vela:node/net` socket handle so
+/// `vela:node/tls` can wrap it in a TLS session.
+pub(crate) enum DetachedStream {
+    Tcp(TcpStream),
+    Unix(UnixStream),
+}
+
+pub(crate) fn take_stream(id: u32) -> Option<DetachedStream> {
+    let handle = sockets().lock().ok()?.remove(&id)?;
+    handle.closed.store(true, Ordering::Release);
+    match &handle.kind {
+        StreamKind::Tcp { reader, writer } => {
+            if let Ok(mut w) = writer.lock()
+                && let Some(stream) = w.take()
+            {
+                if let Ok(mut r) = reader.try_lock() {
+                    let _ = r.take();
+                }
+                return Some(DetachedStream::Tcp(stream));
+            }
+            if let Ok(mut r) = reader.lock()
+                && let Some(stream) = r.take()
+            {
+                return Some(DetachedStream::Tcp(stream));
+            }
+        }
+        StreamKind::Unix { reader, writer } => {
+            if let Ok(mut w) = writer.lock()
+                && let Some(stream) = w.take()
+            {
+                if let Ok(mut r) = reader.try_lock() {
+                    let _ = r.take();
+                }
+                return Some(DetachedStream::Unix(stream));
+            }
+            if let Ok(mut r) = reader.lock()
+                && let Some(stream) = r.take()
+            {
+                return Some(DetachedStream::Unix(stream));
+            }
+        }
+    }
+    None
 }
 
 fn insert_tcp_stream(stream: TcpStream) -> io::Result<(u32, String, String, f64, String, String, f64)> {

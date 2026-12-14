@@ -223,8 +223,12 @@ const dynamicImportMissing = (specifier: unknown, base: string, parent: string):
 
 // `import(x)` where `x` is not a string literal: Vela loads modules when it compiles.
 const dynamicImportUnknown = (specifier: unknown): unknown =>
-  (Promise.resolve() as Promise<void>).then((): never => {
+  (Promise.resolve() as Promise<void>).then((): unknown => {
     const name = stringOf(specifier);
+    const evaluate = globalObject.__velaEvalCode;
+    if (name.startsWith("file:") && typeof evaluate === "function") {
+      return evaluate("import * as ns from " + JSON.stringify(name) + "; ns;", "<import>.mjs");
+    }
     throw new Error("import('" + name + "'): Vela loads modules before the program runs, so import() needs a string literal it can see");
   });
 
@@ -265,6 +269,11 @@ function resolveModuleUrl(specifier: string, base: string, resolved: Record<stri
   }
   const relative = specifier === "." || specifier === ".." || specifier.startsWith("./") || specifier.startsWith("../");
   if (!relative && !specifier.startsWith("/")) {
+    const resolve = globalObject.__velaResolveImport;
+    if (typeof resolve === "function") {
+      const found = resolve(specifier, filename);
+      if (found) return found;
+    }
     const error = new Error("Cannot find package '" + specifier + "' imported from " + filename);
     (error as unknown as Properties).code = "ERR_MODULE_NOT_FOUND";
     throw error;

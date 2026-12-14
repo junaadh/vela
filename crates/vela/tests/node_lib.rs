@@ -29,3 +29,12 @@ fn agree(name: &str, expected: &str) {
 fn errors_validators_and_inspect() {
     agree("internals", "str TypeError ERR_INVALID_ARG_TYPE: The \"path\" argument must be of type string. Received type number (5)\nstr2=undefined\nobj TypeError ERR_INVALID_ARG_TYPE: The \"options\" argument must be of type object. Received null\narr TypeError ERR_INVALID_ARG_TYPE: The \"options\" argument must be of type object. Received an instance of Array\nint RangeError ERR_OUT_OF_RANGE: The value of \"n\" is out of range. It must be an integer. Received 1.5\nint2 RangeError ERR_OUT_OF_RANGE: The value of \"n\" is out of range. It must be >= -9007199254740991 && <= 9007199254740991. Received 1_152_921_504_606_847_000\noneof TypeError ERR_INVALID_ARG_VALUE: The argument 'mode' must be one of: 'a', 'b'. Received 'c'\nsig TypeError ERR_UNKNOWN_SIGNAL: Unknown signal: sigint (signals must use all capital letters)\nnum RangeError ERR_OUT_OF_RANGE: The value of \"x\" is out of range. It must be >= 0 && <= 10. Received NaN\nfmt=a:42:7:{\"a\":1} 'z'\ninsp=\"it's \\n\"\ninsp2=[ 1, 'a', { b: -0, c: 10n } ]\ntoString=TypeError [ERR_INVALID_ARG_TYPE]: The \"a\" argument must be of type string. Received type number (1)\ninst=The \"a\" argument must be of type string. Received an instance of Map\nfn=The \"a\" argument must be of type string or an instance of Buffer or URL. Received function foo\nstack=TypeError [ERR_INVALID_ARG_TYPE]: The \"p\" argument must be of type string. Received type number (1)");
 }
+
+#[test]
+fn upgrade_hands_off_the_socket_and_buffered_bytes() {
+    let rt = Rt::new();
+    let Value::String(units) = rt.run(fixture("upgrade.mjs")).unwrap() else {
+        panic!("expected the upgrade event log");
+    };
+    assert_eq!(String::from_utf16_lossy(&units), "true|true|first|0|second");
+}

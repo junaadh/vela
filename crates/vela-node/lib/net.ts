@@ -7,6 +7,7 @@ import { clearTimeout, setTimeout } from 'node:timers';
 import type { AbortSignal } from 'node:internal/abort_controller';
 import { AbortError, codes, uvErrmapGet } from 'node:internal/errors';
 import { addAbortListener } from 'node:internal/events/abort_listener';
+import { BlockList } from 'node:internal/blocklist';
 import {
   isIP,
   isIPv4,
@@ -43,6 +44,7 @@ const {
   ArrayFrom,
   ArrayIsArray,
   Error,
+  ReflectConstruct,
   Number,
   SafeSet,
   String,
@@ -178,7 +180,10 @@ class Socket extends Duplex {
   connecting = false;
   pending = true;
   bytesRead = 0;
-  bytesWritten = 0;
+  #bytesDispatched = 0;
+  get bytesWritten(): number {
+    return this.#bytesDispatched + this.writableLength;
+  }
   localAddress: string | undefined = undefined;
   localPort: number | undefined = undefined;
   localFamily: string | undefined = undefined;
@@ -282,6 +287,15 @@ class Socket extends Duplex {
     this.#flushPendingWrites();
   }
 
+  _detachHandle(): number {
+    const id = this.#handleId;
+    this.#handleId = 0;
+    this.#reading = false;
+    this._handle = null;
+    this.connecting = false;
+    return id;
+  }
+
   #flushPendingWrites(): void {
     if (this.#handleId === 0) return;
     const writes = this.#pendingWrites;
@@ -309,7 +323,7 @@ class Socket extends Duplex {
           const err = makeNetError(errno, 'write');
           callback(err);
         } else {
-          this.bytesWritten += data.length;
+          this.#bytesDispatched += data.length;
           this.#resetTimeout();
           callback(null);
         }
@@ -476,6 +490,17 @@ class Socket extends Duplex {
     const options = normalized[0];
     const cb = normalized[1];
 
+    const optRecord = options as Record<string, unknown>;
+    if (optRecord.objectMode !== undefined) {
+      throw new ERR_INVALID_ARG_VALUE('options.objectMode', optRecord.objectMode, 'is not supported');
+    }
+    if (optRecord.readableObjectMode !== undefined) {
+      throw new ERR_INVALID_ARG_VALUE('options.readableObjectMode', optRecord.readableObjectMode, 'is not supported');
+    }
+    if (optRecord.writableObjectMode !== undefined) {
+      throw new ERR_INVALID_ARG_VALUE('options.writableObjectMode', optRecord.writableObjectMode, 'is not supported');
+    }
+
     if (cb !== null) {
       this.once('connect', cb);
     }
@@ -491,6 +516,9 @@ class Socket extends Duplex {
 
     if (!pipe) {
       const port = options.port;
+      if (typeof port !== 'number' && typeof port !== 'string') {
+        throw new ERR_INVALID_ARG_TYPE('options.port', ['number', 'string'], port);
+      }
       if (!isLegalPort(port)) {
         throw new ERR_SOCKET_BAD_PORT('Port', port, false);
       }
@@ -501,6 +529,9 @@ class Socket extends Duplex {
       const host = options.host ?? 'localhost';
       if (typeof host !== 'string') {
         throw new ERR_INVALID_ARG_TYPE('options.host', 'string', host);
+      }
+      if (host.includes('\0')) {
+        throw new ERR_INVALID_ARG_VALUE('options.host', host, 'must be a string without null bytes');
       }
       this.connecting = true;
       hostConnectTcp(host, portNum).then(
@@ -779,6 +810,12 @@ class Server extends EventEmitter {
       process.nextTick(() => {
         if (this.listening) {
           this.emit('listening');
+          if (process.env.__VELA_CLUSTER_WORKER_ID && typeof (process as Record<string, unknown>).send === 'function') {
+            (process as unknown as { send: (msg: unknown) => void }).send({
+              __vela_cluster_internal: 'listening',
+              address: { address, family, port: boundPort, addressType: family === 'IPv6' ? 6 : 4 },
+            });
+          }
         }
       });
       this.#acceptLoop(id);
@@ -979,11 +1016,17 @@ function CallableServer(
   options?: ServerOptions | ((socket: Socket) => void),
   connectionListener?: (socket: Socket) => void,
 ): Server {
+  if (new.target) {
+    return ReflectConstruct(Server, [options, connectionListener], new.target) as Server;
+  }
   return new Server(options, connectionListener);
 }
 CallableServer.prototype = Server.prototype;
 
 function CallableSocket(this: unknown, options?: SocketOptions): Socket {
+  if (new.target) {
+    return ReflectConstruct(Socket, [options], new.target) as Socket;
+  }
   return new Socket(options);
 }
 CallableSocket.prototype = Socket.prototype;
@@ -992,6 +1035,7 @@ const net = {
   _createServerHandle: () => { throw new Error('not implemented'); },
   _normalizeArgs,
   _setSimultaneousAccepts: () => {},
+  BlockList,
   connect,
   createConnection: connect,
   createServer,
@@ -1012,6 +1056,7 @@ export default net;
 export {
   net as 'module.exports',
   _normalizeArgs,
+  BlockList,
   connect,
   connect as createConnection,
   createServer,

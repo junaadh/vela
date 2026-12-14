@@ -23,10 +23,24 @@ fn main() {
     let mut files = Vec::new();
     walk(&lib, &mut files);
     let mut table = String::from("&[\n");
+    // Literal require calls let the precompiled library bind each public module lazily.
+    let mut lookup = String::from("defineValue('getBuiltinModule', function getBuiltinModule(id: string) { let mod; switch (id) {");
+    for path in &files {
+        let name = path.strip_prefix(&lib).unwrap().with_extension("");
+        let name = name.to_string_lossy().replace('\\', "/");
+        if !name.starts_with("internal/") {
+            writeln!(lookup, "case '{name}': case 'node:{name}': mod = require('node:{name}'); break;").unwrap();
+        }
+    }
+    lookup.push_str("} return mod?.['module.exports'] ?? mod; });");
     for path in files {
         println!("cargo:rerun-if-changed={}", path.display());
         let name = path.strip_prefix(&lib).unwrap().with_extension("");
         let name = name.to_string_lossy().replace('\\', "/");
+        if name == "internal/bootstrap/node" {
+            writeln!(table, r#"    ("node:{name}", concat!(include_str!({:?}), "\n", {lookup:?})),"#, path.display().to_string()).unwrap();
+            continue;
+        }
         writeln!(table, "    (\"node:{name}\", include_str!({:?})),", path.display().to_string()).unwrap();
     }
     table.push(']');

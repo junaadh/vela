@@ -18,6 +18,7 @@
 #![allow(non_camel_case_types, clippy::missing_safety_doc)] // Node-API's names; its contract.
 
 mod napi;
+pub mod threadsafe;
 
 use std::cell::{Cell, RefCell, UnsafeCell};
 use std::collections::{HashMap, HashSet};

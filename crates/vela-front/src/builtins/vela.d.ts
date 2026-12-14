@@ -78,6 +78,8 @@ declare function __vela_native<T>(name: "defineProperty", target: T, key: Proper
 declare function __vela_native<T>(name: "defineAccessor", target: T, key: PropertyKey, get: unknown, set: unknown, which: number, flags: number): T;
 declare function __vela_native(name: "accessorPair", target: unknown, key: PropertyKey): [unknown, unknown];
 declare function __vela_native(name: "ownSnapshot", target: object): unknown[];
+declare function __vela_native(name: "makeProxy", target: unknown, handler: unknown): object;
+declare function __vela_native(name: "revokeProxy", proxy: unknown): void;
 declare function __vela_native<T>(name: "restrict", value: T, level: number): T;
 declare function __vela_native(name: "restricted", value: unknown, level: number): boolean;
 declare function __vela_native(name: "prototypeOf", value: unknown): object | null;

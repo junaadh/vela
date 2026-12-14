@@ -255,6 +255,10 @@ pub(crate) enum Found {
 /// for `.cts`); without an extension, `a.ts`, `a.tsx`, `a.mts`, `a.js`, `a.jsx`, `a.mjs`,
 /// then `a/index.ts` and `a/index.js` (and `.tsx`, `.jsx`); failing those, `a.d.ts` (types only).
 pub(crate) fn resolve(dir: &Path, specifier: &str) -> Option<Found> {
+    if specifier.starts_with("file:") {
+        let path = url::Url::parse(specifier).ok()?.to_file_path().ok()?;
+        return path.is_file().then_some(Found::Code(path));
+    }
     // `.`, `..` and `x/`: a directory (Node's LOAD_AS_DIRECTORY), so its index file.
     if specifier == "." || specifier == ".." || specifier.ends_with('/') {
         let mut directory = PathBuf::new();
@@ -633,7 +637,7 @@ pub(crate) fn kind(path: &Path) -> Kind {
 }
 
 /// The `"type"` of the nearest `package.json` above `dir`.
-fn package_type(mut dir: Option<&Path>) -> Option<String> {
+pub(crate) fn package_type(mut dir: Option<&Path>) -> Option<String> {
     while let Some(here) = dir {
         let manifest = here.join("package.json");
         if manifest.is_file() {
@@ -976,7 +980,7 @@ fn regex_error(pattern: &str, flags: &str) -> Option<String> {
 /// Whether `specifier` names a file relative to the module (or an absolute path), as
 /// Node's resolvers read it: `/x`, `./x`, `../x`, and `.` and `..` themselves.
 pub(crate) fn is_relative(specifier: &str) -> bool {
-    specifier.starts_with('/') || specifier.starts_with("./") || specifier.starts_with("../") || specifier == "." || specifier == ".."
+    specifier.starts_with("file:") || specifier.starts_with('/') || specifier.starts_with("./") || specifier.starts_with("../") || specifier == "." || specifier == ".."
 }
 
 /// A string literal's text (`"x"`, or `\`x\`` with nothing substituted).

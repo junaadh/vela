@@ -62,28 +62,103 @@ const builtinModules: readonly string[] = ObjectFreeze([
 
 /** A `require` function as `createRequire` gives it. */
 interface RequireFunction {
-  (id: string): never;
-  resolve: (request: string) => never;
+  (id: string): unknown;
+  resolve: ((request: string) => string) & { paths: (request: string) => string[] | null };
+  cache: Record<string, unknown>;
+  extensions: Record<string, unknown>;
 }
 
 const createRequireError = 'must be a file URL object, file URL string, ' +
   'or absolute path string';
 
-// What a `require` the compiler could not see does: Vela cannot load a module it did
-// not compile.
-function notSeen(id: string): never {
-  validateString(id, 'id');
-  const error = new Error(`Cannot find module '${id}': Vela resolves require() when it ` +
-    'compiles, and this require() comes from a createRequire() it did not see. Call ' +
-    'createRequire() in an ES module and the function it returns, through the variable ' +
-    "it was assigned to, with a string literal: const require = createRequire(import.meta.url); require('./x').");
-  ObjectDefineProperty(error, 'code', { __proto__: null, value: 'MODULE_NOT_FOUND', writable: true, enumerable: true, configurable: true });
-  throw error;
-}
-
 function isURL(value: unknown): value is { href: string; protocol: string } {
   return value !== null && typeof value === 'object' &&
     typeof ReflectGet(value, 'href') === 'string' && typeof ReflectGet(value, 'protocol') === 'string';
+}
+
+function toFilename(filename: unknown): string {
+  const raw = isURL(filename) ? filename.href : String(filename);
+  if (StringPrototypeStartsWith(raw, 'file://')) {
+    return decodeURIComponent(StringPrototypeSlice(raw, 7));
+  }
+  return raw;
+}
+
+function nodeModulePaths(from: string): string[] {
+  const pathMod = process.getBuiltinModule('node:path') as {
+    resolve: (p: string) => string;
+    join: (...p: string[]) => string;
+    dirname: (p: string) => string;
+  };
+  const paths: string[] = [];
+  let cur = pathMod.resolve(from);
+  while (true) {
+    paths.push(pathMod.join(cur, 'node_modules'));
+    const up = pathMod.dirname(cur);
+    if (up === cur) break;
+    cur = up;
+  }
+  return paths;
+}
+
+const sharedCache: Record<string, unknown> = Object.create(null);
+const sharedExtensions: Record<string, unknown> = {
+  '.js'(mod: { _compile: (content: string, filename: string) => void }, filename: string): void {
+    const fs = process.getBuiltinModule('node:fs') as { readFileSync: (p: string, enc: string) => string };
+    mod._compile(fs.readFileSync(filename, 'utf8'), filename);
+  },
+  '.json'(mod: { exports: unknown }, filename: string): void {
+    const fs = process.getBuiltinModule('node:fs') as { readFileSync: (p: string, enc: string) => string };
+    mod.exports = JSON.parse(fs.readFileSync(filename, 'utf8'));
+  },
+  '.node'(mod: { exports: unknown }, filename: string): void {
+    (process as unknown as { dlopen: (m: { exports: unknown }, f: string) => void }).dlopen(mod, filename);
+  },
+};
+
+function makeRuntimeRequire(filename: string, parent?: unknown): RequireFunction {
+  const pathMod = process.getBuiltinModule('node:path') as { dirname: (p: string) => string };
+  const dir = pathMod.dirname(filename);
+  const parentObj = (parent && typeof parent === 'object' ? parent : { filename, path: dir, paths: nodeModulePaths(dir) }) as {
+    filename?: string;
+    path?: string;
+    paths?: string[];
+  };
+  const dynReq = (globalThis as Record<string, unknown>).__velaDynamicRequire as
+    | ((req: string, p: unknown, c: Record<string, unknown>, ro: boolean) => { value: unknown } | undefined)
+    | undefined;
+
+  const req = function require(id: string): unknown {
+    validateString(id, 'id');
+    const builtin = process.getBuiltinModule(id);
+    if (builtin !== undefined) return builtin;
+    if (typeof dynReq === 'function') {
+      const hit = dynReq(id, parentObj, sharedCache, false);
+      if (hit !== undefined) return hit.value;
+    }
+    const error = new Error(`Cannot find module '${id}'`);
+    ObjectDefineProperty(error, 'code', { __proto__: null, value: 'MODULE_NOT_FOUND', writable: true, enumerable: true, configurable: true });
+    throw error;
+  } as RequireFunction;
+
+  const resolve = function resolve(request: string): string {
+    validateString(request, 'request');
+    if (process.getBuiltinModule(request) !== undefined) return request;
+    if (typeof dynReq === 'function') {
+      const hit = dynReq(request, parentObj, sharedCache, true);
+      if (hit !== undefined) return hit.value as string;
+    }
+    const error = new Error(`Cannot find module '${request}'`);
+    ObjectDefineProperty(error, 'code', { __proto__: null, value: 'MODULE_NOT_FOUND', writable: true, enumerable: true, configurable: true });
+    throw error;
+  } as RequireFunction['resolve'];
+  resolve.paths = function paths(_request: string): string[] | null {
+    return nodeModulePaths(dir);
+  };
+  req.resolve = resolve;
+  req.cache = sharedCache;
+  req.extensions = sharedExtensions;
+  return req;
 }
 
 function createRequire(filename: unknown): RequireFunction {
@@ -95,21 +170,90 @@ function createRequire(filename: unknown): RequireFunction {
   if (!valid) {
     throw new ERR_INVALID_ARG_VALUE('filename', filename, createRequireError);
   }
-  const require = function require(id: string): never {
-    return notSeen(id);
-  };
-  require.resolve = function resolve(request: string): never {
-    return notSeen(request);
-  };
-  return require;
+  return makeRuntimeRequire(toFilename(filename));
 }
 
-// Node's `Module` (the CommonJS loader class) as far as a program sees it here: its
-// static members.
-function Module(): void {}
-Module.builtinModules = builtinModules;
-Module.isBuiltin = isBuiltin;
-Module.createRequire = createRequire;
+// Node's `Module` (the CommonJS loader class).
+class Module {
+  id: string;
+  path: string;
+  exports: unknown;
+  filename: string | null;
+  loaded: boolean;
+  children: unknown[];
+  paths: string[];
+  parent: unknown;
+
+  static builtinModules = builtinModules;
+  static isBuiltin = isBuiltin;
+  static createRequire = createRequire;
+  static Module: typeof Module;
+  static _cache = sharedCache;
+  static _extensions = sharedExtensions;
+  static _nodeModulePaths = nodeModulePaths;
+  static _resolveFilename(request: string, parent?: { filename?: string; path?: string; paths?: string[] }): string {
+    if (process.getBuiltinModule(request) !== undefined) return request;
+    const dynReq = (globalThis as Record<string, unknown>).__velaDynamicRequire as
+      | ((req: string, p: unknown, c: Record<string, unknown>, ro: boolean) => { value: unknown } | undefined)
+      | undefined;
+    if (typeof dynReq === 'function') {
+      const hit = dynReq(request, parent, sharedCache, true);
+      if (hit !== undefined) return hit.value as string;
+    }
+    const error = new Error(`Cannot find module '${request}'`);
+    ObjectDefineProperty(error, 'code', { __proto__: null, value: 'MODULE_NOT_FOUND', writable: true, enumerable: true, configurable: true });
+    throw error;
+  }
+
+  constructor(id = '', parent: unknown = null) {
+    const pathMod = process.getBuiltinModule('node:path') as { dirname: (p: string) => string };
+    this.id = id;
+    this.path = id ? pathMod.dirname(id) : '';
+    this.exports = {};
+    this.filename = id || null;
+    this.loaded = false;
+    this.children = [];
+    this.paths = [];
+    this.parent = parent;
+  }
+
+  require(id: string): unknown {
+    return makeRuntimeRequire(this.filename || this.id || process.cwd(), this)(id);
+  }
+
+  _compile(content: string, filename: string): unknown {
+    const pathMod = process.getBuiltinModule('node:path') as { dirname: (p: string) => string };
+    const dirname = pathMod.dirname(filename);
+    this.filename = filename;
+    this.path = dirname;
+    if (this.paths.length === 0) {
+      this.paths = nodeModulePaths(dirname);
+    }
+    const req = makeRuntimeRequire(filename, this);
+    let src = content;
+    if (StringPrototypeStartsWith(src, '#!')) {
+      const nl = src.indexOf('\n');
+      src = nl >= 0 ? StringPrototypeSlice(src, nl) : '';
+    }
+    const evalCode = (globalThis as Record<string, unknown>).__velaEvalCode as
+      | ((code: string, fname?: string) => unknown)
+      | undefined;
+    if (typeof evalCode !== 'function') {
+      throw new Error('Module._compile requires runtime evaluation support');
+    }
+    const wrapped = `(function(exports, require, module, __filename, __dirname) {\n${src}\n})`;
+    const fn = evalCode(wrapped, filename) as (
+      exports: unknown,
+      require: unknown,
+      module: unknown,
+      filename: string,
+      dirname: string,
+    ) => unknown;
+    const result = fn.call(this.exports, this.exports, req, this, filename, dirname);
+    this.loaded = true;
+    return result;
+  }
+}
 Module.Module = Module;
 
 // Vela: Node's ES module facade for a built-in, written out: `module.exports` as the

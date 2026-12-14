@@ -22,6 +22,48 @@ use vela_ir::*;
 
 pub use lint::{Diagnostic, Level, LintConfig};
 pub use packages::LoaderConfig;
+
+/// Resolve a computed bare specifier using the same package rules as an ESM import.
+pub fn resolve_import_url(specifier: &str, filename: &str) -> Option<String> {
+    if packages::is_builtin(specifier) {
+        return Some(format!("node:{specifier}"));
+    }
+    let dir = std::path::Path::new(filename).parent()?;
+    let conditions = packages::conditions(packages::Mode::Import, true, &[]);
+    let path = packages::resolve(specifier, dir, packages::Mode::Import, &conditions, false).ok()??;
+    Some(modules::file_url(&path.display().to_string()))
+}
+
+/// Resolve a CommonJS `require()` / `require.resolve()` specifier from `parent_dir`
+/// using Node's full resolution rules (`exports`, `imports`, `main`, extensions, symlinks).
+pub fn resolve_require(specifier: &str, parent_dir: &str) -> Option<String> {
+    if packages::is_builtin(specifier) || specifier.starts_with("node:") {
+        return None;
+    }
+    let dir = std::path::Path::new(parent_dir);
+    if specifier.starts_with("./")
+        || specifier.starts_with("../")
+        || specifier == "."
+        || specifier == ".."
+        || std::path::Path::new(specifier).is_absolute()
+    {
+        if let Some(modules::Found::Code(path)) = modules::resolve(dir, specifier) {
+            let resolved = path.canonicalize().unwrap_or(path);
+            return Some(resolved.display().to_string());
+        }
+        // Also handle exact file paths with non-JS extensions (e.g. `.css`, `.wasm`, `.node`, `.json`).
+        let candidate = dir.join(specifier);
+        if candidate.is_file() {
+            let resolved = candidate.canonicalize().unwrap_or(candidate);
+            return Some(resolved.display().to_string());
+        }
+        return None;
+    }
+    let conditions = packages::conditions(packages::Mode::Require, true, &[]);
+    let path = packages::resolve(specifier, dir, packages::Mode::Require, &conditions, false)
+        .ok()??;
+    Some(path.display().to_string())
+}
 pub use target::TargetConfig;
 
 pub const ENTRY: &str = "@entry";
@@ -162,7 +204,7 @@ impl Source {
             Some("ts" | "mts" | "cts") => Syntax::Typescript(ts),
             Some("tsx") => Syntax::Typescript(swc_ecma_parser::TsSyntax { tsx: true, ..ts }),
             Some("json") => Syntax::Es(Default::default()),
-            Some("js" | "mjs" | "cjs" | "node") => Syntax::Es(es),
+            Some("js" | "mjs" | "cjs" | "node") | None => Syntax::Es(es),
             Some("jsx") => Syntax::Es(swc_ecma_parser::EsSyntax { jsx: true, ..es }),
             _ => return Err(source.error(None, "expected a .js, .mjs, .cjs, .jsx, .ts, .mts, .cts or .tsx source file")),
         };
@@ -447,6 +489,41 @@ enum Callee {
 }
 
 /// A module being compiled: declared, then linked, then compiled.
+/// Collects identifier names assigned to (`x = ...`, `x += ...`, `x++`, etc.) anywhere
+/// in a module body, so top-level `function` declarations with those names get mutable
+/// global slots instead of immutable direct-call symbols.
+fn assigned_idents(body: &[ast::ModuleItem]) -> HashSet<String> {
+    use swc_ecma_visit::{Visit, VisitWith};
+    struct Finder(HashSet<String>);
+    impl Visit for Finder {
+        fn visit_assign_expr(&mut self, expr: &ast::AssignExpr) {
+            if let ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(ident)) = &expr.left {
+                self.0.insert(ident.id.sym.to_string());
+            } else if let ast::AssignTarget::Pat(pat) = &expr.left {
+                struct PatFinder<'a>(&'a mut HashSet<String>);
+                impl Visit for PatFinder<'_> {
+                    fn visit_binding_ident(&mut self, ident: &ast::BindingIdent) {
+                        self.0.insert(ident.id.sym.to_string());
+                    }
+                }
+                pat.visit_with(&mut PatFinder(&mut self.0));
+            }
+            expr.visit_children_with(self);
+        }
+        fn visit_update_expr(&mut self, expr: &ast::UpdateExpr) {
+            if let ast::Expr::Ident(ident) = expr.arg.unwrap_parens() {
+                self.0.insert(ident.sym.to_string());
+            }
+            expr.visit_children_with(self);
+        }
+    }
+    let mut finder = Finder(HashSet::new());
+    for item in body {
+        item.visit_with(&mut finder);
+    }
+    finder.0
+}
+
 #[derive(Default)]
 struct Unit {
     /// Its number, the prefix of its functions' names (`"0:main"`).
@@ -458,6 +535,8 @@ struct Unit {
     symbols: HashMap<String, Callee>,
     /// Its globals, and once linked, the bindings it imports (read-only).
     globals: Globals,
+    /// Top-level `function` declarations reassigned in the module: `(local, fn_name, global_slot)`.
+    reassigned_fns: Vec<(String, String, u32)>,
     imports: HashMap<String, Import>,
     exports: HashMap<String, (Export, Span)>,
     /// `export * from` specifiers.
@@ -1931,6 +2010,40 @@ impl Compiler {
             Some("node") => Err(unit
                 .source
                 .error(Some(span), format!("'{specifier}' is a native addon ({}), which Vela cannot load", path.display()))),
+            // In Node mode with runtime `vela:eval`, defer CommonJS `require()` targets
+            // (`.js`, `.cjs`, `.json`) to on-demand runtime loading instead of eagerly
+            // AOT-compiling the entire transitive `node_modules` tree up front.
+            // Dynamic `import()` and ESM targets (`.mjs` or `"type": "module"`) stay statically linked.
+            Some("cjs" | "json")
+                if lazy
+                    && !wants_json
+                    && !unit.dynamic_only.contains(specifier)
+                    && self.is_host("vela:eval")
+                    && self.loader.host_sources.contains_key(BOOTSTRAP) =>
+            {
+                Ok(Dependency::Missing)
+            }
+            Some("js") | None
+                if lazy
+                    && !wants_json
+                    && !unit.dynamic_only.contains(specifier)
+                    && self.is_host("vela:eval")
+                    && self.loader.host_sources.contains_key(BOOTSTRAP)
+                    && modules::package_type(path.parent()).as_deref() != Some("module") =>
+            {
+                Ok(Dependency::Missing)
+            }
+            // Non-JS/TS assets (e.g. `.css`, `.wasm`, `.txt`) referenced by `require.resolve(...)`
+            // or conditional `require(...)` should not fail AOT compilation; defer to runtime.
+            Some(ext)
+                if lazy
+                    && !matches!(
+                        ext,
+                        "js" | "mjs" | "cjs" | "jsx" | "ts" | "mts" | "cts" | "tsx" | "json" | "node"
+                    ) =>
+            {
+                Ok(Dependency::Missing)
+            }
             _ => Ok(Dependency::Module(self.load(path)?)),
         }
     }
@@ -1986,16 +2099,37 @@ impl Compiler {
                     .ok_or_else(|| source.error(Some(name.span), "export name must be valid UTF-8")),
             }
         };
+        let reassigned_fns = assigned_idents(&source.body);
         for item in &source.body {
             match item {
                 ast::ModuleItem::Stmt(ast::Stmt::Decl(ast::Decl::Fn(declaration))) => {
                     let local = declaration.ident.sym.to_string();
-                    let name = format!("{id}:{local}");
-                    if unit.symbols.insert(local.clone(), Callee::Local(name)).is_some() {
-                        return Err(source.error(
-                            Some(declaration.ident.span),
-                            format!("`{local}` is already declared in this module"),
-                        ));
+                    if reassigned_fns.contains(&local) {
+                        if unit.symbols.contains_key(&local) || unit.globals.contains_key(&local) {
+                            return Err(source.error(
+                                Some(declaration.ident.span),
+                                format!("`{local}` is already declared in this module"),
+                            ));
+                        }
+                        let slot = self.next_global;
+                        self.next_global += 1;
+                        self.var_slots.push(slot);
+                        unit.globals.insert(
+                            local.clone(),
+                            Global {
+                                slot,
+                                mutable: true,
+                            },
+                        );
+                        unit.reassigned_fns.push((local, format!("{id}:@fn:{slot}"), slot));
+                    } else {
+                        let name = format!("{id}:{local}");
+                        if unit.symbols.insert(local.clone(), Callee::Local(name)).is_some() {
+                            return Err(source.error(
+                                Some(declaration.ident.span),
+                                format!("`{local}` is already declared in this module"),
+                            ));
+                        }
                     }
                 }
                 ast::ModuleItem::Stmt(statement) => statements.push(statement),
@@ -2405,7 +2539,7 @@ impl Compiler {
             "((filename) => $$vela_cjs_rt_create_require(filename, function (specifier, parent) {{
 {dispatch}  return $$vela_cjs_rt_not_found(specifier, parent);
 }}, function (specifier, parent) {{
-{resolve}  return $$vela_cjs_rt_not_found(specifier, parent);
+{resolve}  return $$vela_cjs_rt_not_found(specifier, parent, true);
 }}));"
         );
         let mut statements = modules::synthesize(&text);
@@ -2461,7 +2595,7 @@ function $$vela_cjs_require(specifier, parent) {{
 {dispatch}  return $$vela_cjs_rt_not_found(specifier, parent);
 }}
 function $$vela_cjs_resolve(specifier, parent) {{
-{resolve}  return $$vela_cjs_rt_not_found(specifier, parent);
+{resolve}  return $$vela_cjs_rt_not_found(specifier, parent, true);
 }}
 const $$vela_cjs_exports = $$vela_cjs_load({parent}, {main});
 const $$vela_cjs_default = $$vela_cjs_exports;
@@ -3215,13 +3349,16 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             prelude: id == PRELUDE,
         };
         let mut statements = Vec::new();
+        let reassigned_fns = &unit.reassigned_fns;
         for item in &source.body {
             match item {
                 ast::ModuleItem::Stmt(ast::Stmt::Decl(ast::Decl::Fn(declaration))) => {
-                    let Some(Callee::Local(name)) = symbols.get(declaration.ident.sym.as_str()) else {
-                        continue;
-                    };
-                    self.compile_module_function(&context, name.clone(), declaration)?;
+                    let local = declaration.ident.sym.as_str();
+                    if let Some(Callee::Local(name)) = symbols.get(local) {
+                        self.compile_module_function(&context, name.clone(), declaration)?;
+                    } else if let Some((_, fn_name, _)) = reassigned_fns.iter().find(|(n, _, _)| n == local) {
+                        self.compile_module_function(&context, fn_name.clone(), declaration)?;
+                    }
                 }
                 ast::ModuleItem::Stmt(statement) => statements.push(statement),
                 ast::ModuleItem::ModuleDecl(_) => {}
@@ -3242,7 +3379,16 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             None,
             &[],
             false,
-            &|builder| builder.statements(statements.iter().copied()),
+            &|builder| {
+                for (_, fn_name, slot) in reassigned_fns {
+                    let closure = builder.emit(Op::Closure {
+                        function: fn_name.clone(),
+                        captures: vec![],
+                    });
+                    builder.emit(Op::GlobalSet(*slot, closure));
+                }
+                builder.statements(statements.iter().copied())
+            },
         )?);
         Ok(init)
     }
@@ -4415,9 +4561,6 @@ impl<'a> Builder<'a> {
         mutable: bool,
     ) -> Result<u32> {
         let symbol = name.sym.as_str();
-        if symbol == "undefined" {
-            return Err(self.error(name, "`undefined` cannot be declared"));
-        }
         // An inner scope may reuse an outer name (shadowing); one scope may not declare
         // a name twice.
         if self.scopes.last().is_some_and(|scope| scope.contains_key(symbol)) {
@@ -7371,19 +7514,9 @@ impl<'a> Builder<'a> {
     }
 
     fn class_body(&mut self, class: &ast::Class, inner_name: Option<&ast::Ident>) -> Result<ExprValue> {
-        // Static fields and blocks run before a declaration's binding is set, and see the
-        // class by its name: an inner binding then (others read the outer one, set before
-        // any method runs).
-        let runs_static = class.body.iter().any(|member| match member {
-            ast::ClassMember::ClassProp(field) => field.is_static && field.value.is_some(),
-            ast::ClassMember::PrivateProp(prop) => prop.is_static && prop.value.is_some(),
-            ast::ClassMember::StaticBlock(_) => true,
-            _ => false,
-        });
-        let inner_slot = match inner_name {
-            Some(name) if runs_static => Some(self.hidden_binding(name.sym.as_str())),
-            _ => None,
-        };
+        // A class's inner name is bound inside the class body (both for static fields/blocks
+        // and for named class expressions like `var A = class B { clone() { return new B(); } }`).
+        let inner_slot = inner_name.map(|name| self.hidden_binding(name.sym.as_str()));
         // A class names itself below; its constructor is named by `name_hint` alone.
         self.js_name_next = None;
         let class_name = self
@@ -7965,6 +8098,11 @@ impl<'a> Builder<'a> {
             };
             let value = self.expr(&item.expr)?.reg;
             match (array, item.spread.is_some()) {
+                (None, false) if leading.len() >= 256 => {
+                    let created = self.value(Op::NewArray(std::mem::take(&mut leading)), Type::Value).reg;
+                    self.emit(Op::ArrayPush(created, value));
+                    array = Some(created);
+                }
                 (None, false) => leading.push(value),
                 (None, true) => {
                     let created = self.value(Op::NewArray(std::mem::take(&mut leading)), Type::Value).reg;
@@ -8059,24 +8197,34 @@ impl<'a> Builder<'a> {
             }
             "%rest" => {
                 let src = self.expr(&args[0].expr)?.reg;
-                let excluded = args[1..]
-                    .iter()
-                    .map(|arg| match &*arg.expr {
+                let mut excluded = Vec::new();
+                let mut dynamic_keys = Vec::new();
+                for arg in &args[1..] {
+                    match &*arg.expr {
                         ast::Expr::Lit(ast::Lit::Str(name)) => {
-                            Ok(name.value.as_wtf8().to_ill_formed_utf16().collect())
+                            excluded.push(name.value.as_wtf8().to_ill_formed_utf16().collect());
                         }
-                        other => Err(self.error(other, "object rest key")),
-                    })
-                    .collect::<Result<Vec<_>>>()?;
+                        other => {
+                            dynamic_keys.push(self.expr(other)?.reg);
+                        }
+                    }
+                }
                 let target = self.emit(Op::NewObject);
-                Ok(self.value(
-                    Op::CopyProps {
-                        target,
-                        src,
-                        excluded,
-                    },
-                    Type::Value,
-                ))
+                let result = self.emit(Op::CopyProps {
+                    target,
+                    src,
+                    excluded,
+                });
+                for key in dynamic_keys {
+                    self.emit(Op::Native {
+                        name: "deleteProperty".into(),
+                        args: vec![result, key],
+                    });
+                }
+                Ok(ExprValue {
+                    reg: result,
+                    ty: Type::Value,
+                })
             }
             "__vela_intrinsics" => {
                 let classes = self.arguments(args)?;
@@ -8117,12 +8265,13 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// `[a, b]`: elements in order. With holes or spread, built step by step.
+    /// `[a, b]`: elements in order. With holes, spread, or very large literals, built step by step.
     fn array_literal(&mut self, literal: &ast::ArrayLit) -> Result<ExprValue> {
-        if literal
-            .elems
-            .iter()
-            .any(|element| element.as_ref().is_none_or(|element| element.spread.is_some()))
+        if literal.elems.len() > 256
+            || literal
+                .elems
+                .iter()
+                .any(|element| element.as_ref().is_none_or(|element| element.spread.is_some()))
         {
             let array = self.spread_array(literal.elems.iter().map(Option::as_ref))?;
             return Ok(ExprValue {
@@ -8202,7 +8351,7 @@ impl<'a> Builder<'a> {
             name: "deleteProperty".into(),
             args: vec![object, key],
         };
-        Ok(self.value(op, Type::Boolean))
+        Ok(self.value(op, Type::Value))
     }
 
     /// `a?.b`, `a?.[k]`, `f?.(x)` and the chains they start: when the value before a `?.`

@@ -3773,8 +3773,15 @@ function glob(pattern: string | string[], options: GlobOptions | GlobCallback | 
   const done = makeCallback(callback);
 
   const Glob = lazyGlob();
+  const collect = async (): Promise<unknown[]> => {
+    const out: unknown[] = [];
+    for await (const entry of new Glob(pattern, options).glob()) {
+      ArrayPrototypePush(out, entry);
+    }
+    return out;
+  };
   PromisePrototypeThen<unknown[], void, void>(
-    ArrayFromAsync(new Glob(pattern, options).glob()),
+    collect(),
     (res): void => { done(null, res); },
     done,
   );

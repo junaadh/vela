@@ -4,7 +4,7 @@
 import { Buffer } from 'node:buffer';
 import EventEmitter from 'node:events';
 import { constants as osConstants } from 'node:os';
-import { Readable, Writable } from 'node:stream';
+import { PassThrough, Readable, Writable } from 'node:stream';
 import { clearTimeout, setTimeout } from 'node:timers';
 import { promisify } from 'node:util';
 import type { AbortSignal } from 'node:internal/abort_controller';
@@ -290,9 +290,52 @@ class ChildProcess extends EventEmitter {
   #killSignal: number = signals.SIGTERM ?? 15;
   #timeoutTimer: ReturnType<typeof setTimeout> | undefined;
   #abortListener: { [Symbol.dispose](): void } | undefined;
+  _ipcSendFn: ((message: unknown, callback?: (err: Error | null) => void) => boolean) | null = null;
+  _ipcDisconnectFn: (() => void) | null = null;
 
   constructor() {
     super();
+  }
+
+  send(
+    message: unknown,
+    sendHandle?: unknown,
+    options?: unknown,
+    callback?: (err: Error | null) => void,
+  ): boolean {
+    let cb: ((err: Error | null) => void) | undefined;
+    if (typeof sendHandle === 'function') {
+      cb = sendHandle as (err: Error | null) => void;
+    } else if (typeof options === 'function') {
+      cb = options as (err: Error | null) => void;
+    } else if (typeof callback === 'function') {
+      cb = callback;
+    }
+    if (message === undefined) {
+      throw new ERR_INVALID_ARG_TYPE('message', 'not undefined', message);
+    }
+    if (!this.connected || !this._ipcSendFn) {
+      const err = new Error('Channel closed') as Error & { code?: string };
+      err.code = 'ERR_IPC_CHANNEL_CLOSED';
+      if (cb) {
+        process.nextTick(cb, err);
+      } else {
+        process.nextTick(() => this.emit('error', err));
+      }
+      return false;
+    }
+    return this._ipcSendFn(message, cb);
+  }
+
+  disconnect(): void {
+    if (!this.connected) return;
+    this.connected = false;
+    if (this._ipcDisconnectFn) {
+      const fn = this._ipcDisconnectFn;
+      this._ipcDisconnectFn = null;
+      fn();
+    }
+    process.nextTick(() => this.emit('disconnect'));
   }
 
   _spawn(
@@ -704,8 +747,13 @@ function execFile(
     cb(err, out, errOut);
   };
 
+  if (encoding !== 'buffer' && Buffer.isEncoding(encoding)) {
+    child.stdout?.setEncoding(encoding);
+    child.stderr?.setEncoding(encoding);
+  }
+
   child.stdout?.on('data', (chunk: Buffer | string) => {
-    const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+    const buf = typeof chunk === 'string' ? Buffer.from(chunk, encoding === 'buffer' ? 'utf8' : encoding) : chunk;
     stdoutLen += buf.length;
     if (stdoutLen > maxBuffer) {
       overflowErr = new ERR_CHILD_PROCESS_STDIO_MAXBUFFER('stdout');
@@ -716,7 +764,7 @@ function execFile(
   });
 
   child.stderr?.on('data', (chunk: Buffer | string) => {
-    const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+    const buf = typeof chunk === 'string' ? Buffer.from(chunk, encoding === 'buffer' ? 'utf8' : encoding) : chunk;
     stderrLen += buf.length;
     if (stderrLen > maxBuffer) {
       overflowErr = new ERR_CHILD_PROCESS_STDIO_MAXBUFFER('stderr');
@@ -726,8 +774,10 @@ function execFile(
     ArrayPrototypePush(stderrChunks, buf);
   });
 
+  const cmdStr = resolvedArgs.length > 0 ? `${file} ${resolvedArgs.join(' ')}` : file;
+
   child.on('error', (err: Error & { cmd?: string }) => {
-    err.cmd ??= file;
+    err.cmd ??= cmdStr;
     finish(err);
   });
 
@@ -740,16 +790,21 @@ function execFile(
       finish(null);
       return;
     }
-    const err = new Error(`Command failed: ${file}`) as Error & {
-      code?: number | null;
+    const err = new Error(`Command failed: ${cmdStr}`) as Error & {
+      code?: number | string | null;
       killed?: boolean;
       signal?: string | null;
       cmd?: string;
     };
-    err.code = code;
+    if (typeof code === 'number' && code < 0) {
+      const uv = uvErrmapGet(code);
+      err.code = uv ? uv[0] : code;
+    } else {
+      err.code = code;
+    }
     err.killed = child.killed;
     err.signal = signal;
-    err.cmd = file;
+    err.cmd = cmdStr;
     finish(err);
   });
 
@@ -759,20 +814,23 @@ function execFile(
 ObjectDefineProperty(execFile, promisify.custom, {
   enumerable: false,
   value(file: string, args?: string[] | ExecOptions, options?: ExecOptions) {
-    let child: ChildProcess;
-    const promise = new Promise<{ stdout: string | Buffer; stderr: string | Buffer }>((resolve, reject) => {
-      child = execFile(file, args as string[], options as ExecOptions, (err, stdout, stderr) => {
-        if (err) {
-          const augmented = err as Error & { stdout?: string | Buffer; stderr?: string | Buffer };
-          augmented.stdout = stdout;
-          augmented.stderr = stderr;
-          reject(augmented);
-        } else {
-          resolve({ stdout, stderr });
-        }
-      });
+    let resolve!: (value: { stdout: string | Buffer; stderr: string | Buffer }) => void;
+    let reject!: (err: unknown) => void;
+    const promise = new Promise<{ stdout: string | Buffer; stderr: string | Buffer }>((res, rej) => {
+      resolve = res;
+      reject = rej;
     }) as Promise<{ stdout: string | Buffer; stderr: string | Buffer }> & { child?: ChildProcess };
-    promise.child = child!;
+    const child = execFile(file, args as string[], options as ExecOptions, (err, stdout, stderr) => {
+      if (err) {
+        const augmented = err as Error & { stdout?: string | Buffer; stderr?: string | Buffer };
+        augmented.stdout = stdout;
+        augmented.stderr = stderr;
+        reject(augmented);
+      } else {
+        resolve({ stdout, stderr });
+      }
+    });
+    promise.child = child;
     return promise;
   },
 });
@@ -793,20 +851,23 @@ function exec(
 ObjectDefineProperty(exec, promisify.custom, {
   enumerable: false,
   value(command: string, options?: ExecOptions) {
-    let child: ChildProcess;
-    const promise = new Promise<{ stdout: string | Buffer; stderr: string | Buffer }>((resolve, reject) => {
-      child = exec(command, options as ExecOptions, (err, stdout, stderr) => {
-        if (err) {
-          const augmented = err as Error & { stdout?: string | Buffer; stderr?: string | Buffer };
-          augmented.stdout = stdout;
-          augmented.stderr = stderr;
-          reject(augmented);
-        } else {
-          resolve({ stdout, stderr });
-        }
-      });
+    let resolve!: (value: { stdout: string | Buffer; stderr: string | Buffer }) => void;
+    let reject!: (err: unknown) => void;
+    const promise = new Promise<{ stdout: string | Buffer; stderr: string | Buffer }>((res, rej) => {
+      resolve = res;
+      reject = rej;
     }) as Promise<{ stdout: string | Buffer; stderr: string | Buffer }> & { child?: ChildProcess };
-    promise.child = child!;
+    const child = exec(command, options as ExecOptions, (err, stdout, stderr) => {
+      if (err) {
+        const augmented = err as Error & { stdout?: string | Buffer; stderr?: string | Buffer };
+        augmented.stdout = stdout;
+        augmented.stderr = stderr;
+        reject(augmented);
+      } else {
+        resolve({ stdout, stderr });
+      }
+    });
+    promise.child = child;
     return promise;
   },
 });
@@ -850,6 +911,26 @@ interface ForkOptions extends SpawnOptions {
   execPath?: string;
   execArgv?: string[];
   silent?: boolean;
+  serialization?: 'json' | 'advanced';
+}
+
+const IPC_PREFIX = '\x00__VELA_IPC__:';
+
+function encodeIpcPayload(message: unknown, serialization: string): string {
+  if (serialization === 'advanced') {
+    const v8 = require('node:v8') as { serialize: (v: unknown) => Buffer };
+    return v8.serialize(message).toString('base64');
+  }
+  return Buffer.from(JSON.stringify(message), 'utf8').toString('base64');
+}
+
+function decodeIpcPayload(b64: string, serialization: string): unknown {
+  const buf = Buffer.from(b64, 'base64');
+  if (serialization === 'advanced') {
+    const v8 = require('node:v8') as { deserialize: (b: Buffer) => unknown };
+    return v8.deserialize(buf);
+  }
+  return JSON.parse(buf.toString('utf8'));
 }
 
 function fork(modulePath: string | { href: string }, args?: string[] | ForkOptions, options?: ForkOptions): ChildProcess {
@@ -869,9 +950,11 @@ function fork(modulePath: string | { href: string }, args?: string[] | ForkOptio
   } else if (args != null && typeof args === 'object') {
     resolvedArgs = [];
     resolvedOptions = args;
-  } else {
+  } else if (args === undefined || args === null) {
     resolvedArgs = [];
     resolvedOptions = options ?? {};
+  } else {
+    throw new ERR_INVALID_ARG_TYPE('args', 'Array', args);
   }
   validateObject(resolvedOptions, 'options');
   if (resolvedOptions.execArgv !== undefined) {
@@ -880,11 +963,136 @@ function fork(modulePath: string | { href: string }, args?: string[] | ForkOptio
   if (resolvedOptions.silent !== undefined) {
     validateBoolean(resolvedOptions.silent, 'options.silent');
   }
+  const serialization = resolvedOptions.serialization ?? 'json';
+  if (serialization !== 'json' && serialization !== 'advanced') {
+    throw new ERR_INVALID_ARG_VALUE('options.serialization', serialization);
+  }
   const execPath = resolvedOptions.execPath ?? process.execPath;
   const execArgv = resolvedOptions.execArgv ?? process.execArgv;
   const fullArgs = ArrayPrototypeConcat(execArgv, [resolvedPath], resolvedArgs);
-  const stdio = resolvedOptions.stdio ?? (resolvedOptions.silent ? 'pipe' : 'inherit');
-  return spawn(execPath, fullArgs, { ...resolvedOptions, stdio });
+
+  const childEnv: Record<string, string | undefined> = ObjectAssign(
+    {},
+    resolvedOptions.env ?? process.env,
+    {
+      __VELA_IPC_CHANNEL: '1',
+      __VELA_IPC_SERIALIZATION: serialization,
+    },
+  );
+
+  const child = spawn(execPath, fullArgs, {
+    ...resolvedOptions,
+    env: childEnv,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+
+  const silent = Boolean(resolvedOptions.silent);
+  const rawStdout = child.stdout;
+  const rawStderr = child.stderr;
+  const rawStdin = child.stdin;
+
+  if (silent) {
+    const outPT = new PassThrough();
+    const errPT = new PassThrough();
+    child.stdout = outPT;
+    child.stderr = errPT;
+    child.stdio[1] = outPT;
+    child.stdio[2] = errPT;
+    rawStderr?.on('data', (chunk: Buffer) => errPT.write(chunk));
+    rawStderr?.on('end', () => errPT.end());
+  } else {
+    child.stdout = null;
+    child.stderr = null;
+    child.stdin = null;
+    child.stdio = [null, null, null];
+    rawStderr?.on('data', (chunk: Buffer) => process.stderr.write(chunk));
+  }
+
+  child.connected = true;
+  child._ipcSendFn = (message: unknown, callback?: (err: Error | null) => void): boolean => {
+    if (!child.connected || !rawStdin || rawStdin.destroyed) {
+      const err = new Error('Channel closed') as Error & { code?: string };
+      err.code = 'ERR_IPC_CHANNEL_CLOSED';
+      if (callback) process.nextTick(callback, err);
+      return false;
+    }
+    try {
+      const payload = encodeIpcPayload(message, serialization);
+      rawStdin.write(`${IPC_PREFIX}M:${payload}\n`, (err?: Error | null) => {
+        if (callback) callback(err ?? null);
+      });
+      return true;
+    } catch (err) {
+      if (callback) process.nextTick(callback, err as Error);
+      return false;
+    }
+  };
+  child._ipcDisconnectFn = (): void => {
+    try {
+      if (rawStdin && !rawStdin.destroyed) {
+        rawStdin.write(`${IPC_PREFIX}D\n`);
+        rawStdin.end();
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  let outBuf = '';
+  rawStdout?.on('data', (chunk: Buffer) => {
+    const text = chunk.toString('utf8');
+    if (!text.includes(IPC_PREFIX) && outBuf === '') {
+      if (silent && child.stdout) {
+        (child.stdout as InstanceType<typeof PassThrough>).write(chunk);
+      } else {
+        process.stdout.write(chunk);
+      }
+      return;
+    }
+    outBuf += text;
+    let nl: number;
+    while ((nl = outBuf.indexOf('\n')) !== -1) {
+      const line = outBuf.slice(0, nl);
+      outBuf = outBuf.slice(nl + 1);
+      if (line.startsWith(IPC_PREFIX)) {
+        const body = line.slice(IPC_PREFIX.length);
+        if (body === 'D') {
+          if (child.connected) {
+            child.connected = false;
+            child.emit('disconnect');
+          }
+        } else if (body.startsWith('M:')) {
+          try {
+            const msg = decodeIpcPayload(body.slice(2), serialization);
+            child.emit('message', msg);
+          } catch {
+            // ignore
+          }
+        }
+      } else {
+        const buf = Buffer.from(line + '\n', 'utf8');
+        if (silent && child.stdout) {
+          (child.stdout as InstanceType<typeof PassThrough>).write(buf);
+        } else {
+          process.stdout.write(buf);
+        }
+      }
+    }
+  });
+  rawStdout?.on('end', () => {
+    if (silent && child.stdout) {
+      (child.stdout as InstanceType<typeof PassThrough>).end();
+    }
+  });
+
+  child.on('exit', () => {
+    if (child.connected) {
+      child.connected = false;
+      child.emit('disconnect');
+    }
+  });
+
+  return child;
 }
 
 const childProcess = {

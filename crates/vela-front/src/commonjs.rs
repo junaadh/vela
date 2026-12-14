@@ -1192,7 +1192,11 @@ export function loadModule(filename, dirname, paths, parent, evaluate) {
   return module.exports;
 }
 
-export function notFound(request, parent) {
+export function notFound(request, parent, resolveOnly) {
+  if (typeof globalThis.__velaDynamicRequire === "function") {
+    const resolved = globalThis.__velaDynamicRequire(request, parent, cache, Boolean(resolveOnly));
+    if (resolved !== undefined) return resolved.value;
+  }
   const stack = [];
   for (let cursor = parent; cursor; cursor = parents.get(cursor)) {
     stack.push(cursor.filename || cursor.id);

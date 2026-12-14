@@ -259,10 +259,18 @@ const asyncReject = (promise: object, reason: unknown): void => {
 };
 
 // %AsyncFunction.prototype%, what async functions inherit from, and `AsyncFunction`,
-// which refuses source text as `GeneratorFunction` does.
+// which uses the same host evaluator as `Function` when available.
 const AsyncFunctionPrototype: object = __vela_native("createObject", Function.prototype);
-const AsyncFunction = function AsyncFunction(_source: unknown): never {
-  throw new EvalError("Code generation from strings disallowed for this context");
+const AsyncFunction = function AsyncFunction(_source: unknown): unknown {
+  const evalFn = globalObject.__velaEvalCode;
+  if (typeof evalFn !== "function") {
+    throw new EvalError("Code generation from strings disallowed for this context");
+  }
+  const parts = Array.from(arguments, String);
+  const body = parts.pop() ?? "";
+  return (evalFn as (code: string) => unknown)(
+    "(async function anonymous(" + parts.join(",") + "\n) {\n" + body + "\n})"
+  );
 };
 __vela_native("defineProperty", AsyncFunction, "prototype", AsyncFunctionPrototype, 0);
 __vela_native("defineProperty", AsyncFunctionPrototype, "constructor", AsyncFunction, 4);

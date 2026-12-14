@@ -159,6 +159,46 @@ class StdioWriteStream extends EventEmitter {
     }
     return typeof count === 'number' && count <= 2 ** this.getColorDepth(env);
   }
+
+  clearLine(dir: number, callback?: () => void): boolean {
+    const seq = dir < 0 ? '\x1b[1K' : dir > 0 ? '\x1b[0K' : '\x1b[2K';
+    writeString(this.fd, seq);
+    if (typeof callback === 'function') process.nextTick(callback);
+    return true;
+  }
+
+  clearScreenDown(callback?: () => void): boolean {
+    writeString(this.fd, '\x1b[0J');
+    if (typeof callback === 'function') process.nextTick(callback);
+    return true;
+  }
+
+  cursorTo(x: number, y?: number | (() => void), callback?: () => void): boolean {
+    let cb = callback;
+    if (typeof y === 'function') {
+      cb = y;
+      y = undefined;
+    }
+    const seq = typeof y === 'number' ? `\x1b[${y + 1};${x + 1}H` : `\x1b[${x + 1}G`;
+    writeString(this.fd, seq);
+    if (typeof cb === 'function') process.nextTick(cb);
+    return true;
+  }
+
+  moveCursor(dx: number, dy: number, callback?: () => void): boolean {
+    let seq = '';
+    if (dx < 0) seq += `\x1b[${-dx}D`;
+    else if (dx > 0) seq += `\x1b[${dx}C`;
+    if (dy < 0) seq += `\x1b[${-dy}A`;
+    else if (dy > 0) seq += `\x1b[${dy}B`;
+    if (seq) writeString(this.fd, seq);
+    if (typeof callback === 'function') process.nextTick(callback);
+    return true;
+  }
+
+  getWindowSize(): [number, number] {
+    return [this.columns ?? 80, this.rows ?? 24];
+  }
 }
 
 export { StdioWriteStream };

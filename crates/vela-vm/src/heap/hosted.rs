@@ -70,11 +70,19 @@ impl Hosted {
 }
 
 impl Heap {
+    // Functions carry their native data on the same object as their properties.
+    fn host_object(&self, object: Val) -> Option<u32> {
+        match object.unpack() {
+            V::Object(index) => Some(index),
+            V::Fn(func) => self.fn_objects.get(func as usize).copied(),
+            V::Closure(index) => Some(self.closure(index)?.props),
+            _ => None,
+        }.filter(|&index| index != super::NO_OBJECT)
+    }
+
     /// The slot of the value `object` carries, if it is an object that carries one.
     fn host_slot(&self, object: Val) -> Option<u32> {
-        let V::Object(index) = object.unpack() else {
-            return None;
-        };
+        let index = self.host_object(object)?;
         let rec = self.objects.get(index)?;
         // Buffers and views use the field too, with tag bits set.
         (rec.host & super::buffers::TAG_MASK == 0).then_some(rec.host)
@@ -83,7 +91,7 @@ impl Heap {
     /// Gives `object` `value` to carry: false if it is not an object or already
     /// carries one.
     pub(crate) fn attach(&mut self, object: Val, value: Box<dyn Any>) -> bool {
-        let V::Object(index) = object.unpack() else {
+        let Some(index) = self.host_object(object) else {
             return false;
         };
         match self.objects.get(index) {

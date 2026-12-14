@@ -376,7 +376,8 @@ impl<'a> Cx<'a> {
             Err(RunError::InvalidOperation(message)) if message == heap::ACCESSOR_CALL => {
                 let pending = self.vm.heap.pending.take().ok_or(Throw::Vm(RunError::InvalidOperation(message)))?;
                 let (getter, this) = (self.handle(pending.function), self.handle(pending.this));
-                self.call(getter, this, &[])
+                let handles: Vec<JsValue> = pending.args().iter().map(|&v| self.handle(v)).collect();
+                self.call(getter, this, &handles)
             }
             Err(error) => Err(Throw::Vm(error)),
         }
@@ -399,8 +400,8 @@ impl<'a> Cx<'a> {
             Err(RunError::InvalidOperation(message)) if message == heap::ACCESSOR_CALL => {
                 let pending = self.vm.heap.pending.take().ok_or(Throw::Vm(RunError::InvalidOperation(message)))?;
                 let (setter, this) = (self.handle(pending.function), self.handle(pending.this));
-                let value = self.handle(pending.value.unwrap_or(value));
-                self.call(setter, this, &[value]).map(|_| ())
+                let handles: Vec<JsValue> = pending.args().iter().map(|&v| self.handle(v)).collect();
+                self.call(setter, this, &handles).map(|_| ())
             }
             Err(error) => Err(Throw::Vm(error)),
         }
@@ -416,8 +417,8 @@ impl<'a> Cx<'a> {
             Err(RunError::InvalidOperation(message)) if message == heap::ACCESSOR_CALL => {
                 let pending = self.vm.heap.pending.take().ok_or(Throw::Vm(RunError::InvalidOperation(message)))?;
                 let (check, this) = (self.handle(pending.function), self.handle(pending.this));
-                let value = self.handle(pending.value.unwrap_or(value));
-                let result = self.call(check, this, &[value])?;
+                let handles: Vec<JsValue> = pending.args().iter().map(|&v| self.handle(v)).collect();
+                let result = self.call(check, this, &handles)?;
                 Ok(self.as_bool(result)?.unwrap_or(false))
             }
             Err(error) => Err(Throw::Vm(error)),
@@ -555,6 +556,7 @@ impl<'a> Cx<'a> {
     /// It is dropped when the object is collected, or when the next run starts.
     pub fn attach<T: Any>(&mut self, object: impl Into<JsValue>, value: T) -> Result<(), Throw> {
         let object = self.val(object)?;
+        self.vm.heap.function_object(self.program.pool(), object)?;
         if self.vm.heap.attach(object, Box::new(value)) {
             Ok(())
         } else {
@@ -607,7 +609,8 @@ impl<'a> Cx<'a> {
     }
 
     pub fn kind(&self, value: impl Into<JsValue>) -> Result<Kind, Throw> {
-        Ok(match self.val(value)?.unpack() {
+        let value = self.val(value)?;
+        Ok(match value.unpack() {
             V::Undefined | V::Uninit | V::Cell(_) => Kind::Undefined,
             V::Null => Kind::Null,
             V::Bool(_) => Kind::Boolean,
@@ -615,6 +618,7 @@ impl<'a> Cx<'a> {
             V::Str(_) => Kind::String,
             V::Symbol(_) => Kind::Symbol,
             V::BigInt(_) => Kind::BigInt,
+            V::Object(_) if self.vm.heap.constructor(value).is_some() => Kind::Function,
             V::Object(_) => Kind::Object,
             V::Array(_) => Kind::Array,
             V::Fn(_) | V::Closure(_) => Kind::Function,
@@ -1043,6 +1047,58 @@ impl Cx<'_> {
     pub fn new_object_with(&mut self, capacity: usize) -> Result<Object, Throw> {
         let val = self.heap().new_object(capacity)?;
         Ok(Object(self.handle(val)))
+    }
+
+    /// Returns the current `AsyncLocalStorage` context value propagated across microtasks.
+    pub fn get_async_context(&self) -> JsValue {
+        self.handle(self.vm.heap.promises.async_ctx)
+    }
+
+    /// Sets the current `AsyncLocalStorage` context value and returns the previous one.
+    pub fn set_async_context(&mut self, value: impl Into<JsValue>) -> Result<JsValue, Throw> {
+        let val = self.val(value)?;
+        let prev = self.vm.heap.promises.async_ctx;
+        self.vm.heap.promises.async_ctx = val;
+        Ok(self.handle(prev))
+    }
+
+    /// Loads a dynamically compiled IR module onto this VM and runs its `@init` entry
+    /// function, returning its completion value.
+    pub fn eval_ir_module(
+        &mut self,
+        module: vela_ir::Module,
+        prelude_globals: u32,
+    ) -> Result<JsValue, Throw> {
+        let Some(inside) = self.inside else {
+            return Err(Throw::Vm(RunError::InvalidOperation(
+                "eval_ir_module requires an active VM call",
+            )));
+        };
+        let (dyn_prog, entry_local) = self
+            .vm
+            .load_dynamic_module(self.program, inside.host, module, prelude_globals)?;
+        let global_entry = dyn_prog.func_base + entry_local;
+        let result = self.vm.call_foreign_values(
+            self.program,
+            inside.host,
+            inside.limits,
+            inside.top,
+            global_entry,
+            Val::function(global_entry),
+            None,
+            Val::UNDEFINED,
+            &[],
+        );
+        match result {
+            Ok(val) => Ok(self.handle(val)),
+            Err(err)
+                if matches!(err.inner(), RunError::InvalidOperation(m) if *m == crate::HOST_THROW) =>
+            {
+                let thrown = self.vm.thrown.take().unwrap_or(Val::UNDEFINED);
+                Err(Throw::Value(self.handle(thrown)))
+            }
+            Err(err) => Err(Throw::Vm(err)),
+        }
     }
 }
 

@@ -55,6 +55,7 @@ pub(crate) struct Reaction {
     reject: Val,
     on_fulfilled: Val,
     on_rejected: Val,
+    async_ctx: Val,
     /// An `await`'s: `derived` is the task owner (the async function's promise) to
     /// resume.
     resume: bool,
@@ -77,17 +78,19 @@ impl Reaction {
             reject: Val::UNDEFINED,
             on_fulfilled: Val::UNDEFINED,
             on_rejected: Val::UNDEFINED,
+            async_ctx: Val::UNDEFINED,
             resume: false,
         }
     }
 
-    fn values(&self) -> [Val; 5] {
+    fn values(&self) -> [Val; 6] {
         [
             self.derived,
             self.resolve,
             self.reject,
             self.on_fulfilled,
             self.on_rejected,
+            self.async_ctx,
         ]
     }
 }
@@ -141,9 +144,10 @@ pub(crate) enum Job {
         promise: Val,
         thenable: Val,
         then: Val,
+        async_ctx: Val,
     },
     /// `queueMicrotask(f)`.
-    Callback { f: Val },
+    Callback { f: Val, async_ctx: Val },
 }
 
 impl Job {
@@ -159,8 +163,9 @@ impl Job {
                 promise,
                 thenable,
                 then,
-            } => out.extend([promise, thenable, then]),
-            Job::Callback { f } => out.push(f),
+                async_ctx,
+            } => out.extend([promise, thenable, then, async_ctx]),
+            Job::Callback { f, async_ctx } => out.extend([f, async_ctx]),
         }
     }
 }
@@ -202,6 +207,8 @@ pub(crate) struct Promises {
     /// The host's rooted values (`api::Root`), by slot (`UNDEFINED` when free).
     handles: Vec<Val>,
     handle_free: Vec<u32>,
+    /// Current `AsyncLocalStorage` context map, propagated across promise reactions and microtasks.
+    pub(crate) async_ctx: Val,
 }
 
 impl Default for Promises {
@@ -227,6 +234,7 @@ impl Default for Promises {
             uncaught: Val::UNDEFINED,
             handles: Vec::new(),
             handle_free: Vec::new(),
+            async_ctx: Val::UNDEFINED,
         }
     }
 }
@@ -271,7 +279,7 @@ impl Promises {
         out.push(self.resumed);
         out.extend(self.combinations.values().map(|&(promise, _, _)| promise));
         out.extend_from_slice(&self.rejected);
-        out.extend([self.class, self.proto, self.then, self.species_getter, self.held, self.uncaught]);
+        out.extend([self.class, self.proto, self.then, self.species_getter, self.held, self.uncaught, self.async_ctx]);
         out.extend(self.host.iter().copied().filter(|value| *value != Val::UNDEFINED));
         out.extend(self.handles.iter().copied().filter(|value| *value != Val::UNDEFINED));
     }
@@ -640,7 +648,10 @@ impl Heap {
     }
 
     /// PerformPromiseThen.
-    fn perform_then(&mut self, index: u32, reaction: Reaction) {
+    fn perform_then(&mut self, index: u32, mut reaction: Reaction) {
+        if reaction.async_ctx == Val::UNDEFINED {
+            reaction.async_ctx = self.promises.async_ctx;
+        }
         let rec = &mut self.promises.items[index as usize];
         rec.handled = true;
         match rec.state {
@@ -691,6 +702,7 @@ impl Heap {
             } else {
                 Val::UNDEFINED
             },
+            async_ctx: Val::UNDEFINED,
             resume: false,
         };
         self.perform_then(index, reaction);
@@ -718,6 +730,7 @@ impl Heap {
             } else {
                 Val::UNDEFINED
             },
+            async_ctx: Val::UNDEFINED,
             resume: false,
         };
         self.perform_then(index, reaction);
@@ -778,10 +791,12 @@ impl Heap {
             return false;
         };
         if self.callable(then) {
+            let async_ctx = self.promises.async_ctx;
             self.promises.jobs.push_back(Job::Thenable {
                 promise,
                 thenable: resolution,
                 then,
+                async_ctx,
             });
         } else {
             self.promise_fulfill(promise, resolution);
@@ -844,15 +859,18 @@ impl Heap {
     }
 
     pub(crate) fn enqueue_thenable(&mut self, promise: Val, thenable: Val, then: Val) {
+        let async_ctx = self.promises.async_ctx;
         self.promises.jobs.push_back(Job::Thenable {
             promise,
             thenable,
             then,
+            async_ctx,
         });
     }
 
     pub(crate) fn enqueue_callback(&mut self, f: Val) {
-        self.promises.jobs.push_back(Job::Callback { f });
+        let async_ctx = self.promises.async_ctx;
+        self.promises.jobs.push_back(Job::Callback { f, async_ctx });
     }
 
     /// Settles what `reaction` settles with the outcome of its handler (or with the
@@ -913,6 +931,7 @@ impl Heap {
                     rejected,
                 } => {
                     if reaction.resume {
+                        self.promises.async_ctx = reaction.async_ctx;
                         let mode = if rejected { RESUME_REJECTED } else { RESUME_FULFILLED };
                         self.write_slots(slots, &[reaction.derived, argument, Val::num(mode)])?;
                         self.promises.resumed = reaction.derived;
@@ -932,6 +951,7 @@ impl Heap {
                         }
                         continue;
                     }
+                    self.promises.async_ctx = reaction.async_ctx;
                     self.promises.current = Some(reaction);
                     self.write_slots(slots, &[handler, argument])?;
                     return Ok(Val::num(JOB_HANDLER));
@@ -940,7 +960,9 @@ impl Heap {
                     promise,
                     thenable,
                     then,
+                    async_ctx,
                 } => {
+                    self.promises.async_ctx = async_ctx;
                     // The original `then` on a promise of ours, whose species is
                     // `Promise`: what it would do, with the resolving functions' steps
                     // as a reaction that passes the outcome on. The same ticks.
@@ -954,12 +976,14 @@ impl Heap {
                     self.write_slots(slots, &[promise, thenable, then])?;
                     return Ok(Val::num(JOB_THENABLE));
                 }
-                Job::Callback { f } => {
+                Job::Callback { f, async_ctx } => {
+                    self.promises.async_ctx = async_ctx;
                     self.write_slots(slots, &[f])?;
                     return Ok(Val::num(JOB_CALLBACK));
                 }
             }
         }
+        self.promises.async_ctx = Val::UNDEFINED;
         Ok(Val::num(JOB_NONE))
     }
 

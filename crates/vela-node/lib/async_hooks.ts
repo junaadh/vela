@@ -3,6 +3,7 @@
 // supporting AsyncResource, AsyncLocalStorage, createHook, executionAsyncId, and triggerAsyncId.
 
 import { codes } from 'node:internal/errors';
+import { getAsyncContext, setAsyncContext } from 'vela:node/process';
 import {
   validateBoolean,
   validateFunction,
@@ -19,6 +20,7 @@ const {
   ReflectApply,
   SafeMap,
   SafeSet,
+  SymbolDispose,
 } = primordials;
 
 const { ERR_ASYNC_CALLBACK, ERR_ASYNC_TYPE, ERR_INVALID_ASYNC_ID } = codes;
@@ -82,25 +84,36 @@ function emitDestroy(asyncId: number): void {
   }
 }
 
+let alsActive = false;
+
 function syncTimerAsyncHooks(): void {
   const loop = internalBinding('vela_loop');
-  if (activeHooks.size > 0) {
+  if (activeHooks.size > 0 || alsActive) {
     loop.setAsyncContextHooks(
       () => {
         const id = executionAsyncId();
-        return id === 1 ? undefined : id;
+        const ctx = getAsyncContext();
+        if (id === 1 && ctx === undefined) return undefined;
+        return [id, ctx];
       },
-      (ctx: unknown, fn: () => void) => {
-        const id = ctx as number;
-        ArrayPrototypePush(asyncIdStack, id);
-        ArrayPrototypePush(triggerIdStack, id);
-        emitBefore(id);
+      (captured: unknown, fn: () => void) => {
+        const [id, ctx] = captured as [number, unknown];
+        const prevCtx = setAsyncContext(ctx);
+        const hasHooks = activeHooks.size > 0 && id !== 1;
+        if (hasHooks) {
+          ArrayPrototypePush(asyncIdStack, id);
+          ArrayPrototypePush(triggerIdStack, id);
+          emitBefore(id);
+        }
         try {
           fn();
         } finally {
-          emitAfter(id);
-          ArrayPrototypePop(asyncIdStack);
-          ArrayPrototypePop(triggerIdStack);
+          setAsyncContext(prevCtx);
+          if (hasHooks) {
+            emitAfter(id);
+            ArrayPrototypePop(asyncIdStack);
+            ArrayPrototypePop(triggerIdStack);
+          }
         }
       },
     );
@@ -260,6 +273,7 @@ class AsyncResource {
 
 class AsyncLocalStorage<T = unknown> {
   #store: T | undefined = undefined;
+  #defaultValue: T | undefined = undefined;
   #enabled = false;
   #name: string;
 
@@ -267,7 +281,7 @@ class AsyncLocalStorage<T = unknown> {
     if (options !== undefined) {
       validateObject(options, 'options');
       if (options.defaultValue !== undefined) {
-        this.#store = options.defaultValue;
+        this.#defaultValue = options.defaultValue;
       }
       if (options.name !== undefined) {
         validateString(options.name, 'options.name');
@@ -285,52 +299,113 @@ class AsyncLocalStorage<T = unknown> {
   }
 
   static bind<Args extends unknown[], Result>(fn: (...args: Args) => Result): (...args: Args) => Result {
-    return AsyncResource.bind(fn);
+    const snap = getAsyncContext();
+    return function (this: unknown, ...args: Args): Result {
+      const prev = setAsyncContext(snap);
+      try {
+        return ReflectApply(fn, this, args);
+      } finally {
+        setAsyncContext(prev);
+      }
+    };
   }
 
   static snapshot(): <R, Args extends unknown[]>(fn: (...args: Args) => R, ...args: Args) => R {
-    const resource = new AsyncResource('AsyncLocalStorage.snapshot');
-    return <R, Args extends unknown[]>(cb: (...args: Args) => R, ...args: Args): R =>
-      resource.runInAsyncScope(cb, undefined, ...args);
+    const snap = getAsyncContext();
+    return <R, Args extends unknown[]>(cb: (...args: Args) => R, ...args: Args): R => {
+      const prev = setAsyncContext(snap);
+      try {
+        return ReflectApply(cb, undefined, ArrayPrototypeSlice(args));
+      } finally {
+        setAsyncContext(prev);
+      }
+    };
+  }
+
+  #ensurePropagation(): void {
+    if (!alsActive) {
+      alsActive = true;
+      syncTimerAsyncHooks();
+    }
   }
 
   disable(): void {
+    const cur = getAsyncContext() as Map<AsyncLocalStorage<unknown>, unknown> | undefined;
+    if (cur && cur.has(this as AsyncLocalStorage<unknown>)) {
+      const next = new SafeMap<AsyncLocalStorage<unknown>, unknown>(cur);
+      next.delete(this as AsyncLocalStorage<unknown>);
+      setAsyncContext(next.size > 0 ? next : undefined);
+    }
     this.#enabled = false;
     this.#store = undefined;
   }
 
   getStore(): T | undefined {
-    return this.#enabled ? this.#store : undefined;
+    const cur = getAsyncContext() as Map<AsyncLocalStorage<unknown>, unknown> | undefined;
+    if (cur && cur.has(this as AsyncLocalStorage<unknown>)) {
+      return cur.get(this as AsyncLocalStorage<unknown>) as T;
+    }
+    return this.#defaultValue;
   }
 
   enterWith(store: T): void {
-    this.#enabled = true;
-    this.#store = store;
+    this.#ensurePropagation();
+    const cur = getAsyncContext() as Map<AsyncLocalStorage<unknown>, unknown> | undefined;
+    const next = cur
+      ? new SafeMap<AsyncLocalStorage<unknown>, unknown>(cur)
+      : new SafeMap<AsyncLocalStorage<unknown>, unknown>();
+    next.set(this as AsyncLocalStorage<unknown>, store);
+    setAsyncContext(next);
+  }
+
+  withScope(store: T): Disposable {
+    this.#ensurePropagation();
+    const prev = getAsyncContext();
+    const cur = prev as Map<AsyncLocalStorage<unknown>, unknown> | undefined;
+    const next = cur
+      ? new SafeMap<AsyncLocalStorage<unknown>, unknown>(cur)
+      : new SafeMap<AsyncLocalStorage<unknown>, unknown>();
+    next.set(this as AsyncLocalStorage<unknown>, store);
+    setAsyncContext(next);
+    let disposed = false;
+    return {
+      [Symbol.dispose]: (): void => {
+        if (!disposed) {
+          disposed = true;
+          setAsyncContext(prev);
+        }
+      },
+    };
   }
 
   run<R, Args extends unknown[]>(store: T, callback: (...args: Args) => R, ...args: Args): R {
-    const prevStore = this.#store;
-    const prevEnabled = this.#enabled;
-    this.#enabled = true;
-    this.#store = store;
+    this.#ensurePropagation();
+    const prev = getAsyncContext();
+    const cur = prev as Map<AsyncLocalStorage<unknown>, unknown> | undefined;
+    const next = cur
+      ? new SafeMap<AsyncLocalStorage<unknown>, unknown>(cur)
+      : new SafeMap<AsyncLocalStorage<unknown>, unknown>();
+    next.set(this as AsyncLocalStorage<unknown>, store);
+    setAsyncContext(next);
     try {
       return ReflectApply(callback, undefined, ArrayPrototypeSlice(args));
     } finally {
-      this.#store = prevStore;
-      this.#enabled = prevEnabled;
+      setAsyncContext(prev);
     }
   }
 
   exit<R, Args extends unknown[]>(callback: (...args: Args) => R, ...args: Args): R {
-    const prevStore = this.#store;
-    const prevEnabled = this.#enabled;
-    this.#enabled = false;
-    this.#store = undefined;
+    const prev = getAsyncContext();
+    const cur = prev as Map<AsyncLocalStorage<unknown>, unknown> | undefined;
+    if (cur && cur.has(this as AsyncLocalStorage<unknown>)) {
+      const next = new SafeMap<AsyncLocalStorage<unknown>, unknown>(cur);
+      next.delete(this as AsyncLocalStorage<unknown>);
+      setAsyncContext(next.size > 0 ? next : undefined);
+    }
     try {
       return ReflectApply(callback, undefined, ArrayPrototypeSlice(args));
     } finally {
-      this.#store = prevStore;
-      this.#enabled = prevEnabled;
+      setAsyncContext(prev);
     }
   }
 }

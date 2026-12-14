@@ -32,6 +32,7 @@ const {
   ObjectAssign,
   ObjectCreate,
   ObjectKeys,
+  ReflectConstruct,
   RegExpPrototypeExec,
   SafeMap,
   SafeSet,
@@ -53,6 +54,7 @@ const {
   ERR_INVALID_CHAR,
   ERR_INVALID_HTTP_TOKEN,
   ERR_INVALID_PROTOCOL,
+  ERR_UNESCAPED_CHARACTERS,
 } = codes;
 
 const METHODS: string[] = [
@@ -163,6 +165,31 @@ function validateHeaderValue(name: string, value: unknown): void {
   }
 }
 
+function isValidHeaderName(name: unknown): boolean {
+  return typeof name === 'string' && checkIsHttpToken(name);
+}
+
+function isValidHeaderValue(value: unknown): boolean {
+  if (typeof value === 'string') {
+    return !checkInvalidHeaderChar(value);
+  }
+  if (typeof value === 'number') {
+    return !checkInvalidHeaderChar(String(value));
+  }
+  if (ArrayIsArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      const item = value[i];
+      if ((typeof item !== 'string' && typeof item !== 'number') || checkInvalidHeaderChar(String(item))) {
+        return false;
+      }
+    }
+    return true;
+  }
+  return false;
+}
+
+const INVALID_PATH_REGEX = /[^\u0021-\u00ff]/;
+
 type SocketInstance = NetSocketClass;
 
 type HeaderValue = string | number | readonly string[];
@@ -266,6 +293,7 @@ class OutgoingMessage extends Writable {
   socket: SocketInstance | null = null;
   connection: SocketInstance | null = null;
   _header: string | null = null;
+  _headerSent = false;
   _hasBody = true;
   _headers: Map<string, [string, HeaderValue]> = new SafeMap();
   _trailers: [string, string][] = [];
@@ -424,10 +452,9 @@ class OutgoingMessage extends Writable {
     if (!this.headersSent) {
       this._implicitHeader();
     }
-    if (this._header && this.socket) {
-      const h = this._header;
-      this._header = '';
-      this.socket.write(h);
+    if (this._header && !this._headerSent && this.socket) {
+      this._headerSent = true;
+      this.socket.write(this._header);
     }
   }
 
@@ -441,10 +468,9 @@ class OutgoingMessage extends Writable {
     }
     const str = data === '' || data === undefined ? '' : String(data);
     if (str.length === 0) {
-      if (this._header && this.socket && !this.socket.destroyed) {
-        const h = this._header;
-        this._header = '';
-        return this.socket.write(h, callback);
+      if (this._header && !this._headerSent && this.socket && !this.socket.destroyed) {
+        this._headerSent = true;
+        return this.socket.write(this._header, callback);
       }
       if (callback) process.nextTick(callback);
       return true;
@@ -460,14 +486,14 @@ class OutgoingMessage extends Writable {
       ? chunk
       : Buffer.from(String(chunk), encoding);
     const sock = this.socket;
-    if (!sock || sock.destroyed) {
+    if (!sock || sock.destroyed || sock.writableEnded || !sock.writable) {
       callback(null);
       return;
     }
     let prefix = '';
-    if (this._header) {
+    if (this._header && !this._headerSent) {
       prefix = this._header;
-      this._header = '';
+      this._headerSent = true;
     }
     if (!this._hasBody) {
       if (prefix) {
@@ -504,14 +530,14 @@ class OutgoingMessage extends Writable {
       this._implicitHeader();
     }
     const sock = this.socket;
-    if (!sock || sock.destroyed) {
+    if (!sock || sock.destroyed || sock.writableEnded || !sock.writable) {
       callback(null);
       return;
     }
     let out = '';
-    if (this._header) {
+    if (this._header && !this._headerSent) {
       out += this._header;
-      this._header = '';
+      this._headerSent = true;
     }
     if (this.chunkedEncoding && this._hasBody) {
       out += '0\r\n';
@@ -534,6 +560,12 @@ class OutgoingMessage extends Writable {
       callback(null);
     }
   }
+  _destroy(err: Error | null, callback: (err?: Error | null) => void): void {
+    if (this.socket && !this.socket.destroyed) {
+      this.socket.destroy(err ?? undefined);
+    }
+    callback(err);
+  }
 }
 
 class ServerResponse extends OutgoingMessage {
@@ -545,11 +577,11 @@ class ServerResponse extends OutgoingMessage {
     super();
     this.req = req;
     this.sendDate = true;
-    if (req.method === 'HEAD') {
+    if (req?.method === 'HEAD') {
       this._hasBody = false;
     }
-    const conn = StringPrototypeToLowerCase(String(req.headers.connection ?? ''));
-    if (req.httpVersionMajor === 1 && req.httpVersionMinor === 0) {
+    const conn = StringPrototypeToLowerCase(String(req?.headers?.connection ?? ''));
+    if (req?.httpVersionMajor === 1 && req?.httpVersionMinor === 0) {
       this.shouldKeepAlive = conn === 'keep-alive';
       this.useChunkedEncodingByDefault = false;
     } else {
@@ -578,17 +610,58 @@ class ServerResponse extends OutgoingMessage {
   }
 
   writeEarlyHints(hints: Record<string, HeaderValue>, cb?: () => void): void {
+    validateObject(hints, 'hints');
+    if (cb !== undefined) {
+      validateFunction(cb, 'cb');
+    }
     let head = 'HTTP/1.1 103 Early Hints\r\n';
     const keys = ObjectKeys(hints);
     for (let i = 0; i < keys.length; i++) {
       const k = keys[i];
+      validateHeaderName(k);
       const v = hints[k];
+      if (v === undefined) continue;
+      validateHeaderValue(k, v);
       if (ArrayIsArray(v)) {
         for (let j = 0; j < v.length; j++) {
           head += `${k}: ${v[j]}\r\n`;
         }
       } else {
         head += `${k}: ${v}\r\n`;
+      }
+    }
+    head += '\r\n';
+    this.socket?.write(head, cb);
+  }
+
+  writeInformation(
+    statusCode: number,
+    headers?: Record<string, HeaderValue> | (() => void),
+    cb?: () => void,
+  ): void {
+    if (typeof headers === 'function') {
+      cb = headers;
+      headers = undefined;
+    }
+    const code = Number(statusCode);
+    if (NumberIsNaN(code) || code < 100 || code > 199 || (code | 0) !== code) {
+      throw new ERR_HTTP_INVALID_STATUS_CODE(statusCode);
+    }
+    let head = `HTTP/1.1 ${code} ${STATUS_CODES[code] || 'unknown'}\r\n`;
+    if (headers && typeof headers === 'object') {
+      const keys = ObjectKeys(headers);
+      for (let i = 0; i < keys.length; i++) {
+        const k = keys[i];
+        validateHeaderName(k);
+        const v = headers[k];
+        validateHeaderValue(k, v);
+        if (ArrayIsArray(v)) {
+          for (let j = 0; j < v.length; j++) {
+            head += `${k}: ${v[j]}\r\n`;
+          }
+        } else {
+          head += `${k}: ${v}\r\n`;
+        }
       }
     }
     head += '\r\n';
@@ -660,7 +733,9 @@ class ServerResponse extends OutgoingMessage {
   }
 
   _implicitHeader(): void {
-    this.writeHead(this.statusCode, this.statusMessage);
+    if (!this.headersSent) {
+      this.writeHead(this.statusCode, this.statusMessage);
+    }
   }
 }
 
@@ -715,7 +790,7 @@ class HttpParser {
   #remaining = 0;
   #currentMsg: IncomingMessage | null = null;
   #socket: SocketInstance;
-  #onHeadersComplete: (msg: IncomingMessage) => void;
+  #onHeadersComplete: (msg: IncomingMessage, head: Buffer) => void | boolean;
   #onMessageComplete: (msg: IncomingMessage) => void;
   #onError: (err: Error) => void;
   #expectNoBody: () => boolean;
@@ -723,7 +798,7 @@ class HttpParser {
   constructor(
     mode: 'request' | 'response',
     socket: SocketInstance,
-    onHeadersComplete: (msg: IncomingMessage) => void,
+    onHeadersComplete: (msg: IncomingMessage, head: Buffer) => void | boolean,
     onMessageComplete: (msg: IncomingMessage) => void,
     onError: (err: Error) => void,
     expectNoBody: () => boolean = () => false,
@@ -812,7 +887,12 @@ class HttpParser {
         }
 
         this.#currentMsg = msg;
-        this.#onHeadersComplete(msg);
+        // A protocol upgrade hands the unparsed tail and socket to the listener.
+        if (this.#onHeadersComplete(msg, this.#buf) === true) {
+          this.#currentMsg = null;
+          this.#buf = Buffer.alloc(0);
+          return;
+        }
 
         const te = StringPrototypeToLowerCase(String(msg.headers['transfer-encoding'] ?? ''));
         const clHeader = msg.headers['content-length'];
@@ -948,10 +1028,17 @@ class HttpParser {
     if (this.#state === 'body_eof' && this.#currentMsg) {
       this.#finishMessage();
     } else if (this.#currentMsg && !this.#currentMsg.complete) {
-      this.#currentMsg.aborted = true;
-      this.#currentMsg.emit('aborted');
-      this.#currentMsg.push(null);
+      const msg = this.#currentMsg;
       this.#currentMsg = null;
+      if (!msg.aborted) {
+        msg.aborted = true;
+        msg.emit('aborted');
+        if (msg.listenerCount('error') > 0) {
+          msg.destroy(createAbortedError());
+        } else {
+          msg.destroy();
+        }
+      }
     }
   }
 
@@ -997,6 +1084,10 @@ function freeSocketErrorListener(this: SocketInstance, err: Error): void {
   this.destroy(err);
 }
 
+function freeSocketEndListener(this: SocketInstance): void {
+  this.destroy();
+}
+
 class Agent extends EventEmitter {
   defaultPort = 80;
   protocol = 'http:';
@@ -1022,6 +1113,15 @@ class Agent extends EventEmitter {
     this.maxSockets = opts.maxSockets ?? Infinity;
     this.maxTotalSockets = opts.maxTotalSockets ?? Infinity;
     this.maxFreeSockets = opts.maxFreeSockets ?? 256;
+    if (opts.maxTotalSockets !== undefined) {
+      validateNumber(opts.maxTotalSockets, 'maxTotalSockets', 1);
+    }
+    if (opts.maxSockets !== undefined) {
+      validateNumber(opts.maxSockets, 'maxSockets', 1);
+    }
+    if (opts.maxFreeSockets !== undefined) {
+      validateNumber(opts.maxFreeSockets, 'maxFreeSockets', 1);
+    }
     this.scheduling = opts.scheduling ?? 'lifo';
   }
 
@@ -1074,8 +1174,12 @@ class Agent extends EventEmitter {
     }
   }
 
+  _createRawSocket(options: Record<string, unknown>): SocketInstance {
+    return net.createConnection(options);
+  }
+
   createConnection(options: Record<string, unknown>): SocketInstance {
-    const socket = net.createConnection(options);
+    const socket = this._createRawSocket(options);
     const name = this.getName(options);
     if (!this.sockets[name]) {
       this.sockets[name] = [];
@@ -1094,8 +1198,19 @@ class Agent extends EventEmitter {
     return socket;
   }
 
-  addRequest(req: ClientRequest, options: Record<string, unknown>): void {
-    const name = this.getName(options);
+  addRequest(
+    req: ClientRequest,
+    options: Record<string, unknown> | string,
+    port?: number,
+    localAddress?: string,
+  ): void {
+    let opts: Record<string, unknown>;
+    if (typeof options === 'string') {
+      opts = { host: options, port, localAddress };
+    } else {
+      opts = options;
+    }
+    const name = this.getName(opts);
     const freeList = this.freeSockets[name];
     if (freeList && freeList.length > 0) {
       while (freeList.length > 0) {
@@ -1103,14 +1218,16 @@ class Agent extends EventEmitter {
         if (freeList.length === 0) {
           delete this.freeSockets[name];
         }
-        if (!socket.destroyed && socket.writable) {
+        if (!socket.destroyed && socket.writable && !socket.writableEnded) {
           socket.removeListener('error', freeSocketErrorListener);
+          socket.removeListener('end', freeSocketEndListener);
+          socket.ref();
           if (!this.sockets[name]) {
             this.sockets[name] = [];
           }
           ArrayPrototypePush(this.sockets[name], socket);
           req.reusedSocket = true;
-          req._attachSocket(socket, this, name, options);
+          req._attachSocket(socket, this, name, opts);
           return;
         }
       }
@@ -1118,15 +1235,15 @@ class Agent extends EventEmitter {
 
     const active = this.sockets[name]?.length ?? 0;
     if (active < this.maxSockets && this.totalSocketCount < this.maxTotalSockets) {
-      const socket = this.createConnection(options);
-      req._attachSocket(socket, this, name, options);
+      const socket = this.createConnection(opts);
+      req._attachSocket(socket, this, name, opts);
       return;
     }
 
     if (!this.requests[name]) {
       this.requests[name] = [];
     }
-    ArrayPrototypePush(this.requests[name], { req, options });
+    ArrayPrototypePush(this.requests[name], { req, options: opts });
   }
 
   removeSocket(socket: SocketInstance, options: Record<string, unknown>): void {
@@ -1167,12 +1284,19 @@ class Agent extends EventEmitter {
         return;
       }
     }
-    if (keepAlive && this.keepAlive && (this.freeSockets[name]?.length ?? 0) < this.maxFreeSockets) {
+    if (keepAlive && this.keepAlive && !socket.writableEnded && (this.freeSockets[name]?.length ?? 0) < this.maxFreeSockets) {
       if (!this.freeSockets[name]) {
         this.freeSockets[name] = [];
       }
       ArrayPrototypePush(this.freeSockets[name], socket);
       socket.on('error', freeSocketErrorListener);
+      socket.on('end', freeSocketEndListener);
+      socket.unref();
+      if (this.options.timeout && this.options.timeout > 0) {
+        socket.setTimeout(this.options.timeout, () => {
+          socket.destroy();
+        });
+      }
       socket.emit('free');
       return;
     }
@@ -1202,7 +1326,7 @@ class Agent extends EventEmitter {
   }
 }
 
-const globalAgent = new Agent({ keepAlive: false });
+const globalAgent = new Agent({ keepAlive: true, scheduling: 'lifo', timeout: 5000 });
 
 // ---------------------------------------------------------------------------
 // ClientRequest
@@ -1298,8 +1422,8 @@ class ClientRequest extends OutgoingMessage {
     }
 
     const path = opts.path || '/';
-    if (checkInvalidHeaderChar(path)) {
-      throw new ERR_INVALID_CHAR('request path', path);
+    if (RegExpPrototypeExec(INVALID_PATH_REGEX, path) !== null) {
+      throw new ERR_UNESCAPED_CHARACTERS('Request path');
     }
 
     this.protocol = protocol;
@@ -1390,16 +1514,27 @@ class ClientRequest extends OutgoingMessage {
       });
     }
 
-    const connectOpts: Record<string, unknown> = opts.socketPath
-      ? { path: opts.socketPath }
-      : { host, port };
-    if (opts.timeout !== undefined) {
-      connectOpts.timeout = opts.timeout;
-    }
+    const connectOpts: Record<string, unknown> = ObjectAssign(
+      {},
+      opts,
+      opts.socketPath ? { path: opts.socketPath } : { host, port },
+    );
 
     if (typeof opts.createConnection === 'function') {
-      const socket = opts.createConnection(connectOpts);
-      this._attachSocket(socket, null, '', connectOpts);
+      let attached = false;
+      const oncreate = (err: Error | null, socket?: SocketInstance): void => {
+        if (err) {
+          this.destroy(err);
+        } else if (socket && !attached) {
+          attached = true;
+          this._attachSocket(socket, null, '', connectOpts);
+        }
+      };
+      const socket = (opts.createConnection as (options: Record<string, unknown>, cb: (err: Error | null, socket?: SocketInstance) => void) => SocketInstance | undefined)(connectOpts, oncreate);
+      if (socket && !attached) {
+        attached = true;
+        this._attachSocket(socket, null, '', connectOpts);
+      }
     } else if (activeAgent) {
       activeAgent.addRequest(this, connectOpts);
     } else {
@@ -1514,7 +1649,9 @@ class ClientRequest extends OutgoingMessage {
         this.res.aborted = true;
         this.res.emit('aborted');
         if (this.res.listenerCount('error') > 0) {
-          this.res.emit('error', createAbortedError());
+          this.res.destroy(createAbortedError());
+        } else {
+          this.res.destroy();
         }
       }
       if (!this.destroyed) {
@@ -1556,6 +1693,10 @@ class ClientRequest extends OutgoingMessage {
     this.socket?.setNoDelay(noDelay);
   }
 
+  clearTimeout(cb?: () => void): this {
+    return this.setTimeout(0, cb);
+  }
+
   setSocketKeepAlive(enable?: boolean, initialDelay?: number): void {
     this.socket?.setKeepAlive(enable, initialDelay);
   }
@@ -1567,7 +1708,9 @@ class ClientRequest extends OutgoingMessage {
       this.res.aborted = true;
       this.res.emit('aborted');
       if (this.res.listenerCount('error') > 0) {
-        this.res.emit('error', createAbortedError());
+        this.res.destroy(createAbortedError());
+      } else {
+        this.res.destroy();
       }
     }
     this.destroy();
@@ -1640,95 +1783,7 @@ class Server extends NetServerClass {
     }
 
     this.on('connection', (socket: SocketInstance) => {
-      this.#handleConnection(socket);
-    });
-  }
-
-  #handleConnection(socket: SocketInstance): void {
-    this.#activeSockets.add(socket);
-    this.#idleSockets.add(socket);
-
-    let currentReq: IncomingMessage | null = null;
-    let currentRes: ServerResponse | null = null;
-
-    const parser = new HttpParser(
-      'request',
-      socket,
-      (req) => {
-        this.#idleSockets.delete(socket);
-        const res = new ServerResponse(req);
-        res.assignSocket(socket);
-        currentReq = req;
-        currentRes = res;
-
-        res.on('finish', () => {
-          currentReq = null;
-          currentRes = null;
-          this.#idleSockets.add(socket);
-          if ((!res.shouldKeepAlive || !this.listening) && !socket.destroyed) {
-            socket.end();
-          }
-        });
-
-        const expect = StringPrototypeToLowerCase(String(req.headers.expect ?? ''));
-        if (expect === '100-continue') {
-          if (this.listenerCount('checkContinue') > 0) {
-            this.emit('checkContinue', req, res);
-            return;
-          }
-          res.writeContinue();
-        }
-        this.emit('request', req, res);
-      },
-      () => {},
-      (err) => {
-        if (this.listenerCount('clientError') > 0) {
-          this.emit('clientError', err, socket);
-        } else if (!socket.destroyed) {
-          socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
-        }
-      },
-    );
-
-    socket.on('data', (chunk: Buffer) => {
-      parser.feed(chunk);
-    });
-    socket.on('end', () => {
-      parser.eof();
-      if (currentReq && currentRes && !currentRes.writableEnded) {
-        if (!currentReq.aborted) {
-          currentReq.aborted = true;
-          currentReq.emit('aborted');
-          if (currentReq.listenerCount('error') > 0) {
-            currentReq.emit('error', createAbortedError());
-          }
-        }
-        if (!socket.destroyed) {
-          socket.destroy();
-        }
-      } else if (!currentRes && !socket.destroyed) {
-        socket.end();
-      }
-    });
-    socket.on('error', () => {
-      this.#activeSockets.delete(socket);
-      this.#idleSockets.delete(socket);
-    });
-    socket.on('close', () => {
-      this.#activeSockets.delete(socket);
-      this.#idleSockets.delete(socket);
-      if (currentReq && !currentReq.aborted && (!currentReq.complete || (currentRes && !currentRes.writableFinished))) {
-        currentReq.aborted = true;
-        currentReq.emit('aborted');
-        if (currentReq.listenerCount('error') > 0) {
-          currentReq.emit('error', createAbortedError());
-        }
-      }
-      if (currentRes && !currentRes.writableFinished) {
-        currentRes.emit('close');
-      }
-      currentReq = null;
-      currentRes = null;
+      _connectionListener(this, socket, this.#activeSockets, this.#idleSockets);
     });
   }
 
@@ -1767,6 +1822,109 @@ class Server extends NetServerClass {
   }
 }
 
+function _connectionListener(
+  server: EventEmitter & { listening?: boolean },
+  socket: SocketInstance,
+  activeSockets: Set<SocketInstance>,
+  idleSockets: Set<SocketInstance>,
+): void {
+  activeSockets.add(socket);
+  idleSockets.add(socket);
+
+  let currentReq: IncomingMessage | null = null;
+  let currentRes: ServerResponse | null = null;
+
+  const parser = new HttpParser(
+    'request',
+    socket,
+    (req, head) => {
+      idleSockets.delete(socket);
+      if (req.headers.upgrade && server.listenerCount('upgrade') > 0 &&
+          /(?:^|,)\s*upgrade\s*(?:,|$)/i.test(String(req.headers.connection ?? ''))) {
+        req.upgrade = true;
+        req.complete = true;
+        activeSockets.delete(socket);
+        socket.removeListener('data', onData);
+        socket.removeListener('end', onEnd);
+        server.emit('upgrade', req, socket, head);
+        return true;
+      }
+      const res = new ServerResponse(req);
+      res.assignSocket(socket);
+      currentReq = req;
+      currentRes = res;
+
+      res.on('finish', () => {
+        currentReq = null;
+        currentRes = null;
+        idleSockets.add(socket);
+        if ((!res.shouldKeepAlive || !server.listening) && !socket.destroyed) {
+          socket.end();
+        }
+      });
+
+      const expect = StringPrototypeToLowerCase(String(req.headers.expect ?? ''));
+      if (expect === '100-continue') {
+        if (server.listenerCount('checkContinue') > 0) {
+          server.emit('checkContinue', req, res);
+          return;
+        }
+        res.writeContinue();
+      }
+      server.emit('request', req, res);
+    },
+    () => {},
+    (err) => {
+      if (server.listenerCount('clientError') > 0) {
+        server.emit('clientError', err, socket);
+      } else if (!socket.destroyed) {
+        socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
+      }
+    },
+  );
+
+  const onData = (chunk: Buffer): void => parser.feed(chunk);
+  const onEnd = (): void => {
+    parser.eof();
+    if (currentReq && currentRes && !currentRes.writableEnded) {
+      if (!currentReq.aborted) {
+        currentReq.aborted = true;
+        currentReq.emit('aborted');
+        if (currentReq.listenerCount('error') > 0) {
+          currentReq.emit('error', createAbortedError());
+        }
+      }
+      if (!socket.destroyed) {
+        socket.destroy();
+      }
+    } else if (!currentRes && !socket.destroyed) {
+      socket.end();
+    }
+  };
+  socket.on('data', onData);
+  socket.on('end', onEnd);
+  socket.on('error', () => {
+    activeSockets.delete(socket);
+    idleSockets.delete(socket);
+  });
+  socket.on('close', () => {
+    activeSockets.delete(socket);
+    idleSockets.delete(socket);
+    if (currentReq && !currentReq.aborted && (!currentReq.complete || (currentRes && !currentRes.writableFinished))) {
+      currentReq.aborted = true;
+      currentReq.emit('aborted');
+      if (currentReq.listenerCount('error') > 0) {
+        currentReq.emit('error', createAbortedError());
+      }
+    }
+    if (currentRes && !currentRes.writableFinished) {
+      currentRes.emit('close');
+    }
+    currentReq = null;
+    currentRes = null;
+  });
+}
+
 function createServer(
   options?: HttpServerOptions | RequestListener,
   requestListener?: RequestListener,
@@ -1797,12 +1955,26 @@ function CallableServer(
   options?: HttpServerOptions | RequestListener,
   requestListener?: RequestListener,
 ): Server {
+  if (new.target) {
+    return ReflectConstruct(Server, [options, requestListener], new.target) as Server;
+  }
   return new Server(options, requestListener);
 }
 CallableServer.prototype = Server.prototype;
 
+function CallableAgent(
+  this: unknown,
+  options?: AgentOptions,
+): Agent {
+  if (new.target) {
+    return ReflectConstruct(Agent, [options], new.target) as Agent;
+  }
+  return new Agent(options);
+}
+CallableAgent.prototype = Agent.prototype;
+
 const http = {
-  Agent,
+  Agent: CallableAgent,
   ClientRequest,
   IncomingMessage,
   METHODS,
@@ -1813,16 +1985,20 @@ const http = {
   createServer,
   get,
   globalAgent,
+  isValidHeaderName,
+  isValidHeaderValue,
   maxHeaderSize,
   request,
   validateHeaderName,
   validateHeaderValue,
+  _checkIsHttpToken: checkIsHttpToken,
+  _checkInvalidHeaderChar: checkInvalidHeaderChar,
 };
 
 export default http;
 export {
   http as 'module.exports',
-  Agent,
+  CallableAgent as Agent,
   ClientRequest,
   IncomingMessage,
   METHODS,
@@ -1833,8 +2009,14 @@ export {
   createServer,
   get,
   globalAgent,
+  isValidHeaderName,
+  isValidHeaderValue,
   maxHeaderSize,
   request,
   validateHeaderName,
   validateHeaderValue,
+  checkIsHttpToken as _checkIsHttpToken,
+  checkInvalidHeaderChar as _checkInvalidHeaderChar,
+  _connectionListener,
+  Agent as HttpAgentClass,
 };

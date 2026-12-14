@@ -267,7 +267,11 @@ impl Scope {
             );
         }
         source.wants_prelude = true;
-        let location = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+        let location = if path.is_absolute() {
+        path.to_owned()
+    } else {
+        std::path::absolute(path).unwrap_or_else(|_| path.to_owned())
+    };
         let entry = compiler
             .add(None, source, location.parent().map(Path::to_owned))
             .map_err(|mut error| {
@@ -361,6 +365,63 @@ impl Scope {
         }
         Ok((scope, compiler.finish_with_jobs((!first).then_some(JOBS))))
     }
+}
+
+/// Compiles a JavaScript source string for runtime `eval()` / `Function()` / dynamic `require()`.
+/// Links against the shared prelude (so all built-ins and globalThis hooks work) and returns
+/// `(module, prelude_globals)` where `@init` returns the script's completion value.
+pub fn compile_eval(
+    path: &Path,
+    text: &str,
+    loader: LoaderConfig,
+    options: Options,
+    _config: &TargetConfig,
+) -> Result<(Module, u32)> {
+    let target = target::Target::default();
+    let prelude = Prelude::shared()?;
+    // A runtime import shares the initialized library with its caller. Only
+    // the newly compiled modules need fresh global slots.
+    let library = Library::shared().filter(|lib| lib.fits(&loader, options, &target));
+    let prelude_globals = library.map_or(prelude.next_global, |lib| lib.next_global);
+    let mut compiler = Compiler {
+        next_global: prelude_globals,
+        next_module: 1,
+        library,
+        library_used: library.is_some(),
+        loader,
+        target,
+        options,
+        ..Default::default()
+    };
+    compiler.prelude_globals = Some(prelude.globals.clone());
+    compiler.prelude_public = prelude.public.clone();
+    let eval_path = path.with_extension("mjs");
+    let mut source = Source::parse(&eval_path, text.to_string(), Some(target), true)?;
+    let needs_void = source.body.is_empty()
+        || matches!(
+            source.body.last(),
+            Some(ast::ModuleItem::Stmt(ast::Stmt::Decl(_)))
+        );
+    if needs_void {
+        source.body.extend(
+            modules::synthesize("void 0;")
+                .into_iter()
+                .map(ast::ModuleItem::Stmt),
+        );
+    }
+    source.wants_prelude = true;
+    let location = if path.is_absolute() {
+        path.to_owned()
+    } else {
+        std::path::absolute(path).unwrap_or_else(|_| path.to_owned())
+    };
+    let entry = compiler.add(None, source, location.parent().map(Path::to_owned))?;
+    compiler.units[entry].path = Some(location);
+    compiler.link_and_compile(entry)?;
+    if let Some(globals) = &mut compiler.prelude_globals {
+        globals.remove(NODE_VERSION);
+    }
+    Ok((compiler.finish_with_jobs(Some(JOBS)), prelude_globals))
 }
 
 /// One editor line. Refresh on the next prompt so installs and edits show up.

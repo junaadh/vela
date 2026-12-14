@@ -97,6 +97,8 @@ natives! {
     DEFINE_ACCESSOR = "defineAccessor",
     ACCESSOR_PAIR = "accessorPair",
     OWN_SNAPSHOT = "ownSnapshot",
+    MAKE_PROXY = "makeProxy",
+    REVOKE_PROXY = "revokeProxy",
     SUPER_GET = "superGet",
     CLASS_PARENT = "classParent",
     CLASS_HERITAGE = "classHeritage",
@@ -754,6 +756,11 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
         // order, as one flat array of (key, flags, value) triples; an accessor's value is
         // its [getter, setter] pair. What `getOwnPropertyDescriptor` on each key would
         // give, without making the descriptor objects.
+        id::MAKE_PROXY => heap.new_proxy(arg(0), arg(1)),
+        id::REVOKE_PROXY => {
+            heap.revoke_proxy(arg(0))?;
+            Ok(Val::UNDEFINED)
+        }
         id::OWN_SNAPSHOT => {
             let target = arg(0);
             let mut keys = heap.own_names(pool, target, true)?;

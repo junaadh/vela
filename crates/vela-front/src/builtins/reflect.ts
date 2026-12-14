@@ -183,3 +183,18 @@ const Reflect = {
   },
 };
 __vela_native("defineProperty", Reflect, Symbol.toStringTag, "Reflect", 4);
+
+class Proxy {
+  constructor(target: object, handler: object) {
+    return __vela_native("makeProxy", target, handler);
+  }
+  static revocable(target: object, handler: object): { proxy: object; revoke: () => void } {
+    const proxy = __vela_native("makeProxy", target, handler);
+    return {
+      proxy,
+      revoke(): void {
+        __vela_native("revokeProxy", proxy);
+      },
+    };
+  }
+}

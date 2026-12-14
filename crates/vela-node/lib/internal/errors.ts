@@ -135,6 +135,66 @@ function setInternalPrepareStackTrace(callback: PrepareStackTrace): void {
  * @param {CallSite[]} trace An array of CallSite objects, read more at https://v8.dev/docs/stack-trace-api#customizing-stack-traces.
  * @returns {string}
  */
+function makeCallSite(frame: unknown): unknown {
+  if (typeof frame !== 'string') return frame;
+  const raw = frame;
+  let fnName: string | null = null;
+  let loc = raw;
+  const parenIdx = raw.lastIndexOf(' (');
+  if (parenIdx >= 0 && raw.endsWith(')')) {
+    fnName = raw.slice(0, parenIdx) || null;
+    loc = raw.slice(parenIdx + 2, -1);
+  }
+  let fileName: string | null = loc || null;
+  let lineNumber: number | null = null;
+  let columnNumber: number | null = null;
+  const lastColon = loc.lastIndexOf(':');
+  if (lastColon > 0) {
+    const col = Number(loc.slice(lastColon + 1));
+    const prevColon = loc.lastIndexOf(':', lastColon - 1);
+    if (!Number.isNaN(col) && prevColon > 0) {
+      const line = Number(loc.slice(prevColon + 1, lastColon));
+      if (!Number.isNaN(line)) {
+        fileName = loc.slice(0, prevColon);
+        lineNumber = line;
+        columnNumber = col;
+      }
+    }
+  }
+  return {
+    getThis() { return undefined; },
+    getTypeName() { return null; },
+    getFunction() { return undefined; },
+    getFunctionName() { return fnName; },
+    getMethodName() { return null; },
+    getFileName() { return fileName; },
+    getScriptNameOrSourceURL() { return fileName; },
+    getScriptHash() { return ''; },
+    getLineNumber() { return lineNumber; },
+    getColumnNumber() { return columnNumber; },
+    getEnclosingLineNumber() { return lineNumber; },
+    getEnclosingColumnNumber() { return columnNumber; },
+    getPosition() { return 0; },
+    getEvalOrigin() { return undefined; },
+    isToplevel() { return fnName === null; },
+    isEval() { return false; },
+    isNative() { return fileName !== null && fileName.startsWith('host:'); },
+    isConstructor() { return false; },
+    isAsync() { return false; },
+    isPromiseAll() { return false; },
+    getPromiseIndex() { return null; },
+    toString() { return raw; },
+  };
+}
+
+function toCallSites(trace: unknown[]): unknown[] {
+  const out = new Array(trace.length);
+  for (let i = 0; i < trace.length; i++) {
+    out[i] = makeCallSite(trace[i]);
+  }
+  return out;
+}
+
 function prepareStackTraceCallback(globalThis: { Error?: { prepareStackTrace?: unknown } }, error: ErrorLike, trace: unknown[]): unknown {
   // API for node internals to override error stack formatting
   // without interfering with userland code.
@@ -150,14 +210,14 @@ function prepareStackTraceCallback(globalThis: { Error?: { prepareStackTrace?: u
   // created `error`.
   const realmError = globalThis.Error;
   if (typeof realmError?.prepareStackTrace === 'function') {
-    return realmError.prepareStackTrace(error, trace);
+    return realmError.prepareStackTrace(error, toCallSites(trace));
   }
   // We still have legacy usage that depends on the main context's `Error`
   // being used, even when the error is from a different context.
   // TODO(devsnek): evaluate if this can be eventually deprecated/removed.
   const mainPrepare = (MainContextError as { prepareStackTrace?: unknown }).prepareStackTrace;
   if (typeof mainPrepare === 'function') {
-    return mainPrepare(error, trace);
+    return mainPrepare(error, toCallSites(trace));
   }
 
   // If the Error.prepareStackTrace was not a function, fallback to the
@@ -1314,6 +1374,21 @@ E('ERR_SOCKET_DGRAM_IS_CONNECTED', 'Already connected', Error);
 E('ERR_SOCKET_DGRAM_NOT_CONNECTED', 'Not connected', Error);
 E('ERR_SOCKET_DGRAM_NOT_RUNNING', 'Not running', Error);
 E('ERR_DNS_SET_SERVERS_FAILED', 'c-ares failed to set servers: "%s" [%s]', Error);
+E('ERR_BUFFER_TOO_LARGE', 'Cannot create a Buffer larger than %s bytes', RangeError);
+E('ERR_CONSOLE_WRITABLE_STREAM', 'Console expects a writable stream instance for %s', TypeError);
+E('ERR_HTTP_BODY_NOT_ALLOWED', 'Adding content for this request method or response status is not allowed.', Error);
+E('ERR_HTTP_CONTENT_LENGTH_MISMATCH',
+  "Response body's content-length of %s byte(s) does not match the content-length of %s byte(s) set in header", Error);
+E('ERR_HTTP_SOCKET_ENCODING', 'Changing the socket encoding is not allowed per RFC7230 Section 3.', Error);
+E('ERR_HTTP_TRAILER_INVALID', 'Trailers are invalid with this transfer encoding', Error);
+E('ERR_INVALID_FD', '"fd" must be a positive integer: %s', RangeError);
+E('ERR_INVALID_PROTOCOL', 'Protocol "%s" not supported. Expected "%s"', TypeError);
+E('ERR_CRYPTO_INVALID_STATE', 'Invalid state for operation %s', Error);
+E('ERR_TLS_RENEGOTIATION_DISABLED', 'TLS session renegotiation disabled for this socket', Error);
+E('ERR_TRACE_EVENTS_CATEGORY_REQUIRED', 'At least one category is required', TypeError);
+E('ERR_UNCAUGHT_EXCEPTION_CAPTURE_ALREADY_SET',
+  '`process.setupUncaughtExceptionCapture()` was called while a capture callback was already active', Error);
+E('ERR_UNESCAPED_CHARACTERS', '%s contains unescaped characters', TypeError);
 E('ERR_UNKNOWN_BUILTIN_MODULE', 'No such built-in module: %s', Error);
 E('ERR_UNKNOWN_ENCODING', 'Unknown encoding: %s', TypeError);
 E('ERR_UNKNOWN_SIGNAL', 'Unknown signal: %s', TypeError, HideStackFramesError);

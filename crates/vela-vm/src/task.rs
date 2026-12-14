@@ -30,6 +30,8 @@ pub(crate) struct Task {
     pub top: u32,
     /// Where it continues.
     pub pc: u32,
+    /// Program whose bytecode contains the saved instruction.
+    pub program_base: u32,
     /// The slot that gets the value a resumption sends.
     pub dst: u16,
     pub state: TaskState,
@@ -79,6 +81,7 @@ impl Tasks {
             handlers: Vec::new(),
             top: 0,
             pc: 0,
+            program_base: 0,
             dst: 0,
             state: TaskState::Start,
             owner,

@@ -46,8 +46,7 @@ pub(crate) fn run_threaded(
     base: usize,
 ) -> Result<Val, RunError> {
     let info = &program.funcs[func as usize];
-    let pc = info.entry as usize;
-    let len = info.frame as usize;
+    let (pc, top) = vm.resume_at.take().unwrap_or((info.entry as usize, base + info.frame as usize));
     let code = &program.code[..];
     let mut cx = Cx {
         vm,
@@ -55,7 +54,7 @@ pub(crate) fn run_threaded(
         host,
         limits,
         base,
-        top: base + len,
+        top,
         // Taken from the budget as they are needed: see `Vm::refuel`.
         steps: 0,
         outcome: None,
@@ -152,7 +151,8 @@ fn enter_fast(
     if vm.frames.len() >= cx.limits.call_depth {
         return None;
     }
-    let info = program.funcs.get(func as usize)?;
+    let local = program.is_local_func(func)?;
+    let info = program.funcs.get(local as usize)?;
     // A rest parameter allocates, and a callee read needs the function: `enter` does those.
     if info.rest || info.callee {
         return None;
@@ -803,6 +803,26 @@ handler! {
         decode!(Insn::Call { dst, args });
         // `[func, len, slots...]`
         let func = cx.program.operands[args as usize];
+        if cx.program.is_local_func(func).is_none() {
+            let val = match cx.vm.call_foreign_args(
+                cx.program,
+                cx.host,
+                cx.limits,
+                cx.base,
+                cx.top,
+                func,
+                Val::function(func),
+                None,
+                Val::UNDEFINED,
+                args + 1,
+            ) {
+                Ok(v) => v,
+                Err(error) => fail!(error),
+            };
+            refresh!();
+            w!(dst, val);
+            next!(pc + 1)
+        }
         let entered = cx.vm.enter(
             cx.program,
             func,
@@ -853,6 +873,30 @@ handler! {
                         values.push(r!(slot));
                     }
                     let helper = cx.vm.heap.intrinsics[crate::heap::CONSTRUCT];
+                    if let Some((hfunc, hcaps)) = match helper.unpack() {
+                        V::Fn(f) => Some((f, None)),
+                        V::Closure(idx) => cx.vm.heap.closure(idx).map(|r| (r.func, Some(r))),
+                        _ => None,
+                    } && cx.program.is_local_func(hfunc).is_none()
+                    {
+                        let val = match cx.vm.call_foreign_values(
+                            cx.program,
+                            cx.host,
+                            cx.limits,
+                            cx.top,
+                            hfunc,
+                            helper,
+                            hcaps,
+                            Val::UNDEFINED,
+                            &values,
+                        ) {
+                            Ok(v) => v,
+                            Err(error) => fail!(error),
+                        };
+                        refresh!();
+                        w!(dst, val);
+                        next!(pc + 1)
+                    }
                     let entered = cx.vm.enter_spread(
                         cx.program,
                         helper,
@@ -885,6 +929,26 @@ handler! {
             },
             _ => fail!(RunError::InvalidOperation("value is not a function")),
         };
+        if cx.program.is_local_func(func).is_none() {
+            let val = match cx.vm.call_foreign_args(
+                cx.program,
+                cx.host,
+                cx.limits,
+                cx.base,
+                cx.top,
+                func,
+                class.unwrap_or(value),
+                captures,
+                Val::UNDEFINED,
+                args + 1,
+            ) {
+                Ok(v) => v,
+                Err(error) => fail!(error),
+            };
+            refresh!();
+            w!(dst, val);
+            next!(pc + 1)
+        }
         let entered = cx.vm.enter(
             cx.program,
             func,
@@ -1151,6 +1215,12 @@ handler! {
                 Err(error) => fail!(error),
             },
         };
+        let is_class_call = matches!(cx.vm.heap.class_call(callee), Some(crate::heap::ClassCall::Constructor));
+        let callee = if is_class_call {
+            cx.vm.heap.constructor(callee).unwrap_or(callee)
+        } else {
+            callee
+        };
         let (func, captures) = match callee.unpack() {
             V::Fn(func) => (func, None),
             V::Closure(index) => match cx.vm.heap.closure(index) {
@@ -1160,6 +1230,27 @@ handler! {
             _ => fail!(RunError::InvalidOperation("value is not a function")),
         };
         spend!();
+        let receiver = if is_class_call { Val::UNDEFINED } else { target };
+        if cx.program.is_local_func(func).is_none() {
+            let val = match cx.vm.call_foreign_args(
+                cx.program,
+                cx.host,
+                cx.limits,
+                cx.base,
+                cx.top,
+                func,
+                callee,
+                captures,
+                receiver,
+                args,
+            ) {
+                Ok(v) => v,
+                Err(error) => fail!(error),
+            };
+            refresh!();
+            w!(dst, val);
+            next!(pc + 1)
+        }
         let entered = cx.vm.enter(
             cx.program,
             func,
@@ -1176,7 +1267,7 @@ handler! {
             Ok(callee) => callee,
             Err(error) => fail!(error),
         };
-        cx.vm.this_arg = target;
+        cx.vm.this_arg = if is_class_call { Val::UNDEFINED } else { target };
         cx.base = base;
         cx.top = top;
         refresh!();
@@ -1204,6 +1295,26 @@ handler! {
             _ => fail!(RunError::InvalidOperation("value is not a function")),
         };
         spend!();
+        if cx.program.is_local_func(func).is_none() {
+            let val = match cx.vm.call_foreign_args(
+                cx.program,
+                cx.host,
+                cx.limits,
+                cx.base,
+                cx.top,
+                func,
+                callee,
+                captures,
+                this,
+                args + 2,
+            ) {
+                Ok(v) => v,
+                Err(error) => fail!(error),
+            };
+            refresh!();
+            w!(dst, val);
+            next!(pc + 1)
+        }
         let entered = cx.vm.enter(
             cx.program,
             func,
@@ -1348,6 +1459,13 @@ handlers! {
     }
     /// `value` indexes `program.strs`.
     Str { dst, value } => fn op_str(code, pc, cx) {
+        if !cx.program.dyn_strs.is_empty() {
+            let Some(&s) = cx.program.dyn_strs.get(value as usize) else {
+                fail!(RunError::InvalidOperation("string constant out of range"))
+            };
+            w!(dst, s);
+            next!(pc + 1)
+        }
         if value as usize >= cx.program.strs.len() {
             fail!(RunError::InvalidOperation("string constant out of range"))
         }
@@ -1966,8 +2084,12 @@ handlers! {
     Suspend { dst, src } => fn op_suspend(code, pc, cx) {
         check!(src);
         let value = r!(src);
-        let (pc, base, top) = match cx.vm.suspend(value, dst, pc + 1, cx.base, cx.top) {
-            Ok(frame) => frame,
+        let (pc, base, top) = match cx.vm.suspend(cx.program.func_base, value, dst, pc + 1, cx.base, cx.top) {
+            Ok(Some(frame)) => frame,
+            Ok(None) => {
+                cx.outcome = Some(Ok(value));
+                return;
+            }
             Err(error) => fail!(error),
         };
         cx.base = base;

@@ -1,5 +1,6 @@
 //! The `vela` command line.
 
+mod package;
 mod repl;
 
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueHint};
@@ -20,8 +21,14 @@ struct Cli {
 enum Command {
     /// Start an interactive TypeScript and JavaScript session.
     Repl,
-    /// Compile and run a file; prints the value of its last expression statement.
+    /// Run a package.json script or compile and run a file.
     Run(Compile),
+    /// Run an installed executable from node_modules/.bin.
+    #[command(trailing_var_arg = true)]
+    X {
+        #[arg(required = true, value_name = "BIN_OR_ARG")]
+        args: Vec<String>,
+    },
     /// Print a file's IR (text form).
     EmitIr(Compile),
     /// Print a file's bytecode.
@@ -99,7 +106,7 @@ struct Compile {
 fn is_vela_subcommand(arg: &str) -> bool {
     matches!(
         arg,
-        "repl" | "run" | "emit-ir" | "dis" | "run-ir" | "lints" | "completions" | "help"
+        "repl" | "run" | "x" | "emit-ir" | "dis" | "run-ir" | "lints" | "completions" | "help"
             | "-h" | "--help" | "-V" | "--version"
     )
 }
@@ -130,6 +137,17 @@ fn main() -> std::process::ExitCode {
         color: std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none(),
     };
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    let explicit = raw_args.first().is_some_and(|arg| arg == "run");
+    let invocation = &raw_args[usize::from(explicit)..];
+    if let [name, args @ ..] = invocation
+        && (explicit || !is_vela_subcommand(name))
+    {
+        match package::script(name, args, explicit) {
+            Ok(None) => {}
+            Ok(Some(code)) => return exit_from_result(Ok(code), style),
+            Err(error) => return exit_from_result(Err(error), style),
+        }
+    }
     if let Some(first) = raw_args.first()
         && !is_vela_subcommand(first)
     {
@@ -388,13 +406,14 @@ fn lint_settings(matches: &clap::ArgMatches) -> LintConfig {
 }
 
 fn run(cli: Cli, lints: LintConfig, style: Style) -> Result<i32, Error> {
-    let mut rt = Rt::new();
     let (compile, action) = match cli.command {
+        Command::X { args } => return package::binary(&args[0], &args[1..]),
         Command::Repl => return repl::run(style),
         Command::Run(compile) => (compile, Action::Run),
         Command::EmitIr(compile) => (compile, Action::EmitIr),
         Command::Dis(compile) => (compile, Action::Dis),
         Command::RunIr { file, entry } => {
+            let rt = Rt::new();
             let module = vela_ir::text::parse(&std::fs::read_to_string(file)?)?;
             print_result(rt.run_ir(module, &entry)?);
             return Ok(0);
@@ -408,6 +427,7 @@ fn run(cli: Cli, lints: LintConfig, style: Style) -> Result<i32, Error> {
             return Ok(0);
         }
     };
+    let mut rt = Rt::new();
     // As `node` runs: no step budget unless asked for (embedders keep `Limits`' default).
     rt.set_limits(vela::Limits {
         steps: compile.max_steps.unwrap_or(u64::MAX),

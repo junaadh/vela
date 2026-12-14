@@ -18,6 +18,12 @@ cargo install --path crates/vela
 vela run app.ts
 vela app.js arg1 arg2
 
+# Run a package.json script or an installed binary
+vela run dev -- --port 5173
+vela dev
+vela x vite --version
+velax vite --version
+
 # Node-style one-liners and preloads
 vela -e "console.log(process.versions.vela)"
 vela -p "1 + 2"
@@ -31,6 +37,10 @@ vela lints
 vela emit-ir app.ts
 vela dis app.ts
 ```
+
+For a Vite project with `"scripts": { "dev": "vite" }` and dependencies already installed, run `vela run dev`. Vela finds the nearest `package.json` and runs the script with `/bin/sh` in that directory. Existing files take precedence over script names. Use the explicit `run` form for scripts named after CLI commands. Arguments after the script name are forwarded, with an optional `--` separator.
+
+`vela x` and its alias `velax` look for an executable in `node_modules/.bin` from the current directory up through its parents. Both scripts and binaries get a private `PATH` where `node` invokes Vela, including for `#!/usr/bin/env node` executables. These commands do not install packages or download missing tools.
 
 Compiler diagnostics are lints (like Clippy), never hard refusals: `-A`, `-W`, and `-D` configure lint levels (`-D warnings`). `--node <range>` and `--typescript <range>` select target semantics (also read from `package.json`), and `--conditions` / `--preserve-symlinks` mirror Node's package resolution flags.
 

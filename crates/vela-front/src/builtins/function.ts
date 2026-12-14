@@ -7,6 +7,20 @@ __vela_native("setIntrinsic", 27, boundTarget);
 
 // What every function inherits: `call`, `apply` and `bind`.
 class Function {
+  constructor(...args: unknown[]) {
+    const evalFn = globalObject.__velaEvalCode;
+    if (typeof evalFn !== "function") {
+      throw new EvalError("Function constructor is not available");
+    }
+    const body = args.length > 0 ? String(args[args.length - 1]) : "";
+    const params: string[] = [];
+    for (let i = 0; i < args.length - 1; i++) {
+      params.push(String(args[i]));
+    }
+    return (evalFn as (code: string) => unknown)(
+      "(function anonymous(" + params.join(",") + "\n) {\n" + body + "\n})"
+    ) as unknown as Function;
+  }
   call(thisArg?: unknown, ...args: unknown[]): unknown {
     return __vela_call(this, thisArg, ...args);
   }
@@ -60,6 +74,7 @@ class Function {
   }
 }
 __vela_native("setIntrinsic", 9, Function.prototype);
+__vela_native("classCall", Function, 2);
 
 // A function put under a computed key takes the key as its `name` (SetFunctionName): a
 // symbol gives "[description]", or "" with none; accessors add "get " or "set ". Returns

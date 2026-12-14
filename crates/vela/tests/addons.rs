@@ -108,3 +108,11 @@ fn a_c_addon_runs_as_in_node() {
         }
     }
 }
+
+#[cfg(feature = "node")]
+#[test]
+fn worker_delivers_buffers_in_order_and_releases_the_loop() {
+    let Some(dir) = build("worker") else { return };
+    let got = Rt::new().run(dir.join("worker.cjs")).unwrap();
+    assert_eq!(got, Value::Array(vec![Value::from("first"), Value::from("second")]));
+}

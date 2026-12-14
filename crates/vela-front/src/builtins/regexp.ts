@@ -125,7 +125,7 @@ const regexpLiteral = (pattern: string, flags: string): RegExp => {
 };
 
 // RegExpBuiltinExec.
-function regexpBuiltinExec(R: RegExpSlots, S: string): MatchArray | null {
+function regexpBuiltinExec(R: RegExpSlots, S: string, search = false): MatchArray | null {
   const length = S.length;
   let lastIndex = toLength(R.lastIndex);
   const flags = R[regexpFlags];
@@ -145,7 +145,7 @@ function regexpBuiltinExec(R: RegExpSlots, S: string): MatchArray | null {
     return fail();
   }
   const found: unknown[] | null = __vela_native("regexpExec", R[regexpMatcher], S, lastIndex);
-  if (found === null || (sticky && found[1] !== lastIndex)) {
+  if (found === null || (sticky && !search && found[1] !== lastIndex)) {
     return fail();
   }
   const count = found[0] as number;
@@ -540,11 +540,18 @@ class RegExp {
       A.push(S);
       return A as string[];
     }
+    // The native matcher already searches forward. For an ordinary splitter,
+    // skip failed sticky positions in one search. Custom exec must see each try.
+    const search = C === RegExp && Object.getOwnPropertyDescriptor(RegExp.prototype, "exec")?.value === originalRegExpExec;
     let p = 0;
     let q = p;
     while (q < size) {
       splitter.lastIndex = q;
-      const z = regexpExec(splitter, S);
+      const z = search ? regexpBuiltinExec(splitter as unknown as RegExpSlots, S, true) : regexpExec(splitter, S);
+      if (search) {
+        if (z === null || z.index >= size) break;
+        q = z.index;
+      }
       if (z === null) {
         q = advanceStringIndex(S, q, unicodeMatching);
         continue;
@@ -574,6 +581,8 @@ class RegExp {
     return A as string[];
   }
 }
+
+const originalRegExpExec = RegExp.prototype.exec;
 
 // RegExpHasFlag.
 function regexpHasFlag(R: unknown, flag: string, name: string): boolean | undefined {

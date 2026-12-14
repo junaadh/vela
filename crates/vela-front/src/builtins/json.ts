@@ -33,9 +33,9 @@ function internalize(holder: Properties, name: string, reviver: Reviver, record:
         const key = "" + i;
         const element = internalize(target, key, reviver, records === undefined ? undefined : records[i]);
         if (element === undefined) {
-          delete target[key];
+          try { delete target[key]; } catch (e) { if (!(e instanceof TypeError)) throw e; }
         } else {
-          __vela_native("defineProperty", target, key, element, 7);
+          try { __vela_native("defineProperty", target, key, element, 7); } catch (e) { if (!(e instanceof TypeError)) throw e; }
         }
       }
     } else {
@@ -43,9 +43,9 @@ function internalize(holder: Properties, name: string, reviver: Reviver, record:
       for (const key of Object.keys(target)) {
         const element = internalize(target, key, reviver, records === undefined ? undefined : records[key]);
         if (element === undefined) {
-          delete target[key];
+          try { delete target[key]; } catch (e) { if (!(e instanceof TypeError)) throw e; }
         } else {
-          __vela_native("defineProperty", target, key, element, 7);
+          try { __vela_native("defineProperty", target, key, element, 7); } catch (e) { if (!(e instanceof TypeError)) throw e; }
         }
       }
     }

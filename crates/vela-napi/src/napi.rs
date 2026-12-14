@@ -2059,18 +2059,30 @@ pub unsafe extern "C" fn napi_get_dataview_info(
     })
 }
 
-/// A new `Uint8Array` of `bytes` (Node's `Buffer` is one), and where its bytes are.
-fn new_buffer(cx: &mut Cx<'_>, bytes: &[u8]) -> Result<(JsValue, *mut c_void)> {
+/// Node's Buffer methods (notably toString) distinguish buffers from ordinary
+/// Uint8Arrays. Embedders without the Node library keep the plain view.
+fn as_buffer(env: &Env, cx: &mut Cx<'_>, view: Handle) -> Result<Handle> {
+    let class = builtin(env, cx, &["Buffer"])?;
+    if cx.kind(cx.handle_at(class)?)? == Kind::Function {
+        let prototype = builtin(env, cx, &["Buffer", "prototype"])?;
+        call_builtin(env, cx, &["Object", "setPrototypeOf"], &[view, prototype])?;
+    }
+    Ok(view)
+}
+
+fn new_buffer(env: &Env, cx: &mut Cx<'_>, bytes: &[u8]) -> Result<(JsValue, *mut c_void)> {
     let array = cx.new_typed_array::<u8>(bytes)?;
     let buffer = cx.buffer_of(array)?;
     let data = cx.bytes_mut(buffer)?.as_mut_ptr();
-    Ok((array.value(), data.cast()))
+    let handle = cx.push_handle(array.value())?;
+    let view = as_buffer(env, cx, handle)?;
+    Ok((cx.handle_at(view)?, data.cast()))
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_create_buffer(env: napi_env, size: usize, data: *mut *mut c_void, result: *mut napi_value) -> napi_status {
-    run(env, |_, cx| {
-        let (buffer, pointer) = new_buffer(cx, &vec![0; size])?;
+    run_js(env, |env, cx| {
+        let (buffer, pointer) = new_buffer(env, cx, &vec![0; size])?;
         if !data.is_null() {
             write(data, pointer)?;
         }
@@ -2086,7 +2098,7 @@ pub unsafe extern "C" fn napi_create_buffer_copy(
     result_data: *mut *mut c_void,
     result: *mut napi_value,
 ) -> napi_status {
-    run(env, |_, cx| {
+    run_js(env, |env, cx| {
         let bytes: &[u8] = if length == 0 {
             &[]
         } else if data.is_null() {
@@ -2095,7 +2107,7 @@ pub unsafe extern "C" fn napi_create_buffer_copy(
             // SAFETY: the addon passes `length` readable bytes.
             unsafe { std::slice::from_raw_parts(data.cast::<u8>(), length) }
         };
-        let (buffer, pointer) = new_buffer(cx, bytes)?;
+        let (buffer, pointer) = new_buffer(env, cx, bytes)?;
         if !result_data.is_null() {
             write(result_data, pointer)?;
         }
@@ -2113,7 +2125,7 @@ pub unsafe extern "C" fn node_api_create_buffer_from_arraybuffer(
 ) -> napi_status {
     run_js(env, |env, cx| {
         let view = new_view(env, cx, "Uint8Array", arraybuffer, byte_offset, byte_length)?;
-        write_handle(result, view)
+        write_handle(result, as_buffer(env, cx, view)?)
     })
 }
 
@@ -2244,15 +2256,96 @@ macro_rules! not_yet {
     )*};
 }
 
-// Async work and thread-safe functions need the event loop (stage 2 in docs/napi.md);
+/// Async work record for `napi_create_async_work` / `napi_queue_async_work`.
+struct AsyncWork {
+    execute: Option<unsafe extern "C" fn(napi_env, *mut c_void)>,
+    complete: Option<unsafe extern "C" fn(napi_env, napi_status, *mut c_void)>,
+    data: *mut c_void,
+    queued: bool,
+    cancelled: bool,
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn napi_create_async_work(
+    env: napi_env,
+    _async_resource: napi_value,
+    async_resource_name: napi_value,
+    execute: Option<unsafe extern "C" fn(napi_env, *mut c_void)>,
+    complete: Option<unsafe extern "C" fn(napi_env, napi_status, *mut c_void)>,
+    data: *mut c_void,
+    result: *mut *mut c_void,
+) -> napi_status {
+    run(env, |_, _| {
+        if async_resource_name.is_null() || execute.is_none() || result.is_null() {
+            return Err(status(NAPI_INVALID_ARG));
+        }
+        let work = Box::new(AsyncWork {
+            execute,
+            complete,
+            data,
+            queued: false,
+            cancelled: false,
+        });
+        unsafe { *result = Box::into_raw(work).cast() };
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn napi_queue_async_work(env: napi_env, work: *mut c_void) -> napi_status {
+    if env.is_null() || work.is_null() {
+        return NAPI_INVALID_ARG;
+    }
+    let (execute, complete, data) = unsafe {
+        let w = &mut *work.cast::<AsyncWork>();
+        w.queued = true;
+        if w.cancelled {
+            return NAPI_OK;
+        }
+        (w.execute, w.complete, w.data)
+    };
+    if let Some(exec_fn) = execute {
+        unsafe { exec_fn(env, data) };
+    }
+    if let Some(comp_fn) = complete {
+        unsafe { comp_fn(env, NAPI_OK, data) };
+    }
+    NAPI_OK
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn napi_cancel_async_work(env: napi_env, work: *mut c_void) -> napi_status {
+    run(env, |_, _| {
+        if work.is_null() {
+            return Err(status(NAPI_INVALID_ARG));
+        }
+        unsafe {
+            let w = &mut *work.cast::<AsyncWork>();
+            if w.queued {
+                return Err(status(NAPI_GENERIC_FAILURE));
+            }
+            w.cancelled = true;
+        }
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn napi_delete_async_work(env: napi_env, work: *mut c_void) -> napi_status {
+    run(env, |_, _| {
+        if work.is_null() {
+            return Err(status(NAPI_INVALID_ARG));
+        }
+        unsafe {
+            drop(Box::from_raw(work.cast::<AsyncWork>()));
+        }
+        Ok(())
+    })
+}
+
 // shared array buffers and objects made with properties are not there yet.
 not_yet!(
-    napi_create_async_work,
-    napi_delete_async_work,
-    napi_queue_async_work,
-    napi_cancel_async_work,
     napi_get_uv_event_loop,
-    napi_create_threadsafe_function,
     napi_add_async_cleanup_hook,
     napi_remove_async_cleanup_hook,
     node_api_create_external_sharedarraybuffer,
@@ -2260,34 +2353,3 @@ not_yet!(
     node_api_create_sharedarraybuffer,
     node_api_create_object_with_properties,
 );
-
-/// Thread-safe function calls, which take no environment: refused.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_get_threadsafe_function_context(_function: *mut c_void, _result: *mut *mut c_void) -> napi_status {
-    NAPI_GENERIC_FAILURE
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_call_threadsafe_function(_function: *mut c_void, _data: *mut c_void, _mode: c_int) -> napi_status {
-    NAPI_GENERIC_FAILURE
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_acquire_threadsafe_function(_function: *mut c_void) -> napi_status {
-    NAPI_GENERIC_FAILURE
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_release_threadsafe_function(_function: *mut c_void, _mode: c_int) -> napi_status {
-    NAPI_GENERIC_FAILURE
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_unref_threadsafe_function(env: napi_env, _function: *mut c_void) -> napi_status {
-    run(env, |_, _| Err(status(NAPI_GENERIC_FAILURE)))
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_ref_threadsafe_function(env: napi_env, _function: *mut c_void) -> napi_status {
-    run(env, |_, _| Err(status(NAPI_GENERIC_FAILURE)))
-}

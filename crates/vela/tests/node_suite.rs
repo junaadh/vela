@@ -13,6 +13,8 @@
 //! for those (`tests/node/require-shim.js`), so only tests that use them fail.
 
 use std::collections::BTreeMap;
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
@@ -107,7 +109,7 @@ fn worker_count() -> usize {
     {
         return n;
     }
-    std::thread::available_parallelism().map_or(4, |n| n.get().clamp(1, 8))
+    std::thread::available_parallelism().map_or(4, |n| n.get().clamp(1, 5))
 }
 
 fn run_one(vela: &Path, suite: &Path, test: &str, scratch: &Path, worker_id: usize) -> (Outcome, String) {
@@ -118,23 +120,27 @@ fn run_one(vela: &Path, suite: &Path, test: &str, scratch: &Path, worker_id: usi
     }
     let log = scratch.join(format!("output-{worker_id}.txt"));
     let file = std::fs::File::create(&log).expect("the output file");
-    let mut child = Command::new(vela)
-        .args(["run", "-A", "all"])
+    let mut cmd = Command::new(vela);
+    cmd.args(["run", "-A", "all"])
         .arg(&path)
         .current_dir(suite)
         .env("NODE_SKIP_FLAG_CHECK", "1")
         .env("TEST_SERIAL_ID", worker_id.to_string())
         .stdin(Stdio::null())
         .stdout(file.try_clone().expect("the output file"))
-        .stderr(file)
-        .spawn()
-        .expect("vela runs");
+        .stderr(file);
+    #[cfg(unix)]
+    cmd.process_group(0);
+    let mut child = cmd.spawn().expect("vela runs");
+    let pid = child.id();
     let start = Instant::now();
     let status = loop {
         if let Some(status) = child.try_wait().expect("waiting on vela") {
             break Some(status);
         }
         if start.elapsed() > TIMEOUT {
+            #[cfg(unix)]
+            let _ = Command::new("kill").args(["-9", &format!("-{pid}")]).status();
             let _ = child.kill();
             let _ = child.wait();
             break None;
@@ -149,6 +155,13 @@ fn run_one(vela: &Path, suite: &Path, test: &str, scratch: &Path, worker_id: usi
         }
         Some(status) => Outcome::Fail(reason(&output, status.code())),
     };
+    #[cfg(unix)]
+    if matches!(outcome, Outcome::Fail(_)) {
+        let tmp = suite.join(format!("test/.tmp.{worker_id}"));
+        if tmp.exists() {
+            let _ = Command::new("chmod").args(["-R", "u+rwx"]).arg(&tmp).status();
+        }
+    }
     (outcome, output)
 }
 

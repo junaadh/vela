@@ -26,6 +26,8 @@ declare module 'vela:node/process' {
   export function hrtime(): [number, number];
   /** Seconds since the process started. */
   export function uptime(): number;
+  export function getAsyncContext(): unknown;
+  export function setAsyncContext(value: unknown): unknown;
   /** libuv's uv_os_umask: sets the mask (when given), giving the one before. */
   export function umask(mask?: number): number;
   /** Changes the working directory: 0, or libuv's (negative) error number. */
@@ -614,6 +616,17 @@ declare module 'vela:node/net' {
   export function setNoDelay(id: number, enable: boolean): number;
 }
 
+declare module 'vela:node/tls' {
+  export function connect(host: string, port: number, cfg: string[]): Promise<[number, string, string, number, string]>;
+  export function upgradeClient(netSocketId: number, cfg: string[]): Promise<[number, string, string, number, string]>;
+  export function upgradeServer(netSocketId: number, cfg: string[]): Promise<[number, string, string, number, string]>;
+  export function read(id: number): Promise<[number, string, number[]]>;
+  export function write(id: number, data: number[]): Promise<[number, string]>;
+  export function shutdown(id: number): Promise<[number, string]>;
+  export function close(id: number): void;
+  export function rootCertificates(): string[];
+}
+
 declare module 'vela:node/child_process' {
   export function spawnSync(
     file: string,
@@ -686,18 +699,64 @@ declare module 'vela:node/zlib' {
     mode: number,
     data: number[],
     level: number,
+    maxOutputLength: number,
   ): [number, string, number[]];
   export function processAsync(
     mode: number,
     data: number[],
     level: number,
+    maxOutputLength: number,
   ): Promise<[number, string, number[]]>;
   export function crc32(data: number[], initial: number): number;
 }
 
+declare module 'vela:addons' {
+  export function load(path: string, global: typeof globalThis, node: number): unknown;
+}
+
+declare module 'vela:node/wasm' {
+  export function validate(bytes: Uint8Array): boolean;
+  export function compile(bytes: Uint8Array): [boolean, string, number];
+  export function moduleExports(modId: number): string[];
+  export function moduleImports(modId: number): string[];
+  export function instantiate(modId: number, importObject?: unknown): [boolean, string, number, string[], string, number];
+  export function memorySyncToJs(instId: number, memName: string, view: Uint8Array): boolean;
+  export function memorySyncFromJs(instId: number, memName: string, view: Uint8Array): boolean;
+  export function memoryGrow(
+    instId: number,
+    memName: string,
+    delta: number,
+    view?: Uint8Array,
+  ): [boolean, number, number];
+  export function globalGet(instId: number, name: string): [boolean, number, boolean];
+  export function globalSet(instId: number, name: string, value: number): [boolean, string];
+  export function callFunc(
+    instId: number,
+    name: string,
+    args: number[],
+    memName: string,
+    memView?: Uint8Array,
+  ): [boolean, string, number[], number];
+}
+
 declare module 'vela:node/crypto' {
   export function getHashes(): string[];
-  export function hash(alg: string, data: number[]): [boolean, string, number[]];
+  export function getCiphers(): string[];
+  export function getCipherInfo(name: string): [boolean, string, string, number, number, number];
+  export function hash(alg: string, data: number[], outLen: number): [boolean, string, number[]];
+  export function cipherCreate(
+    alg: string,
+    key: number[],
+    iv: number[],
+    encrypt: boolean,
+    authTagLen: number,
+  ): [boolean, string, string, number];
+  export function cipherUpdate(id: number, data: number[]): [boolean, string, number[]];
+  export function cipherFinal(id: number): [boolean, string, number[]];
+  export function cipherSetAutoPadding(id: number, autoPad: boolean): [boolean, string];
+  export function cipherSetAAD(id: number, aad: number[]): [boolean, string];
+  export function cipherSetAuthTag(id: number, tag: number[]): [boolean, string, string];
+  export function cipherGetAuthTag(id: number): [boolean, string, number[]];
   export function hmac(alg: string, key: number[], data: number[]): [boolean, string, number[]];
   export function randomBytes(size: number): [boolean, string, number[]];
   export function timingSafeEqual(a: number[], b: number[]): boolean;
@@ -734,4 +793,10 @@ declare module 'vela:node/crypto' {
 declare module 'node:internal/process/task_queues' {
   /** Node's `queueMicrotask`, which runs the callback in the async context it was queued in. */
   export function queueMicrotask(callback: () => void): void;
+}
+
+declare module 'vela:eval' {
+  export function resolveImport(specifier: string, filename: string): string;
+  export function resolveRequire(specifier: string, parentDir: string): string;
+  export function evalCode(code: string, filename?: string): unknown;
 }

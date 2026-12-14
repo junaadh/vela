@@ -19,6 +19,12 @@ enum HashAlg {
     Sha512,
     Sha512_224,
     Sha512_256,
+    Sha3_224,
+    Sha3_256,
+    Sha3_384,
+    Sha3_512,
+    Shake128,
+    Shake256,
 }
 
 impl HashAlg {
@@ -27,13 +33,19 @@ impl HashAlg {
         let stripped = lower.strip_prefix("rsa-").unwrap_or(&lower);
         match stripped {
             "md5" => Some(Self::Md5),
-            "sha1" | "sha-1" => Some(Self::Sha1),
+            "sha1" | "sha-1" | "dss1" | "sha1withrsaencryption" => Some(Self::Sha1),
             "sha224" | "sha-224" => Some(Self::Sha224),
             "sha256" | "sha-256" => Some(Self::Sha256),
             "sha384" | "sha-384" => Some(Self::Sha384),
             "sha512" | "sha-512" => Some(Self::Sha512),
             "sha512-224" | "sha-512/224" | "sha512/224" => Some(Self::Sha512_224),
             "sha512-256" | "sha-512/256" | "sha512/256" => Some(Self::Sha512_256),
+            "sha3-224" => Some(Self::Sha3_224),
+            "sha3-256" => Some(Self::Sha3_256),
+            "sha3-384" => Some(Self::Sha3_384),
+            "sha3-512" => Some(Self::Sha3_512),
+            "shake128" => Some(Self::Shake128),
+            "shake256" => Some(Self::Shake256),
             _ => None,
         }
     }
@@ -42,21 +54,27 @@ impl HashAlg {
         match self {
             Self::Md5 | Self::Sha1 | Self::Sha224 | Self::Sha256 => 64,
             Self::Sha384 | Self::Sha512 | Self::Sha512_224 | Self::Sha512_256 => 128,
+            Self::Sha3_224 => 144,
+            Self::Sha3_256 => 136,
+            Self::Sha3_384 => 104,
+            Self::Sha3_512 => 72,
+            Self::Shake128 => 168,
+            Self::Shake256 => 136,
         }
     }
 
     fn digest_size(self) -> usize {
         match self {
-            Self::Md5 => 16,
+            Self::Md5 | Self::Shake128 => 16,
             Self::Sha1 => 20,
-            Self::Sha224 | Self::Sha512_224 => 28,
-            Self::Sha256 | Self::Sha512_256 => 32,
-            Self::Sha384 => 48,
-            Self::Sha512 => 64,
+            Self::Sha224 | Self::Sha512_224 | Self::Sha3_224 => 28,
+            Self::Sha256 | Self::Sha512_256 | Self::Sha3_256 | Self::Shake256 => 32,
+            Self::Sha384 | Self::Sha3_384 => 48,
+            Self::Sha512 | Self::Sha3_512 => 64,
         }
     }
 
-    fn digest(self, data: &[u8]) -> Vec<u8> {
+    fn digest_with_len(self, data: &[u8], out_len: Option<usize>) -> Vec<u8> {
         match self {
             Self::Md5 => md5(data).to_vec(),
             Self::Sha1 => sha1(data).to_vec(),
@@ -66,7 +84,17 @@ impl HashAlg {
             Self::Sha512 => sha512_core(data, SHA512_IV).to_vec(),
             Self::Sha512_224 => sha512_core(data, SHA512_224_IV)[..28].to_vec(),
             Self::Sha512_256 => sha512_core(data, SHA512_256_IV)[..32].to_vec(),
+            Self::Sha3_224 => crate::crypto_cipher::keccak_sponge(144, 0x06, data, 28),
+            Self::Sha3_256 => crate::crypto_cipher::keccak_sponge(136, 0x06, data, 32),
+            Self::Sha3_384 => crate::crypto_cipher::keccak_sponge(104, 0x06, data, 48),
+            Self::Sha3_512 => crate::crypto_cipher::keccak_sponge(72, 0x06, data, 64),
+            Self::Shake128 => crate::crypto_cipher::keccak_sponge(168, 0x1f, data, out_len.unwrap_or(16)),
+            Self::Shake256 => crate::crypto_cipher::keccak_sponge(136, 0x1f, data, out_len.unwrap_or(32)),
         }
+    }
+
+    fn digest(self, data: &[u8]) -> Vec<u8> {
+        self.digest_with_len(data, None)
     }
 }
 
@@ -144,7 +172,7 @@ fn md5(data: &[u8]) -> [u8; 16] {
 // SHA-1 (FIPS 180-4)
 // ---------------------------------------------------------------------------
 
-fn sha1(data: &[u8]) -> [u8; 20] {
+pub(crate) fn sha1(data: &[u8]) -> [u8; 20] {
     let mut h: [u32; 5] = [
         0x6745_2301,
         0xefcd_ab89,
@@ -289,8 +317,9 @@ fn sha256_core(data: &[u8], iv: [u32; 8]) -> [u8; 32] {
     out
 }
 
-// ---------------------------------------------------------------------------
-// SHA-384 / SHA-512 / SHA-512/224 / SHA-512/256 (FIPS 180-4)
+pub(crate) fn sha256(data: &[u8]) -> [u8; 32] {
+    sha256_core(data, SHA256_IV)
+}
 // ---------------------------------------------------------------------------
 
 const SHA384_IV: [u64; 8] = [
@@ -524,18 +553,108 @@ pub(crate) fn install(registry: &mut Registry) {
                 "sha512",
                 "sha512-224",
                 "sha512-256",
+                "sha3-224",
+                "sha3-256",
+                "sha3-384",
+                "sha3-512",
+                "shake128",
+                "shake256",
             ]
             .into_iter()
             .map(String::from)
             .collect()
         })
         .and_then(|m| {
-            m.function("hash", |_: &mut Cx, alg: String, data: Vec<f64>| -> (bool, String, Vec<f64>) {
+            m.function("hash", |_: &mut Cx, alg: String, data: Vec<f64>, out_len: f64| -> (bool, String, Vec<f64>) {
                 let Some(parsed) = HashAlg::parse(&alg) else {
                     return (false, format!("Digest method not supported: {alg}"), Vec::new());
                 };
                 let bytes = to_u8(data);
-                (true, String::new(), to_f64(parsed.digest(&bytes)))
+                let opt_len = if out_len >= 0.0 { Some(out_len as usize) } else { None };
+                (true, String::new(), to_f64(parsed.digest_with_len(&bytes, opt_len)))
+            })
+        })
+        .and_then(|m| {
+            m.function("getCiphers", |_: &mut Cx| -> Vec<String> {
+                crate::crypto_cipher::supported_ciphers()
+            })
+        })
+        .and_then(|m| {
+            m.function("getCipherInfo", |_: &mut Cx, name: String| -> (bool, String, String, f64, f64, f64) {
+                if let Some(spec) = crate::crypto_cipher::lookup_cipher(&name) {
+                    let mode = match spec.mode {
+                        crate::crypto_cipher::CipherMode::Ecb => "ecb",
+                        crate::crypto_cipher::CipherMode::Cbc => "cbc",
+                        crate::crypto_cipher::CipherMode::Ctr => "ctr",
+                        crate::crypto_cipher::CipherMode::Cfb => "cfb",
+                        crate::crypto_cipher::CipherMode::Ofb => "ofb",
+                        crate::crypto_cipher::CipherMode::Gcm => "gcm",
+                        crate::crypto_cipher::CipherMode::ChaCha20Poly1305 => "stream",
+                        crate::crypto_cipher::CipherMode::ChaCha20 => "stream",
+                    };
+                    (true, spec.name.to_string(), mode.to_string(), spec.key_len as f64, spec.iv_len as f64, spec.block_size as f64)
+                } else {
+                    (false, String::new(), String::new(), 0.0, 0.0, 0.0)
+                }
+            })
+        })
+        .and_then(|m| {
+            m.function(
+                "cipherCreate",
+                |_: &mut Cx, alg: String, key: Vec<f64>, iv: Vec<f64>, encrypt: bool, auth_tag_len: f64| -> (bool, String, String, f64) {
+                    match crate::crypto_cipher::cipher_create(&alg, &to_u8(key), &to_u8(iv), encrypt, auth_tag_len as i32) {
+                        Ok(id) => (true, String::new(), String::new(), f64::from(id)),
+                        Err((code, msg)) => (false, code, msg, 0.0),
+                    }
+                },
+            )
+        })
+        .and_then(|m| {
+            m.function("cipherUpdate", |_: &mut Cx, id: f64, data: Vec<f64>| -> (bool, String, Vec<f64>) {
+                match crate::crypto_cipher::cipher_update(id as u32, &to_u8(data)) {
+                    Ok(out) => (true, String::new(), to_f64(out)),
+                    Err(e) => (false, e, Vec::new()),
+                }
+            })
+        })
+        .and_then(|m| {
+            m.function("cipherFinal", |_: &mut Cx, id: f64| -> (bool, String, Vec<f64>) {
+                match crate::crypto_cipher::cipher_final(id as u32) {
+                    Ok(out) => (true, String::new(), to_f64(out)),
+                    Err(e) => (false, e, Vec::new()),
+                }
+            })
+        })
+        .and_then(|m| {
+            m.function("cipherSetAutoPadding", |_: &mut Cx, id: f64, auto_pad: bool| -> (bool, String) {
+                match crate::crypto_cipher::cipher_set_auto_padding(id as u32, auto_pad) {
+                    Ok(()) => (true, String::new()),
+                    Err(e) => (false, e),
+                }
+            })
+        })
+        .and_then(|m| {
+            m.function("cipherSetAAD", |_: &mut Cx, id: f64, aad: Vec<f64>| -> (bool, String) {
+                match crate::crypto_cipher::cipher_set_aad(id as u32, &to_u8(aad)) {
+                    Ok(()) => (true, String::new()),
+                    Err(e) => (false, e),
+                }
+            })
+        })
+        .and_then(|m| {
+            m.function("cipherSetAuthTag", |_: &mut Cx, id: f64, tag: Vec<f64>| -> (bool, String, String) {
+                match crate::crypto_cipher::cipher_set_auth_tag(id as u32, &to_u8(tag)) {
+                    Ok(()) => (true, String::new(), String::new()),
+                    Err((code, msg)) => (false, code, msg),
+                }
+            })
+        })
+        .and_then(|m| {
+            m.function("cipherGetAuthTag", |_: &mut Cx, id: f64| -> (bool, String, Vec<f64>) {
+                match crate::crypto_cipher::cipher_get_auth_tag(id as u32) {
+                    Ok(tag) => (true, String::new(), to_f64(tag)),
+                    Err(e) => (false, e, Vec::new()),
+                }
             })
         })
         .and_then(|m| {

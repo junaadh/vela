@@ -257,10 +257,23 @@ pub(crate) struct ObjectRec {
     /// A host object: the slot of the Rust value it carries (see `hosted`); `NO_HOST`
     /// for every other object.
     pub host: u32,
+    /// A Proxy object: its record in `Heap::proxies`; `NO_PROXY` for every other object.
+    pub proxy: u32,
 }
 
 /// Not a host object.
 pub(crate) const NO_HOST: u32 = u32::MAX;
+
+/// Not a proxy object.
+pub(crate) const NO_PROXY: u32 = u32::MAX;
+
+/// An ES6 Proxy's internal slots (`[[ProxyTarget]]`, `[[ProxyHandler]]`).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ProxyRec {
+    pub target: Val,
+    pub handler: Val,
+    pub revoked: bool,
+}
 
 /// Not a generator object.
 pub(crate) const NO_TASK: u32 = u32::MAX;
@@ -452,13 +465,50 @@ pub(crate) const ACCESSOR_CALL: &str = "a getter or setter cannot run here";
 /// The error class marker of a private member's `TypeError` (see `Heap::private_get`).
 pub(crate) const PRIVATE_MEMBER: &str = "private member";
 
-/// A getter or setter call an access needs: the function, its `this`, and the value a
-/// setter receives.
+/// A getter, setter, or Proxy trap call an access needs: the function, its `this`, and
+/// up to 4 arguments.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Pending {
     pub function: Val,
     pub this: Val,
-    pub value: Option<Val>,
+    pub args: [Val; 4],
+    pub argc: u8,
+}
+
+impl Pending {
+    pub(crate) fn getter(function: Val, this: Val) -> Self {
+        Self {
+            function,
+            this,
+            args: [Val::UNDEFINED; 4],
+            argc: 0,
+        }
+    }
+
+    pub(crate) fn setter(function: Val, this: Val, value: Val) -> Self {
+        Self {
+            function,
+            this,
+            args: [value, Val::UNDEFINED, Val::UNDEFINED, Val::UNDEFINED],
+            argc: 1,
+        }
+    }
+
+    pub(crate) fn call(function: Val, this: Val, slice: &[Val]) -> Self {
+        let mut args = [Val::UNDEFINED; 4];
+        let n = slice.len().min(4);
+        args[..n].copy_from_slice(&slice[..n]);
+        Self {
+            function,
+            this,
+            args,
+            argc: n as u8,
+        }
+    }
+
+    pub(crate) fn args(&self) -> &[Val] {
+        &self.args[..self.argc as usize]
+    }
 }
 const NOT_EXTENDABLE: &str = "cannot add a property to a non-extensible object";
 const UNDELETABLE: &str = "cannot delete this property";
@@ -626,6 +676,8 @@ pub(crate) struct Heap {
     pub(crate) tasks: crate::task::Tasks,
     /// Promises' records and the microtask queue (see `promise`).
     pub(crate) promises: promise::Promises,
+    /// Proxy records, indexed by `ObjectRec::proxy`.
+    proxies: Vec<ProxyRec>,
     /// `setTimeout`'s schedule (see `timers`).
     pub(crate) timers: timers::Timers,
     /// The empty structure of `{}`: inheriting from `Object.prototype` once the prelude
@@ -652,6 +704,9 @@ pub(crate) struct Heap {
     /// Cells `0..globals` are the module globals: always live.
     globals: u32,
     pub(crate) interactive_cells: Vec<Val>,
+    /// Metadata for functions loaded dynamically via `eval` / `Function`, indexed by
+    /// `func_id - main_program.fn_meta.len()`.
+    pub(crate) dyn_fn_meta: Vec<FnMeta>,
     /// Bytes allocated since the last collection, and the amount that makes one due.
     allocated: usize,
     trigger: usize,
@@ -676,6 +731,7 @@ impl Heap {
         self.stores.clear();
         self.tasks.clear();
         self.promises.clear();
+        self.proxies.clear();
         self.timers.clear();
         self.hosted.clear();
         self.buffers.clear();
@@ -695,6 +751,7 @@ impl Heap {
         }
         self.globals = globals;
         self.interactive_cells.clear();
+        self.dyn_fn_meta.clear();
         self.allocated = 0;
         self.trigger = MIN_TRIGGER;
         self.collections = 0;
@@ -1010,6 +1067,12 @@ impl Heap {
                         if rec.host != NO_HOST {
                             self.buffers.trace(rec.host, &mut work);
                         }
+                        if rec.proxy != NO_PROXY
+                            && let Some(p) = self.proxies.get(rec.proxy as usize)
+                        {
+                            work.push(p.target);
+                            work.push(p.handler);
+                        }
                     }
                 }
                 V::Array(index) => {
@@ -1215,9 +1278,89 @@ impl Heap {
             task: NO_TASK,
             promise: NO_PROMISE,
             host: NO_HOST,
+            proxy: NO_PROXY,
         });
         self.allocated += size_of::<ObjectRec>() + capacity as usize * size_of::<Val>();
         Ok(Val::object(index))
+    }
+
+    /// Creates an ES6 Proxy wrapping `target` with `handler`.
+    pub(crate) fn new_proxy(&mut self, target: Val, handler: Val) -> Result<Val, RunError> {
+        let is_obj = |v: Val| matches!(v.unpack(), V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_));
+        if !is_obj(target) || !is_obj(handler) {
+            return Err(RunError::InvalidOperation(
+                "Cannot create proxy with a non-object as target or handler",
+            ));
+        }
+        let proxy_id = self.proxies.len() as u32;
+        self.proxies.push(ProxyRec {
+            target,
+            handler,
+            revoked: false,
+        });
+        let (start, capacity) = self.slots.alloc(0)?;
+        let index = self.objects.alloc(ObjectRec {
+            shape: self.object_root,
+            start,
+            capacity,
+            call: Val::UNDEFINED,
+            instances: NO_SHAPE,
+            task: NO_TASK,
+            promise: NO_PROMISE,
+            host: NO_HOST,
+            proxy: proxy_id,
+        });
+        self.allocated += size_of::<ObjectRec>() + size_of::<ProxyRec>();
+        Ok(Val::object(index))
+    }
+
+    /// Marks a Proxy as revoked.
+    pub(crate) fn revoke_proxy(&mut self, proxy: Val) -> Result<(), RunError> {
+        if let V::Object(index) = proxy.unpack() {
+            let pid = self.object(index)?.proxy;
+            if pid != NO_PROXY
+                && let Some(p) = self.proxies.get_mut(pid as usize)
+            {
+                p.revoked = true;
+                p.target = Val::UNDEFINED;
+                p.handler = Val::UNDEFINED;
+            }
+        }
+        Ok(())
+    }
+
+    fn atom_to_val(&mut self, pool: Pool<'_>, atom: u32) -> Result<Val, RunError> {
+        if let Some(sym) = self.atom_symbol(atom) {
+            return Ok(sym);
+        }
+        let name = self.atoms.name(pool, atom).to_vec();
+        self.alloc_str(&name)
+    }
+
+    fn proxy_trap(
+        &mut self,
+        pool: Pool<'_>,
+        proxy_id: u32,
+        trap_name: &str,
+    ) -> Result<(Val, Val, Option<Val>), RunError> {
+        let Some(&rec) = self.proxies.get(proxy_id as usize) else {
+            return Err(RunError::InvalidOperation("invalid proxy"));
+        };
+        if rec.revoked {
+            return Err(RunError::InvalidOperation(
+                "Cannot perform operation on a proxy that has been revoked",
+            ));
+        }
+        let units: Vec<u16> = trap_name.encode_utf16().collect();
+        let trap_atom = self.atom(pool, &units);
+        let trap = self.get(pool, rec.handler, trap_atom)?.0;
+        if matches!(trap.unpack(), V::Undefined | V::Null) {
+            Ok((rec.target, rec.handler, None))
+        } else if matches!(trap.unpack(), V::Fn(_) | V::Closure(_)) {
+            Ok((rec.target, rec.handler, Some(trap)))
+        } else {
+            Err(RunError::InvalidOperation("Proxy trap is not a function"))
+        }
     }
 
     /// Finishes a module namespace object: `Symbol.toStringTag` is `"Module"`, and it
@@ -1354,6 +1497,7 @@ impl Heap {
             task: NO_TASK,
             promise: NO_PROMISE,
             host: NO_HOST,
+            proxy: NO_PROXY,
         })?;
         self.allocated += size_of::<ObjectRec>() + capacity as usize * size_of::<Val>();
         Some(Val::object(index))
@@ -1428,6 +1572,16 @@ impl Heap {
         match target.unpack() {
             V::Object(index) => {
                 let rec = self.object(index)?;
+                if rec.proxy != NO_PROXY {
+                    let (inner, handler, trap) = self.proxy_trap(pool, rec.proxy, "get")?;
+                    if let Some(trap) = trap {
+                        let prop = self.atom_to_val(pool, atom)?;
+                        self.pending = Some(Pending::call(trap, handler, &[inner, prop, target]));
+                        return Err(RunError::InvalidOperation(ACCESSOR_CALL));
+                    }
+                    let (val, _) = self.get(pool, inner, atom)?;
+                    return Ok((val, None));
+                }
                 if rec.host & buffers::TAG_MASK == buffers::VIEW_TAG
                     && rec.host != NO_HOST
                     && let Some(n) = self.typed_index(pool, target, atom)
@@ -1536,8 +1690,17 @@ impl Heap {
             V::Closure(index) => self.closure(index)?.func,
             _ => return None,
         };
-        let meta = pool.fns.get(func as usize)?;
+        let meta = self.fn_meta(pool, func)?;
         Some(meta.source.as_ref().map(|source| source.get().encode_utf16().collect()))
+    }
+
+    pub(crate) fn fn_meta<'a>(&'a self, pool: Pool<'a>, func: u32) -> Option<&'a FnMeta> {
+        let idx = func as usize;
+        if idx < pool.fns.len() {
+            pool.fns.get(idx)
+        } else {
+            self.dyn_fn_meta.get(idx - pool.fns.len())
+        }
     }
 
     /// A function as a string (its `toString`): its source text, or V8's text for a
@@ -1551,7 +1714,7 @@ impl Heap {
                     V::Closure(index) => self.closure(index).map(|rec| rec.func),
                     _ => None,
                 }
-                .and_then(|func| pool.fns.get(func as usize))
+                .and_then(|func| self.fn_meta(pool, func))
                 .map(|meta| String::from_utf16_lossy(&meta.name))
                 .unwrap_or_default();
                 format!("function {name}() {{ [native code] }}").encode_utf16().collect()
@@ -1629,11 +1792,7 @@ impl Heap {
         if function == Val::UNDEFINED {
             return Ok(Val::UNDEFINED);
         }
-        self.pending = Some(Pending {
-            function,
-            this: receiver,
-            value: None,
-        });
+        self.pending = Some(Pending::getter(function, receiver));
         Err(RunError::InvalidOperation(ACCESSOR_CALL))
     }
 
@@ -1647,11 +1806,7 @@ impl Heap {
         if function == Val::UNDEFINED {
             return Err(RunError::InvalidOperation("cannot set a property that has only a getter"));
         }
-        self.pending = Some(Pending {
-            function,
-            this: receiver,
-            value: Some(value),
-        });
+        self.pending = Some(Pending::setter(function, receiver, value));
         Err(RunError::InvalidOperation(ACCESSOR_CALL))
     }
 
@@ -1684,10 +1839,11 @@ impl Heap {
             }
             _ => return Ok(None),
         };
-        let (name, length, constructible, generator, is_async) = pool.fns.get(func as usize).map_or(
-            (&[][..], 0, false, false, false),
-            |meta| (&meta.name[..], meta.length, meta.constructible, meta.generator, meta.is_async),
+        let (name, length, constructible, generator, is_async) = self.fn_meta(pool, func).map_or(
+            (Vec::new(), 0, false, false, false),
+            |meta| (meta.name.to_vec(), meta.length, meta.constructible, meta.generator, meta.is_async),
         );
+        let name = &name[..];
         let intrinsic = |heap: &Self, which: usize| match heap.intrinsics[which].unpack() {
             V::Object(_) => heap.intrinsics[which],
             _ => Val::NULL,
@@ -1751,6 +1907,20 @@ impl Heap {
             Some(index) => Val::object(index),
             None => value,
         })
+    }
+
+    // Property descriptors live on the wrapped object. Forward through nested
+    // proxies as ownKeys does, rejecting revoked proxies along the way.
+    fn descriptor_target(&mut self, pool: Pool<'_>, mut target: Val) -> Result<Val, RunError> {
+        while let V::Object(index) = target.unpack() {
+            let id = self.object(index)?.proxy;
+            if id == NO_PROXY {
+                break;
+            }
+            target = self.proxies.get(id as usize).filter(|p| !p.revoked)
+                .ok_or(RunError::InvalidOperation("Cannot perform operation on a proxy that has been revoked"))?.target;
+        }
+        self.as_object(pool, target)
     }
 
     /// `Object.getPrototypeOf(value)`: an object, or `null`.
@@ -1944,6 +2114,16 @@ impl Heap {
             });
         };
         let rec = self.object(index)?;
+        if rec.proxy != NO_PROXY {
+            let (inner, handler, trap) = self.proxy_trap(pool, rec.proxy, "set")?;
+            if let Some(trap) = trap {
+                let prop = self.atom_to_val(pool, atom)?;
+                self.pending = Some(Pending::call(trap, handler, &[inner, prop, value, target]));
+                return Err(RunError::InvalidOperation(ACCESSOR_CALL));
+            }
+            self.set(pool, inner, atom, value)?;
+            return Ok(Ic::EMPTY);
+        }
         if rec.host & buffers::TAG_MASK == buffers::VIEW_TAG
             && rec.host != NO_HOST
             && let Some(n) = self.typed_index(pool, target, atom)
@@ -2068,6 +2248,16 @@ impl Heap {
         let V::Object(index) = target.unpack() else {
             return Err(RunError::InvalidOperation("'in' needs an object on the right"));
         };
+        let proxy_id = self.object(index)?.proxy;
+        if proxy_id != NO_PROXY {
+            let (inner, handler, trap) = self.proxy_trap(pool, proxy_id, "has")?;
+            if let Some(trap) = trap {
+                let prop = self.atom_to_val(pool, atom)?;
+                self.pending = Some(Pending::call(trap, handler, &[inner, prop]));
+                return Err(RunError::InvalidOperation(ACCESSOR_CALL));
+            }
+            return self.has(pool, inner, atom);
+        }
         if let Some(n) = self.typed_index(pool, target, atom) {
             return Ok(self.typed_has(target, n));
         }
@@ -2739,8 +2929,17 @@ impl Heap {
         let mut keys = Vec::new();
         match value.unpack() {
             V::Object(index) => {
-                self.typed_names(value, &mut keys)?;
                 let rec = self.object(index)?;
+                if rec.proxy != NO_PROXY {
+                    let inner = self
+                        .proxies
+                        .get(rec.proxy as usize)
+                        .filter(|p| !p.revoked)
+                        .map(|p| p.target)
+                        .ok_or(RunError::InvalidOperation("Cannot perform 'ownKeys' on a proxy that has been revoked"))?;
+                    return self.own_names(pool, inner, all);
+                }
+                self.typed_names(value, &mut keys)?;
                 let properties: Vec<(u32, u8)> = self.shapes.properties(rec.shape);
                 let listed = properties
                     .iter()
@@ -2886,7 +3085,7 @@ impl Heap {
     /// The attributes of `target`'s own property `atom` (`shape::WRITABLE` and the rest),
     /// or `None` when it has no such property.
     pub(crate) fn own_flags(&mut self, pool: Pool<'_>, target: Val, atom: u32) -> Result<Option<u8>, RunError> {
-        let target = self.as_object(pool, target)?;
+        let target = self.descriptor_target(pool, target)?;
         Ok(match target.unpack() {
             V::Object(index) => {
                 let rec = self.object(index)?;
@@ -2933,7 +3132,7 @@ impl Heap {
     /// new one, or a change to one that is configurable (or only made read-only, or
     /// written while writable), as JavaScript allows.
     pub(crate) fn define(&mut self, pool: Pool<'_>, target: Val, atom: u32, value: Val, flags: u8) -> Result<(), RunError> {
-        let target = self.as_object(pool, target)?;
+        let target = self.descriptor_target(pool, target)?;
         let redefine = || RunError::InvalidOperation("cannot redefine a non-configurable property");
         match target.unpack() {
             V::Object(index) => {
@@ -3007,7 +3206,7 @@ impl Heap {
         flags: u8,
     ) -> Result<(), RunError> {
         self.caches_stale = true;
-        let target = self.as_object(pool, target)?;
+        let target = self.descriptor_target(pool, target)?;
         if let V::Array(array) = target.unpack()
             && atom != LENGTH
             && index_name(self.atoms.name(pool, atom)).is_none()
@@ -3055,7 +3254,7 @@ impl Heap {
     /// The getter and setter of `target`'s own accessor property `atom`, as an array, or
     /// `undefined`.
     pub(crate) fn accessor_pair(&mut self, pool: Pool<'_>, target: Val, atom: u32) -> Result<Val, RunError> {
-        let target = self.as_object(pool, target)?;
+        let target = self.descriptor_target(pool, target)?;
         let V::Object(index) = target.unpack() else {
             return Ok(Val::UNDEFINED);
         };
@@ -3387,6 +3586,13 @@ impl Heap {
         match src.unpack() {
             V::Object(index) => {
                 let rec = self.object(index)?;
+                if rec.proxy != NO_PROXY {
+                    return Err(RunError::InvalidOperation(if self.intrinsics[COPY_PROPERTIES].is_function() {
+                        SPREAD_GETTERS
+                    } else {
+                        "spreading a Proxy is unsupported"
+                    }));
+                }
                 let properties = self.shapes.properties(rec.shape);
                 let getter = shape::ACCESSOR | shape::ENUMERABLE;
                 if properties.iter().any(|&(_, flags)| flags & getter == getter) {
@@ -3599,7 +3805,7 @@ impl Heap {
             },
             _ => return true,
         };
-        pool.fns.get(func as usize).is_some_and(|meta| meta.constructible)
+        self.fn_meta(pool, func).is_some_and(|meta| meta.constructible)
     }
 
     pub(crate) fn constructor(&self, target: Val) -> Option<Val> {
@@ -3624,11 +3830,11 @@ impl Heap {
             let atom = self.key(pool, symbol)?;
             let method = self.get(pool, class, atom)?.0;
             if !matches!(method.unpack(), V::Undefined | V::Null) && method != self.intrinsics[FUNCTION_HAS_INSTANCE] {
-                self.pending = Some(Pending {
-                    function: self.intrinsics[INSTANCE_OF_CALL],
-                    this: class,
-                    value: Some(value),
-                });
+                self.pending = Some(Pending::setter(
+                    self.intrinsics[INSTANCE_OF_CALL],
+                    class,
+                    value,
+                ));
                 return Err(RunError::InvalidOperation(ACCESSOR_CALL));
             }
         }

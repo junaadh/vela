@@ -240,6 +240,12 @@ impl<'rt> Run<'rt> {
                     self.phase = Phase::Poll;
                 }
                 Phase::Poll => {
+                    #[cfg(feature = "napi")]
+                    if let Some(callback) = self.enter(|cx| vela_napi::threadsafe::ready(cx))? {
+                        self.call::<crate::JsValue>(callback, ())?;
+                        self.phase = Phase::Check;
+                        continue;
+                    }
                     let settled = self.drain()?;
                     if settled {
                         self.turn(2)?;
@@ -272,6 +278,10 @@ impl<'rt> Run<'rt> {
         let mut vm = self.rt.vm()?;
         // The prompt itself keeps the process alive, so unref'ed callbacks
         // can still run while the reader is waiting for the next line.
+        #[cfg(feature = "napi")]
+        if vela_napi::threadsafe::alive(&mut vm.cx(self.program)) {
+            return Ok(true);
+        }
         if self.interactive && (self.left & IMMEDIATES != 0 || vm.next_timer().is_some()) {
             return Ok(true);
         }

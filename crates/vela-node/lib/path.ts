@@ -102,9 +102,8 @@ import {
 } from 'node:internal/util';
 import { codes } from 'node:internal/errors';
 
-// Vela: internal/fs/glob (and the minimatch it uses) is not ported yet.
 const lazyMatchGlobPattern = getLazy((): (path: string, pattern: string, windows: boolean) => boolean => {
-  throw new codes.ERR_METHOD_NOT_IMPLEMENTED('matchesGlob()');
+  return (require('node:internal/fs/glob') as { match: (path: string, pattern: string, windows: boolean) => boolean }).match;
 });
 
 function isPathSeparator(code: number): boolean {

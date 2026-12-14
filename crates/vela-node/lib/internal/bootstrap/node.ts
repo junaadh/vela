@@ -14,6 +14,8 @@ import { exit, hrtime, hrtimeBigInt, kill, kNoFailure, reallyExit } from 'node:i
 import { StdioWriteStream } from 'node:internal/process/stdio';
 import { emitWarning, onWarning } from 'node:internal/process/warning';
 import { parseFileMode, validateInteger, validateString } from 'node:internal/validators';
+import { load as hostLoadAddon } from 'vela:addons';
+import { evalCode as hostEvalCode, resolveImport, resolveRequire as hostResolveRequire } from 'vela:eval';
 import {
   abort as hostAbort,
   arch,
@@ -147,6 +149,188 @@ defineValue('config', ObjectFreeze({ __proto__: null, target_defaults: ObjectFre
 defineValue('uptime', function uptime_(): number {
   return uptime();
 });
+defineValue('memoryUsage', Object.assign(
+  function memoryUsage(): { rss: number; heapTotal: number; heapUsed: number; external: number; arrayBuffers: number } {
+    return { rss: 32 * 1024 * 1024, heapTotal: 16 * 1024 * 1024, heapUsed: 4 * 1024 * 1024, external: 0, arrayBuffers: 0 };
+  },
+  {
+    rss(): number {
+      return 32 * 1024 * 1024;
+    },
+  },
+));
+defineValue('cpuUsage', function cpuUsage(prev?: { user: number; system: number }): { user: number; system: number } {
+  const now = Math.floor(uptime() * 1e6);
+  if (prev !== undefined) {
+    return { user: Math.max(0, now - (prev.user || 0)), system: Math.max(0, -(prev.system || 0)) };
+  }
+  return { user: now, system: 0 };
+});
+defineValue('getActiveResourcesInfo', function getActiveResourcesInfo(): string[] {
+  return [];
+});
+defineValue('availableMemory', function availableMemory(): number {
+  return 1024 * 1024 * 1024;
+});
+defineValue('constrainedMemory', function constrainedMemory(): number {
+  return 0;
+});
+defineValue('resourceUsage', function resourceUsage(): Record<string, number> {
+  return {
+    userCPUTime: Math.floor(uptime() * 1e6),
+    systemCPUTime: 0,
+    maxRSS: 32768,
+    sharedMemorySize: 0,
+    unsharedDataSize: 0,
+    unsharedStackSize: 0,
+    minorPageFault: 0,
+    majorPageFault: 0,
+    swappedOut: 0,
+    fsRead: 0,
+    fsWrite: 0,
+    ipcSent: 0,
+    ipcReceived: 0,
+    signalsCount: 0,
+    voluntaryContextSwitches: 0,
+    involuntaryContextSwitches: 0,
+  };
+});
+defineValue('_getActiveHandles', function _getActiveHandles(): unknown[] {
+  return [];
+});
+defineValue('_getActiveRequests', function _getActiveRequests(): unknown[] {
+  return [];
+});
+defineValue('ref', function ref(maybeRefable: unknown): void {
+  if (maybeRefable && typeof (maybeRefable as { ref?: () => void }).ref === 'function') {
+    (maybeRefable as { ref: () => void }).ref();
+  }
+});
+defineValue('unref', function unref(maybeRefable: unknown): void {
+  if (maybeRefable && typeof (maybeRefable as { unref?: () => void }).unref === 'function') {
+    (maybeRefable as { unref: () => void }).unref();
+  }
+});
+let uncaughtExceptionCaptureCallback: ((err: unknown) => void) | null = null;
+defineValue('setUncaughtExceptionCaptureCallback', function setUncaughtExceptionCaptureCallback(fn: ((err: unknown) => void) | null): void {
+  if (fn === null) {
+    uncaughtExceptionCaptureCallback = null;
+    return;
+  }
+  if (typeof fn !== 'function') {
+    const { codes } = require('node:internal/errors');
+    throw new codes.ERR_INVALID_ARG_TYPE('fn', ['Function', 'null'], fn);
+  }
+  if (uncaughtExceptionCaptureCallback !== null) {
+    const { codes } = require('node:internal/errors');
+    throw new codes.ERR_UNCAUGHT_EXCEPTION_CAPTURE_ALREADY_SET();
+  }
+  uncaughtExceptionCaptureCallback = fn;
+});
+defineValue('hasUncaughtExceptionCaptureCallback', function hasUncaughtExceptionCaptureCallback(): boolean {
+  return uncaughtExceptionCaptureCallback !== null;
+});
+
+// IPC channel when spawned via child_process.fork()
+if (process.env.__VELA_IPC_CHANNEL === '1') {
+  const IPC_PREFIX = '\x00__VELA_IPC__:';
+  const serialization = process.env.__VELA_IPC_SERIALIZATION || 'json';
+  let ipcConnected = true;
+  let ipcReading = false;
+  let ipcBuf = '';
+
+  const startIpcRead = (): void => {
+    if (ipcReading || !ipcConnected) return;
+    ipcReading = true;
+    const { read: fsRead } = require('node:fs') as { read: (fd: number, buf: Buffer, off: number, len: number, pos: null, cb: (err: Error | null, n: number) => void) => void };
+    const buf = Buffer.allocUnsafe(4096);
+    const pump = (): void => {
+      if (!ipcConnected) return;
+      fsRead(0, buf, 0, buf.length, null, (err, bytesRead) => {
+        if (err || !bytesRead || bytesRead <= 0) {
+          if (ipcConnected) {
+            ipcConnected = false;
+            (process as Record<string, unknown>).connected = false;
+            process.emit('disconnect');
+          }
+          return;
+        }
+        ipcBuf += buf.toString('utf8', 0, bytesRead);
+        let nl: number;
+        while ((nl = ipcBuf.indexOf('\n')) !== -1) {
+          const line = ipcBuf.slice(0, nl);
+          ipcBuf = ipcBuf.slice(nl + 1);
+          if (line.startsWith(IPC_PREFIX)) {
+            const body = line.slice(IPC_PREFIX.length);
+            if (body === 'D') {
+              if (ipcConnected) {
+                ipcConnected = false;
+                (process as Record<string, unknown>).connected = false;
+                process.emit('disconnect');
+              }
+              return;
+            }
+            if (body.startsWith('M:')) {
+              try {
+                const raw = Buffer.from(body.slice(2), 'base64');
+                const msg = serialization === 'advanced'
+                  ? (require('node:v8') as { deserialize: (b: Buffer) => unknown }).deserialize(raw)
+                  : JSON.parse(raw.toString('utf8'));
+                process.emit('message', msg);
+              } catch {
+                // ignore
+              }
+            }
+          }
+        }
+        pump();
+      });
+    };
+    pump();
+  };
+
+  defineValue('connected', true);
+  defineValue('send', function send(
+    message: unknown,
+    sendHandle?: unknown,
+    options?: unknown,
+    callback?: (err: Error | null) => void,
+  ): boolean {
+    let cb: ((err: Error | null) => void) | undefined;
+    if (typeof sendHandle === 'function') cb = sendHandle as (err: Error | null) => void;
+    else if (typeof options === 'function') cb = options as (err: Error | null) => void;
+    else if (typeof callback === 'function') cb = callback;
+    if (!ipcConnected) {
+      const err = new Error('Channel closed') as Error & { code?: string };
+      err.code = 'ERR_IPC_CHANNEL_CLOSED';
+      if (cb) process.nextTick(cb, err);
+      return false;
+    }
+    try {
+      const payload = serialization === 'advanced'
+        ? (require('node:v8') as { serialize: (v: unknown) => Buffer }).serialize(message).toString('base64')
+        : Buffer.from(JSON.stringify(message), 'utf8').toString('base64');
+      writeString(1, `${IPC_PREFIX}M:${payload}\n`);
+      if (cb) process.nextTick(cb, null);
+      return true;
+    } catch (err) {
+      if (cb) process.nextTick(cb, err as Error);
+      return false;
+    }
+  });
+  defineValue('disconnect', function disconnect(): void {
+    if (!ipcConnected) return;
+    ipcConnected = false;
+    (process as Record<string, unknown>).connected = false;
+    writeString(1, `${IPC_PREFIX}D\n`);
+    process.nextTick(() => process.emit('disconnect'));
+  });
+  process.on('newListener', (ev: unknown) => {
+    if (ev === 'message' || ev === 'disconnect') {
+      startIpcRead();
+    }
+  });
+}
 
 // `process.exitCode`, validated as Node's bootstrap does.
 let exitCode: number | string | undefined;
@@ -198,6 +382,25 @@ defineStream('stdout', function getStdout(): StdioWriteStream {
 defineStream('stderr', function getStderr(): StdioWriteStream {
   return stderr ??= new StdioWriteStream(2);
 });
+let stdin: unknown;
+ObjectDefineProperty(process, 'stdin', {
+  __proto__: null,
+  configurable: true,
+  enumerable: true,
+  get(): unknown {
+    if (!stdin) {
+      const { Readable } = require('node:stream') as { Readable: new (opts?: unknown) => EventEmitter & Record<string, unknown> };
+      const s = new Readable({ read() {} });
+      s.fd = 0;
+      s.isTTY = false;
+      s.setRawMode = () => s;
+      s.ref = () => s;
+      s.unref = () => s;
+      stdin = s;
+    }
+    return stdin;
+  },
+});
 
 // What Node's C++ does when the event loop runs out of work (node.cc's
 // EmitProcessBeforeExit and EmitProcessExitInternal): 'beforeExit' may queue more work;
@@ -221,6 +424,10 @@ internalBinding('vela_loop').setExitHooks(function emitBeforeExit(): void {
   // handled it, else the code to exit with (C++ prints the error after 'exit').
   const type = 'uncaughtException';
   process.emit('uncaughtExceptionMonitor', er, type);
+  if (uncaughtExceptionCaptureCallback !== null) {
+    uncaughtExceptionCaptureCallback(er);
+    return -1;
+  }
   if (!process.emit('uncaughtException', er, type)) {
     try {
       if (!process._exiting) {
@@ -294,7 +501,96 @@ defineLazyProperties(globalThis, () => require('node:internal/per_context/domexc
 defineLazyProperties(globalThis, () => require('node:internal/abort_controller'), ['AbortController', 'AbortSignal'], false);
 defineLazyProperties(globalThis, () => require('node:internal/event_target'), ['Event', 'EventTarget', 'CustomEvent'], false);
 defineLazyProperties(globalThis, () => require('node:internal/encoding') as object, ['TextEncoder', 'TextDecoder'], false);
-defineLazyProperties(globalThis, () => require('node:crypto') as object, ['crypto'], false);
+defineLazyProperties(globalThis, () => require('node:internal/blob') as object, ['Blob', 'File'], false);
+defineLazyProperties(
+  globalThis,
+  () => require('node:stream/web') as object,
+  [
+    'ReadableStream',
+    'ReadableStreamDefaultReader',
+    'ReadableStreamBYOBReader',
+    'ReadableStreamDefaultController',
+    'ReadableByteStreamController',
+    'ReadableStreamBYOBRequest',
+    'WritableStream',
+    'WritableStreamDefaultWriter',
+    'WritableStreamDefaultController',
+    'TransformStream',
+    'TransformStreamDefaultController',
+    'ByteLengthQueuingStrategy',
+    'CountQueuingStrategy',
+    'TextEncoderStream',
+    'TextDecoderStream',
+    'CompressionStream',
+    'DecompressionStream',
+  ],
+  false,
+);
+defineLazyProperties(globalThis, () => require('node:internal/structured_clone') as object, ['structuredClone'], false);
+defineLazyProperties(
+  globalThis,
+  () => require('node:internal/worker/io') as object,
+  ['MessageChannel', 'MessagePort', 'MessageEvent', 'BroadcastChannel'],
+  false,
+);
+defineLazyProperties(globalThis, () => require('node:crypto') as object, ['crypto', 'CryptoKey', 'SubtleCrypto'], false);
+defineLazyProperties(globalThis, () => require('node:internal/wasm') as object, ['WebAssembly'], false);
+defineLazyProperties(
+  globalThis,
+  () => require('node:internal/fetch') as object,
+  ['fetch', 'Headers', 'Request', 'Response', 'FormData'],
+  false,
+);
+
+if (typeof (globalThis as Record<string, unknown>).Intl === 'undefined') {
+  class NumberFormat {
+    #minFrac: number;
+    #maxFrac: number;
+    constructor(_locales?: unknown, options?: { minimumFractionDigits?: number; maximumFractionDigits?: number }) {
+      this.#minFrac = options?.minimumFractionDigits ?? 0;
+      this.#maxFrac = options?.maximumFractionDigits ?? 3;
+    }
+    format(value: number): string {
+      const n = Number(value);
+      if (!Number.isFinite(n)) return String(n);
+      const s = n.toFixed(this.#maxFrac);
+      if (this.#maxFrac === 0 || this.#minFrac === this.#maxFrac) return s;
+      const parts = s.split('.');
+      let frac = parts[1] ?? '';
+      while (frac.length > this.#minFrac && frac.endsWith('0')) {
+        frac = frac.slice(0, -1);
+      }
+      return frac.length > 0 ? `${parts[0]}.${frac}` : parts[0];
+    }
+    resolvedOptions(): Record<string, unknown> {
+      return { locale: 'en-US', minimumFractionDigits: this.#minFrac, maximumFractionDigits: this.#maxFrac };
+    }
+  }
+  class DateTimeFormat {
+    format(date?: Date | number): string {
+      const d = date instanceof Date ? date : new Date(date ?? Date.now());
+      return d.toISOString();
+    }
+    resolvedOptions(): Record<string, unknown> {
+      return { locale: 'en-US', timeZone: 'UTC' };
+    }
+  }
+  class Collator {
+    compare(a: string, b: string): number {
+      return a < b ? -1 : a > b ? 1 : 0;
+    }
+    resolvedOptions(): Record<string, unknown> {
+      return { locale: 'en-US' };
+    }
+  }
+  ObjectDefineProperty(globalThis, 'Intl', {
+    __proto__: null,
+    value: { NumberFormat, DateTimeFormat, Collator },
+    writable: true,
+    enumerable: false,
+    configurable: true,
+  });
+}
 defineLazyProperties(
   globalThis,
   () => require('node:perf_hooks') as object,
@@ -335,3 +631,237 @@ defineLazyProperties(
 // (`TypeError [ERR_X]: ...` for its own errors, `Error.prepareStackTrace` honoured).
 const { setPrepareStackTraceCallback } = internalBinding('errors');
 setPrepareStackTraceCallback(prepareStackTraceCallback);
+
+// Annex B String.prototype aliases used by Node's console.table and tests.
+if (typeof (String.prototype as unknown as Record<string, unknown>).trimLeft !== 'function') {
+  ObjectDefineProperty(String.prototype, 'trimLeft', {
+    __proto__: null,
+    value: String.prototype.trimStart,
+    writable: true,
+    enumerable: false,
+    configurable: true,
+  });
+}
+if (typeof (String.prototype as unknown as Record<string, unknown>).trimRight !== 'function') {
+  ObjectDefineProperty(String.prototype, 'trimRight', {
+    __proto__: null,
+    value: String.prototype.trimEnd,
+    writable: true,
+    enumerable: false,
+    configurable: true,
+  });
+}
+
+// `WeakRef` and `FinalizationRegistry`: holding targets strongly is allowed by the spec
+// (when, or whether, a target is collected is not observable).
+if (typeof (globalThis as Record<string, unknown>).WeakRef === 'undefined') {
+  class WeakRef<T extends object> {
+    #target: T;
+    constructor(target: T) {
+      if ((typeof target !== 'object' && typeof target !== 'function') || target === null) {
+        throw new TypeError('WeakRef: invalid target');
+      }
+      this.#target = target;
+    }
+    deref(): T | undefined {
+      return this.#target;
+    }
+    get [Symbol.toStringTag](): string {
+      return 'WeakRef';
+    }
+  }
+  class FinalizationRegistry<T> {
+    constructor(cleanup: (held: T) => void) {
+      if (typeof cleanup !== 'function') throw new TypeError('FinalizationRegistry: cleanup must be callable');
+    }
+    register(_target: object, _held: T, _token?: object): void {}
+    unregister(_token: object): boolean {
+      return false;
+    }
+    get [Symbol.toStringTag](): string {
+      return 'FinalizationRegistry';
+    }
+  }
+  for (const [name, value] of [['WeakRef', WeakRef], ['FinalizationRegistry', FinalizationRegistry]] as const) {
+    ObjectDefineProperty(globalThis, name, {
+      __proto__: null,
+      value,
+      writable: true,
+      enumerable: false,
+      configurable: true,
+    });
+  }
+}
+
+// Runtime `eval` and `Function` support backed by `vela:eval`.
+ObjectDefineProperty(globalThis, '__velaResolveImport', {
+  __proto__: null,
+  value: resolveImport,
+  configurable: true,
+});
+ObjectDefineProperty(globalThis, '__velaEvalCode', {
+  __proto__: null,
+  value: hostEvalCode,
+  writable: true,
+  enumerable: false,
+  configurable: true,
+});
+ObjectDefineProperty(globalThis, 'eval', {
+  __proto__: null,
+  value: function globalEval(code: unknown): unknown {
+    if (typeof code !== 'string') return code;
+    return hostEvalCode(code);
+  },
+  writable: true,
+  enumerable: false,
+  configurable: true,
+});
+
+// `process.dlopen` and runtime fallback for dynamic `require()` of `.node`, `.json`, and `.js`/`.cjs` files.
+defineValue('dlopen', function dlopen(mod: { exports: unknown }, filename: string): void {
+  mod.exports = hostLoadAddon(filename, globalThis, 261201);
+});
+
+ObjectDefineProperty(globalThis, '__velaDynamicRequire', {
+  __proto__: null,
+  enumerable: false,
+  configurable: true,
+  writable: true,
+  value: function __velaDynamicRequire(
+    request: string,
+    parent: { filename?: string | null; path?: string; paths?: string[] } | undefined,
+    cache: Record<string, { id: string; filename: string; exports: unknown; loaded: boolean }>,
+    resolveOnly = false,
+  ): { value: unknown } | undefined {
+    const builtin = process.getBuiltinModule(request);
+    if (builtin !== undefined) return { value: resolveOnly ? request : builtin };
+    const fs = require('node:fs') as {
+      readFileSync: (p: string, enc: string) => string;
+    };
+    const pathMod = require('node:path') as {
+      join: (...p: string[]) => string;
+      dirname: (p: string) => string;
+      extname: (p: string) => string;
+    };
+
+    const baseDir = parent?.path || (parent?.filename ? pathMod.dirname(parent.filename) : process.cwd());
+    const resolved = hostResolveRequire(request, baseDir) || null;
+
+    if (!resolved) return undefined;
+    if (resolveOnly) {
+      return { value: resolved };
+    }
+    if (cache && cache[resolved]) {
+      return { value: cache[resolved].exports };
+    }
+    if (resolved.endsWith('.node')) {
+      const exportsVal = hostLoadAddon(resolved, globalThis, 261201);
+      if (cache) {
+        cache[resolved] = { id: resolved, filename: resolved, exports: exportsVal, loaded: true, children: [], paths: [] };
+      }
+      return { value: exportsVal };
+    }
+    if (resolved.endsWith('.json')) {
+      const exportsVal = JSON.parse(fs.readFileSync(resolved, 'utf8'));
+      if (cache) {
+        cache[resolved] = { id: resolved, filename: resolved, exports: exportsVal, loaded: true, children: [], paths: [] };
+      }
+      return { value: exportsVal };
+    }
+    if (
+      resolved.endsWith('.js') ||
+      resolved.endsWith('.cjs') ||
+      resolved.endsWith('.mjs') ||
+      !pathMod.extname(resolved)
+    ) {
+      const dirname = pathMod.dirname(resolved);
+      const modPaths: string[] = [];
+      let cur = dirname;
+      while (true) {
+        modPaths.push(pathMod.join(cur, 'node_modules'));
+        const up = pathMod.dirname(cur);
+        if (up === cur) break;
+        cur = up;
+      }
+      const mod: Record<string, unknown> = {
+        id: resolved,
+        filename: resolved,
+        path: dirname,
+        exports: {},
+        parent,
+        loaded: false,
+        children: [],
+        paths: modPaths,
+      };
+      if (cache) {
+        cache[resolved] = mod as { id: string; filename: string; exports: unknown; loaded: boolean };
+      }
+      const dynReq = (globalThis as Record<string, unknown>).__velaDynamicRequire as (
+        req: string,
+        p: unknown,
+        c: Record<string, { id: string; filename: string; exports: unknown; loaded: boolean }> | undefined,
+        ro: boolean,
+      ) => { value: unknown } | undefined;
+      const childRequire = function require(req: string): unknown {
+        const builtin = process.getBuiltinModule(req);
+        if (builtin !== undefined) return builtin;
+        const hit = dynReq(req, mod, cache, false);
+        if (hit !== undefined) return hit.value;
+        const err = new Error(`Cannot find module '${req}'`) as Error & { code?: string };
+        err.code = 'MODULE_NOT_FOUND';
+        throw err;
+      } as ((req: string) => unknown) & {
+        resolve: (req: string) => string;
+        cache: unknown;
+        extensions: Record<string, unknown>;
+      };
+      childRequire.resolve = function resolve(req: string): string {
+        if (process.getBuiltinModule(req) !== undefined) return req;
+        const hit = dynReq(req, mod, cache, true);
+        if (hit !== undefined) return hit.value as string;
+        const err = new Error(`Cannot find module '${req}'`) as Error & { code?: string };
+        err.code = 'MODULE_NOT_FOUND';
+        throw err;
+      };
+      childRequire.cache = cache;
+      childRequire.extensions = {};
+      const loadAsEsm = (): { value: unknown } => {
+        const url = 'file://' + resolved;
+        const ns = hostEvalCode(`import * as ns from ${JSON.stringify(url)}; ns;`, '<require-esm>.mjs') as Record<string, unknown>;
+        const exp = ns && typeof ns === 'object' && 'module.exports' in ns ? ns['module.exports'] : ns;
+        mod.exports = exp;
+        mod.loaded = true;
+        return { value: exp };
+      };
+      if (resolved.endsWith('.mjs')) {
+        return loadAsEsm();
+      }
+      let src = fs.readFileSync(resolved, 'utf8');
+      if (src.startsWith('#!')) {
+        const nl = src.indexOf('\n');
+        src = nl >= 0 ? src.slice(nl) : '';
+      }
+      const wrapped = `(function(exports, require, module, __filename, __dirname) {\n${src}\n})`;
+      let fn: (
+        exports: unknown,
+        require: unknown,
+        module: unknown,
+        filename: string,
+        dirname: string,
+      ) => void;
+      try {
+        fn = hostEvalCode(wrapped, resolved) as typeof fn;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.includes("'import', and 'export' cannot be used outside of module code")) {
+          return loadAsEsm();
+        }
+        throw err;
+      }
+      fn(mod.exports, childRequire, mod, resolved, dirname);
+      mod.loaded = true;
+      return { value: mod.exports };
+    }
+    return undefined;
+  },
+});

@@ -29,6 +29,7 @@
 // and `resolveObjectURL` throw ERR_METHOD_NOT_IMPLEMENTED when used.
 
 import assert from 'node:internal/assert';
+import { Blob, File } from 'node:internal/blob';
 import {
   codes,
 } from 'node:internal/errors';
@@ -1583,14 +1584,6 @@ function stringLength(input: unknown, encoding: unknown = 'utf8'): number {
   }
 }
 
-// Vela: node:internal/blob and node:internal/file are not ported yet: these stand in for
-// what Node loads from them lazily, and throw when used.
-class Blob {
-  constructor() {
-    throw new ERR_METHOD_NOT_IMPLEMENTED('Blob');
-  }
-}
-class File extends Blob {}
 function resolveObjectURL(_url: unknown): never {
   throw new ERR_METHOD_NOT_IMPLEMENTED('resolveObjectURL()');
 }

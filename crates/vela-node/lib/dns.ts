@@ -678,6 +678,7 @@ const promises = {
   CANCELLED,
 };
 
+
 const resolve = defaultResolver.resolve.bind(defaultResolver);
 const resolve4 = defaultResolver.resolve4.bind(defaultResolver);
 const resolve6 = defaultResolver.resolve6.bind(defaultResolver);
@@ -745,7 +746,8 @@ export {
   CANCELLED,
 };
 
-export default {
+
+const dnsExports = {
   lookup,
   lookupService,
   Resolver,
@@ -792,7 +794,10 @@ export default {
   NONAME,
   BADHINTS,
   NOTINITIALIZED,
-  LOADIPHLPAPI,
   ADDRGETNETWORKPARAMS,
   CANCELLED,
 };
+
+export { dnsExports as 'module.exports' };
+export default dnsExports;
+

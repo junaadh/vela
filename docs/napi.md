@@ -17,11 +17,15 @@ calls in both directions, `new`, classes (`napi_define_class`, static members,
 `Illegal invocation` for a foreign receiver, subclasses), errors with codes, exceptions
 thrown and caught both ways, handle scopes and escapable scopes, references, `napi_wrap`
 with finalizers, externals, type tags, instance data, promises, dates, array buffers,
-typed arrays, data views and buffers (`Uint8Array`s: Vela has no `Buffer` yet).
+typed arrays, data views and buffers. With the Node library, addon buffers inherit
+`Buffer.prototype`.
 `napi_get_version` says 10, as Node 26; `napi_get_node_version` the target Node.
 
-Not yet: async work and thread-safe functions (they need the event loop to take work
-from other threads), `napi_get_uv_event_loop`, `napi_run_script` (no `eval`), memory
+Thread-safe functions queue calls for the owning event loop. A referenced function
+keeps the loop running until its last release and queued callbacks have drained.
+Async work still runs synchronously.
+
+Remaining limitations include `napi_get_uv_event_loop`, `napi_run_script`, memory
 the addon owns (`napi_create_external_arraybuffer` and `napi_create_external_buffer`
 return `napi_no_external_buffers_allowed`, which Node-API allows, and addons fall back
 to copying), detaching array buffers, shared array buffers, weak references (a

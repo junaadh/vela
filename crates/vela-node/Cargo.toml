@@ -13,8 +13,15 @@ vela-host = { path = "../vela-host" }
 vela-sys = { path = "../vela-sys" }
 unicode-width = "0.2"
 # Safe wrappers of the system calls `process` makes (umask, kill, the ids).
-rustix = { version = "1", features = ["process", "fs"] }
+rustix = { version = "1", features = ["process", "fs", "event"] }
 # The WHATWG URL parser and UTS 46 under `URL` (Node uses ada for both).
 url = "2.5"
 idna = "1.1"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+brotli = { version = "7", default-features = false, features = ["std"] }
+ruzstd = "0.8"
+wasmi = "0.40"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pemfile = "2"
+webpki-roots = "0.26"
+x509-parser = "0.16"

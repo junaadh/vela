@@ -51,11 +51,23 @@ const OPTIONS: vela_front::Options = vela_front::Options { use_type_evidence: tr
 #[cfg(feature = "node")]
 fn library() -> Option<vela_front::Library> {
     let registry = vela_node::registry();
+    let mut hosts = registry.names();
+    let mut host_exports = registry.exports();
+    #[cfg(feature = "napi")]
+    {
+        hosts.push("vela:addons".to_string());
+        host_exports.insert("vela:addons".to_string(), vec!["load".to_string()]);
+    }
+    hosts.push("vela:eval".to_string());
+    host_exports.insert(
+        "vela:eval".to_string(),
+        vec!["evalCode".to_string(), "resolveImport".to_string(), "resolveRequire".to_string()],
+    );
     let loader = vela_front::LoaderConfig {
-        hosts: Some(registry.names()),
+        hosts: Some(hosts),
         host_sources: registry.sources(),
         prelude_hosts: Some(registry.prelude_modules()),
-        host_exports: Some(registry.exports()),
+        host_exports: Some(host_exports),
         ..Default::default()
     };
     let library = vela_front::Library::compile(&loader, OPTIONS).unwrap_or_else(|error| panic!("Node's library compiles: {error}"));
