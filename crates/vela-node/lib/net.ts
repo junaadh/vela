@@ -225,7 +225,7 @@ class Socket extends Duplex {
   #timeoutTimer: ReturnType<typeof setTimeout> | undefined;
   #timeoutMs = 0;
   #pendingWrites: Array<{
-    data: number[];
+    data: Uint8Array;
     callback: (err?: Error | null) => void;
   }> = [];
   #pendingEnd: ((err?: Error | null) => void) | null = null;
@@ -344,7 +344,7 @@ class Socket extends Duplex {
     }
   }
 
-  #doWrite(data: number[], callback: (err?: Error | null) => void): void {
+  #doWrite(data: Uint8Array, callback: (err?: Error | null) => void): void {
     const id = this.#handleId;
     if (id === 0) {
       callback(makeNetError(-9, 'write'));
@@ -356,7 +356,7 @@ class Socket extends Duplex {
           const err = makeNetError(errno, 'write');
           callback(err);
         } else {
-          this.#bytesDispatched += data.length;
+          this.#bytesDispatched += data.byteLength;
           this.#resetTimeout();
           callback(null);
         }
@@ -450,9 +450,9 @@ class Socket extends Duplex {
               }
               return;
             }
-            this.bytesRead += bytes.length;
+            this.bytesRead += bytes.byteLength;
             this.#resetTimeout();
-            if (this.push(Buffer.from(bytes))) {
+            if (this.push(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength))) {
               this.#reading = true;
               pump();
             }
@@ -482,7 +482,7 @@ class Socket extends Duplex {
     const buf = Buffer.isBuffer(chunk)
       ? chunk
       : Buffer.from(String(chunk), encoding);
-    const data = ArrayFrom(buf);
+    const data = buf;
     if (this.connecting) {
       this.#pendingWrites.push({ data, callback });
       return;

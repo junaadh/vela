@@ -1215,8 +1215,68 @@ impl<'a, R: IntoJs + Send + 'static> Resolver<'a, R> {
         self.send(Completion::Spawn(self.slot, task));
     }
 
+    /// Detaches this resolver from the current turn's lifetime so an I/O reactor or
+    /// callback thread can settle the promise later without occupying a worker thread.
+    pub fn detached(mut self) -> DetachedResolver<R> {
+        self.settled = true;
+        DetachedResolver {
+            sender: self.shared.sender.clone(),
+            waker: self.shared.waker.clone(),
+            slot: self.slot,
+            settled: false,
+            result: PhantomData,
+        }
+    }
+
     fn send_settler(mut self, settle: Settler) {
         self.send(Completion::Settle(self.slot, settle));
+    }
+}
+
+/// An owned [Resolver] that outlives the host call and settles its promise from any thread.
+pub struct DetachedResolver<R> {
+    sender: Sender<Completion>,
+    waker: Thread,
+    slot: Slot,
+    settled: bool,
+    result: PhantomData<fn(R)>,
+}
+
+impl<R: IntoJs + Send + 'static> DetachedResolver<R> {
+    pub fn resolve(self, value: R) {
+        self.settle(Ok::<R, Throw>(value));
+    }
+
+    pub fn reject(self, message: impl Into<String>) {
+        let message = message.into();
+        self.send_settler(Box::new(move |_| Err(Throw::error(message))));
+    }
+
+    pub fn settle<E: Into<HostError> + Send + 'static>(self, outcome: Result<R, E>) {
+        self.send_settler(settler(outcome));
+    }
+
+    fn send_settler(mut self, settle: Settler) {
+        self.settled = true;
+        if self.sender.send(Completion::Settle(self.slot, settle)).is_ok()
+            && std::thread::current().id() != self.waker.id()
+        {
+            self.waker.unpark();
+        }
+    }
+}
+
+impl<R> Drop for DetachedResolver<R> {
+    fn drop(&mut self) {
+        if !self.settled {
+            let settle: Settler =
+                Box::new(|_| Err(Throw::error("the host dropped the promise's resolver without settling it")));
+            if self.sender.send(Completion::Settle(self.slot, settle)).is_ok()
+                && std::thread::current().id() != self.waker.id()
+            {
+                self.waker.unpark();
+            }
+        }
     }
 }
 
@@ -1225,7 +1285,12 @@ impl<R> Resolver<'_, R> {
         self.settled = true;
         // The receiver lives in the registry, which outlives every resolver.
         let _ = self.shared.sender.send(completion);
-        self.shared.waker.unpark();
+        // Avoid setting a stale unpark token on the loop thread itself when a host
+        // function settles or spawns synchronously; only cross-thread completions need
+        // to wake a parked loop.
+        if std::thread::current().id() != self.shared.waker.id() {
+            self.shared.waker.unpark();
+        }
     }
 }
 

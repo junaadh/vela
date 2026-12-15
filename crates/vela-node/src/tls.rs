@@ -8,7 +8,6 @@ use crate::crypto_x509::{
 };
 use crate::net::{DetachedStream, family_name, take_stream, uv_errno};
 use crate::{EINVAL, uv_error};
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustls::client::ResolvesClientCert;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::CryptoProvider;
@@ -24,12 +23,13 @@ use rustls::{
 use std::collections::HashMap;
 use std::io::{self, BufReader, Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
-use std::os::fd::{AsFd, BorrowedFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd};
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use vela_host::{Registry, Resolver};
-use vela_vm::Cx;
+use vela_host::{DetachedResolver, Registry, Resolver, Typed};
+use vela_sys::reactor::{self, Interest};
+use vela_vm::{Cx, Throw, TypedArray};
 
 #[allow(deprecated)]
 fn default_provider() -> CryptoProvider {
@@ -138,12 +138,6 @@ impl RawStream {
         match self {
             Self::Tcp(s) => s.as_fd(),
             Self::Unix(s) => s.as_fd(),
-        }
-    }
-    fn try_clone(&self) -> io::Result<Self> {
-        match self {
-            Self::Tcp(s) => s.try_clone().map(Self::Tcp),
-            Self::Unix(s) => s.try_clone().map(Self::Unix),
         }
     }
 }
@@ -1498,16 +1492,6 @@ fn drain_tls_writes(tc: &mut TlsConn) -> io::Result<()> {
     Ok(())
 }
 
-fn poll_stream(stream: &RawStream, flags: PollFlags, timeout_ms: i64) {
-    let fd = stream.as_fd();
-    let mut fds = [PollFd::new(&fd, flags)];
-    let ts = Timespec {
-        tv_sec: timeout_ms / 1000,
-        tv_nsec: (timeout_ms % 1000) * 1_000_000,
-    };
-    let _ = poll(&mut fds, Some(&ts));
-}
-
 fn load_system_root_pems() -> Vec<String> {
     let candidates = [
         "/etc/ssl/cert.pem",
@@ -1541,6 +1525,137 @@ fn load_system_root_pems() -> Vec<String> {
         }
     }
     Vec::new()
+}
+
+fn drive_tls_read(sock_id: u32, resolver: DetachedResolver<(f64, String, Typed<u8>)>) {
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let wait_fd = {
+            let Ok(mut map) = tls_sockets().lock() else {
+                resolver.resolve((0.0, String::new(), Typed(Vec::new())));
+                return;
+            };
+            let Some(tc) = map.get_mut(&sock_id) else {
+                resolver.resolve((0.0, String::new(), Typed(Vec::new())));
+                return;
+            };
+            match tc.conn.reader().read(&mut buf) {
+                Ok(0) => {
+                    resolver.resolve((0.0, String::new(), Typed(Vec::new())));
+                    return;
+                }
+                Ok(n) => {
+                    resolver.resolve((0.0, String::new(), Typed(buf[..n].to_vec())));
+                    return;
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+                Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
+                    resolver.resolve((0.0, String::new(), Typed(Vec::new())));
+                    return;
+                }
+                Err(e) => {
+                    resolver.resolve((uv_errno(&e), e.to_string(), Typed(Vec::new())));
+                    return;
+                }
+            }
+            match tc.conn.read_tls(&mut tc.stream) {
+                Ok(0) => {
+                    resolver.resolve((0.0, String::new(), Typed(Vec::new())));
+                    return;
+                }
+                Ok(_) => {
+                    if let Err(tls_err) = tc.conn.process_new_packets() {
+                        let _ = drain_tls_writes(tc);
+                        resolver.resolve((0.0, tls_err.to_string(), Typed(Vec::new())));
+                        return;
+                    }
+                    let _ = drain_tls_writes(tc);
+                    match tc.conn.reader().read(&mut buf) {
+                        Ok(0) => {
+                            resolver.resolve((0.0, String::new(), Typed(Vec::new())));
+                            return;
+                        }
+                        Ok(n) => {
+                            resolver.resolve((0.0, String::new(), Typed(buf[..n].to_vec())));
+                            return;
+                        }
+                        Err(e) if e.kind() == io::ErrorKind::WouldBlock => None,
+                        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
+                            resolver.resolve((0.0, String::new(), Typed(Vec::new())));
+                            return;
+                        }
+                        Err(e) => {
+                            resolver.resolve((uv_errno(&e), e.to_string(), Typed(Vec::new())));
+                            return;
+                        }
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => None,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => Some(tc.stream.as_fd().as_raw_fd()),
+                Err(e) => {
+                    resolver.resolve((uv_errno(&e), e.to_string(), Typed(Vec::new())));
+                    return;
+                }
+            }
+        };
+        if let Some(fd) = wait_fd {
+            let _ = reactor::wait(
+                fd,
+                Interest::Read,
+                Box::new(move || drive_tls_read(sock_id, resolver)),
+            );
+            return;
+        }
+    }
+}
+
+fn drive_tls_write(
+    sock_id: u32,
+    data: Vec<u8>,
+    mut offset: usize,
+    resolver: DetachedResolver<(f64, String)>,
+) {
+    let wait_fd = {
+        let Ok(mut map) = tls_sockets().lock() else {
+            resolver.resolve((0.0, String::new()));
+            return;
+        };
+        let Some(tc) = map.get_mut(&sock_id) else {
+            resolver.resolve((f64::from(uv_error(EINVAL).0), "socket is closed".to_string()));
+            return;
+        };
+        if offset < data.len() {
+            match tc.conn.writer().write(&data[offset..]) {
+                Ok(n) => offset += n,
+                Err(e) => {
+                    resolver.resolve((uv_errno(&e), e.to_string()));
+                    return;
+                }
+            }
+        }
+        while tc.conn.wants_write() {
+            match tc.conn.write_tls(&mut tc.stream) {
+                Ok(0) => break,
+                Ok(_) => {}
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                Err(e) => {
+                    resolver.resolve((uv_errno(&e), e.to_string()));
+                    return;
+                }
+            }
+        }
+        if offset >= data.len() && !tc.conn.wants_write() {
+            resolver.resolve((0.0, String::new()));
+            return;
+        }
+        tc.stream.as_fd().as_raw_fd()
+    };
+    let _ = reactor::wait(
+        wait_fd,
+        Interest::Write,
+        Box::new(move || drive_tls_write(sock_id, data, offset, resolver)),
+    );
 }
 
 pub(crate) fn install(registry: &mut Registry) {
@@ -1710,152 +1825,42 @@ pub(crate) fn install(registry: &mut Registry) {
         .and_then(|module| {
             module.function(
                 "parsePfx",
-                |_: &mut Cx, data: Vec<f64>, passphrase: String| -> (bool, String, String, String, String, String) {
-                    let bytes: Vec<u8> = data.into_iter().map(|b| (b as u32 & 0xff) as u8).collect();
-                    match crate::pkcs12::parse_pfx(&bytes, &passphrase) {
+                |cx: &mut Cx, data: TypedArray<u8>, passphrase: String| -> Result<(bool, String, String, String, String, String), Throw> {
+                    let bytes = cx.slice(data)?;
+                    Ok(match crate::pkcs12::parse_pfx(bytes, &passphrase) {
                         Ok(p) => (true, String::new(), String::new(), p.cert_pem, p.key_pem, p.ca_pem),
                         Err(e) => (false, e.code, e.message, String::new(), String::new(), String::new()),
-                    }
+                    })
                 },
             )
         })
         .and_then(|module| {
             module.async_function(
                 "read",
-                |id: f64, resolver: Resolver<(f64, String, Vec<u8>)>| {
-                    let sock_id = id as u32;
-                    let poll_copy = tls_sockets()
-                        .lock()
-                        .ok()
-                        .and_then(|m| m.get(&sock_id).and_then(|tc| tc.stream.try_clone().ok()));
-                    resolver.spawn_blocking(move || {
-                        let Some(poll_copy) = poll_copy else {
-                            return Ok::<_, String>((0.0, String::new(), Vec::new()));
-                        };
-                        let mut buf = vec![0u8; 64 * 1024];
-                        loop {
-                            {
-                                let Ok(mut map) = tls_sockets().lock() else {
-                                    return Ok((0.0, String::new(), Vec::new()));
-                                };
-                                let Some(tc) = map.get_mut(&sock_id) else {
-                                    return Ok((0.0, String::new(), Vec::new()));
-                                };
-                                match tc.conn.reader().read(&mut buf) {
-                                    Ok(0) => return Ok((0.0, String::new(), Vec::new())),
-                                    Ok(n) => {
-                                        buf.truncate(n);
-                                        return Ok((0.0, String::new(), buf));
-                                    }
-                                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
-                                    Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
-                                        return Ok((0.0, String::new(), Vec::new()));
-                                    }
-                                    Err(e) => {
-                                        return Ok((uv_errno(&e), e.to_string(), Vec::new()));
-                                    }
-                                }
-                                match tc.conn.read_tls(&mut tc.stream) {
-                                    Ok(0) => return Ok((0.0, String::new(), Vec::new())),
-                                    Ok(_) => {
-                                        if let Err(tls_err) = tc.conn.process_new_packets() {
-                                            let _ = drain_tls_writes(tc);
-                                            return Ok((0.0, tls_err.to_string(), Vec::new()));
-                                        }
-                                        let _ = drain_tls_writes(tc);
-                                        match tc.conn.reader().read(&mut buf) {
-                                            Ok(0) => return Ok((0.0, String::new(), Vec::new())),
-                                            Ok(n) => {
-                                                buf.truncate(n);
-                                                return Ok((0.0, String::new(), buf));
-                                            }
-                                            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
-                                            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
-                                                return Ok((0.0, String::new(), Vec::new()));
-                                            }
-                                            Err(e) => {
-                                                return Ok((uv_errno(&e), e.to_string(), Vec::new()));
-                                            }
-                                        }
-                                    }
-                                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
-                                    Err(e) => {
-                                        return Ok((uv_errno(&e), e.to_string(), Vec::new()));
-                                    }
-                                }
-                            }
-                            poll_stream(&poll_copy, PollFlags::IN, 25);
-                        }
-                    })
+                |id: f64, resolver: Resolver<(f64, String, Typed<u8>)>| {
+                    drive_tls_read(id as u32, resolver.detached());
                 },
             )
         })
         .and_then(|module| {
             module.async_function(
                 "write",
-                |id: f64, data: Vec<u8>, resolver: Resolver<(f64, String)>| {
-                    let sock_id = id as u32;
-                    let poll_copy = tls_sockets()
-                        .lock()
-                        .ok()
-                        .and_then(|m| m.get(&sock_id).and_then(|tc| tc.stream.try_clone().ok()));
-                    resolver.spawn_blocking(move || {
-                        let Some(poll_copy) = poll_copy else {
-                            return Ok::<_, String>((
-                                f64::from(uv_error(EINVAL).0),
-                                "socket is closed".to_string(),
-                            ));
-                        };
-                        let mut offset = 0usize;
-                        loop {
-                            let done = {
-                                let Ok(mut map) = tls_sockets().lock() else {
-                                    return Ok((0.0, String::new()));
-                                };
-                                let Some(tc) = map.get_mut(&sock_id) else {
-                                    return Ok((
-                                        f64::from(uv_error(EINVAL).0),
-                                        "socket is closed".to_string(),
-                                    ));
-                                };
-                                if offset < data.len() {
-                                    match tc.conn.writer().write(&data[offset..]) {
-                                        Ok(n) => offset += n,
-                                        Err(e) => return Ok((uv_errno(&e), e.to_string())),
-                                    }
-                                }
-                                while tc.conn.wants_write() {
-                                    match tc.conn.write_tls(&mut tc.stream) {
-                                        Ok(0) => break,
-                                        Ok(_) => {}
-                                        Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
-                                        Err(e) => return Ok((uv_errno(&e), e.to_string())),
-                                    }
-                                }
-                                offset >= data.len() && !tc.conn.wants_write()
-                            };
-                            if done {
-                                return Ok((0.0, String::new()));
-                            }
-                            poll_stream(&poll_copy, PollFlags::OUT, 25);
-                        }
-                    })
+                |id: f64, data: Typed<u8>, resolver: Resolver<(f64, String)>| {
+                    drive_tls_write(id as u32, data.0, 0, resolver.detached());
                 },
             )
         })
         .and_then(|module| {
             module.async_function("shutdown", |id: f64, resolver: Resolver<(f64, String)>| {
                 let sock_id = id as u32;
-                resolver.spawn_blocking(move || {
-                    if let Ok(mut map) = tls_sockets().lock()
-                        && let Some(tc) = map.get_mut(&sock_id)
-                    {
-                        tc.conn.send_close_notify();
-                        let _ = drain_tls_writes(tc);
-                        let _ = tc.stream.shutdown(Shutdown::Write);
-                    }
-                    Ok::<_, String>((0.0, String::new()))
-                })
+                if let Ok(mut map) = tls_sockets().lock()
+                    && let Some(tc) = map.get_mut(&sock_id)
+                {
+                    tc.conn.send_close_notify();
+                    let _ = drain_tls_writes(tc);
+                    let _ = tc.stream.shutdown(Shutdown::Write);
+                }
+                resolver.resolve((0.0, String::new()));
             })
         })
         .and_then(|module| {
@@ -1865,9 +1870,11 @@ pub(crate) fn install(registry: &mut Registry) {
                     .ok()
                     .and_then(|mut m| m.remove(&(id as u32)));
                 if let Some(mut tc) = removed {
+                    let fd = tc.stream.as_fd().as_raw_fd();
                     tc.conn.send_close_notify();
                     let _ = drain_tls_writes(&mut tc);
                     let _ = tc.stream.shutdown(Shutdown::Both);
+                    reactor::cancel(fd);
                 }
             })
         })

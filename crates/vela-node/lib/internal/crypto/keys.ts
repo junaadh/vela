@@ -22,20 +22,12 @@ const {
   ERR_INVALID_ARG_VALUE,
 } = codes;
 
-function bufToNums(buf: Uint8Array): number[] {
-  const out: number[] = [];
-  for (let i = 0; i < buf.length; i++) {
-    out.push(buf[i]);
-  }
-  return out;
+function bufToNums(buf: Uint8Array): Uint8Array {
+  return buf;
 }
 
-function numsToBuf(nums: number[]): Buffer {
-  const buf = Buffer.allocUnsafe(nums.length);
-  for (let i = 0; i < nums.length; i++) {
-    buf[i] = nums[i];
-  }
-  return buf;
+function numsToBuf(nums: Uint8Array): Buffer {
+  return Buffer.from(nums.buffer, nums.byteOffset, nums.byteLength);
 }
 
 function inputToBytes(input: unknown, name: string): Buffer {

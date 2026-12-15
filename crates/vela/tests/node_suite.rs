@@ -126,7 +126,11 @@ fn worker_count() -> usize {
 fn kill_group(pid: u32) {
     #[cfg(unix)]
     {
-        let _ = Command::new("kill").args(["-9", &format!("-{pid}")]).status();
+        let _ = Command::new("kill")
+            .args(["-9", &format!("-{pid}")])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
     }
     #[cfg(not(unix))]
     let _ = pid;
@@ -157,6 +161,7 @@ fn run_one(vela: &Path, suite: &Path, test: &str, scratch: &Path, worker_id: usi
         .env_remove("FORCE_COLOR")
         .env_remove("NO_COLOR")
         .env_remove("NODE_DISABLE_COLORS")
+        .env("TERM", "xterm-256color")
         .stdin(Stdio::null())
         .stdout(file.try_clone().expect("the output file"))
         .stderr(file);
@@ -192,7 +197,12 @@ fn run_one(vela: &Path, suite: &Path, test: &str, scratch: &Path, worker_id: usi
     if matches!(outcome, Outcome::Fail(_)) {
         let tmp = suite.join(format!("test/.tmp.{worker_id}"));
         if tmp.exists() {
-            let _ = Command::new("chmod").args(["-R", "u+rwx"]).arg(&tmp).status();
+            let _ = Command::new("chmod")
+                .args(["-R", "u+rwx"])
+                .arg(&tmp)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
         }
     }
     (outcome, output)

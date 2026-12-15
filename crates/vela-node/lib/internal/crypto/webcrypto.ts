@@ -34,27 +34,28 @@ function domError(message: string, name: string): Error {
   return new DOMException(message, name);
 }
 
-function toBytes(data: unknown): number[] {
+function toBytes(data: unknown): Uint8Array {
   if (data instanceof ArrayBuffer) {
-    const u8 = new Uint8Array(data);
-    const out: number[] = [];
-    for (let i = 0; i < u8.length; i++) ArrayPrototypePush(out, u8[i]);
-    return out;
+    return new Uint8Array(data);
   }
   if (ArrayBuffer.isView(data)) {
-    const u8 = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-    const out: number[] = [];
-    for (let i = 0; i < u8.length; i++) ArrayPrototypePush(out, u8[i]);
-    return out;
+    return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
   }
   throw new TypeError('Expected BufferSource');
 }
 
-function bytesToArrayBuffer(bytes: number[]): ArrayBuffer {
-  const ab = new ArrayBuffer(bytes.length);
-  const u8 = new Uint8Array(ab);
-  for (let i = 0; i < bytes.length; i++) u8[i] = bytes[i];
-  return ab;
+function bytesToArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  if (bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength) {
+    return bytes.buffer as ArrayBuffer;
+  }
+  return bytes.slice().buffer as ArrayBuffer;
+}
+
+function concatToArrayBuffer(a: Uint8Array, b: Uint8Array): ArrayBuffer {
+  const out = new Uint8Array(a.byteLength + b.byteLength);
+  out.set(a, 0);
+  out.set(b, a.byteLength);
+  return out.buffer as ArrayBuffer;
 }
 
 function normalizeAlg(alg: unknown): { name: string; [k: string]: unknown } {
@@ -84,14 +85,14 @@ export class CryptoKey {
   extractable: boolean;
   algorithm: Record<string, unknown>;
   usages: string[];
-  _raw: number[];
+  _raw: Uint8Array;
 
   constructor(
     type: 'secret' | 'public' | 'private',
     extractable: boolean,
     algorithm: Record<string, unknown>,
     usages: string[],
-    raw: number[],
+    raw: Uint8Array,
   ) {
     this.type = type;
     this.extractable = Boolean(extractable);
@@ -133,7 +134,7 @@ export class SubtleCrypto {
   ): Promise<CryptoKey> {
     const alg = normalizeAlg(algorithm);
     const upper = StringPrototypeToUpperCase(alg.name);
-    let raw: number[];
+    let raw: Uint8Array;
 
     if (format === 'raw') {
       raw = toBytes(keyData);
@@ -145,9 +146,7 @@ export class SubtleCrypto {
       if (jwk.kty !== 'oct' || typeof jwk.k !== 'string') {
         throw domError('Unsupported JWK key type', 'DataError');
       }
-      const buf = Buffer.from(jwk.k, 'base64url');
-      raw = [];
-      for (let i = 0; i < buf.length; i++) ArrayPrototypePush(raw, buf[i]);
+      raw = Buffer.from(jwk.k, 'base64url');
     } else {
       throw domError(`Unsupported key format: ${format}`, 'NotSupportedError');
     }
@@ -287,7 +286,7 @@ export class SubtleCrypto {
       if (!fOk) throw domError(fErr, 'OperationError');
       const [tOk, tErr, tag] = hostCipherGetAuthTag(id);
       if (!tOk) throw domError(tErr, 'OperationError');
-      return bytesToArrayBuffer([...ct, ...tag]);
+      return concatToArrayBuffer(ct, tag);
     }
     if (upper === 'AES-CBC') {
       const iv = toBytes(alg.iv);
@@ -297,7 +296,7 @@ export class SubtleCrypto {
       if (!uOk) throw domError(uErr, 'OperationError');
       const [fOk, fErr, ct2] = hostCipherFinal(id);
       if (!fOk) throw domError(fErr, 'OperationError');
-      return bytesToArrayBuffer([...ct1, ...ct2]);
+      return concatToArrayBuffer(ct1, ct2);
     }
     if (upper === 'AES-CTR') {
       const counter = toBytes(alg.counter);
@@ -326,8 +325,8 @@ export class SubtleCrypto {
       if (input.length < tagBytes) {
         throw domError('Ciphertext shorter than auth tag', 'OperationError');
       }
-      const ct = ArrayPrototypeSlice(input, 0, input.length - tagBytes);
-      const tag = ArrayPrototypeSlice(input, input.length - tagBytes);
+      const ct = input.subarray(0, input.length - tagBytes);
+      const tag = input.subarray(input.length - tagBytes);
       const [ok, , errMsg, id] = hostCipherCreate(aesName(bits, 'gcm'), key._raw, iv, false, tagBytes);
       if (!ok) throw domError(errMsg, 'OperationError');
       if (alg.additionalData !== undefined) {
@@ -350,7 +349,7 @@ export class SubtleCrypto {
       if (!uOk) throw domError(uErr, 'OperationError');
       const [fOk, fErr, pt2] = hostCipherFinal(id);
       if (!fOk) throw domError(fErr, 'OperationError');
-      return bytesToArrayBuffer([...pt1, ...pt2]);
+      return concatToArrayBuffer(pt1, pt2);
     }
     if (upper === 'AES-CTR') {
       const counter = toBytes(alg.counter);

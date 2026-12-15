@@ -415,34 +415,25 @@ function validateOptions(
   return { level, maxOutputLength, info };
 }
 
-function toBytes(input: unknown, name = 'buffer'): number[] {
-  let u8: Uint8Array;
+function toBytes(input: unknown, name = 'buffer'): Uint8Array {
   if (typeof input === 'string') {
-    u8 = Buffer.from(input);
-  } else if (isArrayBufferView(input)) {
-    u8 = new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
-  } else if (isAnyArrayBuffer(input)) {
-    u8 = new Uint8Array(input);
-  } else {
-    throw new ERR_INVALID_ARG_TYPE(
-      name,
-      ['string', 'Buffer', 'TypedArray', 'DataView', 'ArrayBuffer'],
-      input,
-    );
+    return Buffer.from(input);
   }
-  const out: number[] = [];
-  for (let i = 0; i < u8.length; i++) {
-    ArrayPrototypePush(out, u8[i]);
+  if (isArrayBufferView(input)) {
+    return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
   }
-  return out;
+  if (isAnyArrayBuffer(input)) {
+    return new Uint8Array(input);
+  }
+  throw new ERR_INVALID_ARG_TYPE(
+    name,
+    ['string', 'Buffer', 'TypedArray', 'DataView', 'ArrayBuffer'],
+    input,
+  );
 }
 
-function fromBytes(bytes: number[]): Buffer {
-  const u8 = new Uint8Array(bytes.length);
-  for (let i = 0; i < bytes.length; i++) {
-    u8[i] = bytes[i];
-  }
-  return Buffer.from(u8.buffer, u8.byteOffset, u8.byteLength);
+function fromBytes(bytes: Uint8Array): Buffer {
+  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 }
 
 export class ZlibBase extends Transform {

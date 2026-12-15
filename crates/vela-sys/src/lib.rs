@@ -6,6 +6,7 @@
 //! Errors are `std::io::Error`s carrying the system's errno, as libuv's `UV__ERR(errno)`.
 
 pub mod fs;
+pub mod reactor;
 pub mod watch;
 
 use std::ffi::{CStr, c_char};

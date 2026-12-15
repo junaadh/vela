@@ -91,20 +91,14 @@ function toBuffer(data: unknown, name: string, inputEncoding?: string): Buffer {
   );
 }
 
-function bufToBytes(buf: Buffer | Uint8Array): number[] {
-  const out: number[] = [];
-  for (let i = 0; i < buf.length; i++) {
-    ArrayPrototypePush(out, buf[i]);
-  }
-  return out;
+const EMPTY_U8 = new Uint8Array(0);
+
+function bufToBytes(buf: Buffer | Uint8Array): Uint8Array {
+  return buf;
 }
 
-function bytesToBuffer(bytes: number[]): Buffer {
-  const u8 = new Uint8Array(bytes.length);
-  for (let i = 0; i < bytes.length; i++) {
-    u8[i] = bytes[i];
-  }
-  return Buffer.from(u8.buffer, u8.byteOffset, u8.byteLength);
+function bytesToBuffer(bytes: Uint8Array): Buffer {
+  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 }
 
 function encodeDigest(buf: Buffer, outputEncoding?: string): Buffer | string {
@@ -149,7 +143,7 @@ export const Hash: HashConstructor = function (
     throw new ERR_INVALID_ARG_TYPE('algorithm', 'string', algorithm);
   }
   Transform.call(this, options);
-  const [ok, errMsg] = hostHash(algorithm, [], options?.outputLength ?? -1);
+  const [ok, errMsg] = hostHash(algorithm, EMPTY_U8, options?.outputLength ?? -1);
   if (!ok) {
     throw makeCryptoError(Error, 'ERR_CRYPTO_HASH_UNKNOWN', errMsg);
   }
@@ -266,7 +260,7 @@ export const Hmac: HmacConstructor = function (
   }
   Transform.call(this, options);
   const keyBuf = toBuffer(key, 'key');
-  const [ok, errMsg] = hostHmac(algorithm, [], []);
+  const [ok, errMsg] = hostHmac(algorithm, EMPTY_U8, EMPTY_U8);
   if (!ok) {
     throw makeCryptoError(Error, 'ERR_CRYPTO_INVALID_DIGEST', errMsg);
   }
@@ -941,7 +935,7 @@ function validatePbkdf2Args(
   iterations: number,
   keylen: number,
   digest: string,
-): [number[], number[], number, number, string] {
+): [Uint8Array, Uint8Array, number, number, string] {
   const pwBytes = bufToBytes(toBuffer(password, 'password'));
   const saltBytes = bufToBytes(toBuffer(salt, 'salt'));
   validateInt32(iterations, 'iterations', 1);
@@ -1003,7 +997,7 @@ function validateHkdfArgs(
   salt: BinaryLike,
   info: BinaryLike,
   keylen: number,
-): [string, number[], number[], number[], number] {
+): [string, Uint8Array, Uint8Array, Uint8Array, number] {
   if (typeof digest !== 'string') {
     throw new ERR_INVALID_ARG_TYPE('digest', 'string', digest);
   }
@@ -1031,11 +1025,7 @@ export function hkdfSync(
   if (!ok) {
     throw makeCryptoError(RangeError, 'ERR_CRYPTO_INVALID_KEYLEN', errMsg);
   }
-  const u8 = new Uint8Array(out.length);
-  for (let i = 0; i < out.length; i++) {
-    u8[i] = out[i];
-  }
-  return u8.buffer;
+  return out.buffer as ArrayBuffer;
 }
 
 export function hkdf(
@@ -1056,11 +1046,7 @@ export function hkdf(
         if (!ok) {
           callback(makeCryptoError(RangeError, 'ERR_CRYPTO_INVALID_KEYLEN', errMsg));
         } else {
-          const u8 = new Uint8Array(out.length);
-          for (let i = 0; i < out.length; i++) {
-            u8[i] = out[i];
-          }
-          callback(null, u8.buffer);
+          callback(null, out.buffer as ArrayBuffer);
         }
       });
     },

@@ -6,34 +6,35 @@ Node 26.12.1's test/parallel and test/sequential, run by
 | | tests |
 |---|---|
 | total | 5179 |
-| pass | 1693 |
-| skip | 375 |
-| fail | 3111 |
+| pass | 1753 |
+| skip | 376 |
+| fail | 3050 |
 
 ## Commonest failures
 
 | tests | reason | e.g. |
 |---|---|---|
-| 300 | error[AssertionError]: Expected values to be strictly equal: | test-async-hooks-promise-enable-disable.js |
-| 223 | timed out | test-abortsignal-cloneable.js |
+| 295 | error[AssertionError]: Expected values to be strictly equal: | test-async-hooks-promise-enable-disable.js |
+| 215 | timed out | test-abortsignal-cloneable.js |
 | 159 | error[AssertionError]: Expected values to be strictly deep-equal: | test-async-hooks-correctly-switch-promise-hook.js |
-| 155 | error[TypeError]: cannot read properties of undefined (reading '') | test-async-hooks-promise.js |
 | 147 | needs node flags: --experimental-quic --no-warnings | test-quic-address-validation.mjs |
-| 131 | error[TypeError]: an object has no method '' | test-async-local-storage-run-scope.js |
+| 140 | error[TypeError]: an object has no method '' | test-async-local-storage-run-scope.js |
 | 121 | needs node flags: --experimental-vfs | test-vfs-access-modes.js |
 | 118 | needs node flags: --experimental-quic --experimental-stream-iter --no-warnings | test-quic-callback-error-onstream-async.mjs |
-| 103 | exit code 1 | test-async-hooks-disable-during-promise.js |
+| 100 | exit code 1 | test-async-hooks-disable-during-promise.js |
+| 88 | error[TypeError]: cannot read properties of undefined (reading '') | test-async-hooks-promise.js |
 | 76 | error[AssertionError]: Missing expected exception. | test-async-local-storage-bind.js |
-| 64 | error[TypeError]: undefined is not a function | test-blob-file-backed.js |
-| 58 | error[Error]: Cannot find module '' | test-async-hooks-enabledhooksexits.js |
+| 67 | error[TypeError]: undefined is not a function | test-blob-file-backed.js |
 | 58 | needs node flags: --expose-gc | test-abort-controller-any-timeout.js |
 | 57 | needs node flags: --no-warnings | test-accessor-properties.js |
+| 52 | error[Error]: Cannot find module '' | test-async-hooks-enabledhooksexits.js |
 | 52 | needs node flags: --experimental-dtls --no-warnings | test-dtls-accessors.mjs |
 | 51 | needs node flags: --experimental-stream-iter | test-fs-promises-file-handle-pull.js |
+| 48 | error[AssertionError]: The expression evaluated to a falsy value: | test-bad-unicode.js |
 | 46 | error[AssertionError]: Missing expected exception (TypeError). | test-child-process-fork-stdio-string-variant.js |
-| 45 | error[AssertionError]: The expression evaluated to a falsy value: | test-bad-unicode.js |
-| 45 | error[TypeError]: cannot read properties of undefined or null | test-child-process-ipc.js |
+| 40 | error[AssertionError]: function should not have been called at /Users/moosa.junad/Developer/rust/vela/target/node-suite/test/parallel/test-h | test-http-client-abort-completed-keepalive.js |
 | 37 | error: No such file or directory (os error N) | test-benchmark-compare.js |
+| 36 | error: a getter or setter cannot run here | test-fs-promises-file-handle-read-worker.js |
 | 34 | error[Error]: vela: node:repl is not ported yet (start) | test-repl-autolibs.js |
 | 25 | error[Error]: listen EINVAL ../../../../../../../private/var/folders/nl/ptcjNynnNcNqjNx_qxzghpfvNkN/T/vela-node-suite-N/N-test_parallel_test | test-child-process-server-close.js |
 | 24 | error[Error]: '' cannot be required: it is not a JavaScript module | test-repl-async-iife.js |
@@ -41,52 +42,51 @@ Node 26.12.1's test/parallel and test/sequential, run by
 | 23 | AssertionError [ERR_ASSERTION]: Expected values to be strictly equal: | test-child-process-windows-hide.js |
 | 22 | needs node flags: --experimental-bench --no-warnings | test-bench-auto-run.js |
 | 22 | needs node flags: --experimental-vm-modules | test-util-inspect-namespace.js |
-| 20 | error[ReferenceError]: SharedArrayBuffer is not defined | test-async-hooks-worker-asyncfn-terminate-4.js |
+| 21 | error[ReferenceError]: SharedArrayBuffer is not defined | test-async-hooks-worker-asyncfn-terminate-4.js |
+| 18 | error[TypeError]: a class has no method '' | test-crypto-dep0204.js |
 | 17 | needs node flags: --permission --allow-fs-read=* | test-permission-child-process-cli.js |
 | 16 | error[Error]: - stderr did not match expectation, checker throws: | test-compile-cache-api-env.js |
-| 14 | error[AssertionError]: function should not have been called at host:node:events.ts:N | test-dgram-ipv6only.js |
-| 14 | error[TypeError]: a class has no method '' | test-module-globalpaths-nodepath.js |
 | 13 | TypeError: cannot read properties of undefined (reading '') | test-zlib-zip-coverage.js |
 | 12 | needs node flags: --no-warnings --allow-natives-syntax | test-buffer-isutf8-isascii-fast.js |
-| 11 | AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal: | test-assert-first-line.js |
+| 11 | AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal: | test-assert.js |
 | 11 | error[Error]: underlying socket is not connected | test-double-tls-client.js |
 | 10 | error[AssertionError]: Missing expected exception (Error). | test-child-process-fork-stdio.js |
 | 10 | error[AssertionError]: Test should have aborted but instead exited with exit code N and signal null | test-domain-no-error-handler-abort-on-uncaught-0.js |
 | 10 | error[TypeError]: cannot read properties of null (reading '') | test-child-process-cwd.js |
 | 10 | needs node flags: --permission --allow-fs-read=* --allow-child-process | test-permission-drop-diagnostics-channel.js |
 | 9 | error[AssertionError]: Missing expected exception (RangeError). | test-async-hooks-asyncresource-constructor.js |
-| 9 | error[Error]: No such binding: httpN | test-http2-binding.js |
 | 9 | needs node flags: --inspect=0 --experimental-network-inspection | test-inspector-network-arbitrary-data.js |
 | 8 | needs node flags: --pending-deprecation | test-crypto-gcm-explicit-short-tag.js |
 | 7 | Error: vela: node:repl is not ported yet (start) | test-repl-completion-on-getters-disabled.js |
-| 7 | error[Error]: ENOENT: no such file or directory, open '' | test-cli-node-cli-manpage-env-vars.mjs |
+| 7 | error: heap limit exceeded | test-crypto-certificate.js |
 | 7 | error[Error]: No such binding: crypto | test-crypto-fips.js |
-| 7 | error[Error]: write EPIPE | test-http-client-spurious-aborted.js |
 | 7 | error[TypeError]: Class extends value undefined is not a constructor or null | test-common-wpt-allowed-rejections.js |
 | 7 | needs node flags: --experimental-web-worker | test-webworker-blob-module-url.js |
-| 6 | error: heap limit exceeded | test-crypto-certificate.js |
+| 6 | error[AssertionError]: Expected "" to be reference-equal to "": | test-dns-promises-exists.js |
+| 6 | error[Error]: ENOENT: no such file or directory, open '' | test-cli-node-cli-manpage-env-vars.mjs |
 | 6 | error[Error]: No such binding: fs | test-fs-promises-readfile-buffer-option.js |
 | 6 | needs node flags: --experimental-shadow-realm | test-shadow-realm-allowed-builtin-modules.js |
 | 5 | AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value: | test-runner-coverage.js |
 | 5 | error: the module '' has no export named '' | test-find-package-json.js |
 | 5 | error[AssertionError]: The input did not match the regular expression /The "" argument must be of type function/. Input: | test-promise-hook-create-hook.js |
 | 5 | error[Error]: EADDRINUSE: address already in use, bind | test-child-process-dgram-reuseport.js |
-| 5 | error[Error]: foobar | test-domain-ee-implicit.js |
 | 5 | error[Error]: kaboom | test-http-outgoing-message-capture-rejection.js |
+| 5 | error[TypeError]: The "" argument must be of type function. Received undefined | test-crypto-kem-shared-key.js |
+| 5 | error[TypeError]: The property '' is invalid. Received '' | test-crypto-jwk-raw-validation.js |
 | 5 | error[TypeError]: cannot set properties of undefined (setting '') | test-child-process-pipe-dataflow.js |
 
 ## By module
 
 | module | pass | of |
 |---|---|---|
-| http | 164 | 429 |
-| fs | 309 | 389 |
-| http2 | 71 | 290 |
+| http | 168 | 429 |
+| fs | 311 | 389 |
+| http2 | 74 | 290 |
 | quic | 0 | 268 |
-| tls | 54 | 240 |
-| stream | 160 | 232 |
-| net | 84 | 174 |
-| crypto | 17 | 169 |
+| tls | 55 | 240 |
+| stream | 163 | 232 |
+| net | 89 | 174 |
+| crypto | 19 | 169 |
 | worker | 35 | 152 |
 | vfs | 0 | 123 |
 | child | 54 | 121 |
@@ -96,21 +96,21 @@ Node 26.12.1's test/parallel and test/sequential, run by
 | zlib | 32 | 90 |
 | cluster | 32 | 88 |
 | runner | 24 | 85 |
-| webcrypto | 1 | 85 |
+| webcrypto | 4 | 85 |
 | debugger | 0 | 83 |
-| dgram | 47 | 83 |
+| dgram | 48 | 83 |
 | permission | 2 | 80 |
 | inspector | 1 | 79 |
-| buffer | 48 | 75 |
+| buffer | 54 | 75 |
 | diagnostics | 37 | 72 |
 | whatwg | 37 | 72 |
 | https | 27 | 70 |
-| timers | 43 | 61 |
+| timers | 45 | 61 |
 | async | 17 | 56 |
 | dtls | 0 | 53 |
-| domain | 13 | 50 |
+| domain | 28 | 50 |
 | module | 8 | 38 |
-| util | 14 | 37 |
+| util | 16 | 37 |
 | perf | 7 | 34 |
 | dns | 5 | 32 |
 | eslint | 0 | 31 |
@@ -118,38 +118,38 @@ Node 26.12.1's test/parallel and test/sequential, run by
 | snapshot | 0 | 29 |
 | stream2 | 27 | 29 |
 | bench | 0 | 28 |
-| event | 24 | 28 |
-| require | 7 | 25 |
+| event | 25 | 28 |
+| require | 6 | 25 |
 | v8 | 3 | 24 |
 | cli | 2 | 23 |
 | compile | 0 | 23 |
 | sqlite | 0 | 23 |
 | console | 21 | 22 |
-| readline | 12 | 22 |
+| readline | 11 | 22 |
 | promise | 2 | 20 |
 | trace | 0 | 18 |
 | fastutf8stream | 0 | 17 |
 | path | 16 | 17 |
 | performance | 6 | 15 |
-| url | 14 | 15 |
-| assert | 7 | 14 |
+| url | 15 | 15 |
+| assert | 10 | 14 |
 | webstreams | 2 | 14 |
-| common | 3 | 13 |
+| common | 4 | 13 |
 | heap | 0 | 12 |
 | watch | 0 | 12 |
 | cpu | 0 | 11 |
 | pipe | 3 | 11 |
 | stdin | 6 | 11 |
-| next | 9 | 10 |
+| next | 8 | 10 |
 | shadow | 0 | 10 |
-| errors | 1 | 9 |
-| events | 5 | 9 |
+| errors | 2 | 9 |
+| events | 6 | 9 |
 | global | 5 | 9 |
 | file | 7 | 8 |
-| os | 5 | 8 |
+| os | 6 | 8 |
 | stdout | 5 | 7 |
 | webworker | 0 | 7 |
-| error | 0 | 6 |
+| error | 1 | 6 |
 | gc | 0 | 6 |
 | node | 0 | 6 |
 | eventtarget | 3 | 5 |
@@ -173,7 +173,7 @@ Node 26.12.1's test/parallel and test/sequential, run by
 | stream3 | 4 | 4 |
 | string | 4 | 4 |
 | uv | 0 | 4 |
-| wrap | 0 | 4 |
+| wrap | 4 | 4 |
 | benchmark | 0 | 3 |
 | blocklist | 0 | 3 |
 | debug | 0 | 3 |
@@ -278,7 +278,7 @@ Node 26.12.1's test/parallel and test/sequential, run by
 | init | 0 | 1 |
 | instanceof | 1 | 1 |
 | is | 0 | 1 |
-| js | 0 | 1 |
+| js | 1 | 1 |
 | kill | 1 | 1 |
 | macos | 1 | 1 |
 | mark | 1 | 1 |
@@ -310,7 +310,7 @@ Node 26.12.1's test/parallel and test/sequential, run by
 | stack | 1 | 1 |
 | strace | 0 | 1 |
 | streams | 1 | 1 |
-| stringbytes | 1 | 1 |
+| stringbytes | 0 | 1 |
 | sys | 1 | 1 |
 | testpy | 0 | 1 |
 | tojson | 1 | 1 |

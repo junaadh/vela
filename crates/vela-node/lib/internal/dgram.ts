@@ -219,7 +219,7 @@ class Socket extends EventEmitter {
             if (ra === '' && rp === 0 && bytes.length === 0) {
               return;
             }
-            const buf = Buffer.from(bytes);
+            const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
             const rinfo: RemoteInfo = {
               address: ra,
               family: rf === 'IPv6' ? 'IPv6' : 'IPv4',
@@ -563,10 +563,9 @@ class Socket extends EventEmitter {
       });
     }
 
-    const data = ArrayFrom(buf);
     const sendHost = this.#connected ? '' : host;
     const sendPort = this.#connected ? 0 : port;
-    hostSend(this.#handleId, data, sendHost, sendPort).then(
+    hostSend(this.#handleId, buf, sendHost, sendPort).then(
       ([errno, sent]) => {
         try {
           if (errno !== 0) {

@@ -169,9 +169,7 @@ class TCP {
 
   writeBuffer(_req: WriteWrap, data: Uint8Array): number {
     if (this.#role !== 'socket' || this.#id === 0) return UV_EINVAL;
-    const bytes: number[] = [];
-    for (let i = 0; i < data.length; i++) bytes[i] = data[i];
-    const errno = writeSocketSync(this.#id, bytes);
+    const errno = writeSocketSync(this.#id, data);
     if (errno !== 0) return errno;
     this.writeQueueSize = 0;
     return 0;
@@ -310,12 +308,9 @@ class TCP {
           this.onread?.(null);
           return;
         }
-        const buf = new ArrayBuffer(bytes.length);
-        const view = new Uint8Array(buf);
-        for (let i = 0; i < bytes.length; i++) view[i] = bytes[i];
-        streamBaseState[kReadBytesOrError] = bytes.length;
-        streamBaseState[kArrayBufferOffset] = 0;
-        this.onread?.(buf);
+        streamBaseState[kReadBytesOrError] = bytes.byteLength;
+        streamBaseState[kArrayBufferOffset] = bytes.byteOffset;
+        this.onread?.(bytes.buffer as ArrayBuffer);
         if (this.#reading && this.#id === id) this.#pumpRead();
       },
       () => {

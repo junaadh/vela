@@ -9,8 +9,8 @@ use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use vela_host::{Registry, Resolver};
-use vela_vm::Cx;
+use vela_host::{Registry, Resolver, Typed};
+use vela_vm::{Cx, Throw, TypedArray};
 
 struct ChildHandle {
     pid: u32,
@@ -92,7 +92,7 @@ fn send_signal(pid: u32, sig: i32) -> i32 {
 }
 
 /// Result of `spawnSync`: `(pid, status_or_neg1, signal_or_0, stdout, stderr, uv_errno_or_0)`.
-type SpawnSyncResult = (f64, f64, f64, Vec<u8>, Vec<u8>, f64);
+type SpawnSyncResult = (f64, f64, f64, Typed<u8>, Typed<u8>, f64);
 
 fn run_spawn_sync(
     file: String,
@@ -112,7 +112,7 @@ fn run_spawn_sync(
         Ok(c) => c,
         Err(err) => {
             let errno = uv_error(err.raw_os_error().unwrap_or(EINVAL)).0;
-            return (0.0, -1.0, 0.0, Vec::new(), Vec::new(), f64::from(errno));
+            return (0.0, -1.0, 0.0, Typed(Vec::new()), Typed(Vec::new()), f64::from(errno));
         }
     };
     let pid = child.id();
@@ -191,7 +191,7 @@ fn run_spawn_sync(
         0.0
     };
 
-    (f64::from(pid), code, sig, stdout, stderr, errno)
+    (f64::from(pid), code, sig, Typed(stdout), Typed(stderr), errno)
 }
 
 pub(crate) fn install(registry: &mut Registry) {
@@ -199,16 +199,17 @@ pub(crate) fn install(registry: &mut Registry) {
         .module("vela:node/child_process")
         .function(
             "spawnSync",
-            |_: &mut Cx,
+            |cx: &mut Cx,
              file: String,
              args: Vec<String>,
              cwd: String,
              env_pairs: Vec<String>,
              stdio_modes: Vec<String>,
-             input: Vec<u8>,
+             input: TypedArray<u8>,
              flags: Vec<f64>|
-             -> SpawnSyncResult {
-                run_spawn_sync(file, args, cwd, env_pairs, stdio_modes, input, flags)
+             -> Result<SpawnSyncResult, Throw> {
+                let input_bytes = cx.slice(input)?.to_vec();
+                Ok(run_spawn_sync(file, args, cwd, env_pairs, stdio_modes, input_bytes, flags))
             },
         )
         .and_then(|module| {
@@ -254,8 +255,9 @@ pub(crate) fn install(registry: &mut Registry) {
         .and_then(|module| {
             module.async_function(
                 "writeStdin",
-                |id: f64, data: Vec<u8>, resolver: Resolver<f64>| {
+                |id: f64, data: Typed<u8>, resolver: Resolver<f64>| {
                     let key = id as u32;
+                    let data = data.0;
                     let stdin = children().lock().ok().and_then(|mut m| {
                         let h = m.get_mut(&key)?;
                         let s = h.stdin.take()?;
@@ -306,7 +308,7 @@ pub(crate) fn install(registry: &mut Registry) {
         .and_then(|module| {
             module.async_function(
                 "readStdout",
-                |id: f64, resolver: Resolver<(f64, Vec<u8>)>| {
+                |id: f64, resolver: Resolver<(f64, Typed<u8>)>| {
                     let key = id as u32;
                     let stdout = children().lock().ok().and_then(|mut m| {
                         let h = m.get_mut(&key)?;
@@ -316,18 +318,18 @@ pub(crate) fn install(registry: &mut Registry) {
                     });
                     resolver.spawn_blocking(move || {
                         let Some(mut stdout) = stdout else {
-                            return Ok::<_, String>((0.0, Vec::new()));
+                            return Ok::<_, String>((0.0, Typed(Vec::new())));
                         };
                         let mut buf = vec![0u8; 64 * 1024];
                         let out = match stdout.read(&mut buf) {
-                            Ok(0) => (None, (0.0, Vec::new())),
+                            Ok(0) => (None, (0.0, Typed(Vec::new()))),
                             Ok(n) => {
                                 buf.truncate(n);
-                                (Some(stdout), (0.0, buf))
+                                (Some(stdout), (0.0, Typed(buf)))
                             }
                             Err(err) => {
                                 let errno = uv_error(err.raw_os_error().unwrap_or(EINVAL)).0;
-                                (None, (f64::from(errno), Vec::new()))
+                                (None, (f64::from(errno), Typed(Vec::new())))
                             }
                         };
                         if let Ok(mut map) = children().lock()
@@ -347,7 +349,7 @@ pub(crate) fn install(registry: &mut Registry) {
         .and_then(|module| {
             module.async_function(
                 "readStderr",
-                |id: f64, resolver: Resolver<(f64, Vec<u8>)>| {
+                |id: f64, resolver: Resolver<(f64, Typed<u8>)>| {
                     let key = id as u32;
                     let stderr = children().lock().ok().and_then(|mut m| {
                         let h = m.get_mut(&key)?;
@@ -357,18 +359,18 @@ pub(crate) fn install(registry: &mut Registry) {
                     });
                     resolver.spawn_blocking(move || {
                         let Some(mut stderr) = stderr else {
-                            return Ok::<_, String>((0.0, Vec::new()));
+                            return Ok::<_, String>((0.0, Typed(Vec::new())));
                         };
                         let mut buf = vec![0u8; 64 * 1024];
                         let out = match stderr.read(&mut buf) {
-                            Ok(0) => (None, (0.0, Vec::new())),
+                            Ok(0) => (None, (0.0, Typed(Vec::new()))),
                             Ok(n) => {
                                 buf.truncate(n);
-                                (Some(stderr), (0.0, buf))
+                                (Some(stderr), (0.0, Typed(buf)))
                             }
                             Err(err) => {
                                 let errno = uv_error(err.raw_os_error().unwrap_or(EINVAL)).0;
-                                (None, (f64::from(errno), Vec::new()))
+                                (None, (f64::from(errno), Typed(Vec::new())))
                             }
                         };
                         if let Ok(mut map) = children().lock()

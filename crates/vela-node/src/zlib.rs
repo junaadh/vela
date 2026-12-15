@@ -9,8 +9,8 @@ use flate2::{Compression, Crc};
 use ruzstd::decoding::StreamingDecoder as ZstdDecoder;
 use ruzstd::encoding::{CompressionLevel as ZstdLevel, compress_to_vec as zstd_compress_to_vec};
 use std::io::{Read, Write};
-use vela_host::{Registry, Resolver};
-use vela_vm::Cx;
+use vela_host::{Registry, Resolver, Typed};
+use vela_vm::{Cx, Throw, TypedArray};
 
 const MODE_DEFLATE: i32 = 1;
 const MODE_INFLATE: i32 = 2;
@@ -110,7 +110,7 @@ fn decompress_zstd_all(mut input: &[u8], limit: usize) -> Result<Vec<u8>, Bounde
     Ok(out)
 }
 
-fn run_zlib(mode: i32, input: &[u8], level: f64, max_output: f64) -> (f64, String, Vec<f64>) {
+fn run_zlib(mode: i32, input: &[u8], level: f64, max_output: f64) -> (f64, String, Typed<u8>) {
     let limit = effective_limit(max_output);
     let result: Result<Vec<u8>, BoundedError> = match mode {
         MODE_DEFLATE => {
@@ -160,24 +160,24 @@ fn run_zlib(mode: i32, input: &[u8], level: f64, max_output: f64) -> (f64, Strin
         }
         MODE_ZSTD_COMPRESS => Ok(zstd_compress_to_vec(input, to_zstd_level(level))),
         MODE_ZSTD_DECOMPRESS => decompress_zstd_all(input, limit),
-        _ => return (Z_DATA_ERROR, "invalid zlib mode".into(), Vec::new()),
+        _ => return (Z_DATA_ERROR, "invalid zlib mode".into(), Typed(Vec::new())),
     };
 
     match result {
         Ok(bytes) => {
             if bytes.len() > limit {
-                return (Z_BUF_TOO_LARGE, "output exceeds maxOutputLength".into(), Vec::new());
+                return (Z_BUF_TOO_LARGE, "output exceeds maxOutputLength".into(), Typed(Vec::new()));
             }
-            (0.0, String::new(), bytes.into_iter().map(f64::from).collect())
+            (0.0, String::new(), Typed(bytes))
         }
-        Err(BoundedError::TooLarge) => (Z_BUF_TOO_LARGE, "output exceeds maxOutputLength".into(), Vec::new()),
+        Err(BoundedError::TooLarge) => (Z_BUF_TOO_LARGE, "output exceeds maxOutputLength".into(), Typed(Vec::new())),
         Err(BoundedError::Io(err)) => {
             let code = if err.kind() == std::io::ErrorKind::UnexpectedEof {
                 Z_BUF_ERROR
             } else {
                 Z_DATA_ERROR
             };
-            (code, err.to_string(), Vec::new())
+            (code, err.to_string(), Typed(Vec::new()))
         }
     }
 }
@@ -187,39 +187,39 @@ pub(crate) fn install(registry: &mut Registry) {
         .module("vela:node/zlib")
         .function(
             "process",
-            |_: &mut Cx, mode: f64, data: Vec<f64>, level: f64, max_output: f64| -> (f64, String, Vec<f64>) {
-                let bytes: Vec<u8> = data.into_iter().map(|b| (b as u32 & 0xff) as u8).collect();
-                run_zlib(mode as i32, &bytes, level, max_output)
+            |cx: &mut Cx, mode: f64, data: TypedArray<u8>, level: f64, max_output: f64| -> Result<(f64, String, Typed<u8>), Throw> {
+                let bytes = cx.slice(data)?;
+                Ok(run_zlib(mode as i32, bytes, level, max_output))
             },
         )
         .and_then(|module| {
             module.async_function(
                 "processAsync",
-                |mode: f64, data: Vec<f64>, level: f64, max_output: f64, resolver: Resolver<(f64, String, Vec<f64>)>| {
-                    let bytes: Vec<u8> = data.into_iter().map(|b| (b as u32 & 0xff) as u8).collect();
+                |mode: f64, data: Typed<u8>, level: f64, max_output: f64, resolver: Resolver<(f64, String, Typed<u8>)>| {
+                    let bytes = data.0;
                     let m = mode as i32;
                     resolver.spawn_blocking(move || Ok::<_, String>(run_zlib(m, &bytes, level, max_output)))
                 },
             )
         })
         .and_then(|module| {
-            module.function("crc32", |_: &mut Cx, data: Vec<f64>, initial: f64| -> f64 {
-                let bytes: Vec<u8> = data.into_iter().map(|b| (b as u32 & 0xff) as u8).collect();
+            module.function("crc32", |cx: &mut Cx, data: TypedArray<u8>, initial: f64| -> Result<f64, Throw> {
+                let bytes = cx.slice(data)?;
                 let mut crc = Crc::new();
                 if initial != 0.0 {
                     // flate2::Crc doesn't expose with_initial directly; combine via update on empty or use standard table.
                     let mut state = (initial as u32) ^ 0xffff_ffff;
-                    for &b in &bytes {
+                    for &b in bytes {
                         state ^= u32::from(b);
                         for _ in 0..8 {
                             let mask = (state & 1).wrapping_neg();
                             state = (state >> 1) ^ (0xedb8_8320 & mask);
                         }
                     }
-                    return f64::from(state ^ 0xffff_ffff);
+                    return Ok(f64::from(state ^ 0xffff_ffff));
                 }
-                crc.update(&bytes);
-                f64::from(crc.sum())
+                crc.update(bytes);
+                Ok(f64::from(crc.sum()))
             })
         })
         .expect("vela:node/zlib installs");

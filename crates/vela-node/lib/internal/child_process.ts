@@ -213,18 +213,16 @@ function validateMaxBuffer(maxBuffer: unknown): number {
   return num;
 }
 
-function toInputBytes(input: unknown): { bytes: number[]; hasInput: boolean } {
+function toInputBytes(input: unknown): { bytes: Uint8Array; hasInput: boolean } {
   if (input === undefined || input === null) {
-    return { bytes: [], hasInput: false };
+    return { bytes: new Uint8Array(0), hasInput: false };
   }
   if (typeof input === 'string') {
-    const buf = Buffer.from(input, 'utf8');
-    return { bytes: ArrayFrom(buf), hasInput: true };
+    return { bytes: Buffer.from(input, 'utf8'), hasInput: true };
   }
   if (isArrayBufferView(input)) {
     const view = input as ArrayBufferView;
-    const buf = Buffer.from(view.buffer, view.byteOffset, view.byteLength);
-    return { bytes: ArrayFrom(buf), hasInput: true };
+    return { bytes: new Uint8Array(view.buffer, view.byteOffset, view.byteLength), hasInput: true };
   }
   throw new ERR_INVALID_ARG_TYPE('options.input', ['string', 'Buffer', 'TypedArray', 'DataView'], input);
 }
@@ -400,7 +398,7 @@ class ChildProcess extends EventEmitter {
           const buf = Buffer.isBuffer(chunk)
             ? chunk
             : Buffer.from(String(chunk), encoding);
-          writeStdin(handleId, ArrayFrom(buf)).then(
+          writeStdin(handleId, buf).then(
             (writeErrno) => {
               if (writeErrno !== 0) {
                 callback(makeSpawnError(writeErrno, 'write'));
@@ -441,7 +439,7 @@ class ChildProcess extends EventEmitter {
                   stdoutStream.push(null);
                   return;
                 }
-                if (stdoutStream.push(Buffer.from(bytes))) {
+                if (stdoutStream.push(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength))) {
                   reading = true;
                   pump();
                 }
@@ -483,7 +481,7 @@ class ChildProcess extends EventEmitter {
                   stderrStream.push(null);
                   return;
                 }
-                if (stderrStream.push(Buffer.from(bytes))) {
+                if (stderrStream.push(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength))) {
                   reading = true;
                   pump();
                 }
@@ -662,14 +660,14 @@ function spawnSync(
   let error: Error | undefined;
 
   if (stdoutMode === 'pipe') {
-    const buf = Buffer.from(stdoutBytes);
+    const buf = Buffer.from(stdoutBytes.buffer, stdoutBytes.byteOffset, stdoutBytes.byteLength);
     if (buf.length > maxBuffer) {
       error = new ERR_CHILD_PROCESS_STDIO_MAXBUFFER('stdout');
     }
     stdoutVal = hasEncoding ? buf.toString(encoding) : buf;
   }
   if (stderrMode === 'pipe') {
-    const buf = Buffer.from(stderrBytes);
+    const buf = Buffer.from(stderrBytes.buffer, stderrBytes.byteOffset, stderrBytes.byteLength);
     if (buf.length > maxBuffer && !error) {
       error = new ERR_CHILD_PROCESS_STDIO_MAXBUFFER('stderr');
     }

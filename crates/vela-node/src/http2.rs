@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use hpack::{Decoder, Encoder};
-use vela_host::Registry;
-use vela_vm::Cx;
+use vela_host::{Registry, Typed};
+use vela_vm::{Cx, Throw, TypedArray};
 
 const PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
 const DEFAULT_WINDOW: i32 = 65_535;
@@ -568,10 +568,6 @@ fn with_conn(id: f64, f: impl FnOnce(&mut Conn) -> Outcome) -> String {
     f(conn).to_json()
 }
 
-fn to_u8(data: Vec<f64>) -> Vec<u8> {
-    data.into_iter().map(|b| (b as u32 & 0xff) as u8).collect()
-}
-
 pub(crate) fn install(registry: &mut Registry) {
     static NEXT: AtomicU32 = AtomicU32::new(1);
     registry
@@ -582,18 +578,18 @@ pub(crate) fn install(registry: &mut Registry) {
             f64::from(id)
         })
         .and_then(|m| {
-            m.function("http2Preface", |_: &mut Cx, id: f64| -> Vec<f64> {
+            m.function("http2Preface", |_: &mut Cx, id: f64| -> Typed<u8> {
                 let mut map = lock();
                 let Some(conn) = map.get_mut(&(id as u32)) else {
-                    return Vec::new();
+                    return Typed(Vec::new());
                 };
-                conn.preface().into_iter().map(f64::from).collect()
+                Typed(conn.preface())
             })
         })
         .and_then(|m| {
-            m.function("http2Feed", |_: &mut Cx, id: f64, data: Vec<f64>| -> String {
-                let bytes = to_u8(data);
-                with_conn(id, |conn| conn.feed(&bytes))
+            m.function("http2Feed", |cx: &mut Cx, id: f64, data: TypedArray<u8>| -> Result<String, Throw> {
+                let bytes = cx.slice(data)?;
+                Ok(with_conn(id, |conn| conn.feed(bytes)))
             })
         })
         .and_then(|m| {
@@ -607,15 +603,15 @@ pub(crate) fn install(registry: &mut Registry) {
             })
         })
         .and_then(|m| {
-            m.function("http2Data", |_: &mut Cx, id: f64, stream: f64, data: Vec<f64>, end: bool| -> String {
-                let bytes = to_u8(data);
-                with_conn(id, |conn| conn.data(stream as u32, &bytes, end))
+            m.function("http2Data", |cx: &mut Cx, id: f64, stream: f64, data: TypedArray<u8>, end: bool| -> Result<String, Throw> {
+                let bytes = cx.slice(data)?;
+                Ok(with_conn(id, |conn| conn.data(stream as u32, bytes, end)))
             })
         })
         .and_then(|m| {
-            m.function("http2Ping", |_: &mut Cx, id: f64, payload: Vec<f64>| -> String {
-                let bytes = to_u8(payload);
-                with_conn(id, |conn| conn.ping(&bytes))
+            m.function("http2Ping", |cx: &mut Cx, id: f64, payload: TypedArray<u8>| -> Result<String, Throw> {
+                let bytes = cx.slice(payload)?;
+                Ok(with_conn(id, |conn| conn.ping(bytes)))
             })
         })
         .and_then(|m| {

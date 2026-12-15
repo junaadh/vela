@@ -153,7 +153,7 @@ function parseAllPfx(
         item,
       );
     }
-    const [ok, errCode, errMsg, certPem, keyPem, caPem] = hostParsePfx(bufToNums(raw), pass);
+    const [ok, errCode, errMsg, certPem, keyPem, caPem] = hostParsePfx(raw, pass);
     if (!ok) {
       if (errCode === 'ERR_CRYPTO_UNSUPPORTED_OPERATION') {
         const err = new codes.ERR_CRYPTO_UNSUPPORTED_OPERATION();
@@ -472,7 +472,7 @@ class TLSSocket extends NetSocketClass {
   #localCert: Record<string, unknown> | null = null;
   #localCertB64: string | null = null;
   #tlsBytesDispatched = 0;
-  #tlsPendingWrites: Array<{ data: number[]; callback: (err?: Error | null) => void }> = [];
+  #tlsPendingWrites: Array<{ data: Uint8Array; callback: (err?: Error | null) => void }> = [];
   #tlsPendingEnd: ((err?: Error | null) => void) | null = null;
   #keep = new KeepAlive();
   /** Net handle owned by an in-flight `upgradeClient`, before a TLS id exists. */
@@ -873,7 +873,7 @@ class TLSSocket extends NetSocketClass {
     }
   }
 
-  #doTlsWrite(data: number[], callback: (err?: Error | null) => void): void {
+  #doTlsWrite(data: Uint8Array, callback: (err?: Error | null) => void): void {
     const id = this.#tlsId;
     if (id === 0) {
       callback(makeTlsError(-9, 'ERR_SOCKET_CLOSED', 'socket is closed'));
@@ -884,7 +884,7 @@ class TLSSocket extends NetSocketClass {
         if (errno !== 0 || errMsg !== '') {
           callback(makeTlsError(errno, 'EIO', errMsg));
         } else {
-          this.#tlsBytesDispatched += data.length;
+          this.#tlsBytesDispatched += data.byteLength;
           callback(null);
         }
       },
@@ -955,7 +955,7 @@ class TLSSocket extends NetSocketClass {
             }
             return;
           }
-          const chunk = Buffer.from(bytes);
+          const chunk = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
           this.bytesRead += chunk.length;
           const keepGoing = this.push(chunk);
           if (keepGoing && !this.#tlsClosed && !this.#tlsEof) {
@@ -996,19 +996,15 @@ class TLSSocket extends NetSocketClass {
     } else {
       buf = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
     }
-    const bytes: number[] = [];
-    for (let i = 0; i < buf.length; i++) {
-      bytes.push(buf[i]);
-    }
     if (this.#tlsId === 0) {
       if (this.connecting) {
-        this.#tlsPendingWrites.push({ data: bytes, callback });
+        this.#tlsPendingWrites.push({ data: buf, callback });
         return;
       }
       callback(makeTlsError(-9, 'ERR_SOCKET_CLOSED', 'socket is closed'));
       return;
     }
-    this.#doTlsWrite(bytes, callback);
+    this.#doTlsWrite(buf, callback);
   }
 
   _final(callback: (err?: Error | null) => void): void {

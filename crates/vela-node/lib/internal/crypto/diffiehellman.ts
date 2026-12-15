@@ -204,7 +204,7 @@ export class DiffieHellman {
 
   generateKeys(encoding?: string): Buffer | string {
     const [, , rnd] = hostRandomBytes(Math.max(16, this.#primeBuf.length));
-    const priv = (bufToBigInt(Buffer.from(rnd)) % (this.#prime - 2n)) + 1n;
+    const priv = (bufToBigInt(Buffer.from(rnd.buffer, rnd.byteOffset, rnd.byteLength)) % (this.#prime - 2n)) + 1n;
     this.#priv = priv;
     this.#pub = modPow(this.#generator, priv, this.#prime);
     return encodeOut(bigIntToBuf(this.#pub, this.#primeBuf.length), encoding);

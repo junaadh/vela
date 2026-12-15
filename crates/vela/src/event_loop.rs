@@ -9,8 +9,8 @@
 
 use crate::{Completion, Cx, Error, FromJs, IntoArgs, IntoJs, Registry, Resolver, Rt, Task, Value};
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 use vela_vm::{Program, RunError};
 
 /// What [Run::poll] leaves to do.
@@ -235,7 +235,9 @@ impl<'rt> Run<'rt> {
                         }
                         return Ok(Poll::Idle);
                     }
-                    self.turn(0)?;
+                    if self.first || self.rt.vm()?.next_timer().is_some_and(|d| d <= Instant::now()) {
+                        self.turn(0)?;
+                    }
                     self.first = false;
                     self.phase = Phase::Poll;
                 }
@@ -359,36 +361,77 @@ fn free_dropped(vm: &mut vela_vm::Vm, program: &Program) {
     }
 }
 
-/// Detached on-demand worker pool for blocking host tasks (`accept`, `read`, `wait`, etc.).
-/// Tasks can safely outlive the `Run` that dispatched them on early exit or REPL reset.
+/// Detached warm worker pool for blocking host tasks (`accept`, `read`, `wait`, etc.).
+/// Workers stay alive briefly between tasks to avoid OS thread spawn/teardown churn,
+/// and tasks can safely outlive the `Run` that dispatched them on early exit or REPL reset.
 #[derive(Default)]
-pub(crate) struct Background(Arc<Mutex<BackgroundQueue>>);
+pub(crate) struct Background(Arc<BackgroundShared>);
+
+#[derive(Default)]
+struct BackgroundShared {
+    queue: Mutex<BackgroundQueue>,
+    wake: Condvar,
+}
 
 #[derive(Default)]
 struct BackgroundQueue {
     pending: VecDeque<Box<dyn FnOnce() + Send>>,
     running: usize,
+    idle: usize,
+    closed: bool,
 }
 
 const MAX_WORKERS: usize = 64;
+const WORKER_IDLE_TIMEOUT: Duration = Duration::from_secs(5);
 
 impl Background {
     pub(crate) fn dispatch(&self, jobs: Vec<Job<'_>>) {
+        let mut queue = self.0.queue.lock().unwrap();
+        let mut to_spawn = 0usize;
         for job in jobs {
-            let mut queue = self.0.lock().unwrap();
             queue.pending.push_back(Box::new(job.resolver.background_task(job.task)));
-            if queue.running == MAX_WORKERS {
-                continue;
-            }
-            queue.running += 1;
+        }
+        let needed = queue.pending.len().saturating_sub(queue.idle);
+        if needed > 0 && queue.running < MAX_WORKERS {
+            to_spawn = needed.min(MAX_WORKERS - queue.running);
+            queue.running += to_spawn;
+        }
+        let wake_count = queue.pending.len().min(queue.idle);
+        drop(queue);
+
+        if wake_count == 1 {
+            self.0.wake.notify_one();
+        } else if wake_count > 1 {
+            self.0.wake.notify_all();
+        }
+
+        for _ in 0..to_spawn {
             let shared = Arc::clone(&self.0);
             std::thread::spawn(move || loop {
-                let mut queue = shared.lock().unwrap();
-                let Some(task) = queue.pending.pop_front() else {
-                    queue.running -= 1;
+                let task = {
+                    let mut queue = shared.queue.lock().unwrap();
+                    loop {
+                        if let Some(task) = queue.pending.pop_front() {
+                            break Some(task);
+                        }
+                        if queue.closed {
+                            queue.running -= 1;
+                            break None;
+                        }
+                        queue.idle += 1;
+                        let (guard, timeout) =
+                            shared.wake.wait_timeout(queue, WORKER_IDLE_TIMEOUT).unwrap();
+                        queue = guard;
+                        queue.idle -= 1;
+                        if queue.pending.is_empty() && (queue.closed || timeout.timed_out()) {
+                            queue.running -= 1;
+                            break None;
+                        }
+                    }
+                };
+                let Some(task) = task else {
                     break;
                 };
-                drop(queue);
                 task();
             });
         }
@@ -398,6 +441,10 @@ impl Background {
 impl Drop for Background {
     fn drop(&mut self) {
         // A finished run or cleared session has no consumer for queued work.
-        self.0.lock().unwrap().pending.clear();
+        let mut queue = self.0.queue.lock().unwrap();
+        queue.closed = true;
+        queue.pending.clear();
+        drop(queue);
+        self.0.wake.notify_all();
     }
 }

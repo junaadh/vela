@@ -578,7 +578,7 @@ class Http2Session extends EventEmitter {
     this.#id = http2Open(server);
     socket.on('data', (chunk: unknown) => {
       const buf = chunkToBuffer(chunk, 'utf8');
-      this.#apply(http2Feed(this.#id, bufToNums(buf)));
+      this.#apply(http2Feed(this.#id, buf));
     });
     socket.on('error', (err: Error) => {
       if (this.#closed) return;
@@ -626,7 +626,8 @@ class Http2Session extends EventEmitter {
   start(): void {
     if (this.#started) return;
     this.#started = true;
-    this.#write(numsToBuffer(http2Preface(this.#id)));
+    const preface = http2Preface(this.#id);
+    this.#write(Buffer.from(preface.buffer, preface.byteOffset, preface.byteLength));
     const queued = this.#queue;
     this.#queue = [];
     for (let i = 0; i < queued.length; i++) this.socket.write(queued[i]);
@@ -780,7 +781,7 @@ class Http2Session extends EventEmitter {
   }
 
   sendData(stream: number, data: Buffer, end: boolean): void {
-    this.#apply(http2Data(this.#id, stream, bufToNums(data), end));
+    this.#apply(http2Data(this.#id, stream, data, end));
   }
 
   ping(
@@ -817,7 +818,7 @@ class Http2Session extends EventEmitter {
     ArrayPrototypePush(queue, { cb, at: Date.now(), resource, payload: body });
     this.#pingWait.set(key, queue);
     this.#pingCount++;
-    this.#apply(http2Ping(this.#id, bufToNums(body)));
+    this.#apply(http2Ping(this.#id, body));
     return true;
   }
 

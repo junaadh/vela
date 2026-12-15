@@ -5,11 +5,13 @@
 //! `recv_from` by sending a zero-byte loopback datagram to the bound local address.
 
 use std::collections::HashMap;
-use std::io;
+use std::io::{self, ErrorKind};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket};
+use std::os::fd::AsRawFd;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
-use vela_host::{Registry, Resolver};
+use vela_host::{DetachedResolver, Registry, Resolver, Typed};
+use vela_sys::reactor::{self, Interest};
 use vela_vm::Cx;
 
 use crate::{EINVAL, uv_error};
@@ -20,8 +22,8 @@ fn uv_errno(err: &io::Error) -> f64 {
 
 struct UdpHandle {
     socket: UdpSocket,
-    local_addr: SocketAddr,
     is_v6: bool,
+    wait_fds: Vec<i32>,
 }
 
 static NEXT_ID: AtomicU32 = AtomicU32::new(1);
@@ -33,6 +35,23 @@ fn sockets() -> &'static Mutex<HashMap<u32, UdpHandle>> {
 
 fn is_open(id: u32) -> bool {
     sockets().lock().is_ok_and(|m| m.contains_key(&id))
+}
+
+fn track_wait_fd(key: u32, fd: i32) -> bool {
+    let Ok(mut map) = sockets().lock() else { return false };
+    let Some(entry) = map.get_mut(&key) else { return false };
+    if !entry.wait_fds.contains(&fd) {
+        entry.wait_fds.push(fd);
+    }
+    true
+}
+
+fn untrack_wait_fd(key: u32, fd: i32) {
+    if let Ok(mut map) = sockets().lock()
+        && let Some(entry) = map.get_mut(&key)
+    {
+        entry.wait_fds.retain(|&f| f != fd);
+    }
 }
 
 fn family_name(addr: &SocketAddr) -> String {
@@ -59,19 +78,63 @@ fn resolve_target(host: &str, port: u16, is_v6: bool) -> io::Result<SocketAddr> 
     fallback.ok_or_else(|| io::Error::from_raw_os_error(EINVAL))
 }
 
-fn wake_addr_for(local: SocketAddr) -> SocketAddr {
-    if local.ip().is_unspecified() {
-        if local.is_ipv6() {
-            SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), local.port())
-        } else {
-            SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), local.port())
-        }
-    } else {
-        local
-    }
+type RecvResult = (f64, Typed<u8>, String, String, f64);
+
+fn empty_recv(errno: f64) -> RecvResult {
+    (errno, Typed(Vec::new()), String::new(), String::new(), 0.0)
 }
 
-type RecvResult = (f64, Vec<f64>, String, String, f64);
+fn drive_recv(key: u32, sock: UdpSocket, resolver: DetachedResolver<RecvResult>) {
+    let fd = sock.as_raw_fd();
+    untrack_wait_fd(key, fd);
+    let mut buf = [0u8; 65536];
+    loop {
+        if !is_open(key) {
+            resolver.resolve(empty_recv(0.0));
+            return;
+        }
+        match sock.recv_from(&mut buf) {
+            Ok((n, peer)) => {
+                if !is_open(key) {
+                    resolver.resolve(empty_recv(0.0));
+                    return;
+                }
+                resolver.resolve((
+                    0.0,
+                    Typed(buf[..n].to_vec()),
+                    peer.ip().to_string(),
+                    family_name(&peer),
+                    f64::from(peer.port()),
+                ));
+                return;
+            }
+            Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+            Err(err) if err.kind() == ErrorKind::WouldBlock => {
+                if !track_wait_fd(key, fd) {
+                    resolver.resolve(empty_recv(0.0));
+                    return;
+                }
+                let wait_res = reactor::wait(
+                    fd,
+                    Interest::Read,
+                    Box::new(move || drive_recv(key, sock, resolver)),
+                );
+                if wait_res.is_err() {
+                    untrack_wait_fd(key, fd);
+                }
+                return;
+            }
+            Err(err) => {
+                if !is_open(key) {
+                    resolver.resolve(empty_recv(0.0));
+                } else {
+                    resolver.resolve(empty_recv(uv_errno(&err)));
+                }
+                return;
+            }
+        }
+    }
+}
 
 pub(crate) fn install(registry: &mut Registry) {
     registry
@@ -92,12 +155,13 @@ pub(crate) fn install(registry: &mut Registry) {
                 };
                 match UdpSocket::bind(addr) {
                     Ok(socket) => {
+                        let _ = socket.set_nonblocking(true);
                         let actual = socket.local_addr().unwrap_or(addr);
                         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
                         let handle = UdpHandle {
                             socket,
-                            local_addr: actual,
                             is_v6: actual.is_ipv6(),
+                            wait_fds: Vec::new(),
                         };
                         if let Ok(mut map) = sockets().lock() {
                             map.insert(id, handle);
@@ -121,49 +185,23 @@ pub(crate) fn install(registry: &mut Registry) {
                     .lock()
                     .ok()
                     .and_then(|m| m.get(&key).and_then(|h| h.socket.try_clone().ok()));
-                resolver.spawn_blocking(move || {
-                    let Some(sock) = cloned else {
-                        return Ok::<_, String>((0.0, Vec::new(), String::new(), String::new(), 0.0));
-                    };
-                    if !is_open(key) {
-                        return Ok((0.0, Vec::new(), String::new(), String::new(), 0.0));
-                    }
-                    let mut buf = vec![0u8; 65536];
-                    match sock.recv_from(&mut buf) {
-                        Ok((n, peer)) => {
-                            if !is_open(key) {
-                                return Ok((0.0, Vec::new(), String::new(), String::new(), 0.0));
-                            }
-                            let out: Vec<f64> = buf[..n].iter().map(|&b| f64::from(b)).collect();
-                            Ok((
-                                0.0,
-                                out,
-                                peer.ip().to_string(),
-                                family_name(&peer),
-                                f64::from(peer.port()),
-                            ))
-                        }
-                        Err(err) => {
-                            if !is_open(key) {
-                                Ok((0.0, Vec::new(), String::new(), String::new(), 0.0))
-                            } else {
-                                Ok((uv_errno(&err), Vec::new(), String::new(), String::new(), 0.0))
-                            }
-                        }
-                    }
-                })
+                let Some(sock) = cloned else {
+                    resolver.resolve(empty_recv(0.0));
+                    return;
+                };
+                drive_recv(key, sock, resolver.detached());
             })
         })
         .and_then(|module| {
             module.async_function(
                 "send",
-                |id: f64, data: Vec<f64>, host: String, port: f64, resolver: Resolver<(f64, f64)>| {
+                |id: f64, data: Typed<u8>, host: String, port: f64, resolver: Resolver<(f64, f64)>| {
                     let key = id as u32;
                     let cloned = sockets().lock().ok().and_then(|m| {
                         m.get(&key)
                             .and_then(|h| h.socket.try_clone().ok().map(|s| (s, h.is_v6)))
                     });
-                    let bytes: Vec<u8> = data.into_iter().map(|b| (b as u32 & 0xff) as u8).collect();
+                    let bytes = data.0;
                     resolver.spawn_blocking(move || {
                         let Some((sock, is_v6)) = cloned else {
                             return Ok::<_, String>((f64::from(-9), 0.0));
@@ -229,14 +267,8 @@ pub(crate) fn install(registry: &mut Registry) {
             module.function("close", |_: &mut Cx, id: f64| {
                 let handle = sockets().lock().ok().and_then(|mut m| m.remove(&(id as u32)));
                 if let Some(handle) = handle {
-                    let wake = wake_addr_for(handle.local_addr);
-                    let bind_any = if wake.is_ipv6() {
-                        SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), 0)
-                    } else {
-                        SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0)
-                    };
-                    if let Ok(waker) = UdpSocket::bind(bind_any) {
-                        let _ = waker.send_to(&[], wake);
+                    for fd in handle.wait_fds {
+                        reactor::cancel(fd);
                     }
                 }
             })

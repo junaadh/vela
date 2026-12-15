@@ -74,7 +74,7 @@ interface X509Meta {
 
 interface X509State {
   der: Buffer;
-  derNums: number[];
+  derNums: Uint8Array;
   meta: X509Meta;
   issuerCertificate?: X509Certificate;
   publicKey?: PublicKeyObject;
@@ -98,20 +98,12 @@ export function isX509Certificate(value: unknown): value is X509Certificate {
   return kX509State.has(value);
 }
 
-function bufToNums(buf: Uint8Array): number[] {
-  const out: number[] = [];
-  for (let i = 0; i < buf.length; i++) {
-    out.push(buf[i]);
-  }
-  return out;
+function bufToNums(buf: Uint8Array): Uint8Array {
+  return buf;
 }
 
-function numsToBuf(nums: number[]): Buffer {
-  const buf = Buffer.allocUnsafe(nums.length);
-  for (let i = 0; i < nums.length; i++) {
-    buf[i] = nums[i];
-  }
-  return buf;
+function numsToBuf(nums: Uint8Array): Buffer {
+  return Buffer.from(nums.buffer, nums.byteOffset, nums.byteLength);
 }
 
 interface X509CheckOptions {

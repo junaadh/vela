@@ -616,10 +616,10 @@ declare module 'vela:node/net' {
   export function closeListener(id: number): void;
   export function connectTcp(host: string, port: number): Promise<[number, number, string, string, number, string, string, number]>;
   export function connectUnix(path: string): Promise<[number, number, string, string, number, string, string, number]>;
-  export function readSocket(id: number): Promise<[number, number[]]>;
-  export function writeSocket(id: number, data: number[]): Promise<number>;
+  export function readSocket(id: number): Promise<[number, Uint8Array]>;
+  export function writeSocket(id: number, data: Uint8Array): Promise<number>;
   /** `writeSocket` on this thread. Returns an errno, `0` when the bytes are written. */
-  export function writeSocketSync(id: number, data: number[]): number;
+  export function writeSocketSync(id: number, data: Uint8Array): number;
   export function shutdownSocket(id: number): Promise<number>;
   export function closeSocket(id: number): void;
   export function setNoDelay(id: number, enable: boolean): number;
@@ -634,9 +634,9 @@ declare module 'vela:node/tls' {
   export function abortAcceptor(acceptorId: number): void;
   /** Shuts down a socket whose TLS handshake is still in `upgradeClient`. */
   export function abortHandshake(netSocketId: number): void;
-  export function parsePfx(data: number[], passphrase: string): [boolean, string, string, string, string, string];
-  export function read(id: number): Promise<[number, string, number[]]>;
-  export function write(id: number, data: number[]): Promise<[number, string]>;
+  export function parsePfx(data: Uint8Array, passphrase: string): [boolean, string, string, string, string, string];
+  export function read(id: number): Promise<[number, string, Uint8Array]>;
+  export function write(id: number, data: Uint8Array): Promise<[number, string]>;
   export function shutdown(id: number): Promise<[number, string]>;
   export function close(id: number): void;
   export function rootCertificates(): string[];
@@ -649,9 +649,9 @@ declare module 'vela:node/child_process' {
     cwd: string,
     envPairs: string[],
     stdioModes: string[],
-    input: number[],
+    input: Uint8Array,
     flags: number[],
-  ): [number, number, number, number[], number[], number];
+  ): [number, number, number, Uint8Array, Uint8Array, number];
 
   export function spawn(
     file: string,
@@ -662,10 +662,10 @@ declare module 'vela:node/child_process' {
     stdioModes: string[],
   ): [number, number, number];
 
-  export function writeStdin(id: number, data: number[]): Promise<number>;
+  export function writeStdin(id: number, data: Uint8Array): Promise<number>;
   export function endStdin(id: number): void;
-  export function readStdout(id: number): Promise<[number, number[]]>;
-  export function readStderr(id: number): Promise<[number, number[]]>;
+  export function readStdout(id: number): Promise<[number, Uint8Array]>;
+  export function readStderr(id: number): Promise<[number, Uint8Array]>;
   export function waitChild(id: number): Promise<[number, number]>;
   export function killChild(id: number, sig: number): number;
 }
@@ -676,10 +676,10 @@ declare module 'vela:node/dgram' {
     host: string,
     port: number,
   ): [number, number, string, string, number];
-  export function recv(id: number): Promise<[number, number[], string, string, number]>;
+  export function recv(id: number): Promise<[number, Uint8Array, string, string, number]>;
   export function send(
     id: number,
-    data: number[],
+    data: Uint8Array,
     host: string,
     port: number,
   ): Promise<[number, number]>;
@@ -712,17 +712,17 @@ declare module 'vela:node/dns' {
 declare module 'vela:node/zlib' {
   export function process(
     mode: number,
-    data: number[],
+    data: Uint8Array,
     level: number,
     maxOutputLength: number,
-  ): [number, string, number[]];
+  ): [number, string, Uint8Array];
   export function processAsync(
     mode: number,
-    data: number[],
+    data: Uint8Array,
     level: number,
     maxOutputLength: number,
-  ): Promise<[number, string, number[]]>;
-  export function crc32(data: number[], initial: number): number;
+  ): Promise<[number, string, Uint8Array]>;
+  export function crc32(data: Uint8Array, initial: number): number;
 }
 
 declare module 'vela:addons' {
@@ -760,8 +760,8 @@ declare module 'vela:node/wasm' {
 
 declare module 'vela:node/http2' {
   export function http2Open(server: boolean): number;
-  export function http2Preface(id: number): number[];
-  export function http2Feed(id: number, data: number[]): string;
+  export function http2Preface(id: number): Uint8Array;
+  export function http2Feed(id: number, data: Uint8Array): string;
   export function http2Request(id: number, names: string[], values: string[], end: boolean): string;
   export function http2Respond(
     id: number,
@@ -770,8 +770,8 @@ declare module 'vela:node/http2' {
     values: string[],
     end: boolean,
   ): string;
-  export function http2Data(id: number, stream: number, data: number[], end: boolean): string;
-  export function http2Ping(id: number, payload: number[]): string;
+  export function http2Data(id: number, stream: number, data: Uint8Array, end: boolean): string;
+  export function http2Ping(id: number, payload: Uint8Array): string;
   export function http2Goaway(id: number): string;
   export function http2Rst(id: number, stream: number, code: number): string;
   export function http2Close(id: number): void;
@@ -781,62 +781,62 @@ declare module 'vela:node/crypto' {
   export function getHashes(): string[];
   export function getCiphers(): string[];
   export function getCipherInfo(name: string): [boolean, string, string, number, number, number];
-  export function hash(alg: string, data: number[], outLen: number): [boolean, string, number[]];
+  export function hash(alg: string, data: Uint8Array, outLen: number): [boolean, string, Uint8Array];
   export function cipherCreate(
     alg: string,
-    key: number[],
-    iv: number[],
+    key: Uint8Array,
+    iv: Uint8Array,
     encrypt: boolean,
     authTagLen: number,
   ): [boolean, string, string, number];
-  export function cipherUpdate(id: number, data: number[]): [boolean, string, number[]];
-  export function cipherFinal(id: number): [boolean, string, number[]];
+  export function cipherUpdate(id: number, data: Uint8Array): [boolean, string, Uint8Array];
+  export function cipherFinal(id: number): [boolean, string, Uint8Array];
   export function cipherSetAutoPadding(id: number, autoPad: boolean): [boolean, string];
-  export function cipherSetAAD(id: number, aad: number[]): [boolean, string];
-  export function cipherSetAuthTag(id: number, tag: number[]): [boolean, string, string];
-  export function cipherGetAuthTag(id: number): [boolean, string, number[]];
-  export function hmac(alg: string, key: number[], data: number[]): [boolean, string, number[]];
-  export function randomBytes(size: number): [boolean, string, number[]];
-  export function timingSafeEqual(a: number[], b: number[]): boolean;
+  export function cipherSetAAD(id: number, aad: Uint8Array): [boolean, string];
+  export function cipherSetAuthTag(id: number, tag: Uint8Array): [boolean, string, string];
+  export function cipherGetAuthTag(id: number): [boolean, string, Uint8Array];
+  export function hmac(alg: string, key: Uint8Array, data: Uint8Array): [boolean, string, Uint8Array];
+  export function randomBytes(size: number): [boolean, string, Uint8Array];
+  export function timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean;
   export function pbkdf2Sync(
-    password: number[],
-    salt: number[],
+    password: Uint8Array,
+    salt: Uint8Array,
     iterations: number,
     keylen: number,
     digest: string,
-  ): [boolean, string, number[]];
+  ): [boolean, string, Uint8Array];
   export function pbkdf2Async(
-    password: number[],
-    salt: number[],
+    password: Uint8Array,
+    salt: Uint8Array,
     iterations: number,
     keylen: number,
     digest: string,
-  ): Promise<[boolean, string, number[]]>;
+  ): Promise<[boolean, string, Uint8Array]>;
   export function hkdfSync(
     digest: string,
-    ikm: number[],
-    salt: number[],
-    info: number[],
+    ikm: Uint8Array,
+    salt: Uint8Array,
+    info: Uint8Array,
     keylen: number,
-  ): [boolean, string, number[]];
+  ): [boolean, string, Uint8Array];
   export function hkdfAsync(
     digest: string,
-    ikm: number[],
-    salt: number[],
-    info: number[],
+    ikm: Uint8Array,
+    salt: Uint8Array,
+    info: Uint8Array,
     keylen: number,
-  ): Promise<[boolean, string, number[]]>;
-  export function x509Inspect(data: number[]): [boolean, string, number[], string];
-  export function x509ToLegacy(der: number[]): [boolean, string, string];
-  export function x509Verify(certDer: number[], spkiDer: number[]): boolean;
-  export function x509CheckIssued(certDer: number[], issuerDer: number[]): boolean;
-  export function x509CheckPrivateKey(certDer: number[], privSpkiDer: number[]): boolean;
-  export function x509CheckHost(certDer: number[], host: string, flags: number): [boolean, string, string];
-  export function x509CheckEmail(certDer: number[], email: string, flags: number): [boolean, string, string];
-  export function x509CheckIP(certDer: number[], ip: string): [boolean, string, string];
-  export function keyParsePublic(data: number[]): [boolean, string, number[], string];
-  export function keyParsePrivate(data: number[]): [boolean, string, number[], number[], string];
-  export function keyExportPem(der: number[], label: string): string;
+  ): Promise<[boolean, string, Uint8Array]>;
+  export function x509Inspect(data: Uint8Array): [boolean, string, Uint8Array, string];
+  export function x509ToLegacy(der: Uint8Array): [boolean, string, string];
+  export function x509Verify(certDer: Uint8Array, spkiDer: Uint8Array): boolean;
+  export function x509CheckIssued(certDer: Uint8Array, issuerDer: Uint8Array): boolean;
+  export function x509CheckPrivateKey(certDer: Uint8Array, privSpkiDer: Uint8Array): boolean;
+  export function x509CheckHost(certDer: Uint8Array, host: string, flags: number): [boolean, string, string];
+  export function x509CheckEmail(certDer: Uint8Array, email: string, flags: number): [boolean, string, string];
+  export function x509CheckIP(certDer: Uint8Array, ip: string): [boolean, string, string];
+  export function keyParsePublic(data: Uint8Array): [boolean, string, Uint8Array, string];
+  export function keyParsePrivate(data: Uint8Array): [boolean, string, Uint8Array, Uint8Array, string];
+  export function keyExportPem(der: Uint8Array, label: string): string;
 }
 
 declare module 'node:internal/process/task_queues' {

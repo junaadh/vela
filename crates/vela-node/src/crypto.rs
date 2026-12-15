@@ -6,8 +6,8 @@
 
 use std::fs::File;
 use std::io::Read;
-use vela_host::{Registry, Resolver};
-use vela_vm::Cx;
+use vela_host::{Registry, Resolver, Typed};
+use vela_vm::{Cx, Throw, TypedArray};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum HashAlg {
@@ -528,14 +528,6 @@ fn timing_safe_equal(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
-fn to_u8(data: Vec<f64>) -> Vec<u8> {
-    data.into_iter().map(|b| (b as u32 & 0xff) as u8).collect()
-}
-
-fn to_f64(data: Vec<u8>) -> Vec<f64> {
-    data.into_iter().map(f64::from).collect()
-}
-
 pub(crate) fn install(registry: &mut Registry) {
     registry
         .module("vela:node/crypto")
@@ -569,13 +561,13 @@ pub(crate) fn install(registry: &mut Registry) {
             .collect()
         })
         .and_then(|m| {
-            m.function("hash", |_: &mut Cx, alg: String, data: Vec<f64>, out_len: f64| -> (bool, String, Vec<f64>) {
+            m.function("hash", |cx: &mut Cx, alg: String, data: TypedArray<u8>, out_len: f64| -> Result<(bool, String, Typed<u8>), Throw> {
                 let Some(parsed) = HashAlg::parse(&alg) else {
-                    return (false, format!("Digest method not supported: {alg}"), Vec::new());
+                    return Ok((false, format!("Digest method not supported: {alg}"), Typed(Vec::new())));
                 };
-                let bytes = to_u8(data);
+                let bytes = cx.slice(data)?;
                 let opt_len = if out_len >= 0.0 { Some(out_len as usize) } else { None };
-                (true, String::new(), to_f64(parsed.digest_with_len(&bytes, opt_len)))
+                Ok((true, String::new(), Typed(parsed.digest_with_len(bytes, opt_len))))
             })
         })
         .and_then(|m| {
@@ -605,27 +597,30 @@ pub(crate) fn install(registry: &mut Registry) {
         .and_then(|m| {
             m.function(
                 "cipherCreate",
-                |_: &mut Cx, alg: String, key: Vec<f64>, iv: Vec<f64>, encrypt: bool, auth_tag_len: f64| -> (bool, String, String, f64) {
-                    match crate::crypto_cipher::cipher_create(&alg, &to_u8(key), &to_u8(iv), encrypt, auth_tag_len as i32) {
+                |cx: &mut Cx, alg: String, key: TypedArray<u8>, iv: TypedArray<u8>, encrypt: bool, auth_tag_len: f64| -> Result<(bool, String, String, f64), Throw> {
+                    let key_bytes = cx.slice(key)?;
+                    let iv_bytes = cx.slice(iv)?;
+                    Ok(match crate::crypto_cipher::cipher_create(&alg, key_bytes, iv_bytes, encrypt, auth_tag_len as i32) {
                         Ok(id) => (true, String::new(), String::new(), f64::from(id)),
                         Err((code, msg)) => (false, code, msg, 0.0),
-                    }
+                    })
                 },
             )
         })
         .and_then(|m| {
-            m.function("cipherUpdate", |_: &mut Cx, id: f64, data: Vec<f64>| -> (bool, String, Vec<f64>) {
-                match crate::crypto_cipher::cipher_update(id as u32, &to_u8(data)) {
-                    Ok(out) => (true, String::new(), to_f64(out)),
-                    Err(e) => (false, e, Vec::new()),
-                }
+            m.function("cipherUpdate", |cx: &mut Cx, id: f64, data: TypedArray<u8>| -> Result<(bool, String, Typed<u8>), Throw> {
+                let bytes = cx.slice(data)?;
+                Ok(match crate::crypto_cipher::cipher_update(id as u32, bytes) {
+                    Ok(out) => (true, String::new(), Typed(out)),
+                    Err(e) => (false, e, Typed(Vec::new())),
+                })
             })
         })
         .and_then(|m| {
-            m.function("cipherFinal", |_: &mut Cx, id: f64| -> (bool, String, Vec<f64>) {
+            m.function("cipherFinal", |_: &mut Cx, id: f64| -> (bool, String, Typed<u8>) {
                 match crate::crypto_cipher::cipher_final(id as u32) {
-                    Ok(out) => (true, String::new(), to_f64(out)),
-                    Err(e) => (false, e, Vec::new()),
+                    Ok(out) => (true, String::new(), Typed(out)),
+                    Err(e) => (false, e, Typed(Vec::new())),
                 }
             })
         })
@@ -638,91 +633,95 @@ pub(crate) fn install(registry: &mut Registry) {
             })
         })
         .and_then(|m| {
-            m.function("cipherSetAAD", |_: &mut Cx, id: f64, aad: Vec<f64>| -> (bool, String) {
-                match crate::crypto_cipher::cipher_set_aad(id as u32, &to_u8(aad)) {
+            m.function("cipherSetAAD", |cx: &mut Cx, id: f64, aad: TypedArray<u8>| -> Result<(bool, String), Throw> {
+                let bytes = cx.slice(aad)?;
+                Ok(match crate::crypto_cipher::cipher_set_aad(id as u32, bytes) {
                     Ok(()) => (true, String::new()),
                     Err(e) => (false, e),
-                }
+                })
             })
         })
         .and_then(|m| {
-            m.function("cipherSetAuthTag", |_: &mut Cx, id: f64, tag: Vec<f64>| -> (bool, String, String) {
-                match crate::crypto_cipher::cipher_set_auth_tag(id as u32, &to_u8(tag)) {
+            m.function("cipherSetAuthTag", |cx: &mut Cx, id: f64, tag: TypedArray<u8>| -> Result<(bool, String, String), Throw> {
+                let bytes = cx.slice(tag)?;
+                Ok(match crate::crypto_cipher::cipher_set_auth_tag(id as u32, bytes) {
                     Ok(()) => (true, String::new(), String::new()),
                     Err((code, msg)) => (false, code, msg),
-                }
+                })
             })
         })
         .and_then(|m| {
-            m.function("cipherGetAuthTag", |_: &mut Cx, id: f64| -> (bool, String, Vec<f64>) {
+            m.function("cipherGetAuthTag", |_: &mut Cx, id: f64| -> (bool, String, Typed<u8>) {
                 match crate::crypto_cipher::cipher_get_auth_tag(id as u32) {
-                    Ok(tag) => (true, String::new(), to_f64(tag)),
-                    Err(e) => (false, e, Vec::new()),
+                    Ok(tag) => (true, String::new(), Typed(tag)),
+                    Err(e) => (false, e, Typed(Vec::new())),
                 }
             })
         })
         .and_then(|m| {
             m.function(
                 "hmac",
-                |_: &mut Cx, alg: String, key: Vec<f64>, data: Vec<f64>| -> (bool, String, Vec<f64>) {
+                |cx: &mut Cx, alg: String, key: TypedArray<u8>, data: TypedArray<u8>| -> Result<(bool, String, Typed<u8>), Throw> {
                     let Some(parsed) = HashAlg::parse(&alg) else {
-                        return (false, format!("Digest method not supported: {alg}"), Vec::new());
+                        return Ok((false, format!("Digest method not supported: {alg}"), Typed(Vec::new())));
                     };
-                    let out = hmac(parsed, &to_u8(key), &to_u8(data));
-                    (true, String::new(), to_f64(out))
+                    let key_bytes = cx.slice(key)?;
+                    let data_bytes = cx.slice(data)?;
+                    let out = hmac(parsed, key_bytes, data_bytes);
+                    Ok((true, String::new(), Typed(out)))
                 },
             )
         })
         .and_then(|m| {
-            m.function("randomBytes", |_: &mut Cx, size: f64| -> (bool, String, Vec<f64>) {
+            m.function("randomBytes", |_: &mut Cx, size: f64| -> (bool, String, Typed<u8>) {
                 match random_bytes(size as usize) {
-                    Ok(bytes) => (true, String::new(), to_f64(bytes)),
-                    Err(e) => (false, e, Vec::new()),
+                    Ok(bytes) => (true, String::new(), Typed(bytes)),
+                    Err(e) => (false, e, Typed(Vec::new())),
                 }
             })
         })
         .and_then(|m| {
-            m.function("timingSafeEqual", |_: &mut Cx, a: Vec<f64>, b: Vec<f64>| -> bool {
-                timing_safe_equal(&to_u8(a), &to_u8(b))
+            m.function("timingSafeEqual", |cx: &mut Cx, a: TypedArray<u8>, b: TypedArray<u8>| -> Result<bool, Throw> {
+                Ok(timing_safe_equal(cx.slice(a)?, cx.slice(b)?))
             })
         })
         .and_then(|m| {
             m.function(
                 "pbkdf2Sync",
-                |_: &mut Cx,
-                 password: Vec<f64>,
-                 salt: Vec<f64>,
+                |cx: &mut Cx,
+                 password: TypedArray<u8>,
+                 salt: TypedArray<u8>,
                  iterations: f64,
                  keylen: f64,
                  digest: String|
-                 -> (bool, String, Vec<f64>) {
+                 -> Result<(bool, String, Typed<u8>), Throw> {
                     let Some(alg) = HashAlg::parse(&digest) else {
-                        return (false, format!("Invalid digest: {digest}"), Vec::new());
+                        return Ok((false, format!("Invalid digest: {digest}"), Typed(Vec::new())));
                     };
-                    let out = pbkdf2(alg, &to_u8(password), &to_u8(salt), iterations as u32, keylen as usize);
-                    (true, String::new(), to_f64(out))
+                    let out = pbkdf2(alg, cx.slice(password)?, cx.slice(salt)?, iterations as u32, keylen as usize);
+                    Ok((true, String::new(), Typed(out)))
                 },
             )
         })
         .and_then(|m| {
             m.async_function(
                 "pbkdf2Async",
-                |password: Vec<f64>,
-                 salt: Vec<f64>,
+                |password: Typed<u8>,
+                 salt: Typed<u8>,
                  iterations: f64,
                  keylen: f64,
                  digest: String,
-                 resolver: Resolver<(bool, String, Vec<f64>)>| {
-                    let pw = to_u8(password);
-                    let sl = to_u8(salt);
+                 resolver: Resolver<(bool, String, Typed<u8>)>| {
+                    let pw = password.0;
+                    let sl = salt.0;
                     let iters = iterations as u32;
                     let klen = keylen as usize;
                     resolver.spawn_blocking(move || {
                         let Some(alg) = HashAlg::parse(&digest) else {
-                            return Ok::<_, String>((false, format!("Invalid digest: {digest}"), Vec::new()));
+                            return Ok::<_, String>((false, format!("Invalid digest: {digest}"), Typed(Vec::new())));
                         };
                         let out = pbkdf2(alg, &pw, &sl, iters, klen);
-                        Ok((true, String::new(), to_f64(out)))
+                        Ok((true, String::new(), Typed(out)))
                     })
                 },
             )
@@ -730,20 +729,20 @@ pub(crate) fn install(registry: &mut Registry) {
         .and_then(|m| {
             m.function(
                 "hkdfSync",
-                |_: &mut Cx,
+                |cx: &mut Cx,
                  digest: String,
-                 ikm: Vec<f64>,
-                 salt: Vec<f64>,
-                 info: Vec<f64>,
+                 ikm: TypedArray<u8>,
+                 salt: TypedArray<u8>,
+                 info: TypedArray<u8>,
                  keylen: f64|
-                 -> (bool, String, Vec<f64>) {
+                 -> Result<(bool, String, Typed<u8>), Throw> {
                     let Some(alg) = HashAlg::parse(&digest) else {
-                        return (false, format!("Invalid digest: {digest}"), Vec::new());
+                        return Ok((false, format!("Invalid digest: {digest}"), Typed(Vec::new())));
                     };
-                    match hkdf(alg, &to_u8(ikm), &to_u8(salt), &to_u8(info), keylen as usize) {
-                        Ok(out) => (true, String::new(), to_f64(out)),
-                        Err(e) => (false, e, Vec::new()),
-                    }
+                    Ok(match hkdf(alg, cx.slice(ikm)?, cx.slice(salt)?, cx.slice(info)?, keylen as usize) {
+                        Ok(out) => (true, String::new(), Typed(out)),
+                        Err(e) => (false, e, Typed(Vec::new())),
+                    })
                 },
             )
         })
@@ -751,22 +750,22 @@ pub(crate) fn install(registry: &mut Registry) {
             m.async_function(
                 "hkdfAsync",
                 |digest: String,
-                 ikm: Vec<f64>,
-                 salt: Vec<f64>,
-                 info: Vec<f64>,
+                 ikm: Typed<u8>,
+                 salt: Typed<u8>,
+                 info: Typed<u8>,
                  keylen: f64,
-                 resolver: Resolver<(bool, String, Vec<f64>)>| {
-                    let ikm = to_u8(ikm);
-                    let salt = to_u8(salt);
-                    let info = to_u8(info);
+                 resolver: Resolver<(bool, String, Typed<u8>)>| {
+                    let ikm = ikm.0;
+                    let salt = salt.0;
+                    let info = info.0;
                     let klen = keylen as usize;
                     resolver.spawn_blocking(move || {
                         let Some(alg) = HashAlg::parse(&digest) else {
-                            return Ok::<_, String>((false, format!("Invalid digest: {digest}"), Vec::new()));
+                            return Ok::<_, String>((false, format!("Invalid digest: {digest}"), Typed(Vec::new())));
                         };
                         match hkdf(alg, &ikm, &salt, &info, klen) {
-                            Ok(out) => Ok((true, String::new(), to_f64(out))),
-                            Err(e) => Ok((false, e, Vec::new())),
+                            Ok(out) => Ok((true, String::new(), Typed(out))),
+                            Err(e) => Ok((false, e, Typed(Vec::new()))),
                         }
                     })
                 },
@@ -775,115 +774,115 @@ pub(crate) fn install(registry: &mut Registry) {
         .and_then(|m| {
             m.function(
                 "x509Inspect",
-                |_: &mut Cx, data: Vec<f64>| -> (bool, String, Vec<f64>, String) {
-                    let bytes = to_u8(data);
-                    match crate::crypto_x509::inspect_cert_json(&bytes) {
-                        Ok((der, json)) => (true, String::new(), to_f64(der), json),
-                        Err(e) => (false, e, Vec::new(), String::new()),
-                    }
+                |cx: &mut Cx, data: TypedArray<u8>| -> Result<(bool, String, Typed<u8>, String), Throw> {
+                    let bytes = cx.slice(data)?;
+                    Ok(match crate::crypto_x509::inspect_cert_json(bytes) {
+                        Ok((der, json)) => (true, String::new(), Typed(der), json),
+                        Err(e) => (false, e, Typed(Vec::new()), String::new()),
+                    })
                 },
             )
         })
         .and_then(|m| {
             m.function(
                 "x509ToLegacy",
-                |_: &mut Cx, der: Vec<f64>| -> (bool, String, String) {
-                    let bytes = to_u8(der);
-                    match crate::crypto_x509::legacy_cert_json(&bytes) {
+                |cx: &mut Cx, der: TypedArray<u8>| -> Result<(bool, String, String), Throw> {
+                    let bytes = cx.slice(der)?;
+                    Ok(match crate::crypto_x509::legacy_cert_json(bytes) {
                         Ok(json) => (true, String::new(), json),
                         Err(e) => (false, e, String::new()),
-                    }
+                    })
                 },
             )
         })
         .and_then(|m| {
             m.function(
                 "x509Verify",
-                |_: &mut Cx, cert_der: Vec<f64>, spki_der: Vec<f64>| -> bool {
-                    crate::crypto_x509::verify_cert_signature_with_spki(
-                        &to_u8(cert_der),
-                        &to_u8(spki_der),
-                    )
+                |cx: &mut Cx, cert_der: TypedArray<u8>, spki_der: TypedArray<u8>| -> Result<bool, Throw> {
+                    Ok(crate::crypto_x509::verify_cert_signature_with_spki(
+                        cx.slice(cert_der)?,
+                        cx.slice(spki_der)?,
+                    ))
                 },
             )
         })
         .and_then(|m| {
             m.function(
                 "x509CheckIssued",
-                |_: &mut Cx, cert_der: Vec<f64>, issuer_der: Vec<f64>| -> bool {
-                    crate::crypto_x509::check_issued(&to_u8(cert_der), &to_u8(issuer_der))
+                |cx: &mut Cx, cert_der: TypedArray<u8>, issuer_der: TypedArray<u8>| -> Result<bool, Throw> {
+                    Ok(crate::crypto_x509::check_issued(cx.slice(cert_der)?, cx.slice(issuer_der)?))
                 },
             )
         })
         .and_then(|m| {
             m.function(
                 "x509CheckPrivateKey",
-                |_: &mut Cx, cert_der: Vec<f64>, priv_spki_der: Vec<f64>| -> bool {
-                    crate::crypto_x509::check_private_key(&to_u8(cert_der), &to_u8(priv_spki_der))
+                |cx: &mut Cx, cert_der: TypedArray<u8>, priv_spki_der: TypedArray<u8>| -> Result<bool, Throw> {
+                    Ok(crate::crypto_x509::check_private_key(cx.slice(cert_der)?, cx.slice(priv_spki_der)?))
                 },
             )
         })
         .and_then(|m| {
             m.function(
                 "x509CheckHost",
-                |_: &mut Cx, cert_der: Vec<f64>, host: String, flags: f64| -> (bool, String, String) {
-                    match crate::crypto_x509::check_host(&to_u8(cert_der), &host, flags as u32) {
+                |cx: &mut Cx, cert_der: TypedArray<u8>, host: String, flags: f64| -> Result<(bool, String, String), Throw> {
+                    Ok(match crate::crypto_x509::check_host(cx.slice(cert_der)?, &host, flags as u32) {
                         Ok(Some(matched)) => (true, String::new(), matched),
                         Ok(None) => (true, String::new(), String::new()),
                         Err(code) => (false, code, String::new()),
-                    }
+                    })
                 },
             )
         })
         .and_then(|m| {
             m.function(
                 "x509CheckEmail",
-                |_: &mut Cx, cert_der: Vec<f64>, email: String, flags: f64| -> (bool, String, String) {
-                    match crate::crypto_x509::check_email(&to_u8(cert_der), &email, flags as u32) {
+                |cx: &mut Cx, cert_der: TypedArray<u8>, email: String, flags: f64| -> Result<(bool, String, String), Throw> {
+                    Ok(match crate::crypto_x509::check_email(cx.slice(cert_der)?, &email, flags as u32) {
                         Ok(Some(matched)) => (true, String::new(), matched),
                         Ok(None) => (true, String::new(), String::new()),
                         Err(code) => (false, code, String::new()),
-                    }
+                    })
                 },
             )
         })
         .and_then(|m| {
             m.function(
                 "x509CheckIP",
-                |_: &mut Cx, cert_der: Vec<f64>, ip: String| -> (bool, String, String) {
-                    match crate::crypto_x509::check_ip(&to_u8(cert_der), &ip) {
+                |cx: &mut Cx, cert_der: TypedArray<u8>, ip: String| -> Result<(bool, String, String), Throw> {
+                    Ok(match crate::crypto_x509::check_ip(cx.slice(cert_der)?, &ip) {
                         Ok(Some(matched)) => (true, String::new(), matched),
                         Ok(None) => (true, String::new(), String::new()),
                         Err(code) => (false, code, String::new()),
-                    }
+                    })
                 },
             )
         })
         .and_then(|m| {
             m.function(
                 "keyParsePublic",
-                |_: &mut Cx, data: Vec<f64>| -> (bool, String, Vec<f64>, String) {
-                    match crate::crypto_x509::parse_public_key_to_spki(&to_u8(data)) {
-                        Ok((spki, meta)) => (true, String::new(), to_f64(spki), meta),
-                        Err(e) => (false, e, Vec::new(), String::new()),
-                    }
+                |cx: &mut Cx, data: TypedArray<u8>| -> Result<(bool, String, Typed<u8>, String), Throw> {
+                    Ok(match crate::crypto_x509::parse_public_key_to_spki(cx.slice(data)?) {
+                        Ok((spki, meta)) => (true, String::new(), Typed(spki), meta),
+                        Err(e) => (false, e, Typed(Vec::new()), String::new()),
+                    })
                 },
             )
         })
         .and_then(|m| {
             m.function(
                 "keyParsePrivate",
-                |_: &mut Cx, data: Vec<f64>| -> (bool, String, Vec<f64>, Vec<f64>, String) {
-                    match crate::crypto_x509::parse_private_key_and_spki(&to_u8(data)) {
-                        Ok((pkcs8, spki, meta)) => (true, String::new(), to_f64(pkcs8), to_f64(spki), meta),
-                        Err(e) => (false, e, Vec::new(), Vec::new(), String::new()),
-                    }
+                |cx: &mut Cx, data: TypedArray<u8>| -> Result<(bool, String, Typed<u8>, Typed<u8>, String), Throw> {
+                    Ok(match crate::crypto_x509::parse_private_key_and_spki(cx.slice(data)?) {
+                        Ok((pkcs8, spki, meta)) => (true, String::new(), Typed(pkcs8), Typed(spki), meta),
+                        Err(e) => (false, e, Typed(Vec::new()), Typed(Vec::new()), String::new()),
+                    })
                 },
             )
         })
         .and_then(|m| {
-            m.function("keyExportPem", |_: &mut Cx, der: Vec<f64>, label: String| -> String {
-                crate::crypto_x509::encode_pem(&label, &to_u8(der))
+            m.function("keyExportPem", |cx: &mut Cx, der: TypedArray<u8>, label: String| -> Result<String, Throw> {
+                Ok(crate::crypto_x509::encode_pem(&label, cx.slice(der)?))
             })
         })
         .expect("vela:node/crypto installs");
