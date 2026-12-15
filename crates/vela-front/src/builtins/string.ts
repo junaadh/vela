@@ -251,6 +251,9 @@ class String {
   toLowerCase(): string {
     return __vela_native("toLowerCase", this);
   }
+  toLocaleLowerCase(): string {
+    return __vela_native("toLowerCase", this);
+  }
   // A rest parameter, so that `length` is 0, as the specification has it.
   normalize(...args: unknown[]): string {
     if (this === undefined || this === null) {
@@ -266,6 +269,9 @@ class String {
     return __vela_native("normalize", text, index);
   }
   toUpperCase(): string {
+    return __vela_native("toUpperCase", this);
+  }
+  toLocaleUpperCase(): string {
     return __vela_native("toUpperCase", this);
   }
   toString(): string {

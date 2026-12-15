@@ -1,5 +1,6 @@
 //! First-class WebAssembly host module (`vela:node/wasm`) backed by pure-Rust `wasmi`.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -7,15 +8,15 @@ use vela_host::Registry;
 use vela_vm::{Cx, JsValue, Root, Throw, TypedArray};
 use wasmi::core::ValType;
 use wasmi::{
-    Caller, Engine, Error as WasmError, Extern, ExternType, Func, FuncRef, Global, Instance, Linker,
-    Memory, Module, Store, Table, Val,
+    AsContext, AsContextMut, Caller, Engine, Error as WasmError, Extern, ExternType, Func, FuncRef,
+    Global, Instance, Linker, Memory, Module, Store, StoreContextMut, Table, Val,
 };
 
 static ENGINE: OnceLock<Engine> = OnceLock::new();
 static NEXT_MOD_ID: AtomicU32 = AtomicU32::new(1);
 static NEXT_INST_ID: AtomicU32 = AtomicU32::new(1);
 static MODULES: OnceLock<Mutex<HashMap<u32, Module>>> = OnceLock::new();
-static INSTANCES: OnceLock<Mutex<HashMap<u32, Mutex<WasmInstance>>>> = OnceLock::new();
+static INSTANCES: OnceLock<Mutex<HashMap<u32, WasmInstance>>> = OnceLock::new();
 
 fn engine() -> &'static Engine {
     ENGINE.get_or_init(Engine::default)
@@ -25,12 +26,85 @@ fn modules() -> &'static Mutex<HashMap<u32, Module>> {
     MODULES.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn instances() -> &'static Mutex<HashMap<u32, Mutex<WasmInstance>>> {
+fn instances() -> &'static Mutex<HashMap<u32, WasmInstance>> {
     INSTANCES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Active re-entrant wasm store context on the current thread while a wasm import
+/// callback is executing JavaScript. Linked on the Rust call stack so nested
+/// wasm -> JS -> wasm -> JS calls reuse the live `StoreContextMut` instead of
+/// deadlocking on the instance table.
+struct ActiveFrame {
+    inst_id: u32,
+    instance: Instance,
+    ctx: *mut (),
+    prev: *mut ActiveFrame,
+}
+
+thread_local! {
+    static ACTIVE: Cell<*mut ActiveFrame> = const { Cell::new(std::ptr::null_mut()) };
+}
+
+struct ActiveGuard {
+    prev: *mut ActiveFrame,
+}
+
+impl Drop for ActiveGuard {
+    fn drop(&mut self) {
+        ACTIVE.with(|cell| cell.set(self.prev));
+    }
+}
+
+struct CheckedOut {
+    id: u32,
+    inst: Option<WasmInstance>,
+}
+
+impl Drop for CheckedOut {
+    fn drop(&mut self) {
+        if let Some(inst) = self.inst.take() {
+            instances().lock().unwrap().insert(self.id, inst);
+        }
+    }
+}
+
+/// Runs `f` with mutable access to instance `inst_id`'s store, reusing the active
+/// `Caller` context if this thread is currently inside an import callback for `inst_id`,
+/// or temporarily checking the instance out of `INSTANCES` otherwise.
+fn with_instance<R>(
+    inst_id: u32,
+    f: impl FnOnce(StoreContextMut<'_, HostState>, Instance) -> R,
+) -> Option<R> {
+    let active = ACTIVE.with(|cell| {
+        let mut ptr = cell.get();
+        while !ptr.is_null() {
+            // SAFETY: `ActiveFrame` nodes live on active stack frames of this thread
+            // and are unlinked by `ActiveGuard::drop` before their frame returns.
+            let frame = unsafe { &*ptr };
+            if frame.inst_id == inst_id {
+                return Some((frame.ctx, frame.instance));
+            }
+            ptr = frame.prev;
+        }
+        None
+    });
+    if let Some((ctx_ptr, instance)) = active {
+        // SAFETY: `ctx_ptr` points to a live `StoreContextMut<'_, HostState>` on an
+        // enclosing `Func::new` frame that is currently suspended inside `cx.call`.
+        let ctx = unsafe { &mut *(ctx_ptr as *mut StoreContextMut<'_, HostState>) };
+        return Some(f(ctx.as_context_mut(), instance));
+    }
+    let inst = instances().lock().unwrap().remove(&inst_id)?;
+    let mut checked = CheckedOut { id: inst_id, inst: Some(inst) };
+    let inst_ref = checked.inst.as_mut().unwrap();
+    let instance = inst_ref.instance;
+    Some(f(inst_ref.store.as_context_mut(), instance))
 }
 
 #[derive(Default)]
 struct HostState {
+    inst_id: u32,
+    instance: Option<Instance>,
     /// Raw pointer to active `&mut Cx<'_>` while inside `instantiate` or `callFunc`.
     /// Stored as `usize` so `Store<HostState>` remains `Send + Sync`.
     cx_ptr: usize,
@@ -38,6 +112,9 @@ struct HostState {
     /// callbacks see up-to-date linear memory.
     active_mem: Option<Memory>,
     active_view: Option<Root>,
+    /// The JavaScript exception an import threw, kept to rethrow when the trap reaches
+    /// the caller of the export (the trap itself carries only text).
+    thrown: Option<Root>,
 }
 
 struct WasmInstance {
@@ -74,11 +151,16 @@ fn val_to_js(v: &Val) -> (f64, bool) {
     }
 }
 
-fn find_memory(store: &Store<HostState>, instance: &Instance, mem_name: &str) -> Option<Memory> {
+fn find_memory(
+    store: impl AsContext<Data = HostState>,
+    instance: &Instance,
+    mem_name: &str,
+) -> Option<Memory> {
+    let ctx = store.as_context();
     if !mem_name.is_empty() {
-        return instance.get_memory(store, mem_name);
+        return instance.get_memory(&ctx, mem_name);
     }
-    for exp in instance.exports(store) {
+    for exp in instance.exports(&ctx) {
         if let Extern::Memory(m) = exp.into_extern() {
             return Some(m);
         }
@@ -242,9 +324,36 @@ pub(crate) fn install(registry: &mut Registry) {
                                             let (num, _is_i64) = val_to_js(p);
                                             js_args.push(cx.number(num));
                                         }
-                                        let ret = cx
-                                            .call(callee, cx.undefined(), &js_args)
-                                            .map_err(|e| WasmError::new(format!("{e:?}")))?;
+                                        let ret = if let Some(instance) = caller.data().instance {
+                                            let inst_id = caller.data().inst_id;
+                                            let mut store_ctx = caller.as_context_mut();
+                                            let mut frame = ActiveFrame {
+                                                inst_id,
+                                                instance,
+                                                ctx: (&raw mut store_ctx).cast::<()>(),
+                                                prev: std::ptr::null_mut(),
+                                            };
+                                            let prev = ACTIVE.with(|cell| {
+                                                let p = cell.get();
+                                                frame.prev = p;
+                                                cell.set(&raw mut frame);
+                                                p
+                                            });
+                                            let _guard = ActiveGuard { prev };
+                                            cx.call(callee, cx.undefined(), &js_args)
+                                        } else {
+                                            cx.call(callee, cx.undefined(), &js_args)
+                                        };
+                                        let ret = match ret {
+                                            Ok(ret) => ret,
+                                            Err(Throw::Value(value)) => {
+                                                if let Ok(root) = cx.root(value) {
+                                                    caller.data_mut().thrown = Some(root);
+                                                }
+                                                return Err(WasmError::new("JavaScript exception in an import"));
+                                            }
+                                            Err(e) => return Err(WasmError::new(format!("{e}"))),
+                                        };
 
                                         // Sync JS view -> wasmi memory after JS callback returns.
                                         if let (Some(mem), Some(vr)) = (active_mem, active_view)
@@ -305,6 +414,11 @@ pub(crate) fn install(registry: &mut Registry) {
                         Ok(p) => p,
                         Err(e) => {
                             store.data_mut().cx_ptr = 0;
+                            if let Some(root) = store.data_mut().thrown.take() {
+                                let value = cx.rooted(root)?;
+                                cx.unroot(root);
+                                return Err(Throw::Value(value));
+                            }
                             return Ok((false, format!("{e}"), 0.0, Vec::new(), String::new(), 0.0));
                         }
                     };
@@ -312,6 +426,11 @@ pub(crate) fn install(registry: &mut Registry) {
                         Ok(i) => i,
                         Err(e) => {
                             store.data_mut().cx_ptr = 0;
+                            if let Some(root) = store.data_mut().thrown.take() {
+                                let value = cx.rooted(root)?;
+                                cx.unroot(root);
+                                return Err(Throw::Value(value));
+                            }
                             return Ok((false, format!("{e}"), 0.0, Vec::new(), String::new(), 0.0));
                         }
                     };
@@ -339,7 +458,9 @@ pub(crate) fn install(registry: &mut Registry) {
                     }
 
                     let id = NEXT_INST_ID.fetch_add(1, Ordering::Relaxed);
-                    instances().lock().unwrap().insert(id, Mutex::new(WasmInstance { store, instance }));
+                    store.data_mut().inst_id = id;
+                    store.data_mut().instance = Some(instance);
+                    instances().lock().unwrap().insert(id, WasmInstance { store, instance });
                     Ok((true, String::new(), f64::from(id), exp_list, primary_mem_name, primary_mem_bytes as f64))
                 },
             )
@@ -348,19 +469,17 @@ pub(crate) fn install(registry: &mut Registry) {
             m.function(
                 "memorySyncToJs",
                 |cx: &mut Cx, inst_id: f64, mem_name: String, view: TypedArray<u8>| -> Result<bool, Throw> {
-                    let map = instances().lock().unwrap();
-                    let Some(inst_lock) = map.get(&(inst_id as u32)) else {
-                        return Ok(false);
-                    };
-                    let inst = inst_lock.lock().unwrap();
-                    let Some(mem) = find_memory(&inst.store, &inst.instance, &mem_name) else {
-                        return Ok(false);
-                    };
-                    let src = mem.data(&inst.store);
-                    let dst = cx.slice_mut(view)?;
-                    let n = src.len().min(dst.len());
-                    dst[..n].copy_from_slice(&src[..n]);
-                    Ok(true)
+                    with_instance(inst_id as u32, |ctx, instance| {
+                        let Some(mem) = find_memory(&ctx, &instance, &mem_name) else {
+                            return Ok(false);
+                        };
+                        let src = mem.data(&ctx);
+                        let dst = cx.slice_mut(view)?;
+                        let n = src.len().min(dst.len());
+                        dst[..n].copy_from_slice(&src[..n]);
+                        Ok(true)
+                    })
+                    .unwrap_or(Ok(false))
                 },
             )
         })
@@ -368,19 +487,17 @@ pub(crate) fn install(registry: &mut Registry) {
             m.function(
                 "memorySyncFromJs",
                 |cx: &mut Cx, inst_id: f64, mem_name: String, view: TypedArray<u8>| -> Result<bool, Throw> {
-                    let map = instances().lock().unwrap();
-                    let Some(inst_lock) = map.get(&(inst_id as u32)) else {
-                        return Ok(false);
-                    };
-                    let mut inst = inst_lock.lock().unwrap();
-                    let Some(mem) = find_memory(&inst.store, &inst.instance, &mem_name) else {
-                        return Ok(false);
-                    };
-                    let src = cx.slice(view)?;
-                    let dst = mem.data_mut(&mut inst.store);
-                    let n = src.len().min(dst.len());
-                    dst[..n].copy_from_slice(&src[..n]);
-                    Ok(true)
+                    with_instance(inst_id as u32, |mut ctx, instance| {
+                        let Some(mem) = find_memory(&ctx, &instance, &mem_name) else {
+                            return Ok(false);
+                        };
+                        let src = cx.slice(view)?;
+                        let dst = mem.data_mut(&mut ctx);
+                        let n = src.len().min(dst.len());
+                        dst[..n].copy_from_slice(&src[..n]);
+                        Ok(true)
+                    })
+                    .unwrap_or(Ok(false))
                 },
             )
         })
@@ -388,27 +505,25 @@ pub(crate) fn install(registry: &mut Registry) {
             m.function(
                 "memoryGrow",
                 |cx: &mut Cx, inst_id: f64, mem_name: String, delta: f64, view: Option<TypedArray<u8>>| -> Result<(bool, f64, f64), Throw> {
-                    let map = instances().lock().unwrap();
-                    let Some(inst_lock) = map.get(&(inst_id as u32)) else {
-                        return Ok((false, -1.0, 0.0));
-                    };
-                    let mut inst = inst_lock.lock().unwrap();
-                    let Some(mem) = find_memory(&inst.store, &inst.instance, &mem_name) else {
-                        return Ok((false, -1.0, 0.0));
-                    };
-                    if let Some(v) = view {
-                        let src = cx.slice(v)?;
-                        let dst = mem.data_mut(&mut inst.store);
-                        let n = src.len().min(dst.len());
-                        dst[..n].copy_from_slice(&src[..n]);
-                    }
-                    match mem.grow(&mut inst.store, delta as u32) {
-                        Ok(prev) => {
-                            let new_bytes = mem.data(&inst.store).len();
-                            Ok((true, prev as f64, new_bytes as f64))
+                    with_instance(inst_id as u32, |mut ctx, instance| {
+                        let Some(mem) = find_memory(&ctx, &instance, &mem_name) else {
+                            return Ok((false, -1.0, 0.0));
+                        };
+                        if let Some(v) = view {
+                            let src = cx.slice(v)?;
+                            let dst = mem.data_mut(&mut ctx);
+                            let n = src.len().min(dst.len());
+                            dst[..n].copy_from_slice(&src[..n]);
                         }
-                        Err(_) => Ok((false, -1.0, mem.data(&inst.store).len() as f64)),
-                    }
+                        match mem.grow(&mut ctx, delta as u32) {
+                            Ok(prev) => {
+                                let new_bytes = mem.data(&ctx).len();
+                                Ok((true, prev as f64, new_bytes as f64))
+                            }
+                            Err(_) => Ok((false, -1.0, mem.data(&ctx).len() as f64)),
+                        }
+                    })
+                    .unwrap_or(Ok((false, -1.0, 0.0)))
                 },
             )
         })
@@ -416,16 +531,14 @@ pub(crate) fn install(registry: &mut Registry) {
             m.function(
                 "globalGet",
                 |_: &mut Cx, inst_id: f64, name: String| -> (bool, f64, bool) {
-                    let map = instances().lock().unwrap();
-                    let Some(inst_lock) = map.get(&(inst_id as u32)) else {
-                        return (false, 0.0, false);
-                    };
-                    let inst = inst_lock.lock().unwrap();
-                    let Some(g): Option<Global> = inst.instance.get_global(&inst.store, &name) else {
-                        return (false, 0.0, false);
-                    };
-                    let (v, is_i64) = val_to_js(&g.get(&inst.store));
-                    (true, v, is_i64)
+                    with_instance(inst_id as u32, |ctx, instance| {
+                        let Some(g): Option<Global> = instance.get_global(&ctx, &name) else {
+                            return (false, 0.0, false);
+                        };
+                        let (v, is_i64) = val_to_js(&g.get(&ctx));
+                        (true, v, is_i64)
+                    })
+                    .unwrap_or((false, 0.0, false))
                 },
             )
         })
@@ -433,22 +546,37 @@ pub(crate) fn install(registry: &mut Registry) {
             m.function(
                 "globalSet",
                 |_: &mut Cx, inst_id: f64, name: String, value: f64| -> (bool, String) {
-                    let map = instances().lock().unwrap();
-                    let Some(inst_lock) = map.get(&(inst_id as u32)) else {
-                        return (false, "Invalid instance".into());
-                    };
-                    let mut inst = inst_lock.lock().unwrap();
-                    let Some(g) = inst.instance.get_global(&inst.store, &name) else {
-                        return (false, "Global not found".into());
-                    };
-                    let ty = g.ty(&inst.store).content();
-                    let val = js_to_val(value, ty);
-                    match g.set(&mut inst.store, val) {
-                        Ok(()) => (true, String::new()),
-                        Err(e) => (false, format!("{e}")),
-                    }
+                    with_instance(inst_id as u32, |mut ctx, instance| {
+                        let Some(g) = instance.get_global(&ctx, &name) else {
+                            return (false, "Global not found".into());
+                        };
+                        let ty = g.ty(&ctx).content();
+                        let val = js_to_val(value, ty);
+                        match g.set(&mut ctx, val) {
+                            Ok(()) => (true, String::new()),
+                            Err(e) => (false, format!("{e}")),
+                        }
+                    })
+                    .unwrap_or_else(|| (false, "Invalid instance".into()))
                 },
             )
+        })
+        .and_then(|m| {
+            // `[length, ...]` of an exported table's elements: `1` for a function, else `0`.
+            m.function("tableElements", |_: &mut Cx, inst_id: f64, name: String| -> Vec<f64> {
+                with_instance(inst_id as u32, |ctx, instance| {
+                    let Some(table) = instance.get_table(&ctx, &name) else {
+                        return Vec::new();
+                    };
+                    (0..table.size(&ctx))
+                        .map(|i| match table.get(&ctx, i) {
+                            Some(Val::FuncRef(r)) if r.func().is_some() => 1.0,
+                            _ => 0.0,
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+            })
         })
         .and_then(|m| {
             m.function(
@@ -456,6 +584,7 @@ pub(crate) fn install(registry: &mut Registry) {
                 |cx: &mut Cx,
                  inst_id: f64,
                  name: String,
+                 table_index: f64,
                  args: Vec<f64>,
                  mem_name: String,
                  mem_view: Option<TypedArray<u8>>|
@@ -466,84 +595,96 @@ pub(crate) fn install(registry: &mut Registry) {
                         None => None,
                     };
 
-                    let map = instances().lock().unwrap();
-                    let Some(inst_lock) = map.get(&(inst_id as u32)) else {
-                        if let Some(vr) = view_root {
-                            cx.unroot(vr);
-                        }
-                        return Ok((false, "Invalid WebAssembly.Instance".into(), Vec::new(), 0.0));
-                    };
-                    let mut inst = inst_lock.lock().unwrap();
-
-                    // Sync JS ArrayBuffer -> wasmi Memory before call
-                    let mem_opt = find_memory(&inst.store, &inst.instance, &mem_name);
-                    if let (Some(mem), Some(vr)) = (mem_opt, view_root) {
-                        let view_val = cx.rooted(vr)?;
-                        if let Some(ta) = cx.as_typed_array::<u8>(view_val)? {
-                            let src = cx.slice(ta)?;
-                            let dst = mem.data_mut(&mut inst.store);
-                            let n = src.len().min(dst.len());
-                            dst[..n].copy_from_slice(&src[..n]);
-                        }
-                    }
-
-                    let Some(func) = inst.instance.get_func(&inst.store, &name) else {
-                        if let Some(vr) = view_root {
-                            cx.unroot(vr);
-                        }
-                        return Ok((false, format!("Export '{name}' is not a function"), Vec::new(), 0.0));
-                    };
-                    let fty = func.ty(&inst.store);
-                    let wasm_args: Vec<Val> = fty
-                        .params()
-                        .iter()
-                        .enumerate()
-                        .map(|(i, &ty)| js_to_val(args.get(i).copied().unwrap_or(0.0), ty))
-                        .collect();
-                    let mut results = vec![Val::I32(0); fty.results().len()];
-
-                    {
-                        let data = inst.store.data_mut();
-                        data.cx_ptr = (cx as *mut Cx<'_>) as usize;
-                        data.active_mem = mem_opt;
-                        data.active_view = view_root;
-                    }
-                    let call_res = func.call(&mut inst.store, &wasm_args, &mut results);
-                    {
-                        let data = inst.store.data_mut();
-                        data.cx_ptr = 0;
-                        data.active_mem = None;
-                        data.active_view = None;
-                    }
-
-                    if let Err(err) = call_res {
-                        if let Some(vr) = view_root {
-                            cx.unroot(vr);
-                        }
-                        return Ok((false, format!("{err}"), Vec::new(), 0.0));
-                    }
-
-                    // Sync wasmi Memory -> JS ArrayBuffer after call
-                    let mut new_mem_len = 0usize;
-                    if let Some(mem) = mem_opt {
-                        let src = mem.data(&inst.store);
-                        new_mem_len = src.len();
-                        if let Some(vr) = view_root {
+                    let res = with_instance(inst_id as u32, |mut ctx, instance| -> Result<(bool, String, Vec<f64>, f64), Throw> {
+                        // Sync JS ArrayBuffer -> wasmi Memory before call
+                        let mem_opt = find_memory(&ctx, &instance, &mem_name);
+                        if let (Some(mem), Some(vr)) = (mem_opt, view_root) {
                             let view_val = cx.rooted(vr)?;
                             if let Some(ta) = cx.as_typed_array::<u8>(view_val)? {
-                                let dst = cx.slice_mut(ta)?;
-                                if dst.len() == src.len() {
-                                    dst.copy_from_slice(src);
+                                let src = cx.slice(ta)?;
+                                let dst = mem.data_mut(&mut ctx);
+                                let n = src.len().min(dst.len());
+                                dst[..n].copy_from_slice(&src[..n]);
+                            }
+                        }
+
+                        // `table_index >= 0`: the function in element `table_index` of the exported
+                        // table `name` (an indirect call, as emscripten's glue makes them).
+                        let target = if table_index >= 0.0 {
+                            instance
+                                .get_table(&ctx, &name)
+                                .and_then(|table| table.get(&ctx, table_index as u32))
+                                .and_then(|val| match val {
+                                    Val::FuncRef(r) => r.func().copied(),
+                                    _ => None,
+                                })
+                        } else {
+                            instance.get_func(&ctx, &name)
+                        };
+                        let Some(func) = target else {
+                            return Ok((false, format!("Export '{name}' is not a function"), Vec::new(), 0.0));
+                        };
+                        let fty = func.ty(&ctx);
+                        let wasm_args: Vec<Val> = fty
+                            .params()
+                            .iter()
+                            .enumerate()
+                            .map(|(i, &ty)| js_to_val(args.get(i).copied().unwrap_or(0.0), ty))
+                            .collect();
+                        let mut results = vec![Val::I32(0); fty.results().len()];
+
+                        let (prev_cx, prev_mem, prev_view) = {
+                            let data = ctx.data_mut();
+                            let prev = (data.cx_ptr, data.active_mem, data.active_view);
+                            data.cx_ptr = (cx as *mut Cx<'_>) as usize;
+                            data.active_mem = mem_opt;
+                            data.active_view = view_root;
+                            prev
+                        };
+                        let call_res = func.call(&mut ctx, &wasm_args, &mut results);
+                        {
+                            let data = ctx.data_mut();
+                            data.cx_ptr = prev_cx;
+                            data.active_mem = prev_mem;
+                            data.active_view = prev_view;
+                        }
+
+                        if let Err(err) = call_res {
+                            if let Some(root) = ctx.data_mut().thrown.take() {
+                                let value = cx.rooted(root)?;
+                                cx.unroot(root);
+                                return Err(Throw::Value(value));
+                            }
+                            return Ok((false, format!("{err}"), Vec::new(), 0.0));
+                        }
+
+                        // Sync wasmi Memory -> JS ArrayBuffer after call
+                        let mut new_mem_len = 0usize;
+                        if let Some(mem) = mem_opt {
+                            let src = mem.data(&ctx);
+                            new_mem_len = src.len();
+                            if let Some(vr) = view_root {
+                                let view_val = cx.rooted(vr)?;
+                                if let Some(ta) = cx.as_typed_array::<u8>(view_val)? {
+                                    let dst = cx.slice_mut(ta)?;
+                                    if dst.len() == src.len() {
+                                        dst.copy_from_slice(src);
+                                    }
                                 }
                             }
                         }
-                    }
+
+                        let js_results: Vec<f64> = results.iter().map(|v| val_to_js(v).0).collect();
+                        Ok((true, String::new(), js_results, new_mem_len as f64))
+                    });
+
                     if let Some(vr) = view_root {
                         cx.unroot(vr);
                     }
-
-                    let js_results: Vec<f64> = results.iter().map(|v| val_to_js(v).0).collect();
-                    Ok((true, String::new(), js_results, new_mem_len as f64))
+                    match res {
+                        Some(r) => r,
+                        None => Ok((false, "Invalid WebAssembly.Instance".into(), Vec::new(), 0.0)),
+                    }
                 },
             )
         })

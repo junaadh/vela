@@ -583,9 +583,148 @@ if (typeof (globalThis as Record<string, unknown>).Intl === 'undefined') {
       return { locale: 'en-US' };
     }
   }
+  interface SegmentData {
+    segment: string;
+    index: number;
+    input: string;
+    isWordLike?: boolean;
+  }
+  function splitSegments(input: string, granularity: string): SegmentData[] {
+    const out: SegmentData[] = [];
+    const len = input.length;
+    if (len === 0) return out;
+    if (granularity === 'word') {
+      let i = 0;
+      while (i < len) {
+        const start = i;
+        const cp = input.codePointAt(i) ?? 0;
+        const step = cp > 0xffff ? 2 : 1;
+        const ch = input.slice(i, i + step);
+        if (/[A-Za-z0-9_]/.test(ch) || cp >= 0x00c0) {
+          i += step;
+          while (i < len) {
+            const c2 = input.codePointAt(i) ?? 0;
+            const s2 = c2 > 0xffff ? 2 : 1;
+            const ch2 = input.slice(i, i + s2);
+            if (!(/[A-Za-z0-9_]/.test(ch2) || c2 >= 0x00c0)) break;
+            i += s2;
+          }
+          out.push({ segment: input.slice(start, i), index: start, input, isWordLike: true });
+        } else if (/\s/.test(ch)) {
+          i += step;
+          while (i < len && /\s/.test(input[i])) i++;
+          out.push({ segment: input.slice(start, i), index: start, input, isWordLike: false });
+        } else {
+          i += step;
+          out.push({ segment: input.slice(start, i), index: start, input, isWordLike: false });
+        }
+      }
+      return out;
+    }
+    if (granularity === 'sentence') {
+      let start = 0;
+      for (let i = 0; i < len; i++) {
+        const ch = input[i];
+        if ((ch === '.' || ch === '!' || ch === '?') && (i + 1 === len || /\s/.test(input[i + 1]))) {
+          let end = i + 1;
+          while (end < len && /\s/.test(input[end])) end++;
+          out.push({ segment: input.slice(start, end), index: start, input });
+          start = end;
+          i = end - 1;
+        }
+      }
+      if (start < len) {
+        out.push({ segment: input.slice(start), index: start, input });
+      }
+      return out;
+    }
+    // grapheme
+    let i = 0;
+    while (i < len) {
+      const start = i;
+      const cp = input.codePointAt(i) ?? 0;
+      i += cp > 0xffff ? 2 : 1;
+      while (i < len) {
+        const next = input.codePointAt(i) ?? 0;
+        const step = next > 0xffff ? 2 : 1;
+        // Combining marks, variation selectors, skin-tone modifiers, ZWJ sequences.
+        if (
+          (next >= 0x0300 && next <= 0x036f) ||
+          next === 0xfe0e ||
+          next === 0xfe0f ||
+          (next >= 0x1f3fb && next <= 0x1f3ff)
+        ) {
+          i += step;
+        } else if (next === 0x200d && i + step < len) {
+          i += step;
+          const after = input.codePointAt(i) ?? 0;
+          i += after > 0xffff ? 2 : 1;
+        } else {
+          break;
+        }
+      }
+      out.push({ segment: input.slice(start, i), index: start, input });
+    }
+    return out;
+  }
+  class Segmenter {
+    #locale: string;
+    #granularity: string;
+    constructor(locales?: string | string[], options?: { granularity?: string }) {
+      const loc = Array.isArray(locales) ? locales[0] : locales;
+      this.#locale = typeof loc === 'string' && loc.length > 0 ? loc : 'en-US';
+      const g = options?.granularity ?? 'grapheme';
+      if (g !== 'grapheme' && g !== 'word' && g !== 'sentence') {
+        throw new RangeError(`Value ${g} out of range for Intl.Segmenter options property granularity`);
+      }
+      this.#granularity = g;
+    }
+    segment(input: string): {
+      containing(index?: number): SegmentData | undefined;
+      [Symbol.iterator](): IterableIterator<SegmentData>;
+    } {
+      const str = String(input);
+      const list = splitSegments(str, this.#granularity);
+      return {
+        containing(index = 0): SegmentData | undefined {
+          const idx = Math.trunc(Number(index));
+          if (idx < 0 || idx >= str.length) return undefined;
+          for (let i = 0; i < list.length; i++) {
+            const item = list[i];
+            if (idx >= item.index && idx < item.index + item.segment.length) {
+              return item;
+            }
+          }
+          return undefined;
+        },
+        [Symbol.iterator](): IterableIterator<SegmentData> {
+          let pos = 0;
+          const iter: IterableIterator<SegmentData> = {
+            next(): IteratorResult<SegmentData> {
+              if (pos < list.length) {
+                return { value: list[pos++], done: false };
+              }
+              return { value: undefined, done: true };
+            },
+            [Symbol.iterator]() {
+              return iter;
+            },
+          };
+          return iter;
+        },
+      };
+    }
+    resolvedOptions(): { locale: string; granularity: string } {
+      return { locale: this.#locale, granularity: this.#granularity };
+    }
+    static supportedLocalesOf(locales?: string | string[]): string[] {
+      if (locales === undefined) return [];
+      return Array.isArray(locales) ? locales.map(String) : [String(locales)];
+    }
+  }
   ObjectDefineProperty(globalThis, 'Intl', {
     __proto__: null,
-    value: { NumberFormat, DateTimeFormat, Collator },
+    value: { NumberFormat, DateTimeFormat, Collator, Segmenter },
     writable: true,
     enumerable: false,
     configurable: true,
@@ -710,6 +849,17 @@ ObjectDefineProperty(globalThis, 'eval', {
   __proto__: null,
   value: function globalEval(code: unknown): unknown {
     if (typeof code !== 'string') return code;
+    // `eval` runs in the global scope here, not the caller's. Bundlers write
+    // `eval("require")` to get the module's own `require` past their static analysis
+    // (webpack's `__non_webpack_require__`, ncc's `__nccwpck_require__`); what they load
+    // is an absolute path or a package, so a `require` rooted at the working directory
+    // serves.
+    if (code.trim() === 'require') {
+      const { createRequire } = require('node:module') as {
+        createRequire: (from: string) => unknown;
+      };
+      return createRequire(process.cwd() + '/');
+    }
     return hostEvalCode(code);
   },
   writable: true,

@@ -12,11 +12,13 @@ import {
   globalGet as hostGlobalGet,
   globalSet as hostGlobalSet,
   callFunc as hostCallFunc,
+  tableElements as hostTableElements,
 } from 'vela:node/wasm';
 
 const {
   ArrayBuffer,
   Error,
+  MathMax,
   Number,
   ObjectCreate,
   ObjectDefineProperty,
@@ -184,20 +186,55 @@ class WasmGlobal {
   }
 }
 
+/** Calls what a table or export names, as the JS API calls a wasm function. */
+type WasmInvoke = (index: number, args: unknown[]) => unknown;
+
 class WasmTable {
   #elements: unknown[];
+  #instId = 0;
+  #name = '';
+  #invoke: WasmInvoke | null = null;
+  #wrappers: Map<number, unknown> = new Map();
 
-  constructor(descriptor: { element: string; initial: number; maximum?: number }) {
+  constructor(
+    descriptor:
+      | { element: string; initial: number; maximum?: number }
+      | { _instId: number; _name: string; _invoke: WasmInvoke },
+  ) {
+    if ('_instId' in descriptor) {
+      this.#elements = [];
+      this.#instId = descriptor._instId;
+      this.#name = descriptor._name;
+      this.#invoke = descriptor._invoke;
+      return;
+    }
     const initial = Number(descriptor?.initial ?? 0);
     this.#elements = new Array(initial).fill(null);
   }
 
   get length(): number {
+    if (this.#invoke !== null) {
+      return MathMax(hostTableElements(this.#instId, this.#name).length, this.#elements.length);
+    }
     return this.#elements.length;
   }
 
   get(index: number): unknown {
-    return this.#elements[index];
+    if (this.#invoke === null) return this.#elements[index];
+    const own = this.#elements[index];
+    if (own !== undefined && own !== null) return own;
+    const present = hostTableElements(this.#instId, this.#name);
+    if (index < 0 || index >= present.length) {
+      throw new RangeError('WebAssembly.Table.get(): invalid address ' + index + ' in funcref table of size ' + present.length);
+    }
+    if (present[index] !== 1) return null;
+    let wrapper = this.#wrappers.get(index);
+    if (wrapper === undefined) {
+      const invoke = this.#invoke;
+      wrapper = (...args: unknown[]): unknown => invoke(index, args);
+      this.#wrappers.set(index, wrapper);
+    }
+    return wrapper;
   }
 
   set(index: number, value: unknown): void {
@@ -205,7 +242,10 @@ class WasmTable {
   }
 
   grow(delta: number, value: unknown = null): number {
-    const prev = this.#elements.length;
+    const prev = this.length;
+    for (let i = this.#elements.length; i < prev; i++) {
+      this.#elements[i] = null;
+    }
     for (let i = 0; i < delta; i++) {
       this.#elements.push(value);
     }
@@ -275,6 +315,31 @@ class WasmInstance {
       });
     }
 
+    const invoke = (name: string, tableIndex: number, rawArgs: unknown[]): unknown => {
+      const numArgs: number[] = [];
+      for (let j = 0; j < rawArgs.length; j++) {
+        numArgs.push(Number(rawArgs[j]));
+      }
+      const view = primaryMemory ? primaryMemory._view() : undefined;
+      const [callOk, callErr, results, newMemBytes] = hostCallFunc(
+        instId,
+        name,
+        tableIndex,
+        numArgs,
+        primaryMemName,
+        view,
+      );
+      if (!callOk) {
+        throw new RuntimeError(callErr);
+      }
+      if (primaryMemory && newMemBytes > 0 && newMemBytes !== primaryMemory.buffer.byteLength) {
+        primaryMemory._resizeFromHost(newMemBytes);
+      }
+      if (results.length === 0) return undefined;
+      if (results.length === 1) return results[0];
+      return results;
+    };
+
     const exportsObj: Record<string, unknown> = ObjectCreate(null);
     for (let i = 0; i < expList.length; i += 2) {
       const name = expList[i];
@@ -283,32 +348,16 @@ class WasmInstance {
         exportsObj[name] = name === primaryMemName && primaryMemory
           ? primaryMemory
           : new WasmMemory({ _instId: instId, _name: name, _byteLength: primaryMemBytes });
+      } else if (kind === 'table') {
+        exportsObj[name] = new WasmTable({
+          _instId: instId,
+          _name: name,
+          _invoke: (index: number, args: unknown[]): unknown => invoke(name, index, args),
+        });
       } else if (kind === 'global') {
         exportsObj[name] = new WasmGlobal({ _instId: instId, _name: name });
       } else if (kind === 'function') {
-        exportsObj[name] = (...rawArgs: unknown[]): unknown => {
-          const numArgs: number[] = [];
-          for (let j = 0; j < rawArgs.length; j++) {
-            numArgs.push(Number(rawArgs[j]));
-          }
-          const view = primaryMemory ? primaryMemory._view() : undefined;
-          const [callOk, callErr, results, newMemBytes] = hostCallFunc(
-            instId,
-            name,
-            numArgs,
-            primaryMemName,
-            view,
-          );
-          if (!callOk) {
-            throw new RuntimeError(callErr);
-          }
-          if (primaryMemory && newMemBytes > 0 && newMemBytes !== primaryMemory.buffer.byteLength) {
-            primaryMemory._resizeFromHost(newMemBytes);
-          }
-          if (results.length === 0) return undefined;
-          if (results.length === 1) return results[0];
-          return results;
-        };
+        exportsObj[name] = (...rawArgs: unknown[]): unknown => invoke(name, -1, rawArgs);
       }
     }
 

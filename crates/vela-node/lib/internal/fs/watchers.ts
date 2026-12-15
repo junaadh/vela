@@ -1,10 +1,10 @@
 // Ported from Node.js v26.12.1, lib/internal/fs/watchers.js (MIT: see crates/vela-node/LICENSE).
 
 import EventEmitter from 'node:events';
-import { statSync, readdirSync } from 'node:fs';
+import { statSync } from 'node:fs';
 import pathModule from 'node:path';
 import { setInterval, clearInterval } from 'node:timers';
-import { AbortError, codes } from 'node:internal/errors';
+import { AbortError, UVException, codes } from 'node:internal/errors';
 import { addAbortListener } from 'node:internal/events/abort_listener';
 import {
   Stats,
@@ -19,6 +19,11 @@ import {
   validateUint32,
 } from 'node:internal/validators';
 import type { AbortSignal } from 'node:internal/abort_controller';
+import { KeepAlive } from 'node:internal/vela/keepalive';
+import { start as hostWatch, next as hostNext, stop as hostStop } from 'vela:node/fs_watch';
+
+/** libuv's ENOENT. */
+const UV_ENOENT = -2;
 
 const {
   Date,
@@ -130,62 +135,6 @@ export class StatWatcher extends EventEmitter {
   }
 }
 
-interface SnapshotEntry {
-  mtimeMs: number;
-  size: number;
-  ino: number;
-  isDir: boolean;
-}
-
-function takeSnapshot(root: string, recursive: boolean): Map<string, SnapshotEntry> {
-  const map = new Map<string, SnapshotEntry>();
-  try {
-    const st = statSync(root);
-    if (!st.isDirectory()) {
-      map.set(pathModule.basename(root), {
-        mtimeMs: st.mtimeMs,
-        size: st.size,
-        ino: st.ino,
-        isDir: false,
-      });
-      return map;
-    }
-  } catch {
-    return map;
-  }
-
-  const walk = (dir: string, prefix: string): void => {
-    let entries: string[];
-    try {
-      entries = readdirSync(dir) as string[];
-    } catch {
-      return;
-    }
-    for (let i = 0; i < entries.length; i++) {
-      const name = entries[i];
-      const full = pathModule.join(dir, name);
-      const rel = prefix ? `${prefix}/${name}` : name;
-      try {
-        const st = statSync(full);
-        const isDir = st.isDirectory();
-        map.set(rel, {
-          mtimeMs: st.mtimeMs,
-          size: st.size,
-          ino: st.ino,
-          isDir,
-        });
-        if (recursive && isDir) {
-          walk(full, rel);
-        }
-      } catch {
-        // ignore vanished entries
-      }
-    }
-  };
-  walk(root, '');
-  return map;
-}
-
 type IgnoreMatcher = string | RegExp | ((filename: string) => boolean);
 
 function buildIgnoreMatcher(ignore: unknown): ((name: string) => boolean) | null {
@@ -217,8 +166,9 @@ function buildIgnoreMatcher(ignore: unknown): ((name: string) => boolean) | null
 }
 
 export class FSWatcher extends EventEmitter {
-  #timer: ReturnType<typeof setInterval> | null = null;
+  #id = 0;
   #closed = false;
+  #keep = new KeepAlive();
   #abortListener: Disposable | undefined;
 
   [kFSWatchStart](
@@ -229,44 +179,43 @@ export class FSWatcher extends EventEmitter {
     ignore?: IgnoreMatcher | IgnoreMatcher[],
     throwIfNoEntry = true,
   ): void {
+    if (this.#id !== 0 || this.#closed) return;
     const ignoreFn = buildIgnoreMatcher(ignore);
     const resolved = pathModule.resolve(String(filename));
-    // Verify target exists when throwIfNoEntry is true
-    try {
-      statSync(resolved);
-    } catch (err) {
-      if (throwIfNoEntry !== false) {
-        throw err;
-      }
+    const { 0: errno, 1: id } = hostWatch(resolved, Boolean(recursive));
+    if (errno !== 0) {
+      if (errno === UV_ENOENT && throwIfNoEntry === false) return;
+      throw new UVException({ errno, syscall: 'watch', path: String(filename) });
     }
+    this.#id = id;
+    if (!persistent) this.#keep.unref();
+    this.#pump(id, encoding, ignoreFn);
+  }
 
-    let prev = takeSnapshot(resolved, Boolean(recursive));
-    this.#timer = setInterval(() => {
-      if (this.#closed) return;
-      const curr = takeSnapshot(resolved, Boolean(recursive));
-      curr.forEach((entry, key) => {
-        if (ignoreFn && ignoreFn(key)) return;
-        const old = prev.get(key);
-        const outName = encoding === 'buffer' ? Buffer.from(key) : key;
-        if (!old) {
-          this.emit('change', 'rename', outName);
-        } else if (old.mtimeMs !== entry.mtimeMs || old.size !== entry.size || old.ino !== entry.ino) {
-          this.emit('change', 'change', outName);
+  /** Waits for the kernel's events, one batch after another, until the watch closes. */
+  #pump(id: number, encoding: string, ignoreFn: ((name: string) => boolean) | null): void {
+    this.#keep.track(hostNext(id)).then(
+      (events) => {
+        if (this.#closed) return;
+        try {
+          for (let i = 0; i < events.length; i++) {
+            if (this.#closed) break;
+            const event = events[i];
+            const name = event.slice(1);
+            if (ignoreFn !== null && ignoreFn(name)) continue;
+            this.emit('change', event[0] === 'r' ? 'rename' : 'change', encoding === 'buffer' ? Buffer.from(name) : name);
+          }
+        } catch (err) {
+          process.nextTick(() => {
+            throw err;
+          });
         }
-      });
-      prev.forEach((_entry, key) => {
-        if (ignoreFn && ignoreFn(key)) return;
-        if (!curr.has(key)) {
-          const outName = encoding === 'buffer' ? Buffer.from(key) : key;
-          this.emit('change', 'rename', outName);
-        }
-      });
-      prev = curr;
-    }, 50);
-
-    if (!persistent && typeof this.#timer.unref === 'function') {
-      this.#timer.unref();
-    }
+        if (events.length !== 0) this.#pump(id, encoding, ignoreFn);
+      },
+      (err: unknown) => {
+        if (!this.#closed) this.emit('error', err);
+      },
+    );
   }
 
   close(): void {
@@ -274,24 +223,20 @@ export class FSWatcher extends EventEmitter {
     this.#closed = true;
     this.#abortListener?.[SymbolDispose]();
     this.#abortListener = undefined;
-    if (this.#timer !== null) {
-      clearInterval(this.#timer);
-      this.#timer = null;
+    if (this.#id !== 0) {
+      hostStop(this.#id);
+      this.#id = 0;
     }
     this.emit('close');
   }
 
   ref(): this {
-    if (this.#timer && typeof this.#timer.ref === 'function') {
-      this.#timer.ref();
-    }
+    this.#keep.ref();
     return this;
   }
 
   unref(): this {
-    if (this.#timer && typeof this.#timer.unref === 'function') {
-      this.#timer.unref();
-    }
+    this.#keep.unref();
     return this;
   }
 }

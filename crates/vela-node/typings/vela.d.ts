@@ -745,9 +745,13 @@ declare module 'vela:node/wasm' {
   ): [boolean, number, number];
   export function globalGet(instId: number, name: string): [boolean, number, boolean];
   export function globalSet(instId: number, name: string, value: number): [boolean, string];
+  /** For each element of an exported table: 1 if it holds a function, else 0. */
+  export function tableElements(instId: number, name: string): number[];
+  /** Calls export `name`, or (with `tableIndex >= 0`) the function in that element of table `name`. */
   export function callFunc(
     instId: number,
     name: string,
+    tableIndex: number,
     args: number[],
     memName: string,
     memView?: Uint8Array,
@@ -844,4 +848,15 @@ declare module 'vela:eval' {
   export function resolveImport(specifier: string, filename: string): string;
   export function resolveRequire(specifier: string, parentDir: string): string;
   export function evalCode(code: string, filename?: string): unknown;
+}
+
+declare module 'vela:node/fs_watch' {
+  /** Starts a kernel watch on a file or directory: `[errno, id]` (libuv's error numbers). */
+  export function start(path: string, recursive: boolean): [number, number];
+  /**
+   * Waits for the watch's events: `'r' + name` for a rename, `'c' + name` for a
+   * change. Empty once the watch stopped.
+   */
+  export function next(id: number): Promise<string[]>;
+  export function stop(id: number): void;
 }

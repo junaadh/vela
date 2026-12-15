@@ -229,6 +229,17 @@ const dynamicImportUnknown = (specifier: unknown): unknown =>
     if (name.startsWith("file:") && typeof evaluate === "function") {
       return evaluate("import * as ns from " + JSON.stringify(name) + "; ns;", "<import>.mjs");
     }
+    // A computed specifier (`import(id)` in a bundler's runtime): resolved as `import`
+    // resolves it, from the working directory, then loaded as a `file:` URL (or builtin).
+    const resolve = globalObject.__velaResolveImport;
+    const process = globalObject.process as { cwd?: () => string } | undefined;
+    if (typeof resolve === "function" && typeof evaluate === "function" && process !== undefined && typeof process.cwd === "function") {
+      const url = resolve(name, process.cwd() + "/<import>.mjs") as string;
+      if (url !== "") {
+        return evaluate("import * as ns from " + JSON.stringify(url) + "; ns;", "<import>.mjs");
+      }
+      return dynamicImportFailed("ERR_MODULE_NOT_FOUND", "Cannot find package '" + name + "' imported from " + process.cwd() + "/", false);
+    }
     throw new Error("import('" + name + "'): Vela loads modules before the program runs, so import() needs a string literal it can see");
   });
 

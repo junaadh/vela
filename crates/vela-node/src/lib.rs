@@ -15,6 +15,7 @@ mod crypto_x509;
 mod dgram;
 mod dns;
 mod fs;
+mod fs_watch;
 mod http2;
 mod net;
 mod pkcs12;
@@ -461,6 +462,7 @@ pub fn install(registry: &mut Registry) {
     dgram::install(registry);
     dns::install(registry);
     fs::install(registry);
+    fs_watch::install(registry);
     http2::install(registry);
     net::install(registry);
     tls::install(registry);
