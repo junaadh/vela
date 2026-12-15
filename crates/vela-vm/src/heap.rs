@@ -259,7 +259,13 @@ pub(crate) struct ObjectRec {
     pub host: u32,
     /// A Proxy object: its record in `Heap::proxies`; `NO_PROXY` for every other object.
     pub proxy: u32,
+    /// The function `new` called to make this object, or [`NO_MADE_FUNC`]. Its name is
+    /// what `GetConstructorName` reports after `setPrototype` replaces the chain.
+    pub made_func: u32,
 }
+
+/// `new` did not make this object, so it has no recorded constructor.
+pub(crate) const NO_MADE_FUNC: u32 = u32::MAX;
 
 /// Not a host object.
 pub(crate) const NO_HOST: u32 = u32::MAX;
@@ -428,8 +434,9 @@ pub(crate) struct ArrayRec {
     /// `NOT_EXTENSIBLE`, `SEALED` and `FROZEN`: what `Object.freeze` and the like set.
     /// The fast paths leave any array with one set to the slow ones.
     pub flags: u8,
-    /// The object holding its named and symbol-keyed own properties (`match.index`),
-    /// made the first time one is set; `NO_OBJECT` before.
+    /// Named and symbol-keyed own properties, and index accessors. An index
+    /// accessor's element slot is a hole, so a packed read misses it. `NO_OBJECT`
+    /// until the first of either is set.
     pub props: u32,
 }
 
@@ -445,6 +452,9 @@ pub(crate) const COLLECTION: u8 = 16;
 /// The array's prototype is not `Array.prototype` (an instance of a subclass of `Array`):
 /// it is its property object's prototype. Fast paths leave such arrays to the slow ones.
 pub(crate) const CUSTOM_PROTO: u8 = 32;
+/// An index has an accessor. It lives on `props`; the element slot is a hole, so the
+/// packed read misses it and the slow path calls the getter or setter.
+const INDEX_ACCESSOR: u8 = 64;
 /// What `Object.freeze` and the like set.
 const INTEGRITY: u8 = NOT_EXTENSIBLE | SEALED | FROZEN;
 
@@ -653,6 +663,9 @@ pub(crate) struct Heap {
     /// The object `new` made last and the constructor it calls, until the construction
     /// ends: what `new.target` is in a function whose `this` is that object. Roots.
     pub(crate) constructing: Option<(Val, Val)>,
+    /// The next call with this receiver is `new` or `super()`, so it initializes that
+    /// object. `Error.call(this)` is not one: `Error` then makes a new error.
+    pub(crate) construct_call: bool,
     /// `Math.random`'s state.
     rng: u64,
     /// The getter or setter call the last access needs (see `ACCESSOR_CALL`).
@@ -680,6 +693,8 @@ pub(crate) struct Heap {
     proxies: Vec<ProxyRec>,
     /// `setTimeout`'s schedule (see `timers`).
     pub(crate) timers: timers::Timers,
+    /// Pending host calls that must not keep the event loop alive (`unref`'d handles).
+    pub(crate) unref_host: i32,
     /// The empty structure of `{}`: inheriting from `Object.prototype` once the prelude
     /// registered it, `ROOT` before.
     object_root: u32,
@@ -733,6 +748,9 @@ impl Heap {
         self.promises.clear();
         self.proxies.clear();
         self.timers.clear();
+        self.unref_host = 0;
+        self.constructing = None;
+        self.construct_call = false;
         self.hosted.clear();
         self.buffers.clear();
         self.bigints.clear();
@@ -1279,6 +1297,7 @@ impl Heap {
             promise: NO_PROMISE,
             host: NO_HOST,
             proxy: NO_PROXY,
+            made_func: NO_MADE_FUNC,
         });
         self.allocated += size_of::<ObjectRec>() + capacity as usize * size_of::<Val>();
         Ok(Val::object(index))
@@ -1309,9 +1328,56 @@ impl Heap {
             promise: NO_PROMISE,
             host: NO_HOST,
             proxy: proxy_id,
+            made_func: NO_MADE_FUNC,
         });
         self.allocated += size_of::<ObjectRec>() + size_of::<ProxyRec>();
         Ok(Val::object(index))
+    }
+
+    /// `Array.isArray`: an array, or a proxy whose target is. A revoked proxy throws.
+    pub(crate) fn is_array(&self, mut value: Val) -> Result<bool, RunError> {
+        for _ in 0..1_000 {
+            if value.is_array() {
+                return Ok(true);
+            }
+            let V::Object(index) = value.unpack() else {
+                return Ok(false);
+            };
+            let Some(rec) = self.objects.get(index) else {
+                return Ok(false);
+            };
+            if rec.proxy == NO_PROXY {
+                return Ok(false);
+            }
+            let Some(proxy) = self.proxies.get(rec.proxy as usize) else {
+                return Ok(false);
+            };
+            if proxy.revoked {
+                return Err(RunError::Thrown {
+                    kind: crate::api::ErrorKind::TypeError,
+                    message: "Cannot perform 'IsArray' on a proxy that has been revoked".into(),
+                });
+            }
+            value = proxy.target;
+        }
+        Ok(false)
+    }
+
+    /// A proxy's `[target, handler]`, or `[null, null]` once revoked.
+    pub(crate) fn proxy_record(&self, value: Val) -> Option<(Val, Val)> {
+        let V::Object(index) = value.unpack() else {
+            return None;
+        };
+        let rec = self.objects.get(index)?;
+        if rec.proxy == NO_PROXY {
+            return None;
+        }
+        let proxy = self.proxies.get(rec.proxy as usize)?;
+        if proxy.revoked {
+            Some((Val::NULL, Val::NULL))
+        } else {
+            Some((proxy.target, proxy.handler))
+        }
     }
 
     /// Marks a Proxy as revoked.
@@ -1498,6 +1564,7 @@ impl Heap {
             promise: NO_PROMISE,
             host: NO_HOST,
             proxy: NO_PROXY,
+            made_func: NO_MADE_FUNC,
         })?;
         self.allocated += size_of::<ObjectRec>() + capacity as usize * size_of::<Val>();
         Some(Val::object(index))
@@ -1623,6 +1690,12 @@ impl Heap {
                     }
                     return self.array_inherited(pool, index, atom, target);
                 };
+                // An index accessor lives on `props`. Its element slot is a hole.
+                if rec.flags & INDEX_ACCESSOR != 0
+                    && let Some(pair) = self.index_accessor(index, atom)
+                {
+                    return Ok((self.getter(pair, target)?, None));
+                }
                 let value = if i < rec.len {
                     self.slots.data[(rec.start + i) as usize]
                 } else {
@@ -2098,6 +2171,11 @@ impl Heap {
                     .ok_or(RunError::InvalidOperation("invalid array length"))?;
                 self.set_len(index, len as u32)?;
             } else if let Some(i) = index_name(self.atoms.name(pool, atom)) {
+                if self.array(index)?.flags & INDEX_ACCESSOR != 0
+                    && let Some(pair) = self.index_accessor(index, atom)
+                {
+                    return self.setter(pair, target, value);
+                }
                 self.set_element(index, i, value)?;
             } else {
                 let props = self.array_props(pool, index)?;
@@ -2449,14 +2527,15 @@ impl Heap {
             match target.unpack() {
                 V::Array(index) => {
                     let rec = self.array(index)?;
-                    if i >= rec.len {
+                    if i < rec.len {
+                        let value = self.slots.data[(rec.start + i) as usize];
+                        if value != Val::HOLE {
+                            return Ok(value);
+                        }
+                    } else if rec.flags & INDEX_ACCESSOR == 0 {
                         return Ok(Val::UNDEFINED);
                     }
-                    let value = self.slots.data[(rec.start + i) as usize];
-                    if value != Val::HOLE {
-                        return Ok(value);
-                    }
-                    // A hole: what the prototype has under that name, if anything.
+                    // A hole, or an index accessor past `length`: the named lookup.
                 }
                 V::Str(s) => return self.char_at(pool, s, i),
                 V::Object(_) => {
@@ -2481,7 +2560,15 @@ impl Heap {
         value: Val,
     ) -> Result<(), RunError> {
         match (target.unpack(), array_index(key)) {
-            (V::Array(index), Some(i)) => return self.set_element(index, i, value),
+            (V::Array(index), Some(i)) => {
+                if self.array(index)?.flags & INDEX_ACCESSOR != 0 {
+                    let atom = self.key(pool, key)?;
+                    if let Some(pair) = self.index_accessor(index, atom) {
+                        return self.setter(pair, target, value).map(drop);
+                    }
+                }
+                return self.set_element(index, i, value);
+            }
             (V::Object(_), Some(i)) if self.typed_array(target).is_some() => {
                 return self.typed_write(pool, target, f64::from(i), value);
             }
@@ -2530,6 +2617,12 @@ impl Heap {
                 };
                 if let Some(i) = element {
                     let rec = self.array(index)?;
+                    if rec.flags & INDEX_ACCESSOR != 0 && rec.props != NO_OBJECT {
+                        let atom = self.key(pool, key)?;
+                        if self.index_accessor(index, atom).is_some() {
+                            return self.delete(pool, Val::object(rec.props), key);
+                        }
+                    }
                     if i < rec.len && rec.flags & (SEALED | FROZEN) != 0 {
                         return Err(undeletable());
                     }
@@ -2952,20 +3045,9 @@ impl Heap {
                     keys.push(self.alloc_str(&name)?);
                 }
             }
-            V::Array(_) | V::Str(_) => {
-                let (len, holes) = match value.unpack() {
-                    V::Array(index) => {
-                        let elements = self.elements(index);
-                        let holes: Vec<bool> = elements.iter().map(|&v| v == Val::HOLE).collect();
-                        (elements.len(), holes)
-                    }
-                    V::Str(s) => (units(pool, self, s).len(), Vec::new()),
-                    _ => (0, Vec::new()),
-                };
+            V::Str(s) => {
+                let len = units(pool, self, s).len();
                 for i in 0..len {
-                    if holes.get(i) == Some(&true) {
-                        continue;
-                    }
                     let mut name = Vec::new();
                     number_units(i as f64, &mut name);
                     keys.push(self.alloc_str(&name)?);
@@ -2974,11 +3056,62 @@ impl Heap {
                     let length: Vec<u16> = "length".encode_utf16().collect();
                     keys.push(self.alloc_str(&length)?);
                 }
-                if let V::Array(index) = value.unpack()
-                    && self.array(index)?.props != NO_OBJECT
-                {
-                    let props = self.array(index)?.props;
-                    keys.extend(self.own_names(pool, Val::object(props), all)?);
+            }
+            V::Array(index) => {
+                let rec = self.array(index)?;
+                let len = rec.len;
+                let start = rec.start;
+                let props = rec.props;
+                let index_accessor = rec.flags & INDEX_ACCESSOR != 0;
+                let mut holes = Vec::with_capacity(len as usize);
+                for i in 0..len {
+                    holes.push(self.slots.data[(start + i) as usize] == Val::HOLE);
+                }
+                // Index accessors, in order. A storage hole that has one is still an own index.
+                let mut accessors = Vec::new();
+                if index_accessor && props != NO_OBJECT {
+                    let shape = self.object(props)?.shape;
+                    for &(atom, flags) in &self.shapes.properties(shape) {
+                        if flags & shape::ACCESSOR == 0 || (!all && flags & shape::ENUMERABLE == 0) {
+                            continue;
+                        }
+                        if let Some(i) = index_name(self.atoms.name(pool, atom)) {
+                            accessors.push(i);
+                        }
+                    }
+                    accessors.sort_unstable();
+                }
+                let mut at = 0;
+                for i in 0..len {
+                    if at < accessors.len() && accessors[at] == i {
+                        at += 1;
+                    } else if holes[i as usize] {
+                        continue;
+                    }
+                    let mut name = Vec::new();
+                    number_units(i as f64, &mut name);
+                    keys.push(self.alloc_str(&name)?);
+                }
+                for &i in &accessors[at..] {
+                    let mut name = Vec::new();
+                    number_units(i as f64, &mut name);
+                    keys.push(self.alloc_str(&name)?);
+                }
+                if all {
+                    let length: Vec<u16> = "length".encode_utf16().collect();
+                    keys.push(self.alloc_str(&length)?);
+                }
+                if props != NO_OBJECT {
+                    let named = self.own_names(pool, Val::object(props), all)?;
+                    if index_accessor {
+                        for name in named {
+                            if index_name(&self.to_units(pool, name)?).is_none() {
+                                keys.push(name);
+                            }
+                        }
+                    } else {
+                        keys.extend(named);
+                    }
                 }
             }
             V::Undefined | V::Null => {
@@ -3088,6 +3221,11 @@ impl Heap {
         let target = self.descriptor_target(pool, target)?;
         Ok(match target.unpack() {
             V::Object(index) => {
+                // A typed array's indexes are own data properties: writable and
+                // enumerable, not configurable. They are not stored on the shape.
+                if let Some(n) = self.typed_index(pool, target, atom) {
+                    return Ok(self.typed_has(target, n).then_some(shape::WRITABLE | shape::ENUMERABLE));
+                }
                 let rec = self.object(index)?;
                 self.shapes.property(rec.shape, atom).map(|(_, flags)| flags)
             }
@@ -3126,6 +3264,115 @@ impl Heap {
             }
             _ => None,
         })
+    }
+
+    /// `[getter, setter]` of array `array`'s index accessor `atom`, when it has one.
+    fn index_accessor(&mut self, array: u32, atom: u32) -> Option<Val> {
+        let (props_id, flags) = {
+            let rec = self.arrays.get(array)?;
+            (rec.props, rec.flags)
+        };
+        if props_id == NO_OBJECT || flags & INDEX_ACCESSOR == 0 {
+            return None;
+        }
+        let (start, shape) = {
+            let props = self.objects.get(props_id)?;
+            (props.start, props.shape)
+        };
+        let (slot, prop_flags) = self.shapes.property(shape, atom)?;
+        if prop_flags & shape::ACCESSOR == 0 {
+            return None;
+        }
+        self.slots.data.get((start + slot) as usize).copied()
+    }
+
+    /// The element slot stops hiding an index accessor: it becomes a hole.
+    fn hide_index_element(&mut self, array: u32, i: u32) -> Result<(), RunError> {
+        let rec = self.array(array)?;
+        if i < rec.len {
+            self.slots.data[(rec.start + i) as usize] = Val::HOLE;
+        }
+        self.arrays.items[array as usize].flags |= HOLEY | INDEX_ACCESSOR;
+        Ok(())
+    }
+
+    /// Drops index accessor `atom` so a data element can take its place.
+    fn release_index_accessor(&mut self, pool: Pool<'_>, array: u32, atom: u32) -> Result<(), RunError> {
+        if self.array(array)?.flags & INDEX_ACCESSOR == 0 {
+            return Ok(());
+        }
+        let props = self.array(array)?.props;
+        if props == NO_OBJECT {
+            return Ok(());
+        }
+        let Some((_, flags)) = self.shapes.property(self.object(props)?.shape, atom) else {
+            return Ok(());
+        };
+        if flags & shape::ACCESSOR == 0 {
+            return Ok(());
+        }
+        if flags & shape::CONFIGURABLE == 0 {
+            return Err(RunError::InvalidOperation("cannot redefine a non-configurable property"));
+        }
+        let key = self.atom_to_val(pool, atom)?;
+        self.delete(pool, Val::object(props), key)
+    }
+
+    /// A getter or setter on array index `atom`. It is stored on the array's property
+    /// object; the element slot is a hole. Past the end, `length` grows, as in
+    /// `Array` [[DefineOwnProperty]].
+    fn define_index_accessor(
+        &mut self,
+        pool: Pool<'_>,
+        array: u32,
+        atom: u32,
+        getter: Val,
+        setter: Val,
+        which: u8,
+        flags: u8,
+    ) -> Result<(), RunError> {
+        let Some(i) = index_name(self.atoms.name(pool, atom)) else {
+            unreachable!("only an index name");
+        };
+        let rec = self.array(array)?;
+        let props_id = rec.props;
+        let already = if props_id != NO_OBJECT {
+            let shape = self.object(props_id)?.shape;
+            self.shapes.property(shape, atom).is_some()
+        } else {
+            false
+        };
+        if already {
+            self.define_accessor(pool, Val::object(props_id), atom, getter, setter, which, flags)?;
+            return self.hide_index_element(array, i);
+        }
+        let occupied = i < rec.len && self.slots.data[(rec.start + i) as usize] != Val::HOLE;
+        if occupied {
+            if rec.flags & (SEALED | FROZEN) != 0 {
+                return Err(RunError::InvalidOperation("cannot redefine a non-configurable property"));
+            }
+        } else if rec.flags & NOT_EXTENSIBLE != 0 {
+            return Err(RunError::InvalidOperation(NOT_EXTENDABLE));
+        }
+        if i >= rec.len && i >= MAX_ARRAY {
+            return Err(RunError::InvalidOperation("array too long"));
+        }
+        let props = self.array_props(pool, array)?;
+        // Replacing an existing element is not a new property. `props` may already
+        // be non-extensible because the array is; open it for this one add.
+        let extensible = self.shapes.extensible(self.object(props)?.shape);
+        if !extensible {
+            self.reshape(props, true, |_, now| Some(now))?;
+        }
+        let defined = self.define_accessor(pool, Val::object(props), atom, getter, setter, which, flags);
+        if !extensible {
+            self.restrict(pool, Val::object(props), 1)?;
+        }
+        defined?;
+        if i >= self.array(array)?.len {
+            self.set_len(array, i + 1)?;
+        }
+        self.hide_index_element(array, i)
     }
 
     /// `Object.defineProperty(target, atom, { value, ...flags })` for a data property: a
@@ -3172,7 +3419,10 @@ impl Heap {
             }
             V::Array(index) if flags == shape::DATA && atom != LENGTH => {
                 match index_name(self.atoms.name(pool, atom)) {
-                    Some(i) => self.set_element(index, i, value),
+                    Some(i) => {
+                        self.release_index_accessor(pool, index, atom)?;
+                        self.set_element(index, i, value)
+                    }
                     None => unreachable!("named keys are defined on the array's own object"),
                 }
             }
@@ -3207,10 +3457,10 @@ impl Heap {
     ) -> Result<(), RunError> {
         self.caches_stale = true;
         let target = self.descriptor_target(pool, target)?;
-        if let V::Array(array) = target.unpack()
-            && atom != LENGTH
-            && index_name(self.atoms.name(pool, atom)).is_none()
-        {
+        if let V::Array(array) = target.unpack() && atom != LENGTH {
+            if index_name(self.atoms.name(pool, atom)).is_some() {
+                return self.define_index_accessor(pool, array, atom, getter, setter, which, flags);
+            }
             let props = self.array_props(pool, array)?;
             return self.define_accessor(pool, Val::object(props), atom, getter, setter, which, flags);
         }
@@ -3255,6 +3505,13 @@ impl Heap {
     /// `undefined`.
     pub(crate) fn accessor_pair(&mut self, pool: Pool<'_>, target: Val, atom: u32) -> Result<Val, RunError> {
         let target = self.descriptor_target(pool, target)?;
+        if let V::Array(array) = target.unpack() {
+            let props = self.array(array)?.props;
+            if props == NO_OBJECT {
+                return Ok(Val::UNDEFINED);
+            }
+            return self.accessor_pair(pool, Val::object(props), atom);
+        }
         let V::Object(index) = target.unpack() else {
             return Ok(Val::UNDEFINED);
         };
@@ -3814,6 +4071,58 @@ impl Heap {
         };
         let call = self.objects.get(index)?.call;
         (call != Val::UNDEFINED).then_some(call)
+    }
+
+    /// The function `new callee` runs, when `callee` is a function or a class.
+    #[inline(always)]
+    pub(crate) fn ctor_func(&self, callee: Val) -> Option<u32> {
+        let resolved = self.constructor(callee).unwrap_or(callee);
+        match resolved.unpack() {
+            V::Fn(func) => Some(func),
+            V::Closure(index) => self.closure(index).map(|rec| rec.func),
+            _ => None,
+        }
+    }
+
+    /// True when `this` is the object `new` or `super()` just armed, and this call
+    /// initializes it. Clears that arm. A later `Error.call(this)` is not one.
+    pub(crate) fn take_construct_receiver(&mut self, this: Val) -> bool {
+        if self.construct_call && self.constructing.is_some_and(|(object, _)| object == this) {
+            self.construct_call = false;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Records that `new callee` made `object`. The name stays after `setPrototype`.
+    #[inline(always)]
+    pub(crate) fn note_ctor(&mut self, object: Val, callee: Val) {
+        let Some(func) = self.ctor_func(callee) else {
+            return;
+        };
+        let V::Object(index) = object.unpack() else {
+            return;
+        };
+        if let Some(rec) = self.objects.get_mut(index) {
+            rec.made_func = func;
+        }
+    }
+
+    /// The name recorded for `object` when `new` made it, or `undefined` when none was.
+    pub(crate) fn constructor_name(&mut self, pool: Pool<'_>, object: Val) -> Result<Val, RunError> {
+        let V::Object(index) = object.unpack() else {
+            return Ok(Val::UNDEFINED);
+        };
+        let func = self.object(index)?.made_func;
+        if func == NO_MADE_FUNC {
+            return Ok(Val::UNDEFINED);
+        }
+        let name = self.fn_meta(pool, func).map(|meta| meta.name.clone()).unwrap_or_default();
+        if name.is_empty() || name.iter().copied().eq("<anonymous>".encode_utf16()) {
+            return Ok(Val::UNDEFINED);
+        }
+        self.alloc_str(&name)
     }
 
     /// `value instanceof class` (InstanceofOperator): a `[Symbol.hasInstance]` of `class`

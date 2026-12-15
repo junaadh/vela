@@ -9,6 +9,11 @@ declare module 'vela:node/process' {
   export function environment(): string[];
   /** Node's `process.reallyExit`: ends the run with `code`; nothing catches it. */
   export function reallyExit(code: number): never;
+  /**
+   * A pending host call on an `unref`'d handle (`-1` as it starts, `+1` as it
+   * settles) does not keep the event loop alive.
+   */
+  export function adjustKeepAlive(delta: number): void;
   /** Writes `text` (as UTF-8) to file descriptor 1 or 2, whole, before returning. */
   export function writeString(fd: number, text: string): void;
   /** Writes `bytes` to file descriptor 1 or 2, whole, before returning. */
@@ -157,6 +162,7 @@ interface VelaInternalBindings {
   };
 }
 declare function internalBinding<T extends keyof VelaInternalBindings>(binding: T): VelaInternalBindings[T];
+declare function internalBinding(binding: string): object;
 // Node's `global`: the global object, as bootstrap/node.js sets it.
 declare var global: typeof globalThis;
 
@@ -606,11 +612,14 @@ declare module 'vela:node/net' {
   export function listenTcp(host: string, port: number): [number, number, string, string, number];
   export function listenUnix(path: string): [number, number];
   export function accept(id: number): Promise<[number, number, string, string, number, string, string, number]>;
+  export function hasListener(id: number): boolean;
   export function closeListener(id: number): void;
   export function connectTcp(host: string, port: number): Promise<[number, number, string, string, number, string, string, number]>;
   export function connectUnix(path: string): Promise<[number, number, string, string, number, string, string, number]>;
   export function readSocket(id: number): Promise<[number, number[]]>;
   export function writeSocket(id: number, data: number[]): Promise<number>;
+  /** `writeSocket` on this thread. Returns an errno, `0` when the bytes are written. */
+  export function writeSocketSync(id: number, data: number[]): number;
   export function shutdownSocket(id: number): Promise<number>;
   export function closeSocket(id: number): void;
   export function setNoDelay(id: number, enable: boolean): number;
@@ -620,6 +629,12 @@ declare module 'vela:node/tls' {
   export function connect(host: string, port: number, cfg: string[]): Promise<[number, string, string, number, string]>;
   export function upgradeClient(netSocketId: number, cfg: string[]): Promise<[number, string, string, number, string]>;
   export function upgradeServer(netSocketId: number, cfg: string[]): Promise<[number, string, string, number, string]>;
+  export function acceptHello(netSocketId: number): Promise<[number, string, string, number, string]>;
+  export function finishServer(acceptorId: number, cfg: string[]): Promise<[number, string, string, number, string]>;
+  export function abortAcceptor(acceptorId: number): void;
+  /** Shuts down a socket whose TLS handshake is still in `upgradeClient`. */
+  export function abortHandshake(netSocketId: number): void;
+  export function parsePfx(data: number[], passphrase: string): [boolean, string, string, string, string, string];
   export function read(id: number): Promise<[number, string, number[]]>;
   export function write(id: number, data: number[]): Promise<[number, string]>;
   export function shutdown(id: number): Promise<[number, string]>;
@@ -739,6 +754,25 @@ declare module 'vela:node/wasm' {
   ): [boolean, string, number[], number];
 }
 
+declare module 'vela:node/http2' {
+  export function http2Open(server: boolean): number;
+  export function http2Preface(id: number): number[];
+  export function http2Feed(id: number, data: number[]): string;
+  export function http2Request(id: number, names: string[], values: string[], end: boolean): string;
+  export function http2Respond(
+    id: number,
+    stream: number,
+    names: string[],
+    values: string[],
+    end: boolean,
+  ): string;
+  export function http2Data(id: number, stream: number, data: number[], end: boolean): string;
+  export function http2Ping(id: number, payload: number[]): string;
+  export function http2Goaway(id: number): string;
+  export function http2Rst(id: number, stream: number, code: number): string;
+  export function http2Close(id: number): void;
+}
+
 declare module 'vela:node/crypto' {
   export function getHashes(): string[];
   export function getCiphers(): string[];
@@ -788,6 +822,17 @@ declare module 'vela:node/crypto' {
     info: number[],
     keylen: number,
   ): Promise<[boolean, string, number[]]>;
+  export function x509Inspect(data: number[]): [boolean, string, number[], string];
+  export function x509ToLegacy(der: number[]): [boolean, string, string];
+  export function x509Verify(certDer: number[], spkiDer: number[]): boolean;
+  export function x509CheckIssued(certDer: number[], issuerDer: number[]): boolean;
+  export function x509CheckPrivateKey(certDer: number[], privSpkiDer: number[]): boolean;
+  export function x509CheckHost(certDer: number[], host: string, flags: number): [boolean, string, string];
+  export function x509CheckEmail(certDer: number[], email: string, flags: number): [boolean, string, string];
+  export function x509CheckIP(certDer: number[], ip: string): [boolean, string, string];
+  export function keyParsePublic(data: number[]): [boolean, string, number[], string];
+  export function keyParsePrivate(data: number[]): [boolean, string, number[], number[], string];
+  export function keyExportPem(der: number[], label: string): string;
 }
 
 declare module 'node:internal/process/task_queues' {

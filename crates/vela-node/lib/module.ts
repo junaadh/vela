@@ -187,6 +187,16 @@ class Module {
   static builtinModules = builtinModules;
   static isBuiltin = isBuiltin;
   static createRequire = createRequire;
+  // Node's `module.findSourceMap`. With source maps off it is `undefined` for every
+  // file, a non-string, and a `node:` builtin. The function has to exist: Next calls
+  // it while printing a stack, and a missing function throws, which Next logs as
+  // "Invalid source map" in place of the real frames.
+  static findSourceMap(sourceURL: unknown): undefined {
+    if (typeof sourceURL !== "string" || sourceURL.startsWith("node:")) {
+      return undefined;
+    }
+    return undefined;
+  }
   static Module: typeof Module;
   static _cache = sharedCache;
   static _extensions = sharedExtensions;

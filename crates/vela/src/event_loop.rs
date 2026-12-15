@@ -285,11 +285,8 @@ impl<'rt> Run<'rt> {
         if self.interactive && (self.left & IMMEDIATES != 0 || vm.next_timer().is_some()) {
             return Ok(true);
         }
-        Ok(
-            vm.timers_alive()
-                || self.left & REFED_IMMEDIATES != 0
-                || vm.pending_host_promises() > 0,
-        )
+        let host_keeps_alive = vm.pending_host_promises() > vm.unref_host_ops() as usize;
+        Ok(vm.timers_alive() || self.left & REFED_IMMEDIATES != 0 || host_keeps_alive)
     }
 
     fn turn(&mut self, phase: u8) -> Result<(), Error> {

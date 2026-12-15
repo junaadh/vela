@@ -415,13 +415,38 @@ pub fn compile_eval(
     } else {
         std::path::absolute(path).unwrap_or_else(|_| path.to_owned())
     };
+    // Stack frames name this path (`foo.js`, or `<eval>.js`). Parsing used a `.mjs`
+    // path so the text is a module; `sourceLine` looks the frames up by this name.
+    let shown = location.display().to_string();
     let entry = compiler.add(None, source, location.parent().map(Path::to_owned))?;
+    // `require()` of an ES module: link the facade (`__esModule` beside a default) before
+    // the module runs. A plain `import *` would hand back the namespace without it.
+    if path.file_name().and_then(|name| name.to_str()) == Some(REQUIRE_ESM_EVAL) {
+        compiler.link_require_facade(entry);
+    }
     compiler.units[entry].path = Some(location);
     compiler.link_and_compile(entry)?;
     if let Some(globals) = &mut compiler.prelude_globals {
         globals.remove(NODE_VERSION);
     }
-    Ok((compiler.finish_with_jobs(Some(JOBS)), prelude_globals))
+    let mut module = compiler.finish_with_jobs(Some(JOBS));
+    for function in &mut module.functions {
+        if !function.file.is_empty() {
+            function.file = shown.clone();
+        }
+    }
+    Ok((module, prelude_globals))
+}
+
+/// The path `compile_eval` writes into stack frames for `path`: absolute, so `eval` and
+/// the source lookup agree.
+pub fn eval_source_name(path: &Path) -> String {
+    let location = if path.is_absolute() {
+        path.to_owned()
+    } else {
+        std::path::absolute(path).unwrap_or_else(|_| path.to_owned())
+    };
+    location.display().to_string()
 }
 
 /// One editor line. Refresh on the next prompt so installs and edits show up.

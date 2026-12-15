@@ -2,24 +2,31 @@
 //! over non-blocking `TcpStream` with `rustix::event::poll` so concurrent reads and writes
 //! never deadlock.
 
+use crate::crypto_x509::{
+    base64_encode, check_issued, json_escape, legacy_cert_json, parse_cert_der,
+    verify_chain_fallback, verify_tls_handshake_sig,
+};
 use crate::net::{DetachedStream, family_name, take_stream, uv_errno};
 use crate::{EINVAL, uv_error};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustls::client::ResolvesClientCert;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::CryptoProvider;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
 use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
+use rustls::server::{Accepted, Acceptor, ClientHello, ResolvesServerCert};
+use rustls::sign::CertifiedKey;
 use rustls::{
-    ClientConfig, ClientConnection, Connection, DigitallySignedStruct, DistinguishedName,
-    Error as TlsError, ProtocolVersion, RootCertStore, ServerConfig, ServerConnection,
-    SignatureScheme, SupportedProtocolVersion,
+    AlertDescription, CipherSuite, ClientConfig, ClientConnection, Connection,
+    DigitallySignedStruct, DistinguishedName, Error as TlsError, ProtocolVersion, RootCertStore,
+    ServerConfig, ServerConnection, SignatureAlgorithm, SignatureScheme, SupportedProtocolVersion,
 };
 use std::collections::HashMap;
 use std::io::{self, BufReader, Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
-use std::os::fd::{AsRawFd, BorrowedFd};
+use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::net::UnixStream;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use vela_host::{Registry, Resolver};
 use vela_vm::Cx;
@@ -27,6 +34,62 @@ use vela_vm::Cx;
 #[allow(deprecated)]
 fn default_provider() -> CryptoProvider {
     rustls::crypto::ring::default_provider()
+}
+
+fn openssl_cipher_matches(token: &str, suite: CipherSuite) -> bool {
+    let up = token.trim().to_ascii_uppercase();
+    if up.is_empty() {
+        return false;
+    }
+    match suite {
+        CipherSuite::TLS13_AES_256_GCM_SHA384 => up == "TLS_AES_256_GCM_SHA384",
+        CipherSuite::TLS13_AES_128_GCM_SHA256 => up == "TLS_AES_128_GCM_SHA256",
+        CipherSuite::TLS13_CHACHA20_POLY1305_SHA256 => up == "TLS_CHACHA20_POLY1305_SHA256",
+        CipherSuite::TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384 => {
+            up == "ECDHE-ECDSA-AES256-GCM-SHA384" || up == "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384"
+        }
+        CipherSuite::TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256 => {
+            up == "ECDHE-ECDSA-AES128-GCM-SHA256" || up == "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256"
+        }
+        CipherSuite::TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256 => {
+            up == "ECDHE-ECDSA-CHACHA20-POLY1305"
+                || up == "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256"
+        }
+        CipherSuite::TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384 => {
+            up == "ECDHE-RSA-AES256-GCM-SHA384" || up == "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384"
+        }
+        CipherSuite::TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 => {
+            up == "ECDHE-RSA-AES128-GCM-SHA256" || up == "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"
+        }
+        CipherSuite::TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256 => {
+            up == "ECDHE-RSA-CHACHA20-POLY1305"
+                || up == "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256"
+        }
+        _ => false,
+    }
+}
+
+fn provider_for_ciphers(ciphers: &str) -> CryptoProvider {
+    let mut prov = default_provider();
+    let trimmed = ciphers.trim();
+    if trimmed.is_empty() {
+        return prov;
+    }
+    let tokens: Vec<&str> = trimmed.split(':').filter(|s| !s.is_empty()).collect();
+    let mut selected = Vec::new();
+    for tok in &tokens {
+        for cs in &prov.cipher_suites {
+            if openssl_cipher_matches(tok, cs.suite())
+                && !selected.iter().any(|existing: &rustls::SupportedCipherSuite| existing.suite() == cs.suite())
+            {
+                selected.push(*cs);
+            }
+        }
+    }
+    if !selected.is_empty() {
+        prov.cipher_suites = selected;
+    }
+    prov
 }
 
 enum RawStream {
@@ -71,10 +134,16 @@ impl RawStream {
             Self::Unix(_) => None,
         }
     }
-    fn raw_fd(&self) -> std::os::fd::RawFd {
+    fn as_fd(&self) -> BorrowedFd<'_> {
         match self {
-            Self::Tcp(s) => s.as_raw_fd(),
-            Self::Unix(s) => s.as_raw_fd(),
+            Self::Tcp(s) => s.as_fd(),
+            Self::Unix(s) => s.as_fd(),
+        }
+    }
+    fn try_clone(&self) -> io::Result<Self> {
+        match self {
+            Self::Tcp(s) => s.try_clone().map(Self::Tcp),
+            Self::Unix(s) => s.try_clone().map(Self::Unix),
         }
     }
 }
@@ -106,19 +175,64 @@ impl Write for RawStream {
 struct TlsConn {
     conn: Connection,
     stream: RawStream,
-    raw_fd: std::os::fd::RawFd,
 }
 
-struct TlsHandle {
-    state: Mutex<Option<TlsConn>>,
-    closed: AtomicBool,
+struct PendingAcceptor {
+    accepted: Accepted,
+    stream: RawStream,
 }
 
 static NEXT_TLS_ID: AtomicU32 = AtomicU32::new(1);
-static TLS_SOCKETS: OnceLock<Mutex<HashMap<u32, Arc<TlsHandle>>>> = OnceLock::new();
+static TLS_SOCKETS: OnceLock<Mutex<HashMap<u32, TlsConn>>> = OnceLock::new();
 
-fn tls_sockets() -> &'static Mutex<HashMap<u32, Arc<TlsHandle>>> {
+/// A duplicate fd for a handshake that has taken the net socket but has no TLS id yet.
+/// `abortHandshake` shuts this down so the blocked handshake and the peer both unblock.
+static HANDSHAKE_ABORT: OnceLock<Mutex<HashMap<u32, DetachedStream>>> = OnceLock::new();
+
+fn handshake_aborts() -> &'static Mutex<HashMap<u32, DetachedStream>> {
+    HANDSHAKE_ABORT.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn arm_handshake_abort(id: u32, stream: &DetachedStream) {
+    let cloned = match stream {
+        DetachedStream::Tcp(s) => s.try_clone().ok().map(DetachedStream::Tcp),
+        DetachedStream::Unix(s) => s.try_clone().ok().map(DetachedStream::Unix),
+    };
+    if let Some(cloned) = cloned
+        && let Ok(mut map) = handshake_aborts().lock()
+    {
+        map.insert(id, cloned);
+    }
+}
+
+fn disarm_handshake_abort(id: u32) {
+    if let Ok(mut map) = handshake_aborts().lock() {
+        map.remove(&id);
+    }
+}
+
+fn abort_handshake(id: u32) {
+    let stream = handshake_aborts().lock().ok().and_then(|mut map| map.remove(&id));
+    if let Some(stream) = stream {
+        match stream {
+            DetachedStream::Tcp(s) => {
+                let _ = s.shutdown(Shutdown::Both);
+            }
+            DetachedStream::Unix(s) => {
+                let _ = s.shutdown(Shutdown::Both);
+            }
+        }
+    }
+}
+static NEXT_ACCEPTOR_ID: AtomicU32 = AtomicU32::new(1);
+static TLS_ACCEPTORS: OnceLock<Mutex<HashMap<u32, PendingAcceptor>>> = OnceLock::new();
+
+fn tls_sockets() -> &'static Mutex<HashMap<u32, TlsConn>> {
     TLS_SOCKETS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn tls_acceptors() -> &'static Mutex<HashMap<u32, PendingAcceptor>> {
+    TLS_ACCEPTORS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 /// `(errno, errCode, errMsg, tlsId, metaJson)`
@@ -139,6 +253,7 @@ struct TlsCfg {
     min_version: String,
     max_version: String,
     unix_path: String,
+    ciphers: String,
 }
 
 impl TlsCfg {
@@ -161,6 +276,7 @@ impl TlsCfg {
             min_version: get(7),
             max_version: get(8),
             unix_path: get(9),
+            ciphers: get(10),
         }
     }
 }
@@ -212,17 +328,26 @@ fn parse_key_pem(pem: &str) -> Result<PrivateKeyDer<'static>, String> {
     }
 }
 
-fn build_root_store(ca_pem: &str) -> Result<RootCertStore, String> {
+fn build_root_store(ca_pem: &str) -> Result<(RootCertStore, Vec<Vec<u8>>), String> {
     let mut roots = RootCertStore::empty();
+    let mut raw_ders = Vec::new();
     if ca_pem.is_empty() {
         roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     } else {
         let certs = parse_certs_pem(ca_pem)?;
         for cert in certs {
+            raw_ders.push(cert.as_ref().to_vec());
             let _ = roots.add(cert);
         }
     }
-    Ok(roots)
+    Ok((roots, raw_ders))
+}
+
+fn format_tls_err(err: &TlsError) -> String {
+    match err {
+        TlsError::General(msg) => msg.clone(),
+        other => other.to_string(),
+    }
 }
 
 fn map_tls_error_code(err: &TlsError) -> &'static str {
@@ -243,6 +368,25 @@ fn map_tls_error_code(err: &TlsError) -> &'static str {
                 "ERR_TLS_CERT_VALIDATION_FAILED"
             }
         }
+        TlsError::AlertReceived(AlertDescription::HandshakeFailure) => {
+            "ERR_SSL_SSLV3_ALERT_HANDSHAKE_FAILURE"
+        }
+        TlsError::AlertReceived(AlertDescription::CertificateRequired) => {
+            "ERR_SSL_TLSV13_ALERT_CERTIFICATE_REQUIRED"
+        }
+        TlsError::AlertReceived(AlertDescription::UnknownCA) => "ERR_SSL_TLSV1_ALERT_UNKNOWN_CA",
+        TlsError::AlertReceived(AlertDescription::NoApplicationProtocol) => {
+            "ERR_SSL_TLSV1_ALERT_NO_APPLICATION_PROTOCOL"
+        }
+        TlsError::AlertReceived(AlertDescription::ProtocolVersion) => {
+            "ERR_SSL_TLSV1_ALERT_PROTOCOL_VERSION"
+        }
+        TlsError::AlertReceived(AlertDescription::RecordOverflow) => {
+            "ERR_SSL_TLSV1_ALERT_RECORD_OVERFLOW"
+        }
+        TlsError::AlertReceived(AlertDescription::UnexpectedMessage) => {
+            "ERR_SSL_TLS_ALERT_UNEXPECTED_MESSAGE"
+        }
         TlsError::AlertReceived(_) => "ERR_SSL_TLSV1_ALERT",
         TlsError::InappropriateHandshakeMessage { .. } | TlsError::InappropriateMessage { .. } => {
             "ERR_SSL_WRONG_VERSION_NUMBER"
@@ -251,16 +395,29 @@ fn map_tls_error_code(err: &TlsError) -> &'static str {
     }
 }
 
+fn map_cert_error_code(err: &TlsError, end_entity_der: &[u8]) -> &'static str {
+    let base = map_tls_error_code(err);
+    if matches!(
+        base,
+        "UNABLE_TO_VERIFY_LEAF_SIGNATURE" | "ERR_TLS_CERT_VALIDATION_FAILED"
+    ) && let Ok(c) = parse_cert_der(end_entity_der)
+        && c.subject_raw == c.issuer_raw
+    {
+        return "DEPTH_ZERO_SELF_SIGNED_CERT";
+    }
+    base
+}
+
 fn match_cn_hostname(hostname: &str, pattern: &str) -> bool {
     let host = hostname.to_ascii_lowercase();
     let pat = pattern.to_ascii_lowercase();
     if host == pat {
         return true;
     }
-    if let Some(rest) = pat.strip_prefix("*.") {
-        if let Some(dot) = host.find('.') {
-            return &host[dot + 1..] == rest;
-        }
+    if let Some(rest) = pat.strip_prefix("*.")
+        && let Some(dot) = host.find('.')
+    {
+        return &host[dot + 1..] == rest;
     }
     false
 }
@@ -274,27 +431,35 @@ fn cert_matches_cn_without_san(der: &[u8], server_name: &ServerName<'_>) -> bool
     let Ok((_, cert)) = x509_parser::parse_x509_certificate(der) else {
         return false;
     };
-    // Only fall back to CN when the certificate has NO subjectAltName extension (legacy certs).
-    if let Ok(Some(san)) = cert.subject_alternative_name() {
-        if !san.value.general_names.is_empty() {
-            return false;
-        }
+    if let Ok(Some(san)) = cert.subject_alternative_name()
+        && !san.value.general_names.is_empty()
+    {
+        return false;
     }
     for cn in cert.subject().iter_common_name() {
-        if let Ok(cn_str) = cn.as_str() {
-            if match_cn_hostname(&target, cn_str) {
-                return true;
-            }
+        if let Ok(cn_str) = cn.as_str()
+            && match_cn_hostname(&target, cn_str)
+        {
+            return true;
         }
     }
     false
 }
 
+fn server_name_to_string(server_name: &ServerName<'_>) -> String {
+    match server_name {
+        ServerName::DnsName(d) => d.as_ref().to_string(),
+        ServerName::IpAddress(ip) => std::net::IpAddr::from(*ip).to_string(),
+        _ => String::new(),
+    }
+}
+
 #[derive(Debug)]
 struct TrackingServerVerifier {
     inner: Option<Arc<dyn ServerCertVerifier>>,
+    ca_ders: Vec<Vec<u8>>,
     reject_unauthorized: bool,
-    auth_error: Arc<Mutex<Option<String>>>,
+    auth_error: Mutex<Option<String>>,
 }
 
 impl ServerCertVerifier for TrackingServerVerifier {
@@ -316,7 +481,6 @@ impl ServerCertVerifier for TrackingServerVerifier {
                     return Ok(v);
                 }
                 Err(e) => {
-                    // Node's tls allows legacy certs without SAN if the chain is valid and CN matches.
                     let is_name_err = matches!(
                         &e,
                         TlsError::InvalidCertificate(
@@ -324,18 +488,82 @@ impl ServerCertVerifier for TrackingServerVerifier {
                                 | rustls::CertificateError::NotValidForNameContext { .. }
                         )
                     );
-                    if is_name_err && cert_matches_cn_without_san(end_entity.as_ref(), server_name) {
+                    if is_name_err {
+                        // Chain & dates passed webpki; hostname validation is delegated to Node's
+                        // JS `options.checkServerIdentity(servername, peerCert)`.
+                        let _ = cert_matches_cn_without_san(end_entity.as_ref(), server_name);
                         if let Ok(mut g) = self.auth_error.lock() {
                             *g = None;
                         }
                         return Ok(ServerCertVerified::assertion());
                     }
-                    let code = map_tls_error_code(&e).to_string();
+
+                    // Fallback verifier handles X.509 v1 certs & CAs (e.g. Node test fixtures agent2/agent3/ca2).
+                    if !self.ca_ders.is_empty() {
+                        let inter_vecs: Vec<Vec<u8>> =
+                            intermediates.iter().map(|c| c.as_ref().to_vec()).collect();
+                        let _ = server_name_to_string(server_name);
+                        match verify_chain_fallback(
+                            end_entity.as_ref(),
+                            &inter_vecs,
+                            &self.ca_ders,
+                            now.as_secs() as i64,
+                            None,
+                        ) {
+                            Ok(()) => {
+                                if let Ok(mut g) = self.auth_error.lock() {
+                                    *g = None;
+                                }
+                                return Ok(ServerCertVerified::assertion());
+                            }
+                            Err(fallback_code) => {
+                                if let Ok(mut g) = self.auth_error.lock() {
+                                    *g = Some(fallback_code.to_string());
+                                }
+                                if self.reject_unauthorized {
+                                    return Err(e);
+                                }
+                                return Ok(ServerCertVerified::assertion());
+                            }
+                        }
+                    }
+
+                    let code = map_cert_error_code(&e, end_entity.as_ref()).to_string();
                     if let Ok(mut g) = self.auth_error.lock() {
                         *g = Some(code);
                     }
                     if self.reject_unauthorized {
                         return Err(e);
+                    }
+                    return Ok(ServerCertVerified::assertion());
+                }
+            }
+        }
+        // No webpki root store built (e.g., all provided CAs were X.509 v1 and rejected by RootCertStore::add).
+        if !self.ca_ders.is_empty() {
+            let inter_vecs: Vec<Vec<u8>> =
+                intermediates.iter().map(|c| c.as_ref().to_vec()).collect();
+            match verify_chain_fallback(
+                end_entity.as_ref(),
+                &inter_vecs,
+                &self.ca_ders,
+                now.as_secs() as i64,
+                None,
+            ) {
+                Ok(()) => {
+                    if let Ok(mut g) = self.auth_error.lock() {
+                        *g = None;
+                    }
+                    return Ok(ServerCertVerified::assertion());
+                }
+                Err(code) => {
+                    if let Ok(mut g) = self.auth_error.lock() {
+                        *g = Some(code.to_string());
+                    }
+                    if self.reject_unauthorized {
+                        return Err(TlsError::InvalidCertificate(
+                            rustls::CertificateError::UnknownIssuer,
+                        ));
                     }
                     return Ok(ServerCertVerified::assertion());
                 }
@@ -359,12 +587,21 @@ impl ServerCertVerifier for TrackingServerVerifier {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, TlsError> {
-        rustls::crypto::verify_tls12_signature(
+        match rustls::crypto::verify_tls12_signature(
             message,
             cert,
             dss,
             &default_provider().signature_verification_algorithms,
-        )
+        ) {
+            Ok(v) => Ok(v),
+            Err(e) => {
+                if verify_tls_handshake_sig(cert.as_ref(), dss.scheme, message, dss.signature()) {
+                    Ok(HandshakeSignatureValid::assertion())
+                } else {
+                    Err(e)
+                }
+            }
+        }
     }
 
     fn verify_tls13_signature(
@@ -373,12 +610,21 @@ impl ServerCertVerifier for TrackingServerVerifier {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, TlsError> {
-        rustls::crypto::verify_tls13_signature(
+        match rustls::crypto::verify_tls13_signature(
             message,
             cert,
             dss,
             &default_provider().signature_verification_algorithms,
-        )
+        ) {
+            Ok(v) => Ok(v),
+            Err(e) => {
+                if verify_tls_handshake_sig(cert.as_ref(), dss.scheme, message, dss.signature()) {
+                    Ok(HandshakeSignatureValid::assertion())
+                } else {
+                    Err(e)
+                }
+            }
+        }
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
@@ -391,8 +637,9 @@ impl ServerCertVerifier for TrackingServerVerifier {
 #[derive(Debug)]
 struct TrackingClientVerifier {
     inner: Option<Arc<dyn ClientCertVerifier>>,
+    ca_ders: Vec<Vec<u8>>,
     reject_unauthorized: bool,
-    auth_error: Arc<Mutex<Option<String>>>,
+    auth_error: Mutex<Option<String>>,
 }
 
 impl ClientCertVerifier for TrackingClientVerifier {
@@ -426,12 +673,68 @@ impl ClientCertVerifier for TrackingClientVerifier {
                     return Ok(v);
                 }
                 Err(e) => {
-                    let code = map_tls_error_code(&e).to_string();
+                    if !self.ca_ders.is_empty() {
+                        let inter_vecs: Vec<Vec<u8>> =
+                            intermediates.iter().map(|c| c.as_ref().to_vec()).collect();
+                        match verify_chain_fallback(
+                            end_entity.as_ref(),
+                            &inter_vecs,
+                            &self.ca_ders,
+                            now.as_secs() as i64,
+                            None,
+                        ) {
+                            Ok(()) => {
+                                if let Ok(mut g) = self.auth_error.lock() {
+                                    *g = None;
+                                }
+                                return Ok(ClientCertVerified::assertion());
+                            }
+                            Err(fallback_code) => {
+                                if let Ok(mut g) = self.auth_error.lock() {
+                                    *g = Some(fallback_code.to_string());
+                                }
+                                if self.reject_unauthorized {
+                                    return Err(e);
+                                }
+                                return Ok(ClientCertVerified::assertion());
+                            }
+                        }
+                    }
+                    let code = map_cert_error_code(&e, end_entity.as_ref()).to_string();
                     if let Ok(mut g) = self.auth_error.lock() {
                         *g = Some(code);
                     }
                     if self.reject_unauthorized {
                         return Err(e);
+                    }
+                    return Ok(ClientCertVerified::assertion());
+                }
+            }
+        }
+        if !self.ca_ders.is_empty() {
+            let inter_vecs: Vec<Vec<u8>> =
+                intermediates.iter().map(|c| c.as_ref().to_vec()).collect();
+            match verify_chain_fallback(
+                end_entity.as_ref(),
+                &inter_vecs,
+                &self.ca_ders,
+                now.as_secs() as i64,
+                None,
+            ) {
+                Ok(()) => {
+                    if let Ok(mut g) = self.auth_error.lock() {
+                        *g = None;
+                    }
+                    return Ok(ClientCertVerified::assertion());
+                }
+                Err(code) => {
+                    if let Ok(mut g) = self.auth_error.lock() {
+                        *g = Some(code.to_string());
+                    }
+                    if self.reject_unauthorized {
+                        return Err(TlsError::InvalidCertificate(
+                            rustls::CertificateError::UnknownIssuer,
+                        ));
                     }
                     return Ok(ClientCertVerified::assertion());
                 }
@@ -455,12 +758,21 @@ impl ClientCertVerifier for TrackingClientVerifier {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, TlsError> {
-        rustls::crypto::verify_tls12_signature(
+        match rustls::crypto::verify_tls12_signature(
             message,
             cert,
             dss,
             &default_provider().signature_verification_algorithms,
-        )
+        ) {
+            Ok(v) => Ok(v),
+            Err(e) => {
+                if verify_tls_handshake_sig(cert.as_ref(), dss.scheme, message, dss.signature()) {
+                    Ok(HandshakeSignatureValid::assertion())
+                } else {
+                    Err(e)
+                }
+            }
+        }
     }
 
     fn verify_tls13_signature(
@@ -469,12 +781,21 @@ impl ClientCertVerifier for TrackingClientVerifier {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, TlsError> {
-        rustls::crypto::verify_tls13_signature(
+        match rustls::crypto::verify_tls13_signature(
             message,
             cert,
             dss,
             &default_provider().signature_verification_algorithms,
-        )
+        ) {
+            Ok(v) => Ok(v),
+            Err(e) => {
+                if verify_tls_handshake_sig(cert.as_ref(), dss.scheme, message, dss.signature()) {
+                    Ok(HandshakeSignatureValid::assertion())
+                } else {
+                    Err(e)
+                }
+            }
+        }
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
@@ -484,139 +805,166 @@ impl ClientCertVerifier for TrackingClientVerifier {
     }
 }
 
-fn json_escape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push('"');
-    for ch in s.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => {
-                out.push_str(&format!("\\u{:04x}", c as u32));
-            }
-            c => out.push(c),
+// ---------------------------------------------------------------------------
+// Multi-certificate resolver (supports RSA + ECDSA certs on the same server, e.g. multi-PFX)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug)]
+struct MultiCertResolver {
+    certs: Vec<Arc<CertifiedKey>>,
+    selected_leaf: Mutex<Option<Vec<u8>>>,
+}
+
+fn cipher_suite_prefers_ecdsa(suites: &[CipherSuite]) -> (bool, bool) {
+    let mut has_ecdsa = false;
+    let mut has_rsa = false;
+    for &cs in suites {
+        match cs {
+            CipherSuite::TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384
+            | CipherSuite::TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
+            | CipherSuite::TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256 => has_ecdsa = true,
+            CipherSuite::TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
+            | CipherSuite::TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+            | CipherSuite::TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256 => has_rsa = true,
+            _ => {}
         }
     }
-    out.push('"');
-    out
+    (has_ecdsa, has_rsa)
 }
 
-fn hex_colon(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len() * 3);
-    for (i, b) in bytes.iter().enumerate() {
-        if i > 0 {
-            out.push(':');
-        }
-        out.push_str(&format!("{b:02X}"));
-    }
-    out
-}
-
-fn hex_upper(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        out.push_str(&format!("{b:02X}"));
-    }
-    out
-}
-
-fn base64_encode(input: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
-    for chunk in input.chunks(3) {
-        let b0 = chunk[0] as u32;
-        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
-        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
-        let n = (b0 << 16) | (b1 << 8) | b2;
-        out.push(TABLE[((n >> 18) & 63) as usize] as char);
-        out.push(TABLE[((n >> 12) & 63) as usize] as char);
-        if chunk.len() > 1 {
-            out.push(TABLE[((n >> 6) & 63) as usize] as char);
+impl ResolvesServerCert for MultiCertResolver {
+    fn resolve(&self, client_hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
+        let schemes = client_hello.signature_schemes();
+        let (has_ecdsa, has_rsa) = cipher_suite_prefers_ecdsa(client_hello.cipher_suites());
+        let preferred_alg = if has_ecdsa && !has_rsa {
+            Some(SignatureAlgorithm::ECDSA)
+        } else if has_rsa && !has_ecdsa {
+            Some(SignatureAlgorithm::RSA)
         } else {
-            out.push('=');
-        }
-        if chunk.len() > 2 {
-            out.push(TABLE[(n & 63) as usize] as char);
-        } else {
-            out.push('=');
-        }
-    }
-    out
-}
+            None
+        };
 
-fn x509_name_json(name: &x509_parser::x509::X509Name<'_>) -> String {
-    let mut parts = Vec::new();
-    for rdn in name.iter() {
-        for attr in rdn.iter() {
-            let key = x509_parser::objects::oid2abbrev(attr.attr_type(), x509_parser::objects::oid_registry())
-                .unwrap_or("OID");
-            let val = attr.as_str().unwrap_or("");
-            parts.push(format!("{}:{}", json_escape(key), json_escape(val)));
-        }
-    }
-    format!("{{{}}}", parts.join(","))
-}
-
-fn peer_cert_json(der: &[u8]) -> String {
-    let sha1 = crate::crypto::sha1(der);
-    let sha256 = crate::crypto::sha256(der);
-    let raw_b64 = base64_encode(der);
-    let Ok((_, cert)) = x509_parser::parse_x509_certificate(der) else {
-        return format!(
-            "{{\"fingerprint\":{},\"fingerprint256\":{},\"rawBase64\":{}}}",
-            json_escape(&hex_colon(&sha1)),
-            json_escape(&hex_colon(&sha256)),
-            json_escape(&raw_b64),
-        );
-    };
-    let subject = x509_name_json(cert.subject());
-    let issuer = x509_name_json(cert.issuer());
-    let serial = hex_upper(cert.raw_serial());
-    let valid_from = cert.validity().not_before.to_rfc2822().unwrap_or_default();
-    let valid_to = cert.validity().not_after.to_rfc2822().unwrap_or_default();
-    let mut alt_names = Vec::new();
-    if let Ok(Some(san)) = cert.subject_alternative_name() {
-        for gn in &san.value.general_names {
-            match gn {
-                x509_parser::extensions::GeneralName::DNSName(d) => {
-                    alt_names.push(format!("DNS:{d}"));
+        let mut chosen = None;
+        if let Some(pref) = preferred_alg {
+            for ck in &self.certs {
+                if ck.key.algorithm() == pref && ck.key.choose_scheme(schemes).is_some() {
+                    chosen = Some(ck.clone());
+                    break;
                 }
-                x509_parser::extensions::GeneralName::IPAddress(ip) => {
-                    if ip.len() == 4 {
-                        alt_names.push(format!("IP Address:{}.{}.{}.{}", ip[0], ip[1], ip[2], ip[3]));
-                    } else if ip.len() == 16 {
-                        let mut segs = [0u16; 8];
-                        for i in 0..8 {
-                            segs[i] = u16::from_be_bytes([ip[i * 2], ip[i * 2 + 1]]);
-                        }
-                        let ipv6 = std::net::Ipv6Addr::from(segs);
-                        alt_names.push(format!("IP Address:{ipv6}"));
-                    }
-                }
-                _ => {}
             }
         }
+        if chosen.is_none() {
+            for ck in &self.certs {
+                if ck.key.choose_scheme(schemes).is_some() {
+                    chosen = Some(ck.clone());
+                    break;
+                }
+            }
+        }
+        if chosen.is_none() {
+            chosen = self.certs.first().cloned();
+        }
+        if let Some(ref ck) = chosen
+            && let Some(leaf) = ck.cert.first()
+            && let Ok(mut g) = self.selected_leaf.lock()
+        {
+            *g = Some(leaf.as_ref().to_vec());
+        }
+        chosen
     }
-    let san_field = if alt_names.is_empty() {
-        String::new()
+}
+
+#[derive(Debug)]
+struct SingleClientCertResolver {
+    key: Arc<CertifiedKey>,
+}
+
+impl ResolvesClientCert for SingleClientCertResolver {
+    fn resolve(
+        &self,
+        _root_hint_subjects: &[&[u8]],
+        sigschemes: &[SignatureScheme],
+    ) -> Option<Arc<CertifiedKey>> {
+        if self.key.key.choose_scheme(sigschemes).is_some() {
+            Some(self.key.clone())
+        } else {
+            Some(self.key.clone())
+        }
+    }
+
+    fn has_certs(&self) -> bool {
+        true
+    }
+}
+
+fn complete_chain_from_ca(
+    certs: &mut Vec<CertificateDer<'static>>,
+    ca_certs: &[CertificateDer<'static>],
+) {
+    if certs.is_empty() || ca_certs.is_empty() {
+        return;
+    }
+    for _ in 0..8 {
+        let Some(last) = certs.last() else { break };
+        if let Ok(parsed) = parse_cert_der(last.as_ref())
+            && parsed.subject_raw == parsed.issuer_raw
+        {
+            break;
+        }
+        let next = ca_certs.iter().find(|cand| {
+            cand.as_ref() != last.as_ref()
+                && !certs.iter().any(|c| c.as_ref() == cand.as_ref())
+                && check_issued(last.as_ref(), cand.as_ref())
+        });
+        if let Some(issuer) = next {
+            certs.push(issuer.clone());
+        } else {
+            break;
+        }
+    }
+}
+
+fn build_certified_keys(
+    cert_pem: &str,
+    key_pem: &str,
+    ca_pem: &str,
+    provider: &CryptoProvider,
+) -> Result<Vec<Arc<CertifiedKey>>, (String, String)> {
+    let cert_parts: Vec<&str> = cert_pem.split('\x1e').filter(|s| !s.trim().is_empty()).collect();
+    let key_parts: Vec<&str> = key_pem.split('\x1e').filter(|s| !s.trim().is_empty()).collect();
+    if cert_parts.is_empty() || key_parts.is_empty() {
+        return Err((
+            "ERR_SSL_NO_CERTIFICATE_SET".to_string(),
+            "no suitable signature algorithm / NO_CERTIFICATE_SET".to_string(),
+        ));
+    }
+    let ca_certs = if ca_pem.is_empty() {
+        Vec::new()
     } else {
-        format!(",\"subjectaltname\":{}", json_escape(&alt_names.join(", ")))
+        parse_certs_pem(ca_pem).unwrap_or_default()
     };
-    format!(
-        "{{\"subject\":{},\"issuer\":{},\"serialNumber\":{},\"valid_from\":{},\"valid_to\":{},\"fingerprint\":{},\"fingerprint256\":{},\"rawBase64\":{}{}}}",
-        subject,
-        issuer,
-        json_escape(&serial),
-        json_escape(&valid_from),
-        json_escape(&valid_to),
-        json_escape(&hex_colon(&sha1)),
-        json_escape(&hex_colon(&sha256)),
-        json_escape(&raw_b64),
-        san_field,
-    )
+    let mut out = Vec::new();
+    for (i, cp) in cert_parts.iter().enumerate() {
+        let kp = key_parts.get(i).or_else(|| key_parts.first()).unwrap();
+        let mut certs = parse_certs_pem(cp).map_err(|e| ("ERR_TLS_INVALID_CERT".to_string(), e))?;
+        if certs.is_empty() {
+            continue;
+        }
+        complete_chain_from_ca(&mut certs, &ca_certs);
+        let key = parse_key_pem(kp).map_err(|e| ("ERR_TLS_INVALID_KEY".to_string(), e))?;
+        let signing_key = provider
+            .key_provider
+            .load_private_key(key)
+            .map_err(|e| ("ERR_TLS_INVALID_KEY".to_string(), e.to_string()))?;
+        out.push(Arc::new(CertifiedKey::new(certs, signing_key)));
+    }
+    if out.is_empty() {
+        return Err((
+            "ERR_SSL_NO_CERTIFICATE_SET".to_string(),
+            "no suitable signature algorithm / NO_CERTIFICATE_SET".to_string(),
+        ));
+    }
+    Ok(out)
 }
 
 fn protocol_name(ver: Option<ProtocolVersion>) -> &'static str {
@@ -629,14 +977,47 @@ fn protocol_name(ver: Option<ProtocolVersion>) -> &'static str {
     }
 }
 
+fn openssl_cipher_name(suite: CipherSuite) -> String {
+    match suite {
+        CipherSuite::TLS13_AES_256_GCM_SHA384 => "TLS_AES_256_GCM_SHA384".to_string(),
+        CipherSuite::TLS13_AES_128_GCM_SHA256 => "TLS_AES_128_GCM_SHA256".to_string(),
+        CipherSuite::TLS13_CHACHA20_POLY1305_SHA256 => "TLS_CHACHA20_POLY1305_SHA256".to_string(),
+        CipherSuite::TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384 => {
+            "ECDHE-ECDSA-AES256-GCM-SHA384".to_string()
+        }
+        CipherSuite::TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256 => {
+            "ECDHE-ECDSA-AES128-GCM-SHA256".to_string()
+        }
+        CipherSuite::TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256 => {
+            "ECDHE-ECDSA-CHACHA20-POLY1305".to_string()
+        }
+        CipherSuite::TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384 => {
+            "ECDHE-RSA-AES256-GCM-SHA384".to_string()
+        }
+        CipherSuite::TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 => {
+            "ECDHE-RSA-AES128-GCM-SHA256".to_string()
+        }
+        CipherSuite::TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256 => {
+            "ECDHE-RSA-CHACHA20-POLY1305".to_string()
+        }
+        other => format!("{other:?}"),
+    }
+}
+
 fn build_meta_json(
     conn: &Connection,
     stream: &RawStream,
     authorized: bool,
     auth_error: Option<&str>,
+    local_cert_der: Option<&[u8]>,
+    ca_ders: &[Vec<u8>],
 ) -> String {
     let proto = protocol_name(conn.protocol_version());
     let cipher = conn
+        .negotiated_cipher_suite()
+        .map(|cs| openssl_cipher_name(cs.suite()))
+        .unwrap_or_default();
+    let standard_cipher = conn
         .negotiated_cipher_suite()
         .map(|cs| format!("{:?}", cs.suite()))
         .unwrap_or_default();
@@ -644,6 +1025,10 @@ fn build_meta_json(
         .alpn_protocol()
         .map(|b| String::from_utf8_lossy(b).into_owned())
         .unwrap_or_default();
+    let servername = match conn {
+        Connection::Server(sc) => sc.server_name().unwrap_or("").to_string(),
+        Connection::Client(_) => String::new(),
+    };
     let (la, lf, lp) = match stream.local_addr() {
         Some(a) => (a.ip().to_string(), family_name(&a), a.port()),
         None => (String::new(), String::new(), 0),
@@ -652,22 +1037,75 @@ fn build_meta_json(
         Some(a) => (a.ip().to_string(), family_name(&a), a.port()),
         None => (String::new(), String::new(), 0),
     };
-    let peer_cert = conn
-        .peer_certificates()
-        .and_then(|certs| certs.first())
-        .map(|c| peer_cert_json(c.as_ref()))
+    let peer_chain = conn.peer_certificates().unwrap_or(&[]);
+    let peer_cert = peer_chain
+        .first()
+        .and_then(|c| legacy_cert_json(c.as_ref()).ok())
+        .unwrap_or_else(|| "null".to_string());
+    let mut peer_chain_ders: Vec<Vec<u8>> = peer_chain.iter().map(|c| c.as_ref().to_vec()).collect();
+    if !peer_chain_ders.is_empty() && !ca_ders.is_empty() {
+        for _ in 0..8 {
+            let last = peer_chain_ders.last().unwrap().clone();
+            if let Ok(parsed) = parse_cert_der(&last)
+                && parsed.subject_raw == parsed.issuer_raw
+            {
+                break;
+            }
+            let next = ca_ders.iter().find(|cand| {
+                cand.as_slice() != last.as_slice()
+                    && !peer_chain_ders.iter().any(|c| c.as_slice() == cand.as_slice())
+                    && check_issued(&last, cand)
+            });
+            if let Some(issuer) = next {
+                peer_chain_ders.push(issuer.clone());
+            } else {
+                break;
+            }
+        }
+    }
+    let peer_chain_b64: Vec<String> = peer_chain_ders
+        .iter()
+        .map(|c| json_escape(&base64_encode(c)))
+        .collect();
+    let local_cert = local_cert_der
+        .and_then(|d| legacy_cert_json(d).ok())
+        .unwrap_or_else(|| "null".to_string());
+    let local_cert_b64 = local_cert_der
+        .map(|d| json_escape(&base64_encode(d)))
         .unwrap_or_else(|| "null".to_string());
     let auth_err_json = match auth_error {
         Some(e) => json_escape(e),
         None => "null".to_string(),
     };
     format!(
-        "{{\"authorized\":{},\"authorizationError\":{},\"protocol\":{},\"cipherName\":{},\"alpnProtocol\":{},\"localAddress\":{},\"localFamily\":{},\"localPort\":{},\"remoteAddress\":{},\"remoteFamily\":{},\"remotePort\":{},\"peerCertificate\":{}}}",
+        concat!(
+            "{{",
+            "\"authorized\":{},",
+            "\"authorizationError\":{},",
+            "\"protocol\":{},",
+            "\"cipherName\":{},",
+            "\"standardCipherName\":{},",
+            "\"alpnProtocol\":{},",
+            "\"servername\":{},",
+            "\"localAddress\":{},",
+            "\"localFamily\":{},",
+            "\"localPort\":{},",
+            "\"remoteAddress\":{},",
+            "\"remoteFamily\":{},",
+            "\"remotePort\":{},",
+            "\"peerCertificate\":{},",
+            "\"peerCertificatesBase64\":[{}],",
+            "\"localCertificate\":{},",
+            "\"localCertificateBase64\":{}",
+            "}}"
+        ),
         authorized,
         auth_err_json,
         json_escape(proto),
         json_escape(&cipher),
+        json_escape(&standard_cipher),
         json_escape(&alpn),
+        json_escape(&servername),
         json_escape(&la),
         json_escape(&lf),
         lp,
@@ -675,40 +1113,51 @@ fn build_meta_json(
         json_escape(&pf),
         pp,
         peer_cert,
+        peer_chain_b64.join(","),
+        local_cert,
+        local_cert_b64,
     )
 }
 
 fn complete_handshake(conn: &mut Connection, stream: &mut RawStream) -> Result<(), TlsError> {
-    // Perform blocking handshake before switching the socket to non-blocking mode.
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_nodelay(true);
     while conn.is_handshaking() {
         while conn.wants_write() {
-            conn.write_tls(stream).map_err(|e| TlsError::General(e.to_string()))?;
+            conn.write_tls(stream)
+                .map_err(|e| TlsError::General(e.to_string()))?;
         }
-        stream.flush().map_err(|e| TlsError::General(e.to_string()))?;
+        stream
+            .flush()
+            .map_err(|e| TlsError::General(e.to_string()))?;
         if !conn.is_handshaking() {
             break;
         }
         if conn.wants_read() {
-            let n = conn.read_tls(stream).map_err(|e| TlsError::General(e.to_string()))?;
+            let n = conn
+                .read_tls(stream)
+                .map_err(|e| TlsError::General(e.to_string()))?;
             if n == 0 {
                 return Err(TlsError::General(
-                    "Client network socket disconnected before secure TLS connection was established".to_string(),
+                    "Client network socket disconnected before secure TLS connection was established"
+                        .to_string(),
                 ));
             }
             let io_state = conn.process_new_packets()?;
             if io_state.tls_bytes_to_write() > 0 {
                 while conn.wants_write() {
-                    conn.write_tls(stream).map_err(|e| TlsError::General(e.to_string()))?;
+                    conn.write_tls(stream)
+                        .map_err(|e| TlsError::General(e.to_string()))?;
                 }
-                stream.flush().map_err(|e| TlsError::General(e.to_string()))?;
+                stream
+                    .flush()
+                    .map_err(|e| TlsError::General(e.to_string()))?;
             }
         }
     }
-    // Flush any remaining post-handshake messages (e.g. Finished).
     while conn.wants_write() {
-        conn.write_tls(stream).map_err(|e| TlsError::General(e.to_string()))?;
+        conn.write_tls(stream)
+            .map_err(|e| TlsError::General(e.to_string()))?;
     }
     let _ = stream.flush();
     let _ = stream.set_nonblocking(true);
@@ -716,21 +1165,16 @@ fn complete_handshake(conn: &mut Connection, stream: &mut RawStream) -> Result<(
 }
 
 fn insert_tls_conn(conn: Connection, stream: RawStream) -> u32 {
-    let raw_fd = stream.raw_fd();
     let id = NEXT_TLS_ID.fetch_add(1, Ordering::Relaxed);
-    let handle = Arc::new(TlsHandle {
-        state: Mutex::new(Some(TlsConn { conn, stream, raw_fd })),
-        closed: AtomicBool::new(false),
-    });
     if let Ok(mut map) = tls_sockets().lock() {
-        map.insert(id, handle);
+        map.insert(id, TlsConn { conn, stream });
     }
     id
 }
 
 fn do_client_handshake(mut stream: RawStream, host_fallback: &str, cfg: TlsCfg) -> TlsOpenResult {
-    let provider = Arc::new(default_provider());
-    let roots = match build_root_store(&cfg.ca_pem) {
+    let provider = Arc::new(provider_for_ciphers(&cfg.ciphers));
+    let (roots, ca_ders) = match build_root_store(&cfg.ca_pem) {
         Ok(r) => r,
         Err(e) => return err_open(0.0, "ERR_TLS_INVALID_CA", &e),
     };
@@ -745,32 +1189,42 @@ fn do_client_handshake(mut stream: RawStream, host_fallback: &str, cfg: TlsCfg) 
         .ok()
         .map(|v| v as Arc<dyn ServerCertVerifier>)
     };
-    let auth_error = Arc::new(Mutex::new(None));
     let verifier = Arc::new(TrackingServerVerifier {
         inner: inner_verifier,
+        ca_ders: ca_ders.clone(),
         reject_unauthorized: cfg.reject_unauthorized,
-        auth_error: auth_error.clone(),
+        auth_error: Mutex::new(None),
     });
     let versions = protocol_versions(&cfg.min_version, &cfg.max_version);
-    let builder = match ClientConfig::builder_with_provider(provider)
+    let builder = match ClientConfig::builder_with_provider(provider.clone())
         .with_protocol_versions(&versions)
     {
-        Ok(b) => b.dangerous().with_custom_certificate_verifier(verifier),
+        Ok(b) => b.dangerous().with_custom_certificate_verifier(verifier.clone()),
         Err(e) => return err_open(0.0, "ERR_TLS_INVALID_PROTOCOL_VERSION", &e.to_string()),
     };
-    let mut client_cfg = if !cfg.cert_pem.is_empty() && !cfg.key_pem.is_empty() {
-        let certs = match parse_certs_pem(&cfg.cert_pem) {
+    let mut local_cert_der: Option<Vec<u8>> = None;
+    let first_cert = cfg.cert_pem.split('\x1e').next().unwrap_or("");
+    let first_key = cfg.key_pem.split('\x1e').next().unwrap_or("");
+    let mut client_cfg = if !first_cert.is_empty() && !first_key.is_empty() {
+        let mut certs = match parse_certs_pem(first_cert) {
             Ok(c) => c,
             Err(e) => return err_open(0.0, "ERR_TLS_INVALID_CERT", &e),
         };
-        let key = match parse_key_pem(&cfg.key_pem) {
+        if !cfg.ca_pem.is_empty() {
+            let ca_certs = parse_certs_pem(&cfg.ca_pem).unwrap_or_default();
+            complete_chain_from_ca(&mut certs, &ca_certs);
+        }
+        local_cert_der = certs.first().map(|c| c.as_ref().to_vec());
+        let key = match parse_key_pem(first_key) {
             Ok(k) => k,
             Err(e) => return err_open(0.0, "ERR_TLS_INVALID_KEY", &e),
         };
-        match builder.with_client_auth_cert(certs, key) {
-            Ok(c) => c,
-            Err(e) => return err_open(0.0, "ERR_TLS_INVALID_CERT", &e.to_string()),
-        }
+        let signing_key = match provider.key_provider.load_private_key(key) {
+            Ok(k) => k,
+            Err(e) => return err_open(0.0, "ERR_TLS_INVALID_KEY", &e.to_string()),
+        };
+        let ck = Arc::new(CertifiedKey::new(certs, signing_key));
+        builder.with_client_cert_resolver(Arc::new(SingleClientCertResolver { key: ck }))
     } else {
         builder.with_no_client_auth()
     };
@@ -778,6 +1232,7 @@ fn do_client_handshake(mut stream: RawStream, host_fallback: &str, cfg: TlsCfg) 
         client_cfg.alpn_protocols = cfg.alpn;
     }
 
+    let send_sni = !cfg.servername.is_empty() && cfg.servername.parse::<IpAddr>().is_err();
     let sni_str = if !cfg.servername.is_empty() {
         cfg.servername
     } else if !host_fallback.is_empty() {
@@ -789,46 +1244,59 @@ fn do_client_handshake(mut stream: RawStream, host_fallback: &str, cfg: TlsCfg) 
         Ok(sn) => sn,
         Err(_) => ServerName::try_from("localhost".to_string()).expect("valid localhost SNI"),
     };
+    if !send_sni {
+        client_cfg.enable_sni = false;
+    }
     let client_conn = match ClientConnection::new(Arc::new(client_cfg), server_name) {
         Ok(c) => c,
-        Err(e) => return err_open(0.0, "ERR_TLS_HANDSHAKE_FAILED", &e.to_string()),
+        Err(e) => return err_open(0.0, "ERR_TLS_HANDSHAKE_FAILED", &format_tls_err(&e)),
     };
     let mut conn = Connection::Client(client_conn);
     if let Err(e) = complete_handshake(&mut conn, &mut stream) {
         let code = map_tls_error_code(&e);
-        return err_open(0.0, code, &e.to_string());
+        return err_open(0.0, code, &format_tls_err(&e));
     }
-    let err_opt = auth_error.lock().ok().and_then(|g| g.clone());
+    let err_opt = verifier.auth_error.lock().ok().and_then(|g| g.clone());
     let authorized = err_opt.is_none();
-    let meta = build_meta_json(&conn, &stream, authorized, err_opt.as_deref());
+    let meta = build_meta_json(
+        &conn,
+        &stream,
+        authorized,
+        err_opt.as_deref(),
+        local_cert_der.as_deref(),
+        &ca_ders,
+    );
     let id = insert_tls_conn(conn, stream);
     (0.0, String::new(), String::new(), f64::from(id), meta)
 }
 
-fn do_server_handshake(mut stream: RawStream, cfg: TlsCfg) -> TlsOpenResult {
-    let provider = Arc::new(default_provider());
-    let certs = match parse_certs_pem(&cfg.cert_pem) {
-        Ok(c) if !c.is_empty() => c,
-        Ok(_) => return err_open(0.0, "ERR_TLS_CERT_MISSING", "TLS server requires a certificate"),
-        Err(e) => return err_open(0.0, "ERR_TLS_INVALID_CERT", &e),
-    };
-    let key = match parse_key_pem(&cfg.key_pem) {
-        Ok(k) => k,
-        Err(e) => return err_open(0.0, "ERR_TLS_INVALID_KEY", &e),
-    };
+fn build_server_config(
+    cfg: &TlsCfg,
+) -> Result<
+    (
+        ServerConfig,
+        Option<Arc<TrackingClientVerifier>>,
+        Arc<MultiCertResolver>,
+        Vec<Vec<u8>>,
+    ),
+    (String, String),
+> {
+    let provider = Arc::new(provider_for_ciphers(&cfg.ciphers));
+    let certified_keys = build_certified_keys(&cfg.cert_pem, &cfg.key_pem, &cfg.ca_pem, &provider)?;
+    let initial_leaf = certified_keys
+        .first()
+        .and_then(|ck| ck.cert.first())
+        .map(|c| c.as_ref().to_vec());
     let versions = protocol_versions(&cfg.min_version, &cfg.max_version);
-    let builder = match ServerConfig::builder_with_provider(provider.clone())
+    let builder = ServerConfig::builder_with_provider(provider.clone())
         .with_protocol_versions(&versions)
-    {
-        Ok(b) => b,
-        Err(e) => return err_open(0.0, "ERR_TLS_INVALID_PROTOCOL_VERSION", &e.to_string()),
-    };
-    let auth_error = Arc::new(Mutex::new(None));
+        .map_err(|e| ("ERR_TLS_INVALID_PROTOCOL_VERSION".to_string(), e.to_string()))?;
+    let mut server_ca_ders = Vec::new();
+    let mut client_verifier = None;
     let builder_with_auth = if cfg.request_cert {
-        let roots = match build_root_store(&cfg.ca_pem) {
-            Ok(r) => r,
-            Err(e) => return err_open(0.0, "ERR_TLS_INVALID_CA", &e),
-        };
+        let (roots, ca_ders) = build_root_store(&cfg.ca_pem)
+            .map_err(|e| ("ERR_TLS_INVALID_CA".to_string(), e))?;
+        server_ca_ders = ca_ders.clone();
         let inner: Option<Arc<dyn ClientCertVerifier>> = if roots.is_empty() {
             None
         } else {
@@ -842,37 +1310,178 @@ fn do_server_handshake(mut stream: RawStream, cfg: TlsCfg) -> TlsOpenResult {
         };
         let verifier = Arc::new(TrackingClientVerifier {
             inner,
+            ca_ders,
             reject_unauthorized: cfg.reject_unauthorized,
-            auth_error: auth_error.clone(),
+            auth_error: Mutex::new(None),
         });
+        client_verifier = Some(verifier.clone());
         builder.with_client_cert_verifier(verifier)
     } else {
         builder.with_no_client_auth()
     };
-    let mut server_cfg = match builder_with_auth.with_single_cert(certs, key) {
-        Ok(c) => c,
-        Err(e) => return err_open(0.0, "ERR_TLS_INVALID_CERT", &e.to_string()),
-    };
+    let resolver = Arc::new(MultiCertResolver {
+        certs: certified_keys,
+        selected_leaf: Mutex::new(initial_leaf),
+    });
+    let mut server_cfg = builder_with_auth.with_cert_resolver(resolver.clone());
     if !cfg.alpn.is_empty() {
-        server_cfg.alpn_protocols = cfg.alpn;
+        server_cfg.alpn_protocols = cfg.alpn.clone();
     }
+    Ok((server_cfg, client_verifier, resolver, server_ca_ders))
+}
+
+fn send_handshake_failure_alert(stream: &mut RawStream) {
+    // TLS record: Alert (0x15), TLS 1.2 (0x03 0x03), len 2, fatal (0x02), handshake_failure (0x28)
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.write_all(&[0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 0x28]);
+    let _ = stream.flush();
+    let _ = stream.shutdown(Shutdown::Both);
+}
+
+fn do_server_handshake(mut stream: RawStream, cfg: TlsCfg) -> TlsOpenResult {
+    let (server_cfg, client_verifier, resolver, ca_ders) = match build_server_config(&cfg) {
+        Ok(x) => x,
+        Err((code, msg)) => {
+            if code == "ERR_SSL_NO_CERTIFICATE_SET" {
+                send_handshake_failure_alert(&mut stream);
+            }
+            return err_open(0.0, &code, &msg);
+        }
+    };
     let server_conn = match ServerConnection::new(Arc::new(server_cfg)) {
         Ok(c) => c,
-        Err(e) => return err_open(0.0, "ERR_TLS_HANDSHAKE_FAILED", &e.to_string()),
+        Err(e) => return err_open(0.0, "ERR_TLS_HANDSHAKE_FAILED", &format_tls_err(&e)),
     };
     let mut conn = Connection::Server(server_conn);
     if let Err(e) = complete_handshake(&mut conn, &mut stream) {
         let code = map_tls_error_code(&e);
-        return err_open(0.0, code, &e.to_string());
+        return err_open(0.0, code, &format_tls_err(&e));
     }
     let has_peer_cert = conn.peer_certificates().is_some_and(|c| !c.is_empty());
-    let err_opt = auth_error.lock().ok().and_then(|g| g.clone());
+    let err_opt = client_verifier
+        .as_ref()
+        .and_then(|v| v.auth_error.lock().ok().and_then(|g| g.clone()));
     let authorized = if cfg.request_cert {
         has_peer_cert && err_opt.is_none()
     } else {
         false
     };
-    let meta = build_meta_json(&conn, &stream, authorized, err_opt.as_deref());
+    let local_cert = resolver.selected_leaf.lock().ok().and_then(|g| g.clone());
+    let meta = build_meta_json(
+        &conn,
+        &stream,
+        authorized,
+        err_opt.as_deref(),
+        local_cert.as_deref(),
+        &ca_ders,
+    );
+    let id = insert_tls_conn(conn, stream);
+    (0.0, String::new(), String::new(), f64::from(id), meta)
+}
+
+fn do_accept_hello(mut stream: RawStream) -> (f64, String, String, f64, String) {
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_nodelay(true);
+    let mut acceptor = Acceptor::default();
+    let accepted = loop {
+        match acceptor.read_tls(&mut stream) {
+            Ok(0) => {
+                return (
+                    0.0,
+                    "ERR_TLS_HANDSHAKE_FAILED".to_string(),
+                    "Client network socket disconnected before secure TLS connection was established"
+                        .to_string(),
+                    0.0,
+                    String::new(),
+                );
+            }
+            Ok(_) => {}
+            Err(e) => {
+                return (
+                    uv_errno(&e),
+                    "ERR_TLS_HANDSHAKE_FAILED".to_string(),
+                    e.to_string(),
+                    0.0,
+                    String::new(),
+                );
+            }
+        }
+        match acceptor.accept() {
+            Ok(Some(accepted)) => break accepted,
+            Ok(None) => continue,
+            Err((e, mut alert)) => {
+                let _ = alert.write_all(&mut stream);
+                let _ = stream.flush();
+                let code = map_tls_error_code(&e);
+                return (0.0, code.to_string(), e.to_string(), 0.0, String::new());
+            }
+        }
+    };
+    let servername = accepted
+        .client_hello()
+        .server_name()
+        .unwrap_or("")
+        .to_string();
+    let id = NEXT_ACCEPTOR_ID.fetch_add(1, Ordering::Relaxed);
+    if let Ok(mut map) = tls_acceptors().lock() {
+        map.insert(id, PendingAcceptor { accepted, stream });
+    }
+    (0.0, String::new(), String::new(), f64::from(id), servername)
+}
+
+fn do_finish_server(acceptor_id: u32, cfg: TlsCfg) -> TlsOpenResult {
+    let pending = tls_acceptors()
+        .lock()
+        .ok()
+        .and_then(|mut m| m.remove(&acceptor_id));
+    let Some(PendingAcceptor {
+        accepted,
+        mut stream,
+    }) = pending
+    else {
+        return err_open(0.0, "ERR_SOCKET_CLOSED", "TLS acceptor already closed");
+    };
+    let (server_cfg, client_verifier, resolver, ca_ders) = match build_server_config(&cfg) {
+        Ok(x) => x,
+        Err((code, msg)) => {
+            if code == "ERR_SSL_NO_CERTIFICATE_SET" {
+                send_handshake_failure_alert(&mut stream);
+            }
+            return err_open(0.0, &code, &msg);
+        }
+    };
+    let server_conn = match accepted.into_connection(Arc::new(server_cfg)) {
+        Ok(c) => c,
+        Err((e, mut alert)) => {
+            let _ = alert.write_all(&mut stream);
+            let _ = stream.flush();
+            let code = map_tls_error_code(&e);
+            return err_open(0.0, code, &format_tls_err(&e));
+        }
+    };
+    let mut conn = Connection::Server(server_conn);
+    if let Err(e) = complete_handshake(&mut conn, &mut stream) {
+        let code = map_tls_error_code(&e);
+        return err_open(0.0, code, &format_tls_err(&e));
+    }
+    let has_peer_cert = conn.peer_certificates().is_some_and(|c| !c.is_empty());
+    let err_opt = client_verifier
+        .as_ref()
+        .and_then(|v| v.auth_error.lock().ok().and_then(|g| g.clone()));
+    let authorized = if cfg.request_cert {
+        has_peer_cert && err_opt.is_none()
+    } else {
+        false
+    };
+    let local_cert = resolver.selected_leaf.lock().ok().and_then(|g| g.clone());
+    let meta = build_meta_json(
+        &conn,
+        &stream,
+        authorized,
+        err_opt.as_deref(),
+        local_cert.as_deref(),
+        &ca_ders,
+    );
     let id = insert_tls_conn(conn, stream);
     (0.0, String::new(), String::new(), f64::from(id), meta)
 }
@@ -889,12 +1498,9 @@ fn drain_tls_writes(tc: &mut TlsConn) -> io::Result<()> {
     Ok(())
 }
 
-fn poll_fd(raw_fd: std::os::fd::RawFd, flags: PollFlags, timeout_ms: i64) {
-    // SAFETY: raw_fd is owned by the TlsConn inside `handle.state` and we only poll while
-    // `handle.closed` is false (re-checked after poll). Even if closed concurrently, poll()
-    // returns POLLNVAL safely without UB.
-    let borrowed = unsafe { BorrowedFd::borrow_raw(raw_fd) };
-    let mut fds = [PollFd::new(&borrowed, flags)];
+fn poll_stream(stream: &RawStream, flags: PollFlags, timeout_ms: i64) {
+    let fd = stream.as_fd();
+    let mut fds = [PollFd::new(&fd, flags)];
     let ts = Timespec {
         tv_sec: timeout_ms / 1000,
         tv_nsec: (timeout_ms % 1000) * 1_000_000,
@@ -1014,17 +1620,26 @@ pub(crate) fn install(registry: &mut Registry) {
             module.async_function(
                 "upgradeClient",
                 |net_socket_id: f64, cfg_vec: Vec<String>, resolver: Resolver<TlsOpenResult>| {
+                    let id = net_socket_id as u32;
+                    let Some(stream) = take_stream(id) else {
+                        resolver.settle(Ok::<_, String>(err_open(
+                            f64::from(uv_error(EINVAL).0),
+                            "ERR_SOCKET_CLOSED",
+                            "underlying socket is not connected",
+                        )));
+                        return;
+                    };
+                    arm_handshake_abort(id, &stream);
                     resolver.spawn_blocking(move || {
-                        let Some(stream) = take_stream(net_socket_id as u32) else {
-                            return Ok::<_, String>(err_open(
-                                f64::from(uv_error(EINVAL).0),
-                                "ERR_SOCKET_CLOSED",
-                                "underlying socket is not connected",
-                            ));
-                        };
                         let cfg = TlsCfg::from_vec(cfg_vec);
-                        Ok(do_client_handshake(RawStream::from_detached(stream), "localhost", cfg))
-                    })
+                        let opened = do_client_handshake(
+                            RawStream::from_detached(stream),
+                            "localhost",
+                            cfg,
+                        );
+                        disarm_handshake_abort(id);
+                        Ok::<_, String>(opened)
+                    });
                 },
             )
         })
@@ -1048,29 +1663,84 @@ pub(crate) fn install(registry: &mut Registry) {
         })
         .and_then(|module| {
             module.async_function(
+                "acceptHello",
+                |net_socket_id: f64, resolver: Resolver<(f64, String, String, f64, String)>| {
+                    resolver.spawn_blocking(move || {
+                        let Some(stream) = take_stream(net_socket_id as u32) else {
+                            return Ok::<_, String>((
+                                f64::from(uv_error(EINVAL).0),
+                                "ERR_SOCKET_CLOSED".to_string(),
+                                "underlying socket is not connected".to_string(),
+                                0.0,
+                                String::new(),
+                            ));
+                        };
+                        Ok(do_accept_hello(RawStream::from_detached(stream)))
+                    })
+                },
+            )
+        })
+        .and_then(|module| {
+            module.async_function(
+                "finishServer",
+                |acceptor_id: f64, cfg_vec: Vec<String>, resolver: Resolver<TlsOpenResult>| {
+                    resolver.spawn_blocking(move || {
+                        let cfg = TlsCfg::from_vec(cfg_vec);
+                        Ok::<_, String>(do_finish_server(acceptor_id as u32, cfg))
+                    })
+                },
+            )
+        })
+        .and_then(|module| {
+            module.function("abortHandshake", |_: &mut Cx, net_socket_id: f64| {
+                abort_handshake(net_socket_id as u32);
+            })
+        })
+        .and_then(|module| {
+            module.function("abortAcceptor", |_: &mut Cx, acceptor_id: f64| {
+                let pending = tls_acceptors()
+                    .lock()
+                    .ok()
+                    .and_then(|mut m| m.remove(&(acceptor_id as u32)));
+                if let Some(p) = pending {
+                    let _ = p.stream.shutdown(Shutdown::Both);
+                }
+            })
+        })
+        .and_then(|module| {
+            module.function(
+                "parsePfx",
+                |_: &mut Cx, data: Vec<f64>, passphrase: String| -> (bool, String, String, String, String, String) {
+                    let bytes: Vec<u8> = data.into_iter().map(|b| (b as u32 & 0xff) as u8).collect();
+                    match crate::pkcs12::parse_pfx(&bytes, &passphrase) {
+                        Ok(p) => (true, String::new(), String::new(), p.cert_pem, p.key_pem, p.ca_pem),
+                        Err(e) => (false, e.code, e.message, String::new(), String::new(), String::new()),
+                    }
+                },
+            )
+        })
+        .and_then(|module| {
+            module.async_function(
                 "read",
                 |id: f64, resolver: Resolver<(f64, String, Vec<u8>)>| {
-                    let handle = tls_sockets()
+                    let sock_id = id as u32;
+                    let poll_copy = tls_sockets()
                         .lock()
                         .ok()
-                        .and_then(|m| m.get(&(id as u32)).cloned());
+                        .and_then(|m| m.get(&sock_id).and_then(|tc| tc.stream.try_clone().ok()));
                     resolver.spawn_blocking(move || {
-                        let Some(handle) = handle else {
+                        let Some(poll_copy) = poll_copy else {
                             return Ok::<_, String>((0.0, String::new(), Vec::new()));
                         };
                         let mut buf = vec![0u8; 64 * 1024];
                         loop {
-                            if handle.closed.load(Ordering::Acquire) {
-                                return Ok((0.0, String::new(), Vec::new()));
-                            }
-                            let raw_fd = {
-                                let Ok(mut guard) = handle.state.lock() else {
+                            {
+                                let Ok(mut map) = tls_sockets().lock() else {
                                     return Ok((0.0, String::new(), Vec::new()));
                                 };
-                                let Some(tc) = guard.as_mut() else {
+                                let Some(tc) = map.get_mut(&sock_id) else {
                                     return Ok((0.0, String::new(), Vec::new()));
                                 };
-                                // 1. Try reading already-decrypted plaintext first.
                                 match tc.conn.reader().read(&mut buf) {
                                     Ok(0) => return Ok((0.0, String::new(), Vec::new())),
                                     Ok(n) => {
@@ -1082,25 +1752,17 @@ pub(crate) fn install(registry: &mut Registry) {
                                         return Ok((0.0, String::new(), Vec::new()));
                                     }
                                     Err(e) => {
-                                        if handle.closed.load(Ordering::Acquire) {
-                                            return Ok((0.0, String::new(), Vec::new()));
-                                        }
                                         return Ok((uv_errno(&e), e.to_string(), Vec::new()));
                                     }
                                 }
-                                // 2. Pull encrypted bytes from the non-blocking socket.
                                 match tc.conn.read_tls(&mut tc.stream) {
                                     Ok(0) => return Ok((0.0, String::new(), Vec::new())),
                                     Ok(_) => {
                                         if let Err(tls_err) = tc.conn.process_new_packets() {
                                             let _ = drain_tls_writes(tc);
-                                            if handle.closed.load(Ordering::Acquire) {
-                                                return Ok((0.0, String::new(), Vec::new()));
-                                            }
                                             return Ok((0.0, tls_err.to_string(), Vec::new()));
                                         }
                                         let _ = drain_tls_writes(tc);
-                                        // Retry plaintext read immediately.
                                         match tc.conn.reader().read(&mut buf) {
                                             Ok(0) => return Ok((0.0, String::new(), Vec::new())),
                                             Ok(n) => {
@@ -1118,16 +1780,11 @@ pub(crate) fn install(registry: &mut Registry) {
                                     }
                                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
                                     Err(e) => {
-                                        if handle.closed.load(Ordering::Acquire) {
-                                            return Ok((0.0, String::new(), Vec::new()));
-                                        }
                                         return Ok((uv_errno(&e), e.to_string(), Vec::new()));
                                     }
                                 }
-                                tc.raw_fd
-                            };
-                            // 3. Release mutex and wait for socket readability (25ms slice so close() wakes promptly).
-                            poll_fd(raw_fd, PollFlags::IN, 25);
+                            }
+                            poll_stream(&poll_copy, PollFlags::IN, 25);
                         }
                     })
                 },
@@ -1137,12 +1794,13 @@ pub(crate) fn install(registry: &mut Registry) {
             module.async_function(
                 "write",
                 |id: f64, data: Vec<u8>, resolver: Resolver<(f64, String)>| {
-                    let handle = tls_sockets()
+                    let sock_id = id as u32;
+                    let poll_copy = tls_sockets()
                         .lock()
                         .ok()
-                        .and_then(|m| m.get(&(id as u32)).cloned());
+                        .and_then(|m| m.get(&sock_id).and_then(|tc| tc.stream.try_clone().ok()));
                     resolver.spawn_blocking(move || {
-                        let Some(handle) = handle else {
+                        let Some(poll_copy) = poll_copy else {
                             return Ok::<_, String>((
                                 f64::from(uv_error(EINVAL).0),
                                 "socket is closed".to_string(),
@@ -1150,18 +1808,15 @@ pub(crate) fn install(registry: &mut Registry) {
                         };
                         let mut offset = 0usize;
                         loop {
-                            if handle.closed.load(Ordering::Acquire) {
-                                return Ok((
-                                    f64::from(uv_error(EINVAL).0),
-                                    "socket is closed".to_string(),
-                                ));
-                            }
-                            let (done, raw_fd) = {
-                                let Ok(mut guard) = handle.state.lock() else {
+                            let done = {
+                                let Ok(mut map) = tls_sockets().lock() else {
                                     return Ok((0.0, String::new()));
                                 };
-                                let Some(tc) = guard.as_mut() else {
-                                    return Ok((0.0, String::new()));
+                                let Some(tc) = map.get_mut(&sock_id) else {
+                                    return Ok((
+                                        f64::from(uv_error(EINVAL).0),
+                                        "socket is closed".to_string(),
+                                    ));
                                 };
                                 if offset < data.len() {
                                     match tc.conn.writer().write(&data[offset..]) {
@@ -1177,12 +1832,12 @@ pub(crate) fn install(registry: &mut Registry) {
                                         Err(e) => return Ok((uv_errno(&e), e.to_string())),
                                     }
                                 }
-                                (offset >= data.len() && !tc.conn.wants_write(), tc.raw_fd)
+                                offset >= data.len() && !tc.conn.wants_write()
                             };
                             if done {
                                 return Ok((0.0, String::new()));
                             }
-                            poll_fd(raw_fd, PollFlags::OUT, 25);
+                            poll_stream(&poll_copy, PollFlags::OUT, 25);
                         }
                     })
                 },
@@ -1190,40 +1845,29 @@ pub(crate) fn install(registry: &mut Registry) {
         })
         .and_then(|module| {
             module.async_function("shutdown", |id: f64, resolver: Resolver<(f64, String)>| {
-                let handle = tls_sockets()
-                    .lock()
-                    .ok()
-                    .and_then(|m| m.get(&(id as u32)).cloned());
+                let sock_id = id as u32;
                 resolver.spawn_blocking(move || {
-                    let Some(handle) = handle else {
-                        return Ok::<_, String>((0.0, String::new()));
-                    };
-                    if let Ok(mut guard) = handle.state.lock()
-                        && let Some(tc) = guard.as_mut()
+                    if let Ok(mut map) = tls_sockets().lock()
+                        && let Some(tc) = map.get_mut(&sock_id)
                     {
                         tc.conn.send_close_notify();
                         let _ = drain_tls_writes(tc);
                         let _ = tc.stream.shutdown(Shutdown::Write);
                     }
-                    Ok((0.0, String::new()))
+                    Ok::<_, String>((0.0, String::new()))
                 })
             })
         })
         .and_then(|module| {
             module.function("close", |_: &mut Cx, id: f64| {
-                let handle = tls_sockets()
+                let removed = tls_sockets()
                     .lock()
                     .ok()
                     .and_then(|mut m| m.remove(&(id as u32)));
-                if let Some(handle) = handle {
-                    handle.closed.store(true, Ordering::Release);
-                    if let Ok(mut guard) = handle.state.lock()
-                        && let Some(mut tc) = guard.take()
-                    {
-                        tc.conn.send_close_notify();
-                        let _ = drain_tls_writes(&mut tc);
-                        let _ = tc.stream.shutdown(Shutdown::Both);
-                    }
+                if let Some(mut tc) = removed {
+                    tc.conn.send_close_notify();
+                    let _ = drain_tls_writes(&mut tc);
+                    let _ = tc.stream.shutdown(Shutdown::Both);
                 }
             })
         })

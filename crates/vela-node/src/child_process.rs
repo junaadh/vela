@@ -7,23 +7,32 @@ use std::io::{Read, Write};
 use std::os::unix::process::ExitStatusExt;
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use vela_host::{Registry, Resolver};
 use vela_vm::Cx;
 
 struct ChildHandle {
     pid: u32,
-    stdin: Mutex<Option<ChildStdin>>,
-    stdout: Mutex<Option<ChildStdout>>,
-    stderr: Mutex<Option<ChildStderr>>,
-    child: Mutex<Option<Child>>,
+    stdin: Option<ChildStdin>,
+    stdin_closed: bool,
+    stdout: Option<ChildStdout>,
+    stderr: Option<ChildStderr>,
+    child: Option<Child>,
+    exited: bool,
+    active_ops: u32,
+}
+
+impl ChildHandle {
+    fn is_done(&self) -> bool {
+        self.exited && self.active_ops == 0 && self.stdout.is_none() && self.stderr.is_none()
+    }
 }
 
 static NEXT_ID: AtomicU32 = AtomicU32::new(1);
-static CHILDREN: OnceLock<Mutex<HashMap<u32, Arc<ChildHandle>>>> = OnceLock::new();
+static CHILDREN: OnceLock<Mutex<HashMap<u32, ChildHandle>>> = OnceLock::new();
 
-fn children() -> &'static Mutex<HashMap<u32, Arc<ChildHandle>>> {
+fn children() -> &'static Mutex<HashMap<u32, ChildHandle>> {
     CHILDREN.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -219,13 +228,16 @@ pub(crate) fn install(registry: &mut Registry) {
                         Ok(mut child) => {
                             let pid = child.id();
                             let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-                            let handle = Arc::new(ChildHandle {
+                            let handle = ChildHandle {
                                 pid,
-                                stdin: Mutex::new(child.stdin.take()),
-                                stdout: Mutex::new(child.stdout.take()),
-                                stderr: Mutex::new(child.stderr.take()),
-                                child: Mutex::new(Some(child)),
-                            });
+                                stdin: child.stdin.take(),
+                                stdin_closed: false,
+                                stdout: child.stdout.take(),
+                                stderr: child.stderr.take(),
+                                child: Some(child),
+                                exited: false,
+                                active_ops: 0,
+                            };
                             if let Ok(mut map) = children().lock() {
                                 map.insert(id, handle);
                             }
@@ -243,32 +255,51 @@ pub(crate) fn install(registry: &mut Registry) {
             module.async_function(
                 "writeStdin",
                 |id: f64, data: Vec<u8>, resolver: Resolver<f64>| {
-                    let handle = children().lock().ok().and_then(|m| m.get(&(id as u32)).cloned());
+                    let key = id as u32;
+                    let stdin = children().lock().ok().and_then(|mut m| {
+                        let h = m.get_mut(&key)?;
+                        let s = h.stdin.take()?;
+                        h.active_ops += 1;
+                        Some(s)
+                    });
                     resolver.spawn_blocking(move || {
-                        let Some(handle) = handle else {
+                        let Some(mut stdin) = stdin else {
                             return Ok::<_, String>(0.0);
                         };
-                        let Ok(mut guard) = handle.stdin.lock() else {
-                            return Ok(0.0);
-                        };
-                        if let Some(stdin) = guard.as_mut()
-                            && let Err(err) = stdin.write_all(&data)
+                        let res = stdin.write_all(&data);
+                        if let Ok(mut map) = children().lock()
+                            && let Some(h) = map.get_mut(&key)
                         {
-                            let errno = uv_error(err.raw_os_error().unwrap_or(EINVAL)).0;
-                            return Ok(f64::from(errno));
+                            if !h.stdin_closed && res.is_ok() {
+                                h.stdin = Some(stdin);
+                            }
+                            h.active_ops = h.active_ops.saturating_sub(1);
+                            if h.is_done() {
+                                map.remove(&key);
+                            }
                         }
-                        Ok(0.0)
+                        match res {
+                            Ok(()) => Ok(0.0),
+                            Err(err) => {
+                                let errno = uv_error(err.raw_os_error().unwrap_or(EINVAL)).0;
+                                Ok(f64::from(errno))
+                            }
+                        }
                     })
                 },
             )
         })
         .and_then(|module| {
             module.function("endStdin", |_: &mut Cx, id: f64| {
-                let handle = children().lock().ok().and_then(|m| m.get(&(id as u32)).cloned());
-                if let Some(handle) = handle
-                    && let Ok(mut guard) = handle.stdin.lock()
+                let key = id as u32;
+                if let Ok(mut map) = children().lock()
+                    && let Some(h) = map.get_mut(&key)
                 {
-                    *guard = None;
+                    h.stdin_closed = true;
+                    h.stdin = None;
+                    if h.is_done() {
+                        map.remove(&key);
+                    }
                 }
             })
         })
@@ -276,33 +307,39 @@ pub(crate) fn install(registry: &mut Registry) {
             module.async_function(
                 "readStdout",
                 |id: f64, resolver: Resolver<(f64, Vec<u8>)>| {
-                    let handle = children().lock().ok().and_then(|m| m.get(&(id as u32)).cloned());
+                    let key = id as u32;
+                    let stdout = children().lock().ok().and_then(|mut m| {
+                        let h = m.get_mut(&key)?;
+                        let s = h.stdout.take()?;
+                        h.active_ops += 1;
+                        Some(s)
+                    });
                     resolver.spawn_blocking(move || {
-                        let Some(handle) = handle else {
+                        let Some(mut stdout) = stdout else {
                             return Ok::<_, String>((0.0, Vec::new()));
                         };
-                        let Ok(mut guard) = handle.stdout.lock() else {
-                            return Ok((0.0, Vec::new()));
-                        };
-                        let Some(stdout) = guard.as_mut() else {
-                            return Ok((0.0, Vec::new()));
-                        };
                         let mut buf = vec![0u8; 64 * 1024];
-                        match stdout.read(&mut buf) {
-                            Ok(0) => {
-                                *guard = None;
-                                Ok((0.0, Vec::new()))
-                            }
+                        let out = match stdout.read(&mut buf) {
+                            Ok(0) => (None, (0.0, Vec::new())),
                             Ok(n) => {
                                 buf.truncate(n);
-                                Ok((0.0, buf))
+                                (Some(stdout), (0.0, buf))
                             }
                             Err(err) => {
-                                *guard = None;
                                 let errno = uv_error(err.raw_os_error().unwrap_or(EINVAL)).0;
-                                Ok((f64::from(errno), Vec::new()))
+                                (None, (f64::from(errno), Vec::new()))
+                            }
+                        };
+                        if let Ok(mut map) = children().lock()
+                            && let Some(h) = map.get_mut(&key)
+                        {
+                            h.stdout = out.0;
+                            h.active_ops = h.active_ops.saturating_sub(1);
+                            if h.is_done() {
+                                map.remove(&key);
                             }
                         }
+                        Ok(out.1)
                     })
                 },
             )
@@ -311,33 +348,39 @@ pub(crate) fn install(registry: &mut Registry) {
             module.async_function(
                 "readStderr",
                 |id: f64, resolver: Resolver<(f64, Vec<u8>)>| {
-                    let handle = children().lock().ok().and_then(|m| m.get(&(id as u32)).cloned());
+                    let key = id as u32;
+                    let stderr = children().lock().ok().and_then(|mut m| {
+                        let h = m.get_mut(&key)?;
+                        let s = h.stderr.take()?;
+                        h.active_ops += 1;
+                        Some(s)
+                    });
                     resolver.spawn_blocking(move || {
-                        let Some(handle) = handle else {
+                        let Some(mut stderr) = stderr else {
                             return Ok::<_, String>((0.0, Vec::new()));
                         };
-                        let Ok(mut guard) = handle.stderr.lock() else {
-                            return Ok((0.0, Vec::new()));
-                        };
-                        let Some(stderr) = guard.as_mut() else {
-                            return Ok((0.0, Vec::new()));
-                        };
                         let mut buf = vec![0u8; 64 * 1024];
-                        match stderr.read(&mut buf) {
-                            Ok(0) => {
-                                *guard = None;
-                                Ok((0.0, Vec::new()))
-                            }
+                        let out = match stderr.read(&mut buf) {
+                            Ok(0) => (None, (0.0, Vec::new())),
                             Ok(n) => {
                                 buf.truncate(n);
-                                Ok((0.0, buf))
+                                (Some(stderr), (0.0, buf))
                             }
                             Err(err) => {
-                                *guard = None;
                                 let errno = uv_error(err.raw_os_error().unwrap_or(EINVAL)).0;
-                                Ok((f64::from(errno), Vec::new()))
+                                (None, (f64::from(errno), Vec::new()))
+                            }
+                        };
+                        if let Ok(mut map) = children().lock()
+                            && let Some(h) = map.get_mut(&key)
+                        {
+                            h.stderr = out.0;
+                            h.active_ops = h.active_ops.saturating_sub(1);
+                            if h.is_done() {
+                                map.remove(&key);
                             }
                         }
+                        Ok(out.1)
                     })
                 },
             )
@@ -347,29 +390,32 @@ pub(crate) fn install(registry: &mut Registry) {
                 "waitChild",
                 |id: f64, resolver: Resolver<(f64, f64)>| {
                     let key = id as u32;
-                    let handle = children().lock().ok().and_then(|m| m.get(&key).cloned());
+                    let child = children().lock().ok().and_then(|mut m| {
+                        let h = m.get_mut(&key)?;
+                        let c = h.child.take()?;
+                        h.active_ops += 1;
+                        Some(c)
+                    });
                     resolver.spawn_blocking(move || {
-                        let Some(handle) = handle else {
+                        let Some(mut child) = child else {
                             return Ok::<_, String>((-1.0, 0.0));
                         };
-                        let result = if let Ok(mut guard) = handle.child.lock() {
-                            if let Some(mut child) = guard.take() {
-                                match child.wait() {
-                                    Ok(st) => {
-                                        let code = st.code().map_or(-1.0, f64::from);
-                                        let sig = st.signal().map_or(0.0, f64::from);
-                                        (code, sig)
-                                    }
-                                    Err(_) => (-1.0, 0.0),
-                                }
-                            } else {
-                                (-1.0, 0.0)
+                        let result = match child.wait() {
+                            Ok(st) => {
+                                let code = st.code().map_or(-1.0, f64::from);
+                                let sig = st.signal().map_or(0.0, f64::from);
+                                (code, sig)
                             }
-                        } else {
-                            (-1.0, 0.0)
+                            Err(_) => (-1.0, 0.0),
                         };
-                        if let Ok(mut map) = children().lock() {
-                            map.remove(&key);
+                        if let Ok(mut map) = children().lock()
+                            && let Some(h) = map.get_mut(&key)
+                        {
+                            h.exited = true;
+                            h.active_ops = h.active_ops.saturating_sub(1);
+                            if h.is_done() {
+                                map.remove(&key);
+                            }
                         }
                         Ok(result)
                     })
@@ -378,9 +424,9 @@ pub(crate) fn install(registry: &mut Registry) {
         })
         .and_then(|module| {
             module.function("killChild", |_: &mut Cx, id: f64, sig: f64| -> f64 {
-                let handle = children().lock().ok().and_then(|m| m.get(&(id as u32)).cloned());
-                match handle {
-                    Some(h) => f64::from(send_signal(h.pid, sig as i32)),
+                let pid = children().lock().ok().and_then(|m| m.get(&(id as u32)).map(|h| h.pid));
+                match pid {
+                    Some(p) => f64::from(send_signal(p, sig as i32)),
                     None => 0.0,
                 }
             })

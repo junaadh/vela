@@ -145,6 +145,8 @@ export interface EventEmitter {
   _events: EventsMap | undefined;
   _eventsCount: number;
   _maxListeners: number | undefined;
+  /** Set by `domain`: the domain this emitter reports `'error'` to. */
+  domain?: object | null;
   [kCapture]: boolean;
   /** `_events` came from a subclass's prototype: removing a listener leaves its key. */
   [kShapeMode]: boolean;

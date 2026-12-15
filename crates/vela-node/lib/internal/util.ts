@@ -187,10 +187,8 @@ const lazyDOMException = (message: string, name: string): Error => {
  */
 function defineLazyProperties(target: object, load: () => object, keys: string[], enumerable = true): void {
   const descriptors: PropertyDescriptorMap = {};
-  let mod: object | undefined;
   for (let i = 0; i < keys.length; i++) {
     const key = keys[i];
-    let lazyLoadedValue: unknown;
     function set(value: unknown): void {
       ObjectDefineProperty(target, key, {
         __proto__: null,
@@ -203,12 +201,11 @@ function defineLazyProperties(target: object, load: () => object, keys: string[]
       value: `set ${key}`,
     });
     function get(): unknown {
-      mod ??= load();
-      if (lazyLoadedValue === undefined) {
-        lazyLoadedValue = ReflectGet(mod, key);
-        set(lazyLoadedValue);
-      }
-      return lazyLoadedValue;
+      // A read during the module's own init sees a missing export. Do not freeze
+      // that `undefined` onto the global; the next read loads the finished module.
+      const value = ReflectGet(load(), key);
+      if (value !== undefined) set(value);
+      return value;
     }
     ObjectDefineProperty(get, 'name', {
       __proto__: null,
@@ -356,6 +353,35 @@ function deprecate<F extends DeprecatableFunction>(
       ...ObjectGetOwnPropertyDescriptor(fn, 'length'),
     });
   }
+
+  return deprecated;
+}
+
+function isPendingDeprecation(): boolean {
+  const { getOptionValue } = require('node:internal/options') as typeof import('node:internal/options');
+  return Boolean(getOptionValue('--pending-deprecation')) &&
+    !Boolean(getOptionValue('--no-deprecation'));
+}
+
+// Warns only when `--pending-deprecation` is on. `length` is the wrapped function's.
+function pendingDeprecate<F extends DeprecatableFunction>(
+  fn: F,
+  msg?: string,
+  code?: string,
+): DeprecatedFunction<F> {
+  const emitDeprecationWarning = getDeprecationWarningEmitter(
+    code, msg ?? '', deprecated, false, isPendingDeprecation,
+  );
+
+  function deprecated(this: unknown, ...args: Parameters<F>): ReturnType<F> {
+    emitDeprecationWarning();
+    return ReflectApply(fn, this, args) as ReturnType<F>;
+  }
+
+  ObjectDefineProperty(deprecated, 'length', {
+    __proto__: null,
+    ...ObjectGetOwnPropertyDescriptor(fn, 'length'),
+  });
 
   return deprecated;
 }
@@ -671,6 +697,7 @@ export {
   convertProcessSignalToExitCode,
   customInspectSymbol,
   deprecate,
+  pendingDeprecate,
   getLazy,
   defineLazyProperties,
   encodingsMap,

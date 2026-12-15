@@ -10,7 +10,7 @@ use vela_host::{Registry, Resolver};
 use vela_vm::Cx;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum HashAlg {
+pub(crate) enum HashAlg {
     Md5,
     Sha1,
     Sha224,
@@ -50,7 +50,7 @@ impl HashAlg {
         }
     }
 
-    fn block_size(self) -> usize {
+    pub(crate) fn block_size(self) -> usize {
         match self {
             Self::Md5 | Self::Sha1 | Self::Sha224 | Self::Sha256 => 64,
             Self::Sha384 | Self::Sha512 | Self::Sha512_224 | Self::Sha512_256 => 128,
@@ -93,7 +93,7 @@ impl HashAlg {
         }
     }
 
-    fn digest(self, data: &[u8]) -> Vec<u8> {
+    pub(crate) fn digest(self, data: &[u8]) -> Vec<u8> {
         self.digest_with_len(data, None)
     }
 }
@@ -428,11 +428,15 @@ fn sha512_core(data: &[u8], iv: [u64; 8]) -> [u8; 64] {
     out
 }
 
+pub(crate) fn sha512(data: &[u8]) -> [u8; 64] {
+    sha512_core(data, SHA512_IV)
+}
+
 // ---------------------------------------------------------------------------
 // HMAC (RFC 2104), PBKDF2 (RFC 2898), HKDF (RFC 5869)
 // ---------------------------------------------------------------------------
 
-fn hmac(alg: HashAlg, key: &[u8], data: &[u8]) -> Vec<u8> {
+pub(crate) fn hmac(alg: HashAlg, key: &[u8], data: &[u8]) -> Vec<u8> {
     let bs = alg.block_size();
     let mut k = if key.len() > bs { alg.digest(key) } else { key.to_vec() };
     k.resize(bs, 0);
@@ -452,7 +456,7 @@ fn hmac(alg: HashAlg, key: &[u8], data: &[u8]) -> Vec<u8> {
     alg.digest(&outer)
 }
 
-fn pbkdf2(alg: HashAlg, password: &[u8], salt: &[u8], iterations: u32, keylen: usize) -> Vec<u8> {
+pub(crate) fn pbkdf2(alg: HashAlg, password: &[u8], salt: &[u8], iterations: u32, keylen: usize) -> Vec<u8> {
     let hlen = alg.digest_size();
     let blocks = keylen.div_ceil(hlen);
     let mut out = Vec::with_capacity(blocks * hlen);
@@ -767,6 +771,120 @@ pub(crate) fn install(registry: &mut Registry) {
                     })
                 },
             )
+        })
+        .and_then(|m| {
+            m.function(
+                "x509Inspect",
+                |_: &mut Cx, data: Vec<f64>| -> (bool, String, Vec<f64>, String) {
+                    let bytes = to_u8(data);
+                    match crate::crypto_x509::inspect_cert_json(&bytes) {
+                        Ok((der, json)) => (true, String::new(), to_f64(der), json),
+                        Err(e) => (false, e, Vec::new(), String::new()),
+                    }
+                },
+            )
+        })
+        .and_then(|m| {
+            m.function(
+                "x509ToLegacy",
+                |_: &mut Cx, der: Vec<f64>| -> (bool, String, String) {
+                    let bytes = to_u8(der);
+                    match crate::crypto_x509::legacy_cert_json(&bytes) {
+                        Ok(json) => (true, String::new(), json),
+                        Err(e) => (false, e, String::new()),
+                    }
+                },
+            )
+        })
+        .and_then(|m| {
+            m.function(
+                "x509Verify",
+                |_: &mut Cx, cert_der: Vec<f64>, spki_der: Vec<f64>| -> bool {
+                    crate::crypto_x509::verify_cert_signature_with_spki(
+                        &to_u8(cert_der),
+                        &to_u8(spki_der),
+                    )
+                },
+            )
+        })
+        .and_then(|m| {
+            m.function(
+                "x509CheckIssued",
+                |_: &mut Cx, cert_der: Vec<f64>, issuer_der: Vec<f64>| -> bool {
+                    crate::crypto_x509::check_issued(&to_u8(cert_der), &to_u8(issuer_der))
+                },
+            )
+        })
+        .and_then(|m| {
+            m.function(
+                "x509CheckPrivateKey",
+                |_: &mut Cx, cert_der: Vec<f64>, priv_spki_der: Vec<f64>| -> bool {
+                    crate::crypto_x509::check_private_key(&to_u8(cert_der), &to_u8(priv_spki_der))
+                },
+            )
+        })
+        .and_then(|m| {
+            m.function(
+                "x509CheckHost",
+                |_: &mut Cx, cert_der: Vec<f64>, host: String, flags: f64| -> (bool, String, String) {
+                    match crate::crypto_x509::check_host(&to_u8(cert_der), &host, flags as u32) {
+                        Ok(Some(matched)) => (true, String::new(), matched),
+                        Ok(None) => (true, String::new(), String::new()),
+                        Err(code) => (false, code, String::new()),
+                    }
+                },
+            )
+        })
+        .and_then(|m| {
+            m.function(
+                "x509CheckEmail",
+                |_: &mut Cx, cert_der: Vec<f64>, email: String, flags: f64| -> (bool, String, String) {
+                    match crate::crypto_x509::check_email(&to_u8(cert_der), &email, flags as u32) {
+                        Ok(Some(matched)) => (true, String::new(), matched),
+                        Ok(None) => (true, String::new(), String::new()),
+                        Err(code) => (false, code, String::new()),
+                    }
+                },
+            )
+        })
+        .and_then(|m| {
+            m.function(
+                "x509CheckIP",
+                |_: &mut Cx, cert_der: Vec<f64>, ip: String| -> (bool, String, String) {
+                    match crate::crypto_x509::check_ip(&to_u8(cert_der), &ip) {
+                        Ok(Some(matched)) => (true, String::new(), matched),
+                        Ok(None) => (true, String::new(), String::new()),
+                        Err(code) => (false, code, String::new()),
+                    }
+                },
+            )
+        })
+        .and_then(|m| {
+            m.function(
+                "keyParsePublic",
+                |_: &mut Cx, data: Vec<f64>| -> (bool, String, Vec<f64>, String) {
+                    match crate::crypto_x509::parse_public_key_to_spki(&to_u8(data)) {
+                        Ok((spki, meta)) => (true, String::new(), to_f64(spki), meta),
+                        Err(e) => (false, e, Vec::new(), String::new()),
+                    }
+                },
+            )
+        })
+        .and_then(|m| {
+            m.function(
+                "keyParsePrivate",
+                |_: &mut Cx, data: Vec<f64>| -> (bool, String, Vec<f64>, Vec<f64>, String) {
+                    match crate::crypto_x509::parse_private_key_and_spki(&to_u8(data)) {
+                        Ok((pkcs8, spki, meta)) => (true, String::new(), to_f64(pkcs8), to_f64(spki), meta),
+                        Err(e) => (false, e, Vec::new(), Vec::new(), String::new()),
+                    }
+                },
+            )
+        })
+        .and_then(|m| {
+            m.function("keyExportPem", |_: &mut Cx, der: Vec<f64>, label: String| -> String {
+                crate::crypto_x509::encode_pem(&label, &to_u8(der))
+            })
         })
         .expect("vela:node/crypto installs");
 }

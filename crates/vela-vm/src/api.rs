@@ -276,6 +276,12 @@ impl<'a> Cx<'a> {
         &mut self.vm.heap
     }
 
+    /// A pending host call on an `unref`'d handle (`delta` -1) or the call settling
+    /// (`delta` 1). The event loop ignores that many host promises when deciding to exit.
+    pub fn adjust_unref_host(&mut self, delta: i32) {
+        self.vm.adjust_unref_host(delta);
+    }
+
     fn handle(&self, val: Val) -> JsValue {
         JsValue {
             val,
@@ -567,13 +573,12 @@ impl<'a> Cx<'a> {
     /// A new object carrying `value`, an instance of the class recorded for `T` with
     /// [Cx::set_class] (its constructor is not called).
     pub fn new_hosted<T: Any>(&mut self, value: T) -> Result<Object, Throw> {
-        let Some(proto) = self.vm.heap.class(TypeId::of::<T>()) else {
+        let Some(object) = self.vm.heap.new_class_instance(TypeId::of::<T>())? else {
             return Err(Throw::type_error(format!(
                 "no class is registered for {}",
                 std::any::type_name::<T>()
             )));
         };
-        let object = self.vm.heap.new_object_proto(proto)?;
         self.vm.heap.attach(object, Box::new(value));
         Ok(Object(self.handle(object)))
     }
@@ -604,7 +609,19 @@ impl<'a> Cx<'a> {
         if !matches!(proto.unpack(), V::Object(_)) {
             return Err(Throw::type_error("a class prototype must be an object"));
         }
-        self.vm.heap.set_class(TypeId::of::<T>(), proto);
+        self.vm.heap.set_class(TypeId::of::<T>(), proto, false);
+        Ok(())
+    }
+
+    /// For generated host classes whose instances have private methods or
+    /// live field accessors. The template never carries a Rust value.
+    #[doc(hidden)]
+    pub fn set_class_template<T: Any>(&mut self, template: Object) -> Result<(), Throw> {
+        let object = self.val(template)?;
+        if !matches!(object.unpack(), V::Object(_)) {
+            return Err(Throw::type_error("expected a class instance"));
+        }
+        self.vm.heap.set_class(TypeId::of::<T>(), object, true);
         Ok(())
     }
 
@@ -1074,10 +1091,9 @@ impl Cx<'_> {
                 "eval_ir_module requires an active VM call",
             )));
         };
-        let (dyn_prog, entry_local) = self
+        let global_entry = self
             .vm
             .load_dynamic_module(self.program, inside.host, module, prelude_globals)?;
-        let global_entry = dyn_prog.func_base + entry_local;
         let result = self.vm.call_foreign_values(
             self.program,
             inside.host,

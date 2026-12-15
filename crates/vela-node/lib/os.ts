@@ -136,10 +136,20 @@ function getTempDir(): string | undefined {
 }
 
 // libuv's uv_os_homedir: `HOME` when it is set, else the user database's.
-function _getHomeDirectory(ctx: VelaUVContext): string | undefined {
+function readHomeDirectory(ctx: VelaUVContext): string | undefined {
   const home = process.env.HOME;
   if (home) return home;
   return getPasswdHome(ctx);
+}
+
+/** Node's `internalBinding('os')`. Tests replace methods on this object. */
+const osBinding = {
+  getHomeDirectory: readHomeDirectory,
+};
+
+// Call through the binding so a test's replacement is what runs.
+function _getHomeDirectory(ctx: VelaUVContext): string | undefined {
+  return osBinding.getHomeDirectory(ctx);
 }
 
 function getCheckedFunction<T>(fn: (ctx: VelaUVContext) => T | undefined): Primitive<T> {
@@ -452,6 +462,7 @@ export {
   getOSVersion as version,
   getMachine as machine,
   constants,
+  osBinding,
 };
 export const EOL: string = exported.EOL;
 export const devNull: string = exported.devNull;

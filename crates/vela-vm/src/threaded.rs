@@ -804,6 +804,7 @@ handler! {
         // `[func, len, slots...]`
         let func = cx.program.operands[args as usize];
         if cx.program.is_local_func(func).is_none() {
+            cx.vm.fault_pc = pc;
             let val = match cx.vm.call_foreign_args(
                 cx.program,
                 cx.host,
@@ -879,6 +880,7 @@ handler! {
                         _ => None,
                     } && cx.program.is_local_func(hfunc).is_none()
                     {
+                        cx.vm.fault_pc = pc;
                         let val = match cx.vm.call_foreign_values(
                             cx.program,
                             cx.host,
@@ -930,6 +932,7 @@ handler! {
             _ => fail!(RunError::InvalidOperation("value is not a function")),
         };
         if cx.program.is_local_func(func).is_none() {
+            cx.vm.fault_pc = pc;
             let val = match cx.vm.call_foreign_args(
                 cx.program,
                 cx.host,
@@ -1232,6 +1235,7 @@ handler! {
         spend!();
         let receiver = if is_class_call { Val::UNDEFINED } else { target };
         if cx.program.is_local_func(func).is_none() {
+            cx.vm.fault_pc = pc;
             let val = match cx.vm.call_foreign_args(
                 cx.program,
                 cx.host,
@@ -1285,6 +1289,60 @@ handler! {
         // `[callee, this, len, slots...]`
         let callee = r!(ops[args as usize]);
         let this = r!(ops[args as usize + 1]);
+        let armed = cx.vm.heap.take_construct_receiver(this);
+        if !armed && cx.vm.heap.class_call(callee) == Some(crate::heap::ClassCall::Construct) {
+            let at = args as usize + 2;
+            let mut values = vec![callee];
+            for &slot in &ops[at + 1..at + 1 + ops[at] as usize] {
+                values.push(r!(slot));
+            }
+            let helper = cx.vm.heap.intrinsics[crate::heap::CONSTRUCT];
+            if let Some((hfunc, hcaps)) = match helper.unpack() {
+                V::Fn(f) => Some((f, None)),
+                V::Closure(idx) => cx.vm.heap.closure(idx).map(|r| (r.func, Some(r))),
+                _ => None,
+            } && cx.program.is_local_func(hfunc).is_none()
+            {
+                cx.vm.fault_pc = pc;
+                let val = match cx.vm.call_foreign_values(
+                    cx.program,
+                    cx.host,
+                    cx.limits,
+                    cx.top,
+                    hfunc,
+                    helper,
+                    hcaps,
+                    Val::UNDEFINED,
+                    &values,
+                ) {
+                    Ok(v) => v,
+                    Err(error) => fail!(error),
+                };
+                refresh!();
+                w!(dst, val);
+                next!(pc + 1)
+            }
+            let entered = cx.vm.enter_spread(
+                cx.program,
+                helper,
+                Val::UNDEFINED,
+                &values,
+                cx.program.empty_args,
+                cx.base,
+                cx.top,
+                pc + 1,
+                dst.into(),
+                &cx.limits,
+            );
+            let (base, top, entry) = match entered {
+                Ok(callee) => callee,
+                Err(error) => fail!(error),
+            };
+            cx.base = base;
+            cx.top = top;
+            refresh!();
+            next!(entry)
+        }
         let callee = cx.vm.heap.constructor(callee).unwrap_or(callee);
         let (func, captures) = match callee.unpack() {
             V::Fn(func) => (func, None),
@@ -1296,6 +1354,7 @@ handler! {
         };
         spend!();
         if cx.program.is_local_func(func).is_none() {
+            cx.vm.fault_pc = pc;
             let val = match cx.vm.call_foreign_args(
                 cx.program,
                 cx.host,
@@ -1356,6 +1415,8 @@ handler! {
                 w!(dst, object);
                 if callee != crate::load::NO_CALLEE {
                     cx.vm.heap.constructing = Some((object, r!(callee)));
+                    cx.vm.heap.construct_call = true;
+                    cx.vm.heap.note_ctor(object, r!(callee));
                 }
             }
             Err(error) => fail!(error),
@@ -2153,6 +2214,12 @@ handlers! {
             slow!(op_call_this_slow)
         };
         let (callee, this) = (r!(callee), r!(this));
+        if cx.vm.heap.class_call(callee) == Some(crate::heap::ClassCall::Construct) {
+            slow!(op_call_this_slow)
+        }
+        if cx.vm.heap.construct_call {
+            let _ = cx.vm.heap.take_construct_receiver(this);
+        }
         let callee = cx.vm.heap.constructor(callee).unwrap_or(callee);
         let (func, captures) = match callee.unpack() {
             V::Fn(func) => (func, None),
@@ -2191,6 +2258,8 @@ handlers! {
         w!(dst, object);
         if callee != crate::load::NO_CALLEE {
             cx.vm.heap.constructing = Some((object, r!(callee)));
+            cx.vm.heap.construct_call = true;
+            cx.vm.heap.note_ctor(object, r!(callee));
         }
         if cx.vm.heap.due() {
             slow!(op_collect_slow)
@@ -2201,6 +2270,7 @@ handlers! {
     ConstructResult { dst, value, obj } => fn op_construct_result(code, pc, cx) {
         check!(dst, value, obj);
         cx.vm.heap.constructing = None;
+        cx.vm.heap.construct_call = false;
         let result = match r!(value).unpack() {
             V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_) => r!(value),
             _ => r!(obj),

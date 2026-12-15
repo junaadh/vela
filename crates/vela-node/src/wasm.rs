@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock};
 use vela_host::Registry;
 use vela_vm::{Cx, JsValue, Root, Throw, TypedArray};
 use wasmi::core::ValType;
@@ -14,14 +14,14 @@ use wasmi::{
 static ENGINE: OnceLock<Engine> = OnceLock::new();
 static NEXT_MOD_ID: AtomicU32 = AtomicU32::new(1);
 static NEXT_INST_ID: AtomicU32 = AtomicU32::new(1);
-static MODULES: OnceLock<Mutex<HashMap<u32, Arc<Module>>>> = OnceLock::new();
+static MODULES: OnceLock<Mutex<HashMap<u32, Module>>> = OnceLock::new();
 static INSTANCES: OnceLock<Mutex<HashMap<u32, Mutex<WasmInstance>>>> = OnceLock::new();
 
 fn engine() -> &'static Engine {
     ENGINE.get_or_init(Engine::default)
 }
 
-fn modules() -> &'static Mutex<HashMap<u32, Arc<Module>>> {
+fn modules() -> &'static Mutex<HashMap<u32, Module>> {
     MODULES.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -99,7 +99,7 @@ pub(crate) fn install(registry: &mut Registry) {
                 match Module::new(engine(), &data) {
                     Ok(module) => {
                         let id = NEXT_MOD_ID.fetch_add(1, Ordering::Relaxed);
-                        modules().lock().unwrap().insert(id, Arc::new(module));
+                        modules().lock().unwrap().insert(id, module);
                         Ok((true, String::new(), f64::from(id)))
                     }
                     Err(err) => Ok((false, format!("{err}"), 0.0)),

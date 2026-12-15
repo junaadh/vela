@@ -636,7 +636,7 @@ function getExpectedArgumentLength(msg: string): number {
   return expectedLength;
 }
 
-function getMessage(key: string, args: unknown[], self: Error): string {
+function getMessage(key: string, args: unknown[], self: Error | null): string {
   const msg = messages.get(key) as MessageBuilder;
 
   if (typeof msg === 'function') {
@@ -1045,6 +1045,7 @@ export {
   E,
   formatList,
   genericNodeError,
+  getMessage,
   hideStackFrames,
   isErrorStackTraceLimitWritable,
   kEnhanceStackBeforeInspector,
@@ -1085,6 +1086,10 @@ E('ERR_BUFFER_OUT_OF_BOUNDS',
 E('ERR_CONSTRUCT_CALL_REQUIRED', 'Class constructor %s cannot be invoked without `new`', TypeError);
 E('ERR_CHILD_PROCESS_IPC_REQUIRED', "Forked processes must have an IPC channel, missing value 'ipc' in %s", Error);
 E('ERR_CHILD_PROCESS_STDIO_MAXBUFFER', '%s maxBuffer length exceeded', RangeError);
+E('ERR_IPC_CHANNEL_CLOSED', 'Channel closed', Error);
+E('ERR_IPC_SYNC_FORK', 'IPC cannot be used with synchronous forks', Error);
+E('ERR_INVALID_SYNC_FORK_INPUT',
+  'Asynchronous forks do not support this stdio type: %s', TypeError);
 E('ERR_DIR_CLOSED', 'Directory handle was closed', Error);
 interface EncodingInvalidError extends TypeError {
   errno?: number;
@@ -1129,6 +1134,12 @@ E('ERR_HTTP_REQUEST_TIMEOUT', 'Request timeout', Error);
 E('ERR_HTTP_SOCKET_ASSIGNED', 'ServerResponse has already been assigned a socket', Error);
 E('ERR_HTTP_SOCKET_ENCODING', 'Changing the socket encoding is not allowed per RFC7230 Section 3.', Error);
 E('ERR_HTTP_TRAILER_INVALID', 'Trailers are invalid with this transfer encoding', Error);
+E('ERR_HTTP2_ERROR', '%s', Error);
+E('ERR_HTTP2_INVALID_PSEUDOHEADER',
+  '"%s" is an invalid pseudoheader or is used incorrectly', TypeError, HideStackFramesError);
+E('ERR_HTTP2_INVALID_SETTING_VALUE',
+  (name: string, actual: unknown) => `Invalid value for setting "${name}": ${actual}`,
+  TypeError, RangeError, HideStackFramesError);
 E('ERR_INVALID_CHAR', 'Invalid character in %s ["%s"]', TypeError);
 E('ERR_INVALID_HTTP_TOKEN', '%s must be a valid HTTP token ["%s"]', TypeError);
 E('ERR_ILLEGAL_CONSTRUCTOR', 'Illegal constructor', TypeError);
@@ -1328,6 +1339,7 @@ E('ERR_STREAM_PUSH_AFTER_EOF', 'stream.push() after EOF', Error);
 E('ERR_STREAM_UNABLE_TO_PIPE', 'Cannot pipe to a closed or destroyed stream', Error);
 E('ERR_STREAM_UNSHIFT_AFTER_END_EVENT',
   'stream.unshift() after end event', Error);
+E('ERR_STREAM_WRAP', 'Stream has StringDecoder set or is in objectMode', Error);
 E('ERR_STREAM_WRITE_AFTER_END', 'write after end', Error, TypeError);
 E('ERR_OPERATION_FAILED', 'Operation failed: %s', Error, TypeError);
 interface TestFailureError extends Error {
@@ -1384,7 +1396,12 @@ E('ERR_HTTP_TRAILER_INVALID', 'Trailers are invalid with this transfer encoding'
 E('ERR_INVALID_FD', '"fd" must be a positive integer: %s', RangeError);
 E('ERR_INVALID_PROTOCOL', 'Protocol "%s" not supported. Expected "%s"', TypeError);
 E('ERR_CRYPTO_INVALID_STATE', 'Invalid state for operation %s', Error);
+E('ERR_CRYPTO_OPERATION_FAILED', 'Crypto operation failed', Error);
+E('ERR_CRYPTO_UNSUPPORTED_OPERATION', 'Unsupported crypto operation', Error);
 E('ERR_TLS_RENEGOTIATION_DISABLED', 'TLS session renegotiation disabled for this socket', Error);
+E('ERR_TLS_REQUIRED_SERVER_NAME', '"servername" is required parameter for Server.addContext', Error);
+E('ERR_TLS_CERT_ALTNAME_FORMAT', 'Invalid subject alternative name string', SyntaxError);
+E('ERR_TLS_CERT_ALTNAME_INVALID', 'Hostname/IP does not match certificate\'s altnames: %s', Error);
 E('ERR_TRACE_EVENTS_CATEGORY_REQUIRED', 'At least one category is required', TypeError);
 E('ERR_UNCAUGHT_EXCEPTION_CAPTURE_ALREADY_SET',
   '`process.setupUncaughtExceptionCapture()` was called while a capture callback was already active', Error);

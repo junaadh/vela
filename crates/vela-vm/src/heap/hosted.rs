@@ -12,8 +12,8 @@ use std::any::{Any, TypeId};
 pub(crate) struct Hosted {
     slots: Vec<Slot>,
     free: Vec<u32>,
-    /// Each host class's prototype, by the Rust type its objects carry. Roots.
-    classes: Vec<(TypeId, Val)>,
+    /// Each class's prototype or wrapper template, rooted for the run.
+    classes: Vec<(TypeId, Val, bool)>,
 }
 
 enum Slot {
@@ -61,7 +61,7 @@ impl Hosted {
     }
 
     pub(crate) fn roots(&self, work: &mut Vec<Val>) {
-        work.extend(self.classes.iter().map(|&(_, proto)| proto));
+        work.extend(self.classes.iter().map(|&(_, proto, _)| proto));
     }
 
     pub(crate) fn count(&self) -> usize {
@@ -138,16 +138,33 @@ impl Heap {
         })
     }
 
-    /// Records `proto` as the prototype of the objects that carry a `T`.
-    pub(crate) fn set_class(&mut self, id: TypeId, proto: Val) {
-        match self.hosted.classes.iter_mut().find(|(class, _)| *class == id) {
-            Some(entry) => entry.1 = proto,
-            None => self.hosted.classes.push((id, proto)),
+    pub(crate) fn set_class(&mut self, id: TypeId, object: Val, template: bool) {
+        let binding = (id, object, template);
+        match self.hosted.classes.iter_mut().find(|(class, ..)| *class == id) {
+            Some(entry) => *entry = binding,
+            None => self.hosted.classes.push(binding),
         }
     }
 
-    /// The prototype recorded for objects that carry a `T`.
-    pub(crate) fn class(&self, id: TypeId) -> Option<Val> {
-        self.hosted.classes.iter().find(|(class, _)| *class == id).map(|&(_, proto)| proto)
+    /// Generated wrappers contain only shared methods and accessor pairs. Copy
+    /// their shape and slots, including private brands, without running JS or
+    /// duplicating the constructor's Rust state. Each instance has its own slots.
+    pub(crate) fn new_class_instance(&mut self, id: TypeId) -> Result<Option<Val>, crate::RunError> {
+        let Some(&(_, object, template)) = self.hosted.classes.iter().find(|(class, ..)| *class == id) else {
+            return Ok(None);
+        };
+        if !template {
+            return self.new_object_proto(object).map(Some);
+        }
+        let V::Object(index) = object.unpack() else { unreachable!() };
+        let source = self.object(index)?;
+        let len = self.shapes.len(source.shape) as usize;
+        let value = self.new_object(len)?;
+        let V::Object(index) = value.unpack() else { unreachable!() };
+        let dest = &mut self.objects.items[index as usize];
+        dest.shape = source.shape;
+        let start = source.start as usize;
+        self.slots.data.copy_within(start..start + len, dest.start as usize);
+        Ok(Some(value))
     }
 }

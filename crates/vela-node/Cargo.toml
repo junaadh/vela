@@ -25,3 +25,8 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 rustls-pemfile = "2"
 webpki-roots = "0.26"
 x509-parser = "0.16"
+der-parser = "9"
+asn1-rs = "0.6"
+ring = "0.17"
+# HPACK for node:http2. Framing stays in this crate; the table codec is the spec one.
+hpack = "0.3"

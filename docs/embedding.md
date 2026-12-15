@@ -248,7 +248,18 @@ class Fancy extends Counter {}   // subclasses, instanceof and prototypes work a
 
 - Each object carries its Rust value, which JavaScript cannot see or reach. The value is
   dropped when the collector frees the object, or when the next run starts.
-- The `pub` functions of the `#[vela::methods]` block are the members:
+- **Migration**. Named fields and inherent methods with explicit visibility
+  (including `pub(crate)` and `pub(super)`) become public in JavaScript. Omitting
+  visibility generates a `#private` member. Review restricted members when upgrading.
+  Use `#[vela(skip)]` on Rust-only state and helpers to omit bindings and conversion
+  requirements. Use `#[vela(protected)]` for TypeScript subclass access. Protected
+  members are reachable from plain JavaScript.
+- Ordinary fields are enumerable own accessors backed by Rust. Reading clones the
+  value and requires `Clone + IntoJs`. Writing requires `FromJs`. For `#[ro]` Vela
+  omits the setter and declares the field `readonly`. Rust can still change it.
+  A cloned collection needs to be assigned back to update the Rust value.
+  Associated constants become static readonly properties.
+- The `#[vela::methods]` block describes construction and behavior.
   - `#[vela(constructor)]` makes the constructor (returning `Self` or `Result<Self, E>`);
   - a function with `&self` or `&mut self` is a method;
   - `#[vela(getter)]` and `#[vela(setter)]` make accessors (`get_` and `set_` prefixes
@@ -282,6 +293,86 @@ class Fancy extends Counter {}   // subclasses, instanceof and prototypes work a
   under its own name, `module.class_as::<Stack<f64>>("NumberStack")`. Functions that
   return a `Stack<f64>` are declared as returning `NumberStack`, whatever the order of
   registration.
+
+### Exposing Rust traits
+
+Use `#[vela::interface]` for a TypeScript interface and `#[vela::abstract_class]`
+for a shared class prototype. List the contracts on one inherent impl. Vela follows
+their supertraits, so listing the most derived trait is enough.
+
+```rust
+#[vela::interface]
+trait Named {
+    #[vela(getter)]
+    fn name(&self) -> String;
+}
+
+#[vela::abstract_class]
+trait Animal: Named {
+    fn speak(&self) -> String;
+    fn describe(&self) -> String {
+        format!("{} says {}", self.name(), self.speak())
+    }
+}
+
+#[vela::class]
+struct Dog {
+    label: String,
+    #[ro]
+    pub id: u32,
+}
+
+#[vela::methods(traits(Animal))]
+impl Dog {
+    #[vela(constructor)]
+    pub fn new(label: String, id: u32) -> Self { Self { label, id } }
+}
+
+#[vela::methods]
+impl Named for Dog {
+    fn name(&self) -> String { self.label.clone() }
+}
+
+#[vela::methods]
+impl Animal for Dog {
+    fn speak(&self) -> String { "Woof".into() }
+}
+
+rt.module("pets").class::<Dog>()?;
+```
+
+```ts
+import { Animal, Dog, type Named } from "pets";
+const dog = new Dog("Pip", 1);
+const named: Named = dog;
+dog instanceof Animal;  // true
+dog.describe();         // "Pip says Woof"
+```
+
+- The trait supplies visibility, JS names, docs and accessor attributes. An interface
+  has no runtime export. Its default methods get concrete wrappers on each class.
+  An abstract trait supplies required signatures and shared methods on its prototype.
+  Put `#[vela::methods]` on a trait impl that replaces a default so Vela emits the
+  override and keeps the original body callable through the base prototype.
+- You can implement multiple interfaces and extend one most-derived abstract class.
+  Put ordinary Rust constraints in a `where` clause. Vela reads supertraits as
+  exported contracts, ignoring common Rust bounds such as `Send`, `Sync` and `Clone`.
+  If there is no inherent impl, put the collector on the struct with
+  `#[vela::class(traits(Animal))]`.
+- Implement a concrete Rust class to supply storage. JS can extend the concrete
+  class. A JS-only subclass cannot initialize the Rust receiver of an abstract
+  base. Rust calls inside default bodies use Rust dispatch.
+- An associated type such as `type Item` in a contract becomes a type parameter.
+  Direct uses of `Self::Item`, `Option`, `Vec` and the success type of `Result`
+  are supported. Use concrete signatures for methods. Generic supertrait
+  forwarding and trait objects are unsupported.
+- `#[vela(optional)]` on a trailing `Option<T>` parameter allows omission.
+  `#[vela(rest)]` on a trailing `Vec<T>` collects positional arguments.
+  Rust `#[deprecated]` notes appear in TSDoc.
+
+The declaration snapshot and consumer in `crates/vela/tests/fixtures/host-macros`
+can be checked with
+`tsc --strict --noEmit --target es2022 crates/vela/tests/fixtures/host-macros/*.ts`.
 
 ## Keeping values: `Persistent`
 

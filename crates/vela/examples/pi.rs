@@ -94,6 +94,7 @@ struct Claim {
 /// The claims, in the order they were checked.
 #[vela::class]
 struct Ledger {
+    #[vela(skip)]
     claims: Vec<Claim>,
 }
 

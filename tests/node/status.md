@@ -6,115 +6,115 @@ Node 26.12.1's test/parallel and test/sequential, run by
 | | tests |
 |---|---|
 | total | 5179 |
-| pass | 1500 |
-| skip | 348 |
-| fail | 3331 |
+| pass | 1693 |
+| skip | 375 |
+| fail | 3111 |
 
 ## Commonest failures
 
 | tests | reason | e.g. |
 |---|---|---|
-| 323 | needs node flags: --expose-internals | test-assert-myers-diff.js |
-| 291 | timed out | test-abortsignal-cloneable.js |
-| 269 | error[Error]: HTTP/N transport is not implemented in Vela | test-diagnostics-channel-http2-client-stream-body-multiple-buffers-and-strings.js |
-| 228 | error[AssertionError]: Expected values to be strictly equal: | test-async-hooks-promise-enable-disable.js |
-| 142 | needs node flags: --experimental-quic --no-warnings | test-quic-address-validation.mjs |
-| 136 | error[AssertionError]: Expected values to be strictly deep-equal: | test-async-hooks-correctly-switch-promise-hook.js |
+| 300 | error[AssertionError]: Expected values to be strictly equal: | test-async-hooks-promise-enable-disable.js |
+| 223 | timed out | test-abortsignal-cloneable.js |
+| 159 | error[AssertionError]: Expected values to be strictly deep-equal: | test-async-hooks-correctly-switch-promise-hook.js |
+| 155 | error[TypeError]: cannot read properties of undefined (reading '') | test-async-hooks-promise.js |
+| 147 | needs node flags: --experimental-quic --no-warnings | test-quic-address-validation.mjs |
+| 131 | error[TypeError]: an object has no method '' | test-async-local-storage-run-scope.js |
+| 121 | needs node flags: --experimental-vfs | test-vfs-access-modes.js |
 | 118 | needs node flags: --experimental-quic --experimental-stream-iter --no-warnings | test-quic-callback-error-onstream-async.mjs |
-| 113 | error[TypeError]: an object has no method '' | test-async-local-storage-run-scope.js |
-| 109 | needs node flags: --experimental-vfs | test-vfs-access-modes.js |
-| 77 | exit code 1 | test-async-hooks-disable-during-promise.js |
-| 61 | error[TypeError]: undefined is not a function | test-blob-file-backed.js |
-| 60 | error[AssertionError]: Missing expected exception. | test-async-local-storage-bind.js |
-| 58 | error[TypeError]: cannot read properties of undefined (reading '') | test-async-hooks-promise.js |
-| 52 | needs node flags: --expose-gc | test-abort-controller-any-timeout.js |
+| 103 | exit code 1 | test-async-hooks-disable-during-promise.js |
+| 76 | error[AssertionError]: Missing expected exception. | test-async-local-storage-bind.js |
+| 64 | error[TypeError]: undefined is not a function | test-blob-file-backed.js |
+| 58 | error[Error]: Cannot find module '' | test-async-hooks-enabledhooksexits.js |
+| 58 | needs node flags: --expose-gc | test-abort-controller-any-timeout.js |
+| 57 | needs node flags: --no-warnings | test-accessor-properties.js |
+| 52 | needs node flags: --experimental-dtls --no-warnings | test-dtls-accessors.mjs |
 | 51 | needs node flags: --experimental-stream-iter | test-fs-promises-file-handle-pull.js |
-| 44 | needs node flags: --experimental-dtls --no-warnings | test-dtls-alpn-validation.mjs |
-| 43 | error[TypeError]: cannot read properties of undefined or null | test-child-process-ipc.js |
-| 38 | error[AssertionError]: Missing expected exception (TypeError). | test-child-process-fork-stdio-string-variant.js |
+| 46 | error[AssertionError]: Missing expected exception (TypeError). | test-child-process-fork-stdio-string-variant.js |
+| 45 | error[AssertionError]: The expression evaluated to a falsy value: | test-bad-unicode.js |
+| 45 | error[TypeError]: cannot read properties of undefined or null | test-child-process-ipc.js |
 | 37 | error: No such file or directory (os error N) | test-benchmark-compare.js |
-| 35 | error[AssertionError]: The expression evaluated to a falsy value: | test-bad-unicode.js |
-| 34 | error: a getter or setter cannot run here | test-fs-promises-file-handle-read-worker.js |
 | 34 | error[Error]: vela: node:repl is not ported yet (start) | test-repl-autolibs.js |
-| 23 | error[Error]: '' cannot be required: it is not a JavaScript module | test-repl-async-iife.js |
-| 23 | needs node flags: --expose-internals --no-warnings | test-accessor-properties.js |
+| 25 | error[Error]: listen EINVAL ../../../../../../../private/var/folders/nl/ptcjNynnNcNqjNx_qxzghpfvNkN/T/vela-node-suite-N/N-test_parallel_test | test-child-process-server-close.js |
+| 24 | error[Error]: '' cannot be required: it is not a JavaScript module | test-repl-async-iife.js |
+| 24 | error[Error]: Cannot find module: a built-in module Vela has not ported yet | test-diff.js |
+| 23 | AssertionError [ERR_ASSERTION]: Expected values to be strictly equal: | test-child-process-windows-hide.js |
 | 22 | needs node flags: --experimental-bench --no-warnings | test-bench-auto-run.js |
 | 22 | needs node flags: --experimental-vm-modules | test-util-inspect-namespace.js |
-| 21 | AssertionError [ERR_ASSERTION]: Expected values to be strictly equal: | test-cli-options-as-flags.js |
-| 21 | error[Error]: Cannot find module: a built-in module Vela has not ported yet | test-diff.js |
-| 20 | needs node flags: --no-warnings | test-blob-createobjecturl.js |
-| 18 | error[ReferenceError]: SharedArrayBuffer is not defined | test-async-hooks-worker-asyncfn-terminate-4.js |
-| 17 | error[TypeError]: a class has no method '' | test-crypto-dep0204.js |
+| 20 | error[ReferenceError]: SharedArrayBuffer is not defined | test-async-hooks-worker-asyncfn-terminate-4.js |
+| 17 | needs node flags: --permission --allow-fs-read=* | test-permission-child-process-cli.js |
 | 16 | error[Error]: - stderr did not match expectation, checker throws: | test-compile-cache-api-env.js |
-| 16 | error[Error]: Cannot find module '' | test-benchmark-cli.js |
-| 16 | needs node flags: --permission --allow-fs-read=* | test-permission-child-process-cli.js |
-| 14 | error[TypeError]: The "" or "" or "" argument must be specified | test-socket-writes-before-passed-to-tls-socket.js |
-| 14 | needs node flags: --no-warnings --expose-internals | test-blob.js |
+| 14 | error[AssertionError]: function should not have been called at host:node:events.ts:N | test-dgram-ipv6only.js |
+| 14 | error[TypeError]: a class has no method '' | test-module-globalpaths-nodepath.js |
 | 13 | TypeError: cannot read properties of undefined (reading '') | test-zlib-zip-coverage.js |
-| 13 | error[AssertionError]: function should not have been called at host:node:events.ts:N | test-dgram-ipv6only.js |
-| 12 | needs node flags: --experimental-vfs --expose-internals | test-vfs-invalid-package-json.js |
-| 12 | needs node flags: --expose-internals --no-warnings --allow-natives-syntax | test-buffer-isutf8-isascii-fast.js |
-| 10 | AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal: | test-assert-first-line.js |
+| 12 | needs node flags: --no-warnings --allow-natives-syntax | test-buffer-isutf8-isascii-fast.js |
+| 11 | AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal: | test-assert-first-line.js |
+| 11 | error[Error]: underlying socket is not connected | test-double-tls-client.js |
+| 10 | error[AssertionError]: Missing expected exception (Error). | test-child-process-fork-stdio.js |
 | 10 | error[AssertionError]: Test should have aborted but instead exited with exit code N and signal null | test-domain-no-error-handler-abort-on-uncaught-0.js |
+| 10 | error[TypeError]: cannot read properties of null (reading '') | test-child-process-cwd.js |
 | 10 | needs node flags: --permission --allow-fs-read=* --allow-child-process | test-permission-drop-diagnostics-channel.js |
-| 9 | error[TypeError]: cannot read properties of null (reading '') | test-child-process-cwd.js |
-| 8 | needs node flags: --experimental-dtls --no-warnings --expose-internals | test-dtls-accessors.mjs |
-| 8 | needs node flags: --inspect=0 --experimental-network-inspection | test-inspector-network-arbitrary-data.js |
+| 9 | error[AssertionError]: Missing expected exception (RangeError). | test-async-hooks-asyncresource-constructor.js |
+| 9 | error[Error]: No such binding: httpN | test-http2-binding.js |
+| 9 | needs node flags: --inspect=0 --experimental-network-inspection | test-inspector-network-arbitrary-data.js |
 | 8 | needs node flags: --pending-deprecation | test-crypto-gcm-explicit-short-tag.js |
 | 7 | Error: vela: node:repl is not ported yet (start) | test-repl-completion-on-getters-disabled.js |
-| 7 | error[AssertionError]: Missing expected exception (Error). | test-child-process-fork-stdio.js |
-| 7 | error[AssertionError]: Missing expected exception (RangeError). | test-async-hooks-asyncresource-constructor.js |
+| 7 | error[Error]: ENOENT: no such file or directory, open '' | test-cli-node-cli-manpage-env-vars.mjs |
+| 7 | error[Error]: No such binding: crypto | test-crypto-fips.js |
+| 7 | error[Error]: write EPIPE | test-http-client-spurious-aborted.js |
+| 7 | error[TypeError]: Class extends value undefined is not a constructor or null | test-common-wpt-allowed-rejections.js |
 | 7 | needs node flags: --experimental-web-worker | test-webworker-blob-module-url.js |
 | 6 | error: heap limit exceeded | test-crypto-certificate.js |
-| 6 | error[Error]: EADDRINUSE: address already in use, bind | test-child-process-dgram-reuseport.js |
-| 6 | error[Error]: ENOENT: no such file or directory, open '' | test-cli-node-cli-manpage-env-vars.mjs |
-| 6 | error[TypeError]: cannot set properties of undefined (setting '') | test-child-process-pipe-dataflow.js |
+| 6 | error[Error]: No such binding: fs | test-fs-promises-readfile-buffer-option.js |
 | 6 | needs node flags: --experimental-shadow-realm | test-shadow-realm-allowed-builtin-modules.js |
 | 5 | AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value: | test-runner-coverage.js |
 | 5 | error: the module '' has no export named '' | test-find-package-json.js |
-| 5 | error[AssertionError]: Expected "" to be reference-equal to "": | test-dns-promises-exists.js |
-| 5 | error[AssertionError]: Expected "" to be strictly unequal to: N | test-async-hooks-enable-before-promise-resolve.js |
+| 5 | error[AssertionError]: The input did not match the regular expression /The "" argument must be of type function/. Input: | test-promise-hook-create-hook.js |
+| 5 | error[Error]: EADDRINUSE: address already in use, bind | test-child-process-dgram-reuseport.js |
+| 5 | error[Error]: foobar | test-domain-ee-implicit.js |
+| 5 | error[Error]: kaboom | test-http-outgoing-message-capture-rejection.js |
+| 5 | error[TypeError]: cannot set properties of undefined (setting '') | test-child-process-pipe-dataflow.js |
 
 ## By module
 
 | module | pass | of |
 |---|---|---|
-| http | 163 | 429 |
-| fs | 303 | 389 |
-| http2 | 0 | 290 |
+| http | 164 | 429 |
+| fs | 309 | 389 |
+| http2 | 71 | 290 |
 | quic | 0 | 268 |
-| tls | 4 | 240 |
-| stream | 158 | 232 |
-| net | 75 | 174 |
-| crypto | 15 | 169 |
-| worker | 34 | 152 |
+| tls | 54 | 240 |
+| stream | 160 | 232 |
+| net | 84 | 174 |
+| crypto | 17 | 169 |
+| worker | 35 | 152 |
 | vfs | 0 | 123 |
-| child | 50 | 121 |
-| repl | 4 | 109 |
+| child | 54 | 121 |
+| repl | 5 | 109 |
 | process | 34 | 104 |
 | vm | 22 | 104 |
-| zlib | 30 | 90 |
-| cluster | 33 | 88 |
-| runner | 22 | 85 |
-| webcrypto | 3 | 85 |
+| zlib | 32 | 90 |
+| cluster | 32 | 88 |
+| runner | 24 | 85 |
+| webcrypto | 1 | 85 |
 | debugger | 0 | 83 |
-| dgram | 42 | 83 |
+| dgram | 47 | 83 |
 | permission | 2 | 80 |
 | inspector | 1 | 79 |
 | buffer | 48 | 75 |
 | diagnostics | 37 | 72 |
 | whatwg | 37 | 72 |
-| https | 14 | 70 |
+| https | 27 | 70 |
 | timers | 43 | 61 |
 | async | 17 | 56 |
 | dtls | 0 | 53 |
 | domain | 13 | 50 |
 | module | 8 | 38 |
-| util | 11 | 37 |
+| util | 14 | 37 |
 | perf | 7 | 34 |
-| dns | 2 | 32 |
+| dns | 5 | 32 |
 | eslint | 0 | 31 |
-| internal | 1 | 30 |
+| internal | 11 | 30 |
 | snapshot | 0 | 29 |
 | stream2 | 27 | 29 |
 | bench | 0 | 28 |
@@ -124,27 +124,27 @@ Node 26.12.1's test/parallel and test/sequential, run by
 | cli | 2 | 23 |
 | compile | 0 | 23 |
 | sqlite | 0 | 23 |
-| console | 20 | 22 |
-| readline | 11 | 22 |
+| console | 21 | 22 |
+| readline | 12 | 22 |
 | promise | 2 | 20 |
 | trace | 0 | 18 |
 | fastutf8stream | 0 | 17 |
 | path | 16 | 17 |
 | performance | 6 | 15 |
-| url | 13 | 15 |
-| assert | 6 | 14 |
+| url | 14 | 15 |
+| assert | 7 | 14 |
 | webstreams | 2 | 14 |
 | common | 3 | 13 |
 | heap | 0 | 12 |
 | watch | 0 | 12 |
 | cpu | 0 | 11 |
-| pipe | 5 | 11 |
+| pipe | 3 | 11 |
 | stdin | 6 | 11 |
 | next | 9 | 10 |
 | shadow | 0 | 10 |
-| errors | 0 | 9 |
-| events | 4 | 9 |
-| global | 4 | 9 |
+| errors | 1 | 9 |
+| events | 5 | 9 |
+| global | 5 | 9 |
 | file | 7 | 8 |
 | os | 5 | 8 |
 | stdout | 5 | 7 |
@@ -152,7 +152,7 @@ Node 26.12.1's test/parallel and test/sequential, run by
 | error | 0 | 6 |
 | gc | 0 | 6 |
 | node | 0 | 6 |
-| eventtarget | 2 | 5 |
+| eventtarget | 3 | 5 |
 | heapdump | 0 | 5 |
 | icu | 0 | 5 |
 | listen | 0 | 5 |
@@ -187,7 +187,7 @@ Node 26.12.1's test/parallel and test/sequential, run by
 | primordials | 0 | 3 |
 | set | 0 | 3 |
 | startup | 0 | 3 |
-| tcp | 0 | 3 |
+| tcp | 3 | 3 |
 | tty | 2 | 3 |
 | urlpattern | 0 | 3 |
 | warn | 0 | 3 |
@@ -268,7 +268,7 @@ Node 26.12.1's test/parallel and test/sequential, run by
 | fileurltopathbuffer | 0 | 1 |
 | finalization | 0 | 1 |
 | find | 0 | 1 |
-| fixed | 0 | 1 |
+| fixed | 1 | 1 |
 | freelist | 0 | 1 |
 | freeze | 0 | 1 |
 | get | 0 | 1 |
@@ -318,7 +318,7 @@ Node 26.12.1's test/parallel and test/sequential, run by
 | tz | 0 | 1 |
 | unicode | 0 | 1 |
 | utf8 | 1 | 1 |
-| validators | 0 | 1 |
+| validators | 1 | 1 |
 | wasm | 0 | 1 |
 | weakref | 0 | 1 |
 | webapi | 0 | 1 |

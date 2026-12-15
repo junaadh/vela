@@ -11,10 +11,13 @@ mod buffer;
 mod child_process;
 mod crypto;
 mod crypto_cipher;
+mod crypto_x509;
 mod dgram;
 mod dns;
 mod fs;
+mod http2;
 mod net;
+mod pkcs12;
 mod tls;
 mod url;
 mod wasm;
@@ -257,6 +260,13 @@ pub fn install(registry: &mut Registry) {
             })
         })
         .and_then(|module| {
+            // Pending host calls on an `unref`'d handle. Negative when one starts,
+            // positive when it settles. They no longer keep the event loop alive.
+            module.function("adjustKeepAlive", |cx: &mut Cx, delta: f64| {
+                cx.adjust_unref_host(delta as i32);
+            })
+        })
+        .and_then(|module| {
             // libuv's uv_os_umask: sets the mask, giving the one before (read when
             // `mask` is undefined, by setting it back).
             module.function("umask", |_: &mut Cx, mask: Option<f64>| -> f64 {
@@ -432,9 +442,16 @@ pub fn install(registry: &mut Registry) {
     registry
         .module("vela:node/errors")
         .function("sourceLine", |_: &mut Cx, path: String, line: f64| -> Option<String> {
+            let line_no = line as usize;
+            if let Some(text) = vela_vm::eval_source_line(&path, line_no) {
+                return Some(text);
+            }
             let path = path.strip_prefix("file://").unwrap_or(&path);
+            if let Some(text) = vela_vm::eval_source_line(path, line_no) {
+                return Some(text);
+            }
             let text = std::fs::read_to_string(path).ok()?;
-            text.lines().nth((line as usize).checked_sub(1)?).map(str::to_string)
+            text.lines().nth(line_no.checked_sub(1)?).map(str::to_string)
         })
         .expect("vela:node/errors registers once");
     install_os(registry);
@@ -444,6 +461,7 @@ pub fn install(registry: &mut Registry) {
     dgram::install(registry);
     dns::install(registry);
     fs::install(registry);
+    http2::install(registry);
     net::install(registry);
     tls::install(registry);
     url::install(registry);

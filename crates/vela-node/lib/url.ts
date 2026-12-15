@@ -23,8 +23,7 @@
 // The code is Node's; Vela's changes are types, ES module imports and exports in place of
 // `require` and `module.exports`, and host functions (`vela:node/url`) where Node calls
 // into C++: `format` of a WHATWG URL, and `encoding_binding`'s `toASCII` (ada's IDNA).
-// `url.parse()`'s deprecation warning is emitted once, as Node's is outside node_modules:
-// Vela cannot yet tell where the caller is.
+// `url.parse()`'s deprecation warning is emitted once, outside `node_modules`.
 
 import { codes } from 'node:internal/errors';
 import {
@@ -177,10 +176,10 @@ const hostnameMaxLen = 255;
 
 let urlParseWarned = false;
 
+/** Node's `internalBinding('util').isInsideNodeModules`: the caller is under `node_modules`. */
 function urlParse(url: string | Url, parseQueryString?: boolean, slashesDenoteHost?: boolean): Url {
-  // Vela: Node skips the warning for a caller inside node_modules
-  // (`isInsideNodeModules(4)`); Vela cannot tell yet, so it is always emitted once.
-  if (!urlParseWarned) {
+  // Node's `internalBinding('util').isInsideNodeModules(4)`.
+  if (!urlParseWarned && !internalBinding('util').isInsideNodeModules(4)) {
     urlParseWarned = true;
     process.emitWarning(
       '`url.parse()` behavior is not standardized and prone to ' +

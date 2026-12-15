@@ -27,6 +27,8 @@ use swc_ecma_visit::{Visit, VisitMut, VisitMutWith, VisitWith};
 pub(crate) struct Desugared {
     pub lengths: std::collections::HashMap<swc_common::BytePos, u32>,
     pub iterates: bool,
+    /// A function reads `arguments`, so the module needs the prelude's `argumentsObject`.
+    pub arguments: bool,
 }
 
 /// Rewrites every destructuring pattern in `body`, and with `iteration`, makes spread
@@ -42,6 +44,7 @@ pub(crate) fn patterns(
         lengths: std::collections::HashMap::new(),
         iteration,
         iterates: false,
+        arguments: false,
     };
     body.visit_mut_with(&mut desugar);
     if let Some(error) = desugar.error {
@@ -63,6 +66,7 @@ pub(crate) fn patterns(
     Ok(Desugared {
         lengths: desugar.lengths,
         iterates: desugar.iterates,
+        arguments: desugar.arguments,
     })
 }
 
@@ -85,6 +89,8 @@ struct Desugar {
     iteration: bool,
     /// Something now calls `%iterable`, the prelude's `iterableOf`.
     iterates: bool,
+    /// Something now calls `%arguments_object`, the prelude's `argumentsObject`.
+    arguments: bool,
 }
 
 /// Where one step of a pattern stores its value.
@@ -113,11 +119,10 @@ impl Desugar {
         }
         match &*src {
             ast::Expr::Array(_) => return src,
-            ast::Expr::Ident(name)
-                if name.sym.starts_with("%params") || name.sym == "arguments" =>
-            {
-                return src;
-            }
+            // `%params*` is the rest array this function was rewritten to take. `arguments`
+            // is not that array: it is an ordinary object whose `Symbol.iterator` is
+            // `Array.prototype.values`. Spread and array patterns have to walk it.
+            ast::Expr::Ident(name) if name.sym.starts_with("%params") => return src,
             _ => {}
         }
         self.iterates = true;
@@ -510,15 +515,21 @@ impl VisitMut for Desugar {
         // parameter and binds its own from it, in order: `function f([a], b = a)` becomes
         // `function f(...%params) { let [[a], b = a] = %params; ... }`, so each default
         // sees the parameters before it and finds the ones after it uninitialized.
+        // `arguments` is that list as an object, made before the bindings so a default
+        // can read it.
+        let uses_args = function.body.as_ref().is_some_and(uses_arguments);
+        let mut arguments_from: Option<String> = None;
         if let Some(body) = &mut function.body {
-            let name = if uses_arguments(body) {
-                Some("arguments".to_string())
-            } else if has_patterns(function.params.iter().map(|param| &param.pat)) {
+            let name = if uses_args || has_patterns(function.params.iter().map(|param| &param.pat)) {
                 Some(self.fresh("params"))
             } else {
                 None
             };
             if let Some(name) = name {
+                if uses_args {
+                    arguments_from = Some(name.clone());
+                    self.arguments = true;
+                }
                 self.lengths.insert(
                     function.span.lo,
                     param_length(function.params.iter().map(|param| &param.pat)),
@@ -538,6 +549,9 @@ impl VisitMut for Desugar {
         let prologue = self.parameters(function.params.iter_mut().map(|param| &mut param.pat));
         if let Some(body) = &mut function.body {
             body.stmts.splice(0..0, prologue);
+            if let Some(name) = arguments_from {
+                body.stmts.insert(0, arguments_object(&name));
+            }
         }
         self.temps.push(Vec::new());
         function.visit_mut_children_with(self);
@@ -557,10 +571,16 @@ impl VisitMut for Desugar {
                 ast::ParamOrTsParamProp::TsParamProp(_) => None,
             })
             .collect();
+        let mut arguments_from: Option<String> = None;
         if let (Some(params), Some(body)) = (plain, &mut constructor.body)
             && (uses_arguments(body) || has_patterns(params.iter()))
         {
-            let name = if uses_arguments(body) { "arguments".to_string() } else { self.fresh("params") };
+            let uses_args = uses_arguments(body);
+            let name = self.fresh("params");
+            if uses_args {
+                arguments_from = Some(name.clone());
+                self.arguments = true;
+            }
             self.lengths.insert(constructor.span.lo, param_length(params.iter()));
             let span = params.first().map_or(DUMMY_SP, |param| param.span());
             let (rest, prologue) = bind_from_rest(params, &name, span);
@@ -581,6 +601,9 @@ impl VisitMut for Desugar {
             // After nothing: a derived constructor's `super()` may come later, but these
             // declarations do not touch `this`.
             body.stmts.splice(0..0, prologue);
+            if let Some(name) = arguments_from {
+                body.stmts.insert(0, arguments_object(&name));
+            }
         }
         self.temps.push(Vec::new());
         constructor.visit_mut_children_with(self);
@@ -789,7 +812,9 @@ fn stepwise(array: &ast::ArrayPat, src: &ast::Expr) -> bool {
     let defaults = array.elems.iter().any(|element| matches!(element, Some(ast::Pat::Assign(_))));
     let known_array = match src {
         ast::Expr::Array(_) => true,
-        ast::Expr::Ident(name) => name.sym.starts_with("%params") || name.sym == "arguments",
+        // Same as `iterable_taking`: only the rewritten rest array is known. `arguments`
+        // is an object, so a defaulted pattern has to step its iterator.
+        ast::Expr::Ident(name) => name.sym.starts_with("%params"),
         _ => false,
     };
     defaults && !known_array
@@ -836,6 +861,14 @@ fn has_patterns<'p>(mut params: impl Iterator<Item = &'p ast::Pat>) -> bool {
 }
 
 /// `...name` and `let [params...] = name;`: a parameter list bound from one rest array.
+/// `let arguments = %arguments_object(name)`, ahead of the parameter bindings.
+fn arguments_object(name: &str) -> ast::Stmt {
+    declaration(
+        ast::VarDeclKind::Let,
+        vec![declarator(binding("arguments"), Some(call("%arguments_object", [ident(name)])), DUMMY_SP)],
+    )
+}
+
 fn bind_from_rest(params: Vec<ast::Pat>, name: &str, span: Span) -> (ast::Pat, ast::Stmt) {
     let rest = ast::Pat::Rest(ast::RestPat {
         span,

@@ -1,5 +1,6 @@
 // Ported from Node.js v26.12.1, lib/https.js (MIT: see crates/vela-node/LICENSE).
 
+import { Buffer } from 'node:buffer';
 import http, {
   HttpAgentClass,
   ClientRequest,
@@ -9,7 +10,7 @@ import http, {
   type RequestOptions,
   type ServerResponse,
 } from 'node:http';
-import tls, { TlsServerClass, type TLSSocket, type TLSSocketOptions } from 'node:tls';
+import tls, { TlsServerClass, type TLSSocketClass as TLSSocket, type TLSSocketOptions } from 'node:tls';
 import { URL } from 'node:url';
 import { validateFunction, validateNumber, validateObject } from 'node:internal/validators';
 
@@ -22,7 +23,18 @@ const {
 function stringifyKey(val: unknown): string {
   if (val == null) return '';
   if (typeof val === 'string') return val;
+  if (ArrayBuffer.isView(val)) {
+    return Buffer.from(val.buffer, val.byteOffset, val.byteLength).toString('base64');
+  }
   if (Array.isArray(val)) return val.map(stringifyKey).join(',');
+  if (typeof val === 'object') {
+    const obj = val as Record<string, unknown>;
+    const parts: string[] = [];
+    if (obj.buf !== undefined) parts.push(`buf:${stringifyKey(obj.buf)}`);
+    if (obj.pem !== undefined) parts.push(`pem:${stringifyKey(obj.pem)}`);
+    if (obj.passphrase !== undefined) parts.push(`pass:${String(obj.passphrase)}`);
+    if (parts.length > 0) return `{${parts.join(';')}}`;
+  }
   return String(val);
 }
 
@@ -84,9 +96,15 @@ class Agent extends HttpAgentClass {
   }
 
   _createRawSocket(options: Record<string, unknown>): TLSSocket {
-    const opts = ObjectAssign({}, this.options, options) as TLSSocketOptions;
-    if (opts.port === undefined && !opts.path && !opts.socketPath) opts.port = 443;
-    return tls.connect(opts);
+    const opts = ObjectAssign({}, this.options, options) as Record<string, unknown>;
+    // HTTP options.path is the request URL path (e.g. '/'), NOT a Unix socket path.
+    delete opts.path;
+    if (opts.socketPath) {
+      opts.path = opts.socketPath;
+    } else if (opts.port === undefined) {
+      opts.port = 443;
+    }
+    return tls.connect(opts as TLSSocketOptions);
   }
 }
 
@@ -241,8 +259,12 @@ function normalizeHttpsArgs(
   if (opts.agent === undefined && opts.createConnection === undefined) {
     opts.agent = globalAgent;
   } else if (opts.agent === false && opts.createConnection === undefined) {
-    opts.createConnection = (connectOpts: Record<string, unknown>) =>
-      tls.connect(ObjectAssign({}, opts, connectOpts) as TLSSocketOptions);
+    opts.createConnection = (connectOpts: Record<string, unknown>) => {
+      const tlsOpts = ObjectAssign({}, opts, connectOpts) as Record<string, unknown>;
+      delete tlsOpts.path;
+      if (tlsOpts.socketPath) tlsOpts.path = tlsOpts.socketPath;
+      return tls.connect(tlsOpts as TLSSocketOptions);
+    };
   }
   return [opts, callback];
 }
@@ -253,7 +275,7 @@ export function request(
   cb?: (res: IncomingMessage) => void,
 ): ClientRequest {
   const [opts, callback] = normalizeHttpsArgs(input, options, cb);
-  return http.request(opts, callback as never);
+  return http.request(opts, callback);
 }
 
 export function get(

@@ -52,6 +52,27 @@ const stackSetter = function (this: unknown, value: unknown): void {
     __vela_native("privateAdd", this, stackValue, value, false);
   }
 };
+// `__vela_stack()` with the call to `constructorOpt` and every frame inside it removed.
+// The frames are text (`\n    at name (file:line:column)`); the name is what identifies
+// the function, which is what the assert tests check for.
+function trimStack(constructorOpt: unknown): string {
+  const frames = __vela_stack();
+  if (typeof constructorOpt !== "function" || constructorOpt.name === "") {
+    return frames;
+  }
+  const marker = "\n    at " + constructorOpt.name;
+  const at = frames.indexOf(marker);
+  if (at < 0) {
+    return frames;
+  }
+  const rest = frames.slice(at + marker.length);
+  if (!rest.startsWith(" ") && !rest.startsWith("(")) {
+    return frames;
+  }
+  const next = rest.indexOf("\n");
+  return next < 0 ? "" : rest.slice(next);
+}
+
 __vela_native("defineProperty", stackGetter, "name", "", 4);
 __vela_native("defineProperty", stackSetter, "name", "", 4);
 __vela_native("setIntrinsic", 28, stackGetter);
@@ -82,19 +103,19 @@ class Error {
     return describe(this);
   }
   // V8's `Error.captureStackTrace(target)`: a `stack` on `target` as an error made here
-  // would have. Frames above `constructorOpt` are not left out yet.
+  // would have. Frames from `constructorOpt` inward are dropped, as V8 drops them.
   static captureStackTrace(target: unknown, constructorOpt?: unknown): void {
     if ((typeof target !== "object" && typeof target !== "function") || target === null) {
       throw new TypeError("invalid_argument");
     }
-    void constructorOpt;
     __vela_native("defineAccessor", target, "stack", stackGetter, stackSetter, 3, 4);
+    const frames = trimStack(constructorOpt);
     if (__vela_native("privateHas", target, stackFrames)) {
       __vela_native("privateSet", target, stackValue, undefined);
-      __vela_native("privateSet", target, stackFrames, __vela_stack());
+      __vela_native("privateSet", target, stackFrames, frames);
     } else {
       __vela_native("privateAdd", target, stackValue, undefined, false);
-      __vela_native("privateAdd", target, stackFrames, __vela_stack(), false);
+      __vela_native("privateAdd", target, stackFrames, frames, false);
     }
   }
   // ES2026 `Error.isError(arg)`: true iff `arg` has the `[[ErrorData]]` brand.

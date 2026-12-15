@@ -696,7 +696,8 @@ function deprecate<F extends (...args: never[]) => unknown>(
   code?: string,
   { modifyPrototype }: DeprecateOptions = kEmptyObject,
 ): (...args: Parameters<F>) => ReturnType<F> {
-  return internalDeprecate(fn, msg, code, undefined, modifyPrototype);
+  // An omitted option is `undefined`, which would not take `deprecate`'s default `true`.
+  return internalDeprecate(fn, msg, code, undefined, modifyPrototype !== false);
 }
 
 function markPromiseAsHandled(promise: unknown): void {

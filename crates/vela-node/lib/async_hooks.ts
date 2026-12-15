@@ -86,6 +86,20 @@ function emitDestroy(asyncId: number): void {
 
 let alsActive = false;
 
+/** A domain, as `domain.ts` puts it on `process.domain`. */
+interface DomainLike {
+  enter(): void;
+  exit(): void;
+  _errorHandler(err: unknown): boolean;
+}
+
+function activeProcessDomain(): DomainLike | null {
+  const domain: unknown = Reflect.get(process, 'domain');
+  if (domain === null || domain === undefined || typeof domain !== 'object') return null;
+  if (!('enter' in domain) || !('exit' in domain) || !('_errorHandler' in domain)) return null;
+  return domain as DomainLike;
+}
+
 function syncTimerAsyncHooks(): void {
   const loop = internalBinding('vela_loop');
   if (activeHooks.size > 0 || alsActive) {
@@ -93,13 +107,15 @@ function syncTimerAsyncHooks(): void {
       () => {
         const id = executionAsyncId();
         const ctx = getAsyncContext();
-        if (id === 1 && ctx === undefined) return undefined;
-        return [id, ctx];
+        const domain = activeProcessDomain();
+        if (id === 1 && ctx === undefined && domain === null) return undefined;
+        return [id, ctx, domain];
       },
       (captured: unknown, fn: () => void) => {
-        const [id, ctx] = captured as [number, unknown];
+        const [id, ctx, domain] = captured as [number, unknown, DomainLike | null];
         const prevCtx = setAsyncContext(ctx);
         const hasHooks = activeHooks.size > 0 && id !== 1;
+        if (domain !== null) domain.enter();
         if (hasHooks) {
           ArrayPrototypePush(asyncIdStack, id);
           ArrayPrototypePush(triggerIdStack, id);
@@ -107,6 +123,13 @@ function syncTimerAsyncHooks(): void {
         }
         try {
           fn();
+          if (domain !== null) domain.exit();
+        } catch (err) {
+          if (domain !== null) {
+            if (!domain._errorHandler(err)) throw err;
+          } else {
+            throw err;
+          }
         } finally {
           setAsyncContext(prevCtx);
           if (hasHooks) {

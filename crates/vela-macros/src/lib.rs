@@ -372,31 +372,57 @@ fn future_body(lowered: &Lowered, this: Option<&Type>, call: Tokens) -> Tokens {
     }
 }
 
+mod classes;
+
 /// A struct whose values JavaScript holds as objects of a class: see the crate's
 /// documentation. A generic class's type parameters must be `'static`; register each
 /// instance under a name of its own (`module.class_as::<Stack<f64>>("NumberStack")`).
 #[proc_macro_attribute]
 pub fn class(args: TokenStream, item: TokenStream) -> TokenStream {
     let mut options = Options::default();
-    let parser = syn::meta::parser(|meta| options.parse(meta));
+    let mut traits = Vec::<syn::Path>::new();
+    let parser = syn::meta::parser(|meta| {
+        if meta.path.is_ident("traits") {
+            return meta.parse_nested_meta(|t| {
+                traits.push(t.path);
+                Ok(())
+            });
+        }
+        options.parse(meta)
+    });
     parse_macro_input!(args with parser);
-    let input = parse_macro_input!(item as DeriveInput);
-    let generics = match static_generics(&input.generics, "a class") {
+    let mut input = parse_macro_input!(item as DeriveInput);
+    let mut generics = match static_generics(&input.generics, "a class") {
         Ok(generics) => generics,
         Err(error) => {
             let error = error.into_compile_error();
             return quote!(#input #error).into();
         }
     };
+    let fields = match classes::fields(&mut input, &mut generics) {
+        Ok(fields) => fields,
+        Err(error) => return error.into_compile_error().into(),
+    };
     let ident = &input.ident;
     let name = options.rename.unwrap_or_else(|| ident.to_string());
-    let doc = tsdoc_text(&input.attrs);
+    let doc = classes::docs(&input.attrs);
     let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
+    let collector = (!traits.is_empty()).then(|| quote! {
+        impl #impl_generics ::vela::Methods for #ident #ty_generics #where_clause {
+            fn members() -> ::std::vec::Vec<::vela::Member> { ::std::vec![] }
+            fn contracts() -> ::std::vec::Vec<::vela::__class::Contract> {
+                ::std::vec![#(<Self as #traits>::__vela_contract()),*]
+            }
+        }
+    });
     quote! {
         #input
+        #collector
+        #[allow(deprecated)]
         impl #impl_generics ::vela::HostClass for #ident #ty_generics #where_clause {
             const NAME: &'static str = #name;
             const DOC: &'static str = #doc;
+            fn fields() -> ::std::vec::Vec<::vela::Member> { ::std::vec![#(#fields),*] }
         }
         impl #impl_generics ::vela::IntoJs for #ident #ty_generics #where_clause {
             fn into_js(self, cx: &mut ::vela::Cx<'_>) -> ::core::result::Result<::vela::JsValue, ::vela::Throw> {
@@ -433,182 +459,22 @@ fn static_generics(generics: &syn::Generics, what: &str) -> syn::Result<syn::Gen
     Ok(generics)
 }
 
-/// The constructor, methods and accessors of a `#[vela::class]`: its `pub` functions.
-/// See the crate's documentation.
+/// Bind a Rust trait as a TypeScript interface.
 #[proc_macro_attribute]
-pub fn methods(_args: TokenStream, item: TokenStream) -> TokenStream {
-    let mut block = parse_macro_input!(item as syn::ItemImpl);
-    match members(&mut block) {
-        Ok((members, generics)) => {
-            let self_ty = &block.self_ty;
-            let (impl_generics, _, where_clause) = generics.split_for_impl();
-            quote! {
-                #block
-                impl #impl_generics ::vela::Methods for #self_ty #where_clause {
-                    fn members() -> ::std::vec::Vec<::vela::Member> {
-                        ::std::vec![#(#members),*]
-                    }
-                }
-            }
-            .into()
-        }
-        Err(error) => {
-            let error = error.into_compile_error();
-            quote!(#block #error).into()
-        }
-    }
+pub fn interface(args: TokenStream, item: TokenStream) -> TokenStream {
+    classes::contract(args, item, false)
 }
 
-/// What a member's attributes say.
-#[derive(Default)]
-struct MemberOptions {
-    constructor: bool,
-    getter: bool,
-    setter: bool,
-    skip: bool,
-    name: Option<String>,
+/// Bind a Rust trait as an abstract class with host-backed default methods.
+#[proc_macro_attribute]
+pub fn abstract_class(args: TokenStream, item: TokenStream) -> TokenStream {
+    classes::contract(args, item, true)
 }
 
-/// The `Member`s of `block`'s `pub` functions, its `#[vela(..)]` attributes removed.
-fn members(block: &mut syn::ItemImpl) -> syn::Result<(Vec<Tokens>, syn::Generics)> {
-    let generics = static_generics(&block.generics, "a class")?;
-    let mut members = Vec::new();
-    for item in &mut block.items {
-        let syn::ImplItem::Fn(function) = item else {
-            continue;
-        };
-        let mut options = MemberOptions::default();
-        for attr in function.attrs.iter().filter(|attr| attr.path().is_ident("vela")) {
-            attr.parse_nested_meta(|meta| {
-                if meta.path.is_ident("constructor") {
-                    options.constructor = true;
-                } else if meta.path.is_ident("getter") {
-                    options.getter = true;
-                } else if meta.path.is_ident("setter") {
-                    options.setter = true;
-                } else if meta.path.is_ident("skip") {
-                    options.skip = true;
-                } else if meta.path.is_ident("name") || meta.path.is_ident("rename") {
-                    let value: LitStr = meta.value()?.parse()?;
-                    options.name = Some(value.value());
-                } else {
-                    return Err(meta.error("expected constructor, getter, setter, name or skip"));
-                }
-                Ok(())
-            })?;
-        }
-        function.attrs.retain(|attr| !attr.path().is_ident("vela"));
-        if options.skip || !matches!(function.vis, syn::Visibility::Public(_)) {
-            continue;
-        }
-        members.push(member(function, &options)?);
-    }
-    Ok((members, generics))
-}
-
-/// The `Member` for `function`.
-fn member(function: &syn::ImplItemFn, options: &MemberOptions) -> syn::Result<Tokens> {
-    let sig = &function.sig;
-    let ident = &sig.ident;
-    let future = sig.asyncness.is_some();
-    let receiver = match sig.receiver() {
-        Some(receiver) if receiver.reference.is_none() => {
-            return Err(syn::Error::new_spanned(receiver, "a method takes &self or &mut self"));
-        }
-        Some(receiver) => Some(receiver.mutability.is_some()),
-        None => None,
-    };
-    let kind = match (options.constructor, options.getter, options.setter, receiver) {
-        (true, _, _, None) => quote!(Constructor),
-        (true, ..) => return Err(syn::Error::new_spanned(sig, "a constructor takes no self")),
-        (_, true, _, Some(_)) => quote!(Getter),
-        (_, _, true, Some(_)) => quote!(Setter),
-        (_, true, _, None) | (_, _, true, None) => {
-            return Err(syn::Error::new_spanned(sig, "a getter or setter takes &self or &mut self"));
-        }
-        (.., Some(_)) => quote!(Method),
-        (.., None) => quote!(Static),
-    };
-    if future {
-        if options.constructor || options.getter || options.setter {
-            return Err(syn::Error::new_spanned(sig, "a constructor, getter or setter cannot be async"));
-        }
-        if receiver == Some(true) {
-            return Err(syn::Error::new_spanned(
-                sig,
-                "an async method takes &self, cloned into its future (the class must be Clone): \
-                 keep state it changes behind an Rc<RefCell<..>> or a Cell",
-            ));
-        }
-    }
-    let rust_name = ident.to_string();
-    let base = if options.getter {
-        rust_name.strip_prefix("get_").unwrap_or(&rust_name)
-    } else if options.setter {
-        rust_name.strip_prefix("set_").unwrap_or(&rust_name)
-    } else {
-        &rust_name
-    };
-    let js_name = options.name.clone().unwrap_or_else(|| camel(base));
-    let doc = tsdoc_text(&function.attrs);
-
-    let lowered = lower(sig.inputs.iter(), future)?;
-    let mut names = Vec::new();
-    if receiver.is_some() || options.constructor {
-        names.push("this".to_string());
-    }
-    names.extend(lowered.names.iter().cloned());
-    let params = &lowered.params;
-    let result: Type = match &sig.output {
-        syn::ReturnType::Default => syn::parse_quote!(()),
-        syn::ReturnType::Type(_, ty) => (**ty).clone(),
-    };
-    let checks = match kind.to_string().as_str() {
-        "Getter" if !params.is_empty() => Some("a getter takes no arguments"),
-        "Setter" if params.len() != 1 => Some("a setter takes one argument"),
-        _ => None,
-    };
-    if let Some(message) = checks {
-        return Err(syn::Error::new_spanned(sig, message));
-    }
-    let args = &lowered.args;
-    let this = (receiver.is_some() || options.constructor).then(|| quote!(this: ::vela::JsValue,));
-    let export = if future {
-        let call = match receiver {
-            Some(_) => quote!(Self::#ident(&__this, #(#args),*)),
-            None => quote!(Self::#ident(#(#args),*)),
-        };
-        let self_ty: Type = syn::parse_quote!(Self);
-        let body = future_body(&lowered, receiver.map(|_| &self_ty), call);
-        quote!(::vela::Export::new_async(#js_name, |cx: &mut ::vela::Cx<'_>, #this #(#params),*| { #body }))
-    } else {
-        let call = match receiver {
-            Some(true) => quote!(Self::#ident(&mut *__held_this, #(#args),*)),
-            Some(false) => quote!(Self::#ident(&*__held_this, #(#args),*)),
-            None => quote!(Self::#ident(#(#args),*)),
-        };
-        let first: Vec<(Tokens, syn::Ident, Type)> = receiver
-            .map(|_| (quote!(this), format_ident!("__held_this"), syn::parse_quote!(Self)))
-            .into_iter()
-            .collect();
-        if options.constructor {
-            let body = sync_body(&lowered, &first, call, quote!(::vela::__class::construct::<Self, _>(cx, this, __result)));
-            quote!(::vela::Export::new(#js_name, |cx: &mut ::vela::Cx<'_>, #this #(#params),*| -> ::core::result::Result<(), ::vela::Throw> { #body }))
-        } else if let Some((resolver, ty)) = &lowered.resolver {
-            let body = sync_body(&lowered, &first, call, quote!(::core::result::Result::Ok(())));
-            quote!(::vela::Export::new_async(#js_name, |cx: &mut ::vela::Cx<'_>, #this #(#params,)* #resolver: #ty| -> ::core::result::Result<(), ::vela::Throw> { #body }))
-        } else {
-            let body = sync_body(&lowered, &first, call, quote!(::core::result::Result::Ok(__result)));
-            quote!(::vela::Export::new(#js_name, |cx: &mut ::vela::Cx<'_>, #this #(#params),*| -> ::core::result::Result<#result, ::vela::Throw> { #body }))
-        }
-    };
-    Ok(quote! {
-        ::vela::Member::new(
-            ::vela::MemberKind::#kind,
-            #js_name,
-            #export.params(&[#(#names),*]).doc(#doc),
-        )
-    })
+/// Collect inherent methods and optional trait contracts of a host class.
+#[proc_macro_attribute]
+pub fn methods(args: TokenStream, item: TokenStream) -> TokenStream {
+    classes::methods(args, item)
 }
 
 /// The last path segment of `ty`, through references.

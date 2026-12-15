@@ -99,6 +99,8 @@ natives! {
     OWN_SNAPSHOT = "ownSnapshot",
     MAKE_PROXY = "makeProxy",
     REVOKE_PROXY = "revokeProxy",
+    // `[target, handler]` of a proxy, or `[null, null]` once revoked; undefined otherwise.
+    PROXY_RECORD = "proxyRecord",
     SUPER_GET = "superGet",
     CLASS_PARENT = "classParent",
     CLASS_HERITAGE = "classHeritage",
@@ -108,9 +110,12 @@ natives! {
     FUNCTION_SOURCE = "functionSource",
     NEW_TARGET = "newTarget",
     ARM_NEW_TARGET = "armNewTarget",
+    ARM_CONSTRUCT = "armConstruct",
     NO_PROTOTYPE = "noPrototype",
     ORDINARY_HAS_INSTANCE = "ordinaryHasInstance",
     PROTOTYPE_OF = "prototypeOf",
+    CONSTRUCTOR_NAME = "constructorName",
+    NOTE_CONSTRUCTOR = "noteConstructor",
     SET_PROTOTYPE = "setPrototype",
     CREATE_OBJECT = "createObject",
     SET_INTRINSIC = "setIntrinsic",
@@ -185,6 +190,7 @@ natives! {
     // ArrayBuffer, typed arrays and DataView
     BUFFER_NEW = "bufferNew",
     BUFFER_LENGTH = "bufferLength",
+    BUFFER_DETACH = "bufferDetach",
     BUFFER_COPY = "bufferCopy",
     VIEW_NEW = "viewNew",
     VIEW_KIND = "viewKind",
@@ -450,7 +456,7 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
             heap.new_array(values.into_iter())
         }
 
-        id::IS_ARRAY => Ok(Val::bool(matches!(arg(0).unpack(), V::Array(_)))),
+        id::IS_ARRAY => Ok(Val::bool(heap.is_array(arg(0))?)),
         id::KEYS => {
             let keys = heap.own_keys(pool, arg(0))?;
             heap.new_array(keys.into_iter())
@@ -559,6 +565,11 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
             Ok(arg(0))
         }
         id::PROTOTYPE_OF => heap.prototype_of(pool, arg(0)),
+        id::CONSTRUCTOR_NAME => heap.constructor_name(pool, arg(0)),
+        id::NOTE_CONSTRUCTOR => {
+            heap.note_ctor(arg(0), arg(1));
+            Ok(Val::UNDEFINED)
+        }
         id::NEW_SYMBOL => heap.new_symbol(pool, arg(0)),
         id::HOLEY => Ok(Val::bool(heap.holey(arg(0)))),
         id::NEW_PRIVATE_SYMBOL => heap.new_private_symbol(pool, arg(0)),
@@ -592,6 +603,10 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
         }
         id::BUFFER_NEW => heap.buffer_new(arg(0), num(heap, 1)?).map(|()| arg(0)),
         id::BUFFER_LENGTH => Ok(Val::num(heap.buffer_len(arg(0)).map_or(-1.0, |len| len as f64))),
+        id::BUFFER_DETACH => {
+            heap.buffer_detach(arg(0));
+            Ok(Val::UNDEFINED)
+        }
         id::BUFFER_COPY => {
             let [from, to, count] = [num(heap, 1)?, num(heap, 3)?, num(heap, 4)?].map(|n| n as usize);
             heap.buffer_copy(arg(0), from, arg(2), to, count).map(|()| Val::UNDEFINED)
@@ -718,7 +733,15 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
         id::ARM_NEW_TARGET => {
             if arg(1) != Val::UNDEFINED {
                 heap.constructing = Some((arg(0), arg(1)));
+                heap.construct_call = true;
             }
+            Ok(Val::UNDEFINED)
+        }
+        // The default `constructor(...args) { super(...args); }` does not go through
+        // `super()`, which arms the next call. Without this, `new TypeError()` would
+        // make a plain `Error`.
+        id::ARM_CONSTRUCT => {
+            heap.construct_call = true;
             Ok(Val::UNDEFINED)
         }
         // `functionSource(f)`: `f`'s source text (`Function.prototype.toString`), `null`
@@ -761,6 +784,10 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
             heap.revoke_proxy(arg(0))?;
             Ok(Val::UNDEFINED)
         }
+        id::PROXY_RECORD => match heap.proxy_record(arg(0)) {
+            None => Ok(Val::UNDEFINED),
+            Some((target, handler)) => heap.new_array([target, handler].into_iter()),
+        },
         id::OWN_SNAPSHOT => {
             let target = arg(0);
             let mut keys = heap.own_names(pool, target, true)?;

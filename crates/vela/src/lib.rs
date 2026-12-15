@@ -18,9 +18,8 @@ pub mod diagnostic;
 #[cfg(feature = "cli")]
 pub mod session;
 
-/// `#[vela::object]`, `#[vela::function]`, `#[vela::class]` and `#[vela::methods]`: see the
-/// `vela_macros` crate.
-pub use vela_macros::{class, function, methods, object};
+/// Rust bindings and TypeScript declarations for values, functions, classes and traits.
+pub use vela_macros::{abstract_class, class, function, interface, methods, object};
 
 #[doc(hidden)]
 pub use vela_host::__class;
@@ -143,6 +142,7 @@ impl Rt {
                 move |cx: &mut Cx, code: String, filename: Option<String>| -> Result<JsValue, Throw> {
                     let fname = filename.unwrap_or_else(|| "<eval>.js".to_string());
                     let path = std::path::Path::new(&fname);
+                    vela_vm::note_eval_source(&vela_front::lint::repl::eval_source_name(path), &code);
                     let (module, prelude_globals) = vela_front::lint::repl::compile_eval(
                         path,
                         &code,

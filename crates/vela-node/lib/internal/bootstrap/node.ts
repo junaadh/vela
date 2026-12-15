@@ -827,8 +827,10 @@ ObjectDefineProperty(globalThis, '__velaDynamicRequire', {
       childRequire.extensions = {};
       const loadAsEsm = (): { value: unknown } => {
         const url = 'file://' + resolved;
-        const ns = hostEvalCode(`import * as ns from ${JSON.stringify(url)}; ns;`, '<require-esm>.mjs') as Record<string, unknown>;
-        const exp = ns && typeof ns === 'object' && 'module.exports' in ns ? ns['module.exports'] : ns;
+        // `<require-esm>.mjs` is the linker's name for this eval: it compiles the module
+        // and links the same facade a static `require` does (`module.exports`, or
+        // `__esModule` beside a default). The value is already what `require` returns.
+        const exp = hostEvalCode(`import * as ns from ${JSON.stringify(url)}; ns;`, '<require-esm>.mjs');
         mod.exports = exp;
         mod.loaded = true;
         return { value: exp };

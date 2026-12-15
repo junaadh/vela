@@ -72,9 +72,9 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
       isSetIterator: (value: unknown): boolean => hasSlot(value, kindSlot) && ((value as Properties)[kindSlot] as number) % 2 === 0,
       isArrayBuffer: (value: unknown): boolean => __vela_native("bufferLength", value) >= 0,
       isAnyArrayBuffer: (value: unknown): boolean => __vela_native("bufferLength", value) >= 0,
-      // Vela has no SharedArrayBuffer, Proxy or External yet.
+      // Vela has no SharedArrayBuffer or External yet.
       isSharedArrayBuffer: (_value: unknown): boolean => false,
-      isProxy: (_value: unknown): boolean => false,
+      isProxy: (value: unknown): boolean => __vela_native("proxyRecord", value) !== undefined,
       isExternal: (_value: unknown): boolean => false,
       // A generator object, sync or async: one the VM runs as a task.
       isGeneratorObject: (value: unknown): boolean =>
@@ -85,7 +85,10 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
         (typeof value === "object" || typeof value === "function") &&
         value !== null &&
         __vela_native("privateHas", value, errorData),
-      isArgumentsObject: (_value: unknown): boolean => false,
+      // The arguments object carries an own `Symbol.toStringTag` of `"Arguments"`
+      // (Vela has no separate arguments brand). That is what `util.inspect` keys on.
+      isArgumentsObject: (value: unknown): boolean =>
+        value !== null && typeof value === "object" && (value as Properties)[Symbol.toStringTag] === "Arguments",
       // A module namespace: null prototype, not extensible, tagged "Module".
       isModuleNamespaceObject: (value: unknown): boolean =>
         value !== null &&
@@ -174,6 +177,15 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
       markPromiseAsHandled: (promise: unknown): void => {
         __vela_native("promiseMarkHandled", promise);
       },
+      // Node's `getProxyDetails`: undefined unless `value` is a proxy. `full` is the
+      // `[target, handler]` pair (both null once revoked); otherwise only the target.
+      getProxyDetails: (value: unknown, full: boolean): [object | null, object | null] | object | null | undefined => {
+        const pair = __vela_native("proxyRecord", value);
+        if (pair === undefined) {
+          return undefined;
+        }
+        return full ? pair : pair[0];
+      },
       // The frames of the caller's stack, from its `Error` stack text: `frameCount` of
       // them, after the frame that called `util.getCallSites` and this one.
       // Node's IsInsideNodeModules: whether the innermost frame of the program's own code
@@ -229,70 +241,112 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
         }
         return sites;
       },
-      // Node's Dotenv::ParseContent: `KEY=value` lines; `export ` prefixes; `#` comments;
-      // single, double (with \n escapes) and backtick quotes; later lines win.
+      // Node's Dotenv::ParseContent (`src/node_dotenv.cc`): `KEY=value` lines, `export `
+      // prefixes, `#` comments with or without a leading space, quotes that span lines
+      // only when the closer exists, `\n` escapes inside double quotes. A null prototype,
+      // as `ToObject` builds one. Later lines win.
       parseEnv: (content: string): Record<string, string> => {
-        const result: Record<string, string> = {};
-        const text = content.split("\r\n").join("\n").split("\r").join("\n");
-        let at = 0;
-        while (at < text.length) {
-          let end = text.indexOf("\n", at);
-          if (end < 0) {
-            end = text.length;
+        const result: Record<string, string> = Object.create(null);
+        const trim = (input: string): string => {
+          let start = 0;
+          let end = input.length;
+          while (start < end) {
+            const unit = input[start];
+            if (unit !== " " && unit !== "\t" && unit !== "\n") {
+              break;
+            }
+            start += 1;
           }
-          let line = text.slice(at, end).trim();
-          at = end + 1;
-          if (line === "" || line[0] === "#") {
+          while (end > start) {
+            const unit = input[end - 1];
+            if (unit !== " " && unit !== "\t" && unit !== "\n") {
+              break;
+            }
+            end -= 1;
+          }
+          return input.slice(start, end);
+        };
+        let rest = trim(content.split("\r").join(""));
+        while (rest !== "") {
+          if (rest[0] === "\n" || rest[0] === "#") {
+            const newline = rest.indexOf("\n");
+            rest = newline < 0 ? "" : rest.slice(newline + 1);
             continue;
           }
-          if (line.startsWith("export ")) {
-            line = line.slice(7).trim();
+          let split = rest.indexOf("=");
+          const newlineFirst = rest.indexOf("\n");
+          if (split < 0 || (newlineFirst >= 0 && newlineFirst < split)) {
+            if (newlineFirst >= 0) {
+              rest = trim(rest.slice(newlineFirst + 1));
+              continue;
+            }
+            break;
           }
-          const equals = line.indexOf("=");
-          if (equals <= 0) {
+          let key = trim(rest.slice(0, split));
+          rest = rest.slice(split + 1);
+          if (rest === "" || rest[0] === "\n") {
+            result[key] = "";
             continue;
           }
-          const key = line.slice(0, equals).trim();
-          let value = line.slice(equals + 1).trim();
-          const quote = value[0];
-          if (quote === '"' || quote === "'" || quote === "`") {
-            // A quoted value may run over lines, to its closing quote.
-            let close = value.indexOf(quote, 1);
-            while (close < 0 && at <= text.length) {
-              let next = text.indexOf("\n", at);
-              if (next < 0) {
-                next = text.length;
-              }
-              value += "\n" + text.slice(at, next);
-              at = next + 1;
-              close = value.indexOf(quote, 1);
-              if (next >= text.length) {
+          rest = trim(rest);
+          if (key === "") {
+            continue;
+          }
+          if (key.startsWith("export ")) {
+            key = trim(key.slice(7));
+          }
+          if (rest === "") {
+            result[key] = "";
+            break;
+          }
+          if (rest[0] === '"') {
+            const closing = rest.indexOf('"', 1);
+            if (closing >= 0) {
+              result[key] = rest.slice(1, closing).split("\\n").join("\n");
+              const newline = rest.indexOf("\n", closing + 1);
+              rest = trim(newline < 0 ? "" : rest.slice(newline + 1));
+              continue;
+            }
+          }
+          const quote = rest[0];
+          if (quote === "'" || quote === '"' || quote === "`") {
+            const closing = rest.indexOf(quote, 1);
+            if (closing < 0) {
+              const newline = rest.indexOf("\n");
+              if (newline < 0) {
+                result[key] = rest;
                 break;
               }
-            }
-            if (close > 0) {
-              value = value.slice(1, close);
-              if (quote === '"') {
-                value = value.split("\\n").join("\n");
-              }
+              result[key] = rest.slice(0, newline);
+              rest = rest.slice(newline + 1);
+            } else {
+              result[key] = rest.slice(1, closing);
+              const newline = rest.indexOf("\n", closing + 1);
+              rest = trim(newline < 0 ? "" : rest.slice(newline + 1));
+              continue;
             }
           } else {
-            const hash = value.indexOf(" #");
-            if (hash >= 0) {
-              value = value.slice(0, hash).trim();
-            } else if (value[0] === "#") {
-              value = "";
+            const newline = rest.indexOf("\n");
+            const line = newline < 0 ? rest : rest.slice(0, newline);
+            const hash = line.indexOf("#");
+            result[key] = trim(hash < 0 ? line : line.slice(0, hash));
+            if (newline < 0) {
+              break;
             }
+            rest = rest.slice(newline + 1);
           }
-          result[key] = value;
+          rest = trim(rest);
         }
         return result;
       },
-      // Vela has no Proxy yet: nothing is one.
-      getProxyDetails: (_value: unknown, _showProxy?: boolean): undefined => undefined,
-      // V8's Object::GetConstructorName: the name of the constructor up the prototype
-      // chain, else "Object".
+      // V8's Object::GetConstructorName: the name recorded when `new` made the object
+      // (it survives `setPrototype`), else the constructor up the prototype chain,
+      // else "Object".
       getConstructorName: (value: object): string => {
+        const recorded = __vela_native("constructorName", value);
+        if (typeof recorded === "string" && recorded !== "") {
+          return recorded;
+        }
         let object: object | null = value;
         while (object !== null) {
           const flags = __vela_native("propertyFlags", object, "constructor");

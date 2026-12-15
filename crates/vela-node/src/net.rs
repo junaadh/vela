@@ -6,53 +6,53 @@ use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Mutex, OnceLock};
 use vela_host::{Registry, Resolver};
 use vela_vm::Cx;
 
 enum StreamKind {
-    Tcp {
-        reader: Mutex<Option<TcpStream>>,
-        writer: Mutex<Option<TcpStream>>,
-    },
-    Unix {
-        reader: Mutex<Option<UnixStream>>,
-        writer: Mutex<Option<UnixStream>>,
-    },
+    Tcp(TcpStream),
+    Unix(UnixStream),
 }
 
-struct SocketHandle {
-    kind: StreamKind,
-    closed: AtomicBool,
+impl StreamKind {
+    fn try_clone(&self) -> io::Result<Self> {
+        match self {
+            Self::Tcp(s) => s.try_clone().map(Self::Tcp),
+            Self::Unix(s) => s.try_clone().map(Self::Unix),
+        }
+    }
 }
 
 enum ListenerKind {
-    Tcp {
-        listener: TcpListener,
-        addr: SocketAddr,
-    },
-    Unix {
-        listener: UnixListener,
-        path: String,
-    },
+    Tcp { listener: TcpListener, addr: SocketAddr },
+    Unix { listener: UnixListener, path: String },
 }
 
-struct ListenerHandle {
-    kind: ListenerKind,
-    closed: AtomicBool,
+enum ClonedListener {
+    Tcp(TcpListener),
+    Unix(UnixListener),
 }
 
 static NEXT_ID: AtomicU32 = AtomicU32::new(1);
-static SOCKETS: OnceLock<Mutex<HashMap<u32, Arc<SocketHandle>>>> = OnceLock::new();
-static LISTENERS: OnceLock<Mutex<HashMap<u32, Arc<ListenerHandle>>>> = OnceLock::new();
+static SOCKETS: OnceLock<Mutex<HashMap<u32, StreamKind>>> = OnceLock::new();
+static LISTENERS: OnceLock<Mutex<HashMap<u32, ListenerKind>>> = OnceLock::new();
 
-fn sockets() -> &'static Mutex<HashMap<u32, Arc<SocketHandle>>> {
+fn sockets() -> &'static Mutex<HashMap<u32, StreamKind>> {
     SOCKETS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn listeners() -> &'static Mutex<HashMap<u32, Arc<ListenerHandle>>> {
+fn listeners() -> &'static Mutex<HashMap<u32, ListenerKind>> {
     LISTENERS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn is_socket_open(id: u32) -> bool {
+    sockets().lock().is_ok_and(|m| m.contains_key(&id))
+}
+
+fn is_listener_open(id: u32) -> bool {
+    listeners().lock().is_ok_and(|m| m.contains_key(&id))
 }
 
 pub(crate) fn uv_errno(err: &io::Error) -> f64 {
@@ -75,57 +75,18 @@ pub(crate) enum DetachedStream {
 }
 
 pub(crate) fn take_stream(id: u32) -> Option<DetachedStream> {
-    let handle = sockets().lock().ok()?.remove(&id)?;
-    handle.closed.store(true, Ordering::Release);
-    match &handle.kind {
-        StreamKind::Tcp { reader, writer } => {
-            if let Ok(mut w) = writer.lock()
-                && let Some(stream) = w.take()
-            {
-                if let Ok(mut r) = reader.try_lock() {
-                    let _ = r.take();
-                }
-                return Some(DetachedStream::Tcp(stream));
-            }
-            if let Ok(mut r) = reader.lock()
-                && let Some(stream) = r.take()
-            {
-                return Some(DetachedStream::Tcp(stream));
-            }
-        }
-        StreamKind::Unix { reader, writer } => {
-            if let Ok(mut w) = writer.lock()
-                && let Some(stream) = w.take()
-            {
-                if let Ok(mut r) = reader.try_lock() {
-                    let _ = r.take();
-                }
-                return Some(DetachedStream::Unix(stream));
-            }
-            if let Ok(mut r) = reader.lock()
-                && let Some(stream) = r.take()
-            {
-                return Some(DetachedStream::Unix(stream));
-            }
-        }
+    match sockets().lock().ok()?.remove(&id)? {
+        StreamKind::Tcp(stream) => Some(DetachedStream::Tcp(stream)),
+        StreamKind::Unix(stream) => Some(DetachedStream::Unix(stream)),
     }
-    None
 }
 
 fn insert_tcp_stream(stream: TcpStream) -> io::Result<(u32, String, String, f64, String, String, f64)> {
     let local = stream.local_addr().ok();
     let peer = stream.peer_addr().ok();
-    let writer = stream.try_clone()?;
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-    let handle = Arc::new(SocketHandle {
-        kind: StreamKind::Tcp {
-            reader: Mutex::new(Some(stream)),
-            writer: Mutex::new(Some(writer)),
-        },
-        closed: AtomicBool::new(false),
-    });
     if let Ok(mut map) = sockets().lock() {
-        map.insert(id, handle);
+        map.insert(id, StreamKind::Tcp(stream));
     }
     let (la, lf, lp) = match local {
         Some(a) => (a.ip().to_string(), family_name(&a), f64::from(a.port())),
@@ -139,17 +100,9 @@ fn insert_tcp_stream(stream: TcpStream) -> io::Result<(u32, String, String, f64,
 }
 
 fn insert_unix_stream(stream: UnixStream) -> io::Result<u32> {
-    let writer = stream.try_clone()?;
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-    let handle = Arc::new(SocketHandle {
-        kind: StreamKind::Unix {
-            reader: Mutex::new(Some(stream)),
-            writer: Mutex::new(Some(writer)),
-        },
-        closed: AtomicBool::new(false),
-    });
     if let Ok(mut map) = sockets().lock() {
-        map.insert(id, handle);
+        map.insert(id, StreamKind::Unix(stream));
     }
     Ok(id)
 }
@@ -194,12 +147,8 @@ pub(crate) fn install(registry: &mut Registry) {
                         Ok(listener) => {
                             let actual = listener.local_addr().unwrap_or(addr);
                             let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-                            let handle = Arc::new(ListenerHandle {
-                                kind: ListenerKind::Tcp { listener, addr: actual },
-                                closed: AtomicBool::new(false),
-                            });
                             if let Ok(mut map) = listeners().lock() {
-                                map.insert(id, handle);
+                                map.insert(id, ListenerKind::Tcp { listener, addr: actual });
                             }
                             (
                                 0.0,
@@ -220,12 +169,8 @@ pub(crate) fn install(registry: &mut Registry) {
                 match UnixListener::bind(&path) {
                     Ok(listener) => {
                         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-                        let handle = Arc::new(ListenerHandle {
-                            kind: ListenerKind::Unix { listener, path },
-                            closed: AtomicBool::new(false),
-                        });
                         if let Ok(mut map) = listeners().lock() {
-                            map.insert(id, handle);
+                            map.insert(id, ListenerKind::Unix { listener, path });
                         }
                         (0.0, f64::from(id))
                     }
@@ -240,18 +185,26 @@ pub(crate) fn install(registry: &mut Registry) {
             module.async_function(
                 "accept",
                 |id: f64, resolver: Resolver<SocketOpenResult>| {
-                    let handle = listeners().lock().ok().and_then(|m| m.get(&(id as u32)).cloned());
+                    let key = id as u32;
+                    let cloned = listeners().lock().ok().and_then(|m| match m.get(&key)? {
+                        ListenerKind::Tcp { listener, .. } => {
+                            listener.try_clone().ok().map(ClonedListener::Tcp)
+                        }
+                        ListenerKind::Unix { listener, .. } => {
+                            listener.try_clone().ok().map(ClonedListener::Unix)
+                        }
+                    });
                     resolver.spawn_blocking(move || {
-                        let Some(handle) = handle else {
+                        let Some(listener) = cloned else {
                             return Ok::<_, String>(empty_open(0.0));
                         };
-                        if handle.closed.load(Ordering::Acquire) {
+                        if !is_listener_open(key) {
                             return Ok(empty_open(0.0));
                         }
-                        match &handle.kind {
-                            ListenerKind::Tcp { listener, .. } => match listener.accept() {
+                        match listener {
+                            ClonedListener::Tcp(listener) => match listener.accept() {
                                 Ok((stream, _)) => {
-                                    if handle.closed.load(Ordering::Acquire) {
+                                    if !is_listener_open(key) {
                                         drop(stream);
                                         return Ok(empty_open(0.0));
                                     }
@@ -263,16 +216,16 @@ pub(crate) fn install(registry: &mut Registry) {
                                     }
                                 }
                                 Err(err) => {
-                                    if handle.closed.load(Ordering::Acquire) {
+                                    if !is_listener_open(key) {
                                         Ok(empty_open(0.0))
                                     } else {
                                         Ok(empty_open(uv_errno(&err)))
                                     }
                                 }
                             },
-                            ListenerKind::Unix { listener, .. } => match listener.accept() {
+                            ClonedListener::Unix(listener) => match listener.accept() {
                                 Ok((stream, _)) => {
-                                    if handle.closed.load(Ordering::Acquire) {
+                                    if !is_listener_open(key) {
                                         drop(stream);
                                         return Ok(empty_open(0.0));
                                     }
@@ -291,7 +244,7 @@ pub(crate) fn install(registry: &mut Registry) {
                                     }
                                 }
                                 Err(err) => {
-                                    if handle.closed.load(Ordering::Acquire) {
+                                    if !is_listener_open(key) {
                                         Ok(empty_open(0.0))
                                     } else {
                                         Ok(empty_open(uv_errno(&err)))
@@ -304,12 +257,17 @@ pub(crate) fn install(registry: &mut Registry) {
             )
         })
         .and_then(|module| {
+            module.function("hasListener", |_: &mut Cx, id: f64| -> bool {
+                let id = id as u32;
+                id != 0 && listeners().lock().ok().is_some_and(|map| map.contains_key(&id))
+            })
+        })
+        .and_then(|module| {
             module.function("closeListener", |_: &mut Cx, id: f64| {
                 let handle = listeners().lock().ok().and_then(|mut m| m.remove(&(id as u32)));
                 if let Some(handle) = handle {
-                    handle.closed.store(true, Ordering::Release);
                     // Wake any thread blocked in `accept()` by making a throwaway loopback connection.
-                    match &handle.kind {
+                    match handle {
                         ListenerKind::Tcp { addr, .. } => {
                             let wake_addr = if addr.ip().is_unspecified() {
                                 if addr.is_ipv6() {
@@ -318,13 +276,13 @@ pub(crate) fn install(registry: &mut Registry) {
                                     SocketAddr::new(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), addr.port())
                                 }
                             } else {
-                                *addr
+                                addr
                             };
                             let _ = TcpStream::connect(wake_addr);
                         }
                         ListenerKind::Unix { path, .. } => {
-                            let _ = UnixStream::connect(path);
-                            let _ = std::fs::remove_file(path);
+                            let _ = UnixStream::connect(&path);
+                            let _ = std::fs::remove_file(&path);
                         }
                     }
                 }
@@ -398,34 +356,22 @@ pub(crate) fn install(registry: &mut Registry) {
             module.async_function(
                 "readSocket",
                 |id: f64, resolver: Resolver<(f64, Vec<u8>)>| {
-                    let handle = sockets().lock().ok().and_then(|m| m.get(&(id as u32)).cloned());
+                    let key = id as u32;
+                    let cloned = sockets()
+                        .lock()
+                        .ok()
+                        .and_then(|m| m.get(&key).and_then(|s| s.try_clone().ok()));
                     resolver.spawn_blocking(move || {
-                        let Some(handle) = handle else {
+                        let Some(mut stream) = cloned else {
                             return Ok::<_, String>((0.0, Vec::new()));
                         };
-                        if handle.closed.load(Ordering::Acquire) {
+                        if !is_socket_open(key) {
                             return Ok((0.0, Vec::new()));
                         }
                         let mut buf = vec![0u8; 64 * 1024];
-                        let res = match &handle.kind {
-                            StreamKind::Tcp { reader, .. } => {
-                                let Ok(mut guard) = reader.lock() else {
-                                    return Ok((0.0, Vec::new()));
-                                };
-                                match guard.as_mut() {
-                                    Some(s) => s.read(&mut buf),
-                                    None => return Ok((0.0, Vec::new())),
-                                }
-                            }
-                            StreamKind::Unix { reader, .. } => {
-                                let Ok(mut guard) = reader.lock() else {
-                                    return Ok((0.0, Vec::new()));
-                                };
-                                match guard.as_mut() {
-                                    Some(s) => s.read(&mut buf),
-                                    None => return Ok((0.0, Vec::new())),
-                                }
-                            }
+                        let res = match &mut stream {
+                            StreamKind::Tcp(s) => s.read(&mut buf),
+                            StreamKind::Unix(s) => s.read(&mut buf),
                         };
                         match res {
                             Ok(0) => Ok((0.0, Vec::new())),
@@ -434,7 +380,7 @@ pub(crate) fn install(registry: &mut Registry) {
                                 Ok((0.0, buf))
                             }
                             Err(err) => {
-                                if handle.closed.load(Ordering::Acquire) {
+                                if !is_socket_open(key) {
                                     Ok((0.0, Vec::new()))
                                 } else {
                                     Ok((uv_errno(&err), Vec::new()))
@@ -449,30 +395,18 @@ pub(crate) fn install(registry: &mut Registry) {
             module.async_function(
                 "writeSocket",
                 |id: f64, data: Vec<u8>, resolver: Resolver<f64>| {
-                    let handle = sockets().lock().ok().and_then(|m| m.get(&(id as u32)).cloned());
+                    let key = id as u32;
+                    let cloned = sockets()
+                        .lock()
+                        .ok()
+                        .and_then(|m| m.get(&key).and_then(|s| s.try_clone().ok()));
                     resolver.spawn_blocking(move || {
-                        let Some(handle) = handle else {
+                        let Some(mut stream) = cloned else {
                             return Ok::<_, String>(f64::from(uv_error(EINVAL).0));
                         };
-                        let res = match &handle.kind {
-                            StreamKind::Tcp { writer, .. } => {
-                                let Ok(mut guard) = writer.lock() else {
-                                    return Ok(0.0);
-                                };
-                                match guard.as_mut() {
-                                    Some(s) => s.write_all(&data),
-                                    None => return Ok(0.0),
-                                }
-                            }
-                            StreamKind::Unix { writer, .. } => {
-                                let Ok(mut guard) = writer.lock() else {
-                                    return Ok(0.0);
-                                };
-                                match guard.as_mut() {
-                                    Some(s) => s.write_all(&data),
-                                    None => return Ok(0.0),
-                                }
-                            }
+                        let res = match &mut stream {
+                            StreamKind::Tcp(s) => s.write_all(&data),
+                            StreamKind::Unix(s) => s.write_all(&data),
                         };
                         match res {
                             Ok(()) => Ok(0.0),
@@ -483,31 +417,41 @@ pub(crate) fn install(registry: &mut Registry) {
             )
         })
         .and_then(|module| {
+            // Same write as `writeSocket`, on this thread. `writeBuffer` has to
+            // finish before it returns: the caller treats a 0 queue as flushed.
+            module.function("writeSocketSync", |_: &mut Cx, id: f64, data: Vec<u8>| -> f64 {
+                let key = id as u32;
+                let cloned = sockets()
+                    .lock()
+                    .ok()
+                    .and_then(|m| m.get(&key).and_then(|s| s.try_clone().ok()));
+                let Some(mut stream) = cloned else {
+                    return f64::from(uv_error(EINVAL).0);
+                };
+                let res = match &mut stream {
+                    StreamKind::Tcp(s) => s.write_all(&data),
+                    StreamKind::Unix(s) => s.write_all(&data),
+                };
+                match res {
+                    Ok(()) => 0.0,
+                    Err(err) => uv_errno(&err),
+                }
+            })
+        })
+        .and_then(|module| {
             module.async_function("shutdownSocket", |id: f64, resolver: Resolver<f64>| {
-                let handle = sockets().lock().ok().and_then(|m| m.get(&(id as u32)).cloned());
+                let key = id as u32;
+                let cloned = sockets()
+                    .lock()
+                    .ok()
+                    .and_then(|m| m.get(&key).and_then(|s| s.try_clone().ok()));
                 resolver.spawn_blocking(move || {
-                    let Some(handle) = handle else {
+                    let Some(stream) = cloned else {
                         return Ok::<_, String>(0.0);
                     };
-                    let res = match &handle.kind {
-                        StreamKind::Tcp { writer, .. } => {
-                            let Ok(guard) = writer.lock() else {
-                                return Ok(0.0);
-                            };
-                            match guard.as_ref() {
-                                Some(s) => s.shutdown(Shutdown::Write),
-                                None => Ok(()),
-                            }
-                        }
-                        StreamKind::Unix { writer, .. } => {
-                            let Ok(guard) = writer.lock() else {
-                                return Ok(0.0);
-                            };
-                            match guard.as_ref() {
-                                Some(s) => s.shutdown(Shutdown::Write),
-                                None => Ok(()),
-                            }
-                        }
+                    let res = match stream {
+                        StreamKind::Tcp(s) => s.shutdown(Shutdown::Write),
+                        StreamKind::Unix(s) => s.shutdown(Shutdown::Write),
                     };
                     match res {
                         Ok(()) => Ok(0.0),
@@ -520,21 +464,12 @@ pub(crate) fn install(registry: &mut Registry) {
             module.function("closeSocket", |_: &mut Cx, id: f64| {
                 let handle = sockets().lock().ok().and_then(|mut m| m.remove(&(id as u32)));
                 if let Some(handle) = handle {
-                    handle.closed.store(true, Ordering::Release);
-                    match &handle.kind {
-                        StreamKind::Tcp { writer, .. } => {
-                            if let Ok(mut guard) = writer.lock()
-                                && let Some(s) = guard.take()
-                            {
-                                let _ = s.shutdown(Shutdown::Both);
-                            }
+                    match handle {
+                        StreamKind::Tcp(s) => {
+                            let _ = s.shutdown(Shutdown::Both);
                         }
-                        StreamKind::Unix { writer, .. } => {
-                            if let Ok(mut guard) = writer.lock()
-                                && let Some(s) = guard.take()
-                            {
-                                let _ = s.shutdown(Shutdown::Both);
-                            }
+                        StreamKind::Unix(s) => {
+                            let _ = s.shutdown(Shutdown::Both);
                         }
                     }
                 }
@@ -542,11 +477,8 @@ pub(crate) fn install(registry: &mut Registry) {
         })
         .and_then(|module| {
             module.function("setNoDelay", |_: &mut Cx, id: f64, enable: bool| -> f64 {
-                let handle = sockets().lock().ok().and_then(|m| m.get(&(id as u32)).cloned());
-                if let Some(handle) = handle
-                    && let StreamKind::Tcp { writer, .. } = &handle.kind
-                    && let Ok(guard) = writer.lock()
-                    && let Some(s) = guard.as_ref()
+                if let Ok(map) = sockets().lock()
+                    && let Some(StreamKind::Tcp(s)) = map.get(&(id as u32))
                 {
                     return match s.set_nodelay(enable) {
                         Ok(()) => 0.0,

@@ -67,6 +67,10 @@ pub fn resolve_require(specifier: &str, parent_dir: &str) -> Option<String> {
 pub use target::TargetConfig;
 
 pub const ENTRY: &str = "@entry";
+/// Filename of the `eval` that dynamic `require` uses to load an ES module. The compiler
+/// links that eval with the same facade as a static `require`, so the name is part of
+/// the linker, not a label.
+pub const REQUIRE_ESM_EVAL: &str = "<require-esm>.mjs";
 /// `APPLY(f, this, args)`: calls `f` with `this` and the array `args`, for the host.
 pub const APPLY: &str = "@apply";
 /// The function whose closures are functions with native bodies (`Cx::new_function`): it
@@ -422,7 +426,9 @@ impl Source {
             .map_err(|(span, message)| source.error(Some(span), message))?;
         source.lengths = desugared.lengths;
         // `for...of`, generators and async functions need the prelude's helpers too.
+        // `arguments` does as well: it is the prelude's `argumentsObject`.
         source.wants_prelude |= iteration && (desugared.iterates || has_for_of(&body));
+        source.wants_prelude |= desugared.arguments;
         source.assigned = modules::assigned_names(&body);
         source.body = body;
         Ok(source)
@@ -829,6 +835,7 @@ struct Compiler {
 /// and the prelude's own names for them.
 const HIDDEN_ALIASES: &[(&str, &str)] = &[
     ("%iterable", "iterableOf"),
+    ("%arguments_object", "argumentsObject"),
     ("%get_iterator", "getIterator"),
     ("%new_generator", "newGenerator"),
     ("%delegate_yield", "delegateYield"),
@@ -2442,6 +2449,38 @@ impl Compiler {
         text
     }
 
+    /// Dynamic `require` of an ES module (`eval` of `import * as ns`, filename
+    /// [`REQUIRE_ESM_EVAL`]) returns the same value as a static `require`: the facade
+    /// from [`Self::module_for_require`], not the raw namespace. The `import *` stays,
+    /// so the module is initialized before the facade reads it.
+    fn link_require_facade(&mut self, entry: usize) {
+        let specifier = self.units[entry]
+            .imports
+            .values()
+            .find(|import| matches!(import.kind, ImportKind::Namespace))
+            .map(|import| import.specifier.clone());
+        let Some(specifier) = specifier else {
+            return;
+        };
+        let Some(&Dependency::Module(dependency)) = self.units[entry].resolved.get(&specifier) else {
+            return;
+        };
+        let text = self.module_for_require(dependency, 0);
+        let mut statements = modules::synthesize(&format!("{text};"));
+        rename_internal(&mut statements);
+        let Some(statement) = statements.pop() else {
+            return;
+        };
+        let body = &mut self.units[entry].source.body;
+        match body.last_mut() {
+            Some(item @ ast::ModuleItem::Stmt(ast::Stmt::Expr(_))) => {
+                *item = ast::ModuleItem::Stmt(statement);
+            }
+            _ => body.push(ast::ModuleItem::Stmt(statement)),
+        }
+        self.bind(entry, "%req:0".into(), Binds::Namespace(dependency));
+    }
+
     /// Whether ES module `index`, or one it imports, awaits at its top level: `require`
     /// cannot run it.
     fn graph_awaits(&self, index: usize) -> bool {
@@ -3314,6 +3353,18 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         };
         let symbols = &unit.symbols;
         let mut globals = unit.globals.clone();
+        // The prelude calls its own helpers under `%` names (`%arguments_object`). Every
+        // other module gets those aliases from the shared prelude below; the prelude is
+        // compiled with `wants_prelude` false, so it aliases its own globals here.
+        if id == PRELUDE {
+            let found: Vec<(String, Global)> = HIDDEN_ALIASES
+                .iter()
+                .filter_map(|&(alias, name)| globals.get(name).copied().map(|global| (alias.to_string(), global)))
+                .collect();
+            for (alias, global) in found {
+                globals.insert(alias, global);
+            }
+        }
         // The prelude's classes, unless the module declares the name itself.
         if let Some(prelude) = &prelude {
             // Its iterator helpers, under names no program can write.
@@ -4500,7 +4551,11 @@ impl<'a> Builder<'a> {
     fn into_functions(mut self, mut fast: Vec<Block>, type_slots: Vec<TypeSlot>) -> Vec<Function> {
         fast.append(&mut self.blocks);
         let source = self.context.source;
-        let file = if self.context.prelude || source.name.starts_with("vela:") || (source.commonjs && commonjs_wrapper(&self.name)) {
+        let file = if self.display == "process.processTicksAndRejections" {
+            // Node's tick checkpoint is this frame (`at process.processTicksAndRejections`),
+            // which `util.callbackify` checks for. The rest of the prelude stays frameless.
+            "node:internal/process/task_queues".into()
+        } else if self.context.prelude || source.name.starts_with("vela:") || (source.commonjs && commonjs_wrapper(&self.name)) {
             // No frame: the library's code and the wrappers Vela puts around CommonJS.
             String::new()
         } else if !source.commonjs && Path::new(&source.name).is_absolute() {
@@ -7970,6 +8025,11 @@ impl<'a> Builder<'a> {
                 let this = child.this_value();
                 let args = child.binding("%args").expect("rest parameter").slot;
                 let args = child.emit(Op::LocalGet(args));
+                // `super(...args)`: the parent initializes `this`, it does not make a new object.
+                child.emit(Op::Native {
+                    name: "armConstruct".into(),
+                    args: vec![],
+                });
                 let result = child.emit(Op::CallSpread {
                     callee: parent,
                     this,
@@ -8004,7 +8064,9 @@ impl<'a> Builder<'a> {
         });
         let assigned = !derived && assigned_first(fields, &body.stmts);
         // A derived constructor that may construct something before `super()` passes its
-        // `new.target` on to the parent itself (see `super_call`).
+        // `new.target` on to the parent itself. A bare `super(...)` still arms the
+        // receiver (`armConstruct`); without that, `Error` and `TypeError` (callable
+        // without `new`) would allocate a fresh instance and drop this class's prototype.
         self.new_target_next = uses_new_target(&body.stmts) || (derived && calls_anything(&body.stmts));
         self.length_hint(ctor.span);
         self.closure(&params, mentions, true, &|child| {
@@ -8028,7 +8090,9 @@ impl<'a> Builder<'a> {
     }
 
     /// `call_with_this`; with `arm` (`super(...)`), once the arguments have run (and
-    /// perhaps used `new`), the parent is told this constructor's `new.target` again.
+    /// perhaps used `new`), the parent initializes this object instead of making another.
+    /// `new.target` is passed on when this constructor saved it; otherwise the `new`
+    /// that entered here is still recorded and only needs re-arming.
     fn call_with_this_armed(
         &mut self,
         callee: Reg,
@@ -8045,6 +8109,11 @@ impl<'a> Builder<'a> {
                 builder.emit(Op::Native {
                     name: "armNewTarget".into(),
                     args: vec![this, target],
+                });
+            } else {
+                builder.emit(Op::Native {
+                    name: "armConstruct".into(),
+                    args: vec![],
                 });
             }
         };
@@ -8181,7 +8250,7 @@ impl<'a> Builder<'a> {
                 Ok(self.value(op, Type::Value))
             }
             // The prelude's iterator helpers, called with `this` undefined.
-            "%iterable" | "%get_iterator" => {
+            "%iterable" | "%get_iterator" | "%arguments_object" => {
                 let (op, _) = self.read(name)?;
                 let callee = self.value(op, Type::Value).reg;
                 let this = self.value(Op::Undefined, Type::Value).reg;
@@ -8855,12 +8924,14 @@ impl<'a> Builder<'a> {
                     return Err(self.error(call, "unsupported call target"));
                 };
                 // The compiler's own operations; a `%` name it declared (CommonJS's
-                // `%cjs_load`) is an ordinary call.
+                // `%cjs_load`) is an ordinary call. Host built-ins call `__vela_native`
+                // the way the prelude does.
+                let host_builtin = self.context.prelude || self.context.source.name.starts_with("host:");
                 if let ast::Expr::Ident(name) = &**callee
                     && ((name.sym.starts_with('%')
                         && self.binding(name.sym.as_str()).is_none()
                         && !self.context.symbols.contains_key(name.sym.as_str()))
-                        || (self.context.prelude && name.sym.starts_with("__vela_")))
+                        || (host_builtin && name.sym.starts_with("__vela_")))
                 {
                     return self.intrinsic(name, &call.args);
                 }

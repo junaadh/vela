@@ -62,14 +62,10 @@ function runMicrotasks(): void {
   }
 }
 
-// The `process.nextTick` queue, then the microtasks, until both stay empty; then the
-// rejections nothing handled, which end the program as Node's default (`throw`) does.
-// After an ES module its microtasks run first: Node evaluates one inside a microtask.
-const runJobs = (esModule: boolean): void => {
-  if (esModule) {
-    runMicrotasks();
-  }
-  do {
+// The `process.nextTick` queue. Its name is the frame Node's checkpoint leaves on a
+// callback's stack (`at process.processTicksAndRejections`).
+const tickCheckpoint = {
+  "process.processTicksAndRejections"(): void {
     const ticks = jobQueues.ticks;
     while (jobQueues.tickHead < ticks.length) {
       const at = jobQueues.tickHead;
@@ -85,6 +81,18 @@ const runJobs = (esModule: boolean): void => {
     }
     ticks.length = 0;
     jobQueues.tickHead = 0;
+  },
+};
+
+// The `process.nextTick` queue, then the microtasks, until both stay empty; then the
+// rejections nothing handled, which end the program as Node's default (`throw`) does.
+// After an ES module its microtasks run first: Node evaluates one inside a microtask.
+const runJobs = (esModule: boolean): void => {
+  if (esModule) {
+    runMicrotasks();
+  }
+  do {
+    tickCheckpoint["process.processTicksAndRejections"]();
     runMicrotasks();
   } while (jobQueues.ticks.length > 0 || unhandledRejections());
 };

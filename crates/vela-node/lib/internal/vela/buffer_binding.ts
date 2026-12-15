@@ -29,9 +29,10 @@ function nativeError(Base: NativeErrorClass, code: string, message: string): Nat
   return ObjectAssign(new Base(message), { code });
 }
 
-// V8's `v8::TypedArray::kMaxByteLength` and `v8::String::kMaxLength` on 64-bit hosts.
+// V8's `v8::TypedArray::kMaxByteLength`. Strings stop at the VM's `MAX_STR_LEN`
+// (`(1 << 24) - 1` units): `Buffer.constants.MAX_STRING_LENGTH` is that limit.
 const kMaxLength = 2 ** 53 - 1;
-const kStringMaxLength = 2 ** 29 - 24;
+const kStringMaxLength = (1 << 24) - 1;
 
 const UTF8 = encodingsMap.utf8;
 
@@ -101,8 +102,9 @@ function makeSlice(slice: (buf: Uint8Array, start: number, end: number) => strin
 const sameLength = (bytes: number): number => bytes;
 const asciiSlice = makeSlice(host.asciiSlice, sameLength);
 const latin1Slice = makeSlice(host.latin1Slice, sameLength);
-// UTF-8 decodes to at most as many code units as it has bytes: checked once decoded.
-const utf8Slice = makeSlice(host.utf8Slice, () => 0);
+// UTF-8 decodes to at most as many units as it has bytes. The byte length is the
+// upper bound, so a buffer past the string limit throws before the VM rejects it.
+const utf8Slice = makeSlice(host.utf8Slice, sameLength);
 const ucs2Slice = makeSlice(host.ucs2Slice, (bytes) => MathTrunc(bytes / 2));
 const hexSlice = makeSlice(host.hexSlice, (bytes) => bytes * 2);
 const base64Slice = makeSlice(host.base64Slice, (bytes) => MathTrunc((bytes + 2) / 3) * 4);

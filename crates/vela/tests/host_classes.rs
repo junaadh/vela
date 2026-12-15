@@ -87,6 +87,7 @@ impl Counter {
 #[vela::class]
 struct Token {
     id: u32,
+    #[vela(skip)]
     dropped: Rc<Cell<u32>>,
 }
 

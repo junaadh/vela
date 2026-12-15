@@ -1,5 +1,17 @@
-// Re-export shim for Node's `_http_outgoing`.
-import { OutgoingMessage, validateHeaderName, validateHeaderValue } from 'node:http';
-const mod = { OutgoingMessage, validateHeaderName, validateHeaderValue };
+// Re-export of Node's `_http_outgoing`. The implementation is `internal/http`.
+import {
+  OutgoingMessage,
+  validateHeaderName,
+  validateHeaderValue,
+  kHighWaterMark,
+} from 'node:internal/http';
+
+const mod = { OutgoingMessage, validateHeaderName, validateHeaderValue, kHighWaterMark };
 export default mod;
-export { mod as 'module.exports', OutgoingMessage, validateHeaderName, validateHeaderValue };
+export {
+  mod as 'module.exports',
+  OutgoingMessage,
+  validateHeaderName,
+  validateHeaderValue,
+  kHighWaterMark,
+};

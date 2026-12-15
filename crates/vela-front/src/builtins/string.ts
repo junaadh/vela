@@ -140,11 +140,27 @@ class String {
     if (n < 0 || n === Infinity) {
       throw new RangeError("Invalid count value: " + count);
     }
-    let out = "";
-    for (let i = 0; i < n; i++) {
-      out += this;
+    if (n === 0 || this.length === 0) {
+      return "";
     }
-    return out;
+    // The VM holds at most (1 << 24) - 1 units. V8's message for going past it.
+    const max = (1 << 24) - 1;
+    if (n > max || this.length > (max / n) | 0) {
+      throw new RangeError("Invalid string length");
+    }
+    let result = "";
+    let chunk = "" + this;
+    let left = n;
+    while (left > 0) {
+      if (left % 2 === 1) {
+        result += chunk;
+      }
+      left = (left / 2) | 0;
+      if (left > 0) {
+        chunk += chunk;
+      }
+    }
+    return result;
   }
   // `match`, `matchAll`, `replace`, `replaceAll`, `search` and `split` take a
   // pattern: regexp.ts defines them.

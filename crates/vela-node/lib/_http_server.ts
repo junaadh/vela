@@ -1,5 +1,17 @@
-// Re-export shim for Node's `_http_server`.
-import { Server, ServerResponse, STATUS_CODES } from 'node:http';
-const mod = { Server, ServerResponse, STATUS_CODES };
+// Re-export of Node's `_http_server`. The implementation is `internal/http`.
+import {
+  Server,
+  ServerResponse,
+  STATUS_CODES,
+  kConnectionsCheckingInterval,
+} from 'node:internal/http';
+
+const mod = { Server, ServerResponse, STATUS_CODES, kConnectionsCheckingInterval };
 export default mod;
-export { mod as 'module.exports', Server, ServerResponse, STATUS_CODES };
+export {
+  mod as 'module.exports',
+  Server,
+  ServerResponse,
+  STATUS_CODES,
+  kConnectionsCheckingInterval,
+};

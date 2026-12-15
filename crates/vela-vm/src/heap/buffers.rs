@@ -465,6 +465,31 @@ impl Heap {
         self.attach_host(target, BUFFER_TAG | index)
     }
 
+    /// Detach `ArrayBuffer` `value`: its length becomes 0 and every view of it is empty.
+    /// `structuredClone`'s transfer list does this after the copy is made. Not a buffer: nothing.
+    pub(crate) fn buffer_detach(&mut self, value: Val) {
+        let Some(index) = self.buffer_index(value) else {
+            return;
+        };
+        let freed = match self.buffers.buffers.get_mut(index as usize) {
+            Some(Some(buffer)) => {
+                let words = buffer.words.len() * 8;
+                buffer.words.clear();
+                buffer.len = 0;
+                words
+            }
+            _ => 0,
+        };
+        self.buffers.bytes = self.buffers.bytes.saturating_sub(freed);
+        for slot in &mut self.buffers.views {
+            if let Some(view) = slot
+                && view.buffer == value
+            {
+                view.length = 0;
+            }
+        }
+    }
+
     /// The byte length of `ArrayBuffer` `value`.
     pub(crate) fn buffer_len(&self, value: Val) -> Option<usize> {
         let index = self.buffer_index(value)?;

@@ -61,6 +61,7 @@ declare function __vela_native(name: "isArray", value: unknown): value is unknow
 declare function __vela_native(name: "holey", value: unknown): boolean;
 declare function __vela_native(name: "customProto", value: unknown): boolean;
 declare function __vela_native(name: "armNewTarget", object: unknown, target: unknown): void;
+declare function __vela_native(name: "armConstruct"): void;
 declare function __vela_native(name: "privateHas", target: unknown, key: symbol): boolean;
 declare function __vela_native(name: "privateGet", target: unknown, key: symbol): unknown;
 declare function __vela_native(name: "privateSet", target: unknown, key: symbol, value: unknown): unknown;
@@ -79,10 +80,13 @@ declare function __vela_native<T>(name: "defineAccessor", target: T, key: Proper
 declare function __vela_native(name: "accessorPair", target: unknown, key: PropertyKey): [unknown, unknown];
 declare function __vela_native(name: "ownSnapshot", target: object): unknown[];
 declare function __vela_native(name: "makeProxy", target: unknown, handler: unknown): object;
+declare function __vela_native(name: "proxyRecord", value: unknown): [object | null, object | null] | undefined;
 declare function __vela_native(name: "revokeProxy", proxy: unknown): void;
 declare function __vela_native<T>(name: "restrict", value: T, level: number): T;
 declare function __vela_native(name: "restricted", value: unknown, level: number): boolean;
 declare function __vela_native(name: "prototypeOf", value: unknown): object | null;
+declare function __vela_native(name: "constructorName", value: unknown): string | undefined;
+declare function __vela_native(name: "noteConstructor", object: unknown, callee: unknown): void;
 declare function __vela_native<T>(name: "setPrototype", target: T, proto: object | null): T;
 declare function __vela_native(name: "createObject", proto: object | null): object;
 declare function __vela_native(name: "taskState", generator: unknown): number | undefined;

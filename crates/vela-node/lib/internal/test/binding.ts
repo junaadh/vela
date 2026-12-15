@@ -1,0 +1,91 @@
+// Ported from Node.js v26.12.1, lib/internal/test/binding.js (MIT: see crates/vela-node/LICENSE).
+// Tests `require('internal/test/binding')` for the engine `internalBinding`. The
+// prelude already implements the bindings it knows; `cares_wrap` and `uv` are the
+// host-backed ones tests stub.
+
+import { cares } from 'node:internal/dns/cares';
+import { UDP } from 'node:internal/dgram';
+import { constants as http2Constants, Http2Session } from 'node:internal/http2/core';
+import { nghttp2ErrorString } from 'node:internal/http2/util';
+import { Pipe, PipeConstants, TCP, TCPConnectWrap, TCPConstants } from 'node:internal/net';
+import { osBinding } from 'node:os';
+import * as bufferBinding from 'node:internal/vela/buffer_binding';
+import { jsStreamBinding } from 'node:internal/js_stream';
+import { streamWrap } from 'node:internal/stream_wrap';
+import { errorList } from 'vela:node/uv';
+
+const {
+  ArrayPrototypePush,
+  Error,
+  Map,
+  ObjectCreate,
+  ObjectDefineProperty,
+  StringPrototypeStartsWith,
+} = primordials;
+
+process.emitWarning(
+  'These APIs are for internal testing only. Do not use them.',
+  'internal/test/binding',
+);
+
+const udpWrap = { UDP };
+const tcpWrap = { TCP, TCPConnectWrap, constants: TCPConstants };
+const pipeWrap = { Pipe, constants: PipeConstants };
+const http2Binding = { Http2Session, constants: http2Constants, nghttp2ErrorString };
+
+let uv: object | undefined;
+
+function uvBinding(): object {
+  if (uv !== undefined) return uv;
+  const list = errorList();
+  const constants: Record<string, number | (() => Map<number, [string, string]>)> = ObjectCreate(null);
+  const pairs: Array<[number, [string, string]]> = [];
+  for (let i = 0; i < list.length; i++) {
+    const entry = list[i];
+    const err = entry[0];
+    const name = entry[1];
+    const message = entry[2];
+    ArrayPrototypePush(pairs, [err, [name, message]]);
+    constants[`UV_${name}`] = err;
+  }
+  const map = new Map(pairs);
+  constants.getErrorMap = (): Map<number, [string, string]> => new Map(map);
+  uv = constants;
+  return uv;
+}
+
+function filteredInternalBinding(id: string): object {
+  if (StringPrototypeStartsWith(id, 'internal_only')) {
+    const error = new Error(`No such binding: ${id}`);
+    ObjectDefineProperty(error, 'code', {
+      __proto__: null,
+      value: 'ERR_INVALID_MODULE',
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+    throw error;
+  }
+  if (id === 'cares_wrap') return cares;
+  if (id === 'uv') return uvBinding();
+  if (id === 'udp_wrap') return udpWrap;
+  if (id === 'tcp_wrap') return tcpWrap;
+  if (id === 'pipe_wrap') return pipeWrap;
+  if (id === 'stream_wrap') return streamWrap;
+  if (id === 'js_stream') return jsStreamBinding;
+  if (id === 'http2') return http2Binding;
+  if (id === 'os') return osBinding;
+  if (id === 'buffer') return bufferBinding;
+  return internalBinding(id);
+}
+
+const testBinding = {
+  internalBinding: filteredInternalBinding,
+  // A bare `primordials` expression is the whole prelude object. A shorthand
+  // property is not, and the name is not in scope on its own.
+  primordials: primordials,
+};
+
+export { filteredInternalBinding as internalBinding };
+export { testBinding as 'module.exports' };
+export default testBinding;

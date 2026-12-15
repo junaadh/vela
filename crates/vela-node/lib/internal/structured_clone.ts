@@ -2,6 +2,7 @@
 
 import { DOMException } from 'node:internal/per_context/domexception';
 import { cloneBlob, isBlob } from 'node:internal/blob';
+import { cloneX509Certificate, isX509Certificate } from 'node:internal/crypto/x509';
 import { codes } from 'node:internal/errors';
 
 const { ERR_INVALID_ARG_TYPE, ERR_MISSING_ARGS } = codes;
@@ -147,6 +148,11 @@ function cloneValue(val: unknown, seen: Map<object, unknown>): unknown {
     seen.set(obj, out);
     return out;
   }
+  if (isX509Certificate(obj)) {
+    const out = cloneX509Certificate(obj);
+    seen.set(obj, out);
+    return out;
+  }
   if (obj instanceof Boolean) {
     const out = new Boolean(obj.valueOf());
     seen.set(obj, out);
@@ -226,10 +232,13 @@ function cloneValue(val: unknown, seen: Map<object, unknown>): unknown {
   return out;
 }
 
+declare function __vela_native(name: 'bufferDetach', buffer: ArrayBuffer): void;
+
 export function structuredClone<T>(value: T, options?: StructuredSerializeOptions): T {
   if (arguments.length === 0) {
     throw new ERR_MISSING_ARGS('value');
   }
+  const transferred: ArrayBuffer[] = [];
   if (options !== undefined && options !== null) {
     if (typeof options !== 'object') {
       const err = new ERR_INVALID_ARG_TYPE('options', 'Object', options);
@@ -255,9 +264,14 @@ export function structuredClone<T>(value: T, options?: StructuredSerializeOption
           throw dataCloneError('Transfer list contains duplicate ArrayBuffer.');
         }
         seenTransfer.add(item);
+        transferred.push(item);
       }
     }
   }
   const seen = new SafeMap<object, unknown>();
-  return cloneValue(value, seen) as T;
+  const cloned = cloneValue(value, seen) as T;
+  for (let i = 0; i < transferred.length; i++) {
+    __vela_native('bufferDetach', transferred[i]);
+  }
+  return cloned;
 }

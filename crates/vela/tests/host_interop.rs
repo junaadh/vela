@@ -89,6 +89,7 @@ fn total(accounts: Vec<f64>, extra: &Account) -> f64 {
 #[derive(Clone)]
 struct Client {
     base: String,
+    #[vela(skip)]
     calls: Rc<Cell<u32>>,
 }
 
@@ -211,6 +212,7 @@ fn biggest(labeled: Labeled<u32>) -> Option<String> {
 /// A stack of anything that crosses.
 #[vela::class]
 struct Stack<T> {
+    #[vela(skip)]
     items: Vec<T>,
 }
 

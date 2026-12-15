@@ -8,13 +8,23 @@ import type { AbortSignal } from 'node:internal/abort_controller';
 import { AbortError, codes, uvErrmapGet } from 'node:internal/errors';
 import { addAbortListener } from 'node:internal/events/abort_listener';
 import { BlockList } from 'node:internal/blocklist';
+import { KeepAlive } from 'node:internal/vela/keepalive';
 import {
+  Pipe,
+  TCP,
+  hasListener as hostHasListener,
+  idFromFd,
   isIP,
   isIPv4,
   isIPv6,
   isLegalPort,
   isPipeName,
   kNormalizedArgsSymbol,
+  kSetKeepAlive,
+  kSetKeepAliveCount,
+  kSetKeepAliveInitialDelay,
+  kSetKeepAliveInterval,
+  kSetNoDelay,
 } from 'node:internal/net';
 import {
   validateAbortSignal,
@@ -35,15 +45,15 @@ import {
   listenTcp as hostListenTcp,
   listenUnix as hostListenUnix,
   readSocket as hostReadSocket,
-  setNoDelay as hostSetNoDelay,
   shutdownSocket as hostShutdownSocket,
   writeSocket as hostWriteSocket,
-} from 'vela:node/net';
+} from 'node:internal/net';
 
 const {
   ArrayFrom,
   ArrayIsArray,
   Error,
+  MathTrunc,
   ReflectConstruct,
   Number,
   SafeSet,
@@ -181,8 +191,14 @@ class Socket extends Duplex {
   pending = true;
   bytesRead = 0;
   #bytesDispatched = 0;
-  get bytesWritten(): number {
-    return this.#bytesDispatched + this.writableLength;
+  get bytesWritten(): number | undefined {
+    // Node's getter is read off the prototype (`Socket.prototype.bytesWritten`)
+    // before any instance exists. A private field then throws; Node returns undefined.
+    try {
+      return this.#bytesDispatched + this.writableLength;
+    } catch {
+      return undefined;
+    }
   }
   localAddress: string | undefined = undefined;
   localPort: number | undefined = undefined;
@@ -193,8 +209,13 @@ class Socket extends Duplex {
   timeout: number | undefined = undefined;
   server: Server | null = null;
   _server: Server | null = null;
-  _handle: { reading?: boolean } | null = null;
+  _handle: TCP | { reading?: boolean } | null = null;
   allowHalfOpen: boolean;
+  [kSetNoDelay]?: boolean;
+  [kSetKeepAlive]?: boolean;
+  [kSetKeepAliveInitialDelay]?: number;
+  [kSetKeepAliveInterval]?: number;
+  [kSetKeepAliveCount]?: number;
 
   #handleId = 0;
   #reading = false;
@@ -209,6 +230,7 @@ class Socket extends Duplex {
   }> = [];
   #pendingEnd: ((err?: Error | null) => void) | null = null;
   #abortListener: { [Symbol.dispose](): void } | undefined;
+  #keep = new KeepAlive();
 
   constructor(options?: SocketOptions) {
     const opts = options ?? {};
@@ -218,12 +240,23 @@ class Socket extends Duplex {
       highWaterMark: opts.highWaterMark,
     });
     this.allowHalfOpen = Boolean(opts.allowHalfOpen);
+    if (opts.noDelay !== undefined) {
+      this[kSetNoDelay] = Boolean(opts.noDelay);
+    }
+    this[kSetKeepAlive] = Boolean(opts.keepAlive);
+    let keepAliveDelay = opts.keepAliveInitialDelay ?? 0;
+    if (keepAliveDelay < 0) keepAliveDelay = 0;
+    this[kSetKeepAliveInitialDelay] = MathTrunc(keepAliveDelay / 1000);
 
     if (opts.signal !== undefined) {
       validateAbortSignal(opts.signal, 'options.signal');
       const sig = opts.signal;
       if (sig.aborted) {
-        this.destroy(new AbortError(undefined, { cause: sig.reason }));
+        // After the subclass constructor finishes. Destroying here, inside `super()`,
+        // runs a subclass `_destroy` before its private fields exist.
+        process.nextTick(() => {
+          this.destroy(new AbortError(undefined, { cause: sig.reason }));
+        });
       } else {
         this.#abortListener = addAbortListener(sig, () => {
           this.destroy(new AbortError(undefined, { cause: sig.reason }));
@@ -397,7 +430,7 @@ class Socket extends Duplex {
         this.#reading = false;
         return;
       }
-      hostReadSocket(id).then(
+      this.#keep.track(hostReadSocket(id)).then(
         ([errno, bytes]) => {
           this.#reading = false;
           if (this.#closed) {
@@ -466,6 +499,8 @@ class Socket extends Duplex {
   }
 
   _destroy(err: Error | null, callback: (err?: Error | null) => void): void {
+    // A blocked read or connect must not keep the process alive after destroy.
+    this.#keep.unref();
     this.#closeHandle(err !== null);
     const writes = this.#pendingWrites;
     this.#pendingWrites = [];
@@ -534,7 +569,8 @@ class Socket extends Duplex {
         throw new ERR_INVALID_ARG_VALUE('options.host', host, 'must be a string without null bytes');
       }
       this.connecting = true;
-      hostConnectTcp(host, portNum).then(
+      if (!(this._handle instanceof TCP)) this._handle = new TCP(0);
+      this.#keep.track(hostConnectTcp(host, portNum)).then(
         ([errno, id, la, lf, lp, pa, pf, pp]) => {
           if (this.#closed || this.destroyed) {
             if (id !== 0) hostCloseSocket(id);
@@ -546,9 +582,19 @@ class Socket extends Duplex {
             return;
           }
           try {
+            const tcp = this._handle instanceof TCP ? this._handle : new TCP(0);
             this._attachHandle(id, la, lf, lp, pa, pf, pp);
-            if (options.noDelay) {
-              hostSetNoDelay(id, true);
+            if (options.noDelay) this[kSetNoDelay] = true;
+            tcp.attachConnected(id);
+            this._handle = tcp;
+            if (this[kSetNoDelay]) tcp.setNoDelay(true);
+            if (this[kSetKeepAlive] && typeof tcp.setKeepAlive === 'function') {
+              tcp.setKeepAlive(
+                true,
+                this[kSetKeepAliveInitialDelay] ?? 0,
+                this[kSetKeepAliveInterval],
+                this[kSetKeepAliveCount],
+              );
             }
             this.emit('connect');
             this.emit('ready');
@@ -568,7 +614,7 @@ class Socket extends Duplex {
       const path = options.path!;
       validateString(path, 'options.path');
       this.connecting = true;
-      hostConnectUnix(path).then(
+      this.#keep.track(hostConnectUnix(path)).then(
         ([errno, id, la, lf, lp, pa, pf, pp]) => {
           if (this.#closed || this.destroyed) {
             if (id !== 0) hostCloseSocket(id);
@@ -632,22 +678,91 @@ class Socket extends Duplex {
     return this;
   }
 
+  /** The connected id is a `TCP`, so `setNoDelay` and `setKeepAlive` go through that handle. */
+  _bindTcp(id: number): void {
+    const tcp = this._handle instanceof TCP ? this._handle : new TCP(0);
+    tcp.attachConnected(id);
+    this._handle = tcp;
+    if (this[kSetNoDelay]) tcp.setNoDelay(true);
+    if (this[kSetKeepAlive] && typeof tcp.setKeepAlive === 'function') {
+      tcp.setKeepAlive(
+        true,
+        this[kSetKeepAliveInitialDelay] ?? 0,
+        this[kSetKeepAliveInterval],
+        this[kSetKeepAliveCount],
+      );
+    }
+  }
+
   setNoDelay(enable = true): this {
-    if (this.#handleId !== 0) {
-      hostSetNoDelay(this.#handleId, Boolean(enable));
+    const on = Boolean(enable);
+    const handle = this._handle;
+    if (!(handle instanceof TCP)) {
+      this[kSetNoDelay] = on;
+      return this;
+    }
+    if (on !== this[kSetNoDelay]) {
+      this[kSetNoDelay] = on;
+      handle.setNoDelay(on);
     }
     return this;
   }
 
-  setKeepAlive(_enable = false, _initialDelay = 0): this {
+  setKeepAlive(
+    enable?: boolean | { enable?: boolean; initialDelay?: number; interval?: number; count?: number },
+    initialDelayMsecs?: number,
+    intervalMsecs?: number,
+    count?: number,
+  ): this {
+    let on: boolean;
+    let delayMs: number | undefined;
+    let intervalMs: number | undefined;
+    let probes: number | undefined;
+    if (enable !== null && typeof enable === 'object') {
+      on = Boolean(enable.enable);
+      delayMs = enable.initialDelay;
+      intervalMs = enable.interval;
+      probes = enable.count;
+    } else {
+      on = Boolean(enable);
+      delayMs = initialDelayMsecs;
+      intervalMs = intervalMsecs;
+      probes = count;
+    }
+    const initialDelay = delayMs === undefined ? 0 : MathTrunc(delayMs / 1000);
+    const interval = intervalMs === undefined ? undefined : MathTrunc(intervalMs / 1000);
+    const handle = this._handle;
+    if (!(handle instanceof TCP) || typeof handle.setKeepAlive !== 'function') {
+      this[kSetKeepAlive] = on;
+      this[kSetKeepAliveInitialDelay] = initialDelay;
+      this[kSetKeepAliveInterval] = interval;
+      this[kSetKeepAliveCount] = probes;
+      return this;
+    }
+    if (
+      on !== this[kSetKeepAlive] ||
+      (on && (
+        this[kSetKeepAliveInitialDelay] !== initialDelay ||
+        this[kSetKeepAliveInterval] !== interval ||
+        this[kSetKeepAliveCount] !== probes
+      ))
+    ) {
+      this[kSetKeepAlive] = on;
+      this[kSetKeepAliveInitialDelay] = initialDelay;
+      this[kSetKeepAliveInterval] = interval;
+      this[kSetKeepAliveCount] = probes;
+      handle.setKeepAlive(on, initialDelay, interval, probes);
+    }
     return this;
   }
 
   ref(): this {
+    this.#keep.ref();
     return this;
   }
 
   unref(): this {
+    this.#keep.unref();
     return this;
   }
 
@@ -698,6 +813,16 @@ export interface ListenOptions {
   signal?: AbortSignal;
 }
 
+/** `listen(handle)`, `listen({ handle })`, `listen({ _handle })`, or `listen({ fd })`. */
+interface ListenHandleRecord {
+  handle?: unknown;
+  _handle?: unknown;
+  fd?: unknown;
+  port?: unknown;
+  path?: unknown;
+  signal?: AbortSignal;
+}
+
 class Server extends EventEmitter {
   listening = false;
   maxConnections: number | undefined = undefined;
@@ -711,6 +836,7 @@ class Server extends EventEmitter {
   #connections: Set<Socket> = new SafeSet();
   #closing = false;
   #abortListener: { [Symbol.dispose](): void } | undefined;
+  #keep = new KeepAlive();
 
   constructor(options?: ServerOptions | ((socket: Socket) => void), connectionListener?: (socket: Socket) => void) {
     super();
@@ -738,6 +864,8 @@ class Server extends EventEmitter {
 
     let options: ListenOptions = {};
     let cb: (() => void) | undefined;
+    let adopted: TCP | Pipe | undefined;
+    let adoptedFd: number | undefined;
 
     if (args.length > 0 && typeof args[args.length - 1] === 'function') {
       cb = args[args.length - 1] as () => void;
@@ -746,8 +874,24 @@ class Server extends EventEmitter {
 
     if (args.length === 0) {
       options = { port: 0 };
+    } else if (args[0] instanceof TCP || args[0] instanceof Pipe) {
+      adopted = args[0];
     } else if (typeof args[0] === 'object' && args[0] !== null) {
-      options = args[0] as ListenOptions;
+      const record = args[0] as ListenHandleRecord;
+      const raw = record.handle !== undefined ? record.handle : record._handle;
+      if (raw instanceof TCP || raw instanceof Pipe) {
+        adopted = raw;
+        if (record.signal !== undefined) options = { signal: record.signal };
+      } else if (
+        typeof record.fd === 'number' &&
+        record.port === undefined &&
+        record.path === undefined
+      ) {
+        adoptedFd = record.fd;
+        if (record.signal !== undefined) options = { signal: record.signal };
+      } else {
+        options = args[0] as ListenOptions;
+      }
     } else if (isPipeName(args[0])) {
       options = { path: args[0] };
     } else {
@@ -774,6 +918,29 @@ class Server extends EventEmitter {
     }
 
     this.#closing = false;
+
+    if (adopted !== undefined) {
+      const id = adopted.listenerId();
+      if (id === 0) {
+        process.nextTick(() => {
+          this.emit('error', new Error('listen EINVAL: invalid argument'));
+        });
+        return this;
+      }
+      this.#listenExisting(id, adopted.localAddress());
+      return this;
+    }
+    if (adoptedFd !== undefined) {
+      const id = idFromFd(adoptedFd);
+      if (id === 0 || !hostHasListener(id)) {
+        process.nextTick(() => {
+          this.emit('error', new Error('listen EINVAL: invalid argument'));
+        });
+        return this;
+      }
+      this.#listenExisting(id, null);
+      return this;
+    }
 
     if (options.path) {
       const path = options.path;
@@ -824,12 +991,24 @@ class Server extends EventEmitter {
     return this;
   }
 
+  #listenExisting(id: number, address: AddressInfo | string | null): void {
+    this.#listenerId = id;
+    this.#address = address;
+    this.listening = true;
+    process.nextTick(() => {
+      if (this.listening) {
+        this.emit('listening');
+      }
+    });
+    this.#acceptLoop(id);
+  }
+
   #acceptLoop(id: number): void {
     const next = (): void => {
       if (!this.listening || this.#closing || this.#listenerId !== id) {
         return;
       }
-      hostAccept(id).then(
+      this.#keep.track(hostAccept(id)).then(
         ([errno, socketId, la, lf, lp, pa, pf, pp]) => {
           if (!this.listening || this.#closing || this.#listenerId !== id) {
             if (socketId !== 0) hostCloseSocket(socketId);
@@ -863,9 +1042,7 @@ class Server extends EventEmitter {
           socket.server = this;
           socket._server = this;
           socket._attachHandle(socketId, la, lf, lp, pa, pf, pp);
-          if (this.noDelay) {
-            hostSetNoDelay(socketId, true);
-          }
+          socket._bindTcp(socketId);
           try {
             this.#connections.add(socket);
             this.emit('connection', socket);
@@ -942,10 +1119,12 @@ class Server extends EventEmitter {
   }
 
   ref(): this {
+    this.#keep.ref();
     return this;
   }
 
   unref(): this {
+    this.#keep.unref();
     return this;
   }
 

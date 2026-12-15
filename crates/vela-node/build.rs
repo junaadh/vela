@@ -28,7 +28,12 @@ fn main() {
     for path in &files {
         let name = path.strip_prefix(&lib).unwrap().with_extension("");
         let name = name.to_string_lossy().replace('\\', "/");
-        if !name.starts_with("internal/") {
+        // Public modules and every internal module. Node exposes `internal/*` with
+        // `--expose-internals`; the suite asks for that flag and then requires the
+        // module by the `internal/` id. Bootstrap itself is not a case: this switch
+        // is concatenated into that file, and a require of it would recurse.
+        if !name.starts_with("internal/bootstrap/")
+        {
             writeln!(lookup, "case '{name}': case 'node:{name}': mod = require('node:{name}'); break;").unwrap();
         }
     }

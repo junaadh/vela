@@ -255,6 +255,56 @@ fn named_properties_on_arrays() {
 }
 
 #[test]
+fn index_accessors() {
+    // A getter on an element, the way React installs an omitted-object placeholder.
+    // Node runs the getter and setter; `length` grows when the index is past the end.
+    agree(
+        r#"function run() {
+  const out = [];
+  const a: any = [10, 20, 30];
+  let set = "";
+  Object.defineProperty(a, "1", {
+    get() { return "omitted"; },
+    set(v) { set += String(v); },
+    enumerable: true,
+    configurable: false,
+  });
+  out.push(a[1], a["1"]);
+  a[1] = 7;
+  a["1"] = 8;
+  out.push(set, a[1], a.length, a[0], a[2]);
+  const desc = Object.getOwnPropertyDescriptor(a, "1");
+  out.push(desc.enumerable, desc.configurable, typeof desc.get, typeof desc.set, desc.get());
+  let del = "ok";
+  try { delete a[1]; } catch (e) { del = e.name; }
+  out.push(del, 1 in a, Object.keys(a).join(), Object.getOwnPropertyNames(a).join());
+  const seen = [];
+  a.forEach((v, i) => { seen.push(i + ":" + v); });
+  out.push(seen.join(","));
+  a[0] = 4;
+  out.push(a[0], a[1]);
+  const b: any = [1];
+  Object.defineProperty(b, 5, {
+    get() { return "far"; },
+    set() {},
+    enumerable: true,
+    configurable: true,
+  });
+  out.push(b.length, b[5], 1 in b, 4 in b, 5 in b, Object.keys(b).join());
+  delete b[5];
+  out.push(b.length, 5 in b, String(b[5]));
+  const c: any = [1, 2];
+  Object.freeze(c);
+  let frozen = "ok";
+  try { Object.defineProperty(c, "0", { get() { return 9; } }); } catch (e) { frozen = e.name; }
+  out.push(frozen, c[0]);
+  return out.join("|");
+}"#,
+        "omitted|omitted|78|omitted|3|10|30|true|false|function|function|omitted|TypeError|true|0,1,2|0,1,2,length|0:10,1:omitted,2:30|4|omitted|6|far|false|false|true|0,5|6|false|undefined|TypeError|1",
+    );
+}
+
+#[test]
 fn array_errors() {
     fails("[1].frobnicate();", "an array has no method 'frobnicate'");
     fails("\"abc\".frobnicate();", "\"abc\" has no method 'frobnicate'");

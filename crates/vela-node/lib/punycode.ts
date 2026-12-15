@@ -201,5 +201,14 @@ const punycodeExports = {
   toUnicode,
 };
 
+// Node warns once when the module is loaded (DEP0040).
+if (process.noDeprecation !== true) {
+  process.emitWarning(
+    'The `punycode` module is deprecated. Please use a userland alternative instead.',
+    'DeprecationWarning',
+    'DEP0040',
+  );
+}
+
 export { punycodeExports as 'module.exports' };
 export default punycodeExports;

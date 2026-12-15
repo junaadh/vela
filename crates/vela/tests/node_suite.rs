@@ -102,6 +102,14 @@ fn flags(text: &str) -> Option<String> {
     text.lines().take(30).find_map(|line| line.trim().strip_prefix("// Flags:").map(|flags| flags.trim().to_string()))
 }
 
+/// Flags that still stop the test. `--expose-internals` only opens `internal/*`,
+/// which `getBuiltinModule` already serves, so that flag alone is not a skip.
+fn blocking_flags(text: &str) -> Option<String> {
+    let flags = flags(text)?;
+    let rest: Vec<&str> = flags.split_whitespace().filter(|flag| *flag != "--expose-internals").collect();
+    if rest.is_empty() { None } else { Some(rest.join(" ")) }
+}
+
 fn worker_count() -> usize {
     if let Ok(val) = std::env::var("VELA_NODE_SUITE_JOBS")
         && let Ok(n) = val.parse::<usize>()
@@ -112,20 +120,43 @@ fn worker_count() -> usize {
     std::thread::available_parallelism().map_or(4, |n| n.get().clamp(1, 5))
 }
 
+/// Kills `pid`'s process group. The test is its own group (`process_group(0)`), so this
+/// also takes the children it spawned, which otherwise survive the parent and hold ports
+/// for the next test.
+fn kill_group(pid: u32) {
+    #[cfg(unix)]
+    {
+        let _ = Command::new("kill").args(["-9", &format!("-{pid}")]).status();
+    }
+    #[cfg(not(unix))]
+    let _ = pid;
+}
+
 fn run_one(vela: &Path, suite: &Path, test: &str, scratch: &Path, worker_id: usize) -> (Outcome, String) {
     let path = suite.join(test);
     let text = std::fs::read_to_string(&path).unwrap_or_default();
-    if let Some(flags) = flags(&text) {
+    if let Some(flags) = blocking_flags(&text) {
         return (Outcome::Fail(format!("needs node flags: {flags}")), String::new());
     }
     let log = scratch.join(format!("output-{worker_id}.txt"));
     let file = std::fs::File::create(&log).expect("the output file");
+    // Node's `test/common/tmpdir.js` roots its temp dir at `NODE_TEST_DIR`. One directory
+    // per test, so parallel workers don't share `.tmp.<id>` or leftover sockets.
+    let test_dir = scratch.join(format!("{worker_id}-{}", test.replace('/', "_")));
+    let _ = std::fs::remove_dir_all(&test_dir);
+    std::fs::create_dir_all(&test_dir).expect("the test directory");
     let mut cmd = Command::new(vela);
     cmd.args(["run", "-A", "all"])
         .arg(&path)
         .current_dir(suite)
         .env("NODE_SKIP_FLAG_CHECK", "1")
         .env("TEST_SERIAL_ID", worker_id.to_string())
+        .env("NODE_TEST_DIR", &test_dir)
+        // The agent sandbox sets these. They force every stream colorless, so
+        // Node's TTY color tests fail. Node's suite assumes they are unset.
+        .env_remove("FORCE_COLOR")
+        .env_remove("NO_COLOR")
+        .env_remove("NODE_DISABLE_COLORS")
         .stdin(Stdio::null())
         .stdout(file.try_clone().expect("the output file"))
         .stderr(file);
@@ -139,14 +170,16 @@ fn run_one(vela: &Path, suite: &Path, test: &str, scratch: &Path, worker_id: usi
             break Some(status);
         }
         if start.elapsed() > TIMEOUT {
-            #[cfg(unix)]
-            let _ = Command::new("kill").args(["-9", &format!("-{pid}")]).status();
+            kill_group(pid);
             let _ = child.kill();
             let _ = child.wait();
             break None;
         }
         std::thread::sleep(Duration::from_millis(5));
     };
+    // The parent has exited (or been killed). Anything still in its group is a leak.
+    kill_group(pid);
+    let _ = std::fs::remove_dir_all(&test_dir);
     let output = std::fs::read_to_string(&log).unwrap_or_default();
     let outcome = match status {
         None => Outcome::Fail("timed out".into()),

@@ -330,6 +330,27 @@ impl RunError {
 /// V8's default `Error.stackTraceLimit`.
 const TRACE_FRAMES: usize = 10;
 
+/// Source compiled by `eval` / `Function` / a dynamic `require`, keyed by the path their
+/// stack frames name. `sourceLine` reads it: that path is not a file on disk for `eval`,
+/// and a required file's frames are in the wrapper, not the file itself.
+static EVAL_SOURCES: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, String>>> =
+    std::sync::OnceLock::new();
+
+/// Remember `text` as the source of stack frames named `path`.
+pub fn note_eval_source(path: &str, text: &str) {
+    let sources = EVAL_SOURCES.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    if let Ok(mut sources) = sources.lock() {
+        sources.insert(path.to_string(), text.to_string());
+    }
+}
+
+/// Line `line` (1-based) of an `eval` source registered under `path`.
+pub fn eval_source_line(path: &str, line: usize) -> Option<String> {
+    let sources = EVAL_SOURCES.get()?.lock().ok()?;
+    let text = sources.get(path)?;
+    text.lines().nth(line.checked_sub(1)?).map(str::to_string)
+}
+
 /// `frames` as JavaScript's `stack` shows them, a line per frame after `header`.
 fn stack_text(header: &str, frames: &[StackFrame]) -> String {
     let mut text = header.to_string();
@@ -754,7 +775,8 @@ pub struct Vm {
     /// `NESTED_THROW`).
     nested_thrown: Option<Val>,
     /// Dynamically compiled programs loaded at runtime (e.g. `eval`, `Function`, dynamic `require`).
-    dynamic_programs: Vec<std::sync::Arc<Program>>,
+    /// Each `Box<Program>` has a stable heap address for the lifetime of the run (only cleared on a new run).
+    dynamic_programs: Vec<Box<Program>>,
     /// Pointer to the active main program while running.
     main_program: Option<*const Program>,
     // Register offset of this invocation, including reentrant and runtime imports.
@@ -1001,9 +1023,21 @@ impl Vm {
         }
     }
 
-    /// Promises from a host's async functions not settled yet. Each keeps a loop alive.
+    /// Promises from a host's async functions not settled yet. Each keeps a loop alive
+    /// unless [Vm::adjust_unref_host] said it belongs to an `unref`'d handle.
     pub fn pending_host_promises(&self) -> usize {
         self.heap.pending_host_promises()
+    }
+
+    /// How many pending host calls must not keep the loop alive.
+    pub fn unref_host_ops(&self) -> i32 {
+        self.heap.unref_host
+    }
+
+    /// `delta` is negative when a pending host call becomes `unref`'d and positive when
+    /// that call settles or is `ref`'d again. The stored count is how many to ignore.
+    pub fn adjust_unref_host(&mut self, delta: i32) {
+        self.heap.unref_host = (self.heap.unref_host - delta).max(0);
     }
 
     /// Whether a timer that keeps the loop alive (one not `unref`'d) is scheduled.
@@ -1168,8 +1202,9 @@ impl Vm {
                     fn call(&self, id: u32, cx: &mut Cx, args: &[JsValue]) -> Result<JsValue, Throw> { self.0.call(id, cx, args) }
                     fn is_async(&self, id: u32) -> bool { self.0.is_async(id) }
                     fn call_async(&self, id: u32, cx: &mut Cx, args: &[JsValue], slot: u32) -> Result<(), Throw> { self.0.call_async(id, cx, args, slot) }
+                    fn interrupted(&self) -> bool { self.0.interrupted() }
+                    fn add_native(&self, body: NativeFn) -> Option<u32> { self.0.add_native(body) }
                     fn native(&self, id: u32) -> Option<NativeFn> { self.0.native(id) }
-                    fn refuel(&self) -> Result<(), RunError> { self.0.refuel() }
                 }
                 self.run::<_, false>(program, func, &DynHost(host), limits, base)
             }
@@ -1192,14 +1227,14 @@ impl Vm {
     }
 
     /// Loads a dynamically compiled `Module` onto this VM without mutating the running
-    /// `Program`. Returns the new `Arc<Program>` and the local function index of `@init`.
+    /// `Program`. Returns the global function id of `@init`.
     pub(crate) fn load_dynamic_module(
         &mut self,
         current: &Program,
         host: &dyn Host,
         mut module: Module,
         prelude_globals: u32,
-    ) -> Result<(std::sync::Arc<Program>, u32), RunError> {
+    ) -> Result<u32, RunError> {
         let main = self.main_program_ref(current);
         let main_ptr = main as *const Program;
         let main_funcs_len = main.funcs.len() as u32;
@@ -1321,20 +1356,19 @@ impl Vm {
         dyn_prog.dyn_strs = dyn_strs.into();
         dyn_prog.pool_owner = Some(main_ptr);
         self.next_dynamic_func = func_base + dyn_prog.funcs.len() as u32;
-        let arc = std::sync::Arc::new(dyn_prog);
-        self.dynamic_programs.push(arc.clone());
-        Ok((arc, entry_local))
+        self.dynamic_programs.push(Box::new(dyn_prog));
+        Ok(func_base + entry_local)
     }
 
-    /// Resolves a global function id to its owning program and local function index.
-    fn resolve_foreign(&self, current: &Program, global_func: u32) -> Result<(Option<std::sync::Arc<Program>>, u32), RunError> {
+    /// Resolves a global function id to its owning program pointer and local function index.
+    fn resolve_foreign(&self, current: &Program, global_func: u32) -> Result<(*const Program, u32), RunError> {
         let main = self.main_program_ref(current);
         if (global_func as usize) < main.funcs.len() {
-            return Ok((None, global_func));
+            return Ok((main as *const Program, global_func));
         }
         for prog in &self.dynamic_programs {
             if let Some(local) = prog.is_local_func(global_func) {
-                return Ok((Some(prog.clone()), local));
+                return Ok((&**prog as *const Program, local));
             }
         }
         Err(RunError::InvalidOperation("function out of range"))
@@ -1358,12 +1392,11 @@ impl Vm {
         if stacker::remaining_stack().is_some_and(|left| left < NEST_STACK) {
             return Err(RunError::CallLimit);
         }
-        let (target_arc, local_func) = self.resolve_foreign(current, global_func)?;
-        let main_ptr = self.main_program_ref(current) as *const Program;
-        let target_ref: &Program = match &target_arc {
-            Some(arc) => arc.as_ref(),
-            None => unsafe { &*main_ptr },
-        };
+        let (target_ptr, local_func) = self.resolve_foreign(current, global_func)?;
+        // SAFETY: `target_ptr` points either to the live main `Program` or to a `Box<Program>`
+        // inside `self.dynamic_programs`, which is append-only during a run and never moves its
+        // boxed allocations.
+        let target_ref: &Program = unsafe { &*target_ptr };
         let info = &target_ref.funcs[local_func as usize];
         let base = top;
         let locals = info.locals as usize;
@@ -1412,12 +1445,14 @@ impl Vm {
         self.outer_depth += saved.frames.len() + 1;
         self.task_floor = self.heap.tasks.running.len();
         self.nesting += 1;
-        let outer_pcs: Vec<u32> = saved
-            .frames
-            .iter()
-            .rev()
-            .map(|f| f.ret_pc.saturating_sub(1))
-            .collect();
+        // The frames above are this program's callers. The function making the foreign
+        // call is the one running, so it has no frame yet: its call instruction is
+        // `fault_pc` (the threaded handlers set it before they get here). Without it,
+        // a stack captured in the other program never shows `eval` / `new Function` /
+        // a required file.
+        let mut outer_pcs = Vec::with_capacity(saved.frames.len() + 1);
+        outer_pcs.push(self.fault_pc as u32);
+        outer_pcs.extend(saved.frames.iter().rev().map(|f| f.ret_pc.saturating_sub(1)));
         self.saved_call_stacks.push((current as *const Program, outer_pcs));
         let result = self.run_any_dyn(target_ref, local_func, host, limits, base);
         self.saved_call_stacks.pop();
@@ -2259,12 +2294,18 @@ impl Vm {
         }
         // A task outlives the call that created it. Its saved PC and handlers
         // refer to the original program, not the prelude resuming the promise.
-        let target = self.dynamic_programs.iter().find(|p| p.func_base == owner).cloned();
-        let target = match &target {
-            Some(p) => p.as_ref(),
-            None if owner == 0 => self.main_program_ref(program),
+        let target_ptr: *const Program = match self
+            .dynamic_programs
+            .iter()
+            .find(|p| p.func_base == owner)
+        {
+            Some(p) => &**p as *const Program,
+            None if owner == 0 => self.main_program_ref(program) as *const Program,
             None => return Err(RunError::InvalidOperation("missing task program")),
         };
+        // SAFETY: `target_ptr` points to the live main `Program` or a `Box<Program>` in
+        // `self.dynamic_programs`, which is append-only during the run.
+        let target: &Program = unsafe { &*target_ptr };
         let host = self.active_host.ok_or(RunError::InvalidOperation("missing task host"))?;
         let saved_mode = self.resume_mode;
         let saved_pc = self.fault_pc;
@@ -2539,7 +2580,7 @@ impl Vm {
     /// `error` told with what it was about, from the instruction that raised it and its
     /// operands: which property a read was after, what the called value was. Called while
     /// the failing frame is still the newest, so its registers are still there.
-    fn detail(&self, program: &Program, error: RunError) -> RunError {
+    fn detail(&mut self, program: &Program, error: RunError) -> RunError {
         let RunError::InvalidOperation(plain) = error else {
             return error;
         };
@@ -2552,7 +2593,7 @@ impl Vm {
         }
     }
 
-    fn detail_message(&self, program: &Program, plain: &'static str) -> Option<String> {
+    fn detail_message(&mut self, program: &Program, plain: &'static str) -> Option<String> {
         let insn = program.code.get(self.fault_pc)?.get();
         // Callee frames start at their caller's `top`.
         let base = self.frames.last().map_or(self.entry_base, |frame| frame.top as usize);
@@ -2564,14 +2605,15 @@ impl Vm {
         };
         let ops = &program.operands;
         let op = |at: u32| ops.get(at as usize).copied().unwrap_or(0);
-        let site = |site: u32| program.sites.get(site as usize).copied();
-        let name = |site: load::Site| {
-            program
-                .atoms
-                .get(site.atom as usize)
-                .map(|units| String::from_utf16_lossy(units))
-                .unwrap_or_default()
+        // A dynamic program's site index is offset into `Vm::sites`. The main program's
+        // sites are copied there at the start of the run, so the same table answers both.
+        let site = |at: u32| {
+            self.sites
+                .get(at as usize)
+                .copied()
+                .or_else(|| program.sites.get(at as usize).copied())
         };
+        let name = |site: load::Site| String::from_utf16_lossy(self.heap.atoms.name(program.pool(), site.atom));
         let show = |value: Val| self.describe(program, value);
         let message = match (plain, insn) {
             ("cannot read properties of undefined or null", Insn::GetProp { site: at, .. }) => {
@@ -2604,9 +2646,9 @@ impl Vm {
                 | Insn::CallSpread { args, .. },
             ) => format!("{} is not a function", show(reg(op(args)))),
             ("value is not a function", Insn::CallMethod { args, .. }) => {
-                let site = site(op(args))?;
-                let object = show(reg(site.obj.into()));
-                format!("{object} has no method '{}'", name(site))
+                let found = site(op(args))?;
+                let object = show(reg(found.obj.into()));
+                format!("{object} has no method '{}'", name(found))
             }
             (
                 "unsupported array method" | "unsupported string method",
@@ -3382,6 +3424,30 @@ impl Vm {
                     let this = r!(ops[args as usize + 1]);
                     tick!();
                     count!(calls);
+                    // `new` and `super()` armed this receiver. `Error.call(this)` did not:
+                    // `Error()` makes a new error and leaves `this` alone.
+                    let armed = self.heap.take_construct_receiver(this);
+                    if !armed && self.heap.class_call(callee) == Some(ClassCall::Construct) {
+                        let at = args as usize + 2;
+                        let mut values = vec![callee];
+                        for &slot in &ops[at + 1..at + 1 + ops[at] as usize] {
+                            values.push(r!(slot));
+                        }
+                        let helper = self.heap.intrinsics[heap::CONSTRUCT];
+                        (base, top, pc) = self.enter_spread(
+                            program,
+                            helper,
+                            Val::UNDEFINED,
+                            &values,
+                            program.empty_args,
+                            base,
+                            top,
+                            pc,
+                            dst.into(),
+                            &limits,
+                        )?;
+                        continue;
+                    }
                     let callee = self.heap.constructor(callee).unwrap_or(callee);
                     let (func, captures) = match callee.unpack() {
                         V::Fn(func) => (func, None),
@@ -3489,6 +3555,18 @@ impl Vm {
                         self.native_args = values;
                         return Err(err);
                     }
+                    let armed = self.heap.take_construct_receiver(this);
+                    if !armed && self.heap.class_call(callee) == Some(ClassCall::Construct) {
+                        values.insert(0, callee);
+                        let helper = self.heap.intrinsics[heap::CONSTRUCT];
+                        let entered = self.enter_spread(
+                            program, helper, Val::UNDEFINED, &values, program.empty_args,
+                            base, top, pc, dst.into(), &limits,
+                        );
+                        self.native_args = values;
+                        (base, top, pc) = entered?;
+                        continue;
+                    }
                     let resolved = self.heap.constructor(callee).unwrap_or(callee);
                     let foreign = match resolved.unpack() {
                         V::Fn(f) if program.is_local_func(f).is_none() => Some((f, None)),
@@ -3578,11 +3656,14 @@ impl Vm {
                     r!(dst) = self.heap.new_object_proto(prototype)?;
                     if callee != load::NO_CALLEE {
                         self.heap.constructing = Some((r!(dst), r!(callee)));
+                        self.heap.construct_call = true;
+                        self.heap.note_ctor(r!(dst), r!(callee));
                     }
                 }
                 Insn::MakeClass { dst, ctor } => r!(dst) = self.heap.make_class(r!(ctor))?,
                 Insn::ConstructResult { dst, value, obj } => {
                     self.heap.constructing = None;
+                    self.heap.construct_call = false;
                     r!(dst) = match r!(value).unpack() {
                         V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_) => r!(value),
                         _ => r!(obj),

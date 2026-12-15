@@ -90,6 +90,7 @@ const Reflect = {
       proto = Object.prototype;
     }
     const object: object = Object.create(proto as object);
+    __vela_native("noteConstructor", object, made);
     __vela_native("armNewTarget", object, made);
     const result = __vela_call(target, object, ...Array.from(args));
     return (typeof result === "object" && result !== null) || typeof result === "function" ? (result as object) : object;

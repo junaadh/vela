@@ -675,6 +675,20 @@ class Array<T> {
 // Arrays iterate their values, as `values()` does: the same function.
 __vela_native("defineProperty", Array.prototype, Symbol.iterator, Array.prototype.values, 5);
 
+// The `arguments` object: indexed and `length` like the parameter list, not an array.
+// The tag is what `Object.prototype.toString` reports (`[object Arguments]`).
+const argumentsObject = (values: unknown[]): object => {
+  const object: Record<string, unknown> = {};
+  const length = values.length;
+  for (let i = 0; i < length; i++) {
+    object["" + i] = values[i];
+  }
+  __vela_native("defineProperty", object, "length", length, 5);
+  __vela_native("defineProperty", object, Symbol.toStringTag, "Arguments", 4);
+  __vela_native("defineProperty", object, Symbol.iterator, Array.prototype.values, 5);
+  return object;
+};
+
 // The names `with` would not bind from an array (ES2015 on), on a null-prototype object.
 const arrayUnscopables = __vela_native("createObject", null) as Properties;
 for (const name of ["at", "copyWithin", "entries", "fill", "find", "findIndex", "findLast", "findLastIndex", "flat", "flatMap", "includes", "keys", "toReversed", "toSorted", "toSpliced", "values"]) {

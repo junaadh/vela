@@ -57,6 +57,17 @@ fn require_cycles_see_partial_exports() {
 }
 
 #[test]
+fn dynamic_require_of_es_modules_uses_the_same_facade() {
+    // A computed `require` is not in the static link table. It still compiles the
+    // module and links the facade: `__esModule` beside a default, the namespace when
+    // there is no default, and a `'module.exports'` export as the value.
+    agree(
+        "interop/dyn.cjs",
+        "__esModule,default,e ; true ; D ; E ; q ;  ; whole ; __esModule,default,tag ; true ; 7 ; box",
+    );
+}
+
+#[test]
 fn es_modules_and_commonjs_interoperate() {
     // Named imports of what Node's lexer finds, read as own properties once the module
     // ran (a throwing getter reads as undefined); `'module.exports'`, also through
