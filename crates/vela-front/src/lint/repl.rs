@@ -373,7 +373,7 @@ impl Scope {
 pub struct EvalLoader {
     loader: LoaderConfig,
     options: Options,
-    library: std::sync::OnceLock<Option<&'static Library>>,
+    library: std::cell::OnceCell<Option<&'static Library>>,
     /// Files at least this long leave their functions until they are called.
     waits_from: usize,
 }
@@ -384,6 +384,9 @@ pub struct Evaluated {
     pub prelude_globals: u32,
     /// The code of the functions that are stubs in `module`, if any is.
     pub late: Option<Box<dyn FunctionSource>>,
+    /// What its stack frames call it, and the text they are in.
+    pub file: String,
+    pub text: Arc<str>,
 }
 
 /// Below this, keeping a file's tree for later costs more than compiling all of it.
@@ -394,9 +397,20 @@ impl EvalLoader {
         Self {
             loader,
             options,
-            library: std::sync::OnceLock::new(),
+            library: std::cell::OnceCell::new(),
             waits_from: WAITS_FROM,
         }
+    }
+
+    pub fn config(&self) -> &LoaderConfig {
+        &self.loader
+    }
+
+    /// Takes the flags of `loader`; what host modules there are stays.
+    pub fn set_flags(&mut self, loader: &LoaderConfig) {
+        self.loader.conditions.clone_from(&loader.conditions);
+        self.loader.no_addons = loader.no_addons;
+        self.loader.preserve_symlinks = loader.preserve_symlinks;
     }
 
     /// Leaves functions until they are called in files from `length` bytes on: 0 for all,
@@ -415,11 +429,13 @@ impl EvalLoader {
 
 /// Compiles a JavaScript source string for runtime `eval()` / `Function()` / dynamic `require()`.
 /// Links against the shared prelude (so all built-ins and globalThis hooks work) and returns
-/// `(module, prelude_globals)` where `@init` returns the script's completion value.
+/// `(module, prelude_globals)` where `@init` returns the script's completion value. That is
+/// with `wrapper` the function Node runs a CommonJS module in, whose body `text` is.
 pub fn compile_eval(
     path: &Path,
     text: &str,
     eval: &EvalLoader,
+    wrapper: bool,
 ) -> Result<Evaluated> {
     let target = target::Target::default();
     let prelude = Prelude::shared()?;
@@ -440,8 +456,9 @@ pub fn compile_eval(
     };
     compiler.prelude_globals = Some(prelude.globals.clone());
     compiler.prelude_public = prelude.public.clone();
-    let eval_path = path.with_extension("mjs");
-    let mut source = Source::parse(&eval_path, text.to_string(), None, true)?;
+    let shape = if wrapper { Shape::Wrapper } else { Shape::Eval };
+    let mut source = Source::parse_as(shape, path, text.to_string(), None, true)?;
+    let text = source.text.clone();
     let needs_void = source.body.is_empty()
         || matches!(
             source.body.last(),
@@ -460,8 +477,8 @@ pub fn compile_eval(
     } else {
         std::path::absolute(path).unwrap_or_else(|_| path.to_owned())
     };
-    // Stack frames name this path (`foo.js`, or `<eval>.js`). Parsing used a `.mjs`
-    // path so the text is a module; `sourceLine` looks the frames up by this name.
+    // Stack frames name this path (`foo.js`, or `<eval>.js`), and `sourceLine` looks them
+    // up by it.
     let shown = location.display().to_string();
     let entry = compiler.add(None, source, location.parent().map(Path::to_owned))?;
     // `require()` of an ES module: link the facade (`__esModule` beside a default) before
@@ -489,18 +506,7 @@ pub fn compile_eval(
             function.file = shown.clone();
         }
     }
-    Ok(Evaluated { module, prelude_globals, late })
-}
-
-/// The path `compile_eval` writes into stack frames for `path`: absolute, so `eval` and
-/// the source lookup agree.
-pub fn eval_source_name(path: &Path) -> String {
-    let location = if path.is_absolute() {
-        path.to_owned()
-    } else {
-        std::path::absolute(path).unwrap_or_else(|_| path.to_owned())
-    };
-    location.display().to_string()
+    Ok(Evaluated { module, prelude_globals, late, file: shown, text })
 }
 
 /// One editor line. Refresh on the next prompt so installs and edits show up.
@@ -692,7 +698,7 @@ fn collect_exports(
         };
         path
     } else {
-        let conditions = packages::conditions(mode, target.require_module(), &[]);
+        let conditions = packages::conditions(mode, target.require_module(), Default::default());
         let Ok(Some(path)) = packages::resolve(specifier, dir, mode, &conditions, false) else {
             return;
         };

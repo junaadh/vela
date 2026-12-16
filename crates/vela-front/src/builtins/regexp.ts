@@ -542,15 +542,16 @@ class RegExp {
     }
     // The native matcher already searches forward. For an ordinary splitter,
     // skip failed sticky positions in one search. Custom exec must see each try.
-    const search = C === RegExp && Object.getOwnPropertyDescriptor(RegExp.prototype, "exec")?.value === originalRegExpExec;
+    const search = (C as unknown) === RegExp && Object.getOwnPropertyDescriptor(RegExp.prototype, "exec")?.value === originalRegExpExec;
     let p = 0;
     let q = p;
     while (q < size) {
       splitter.lastIndex = q;
       const z = search ? regexpBuiltinExec(splitter as unknown as RegExpSlots, S, true) : regexpExec(splitter, S);
       if (search) {
-        if (z === null || z.index >= size) break;
-        q = z.index;
+        const at = z === null ? size : (z.index as number);
+        if (at >= size) break;
+        q = at;
       }
       if (z === null) {
         q = advanceStringIndex(S, q, unicodeMatching);

@@ -14,6 +14,9 @@ pub enum Inspection<'a> {
     },
 }
 
+/// The function ids a session's own code may take (see `Vm::function_room`).
+const FUNCTION_ROOM: u32 = 1 << 24;
+
 pub struct Interactive {
     bootstrap_functions: usize,
     base: Base,
@@ -39,8 +42,13 @@ impl Interactive {
         if first {
             self.cells.extend(0..slots);
             out.globals = out.globals.max(slots);
+            vm.function_room = FUNCTION_ROOM;
         } else {
             vm.heap.atoms.append_to(&mut out);
+            // Code loaded at runtime since has property sites and imports after the
+            // program's: what is appended takes numbers after those.
+            out.sites.extend_from_slice(&vm.sites[out.sites.len()..]);
+            out.imports.resize(vm.links.len(), Default::default());
             while self.cells.len() < slots as usize {
                 let cell = vm.heap.new_cell();
                 vm.heap.interactive_cells.push(cell);
@@ -56,7 +64,7 @@ impl Interactive {
                         *id = *self
                             .cells
                             .get(*id as usize)
-                            .ok_or(RunError::InvalidOperation("interactive global out of range"))?;
+                            .ok_or(RunError::Fault(Fault::InteractiveGlobalRange))?;
                     }
                 }
             }

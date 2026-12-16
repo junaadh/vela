@@ -17,6 +17,8 @@
 //! warmed-up VM runs numeric and closure code without allocating.
 
 mod dis;
+mod fault;
+pub use fault::Fault;
 mod interactive;
 pub use interactive::{Inspection, Interactive};
 mod late;
@@ -205,10 +207,6 @@ enum Params<'a> {
 /// notices an interrupt.
 const FUEL: u64 = 1 << 16;
 
-/// What a run whose main module still awaits at its top level ends with, once nothing
-/// is left to settle it (Node's exit code 13).
-pub const UNSETTLED_TOP_LEVEL_AWAIT: &str = "Detected unsettled top-level await";
-
 #[derive(Debug)]
 pub enum RunError {
     InvalidIr(Vec<VerifyError>),
@@ -219,12 +217,12 @@ pub enum RunError {
         message: String,
     },
     StepLimit,
-    InvalidOperation(&'static str),
+    /// What the program, its host or the VM did wrong.
+    Fault(Fault),
     CallLimit,
-    /// An `InvalidOperation` told with what it was about: the property it read, the value
-    /// it called. `error` is the plain message, which decides how it is caught.
+    /// A fault told with what it was about: the property it read, the value it called.
     Detailed {
-        error: &'static str,
+        fault: Fault,
         message: String,
     },
     /// A `throw` no `try` caught. `summary` is "Name: message" when it is an `Error`.
@@ -280,7 +278,7 @@ impl fmt::Display for RunError {
                 export,
                 message,
             } => write!(f, "{module}.{export}: {message}"),
-            Self::InvalidOperation(message) => f.write_str(message),
+            Self::Fault(fault) => fault.fmt(f),
             Self::Detailed { message, .. } => f.write_str(message),
             Self::StepLimit => write!(f, "execution step limit exceeded"),
             Self::CallLimit => write!(f, "call depth limit exceeded"),
@@ -334,25 +332,20 @@ impl RunError {
 /// V8's default `Error.stackTraceLimit`.
 const TRACE_FRAMES: usize = 10;
 
-/// Source compiled by `eval` / `Function` / a dynamic `require`, keyed by the path their
-/// stack frames name. `sourceLine` reads it: that path is not a file on disk for `eval`,
-/// and a required file's frames are in the wrapper, not the file itself.
-static EVAL_SOURCES: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, String>>> =
-    std::sync::OnceLock::new();
+thread_local! {
+    /// Text compiled at runtime (`eval`, `Function`, a file `require` found), by the path its
+    /// stack frames name, which for `eval` is no file.
+    static EVAL_SOURCES: std::cell::RefCell<HashMap<String, std::sync::Arc<str>>> = Default::default();
+}
 
 /// Remember `text` as the source of stack frames named `path`.
-pub fn note_eval_source(path: &str, text: &str) {
-    let sources = EVAL_SOURCES.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
-    if let Ok(mut sources) = sources.lock() {
-        sources.insert(path.to_string(), text.to_string());
-    }
+pub fn note_eval_source(path: String, text: std::sync::Arc<str>) {
+    EVAL_SOURCES.with_borrow_mut(|sources| sources.insert(path, text));
 }
 
 /// Line `line` (1-based) of an `eval` source registered under `path`.
 pub fn eval_source_line(path: &str, line: usize) -> Option<String> {
-    let sources = EVAL_SOURCES.get()?.lock().ok()?;
-    let text = sources.get(path)?;
-    text.lines().nth(line.checked_sub(1)?).map(str::to_string)
+    EVAL_SOURCES.with_borrow(|sources| sources.get(path)?.lines().nth(line.checked_sub(1)?).map(str::to_string))
 }
 
 /// `frames` as JavaScript's `stack` shows them, a line per frame after `header`.
@@ -369,7 +362,7 @@ fn stack_text(header: &str, frames: &[StackFrame]) -> String {
 /// hand-written IR can, by reading a local with `typed_get` that holds something else.
 #[cold]
 fn type_violation() -> RunError {
-    RunError::InvalidOperation("typed operation on a value of another type")
+    RunError::Fault(Fault::TypeViolation)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -452,7 +445,7 @@ pub struct Base {
 }
 
 /// Bytes that do not read as Vela bytecode, met while running.
-const UNREADABLE: RunError = RunError::InvalidOperation("the embedded bytecode does not read");
+const UNREADABLE: RunError = RunError::Fault(Fault::UnreadableBytecode);
 
 impl Base {
     pub fn new(module: Module) -> Result<Self, RunError> {
@@ -650,7 +643,7 @@ impl Program {
         };
         sized(true)
             .or_else(|| sized(false))
-            .ok_or(RunError::InvalidOperation("no memory for the code to load"))
+            .ok_or(RunError::Fault(Fault::NoCodeMemory))
     }
 
     /// Whether `added` fits in what is left of a [Program::runtime].
@@ -783,60 +776,11 @@ pub(crate) struct Frame {
 /// cannot catch it: resource limits, and errors that mean the program or the VM is broken.
 pub(crate) fn catchable(error: &RunError) -> Option<ErrorKind> {
     match error {
-        RunError::Detailed { error, .. } => catchable(&RunError::InvalidOperation(error)),
+        RunError::Fault(fault) | RunError::Detailed { fault, .. } => fault.kind(),
         RunError::Host { .. } => Some(ErrorKind::Error),
         // V8's stack overflow: a RangeError JavaScript may catch.
         RunError::CallLimit => Some(ErrorKind::RangeError),
         RunError::Thrown { kind, .. } => Some(kind.heap()),
-        RunError::InvalidOperation(message) => match *message {
-            "local variable read before initialization"
-            | "global read before initialization"
-            | "invalid initialization or assignment to a local"
-            | "invalid initialization or assignment to a global"
-            | "is not defined" => Some(ErrorKind::ReferenceError),
-            "invalid array length"
-            | "array too long"
-            | "string too long"
-            | "toFixed() digits out of range"
-            | "toString() radix must be between 2 and 36"
-            | heap::bigint::DIVISION_BY_ZERO
-            | heap::bigint::NEGATIVE_EXPONENT
-            | heap::bigint::TOO_BIG => Some(ErrorKind::RangeError),
-            "'in' needs an object on the right"
-            | heap::PRIVATE_MEMBER
-            | "cannot read properties of undefined or null"
-            | "cannot set properties of undefined or null"
-            | "Cannot convert undefined or null to object"
-            | "cannot delete this property"
-            | "class constructor called without new"
-            | "cannot assign to a read-only property"
-            | "cannot add a property to a non-extensible object"
-            | "cannot redefine a non-configurable property"
-            | "cannot convert a Symbol value to a string"
-            | "cannot convert a Symbol value to a number"
-            | "cannot set a property that has only a getter"
-            | "spreading an object with an own getter is unsupported"
-            | "defineProperty needs an object"
-            | "attributes on array elements are unsupported"
-            | "assignment to a constant"
-            | "cannot create a property on a primitive"
-            | "named properties on arrays are unsupported"
-            | "right side of instanceof is not callable"
-            | "a prototype must be an object or null"
-            | "cyclic prototype chain"
-            | "right side of instanceof has no prototype object"
-            | "unsupported array method"
-            | "unsupported string method"
-            | "value is not a constructor"
-            | "value is not a function"
-            | "value is not an array"
-            | "value is not iterable"
-            | heap::bigint::MIX
-            | heap::bigint::TO_NUMBER
-            | heap::bigint::UNSIGNED_SHIFT
-            | heap::bigint::TO_BIGINT => Some(ErrorKind::TypeError),
-            _ => None,
-        },
         _ => None,
     }
 }
@@ -910,7 +854,7 @@ pub struct Vm {
     id: u32,
     /// The arguments of the host call in progress, as handles.
     host_values: Vec<JsValue>,
-    /// A value a host function threw, on its way to the `catch` (see `HOST_THROW`).
+    /// A value a host function threw, on its way to the `catch` (see `Fault::HostThrow`).
     thrown: Option<Val>,
     /// The host's field keys, by id (see `api::Key`).
     keys: Vec<api::KeyCache>,
@@ -920,7 +864,7 @@ pub struct Vm {
     /// began: a return or a throw at the bottom of its stack does not leave them.
     task_floor: usize,
     /// What a call into JavaScript from a host call threw, on its way out of it (see
-    /// `NESTED_THROW`).
+    /// `Fault::NestedThrow`).
     nested_thrown: Option<Val>,
     /// The code loaded at runtime (`eval`, `Function`, `require`): one program, which each
     /// file is added to, and another whenever that one is full.
@@ -934,6 +878,9 @@ pub struct Vm {
     resume_at: Option<(usize, usize)>,
     /// Next global function id for dynamically loaded programs.
     next_dynamic_func: u32,
+    /// How many function ids to leave between the main program's and those loaded at
+    /// runtime: an interactive program grows (see [Interactive]).
+    function_room: u32,
     /// The functions of that code which are compiled when they are first called.
     late: late::Late,
     /// The host of the innermost running `run_any`, for calls across programs.
@@ -942,9 +889,6 @@ pub struct Vm {
     saved_call_stacks: Vec<(*const Program, Vec<u32>)>,
 }
 
-/// The error that carries a value thrown out of a host's call into JavaScript
-/// (`Vm::nested_thrown`) to that call.
-const NESTED_THROW: &str = "a value thrown out of a host's call";
 
 /// The program's function that calls a function for the host (`vela_front::APPLY`).
 const APPLY: &str = "@apply";
@@ -981,8 +925,6 @@ struct Interrupted {
     uncaught_frames: Vec<StackFrame>,
 }
 
-/// The error that carries a host's thrown value (`Vm::thrown`) to the `catch`.
-const HOST_THROW: &str = "a value the host threw";
 
 /// The code the prelude's `objectOperator` knows an operator by.
 const LOOSE_EQ: f64 = 8.0;
@@ -1162,7 +1104,7 @@ impl Vm {
             return Ok(held);
         }
         match self.heap.settled(held) {
-            None => Err(RunError::InvalidOperation(UNSETTLED_TOP_LEVEL_AWAIT)),
+            None => Err(RunError::Fault(Fault::UnsettledTopLevelAwait)),
             Some(Ok(boxed)) => {
                 let value = self.heap.element(boxed, Val::num(0.0)).unwrap_or(Val::UNDEFINED);
                 Ok(value)
@@ -1217,9 +1159,7 @@ impl Vm {
             .ok_or_else(|| RunError::UnknownFunction(name.into()))?;
         let info = program.funcs[func as usize].get();
         if info.captures != 0 {
-            return Err(RunError::InvalidOperation(
-                "a closure body cannot be called directly",
-            ));
+            return Err(RunError::Fault(Fault::ClosureCalledDirectly));
         }
         if fresh {
             self.heap.reset(program.globals);
@@ -1245,7 +1185,7 @@ impl Vm {
             self.dynamic_programs.clear();
             self.late = late::Late::default();
             self.saved_call_stacks.clear();
-            self.next_dynamic_func = program.funcs.len() as u32;
+            self.number_dynamic_functions(program);
             self.main_program = Some(program as *const Program);
             if self.counting {
                 self.stats = Stats::default();
@@ -1297,13 +1237,19 @@ impl Vm {
         result
     }
 
+    /// Where the ids of functions loaded at runtime start, beside the main `program`.
+    fn number_dynamic_functions(&mut self, program: &Program) {
+        self.next_dynamic_func = program.funcs.len() as u32 + self.function_room;
+        self.heap.dyn_fn_base = self.next_dynamic_func;
+    }
+
     fn run_any_inner<H: Host>(&mut self, program: &Program, func: u32, host: &H, limits: Limits, base: usize) -> Result<Val, RunError> {
         let prev_base = std::mem::replace(&mut self.entry_base, base);
         let prev_main = self.main_program;
         if program.func_base == 0 {
             self.main_program = Some(program as *const Program);
             if self.next_dynamic_func == 0 {
-                self.next_dynamic_func = program.funcs.len() as u32;
+                self.number_dynamic_functions(program);
             }
         }
         let result = if self.preview_functions.is_some() {
@@ -1338,7 +1284,7 @@ impl Vm {
         if program.func_base == 0 {
             self.main_program = Some(program as *const Program);
             if self.next_dynamic_func == 0 {
-                self.next_dynamic_func = program.funcs.len() as u32;
+                self.number_dynamic_functions(program);
             }
         }
         let result = {
@@ -1389,11 +1335,11 @@ impl Vm {
                 return Ok((&**prog as *const Program, local));
             }
         }
-        Err(RunError::InvalidOperation("function out of range"))
+        Err(RunError::Fault(Fault::FunctionRange))
     }
 
     /// Calls a function belonging to a different `Program` (main <-> dynamic) with
-    /// explicit argument values, returning its result or propagating JS throws via `HOST_THROW`.
+    /// explicit argument values, returning its result or propagating JS throws via `Fault::HostThrow`.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn call_foreign_values(
         &mut self,
@@ -1435,7 +1381,7 @@ impl Vm {
             let caps = self
                 .heap
                 .captures(rec)
-                .ok_or(RunError::InvalidOperation("closure out of range"))?;
+                .ok_or(RunError::Fault(Fault::ClosureRange))?;
             for (i, &cell) in caps.iter().enumerate() {
                 self.regs[base + i] = Val::cell(cell);
             }
@@ -1496,10 +1442,10 @@ impl Vm {
         self.uncaught_frames = saved.uncaught_frames;
         match result {
             Ok(val) => Ok(val),
-            Err(error) if matches!(error.inner(), RunError::InvalidOperation(m) if *m == NESTED_THROW) => {
+            Err(error) if matches!(error.inner(), RunError::Fault(Fault::NestedThrow)) => {
                 let thrown = self.nested_thrown.take().unwrap_or(Val::UNDEFINED);
                 self.thrown = Some(thrown);
-                Err(RunError::InvalidOperation(HOST_THROW))
+                Err(RunError::Fault(Fault::HostThrow))
             }
             Err(error) => Err(error),
         }
@@ -1586,7 +1532,7 @@ impl Vm {
         limits: Limits,
         top: usize,
     ) -> Result<Val, Throw> {
-        let broken = || Throw::Vm(RunError::InvalidOperation("a native function without its body"));
+        let broken = || Throw::Vm(RunError::Fault(Fault::NativeWithoutBody));
         let [callee, this, new_target, list] = vals[..] else {
             return Err(broken());
         };
@@ -1623,9 +1569,9 @@ impl Vm {
             Throw::Error { kind, message } => RunError::Thrown { kind, message },
             Throw::Value(value) if value.epoch == self.epoch.wrapping_sub(1) || value.epoch == self.epoch => {
                 self.thrown = Some(value.val);
-                RunError::InvalidOperation(HOST_THROW)
+                RunError::Fault(Fault::HostThrow)
             }
-            Throw::Value(_) => RunError::InvalidOperation("a handle used after the scope that made it: root it to keep it"),
+            Throw::Value(_) => RunError::Fault(Fault::HandleScope),
             Throw::Vm(error) => error,
         }
     }
@@ -1664,7 +1610,7 @@ impl Vm {
         let func = *main_prog
             .names
             .get(APPLY)
-            .ok_or(RunError::InvalidOperation("a program without its apply function"))?;
+            .ok_or(RunError::Fault(Fault::WithoutApply))?;
         let info = main_prog.funcs[func as usize].get();
         let list = self.heap.new_array(args.iter().copied())?;
         // `APPLY(callee, this, list)`, in a frame above the caller's.
@@ -1711,7 +1657,7 @@ impl Vm {
         self.uncaught_frames = saved.uncaught_frames;
         match result {
             Ok(value) => Ok(Ok(value)),
-            Err(error) if matches!(error.inner(), RunError::InvalidOperation(message) if *message == NESTED_THROW) => {
+            Err(error) if matches!(error.inner(), RunError::Fault(Fault::NestedThrow)) => {
                 Ok(Err(self.nested_thrown.take().unwrap_or(Val::UNDEFINED)))
             }
             Err(error) => Err(error),
@@ -1734,7 +1680,7 @@ impl Vm {
     ) -> Result<JsValue, RunError> {
         let stale = |value: &JsValue| value.epoch != self.epoch;
         if stale(&function) || stale(&this) || args.iter().any(stale) {
-            return Err(RunError::InvalidOperation("a handle used after the scope that made it: root it to keep it"));
+            return Err(RunError::Fault(Fault::HandleScope));
         }
         let list = self.heap.new_array(args.iter().map(|arg| arg.val))?;
         let vals = [function.val, this.val, list];
@@ -1765,7 +1711,7 @@ impl Vm {
             }
             Err(Throw::Value(value)) if value.epoch == self.epoch => self.heap.promise_reject(promise, value.val),
             Err(Throw::Value(_)) => {
-                return Err(RunError::InvalidOperation("a handle used after the scope that made it: root it to keep it"));
+                return Err(RunError::Fault(Fault::HandleScope));
             }
             Err(Throw::Vm(error)) => return Err(error),
         }
@@ -1796,7 +1742,7 @@ impl Vm {
         Ok(match value {
             Value::Object(properties) => {
                 if depth > MAX_DEPTH {
-                    return Err(RunError::InvalidOperation("object nested too deeply"));
+                    return Err(RunError::Fault(Fault::ObjectTooDeep));
                 }
                 let object = self.heap.new_object(properties.len())?;
                 for (name, value) in properties {
@@ -1809,7 +1755,7 @@ impl Vm {
             }
             Value::Array(items) => {
                 if depth > MAX_DEPTH {
-                    return Err(RunError::InvalidOperation("array nested too deeply"));
+                    return Err(RunError::Fault(Fault::ArrayTooDeep));
                 }
                 let mut values = Vec::with_capacity(items.len());
                 for item in items {
@@ -1824,9 +1770,7 @@ impl Vm {
             Value::BigInt(n) => self.heap.bigint(n.clone()),
             Value::String(units) => self.heap.alloc_str(units)?,
             Value::Function => {
-                return Err(RunError::InvalidOperation(
-                    "function values cannot cross executions",
-                ));
+                return Err(RunError::Fault(Fault::FunctionCrossesRuns));
             }
         })
     }
@@ -1835,7 +1779,7 @@ impl Vm {
         Ok(match value.unpack() {
             V::Object(index) => {
                 if depth > MAX_DEPTH {
-                    return Err(RunError::InvalidOperation("object nested too deeply or cyclic"));
+                    return Err(RunError::Fault(Fault::TooDeepOrCyclic));
                 }
                 let pool = program.pool();
                 let mut properties = Vec::new();
@@ -1850,7 +1794,7 @@ impl Vm {
             }
             V::Array(index) => {
                 if depth > MAX_DEPTH {
-                    return Err(RunError::InvalidOperation("object nested too deeply or cyclic"));
+                    return Err(RunError::Fault(Fault::TooDeepOrCyclic));
                 }
                 let items = self.heap.elements(index).iter();
                 Value::Array(
@@ -1867,7 +1811,7 @@ impl Vm {
             V::Fn(_) | V::Closure(_) => Value::Function,
             V::BigInt(_) => Value::BigInt(self.heap.big(value).map(|n| n.into_owned()).unwrap_or_default()),
             V::Symbol(_) => {
-                return Err(RunError::InvalidOperation("a symbol cannot be passed to the host"));
+                return Err(RunError::Fault(Fault::SymbolToHost));
             }
         })
     }
@@ -1893,13 +1837,13 @@ impl Vm {
             return Err(RunError::CallLimit);
         }
         if self.preview_functions.is_some_and(|end| callee as usize >= end) {
-            return Err(RunError::InvalidOperation("preview would execute user code"));
+            return Err(RunError::Fault(Fault::PreviewRunsCode));
         }
         let callee = self.compiled(program, callee)?;
         let Some(local) = program.is_local_func(callee) else {
             // A function of another program (code from `eval`/`Function`, or the main
             // program called from such code): run it to completion, as a nested call.
-            let host = self.active_host.ok_or(RunError::InvalidOperation("function out of range"))?;
+            let host = self.active_host.ok_or(RunError::Fault(Fault::FunctionRange))?;
             // SAFETY: `active_host` is set for the duration of the enclosing `run_any`.
             let host: &dyn Host = unsafe { &*host };
             let val = self.call_foreign_args(
@@ -1925,7 +1869,7 @@ impl Vm {
             let caps = self
                 .heap
                 .captures(rec)
-                .ok_or(RunError::InvalidOperation("closure out of range"))?;
+                .ok_or(RunError::Fault(Fault::ClosureRange))?;
             for (i, &cell) in caps.iter().enumerate() {
                 self.regs[new_base + i] = Val::cell(cell);
             }
@@ -1980,17 +1924,17 @@ impl Vm {
                 let rec = self
                     .heap
                     .closure(index)
-                    .ok_or(RunError::InvalidOperation("closure out of range"))?;
+                    .ok_or(RunError::Fault(Fault::ClosureRange))?;
                 (rec.func, Some(rec))
             }
-            _ => return Err(RunError::InvalidOperation("value is not a function")),
+            _ => return Err(RunError::Fault(Fault::NotFunction)),
         };
         let func = self.compiled(program, func)?;
         if program.is_local_func(func).is_none() {
             if self.frames.len() >= limits.call_depth {
                 return Err(RunError::CallLimit);
             }
-            let host = self.active_host.ok_or(RunError::InvalidOperation("function out of range"))?;
+            let host = self.active_host.ok_or(RunError::Fault(Fault::FunctionRange))?;
             // SAFETY: as in `enter`.
             let host: &dyn Host = unsafe { &*host };
             let values = values.to_vec();
@@ -2003,7 +1947,7 @@ impl Vm {
         let frame = self.enter(program, func, callee, captures, this, args, base, top, ret_pc, dst, limits)?;
         let local = program
             .is_local_func(func)
-            .ok_or(RunError::InvalidOperation("function out of range"))?;
+            .ok_or(RunError::Fault(Fault::FunctionRange))?;
         let info = program.funcs[local as usize].get();
         let params = frame.0 + info.locals as usize;
         let fixed = info.params as usize - usize::from(info.rest);
@@ -2056,16 +2000,16 @@ impl Vm {
         error: RunError,
         limits: &Limits,
     ) -> Result<(usize, usize, usize), RunError> {
-        if matches!(&error, RunError::InvalidOperation(message) if *message == NESTED_THROW) {
+        if matches!(&error, RunError::Fault(Fault::NestedThrow)) {
             return Err(error);
         }
         if let Some(call) = self.accessor_call(&error) {
             return self.resume_accessor(program, call, limits);
         }
-        if matches!(&error, RunError::InvalidOperation(message) if *message == heap::SPREAD_GETTERS) {
+        if matches!(&error, RunError::Fault(Fault::SpreadGetters)) {
             return self.spread_with_getters(program, limits);
         }
-        if matches!(&error, RunError::InvalidOperation(message) if *message == HOST_THROW) {
+        if matches!(&error, RunError::Fault(Fault::HostThrow)) {
             let value = self.thrown.take().unwrap_or(Val::UNDEFINED);
             return self.throw_value(program, value);
         }
@@ -2073,10 +2017,15 @@ impl Vm {
         self.getter_result = None;
         self.heap.pending = None;
         let error = self.detail(program, error);
+        // An error's own stack says where it was made; a `finally` or a rethrow it passed on
+        // the way out does not. Thrown right there, the trace says it with the code's extent.
         let mut frames = self.trace(program, self.fault_pc);
-        let parsed = std::mem::take(&mut self.uncaught_frames);
-        if frames.is_empty() && matches!(error, RunError::Uncaught { .. }) {
-            frames = parsed;
+        let made = std::mem::take(&mut self.uncaught_frames);
+        if matches!(error, RunError::Uncaught { .. })
+            && let Some(top) = made.first()
+            && !frames.first().is_some_and(|at| at.function == top.function && at.file == top.file && at.line == top.line)
+        {
+            frames = made;
         }
         let traced = |error: RunError, frames: Vec<StackFrame>| {
             if frames.is_empty() {
@@ -2119,7 +2068,7 @@ impl Vm {
         }
         let Some(handler) = handler else {
             self.nested_thrown = Some(value);
-            return Err(RunError::InvalidOperation(NESTED_THROW));
+            return Err(RunError::Fault(Fault::NestedThrow));
         };
         self.frames.truncate(handler.frames as usize);
         let (base, top) = (handler.base as usize, handler.top as usize);
@@ -2142,7 +2091,7 @@ impl Vm {
                 // Out of a host's call into JavaScript: back to the host, as it is.
                 if self.nesting > 0 {
                     self.nested_thrown = Some(value);
-                    return Err(RunError::InvalidOperation(NESTED_THROW));
+                    return Err(RunError::Fault(Fault::NestedThrow));
                 }
                 self.heap.set_uncaught(value);
                 let summary = self.heap.error_summary(program.pool(), value)?;
@@ -2218,12 +2167,12 @@ impl Vm {
         }
         let frame = self.frames.pop();
         if frame.is_none() && self.nesting == 0 {
-            return Err(RunError::InvalidOperation("the outermost function cannot suspend"));
+            return Err(RunError::Fault(Fault::OutermostSuspend));
         }
         let index = self
             .heap
             .new_task(value)
-            .ok_or(RunError::InvalidOperation("a suspended frame needs a new object"))?;
+            .ok_or(RunError::Fault(Fault::SuspendedNeedsObject))?;
         let task = &mut self.heap.tasks.items[index as usize];
         task.program_base = program_base;
         task.regs.extend_from_slice(&self.regs[base..top]);
@@ -2327,12 +2276,12 @@ impl Vm {
         {
             Some(p) => &**p as *const Program,
             None if owner == 0 => self.main_program_ref(program) as *const Program,
-            None => return Err(RunError::InvalidOperation("missing task program")),
+            None => return Err(RunError::Fault(Fault::NoTaskProgram)),
         };
         // SAFETY: `target_ptr` points to the live main `Program` or a `Box<Program>` in
         // `self.dynamic_programs`, which is append-only during the run.
         let target: &Program = unsafe { &*target_ptr };
-        let host = self.active_host.ok_or(RunError::InvalidOperation("missing task host"))?;
+        let host = self.active_host.ok_or(RunError::Fault(Fault::NoTaskHost))?;
         let saved_mode = self.resume_mode;
         let saved_pc = self.fault_pc;
         let (start, _, end) = self.resume(index, value, mode, dst, u32::MAX as usize, base, top)?;
@@ -2345,9 +2294,9 @@ impl Vm {
         self.fault_pc = saved_pc;
         match result {
             Ok(result) => self.regs[base + dst as usize] = result,
-            Err(error) if matches!(error.inner(), RunError::InvalidOperation(m) if *m == NESTED_THROW) => {
+            Err(error) if matches!(error.inner(), RunError::Fault(Fault::NestedThrow)) => {
                 self.thrown = self.nested_thrown.take();
-                return Err(RunError::InvalidOperation(HOST_THROW));
+                return Err(RunError::Fault(Fault::HostThrow));
             }
             Err(error) => return Err(error),
         }
@@ -2409,7 +2358,7 @@ impl Vm {
     /// failed.
     pub(crate) fn accessor_call(&mut self, error: &RunError) -> Option<heap::Pending> {
         match error {
-            RunError::InvalidOperation(message) if *message == heap::ACCESSOR_CALL => self.heap.pending.take(),
+            RunError::Fault(Fault::AccessorCall) => self.heap.pending.take(),
             _ => None,
         }
     }
@@ -2481,7 +2430,7 @@ impl Vm {
                 self.getter_result = Some(here);
                 (scratch, here)
             }
-            _ => return Err(RunError::InvalidOperation(heap::ACCESSOR_CALL)),
+            _ => return Err(RunError::Fault(Fault::AccessorCall)),
         };
         let args = call.args();
         // `catch` gives (pc, base, top); `enter_spread` gives (base, top, pc).
@@ -2520,7 +2469,7 @@ impl Vm {
     fn spread_with_getters(&mut self, program: &Program, limits: &Limits) -> Result<(usize, usize, usize), RunError> {
         let here = self.fault_pc;
         let Some(Insn::CopyProps { dst, args }) = program.code.get(here).map(Cell::get) else {
-            return Err(RunError::InvalidOperation(heap::SPREAD_GETTERS));
+            return Err(RunError::Fault(Fault::SpreadGetters));
         };
         let base = self.frames.last().map_or(self.entry_base, |frame| frame.top as usize);
         let frame = program.frame_at(here).unwrap_or(0) as usize;
@@ -2599,19 +2548,19 @@ impl Vm {
     /// operands: which property a read was after, what the called value was. Called while
     /// the failing frame is still the newest, so its registers are still there.
     fn detail(&mut self, program: &Program, error: RunError) -> RunError {
-        let RunError::InvalidOperation(plain) = error else {
+        let RunError::Fault(fault) = error else {
             return error;
         };
-        let Some(message) = self.detail_message(program, plain) else {
+        let Some(message) = self.detail_message(program, fault) else {
             return error;
         };
         RunError::Detailed {
-            error: plain,
+            fault,
             message,
         }
     }
 
-    fn detail_message(&mut self, program: &Program, plain: &'static str) -> Option<String> {
+    fn detail_message(&mut self, program: &Program, fault: Fault) -> Option<String> {
         let insn = program.code.get(self.fault_pc)?.get();
         // Callee frames start at their caller's `top`.
         let base = self.frames.last().map_or(self.entry_base, |frame| frame.top as usize);
@@ -2633,43 +2582,43 @@ impl Vm {
         };
         let name = |site: load::Site| String::from_utf16_lossy(self.heap.atoms.name(program.pool(), site.atom));
         let show = |value: Val| self.describe(program, value);
-        let message = match (plain, insn) {
-            ("cannot read properties of undefined or null", Insn::GetProp { site: at, .. }) => {
+        let message = match (fault, insn) {
+            (Fault::ReadNullish, Insn::GetProp { site: at, .. }) => {
                 let site = site(at)?;
                 let object = show(reg(site.obj.into()));
                 format!("cannot read properties of {object} (reading '{}')", name(site))
             }
-            ("cannot read properties of undefined or null", Insn::CallMethod { args, .. }) => {
+            (Fault::ReadNullish, Insn::CallMethod { args, .. }) => {
                 let site = site(op(args))?;
                 let object = show(reg(site.obj.into()));
                 format!("cannot read properties of {object} (reading '{}')", name(site))
             }
-            ("cannot read properties of undefined or null", Insn::GetIndex { obj, key, .. }) => {
+            (Fault::ReadNullish, Insn::GetIndex { obj, key, .. }) => {
                 let (object, key) = (show(reg(obj.into())), show(reg(key.into())));
                 format!("cannot read properties of {object} (reading {key})")
             }
-            ("cannot set properties of undefined or null", Insn::SetProp { site: at, .. }) => {
+            (Fault::SetNullish, Insn::SetProp { site: at, .. }) => {
                 let site = site(at)?;
                 let object = show(reg(site.obj.into()));
                 format!("cannot set properties of {object} (setting '{}')", name(site))
             }
-            ("cannot set properties of undefined or null", Insn::SetIndex { obj, key, .. }) => {
+            (Fault::SetNullish, Insn::SetIndex { obj, key, .. }) => {
                 let (object, key) = (show(reg(obj.into())), show(reg(key.into())));
                 format!("cannot set properties of {object} (setting {key})")
             }
             (
-                "value is not a function",
+                Fault::NotFunction,
                 Insn::CallValue { args, .. }
                 | Insn::CallThis { args, .. }
                 | Insn::CallSpread { args, .. },
             ) => format!("{} is not a function", show(reg(op(args)))),
-            ("value is not a function", Insn::CallMethod { args, .. }) => {
+            (Fault::NotFunction, Insn::CallMethod { args, .. }) => {
                 let found = site(op(args))?;
                 let object = show(reg(found.obj.into()));
                 format!("{object} has no method '{}'", name(found))
             }
             (
-                "unsupported array method" | "unsupported string method",
+                Fault::NoArrayMethod | Fault::NoStringMethod,
                 Insn::CallMethod { args, .. },
             ) => {
                 let site = site(op(args))?;
@@ -2677,20 +2626,20 @@ impl Vm {
                 format!("{object} has no method '{}'", name(site))
             }
             (
-                "local variable read before initialization",
+                Fault::LocalUnset,
                 Insn::GetLocal { slot, .. } | Insn::GetCell { slot, .. },
             )
             | (
-                "invalid initialization or assignment to a local",
+                Fault::SetLocalUnset,
                 Insn::SetLocal { slot, .. } | Insn::SetCell { slot, .. },
             ) => {
                 let name = program.local_name(self.fault_pc, slot)?;
                 format!("cannot access '{name}' before initialization")
             }
-            ("value is not a constructor", Insn::NewObjectProto { callee, .. }) if callee != load::NO_CALLEE => {
+            (Fault::NotConstructor, Insn::NewObjectProto { callee, .. }) if callee != load::NO_CALLEE => {
                 format!("{} is not a constructor", show(reg(callee.into())))
             }
-            ("value is not iterable", Insn::IterLen { src, .. } | Insn::ArrayExtend { src, .. }) => {
+            (Fault::NotIterable, Insn::IterLen { src, .. } | Insn::ArrayExtend { src, .. }) => {
                 format!("{} is not iterable", show(reg(src.into())))
             }
             _ => return None,
@@ -3128,84 +3077,66 @@ impl Vm {
                 Insn::Clear { slot } => r!(slot) = Val::UNINIT,
                 Insn::InitLocal { slot, src } => {
                     if r!(slot) != Val::UNINIT {
-                        return Err(RunError::InvalidOperation(
-                            "invalid initialization or assignment to a local",
-                        ));
+                        return Err(RunError::Fault(Fault::SetLocalUnset));
                     }
                     r!(slot) = r!(src);
                 }
                 Insn::SetLocal { slot, src } => {
                     if r!(slot) == Val::UNINIT {
-                        return Err(RunError::InvalidOperation(
-                            "invalid initialization or assignment to a local",
-                        ));
+                        return Err(RunError::Fault(Fault::SetLocalUnset));
                     }
                     r!(slot) = r!(src);
                 }
                 Insn::GetLocal { dst, slot } => {
                     let value = r!(slot);
                     if value == Val::UNINIT {
-                        return Err(RunError::InvalidOperation(
-                            "local variable read before initialization",
-                        ));
+                        return Err(RunError::Fault(Fault::LocalUnset));
                     }
                     r!(dst) = value;
                 }
                 Insn::NewCell { slot } => r!(slot) = self.heap.new_cell(),
                 Insn::InitCell { slot, src } | Insn::SetCell { slot, src } => {
                     let V::Cell(cell) = r!(slot).unpack() else {
-                        return Err(RunError::InvalidOperation(
-                            "local slot used before declaration",
-                        ));
+                        return Err(RunError::Fault(Fault::LocalUndeclared));
                     };
                     let value = self.regs[base + src as usize];
                     let Some(entry) = self.heap.cell_mut(cell) else {
-                        return Err(RunError::InvalidOperation("cell out of range"));
+                        return Err(RunError::Fault(Fault::CellRange));
                     };
                     if matches!(insn, Insn::InitCell { .. }) != (*entry == Val::UNINIT) {
-                        return Err(RunError::InvalidOperation(
-                            "invalid initialization or assignment to a local",
-                        ));
+                        return Err(RunError::Fault(Fault::SetLocalUnset));
                     }
                     *entry = value;
                 }
                 Insn::InitGlobal { src, cell } | Insn::SetGlobal { src, cell } => {
                     let value = r!(src);
                     let Some(entry) = self.heap.cell_mut(cell) else {
-                        return Err(RunError::InvalidOperation("global out of range"));
+                        return Err(RunError::Fault(Fault::GlobalRange));
                     };
                     if matches!(insn, Insn::InitGlobal { .. }) != (*entry == Val::UNINIT) {
-                        return Err(RunError::InvalidOperation(
-                            "invalid initialization or assignment to a global",
-                        ));
+                        return Err(RunError::Fault(Fault::SetGlobalUnset));
                     }
                     *entry = value;
                 }
                 Insn::GetGlobal { dst, cell } => {
                     let value = match self.heap.cell_mut(cell) {
                         Some(value) if *value == Val::UNINIT => {
-                            return Err(RunError::InvalidOperation(
-                                "global read before initialization",
-                            ));
+                            return Err(RunError::Fault(Fault::GlobalUnset));
                         }
                         Some(value) => *value,
-                        None => return Err(RunError::InvalidOperation("global out of range")),
+                        None => return Err(RunError::Fault(Fault::GlobalRange)),
                     };
                     r!(dst) = value;
                 }
                 Insn::GetCell { dst, slot } => {
                     let V::Cell(cell) = r!(slot).unpack() else {
-                        return Err(RunError::InvalidOperation(
-                            "local slot used before declaration",
-                        ));
+                        return Err(RunError::Fault(Fault::LocalUndeclared));
                     };
                     let Some(&mut value) = self.heap.cell_mut(cell) else {
-                        return Err(RunError::InvalidOperation("cell out of range"));
+                        return Err(RunError::Fault(Fault::CellRange));
                     };
                     if value == Val::UNINIT {
-                        return Err(RunError::InvalidOperation(
-                            "local variable read before initialization",
-                        ));
+                        return Err(RunError::Fault(Fault::LocalUnset));
                     }
                     r!(dst) = value;
                 }
@@ -3218,9 +3149,7 @@ impl Vm {
                     cells.clear();
                     for &slot in &ops[caps as usize + 1..caps as usize + 1 + len as usize] {
                         let V::Cell(cell) = r!(slot).unpack() else {
-                            return Err(RunError::InvalidOperation(
-                                "local slot used before declaration",
-                            ));
+                            return Err(RunError::Fault(Fault::LocalUndeclared));
                         };
                         cells.push(cell);
                     }
@@ -3260,9 +3189,7 @@ impl Vm {
                     if class.is_some() {
                         match self.heap.class_call(value) {
                             None => {
-                                return Err(RunError::InvalidOperation(
-                                    "class constructor called without new",
-                                ));
+                                return Err(RunError::Fault(Fault::NeedsNew));
                             }
                             Some(ClassCall::Construct) => {
                                 let at = args as usize;
@@ -3294,10 +3221,10 @@ impl Vm {
                             let rec = self
                                 .heap
                                 .closure(index)
-                                .ok_or(RunError::InvalidOperation("closure out of range"))?;
+                                .ok_or(RunError::Fault(Fault::ClosureRange))?;
                             (rec.func, Some(rec))
                         }
-                        _ => return Err(RunError::InvalidOperation("value is not a function")),
+                        _ => return Err(RunError::Fault(Fault::NotFunction)),
                     };
                     (base, top, pc) = self.enter(
                         program,
@@ -3416,10 +3343,10 @@ impl Vm {
                                 let rec = self
                                     .heap
                                     .closure(index)
-                                    .ok_or(RunError::InvalidOperation("closure out of range"))?;
+                                    .ok_or(RunError::Fault(Fault::ClosureRange))?;
                                 (rec.func, Some(rec))
                             }
-                            _ => return Err(RunError::InvalidOperation("value is not a function")),
+                            _ => return Err(RunError::Fault(Fault::NotFunction)),
                         };
                         (base, top, pc) = self.enter(
                             program,
@@ -3473,10 +3400,10 @@ impl Vm {
                             let rec = self
                                 .heap
                                 .closure(index)
-                                .ok_or(RunError::InvalidOperation("closure out of range"))?;
+                                .ok_or(RunError::Fault(Fault::ClosureRange))?;
                             (rec.func, Some(rec))
                         }
-                        _ => return Err(RunError::InvalidOperation("value is not a function")),
+                        _ => return Err(RunError::Fault(Fault::NotFunction)),
                     };
                     (base, top, pc) = self.enter(
                         program,
@@ -3668,7 +3595,7 @@ impl Vm {
                 }
                 Insn::NewObjectProto { dst, proto, callee } => {
                     if callee != load::NO_CALLEE && !self.heap.constructible(pool, r!(callee)) {
-                        return Err(RunError::InvalidOperation("value is not a constructor"));
+                        return Err(RunError::Fault(Fault::NotConstructor));
                     }
                     let prototype = if callee != load::NO_CALLEE { self.heap.instance_proto(r!(proto)) } else { r!(proto) };
                     r!(dst) = self.heap.new_object_proto(prototype)?;

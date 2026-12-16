@@ -11,6 +11,9 @@
     "types": [],
     "skipLibCheck": true,
     "paths": {
+      "node:internal/modules/cjs/loader": [
+        "../vela-front/src/commonjs/loader.ts"
+      ],
       "node:*": [
         "./lib/*"
       ]

@@ -209,7 +209,7 @@ fn files_loaded_at_runtime_share_one_program() {
              sum += ping.twice(f, i);
          }
          let trace = '';
-         try { pong.fail(); } catch (e) { trace = e.stack.split('\\n')[1].trim().split(' ')[1] + ' ' + /pong\\.cjs:4:\\d+/.test(e.stack); }
+         try { pong.fail(); } catch (e) { trace = e.stack.split('\\n')[1].trim().split(' ')[1] + ' ' + /pong\\.cjs:3:\\d+/.test(e.stack); }
          pong.later(41n).then(v => console.log(ping.ping(200), sum, trace, [...pong.steps(3)].join(), v));",
     )
     .unwrap();
@@ -273,4 +273,82 @@ fn a_forked_child_that_exits_fails_the_sends_and_not_the_parent() {
     let out = invoke(&dir, VELA, &["fork.cjs"]);
     let text = String::from_utf8_lossy(&out.stdout);
     assert_eq!(text.lines().next(), Some("0 event EPIPE write, callback EPIPE"), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
+/// What `vela main.cjs` prints, with `files` beside it.
+#[track_caller]
+fn printed(files: &[(&str, &str)]) -> String {
+    let dir = project();
+    let src = dir.path().join("src");
+    for (name, text) in files {
+        let path = src.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    let out = invoke(&dir, VELA, &["main.cjs"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+#[test]
+fn required_files_keep_their_positions() {
+    let text = printed(&[
+        ("main.cjs", "const f = './' + 'lib.cjs'; console.log(require(f));"),
+        (
+            "lib.cjs",
+            "#!/usr/bin/env node\nif (!module) return;\nconst at = (e) => /lib\\.cjs:(\\d+:\\d+)/.exec(e.stack)[1];\nmodule.exports = at(new Error('x')) + ' ' + /Object\\.<anonymous>/.test(new Error('y').stack);",
+        ),
+    ]);
+    assert_eq!(text.trim(), "4:21 true");
+}
+
+#[test]
+fn code_that_does_not_parse_at_runtime_is_a_syntax_error() {
+    let text = printed(&[
+        (
+            "main.cjs",
+            "const bad = './' + 'bad.cjs';
+             for (const run of [() => eval('{'), () => new Function('a b', ''), () => require(bad)]) {
+                 try { run(); } catch (e) { console.log(e instanceof SyntaxError, e.name, /bad\\.cjs:2:\\d+/.test(e.message)); }
+             }",
+        ),
+        ("bad.cjs", "let a;\nlet a;\n"),
+    ]);
+    assert_eq!(text, "true SyntaxError false\ntrue SyntaxError false\ntrue SyntaxError true\n");
+}
+
+#[test]
+fn names_reexported_from_a_required_file_can_be_imported() {
+    // What `react`'s index.js does.
+    let text = printed(&[
+        ("main.cjs", "import('./app.mjs');"),
+        ("app.mjs", "import { useState } from 'reactish'; console.log(useState);"),
+        ("node_modules/reactish/package.json", r#"{ "name": "reactish", "main": "index.js" }"#),
+        ("node_modules/reactish/index.js", "if (process.env.NOPE) module.exports = require('./a.js'); else module.exports = require('./b.js');"),
+        ("node_modules/reactish/a.js", "exports.useState = 'a';"),
+        ("node_modules/reactish/b.js", "exports.useState = 'b';"),
+    ]);
+    assert_eq!(text.trim(), "b");
+}
+
+#[test]
+fn a_large_entry_is_the_main_module() {
+    let padding = "// padding\n".repeat(4000);
+    let main = format!("{padding}console.log(require.main === module, module.id, module.parent, __filename === process.argv[1], /main\\.cjs:4001:\\d+/.test(new Error('x').stack));\nprocess.on('exit', () => console.log('exit'));");
+    assert_eq!(printed(&[("main.cjs", &main)]), "true . null true true\nexit\n");
+}
+
+#[test]
+fn errors_the_vm_finds_can_be_caught() {
+    let text = printed(&[(
+        "main.cjs",
+        "const revoked = () => { const r = Proxy.revocable({}, {}); r.revoke(); return r.proxy; };
+         for (const run of [
+             () => Map.prototype.get.call({}, 1), () => new Proxy(1, {}), () => new Proxy({}, { get: 1 }).x,
+             () => revoked().x, () => Object.keys(revoked()), () => Object.setPrototypeOf(Object.freeze({}), {}),
+         ]) {
+             try { run(); console.log('ran'); } catch (e) { console.log(e.name); }
+         }",
+    )]);
+    assert_eq!(text, "TypeError\n".repeat(6));
 }

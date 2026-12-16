@@ -204,3 +204,40 @@ fn array_elements_survive_collection() {
         assert_eq!(run(&rt, source), Ok(Value::from("r49c9r0c0r0c150r25c9")));
     }
 }
+
+/// A long slice shares its string's units: they outlive the string, appending to either
+/// leaves the other alone, and a slice of a slice keeps them too.
+#[test]
+fn long_slices_outlive_their_string() {
+    let source = r#"
+        function part() {
+            let text = "";
+            for (let i = 0; i < 400; i++) { text = text + (i % 10); }
+            const view = text.slice(5, 305);
+            const inner = view.slice(10, 210);
+            const head = text.slice(0, 200);
+            const longer = view + "!";
+            const grown = head + "?";
+            text = text + "!";
+            return [view, inner, head, longer, grown, text.slice(-3)];
+        }
+        function run() {
+            const p = part();
+            let noise = "";
+            for (let i = 0; i < 2000; i++) { noise = noise + "zzzzzzzz"; }
+            const digits = (n, from) => { let s = ""; for (let i = 0; i < n; i++) { s = s + ((i + from) % 10); } return s; };
+            return [
+                p[0] === digits(300, 5), p[1] === digits(200, 5), p[2] === digits(200, 0),
+                p[3] === digits(300, 5) + "!", p[4] === digits(200, 0) + "?", p[5], noise.length,
+            ].join();
+        }
+        run();
+    "#;
+    for gc_stress in [false, true] {
+        for typed in [false, true] {
+            let rt = rt(typed, 1 << 30);
+            rt.set_gc_stress(gc_stress);
+            assert_eq!(run(&rt, source), Ok(Value::from("true,true,true,true,true,89!,16000")));
+        }
+    }
+}

@@ -6,11 +6,28 @@ import { codes } from 'node:internal/errors';
 import { validateString } from 'node:internal/validators';
 
 const {
+  ArrayBufferIsView,
   ArrayIsArray,
+  ArrayPrototypePush,
+  Boolean,
   Error,
+  EvalError,
   JSONParse,
   JSONStringify,
+  Number,
+  NumberIsFinite,
+  ObjectDefineProperty,
+  ObjectGetOwnPropertyDescriptor,
+  ObjectIs,
   ObjectKeys,
+  RangeError,
+  ReferenceError,
+  ReflectGet,
+  SafeMap,
+  String,
+  SyntaxError,
+  TypeError,
+  URIError,
   Uint8Array,
 } = primordials;
 
@@ -18,116 +35,157 @@ const {
   ERR_INVALID_ARG_TYPE,
 } = codes;
 
-// Simple tagged serialization format supporting JS primitives, Objects, Arrays,
-// Buffers, TypedArrays, Date, RegExp, Map, Set, BigInt, undefined, NaN, Infinity.
-function encodeValue(val: unknown): unknown {
+// JSON, with what JSON lacks as tagged records: undefined, the odd numbers, BigInt, Date,
+// RegExp, Map, Set, buffers, errors. Each object has a number, in the order it is first
+// met; met again (shared, or a cycle), it is a `ref` to that number.
+interface Tagged {
+  $t: string;
+  [field: string]: unknown;
+}
+
+const errorClasses: Record<string, ErrorConstructor | undefined> = {
+  __proto__: null,
+  EvalError,
+  RangeError,
+  ReferenceError,
+  SyntaxError,
+  TypeError,
+  URIError,
+};
+
+function bytesOf(val: ArrayBufferView): string {
+  return Buffer.from(val.buffer, val.byteOffset, val.byteLength).toString('base64');
+}
+
+function encodeValue(val: unknown, seen: Map<object, number>): unknown {
   if (val === undefined) return { $t: 'undef' };
   if (typeof val === 'number') {
-    if (Number.isNaN(val)) return { $t: 'num', v: 'NaN' };
-    if (val === Infinity) return { $t: 'num', v: 'Inf' };
-    if (val === -Infinity) return { $t: 'num', v: '-Inf' };
-    if (Object.is(val, -0)) return { $t: 'num', v: '-0' };
-    return val;
+    return NumberIsFinite(val) && !ObjectIs(val, -0) ? val : { $t: 'num', v: ObjectIs(val, -0) ? '-0' : String(val) };
   }
   if (typeof val === 'bigint') return { $t: 'bigint', v: val.toString() };
   if (val === null || typeof val !== 'object') return val;
+  const met = seen.get(val);
+  if (met !== undefined) return { $t: 'ref', v: met };
+  seen.set(val, seen.size);
+  if (ArrayIsArray(val)) {
+    const items: unknown[] = [];
+    // By index: `map` would leave a hole, which JSON makes null.
+    for (let i = 0; i < val.length; i++) ArrayPrototypePush(items, i in val ? encodeValue(val[i], seen) : { $t: 'hole' });
+    return items;
+  }
   if (val instanceof Date) return { $t: 'date', v: val.getTime() };
   if (val instanceof RegExp) return { $t: 'regexp', s: val.source, f: val.flags };
+  if (val instanceof Boolean || val instanceof Number || val instanceof String) {
+    return { $t: 'box', v: encodeValue(val.valueOf(), seen) };
+  }
   if (Buffer.isBuffer(val)) return { $t: 'buf', v: val.toString('base64') };
-  if (ArrayBuffer.isView(val)) {
-    const b = Buffer.from(val.buffer, val.byteOffset, val.byteLength);
-    return { $t: 'ta', c: val.constructor.name, v: b.toString('base64') };
-  }
-  if (val instanceof ArrayBuffer) {
-    return { $t: 'ab', v: Buffer.from(val).toString('base64') };
-  }
+  if (ArrayBufferIsView(val)) return { $t: 'ta', c: val.constructor.name, v: bytesOf(val) };
+  if (val instanceof ArrayBuffer) return { $t: 'ab', v: Buffer.from(val).toString('base64') };
   if (val instanceof Map) {
     const entries: unknown[] = [];
-    val.forEach((v, k) => entries.push([encodeValue(k), encodeValue(v)]));
+    val.forEach((v, k) => ArrayPrototypePush(entries, [encodeValue(k, seen), encodeValue(v, seen)]));
     return { $t: 'map', v: entries };
   }
   if (val instanceof Set) {
     const items: unknown[] = [];
-    val.forEach((v) => items.push(encodeValue(v)));
+    val.forEach((v) => ArrayPrototypePush(items, encodeValue(v, seen)));
     return { $t: 'set', v: items };
   }
   if (val instanceof Error) {
-    return { $t: 'err', name: val.name, message: val.message, stack: val.stack };
+    const cause = ObjectGetOwnPropertyDescriptor(val, 'cause');
+    return {
+      $t: 'err',
+      name: val.name,
+      message: val.message,
+      stack: val.stack,
+      cause: cause === undefined ? undefined : [encodeValue(cause.value, seen)],
+    };
   }
-  if (ArrayIsArray(val)) {
-    return val.map(encodeValue);
-  }
-  const obj: Record<string, unknown> = {};
+  const obj: Record<string, unknown> = { __proto__: null };
   const keys = ObjectKeys(val);
   for (let i = 0; i < keys.length; i++) {
-    const k = keys[i];
-    obj[k] = encodeValue((val as Record<string, unknown>)[k]);
+    obj[keys[i]] = encodeValue(ReflectGet(val, keys[i]), seen);
   }
   return { $t: 'obj', v: obj };
 }
 
-function decodeValue(node: unknown): unknown {
+function arrayBufferOf(base64: unknown): ArrayBuffer {
+  const bytes = Buffer.from(String(base64), 'base64');
+  const out = new ArrayBuffer(bytes.length);
+  new Uint8Array(out).set(bytes);
+  return out;
+}
+
+function decodeValue(node: unknown, seen: object[]): unknown {
   if (node === null || typeof node !== 'object') return node;
-  if (ArrayIsArray(node)) return node.map(decodeValue);
-  const rec = node as Record<string, unknown>;
+  const met = <T extends object>(object: T): T => {
+    ArrayPrototypePush(seen, object);
+    return object;
+  };
+  if (ArrayIsArray(node)) {
+    const out: unknown[] = met([]);
+    out.length = node.length;
+    for (let i = 0; i < node.length; i++) {
+      const item = node[i] as Tagged | null;
+      if (item === null || typeof item !== 'object' || item.$t !== 'hole') out[i] = decodeValue(item, seen);
+    }
+    return out;
+  }
+  const rec = node as Tagged;
   switch (rec.$t) {
     case 'undef': return undefined;
-    case 'num':
-      if (rec.v === 'NaN') return NaN;
-      if (rec.v === 'Inf') return Infinity;
-      if (rec.v === '-Inf') return -Infinity;
-      if (rec.v === '-0') return -0;
-      return Number(rec.v);
-    case 'bigint': return BigInt(rec.v as string);
-    case 'date': return new Date(rec.v as number);
-    case 'regexp': return new RegExp(rec.s as string, rec.f as string);
-    case 'buf': return Buffer.from(rec.v as string, 'base64');
-    case 'ab': {
-      const b = Buffer.from(rec.v as string, 'base64');
-      const ab = new ArrayBuffer(b.length);
-      new Uint8Array(ab).set(b);
-      return ab;
-    }
+    case 'num': return Number(rec.v);
+    case 'bigint': return BigInt(String(rec.v));
+    case 'ref': return seen[Number(rec.v)];
+    // A date that is not valid is null in JSON.
+    case 'date': return met(new Date(rec.v === null ? NaN : Number(rec.v)));
+    case 'regexp': return met(new RegExp(String(rec.s), String(rec.f)));
+    case 'box': return met(Object(decodeValue(rec.v, seen)) as object);
+    case 'buf': return met(Buffer.from(String(rec.v), 'base64'));
+    case 'ab': return met(arrayBufferOf(rec.v));
     case 'ta': {
-      const b = Buffer.from(rec.v as string, 'base64');
-      const ab = new ArrayBuffer(b.length);
-      new Uint8Array(ab).set(b);
-      const Ctor = (globalThis as Record<string, unknown>)[rec.c as string] as (new (ab: ArrayBuffer) => ArrayBufferView) | undefined;
-      return Ctor ? new Ctor(ab) : new Uint8Array(ab);
+      const Ctor = ReflectGet(globalThis, String(rec.c)) as (new (ab: ArrayBuffer) => ArrayBufferView) | undefined;
+      const bytes = arrayBufferOf(rec.v);
+      return met(Ctor ? new Ctor(bytes) : new Uint8Array(bytes));
     }
     case 'map': {
-      const m = new Map();
+      const out = met(new Map<unknown, unknown>());
       const entries = rec.v as Array<[unknown, unknown]>;
       for (let i = 0; i < entries.length; i++) {
-        m.set(decodeValue(entries[i][0]), decodeValue(entries[i][1]));
-      }
-      return m;
-    }
-    case 'set': {
-      const s = new Set();
-      const items = rec.v as unknown[];
-      for (let i = 0; i < items.length; i++) {
-        s.add(decodeValue(items[i]));
-      }
-      return s;
-    }
-    case 'err': {
-      const err = new Error(rec.message as string);
-      err.name = rec.name as string;
-      if (typeof rec.stack === 'string') err.stack = rec.stack;
-      return err;
-    }
-    case 'obj': {
-      const src = rec.v as Record<string, unknown>;
-      const out: Record<string, unknown> = {};
-      const keys = ObjectKeys(src);
-      for (let i = 0; i < keys.length; i++) {
-        out[keys[i]] = decodeValue(src[keys[i]]);
+        const key = decodeValue(entries[i][0], seen);
+        out.set(key, decodeValue(entries[i][1], seen));
       }
       return out;
     }
-    default:
-      return node;
+    case 'set': {
+      const out = met(new Set<unknown>());
+      const items = rec.v as unknown[];
+      for (let i = 0; i < items.length; i++) out.add(decodeValue(items[i], seen));
+      return out;
+    }
+    case 'err': {
+      const name = String(rec.name);
+      const err = met(new (errorClasses[name] ?? Error)(String(rec.message)));
+      if (err.name !== name) err.name = name;
+      if (typeof rec.stack === 'string') err.stack = rec.stack;
+      if (ArrayIsArray(rec.cause)) {
+        ObjectDefineProperty(err, 'cause', {
+          __proto__: null,
+          value: decodeValue(rec.cause[0], seen),
+          writable: true,
+          enumerable: false,
+          configurable: true,
+        });
+      }
+      return err;
+    }
+    default: {
+      const out: Record<string, unknown> = met({});
+      const fields = rec.v as Record<string, unknown>;
+      const keys = ObjectKeys(fields);
+      for (let i = 0; i < keys.length; i++) out[keys[i]] = decodeValue(fields[keys[i]], seen);
+      return out;
+    }
   }
 }
 
@@ -139,7 +197,7 @@ export class Serializer {
   }
 
   writeValue(value: unknown): boolean {
-    const json = JSONStringify(encodeValue(structuredClone(value)));
+    const json = JSONStringify(encodeValue(structuredClone(value), new SafeMap()));
     const buf = Buffer.from(json, 'utf8');
     const len = Buffer.alloc(4);
     len.writeUInt32BE(buf.length, 0);
@@ -209,7 +267,7 @@ export class Deserializer {
     }
     const str = this.#buf.toString('utf8', this.#offset, this.#offset + len);
     this.#offset += len;
-    return decodeValue(JSONParse(str));
+    return decodeValue(JSONParse(str), []);
   }
 
   readUint32(): number {

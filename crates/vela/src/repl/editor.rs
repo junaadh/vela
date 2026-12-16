@@ -1025,7 +1025,7 @@ mod tests {
         }
         assert_eq!(
             complete(&session, "import { join\n", "} from 'node:pa").names,
-            ["node:path"]
+            ["node:path", "node:path/posix", "node:path/win32"]
         );
         for input in [
             "console.log('node:",

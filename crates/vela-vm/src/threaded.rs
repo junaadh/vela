@@ -6,7 +6,7 @@ use vela_ir::Type;
 use crate::heap::bigint::Arith;
 
 use crate::{
-    Exit, Host, Limits, Program, RunError, Vm,
+    Fault, Exit, Host, Limits, Program, RunError, Vm,
     load::Insn,
     heap::ClosureRec,
     value::{V, Val},
@@ -259,7 +259,7 @@ macro_rules! handler {
             macro_rules! check {
                 ($d($d i:expr),+) => {
                     if false $d(| ($d i as usize >= len))+ {
-                        fail!(RunError::InvalidOperation("register outside the frame"));
+                        fail!(RunError::Fault(Fault::RegisterRange));
                     }
                 };
             }
@@ -267,7 +267,7 @@ macro_rules! handler {
                 ($d i:expr) => {{
                     let i = $d i as usize;
                     if i >= len {
-                        fail!(RunError::InvalidOperation("register outside the frame"));
+                        fail!(RunError::Fault(Fault::RegisterRange));
                     }
                     // SAFETY: `regs` points at the `len` registers of the current frame, and i < len.
                     unsafe { *regs.add(i) }
@@ -277,7 +277,7 @@ macro_rules! handler {
                 ($d i:expr, $d value:expr) => {{
                     let i = $d i as usize;
                     if i >= len {
-                        fail!(RunError::InvalidOperation("register outside the frame"));
+                        fail!(RunError::Fault(Fault::RegisterRange));
                     }
                     let value: Val = $d value;
                     // SAFETY: as in `r!`.
@@ -337,7 +337,7 @@ macro_rules! handler {
                     let to: usize = $d to;
                     // A failure, not an index panic: a panic is a call (see `fail!`).
                     if to >= $code.len() {
-                        fail!(RunError::InvalidOperation("jump outside the code"));
+                        fail!(RunError::Fault(Fault::JumpRange));
                     }
                     // SAFETY: just checked.
                     let tag = unsafe { $code.get_unchecked(to) }.get().tag();
@@ -412,7 +412,7 @@ macro_rules! handler {
                 ($d slot:expr) => {
                     match r!($d slot).unpack() {
                         V::Cell(cell) => cell,
-                        _ => fail!(RunError::InvalidOperation("local slot used before declaration"))
+                        _ => fail!(RunError::Fault(Fault::LocalUndeclared))
                     }
                 }
             }
@@ -441,7 +441,7 @@ macro_rules! handler {
                     let cell = cell!($d slot);
                     match heap!().cell_mut(cell) {
                         Some(entry) => entry,
-                        None => fail!(RunError::InvalidOperation("cell out of range")),
+                        None => fail!(RunError::Fault(Fault::CellRange)),
                     }
                 }};
             }
@@ -866,7 +866,7 @@ handler! {
             spend!();
             // A `TypeError`, but for the built-in classes that allow it.
             match cx.vm.heap.class_call(value) {
-                None => fail!(RunError::InvalidOperation("class constructor called without new")),
+                None => fail!(RunError::Fault(Fault::NeedsNew)),
                 Some(crate::heap::ClassCall::Construct) => {
                     let ops = &cx.program.operands;
                     let at = args as usize + 1;
@@ -928,9 +928,9 @@ handler! {
             V::Fn(func) => (func, None),
             V::Closure(index) => match cx.vm.heap.closure(index) {
                 Some(rec) => (rec.func, Some(rec)),
-                None => fail!(RunError::InvalidOperation("closure out of range")),
+                None => fail!(RunError::Fault(Fault::ClosureRange)),
             },
-            _ => fail!(RunError::InvalidOperation("value is not a function")),
+            _ => fail!(RunError::Fault(Fault::NotFunction)),
         };
         if cx.program.is_local_func(func).is_none() {
             cx.vm.fault_pc = pc;
@@ -1043,7 +1043,7 @@ handler! {
         decode!(Insn::GetProp { dst, site });
         check!(dst);
         let Some(&s) = cx.vm.sites.get(site as usize) else {
-            fail!(RunError::InvalidOperation("property site out of range"))
+            fail!(RunError::Fault(Fault::SiteRange))
         };
         let target = r!(s.obj);
         let (value, ic) = match cx.vm.heap.get(cx.program.pool(), target, s.atom) {
@@ -1064,7 +1064,7 @@ handler! {
     fn op_set_prop_slow(code, pc, cx) {
         decode!(Insn::SetProp { src, site });
         let Some(&s) = cx.vm.sites.get(site as usize) else {
-            fail!(RunError::InvalidOperation("property site out of range"))
+            fail!(RunError::Fault(Fault::SiteRange))
         };
         let (target, value) = (r!(s.obj), r!(src));
         let ic = match cx.vm.heap.set(cx.program.pool(), target, s.atom, value) {
@@ -1184,7 +1184,7 @@ handler! {
         let site = ops[args as usize] as usize;
         let args = args + 1;
         let Some(&s) = cx.vm.sites.get(site) else {
-            fail!(RunError::InvalidOperation("property site out of range"))
+            fail!(RunError::Fault(Fault::SiteRange))
         };
         let target = r!(s.obj);
         let argc = ops[args as usize] as usize;
@@ -1227,9 +1227,9 @@ handler! {
             V::Fn(func) => (func, None),
             V::Closure(index) => match cx.vm.heap.closure(index) {
                 Some(rec) => (rec.func, Some(rec)),
-                None => fail!(RunError::InvalidOperation("closure out of range")),
+                None => fail!(RunError::Fault(Fault::ClosureRange)),
             },
-            _ => fail!(RunError::InvalidOperation("value is not a function")),
+            _ => fail!(RunError::Fault(Fault::NotFunction)),
         };
         spend!();
         let receiver = if is_class_call { Val::UNDEFINED } else { target };
@@ -1347,9 +1347,9 @@ handler! {
             V::Fn(func) => (func, None),
             V::Closure(index) => match cx.vm.heap.closure(index) {
                 Some(rec) => (rec.func, Some(rec)),
-                None => fail!(RunError::InvalidOperation("closure out of range")),
+                None => fail!(RunError::Fault(Fault::ClosureRange)),
             },
-            _ => fail!(RunError::InvalidOperation("value is not a function")),
+            _ => fail!(RunError::Fault(Fault::NotFunction)),
         };
         spend!();
         if cx.program.is_local_func(func).is_none() {
@@ -1405,7 +1405,7 @@ handler! {
         if callee != crate::load::NO_CALLEE {
             check!(callee);
             if !cx.vm.heap.constructible(cx.program.pool(), r!(callee)) {
-                fail!(RunError::InvalidOperation("value is not a constructor"))
+                fail!(RunError::Fault(Fault::NotConstructor))
             }
         }
         let proto = if callee != crate::load::NO_CALLEE { cx.vm.heap.instance_proto(r!(proto)) } else { r!(proto) };
@@ -1512,7 +1512,7 @@ handlers! {
     Num { dst, value } => fn op_num(code, pc, cx) {
         // `get`, not `[]`: the panic behind `[]` is a call (see `fail!`).
         let Some(&n) = cx.program.nums.get(value as usize) else {
-            fail!(RunError::InvalidOperation("number constant out of range"))
+            fail!(RunError::Fault(Fault::NumberRange))
         };
         w!(dst, Val::num(n));
         next!(pc + 1)
@@ -1521,13 +1521,13 @@ handlers! {
     Str { dst, value } => fn op_str(code, pc, cx) {
         if !cx.program.dyn_strs.is_empty() {
             let Some(&s) = cx.program.dyn_strs.get(value as usize) else {
-                fail!(RunError::InvalidOperation("string constant out of range"))
+                fail!(RunError::Fault(Fault::StringRange))
             };
             w!(dst, s);
             next!(pc + 1)
         }
         if value as usize >= cx.program.strs.len() {
-            fail!(RunError::InvalidOperation("string constant out of range"))
+            fail!(RunError::Fault(Fault::StringRange))
         }
         w!(dst, Val::str(value));
         next!(pc + 1)
@@ -1792,7 +1792,7 @@ handlers! {
         check!(src, slot);
         let value = r!(slot);
         if value != Val::UNINIT {
-            fail!(RunError::InvalidOperation("invalid initialization or assignment to a local"))
+            fail!(RunError::Fault(Fault::SetLocalUnset))
         }
         w!(slot, r!(src));
         next!(pc + 1)
@@ -1802,7 +1802,7 @@ handlers! {
         check!(src, slot);
         let value = r!(slot);
         if value == Val::UNINIT {
-            fail!(RunError::InvalidOperation("invalid initialization or assignment to a local"))
+            fail!(RunError::Fault(Fault::SetLocalUnset))
         }
         w!(slot, r!(src));
         next!(pc + 1)
@@ -1812,7 +1812,7 @@ handlers! {
         check!(dst, slot);
         let value = r!(slot);
         if value == Val::UNINIT {
-            fail!(RunError::InvalidOperation("local variable read before initialization"));
+            fail!(RunError::Fault(Fault::LocalUnset));
         }
         w!(dst, value);
         next!(pc + 1)
@@ -1835,7 +1835,7 @@ handlers! {
         let entry = cell_mut!(slot);
         // A declaration runs once: the cell must still be empty.
         if *entry != Val::UNINIT {
-            fail!(RunError::InvalidOperation("invalid initialization or assignment to a local"))
+            fail!(RunError::Fault(Fault::SetLocalUnset))
         }
         *entry = value;
         next!(pc + 1)
@@ -1847,7 +1847,7 @@ handlers! {
         let entry = cell_mut!(slot);
         // An assignment needs the declaration to have run first.
         if *entry == Val::UNINIT {
-            fail!(RunError::InvalidOperation("invalid initialization or assignment to a local"))
+            fail!(RunError::Fault(Fault::SetLocalUnset))
         }
         *entry = value;
         next!(pc + 1)
@@ -1857,10 +1857,10 @@ handlers! {
         check!(src);
         let value = r!(src);
         let Some(entry) = heap!().cell_mut(cell) else {
-            fail!(RunError::InvalidOperation("global out of range"))
+            fail!(RunError::Fault(Fault::GlobalRange))
         };
         if *entry != Val::UNINIT {
-            fail!(RunError::InvalidOperation("invalid initialization or assignment to a global"))
+            fail!(RunError::Fault(Fault::SetGlobalUnset))
         }
         *entry = value;
         next!(pc + 1)
@@ -1870,10 +1870,10 @@ handlers! {
         check!(src);
         let value = r!(src);
         let Some(entry) = heap!().cell_mut(cell) else {
-            fail!(RunError::InvalidOperation("global out of range"))
+            fail!(RunError::Fault(Fault::GlobalRange))
         };
         if *entry == Val::UNINIT {
-            fail!(RunError::InvalidOperation("invalid initialization or assignment to a global"))
+            fail!(RunError::Fault(Fault::SetGlobalUnset))
         }
         *entry = value;
         next!(pc + 1)
@@ -1882,10 +1882,10 @@ handlers! {
     GetGlobal { dst, cell } => fn op_get_global(code, pc, cx) {
         check!(dst);
         let Some(entry) = heap!().cell_mut(cell) else {
-            fail!(RunError::InvalidOperation("global out of range"))
+            fail!(RunError::Fault(Fault::GlobalRange))
         };
         if *entry == Val::UNINIT {
-            fail!(RunError::InvalidOperation("global read before initialization"));
+            fail!(RunError::Fault(Fault::GlobalUnset));
         }
         let value = *entry;
         w!(dst, value);
@@ -1897,7 +1897,7 @@ handlers! {
         let entry = cell_mut!(slot);
         // Tested in place, then copied: copied first, LLVM spills the value to test its tag.
         if *entry == Val::UNINIT {
-            fail!(RunError::InvalidOperation("local variable read before initialization"));
+            fail!(RunError::Fault(Fault::LocalUnset));
         }
         let value = *entry;
         w!(dst, value);
@@ -1965,7 +1965,7 @@ handlers! {
             V::Fn(func) => (func, None),
             V::Closure(index) => match cx.vm.heap.closure(index) {
                 Some(rec) => (rec.func, Some(rec)),
-                None => fail!(RunError::InvalidOperation("closure out of range")),
+                None => fail!(RunError::Fault(Fault::ClosureRange)),
             },
             // A class, or not a function: the slow path tells them apart.
             _ => slow!(op_call_value_slow),

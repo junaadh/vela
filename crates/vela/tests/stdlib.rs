@@ -171,3 +171,11 @@ fn symbol_to_primitive() {
         "default | string | true | 84 | 43 | join-string | number 1 is not a function | Cannot convert object to primitive value",
     );
 }
+
+#[test]
+fn string_search_and_slices_at_the_edges() {
+    agree(
+        "function run() { const s = 'ab'.repeat(200) + 'abc'; const long = 'x'.repeat(150); return [s.indexOf('abc'), s.indexOf(''), s.indexOf('', 999), s.indexOf('abc', 401), s.indexOf('a', -5), s.includes('cab'), 'ab'.indexOf('abc'), 'null1'.indexOf(null), s.charCodeAt(402), s.charCodeAt(403), s.slice(300, 100) === '', s.slice(0) === s, ('  ' + long + '\\t').trim() === long, (long + ',' + long + ',').split(',').map((p) => p.length).join('/'), 'a--b'.split('-').join('/'), 'abc'.split('').join('/'), 'abc'.split('', 2).join('/'), 'abc'.split().length, ''.split(',').length, 'aaa'.split('aa').join('/')].join(' | '); }",
+        "400 | 0 | 403 | -1 | 0 | false | -1 | 0 | 99 | NaN | true | true | true | 150/150/0 | a//b | a/b/c | a/b | 1 | 1 | /a",
+    );
+}

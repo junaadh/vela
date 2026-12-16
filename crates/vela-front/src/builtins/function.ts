@@ -12,10 +12,10 @@ class Function {
     if (typeof evalFn !== "function") {
       throw new EvalError("Function constructor is not available");
     }
-    const body = args.length > 0 ? String(args[args.length - 1]) : "";
+    const body = args.length > 0 ? stringOf(args[args.length - 1]) : "";
     const params: string[] = [];
     for (let i = 0; i < args.length - 1; i++) {
-      params.push(String(args[i]));
+      params.push(stringOf(args[i]));
     }
     return (evalFn as (code: string) => unknown)(
       "(function anonymous(" + params.join(",") + "\n) {\n" + body + "\n})"

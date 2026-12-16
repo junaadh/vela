@@ -18,3 +18,4 @@ __vela_intrinsics(
   construct,
   Function.prototype,
 );
+__vela_native("setIntrinsic", 33, SyntaxError);

@@ -5,7 +5,7 @@
 use annotate_snippets::{AnnotationKind, Group, Level, Renderer, Snippet};
 use std::path::Path;
 use vela_front::CompileError;
-use vela_vm::{RunError, StackFrame};
+use vela_vm::{Fault, RunError, StackFrame};
 
 /// How to render.
 #[derive(Clone, Copy, Debug, Default)]
@@ -164,8 +164,8 @@ fn run_error(
 
 /// Advice for runtime errors with a usual cause.
 fn runtime_help(error: &RunError) -> Option<&'static str> {
-    let plain = match error {
-        RunError::Detailed { error, .. } | RunError::InvalidOperation(error) => *error,
+    let fault = match error {
+        RunError::Detailed { fault, .. } | RunError::Fault(fault) => *fault,
         RunError::StepLimit => {
             return Some("the script ran past its step budget (`Limits::steps`): a loop that never ends?");
         }
@@ -177,18 +177,18 @@ fn runtime_help(error: &RunError) -> Option<&'static str> {
         }
         _ => return None,
     };
-    match plain {
-        "unsupported array method" | "unsupported string method" => {
+    match fault {
+        Fault::NoArrayMethod | Fault::NoStringMethod => {
             Some("Vela does not have this built-in yet: docs/language.md lists the ones it has")
         }
-        "local variable read before initialization"
-        | "global read before initialization"
-        | "invalid initialization or assignment to a local" => {
+        Fault::LocalUnset
+        | Fault::GlobalUnset
+        | Fault::SetLocalUnset => {
             Some("a `let`, `const` or class is used before the line that declares it ran")
         }
-        "class constructor called without new" => Some("create one with `new`"),
-        "is not defined" => Some("nothing in scope declares this name: check its spelling"),
-        "assignment to a constant" => Some("declare it with `let` to reassign it"),
+        Fault::NeedsNew => Some("create one with `new`"),
+        Fault::NotDefined => Some("nothing in scope declares this name: check its spelling"),
+        Fault::AssignConst => Some("declare it with `let` to reassign it"),
         _ => None,
     }
 }

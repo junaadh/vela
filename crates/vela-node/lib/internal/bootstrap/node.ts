@@ -7,29 +7,33 @@
 
 import EventEmitter from 'node:events';
 import { initializeGlobalConsole } from 'node:internal/console/constructor';
+import { ownEnvironment, readFrames, told } from 'node:internal/channel';
 import { prepareStackTraceCallback } from 'node:internal/errors';
 import { UVException } from 'node:internal/errors';
 import { defineLazyProperties } from 'node:internal/util';
 import { exit, hrtime, hrtimeBigInt, kill, kNoFailure, reallyExit } from 'node:internal/process/per_thread';
 import { StdioWriteStream } from 'node:internal/process/stdio';
+import { setHost as setLoaderHost } from 'node:internal/modules/cjs/loader';
 import { emitWarning, onWarning } from 'node:internal/process/warning';
 import { parseFileMode, validateInteger, validateString } from 'node:internal/validators';
 import { load as hostLoadAddon } from 'vela:addons';
-import { evalCode as hostEvalCode, resolveImport, resolveRequire as hostResolveRequire } from 'vela:eval';
+import { compileWrapper, evalCode as hostEvalCode, resolveImport, resolveRequire as hostResolveRequire } from 'vela:eval';
 import {
   abort as hostAbort,
   arch,
   argv,
+  evalSource,
+  execArgv,
   chdir as hostChdir,
   cwd,
   getegid,
   geteuid,
   getgid,
   getuid,
+  isatty,
   kill as hostKill,
   umask as hostUmask,
   writeString,
-  environment,
   execPath,
   pid,
   platform,
@@ -126,7 +130,7 @@ defineValue('_rawDebug', function _rawDebug(...args: unknown[]): void {
 });
 
 // `process.env`: the variables as they were when the program started.
-const pairs = environment();
+const pairs = ownEnvironment;
 const env: Record<string, string | undefined> = process.env;
 for (let i = 0; i < pairs.length; i += 2) {
   env[pairs[i]] = pairs[i + 1];
@@ -136,7 +140,8 @@ for (let i = 0; i < pairs.length; i += 2) {
 const args = argv();
 defineValue('argv', args);
 defineValue('argv0', args[0]);
-defineValue('execArgv', []);
+defineValue('execArgv', execArgv());
+defineValue('_eval', evalSource());
 defineValue('execPath', execPath());
 defineValue('pid', pid());
 defineValue('ppid', ppid());
@@ -249,61 +254,30 @@ defineValue('hasUncaughtExceptionCaptureCallback', function hasUncaughtException
 });
 
 // IPC channel when spawned via child_process.fork()
-if (process.env.__VELA_IPC_CHANNEL === '1') {
+if (told.__VELA_IPC_CHANNEL === '1') {
   const IPC_PREFIX = '\x00__VELA_IPC__:';
-  const serialization = process.env.__VELA_IPC_SERIALIZATION || 'json';
+  const serialization = told.__VELA_IPC_SERIALIZATION || 'json';
   let ipcConnected = true;
   let ipcReading = false;
-  let ipcBuf = '';
-
+  const channelClosed = (): void => {
+    if (!ipcConnected) return;
+    ipcConnected = false;
+    process.connected = false;
+    process.emit('disconnect');
+  };
   const startIpcRead = (): void => {
     if (ipcReading || !ipcConnected) return;
     ipcReading = true;
-    const { read: fsRead } = require('node:fs') as { read: (fd: number, buf: Buffer, off: number, len: number, pos: null, cb: (err: Error | null, n: number) => void) => void };
-    const buf = Buffer.allocUnsafe(4096);
-    const pump = (): void => {
-      if (!ipcConnected) return;
-      fsRead(0, buf, 0, buf.length, null, (err, bytesRead) => {
-        if (err || !bytesRead || bytesRead <= 0) {
-          if (ipcConnected) {
-            ipcConnected = false;
-            (process as Record<string, unknown>).connected = false;
-            process.emit('disconnect');
-          }
-          return;
-        }
-        ipcBuf += buf.toString('utf8', 0, bytesRead);
-        let nl: number;
-        while ((nl = ipcBuf.indexOf('\n')) !== -1) {
-          const line = ipcBuf.slice(0, nl);
-          ipcBuf = ipcBuf.slice(nl + 1);
-          if (line.startsWith(IPC_PREFIX)) {
-            const body = line.slice(IPC_PREFIX.length);
-            if (body === 'D') {
-              if (ipcConnected) {
-                ipcConnected = false;
-                (process as Record<string, unknown>).connected = false;
-                process.emit('disconnect');
-              }
-              return;
-            }
-            if (body.startsWith('M:')) {
-              try {
-                const raw = Buffer.from(body.slice(2), 'base64');
-                const msg = serialization === 'advanced'
-                  ? (require('node:v8') as { deserialize: (b: Buffer) => unknown }).deserialize(raw)
-                  : JSON.parse(raw.toString('utf8'));
-                process.emit('message', msg);
-              } catch {
-                // ignore
-              }
-            }
-          }
-        }
-        pump();
-      });
-    };
-    pump();
+    readFrames(IPC_PREFIX, () => ipcConnected, (body) => {
+      if (body === 'D') {
+        channelClosed();
+      } else if (body.startsWith('M:')) {
+        const raw = Buffer.from(body.slice(2), 'base64');
+        process.emit('message', serialization === 'advanced'
+          ? (require('node:v8') as { deserialize: (b: Buffer) => unknown }).deserialize(raw)
+          : JSON.parse(raw.toString('utf8')));
+      }
+    }, channelClosed);
   };
 
   defineValue('connected', true);
@@ -338,7 +312,7 @@ if (process.env.__VELA_IPC_CHANNEL === '1') {
   defineValue('disconnect', function disconnect(): void {
     if (!ipcConnected) return;
     ipcConnected = false;
-    (process as Record<string, unknown>).connected = false;
+    process.connected = false;
     writeString(1, `${IPC_PREFIX}D\n`);
     process.nextTick(() => process.emit('disconnect'));
   });
@@ -406,14 +380,17 @@ ObjectDefineProperty(process, 'stdin', {
   enumerable: true,
   get(): unknown {
     if (!stdin) {
-      const { Readable } = require('node:stream') as { Readable: new (opts?: unknown) => EventEmitter & Record<string, unknown> };
-      const s = new Readable({ read() {} });
-      s.fd = 0;
-      s.isTTY = false;
-      s.setRawMode = () => s;
-      s.ref = () => s;
-      s.unref = () => s;
-      stdin = s;
+      if (told.__VELA_IPC_CHANNEL === '1' || told.__VELA_WORKER_THREAD_ID !== undefined) {
+        // The parent's messages come in there: the program has no input of its own.
+        const { Readable } = require('node:stream') as typeof import('node:stream');
+        stdin = new Readable({ read() {} });
+      } else if (isatty(0)) {
+        const { ReadStream } = require('node:tty') as typeof import('node:tty');
+        stdin = new ReadStream(0);
+      } else {
+        const { DescriptorReadStream } = require('node:internal/process/stdin') as typeof import('node:internal/process/stdin');
+        stdin = new DescriptorReadStream(0);
+      }
     }
     return stdin;
   },
@@ -884,153 +861,21 @@ ObjectDefineProperty(globalThis, 'eval', {
   configurable: true,
 });
 
-// `process.dlopen` and runtime fallback for dynamic `require()` of `.node`, `.json`, and `.js`/`.cjs` files.
 defineValue('dlopen', function dlopen(mod: { exports: unknown }, filename: string): void {
   mod.exports = hostLoadAddon(filename, globalThis, 261201);
 });
 
-ObjectDefineProperty(globalThis, '__velaDynamicRequire', {
-  __proto__: null,
-  enumerable: false,
-  configurable: true,
-  writable: true,
-  value: function __velaDynamicRequire(
-    request: string,
-    parent: { filename?: string | null; path?: string; paths?: string[] } | undefined,
-    cache: Record<string, { id: string; filename: string; exports: unknown; loaded: boolean }>,
-    resolveOnly = false,
-  ): { value: unknown } | undefined {
-    const builtin = process.getBuiltinModule(request);
-    if (builtin !== undefined) return { value: resolveOnly ? request : builtin };
-    const fs = require('node:fs') as {
-      readFileSync: (p: string, enc: string) => string;
-    };
-    const pathMod = require('node:path') as {
-      join: (...p: string[]) => string;
-      dirname: (p: string) => string;
-      extname: (p: string) => string;
-    };
-
-    const baseDir = parent?.path || (parent?.filename ? pathMod.dirname(parent.filename) : process.cwd());
-    const resolved = hostResolveRequire(request, baseDir) || null;
-
-    if (!resolved) return undefined;
-    if (resolveOnly) {
-      return { value: resolved };
-    }
-    if (cache && cache[resolved]) {
-      return { value: cache[resolved].exports };
-    }
-    if (resolved.endsWith('.node')) {
-      const exportsVal = hostLoadAddon(resolved, globalThis, 261201);
-      if (cache) {
-        cache[resolved] = { id: resolved, filename: resolved, exports: exportsVal, loaded: true, children: [], paths: [] };
-      }
-      return { value: exportsVal };
-    }
-    if (resolved.endsWith('.json')) {
-      const exportsVal = JSON.parse(fs.readFileSync(resolved, 'utf8'));
-      if (cache) {
-        cache[resolved] = { id: resolved, filename: resolved, exports: exportsVal, loaded: true, children: [], paths: [] };
-      }
-      return { value: exportsVal };
-    }
-    if (
-      resolved.endsWith('.js') ||
-      resolved.endsWith('.cjs') ||
-      resolved.endsWith('.mjs') ||
-      !pathMod.extname(resolved)
-    ) {
-      const dirname = pathMod.dirname(resolved);
-      const modPaths: string[] = [];
-      let cur = dirname;
-      while (true) {
-        modPaths.push(pathMod.join(cur, 'node_modules'));
-        const up = pathMod.dirname(cur);
-        if (up === cur) break;
-        cur = up;
-      }
-      const mod: Record<string, unknown> = {
-        id: resolved,
-        filename: resolved,
-        path: dirname,
-        exports: {},
-        parent,
-        loaded: false,
-        children: [],
-        paths: modPaths,
-      };
-      if (cache) {
-        cache[resolved] = mod as { id: string; filename: string; exports: unknown; loaded: boolean };
-      }
-      const dynReq = (globalThis as Record<string, unknown>).__velaDynamicRequire as (
-        req: string,
-        p: unknown,
-        c: Record<string, { id: string; filename: string; exports: unknown; loaded: boolean }> | undefined,
-        ro: boolean,
-      ) => { value: unknown } | undefined;
-      const childRequire = function require(req: string): unknown {
-        const builtin = process.getBuiltinModule(req);
-        if (builtin !== undefined) return builtin;
-        const hit = dynReq(req, mod, cache, false);
-        if (hit !== undefined) return hit.value;
-        const err = new Error(`Cannot find module '${req}'`) as Error & { code?: string };
-        err.code = 'MODULE_NOT_FOUND';
-        throw err;
-      } as ((req: string) => unknown) & {
-        resolve: (req: string) => string;
-        cache: unknown;
-        extensions: Record<string, unknown>;
-      };
-      childRequire.resolve = function resolve(req: string): string {
-        if (process.getBuiltinModule(req) !== undefined) return req;
-        const hit = dynReq(req, mod, cache, true);
-        if (hit !== undefined) return hit.value as string;
-        const err = new Error(`Cannot find module '${req}'`) as Error & { code?: string };
-        err.code = 'MODULE_NOT_FOUND';
-        throw err;
-      };
-      childRequire.cache = cache;
-      childRequire.extensions = {};
-      const loadAsEsm = (): { value: unknown } => {
-        const url = 'file://' + resolved;
-        // `<require-esm>.mjs` is the linker's name for this eval: it compiles the module
-        // and links the same facade a static `require` does (`module.exports`, or
-        // `__esModule` beside a default). The value is already what `require` returns.
-        const exp = hostEvalCode(`import * as ns from ${JSON.stringify(url)}; ns;`, '<require-esm>.mjs');
-        mod.exports = exp;
-        mod.loaded = true;
-        return { value: exp };
-      };
-      if (resolved.endsWith('.mjs')) {
-        return loadAsEsm();
-      }
-      let src = fs.readFileSync(resolved, 'utf8');
-      if (src.startsWith('#!')) {
-        const nl = src.indexOf('\n');
-        src = nl >= 0 ? src.slice(nl) : '';
-      }
-      const wrapped = `(function(exports, require, module, __filename, __dirname) {\n${src}\n})`;
-      let fn: (
-        exports: unknown,
-        require: unknown,
-        module: unknown,
-        filename: string,
-        dirname: string,
-      ) => void;
-      try {
-        fn = hostEvalCode(wrapped, resolved) as typeof fn;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (msg.includes("'import', and 'export' cannot be used outside of module code")) {
-          return loadAsEsm();
-        }
-        throw err;
-      }
-      fn(mod.exports, childRequire, mod, resolved, dirname);
-      mod.loaded = true;
-      return { value: mod.exports };
-    }
-    return undefined;
-  },
+// What the CommonJS loader asks for when `require` finds a module only at runtime.
+setLoaderHost({
+  builtin: (id) => process.getBuiltinModule(id),
+  resolve: (request, directory) => hostResolveRequire(request, directory) || undefined,
+  cwd: () => process.cwd(),
+  read: (filename) => require('node:fs').readFileSync(filename, 'utf8'),
+  compile: compileWrapper,
+  // `<require-esm>.mjs` is the linker's name for this eval: it compiles the module and
+  // links the same facade a static `require` does (`module.exports`, or `__esModule`
+  // beside a default). The value is already what `require` returns.
+  evaluate: (filename) => hostEvalCode(`import * as ns from ${JSON.stringify('file://' + filename)}; ns;`, '<require-esm>.mjs'),
+  addon: (module, filename) => process.dlopen(module, filename),
+  inspect: (value) => require('node:internal/util/inspect').inspect(value),
 });

@@ -11,7 +11,7 @@
 //! decided here and by `Heap::get` and `Heap::set`, which ask [Heap::typed_index].
 
 use super::{Heap, NO_HOST, V, Val, number_units};
-use crate::RunError;
+use crate::{Fault, RunError};
 use crate::value::{Pool, SMALL_MAX, SMALL_MIN, parse_number, to_number};
 
 /// `ObjectRec::host` of an `ArrayBuffer`: its index in [Buffers::buffers].
@@ -419,14 +419,14 @@ impl Heap {
 
     fn attach_host(&mut self, target: Val, host: u32) -> Result<(), RunError> {
         let V::Object(index) = target.unpack() else {
-            return Err(RunError::InvalidOperation("not an object"));
+            return Err(RunError::Fault(Fault::NotObject));
         };
         let rec = self
             .objects
             .get_mut(index)
-            .ok_or(RunError::InvalidOperation("not an object"))?;
+            .ok_or(RunError::Fault(Fault::NotObject))?;
         if rec.host != NO_HOST {
-            return Err(RunError::InvalidOperation("object already initialized"));
+            return Err(RunError::Fault(Fault::AlreadyInitialized));
         }
         rec.host = host;
         Ok(())
@@ -522,7 +522,7 @@ impl Heap {
         to: usize,
         count: usize,
     ) -> Result<(), RunError> {
-        let bad = || RunError::InvalidOperation("buffer copy out of bounds");
+        let bad = || RunError::Fault(Fault::BufferCopyRange);
         let source_index = self.buffer_index(source).ok_or_else(bad)?;
         let target_index = self.buffer_index(target).ok_or_else(bad)?;
         if source_index == target_index {
@@ -559,9 +559,9 @@ impl Heap {
         let size = ElementKind::from_code(kind).map_or(1, ElementKind::size);
         let total = self
             .buffer_len(buffer)
-            .ok_or(RunError::InvalidOperation("not an ArrayBuffer"))?;
+            .ok_or(RunError::Fault(Fault::NotArrayBuffer))?;
         if offset < 0.0 || length < 0.0 || offset as usize + length as usize * size > total {
-            return Err(RunError::InvalidOperation("view out of bounds"));
+            return Err(RunError::Fault(Fault::ViewRange));
         }
         let view = View {
             buffer,
@@ -743,7 +743,7 @@ impl Heap {
             let function = self.intrinsics[super::TYPED_SET];
             let pair = self.new_array([Val::num(n), value].into_iter())?;
             self.pending = Some(super::Pending::setter(function, target, pair));
-            return Err(RunError::InvalidOperation(super::ACCESSOR_CALL));
+            return Err(RunError::Fault(Fault::AccessorCall));
         }
         let Some((_, kind)) = self.typed_array(target) else {
             return Ok(());
@@ -809,9 +809,9 @@ impl Heap {
         let view = self
             .view(value)
             .filter(|view| view.kind == DATA_VIEW)
-            .ok_or(RunError::InvalidOperation("not a DataView"))?;
+            .ok_or(RunError::Fault(Fault::NotDataView))?;
         let kind =
-            ElementKind::from_code(kind).ok_or(RunError::InvalidOperation("bad element kind"))?;
+            ElementKind::from_code(kind).ok_or(RunError::Fault(Fault::BadElementKind))?;
         if offset < 0.0 || offset + kind.size() as f64 > f64::from(view.length) {
             return Err(RunError::Thrown {
                 kind: crate::api::ErrorKind::RangeError,
@@ -831,14 +831,14 @@ impl Heap {
         to: u32,
         count: u32,
     ) -> Result<(), RunError> {
-        let bad = || RunError::InvalidOperation("typed copy out of bounds");
+        let bad = || RunError::Fault(Fault::TypedCopyRange);
         let (sv, sk) = self.typed_array(source).ok_or_else(bad)?;
         let (tv, tk) = self.typed_array(target).ok_or_else(bad)?;
         if from + count > sv.length || to + count > tv.length {
             return Err(bad());
         }
         if sk.is_bigint() != tk.is_bigint() {
-            return Err(RunError::InvalidOperation(super::bigint::MIX));
+            return Err(RunError::Fault(Fault::BigIntMix));
         }
         let (ss, ts) = (sk.size(), tk.size());
         let chunk = self.view_bytes(&sv)[from as usize * ss..(from + count) as usize * ss].to_vec();
@@ -866,7 +866,7 @@ impl Heap {
     ) -> Result<(), RunError> {
         let (view, kind) = self
             .typed_array(target)
-            .ok_or(RunError::InvalidOperation("not a typed array"))?;
+            .ok_or(RunError::Fault(Fault::NotTypedArray))?;
         let end = end.min(view.length);
         if start >= end {
             return Ok(());
@@ -886,7 +886,7 @@ impl Heap {
     pub(crate) fn typed_sort(&mut self, target: Val) -> Result<(), RunError> {
         let (view, kind) = self
             .typed_array(target)
-            .ok_or(RunError::InvalidOperation("not a typed array"))?;
+            .ok_or(RunError::Fault(Fault::NotTypedArray))?;
         let size = kind.size();
         let bytes = self.view_bytes_mut(&view);
         if kind.is_bigint() {

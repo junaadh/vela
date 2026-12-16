@@ -9,6 +9,7 @@ import { PassThrough, Readable, Writable } from 'node:stream';
 import { clearTimeout, setTimeout } from 'node:timers';
 import { promisify } from 'node:util';
 import type { AbortSignal } from 'node:internal/abort_controller';
+import { FrameSplitter } from 'node:internal/channel';
 import { AbortError, codes, uvErrmapGet } from 'node:internal/errors';
 import { addAbortListener } from 'node:internal/events/abort_listener';
 import { fileURLToPath, isURL } from 'node:internal/url';
@@ -40,6 +41,7 @@ const {
   ArrayFrom,
   ArrayIsArray,
   ArrayPrototypeConcat,
+  ArrayPrototypeLastIndexOf,
   ArrayPrototypePush,
   ArrayPrototypeSlice,
   Error,
@@ -274,6 +276,39 @@ function resolveCwd(cwd: unknown): string {
 type ReadableInstance = InstanceType<typeof Readable>;
 type WritableInstance = InstanceType<typeof Writable>;
 
+/** A child's output pipe as a stream: `read` gives its next bytes (none at its end), and
+ * `onClosed` runs once, when it ended or was destroyed. */
+function outputStream(read: () => Promise<[number, Uint8Array]>, onClosed: () => void): InstanceType<typeof Readable> {
+  let reading = false;
+  let ended = false;
+  const end = (): void => {
+    reading = false;
+    ended = true;
+    stream.push(null);
+  };
+  const pump = (): void => {
+    reading = true;
+    read().then(({ 0: errno, 1: bytes }) => {
+      if (errno !== 0 || bytes.length === 0) return end();
+      reading = false;
+      if (stream.push(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength))) pump();
+    }, end);
+  };
+  const stream = new Readable({
+    read() {
+      if (!reading && !ended) pump();
+    },
+  });
+  stream.once('end', onClosed);
+  stream.once('close', () => {
+    if (!ended) {
+      ended = true;
+      onClosed();
+    }
+  });
+  return stream;
+}
+
 class ChildProcess extends EventEmitter {
   [kChannelHandle]: unknown = null;
   pid: number | undefined = undefined;
@@ -424,86 +459,11 @@ class ChildProcess extends EventEmitter {
 
     if (stdoutMode === 'pipe') {
       this.#pendingStreams++;
-      let reading = false;
-      let ended = false;
-      const stdoutStream = new Readable({
-        read() {
-          if (reading || ended) return;
-          reading = true;
-          const pump = (): void => {
-            readStdout(handleId).then(
-              ([readErrno, bytes]) => {
-                reading = false;
-                if (readErrno !== 0 || bytes.length === 0) {
-                  ended = true;
-                  stdoutStream.push(null);
-                  return;
-                }
-                if (stdoutStream.push(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength))) {
-                  reading = true;
-                  pump();
-                }
-              },
-              () => {
-                reading = false;
-                ended = true;
-                stdoutStream.push(null);
-              },
-            );
-          };
-          pump();
-        },
-      });
-      stdoutStream.once('end', onStreamClosed);
-      stdoutStream.once('close', () => {
-        if (!ended) {
-          ended = true;
-          onStreamClosed();
-        }
-      });
-      this.stdout = stdoutStream;
+      this.stdout = outputStream(() => readStdout(handleId), onStreamClosed);
     }
-
     if (stderrMode === 'pipe') {
       this.#pendingStreams++;
-      let reading = false;
-      let ended = false;
-      const stderrStream = new Readable({
-        read() {
-          if (reading || ended) return;
-          reading = true;
-          const pump = (): void => {
-            readStderr(handleId).then(
-              ([readErrno, bytes]) => {
-                reading = false;
-                if (readErrno !== 0 || bytes.length === 0) {
-                  ended = true;
-                  stderrStream.push(null);
-                  return;
-                }
-                if (stderrStream.push(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength))) {
-                  reading = true;
-                  pump();
-                }
-              },
-              () => {
-                reading = false;
-                ended = true;
-                stderrStream.push(null);
-              },
-            );
-          };
-          pump();
-        },
-      });
-      stderrStream.once('end', onStreamClosed);
-      stderrStream.once('close', () => {
-        if (!ended) {
-          ended = true;
-          onStreamClosed();
-        }
-      });
-      this.stderr = stderrStream;
+      this.stderr = outputStream(() => readStderr(handleId), onStreamClosed);
     }
 
     this.stdio = [this.stdin, this.stdout, this.stderr];
@@ -944,6 +904,17 @@ function decodeIpcPayload(b64: string, serialization: string): unknown {
   return JSON.parse(buf.toString('utf8'));
 }
 
+/** The options a child program starts with: `given`, else this program's own without the
+ * source it evaluates, which Node's `fork` leaves out so the child runs its file. */
+export function childExecArgv(given: string[] | undefined): string[] {
+  const own = process.execArgv;
+  if (given !== undefined && given !== own) return given;
+  const source = process._eval;
+  const at = source === undefined ? -1 : ArrayPrototypeLastIndexOf(own, source);
+  if (at <= 0) return own;
+  return ArrayPrototypeConcat(ArrayPrototypeSlice(own, 0, at - 1), ArrayPrototypeSlice(own, at + 1));
+}
+
 function fork(modulePath: string | { href: string }, args?: string[] | ForkOptions, options?: ForkOptions): ChildProcess {
   let resolvedPath: string;
   if (typeof modulePath === 'string') {
@@ -979,7 +950,7 @@ function fork(modulePath: string | { href: string }, args?: string[] | ForkOptio
     throw new ERR_INVALID_ARG_VALUE('options.serialization', serialization);
   }
   const execPath = resolvedOptions.execPath ?? process.execPath;
-  const execArgv = resolvedOptions.execArgv ?? process.execArgv;
+  const execArgv = childExecArgv(resolvedOptions.execArgv);
   const fullArgs = ArrayPrototypeConcat(execArgv, [resolvedPath], resolvedArgs);
 
   const childEnv: Record<string, string | undefined> = ObjectAssign(
@@ -1060,58 +1031,42 @@ function fork(modulePath: string | { href: string }, args?: string[] | ForkOptio
     }
   };
 
-  let outBuf = '';
-  rawStdout?.on('data', (chunk: Buffer) => {
-    const text = chunk.toString('utf8');
-    if (!text.includes(IPC_PREFIX) && outBuf === '') {
-      if (silent && child.stdout) {
-        (child.stdout as InstanceType<typeof PassThrough>).write(chunk);
-      } else {
-        process.stdout.write(chunk);
-      }
-      return;
+  const writeOutput = (bytes: Buffer): void => {
+    if (silent && child.stdout) {
+      (child.stdout as InstanceType<typeof PassThrough>).write(bytes);
+    } else {
+      process.stdout.write(bytes);
     }
-    outBuf += text;
-    let nl: number;
-    while ((nl = outBuf.indexOf('\n')) !== -1) {
-      const line = outBuf.slice(0, nl);
-      outBuf = outBuf.slice(nl + 1);
-      if (line.startsWith(IPC_PREFIX)) {
-        const body = line.slice(IPC_PREFIX.length);
-        if (body === 'D') {
-          if (child.connected) {
-            child.connected = false;
-            child.emit('disconnect');
-          }
-        } else if (body.startsWith('M:')) {
-          try {
-            const msg = decodeIpcPayload(body.slice(2), serialization);
-            child.emit('message', msg);
-          } catch {
-            // ignore
-          }
-        }
-      } else {
-        const buf = Buffer.from(line + '\n', 'utf8');
-        if (silent && child.stdout) {
-          (child.stdout as InstanceType<typeof PassThrough>).write(buf);
-        } else {
-          process.stdout.write(buf);
-        }
+  };
+  const disconnected = (): void => {
+    if (!child.connected) return;
+    child.connected = false;
+    // The child waits in a read of its end: closing ours is what lets it exit.
+    if (rawStdin && !rawStdin.destroyed) rawStdin.end();
+    child.emit('disconnect');
+  };
+  const frames = new FrameSplitter(IPC_PREFIX, (body) => {
+    if (body === 'D') {
+      disconnected();
+    } else if (body.startsWith('M:')) {
+      let msg: unknown;
+      try {
+        msg = decodeIpcPayload(body.slice(2), serialization);
+      } catch {
+        return;
       }
+      child.emit('message', msg);
     }
-  });
-  rawStdout?.on('end', () => {
+  }, writeOutput);
+  rawStdout?.on('data', (chunk: Buffer) => frames.push(chunk));
+  // The channel is closed once all the child wrote is read, which may be after it exits.
+  // First of the listeners: one of them emits 'close', when `connected` is false already.
+  rawStdout?.prependListener('end', () => {
+    frames.end();
     if (silent && child.stdout) {
       (child.stdout as InstanceType<typeof PassThrough>).end();
     }
-  });
-
-  child.on('exit', () => {
-    if (child.connected) {
-      child.connected = false;
-      child.emit('disconnect');
-    }
+    disconnected();
   });
 
   return child;

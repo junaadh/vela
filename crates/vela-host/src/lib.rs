@@ -26,6 +26,29 @@ use std::sync::Arc;
 use std::task::{Context, Wake, Waker};
 use vela_vm::{Host, with_utf8};
 
+/// What this thread's event loop did, as libuv counts it (`uv_metrics_info`).
+#[derive(Clone, Copy, Default)]
+pub struct LoopMetrics {
+    /// Iterations of the loop.
+    pub loops: u64,
+    /// Events the poll phase took...
+    pub events: u64,
+    /// ...and those of them already there when it came to look.
+    pub waiting: u64,
+}
+
+thread_local! {
+    static LOOP_METRICS: std::cell::Cell<LoopMetrics> = const { std::cell::Cell::new(LoopMetrics { loops: 0, events: 0, waiting: 0 }) };
+}
+
+pub fn loop_metrics() -> LoopMetrics {
+    LOOP_METRICS.get()
+}
+
+pub fn set_loop_metrics(metrics: LoopMetrics) {
+    LOOP_METRICS.set(metrics);
+}
+
 /// Named TypeScript declarations a module's types need (interfaces, from
 /// `#[vela::object]`), by name, and the names host classes are registered under.
 #[derive(Default)]

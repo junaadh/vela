@@ -12,10 +12,8 @@ const MAX_DEPTH: usize = 5000;
 
 /// What went wrong reading JSON text.
 enum Problem {
-    /// The text ended where a value or a token was due.
-    End,
-    /// The unit at this index cannot be there.
-    At(usize),
+    /// It is not JSON: [vela_ir::json::error] says why.
+    Syntax,
     TooDeep,
 }
 
@@ -37,20 +35,12 @@ impl Reader<'_> {
         }
     }
 
-    fn unexpected(&self) -> Problem {
-        if self.at >= self.units.len() {
-            Problem::End
-        } else {
-            Problem::At(self.at)
-        }
-    }
-
     fn expect(&mut self, unit: u8) -> Result<(), Problem> {
         if self.peek() == Some(u16::from(unit)) {
             self.at += 1;
             Ok(())
         } else {
-            Err(self.unexpected())
+            Err(Problem::Syntax)
         }
     }
 
@@ -66,7 +56,7 @@ impl Reader<'_> {
         let mut out = Vec::new();
         loop {
             let Some(unit) = self.peek() else {
-                return Err(Problem::End);
+                return Err(Problem::Syntax);
             };
             match unit {
                 0x22 => {
@@ -76,7 +66,7 @@ impl Reader<'_> {
                 0x5C => {
                     self.at += 1;
                     let Some(escape) = self.peek() else {
-                        return Err(Problem::End);
+                        return Err(Problem::Syntax);
                     };
                     let decoded = match escape {
                         0x22 | 0x5C | 0x2F => escape,
@@ -93,18 +83,18 @@ impl Reader<'_> {
                                     .peek()
                                     .and_then(|d| char::from_u32(u32::from(d)))
                                     .and_then(|d| d.to_digit(16))
-                                    .ok_or_else(|| self.unexpected())?;
+                                    .ok_or_else(|| Problem::Syntax)?;
                                 value = value * 16 + digit as u16;
                             }
                             value
                         }
-                        _ => return Err(Problem::At(self.at)),
+                        _ => return Err(Problem::Syntax),
                     };
                     out.push(decoded);
                     self.at += 1;
                 }
                 // Control characters must be escaped.
-                0x00..=0x1F => return Err(Problem::At(self.at)),
+                0x00..=0x1F => return Err(Problem::Syntax),
                 _ => {
                     out.push(unit);
                     self.at += 1;
@@ -130,12 +120,12 @@ impl Reader<'_> {
             Some(0x31..=0x39) => {
                 digits(self);
             }
-            _ => return Err(self.unexpected()),
+            _ => return Err(Problem::Syntax),
         }
         if self.peek() == Some(u16::from(b'.')) {
             self.at += 1;
             if digits(self) == 0 {
-                return Err(self.unexpected());
+                return Err(Problem::Syntax);
             }
         }
         if matches!(self.peek(), Some(0x65 | 0x45)) {
@@ -144,7 +134,7 @@ impl Reader<'_> {
                 self.at += 1;
             }
             if digits(self) == 0 {
-                return Err(self.unexpected());
+                return Err(Problem::Syntax);
             }
         }
         let text: String = self.units[start..self.at]
@@ -212,7 +202,7 @@ impl Heap {
                             reader.at += 1;
                             break;
                         }
-                        _ => return Ok(Err(reader.unexpected())),
+                        _ => return Ok(Err(Problem::Syntax)),
                     }
                 }
                 return Ok(Ok((object, record)));
@@ -240,7 +230,7 @@ impl Heap {
                                 reader.at += 1;
                                 break;
                             }
-                            _ => return Ok(Err(reader.unexpected())),
+                            _ => return Ok(Err(Problem::Syntax)),
                         }
                     }
                 }
@@ -301,7 +291,7 @@ impl Heap {
         if outcome.is_ok() {
             reader.white();
             if reader.at < units.len() {
-                outcome = Err(Problem::At(reader.at));
+                outcome = Err(Problem::Syntax);
             }
         }
         let message = match outcome {
@@ -309,16 +299,11 @@ impl Heap {
                 return self.new_array([value, record].into_iter());
             }
             Ok((value, _)) => return self.new_array([value].into_iter()),
-            Err(Problem::End) => "SyntaxError: Unexpected end of JSON input".to_string(),
             Err(Problem::TooDeep) => "RangeError: JSON nested too deeply".to_string(),
-            Err(Problem::At(at)) => {
-                let shown = String::from_utf16_lossy(&units[at..at + 1]);
-                let context = String::from_utf16_lossy(
-                    &units[at.saturating_sub(10)..(at + 10).min(units.len())],
-                );
-                format!(
-                    "SyntaxError: Unexpected token '{shown}' at position {at} in JSON: ...{context}..."
-                )
+            // Read again, for why: what is not JSON is rare, and the words are long.
+            Err(Problem::Syntax) => {
+                let why = vela_ir::json::error(&units).unwrap_or_else(|| "Unexpected end of JSON input".into());
+                format!("SyntaxError: {why}")
             }
         };
         let message: Vec<u16> = message.encode_utf16().collect();

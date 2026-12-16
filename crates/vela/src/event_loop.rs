@@ -51,6 +51,9 @@ pub struct Run<'rt> {
     /// The loop ran out of work and ran 'exit' (phase 4 of `loopTurn`).
     exited: bool,
     jobs: Vec<Job<'rt>>,
+    metrics: vela_host::LoopMetrics,
+    /// The loop slept since it last took events: the next were not waiting for it.
+    slept: bool,
 }
 
 /// A task for the worker pool, with the resolver its result settles.
@@ -95,6 +98,8 @@ impl<'rt> Run<'rt> {
             // An idle prompt is still a live process. Skip beforeExit and exit.
             exited: interactive,
             jobs: Vec::new(),
+            metrics: vela_host::loop_metrics(),
+            slept: false,
         }
     }
 
@@ -114,7 +119,12 @@ impl<'rt> Run<'rt> {
         let args = [Value::Number(5.0), Value::Boolean(self.first)];
         let code = self.rt.vm()?.call_with_uncaught(self.program, vela_front::TURN, &args, &self.rt.host, self.rt.limits)?;
         match code {
-            Value::Number(code) if code < 0.0 => Ok(()),
+            Value::Number(code) if code < 0.0 => {
+                // The turn that threw gave no count, and the callback may have queued
+                // immediates before it threw: the next check phase tells.
+                self.left = IMMEDIATES | REFED_IMMEDIATES;
+                Ok(())
+            }
             code => {
                 self.exited = true;
                 self.rt.exit_code.set(Some(match code {
@@ -220,6 +230,8 @@ impl<'rt> Run<'rt> {
             }
             match self.phase {
                 Phase::Timers => {
+                    self.metrics.loops += 1;
+                    vela_host::set_loop_metrics(self.metrics);
                     if !self.alive()? {
                         if self.turns && !self.exited {
                             // Node's 'beforeExit': its listeners may queue more work, and
@@ -258,7 +270,10 @@ impl<'rt> Run<'rt> {
                     }
                     match self.rt.vm()?.next_timer() {
                         Some(deadline) if deadline <= Instant::now() => self.phase = Phase::Check,
-                        deadline => return Ok(Poll::Wait(deadline)),
+                        deadline => {
+                            self.slept = true;
+                            return Ok(Poll::Wait(deadline));
+                        }
                     }
                 }
                 Phase::Check => {
@@ -327,7 +342,10 @@ impl<'rt> Run<'rt> {
     fn drain(&mut self) -> Result<bool, Error> {
         let host: &'rt Registry = &self.rt.host;
         let mut settled = false;
+        let slept = std::mem::take(&mut self.slept);
         while let Some(completion) = host.try_completion() {
+            self.metrics.events += 1;
+            self.metrics.waiting += u64::from(!slept);
             match completion {
                 completion if !host.is_current(&completion) => {}
                 Completion::Settle(slot, outcome) => {

@@ -11,11 +11,10 @@
 //! the same way, or turns every entry into a hole while an iterator runs.
 
 use super::{ArrayRec, COLLECTION, Heap, LIVE};
-use crate::RunError;
+use crate::{Fault, RunError};
 use crate::value::{Pool, V, Val, units};
 use std::collections::HashMap;
 
-const INCOMPATIBLE: &str = "method called on an incompatible receiver";
 
 /// The index beside one store.
 #[derive(Default)]
@@ -69,7 +68,7 @@ impl Heap {
     fn store(&self, store: Val) -> Result<u32, RunError> {
         match store.unpack() {
             V::Array(index) if self.stores.contains_key(&index) => Ok(index),
-            _ => Err(RunError::InvalidOperation(INCOMPATIBLE)),
+            _ => Err(RunError::Fault(Fault::Incompatible)),
         }
     }
 

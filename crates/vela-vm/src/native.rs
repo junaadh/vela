@@ -3,9 +3,9 @@
 //! `native` instruction, by name; JavaScript code reaches them through the prelude's
 //! objects (`Math.floor`, `Number.parseInt`, `"s".toUpperCase()`, ...).
 
-use crate::RunError;
-use crate::heap::{Heap, number_units};
-use crate::value::{Pool, V, Val, parse_number, to_number};
+use crate::{Fault, RunError};
+use crate::heap::{Heap, find_units, number_units};
+use crate::value::{Pool, S, V, Val, parse_number, to_number};
 
 /// Every native, by the name the prelude calls it with, and the id the loader turns that
 /// name into: its index in `NATIVES`.
@@ -126,6 +126,7 @@ natives! {
     // Holes
     HOLEY = "holey",
     PUSH_HOLE = "pushHole",
+    SPLICE_ELEMENTS = "spliceElements",
     // Map and Set
     NEW_PRIVATE_SYMBOL = "newPrivateSymbol",
     // Class private members (`#x`)
@@ -299,6 +300,10 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
 
         id::TO_NUMBER => Ok(Val::num(num(heap, 0)?)),
         id::TO_STRING => {
+            // A string is its own: no copy.
+            if matches!(arg(0).unpack(), V::Str(_)) {
+                return Ok(arg(0));
+            }
             let text = heap.to_units(pool, arg(0))?;
             heap.alloc_str(&text)
         }
@@ -319,7 +324,7 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
             let digits = num(heap, 1)?;
             let digits = if digits.is_nan() { 0.0 } else { digits.trunc() };
             if !(0.0..=100.0).contains(&digits) {
-                return Err(RunError::InvalidOperation("toFixed() digits out of range"));
+                return Err(RunError::Fault(Fault::FixedDigits));
             }
             let text: Vec<u16> = to_fixed(x, digits as usize).encode_utf16().collect();
             heap.alloc_str(&text)
@@ -331,7 +336,7 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
                 _ => num(heap, 1)?.trunc(),
             };
             if !(2.0..=36.0).contains(&radix) {
-                return Err(RunError::InvalidOperation("toString() radix must be between 2 and 36"));
+                return Err(RunError::Fault(Fault::Radix));
             }
             let text = if radix == 10.0 {
                 let mut out = Vec::new();
@@ -351,7 +356,14 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
             heap.alloc_str(&text)
         }
         id::CHAR_CODE_AT => {
-            let text = heap.to_units(pool, arg(0))?;
+            let converted;
+            let text = match arg(0).unpack() {
+                V::Str(s) => crate::value::units(pool, heap, s),
+                _ => {
+                    converted = heap.to_units(pool, arg(0))?;
+                    &converted
+                }
+            };
             let i = num(heap, 1)?;
             let i = if i.is_nan() { 0.0 } else { i.trunc() };
             Ok(Val::num(if i >= 0.0 && (i as usize) < text.len() {
@@ -404,7 +416,8 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
             heap.alloc_str(&out)
         }
         id::TRIM | id::TRIM_START | id::TRIM_END => {
-            let text = heap.to_units(pool, arg(0))?;
+            let s = string(heap, pool, arg(0))?;
+            let text = crate::value::units(pool, heap, s);
             let mut start = 0;
             let mut end = text.len();
             if id != id::TRIM_END {
@@ -417,41 +430,38 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
                     end -= 1;
                 }
             }
-            heap.alloc_str(&text[start..end])
+            heap.substring(pool, s, start, end)
         }
         id::SPLIT => {
-            let text = heap.to_units(pool, arg(0))?;
+            let s = string(heap, pool, arg(0))?;
             let limit = match arg(2).unpack() {
                 V::Undefined => u32::MAX,
                 _ => to_uint32(num(heap, 2)?),
             } as usize;
-            let mut parts: Vec<Vec<u16>> = Vec::new();
+            // Each part's range in the text.
+            let mut parts: Vec<(usize, usize)> = Vec::new();
+            let len = crate::value::units(pool, heap, s).len();
             match arg(1).unpack() {
-                V::Undefined => parts.push(text),
+                V::Undefined => parts.push((0, len)),
                 _ => {
                     let separator = heap.to_units(pool, arg(1))?;
                     if separator.is_empty() {
-                        parts.extend(text.iter().map(|&unit| vec![unit]));
+                        parts.extend((0..len.min(limit)).map(|i| (i, i + 1)));
                     } else {
+                        let text = crate::value::units(pool, heap, s);
                         let mut start = 0;
-                        let mut i = 0;
-                        while i + separator.len() <= text.len() {
-                            if text[i..].starts_with(&separator) {
-                                parts.push(text[start..i].to_vec());
-                                i += separator.len();
-                                start = i;
-                            } else {
-                                i += 1;
-                            }
+                        while let Some(at) = find_units(text, &separator, start) {
+                            parts.push((start, at));
+                            start = at + separator.len();
                         }
-                        parts.push(text[start..].to_vec());
+                        parts.push((start, len));
                     }
                 }
             }
             parts.truncate(limit);
             let mut values = Vec::with_capacity(parts.len());
-            for part in parts {
-                values.push(heap.alloc_str(&part)?);
+            for (start, end) in parts {
+                values.push(heap.substring(pool, s, start, end)?);
             }
             heap.new_array(values.into_iter())
         }
@@ -465,14 +475,14 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
         id::NOT_DEFINED => {
             let name = String::from_utf16_lossy(&heap.to_units(pool, arg(0))?);
             Err(RunError::Detailed {
-                error: "is not defined",
+                fault: Fault::NotDefined,
                 message: format!("{name} is not defined"),
             })
         }
         id::ASSIGN_CONST => {
             let name = String::from_utf16_lossy(&heap.to_units(pool, arg(0))?);
             Err(RunError::Detailed {
-                error: "assignment to a constant",
+                fault: Fault::AssignConst,
                 message: format!("cannot assign to '{name}': it is a constant"),
             })
         }
@@ -675,6 +685,10 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
         id::COLLECTION_SIZE => heap.collection_size(arg(0)).map(|n| Val::num(f64::from(n))),
         id::COLLECTION_NEXT => heap.collection_next(arg(0), arg(1)).map(Val::num),
         id::COLLECTION_PIN => heap.collection_pin(arg(0), arg(1)).map(|()| Val::UNDEFINED),
+        id::SPLICE_ELEMENTS => {
+            let (start, count) = (num(heap, 1)? as usize, num(heap, 2)? as usize);
+            heap.splice_elements(arg(0), start, count, arg(3)).map(Val::bool)
+        }
         id::PUSH_HOLE => heap.push_hole(arg(0)).map(|()| arg(0)),
         id::SYMBOL_DESCRIPTION => Ok(heap.symbol_description(arg(0))),
         id::OWN_SYMBOLS => {
@@ -695,7 +709,7 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
             let proto = heap.as_object(pool, arg(0))?;
             match proto.unpack() {
                 V::Object(_) | V::Null => heap.new_object_proto(proto),
-                _ => Err(RunError::InvalidOperation("a prototype must be an object or null")),
+                _ => Err(RunError::Fault(Fault::BadPrototype)),
             }
         }
         // `classParent(class, parent)`: the class inherits `parent`'s static members, or
@@ -836,7 +850,19 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
             let keys = heap.for_in_keys(pool, arg(0))?;
             heap.new_array(keys.into_iter())
         }
-        _ => Err(RunError::InvalidOperation("unknown native")),
+        _ => Err(RunError::Fault(Fault::UnknownNativeId)),
+    }
+}
+
+/// ToString of `value`, as a string of the heap or the pool.
+fn string(heap: &mut Heap, pool: Pool<'_>, value: Val) -> Result<S, RunError> {
+    if let V::Str(s) = value.unpack() {
+        return Ok(s);
+    }
+    let text = heap.to_units(pool, value)?;
+    match heap.alloc_str(&text)?.unpack() {
+        V::Str(s) => Ok(s),
+        _ => unreachable!("`alloc_str` makes a string"),
     }
 }
 

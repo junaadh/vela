@@ -410,6 +410,12 @@ impl LintConfig {
         Self::default()
     }
 
+    /// Whether these settings allow every lint: only a `vela:` comment can report one.
+    pub(crate) fn silent(&self) -> bool {
+        let all = self.settings.iter().rposition(|(selector, level)| *selector == Selector::Group(Group::All) && *level == Level::Allow);
+        all.is_some_and(|all| self.settings[all..].iter().all(|(_, level)| *level == Level::Allow))
+    }
+
     /// Sets a lint or group to `level`.
     pub fn set(&mut self, selector: impl Into<Selector>, level: Level) -> &mut Self {
         self.settings.push((selector.into(), level));

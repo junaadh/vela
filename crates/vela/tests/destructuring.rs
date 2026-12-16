@@ -118,15 +118,19 @@ fn object_spread() {
 }
 
 #[test]
+fn object_rest_leaves_out_computed_keys() {
+    agree(
+        "function run() { let i = 0; const { [(i++, \"a\")]: v, ...r } = { a: 1, b: 2, c: 3 }; return v + \",\" + Object.keys(r).join(\"\") + \",\" + i; }",
+        "1,bc,1",
+    );
+}
+
+#[test]
 fn errors() {
     fails("const [a] = 5;", "not iterable");
     fails("const [a] = {};", "not iterable");
     fails("const x = [...5];", "not iterable");
     fails("function f(a) { return a; } f(...{});", "not iterable");
-    fails(
-        "const k = \"a\"; const { [k]: v, ...r } = {};",
-        "object rest after a computed key",
-    );
 }
 
 #[test]

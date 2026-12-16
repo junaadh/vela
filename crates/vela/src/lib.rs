@@ -9,7 +9,7 @@ pub use vela_host::{
     IntoArgs, IntoJs, JsString, JsValue, Kind, Member, MemberKind, Methods, Object, ObjectExt, Persistent, Resolver, Task,
     Throw, Typed, TypedArray,
 };
-pub use vela_vm::{BigInt, Limits, Program, RunError, StackFrame, Stats, UNSETTLED_TOP_LEVEL_AWAIT, Vm};
+pub use vela_vm::{BigInt, Fault, Limits, Program, RunError, StackFrame, Stats, Vm};
 
 pub use vela_front::{ENTRY, LoaderConfig, Options, TargetConfig, lint};
 pub use vela_vm::Value;
@@ -75,6 +75,8 @@ pub struct Rt {
     lints: lint::LintConfig,
     target: TargetConfig,
     loader: LoaderConfig,
+    /// The loader of code compiled at runtime, which `vela:eval`'s functions hold too.
+    runtime_loader: std::rc::Rc<RefCell<vela_front::lint::repl::EvalLoader>>,
     /// What the lints reported in the last compile.
     diagnostics: RefCell<Vec<lint::Diagnostic>>,
     limits: Limits,
@@ -92,6 +94,30 @@ impl Default for Rt {
     }
 }
 
+/// Compiles `code`, named `file`, while a program runs, and runs it: its completion value,
+/// or with `wrapper` the function Node runs the CommonJS module it is in.
+fn evaluate(
+    cx: &mut Cx,
+    loader: &vela_front::lint::repl::EvalLoader,
+    code: &str,
+    file: &str,
+    wrapper: bool,
+) -> Result<Result<JsValue, Throw>, Box<vela_front::CompileError>> {
+    let compiled = vela_front::lint::repl::compile_eval(Path::new(file), code, loader, wrapper)?;
+    vela_vm::note_eval_source(compiled.file, compiled.text);
+    Ok(cx.eval_ir_module(compiled.module, compiled.prelude_globals, compiled.late))
+}
+
+/// The `SyntaxError` for code that does not compile: what is wrong, then where.
+fn syntax_error(error: Box<vela_front::CompileError>) -> Throw {
+    let message = error.message.strip_prefix("SyntaxError: ").unwrap_or(&error.message);
+    let message = match error.line {
+        0 => message.to_string(),
+        line => format!("{message} ({}:{line}:{})", error.source, error.column),
+    };
+    Throw::Error { kind: ErrorKind::SyntaxError, message }
+}
+
 impl Rt {
     pub fn new() -> Self {
         preset_prelude();
@@ -104,6 +130,10 @@ impl Rt {
             lints: lint::LintConfig::new(),
             target: TargetConfig::new(),
             loader: LoaderConfig::default(),
+            runtime_loader: std::rc::Rc::new(RefCell::new(vela_front::lint::repl::EvalLoader::new(
+                LoaderConfig::default(),
+                Options { use_type_evidence: true },
+            ))),
             diagnostics: RefCell::default(),
             limits: Limits::default(),
             vm: RefCell::new(Vm::new()),
@@ -125,7 +155,7 @@ impl Rt {
         loader.hosts.as_mut().unwrap().push("vela:eval".into());
         loader.host_exports.as_mut().unwrap().insert(
             "vela:eval".into(),
-            vec!["evalCode".into(), "resolveImport".into(), "resolveRequire".into()],
+            vela_front::EVAL_EXPORTS.map(String::from).to_vec(),
         );
         let loader = vela_front::lint::repl::EvalLoader::new(loader, Options { use_type_evidence: true });
         // For comparing the two: `1` compiles all of a file when it loads, `0` leaves what
@@ -135,31 +165,30 @@ impl Rt {
             Ok("0") => loader.waits_from(0),
             _ => loader,
         };
+        *self.runtime_loader.borrow_mut() = loader;
+        let [imports, requires, loader, wrappers] = std::array::from_fn(|_| self.runtime_loader.clone());
         self.host
             .module("vela:eval")
-            .function("resolveImport", |specifier: String, filename: String| {
-                vela_front::resolve_import_url(&specifier, &filename).unwrap_or_default()
+            .function("resolveImport", move |specifier: String, filename: String| {
+                vela_front::resolve_import_url(imports.borrow().config(), &specifier, &filename).unwrap_or_default()
             })
             .expect("resolveImport registers once")
-            .function("resolveRequire", |specifier: String, parent_dir: String| {
-                vela_front::resolve_require(&specifier, &parent_dir).unwrap_or_default()
+            .function("resolveRequire", move |specifier: String, parent_dir: String| {
+                vela_front::resolve_require(requires.borrow().config(), &specifier, &parent_dir).unwrap_or_default()
             })
             .expect("resolveRequire registers once")
-            .function(
-                "evalCode",
-                move |cx: &mut Cx, code: String, filename: Option<String>| -> Result<JsValue, Throw> {
-                    let fname = filename.unwrap_or_else(|| "<eval>.js".to_string());
-                    let path = std::path::Path::new(&fname);
-                    vela_vm::note_eval_source(&vela_front::lint::repl::eval_source_name(path), &code);
-                    let compiled = vela_front::lint::repl::compile_eval(
-                        path,
-                        &code,
-                        &loader,
-                    )
-                    .map_err(|err| Throw::error(format!("SyntaxError: {err}")))?;
-                    cx.eval_ir_module(compiled.module, compiled.prelude_globals, compiled.late)
-                },
-            )
+            .function("evalCode", move |cx: &mut Cx, code: String, filename: Option<String>| -> Result<JsValue, Throw> {
+                let file = filename.as_deref().unwrap_or("<eval>.js");
+                evaluate(cx, &loader.borrow(), &code, file, false).map_err(syntax_error)?
+            })
+            .expect("evalCode registers once")
+            .function("compileWrapper", move |cx: &mut Cx, code: String, filename: String| -> Result<Option<JsValue>, Throw> {
+                match evaluate(cx, &wrappers.borrow(), &code, &filename, true) {
+                    Ok(function) => function.map(Some),
+                    Err(error) if error.module_syntax => Ok(None),
+                    Err(error) => Err(syntax_error(error)),
+                }
+            })
             .expect("vela:eval registers once");
     }
 
@@ -190,8 +219,10 @@ impl Rt {
         self.target = target;
     }
 
-    /// How modules are found: Node's `--conditions` and `--preserve-symlinks` flags.
+    /// How modules are found, when a program compiles and while it runs: Node's
+    /// `--conditions`, `--no-addons` and `--preserve-symlinks` flags.
     pub fn set_loader(&mut self, loader: LoaderConfig) {
+        self.runtime_loader.borrow_mut().set_flags(&loader);
         self.loader = loader;
     }
 

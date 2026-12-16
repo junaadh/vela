@@ -3,7 +3,7 @@
 //! payload, in bit patterns no number uses. Strings, closures and cells are indices into
 //! the collected [`Heap`].
 
-use crate::RunError;
+use crate::{Fault, RunError};
 use crate::heap::Heap;
 use crate::heap::bigint::Operand;
 use std::borrow::Cow;
@@ -567,11 +567,11 @@ pub(crate) fn to_number(pool: Pool<'_>, heap: &Heap, v: Val) -> Result<f64, RunE
         // Its source text, which is never a number.
         V::Fn(_) | V::Closure(_) => f64::NAN,
         V::Symbol(_) => {
-            return Err(RunError::InvalidOperation(crate::heap::SYMBOL_TO_NUMBER));
+            return Err(RunError::Fault(Fault::SymbolToNumber));
         }
-        V::BigInt(_) => return Err(RunError::InvalidOperation(crate::heap::bigint::TO_NUMBER)),
+        V::BigInt(_) => return Err(RunError::Fault(Fault::BigIntToNumber)),
         V::Uninit | V::Cell(_) => {
-            return Err(RunError::InvalidOperation("internal slot used as a value"));
+            return Err(RunError::Fault(Fault::InternalSlot));
         }
     })
 }

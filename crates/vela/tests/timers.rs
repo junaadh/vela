@@ -100,7 +100,7 @@ fn clearing_and_argument_errors() {
 #[test]
 fn delays_convert_and_order() {
     // Node also warns on stderr about NaN, negative and overflowing delays; Vela does not.
-    agree_timed("delays.js", "NaN|-5|2**31|undefined|10.5|'20'|50");
+    agree_timed("delays.js", "NaN|-5|2**31|undefined|10.5|'120'|200");
 }
 
 #[test]
@@ -114,9 +114,9 @@ fn await_across_timers() {
 #[test]
 fn the_run_waits_for_its_timers() {
     let start = std::time::Instant::now();
-    agree_timed("delays.js", "NaN|-5|2**31|undefined|10.5|'20'|50");
-    // Two configurations, each waiting for the 50 ms timer.
-    assert!(start.elapsed() >= std::time::Duration::from_millis(100));
+    agree_timed("delays.js", "NaN|-5|2**31|undefined|10.5|'120'|200");
+    // Two configurations, each waiting for the 200 ms timer.
+    assert!(start.elapsed() >= std::time::Duration::from_millis(400));
 }
 
 #[test]

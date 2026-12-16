@@ -569,6 +569,9 @@ class Array<T> {
       return undefined;
     }
     const first = items[0];
+    if (__vela_native("spliceElements", items, 0, 1, undefined)) {
+      return first;
+    }
     const holey: boolean = __vela_native("holey", items);
     for (let i = 1; i < items.length; i++) {
       moveElement(items, i, i - 1, !holey || i in items);
@@ -626,6 +629,9 @@ class Array<T> {
       count = len - from;
     }
     const removed = species(this, this.slice(from, from + count));
+    if (__vela_native("spliceElements", this, from, count, items)) {
+      return removed;
+    }
     const tail = this.slice(from + count);
     this.length = from;
     for (const item of items) {
@@ -649,6 +655,9 @@ class Array<T> {
     return this.join(",");
   }
   unshift(...items: T[]): number {
+    if (__vela_native("spliceElements", this, 0, 0, items)) {
+      return this.length;
+    }
     const rest = this.slice();
     this.length = 0;
     for (const item of items) {

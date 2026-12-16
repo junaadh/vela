@@ -145,7 +145,7 @@ class String {
     }
     // The VM holds at most (1 << 24) - 1 units. V8's message for going past it.
     const max = (1 << 24) - 1;
-    if (n > max || this.length > (max / n) | 0) {
+    if (n > max || this.length > max / n) {
       throw new RangeError("Invalid string length");
     }
     let result = "";

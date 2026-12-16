@@ -5,9 +5,9 @@
 //! Connections sit in a `HashMap` (no `Arc`): each call locks, updates one session, and
 //! returns the bytes to write plus a JSON list of events.
 
+use crate::handles::Handles;
+use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Mutex, OnceLock};
 
 use hpack::{Decoder, Encoder};
 use vela_host::{Registry, Typed};
@@ -551,39 +551,24 @@ fn push_json_str(out: &mut String, s: &str) {
     out.push('"');
 }
 
-fn conns() -> &'static Mutex<HashMap<u32, Conn>> {
-    static CONNS: OnceLock<Mutex<HashMap<u32, Conn>>> = OnceLock::new();
-    CONNS.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-fn lock() -> std::sync::MutexGuard<'static, HashMap<u32, Conn>> {
-    conns().lock().unwrap_or_else(|err| err.into_inner())
+thread_local! {
+    static CONNS: RefCell<Handles<Conn>> = const { RefCell::new(Handles::new()) };
 }
 
 fn with_conn(id: f64, f: impl FnOnce(&mut Conn) -> Outcome) -> String {
-    let mut map = lock();
-    let Some(conn) = map.get_mut(&(id as u32)) else {
-        return Outcome { err: Some("invalid http2 session".to_string()), ..Outcome::new() }.to_json();
-    };
-    f(conn).to_json()
+    let outcome = CONNS.with_borrow_mut(|conns| conns.get(id as u32).map(f));
+    outcome.unwrap_or_else(|| Outcome { err: Some("invalid http2 session".to_string()), ..Outcome::new() }).to_json()
 }
 
 pub(crate) fn install(registry: &mut Registry) {
-    static NEXT: AtomicU32 = AtomicU32::new(1);
     registry
         .module("vela:node/http2")
         .function("http2Open", |_: &mut Cx, server: bool| -> f64 {
-            let id = NEXT.fetch_add(1, Ordering::Relaxed);
-            lock().insert(id, Conn::new(server));
-            f64::from(id)
+            f64::from(CONNS.with_borrow_mut(|conns| conns.insert(Conn::new(server))))
         })
         .and_then(|m| {
             m.function("http2Preface", |_: &mut Cx, id: f64| -> Typed<u8> {
-                let mut map = lock();
-                let Some(conn) = map.get_mut(&(id as u32)) else {
-                    return Typed(Vec::new());
-                };
-                Typed(conn.preface())
+                Typed(CONNS.with_borrow_mut(|conns| conns.get(id as u32).map(Conn::preface)).unwrap_or_default())
             })
         })
         .and_then(|m| {
@@ -626,7 +611,7 @@ pub(crate) fn install(registry: &mut Registry) {
         })
         .and_then(|m| {
             m.function("http2Close", |_: &mut Cx, id: f64| {
-                lock().remove(&(id as u32));
+                CONNS.with_borrow_mut(|conns| conns.remove(id as u32));
             })
         })
         .expect("vela:node/http2 installs");

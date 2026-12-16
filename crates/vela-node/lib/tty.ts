@@ -2,7 +2,7 @@
 
 import { isatty as hostIsatty } from 'vela:node/process';
 import { StdioWriteStream } from 'node:internal/process/stdio';
-import Readable from 'node:internal/streams/readable';
+import { DescriptorReadStream } from 'node:internal/process/stdin';
 import { codes } from 'node:internal/errors';
 import { validateInteger } from 'node:internal/validators';
 
@@ -20,8 +20,7 @@ export function isatty(fd: unknown): boolean {
   return hostIsatty(fd);
 }
 
-export class ReadStream extends Readable {
-  fd: number;
+export class ReadStream extends DescriptorReadStream {
   isRaw: boolean;
   isTTY: boolean;
 
@@ -30,8 +29,7 @@ export class ReadStream extends Readable {
     if (!isatty(fd)) {
       throw new ERR_INVALID_FD(fd);
     }
-    super(options);
-    this.fd = fd;
+    super(fd, options);
     this.isRaw = false;
     this.isTTY = true;
   }

@@ -274,7 +274,7 @@ const AsyncFunction = function AsyncFunction(_source: unknown): unknown {
   if (typeof evalFn !== "function") {
     throw new EvalError("Code generation from strings disallowed for this context");
   }
-  const parts = Array.from(arguments, String);
+  const parts = Array.from(arguments, stringOf);
   const body = parts.pop() ?? "";
   return (evalFn as (code: string) => unknown)(
     "(async function anonymous(" + parts.join(",") + "\n) {\n" + body + "\n})"

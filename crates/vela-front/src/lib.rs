@@ -27,19 +27,25 @@ pub use lint::{Diagnostic, Level, LintConfig};
 pub use packages::LoaderConfig;
 
 /// Resolve a computed bare specifier using the same package rules as an ESM import.
-pub fn resolve_import_url(specifier: &str, filename: &str) -> Option<String> {
+pub fn resolve_import_url(loader: &LoaderConfig, specifier: &str, filename: &str) -> Option<String> {
     if packages::is_builtin(specifier) {
         return Some(format!("node:{specifier}"));
     }
     let dir = std::path::Path::new(filename).parent()?;
-    let conditions = packages::conditions(packages::Mode::Import, true, &[]);
-    let path = packages::resolve(specifier, dir, packages::Mode::Import, &conditions, false).ok()??;
+    let conditions = packages::conditions(packages::Mode::Import, true, loader);
+    let path = packages::resolve(specifier, dir, packages::Mode::Import, &conditions, loader.preserve_symlinks).ok()??;
     Some(modules::file_url(&path.display().to_string()))
+}
+
+/// What a module found at `path` is known by: the file its symbolic links lead to, unless
+/// they are preserved.
+fn file_name(loader: &LoaderConfig, path: std::path::PathBuf) -> String {
+    packages::module_path(&path, loader.preserve_symlinks).unwrap_or(path).display().to_string()
 }
 
 /// Resolve a CommonJS `require()` / `require.resolve()` specifier from `parent_dir`
 /// using Node's full resolution rules (`exports`, `imports`, `main`, extensions, symlinks).
-pub fn resolve_require(specifier: &str, parent_dir: &str) -> Option<String> {
+pub fn resolve_require(loader: &LoaderConfig, specifier: &str, parent_dir: &str) -> Option<String> {
     if packages::is_builtin(specifier) || specifier.starts_with("node:") {
         return None;
     }
@@ -51,20 +57,17 @@ pub fn resolve_require(specifier: &str, parent_dir: &str) -> Option<String> {
         || std::path::Path::new(specifier).is_absolute()
     {
         if let Some(modules::Found::Code(path)) = modules::resolve(dir, specifier) {
-            let resolved = path.canonicalize().unwrap_or(path);
-            return Some(resolved.display().to_string());
+            return Some(file_name(loader, path));
         }
         // Also handle exact file paths with non-JS extensions (e.g. `.css`, `.wasm`, `.node`, `.json`).
         let candidate = dir.join(specifier);
         if candidate.is_file() {
-            let resolved = candidate.canonicalize().unwrap_or(candidate);
-            return Some(resolved.display().to_string());
+            return Some(file_name(loader, candidate));
         }
         return None;
     }
-    let conditions = packages::conditions(packages::Mode::Require, true, &[]);
-    let path = packages::resolve(specifier, dir, packages::Mode::Require, &conditions, false)
-        .ok()??;
+    let conditions = packages::conditions(packages::Mode::Require, true, loader);
+    let path = packages::resolve(specifier, dir, packages::Mode::Require, &conditions, loader.preserve_symlinks).ok()??;
     Some(path.display().to_string())
 }
 pub use target::TargetConfig;
@@ -74,6 +77,8 @@ pub const ENTRY: &str = "@entry";
 /// links that eval with the same facade as a static `require`, so the name is part of
 /// the linker, not a label.
 pub const REQUIRE_ESM_EVAL: &str = "<require-esm>.mjs";
+/// What the host module `vela:eval` has.
+pub const EVAL_EXPORTS: [&str; 4] = ["compileWrapper", "evalCode", "resolveImport", "resolveRequire"];
 /// `APPLY(f, this, args)`: calls `f` with `this` and the array `args`, for the host.
 pub const APPLY: &str = "@apply";
 /// The function whose closures are functions with native bodies (`Cx::new_function`): it
@@ -102,6 +107,8 @@ pub struct CompileError {
     pub text: Option<Arc<str>>,
     /// A suggestion for getting past the error.
     pub help: Option<String>,
+    /// CommonJS code that does not parse, but would as an ES module.
+    pub module_syntax: bool,
 }
 
 impl fmt::Display for CompileError {
@@ -138,6 +145,18 @@ fn help_for(message: &str) -> Option<String> {
 /// Boxed: the error carries the source text and a span, and errors are rare.
 type Result<T> = std::result::Result<T, Box<CompileError>>;
 
+/// What text given to [Source::parse_as] is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shape {
+    /// A file, read as its extension and package say.
+    File,
+    /// JavaScript evaluated at runtime, as a module.
+    Eval,
+    /// The body of the function Node runs a CommonJS module in, which is the module's one
+    /// statement.
+    Wrapper,
+}
+
 #[derive(Default)]
 struct Source {
     name: String,
@@ -171,9 +190,19 @@ impl Source {
     /// they are always arrays, does without.
     /// `lint`: the target to check the file against, when its lints run.
     fn parse(path: &Path, content: String, lint: Option<target::Target>, iteration: bool) -> Result<Self> {
-        let json = path.extension().is_some_and(|extension| extension == "json");
+        Self::parse_as(Shape::File, path, content, lint, iteration)
+    }
+
+    fn parse_as(
+        shape: Shape,
+        path: &Path,
+        content: String,
+        lint: Option<target::Target>,
+        iteration: bool,
+    ) -> Result<Self> {
+        let json = shape == Shape::File && path.extension().is_some_and(|extension| extension == "json");
         // A native addon arrives as its module's text (`modules::addon_module`).
-        let addon = path.extension().is_some_and(|extension| extension == "node");
+        let addon = shape == Shape::File && path.extension().is_some_and(|extension| extension == "node");
         let (content, lint) = if json {
             (modules::json_module(&content, &path.display().to_string()), None)
         } else if addon {
@@ -208,6 +237,7 @@ impl Source {
             ..Default::default()
         };
         let syntax = match path.extension().and_then(|ext| ext.to_str()) {
+            _ if shape != Shape::File => Syntax::Es(es),
             Some("ts" | "mts" | "cts") => Syntax::Typescript(ts),
             Some("tsx") => Syntax::Typescript(swc_ecma_parser::TsSyntax { tsx: true, ..ts }),
             Some("json") => Syntax::Es(Default::default()),
@@ -220,9 +250,11 @@ impl Source {
             .new_source_file(FileName::Real(path.to_owned()).into(), content);
         source.start = file.start_pos;
         let typescript = matches!(syntax, Syntax::Typescript(_));
-        let jsx = matches!(path.extension().and_then(|ext| ext.to_str()), Some("jsx" | "tsx"));
+        let jsx = shape == Shape::File && matches!(path.extension().and_then(|ext| ext.to_str()), Some("jsx" | "tsx"));
         let kind = if json || addon {
             modules::Kind::CommonJs
+        } else if shape != Shape::File {
+            modules::Kind::Module
         } else if iteration {
             modules::kind(path)
         } else {
@@ -267,6 +299,11 @@ impl Source {
             source.error(Some(error.span()), format!("SyntaxError: {}", error.kind().msg()))
         };
         let parsed = match kind {
+            _ if shape == Shape::Wrapper => modules::wrapped(as_commonjs().map_err(|error| {
+                let mut error = parse_error(error);
+                error.module_syntax = as_module().is_ok();
+                error
+            })?),
             modules::Kind::CommonJs if !typescript => as_commonjs().map_err(parse_error)?,
             modules::Kind::Detect if !typescript => match as_module() {
                 Ok(module) => module,
@@ -408,6 +445,7 @@ impl Source {
         // A JavaScript file's declaration file (`a.d.ts` beside `a.js`) is its types.
         if !typescript
             && iteration
+            && shape == Shape::File
             && let Some(declarations) = modules::declaration_file(path)
         {
             modules::Declarations::collect(&parse_declarations(&declarations)?).apply(&mut body);
@@ -487,6 +525,7 @@ impl Source {
             message,
             span,
             text: Some(self.text.clone()),
+            module_syntax: false,
         })
     }
 }
@@ -619,6 +658,12 @@ enum Binds {
     Host { module: String, export: String },
 }
 
+enum Found {
+    /// Its module.
+    Loaded(usize),
+    Parsed(PathBuf, Source),
+}
+
 enum Dependency {
     Module(usize),
     /// A non-relative specifier: a host module.
@@ -637,6 +682,37 @@ enum Dependency {
 
 /// `module.exports` as a CommonJS module's export (Node 23 on).
 const MODULE_EXPORTS: &str = "module.exports";
+
+/// The names the CommonJS module `specifier` (from `directory`) exports, and those of the
+/// modules it re-exports, read from its text.
+fn deferred_names(
+    loader: &LoaderConfig,
+    target: target::Target,
+    specifier: &str,
+    directory: &Path,
+    seen: &mut HashSet<PathBuf>,
+    names: &mut Vec<String>,
+) {
+    let Some(path) = resolve_require(loader, specifier, &directory.display().to_string()).map(PathBuf::from) else {
+        return;
+    };
+    if path.extension().is_some_and(|extension| extension == "json" || extension == "node") || !seen.insert(path.clone()) {
+        return;
+    }
+    // A file that does not read or parse says so when it is loaded.
+    let Some(source) = std::fs::read_to_string(&path).ok().and_then(|text| Source::parse(&path, text, None, true).ok()) else {
+        return;
+    };
+    if !source.commonjs {
+        return;
+    }
+    let info = commonjs::CommonJs::read(&source.body, &source.text, source.start, target.merve_lexer());
+    names.extend(info.names);
+    let directory = path.parent().unwrap_or(directory);
+    for specifier in &info.reexports {
+        deferred_names(loader, target, specifier, directory, seen, names);
+    }
+}
 
 /// Exports `name` from CommonJS module `unit`, read from its `module.exports` once it
 /// ran (`%cjs_named:i`), unless it is already exported: whether it was new.
@@ -1042,6 +1118,10 @@ const PRELUDE: &str = "prelude";
 /// One file per area under `builtins/`, compiled as one module in this order: each
 /// file's top-level code may use what the files before it define. Written in the subset
 /// Vela compiles, so no local may reuse a global's name.
+/// How long (in bytes) a CommonJS entry is to be left to the loader (see
+/// [Compiler::load_entry]): below it, parsing it twice costs more than it saves.
+const LOADED_ENTRY: usize = 1 << 15;
+
 /// The host source that sets up `process` and the rest before a program runs.
 const BOOTSTRAP: &str = "node:internal/bootstrap/node";
 
@@ -1621,7 +1701,7 @@ pub fn compile(
             let base = path.parent().filter(|dir| dir.is_dir()).map(Path::to_path_buf);
             compiler.add(None, source, base)?
         }
-        None => compiler.load_as(path, loader.preserve_symlinks_main)?,
+        None => compiler.load_entry(path)?,
     };
     // Node's bootstrap sets up what the prelude holds (`process`): a program that does not
     // use the prelude has nothing for it to set up.
@@ -1655,6 +1735,7 @@ fn unless_denied(mut compiled: Compiled) -> Result<Module> {
             span: diagnostic.span,
             text: diagnostic.text,
             help: diagnostic.help,
+            module_syntax: false,
         })),
         None => Ok(compiled.into_module()),
     }
@@ -1679,6 +1760,17 @@ impl Compiler<'_> {
 
     /// [`Self::load`], keeping symbolic links in the module's path with `preserve`.
     fn load_as(&mut self, path: &Path, preserve: bool) -> Result<usize> {
+        match self.parse_file(path, preserve)? {
+            Found::Loaded(index) => Ok(index),
+            Found::Parsed(path, source) => {
+                let base = path.parent().map(Path::to_path_buf);
+                self.add(Some(path), source, base)
+            }
+        }
+    }
+
+    /// The file at `path` read and parsed, unless it is loaded already.
+    fn parse_file(&mut self, path: &Path, preserve: bool) -> Result<Found> {
         let io_error = |error: std::io::Error| {
             Box::new(CompileError {
                 source: path.display().to_string(),
@@ -1688,35 +1780,67 @@ impl Compiler<'_> {
         };
         let path = packages::module_path(path, preserve).map_err(io_error)?;
         if let Some(&index) = self.by_path.get(&path) {
-            return Ok(index);
+            return Ok(Found::Loaded(index));
         }
         let content = if path.extension().is_some_and(|extension| extension == "node") {
             modules::addon_module(&path.display().to_string(), self.target.node_number())
         } else {
             std::fs::read_to_string(&path).map_err(io_error)?
         };
-        let lint = self.lint_settings.is_some().then_some(self.target);
+        let heard = |settings: &LintConfig| !settings.silent() || content.contains("vela:") || !self.target.gated_globals().is_empty();
+        let lint = self.lint_settings.as_ref().is_some_and(heard).then_some(self.target);
         let source = Source::parse(&path, content, lint, true)?;
+        Ok(Found::Parsed(path, source))
+    }
+
+    /// Keeps what the lints found in `source`, a module in `base`.
+    fn report_lints(&mut self, source: &mut Source, base: Option<&Path>) {
+        let (Some(found), Some(settings)) = (source.lints.take(), &self.lint_settings) else {
+            return;
+        };
+        let (mut layers, problems) = lint::project_layers(base.unwrap_or(Path::new(".")));
+        layers.push(lint::Layer::settings(settings));
+        self.diagnostics.extend(problems);
+        self.diagnostics.extend(lint::resolve(found, &layers, &source.name, &source.text, source.start));
+    }
+
+    /// The entry. A large CommonJS file is run by Node's loader, as `require` of it is, so
+    /// its functions compile when they are called; here it is checked.
+    fn load_entry(&mut self, path: &Path) -> Result<usize> {
+        let index_or_source = self.parse_file(path, self.loader.preserve_symlinks_main)?;
+        let (path, mut source) = match index_or_source {
+            Found::Loaded(index) => return Ok(index),
+            Found::Parsed(path, source) => (path, source),
+        };
         let base = path.parent().map(Path::to_path_buf);
-        self.add(Some(path), source, base)
+        let by_loader = source.commonjs
+            && source.text.len() >= LOADED_ENTRY
+            && path.extension().is_none_or(|extension| extension == "js" || extension == "cjs")
+            && !self.loader.preserve_symlinks_main
+            && self.target.node == target::Target::default().node
+            && self.is_host("vela:eval")
+            && self.loader.host_sources.contains_key(BOOTSTRAP);
+        if !by_loader {
+            return self.add(Some(path), source, base);
+        }
+        self.report_lints(&mut source, base.as_deref());
+        let text = format!(
+            "import {{ Module }} from {};\nModule._load({}, null, true);\n",
+            modules::quote(commonjs::RUNTIME_SPECIFIER),
+            modules::quote(&path.display().to_string()),
+        );
+        let mut main = Source::parse(&path.with_extension("mjs"), text, None, true)?;
+        // No frame of its own in traces.
+        main.name = "vela:main".into();
+        main.wants_prelude = true;
+        self.entry_commonjs = true;
+        self.add(None, main, base)
     }
 
     /// Declares `source` as a module (keyed by `path` when it is a file) and loads its
     /// dependencies. A dependency already loading (a cycle) is linked like any other.
     fn add(&mut self, path: Option<PathBuf>, mut source: Source, base: Option<PathBuf>) -> Result<usize> {
-        if let (Some(found), Some(settings)) = (source.lints.take(), &self.lint_settings) {
-            let dir = base.clone().unwrap_or_else(|| PathBuf::from("."));
-            let (mut layers, problems) = lint::project_layers(&dir);
-            layers.push(lint::Layer::settings(settings));
-            self.diagnostics.extend(problems);
-            self.diagnostics.extend(lint::resolve(
-                found,
-                &layers,
-                &source.name,
-                &source.text,
-                source.start,
-            ));
-        }
+        self.report_lints(&mut source, base.as_deref());
         let id = format!("{}{}", self.id_prefix, self.next_module);
         self.next_module += 1;
         let dynamic = modules::dynamic_imports(&mut source.body);
@@ -1948,7 +2072,7 @@ impl Compiler<'_> {
         let mode = if lazy && !unit.dynamic_only.contains(specifier) { packages::Mode::Require } else { packages::Mode::Import };
         let base = unit.base.clone().unwrap_or_default();
         let parent = unit.path.clone().unwrap_or_default();
-        let conditions = packages::conditions(mode, self.target.require_module(), &self.loader.conditions);
+        let conditions = packages::conditions(mode, self.target.require_module(), &self.loader);
         match packages::resolve(specifier, &base, mode, &conditions, self.loader.preserve_symlinks) {
             Ok(Some(path)) => self.load_found(index, specifier, span, &path),
             Ok(None) if lazy && !self.is_host(specifier) => Ok(Dependency::Missing),
@@ -1997,7 +2121,7 @@ impl Compiler<'_> {
             // is not JSON is an error before anything runs, as in Node.
             Some("json") if wants_json => {
                 let content = std::fs::read_to_string(path).unwrap_or_default();
-                if let Some(why) = modules::json_error(content.strip_prefix('\u{feff}').unwrap_or(&content)) {
+                if let Some(why) = vela_ir::json::error(&content.strip_prefix('\u{feff}').unwrap_or(&content).encode_utf16().collect::<Vec<_>>()) {
                     return Err(Box::new(CompileError {
                         source: path.display().to_string(),
                         message: format!("SyntaxError: {why}"),
@@ -2383,6 +2507,19 @@ impl Compiler<'_> {
     /// A CommonJS module also exports the names of the CommonJS modules it re-exports
     /// (`module.exports = require("x")`, ...), as Node reads them before running it.
     fn link_reexports(&mut self) {
+        // Those of files left for when their `require` runs: read, not compiled.
+        for unit in &mut self.units {
+            let (Some(info), Some(base)) = (&unit.commonjs, &unit.base) else { continue };
+            let mut names = Vec::new();
+            for specifier in &info.reexports {
+                if matches!(unit.resolved.get(specifier), Some(Dependency::Missing)) {
+                    deferred_names(&self.loader, self.target, specifier, base, &mut HashSet::new(), &mut names);
+                }
+            }
+            for name in names {
+                export_commonjs_name(unit, &mut self.next_global, &name);
+            }
+        }
         loop {
             let mut added = false;
             for index in 0..self.units.len() {
@@ -2673,10 +2810,13 @@ const $$vela_cjs_default = $$vela_cjs_exports;
 
     /// The loader every CommonJS module imports from: a module of its own, made once.
     fn commonjs_runtime(&mut self) -> Result<usize> {
+        if self.loader.host_sources.contains_key(commonjs::RUNTIME_HOST) {
+            return self.host_source(commonjs::RUNTIME_HOST);
+        }
         if let Some(index) = self.commonjs_runtime {
             return Ok(index);
         }
-        let source = Source::parse(Path::new("vela:commonjs.js"), commonjs::RUNTIME.into(), None, false)?;
+        let source = Source::parse(Path::new("vela:commonjs.ts"), commonjs::RUNTIME.into(), None, false)?;
         let index = self.add(None, source, None)?;
         self.commonjs_runtime = Some(index);
         Ok(index)
@@ -2907,7 +3047,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         // What the bare names `import.meta.resolve` is called with resolve to.
         let mut resolved = Vec::new();
         if let Some(base) = unit.base.clone() {
-            let conditions = packages::conditions(packages::Mode::Import, self.target.require_module(), &self.loader.conditions);
+            let conditions = packages::conditions(packages::Mode::Import, self.target.require_module(), &self.loader);
             for specifier in &unit.dynamic.resolves {
                 let bare = !(specifier.starts_with('.') || specifier.starts_with('/') || specifier.contains(':'));
                 if !bare {
@@ -2977,7 +3117,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
     /// JavaScript evaluates them; in a cycle, the module reached first runs last.
     fn link_and_compile(&mut self, entry: usize) -> Result<()> {
         self.entry = Some(entry);
-        self.entry_commonjs = self.units[entry].source.commonjs;
+        self.entry_commonjs |= self.units[entry].source.commonjs;
         self.link_reexports();
         for index in 0..self.units.len() {
             self.build_commonjs(index);

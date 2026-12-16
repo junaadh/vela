@@ -44,7 +44,7 @@ impl Subpaths {
 }
 
 pub(crate) fn subpaths(dir: &Path, name: &str, mode: Mode, module_sync: bool) -> Subpaths {
-    let conditions = conditions(mode, module_sync, &[]);
+    let conditions = conditions(mode, module_sync, Default::default());
     let resolver = Resolver {
         mode,
         conditions: &conditions,

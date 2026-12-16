@@ -17,6 +17,8 @@ pub(crate) mod completion;
 pub struct LoaderConfig {
     /// `--conditions`: more conditions `exports` and `imports` match.
     pub conditions: Vec<String>,
+    /// `--no-addons`: `node-addons` is not a condition they match.
+    pub no_addons: bool,
     /// `--preserve-symlinks`: a module is known by the path it was found at, not the
     /// file a symbolic link leads to.
     pub preserve_symlinks: bool,
@@ -41,6 +43,7 @@ pub struct LoaderConfig {
 /// Node's defaults, with no host modules.
 static DEFAULT_LOADER: LoaderConfig = LoaderConfig {
     conditions: Vec::new(),
+    no_addons: false,
     preserve_symlinks: false,
     preserve_symlinks_main: false,
     hosts: None,
@@ -202,20 +205,22 @@ pub(crate) fn is_builtin(specifier: &str) -> bool {
     specifier.starts_with("node:") || BUILTINS.contains(&specifier)
 }
 
-/// The conditions `exports` and `imports` match, as Node sets them by default.
-pub(crate) fn conditions(mode: Mode, module_sync: bool, user: &[String]) -> Vec<&str> {
+/// The conditions `exports` and `imports` match, as Node and `loader`'s flags set them.
+pub(crate) fn conditions(mode: Mode, module_sync: bool, loader: &LoaderConfig) -> Vec<&str> {
     let mut conditions = vec![
         "node",
         match mode {
             Mode::Import => "import",
             Mode::Require => "require",
         },
-        "node-addons",
     ];
+    if !loader.no_addons {
+        conditions.push("node-addons");
+    }
     if module_sync {
         conditions.push("module-sync");
     }
-    conditions.extend(user.iter().map(String::as_str));
+    conditions.extend(loader.conditions.iter().map(String::as_str));
     conditions
 }
 

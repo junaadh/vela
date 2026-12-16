@@ -3,6 +3,8 @@
 //! Registers are local to a basic block. Values cross block boundaries only as
 //! block arguments, so the verifier needs no global dominance analysis.
 
+pub mod json;
+
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;

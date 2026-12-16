@@ -4,7 +4,7 @@
 //! (builtins/regexp.ts); the VM only compiles and matches.
 
 use super::Heap;
-use crate::RunError;
+use crate::{Fault, RunError};
 use crate::value::{Pool, V, Val};
 use std::collections::HashMap;
 
@@ -220,22 +220,24 @@ impl Heap {
             .then(|| self.regexps.items.get(index as usize))
             .flatten()
         else {
-            return Err(RunError::InvalidOperation(
-                "regexpExec needs a compiled pattern",
-            ));
+            return Err(RunError::Fault(Fault::RegExpPattern));
         };
+        let converted;
         let text = match subject.unpack() {
-            V::Str(s) => super::units(pool, self, s).to_vec(),
-            _ => self.to_units(pool, subject)?,
+            V::Str(s) => super::units(pool, self, s),
+            _ => {
+                converted = self.to_units(pool, subject)?;
+                &converted
+            }
         };
         let from = from.as_num().unwrap_or(0.0).max(0.0) as usize;
         if from > text.len() {
             return Ok(Val::NULL);
         }
         let found = if *unicode {
-            regex.find_from_utf16(&text, from).next()
+            regex.find_from_utf16(text, from).next()
         } else {
-            regex.find_from_ucs2(&text, from).next()
+            regex.find_from_ucs2(text, from).next()
         };
         let Some(found) = found else {
             return Ok(Val::NULL);

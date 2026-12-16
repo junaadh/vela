@@ -22,6 +22,12 @@ declare module 'vela:node/process' {
   export function isatty(fd: number): boolean;
   /** `process.argv` as the embedder set it: `[execPath, entry, ...args]`. */
   export function argv(): string[];
+  /** `process.execArgv`: Vela's own options, those before the entry file. */
+  export function execArgv(): string[];
+  /** What the event loop did: iterations, events, and events that waited for it. */
+  export function loopMetrics(): [number, number, number];
+  /** The source `-e` or `-p` gave. */
+  export function evalSource(): string | undefined;
   export function execPath(): string;
   /** Vela's own version (`process.versions.vela`). */
   export function velaVersion(): string;
@@ -291,7 +297,11 @@ interface VelaProcess extends VelaEmitter {
   exit(code?: number | string | null): never;
   readonly argv: string[];
   argv0: string;
+  connected?: boolean;
+  dlopen(module: { exports: unknown }, filename: string): void;
+  getBuiltinModule(id: string): unknown;
   readonly execArgv: string[];
+  readonly _eval?: string;
   readonly execPath: string;
   readonly pid: number;
   readonly ppid: number;
@@ -848,6 +858,8 @@ declare module 'vela:eval' {
   export function resolveImport(specifier: string, filename: string): string;
   export function resolveRequire(specifier: string, parentDir: string): string;
   export function evalCode(code: string, filename?: string): unknown;
+  /** The function Node runs a CommonJS module in, or undefined when `code` is an ES module. */
+  export function compileWrapper(code: string, filename: string): import('node:internal/modules/cjs/loader').Wrapper | undefined;
 }
 
 declare module 'vela:node/fs_watch' {

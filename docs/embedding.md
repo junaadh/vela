@@ -71,7 +71,7 @@ Other work is done when Vela is built, or done once, rather than on every start:
 to four scoped worker threads. `run.result()` then copies out the main module's result.
 When a module awaits at its top level, that is the main module's completion value once it
 has run: a rejection is `RunError::Uncaught`, and a main module still waiting when the loop
-is idle is `RunError::InvalidOperation(UNSETTLED_TOP_LEVEL_AWAIT)` (the `vela` CLI exits
+is idle is `RunError::Fault(Fault::UnsettledTopLevelAwait)` (the `vela` CLI exits
 with 13 for it, as Node does).
 A runtime error's `frames()` are its stack, innermost first, async frames included
 (`at async f`); `StackFrame::describe` writes one as V8 does, and

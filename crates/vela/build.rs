@@ -61,7 +61,7 @@ fn library() -> Option<vela_front::Library> {
     hosts.push("vela:eval".to_string());
     host_exports.insert(
         "vela:eval".to_string(),
-        vec!["evalCode".to_string(), "resolveImport".to_string(), "resolveRequire".to_string()],
+        vela_front::EVAL_EXPORTS.map(String::from).to_vec(),
     );
     let loader = vela_front::LoaderConfig {
         hosts: Some(hosts),

@@ -245,7 +245,9 @@ process.nextTick = function nextTick(callback, ...args) {
         domain.exit();
         return ret;
       } catch (err) {
-        if (!domain._errorHandler(err)) throw err;
+        // The innermost domain entered when it threw, as for any uncaught throw: an
+        // emitter's own, when the callback emitted in one.
+        if (!(activeDomain ?? domain)._errorHandler(err)) throw err;
         return undefined;
       }
     } as typeof callback;

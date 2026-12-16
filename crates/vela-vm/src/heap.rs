@@ -11,7 +11,7 @@
 //! globals. It is due once allocation since the last collection exceeds the live size
 //! times a growth factor (Go's `GOGC`), with a floor.
 
-use crate::RunError;
+use crate::{Fault, RunError};
 use crate::shape::{self, NO_PROTO, ROOT, Shapes};
 use crate::value::{
     INCLUDES, INDEX_OF, JOIN, LENGTH, OBJECT_STRING, POP, PROTOTYPE, PUSH, Pool, S, SLICE, V, Val,
@@ -195,7 +195,7 @@ impl<T: Copy + Default> Chunks<T> {
         }
         let start = self.data.len();
         if start + capacity > u32::MAX as usize {
-            return Err(RunError::InvalidOperation("heap exhausted"));
+            return Err(RunError::Fault(Fault::HeapExhausted));
         }
         self.data.resize(start + capacity, T::default());
         Ok((start as u32, capacity as u32))
@@ -237,7 +237,16 @@ pub(crate) struct Block {
     pub start: u32,
     pub capacity: u32,
     pub used: u32,
+    /// For a view of part of another string: the block whose units these are, which lives
+    /// as long as this one does. `NO_PARENT` for a block with units of its own. Never a
+    /// view itself. A view's capacity is its length, so it never grows in place.
+    pub parent: u32,
 }
+
+const NO_PARENT: u32 = u32::MAX;
+/// The shortest slice that shares its string's units. A shorter one is copied: that is as
+/// cheap, and does not keep a long string alive for a few units of it.
+const MIN_VIEW: usize = 128;
 
 /// An object: its structure, and storage for its property values in `Heap::slots`.
 #[derive(Clone, Copy, Debug)]
@@ -304,7 +313,7 @@ pub(crate) const OBJECT_PROTO: usize = 10;
 /// `Symbol.prototype`, what a symbol's methods come from.
 pub(crate) const SYMBOL_PROTO: usize = 11;
 /// The prelude's `copyDataProperties(target, source, excluded)`: object spread and rest
-/// over a source with getters (see `SPREAD_GETTERS`).
+/// over a source with getters (see `Fault::SpreadGetters`).
 pub(crate) const COPY_PROPERTIES: usize = 12;
 /// `Symbol.toStringTag`.
 pub(crate) const TO_STRING_TAG: usize = 13;
@@ -349,7 +358,7 @@ pub(crate) const STACK_FRAMES: usize = 31;
 /// Private brand (`[[ErrorData]]`) placed on genuine `Error` instances (and VM-raised
 /// errors), checked by `Error.isError` and `util.types.isNativeError`.
 pub(crate) const ERROR_DATA: usize = 32;
-const INTRINSICS: usize = 33;
+const INTRINSICS: usize = 34;
 
 /// Fixed-size table of prelude-registered intrinsics (`[Val; INTRINSICS]` exceeds std's
 /// 32-element `Default` impl).
@@ -412,6 +421,7 @@ pub(crate) enum ErrorKind {
     TypeError = 1,
     RangeError = 2,
     ReferenceError = 3,
+    SyntaxError = 33,
 }
 
 impl ErrorKind {
@@ -421,6 +431,7 @@ impl ErrorKind {
             ErrorKind::TypeError => "TypeError",
             ErrorKind::RangeError => "RangeError",
             ErrorKind::ReferenceError => "ReferenceError",
+            ErrorKind::SyntaxError => "SyntaxError",
         }
     }
 }
@@ -458,22 +469,10 @@ const INDEX_ACCESSOR: u8 = 64;
 /// What `Object.freeze` and the like set.
 const INTEGRITY: u8 = NOT_EXTENSIBLE | SEALED | FROZEN;
 
-const READ_ONLY: &str = "cannot assign to a read-only property";
 
-/// Object spread or rest met an own enumerable getter: the VM calls the prelude's
-/// `copyDataProperties` instead, which calls it (see `Vm::catch`).
-pub(crate) const SPREAD_GETTERS: &str = "spreading an object with an own getter";
 
-/// Converting a symbol implicitly, which JavaScript forbids.
-pub(crate) const SYMBOL_TO_STRING: &str = "cannot convert a Symbol value to a string";
-pub(crate) const SYMBOL_TO_NUMBER: &str = "cannot convert a Symbol value to a number";
 
-/// What a property access returns when it met a getter or setter: the call it needs is in
-/// `Heap::pending`, for the instruction to make. Anywhere else, it is an error.
-pub(crate) const ACCESSOR_CALL: &str = "a getter or setter cannot run here";
 
-/// The error class marker of a private member's `TypeError` (see `Heap::private_get`).
-pub(crate) const PRIVATE_MEMBER: &str = "private member";
 
 /// A getter, setter, or Proxy trap call an access needs: the function, its `this`, and
 /// up to 4 arguments.
@@ -520,8 +519,6 @@ impl Pending {
         &self.args[..self.argc as usize]
     }
 }
-const NOT_EXTENDABLE: &str = "cannot add a property to a non-extensible object";
-const UNDELETABLE: &str = "cannot delete this property";
 
 /// The most elements an array may have. JavaScript allows 2^32 - 1, but Vela stores every
 /// element (there are no holes), so a far-out index would allocate them all.
@@ -668,7 +665,7 @@ pub(crate) struct Heap {
     pub(crate) construct_call: bool,
     /// `Math.random`'s state.
     rng: u64,
-    /// The getter or setter call the last access needs (see `ACCESSOR_CALL`).
+    /// The getter or setter call the last access needs (see `Fault::AccessorCall`).
     pub(crate) pending: Option<Pending>,
     /// The host's handle stack (`api::Cx::push_handle`): values native code holds across
     /// calls into JavaScript. Roots.
@@ -722,6 +719,8 @@ pub(crate) struct Heap {
     /// Metadata for functions loaded dynamically via `eval` / `Function`, indexed by
     /// `func_id - main_program.fn_meta.len()`.
     pub(crate) dyn_fn_meta: Vec<FnMeta>,
+    /// The id of the first function loaded at runtime, `dyn_fn_meta`'s first.
+    pub(crate) dyn_fn_base: u32,
     /// Bytes allocated since the last collection, and the amount that makes one due.
     allocated: usize,
     trigger: usize,
@@ -873,16 +872,17 @@ impl Heap {
     /// A new string block holding `n` units (zeroed), with room to grow.
     fn new_block(&mut self, n: usize) -> Result<u32, RunError> {
         if n > MAX_STR_LEN {
-            return Err(RunError::InvalidOperation("string too long"));
+            return Err(RunError::Fault(Fault::StringTooLong));
         }
         let (start, capacity) = self.units.alloc(n)?;
         let block = self.blocks.alloc(Block {
             start,
             capacity,
             used: n as u32,
+            parent: NO_PARENT,
         });
         if block as usize >= MAX_BLOCKS {
-            return Err(RunError::InvalidOperation("too many strings"));
+            return Err(RunError::Fault(Fault::TooManyStrings));
         }
         self.allocated += size_of::<Block>() + capacity as usize * size_of::<u16>();
         Ok(block)
@@ -897,6 +897,40 @@ impl Heap {
         let start = self.blocks.items[block as usize].start as usize;
         self.units.data[start..start + units.len()].copy_from_slice(units);
         Ok(Val::heap_str(block, units.len() as u32))
+    }
+
+    /// Units `start..end` of `s` (within it) as a string: a long one shares `s`'s units.
+    pub(crate) fn substring(&mut self, pool: Pool<'_>, s: S, start: usize, end: usize) -> Result<Val, RunError> {
+        if end <= start {
+            return Ok(Val::str(crate::value::EMPTY));
+        }
+        match s {
+            S::Const(id) => self.alloc_str(&pool.get(id)[start..end]),
+            // The start of a block is a string already.
+            S::Heap { block, .. } if start == 0 && end >= MIN_VIEW => Ok(Val::heap_str(block, end as u32)),
+            S::Heap { block: from, .. } if end - start >= MIN_VIEW => {
+                let source = self.blocks.items[from as usize];
+                let len = (end - start) as u32;
+                let view = self.blocks.alloc(Block {
+                    start: source.start + start as u32,
+                    capacity: len,
+                    used: len,
+                    parent: if source.parent == NO_PARENT { from } else { source.parent },
+                });
+                if view as usize >= MAX_BLOCKS {
+                    return Err(RunError::Fault(Fault::TooManyStrings));
+                }
+                self.allocated += size_of::<Block>();
+                Ok(Val::heap_str(view, len))
+            }
+            S::Heap { block: from, .. } => {
+                let block = self.new_block(end - start)?;
+                let from = self.blocks.items[from as usize].start as usize;
+                let to = self.blocks.items[block as usize].start as usize;
+                self.units.data.copy_within(from + start..from + end, to);
+                Ok(Val::heap_str(block, (end - start) as u32))
+            }
+        }
     }
 
     /// The code units of a heap string.
@@ -978,7 +1012,7 @@ impl Heap {
             return self.alloc_str(&text);
         }
         if matches!(a.unpack(), V::Symbol(_)) || matches!(b.unpack(), V::Symbol(_)) {
-            return Err(RunError::InvalidOperation(SYMBOL_TO_STRING));
+            return Err(RunError::Fault(Fault::SymbolToString));
         }
         if a.is_array() || b.is_array() || a.is_bigint() || b.is_bigint() {
             return self.concat_arrays(pool, a, b);
@@ -1045,7 +1079,12 @@ impl Heap {
         while let Some(value) = work.pop() {
             match value.unpack() {
                 V::Str(S::Heap { block, .. }) => {
-                    self.blocks.mark(block);
+                    if self.blocks.mark(block) {
+                        let parent = self.blocks.items[block as usize].parent;
+                        if parent != NO_PARENT {
+                            self.blocks.mark(parent);
+                        }
+                    }
                 }
                 V::BigInt(crate::value::Big::Heap(index)) => self.mark_bigint(index),
                 V::Closure(index) => {
@@ -1114,7 +1153,11 @@ impl Heap {
         let mut live = 0;
         let blocks = self
             .blocks
-            .sweep(|block| units.release(block.start, block.capacity));
+            .sweep(|block| {
+                if block.parent == NO_PARENT {
+                    units.release(block.start, block.capacity);
+                }
+            });
         live += blocks * size_of::<Block>();
         let captured = &mut self.captured;
         let closures = self
@@ -1174,7 +1217,7 @@ impl Heap {
     fn live_storage(&self) -> usize {
         let blocks = self.blocks.items.iter().zip(&self.blocks.state);
         let units: usize = blocks
-            .filter(|&(_, &state)| state == LIVE)
+            .filter(|&(block, &state)| state == LIVE && block.parent == NO_PARENT)
             .map(|(block, _)| block.capacity as usize)
             .sum();
         let closures = self.closures.items.iter().zip(&self.closures.state);
@@ -1242,7 +1285,7 @@ impl Heap {
         let object = self.new_object_proto(proto)?;
         let index = self
             .new_task(object)
-            .ok_or(RunError::InvalidOperation("an async generator needs a new object"))?;
+            .ok_or(RunError::Fault(Fault::AsyncGeneratorObject))?;
         let task = &mut self.tasks.items[index as usize];
         task.asynchronous = true;
         task.data = record;
@@ -1307,9 +1350,7 @@ impl Heap {
     pub(crate) fn new_proxy(&mut self, target: Val, handler: Val) -> Result<Val, RunError> {
         let is_obj = |v: Val| matches!(v.unpack(), V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_));
         if !is_obj(target) || !is_obj(handler) {
-            return Err(RunError::InvalidOperation(
-                "Cannot create proxy with a non-object as target or handler",
-            ));
+            return Err(RunError::Fault(Fault::ProxyNeedsObjects));
         }
         let proxy_id = self.proxies.len() as u32;
         self.proxies.push(ProxyRec {
@@ -1410,12 +1451,10 @@ impl Heap {
         trap_name: &str,
     ) -> Result<(Val, Val, Option<Val>), RunError> {
         let Some(&rec) = self.proxies.get(proxy_id as usize) else {
-            return Err(RunError::InvalidOperation("invalid proxy"));
+            return Err(RunError::Fault(Fault::InvalidProxy));
         };
         if rec.revoked {
-            return Err(RunError::InvalidOperation(
-                "Cannot perform operation on a proxy that has been revoked",
-            ));
+            return Err(RunError::Fault(Fault::ProxyRevoked));
         }
         let units: Vec<u16> = trap_name.encode_utf16().collect();
         let trap_atom = self.atom(pool, &units);
@@ -1425,7 +1464,7 @@ impl Heap {
         } else if matches!(trap.unpack(), V::Fn(_) | V::Closure(_)) {
             Ok((rec.target, rec.handler, Some(trap)))
         } else {
-            Err(RunError::InvalidOperation("Proxy trap is not a function"))
+            Err(RunError::Fault(Fault::ProxyTrap))
         }
     }
 
@@ -1600,7 +1639,7 @@ impl Heap {
                     .symbols
                     .get(id as usize)
                     .map(|&(_, atom)| atom)
-                    .ok_or(RunError::InvalidOperation("symbol out of range"));
+                    .ok_or(RunError::Fault(Fault::SymbolRange));
             }
         }
         let atom = self.atoms.intern(pool, &name);
@@ -1613,7 +1652,7 @@ impl Heap {
         self.objects
             .get(index)
             .copied()
-            .ok_or(RunError::InvalidOperation("object out of range"))
+            .ok_or(RunError::Fault(Fault::ObjectRange))
     }
 
     /// What an own data property in `slot` holds, when `target` is an object of `shape`:
@@ -1644,7 +1683,7 @@ impl Heap {
                     if let Some(trap) = trap {
                         let prop = self.atom_to_val(pool, atom)?;
                         self.pending = Some(Pending::call(trap, handler, &[inner, prop, target]));
-                        return Err(RunError::InvalidOperation(ACCESSOR_CALL));
+                        return Err(RunError::Fault(Fault::AccessorCall));
                     }
                     let (val, _) = self.get(pool, inner, atom)?;
                     return Ok((val, None));
@@ -1718,9 +1757,7 @@ impl Heap {
             V::Symbol(_) => self.inherited_from(pool, SYMBOL_PROTO, atom, target),
             V::BigInt(_) => self.inherited_from(pool, BIGINT_PROTO, atom, target),
             V::Bool(_) => self.inherited_from(pool, BOOLEAN_PROTO, atom, target),
-            V::Undefined | V::Null | V::Uninit | V::Cell(_) => Err(RunError::InvalidOperation(
-                "cannot read properties of undefined or null",
-            )),
+            V::Undefined | V::Null | V::Uninit | V::Cell(_) => Err(RunError::Fault(Fault::ReadNullish)),
             V::Fn(_) | V::Closure(_) => {
                 let object = self.as_object(pool, target)?;
                 Ok((self.get_on(pool, object, atom, target)?, None))
@@ -1772,7 +1809,7 @@ impl Heap {
         if idx < pool.fns.len() {
             pool.fns.get(idx)
         } else {
-            self.dyn_fn_meta.get(idx - pool.fns.len())
+            self.dyn_fn_meta.get(func.checked_sub(self.dyn_fn_base)? as usize)
         }
     }
 
@@ -1866,7 +1903,7 @@ impl Heap {
             return Ok(Val::UNDEFINED);
         }
         self.pending = Some(Pending::getter(function, receiver));
-        Err(RunError::InvalidOperation(ACCESSOR_CALL))
+        Err(RunError::Fault(Fault::AccessorCall))
     }
 
     /// Writing `value` through accessor `pair` on `receiver`: the setter call, left in
@@ -1877,10 +1914,10 @@ impl Heap {
             _ => Val::UNDEFINED,
         };
         if function == Val::UNDEFINED {
-            return Err(RunError::InvalidOperation("cannot set a property that has only a getter"));
+            return Err(RunError::Fault(Fault::GetterOnly));
         }
         self.pending = Some(Pending::setter(function, receiver, value));
-        Err(RunError::InvalidOperation(ACCESSOR_CALL))
+        Err(RunError::Fault(Fault::AccessorCall))
     }
 
     /// The object holding function `f`'s own properties, made the first time a program
@@ -1904,7 +1941,7 @@ impl Heap {
                 func
             }
             V::Closure(index) => {
-                let rec = self.closure(index).ok_or(RunError::InvalidOperation("closure out of range"))?;
+                let rec = self.closure(index).ok_or(RunError::Fault(Fault::ClosureRange))?;
                 if rec.props != NO_OBJECT {
                     return Ok(Some(rec.props));
                 }
@@ -1991,7 +2028,7 @@ impl Heap {
                 break;
             }
             target = self.proxies.get(id as usize).filter(|p| !p.revoked)
-                .ok_or(RunError::InvalidOperation("Cannot perform operation on a proxy that has been revoked"))?.target;
+                .ok_or(RunError::Fault(Fault::ProxyRevoked))?.target;
         }
         self.as_object(pool, target)
     }
@@ -2016,7 +2053,7 @@ impl Heap {
             V::Bool(_) => intrinsic(self, BOOLEAN_PROTO),
             V::Symbol(_) => intrinsic(self, SYMBOL_PROTO),
             V::Undefined | V::Null => {
-                return Err(RunError::InvalidOperation("Cannot convert undefined or null to object"));
+                return Err(RunError::Fault(Fault::NullishToObject));
             }
             _ => Val::NULL,
         })
@@ -2029,25 +2066,25 @@ impl Heap {
         let proto = match proto.unpack() {
             V::Object(index) => index,
             V::Null => NO_PROTO,
-            _ => return Err(RunError::InvalidOperation("a prototype must be an object or null")),
+            _ => return Err(RunError::Fault(Fault::BadPrototype)),
         };
         if let V::Array(array) = target.unpack() {
             return self.set_array_prototype(pool, array, proto);
         }
         let V::Object(index) = target.unpack() else {
-            return Err(RunError::InvalidOperation("setting the prototype of this value is unsupported"));
+            return Err(RunError::Fault(Fault::FixedPrototype));
         };
         // A cycle would make lookups loop forever.
         let mut at = proto;
         while at != NO_PROTO {
             if at == index {
-                return Err(RunError::InvalidOperation("cyclic prototype chain"));
+                return Err(RunError::Fault(Fault::CyclicPrototype));
             }
             at = self.shapes.proto(self.object(at)?.shape);
         }
         let rec = self.object(index)?;
         if !self.shapes.extensible(rec.shape) && self.shapes.proto(rec.shape) != proto {
-            return Err(RunError::InvalidOperation(NOT_EXTENDABLE));
+            return Err(RunError::Fault(Fault::NotExtensible));
         }
         let extensible = self.shapes.extensible(rec.shape);
         self.caches_stale = true;
@@ -2062,7 +2099,7 @@ impl Heap {
             return Ok(());
         }
         if rec.flags & NOT_EXTENSIBLE != 0 {
-            return Err(RunError::InvalidOperation(NOT_EXTENDABLE));
+            return Err(RunError::Fault(Fault::NotExtensible));
         }
         let props = self.array_props(pool, array)?;
         let extensible = self.shapes.extensible(self.object(props)?.shape);
@@ -2168,7 +2205,7 @@ impl Heap {
                 let len = value
                     .as_num()
                     .filter(|n| n.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(n))
-                    .ok_or(RunError::InvalidOperation("invalid array length"))?;
+                    .ok_or(RunError::Fault(Fault::ArrayLength))?;
                 self.set_len(index, len as u32)?;
             } else if let Some(i) = index_name(self.atoms.name(pool, atom)) {
                 if self.array(index)?.flags & INDEX_ACCESSOR != 0
@@ -2186,9 +2223,9 @@ impl Heap {
         let V::Object(index) = target.unpack() else {
             return Err(match target.unpack() {
                 V::Undefined | V::Null => {
-                    RunError::InvalidOperation("cannot set properties of undefined or null")
+                    RunError::Fault(Fault::SetNullish)
                 }
-                _ => RunError::InvalidOperation("cannot create a property on a primitive"),
+                _ => RunError::Fault(Fault::SetOnPrimitive),
             });
         };
         let rec = self.object(index)?;
@@ -2197,7 +2234,7 @@ impl Heap {
             if let Some(trap) = trap {
                 let prop = self.atom_to_val(pool, atom)?;
                 self.pending = Some(Pending::call(trap, handler, &[inner, prop, value, target]));
-                return Err(RunError::InvalidOperation(ACCESSOR_CALL));
+                return Err(RunError::Fault(Fault::AccessorCall));
             }
             self.set(pool, inner, atom, value)?;
             return Ok(Ic::EMPTY);
@@ -2215,7 +2252,7 @@ impl Heap {
                 return self.setter(pair, target, value);
             }
             if flags & shape::WRITABLE == 0 {
-                return Err(RunError::InvalidOperation(READ_ONLY));
+                return Err(RunError::Fault(Fault::ReadOnly));
             }
             self.slots.data[(rec.start + slot) as usize] = value;
             return Ok(Ic {
@@ -2237,7 +2274,7 @@ impl Heap {
                     return self.setter(pair, target, value);
                 }
                 if flags & shape::WRITABLE == 0 {
-                    return Err(RunError::InvalidOperation(READ_ONLY));
+                    return Err(RunError::Fault(Fault::ReadOnly));
                 }
                 break;
             }
@@ -2250,7 +2287,7 @@ impl Heap {
     fn add_property(&mut self, index: u32, atom: u32, value: Val, flags: u8) -> Result<Ic, RunError> {
         let mut rec = self.object(index)?;
         if !self.shapes.extensible(rec.shape) {
-            return Err(RunError::InvalidOperation(NOT_EXTENDABLE));
+            return Err(RunError::Fault(Fault::NotExtensible));
         }
         let from = rec.shape;
         let next = self.shapes.add_with(from, atom, flags);
@@ -2324,7 +2361,7 @@ impl Heap {
             return Ok(own || (matches!(proto.unpack(), V::Object(_)) && self.has(pool, proto, atom)?));
         }
         let V::Object(index) = target.unpack() else {
-            return Err(RunError::InvalidOperation("'in' needs an object on the right"));
+            return Err(RunError::Fault(Fault::InNeedsObject));
         };
         let proxy_id = self.object(index)?.proxy;
         if proxy_id != NO_PROXY {
@@ -2332,7 +2369,7 @@ impl Heap {
             if let Some(trap) = trap {
                 let prop = self.atom_to_val(pool, atom)?;
                 self.pending = Some(Pending::call(trap, handler, &[inner, prop]));
-                return Err(RunError::InvalidOperation(ACCESSOR_CALL));
+                return Err(RunError::Fault(Fault::AccessorCall));
             }
             return self.has(pool, inner, atom);
         }
@@ -2392,7 +2429,7 @@ impl Heap {
     ) -> Result<Val, RunError> {
         let len = items.len();
         if len > MAX_ARRAY as usize {
-            return Err(RunError::InvalidOperation("array too long"));
+            return Err(RunError::Fault(Fault::ArrayTooLong));
         }
         let (start, capacity) = self.slots.alloc(len)?;
         for (slot, item) in self.slots.data[start as usize..].iter_mut().zip(items) {
@@ -2413,7 +2450,7 @@ impl Heap {
         self.arrays
             .get(index)
             .copied()
-            .ok_or(RunError::InvalidOperation("array out of range"))
+            .ok_or(RunError::Fault(Fault::ArrayRange))
     }
 
     /// An array's elements.
@@ -2429,21 +2466,21 @@ impl Heap {
     fn set_len(&mut self, index: u32, len: u32) -> Result<(), RunError> {
         let mut rec = self.array(index)?;
         if rec.flags & INTEGRITY != 0 && len != rec.len {
-            let error = if rec.flags & FROZEN != 0 {
-                READ_ONLY
+            let refused = if rec.flags & FROZEN != 0 {
+                Some(Fault::ReadOnly)
             } else if len > rec.len {
-                NOT_EXTENDABLE
+                Some(Fault::NotExtensible)
             } else if rec.flags & SEALED != 0 {
-                UNDELETABLE
+                Some(Fault::Undeletable)
             } else {
-                ""
+                None
             };
-            if !error.is_empty() {
-                return Err(RunError::InvalidOperation(error));
+            if let Some(fault) = refused {
+                return Err(RunError::Fault(fault));
             }
         }
         if len > MAX_ARRAY {
-            return Err(RunError::InvalidOperation("array too long"));
+            return Err(RunError::Fault(Fault::ArrayTooLong));
         }
         if len > rec.capacity {
             let want = (rec.capacity as usize * 2).max(len as usize).max(4);
@@ -2471,14 +2508,14 @@ impl Heap {
     pub(crate) fn set_element(&mut self, index: u32, i: u32, value: Val) -> Result<(), RunError> {
         let mut rec = self.array(index)?;
         if i < rec.len && rec.flags & FROZEN != 0 {
-            return Err(RunError::InvalidOperation(READ_ONLY));
+            return Err(RunError::Fault(Fault::ReadOnly));
         }
         // Filling a hole adds a property: not on a non-extensible array.
         if i < rec.len
             && rec.flags & NOT_EXTENSIBLE != 0
             && self.slots.data[(rec.start + i) as usize] == Val::HOLE
         {
-            return Err(RunError::InvalidOperation(NOT_EXTENDABLE));
+            return Err(RunError::Fault(Fault::NotExtensible));
         }
         if i >= rec.len {
             let gap = i > rec.len;
@@ -2491,6 +2528,39 @@ impl Heap {
         }
         self.slots.data[(rec.start + i) as usize] = value;
         Ok(())
+    }
+
+    /// Replaces `count` elements of `target` from `start` with those of array `items`, moving
+    /// the rest at once: what `splice`, `shift` and `unshift` do. `false`, with nothing
+    /// done, for anything but a packed, unrestricted array: the prelude's loops do those.
+    pub(crate) fn splice_elements(&mut self, target: Val, start: usize, count: usize, items: Val) -> Result<bool, RunError> {
+        let V::Array(index) = target.unpack() else {
+            return Ok(false);
+        };
+        let rec = self.array(index)?;
+        let len = rec.len as usize;
+        if rec.flags & !CUSTOM_PROTO != 0 || start > len || count > len - start {
+            return Ok(false);
+        }
+        let items = match items.unpack() {
+            V::Array(list) => self.elements(list).to_vec(),
+            _ => Vec::new(),
+        };
+        let total = len - count + items.len();
+        if total > MAX_ARRAY as usize || items.contains(&Val::HOLE) {
+            return Ok(false);
+        }
+        if total > len {
+            self.set_len(index, total as u32)?;
+            // The room it made is filled below: no hole.
+            self.arrays.items[index as usize].flags = rec.flags;
+        }
+        let at = self.array(index)?.start as usize;
+        let end = start + items.len();
+        self.slots.data.copy_within(at + start + count..at + len, at + end);
+        self.slots.data[at + start..at + end].copy_from_slice(&items);
+        self.arrays.items[index as usize].len = total as u32;
+        Ok(true)
     }
 
     /// Marks `target` as having holes when `source` has.
@@ -2513,7 +2583,7 @@ impl Heap {
     /// Appends a hole to array `target`: `[1, , 3]`.
     pub(crate) fn push_hole(&mut self, target: Val) -> Result<(), RunError> {
         let V::Array(index) = target.unpack() else {
-            return Err(RunError::InvalidOperation("value is not an array"));
+            return Err(RunError::Fault(Fault::NotArray));
         };
         let len = self.array(index)?.len;
         self.set_len(index, len + 1)
@@ -2585,7 +2655,7 @@ impl Heap {
     /// mode.
     pub(crate) fn delete(&mut self, pool: Pool<'_>, target: Val, key: Val) -> Result<(), RunError> {
         let target = self.as_object(pool, target)?;
-        let undeletable = || RunError::InvalidOperation("cannot delete this property");
+        let undeletable = || RunError::Fault(Fault::Undeletable);
         match target.unpack() {
             V::Object(index) => {
                 let atom = self.key(pool, key)?;
@@ -2648,9 +2718,7 @@ impl Heap {
                     _ => Ok(()),
                 }
             }
-            V::Undefined | V::Null => Err(RunError::InvalidOperation(
-                "Cannot convert undefined or null to object",
-            )),
+            V::Undefined | V::Null => Err(RunError::Fault(Fault::NullishToObject)),
             _ => Ok(()),
         }
     }
@@ -2668,7 +2736,7 @@ impl Heap {
         match target.unpack() {
             V::Array(index) => Ok(f64::from(self.array(index)?.len)),
             V::Str(s) => Ok(units(pool, self, s).len() as f64),
-            _ => Err(RunError::InvalidOperation("value is not iterable")),
+            _ => Err(RunError::Fault(Fault::NotIterable)),
         }
     }
 
@@ -2730,9 +2798,9 @@ impl Heap {
             V::Array(index) => self.join_into(pool, index, &[u16::from(b',')], out, seen)?,
             V::BigInt(_) => out.extend(self.bigint_units(value, 10).unwrap_or_default()),
             V::Fn(_) | V::Closure(_) => out.extend(self.function_text(pool, value)),
-            V::Symbol(_) => return Err(RunError::InvalidOperation(SYMBOL_TO_STRING)),
+            V::Symbol(_) => return Err(RunError::Fault(Fault::SymbolToString)),
             V::Uninit | V::Cell(_) => {
-                return Err(RunError::InvalidOperation("internal slot used as a value"));
+                return Err(RunError::Fault(Fault::InternalSlot));
             }
         }
         Ok(())
@@ -2806,7 +2874,7 @@ impl Heap {
                             return Ok(Some(Val::UNDEFINED));
                         }
                         if rec.flags & (SEALED | FROZEN) != 0 {
-                            return Err(RunError::InvalidOperation(UNDELETABLE));
+                            return Err(RunError::Fault(Fault::Undeletable));
                         }
                         let value = self.slots.data[(rec.start + rec.len - 1) as usize];
                         self.arrays.items[index as usize].len -= 1;
@@ -2860,22 +2928,29 @@ impl Heap {
                     }
                     // Not built in: the prelude's `Array.prototype`, when there is one.
                     _ if self.registered(ARRAY_PROTO) => return Ok(None),
-                    _ => return Err(RunError::InvalidOperation("unsupported array method")),
+                    _ => return Err(RunError::Fault(Fault::NoArrayMethod)),
                 }))
             }
             V::Str(s) => {
-                let text = units(pool, self, s).to_vec();
-                let len = text.len();
+                // Borrowed, never copied: a call must not cost the string's length.
+                let len = units(pool, self, s).len();
                 Ok(Some(match atom {
                     // An object needle converts in the prelude (`includes` rejects a RegExp).
                     INDEX_OF | INCLUDES if matches!(arg(0).unpack(), V::Object(_)) && self.registered(STRING_PROTO) => {
                         return Ok(None);
                     }
                     INDEX_OF | INCLUDES => {
-                        let needle = self.to_units(pool, arg(0))?;
-                        let from = self.relative(pool, arg(1), len)?;
-                        let found = (from..=len)
-                            .find(|&i| text[i..].starts_with(&needle));
+                        let converted;
+                        let needle = match arg(0).unpack() {
+                            V::Str(needle) => units(pool, self, needle),
+                            _ => {
+                                converted = self.to_units(pool, arg(0))?;
+                                &converted
+                            }
+                        };
+                        // Unlike an array's, a negative start is 0.
+                        let from = (to_number(pool, self, arg(1))?.max(0.0) as usize).min(len);
+                        let found = find_units(units(pool, self, s), needle, from);
                         match (atom, found) {
                             (INCLUDES, found) => Val::bool(found.is_some()),
                             (_, Some(i)) => Val::num(i as f64),
@@ -2888,10 +2963,10 @@ impl Heap {
                             value if value == Val::UNDEFINED => len,
                             value => self.relative(pool, value, len)?,
                         };
-                        self.alloc_str(&text[start..end.max(start)])?
+                        if start == 0 && end == len { target } else { self.substring(pool, s, start, end)? }
                     }
                     _ if self.registered(STRING_PROTO) => return Ok(None),
-                    _ => return Err(RunError::InvalidOperation("unsupported string method")),
+                    _ => return Err(RunError::Fault(Fault::NoStringMethod)),
                 }))
             }
             _ => Ok(None),
@@ -2951,7 +3026,7 @@ impl Heap {
                 index
             }
             V::Null => NO_PROTO,
-            _ => return Err(RunError::InvalidOperation("value is not a constructor")),
+            _ => return Err(RunError::Fault(Fault::NotConstructor)),
         };
         let root = match self.instance_root(Val::object(proto)) {
             Some(root) => root,
@@ -2990,7 +3065,7 @@ impl Heap {
                     out.push(unit);
                 }
             }
-            _ => return Err(RunError::InvalidOperation("value is not iterable")),
+            _ => return Err(RunError::Fault(Fault::NotIterable)),
         }
         Ok(())
     }
@@ -2998,7 +3073,7 @@ impl Heap {
     /// Appends `values` to array `target`.
     pub(crate) fn append_elements(&mut self, target: Val, values: &[Val]) -> Result<(), RunError> {
         let V::Array(index) = target.unpack() else {
-            return Err(RunError::InvalidOperation("value is not an array"));
+            return Err(RunError::Fault(Fault::NotArray));
         };
         for &value in values {
             let len = self.array(index)?.len;
@@ -3029,7 +3104,7 @@ impl Heap {
                         .get(rec.proxy as usize)
                         .filter(|p| !p.revoked)
                         .map(|p| p.target)
-                        .ok_or(RunError::InvalidOperation("Cannot perform 'ownKeys' on a proxy that has been revoked"))?;
+                        .ok_or(RunError::Fault(Fault::ProxyRevokedKeys))?;
                     return self.own_names(pool, inner, all);
                 }
                 self.typed_names(value, &mut keys)?;
@@ -3115,9 +3190,7 @@ impl Heap {
                 }
             }
             V::Undefined | V::Null => {
-                return Err(RunError::InvalidOperation(
-                    "Cannot convert undefined or null to object",
-                ));
+                return Err(RunError::Fault(Fault::NullishToObject));
             }
             _ => {}
         }
@@ -3312,7 +3385,7 @@ impl Heap {
             return Ok(());
         }
         if flags & shape::CONFIGURABLE == 0 {
-            return Err(RunError::InvalidOperation("cannot redefine a non-configurable property"));
+            return Err(RunError::Fault(Fault::NotConfigurable));
         }
         let key = self.atom_to_val(pool, atom)?;
         self.delete(pool, Val::object(props), key)
@@ -3349,13 +3422,13 @@ impl Heap {
         let occupied = i < rec.len && self.slots.data[(rec.start + i) as usize] != Val::HOLE;
         if occupied {
             if rec.flags & (SEALED | FROZEN) != 0 {
-                return Err(RunError::InvalidOperation("cannot redefine a non-configurable property"));
+                return Err(RunError::Fault(Fault::NotConfigurable));
             }
         } else if rec.flags & NOT_EXTENSIBLE != 0 {
-            return Err(RunError::InvalidOperation(NOT_EXTENDABLE));
+            return Err(RunError::Fault(Fault::NotExtensible));
         }
         if i >= rec.len && i >= MAX_ARRAY {
-            return Err(RunError::InvalidOperation("array too long"));
+            return Err(RunError::Fault(Fault::ArrayTooLong));
         }
         let props = self.array_props(pool, array)?;
         // Replacing an existing element is not a new property. `props` may already
@@ -3380,7 +3453,7 @@ impl Heap {
     /// written while writable), as JavaScript allows.
     pub(crate) fn define(&mut self, pool: Pool<'_>, target: Val, atom: u32, value: Val, flags: u8) -> Result<(), RunError> {
         let target = self.descriptor_target(pool, target)?;
-        let redefine = || RunError::InvalidOperation("cannot redefine a non-configurable property");
+        let redefine = || RunError::Fault(Fault::NotConfigurable);
         match target.unpack() {
             V::Object(index) => {
                 let rec = self.object(index)?;
@@ -3426,10 +3499,8 @@ impl Heap {
                     None => unreachable!("named keys are defined on the array's own object"),
                 }
             }
-            V::Array(_) => Err(RunError::InvalidOperation(
-                "attributes on array elements are unsupported",
-            )),
-            _ => Err(RunError::InvalidOperation("defineProperty needs an object")),
+            V::Array(_) => Err(RunError::Fault(Fault::ArrayElementAttributes)),
+            _ => Err(RunError::Fault(Fault::DefineOnPrimitive)),
         }
     }
 
@@ -3465,7 +3536,7 @@ impl Heap {
             return self.define_accessor(pool, Val::object(props), atom, getter, setter, which, flags);
         }
         let V::Object(index) = target.unpack() else {
-            return Err(RunError::InvalidOperation("defineProperty needs an object"));
+            return Err(RunError::Fault(Fault::DefineOnPrimitive));
         };
         let flags = (flags & (shape::ENUMERABLE | shape::CONFIGURABLE | shape::EXPORT)) | shape::ACCESSOR;
         let rec = self.object(index)?;
@@ -3473,7 +3544,7 @@ impl Heap {
         let (mut get, mut set) = (Val::UNDEFINED, Val::UNDEFINED);
         if let Some((slot, old)) = existing {
             if old & shape::CONFIGURABLE == 0 {
-                return Err(RunError::InvalidOperation("cannot redefine a non-configurable property"));
+                return Err(RunError::Fault(Fault::NotConfigurable));
             }
             if old & shape::ACCESSOR != 0
                 && let V::Array(pair) = self.slots.data[(rec.start + slot) as usize].unpack()
@@ -3566,7 +3637,7 @@ impl Heap {
         if !callable {
             let shown = shown(self, parent);
             return Err(RunError::Detailed {
-                error: "value is not a constructor",
+                fault: Fault::NotConstructor,
                 message: format!("Class extends value {shown} is not a constructor or null"),
             });
         }
@@ -3578,7 +3649,7 @@ impl Heap {
             _ => {
                 let shown = shown(self, proto);
                 Err(RunError::Detailed {
-                    error: "value is not a constructor",
+                    fault: Fault::NotConstructor,
                     message: format!("Class extends value does not have valid prototype property {shown}"),
                 })
             }
@@ -3609,7 +3680,7 @@ impl Heap {
     /// A `TypeError` about a private member.
     fn private_error(message: String) -> RunError {
         RunError::Detailed {
-            error: PRIVATE_MEMBER,
+            fault: Fault::PrivateMember,
             message,
         }
     }
@@ -3844,19 +3915,19 @@ impl Heap {
             V::Object(index) => {
                 let rec = self.object(index)?;
                 if rec.proxy != NO_PROXY {
-                    return Err(RunError::InvalidOperation(if self.intrinsics[COPY_PROPERTIES].is_function() {
-                        SPREAD_GETTERS
+                    return Err(RunError::Fault(if self.intrinsics[COPY_PROPERTIES].is_function() {
+                        Fault::SpreadGetters
                     } else {
-                        "spreading a Proxy is unsupported"
+                        Fault::SpreadProxy
                     }));
                 }
                 let properties = self.shapes.properties(rec.shape);
                 let getter = shape::ACCESSOR | shape::ENUMERABLE;
                 if properties.iter().any(|&(_, flags)| flags & getter == getter) {
-                    return Err(RunError::InvalidOperation(if self.intrinsics[COPY_PROPERTIES].is_function() {
-                        SPREAD_GETTERS
+                    return Err(RunError::Fault(if self.intrinsics[COPY_PROPERTIES].is_function() {
+                        Fault::SpreadGetters
                     } else {
-                        "spreading an object with an own getter is unsupported"
+                        Fault::SpreadGetter
                     }));
                 }
                 let enumerable = properties
@@ -4144,14 +4215,12 @@ impl Heap {
                     class,
                     value,
                 ));
-                return Err(RunError::InvalidOperation(ACCESSOR_CALL));
+                return Err(RunError::Fault(Fault::AccessorCall));
             }
         }
         let callable = self.constructor(class).is_some() || matches!(class.unpack(), V::Fn(_) | V::Closure(_));
         if !callable {
-            return Err(RunError::InvalidOperation(
-                "right side of instanceof is not callable",
-            ));
+            return Err(RunError::Fault(Fault::InstanceofNotCallable));
         }
         self.ordinary_has_instance(pool, value, class)
     }
@@ -4178,9 +4247,7 @@ impl Heap {
             return Ok(false);
         }
         let V::Object(target) = self.get(pool, class, PROTOTYPE)?.0.unpack() else {
-            return Err(RunError::InvalidOperation(
-                "right side of instanceof has no prototype object",
-            ));
+            return Err(RunError::Fault(Fault::InstanceofNoPrototype));
         };
         // Where the left side's prototype chain starts: arrays at `Array.prototype`,
         // functions at their property object's prototype.
@@ -4436,4 +4503,21 @@ impl<'a> Piece<'a> {
             Piece::Ascii(units) => heap.units.data[at..at + units.len()].copy_from_slice(units),
         }
     }
+}
+
+/// Where `needle` first is in `text`, at or after `from` (at most `text`'s length).
+pub(crate) fn find_units(text: &[u16], needle: &[u16], from: usize) -> Option<usize> {
+    let Some((first, rest)) = needle.split_first() else {
+        return Some(from);
+    };
+    let last = text.len().checked_sub(needle.len())?;
+    let mut at = from;
+    while at <= last {
+        at += text[at..=last].iter().position(|unit| unit == first)?;
+        if text[at + 1..].starts_with(rest) {
+            return Some(at);
+        }
+        at += 1;
+    }
+    None
 }

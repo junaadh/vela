@@ -124,7 +124,7 @@ fn exit_from_result(res: Result<i32, Error>, style: Style) -> std::process::Exit
             // Node's code for a main module still awaiting at its top level.
             let unsettled = matches!(
                 error.downcast_ref::<vela::RunError>(),
-                Some(vela::RunError::InvalidOperation(vela::UNSETTLED_TOP_LEVEL_AWAIT))
+                Some(vela::RunError::Fault(vela::Fault::UnsettledTopLevelAwait))
             );
             if unsettled { std::process::ExitCode::from(13) } else { std::process::ExitCode::FAILURE }
         }
@@ -168,15 +168,19 @@ fn run_node_compat(args: &[String], style: Style) -> Result<i32, Error> {
     let mut input_type: Option<String> = None;
     let mut preloads: Vec<String> = Vec::new();
     let mut conditions: Vec<String> = Vec::new();
+    let mut no_addons = false;
     let mut preserve_symlinks = false;
     let mut preserve_symlinks_main = false;
     let mut entry_file: Option<PathBuf> = None;
     let mut script_args: Vec<String> = Vec::new();
+    // Where Vela's own options end: `process.execArgv` is the arguments before it.
+    let mut own = args.len();
 
     let mut i = 0;
     while i < args.len() {
         let arg = &args[i];
         if arg == "--" {
+            own = i;
             i += 1;
             if entry_file.is_none() && eval_code.is_none() && i < args.len() {
                 entry_file = Some(PathBuf::from(&args[i]));
@@ -253,6 +257,11 @@ fn run_node_compat(args: &[String], style: Style) -> Result<i32, Error> {
             i += 1;
             continue;
         }
+        if arg == "--no-addons" {
+            no_addons = true;
+            i += 1;
+            continue;
+        }
         if arg == "--preserve-symlinks" {
             preserve_symlinks = true;
             i += 1;
@@ -268,6 +277,7 @@ fn run_node_compat(args: &[String], style: Style) -> Result<i32, Error> {
             i += 1;
             continue;
         }
+        own = i;
         if eval_code.is_some() {
             script_args.extend(args[i..].iter().cloned());
             break;
@@ -277,6 +287,8 @@ fn run_node_compat(args: &[String], style: Style) -> Result<i32, Error> {
         break;
     }
 
+    #[cfg(feature = "node")]
+    vela_node::set_exec_argv(args[..own].to_vec(), eval_code.clone());
     let mut temp_file: Option<PathBuf> = None;
     let file_to_run = if let Some(code) = eval_code {
         let ext = if input_type.as_deref() == Some("module") { "mjs" } else { "cjs" };
@@ -317,12 +329,10 @@ fn run_node_compat(args: &[String], style: Style) -> Result<i32, Error> {
     rt.set_target(TargetConfig::new());
     rt.set_loader(vela::LoaderConfig {
         conditions,
+        no_addons,
         preserve_symlinks,
         preserve_symlinks_main,
-        hosts: None,
-        host_sources: Default::default(),
-        prelude_hosts: None,
-        host_exports: None,
+        ..Default::default()
     });
     let compiled = rt.compile(&file_to_run);
     for diagnostic in rt.take_diagnostics() {
@@ -451,10 +461,7 @@ fn run(cli: Cli, lints: LintConfig, style: Style) -> Result<i32, Error> {
         conditions: compile.conditions.clone(),
         preserve_symlinks: compile.preserve_symlinks,
         preserve_symlinks_main: compile.preserve_symlinks_main,
-        hosts: None,
-        host_sources: Default::default(),
-        prelude_hosts: None,
-        host_exports: None,
+        ..Default::default()
     });
     let compiled = rt.compile(&compile.file);
     for diagnostic in rt.take_diagnostics() {

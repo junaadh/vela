@@ -16,6 +16,7 @@ mod dgram;
 mod dns;
 mod fs;
 mod fs_watch;
+mod handles;
 mod http2;
 mod net;
 mod pkcs12;
@@ -128,6 +129,9 @@ fn uv_code(linux: i32, macos: i32) -> i32 {
 /// `process.argv` as the embedder gave it ([set_argv]).
 static ARGV: OnceLock<Vec<String>> = OnceLock::new();
 
+/// `process.execArgv`, and the source `-e` or `-p` gave ([set_exec_argv]).
+static EXEC_ARGV: OnceLock<(Vec<String>, Option<String>)> = OnceLock::new();
+
 /// When this process's `process.hrtime` and `process.uptime` count from.
 static ORIGIN: OnceLock<Instant> = OnceLock::new();
 
@@ -136,6 +140,12 @@ static ORIGIN: OnceLock<Instant> = OnceLock::new();
 /// it `process.argv` is `[process.execPath]`.
 pub fn set_argv(args: Vec<String>) {
     let _ = ARGV.set(args);
+}
+
+/// Sets `process.execArgv`, the program's own options (those before the entry file), and the
+/// source it was given to evaluate, if any. Once per process, before a run.
+pub fn set_exec_argv(args: Vec<String>, eval: Option<String>) {
+    let _ = EXEC_ARGV.set((args, eval));
 }
 
 fn exec_path() -> String {
@@ -351,6 +361,23 @@ pub fn install(registry: &mut Registry) {
                 }
             })
         })
+        .and_then(|module| {
+            module.function("execArgv", |cx: &mut Cx| -> Result<JsValue, Throw> {
+                strings(cx, EXEC_ARGV.get().map_or(&[], |(args, _)| args))
+            })
+        })
+        .and_then(|module| {
+            module.function("evalSource", |_: &mut Cx| -> Option<String> {
+                EXEC_ARGV.get().and_then(|(_, eval)| eval.clone())
+            })
+        })
+        .and_then(|module| {
+            module.function("loopMetrics", |cx: &mut Cx| -> Result<JsValue, Throw> {
+                let metrics = vela_host::loop_metrics();
+                let counts = [metrics.loops, metrics.events, metrics.waiting].map(|count| cx.number(count as f64));
+                Ok(cx.array_of(&counts)?.value())
+            })
+        })
         .and_then(|module| module.function("execPath", |_: &mut Cx| -> String { exec_path() }))
         .and_then(|module| module.function("velaVersion", |_: &mut Cx| -> String { env!("CARGO_PKG_VERSION").to_string() }))
         .and_then(|module| module.function("pid", |_: &mut Cx| -> f64 { f64::from(std::process::id()) }))
@@ -495,6 +522,7 @@ fn fill_context(cx: &mut Cx, ctx: Object, error: &std::io::Error, syscall: &str)
 
 /// EINVAL, the same on Linux and macOS: for an error with no errno.
 const EINVAL: i32 = 22;
+const EPIPE: i32 = 32;
 
 /// A binding's result, as Node's: the value, or `undefined` with `ctx` filled in.
 fn checked<T>(cx: &mut Cx, ctx: Object, result: std::io::Result<T>, syscall: &str) -> Result<Option<T>, Throw> {

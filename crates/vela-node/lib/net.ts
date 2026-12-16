@@ -5,6 +5,7 @@ import EventEmitter from 'node:events';
 import { Duplex } from 'node:stream';
 import { clearTimeout, setTimeout } from 'node:timers';
 import type { AbortSignal } from 'node:internal/abort_controller';
+import { told } from 'node:internal/channel';
 import { AbortError, codes, uvErrmapGet } from 'node:internal/errors';
 import { addAbortListener } from 'node:internal/events/abort_listener';
 import { BlockList } from 'node:internal/blocklist';
@@ -977,7 +978,7 @@ class Server extends EventEmitter {
       process.nextTick(() => {
         if (this.listening) {
           this.emit('listening');
-          if (process.env.__VELA_CLUSTER_WORKER_ID && typeof (process as Record<string, unknown>).send === 'function') {
+          if (told.__VELA_CLUSTER_WORKER_ID && typeof (process as Record<string, unknown>).send === 'function') {
             (process as unknown as { send: (msg: unknown) => void }).send({
               __vela_cluster_internal: 'listening',
               address: { address, family, port: boundPort, addressType: family === 'IPv6' ? 6 : 4 },

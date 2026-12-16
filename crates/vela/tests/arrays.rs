@@ -353,3 +353,31 @@ function JSON_s(a) { return a.map(String).join(); }"#,
         "3 | false |  | 0,2 | 1,,3 | -1 | true | 3 | false | 0 | -- | 5 | 4 | false | 3 | false |  | 1,,3 | 0,1 | 4 | 2 | 3 | false | 2,,6 | 2 | 3 | false | true | 3 | true | 1,,3 | 0,2 | 5 | false | 1,2,3,, | true | false | 3,,1 | false | 6 | false | false | 3 | 4 | 0 |  | -1 | 3 | true | true | false | ,3 | false | 3 | false | 3 | 0,2 | 1,undefined,3 | true | 3 | true | TypeError | 1, | ,a | 1 | 3",
     );
 }
+
+#[test]
+fn shift_unshift_and_splice_move_the_rest() {
+    agree(
+        "function run() {
+            const a = [1, 2, 3, 4, 5];
+            const out = [a.shift(), a.unshift(8, 9), a.join()];
+            out.push(a.splice(1, 2, 'x', 'y', 'z').join(), a.join(), a.splice(-2).join(), a.join());
+            a.unshift(); a.splice(1, 0); out.push(a.join(), a.length, 1 in a);
+            const long = []; for (let i = 0; i < 5000; i++) long.push({ i });
+            let sum = 0; while (long.length) sum += long.shift().i;
+            out.push(sum, [].shift());
+            return out.join('|');
+        }",
+        "1|6|8,9,2,3,4,5|9,2|8,x,y,z,3,4,5|4,5|8,x,y,z,3|8,x,y,z,3|5|true|12497500|",
+    );
+    // Holes, array-likes, subclasses and frozen arrays take the long way.
+    agree(
+        "function run() {
+            const holes = [1, , 3]; holes.shift();
+            const like = { length: 2, 0: 'a', 1: 'b' };
+            class Sub extends Array {} const sub = new Sub(1, 2, 3); sub.shift(); sub.unshift(7);
+            let frozen = ''; try { Object.freeze([1, 2]).shift(); } catch (e) { frozen = e.name; }
+            return [0 in holes, holes.length, Array.prototype.unshift.call([], 1), sub.join(), sub instanceof Sub, frozen].join('|');
+        }",
+        "false|2|1|7,2,3|true|TypeError",
+    );
+}

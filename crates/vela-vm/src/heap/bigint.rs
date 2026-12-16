@@ -3,7 +3,7 @@
 //! `includes` need nothing special. Entries no value reaches are freed by the collector.
 
 use super::Heap;
-use crate::RunError;
+use crate::{Fault, RunError};
 use crate::value::{Big, Pool, S, SMALL_MAX, SMALL_MIN, V, Val, is_whitespace, to_int32, units};
 use num_bigint::BigInt;
 use num_traits::{FromPrimitive, One, Signed, ToPrimitive, Zero};
@@ -15,14 +15,6 @@ use vela_ir::NumericOp;
 /// V8's limit: a BigInt of more bits is a `RangeError`.
 const MAX_BITS: u64 = 1 << 30;
 
-pub(crate) const MIX: &str = "Cannot mix BigInt and other types, use explicit conversions";
-pub(crate) const TO_NUMBER: &str = "Cannot convert a BigInt value to a number";
-pub(crate) const DIVISION_BY_ZERO: &str = "Division by zero";
-pub(crate) const NEGATIVE_EXPONENT: &str = "Exponent must be positive";
-pub(crate) const TOO_BIG: &str = "Maximum BigInt size exceeded";
-pub(crate) const UNSIGNED_SHIFT: &str = "BigInts have no unsigned right shift, use >> instead";
-/// The plain message of `Cannot convert 1 to a BigInt` (see `RunError::Detailed`).
-pub(crate) const TO_BIGINT: &str = "Cannot convert to a BigInt";
 
 /// The interned BigInts, by index.
 #[derive(Default)]
@@ -227,7 +219,7 @@ impl Heap {
             V::BigInt(Big::Small(n)) => Numeric::Small(n),
             V::BigInt(Big::Heap(index)) => match self.bigint_ref(index) {
                 Some(n) => Numeric::Big(n),
-                None => return Err(RunError::InvalidOperation("a freed BigInt")),
+                None => return Err(RunError::Fault(Fault::FreedBigInt)),
             },
             _ => Numeric::Num(crate::value::to_number(pool, self, value)?),
         })
@@ -254,7 +246,7 @@ impl Heap {
                 match (x, self.numeric(pool, b)?) {
                     (Numeric::Num(x), Numeric::Num(y)) => Outcome::Num(op.number(x, y)),
                     (Numeric::Num(_), _) | (_, Numeric::Num(_)) => {
-                        return Err(RunError::InvalidOperation(MIX));
+                        return Err(RunError::Fault(Fault::BigIntMix));
                     }
                     (x, y) => binary(op, &x, &y)?,
                 }
@@ -294,7 +286,7 @@ impl Heap {
             .to_units(pool, value)
             .map_or_else(|_| "Symbol()".into(), |u| String::from_utf16_lossy(&u));
         RunError::Detailed {
-            error: TO_BIGINT,
+            fault: Fault::ToBigInt,
             message: format!("Cannot convert {shown} to a BigInt"),
         }
     }
@@ -321,14 +313,14 @@ impl Heap {
         signed: bool,
     ) -> Result<Val, RunError> {
         let Some(n) = self.big(value) else {
-            return Err(RunError::InvalidOperation(TO_BIGINT));
+            return Err(RunError::Fault(Fault::ToBigInt));
         };
         // Wider than any BigInt: `n` fits as it is, but a negative one has no unsigned
         // value that could be made.
         if bits > MAX_BITS {
             return match signed || n.sign() != num_bigint::Sign::Minus {
                 true => Ok(value),
-                false => Err(RunError::InvalidOperation(TOO_BIG)),
+                false => Err(RunError::Fault(Fault::BigIntTooBig)),
             };
         }
         let wrapped = wrap(&n, bits, signed);
@@ -425,7 +417,7 @@ enum Cmp<'a> {
 fn unary(op: Arith, x: &Numeric<'_>) -> Result<Outcome, RunError> {
     Ok(match (op, x) {
         (_, Numeric::Num(n)) => Outcome::Num(op.number(*n, 0.0)),
-        (Arith::ToNumber, _) => return Err(RunError::InvalidOperation(TO_NUMBER)),
+        (Arith::ToNumber, _) => return Err(RunError::Fault(Fault::BigIntToNumber)),
         (Arith::ToNumeric, Numeric::Small(n)) => Outcome::Small(*n),
         (Arith::ToNumeric, Numeric::Big(n)) => Outcome::Big((*n).clone()),
         // Small values are 47 bits: these cannot overflow an `i64`.
@@ -464,7 +456,7 @@ fn binary(op: Arith, x: &Numeric<'_>, y: &Numeric<'_>) -> Result<Outcome, RunErr
     }
     let (a, b) = (x.big(), y.big());
     let (a, b) = (a.as_ref(), b.as_ref());
-    let too_big = || RunError::InvalidOperation(TOO_BIG);
+    let too_big = || RunError::Fault(Fault::BigIntTooBig);
     Ok(Outcome::Big(match op {
         Arith::Add => a + b,
         Arith::Sub => a - b,
@@ -475,13 +467,13 @@ fn binary(op: Arith, x: &Numeric<'_>, y: &Numeric<'_>) -> Result<Outcome, RunErr
             a * b
         }
         Arith::Div | Arith::Rem if b.is_zero() => {
-            return Err(RunError::InvalidOperation(DIVISION_BY_ZERO));
+            return Err(RunError::Fault(Fault::DivisionByZero));
         }
         Arith::Div => a / b,
         Arith::Rem => a % b,
         Arith::Pow => {
             if b.is_negative() {
-                return Err(RunError::InvalidOperation(NEGATIVE_EXPONENT));
+                return Err(RunError::Fault(Fault::NegativeExponent));
             }
             if a.is_zero() || a.is_one() {
                 return Ok(Outcome::Big(if b.is_zero() {
@@ -523,7 +515,7 @@ fn binary(op: Arith, x: &Numeric<'_>, y: &Numeric<'_>) -> Result<Outcome, RunErr
                 }
             }
         }
-        Arith::UShr => return Err(RunError::InvalidOperation(UNSIGNED_SHIFT)),
+        Arith::UShr => return Err(RunError::Fault(Fault::BigIntUnsignedShift)),
         _ => unreachable!("a unary operator in binary"),
     }))
 }

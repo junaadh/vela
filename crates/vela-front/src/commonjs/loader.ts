@@ -1,0 +1,515 @@
+// Node's CommonJS loader (lib/internal/modules/cjs/loader.js), the one `Module` of a
+// program: the compiler links every CommonJS module to it (`load`), and `node:module` and
+// the modules `require` finds only at runtime use the same class, cache and errors.
+// Without a [Host] (a program embedded without Node's library) only what the compiler
+// linked can be required.
+
+type Dispatch = (request: string, parent: Module) => unknown;
+type Resolve = (request: string, parent: Module) => string;
+export type Wrapper = (exports: unknown, require: Require, module: Module, filename: string, dirname: string) => unknown;
+type Extension = (module: Module, filename: string) => void;
+
+export interface Require {
+  (id: string): unknown;
+  resolve: ((request: string, options?: { paths?: string[] }) => string) & { paths: (request: string) => string[] | null };
+  main: Module | undefined;
+  extensions: Record<string, Extension>;
+  cache: Record<string, Module>;
+}
+
+/** What loading a file while the program runs needs. */
+export interface Host {
+  /** A built-in module, or undefined when `id` is not one. */
+  builtin(id: string): unknown;
+  /** The file `request` names for a module in `directory`, or undefined. */
+  resolve(request: string, directory: string): string | undefined;
+  cwd(): string;
+  read(filename: string): string;
+  /** The function Node wraps a module in, or undefined when `source` is an ES module. */
+  compile(source: string, filename: string): Wrapper | undefined;
+  /** Runs an ES module: what `require` of it gives. */
+  evaluate(filename: string): unknown;
+  addon(module: Module, filename: string): void;
+  /** `util.inspect`. */
+  inspect(value: unknown): string;
+}
+
+interface CodedError extends Error {
+  code?: string;
+  requireStack?: string[];
+}
+
+let host: Host | undefined;
+export function setHost(given: Host): void {
+  host = given;
+}
+
+const hasOwnProperty = Object.prototype.hasOwnProperty;
+export const cache: Record<string, Module> = Object.create(null);
+let mainModule: Module | undefined;
+const parents = new WeakMap<Module, Module | null | undefined>();
+/** How a module the compiler linked finds what its code asks for. */
+const dispatchers = new WeakMap<Module, Dispatch>();
+
+function directoryOf(filename: string): string {
+  const slash = filename.lastIndexOf("/");
+  return slash < 0 ? "." : slash === 0 ? "/" : filename.slice(0, slash);
+}
+
+function hosted(): Host {
+  if (host === undefined) throw new Error("require.extensions is not supported");
+  return host;
+}
+
+const extensions: Record<string, Extension> = Object.create(null);
+extensions[".js"] = (module, filename) => {
+  module._compile(hosted().read(filename), filename);
+};
+extensions[".json"] = (module, filename) => {
+  const text = hosted().read(filename);
+  try {
+    module.exports = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+  } catch (error) {
+    if (error instanceof Error) error.message = filename + ": " + error.message;
+    throw error;
+  }
+};
+extensions[".node"] = (module, filename) => {
+  hosted().addon(module, filename);
+};
+
+/** Node's `findLongestRegisteredExtension`. */
+function extensionOf(filename: string): string {
+  const name = filename.slice(filename.lastIndexOf("/") + 1);
+  for (let at = name.indexOf(".", 1); at !== -1; at = name.indexOf(".", at + 1)) {
+    const extension = name.slice(at);
+    if (extension !== "." && extensions[extension]) return extension;
+  }
+  return ".js";
+}
+
+export class Module {
+  id: string;
+  path: string;
+  exports: unknown;
+  filename: string | null;
+  loaded: boolean;
+  children: Module[];
+  declare paths: string[];
+
+  static _cache = cache;
+  static _extensions = extensions;
+  static _nodeModulePaths = nodeModulePaths;
+  static wrapper = ["(function (exports, require, module, __filename, __dirname) { ", "\n});"];
+  static wrap(script: string): string {
+    return Module.wrapper[0] + script + Module.wrapper[1];
+  }
+
+  static _resolveFilename(request: string, parent?: Module | null, _isMain?: boolean, options?: { paths?: string[] }): string {
+    const found = resolveRequest(request, parent, options);
+    if (found === undefined) throw notFoundError(request, parent);
+    return found;
+  }
+
+  static _load(request: string, parent?: Module | null, isMain = false): unknown {
+    // A program that replaced `_resolveFilename` decides for every module.
+    const dispatch = parent && Module._resolveFilename === resolveFilename ? dispatchers.get(parent) : undefined;
+    return dispatch === undefined ? loadFile(request, parent, isMain) : dispatch(request, parent as Module);
+  }
+
+  constructor(id = "", parent?: Module | null) {
+    this.id = id;
+    this.path = directoryOf(id);
+    this.exports = {};
+    parents.set(this, parent);
+    updateChildren(parent, this, false);
+    this.filename = null;
+    this.loaded = false;
+    this.children = [];
+  }
+
+  get parent(): Module | null | undefined {
+    return parents.get(this);
+  }
+
+  set parent(value: Module | null | undefined) {
+    parents.set(this, value);
+  }
+
+  require(id: string): unknown {
+    validateString(id, "id");
+    if (id === "") {
+      const error: CodedError = new TypeError("The argument 'id' must be a non-empty string. Received ''");
+      error.code = "ERR_INVALID_ARG_VALUE";
+      throw error;
+    }
+    return Module._load(id, this, false);
+  }
+
+  load(filename: string): void {
+    this.filename = filename;
+    this.paths = nodeModulePaths(directoryOf(filename));
+    if (filename.endsWith(".mjs") && !extensions[".mjs"]) {
+      this.exports = hosted().evaluate(filename);
+    } else {
+      extensions[extensionOf(filename)](this, filename);
+    }
+    this.loaded = true;
+  }
+
+  _compile(content: string, filename: string): unknown {
+    const directory = directoryOf(filename);
+    if (this.filename === null) this.filename = filename;
+    if (this.paths === undefined) this.paths = nodeModulePaths(directory);
+    const wrapper = hosted().compile(content, filename);
+    if (wrapper === undefined) {
+      this.exports = hosted().evaluate(filename);
+      return undefined;
+    }
+    return wrapper.call(this.exports, this.exports, makeRequire(this), this, filename, directory);
+  }
+}
+const resolveFilename = Module._resolveFilename;
+
+function updateChildren(parent: Module | null | undefined, child: Module, scan: boolean): void {
+  const children = parent?.children;
+  if (children && !(scan && children.includes(child))) {
+    children.push(child);
+  }
+}
+
+function resolveRequest(request: string, parent?: Module | null, options?: { paths?: string[] }): string | undefined {
+  if (host === undefined) return undefined;
+  if (host.builtin(request) !== undefined) return request;
+  if (options?.paths === undefined) return host.resolve(request, parent?.path || host.cwd());
+  for (const path of options.paths) {
+    const found = host.resolve(request, path);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
+/** `require` of what the compiler did not link: a built-in or a file, loaded once. */
+function loadFile(request: string, parent: Module | null | undefined, isMain: boolean): unknown {
+  const builtin = host?.builtin(request);
+  if (builtin !== undefined) return builtin;
+  const filename = Module._resolveFilename(request, parent, isMain);
+  // Resolved by the program's own `_resolveFilename`, it may be a built-in after all.
+  return host?.builtin(filename) ?? loadOnce(filename, parent, isMain, (module) => module.load(filename));
+}
+
+/** The exports of the module `filename`, which `run` loads unless the cache has it. One
+ * that throws while loading is forgotten: the next `require` tries again. */
+function loadOnce(filename: string, parent: Module | null | undefined, isMain: boolean, run: (module: Module) => void): unknown {
+  const cached = cache[filename];
+  if (cached !== undefined) {
+    updateChildren(parent, cached, true);
+    return cached.exports;
+  }
+  const module = new Module(filename, parent);
+  if (isMain) {
+    mainModule = module;
+    module.id = ".";
+  }
+  cache[filename] = module;
+  let threw = true;
+  try {
+    run(module);
+    threw = false;
+  } finally {
+    if (threw) {
+      delete cache[filename];
+      const children = parent?.children;
+      const index = children ? children.indexOf(module) : -1;
+      if (index !== -1) children?.splice(index, 1);
+    }
+  }
+  return module.exports;
+}
+
+function quoted(text: string): string {
+  let out = '"';
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '"' || c === "\\") out += "\\" + c;
+    else if (c === "\n") out += "\\n";
+    else if (c === "\r") out += "\\r";
+    else if (c === "\t") out += "\\t";
+    else out += c;
+  }
+  return out + '"';
+}
+
+function received(value: unknown): string {
+  if (value === null) return "null";
+  if (value === undefined) return "undefined";
+  switch (typeof value) {
+    case "bigint":
+      return "type bigint (" + value + "n)";
+    case "number":
+      if (value === 0) return 1 / value === -Infinity ? "type number (-0)" : "type number (0)";
+      return "type number (" + value + ")";
+    case "boolean":
+      return "type boolean (" + value + ")";
+    case "symbol":
+      return "type symbol (" + String(value) + ")";
+    case "function":
+      return "function " + value.name;
+    case "object":
+      if (value.constructor && "name" in value.constructor) return "an instance of " + value.constructor.name;
+      return Object.keys(value).length === 0 ? "[Object: null prototype] {}" : "[Object: null prototype]";
+    default: {
+      const given = String(value);
+      const text = given.length > 28 ? given.slice(0, 25) + "..." : given;
+      return text.indexOf("'") === -1 ? "type string ('" + text + "')" : "type string (" + quoted(text) + ")";
+    }
+  }
+}
+
+function validateString(value: unknown, name: string): asserts value is string {
+  if (typeof value !== "string") {
+    const error: CodedError = new TypeError('The "' + name + '" argument must be of type string. Received ' + received(value));
+    error.code = "ERR_INVALID_ARG_TYPE";
+    throw error;
+  }
+}
+
+/** `resolveLinked`: for a module the compiler linked, how its requests resolve. */
+function makeRequire(module: Module, resolveLinked?: Resolve): Require {
+  const resolve = function resolve(request: string, options?: { paths?: string[] }): string {
+    validateString(request, "request");
+    if (resolveLinked !== undefined && options?.paths === undefined && Module._resolveFilename === resolveFilename) {
+      return resolveLinked(request, module);
+    }
+    return Module._resolveFilename(request, module, false, options);
+  };
+  const paths = function paths(request: string): string[] | null {
+    validateString(request, "request");
+    if (host !== undefined && host.builtin(request) !== undefined) return null;
+    if (request === "." || request === ".." || request.startsWith("./") || request.startsWith("../")) {
+      return [module.path];
+    }
+    return module.paths.slice();
+  };
+  const require = function require(path: string): unknown {
+    return module.require(path);
+  };
+  return Object.assign(require, {
+    resolve: Object.assign(resolve, { paths }),
+    main: mainModule,
+    extensions,
+    cache,
+  });
+}
+
+// Node's `Module._nodeModulePaths` on POSIX: each directory from `from` up, with
+// `node_modules` appended, skipping directories that are themselves `node_modules`.
+function nodeModulePaths(from: string): string[] {
+  if (from === "/") return ["/node_modules"];
+  const paths: string[] = [];
+  const parts = from.split("/");
+  for (let i = parts.length; i > 1; i--) {
+    if (parts[i - 1] === "node_modules") continue;
+    paths.push(parts.slice(0, i).join("/") + "/node_modules");
+  }
+  paths.push("/node_modules");
+  return paths;
+}
+
+const createRequireError = "must be a file URL object, file URL string, or absolute path string";
+
+interface FileURL {
+  href: string;
+  protocol: string;
+}
+
+function invalidFilename(filename: unknown): never {
+  const error: CodedError = new TypeError("The argument 'filename' " + createRequireError + ". Received " + inspectArgument(filename));
+  error.code = "ERR_INVALID_ARG_VALUE";
+  Object.defineProperty(error, "toString", {
+    value: function (this: Error) {
+      return this.name + " [ERR_INVALID_ARG_VALUE]: " + this.message;
+    },
+    writable: true,
+    configurable: true,
+  });
+  throw error;
+}
+
+// How Node's ERR_INVALID_ARG_VALUE shows the value (`util.inspect`), for what
+// `createRequire` is given.
+function inspectArgument(value: unknown): string {
+  if (host !== undefined) {
+    const inspected = host.inspect(value);
+    return inspected.length > 128 ? inspected.slice(0, 128) + "..." : inspected;
+  }
+  if (typeof value === "string") return value.indexOf("'") === -1 ? "'" + value + "'" : quoted(value);
+  if (typeof value === "bigint") return value + "n";
+  if (typeof value === "symbol") return String(value);
+  if (typeof value === "function") return "[Function: " + value.name + "]";
+  if (value === null || typeof value !== "object") return String(value);
+  return Object.prototype.toString.call(value);
+}
+
+// Node's `fileURLToPath` on POSIX, for a `file:` URL (a string or a URL object).
+function fileURLToPath(url: string | FileURL): string {
+  const href = typeof url === "string" ? url : url.href;
+  if (!href.startsWith("file:")) {
+    const error: CodedError = new TypeError("The URL must be of scheme file");
+    error.code = "ERR_INVALID_URL_SCHEME";
+    throw error;
+  }
+  let rest = href.slice(5);
+  if (rest.startsWith("//")) {
+    rest = rest.slice(2);
+    const slash = rest.indexOf("/");
+    const host = slash === -1 ? rest : rest.slice(0, slash);
+    if (host !== "" && host !== "localhost") {
+      const error: CodedError = new TypeError('File URL host must be "localhost" or empty on darwin');
+      error.code = "ERR_INVALID_FILE_URL_HOST";
+      throw error;
+    }
+    rest = slash === -1 ? "/" : rest.slice(slash);
+  }
+  const end = rest.search(/[?#]/);
+  const pathname = end === -1 ? rest : rest.slice(0, end);
+  if (/%2f/i.test(pathname)) {
+    const error: CodedError = new TypeError("File URL path must not include encoded / characters");
+    error.code = "ERR_INVALID_FILE_URL_PATH";
+    throw error;
+  }
+  return decodeURIComponent(pathname);
+}
+
+// Node's `Module.createRequire(filename)`: a `require` as a module at `filename` would
+// have. `dispatch` and `resolveLinked` are what the compiler saw it asked for, if it did.
+export function createRequire(filename: unknown, dispatch?: Dispatch, resolveLinked?: Resolve): Require {
+  let filepath: string;
+  if (typeof filename === "string" && filename.startsWith("/")) {
+    filepath = filename;
+  } else if (
+    typeof filename === "string" ||
+    (filename !== null && typeof filename === "object" && "href" in filename && typeof filename.href === "string" && "protocol" in filename && typeof filename.protocol === "string")
+  ) {
+    try {
+      filepath = fileURLToPath(filename as string | FileURL);
+    } catch {
+      invalidFilename(filename);
+    }
+  } else {
+    invalidFilename(filename);
+  }
+  const proxyPath = filepath.endsWith("/") ? filepath + "noop.js" : filepath;
+  const module = new Module(proxyPath);
+  module.filename = proxyPath;
+  module.paths = nodeModulePaths(module.path);
+  if (dispatch !== undefined) dispatchers.set(module, dispatch);
+  return makeRequire(module, resolveLinked);
+}
+
+// Loads (once) the CommonJS module `filename` the compiler linked: `run(module, require)`
+// runs its code.
+export function load(
+  filename: string,
+  _dirname: string,
+  paths: string[],
+  parent: Module | null | undefined,
+  isMain: boolean,
+  dispatch: Dispatch,
+  resolveLinked: Resolve,
+  run: (module: Module, require: Require) => void,
+): unknown {
+  return loadOnce(filename, parent, isMain, (module) => {
+    module.filename = filename;
+    module.paths = paths;
+    dispatchers.set(module, dispatch);
+    run(module, makeRequire(module, resolveLinked));
+    module.loaded = true;
+  });
+}
+
+// `require` of an ES module: `evaluate()` runs it and gives what `require` returns.
+export function loadModule(
+  filename: string,
+  _dirname: string,
+  paths: string[],
+  parent: Module | null | undefined,
+  evaluate: () => unknown,
+): unknown {
+  return loadOnce(filename, parent, false, (module) => {
+    module.filename = filename;
+    module.paths = paths;
+    module.exports = evaluate();
+    module.loaded = true;
+  });
+}
+
+function requireStack(parent: Module | null | undefined): string[] {
+  const stack: string[] = [];
+  for (let cursor = parent; cursor; cursor = parents.get(cursor)) {
+    stack.push(cursor.filename || cursor.id);
+  }
+  return stack;
+}
+
+function withStack(message: string, stack: string[]): string {
+  return stack.length > 0 ? message + "\nRequire stack:\n- " + stack.join("\n- ") : message;
+}
+
+function notFoundError(request: string, parent: Module | null | undefined): CodedError {
+  const stack = requireStack(parent);
+  const error: CodedError = new Error(withStack("Cannot find module '" + request + "'", stack));
+  error.code = "MODULE_NOT_FOUND";
+  error.requireStack = stack;
+  return error;
+}
+
+// A request the compiler did not link: found now, or the error for a missing module.
+export function notFound(request: string, parent: Module, resolveOnly?: boolean): unknown {
+  return resolveOnly ? Module._resolveFilename(request, parent) : loadFile(request, parent, false);
+}
+
+// A resolution error, as Node's internal errors are made: `code` an own property,
+// `toString` giving "Error [CODE]: message".
+export function failed(code: string, message: string, typeError: boolean): never {
+  const error: CodedError = typeError ? new TypeError(message) : new Error(message);
+  if (code !== "MODULE_NOT_FOUND") {
+    Object.defineProperty(error, "toString", {
+      value: function (this: Error) {
+        return this.name + " [" + code + "]: " + this.message;
+      },
+      writable: true,
+      configurable: true,
+    });
+  }
+  error.code = code;
+  throw error;
+}
+
+// `require` of an ES module that awaits at its top level (or imports one that does).
+export function requireAsyncModule(filename: string, parent: Module): never {
+  const message =
+    "require() cannot be used on an ESM graph with top-level await. Use import() instead. To see where the top-level await comes from, use --experimental-print-required-tla.\nRequired module: " +
+    filename;
+  failed("ERR_REQUIRE_ASYNC_MODULE", withStack(message, requireStack(parent)), false);
+}
+
+// Before Node 22.12, `require` of an ES module throws.
+export function requireModuleError(filename: string, parent: Module): never {
+  const error: CodedError = new Error(
+    "require() of ES Module " + filename + " from " + parent.filename + " not supported.\nInstead change the require of " + filename + " to a dynamic import() which is available in all CommonJS modules.",
+  );
+  error.code = "ERR_REQUIRE_ESM";
+  throw error;
+}
+
+// An export an ES module imports from a CommonJS one: an own property of its
+// `module.exports` when it loaded; a getter that throws gives `undefined`.
+export function value(exports: Record<string, unknown>, name: string): unknown {
+  if (!hasOwnProperty.call(exports, name)) return undefined;
+  try {
+    return exports[name];
+  } catch {
+    return undefined;
+  }
+}

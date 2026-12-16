@@ -23,25 +23,39 @@ fn main() {
     let mut files = Vec::new();
     walk(&lib, &mut files);
     let mut table = String::from("&[\n");
+    // The CommonJS loader is the compiler's: every module it links shares it.
+    let loader = Path::new(env!("CARGO_MANIFEST_DIR")).join("../vela-front/src/commonjs/loader.ts");
+    println!("cargo:rerun-if-changed={}", loader.display());
+    let named = |path: &Path| {
+        if *path == loader {
+            return String::from("internal/modules/cjs/loader");
+        }
+        path.strip_prefix(&lib).unwrap().with_extension("").to_string_lossy().replace('\\', "/")
+    };
+    files.push(loader.clone());
+    files.sort_by_key(|path| named(path));
     // Literal require calls let the precompiled library bind each public module lazily.
-    let mut lookup = String::from("defineValue('getBuiltinModule', function getBuiltinModule(id: string) { let mod; switch (id) {");
+    // A table by id, so finding one is one property read.
+    let mut lookup = String::from("const builtinLoaders: Record<string, (() => Record<string, unknown>) | undefined> = { __proto__: null,");
     for path in &files {
-        let name = path.strip_prefix(&lib).unwrap().with_extension("");
-        let name = name.to_string_lossy().replace('\\', "/");
+        let name = named(path);
         // Public modules and every internal module. Node exposes `internal/*` with
         // `--expose-internals`; the suite asks for that flag and then requires the
-        // module by the `internal/` id. Bootstrap itself is not a case: this switch
+        // module by the `internal/` id. Bootstrap itself is not in it: this table
         // is concatenated into that file, and a require of it would recurse.
         if !name.starts_with("internal/bootstrap/")
         {
-            writeln!(lookup, "case '{name}': case 'node:{name}': mod = require('node:{name}'); break;").unwrap();
+            writeln!(lookup, "'{name}': () => require('node:{name}'),").unwrap();
         }
     }
-    lookup.push_str("} return mod?.['module.exports'] ?? mod; });");
+    lookup.push_str(
+        "}; defineValue('getBuiltinModule', function getBuiltinModule(id: string): unknown { \
+         const mod = builtinLoaders[typeof id === 'string' && id.startsWith('node:') ? id.slice(5) : id]?.(); \
+         return mod?.['module.exports'] ?? mod; });",
+    );
     for path in files {
         println!("cargo:rerun-if-changed={}", path.display());
-        let name = path.strip_prefix(&lib).unwrap().with_extension("");
-        let name = name.to_string_lossy().replace('\\', "/");
+        let name = named(&path);
         if name == "internal/bootstrap/node" {
             writeln!(table, r#"    ("node:{name}", concat!(include_str!({:?}), "\n", {lookup:?})),"#, path.display().to_string()).unwrap();
             continue;

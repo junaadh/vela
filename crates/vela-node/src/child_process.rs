@@ -1,16 +1,15 @@
 //! Host functions for `node:child_process` (`vela:node/child_process`), backed by
 //! `std::process::Command` and `rustix::process::kill_process`.
 
-use crate::{EINVAL, uv_error};
-use std::collections::HashMap;
+use crate::{EINVAL, EPIPE, uv_error};
+use crate::handles::Handles;
+use std::cell::RefCell;
 use std::io::{Read, Write};
 use std::os::unix::process::ExitStatusExt;
-use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
-use vela_host::{Registry, Resolver, Typed};
-use vela_vm::{Cx, Throw, TypedArray};
+use vela_host::{Declarations, IntoJs, Registry, Resolver, Typed};
+use vela_vm::{Cx, JsValue, Throw, TypedArray};
 
 struct ChildHandle {
     pid: u32,
@@ -20,6 +19,7 @@ struct ChildHandle {
     stderr: Option<ChildStderr>,
     child: Option<Child>,
     exited: bool,
+    /// Tasks on the pool that have one of its pipes, or wait for it.
     active_ops: u32,
 }
 
@@ -29,11 +29,93 @@ impl ChildHandle {
     }
 }
 
-static NEXT_ID: AtomicU32 = AtomicU32::new(1);
-static CHILDREN: OnceLock<Mutex<HashMap<u32, ChildHandle>>> = OnceLock::new();
+thread_local! {
+    static CHILDREN: RefCell<Handles<ChildHandle>> = const { RefCell::new(Handles::new()) };
+}
 
-fn children() -> &'static Mutex<HashMap<u32, ChildHandle>> {
-    CHILDREN.get_or_init(|| Mutex::new(HashMap::new()))
+/// What `f` does with child `id`, which is let go of when that leaves nothing to do.
+fn with_child<R>(id: u32, f: impl FnOnce(&mut ChildHandle) -> R) -> Option<R> {
+    CHILDREN.with_borrow_mut(|children| {
+        let child = children.get(id)?;
+        let result = f(child);
+        if child.is_done() {
+            children.remove(id);
+        }
+        Some(result)
+    })
+}
+
+/// What a pool thread made of a part of child `id`: the result for JavaScript, and what
+/// it does to the child, on the program's thread, when that gets it.
+struct Returned<R> {
+    id: u32,
+    result: R,
+    back: Box<dyn FnOnce(&mut ChildHandle) + Send>,
+}
+
+impl<R: IntoJs> IntoJs for Returned<R> {
+    fn into_js(self, cx: &mut Cx<'_>) -> Result<JsValue, Throw> {
+        with_child(self.id, |child| {
+            child.active_ops -= 1;
+            (self.back)(child);
+        });
+        self.result.into_js(cx)
+    }
+
+    fn ts_type(declarations: &mut Declarations) -> String {
+        R::ts_type(declarations)
+    }
+}
+
+/// Has the pool run `work` on what `part` of child `id` holds, then puts back what is
+/// left of it. The result is `missing` when the part is gone.
+fn on_pool<P: Send + 'static, R: IntoJs + Send + 'static>(
+    id: f64,
+    resolver: Resolver<Returned<R>>,
+    part: fn(&mut ChildHandle) -> &mut Option<P>,
+    missing: R,
+    work: impl FnOnce(P) -> (R, Box<dyn FnOnce(&mut ChildHandle) + Send>) + Send + 'static,
+) {
+    let id = id as u32;
+    // Counted first: what is taken may be the last the child has.
+    let taken = with_child(id, |child| {
+        child.active_ops += 1;
+        part(child).take()
+    });
+    let Some(taken) = taken.flatten() else {
+        return resolver.resolve(Returned { id, result: missing, back: Box::new(|_| {}) });
+    };
+    resolver.spawn_blocking(move || {
+        let (result, back) = work(taken);
+        Ok::<_, String>(Returned { id, result, back })
+    });
+}
+
+/// The next bytes of an output pipe, `[errno, bytes]`: none at its end.
+fn read_pipe<P: Read + Send + 'static>(
+    id: f64,
+    resolver: Resolver<Returned<(f64, Typed<u8>)>>,
+    part: fn(&mut ChildHandle) -> &mut Option<P>,
+) {
+    on_pool(id, resolver, part, (0.0, Typed(Vec::new())), move |mut pipe| {
+        let mut bytes = vec![0u8; 64 * 1024];
+        let read = pipe.read(&mut bytes);
+        bytes.truncate(*read.as_ref().unwrap_or(&0));
+        let left = (!bytes.is_empty()).then_some(pipe);
+        (
+            (read.err().map_or(0.0, |err| errno_of(&err)), Typed(bytes)),
+            Box::new(move |child| *part(child) = left),
+        )
+    });
+}
+
+fn errno_of(err: &std::io::Error) -> f64 {
+    f64::from(uv_error(err.raw_os_error().unwrap_or(EINVAL)).0)
+}
+
+/// How a child ended: `[code, signal]`, -1 and 0 for what it is not.
+fn ended(status: Option<ExitStatus>) -> (f64, f64) {
+    status.map_or((-1.0, 0.0), |status| (status.code().map_or(-1.0, f64::from), status.signal().map_or(0.0, f64::from)))
 }
 
 fn to_stdio(mode: &str) -> Stdio {
@@ -111,8 +193,7 @@ fn run_spawn_sync(
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(err) => {
-            let errno = uv_error(err.raw_os_error().unwrap_or(EINVAL)).0;
-            return (0.0, -1.0, 0.0, Typed(Vec::new()), Typed(Vec::new()), f64::from(errno));
+            return (0.0, -1.0, 0.0, Typed(Vec::new()), Typed(Vec::new()), errno_of(&err));
         }
     };
     let pid = child.id();
@@ -174,14 +255,7 @@ fn run_spawn_sync(
     let stdout = stdout_thread.and_then(|t| t.join().ok()).unwrap_or_default();
     let stderr = stderr_thread.and_then(|t| t.join().ok()).unwrap_or_default();
 
-    let (code, sig) = match status {
-        Some(st) => {
-            let code = st.code().map_or(-1.0, f64::from);
-            let sig = st.signal().map_or(0.0, f64::from);
-            (code, sig)
-        }
-        None => (-1.0, 0.0),
-    };
+    let (code, sig) = ended(status);
 
     let errno = if timed_out {
         // ETIMEDOUT
@@ -228,7 +302,6 @@ pub(crate) fn install(registry: &mut Registry) {
                     match cmd.spawn() {
                         Ok(mut child) => {
                             let pid = child.id();
-                            let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
                             let handle = ChildHandle {
                                 pid,
                                 stdin: child.stdin.take(),
@@ -239,198 +312,56 @@ pub(crate) fn install(registry: &mut Registry) {
                                 exited: false,
                                 active_ops: 0,
                             };
-                            if let Ok(mut map) = children().lock() {
-                                map.insert(id, handle);
-                            }
+                            let id = CHILDREN.with_borrow_mut(|children| children.insert(handle));
                             (f64::from(id), f64::from(pid), 0.0)
                         }
-                        Err(err) => {
-                            let errno = uv_error(err.raw_os_error().unwrap_or(EINVAL)).0;
-                            (0.0, 0.0, f64::from(errno))
-                        }
+                        Err(err) => (0.0, 0.0, errno_of(&err)),
                     }
                 },
             )
         })
         .and_then(|module| {
-            module.async_function(
-                "writeStdin",
-                |id: f64, data: Typed<u8>, resolver: Resolver<f64>| {
-                    let key = id as u32;
-                    let data = data.0;
-                    let stdin = children().lock().ok().and_then(|mut m| {
-                        let h = m.get_mut(&key)?;
-                        let s = h.stdin.take()?;
-                        h.active_ops += 1;
-                        Some(s)
-                    });
-                    resolver.spawn_blocking(move || {
-                        let Some(mut stdin) = stdin else {
-                            return Ok::<_, String>(0.0);
-                        };
-                        let res = stdin.write_all(&data);
-                        if let Ok(mut map) = children().lock()
-                            && let Some(h) = map.get_mut(&key)
-                        {
-                            if !h.stdin_closed && res.is_ok() {
-                                h.stdin = Some(stdin);
-                            }
-                            h.active_ops = h.active_ops.saturating_sub(1);
-                            if h.is_done() {
-                                map.remove(&key);
-                            }
-                        }
-                        match res {
-                            Ok(()) => Ok(0.0),
-                            Err(err) => {
-                                let errno = uv_error(err.raw_os_error().unwrap_or(EINVAL)).0;
-                                Ok(f64::from(errno))
-                            }
-                        }
-                    })
-                },
-            )
-        })
-        .and_then(|module| {
-            module.function("endStdin", |_: &mut Cx, id: f64| {
-                let key = id as u32;
-                if let Ok(mut map) = children().lock()
-                    && let Some(h) = map.get_mut(&key)
-                {
-                    h.stdin_closed = true;
-                    h.stdin = None;
-                    if h.is_done() {
-                        map.remove(&key);
-                    }
-                }
+            module.async_function("writeStdin", |id: f64, data: Typed<u8>, resolver: Resolver<Returned<f64>>| {
+                // Closed, or the child is gone: nothing was written.
+                let closed = f64::from(uv_error(EPIPE).0);
+                on_pool(id, resolver, |child| &mut child.stdin, closed, move |mut stdin: ChildStdin| {
+                    let written = stdin.write_all(&data.0);
+                    let left = written.is_ok().then_some(stdin);
+                    (
+                        written.err().map_or(0.0, |err| errno_of(&err)),
+                        Box::new(move |child| child.stdin = left.filter(|_| !child.stdin_closed)),
+                    )
+                });
             })
         })
         .and_then(|module| {
-            module.async_function(
-                "readStdout",
-                |id: f64, resolver: Resolver<(f64, Typed<u8>)>| {
-                    let key = id as u32;
-                    let stdout = children().lock().ok().and_then(|mut m| {
-                        let h = m.get_mut(&key)?;
-                        let s = h.stdout.take()?;
-                        h.active_ops += 1;
-                        Some(s)
-                    });
-                    resolver.spawn_blocking(move || {
-                        let Some(mut stdout) = stdout else {
-                            return Ok::<_, String>((0.0, Typed(Vec::new())));
-                        };
-                        let mut buf = vec![0u8; 64 * 1024];
-                        let out = match stdout.read(&mut buf) {
-                            Ok(0) => (None, (0.0, Typed(Vec::new()))),
-                            Ok(n) => {
-                                buf.truncate(n);
-                                (Some(stdout), (0.0, Typed(buf)))
-                            }
-                            Err(err) => {
-                                let errno = uv_error(err.raw_os_error().unwrap_or(EINVAL)).0;
-                                (None, (f64::from(errno), Typed(Vec::new())))
-                            }
-                        };
-                        if let Ok(mut map) = children().lock()
-                            && let Some(h) = map.get_mut(&key)
-                        {
-                            h.stdout = out.0;
-                            h.active_ops = h.active_ops.saturating_sub(1);
-                            if h.is_done() {
-                                map.remove(&key);
-                            }
-                        }
-                        Ok(out.1)
-                    })
-                },
-            )
+            module.function("endStdin", |_: &mut Cx, id: f64| {
+                with_child(id as u32, |child| {
+                    child.stdin_closed = true;
+                    child.stdin = None;
+                });
+            })
         })
         .and_then(|module| {
-            module.async_function(
-                "readStderr",
-                |id: f64, resolver: Resolver<(f64, Typed<u8>)>| {
-                    let key = id as u32;
-                    let stderr = children().lock().ok().and_then(|mut m| {
-                        let h = m.get_mut(&key)?;
-                        let s = h.stderr.take()?;
-                        h.active_ops += 1;
-                        Some(s)
-                    });
-                    resolver.spawn_blocking(move || {
-                        let Some(mut stderr) = stderr else {
-                            return Ok::<_, String>((0.0, Typed(Vec::new())));
-                        };
-                        let mut buf = vec![0u8; 64 * 1024];
-                        let out = match stderr.read(&mut buf) {
-                            Ok(0) => (None, (0.0, Typed(Vec::new()))),
-                            Ok(n) => {
-                                buf.truncate(n);
-                                (Some(stderr), (0.0, Typed(buf)))
-                            }
-                            Err(err) => {
-                                let errno = uv_error(err.raw_os_error().unwrap_or(EINVAL)).0;
-                                (None, (f64::from(errno), Typed(Vec::new())))
-                            }
-                        };
-                        if let Ok(mut map) = children().lock()
-                            && let Some(h) = map.get_mut(&key)
-                        {
-                            h.stderr = out.0;
-                            h.active_ops = h.active_ops.saturating_sub(1);
-                            if h.is_done() {
-                                map.remove(&key);
-                            }
-                        }
-                        Ok(out.1)
-                    })
-                },
-            )
+            module.async_function("readStdout", |id: f64, resolver: Resolver<Returned<(f64, Typed<u8>)>>| {
+                read_pipe(id, resolver, |child| &mut child.stdout);
+            })
         })
         .and_then(|module| {
-            module.async_function(
-                "waitChild",
-                |id: f64, resolver: Resolver<(f64, f64)>| {
-                    let key = id as u32;
-                    let child = children().lock().ok().and_then(|mut m| {
-                        let h = m.get_mut(&key)?;
-                        let c = h.child.take()?;
-                        h.active_ops += 1;
-                        Some(c)
-                    });
-                    resolver.spawn_blocking(move || {
-                        let Some(mut child) = child else {
-                            return Ok::<_, String>((-1.0, 0.0));
-                        };
-                        let result = match child.wait() {
-                            Ok(st) => {
-                                let code = st.code().map_or(-1.0, f64::from);
-                                let sig = st.signal().map_or(0.0, f64::from);
-                                (code, sig)
-                            }
-                            Err(_) => (-1.0, 0.0),
-                        };
-                        if let Ok(mut map) = children().lock()
-                            && let Some(h) = map.get_mut(&key)
-                        {
-                            h.exited = true;
-                            h.active_ops = h.active_ops.saturating_sub(1);
-                            if h.is_done() {
-                                map.remove(&key);
-                            }
-                        }
-                        Ok(result)
-                    })
-                },
-            )
+            module.async_function("readStderr", |id: f64, resolver: Resolver<Returned<(f64, Typed<u8>)>>| {
+                read_pipe(id, resolver, |child| &mut child.stderr);
+            })
+        })
+        .and_then(|module| {
+            module.async_function("waitChild", |id: f64, resolver: Resolver<Returned<(f64, f64)>>| {
+                on_pool(id, resolver, |child| &mut child.child, ended(None), |mut child: Child| {
+                    (ended(child.wait().ok()), Box::new(|child| child.exited = true))
+                });
+            })
         })
         .and_then(|module| {
             module.function("killChild", |_: &mut Cx, id: f64, sig: f64| -> f64 {
-                let pid = children().lock().ok().and_then(|m| m.get(&(id as u32)).map(|h| h.pid));
-                match pid {
-                    Some(p) => f64::from(send_signal(p, sig as i32)),
-                    None => 0.0,
-                }
+                with_child(id as u32, |child| child.pid).map_or(0.0, |pid| f64::from(send_signal(pid, sig as i32)))
             })
         })
         .expect("vela:node/child_process registers once");

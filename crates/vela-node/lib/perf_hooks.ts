@@ -4,6 +4,8 @@ import {
 import {
   EventTarget,
 } from 'node:internal/event_target';
+import { told } from 'node:internal/channel';
+import { loopMetrics } from 'vela:node/process';
 import { hrtimeBigInt } from 'node:internal/process/per_thread';
 import {
   validateArray,
@@ -50,11 +52,13 @@ const {
   ERR_PERFORMANCE_MEASURE_INVALID_OPTIONS,
 } = codes;
 
-const originHrtime: bigint = hrtimeBigInt();
-const timeOrigin: number = DateNow();
+// Both count from the program's start, for a worker that of the program that made it.
+// `hrtime` counts from this process's own start.
+const ownOrigin: number = DateNow() - Number(hrtimeBigInt()) / 1e6;
+const timeOrigin: number = told.__VELA_TIME_ORIGIN === undefined ? ownOrigin : Number(told.__VELA_TIME_ORIGIN);
 
 function now(): number {
-  return Number(hrtimeBigInt() - originHrtime) / 1e6;
+  return ownOrigin - timeOrigin + Number(hrtimeBigInt()) / 1e6;
 }
 
 // ---------------------------------------------------------------------------
@@ -250,11 +254,16 @@ class PerformanceNodeTiming extends PerformanceEntry {
   readonly loopStart = 0;
   readonly loopExit = -1;
   readonly idleTime = 0;
-  readonly uvMetricsInfo = {
-    loopCount: 0,
-    events: 0,
-    eventsWaiting: 0,
-  };
+
+  get uvMetricsInfo(): { loopCount: number; events: number; eventsWaiting: number } {
+    const { 0: loopCount, 1: events, 2: eventsWaiting } = loopMetrics();
+    return { loopCount, events, eventsWaiting };
+  }
+
+  get uvMetricsInfoBigInt(): { loopCount: bigint; events: bigint; eventsWaiting: bigint } {
+    const { 0: loopCount, 1: events, 2: eventsWaiting } = loopMetrics();
+    return { loopCount: BigInt(loopCount), events: BigInt(events), eventsWaiting: BigInt(eventsWaiting) };
+  }
 
   constructor() {
     super('node', 'node', 0, 0);

@@ -246,7 +246,7 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
       // only when the closer exists, `\n` escapes inside double quotes. A null prototype,
       // as `ToObject` builds one. Later lines win.
       parseEnv: (content: string): Record<string, string> => {
-        const result: Record<string, string> = Object.create(null);
+        const result = Object.create(null) as Record<string, string>;
         const trim = (input: string): string => {
           let start = 0;
           let end = input.length;

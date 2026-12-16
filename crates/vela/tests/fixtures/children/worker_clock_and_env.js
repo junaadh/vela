@@ -1,0 +1,3 @@
+const {Worker,isMainThread}=require('worker_threads');const {performance}=require('perf_hooks');
+if(isMainThread){setTimeout(()=>{const w=new Worker(__filename,{workerData:1});w.on('message',m=>{console.log(Math.abs(m.o-performance.timeOrigin)<1, m.n>250, m.env, m.child, performance.now()-m.n>=-1)})},300)}
+else {const {parentPort}=require('worker_threads');const r=require('child_process').execFileSync(process.execPath,['-e','console.log(require("worker_threads").isMainThread)']).toString().trim();parentPort.postMessage({o:performance.timeOrigin,n:performance.now(),env:Object.keys(process.env).filter(k=>/VELA/.test(k)),child:r})}

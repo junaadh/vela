@@ -1,9 +1,8 @@
 //! Pure safe Rust symmetric ciphers (AES-128/192/256 in ECB/CBC/CTR/CFB/OFB/GCM,
 //! ChaCha20, ChaCha20-Poly1305) and Keccak/SHA-3/SHAKE for `vela:node/crypto`.
 
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Mutex, OnceLock};
+use crate::handles::Handles;
+use std::cell::RefCell;
 
 // ---------------------------------------------------------------------------
 // Keccak-f[1600] -> SHA3-224/256/384/512 and SHAKE128/256
@@ -622,11 +621,13 @@ struct CipherState {
     finalized: bool,
 }
 
-static NEXT_CIPHER_ID: AtomicU32 = AtomicU32::new(1);
-static CIPHERS: OnceLock<Mutex<HashMap<u32, CipherState>>> = OnceLock::new();
+thread_local! {
+    static CIPHERS: RefCell<Handles<CipherState>> = const { RefCell::new(Handles::new()) };
+}
 
-fn ciphers() -> &'static Mutex<HashMap<u32, CipherState>> {
-    CIPHERS.get_or_init(|| Mutex::new(HashMap::new()))
+/// What `f` does with cipher `id`; `None` when it is done and gone.
+fn with_cipher<R>(id: u32, f: impl FnOnce(&mut CipherState) -> R) -> Option<R> {
+    CIPHERS.with_borrow_mut(|ciphers| ciphers.get(id).map(f))
 }
 
 pub fn cipher_create(
@@ -700,7 +701,6 @@ pub fn cipher_create(
         counter.copy_from_slice(iv);
     }
 
-    let id = NEXT_CIPHER_ID.fetch_add(1, Ordering::Relaxed);
     let state = CipherState {
         spec,
         encrypt,
@@ -722,8 +722,7 @@ pub fn cipher_create(
         chacha_pos: 0,
         finalized: false,
     };
-    ciphers().lock().unwrap().insert(id, state);
-    Ok(id)
+    Ok(CIPHERS.with_borrow_mut(|ciphers| ciphers.insert(state)))
 }
 
 fn gcm_j0_init(h: &[u8; 16], iv: &[u8]) -> [u8; 16] {
@@ -731,10 +730,10 @@ fn gcm_j0_init(h: &[u8; 16], iv: &[u8]) -> [u8; 16] {
 }
 
 pub fn cipher_set_auto_padding(id: u32, auto_pad: bool) -> Result<(), String> {
-    let mut map = ciphers().lock().unwrap();
-    let Some(st) = map.get_mut(&id) else {
-        return Err("Cipher already finalized".into());
-    };
+    with_cipher(id, |st| set_auto_padding(st, auto_pad)).unwrap_or_else(|| Err("Cipher already finalized".into()))
+}
+
+fn set_auto_padding(st: &mut CipherState, auto_pad: bool) -> Result<(), String> {
     if st.finalized {
         return Err("Cipher already finalized".into());
     }
@@ -743,10 +742,10 @@ pub fn cipher_set_auto_padding(id: u32, auto_pad: bool) -> Result<(), String> {
 }
 
 pub fn cipher_set_aad(id: u32, aad: &[u8]) -> Result<(), String> {
-    let mut map = ciphers().lock().unwrap();
-    let Some(st) = map.get_mut(&id) else {
-        return Err("Cipher already finalized".into());
-    };
+    with_cipher(id, |st| set_aad(st, aad)).unwrap_or_else(|| Err("Cipher already finalized".into()))
+}
+
+fn set_aad(st: &mut CipherState, aad: &[u8]) -> Result<(), String> {
     if !st.spec.is_aead {
         return Err("Attempting to set AAD in unsupported state".into());
     }
@@ -755,10 +754,10 @@ pub fn cipher_set_aad(id: u32, aad: &[u8]) -> Result<(), String> {
 }
 
 pub fn cipher_set_auth_tag(id: u32, tag: &[u8]) -> Result<(), (String, String)> {
-    let mut map = ciphers().lock().unwrap();
-    let Some(st) = map.get_mut(&id) else {
-        return Err(("ERR_CRYPTO_INVALID_STATE".into(), "Cipher already finalized".into()));
-    };
+    with_cipher(id, |st| set_auth_tag(st, tag)).unwrap_or_else(|| Err(("ERR_CRYPTO_INVALID_STATE".into(), "Cipher already finalized".into())))
+}
+
+fn set_auth_tag(st: &mut CipherState, tag: &[u8]) -> Result<(), (String, String)> {
     if !st.spec.is_aead || st.encrypt {
         return Err(("ERR_CRYPTO_INVALID_STATE".into(), "Attempting to set auth tag in unsupported state".into()));
     }
@@ -771,10 +770,10 @@ pub fn cipher_set_auth_tag(id: u32, tag: &[u8]) -> Result<(), (String, String)> 
 }
 
 pub fn cipher_get_auth_tag(id: u32) -> Result<Vec<u8>, String> {
-    let map = ciphers().lock().unwrap();
-    let Some(st) = map.get(&id) else {
-        return Err("Attempting to get auth tag in unsupported state".into());
-    };
+    with_cipher(id, |st| get_auth_tag(st)).unwrap_or_else(|| Err("Attempting to get auth tag in unsupported state".into()))
+}
+
+fn get_auth_tag(st: &mut CipherState) -> Result<Vec<u8>, String> {
     if !st.spec.is_aead || !st.encrypt || !st.finalized {
         return Err("Attempting to get auth tag in unsupported state".into());
     }
@@ -782,10 +781,10 @@ pub fn cipher_get_auth_tag(id: u32) -> Result<Vec<u8>, String> {
 }
 
 pub fn cipher_update(id: u32, data: &[u8]) -> Result<Vec<u8>, String> {
-    let mut map = ciphers().lock().unwrap();
-    let Some(st) = map.get_mut(&id) else {
-        return Err("Cipher already finalized".into());
-    };
+    with_cipher(id, |st| update(st, data)).unwrap_or_else(|| Err("Cipher already finalized".into()))
+}
+
+fn update(st: &mut CipherState, data: &[u8]) -> Result<Vec<u8>, String> {
     if st.finalized {
         return Err("Cipher already finalized".into());
     }
@@ -939,16 +938,23 @@ pub fn cipher_update(id: u32, data: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 pub fn cipher_final(id: u32) -> Result<Vec<u8>, String> {
-    let mut map = ciphers().lock().unwrap();
-    let Some(st) = map.get_mut(&id) else {
-        return Err("Cipher already finalized".into());
-    };
+    let done = with_cipher(id, |st| final_block(st)).unwrap_or_else(|| Err("Cipher already finalized".into()));
+    // Only a tag is asked for after this.
+    CIPHERS.with_borrow_mut(|ciphers| {
+        if ciphers.get(id).is_some_and(|st| st.computed_tag.is_none()) {
+            ciphers.remove(id);
+        }
+    });
+    done
+}
+
+fn final_block(st: &mut CipherState) -> Result<Vec<u8>, String> {
     if st.finalized {
         return Err("Cipher already finalized".into());
     }
     st.finalized = true;
 
-    let res = match st.spec.mode {
+    match st.spec.mode {
         CipherMode::Ecb | CipherMode::Cbc => {
             let aes = st.aes.as_ref().unwrap();
             if st.encrypt {
@@ -1064,13 +1070,7 @@ pub fn cipher_final(id: u32) -> Result<Vec<u8>, String> {
             }
         }
         CipherMode::Ctr | CipherMode::Cfb | CipherMode::Ofb | CipherMode::ChaCha20 => Ok(Vec::new()),
-    };
-
-    // Keep handle only if encrypt AEAD (for getAuthTag()); otherwise remove to prevent leak.
-    if !(st.spec.is_aead && st.encrypt) {
-        map.remove(&id);
     }
-    res
 }
 
 #[cfg(test)]

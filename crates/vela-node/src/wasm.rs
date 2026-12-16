@@ -1,9 +1,8 @@
 //! First-class WebAssembly host module (`vela:node/wasm`) backed by pure-Rust `wasmi`.
 
-use std::cell::Cell;
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Mutex, OnceLock};
+use crate::handles::Handles;
+use std::cell::{Cell, RefCell};
+use std::sync::OnceLock;
 use vela_host::Registry;
 use vela_vm::{Cx, JsValue, Root, Throw, TypedArray};
 use wasmi::core::ValType;
@@ -13,21 +12,19 @@ use wasmi::{
 };
 
 static ENGINE: OnceLock<Engine> = OnceLock::new();
-static NEXT_MOD_ID: AtomicU32 = AtomicU32::new(1);
-static NEXT_INST_ID: AtomicU32 = AtomicU32::new(1);
-static MODULES: OnceLock<Mutex<HashMap<u32, Module>>> = OnceLock::new();
-static INSTANCES: OnceLock<Mutex<HashMap<u32, WasmInstance>>> = OnceLock::new();
+
+thread_local! {
+    static MODULES: RefCell<Handles<Module>> = const { RefCell::new(Handles::new()) };
+    static INSTANCES: RefCell<Handles<WasmInstance>> = const { RefCell::new(Handles::new()) };
+}
 
 fn engine() -> &'static Engine {
     ENGINE.get_or_init(Engine::default)
 }
 
-fn modules() -> &'static Mutex<HashMap<u32, Module>> {
-    MODULES.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-fn instances() -> &'static Mutex<HashMap<u32, WasmInstance>> {
-    INSTANCES.get_or_init(|| Mutex::new(HashMap::new()))
+/// Module `id`: a reference to it, which is cheap to copy.
+fn module(id: f64) -> Option<Module> {
+    MODULES.with_borrow_mut(|modules| modules.get(id as u32).cloned())
 }
 
 /// Active re-entrant wasm store context on the current thread while a wasm import
@@ -63,7 +60,7 @@ struct CheckedOut {
 impl Drop for CheckedOut {
     fn drop(&mut self) {
         if let Some(inst) = self.inst.take() {
-            instances().lock().unwrap().insert(self.id, inst);
+            INSTANCES.with_borrow_mut(|instances| instances.put(self.id, inst));
         }
     }
 }
@@ -94,7 +91,7 @@ fn with_instance<R>(
         let ctx = unsafe { &mut *(ctx_ptr as *mut StoreContextMut<'_, HostState>) };
         return Some(f(ctx.as_context_mut(), instance));
     }
-    let inst = instances().lock().unwrap().remove(&inst_id)?;
+    let inst = INSTANCES.with_borrow_mut(|instances| instances.take(inst_id))?;
     let mut checked = CheckedOut { id: inst_id, inst: Some(inst) };
     let inst_ref = checked.inst.as_mut().unwrap();
     let instance = inst_ref.instance;
@@ -180,8 +177,7 @@ pub(crate) fn install(registry: &mut Registry) {
                 let data = cx.slice(bytes)?.to_vec();
                 match Module::new(engine(), &data) {
                     Ok(module) => {
-                        let id = NEXT_MOD_ID.fetch_add(1, Ordering::Relaxed);
-                        modules().lock().unwrap().insert(id, module);
+                        let id = MODULES.with_borrow_mut(|modules| modules.insert(module));
                         Ok((true, String::new(), f64::from(id)))
                     }
                     Err(err) => Ok((false, format!("{err}"), 0.0)),
@@ -190,8 +186,7 @@ pub(crate) fn install(registry: &mut Registry) {
         })
         .and_then(|m| {
             m.function("moduleExports", |_: &mut Cx, mod_id: f64| -> Vec<String> {
-                let map = modules().lock().unwrap();
-                let Some(module) = map.get(&(mod_id as u32)) else {
+                let Some(module) = module(mod_id) else {
                     return Vec::new();
                 };
                 let mut out = Vec::new();
@@ -204,8 +199,7 @@ pub(crate) fn install(registry: &mut Registry) {
         })
         .and_then(|m| {
             m.function("moduleImports", |_: &mut Cx, mod_id: f64| -> Vec<String> {
-                let map = modules().lock().unwrap();
-                let Some(module) = map.get(&(mod_id as u32)) else {
+                let Some(module) = module(mod_id) else {
                     return Vec::new();
                 };
                 let mut out = Vec::new();
@@ -224,11 +218,7 @@ pub(crate) fn install(registry: &mut Registry) {
                  mod_id: f64,
                  import_obj: Option<JsValue>|
                  -> Result<(bool, String, f64, Vec<String>, String, f64), Throw> {
-                    let module = {
-                        let map = modules().lock().unwrap();
-                        map.get(&(mod_id as u32)).cloned()
-                    };
-                    let Some(module) = module else {
+                    let Some(module) = module(mod_id) else {
                         return Ok((false, "Invalid WebAssembly.Module".into(), 0.0, Vec::new(), String::new(), 0.0));
                     };
 
@@ -457,10 +447,10 @@ pub(crate) fn install(registry: &mut Registry) {
                         exp_list.push(kind.to_string());
                     }
 
-                    let id = NEXT_INST_ID.fetch_add(1, Ordering::Relaxed);
+                    let id = INSTANCES.with_borrow_mut(Handles::reserve);
                     store.data_mut().inst_id = id;
                     store.data_mut().instance = Some(instance);
-                    instances().lock().unwrap().insert(id, WasmInstance { store, instance });
+                    INSTANCES.with_borrow_mut(|instances| instances.put(id, WasmInstance { store, instance }));
                     Ok((true, String::new(), f64::from(id), exp_list, primary_mem_name, primary_mem_bytes as f64))
                 },
             )

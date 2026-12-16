@@ -8,7 +8,7 @@
 //! prelude does it.
 
 use super::{ARRAY_PROTO, Heap, NO_TASK};
-use crate::RunError;
+use crate::{Fault, RunError};
 use crate::shape::{self, NO_PROTO};
 use crate::value::{PROTOTYPE, Pool, V, Val};
 use std::collections::{HashMap, VecDeque};
@@ -377,14 +377,14 @@ impl Heap {
     /// `promiseInit(object)`: gives `object` a pending promise's state.
     pub(crate) fn promise_init(&mut self, object: Val) -> Result<(), RunError> {
         let V::Object(index) = object.unpack() else {
-            return Err(RunError::InvalidOperation("a promise must be an object"));
+            return Err(RunError::Fault(Fault::PromiseNeedsObject));
         };
         if self
             .objects
             .get(index)
             .is_none_or(|rec| rec.promise != NO_PROMISE)
         {
-            return Err(RunError::InvalidOperation("already a promise"));
+            return Err(RunError::Fault(Fault::AlreadyPromise));
         }
         let record = self.promises.alloc();
         self.objects.items[index as usize].promise = record;
@@ -403,7 +403,7 @@ impl Heap {
     /// `release_host_promise`.
     pub(crate) fn new_host_promise(&mut self) -> Result<(Val, u32), RunError> {
         if self.promises.proto == Val::UNDEFINED {
-            return Err(RunError::InvalidOperation("async host functions need the prelude's promises"));
+            return Err(RunError::Fault(Fault::HostNeedsPromises));
         }
         let promise = self.new_promise()?;
         let slot = match self.promises.host_free.pop() {
@@ -715,7 +715,7 @@ impl Heap {
         let [promise, on_fulfilled, on_rejected, derived, resolve, reject] = args;
         let index = self
             .promise_index(promise)
-            .ok_or(RunError::InvalidOperation("not a promise"))?;
+            .ok_or(RunError::Fault(Fault::NotPromise))?;
         let reaction = Reaction {
             derived,
             resolve,
@@ -853,7 +853,7 @@ impl Heap {
     pub(crate) fn await_promise(&mut self, owner: Val, promise: Val) -> Result<(), RunError> {
         let index = self
             .promise_index(promise)
-            .ok_or(RunError::InvalidOperation("not a promise"))?;
+            .ok_or(RunError::Fault(Fault::NotPromise))?;
         self.perform_then(index, Reaction::resume(owner));
         Ok(())
     }
@@ -915,7 +915,7 @@ impl Heap {
         result: Val,
     ) -> Result<Val, RunError> {
         let V::Array(slots) = slots.unpack() else {
-            return Err(RunError::InvalidOperation("nextJob needs an array"));
+            return Err(RunError::Fault(Fault::NextJobNeedsArray));
         };
         self.promises.resumed = Val::UNDEFINED;
         if let Some(reaction) = self.promises.current.take()

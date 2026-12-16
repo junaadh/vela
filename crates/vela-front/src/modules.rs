@@ -735,6 +735,12 @@ pub(crate) fn has_regex_literal(body: &[ast::ModuleItem]) -> bool {
     use swc_ecma_visit::{Visit, VisitWith};
     struct Finder(bool);
     impl Visit for Finder {
+        // Found: nothing more to look for.
+        fn visit_expr(&mut self, expr: &ast::Expr) {
+            if !self.0 {
+                expr.visit_children_with(self);
+            }
+        }
         fn visit_regex(&mut self, _: &ast::Regex) {
             self.0 = true;
         }
@@ -893,6 +899,12 @@ pub(crate) fn has_computed_function_key(body: &[ast::ModuleItem]) -> bool {
         }
     }
     impl Visit for Finder {
+        // Found: nothing more to look for.
+        fn visit_expr(&mut self, expr: &ast::Expr) {
+            if !self.0 {
+                expr.visit_children_with(self);
+            }
+        }
         fn visit_prop(&mut self, prop: &ast::Prop) {
             let computed = |key: &ast::PropName| match key {
                 // A literal key names it when it compiles.
@@ -1162,6 +1174,30 @@ pub(crate) fn uses_commonjs(body: &[ast::ModuleItem]) -> bool {
     finder.0
 }
 
+/// The CommonJS module `module` as the function Node runs it in.
+pub(crate) fn wrapped(module: ast::Module) -> ast::Module {
+    let span = module.span;
+    let ident = |name: &str| ast::Ident::new(name.into(), DUMMY_SP, Default::default());
+    let params = ["exports", "require", "module", "__filename", "__dirname"];
+    let function = ast::Function {
+        params: params.iter().map(|name| ast::Param::from(ast::Pat::from(ident(name)))).collect(),
+        span,
+        body: Some(ast::FunctionBody {
+            span,
+            stmts: module.body.into_iter().filter_map(ast::ModuleItem::stmt).collect(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    // As Node's traces name a module's code.
+    let expr = ast::FnExpr { ident: Some(ident("Object.<anonymous>")), function: Box::new(function) };
+    ast::Module {
+        span,
+        body: vec![ast::Stmt::from(ast::ExprStmt { span, expr: Box::new(expr.into()) }).into()],
+        shebang: None,
+    }
+}
+
 /// Statements parsed from `text`, a script in which every name starting `$$vela_` is
 /// renamed to start with `%`: the compiler's own names, which no program can write.
 pub(crate) fn synthesize(text: &str) -> Vec<ast::Stmt> {
@@ -1280,7 +1316,7 @@ pub(crate) fn json_module(text: &str, file: &str) -> String {
 /// file is.
 fn json_source(text: &str, file: &str, binding: &str) -> String {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    match json_error(text) {
+    match vela_ir::json::error(&text.encode_utf16().collect::<Vec<_>>()) {
         None => format!("{binding}JSON.parse({});", quote(text)),
         Some(why) => format!("throw new SyntaxError({});", quote(&format!("{file}: {why}"))),
     }
@@ -1320,208 +1356,6 @@ pub(crate) fn json_attribute(source: &crate::Source, with: Option<&ast::ObjectLi
     Ok(json)
 }
 
-/// Why `text` is not JSON (RFC 8259, as `JSON.parse` reads it), in V8's words, if
-/// it is not.
-pub(crate) fn json_error(text: &str) -> Option<String> {
-    enum Problem {
-        End,
-        Token,
-        At(&'static str),
-    }
-    struct Reader<'a> {
-        bytes: &'a [u8],
-        at: usize,
-    }
-    impl Reader<'_> {
-        fn peek(&self) -> Option<u8> {
-            self.bytes.get(self.at).copied()
-        }
-        fn unexpected(&self) -> Problem {
-            if self.at >= self.bytes.len() { Problem::End } else { Problem::Token }
-        }
-        fn white(&mut self) {
-            while matches!(self.peek(), Some(b' ' | b'\t' | b'\n' | b'\r')) {
-                self.at += 1;
-            }
-        }
-        fn literal(&mut self, word: &str) -> Result<(), Problem> {
-            for &expected in word.as_bytes() {
-                if self.peek() != Some(expected) {
-                    return Err(self.unexpected());
-                }
-                self.at += 1;
-            }
-            Ok(())
-        }
-        fn digits(&mut self, missing: &'static str) -> Result<(), Problem> {
-            if !self.peek().is_some_and(|byte| byte.is_ascii_digit()) {
-                return Err(Problem::At(missing));
-            }
-            while self.peek().is_some_and(|byte| byte.is_ascii_digit()) {
-                self.at += 1;
-            }
-            Ok(())
-        }
-        fn number(&mut self) -> Result<(), Problem> {
-            if self.peek() == Some(b'-') {
-                self.at += 1;
-            }
-            match self.peek() {
-                Some(b'0') => {
-                    self.at += 1;
-                    if self.peek().is_some_and(|byte| byte.is_ascii_digit()) {
-                        return Err(Problem::At("Unexpected number"));
-                    }
-                }
-                _ => self.digits("No number after minus sign")?,
-            }
-            if self.peek() == Some(b'.') {
-                self.at += 1;
-                self.digits("Unterminated fractional number")?;
-            }
-            if matches!(self.peek(), Some(b'e' | b'E')) {
-                self.at += 1;
-                if matches!(self.peek(), Some(b'+' | b'-')) {
-                    self.at += 1;
-                }
-                self.digits("Exponent part is missing a number")?;
-            }
-            Ok(())
-        }
-        fn string(&mut self) -> Result<(), Problem> {
-            self.at += 1;
-            loop {
-                match self.peek() {
-                    None => return Err(Problem::At("Unterminated string")),
-                    Some(b'"') => {
-                        self.at += 1;
-                        return Ok(());
-                    }
-                    Some(b'\\') => {
-                        self.at += 1;
-                        match self.peek() {
-                            Some(b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't') => self.at += 1,
-                            Some(b'u') => {
-                                self.at += 1;
-                                for _ in 0..4 {
-                                    if !self.peek().is_some_and(|byte| byte.is_ascii_hexdigit()) {
-                                        return Err(Problem::At("Bad Unicode escape"));
-                                    }
-                                    self.at += 1;
-                                }
-                            }
-                            _ => return Err(Problem::At("Bad escaped character")),
-                        }
-                    }
-                    Some(byte) if byte < 0x20 => return Err(Problem::At("Bad control character in string literal")),
-                    Some(_) => self.at += 1,
-                }
-            }
-        }
-        fn value(&mut self) -> Result<(), Problem> {
-            self.white();
-            match self.peek() {
-                Some(b'{') => {
-                    self.at += 1;
-                    self.white();
-                    if self.peek() == Some(b'}') {
-                        self.at += 1;
-                        return Ok(());
-                    }
-                    loop {
-                        self.white();
-                        if self.peek() != Some(b'"') {
-                            return Err(Problem::At("Expected double-quoted property name"));
-                        }
-                        self.string()?;
-                        self.white();
-                        if self.peek() != Some(b':') {
-                            return Err(Problem::At("Expected ':' after property name"));
-                        }
-                        self.at += 1;
-                        self.value()?;
-                        self.white();
-                        match self.peek() {
-                            Some(b',') => self.at += 1,
-                            Some(b'}') => {
-                                self.at += 1;
-                                return Ok(());
-                            }
-                            _ => return Err(Problem::At("Expected ',' or '}' after property value")),
-                        }
-                    }
-                }
-                Some(b'[') => {
-                    self.at += 1;
-                    self.white();
-                    if self.peek() == Some(b']') {
-                        self.at += 1;
-                        return Ok(());
-                    }
-                    loop {
-                        self.value()?;
-                        self.white();
-                        match self.peek() {
-                            Some(b',') => self.at += 1,
-                            Some(b']') => {
-                                self.at += 1;
-                                return Ok(());
-                            }
-                            _ => return Err(Problem::At("Expected ',' or ']' after array element")),
-                        }
-                    }
-                }
-                Some(b'"') => self.string(),
-                Some(b't') => self.literal("true"),
-                Some(b'f') => self.literal("false"),
-                Some(b'n') => self.literal("null"),
-                Some(b'-' | b'0'..=b'9') => self.number(),
-                _ => Err(self.unexpected()),
-            }
-        }
-    }
-    let mut reader = Reader { bytes: text.as_bytes(), at: 0 };
-    let problem = match reader.value() {
-        Ok(()) => {
-            reader.white();
-            if reader.at == reader.bytes.len() {
-                return None;
-            }
-            Problem::At("Unexpected non-whitespace character after JSON")
-        }
-        Err(problem) => problem,
-    };
-    // Positions count UTF-16 units, as JavaScript strings do.
-    let units: Vec<u16> = text.encode_utf16().collect();
-    let before = &text[..reader.at.min(text.len())];
-    let at = before.encode_utf16().count();
-    Some(match problem {
-        Problem::End => "Unexpected end of JSON input".into(),
-        Problem::At(what) => {
-            let line = before.matches('\n').count() + 1;
-            let column = before.rsplit('\n').next().unwrap_or_default().encode_utf16().count() + 1;
-            let what = if what.ends_with("JSON") { what.to_string() } else { format!("{what} in JSON") };
-            format!("{what} at position {at} (line {line} column {column})")
-        }
-        Problem::Token => {
-            let token = text[reader.at..].chars().next().unwrap_or_default();
-            // V8 quotes the whole text when short, else ten units each side of the token.
-            const CONTEXT: usize = 10;
-            let slice = |from: usize, to: usize| String::from_utf16_lossy(&units[from..to]);
-            let context = if units.len() < CONTEXT * 2 + 1 {
-                format!("\"{}\"", slice(0, units.len()))
-            } else {
-                let from = at.saturating_sub(CONTEXT);
-                let to = (at + CONTEXT).min(units.len());
-                let prefix = if from == 0 { "" } else { "..." };
-                let suffix = if to == units.len() { "" } else { "..." };
-                format!("{prefix}\"{}\"{suffix}", slice(from, to))
-            };
-            format!("Unexpected token '{token}', {context} is not valid JSON")
-        }
-    })
-}
-
 /// `"__proto__": value` in a JSON object is an own property, as `JSON.parse` makes
 /// it, not the object's prototype: `["__proto__"]: value`.
 pub(crate) fn own_proto_keys(body: &mut Vec<ast::ModuleItem>) {
@@ -1557,6 +1391,12 @@ pub(crate) fn has_free_names(
         found: bool,
     }
     impl Visit for Free<'_> {
+        // Found: nothing more to look for.
+        fn visit_expr(&mut self, expr: &ast::Expr) {
+            if !self.found {
+                expr.visit_children_with(self);
+            }
+        }
         fn visit_ident(&mut self, ident: &ast::Ident) {
             if ident.ctxt == self.unresolved && ident.sym != "undefined" && !self.known.contains(ident.sym.as_str()) {
                 self.found = true;
@@ -1810,37 +1650,3 @@ pub(crate) fn file_url(path: &str) -> String {
     }
     url
 }
-
-#[cfg(test)]
-mod json_tests {
-    use super::json_error;
-
-    #[test]
-    fn errors_read_as_v8_writes_them() {
-        let cases = [
-            ("{\"a\" 1}", "Expected ':' after property name in JSON at position 5 (line 1 column 6)"),
-            ("[1 2]", "Expected ',' or ']' after array element in JSON at position 3 (line 1 column 4)"),
-            ("tru", "Unexpected end of JSON input"),
-            ("\"abc", "Unterminated string in JSON at position 4 (line 1 column 5)"),
-            ("\"a\\qb\"", "Bad escaped character in JSON at position 3 (line 1 column 4)"),
-            ("\"a\\u12g4\"", "Bad Unicode escape in JSON at position 6 (line 1 column 7)"),
-            ("\"a\tb\"", "Bad control character in string literal in JSON at position 2 (line 1 column 3)"),
-            ("01", "Unexpected number in JSON at position 1 (line 1 column 2)"),
-            ("1.", "Unterminated fractional number in JSON at position 2 (line 1 column 3)"),
-            ("-", "No number after minus sign in JSON at position 1 (line 1 column 2)"),
-            ("{\"a\":1} x", "Unexpected non-whitespace character after JSON at position 8 (line 1 column 9)"),
-            ("", "Unexpected end of JSON input"),
-            ("  ", "Unexpected end of JSON input"),
-            ("{\"a\":1", "Expected ',' or '}' after property value in JSON at position 6 (line 1 column 7)"),
-            ("[1,]", "Unexpected token ']', \"[1,]\" is not valid JSON"),
-            ("{\"x\":\n  @}", "Unexpected token '@', \"{\"x\":\n  @}\" is not valid JSON"),
-            ("xxxxxabcdefghijklmnopqrstuvwxyz0123456789", "Unexpected token 'x', \"xxxxxabcde\"... is not valid JSON"),
-        ];
-        for (text, message) in cases {
-            assert_eq!(json_error(text).as_deref(), Some(message), "{text:?}");
-        }
-        // Lone surrogates, `__proto__` and any number are JSON.
-        assert_eq!(json_error("{\"s\": \"\\ud800\", \"__proto__\": [1e400, -0, {}]}"), None);
-    }
-}
-

@@ -33,7 +33,8 @@ pub struct Session {
     #[cfg(feature = "node")]
     node_docs: std::cell::RefCell<HashMap<String, HashMap<String, String>>>,
     code: Interactive,
-    program: Program,
+    /// Boxed: code loaded at runtime points to it, and each submission replaces it there.
+    program: Box<Program>,
     submission: usize,
     last: Option<u32>,
     last_error: u32,
@@ -56,7 +57,7 @@ impl Session {
             rt.options,
             &rt.target,
         )?;
-        let program = code.append(&mut *rt.vm()?, module, scope.slots())?;
+        let program = Box::new(code.append(&mut *rt.vm()?, module, scope.slots())?);
         rt.vm()?.start(&program, ENTRY, &[], &rt.host, rt.limits)?;
         #[cfg(feature = "node")]
         let (scope, formatter) = {
@@ -170,7 +171,7 @@ impl Session {
         let (scope, module) = self
             .scope
             .compile(path, source, rt.loader_config(), rt.options, &rt.target)?;
-        self.program = self.code.append(&mut *rt.vm()?, module, scope.slots())?;
+        *self.program = self.code.append(&mut *rt.vm()?, module, scope.slots())?;
         self.scope = scope;
         self.declarations.record(source);
         let asynchronous = self.program.has_function(vela_ir::ASYNC_ENTRY);

@@ -2,6 +2,7 @@
 
 import EventEmitter from 'node:events';
 import { fork as cpFork, type ChildProcess } from 'node:child_process';
+import { told } from 'node:internal/channel';
 import { codes } from 'node:internal/errors';
 import { validateObject } from 'node:internal/validators';
 
@@ -15,7 +16,7 @@ const {
 export const SCHED_NONE = 1;
 export const SCHED_RR = 2;
 
-const envWorkerId = process.env.__VELA_CLUSTER_WORKER_ID;
+const envWorkerId = told.__VELA_CLUSTER_WORKER_ID;
 export const isWorker = Boolean(envWorkerId);
 export const isPrimary = !isWorker;
 export const isMaster = isPrimary;
@@ -125,7 +126,7 @@ class Cluster extends EventEmitter {
       this.settings.args = process.argv.slice(2);
     }
     if (!this.settings.execArgv) {
-      this.settings.execArgv = process.execArgv.slice();
+      this.settings.execArgv = process.execArgv;
     }
     this.#initialized = true;
     this.emit('setup', this.settings);

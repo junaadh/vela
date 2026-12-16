@@ -16,7 +16,7 @@ use crate::heap::{self, Heap};
 use std::any::{Any, TypeId};
 use std::sync::atomic::{AtomicU32, Ordering};
 use crate::value::{V, Val, units};
-use crate::{Host, Limits, Program, RunError, Vm};
+use crate::{Fault, Host, Limits, Program, RunError, Vm};
 
 /// A JavaScript value, for the scope that made it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -164,6 +164,7 @@ pub enum ErrorKind {
     TypeError,
     RangeError,
     ReferenceError,
+    SyntaxError,
 }
 
 impl ErrorKind {
@@ -173,6 +174,7 @@ impl ErrorKind {
             ErrorKind::TypeError => heap::ErrorKind::TypeError,
             ErrorKind::RangeError => heap::ErrorKind::RangeError,
             ErrorKind::ReferenceError => heap::ErrorKind::ReferenceError,
+            ErrorKind::SyntaxError => heap::ErrorKind::SyntaxError,
         }
     }
 }
@@ -293,9 +295,7 @@ impl<'a> Cx<'a> {
     pub(crate) fn val(&self, value: impl Into<JsValue>) -> Result<Val, Throw> {
         let value = value.into();
         if value.epoch != self.vm.epoch {
-            return Err(Throw::Vm(RunError::InvalidOperation(
-                "a handle used after the scope that made it: root it to keep it",
-            )));
+            return Err(Throw::Vm(RunError::Fault(Fault::HandleScope)));
         }
         Ok(value.val)
     }
@@ -307,9 +307,7 @@ impl<'a> Cx<'a> {
     /// ([Cx::push_handle]) or rooted ([Cx::root]).
     pub fn call(&mut self, function: impl Into<JsValue>, this: impl Into<JsValue>, args: &[JsValue]) -> Result<JsValue, Throw> {
         let Some(inside) = self.inside else {
-            return Err(Throw::Vm(RunError::InvalidOperation(
-                "JavaScript is called from a host call, or between runs through Run::call",
-            )));
+            return Err(Throw::Vm(RunError::Fault(Fault::CallOutsideHost)));
         };
         let callee = self.val(function)?;
         let this = self.val(this)?;
@@ -337,19 +335,19 @@ impl<'a> Cx<'a> {
         body: impl Fn(&mut Cx<'_>, Invocation<'_>) -> Result<JsValue, Throw> + 'static,
     ) -> Result<Function, Throw> {
         let Some(inside) = self.inside else {
-            return Err(Throw::Vm(RunError::InvalidOperation("native functions are made inside a host call")));
+            return Err(Throw::Vm(RunError::Fault(Fault::NativeOutsideHost)));
         };
         let id = inside
             .host
             .add_native(std::rc::Rc::new(body))
-            .ok_or(Throw::Vm(RunError::InvalidOperation("this host keeps no native functions")))?;
+            .ok_or(Throw::Vm(RunError::Fault(Fault::HostWithoutNatives)))?;
         let pool = self.program.pool();
         let func = *self
             .vm
             .main_program_ref(self.program)
             .names
             .get(crate::NATIVE)
-            .ok_or(Throw::Vm(RunError::InvalidOperation("a program without its native function")))?;
+            .ok_or(Throw::Vm(RunError::Fault(Fault::NativeWithoutFunction)))?;
         let heap = &mut self.vm.heap;
         let cell = heap.new_cell();
         let crate::value::V::Cell(cell) = cell.unpack() else {
@@ -380,11 +378,8 @@ impl<'a> Cx<'a> {
         let atom = self.vm.heap.key(pool, key)?;
         match self.vm.heap.get(pool, target, atom) {
             Ok((val, _)) => Ok(self.handle(if val == Val::HOLE { Val::UNDEFINED } else { val })),
-            Err(RunError::InvalidOperation(message)) if message == heap::ACCESSOR_CALL => {
-                let pending = self.vm.heap.pending.take().ok_or(Throw::Vm(RunError::InvalidOperation(message)))?;
-                let (getter, this) = (self.handle(pending.function), self.handle(pending.this));
-                let handles: Vec<JsValue> = pending.args().iter().map(|&v| self.handle(v)).collect();
-                self.call(getter, this, &handles)
+            Err(RunError::Fault(Fault::AccessorCall)) => {
+                self.call_pending()
             }
             Err(error) => Err(Throw::Vm(error)),
         }
@@ -404,14 +399,19 @@ impl<'a> Cx<'a> {
         let atom = self.vm.heap.key(pool, key)?;
         match self.vm.heap.set(pool, target, atom, value) {
             Ok(_) => Ok(()),
-            Err(RunError::InvalidOperation(message)) if message == heap::ACCESSOR_CALL => {
-                let pending = self.vm.heap.pending.take().ok_or(Throw::Vm(RunError::InvalidOperation(message)))?;
-                let (setter, this) = (self.handle(pending.function), self.handle(pending.this));
-                let handles: Vec<JsValue> = pending.args().iter().map(|&v| self.handle(v)).collect();
-                self.call(setter, this, &handles).map(|_| ())
+            Err(RunError::Fault(Fault::AccessorCall)) => {
+                self.call_pending().map(|_| ())
             }
             Err(error) => Err(Throw::Vm(error)),
         }
+    }
+
+    /// Calls the getter, setter or `Symbol.hasInstance` the heap's last answer needs.
+    fn call_pending(&mut self) -> Result<JsValue, Throw> {
+        let pending = self.vm.heap.pending.take().ok_or(Throw::Vm(RunError::Fault(Fault::AccessorCall)))?;
+        let (function, this) = (self.handle(pending.function), self.handle(pending.this));
+        let args: Vec<JsValue> = pending.args().iter().map(|&value| self.handle(value)).collect();
+        self.call(function, this, &args)
     }
 
     /// `value instanceof class`: `class[Symbol.hasInstance]` called when it has its own.
@@ -421,11 +421,8 @@ impl<'a> Cx<'a> {
         let pool = self.program.pool();
         match self.vm.heap.instance_of(pool, value, class) {
             Ok(result) => Ok(result),
-            Err(RunError::InvalidOperation(message)) if message == heap::ACCESSOR_CALL => {
-                let pending = self.vm.heap.pending.take().ok_or(Throw::Vm(RunError::InvalidOperation(message)))?;
-                let (check, this) = (self.handle(pending.function), self.handle(pending.this));
-                let handles: Vec<JsValue> = pending.args().iter().map(|&v| self.handle(v)).collect();
-                let result = self.call(check, this, &handles)?;
+            Err(RunError::Fault(Fault::AccessorCall)) => {
+                let result = self.call_pending()?;
                 Ok(self.as_bool(result)?.unwrap_or(false))
             }
             Err(error) => Err(Throw::Vm(error)),
@@ -470,7 +467,7 @@ impl<'a> Cx<'a> {
                 *slot = val;
                 Ok(())
             }
-            None => Err(Throw::Vm(RunError::InvalidOperation("a handle outside its scope"))),
+            None => Err(Throw::Vm(RunError::Fault(Fault::HandleOutside))),
         }
     }
 
@@ -494,7 +491,7 @@ impl<'a> Cx<'a> {
     pub fn handle_at(&self, handle: Handle) -> Result<JsValue, Throw> {
         match self.vm.heap.handles.get(handle.0 as usize) {
             Some(&val) => Ok(self.handle(val)),
-            None => Err(Throw::Vm(RunError::InvalidOperation("a handle outside its scope"))),
+            None => Err(Throw::Vm(RunError::Fault(Fault::HandleOutside))),
         }
     }
 
@@ -945,9 +942,7 @@ impl<'a> Cx<'a> {
     /// A handle for this scope to a rooted value.
     pub fn rooted(&self, root: Root) -> Result<JsValue, Throw> {
         if root.run != self.vm.run || root.vm != self.vm.id {
-            return Err(Throw::Vm(RunError::InvalidOperation(
-                "a rooted value from an earlier run or another runtime",
-            )));
+            return Err(Throw::Vm(RunError::Fault(Fault::StaleRoot)));
         }
         Ok(self.handle(self.vm.heap.rooted(root.slot)))
     }
@@ -1090,9 +1085,7 @@ impl Cx<'_> {
         late: Option<Box<dyn vela_ir::FunctionSource>>,
     ) -> Result<JsValue, Throw> {
         let Some(inside) = self.inside else {
-            return Err(Throw::Vm(RunError::InvalidOperation(
-                "eval_ir_module requires an active VM call",
-            )));
+            return Err(Throw::Vm(RunError::Fault(Fault::EvalOutsideCall)));
         };
         let global_entry = self
             .vm
@@ -1111,7 +1104,7 @@ impl Cx<'_> {
         match result {
             Ok(val) => Ok(self.handle(val)),
             Err(err)
-                if matches!(err.inner(), RunError::InvalidOperation(m) if *m == crate::HOST_THROW) =>
+                if matches!(err.inner(), RunError::Fault(Fault::HostThrow)) =>
             {
                 let thrown = self.vm.thrown.take().unwrap_or(Val::UNDEFINED);
                 Err(Throw::Value(self.handle(thrown)))
@@ -1139,7 +1132,7 @@ impl Root {
 /// The heap's request to call an accessor, which the host cannot do, as an error.
 fn accessor(error: RunError, name: &str) -> Throw {
     match error {
-        RunError::InvalidOperation(message) if message == heap::ACCESSOR_CALL => Throw::type_error(
+        RunError::Fault(Fault::AccessorCall) => Throw::type_error(
             format!("property '{name}' is a getter or setter, which the host cannot call"),
         ),
         error => Throw::Vm(error),

@@ -6,7 +6,7 @@
 //! is is known only then.
 
 use crate::{
-    Added, FastMap, Host, NATIVE_LINK, NATIVE_MODULE, Program, RunError, V, Val, Vm, api,
+    Fault, Added, FastMap, Host, NATIVE_LINK, NATIVE_MODULE, Program, RunError, V, Val, Vm, api,
     heap,
     load::{self, FuncInfo, Insn},
     value,
@@ -82,7 +82,7 @@ impl Vm {
     #[cold]
     #[inline(never)]
     fn compile_late(&mut self, program: &Program, func: u32) -> Result<u32, RunError> {
-        const MISSING: RunError = RunError::InvalidOperation("a function without code");
+        const MISSING: RunError = RunError::Fault(Fault::FunctionWithoutCode);
         if let Some(&moved) = self.late.moved.get(&func) {
             return Ok(moved);
         }
@@ -95,7 +95,7 @@ impl Vm {
         let functions = match &mut file.source {
             Some(source) => source
                 .compile(&name)
-                .map_err(|message| RunError::Thrown { kind: api::ErrorKind::Error, message: format!("SyntaxError: {message}") }),
+                .map_err(|message| RunError::Thrown { kind: api::ErrorKind::SyntaxError, message }),
             None => Err(MISSING),
         };
         let added = functions.and_then(|functions| self.add_functions(program, host, functions, &mut file, Some((at, func))));
@@ -121,8 +121,6 @@ impl Vm {
     ) -> Result<u32, RunError> {
         let main = self.main_program_ref(current);
         let main_ptr = main as *const Program;
-        let main_funcs = main.funcs.len() as u32;
-        self.next_dynamic_func = self.next_dynamic_func.max(main_funcs);
         let func_base = self.next_dynamic_func;
 
         for instruction in functions.iter_mut().flat_map(|f| &mut f.blocks).flat_map(|b| &mut b.instructions) {
@@ -229,7 +227,7 @@ impl Vm {
         self.next_dynamic_func = func_base + meta.len() as u32;
 
         // Register function metadata in `heap.dyn_fn_meta` (aligned with `func_base`).
-        let expected = (func_base - main_funcs) as usize;
+        let expected = (func_base - self.heap.dyn_fn_base) as usize;
         if self.heap.dyn_fn_meta.len() < expected {
             self.heap.dyn_fn_meta.resize_with(expected, || heap::FnMeta {
                 name: Vec::new(),

@@ -18,7 +18,7 @@ use vela_ir::{
     Block, Function, Instruction, Loc, Module, NumericOp, Op, Reg, Target, Terminator, Type,
 };
 
-use crate::RunError;
+use crate::{Fault, RunError};
 use crate::snapshot::{Reader, Writer, insns};
 use crate::value::{ATOM_NAMES, EMPTY, OBJECT_STRING, Str, TYPE_NAME_IDS, TYPE_NAMES};
 
@@ -916,7 +916,7 @@ pub(crate) fn lower_onto(mut out: Lowered, module: &Module) -> Result<Lowered, R
     out.operands.push(0);
     // Constant ids and pool ranges are `u32`.
     if out.strs.len() > u32::MAX as usize || out.pool.len() > u32::MAX as usize {
-        return Err(RunError::InvalidOperation("string constant pool too large"));
+        return Err(RunError::Fault(Fault::StringPoolTooLarge));
     }
     Ok(out)
 }
@@ -959,7 +959,7 @@ pub(crate) fn lower_dynamic(
     out.empty_args = out.operands.len() as u32;
     out.operands.push(0);
     if out.strs.len() > u32::MAX as usize || out.pool.len() > u32::MAX as usize {
-        return Err(RunError::InvalidOperation("string constant pool too large"));
+        return Err(RunError::Fault(Fault::StringPoolTooLarge));
     }
     Ok(out)
 }
@@ -1249,21 +1249,16 @@ impl<'a> FunctionLowering<'a> {
             if !candidates.is_empty() {
                 back_edges.sort_unstable();
                 back_edges.dedup();
-                loop {
-                    let mut changed = false;
-                    for &reg in &candidates {
-                        let (s, e) = &mut intervals[reg];
-                        for &(header, latch) in &back_edges {
-                            let h_start = block_start[header];
-                            let l_end = block_end[latch];
-                            if *s <= h_start && *e >= h_start && *e < l_end {
-                                *e = l_end;
-                                changed = true;
-                            }
+                // Headers ascend, and so do their positions: one pass from the first header
+                // in the interval to the last, as it grows, reaches every loop it spans.
+                for &reg in &candidates {
+                    let (s, e) = &mut intervals[reg];
+                    let first = back_edges.partition_point(|&(header, _)| block_start[header] < *s);
+                    for &(header, latch) in &back_edges[first..] {
+                        if block_start[header] > *e {
+                            break;
                         }
-                    }
-                    if !changed {
-                        break;
+                        *e = (*e).max(block_end[latch]);
                     }
                 }
             }
@@ -1332,9 +1327,7 @@ impl<'a> FunctionLowering<'a> {
     fn run(mut self) -> Result<FuncInfo, RunError> {
         // Slots are `u16` in the instruction encoding.
         if self.temp > u32::from(u16::MAX) {
-            return Err(RunError::InvalidOperation(
-                "function needs more than 65,536 registers",
-            ));
+            return Err(RunError::Fault(Fault::TooManyRegisters));
         }
         let entry = self.out.code.len() as u32;
         for (block, index) in std::mem::take(&mut self.hoist) {
@@ -1616,7 +1609,7 @@ impl<'a> FunctionLowering<'a> {
                 }
             }
             Op::ConstBigInt(digits) => {
-                let value = digits.parse().map_err(|_| RunError::InvalidOperation("invalid BigInt literal"))?;
+                let value = digits.parse().map_err(|_| RunError::Fault(Fault::BigIntLiteral))?;
                 self.out.bigints.push(value);
                 Insn::BigInt {
                     dst,
@@ -1681,7 +1674,7 @@ impl<'a> FunctionLowering<'a> {
             }
             Op::TryExit(count) => Insn::TryExit {
                 count: u16::try_from(*count)
-                    .map_err(|_| RunError::InvalidOperation("too many nested try regions"))?,
+                    .map_err(|_| RunError::Fault(Fault::TooManyTries))?,
             },
             Op::LocalDeclare(slot) => {
                 // Locals come first in the frame, so they fit too.
@@ -1841,7 +1834,7 @@ impl<'a> FunctionLowering<'a> {
             Op::Stack => Insn::Stack { dst },
             Op::Native { name, args } => {
                 let native = crate::native::lookup(name)
-                    .ok_or(RunError::InvalidOperation("unknown native function"))?;
+                    .ok_or(RunError::Fault(Fault::UnknownNative))?;
                 let slots: Vec<u32> = args.iter().map(|arg| u32::from(r(arg))).collect();
                 let start = self.out.operands.len() as u32;
                 self.out.operands.push(native);
@@ -1994,12 +1987,12 @@ fn patch(insn: &mut Insn, pc: usize, field: Field, target: usize) -> Result<(), 
     let offset = target as isize - pc as isize;
     let short = || {
         i16::try_from(offset)
-            .map_err(|_| RunError::InvalidOperation("function too large for a branch offset"))
+            .map_err(|_| RunError::Fault(Fault::BranchTooFar))
     };
     match (insn, field) {
         (Insn::TryEnter { target: to, .. }, Field::Catch) | (Insn::Jump { target: to }, Field::Jump) => {
             *to = u32::try_from(target)
-                .map_err(|_| RunError::InvalidOperation("program too large for a jump target"))?
+                .map_err(|_| RunError::Fault(Fault::JumpTooFar))?
         }
         (Insn::Branch { on_true: to, .. }, Field::True)
         | (Insn::GuardOne { on_match: to, .. }, Field::True)
@@ -2114,7 +2107,7 @@ fn numbers(function: &Function) -> Result<(usize, usize), RunError> {
     }
     // What is read is defined (`verify`), so these are all.
     if regs >= MAX_NUMBER || blocks >= MAX_NUMBER {
-        return Err(RunError::InvalidOperation("register and block numbers must be below 16,777,216"));
+        return Err(RunError::Fault(Fault::RegisterNumbers));
     }
     Ok((regs as usize + 1, blocks as usize + 1))
 }
@@ -2172,8 +2165,21 @@ fn plan(
             }
         }
     }
+    // Per local, while a block is read backwards: the next instruction that touches it.
+    let mut next_touch = vec![NONE; function.locals as usize];
     for (index, block) in function.blocks.iter().enumerate() {
         let instructions = &block.instructions;
+        // What each declaration's local is touched by next, the last declaration first.
+        let mut declared = Vec::new();
+        for (i, instruction) in instructions.iter().enumerate().rev() {
+            if let Op::LocalDeclare(slot) = instruction.op {
+                declared.push(next_touch[slot as usize]);
+            }
+            touches(&instruction.op, |slot| next_touch[slot as usize] = i as u32);
+        }
+        for instruction in instructions {
+            touches(&instruction.op, |slot| next_touch[slot as usize] = NONE);
+        }
         if let (Terminator::Branch { condition, .. }, Some(last)) =
             (&block.terminator, instructions.last())
         {
@@ -2208,16 +2214,16 @@ fn plan(
 
         for (i, instruction) in instructions.iter().enumerate() {
             let reg = instruction.dst;
+            let next = match instruction.op {
+                Op::LocalDeclare(_) => declared.pop().filter(|&at| at != NONE).map(|at| at as usize),
+                _ => None,
+            };
             match instruction.op {
                 // Declaring a local that is written before anything else touches it: the
                 // TDZ marker would never be observed. A captured local keeps its
                 // declaration, which makes the binding's fresh cell.
                 Op::LocalDeclare(slot) if !used(reg) => {
-                    let next = instructions[i + 1..]
-                        .iter()
-                        .position(|later| touches(&later.op, slot))
-                        .map(|at| (i + 1 + at, &instructions[i + 1 + at].op));
-                    match next {
+                    match next.map(|at| (at, &instructions[at].op)) {
                         Some((_, Op::TypedSet(..))) => {
                             plan.fates[starts[index] + i] = Fate::Skip;
                         }
@@ -2302,17 +2308,17 @@ fn targets(terminator: &Terminator) -> impl Iterator<Item = &Target> {
     first.into_iter().chain(second)
 }
 
-/// Whether `op` reads, writes or captures local `slot`.
-fn touches(op: &Op, slot: u32) -> bool {
+/// Calls `touched` with each local `op` reads, writes or captures.
+fn touches(op: &Op, mut touched: impl FnMut(u32)) {
     match op {
         Op::LocalDeclare(s)
         | Op::LocalInit(s, _)
         | Op::LocalSet(s, _)
         | Op::LocalGet(s)
         | Op::TypedGet(s, _)
-        | Op::TypedSet(s, _) => *s == slot,
-        Op::Closure { captures, .. } => captures.contains(&slot),
-        _ => false,
+        | Op::TypedSet(s, _) => touched(*s),
+        Op::Closure { captures, .. } => captures.iter().copied().for_each(touched),
+        _ => {}
     }
 }
 
