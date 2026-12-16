@@ -200,3 +200,21 @@ end
         Value::Number(6.0)
     );
 }
+
+#[test]
+fn register_numbers_may_have_gaps_but_not_any_size() {
+    let source = |reg: &str, block: &str| {
+        format!(
+            "\nvela-ir 2\nfn \"f\"\n  block ^0 %0 value\n    jump ^{block} %0\n  block ^{block} %{reg} value\n    %7 = js_add %{reg} %{reg}\n    return %7\nend\n"
+        )
+    };
+    let program = vela::Program::new(text::parse(&source("90000", "5000")).unwrap()).unwrap();
+    assert_eq!(Rt::new().call(&program, "f", &[Value::Number(2.0)]).unwrap(), Value::Number(4.0));
+    // Tables are indexed by them: these would take gigabytes.
+    for (reg, block) in [("4000000000", "1"), ("1", "4000000000")] {
+        let Err(error) = vela::Program::new(text::parse(&source(reg, block)).unwrap()) else {
+            panic!("%{reg} ^{block} was accepted");
+        };
+        assert!(error.to_string().contains("must be below"), "{error}");
+    }
+}

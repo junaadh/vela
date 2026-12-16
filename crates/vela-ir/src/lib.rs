@@ -146,8 +146,17 @@ pub struct Function {
     /// Its source text; `None` for built-in (prelude) and generated functions, which
     /// show as `function name() { [native code] }`.
     pub source: Option<SourceText>,
+    /// None: a stub, which a [FunctionSource] has the code of.
     pub blocks: Vec<Block>,
     pub type_slots: Vec<TypeSlot>,
+}
+
+/// Where a running program gets the code of functions left out of a module, each the first
+/// time it is called.
+pub trait FunctionSource {
+    /// Function `name` whole, last, after the functions inside it, which may be stubs in
+    /// turn. It is asked for once.
+    fn compile(&mut self, name: &str) -> Result<Vec<Function>, String>;
 }
 
 #[derive(Clone, Debug, PartialEq)]

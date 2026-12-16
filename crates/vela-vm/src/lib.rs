@@ -19,8 +19,10 @@
 mod dis;
 mod interactive;
 pub use interactive::{Inspection, Interactive};
+mod late;
 mod load;
 mod snapshot;
+mod table;
 mod native;
 #[cfg(feature = "threaded")]
 mod threaded;
@@ -29,6 +31,7 @@ mod shape;
 mod task;
 mod value;
 
+use std::cell::Cell;
 use std::collections::HashMap;
 
 /// The VM's own hash maps: foldhash, seeded per process, which hashes far faster than
@@ -57,6 +60,7 @@ pub use api::{
     Object, Root, Throw, TypedArray, Unhosted, with_utf8,
 };
 use heap::bigint::Arith;
+use table::Table;
 use value::{
     Pool, Str, V, Val, less_eq, loose_eq, strict_eq, type_index, units,
 };
@@ -397,15 +401,18 @@ const MAX_DEPTH: usize = 64;
 pub struct Program {
     /// Cells: a function read lazily from bytes ([load::Lazy]) is written in when it first
     /// runs, while the run reads the rest. A `Cell<Insn>` reads as an `Insn` does.
-    code: Box<[std::cell::Cell<Insn>]>,
-    operands: Box<[u32]>,
-    nums: Box<[f64]>,
-    bigints: Box<[BigInt]>,
+    code: Box<[Cell<Insn>]>,
+    operands: Table<u32>,
+    nums: Table<f64>,
+    bigints: Table<BigInt>,
     strs: Box<[Str]>,
-    funcs: Box<[FuncInfo]>,
+    /// Cells: one left for later ([FuncInfo::LATER]) is set when its code comes.
+    funcs: Table<Cell<FuncInfo>>,
     names: FastMap<String, u32>,
     pool: Box<[u16]>,
-    imports: Box<[(String, String)]>,
+    imports: Table<(String, String)>,
+    /// The id of the first of `imports`: the others are its neighbours.
+    import_base: u32,
     /// Module globals: the first cells of the heap at every top-level call.
     globals: u32,
     atoms: Box<[Box<[u16]>]>,
@@ -423,7 +430,14 @@ pub struct Program {
     /// Global function-id offset: 0 for the main program, >0 for dynamically loaded programs.
     pub(crate) func_base: u32,
     /// Heap-allocated string constants for dynamically loaded programs (empty for main program).
-    pub(crate) dyn_strs: Box<[Val]>,
+    pub(crate) dyn_strs: Table<Val>,
+    /// For code loaded at runtime: how much of `code` is filled, and each file's debug
+    /// tables, with the pc its code starts at.
+    filled: Cell<usize>,
+    files: std::cell::RefCell<Vec<(u32, load::DebugInfo)>>,
+    /// For code loaded at runtime: where each function starts, in order, and its frame.
+    /// Elsewhere `funcs` is in that order.
+    frames: std::cell::RefCell<Vec<(u32, u32)>>,
     /// For dynamic programs, pointer to the main program owning the shared pool.
     pool_owner: Option<*const Program>,
 }
@@ -543,9 +557,9 @@ impl Program {
         if func >= lazy.functions as usize {
             return Err(UNREADABLE);
         }
-        let start = self.funcs[func].entry as usize;
+        let start = self.funcs[func].get().entry as usize;
         let end = match self.funcs.get(func + 1) {
-            Some(next) if func + 1 < lazy.functions as usize => next.entry as usize,
+            Some(next) if func + 1 < lazy.functions as usize => next.get().entry as usize,
             _ => lazy.code_len as usize,
         };
         let mut cells = self.code.get(start..end).ok_or(UNREADABLE)?.iter();
@@ -561,8 +575,8 @@ impl Program {
     pub(crate) fn read_all(&self) {
         let Some(lazy) = &self.lazy else { return };
         for func in 0..lazy.functions {
-            let entry = self.funcs[func as usize].entry as usize;
-            if matches!(self.code.get(entry).map(std::cell::Cell::get), Some(Insn::Undecoded { .. })) {
+            let entry = self.funcs[func as usize].get().entry as usize;
+            if matches!(self.code.get(entry).map(Cell::get), Some(Insn::Undecoded { .. })) {
                 let _ = self.read_function(func);
             }
         }
@@ -578,6 +592,122 @@ impl Program {
         })
     }
 
+    /// What a trace shows for the code at `pc`.
+    fn frame(&self, pc: usize) -> Option<StackFrame> {
+        self.with_debug(pc, |debug, pc| debug.frame(pc))
+    }
+
+    /// The source name of local `slot` in the function holding `pc`.
+    fn local_name(&self, pc: usize, slot: u16) -> Option<String> {
+        self.with_debug(pc, |debug, pc| debug.local_name(pc, slot).map(str::to_owned))
+    }
+
+    /// `read` with the debug tables for the code at `pc`, and `pc` as they count it.
+    fn with_debug<R>(&self, pc: usize, read: impl FnOnce(&load::DebugInfo, usize) -> Option<R>) -> Option<R> {
+        if self.pool_owner.is_none() {
+            return read(self.debug(), pc);
+        }
+        let files = self.files.borrow();
+        let file = files.partition_point(|&(start, _)| start as usize <= pc).checked_sub(1)?;
+        let (start, debug) = &files[file];
+        read(debug, pc - *start as usize)
+    }
+
+    /// An empty program for code loaded at runtime, whose functions start at global id
+    /// `func_base` and imports at `import_base`: with room for much more than `first`,
+    /// which is added to it next, or for that alone if it needs more (or if the system
+    /// will not set so much aside).
+    fn runtime(main: *const Program, func_base: u32, import_base: u32, first: &Added) -> Result<Self, RunError> {
+        let sized = |roomy: bool| {
+            let room = |usual: usize, needed: usize| if roomy { usual.max(needed) } else { needed };
+            Some(Self {
+                code: table::blank_code(room(1 << 24, first.code.len()))?,
+                operands: Table::with_room(room(1 << 24, first.operands.len()))?,
+                nums: Table::with_room(room(1 << 20, first.nums.len()))?,
+                bigints: Table::with_room(room(1 << 16, first.bigints.len()))?,
+                strs: Box::new([]),
+                funcs: Table::with_room(room(1 << 20, first.funcs.len()))?,
+                names: FastMap::default(),
+                pool: Box::new([]),
+                imports: Table::with_room(room(1 << 16, first.imports.len()))?,
+                import_base,
+                globals: 0,
+                atoms: Box::new([]),
+                atom_ids: FastMap::default(),
+                sites: Box::new([]),
+                debug: std::sync::OnceLock::new(),
+                own_debug: load::DebugInfo::default(),
+                empty_args: first.empty_args,
+                fn_meta: Box::new([]),
+                lazy: None,
+                func_base,
+                dyn_strs: Table::with_room(room(1 << 22, first.strs.len()))?,
+                filled: Cell::new(0),
+                files: Default::default(),
+                frames: Default::default(),
+                pool_owner: Some(main),
+            })
+        };
+        sized(true)
+            .or_else(|| sized(false))
+            .ok_or(RunError::InvalidOperation("no memory for the code to load"))
+    }
+
+    /// Whether `added` fits in what is left of a [Program::runtime].
+    fn has_room(&self, added: &Added) -> bool {
+        added.code.len() <= self.code.len() - self.filled.get()
+            && added.operands.len() <= self.operands.room()
+            && added.nums.len() <= self.nums.room()
+            && added.bigints.len() <= self.bigints.room()
+            && added.funcs.len() <= self.funcs.room()
+            && added.imports.len() <= self.imports.room()
+            && added.strs.len() <= self.dyn_strs.room()
+    }
+
+    /// Adds a file's code to a [Program::runtime] with room for it. Code of it may be
+    /// running: nothing there moves or changes. With `instead`, the last function of
+    /// `added` is that one of the program's, which was left for later.
+    fn add(&self, mut added: Added, instead: Option<u32>) {
+        let start = self.filled.get();
+        load::Shift {
+            code: start as u32,
+            operands: self.operands.len() as u32,
+            nums: self.nums.len() as u32,
+            strs: self.dyn_strs.len() as u32,
+            bigints: self.bigints.len() as u32,
+        }
+        .apply(&mut added.code, &mut added.funcs);
+        for (cell, &insn) in self.code[start..].iter().zip(&added.code) {
+            cell.set(insn);
+        }
+        self.filled.set(start + added.code.len());
+        self.operands.push_all(added.operands);
+        self.nums.push_all(added.nums);
+        self.bigints.push_all(added.bigints);
+        self.imports.push_all(added.imports);
+        self.dyn_strs.push_all(added.strs);
+        self.files.borrow_mut().push((start as u32, added.debug));
+        let here = added.funcs.iter().filter(|info| info.entry != FuncInfo::LATER);
+        self.frames.borrow_mut().extend(here.map(|info| (info.entry, info.frame)));
+        if let Some(local) = instead
+            && let Some(info) = added.funcs.pop()
+        {
+            self.funcs[local as usize].set(info);
+        }
+        self.funcs.push_all(added.funcs.into_iter().map(Cell::new).collect());
+    }
+
+    /// The frame size of the function holding `pc`.
+    fn frame_at(&self, pc: usize) -> Option<u32> {
+        if self.pool_owner.is_none() {
+            let func = self.funcs.partition_point(|info| info.get().entry as usize <= pc);
+            return Some(self.funcs.get(func.checked_sub(1)?)?.get().frame);
+        }
+        let frames = self.frames.borrow();
+        let func = frames.partition_point(|&(entry, _)| entry as usize <= pc);
+        Some(frames.get(func.checked_sub(1)?)?.1)
+    }
+
     fn from_lowered(lowered: load::Lowered) -> Self {
         // Without a lazy base, the tables are whole already.
         let (debug, own_debug) = match lowered.lazy {
@@ -585,12 +715,12 @@ impl Program {
             None => (std::sync::OnceLock::from(lowered.debug), load::DebugInfo::default()),
         };
         Self {
-            code: lowered.code.into_iter().map(std::cell::Cell::new).collect(),
+            code: lowered.code.into_iter().map(Cell::new).collect(),
             operands: lowered.operands.into(),
             nums: lowered.nums.into(),
             bigints: lowered.bigints.into(),
             strs: lowered.strs.into(),
-            funcs: lowered.funcs.into(),
+            funcs: lowered.funcs.into_iter().map(Cell::new).collect::<Vec<_>>().into(),
             names: lowered.names,
             pool: lowered.pool.into(),
             imports: lowered.imports.into(),
@@ -604,7 +734,11 @@ impl Program {
             fn_meta: lowered.meta.into(),
             lazy: lowered.lazy,
             func_base: 0,
-            dyn_strs: Box::new([]),
+            import_base: 0,
+            dyn_strs: Vec::new().into(),
+            filled: Cell::new(0),
+            files: Default::default(),
+            frames: Default::default(),
             pool_owner: None,
         }
     }
@@ -619,6 +753,20 @@ impl Program {
     ) -> Result<Value, RunError> {
         Vm::new().call(self, name, args, host, limits)
     }
+}
+
+/// A file loaded at runtime, for [Program::add]. Its functions, imports and property sites
+/// have their ids already; the rest counts from the file's own start.
+struct Added {
+    code: Vec<Insn>,
+    operands: Vec<u32>,
+    nums: Vec<f64>,
+    bigints: Vec<BigInt>,
+    funcs: Vec<FuncInfo>,
+    imports: Vec<(String, String)>,
+    strs: Vec<Val>,
+    debug: load::DebugInfo,
+    empty_args: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -774,7 +922,8 @@ pub struct Vm {
     /// What a call into JavaScript from a host call threw, on its way out of it (see
     /// `NESTED_THROW`).
     nested_thrown: Option<Val>,
-    /// Dynamically compiled programs loaded at runtime (e.g. `eval`, `Function`, dynamic `require`).
+    /// The code loaded at runtime (`eval`, `Function`, `require`): one program, which each
+    /// file is added to, and another whenever that one is full.
     /// Each `Box<Program>` has a stable heap address for the lifetime of the run (only cleared on a new run).
     dynamic_programs: Vec<Box<Program>>,
     /// Pointer to the active main program while running.
@@ -785,6 +934,8 @@ pub struct Vm {
     resume_at: Option<(usize, usize)>,
     /// Next global function id for dynamically loaded programs.
     next_dynamic_func: u32,
+    /// The functions of that code which are compiled when they are first called.
+    late: late::Late,
     /// The host of the innermost running `run_any`, for calls across programs.
     active_host: Option<*const (dyn Host + 'static)>,
     /// Outer program call stacks saved across nested/foreign calls, for complete stack traces.
@@ -1064,7 +1215,7 @@ impl Vm {
             .names
             .get(name)
             .ok_or_else(|| RunError::UnknownFunction(name.into()))?;
-        let info = &program.funcs[func as usize];
+        let info = program.funcs[func as usize].get();
         if info.captures != 0 {
             return Err(RunError::InvalidOperation(
                 "a closure body cannot be called directly",
@@ -1092,6 +1243,7 @@ impl Vm {
             self.budget = limits.steps;
             self.run = self.run.wrapping_add(1);
             self.dynamic_programs.clear();
+            self.late = late::Late::default();
             self.saved_call_stacks.clear();
             self.next_dynamic_func = program.funcs.len() as u32;
             self.main_program = Some(program as *const Program);
@@ -1226,140 +1378,6 @@ impl Vm {
         }
     }
 
-    /// Loads a dynamically compiled `Module` onto this VM without mutating the running
-    /// `Program`. Returns the global function id of `@init`.
-    pub(crate) fn load_dynamic_module(
-        &mut self,
-        current: &Program,
-        host: &dyn Host,
-        mut module: Module,
-        prelude_globals: u32,
-    ) -> Result<u32, RunError> {
-        let main = self.main_program_ref(current);
-        let main_ptr = main as *const Program;
-        let main_funcs_len = main.funcs.len() as u32;
-        if self.next_dynamic_func < main_funcs_len {
-            self.next_dynamic_func = main_funcs_len;
-        }
-        let func_base = self.next_dynamic_func;
-
-        // Remap any module globals >= prelude_globals to freshly allocated heap cells.
-        let mut cell_map: FastMap<u32, u32> = FastMap::default();
-        for function in &mut module.functions {
-            for instruction in function.blocks.iter_mut().flat_map(|b| &mut b.instructions) {
-                use vela_ir::Op::*;
-                if let GlobalGet(id) | GlobalInit(id, _) | GlobalSet(id, _) = &mut instruction.op
-                    && *id >= prelude_globals
-                {
-                    let mapped = *cell_map.entry(*id).or_insert_with(|| {
-                        let cell = self.heap.new_cell();
-                        self.heap.interactive_cells.push(cell);
-                        let V::Cell(cid) = cell.unpack() else {
-                            unreachable!()
-                        };
-                        cid
-                    });
-                    *id = mapped;
-                }
-            }
-        }
-
-        let mut lowered = load::lower_dynamic(&module, &unsafe { &*main_ptr }.names, func_base)?;
-
-        // Remap atoms into main_program + vm.heap.atoms.
-        let pool = unsafe { &*main_ptr }.pool();
-        let atom_map: Vec<u32> = lowered
-            .atoms
-            .iter()
-            .map(|utf16| self.heap.atom(pool, utf16))
-            .collect();
-        for site in &mut lowered.sites {
-            site.atom = atom_map[site.atom as usize];
-        }
-
-        // Offset sites and imports to append onto `self.sites` and `self.links`.
-        let site_base = self.sites.len() as u32;
-        self.sites.extend_from_slice(&lowered.sites);
-
-        let import_base = self.links.len() as u32;
-        for (mod_name, export) in &lowered.imports {
-            let link = if mod_name == NATIVE_MODULE {
-                Some(NATIVE_LINK)
-            } else {
-                host.resolve(mod_name, export)
-            };
-            self.links.push(link);
-        }
-
-        for insn in &mut lowered.code {
-            match insn {
-                Insn::GetProp { site, .. } | Insn::SetProp { site, .. } => {
-                    *site += site_base;
-                }
-                Insn::CallMethod { args, .. } | Insn::CallMethodSpread { args, .. } => {
-                    lowered.operands[*args as usize] += site_base;
-                }
-                Insn::HostCall { args, .. } => {
-                    lowered.operands[*args as usize] += import_base;
-                }
-                Insn::CopyProps { args, .. } => {
-                    let at = *args as usize;
-                    let count = lowered.operands[at + 2] as usize;
-                    for slot in &mut lowered.operands[at + 3..at + 3 + count] {
-                        *slot = atom_map[*slot as usize];
-                    }
-                }
-                _ => {}
-            }
-        }
-
-        // Pre-allocate string constants on the heap so they are valid across all programs.
-        let mut dyn_strs = Vec::with_capacity(lowered.strs.len());
-        for s in &lowered.strs {
-            let units = &lowered.pool[s.start as usize..(s.start + s.len) as usize];
-            let val = if units.is_empty() {
-                Val::str(value::EMPTY)
-            } else {
-                let v = self.heap.alloc_str(units)?;
-                self.heap.interactive_cells.push(v);
-                v
-            };
-            dyn_strs.push(val);
-        }
-
-        // Register function metadata in `heap.dyn_fn_meta` (aligned with `func_base`).
-        let expected_meta = (func_base - main_funcs_len) as usize;
-        if self.heap.dyn_fn_meta.len() < expected_meta {
-            self.heap.dyn_fn_meta.resize_with(expected_meta, || heap::FnMeta {
-                name: Vec::new(),
-                length: 0,
-                constructible: false,
-                fresh: false,
-                generator: false,
-                is_async: false,
-                source: None,
-            });
-        }
-        self.heap.dyn_fn_meta.extend(lowered.meta.iter().cloned());
-
-        let entry_global = lowered
-            .names
-            .get("@entry")
-            .copied()
-            .ok_or(RunError::UnknownFunction("@entry".into()))?;
-        let entry_local = entry_global
-            .checked_sub(func_base)
-            .ok_or(RunError::InvalidOperation("dynamic entry out of range"))?;
-
-        let mut dyn_prog = Program::from_lowered(lowered);
-        dyn_prog.func_base = func_base;
-        dyn_prog.dyn_strs = dyn_strs.into();
-        dyn_prog.pool_owner = Some(main_ptr);
-        self.next_dynamic_func = func_base + dyn_prog.funcs.len() as u32;
-        self.dynamic_programs.push(Box::new(dyn_prog));
-        Ok(func_base + entry_local)
-    }
-
     /// Resolves a global function id to its owning program pointer and local function index.
     fn resolve_foreign(&self, current: &Program, global_func: u32) -> Result<(*const Program, u32), RunError> {
         let main = self.main_program_ref(current);
@@ -1396,8 +1414,15 @@ impl Vm {
         // SAFETY: `target_ptr` points either to the live main `Program` or to a `Box<Program>`
         // inside `self.dynamic_programs`, which is append-only during a run and never moves its
         // boxed allocations.
-        let target_ref: &Program = unsafe { &*target_ptr };
-        let info = &target_ref.funcs[local_func as usize];
+        let mut target_ref: &Program = unsafe { &*target_ptr };
+        let mut local_func = local_func;
+        let compiled = self.compiled(target_ref, global_func)?;
+        if compiled != global_func {
+            let (moved, local) = self.resolve_foreign(current, compiled)?;
+            // SAFETY: as above.
+            (target_ref, local_func) = (unsafe { &*moved }, local);
+        }
+        let info = target_ref.funcs[local_func as usize].get();
         let base = top;
         let locals = info.locals as usize;
         let end = base + info.frame as usize;
@@ -1640,7 +1665,7 @@ impl Vm {
             .names
             .get(APPLY)
             .ok_or(RunError::InvalidOperation("a program without its apply function"))?;
-        let info = &main_prog.funcs[func as usize];
+        let info = main_prog.funcs[func as usize].get();
         let list = self.heap.new_array(args.iter().copied())?;
         // `APPLY(callee, this, list)`, in a frame above the caller's.
         let (base, locals) = (top, info.locals as usize);
@@ -1856,6 +1881,7 @@ impl Vm {
         callee: u32,
         function: Val,
         captures: Option<ClosureRec>,
+        this: Val,
         args: u32,
         base: usize,
         top: usize,
@@ -1866,11 +1892,10 @@ impl Vm {
         if self.frames.len() >= limits.call_depth {
             return Err(RunError::CallLimit);
         }
-        // A plain call's receiver. Method and constructor calls set theirs after entering.
-        self.this_arg = Val::UNDEFINED;
         if self.preview_functions.is_some_and(|end| callee as usize >= end) {
             return Err(RunError::InvalidOperation("preview would execute user code"));
         }
+        let callee = self.compiled(program, callee)?;
         let Some(local) = program.is_local_func(callee) else {
             // A function of another program (code from `eval`/`Function`, or the main
             // program called from such code): run it to completion, as a nested call.
@@ -1878,12 +1903,13 @@ impl Vm {
             // SAFETY: `active_host` is set for the duration of the enclosing `run_any`.
             let host: &dyn Host = unsafe { &*host };
             let val = self.call_foreign_args(
-                program, host, *limits, base, top, callee, function, captures, Val::UNDEFINED, args,
+                program, host, *limits, base, top, callee, function, captures, this, args,
             )?;
             self.regs[base + dst as usize] = val;
             return Ok((base, top, ret_pc));
         };
-        let info = &program.funcs[local as usize];
+        self.this_arg = this;
+        let info = program.funcs[local as usize].get();
         if info.callee {
             self.callee = function;
         }
@@ -1959,6 +1985,7 @@ impl Vm {
             }
             _ => return Err(RunError::InvalidOperation("value is not a function")),
         };
+        let func = self.compiled(program, func)?;
         if program.is_local_func(func).is_none() {
             if self.frames.len() >= limits.call_depth {
                 return Err(RunError::CallLimit);
@@ -1973,12 +2000,11 @@ impl Vm {
             self.regs[base + dst as usize] = val;
             return Ok((base, top, ret_pc));
         }
-        let frame = self.enter(program, func, callee, captures, args, base, top, ret_pc, dst, limits)?;
-        self.this_arg = this;
+        let frame = self.enter(program, func, callee, captures, this, args, base, top, ret_pc, dst, limits)?;
         let local = program
             .is_local_func(func)
             .ok_or(RunError::InvalidOperation("function out of range"))?;
-        let info = &program.funcs[local as usize];
+        let info = program.funcs[local as usize].get();
         let params = frame.0 + info.locals as usize;
         let fixed = info.params as usize - usize::from(info.rest);
         for (i, &value) in values.iter().take(fixed).enumerate() {
@@ -1999,7 +2025,7 @@ impl Vm {
         limits: Limits,
         base: usize,
     ) -> Result<Val, RunError> {
-        let info = &program.funcs[func as usize];
+        let info = program.funcs[func as usize].get();
         let (mut pc, mut top) = self.resume_at.take().unwrap_or((info.entry as usize, base + info.frame as usize));
         let mut base = base;
         let mut steps = 0;
@@ -2439,14 +2465,10 @@ impl Vm {
     ) -> Result<(usize, usize, usize), RunError> {
         let here = self.fault_pc;
         let base = self.frames.last().map_or(self.entry_base, |frame| frame.top as usize);
-        let func = program.funcs.partition_point(|info| info.entry as usize <= here);
-        let frame = func
-            .checked_sub(1)
-            .and_then(|func| program.funcs.get(func))
-            .map_or(0, |info| info.frame as usize);
+        let frame = program.frame_at(here).unwrap_or(0) as usize;
         let top = base + frame;
         let scratch = (frame as u32).saturating_sub(1);
-        let (dst, ret) = match program.code.get(here).map(std::cell::Cell::get) {
+        let (dst, ret) = match program.code.get(here).map(Cell::get) {
             Some(
                 Insn::GetProp { dst, .. }
                 | Insn::GetIndex { dst, .. }
@@ -2497,15 +2519,11 @@ impl Vm {
     #[inline(never)]
     fn spread_with_getters(&mut self, program: &Program, limits: &Limits) -> Result<(usize, usize, usize), RunError> {
         let here = self.fault_pc;
-        let Some(Insn::CopyProps { dst, args }) = program.code.get(here).map(std::cell::Cell::get) else {
+        let Some(Insn::CopyProps { dst, args }) = program.code.get(here).map(Cell::get) else {
             return Err(RunError::InvalidOperation(heap::SPREAD_GETTERS));
         };
         let base = self.frames.last().map_or(self.entry_base, |frame| frame.top as usize);
-        let func = program.funcs.partition_point(|info| info.entry as usize <= here);
-        let frame = func
-            .checked_sub(1)
-            .and_then(|func| program.funcs.get(func))
-            .map_or(0, |info| info.frame as usize);
+        let frame = program.frame_at(here).unwrap_or(0) as usize;
         let top = base + frame;
         let ops = &program.operands;
         let at = args as usize;
@@ -2666,7 +2684,7 @@ impl Vm {
                 "invalid initialization or assignment to a local",
                 Insn::SetLocal { slot, .. } | Insn::SetCell { slot, .. },
             ) => {
-                let name = program.debug().local_name(self.fault_pc, slot)?;
+                let name = program.local_name(self.fault_pc, slot)?;
                 format!("cannot access '{name}' before initialization")
             }
             ("value is not a constructor", Insn::NewObjectProto { callee, .. }) if callee != load::NO_CALLEE => {
@@ -2713,7 +2731,7 @@ impl Vm {
         let callers = self.frames.iter().rev().map(|frame| (frame.ret_pc as usize).saturating_sub(1));
         let mut frames: Vec<StackFrame> = std::iter::once(pc)
             .chain(callers)
-            .filter_map(|pc| program.debug().frame(pc))
+            .filter_map(|pc| program.frame(pc))
             .take(TRACE_FRAMES)
             .collect();
         if frames.len() < TRACE_FRAMES {
@@ -2725,7 +2743,7 @@ impl Vm {
                     if frames.len() >= TRACE_FRAMES {
                         break;
                     }
-                    if let Some(frame) = outer.debug().frame(outer_pc as usize) {
+                    if let Some(frame) = outer.frame(outer_pc as usize) {
                         frames.push(frame);
                     }
                 }
@@ -2759,7 +2777,7 @@ impl Vm {
             };
             promise = match step {
                 heap::AsyncStep::Await { pc, next } => {
-                    if let Some(mut frame) = program.debug().frame((pc as usize).saturating_sub(1)) {
+                    if let Some(mut frame) = program.frame((pc as usize).saturating_sub(1)) {
                         frame.function = format!("async {}", frame.function);
                         frames.push(frame);
                     }
@@ -2797,7 +2815,6 @@ impl Vm {
         steps: &mut u64,
     ) -> Result<Exit, RunError> {
         let code = &program.code[..];
-        let ops = &program.operands[..];
         let pool = program.pool();
 
         macro_rules! r {
@@ -2881,6 +2898,8 @@ impl Vm {
                 return Ok(Exit::Handback { pc, base, top });
             }
 
+            // Taken each time: a call may have loaded code, and its operands with it.
+            let ops = &program.operands[..];
             let insn = code[pc].get();
             // Jump offsets count from the instruction itself.
             let here = pc;
@@ -3219,6 +3238,7 @@ impl Vm {
                         func,
                         Val::function(func),
                         None,
+                        Val::UNDEFINED,
                         args + 1,
                         base,
                         top,
@@ -3284,6 +3304,7 @@ impl Vm {
                         func,
                         class.unwrap_or(value),
                         captures,
+                        Val::UNDEFINED,
                         args,
                         base,
                         top,
@@ -3291,9 +3312,6 @@ impl Vm {
                         dst.into(),
                         &limits,
                     )?;
-                    if class.is_some() {
-                        self.this_arg = Val::UNDEFINED;
-                    }
                 }
                 Insn::HostCall { dst, args } => {
                     // `[import, len, slots...]`
@@ -3306,7 +3324,7 @@ impl Vm {
                         self.host_args.push(self.regs[base + slot as usize]);
                     }
                     let host_error = |message: String| {
-                        let (module, export) = &program.imports[import as usize];
+                        let (module, export) = &program.imports[(import - program.import_base) as usize];
                         RunError::Host {
                             module: module.clone(),
                             export: export.clone(),
@@ -3408,6 +3426,7 @@ impl Vm {
                             func,
                             callee,
                             captures,
+                            if is_class_call { Val::UNDEFINED } else { target },
                             args,
                             base,
                             top,
@@ -3415,7 +3434,6 @@ impl Vm {
                             dst.into(),
                             &limits,
                         )?;
-                        self.this_arg = if is_class_call { Val::UNDEFINED } else { target };
                     }
                 }
                 Insn::CallThis { dst, args } => {
@@ -3465,6 +3483,7 @@ impl Vm {
                         func,
                         callee,
                         captures,
+                        this,
                         args + 2,
                         base,
                         top,
@@ -3472,7 +3491,6 @@ impl Vm {
                         dst.into(),
                         &limits,
                     )?;
-                    self.this_arg = this;
                 }
                 Insn::This { dst } => r!(dst) = self.this_arg,
                 Insn::Callee { dst } => r!(dst) = self.callee,

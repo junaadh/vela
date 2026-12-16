@@ -1,0 +1,257 @@
+//! Code loaded at runtime, and the functions of it compiled when they are first called.
+//!
+//! The compiler gives most functions of a large file as stubs ([FunctionSource]). A stub
+//! has its id, its captures and what JavaScript sees of it as a value, so closures of it
+//! are made as usual. Calling one compiles it, before its frame is made: how large that
+//! is is known only then.
+
+use crate::{
+    Added, FastMap, Host, NATIVE_LINK, NATIVE_MODULE, Program, RunError, V, Val, Vm, api,
+    heap,
+    load::{self, FuncInfo, Insn},
+    value,
+};
+use vela_ir::{Function, FunctionSource, Module};
+
+/// What is left of the files loaded so far.
+#[derive(Default)]
+pub(crate) struct Late {
+    files: Vec<File>,
+    /// Per stub, by id: its file, and its name there.
+    stubs: FastMap<u32, (u32, String)>,
+    /// Stubs whose program was full when they were compiled: the function in another
+    /// program that has the code.
+    moved: FastMap<u32, u32>,
+}
+
+/// How the code of one file names things.
+#[derive(Default)]
+struct File {
+    source: Option<Box<dyn FunctionSource>>,
+    /// Its functions' ids.
+    names: FastMap<String, u32>,
+    /// The module's globals from `first_global` on have cells of their own.
+    first_global: u32,
+    cells: FastMap<u32, u32>,
+}
+
+impl File {
+    fn cell(&mut self, heap: &mut heap::Heap, global: u32) -> u32 {
+        *self.cells.entry(global).or_insert_with(|| {
+            let cell = heap.new_cell();
+            heap.interactive_cells.push(cell);
+            let V::Cell(id) = cell.unpack() else { unreachable!("a new cell is one") };
+            id
+        })
+    }
+}
+
+impl Vm {
+    /// Loads a dynamically compiled `Module` onto this VM without mutating the running
+    /// `Program`. Returns the global function id of `@entry`. `source` has the code of
+    /// those of its functions that are stubs.
+    pub(crate) fn load_dynamic_module(
+        &mut self,
+        current: &Program,
+        host: &dyn Host,
+        module: Module,
+        prelude_globals: u32,
+        source: Option<Box<dyn FunctionSource>>,
+    ) -> Result<u32, RunError> {
+        let mut file = File { source, first_global: prelude_globals, ..File::default() };
+        self.add_functions(current, host, module.functions, &mut file, None)?;
+        let entry = file.names.get("@entry").copied().ok_or(RunError::UnknownFunction("@entry".into()))?;
+        if file.source.is_some() {
+            self.late.files.push(file);
+        }
+        Ok(entry)
+    }
+
+    /// The function to run for a call of `func`: itself, compiled now if it was left for
+    /// later and is one of `program`'s.
+    #[inline(always)]
+    pub(crate) fn compiled(&mut self, program: &Program, func: u32) -> Result<u32, RunError> {
+        match program.is_local_func(func) {
+            Some(local) if program.funcs[local as usize].get().entry == FuncInfo::LATER => {
+                self.compile_late(program, func)
+            }
+            _ => Ok(func),
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn compile_late(&mut self, program: &Program, func: u32) -> Result<u32, RunError> {
+        const MISSING: RunError = RunError::InvalidOperation("a function without code");
+        if let Some(&moved) = self.late.moved.get(&func) {
+            return Ok(moved);
+        }
+        let host = self.active_host.ok_or(MISSING)?;
+        // SAFETY: `active_host` is set for the duration of the enclosing `run_any`.
+        let host: &dyn Host = unsafe { &*host };
+        let (at, name) = self.late.stubs.get(&func).cloned().ok_or(MISSING)?;
+        // Taken out: nothing that runs meanwhile calls a function.
+        let mut file = std::mem::take(&mut self.late.files[at as usize]);
+        let functions = match &mut file.source {
+            Some(source) => source
+                .compile(&name)
+                .map_err(|message| RunError::Thrown { kind: api::ErrorKind::Error, message: format!("SyntaxError: {message}") }),
+            None => Err(MISSING),
+        };
+        let added = functions.and_then(|functions| self.add_functions(program, host, functions, &mut file, Some((at, func))));
+        self.late.files[at as usize] = file;
+        let compiled = added?;
+        self.late.stubs.remove(&func);
+        if compiled != func {
+            self.late.moved.insert(func, compiled);
+        }
+        Ok(compiled)
+    }
+
+    /// Adds `functions` of `file` to the code loaded at runtime. `stub`: the file's place
+    /// and the id of the stub whose code the last of them is. Returns the id to call that
+    /// one by, which is another when the stub's own program has no room.
+    fn add_functions(
+        &mut self,
+        current: &Program,
+        host: &dyn Host,
+        mut functions: Vec<Function>,
+        file: &mut File,
+        stub: Option<(u32, u32)>,
+    ) -> Result<u32, RunError> {
+        let main = self.main_program_ref(current);
+        let main_ptr = main as *const Program;
+        let main_funcs = main.funcs.len() as u32;
+        self.next_dynamic_func = self.next_dynamic_func.max(main_funcs);
+        let func_base = self.next_dynamic_func;
+
+        for instruction in functions.iter_mut().flat_map(|f| &mut f.blocks).flat_map(|b| &mut b.instructions) {
+            use vela_ir::Op::*;
+            if let GlobalGet(id) | GlobalInit(id, _) | GlobalSet(id, _) = &mut instruction.op
+                && *id >= file.first_global
+            {
+                *id = file.cell(&mut self.heap, *id);
+            }
+        }
+        // The stub has its name and id already.
+        let new = functions.len() - usize::from(stub.is_some());
+        file.names.reserve(new);
+        for (i, function) in functions[..new].iter().enumerate() {
+            file.names.insert(function.name.clone(), func_base + i as u32);
+        }
+        let mut lowered = load::lower_dynamic(&functions, &file.names, &main.names)?;
+
+        // Remap atoms into main_program + vm.heap.atoms.
+        let pool = main.pool();
+        let atom_map: Vec<u32> = lowered.atoms.iter().map(|utf16| self.heap.atom(pool, utf16)).collect();
+        for site in &mut lowered.sites {
+            site.atom = atom_map[site.atom as usize];
+        }
+
+        // Offset sites and imports to append onto `self.sites` and `self.links`.
+        let site_base = self.sites.len() as u32;
+        self.sites.extend_from_slice(&lowered.sites);
+        let import_base = self.links.len() as u32;
+        for (module, export) in &lowered.imports {
+            self.links.push(if module == NATIVE_MODULE { Some(NATIVE_LINK) } else { host.resolve(module, export) });
+        }
+        for insn in &mut lowered.code {
+            match insn {
+                Insn::GetProp { site, .. } | Insn::SetProp { site, .. } => {
+                    *site += site_base;
+                }
+                Insn::CallMethod { args, .. } | Insn::CallMethodSpread { args, .. } => {
+                    lowered.operands[*args as usize] += site_base;
+                }
+                Insn::HostCall { args, .. } => {
+                    lowered.operands[*args as usize] += import_base;
+                }
+                Insn::CopyProps { args, .. } => {
+                    let at = *args as usize;
+                    let count = lowered.operands[at + 2] as usize;
+                    for slot in &mut lowered.operands[at + 3..at + 3 + count] {
+                        *slot = atom_map[*slot as usize];
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        // String constants are on the heap, so they are valid across all programs; those
+        // every program starts with are the main program's.
+        let mut strs = Vec::with_capacity(lowered.strs.len());
+        for (i, s) in lowered.strs.iter().enumerate() {
+            let units = &lowered.pool[s.start as usize..(s.start + s.len) as usize];
+            strs.push(if i as u32 <= value::OBJECT_STRING {
+                Val::str(i as u32)
+            } else if units.is_empty() {
+                Val::str(value::EMPTY)
+            } else {
+                let v = self.heap.alloc_str(units)?;
+                self.heap.interactive_cells.push(v);
+                v
+            });
+        }
+
+        let mut meta = lowered.meta;
+        let added = Added {
+            code: lowered.code,
+            operands: lowered.operands,
+            nums: lowered.nums,
+            bigints: lowered.bigints,
+            funcs: lowered.funcs,
+            imports: lowered.imports,
+            strs,
+            debug: lowered.debug,
+            empty_args: lowered.empty_args,
+        };
+        // The program so far, if this follows on from it.
+        let last = self.dynamic_programs.last().filter(|last| {
+            last.pool_owner == Some(main_ptr)
+                && last.func_base + last.funcs.len() as u32 == func_base
+                && last.import_base + last.imports.len() as u32 == import_base
+                && last.has_room(&added)
+        });
+        let own = stub.and_then(|(_, func)| last?.is_local_func(func));
+        let program = match last {
+            Some(last) => last,
+            None => {
+                let program = Program::runtime(main_ptr, func_base, import_base, &added)?;
+                self.dynamic_programs.push(Box::new(program));
+                &self.dynamic_programs[self.dynamic_programs.len() - 1]
+            }
+        };
+        program.add(added, own);
+        if own.is_some() {
+            // The stub's stays: functions of it are out there.
+            meta.pop();
+        }
+        self.next_dynamic_func = func_base + meta.len() as u32;
+
+        // Register function metadata in `heap.dyn_fn_meta` (aligned with `func_base`).
+        let expected = (func_base - main_funcs) as usize;
+        if self.heap.dyn_fn_meta.len() < expected {
+            self.heap.dyn_fn_meta.resize_with(expected, || heap::FnMeta {
+                name: Vec::new(),
+                length: 0,
+                constructible: false,
+                fresh: false,
+                generator: false,
+                is_async: false,
+                source: None,
+            });
+        }
+        self.heap.dyn_fn_meta.extend(meta);
+
+        let at = stub.map_or(self.late.files.len() as u32, |(at, _)| at);
+        for (i, function) in functions[..new].iter_mut().enumerate() {
+            if function.blocks.is_empty() {
+                self.late.stubs.insert(func_base + i as u32, (at, std::mem::take(&mut function.name)));
+            }
+        }
+        Ok(match stub {
+            Some((_, func)) if own.is_some() => func,
+            _ => func_base + new as u32,
+        })
+    }
+}

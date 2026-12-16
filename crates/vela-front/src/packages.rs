@@ -38,6 +38,23 @@ pub struct LoaderConfig {
     pub host_exports: Option<std::collections::BTreeMap<String, Vec<String>>>,
 }
 
+/// Node's defaults, with no host modules.
+static DEFAULT_LOADER: LoaderConfig = LoaderConfig {
+    conditions: Vec::new(),
+    preserve_symlinks: false,
+    preserve_symlinks_main: false,
+    hosts: None,
+    host_sources: std::collections::BTreeMap::new(),
+    prelude_hosts: None,
+    host_exports: None,
+};
+
+impl Default for &LoaderConfig {
+    fn default() -> Self {
+        &DEFAULT_LOADER
+    }
+}
+
 /// `path` as Node knows a module: the file its symbolic links lead to, or with
 /// `preserve`, the path itself made absolute (`.` and `..` removed).
 pub(crate) fn module_path(path: &Path, preserve: bool) -> std::io::Result<PathBuf> {

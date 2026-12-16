@@ -12,7 +12,7 @@
 //! - an operation whose only use is the `typed_set` right after it writes the local itself;
 //! - a comparison that only feeds a branch becomes one compare-and-jump instruction.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use vela_ir::{
     UnaryOp,
     Block, Function, Instruction, Loc, Module, NumericOp, Op, Reg, Target, Terminator, Type,
@@ -340,7 +340,7 @@ pub(crate) struct Site {
     pub ic: crate::heap::Ic,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 pub(crate) struct FuncInfo {
     pub entry: u32,
     pub locals: u32,
@@ -352,6 +352,17 @@ pub(crate) struct FuncInfo {
     pub frame: u32,
     /// It reads its callee (`Insn::Callee`): calls set `Vm::callee` for it.
     pub callee: bool,
+}
+
+impl FuncInfo {
+    /// The `entry` of a function whose code comes when it is first called (see
+    /// [crate::late]).
+    pub(crate) const LATER: u32 = u32::MAX;
+
+    /// One left for later. Its `callee` has calls take the path that looks for that.
+    fn later(function: &Function) -> Self {
+        Self { entry: Self::LATER, locals: 0, captures: function.captures, params: 0, rest: false, frame: 0, callee: true }
+    }
 }
 
 #[derive(Clone)]
@@ -433,11 +444,11 @@ impl Lazy {
 
     /// Debug tables for the base that say nothing (its own did not read): the right size,
     /// so what was lowered after it still finds its own.
-    pub(crate) fn blank_debug(&self, funcs: &[FuncInfo]) -> DebugInfo {
+    pub(crate) fn blank_debug(&self, funcs: &[std::cell::Cell<FuncInfo>]) -> DebugInfo {
         let functions = self.functions as usize;
         DebugInfo {
             locs: vec![Loc::default(); self.code_len as usize],
-            starts: funcs.iter().take(functions).map(|info| info.entry).collect(),
+            starts: funcs.iter().take(functions).map(|info| info.get().entry).collect(),
             labels: vec![(Box::from(""), Box::from("")); functions],
             names: vec![Box::default(); functions],
         }
@@ -891,7 +902,7 @@ pub(crate) fn lower_onto(mut out: Lowered, module: &Module) -> Result<Lowered, R
     let mut import_ids: HashMap<(String, String), u32> =
         out.imports.iter().enumerate().map(|(i, import)| (import.clone(), i as u32)).collect();
     for function in &module.functions {
-        let info = FunctionLowering::new(function, &mut out, &mut import_ids, None).run()?;
+        let info = FunctionLowering::new(function, &mut out, &mut import_ids, &[])?.run()?;
         out.debug.starts.push(info.entry);
         out.debug
             .labels
@@ -910,25 +921,17 @@ pub(crate) fn lower_onto(mut out: Lowered, module: &Module) -> Result<Lowered, R
     Ok(out)
 }
 
-/// Lowers a dynamically compiled module (e.g. from `eval` or `Function`) whose own
-/// functions start at global id `func_base`, while extern calls resolve against
-/// `extern_names` (the main program's function table).
+/// Lowers functions compiled at runtime (by `eval`, `Function` or `require`), which call
+/// and name each other by their ids in `names`, and the main program's by those in `main`.
+/// One without blocks stays a stub.
 pub(crate) fn lower_dynamic(
-    module: &Module,
-    extern_names: &crate::FastMap<String, u32>,
-    func_base: u32,
+    functions: &[Function],
+    names: &crate::FastMap<String, u32>,
+    main: &crate::FastMap<String, u32>,
 ) -> Result<Lowered, RunError> {
     let mut out = Lowered::fresh();
-    out.names.reserve(module.functions.len());
-    out.names.extend(
-        module
-            .functions
-            .iter()
-            .enumerate()
-            .map(|(i, f)| (f.name.clone(), func_base + i as u32)),
-    );
-    out.funcs.reserve(module.functions.len());
-    out.meta.extend(module.functions.iter().map(|function| crate::heap::FnMeta {
+    out.funcs.reserve(functions.len());
+    out.meta.extend(functions.iter().map(|function| crate::heap::FnMeta {
         name: function.js_name.encode_utf16().collect(),
         length: function.length,
         constructible: function.constructible,
@@ -938,8 +941,12 @@ pub(crate) fn lower_dynamic(
         source: function.source.clone(),
     }));
     let mut import_ids: HashMap<(String, String), u32> = HashMap::new();
-    for function in &module.functions {
-        let info = FunctionLowering::new(function, &mut out, &mut import_ids, Some(extern_names)).run()?;
+    for function in functions {
+        if function.blocks.is_empty() {
+            out.funcs.push(FuncInfo::later(function));
+            continue;
+        }
+        let info = FunctionLowering::new(function, &mut out, &mut import_ids, &[names, main])?.run()?;
         out.debug.starts.push(info.entry);
         out.debug
             .labels
@@ -957,6 +964,71 @@ pub(crate) fn lower_dynamic(
     Ok(out)
 }
 
+/// How far a file's tables are from the start of those it is added to.
+pub(crate) struct Shift {
+    pub code: u32,
+    pub operands: u32,
+    pub nums: u32,
+    pub strs: u32,
+    pub bigints: u32,
+}
+
+impl Shift {
+    /// Moves what `code` and `funcs` point at by that much. Branches and guards are
+    /// relative; functions, globals, sites and imports have ids of their own.
+    pub(crate) fn apply(&self, code: &mut [Insn], funcs: &mut [FuncInfo]) {
+        for info in funcs {
+            if info.entry != FuncInfo::LATER {
+                info.entry += self.code;
+            }
+        }
+        for insn in code {
+            use Insn::*;
+            match insn {
+                Num { value, .. } => *value += self.nums,
+                Str { value, .. } => *value += self.strs,
+                BigInt { value, .. } => *value += self.bigints,
+                Jump { target } | TryEnter { target, .. } => *target += self.code,
+                Closure { caps: at, .. }
+                | NewArray { items: at, .. }
+                | Call { args: at, .. }
+                | CallValue { args: at, .. }
+                | HostCall { args: at, .. }
+                | CallMethod { args: at, .. }
+                | Resume { args: at, .. }
+                | Native { args: at, .. }
+                | CallThis { args: at, .. }
+                | CopyProps { args: at, .. }
+                | CallSpread { args: at, .. }
+                | CallMethodSpread { args: at, .. }
+                | Intrinsics { args: at, .. } => *at += self.operands,
+                // Named, so that a new instruction with a `u32` is a choice made here.
+                Fn { func: _, .. }
+                | Undecoded { func: _ }
+                | InitGlobal { cell: _, .. }
+                | SetGlobal { cell: _, .. }
+                | GetGlobal { cell: _, .. }
+                | GetProp { site: _, .. }
+                | SetProp { site: _, .. } => {}
+                Undef { .. } | Null { .. } | Bool { .. } | Move { .. } | Add { .. } | AddNum { .. } | AddStr { .. }
+                | SubNum { .. } | MulNum { .. } | DivNum { .. } | LessNum { .. } | NegNum { .. } | Sub { .. }
+                | Mul { .. } | Div { .. } | Less { .. } | Greater { .. } | Neg { .. } | Truthy { .. }
+                | LessEq { .. } | GreaterEq { .. } | LessEqNum { .. } | Rem { .. } | RemNum { .. }
+                | StrictEq { .. } | LooseEq { .. } | Not { .. } | TypeOf { .. } | Pow { .. } | BitAnd { .. }
+                | BitOr { .. } | BitXor { .. } | Shl { .. } | Shr { .. } | UShr { .. } | BitNot { .. }
+                | ToNumber { .. } | ToNumeric { .. } | Inc { .. } | Dec { .. } | Clear { .. }
+                | InitLocal { .. } | SetLocal { .. } | GetLocal { .. } | NewCell { .. } | InitCell { .. }
+                | SetCell { .. } | GetCell { .. } | Branch { .. } | JumpIfNotLess { .. }
+                | JumpIfNotGreater { .. } | JumpIfNotLessNum { .. } | GuardOne { .. } | Return { .. }
+                | TryExit { .. } | Throw { .. } | NewObject { .. } | GetIndex { .. } | SetIndex { .. }
+                | HasProp { .. } | IterLen { .. } | This { .. } | Callee { .. } | Suspend { .. }
+                | ResumeMode { .. } | Stack { .. } | NewObjectProto { .. } | MakeClass { .. }
+                | ConstructResult { .. } | InstanceOf { .. } | ArrayPush { .. } | ArrayExtend { .. } => {}
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Field {
     Jump,
@@ -970,19 +1042,21 @@ struct FunctionLowering<'a> {
     function: &'a Function,
     out: &'a mut Lowered,
     import_ids: &'a mut HashMap<(String, String), u32>,
-    extern_names: Option<&'a crate::FastMap<String, u32>>,
-    slots: HashMap<Reg, u32>,
+    names: &'a [&'a crate::FastMap<String, u32>],
+    /// Per register: its slot.
+    slots: Vec<u32>,
     temp: u32,
     captured: Vec<bool>,
-    uses: HashMap<Reg, u32>,
-    /// (block, instruction) pairs that emit nothing in place: hoisted or folded.
-    skip: HashSet<(usize, usize)>,
-    /// `local_init`s whose declaration was skipped: plain stores, with no TDZ check.
-    stores: HashSet<(usize, usize)>,
+    /// Per register: how often it is read.
+    uses: Vec<u32>,
+    /// Per instruction, at its block's place in `starts` and on.
+    fates: Vec<Fate>,
+    starts: Vec<usize>,
     hoist: Vec<(usize, usize)>,
     /// Per block: the last instruction is a comparison fused into the branch.
     fuse: Vec<bool>,
-    block_index: HashMap<vela_ir::BlockId, usize>,
+    /// Per block id: its place in the function.
+    block_index: Vec<u32>,
     block_pc: Vec<u32>,
     fixups: Vec<(usize, Field, usize)>,
     /// The location instructions emitted now came from.
@@ -994,25 +1068,29 @@ impl<'a> FunctionLowering<'a> {
         function: &'a Function,
         out: &'a mut Lowered,
         import_ids: &'a mut HashMap<(String, String), u32>,
-        extern_names: Option<&'a crate::FastMap<String, u32>>,
-    ) -> Self {
+        names: &'a [&'a crate::FastMap<String, u32>],
+    ) -> Result<Self, RunError> {
+        let (reg_count, block_count) = numbers(function)?;
         // Escape analysis: a local needs a cell only if a closure can observe it.
         let mut captured = vec![false; function.locals as usize];
         for flag in captured.iter_mut().take(function.captures as usize) {
             *flag = true;
         }
-        let mut uses: HashMap<Reg, u32> = HashMap::new();
-        let mut count = |reg: &Reg| *uses.entry(*reg).or_default() += 1;
-        let mut params = HashSet::new();
+        let mut uses = vec![0u32; reg_count];
+        let mut count = |reg: &Reg| uses[reg.0 as usize] += 1;
+        // Per register: how many blocks have it as a parameter.
+        let mut params = vec![0u32; reg_count];
         for block in &function.blocks {
-            params.extend(block.params.iter().map(|&(reg, _)| reg));
+            for &(reg, _) in &block.params {
+                params[reg.0 as usize] += 1;
+            }
             for instruction in &block.instructions {
                 if let Op::Closure { captures, .. } = &instruction.op {
                     for &slot in captures {
                         captured[slot as usize] = true;
                     }
                 }
-                operands(&instruction.op).iter().for_each(&mut count);
+                operands(&instruction.op, |reg| count(&reg));
             }
             match &block.terminator {
                 Terminator::Return(reg) | Terminator::Throw(reg) => count(reg),
@@ -1039,63 +1117,66 @@ impl<'a> FunctionLowering<'a> {
             }
         }
 
-        let plan = plan(function, &uses, &params, &captured);
+        let mut block_index = vec![NONE; block_count];
+        for (i, block) in function.blocks.iter().enumerate() {
+            block_index[block.id.0 as usize] = i as u32;
+        }
+        // Linear positions across blocks: params at block_start[bi], instructions at
+        // starts[bi] + ii, terminator at block_end[bi].
+        let mut block_start = Vec::with_capacity(function.blocks.len());
+        let mut starts = Vec::with_capacity(function.blocks.len());
+        let mut block_end = Vec::with_capacity(function.blocks.len());
+        let mut pos = 1usize; // 0 is reserved for hoisted instructions at entry
+        for block in &function.blocks {
+            block_start.push(pos);
+            starts.push(pos + 1);
+            pos += 1 + block.instructions.len();
+            block_end.push(pos);
+            pos += 1;
+        }
+
+        let plan = plan(function, &uses, &params, &captured, &block_index, &starts, pos);
 
         // Dense slots: entry params first, so callers can copy arguments to a fixed range.
         let mut slots = plan.alias;
         let mut next = function.locals;
         for &(reg, _) in &function.blocks[0].params {
-            slots.entry(reg).or_insert_with(|| {
-                let slot = next;
+            let slot = &mut slots[reg.0 as usize];
+            if *slot == NONE {
+                *slot = next;
                 next += 1;
-                slot
-            });
+            }
         }
 
         // Resolve coalesce chains to their root register so coalesced params share one
         // live interval and one register slot.
-        let mut root_of: HashMap<Reg, Reg> = HashMap::new();
-        for &param in plan.coalesce.keys() {
-            let mut cur = param;
-            let mut seen = HashSet::new();
-            while let Some(&target) = plan.coalesce.get(&cur) {
-                if !seen.insert(cur) {
+        let coalesced = |reg: u32| plan.coalesce[reg as usize];
+        let mut root_of = vec![NONE; reg_count];
+        for param in (0..reg_count as u32).filter(|&reg| coalesced(reg) != NONE) {
+            let (mut root, mut steps) = (param, 0);
+            while coalesced(root) != NONE {
+                root = coalesced(root);
+                steps += 1;
+                // A cycle, between blocks nothing reaches.
+                if steps > reg_count {
+                    root = param;
                     break;
                 }
-                cur = target;
             }
-            root_of.insert(param, cur);
+            root_of[param as usize] = root;
         }
-        let canon = |reg: Reg| -> Reg { root_of.get(&reg).copied().unwrap_or(reg) };
+        let canon = |reg: Reg| match root_of[reg.0 as usize] {
+            NONE => reg.0 as usize,
+            root => root as usize,
+        };
 
-        // Linear positions across blocks: params at block_start[bi], instructions at
-        // block_start[bi] + 1 + ii, terminator at block_end[bi].
-        let mut block_start = Vec::with_capacity(function.blocks.len());
-        let mut block_end = Vec::with_capacity(function.blocks.len());
-        let mut pos = 1usize; // 0 is reserved for hoisted instructions at entry
-        for block in &function.blocks {
-            block_start.push(pos);
-            pos += 1 + block.instructions.len();
-            block_end.push(pos);
-            pos += 1;
-        }
-        let block_id_to_idx: HashMap<vela_ir::BlockId, usize> = function
-            .blocks
-            .iter()
-            .enumerate()
-            .map(|(i, b)| (b.id, i))
-            .collect();
-
-        let mut intervals: HashMap<Reg, (usize, usize)> = HashMap::new();
+        // Per register: the first and last position that touches it. Empty, first after
+        // last, for one nothing does.
+        let mut intervals = vec![(usize::MAX, 0usize); reg_count];
         let mut touch = |reg: Reg, at: usize| {
-            let r = canon(reg);
-            intervals
-                .entry(r)
-                .and_modify(|(s, e)| {
-                    *s = (*s).min(at);
-                    *e = (*e).max(at);
-                })
-                .or_insert((at, at));
+            let (s, e) = &mut intervals[canon(reg)];
+            *s = (*s).min(at);
+            *e = (*e).max(at);
         };
         for &(bi, ii) in &plan.hoist {
             touch(function.blocks[bi].instructions[ii].dst, 0);
@@ -1110,9 +1191,7 @@ impl<'a> FunctionLowering<'a> {
             for (ii, instruction) in block.instructions.iter().enumerate() {
                 let at = bstart + 1 + ii;
                 touch(instruction.dst, at);
-                for reg in operands(&instruction.op) {
-                    touch(reg, at);
-                }
+                operands(&instruction.op, |reg| touch(reg, at));
             }
             let targets: [&Target; 2];
             let target_slice: &[&Target] = match &block.terminator {
@@ -1150,9 +1229,8 @@ impl<'a> FunctionLowering<'a> {
                 for &reg in &target.args {
                     touch(reg, bend);
                 }
-                if let Some(&dest) = block_id_to_idx.get(&target.block)
-                    && dest <= bi
-                {
+                let dest = block_index[target.block.0 as usize] as usize;
+                if dest <= bi {
                     back_edges.push((dest, bi));
                 }
             }
@@ -1162,10 +1240,11 @@ impl<'a> FunctionLowering<'a> {
         if !back_edges.is_empty() {
             let min_header = back_edges.iter().map(|&(h, _)| block_start[h]).min().unwrap_or(usize::MAX);
             let max_latch = back_edges.iter().map(|&(_, l)| block_end[l]).max().unwrap_or(0);
-            let candidates: Vec<Reg> = intervals
+            let candidates: Vec<usize> = intervals
                 .iter()
-                .filter(|&(_, &(s, e))| s <= max_latch && e >= min_header)
-                .map(|(&r, _)| r)
+                .enumerate()
+                .filter(|&(_, &(s, e))| s <= e && s <= max_latch && e >= min_header)
+                .map(|(reg, _)| reg)
                 .collect();
             if !candidates.is_empty() {
                 back_edges.sort_unstable();
@@ -1173,7 +1252,7 @@ impl<'a> FunctionLowering<'a> {
                 loop {
                     let mut changed = false;
                     for &reg in &candidates {
-                        let (s, e) = intervals.get_mut(&reg).unwrap();
+                        let (s, e) = &mut intervals[reg];
                         for &(header, latch) in &back_edges {
                             let h_start = block_start[header];
                             let l_end = block_end[latch];
@@ -1191,12 +1270,13 @@ impl<'a> FunctionLowering<'a> {
         }
 
         // Linear-scan register allocation over live intervals.
-        let mut to_alloc: Vec<(usize, usize, Reg)> = intervals
+        let mut to_alloc: Vec<(usize, usize, usize)> = intervals
             .into_iter()
-            .filter(|(reg, _)| !slots.contains_key(reg))
+            .enumerate()
+            .filter(|&(reg, (s, e))| s <= e && slots[reg] == NONE)
             .map(|(reg, (s, e))| (s, e, reg))
             .collect();
-        to_alloc.sort_unstable_by_key(|&(s, e, reg)| (s, e, reg.0));
+        to_alloc.sort_unstable();
         let mut active: std::collections::BinaryHeap<std::cmp::Reverse<(usize, u32)>> =
             std::collections::BinaryHeap::new();
         let mut free_slots: Vec<u32> = Vec::new();
@@ -1216,45 +1296,37 @@ impl<'a> FunctionLowering<'a> {
                 next += 1;
                 slot
             };
-            slots.insert(reg, slot);
+            slots[reg] = slot;
             active.push(std::cmp::Reverse((e, slot)));
         }
         // Propagate assigned slots to all coalesced registers.
-        for (param, root) in root_of {
-            if let Some(&slot) = slots.get(&root) {
-                slots.insert(param, slot);
-            } else {
-                let slot = next;
+        for (param, &root) in root_of.iter().enumerate().filter(|&(_, &root)| root != NONE) {
+            let root = root as usize;
+            if slots[root] == NONE {
+                slots[root] = next;
                 next += 1;
-                slots.insert(root, slot);
-                slots.insert(param, slot);
             }
+            slots[param] = slots[root];
         }
         let temp = next;
-        let block_index = function
-            .blocks
-            .iter()
-            .enumerate()
-            .map(|(i, b)| (b.id, i))
-            .collect();
-        Self {
+        Ok(Self {
             function,
             out,
             import_ids,
-            extern_names,
+            names,
             slots,
             temp,
             captured,
             uses,
-            skip: plan.skip,
-            stores: plan.stores,
+            fates: plan.fates,
+            starts,
             hoist: plan.hoist,
             fuse: plan.fuse,
             block_index,
             block_pc: vec![0; function.blocks.len()],
             fixups: Vec::new(),
             loc: Loc::default(),
-        }
+        })
     }
 
     fn run(mut self) -> Result<FuncInfo, RunError> {
@@ -1292,9 +1364,13 @@ impl<'a> FunctionLowering<'a> {
         })
     }
 
+    fn index_of(&self, block: vela_ir::BlockId) -> usize {
+        self.block_index[block.0 as usize] as usize
+    }
+
     /// `reg`'s slot. In range for `u16`: `run` checked the frame size first.
     fn slot(&self, reg: Reg) -> u16 {
-        self.slots[&reg] as u16
+        self.slots[reg.0 as usize] as u16
     }
 
     fn emit(&mut self, insn: Insn) -> usize {
@@ -1323,7 +1399,7 @@ impl<'a> FunctionLowering<'a> {
         self.out
             .names
             .get(name)
-            .or_else(|| self.extern_names.and_then(|m| m.get(name)))
+            .or_else(|| self.names.iter().find_map(|names| names.get(name)))
             .copied()
             .ok_or_else(|| RunError::UnknownFunction(name.into()))
     }
@@ -1332,11 +1408,12 @@ impl<'a> FunctionLowering<'a> {
         let fused = self.fuse[index];
         let last = block.instructions.len().wrapping_sub(1);
         for (i, instruction) in block.instructions.iter().enumerate() {
-            if self.skip.contains(&(index, i)) || (fused && i == last) {
+            let fate = self.fates[self.starts[index] + i];
+            if fate == Fate::Skip || (fused && i == last) {
                 continue;
             }
             if let (true, Op::LocalInit(slot, src)) =
-                (self.stores.contains(&(index, i)), &instruction.op)
+                (fate == Fate::Store, &instruction.op)
             {
                 let store = Instruction {
                     op: Op::TypedSet(*slot, *src),
@@ -1359,7 +1436,7 @@ impl<'a> FunctionLowering<'a> {
                 self.emit(Insn::Throw { src });
             }
             Terminator::Jump(target) => {
-                let dest = self.block_index[&target.block];
+                let dest = self.index_of(target.block);
                 let moved = self.moves(target);
                 if moved || dest != index + 1 {
                     let pc = self.emit(Insn::Jump { target: 0 });
@@ -1380,7 +1457,7 @@ impl<'a> FunctionLowering<'a> {
                 });
                 // The true edge falls through, unless the false edge needs a move stub there.
                 let stub = !self.pending(on_false).is_empty();
-                let dest = self.block_index[&on_true.block];
+                let dest = self.index_of(on_true.block);
                 let moved = self.moves(on_true);
                 if moved || stub || dest != index + 1 {
                     let jump = self.emit(Insn::Jump { target: 0 });
@@ -1436,8 +1513,8 @@ impl<'a> FunctionLowering<'a> {
             self.out.globals = self.out.globals.max(cell + 1);
         }
         let dst = self.slot(instruction.dst);
-        let used = self.uses.contains_key(&instruction.dst);
-        let r = |reg: &Reg| self.slots[reg] as u16;
+        let used = self.uses[instruction.dst.0 as usize] > 0;
+        let r = |reg: &Reg| self.slots[reg.0 as usize] as u16;
         let insn = match &instruction.op {
             Op::ConstNumber(value) => {
                 // The VM's values need canonical NaNs; IR can carry any.
@@ -1595,7 +1672,7 @@ impl<'a> FunctionLowering<'a> {
             },
             Op::JsNeg(src) => Insn::Neg { dst, src: r(src) },
             Op::TryEnter(handler) => {
-                let index = self.block_index[handler];
+                let index = self.index_of(*handler);
                 let (param, _) = self.function.blocks[index].params[0];
                 let slot = self.slot(param);
                 let pc = self.emit(Insn::TryEnter { slot, target: 0 });
@@ -1851,7 +1928,7 @@ impl<'a> FunctionLowering<'a> {
     /// Points the `field` edge of each instruction in `pcs` at `target`'s block, or at
     /// one stub, shared by all of them, that performs the edge's moves.
     fn edge(&mut self, pcs: &[usize], field: Field, target: &Target) -> Result<(), RunError> {
-        let dest = self.block_index[&target.block];
+        let dest = self.index_of(target.block);
         let stub = self.out.code.len();
         if self.moves(target) {
             for &pc in pcs {
@@ -1869,7 +1946,7 @@ impl<'a> FunctionLowering<'a> {
 
     /// The (destination, source) slot pairs an edge must copy.
     fn pending(&self, target: &Target) -> Vec<(u16, u16)> {
-        let dest = &self.function.blocks[self.block_index[&target.block]];
+        let dest = &self.function.blocks[self.index_of(target.block)];
         target
             .args
             .iter()
@@ -1936,7 +2013,9 @@ fn patch(insn: &mut Insn, pc: usize, field: Field, target: usize) -> Result<(), 
     Ok(())
 }
 
-fn operands(op: &Op) -> Vec<Reg> {
+/// Calls `each` with every register `op` reads, in order. Lowering asks several times per
+/// instruction, so it makes no list.
+fn operands(op: &Op, mut each: impl FnMut(Reg)) {
     match op {
         Op::ToValue(a)
         | Op::Truthy(a)
@@ -1945,12 +2024,12 @@ fn operands(op: &Op) -> Vec<Reg> {
         | Op::Not(a)
         | Op::TypeOf(a)
         | Op::JsBitNot(a)
-        | Op::JsUnary(_, a) => vec![*a],
+        | Op::JsUnary(_, a) => each(*a),
         Op::LocalInit(_, a)
         | Op::LocalSet(_, a)
         | Op::TypedSet(_, a)
         | Op::GlobalInit(_, a)
-        | Op::GlobalSet(_, a) => vec![*a],
+        | Op::GlobalSet(_, a) => each(*a),
         Op::JsAdd(a, b)
         | Op::NumberAdd(a, b)
         | Op::NumberSub(a, b)
@@ -1973,13 +2052,13 @@ fn operands(op: &Op) -> Vec<Reg> {
         | Op::JsNumeric(_, a, b)
         | Op::GetIndex(a, b)
         | Op::HasProp(a, b)
-        | Op::SetProp(a, _, b) => vec![*a, *b],
+        | Op::SetProp(a, _, b) => [*a, *b].into_iter().for_each(each),
         Op::GetProp(a, _)
         | Op::IterLen(a)
         | Op::NewObjectProto(a)
         | Op::MakeClass(a)
-        | Op::Suspend(a) => vec![*a],
-        Op::Resume(a, b, c) => vec![*a, *b, *c],
+        | Op::Suspend(a) => each(*a),
+        Op::Resume(a, b, c) => [*a, *b, *c].into_iter().for_each(each),
         Op::ConstructResult(a, b)
         | Op::NewInstance(a, b)
         | Op::InstanceOf(a, b)
@@ -1987,24 +2066,15 @@ fn operands(op: &Op) -> Vec<Reg> {
         | Op::ArrayExtend(a, b)
         | Op::CopyProps {
             target: a, src: b, ..
-        } => vec![*a, *b],
-        Op::CallSpread { callee, this, args } => vec![*callee, *this, *args],
-        Op::CallMethodSpread { object, args, .. } => vec![*object, *args],
-        Op::Intrinsics(classes) => classes.clone(),
-        Op::Native { args, .. } => args.clone(),
-        Op::CallThis { callee, this, args } => [*callee, *this]
-            .into_iter()
-            .chain(args.iter().copied())
-            .collect(),
-        Op::NewArray(items) => items.clone(),
-        Op::CallMethod { object, args, .. } => std::iter::once(*object)
-            .chain(args.iter().copied())
-            .collect(),
-        Op::SetIndex(a, b, c) => vec![*a, *b, *c],
-        Op::CallValue { callee, args } => std::iter::once(*callee)
-            .chain(args.iter().copied())
-            .collect(),
-        Op::Call { args, .. } | Op::HostCall { args, .. } => args.clone(),
+        } => [*a, *b].into_iter().for_each(each),
+        Op::CallSpread { callee, this, args } => [*callee, *this, *args].into_iter().for_each(each),
+        Op::CallMethodSpread { object, args, .. } => [*object, *args].into_iter().for_each(each),
+        Op::Intrinsics(regs) | Op::NewArray(regs) => regs.iter().copied().for_each(each),
+        Op::Native { args, .. } | Op::Call { args, .. } | Op::HostCall { args, .. } => args.iter().copied().for_each(each),
+        Op::CallThis { callee, this, args } => [*callee, *this].into_iter().chain(args.iter().copied()).for_each(each),
+        Op::CallMethod { object, args, .. } => std::iter::once(*object).chain(args.iter().copied()).for_each(each),
+        Op::SetIndex(a, b, c) => [*a, *b, *c].into_iter().for_each(each),
+        Op::CallValue { callee, args } => std::iter::once(*callee).chain(args.iter().copied()).for_each(each),
         Op::ConstNumber(_)
         | Op::ConstBigInt(_)
         | Op::ConstString(_)
@@ -2022,49 +2092,81 @@ fn operands(op: &Op) -> Vec<Reg> {
         | Op::Callee
         | Op::ResumeMode
         | Op::Stack
-        | Op::NewObject => vec![],
+        | Op::NewObject => {}
     }
 }
 
+/// No slot, register or block, where a table has one or none.
+const NONE: u32 = u32::MAX;
+
+/// Register and block numbers are indexes into tables. The compiler numbers them from 0;
+/// IR written by hand may not, and this is the most memory it can ask for.
+const MAX_NUMBER: u32 = 1 << 24;
+
+/// How long tables indexed by `function`'s registers, and by its blocks, are.
+fn numbers(function: &Function) -> Result<(usize, usize), RunError> {
+    let (mut regs, mut blocks) = (0, 0);
+    let mut reg = |reg: Reg| regs = regs.max(reg.0);
+    for block in &function.blocks {
+        blocks = blocks.max(block.id.0);
+        block.params.iter().for_each(|&(param, _)| reg(param));
+        block.instructions.iter().for_each(|instruction| reg(instruction.dst));
+    }
+    // What is read is defined (`verify`), so these are all.
+    if regs >= MAX_NUMBER || blocks >= MAX_NUMBER {
+        return Err(RunError::InvalidOperation("register and block numbers must be below 16,777,216"));
+    }
+    Ok((regs as usize + 1, blocks as usize + 1))
+}
+
+/// What becomes of an instruction, by its position in the function.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fate {
+    Emit,
+    /// Emits nothing in place: hoisted or folded.
+    Skip,
+    /// A `local_init` whose declaration was skipped: a plain store, with no TDZ check.
+    Store,
+}
+
 struct Plan {
-    /// Registers that live in a local's slot instead of their own.
-    alias: HashMap<Reg, u32>,
-    skip: HashSet<(usize, usize)>,
-    stores: HashSet<(usize, usize)>,
+    /// Per register: the slot of the local it lives in, instead of its own, or [NONE].
+    alias: Vec<u32>,
+    fates: Vec<Fate>,
     hoist: Vec<(usize, usize)>,
     fuse: Vec<bool>,
-    /// Block parameters that share the slot of their only incoming argument.
-    coalesce: HashMap<Reg, Reg>,
+    /// Per register: for a block parameter that shares the slot of its only incoming
+    /// argument, that argument; else [NONE].
+    coalesce: Vec<u32>,
 }
 
 /// Chooses the peepholes. Every one is local to a block and leaves alone any register that
 /// is also a block parameter, since an edge may write a parameter's slot.
 fn plan(
     function: &Function,
-    uses: &HashMap<Reg, u32>,
-    params: &HashSet<Reg>,
+    uses: &[u32],
+    params: &[u32],
     captured: &[bool],
+    index: &[u32],
+    starts: &[usize],
+    positions: usize,
 ) -> Plan {
     let mut plan = Plan {
-        alias: HashMap::new(),
-        skip: HashSet::new(),
-        stores: HashSet::new(),
+        alias: vec![NONE; uses.len()],
+        fates: vec![Fate::Emit; positions],
         hoist: Vec::new(),
         fuse: vec![false; function.blocks.len()],
-        coalesce: HashMap::new(),
+        coalesce: vec![NONE; uses.len()],
     };
-    let once = |reg: &Reg| uses.get(reg) == Some(&1) && !params.contains(reg);
-    let index: HashMap<_, _> = function
-        .blocks
-        .iter()
-        .enumerate()
-        .map(|(i, block)| (block.id, i))
-        .collect();
+    let used = |reg: Reg| uses[reg.0 as usize] > 0;
+    let param = |reg: Reg| params[reg.0 as usize] > 0;
+    let once = |reg: Reg| uses[reg.0 as usize] == 1 && !param(reg);
+    let index_of = |target: &Target| index[target.block.0 as usize] as usize;
     // Blocks are laid out in source order, so a backward edge spans a loop body.
     let mut in_loop = vec![false; function.blocks.len()];
     for (from, block) in function.blocks.iter().enumerate() {
         for target in targets(&block.terminator) {
-            let to = index[&target.block];
+            let to = index_of(target);
             if to <= from {
                 in_loop[to..=from].fill(true);
             }
@@ -2076,7 +2178,7 @@ fn plan(
             (&block.terminator, instructions.last())
         {
             plan.fuse[index] = last.dst == *condition
-                && once(condition)
+                && once(*condition)
                 && matches!(last.op, Op::NumberLess(..) | Op::JsLess(..) | Op::JsGreater(..));
         }
 
@@ -2087,13 +2189,13 @@ fn plan(
                 Op::TypedSet(slot, src)
                     if i > 0
                         && instructions[i - 1].dst == src
-                        && once(&src)
-                        && !uses.contains_key(&instruction.dst)
+                        && once(src)
+                        && !used(instruction.dst)
                         && foldable(&instructions[i - 1].op) =>
                 {
                     // The producer writes the local itself, one instruction earlier.
-                    plan.alias.insert(src, slot);
-                    plan.skip.insert((index, i));
+                    plan.alias[src.0 as usize] = slot;
+                    plan.fates[starts[index] + i] = Fate::Skip;
                     writes.push((i - 1, slot));
                 }
                 Op::TypedSet(slot, _)
@@ -2110,25 +2212,25 @@ fn plan(
                 // Declaring a local that is written before anything else touches it: the
                 // TDZ marker would never be observed. A captured local keeps its
                 // declaration, which makes the binding's fresh cell.
-                Op::LocalDeclare(slot) if !uses.contains_key(&reg) => {
+                Op::LocalDeclare(slot) if !used(reg) => {
                     let next = instructions[i + 1..]
                         .iter()
                         .position(|later| touches(&later.op, slot))
                         .map(|at| (i + 1 + at, &instructions[i + 1 + at].op));
                     match next {
                         Some((_, Op::TypedSet(..))) => {
-                            plan.skip.insert((index, i));
+                            plan.fates[starts[index] + i] = Fate::Skip;
                         }
                         // The initialization becomes a plain store: nothing could have
                         // seen the slot in between.
                         Some((at, Op::LocalInit(..))) if !captured[slot as usize] => {
-                            plan.skip.insert((index, i));
-                            plan.stores.insert((index, at));
+                            plan.fates[starts[index] + i] = Fate::Skip;
+                            plan.fates[starts[index] + at] = Fate::Store;
                         }
                         _ => {}
                     }
                 }
-                Op::TypedGet(slot, _) if !params.contains(&reg) && uses.contains_key(&reg) => {
+                Op::TypedGet(slot, _) if !param(reg) && used(reg) => {
                     let next_write = writes
                         .iter()
                         .filter(|&&(at, written)| at > i && written == slot)
@@ -2136,7 +2238,7 @@ fn plan(
                         .min();
                     let last_use = last_use(block, i, reg);
                     if next_write.is_none_or(|at| last_use <= at) {
-                        plan.alias.insert(reg, slot);
+                        plan.alias[reg.0 as usize] = slot;
                     }
                 }
                 Op::ConstNumber(_)
@@ -2145,12 +2247,12 @@ fn plan(
                 | Op::Undefined
                 | Op::Null
                     if in_loop[index]
-                        && !params.contains(&reg)
-                        && uses.contains_key(&reg)
-                        && !plan.alias.contains_key(&reg) =>
+                        && !param(reg)
+                        && used(reg)
+                        && plan.alias[reg.0 as usize] == NONE =>
                 {
                     plan.hoist.push((index, i));
-                    plan.skip.insert((index, i));
+                    plan.fates[starts[index] + i] = Fate::Skip;
                 }
                 _ => {}
             }
@@ -2160,54 +2262,44 @@ fn plan(
     // A block with one incoming edge can keep its parameters in its arguments' slots:
     // the edge then needs no moves. This is what makes a guard's refined values free.
     let mut incoming = vec![0usize; function.blocks.len()];
-    let mut param_blocks: HashMap<Reg, usize> = HashMap::new();
+    let mut defined = vec![false; uses.len()];
     for block in &function.blocks {
         for target in targets(&block.terminator) {
-            incoming[index[&target.block]] += 1;
+            incoming[index_of(target)] += 1;
         }
-        for &(reg, _) in &block.params {
-            *param_blocks.entry(reg).or_default() += 1;
+        for instruction in &block.instructions {
+            defined[instruction.dst.0 as usize] = true;
         }
     }
-    let defined: HashSet<Reg> = function
-        .blocks
-        .iter()
-        .flat_map(|block| &block.instructions)
-        .map(|instruction| instruction.dst)
-        .collect();
-    let mut coalesce = HashMap::new();
     for block in &function.blocks {
         for target in targets(&block.terminator) {
-            let to = index[&target.block];
+            let to = index_of(target);
             if to == 0 || incoming[to] != 1 {
                 continue;
             }
             for (&arg, &(param, _)) in target.args.iter().zip(&function.blocks[to].params) {
-                if arg != param
-                    && param_blocks[&param] == 1
-                    && !defined.contains(&param)
-                    && !plan.alias.contains_key(&arg)
-                {
-                    coalesce.insert(param, arg);
+                let at = param.0 as usize;
+                if arg != param && params[at] == 1 && !defined[at] && plan.alias[arg.0 as usize] == NONE {
+                    plan.coalesce[at] = arg.0;
                 }
             }
         }
     }
-    plan.coalesce = coalesce;
     plan
 }
 
-fn targets(terminator: &Terminator) -> Vec<&Target> {
-    match terminator {
-        Terminator::Return(_) | Terminator::Throw(_) => vec![],
-        Terminator::Jump(target) => vec![target],
+fn targets(terminator: &Terminator) -> impl Iterator<Item = &Target> {
+    let (first, second) = match terminator {
+        Terminator::Return(_) | Terminator::Throw(_) => (None, None),
+        Terminator::Jump(target) => (Some(target), None),
         Terminator::Branch {
             on_true, on_false, ..
-        } => vec![on_true, on_false],
+        } => (Some(on_true), Some(on_false)),
         Terminator::Guard {
             on_match, on_other, ..
-        } => vec![on_match, on_other],
-    }
+        } => (Some(on_match), Some(on_other)),
+    };
+    first.into_iter().chain(second)
 }
 
 /// Whether `op` reads, writes or captures local `slot`.
@@ -2278,7 +2370,11 @@ fn last_use(block: &Block, def: usize, reg: Reg) -> usize {
         .enumerate()
         .skip(def + 1)
         .rev()
-        .find(|(_, instruction)| operands(&instruction.op).contains(&reg))
+        .find(|(_, instruction)| {
+            let mut read = false;
+            operands(&instruction.op, |operand| read |= operand == reg);
+            read
+        })
         .map(|(i, _)| i)
         .unwrap_or(def)
 }

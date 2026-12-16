@@ -45,7 +45,7 @@ pub(crate) fn run_threaded(
     limits: Limits,
     base: usize,
 ) -> Result<Val, RunError> {
-    let info = &program.funcs[func as usize];
+    let info = program.funcs[func as usize].get();
     let (pc, top) = vm.resume_at.take().unwrap_or((info.entry as usize, base + info.frame as usize));
     let code = &program.code[..];
     let mut cx = Cx {
@@ -152,7 +152,7 @@ fn enter_fast(
         return None;
     }
     let local = program.is_local_func(func)?;
-    let info = program.funcs.get(local as usize)?;
+    let info = program.funcs.get(local as usize)?.get();
     // A rest parameter allocates, and a callee read needs the function: `enter` does those.
     if info.rest || info.callee {
         return None;
@@ -829,6 +829,7 @@ handler! {
             func,
             Val::function(func),
             None,
+            Val::UNDEFINED,
             args + 1,
             cx.base,
             cx.top,
@@ -957,6 +958,7 @@ handler! {
             func,
             class.unwrap_or(value),
             captures,
+            Val::UNDEFINED,
             args + 1,
             cx.base,
             cx.top,
@@ -964,9 +966,6 @@ handler! {
             dst.into(),
             &cx.limits,
         );
-        if class.is_some() {
-            cx.vm.this_arg = Val::UNDEFINED;
-        }
         let (base, top, entry) = match entered {
             Ok(callee) => callee,
             Err(error) => fail!(error),
@@ -1260,6 +1259,7 @@ handler! {
             func,
             callee,
             captures,
+            if is_class_call { Val::UNDEFINED } else { target },
             args,
             cx.base,
             cx.top,
@@ -1271,7 +1271,6 @@ handler! {
             Ok(callee) => callee,
             Err(error) => fail!(error),
         };
-        cx.vm.this_arg = if is_class_call { Val::UNDEFINED } else { target };
         cx.base = base;
         cx.top = top;
         refresh!();
@@ -1379,6 +1378,7 @@ handler! {
             func,
             callee,
             captures,
+            this,
             args + 2,
             cx.base,
             cx.top,
@@ -1390,7 +1390,6 @@ handler! {
             Ok(callee) => callee,
             Err(error) => fail!(error),
         };
-        cx.vm.this_arg = this;
         cx.base = base;
         cx.top = top;
         refresh!();
@@ -2060,7 +2059,7 @@ handlers! {
             cx.vm.host_args.push(value);
         }
         let host_error = |message: String| {
-            let (module, export) = &program.imports[import as usize];
+            let (module, export) = &program.imports[(import - program.import_base) as usize];
             RunError::Host {
                 module: module.clone(),
                 export: export.clone(),

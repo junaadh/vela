@@ -858,7 +858,7 @@ defineLazyProperties(
 
 // Vela: Node's ES module facade for a built-in, written out: `module.exports` as the
 // default and `"module.exports"` export, and its members by name. The members Node loads
-// lazily (`parseArgs`, `TextDecoder`, `TextEncoder`, `MIMEType`, `MIMEParams`, `diff`,
+// lazily (`TextDecoder`, `TextEncoder`, `MIMEType`, `MIMEParams`, `diff`,
 // `debounce`, `throttle`, `setTraceSigInt`, `transferableAbortSignal`,
 // `transferableAbortController`, `aborted`) are only on the default export, so loading
 // this module loads none of their modules.
@@ -887,6 +887,7 @@ export {
   types,
   parseEnv,
 };
+export { parseArgs } from 'node:internal/util/parse_args/parse_args';
 const { _extend: deprecatedExtend } = util;
 export { deprecatedExtend as _extend };
 export const {

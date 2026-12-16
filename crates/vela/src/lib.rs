@@ -127,6 +127,14 @@ impl Rt {
             "vela:eval".into(),
             vec!["evalCode".into(), "resolveImport".into(), "resolveRequire".into()],
         );
+        let loader = vela_front::lint::repl::EvalLoader::new(loader, Options { use_type_evidence: true });
+        // For comparing the two: `1` compiles all of a file when it loads, `0` leaves what
+        // it can of every file until it is called.
+        let loader = match std::env::var("VELA_EAGER").as_deref() {
+            Ok("1") => loader.waits_from(usize::MAX),
+            Ok("0") => loader.waits_from(0),
+            _ => loader,
+        };
         self.host
             .module("vela:eval")
             .function("resolveImport", |specifier: String, filename: String| {
@@ -143,15 +151,13 @@ impl Rt {
                     let fname = filename.unwrap_or_else(|| "<eval>.js".to_string());
                     let path = std::path::Path::new(&fname);
                     vela_vm::note_eval_source(&vela_front::lint::repl::eval_source_name(path), &code);
-                    let (module, prelude_globals) = vela_front::lint::repl::compile_eval(
+                    let compiled = vela_front::lint::repl::compile_eval(
                         path,
                         &code,
-                        if path.extension().is_some_and(|ext| ext == "mjs") { loader.clone() } else { LoaderConfig::default() },
-                        Options { use_type_evidence: true },
-                        &TargetConfig::default(),
+                        &loader,
                     )
                     .map_err(|err| Throw::error(format!("SyntaxError: {err}")))?;
-                    cx.eval_ir_module(module, prelude_globals)
+                    cx.eval_ir_module(compiled.module, compiled.prelude_globals, compiled.late)
                 },
             )
             .expect("vela:eval registers once");

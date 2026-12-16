@@ -223,7 +223,7 @@ impl Scope {
                 .max(library.map_or(prelude.next_global, |lib| lib.next_global)),
             next_module: self.next_module,
             library,
-            loader,
+            loader: &loader,
             target,
             options,
             ..Default::default()
@@ -367,36 +367,81 @@ impl Scope {
     }
 }
 
+/// What runtime compiles (`eval`, `Function`, a computed `require`) share: how they find
+/// modules, and whether the shared [Library] is what that gives. Checking hashes all of
+/// the host's sources, so it happens once, not for every file.
+pub struct EvalLoader {
+    loader: LoaderConfig,
+    options: Options,
+    library: std::sync::OnceLock<Option<&'static Library>>,
+    /// Files at least this long leave their functions until they are called.
+    waits_from: usize,
+}
+
+/// What [compile_eval] makes: `@init` returns the script's completion value.
+pub struct Evaluated {
+    pub module: Module,
+    pub prelude_globals: u32,
+    /// The code of the functions that are stubs in `module`, if any is.
+    pub late: Option<Box<dyn FunctionSource>>,
+}
+
+/// Below this, keeping a file's tree for later costs more than compiling all of it.
+const WAITS_FROM: usize = 2048;
+
+impl EvalLoader {
+    pub fn new(loader: LoaderConfig, options: Options) -> Self {
+        Self {
+            loader,
+            options,
+            library: std::sync::OnceLock::new(),
+            waits_from: WAITS_FROM,
+        }
+    }
+
+    /// Leaves functions until they are called in files from `length` bytes on: 0 for all,
+    /// `usize::MAX` for none.
+    pub fn waits_from(mut self, length: usize) -> Self {
+        self.waits_from = length;
+        self
+    }
+
+    fn library(&self) -> Option<&'static Library> {
+        *self
+            .library
+            .get_or_init(|| Library::shared().filter(|lib| lib.fits(&self.loader, self.options, &target::Target::default())))
+    }
+}
+
 /// Compiles a JavaScript source string for runtime `eval()` / `Function()` / dynamic `require()`.
 /// Links against the shared prelude (so all built-ins and globalThis hooks work) and returns
 /// `(module, prelude_globals)` where `@init` returns the script's completion value.
 pub fn compile_eval(
     path: &Path,
     text: &str,
-    loader: LoaderConfig,
-    options: Options,
-    _config: &TargetConfig,
-) -> Result<(Module, u32)> {
+    eval: &EvalLoader,
+) -> Result<Evaluated> {
     let target = target::Target::default();
     let prelude = Prelude::shared()?;
     // A runtime import shares the initialized library with its caller. Only
     // the newly compiled modules need fresh global slots.
-    let library = Library::shared().filter(|lib| lib.fits(&loader, options, &target));
+    let library = eval.library();
     let prelude_globals = library.map_or(prelude.next_global, |lib| lib.next_global);
     let mut compiler = Compiler {
         next_global: prelude_globals,
         next_module: 1,
         library,
         library_used: library.is_some(),
-        loader,
+        loader: &eval.loader,
         target,
-        options,
+        options: eval.options,
+        wait: text.len() >= eval.waits_from,
         ..Default::default()
     };
     compiler.prelude_globals = Some(prelude.globals.clone());
     compiler.prelude_public = prelude.public.clone();
     let eval_path = path.with_extension("mjs");
-    let mut source = Source::parse(&eval_path, text.to_string(), Some(target), true)?;
+    let mut source = Source::parse(&eval_path, text.to_string(), None, true)?;
     let needs_void = source.body.is_empty()
         || matches!(
             source.body.last(),
@@ -429,13 +474,22 @@ pub fn compile_eval(
     if let Some(globals) = &mut compiler.prelude_globals {
         globals.remove(NODE_VERSION);
     }
+    let mut left = std::mem::take(&mut compiler.late);
+    let units: Vec<_> = std::mem::take(&mut compiler.units)
+        .into_iter()
+        .filter_map(|unit| {
+            let (globals, names, late) = left.remove(&unit.id)?;
+            late::LateUnit::new(unit.source, unit.symbols, globals, names, eval.options, late)
+        })
+        .collect();
+    let late = (!units.is_empty()).then(|| Box::new(late::LateUnits { units, file: shown.clone() }) as Box<dyn FunctionSource>);
     let mut module = compiler.finish_with_jobs(Some(JOBS));
     for function in &mut module.functions {
         if !function.file.is_empty() {
             function.file = shown.clone();
         }
     }
-    Ok((module, prelude_globals))
+    Ok(Evaluated { module, prelude_globals, late })
 }
 
 /// The path `compile_eval` writes into stack frames for `path`: absolute, so `eval` and

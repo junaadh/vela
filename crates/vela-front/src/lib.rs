@@ -1,6 +1,6 @@
 //! SWC parsing and lowering for the Vela prototype.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -11,13 +11,16 @@ use swc_ecma_parser::{Syntax, parse_file_as_module};
 
 mod commonjs;
 mod jsdoc;
+mod late;
 mod packages;
 mod desugar;
 mod modules;
+mod names;
 pub mod lint;
 mod versions;
 pub mod target;
 mod typescript;
+use names::{NameId, NameMap, NameSet, Names, THIS};
 use vela_ir::*;
 
 pub use lint::{Diagnostic, Level, LintConfig};
@@ -767,7 +770,7 @@ fn evaluation_order(units: &[Unit], index: usize, visited: &mut HashSet<usize>, 
 }
 
 #[derive(Default)]
-struct Compiler {
+struct Compiler<'a> {
     module: Module,
     /// The Node and TypeScript whose semantics the program follows.
     target: target::Target,
@@ -805,7 +808,8 @@ struct Compiler {
     entry_commonjs: bool,
     /// The CommonJS loader's module, once a CommonJS module needs it.
     commonjs_runtime: Option<usize>,
-    loader: LoaderConfig,
+    /// Borrowed: it holds all of the host's sources, and a program compiles many times.
+    loader: &'a LoaderConfig,
     options: Options,
     /// The prelude's globals, once a module needed it.
     prelude_globals: Option<Globals>,
@@ -826,6 +830,10 @@ struct Compiler {
     /// What builds the library namespace objects the program asks for (see
     /// [LibraryUnit::namespace_init]): they run before the modules.
     namespace_inits: Vec<String>,
+    /// Whether functions may be left as stubs (see [late]), and what those need then, by
+    /// the id of their unit. A library's unit has none: it was compiled before.
+    wait: bool,
+    late: HashMap<String, (Globals, Names, late::Late)>,
 }
 
 /// Whether `text` names something the prelude defines: one of its globals, a method of
@@ -1120,7 +1128,7 @@ impl Prelude {
         let slot = compiler.next_global;
         compiler.next_global += 1;
         unit.globals.insert(NODE_VERSION.into(), Global { slot, mutable: false });
-        let init = compiler.compile_unit(&unit)?;
+        let init = compiler.compile_unit(&unit, false)?;
         Ok(Self {
             module: std::sync::OnceLock::from(compiler.module),
             globals: unit.globals,
@@ -1281,7 +1289,7 @@ impl Library {
         let prelude = Prelude::shared()?;
         let mut compiler = Compiler {
             options,
-            loader: loader.clone(),
+            loader,
             next_global: prelude.next_global,
             id_prefix: "L",
             ..Default::default()
@@ -1597,7 +1605,7 @@ pub fn compile(
         options,
         target,
         lint_settings: Some(lints.clone()),
-        loader: loader.clone(),
+        loader,
         // The prelude's globals come first (see `Prelude`).
         next_global: Prelude::shared()?.next_global,
         ..Default::default()
@@ -1663,7 +1671,7 @@ pub fn compile_file(path: &Path, options: Options) -> Result<Module> {
     unless_denied(compile(path, None, options, &LintConfig::new(), &TargetConfig::new(), &LoaderConfig::default())?)
 }
 
-impl Compiler {
+impl Compiler<'_> {
     /// Loads the module at `path` and, depth first, what it imports: its index.
     fn load(&mut self, path: &Path) -> Result<usize> {
         self.load_as(path, self.loader.preserve_symlinks)
@@ -3067,7 +3075,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         let units = std::mem::take(&mut self.units);
         let mut inits = Vec::with_capacity(units.len());
         for unit in &units {
-            inits.push(self.compile_unit(unit)?);
+            inits.push(self.compile_unit(unit, self.wait)?);
         }
         let mut order = Vec::new();
         let mut visited = HashSet::new();
@@ -3331,12 +3339,12 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         let mut builder = self.units.pop().expect("pushed above");
         builder.globals.insert(modules::NAMESPACE.into(), global);
         builder.source.body = modules::namespace_statements(&readable).into_iter().map(ast::ModuleItem::Stmt).collect();
-        self.compile_unit(&builder)
+        self.compile_unit(&builder, false)
     }
 
     /// Compiles one declared and linked module: its functions and its initializer,
     /// whose name it returns.
-    fn compile_unit(&mut self, unit: &Unit) -> Result<String> {
+    fn compile_unit(&mut self, unit: &Unit, wait: bool) -> Result<String> {
         if let Some(library) = unit.library {
             if library.prelude {
                 self.prelude()?;
@@ -3392,10 +3400,14 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 globals.insert("globalThis".into(), *global);
             }
         }
+        let names = Names::of(&source.body);
+        let late = wait.then(|| late::Late::new(&source.body, symbols));
         let context = Context {
             source,
             symbols,
             globals: &globals,
+            names: &names,
+            late: late.as_ref(),
             options: self.options,
             prelude: id == PRELUDE,
         };
@@ -3441,6 +3453,9 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 builder.statements(statements.iter().copied())
             },
         )?);
+        if let Some(late) = late {
+            self.late.insert(id.clone(), (globals, names, late));
+        }
         Ok(init)
     }
 
@@ -3479,6 +3494,14 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         } else {
             declaration.ident.sym.to_string()
         };
+        let binds_this = uses_this(context.names, function);
+        if let Some(late) = context.late
+            && late.can_wait((&**function).into(), context.names, &[])
+        {
+            self.module.functions.push(stub(name.clone(), display.clone(), &meta, 0, context));
+            late.defer(name, late::Deferred { display, meta, inherited: None, binds_this, node: (&**function).into() });
+            return Ok(());
+        }
         self.module.functions.extend(compile_function(
             name,
             display,
@@ -3486,7 +3509,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             context,
             None,
             &params,
-            uses_this(&params, &body.stmts),
+            binds_this,
             &|builder| builder.statements(&body.stmts),
         )?);
         Ok(())
@@ -3825,9 +3848,59 @@ struct Context<'a> {
     source: &'a Source,
     symbols: &'a HashMap<String, Callee>,
     globals: &'a Globals,
+    /// The module's names, and those each function mentions.
+    names: &'a Names,
     options: Options,
+    /// The functions left for later, when some may be.
+    late: Option<&'a late::Late>,
     /// Compiling the prelude, where `__vela_intrinsics` is an intrinsic.
     prelude: bool,
+}
+
+impl Context<'_> {
+    /// The file traces show for function `name`, shown as `display`.
+    fn file_of(&self, name: &str, display: &str) -> String {
+        let source = self.source;
+        if display == "process.processTicksAndRejections" {
+            // Node's tick checkpoint is this frame (`at process.processTicksAndRejections`),
+            // which `util.callbackify` checks for. The rest of the prelude stays frameless.
+            "node:internal/process/task_queues".into()
+        } else if self.prelude || source.name.starts_with("vela:") || (source.commonjs && commonjs_wrapper(name)) {
+            // No frame: the library's code and the wrappers Vela puts around CommonJS.
+            String::new()
+        } else if !source.commonjs && Path::new(&source.name).is_absolute() {
+            // Node names an ES module's frames by its URL, a CommonJS module's by its path.
+            modules::file_url(&source.name)
+        } else {
+            source.name.clone()
+        }
+    }
+
+    fn text_of(&self, meta: &Meta) -> Option<SourceText> {
+        meta.source.filter(|_| !self.prelude).and_then(|span| self.source.text_of(span))
+    }
+}
+
+/// A function to compile when it is called (see [late]): all of it but its code.
+fn stub(name: String, display: String, meta: &Meta, captures: u32, context: &Context<'_>) -> Function {
+    Function {
+        file: context.file_of(&name, &display),
+        name,
+        display,
+        locals: captures,
+        captures,
+        rest: false,
+        names: Vec::new(),
+        js_name: meta.js_name.clone(),
+        length: meta.length,
+        constructible: meta.constructible,
+        fresh: meta.fresh,
+        generator: meta.generator,
+        is_async: meta.is_async,
+        source: context.text_of(meta),
+        blocks: Vec::new(),
+        type_slots: Vec::new(),
+    }
 }
 
 /// A property name in a literal or class body.
@@ -3880,12 +3953,17 @@ fn calls_anything(statements: &[ast::Stmt]) -> bool {
 
 /// Whether a function body uses its own `this` (or `super`), directly or through
 /// arrows. When the scan gives up, assume it does.
-fn uses_this(params: &[&ast::Pat], statements: &[ast::Stmt]) -> bool {
-    Mentions::of(|names| {
-        names.params(params.iter().copied())?;
-        names.stmts(statements)
-    })
-    .is_none_or(|names| names.contains("this"))
+fn uses_this(names: &Names, function: &ast::Function) -> bool {
+    function_names(names, function).is_none_or(|names| names.contains(&THIS))
+}
+
+/// What `function` mentions, its own `this` included: as read when the module was, or
+/// read now for a copy made while lowering.
+fn function_names<'a>(names: &'a Names, function: &ast::Function) -> Option<NameSet<'a>> {
+    match names.function(function) {
+        Some(known) => known.map(Into::into),
+        None => Mentions::of(names, |names| names.function_body(function)).map(Into::into),
+    }
 }
 
 /// Whether a base class constructor starts by assigning every field, in declaration
@@ -3893,7 +3971,7 @@ fn uses_this(params: &[&ast::Pat], statements: &[ast::Stmt]) -> bool {
 /// this.x = x; this.y = y; }`. Setting them to `undefined` first is then unobservable
 /// (`this` has not escaped while the right sides do not mention it), so it is skipped and
 /// the object takes the same structures either way.
-fn assigned_first(fields: &[FieldInit], statements: &[ast::Stmt]) -> bool {
+fn assigned_first(names: &Names, fields: &[FieldInit], statements: &[ast::Stmt]) -> bool {
     !fields.is_empty()
         && fields.len() <= statements.len()
         && fields.iter().zip(statements).all(|(field, statement)| {
@@ -3922,8 +4000,8 @@ fn assigned_first(fields: &[FieldInit], statements: &[ast::Stmt]) -> bool {
                 && assign.op == ast::AssignOp::Assign
                 && matches!(&*member.obj, ast::Expr::This(_))
                 && matches!(&member.prop, ast::MemberProp::Ident(prop) if prop.sym == *name)
-                && Mentions::of(|names| names.expr(&assign.right))
-                    .is_some_and(|names| !names.contains("this"))
+                && Mentions::of(names, |names| names.expr(&assign.right))
+                    .is_some_and(|names| !names.contains(&THIS))
         })
 }
 
@@ -4064,7 +4142,35 @@ fn var_declaration<'s>(declaration: &'s ast::VarDecl, out: &mut Vec<&'s ast::Ide
     }
 }
 
-type Scope = BTreeMap<String, Binding>;
+type Scope = NameMap<Binding>;
+
+/// The names `hoist` declares for one scope's `statements`.
+fn lexical_names<'s>(statements: impl IntoIterator<Item = &'s ast::Stmt>, out: &mut Vec<&'s ast::Ident>) {
+    for statement in statements {
+        match statement {
+            ast::Stmt::Decl(ast::Decl::Var(declaration))
+                if declaration.kind != ast::VarDeclKind::Var && !declaration.declare =>
+            {
+                out.extend(declaration.decls.iter().filter_map(|item| match &item.name {
+                    ast::Pat::Ident(binding) => Some(&binding.id),
+                    _ => None,
+                }));
+            }
+            ast::Stmt::Decl(ast::Decl::Fn(declaration)) => out.push(&declaration.ident),
+            ast::Stmt::Decl(ast::Decl::Class(declaration)) if !declaration.declare => out.push(&declaration.ident),
+            _ => {}
+        }
+    }
+}
+
+/// What a closure sees of the scopes around it.
+struct Inherited {
+    bindings: Vec<(NameId, Binding)>,
+    /// The names in scope there that its body does not mention, so does not capture.
+    /// Looking one up is a bug in [Mentions].
+    #[cfg(debug_assertions)]
+    unseen: HashSet<NameId>,
+}
 
 /// A point in the generic copy, just before a local write, where the typed copy resumes
 /// when that write fails its guard. The block's parameters are the statement's live values.
@@ -4119,6 +4225,9 @@ struct Builder<'a> {
     /// value per evaluated expression, so positions line up at every resume point.
     live: Vec<(Reg, Type)>,
     scopes: Vec<Scope>,
+    /// See [Inherited].
+    #[cfg(debug_assertions)]
+    unseen: HashSet<NameId>,
     reachable: bool,
     next_reg: u32,
     next_block: u32,
@@ -4139,7 +4248,10 @@ struct Builder<'a> {
     captured: HashSet<u32>,
     /// Typed copy: how many slots it types. Zero means the copy is not worth emitting.
     typed_slots: usize,
-    /// Typed copy: the copies diverged, so the typed copy is discarded.
+    /// Plain copy: the slots a typed copy would type, if no closure captures them.
+    typeable: Vec<u32>,
+    /// Typed copy: the copies diverged, so the typed copy is discarded. Plain copy: they
+    /// would (see `try_statement`).
     broken: bool,
     /// Closure bodies are compiled by the first pass over a function only.
     compile_children: bool,
@@ -4212,7 +4324,8 @@ struct Loop {
 /// An open `try` region, or a `for...of` loop's iterator that `break` and `return` close.
 struct TryRegion {
     /// Lowered again on every path that leaves the region.
-    finally: Option<ast::BlockStmt>,
+    /// With how many scopes were open outside the `try`: what its names mean.
+    finally: Option<(ast::BlockStmt, usize)>,
     /// The loop's iterator, which leaving the region closes.
     close: Option<Close>,
 }
@@ -4254,71 +4367,45 @@ fn compile_function<'a>(
     display: String,
     meta: Meta,
     context: &'a Context<'a>,
-    inherited: Option<&[(String, Binding)]>,
+    inherited: Option<&Inherited>,
     params: &[&ast::Pat],
     binds_this: bool,
     body: Body<'_, 'a>,
 ) -> Result<Vec<Function>> {
-    let typed = context.options.use_type_evidence;
-    let mut generic = Builder::new(
-        name.clone(),
-        context,
-        Mode::Generic { resumable: typed },
-        0,
-        0,
-    );
-    generic.display = display.clone();
-    generic.meta = meta.clone();
-    generic.inherit(inherited);
-    generic.bind_this(binds_this);
-    generic.bind_callee();
-    generic.parameters(params)?;
-    generic.start_generator()?;
-    body(&mut generic)?;
-    generic.seal_end();
-    if !typed {
-        return Ok(generic.into_functions(Vec::new(), Vec::new()));
+    let lower = |mode: Mode, next_reg: u32, next_block: u32, compile_children: bool| -> Result<Builder<'a>> {
+        let mut builder = Builder::new(name.clone(), context, mode, next_reg, next_block);
+        builder.compile_children = compile_children;
+        builder.display.clone_from(&display);
+        builder.meta = meta.clone();
+        builder.inherit(inherited);
+        builder.bind_this(binds_this);
+        builder.bind_callee();
+        builder.parameters(params)?;
+        builder.start_generator()?;
+        body(&mut builder)?;
+        builder.seal_end();
+        Ok(builder)
+    };
+    // Most functions have nothing to type, and this copy is all they need.
+    let mut plain = lower(Mode::Generic { resumable: false }, 0, 0, true)?;
+    if !context.options.use_type_evidence || plain.broken || !plain.would_type() {
+        return Ok(plain.into_functions(Vec::new(), Vec::new()));
     }
 
+    let mut generic = lower(Mode::Generic { resumable: true }, 0, 0, false)?;
     let resume_blocks: Vec<BlockId> = generic.resumes.iter().map(|resume| resume.block).collect();
     let mode = Mode::Typed {
         entry: BlockId(0),
         resumes: std::mem::take(&mut generic.resumes),
-        captured: generic.captured.clone(),
+        captured: plain.captured.clone(),
     };
-    let mut fast = Builder::new(
-        name.clone(),
-        context,
-        mode,
-        generic.next_reg,
-        generic.next_block,
-    );
-    fast.compile_children = false;
-    fast.display = display.clone();
-    fast.meta = meta.clone();
-    fast.inherit(inherited);
-    fast.bind_this(binds_this);
-    fast.bind_callee();
-    fast.parameters(params)?;
-    fast.start_generator()?;
-    body(&mut fast)?;
-    fast.seal_end();
-    if fast.broken || fast.typed_slots == 0 {
-        // Nothing to specialize: lower once more without the resume points.
-        let mut plain = Builder::new(name, context, Mode::Generic { resumable: false }, 0, 0);
-        plain.display = display;
-        plain.meta = meta.clone();
-        plain.compile_children = false;
-        plain.children = std::mem::take(&mut generic.children);
-        plain.inherit(inherited);
-        plain.bind_this(binds_this);
-        plain.bind_callee();
-        plain.parameters(params)?;
-        plain.start_generator()?;
-        body(&mut plain)?;
-        plain.seal_end();
+    let fast = lower(mode, generic.next_reg, generic.next_block, false)?;
+    debug_assert!(fast.typed_slots > 0, "{name} was to have typed slots");
+    if fast.broken {
         return Ok(plain.into_functions(Vec::new(), Vec::new()));
     }
+    // The closure bodies, which the first pass compiled.
+    generic.children = std::mem::take(&mut plain.children);
     debug_assert!(fast.children.is_empty());
     let targeted: HashSet<BlockId> = fast
         .blocks
@@ -4402,7 +4489,9 @@ impl<'a> Builder<'a> {
             blocks: vec![],
             slots: vec![],
             live: vec![],
-            scopes: vec![Scope::new()],
+            scopes: vec![Scope::default()],
+            #[cfg(debug_assertions)]
+            unseen: HashSet::new(),
             reachable: true,
             current: OpenBlock {
                 id: BlockId(first_block),
@@ -4422,6 +4511,7 @@ impl<'a> Builder<'a> {
             resumes: vec![],
             captured: HashSet::new(),
             typed_slots: 0,
+            typeable: Vec::new(),
             broken: false,
             compile_children: true,
             loops: vec![],
@@ -4550,20 +4640,8 @@ impl<'a> Builder<'a> {
     /// The generic copy's function, with the typed copy's blocks placed first as the entry.
     fn into_functions(mut self, mut fast: Vec<Block>, type_slots: Vec<TypeSlot>) -> Vec<Function> {
         fast.append(&mut self.blocks);
-        let source = self.context.source;
-        let file = if self.display == "process.processTicksAndRejections" {
-            // Node's tick checkpoint is this frame (`at process.processTicksAndRejections`),
-            // which `util.callbackify` checks for. The rest of the prelude stays frameless.
-            "node:internal/process/task_queues".into()
-        } else if self.context.prelude || source.name.starts_with("vela:") || (source.commonjs && commonjs_wrapper(&self.name)) {
-            // No frame: the library's code and the wrappers Vela puts around CommonJS.
-            String::new()
-        } else if !source.commonjs && Path::new(&source.name).is_absolute() {
-            // Node names an ES module's frames by its URL, a CommonJS module's by its path.
-            modules::file_url(&source.name)
-        } else {
-            source.name.clone()
-        };
+        let file = self.context.file_of(&self.name, &self.display);
+        let source = self.context.text_of(&self.meta);
         self.children.push(Function {
             name: self.name,
             display: self.display,
@@ -4578,11 +4656,7 @@ impl<'a> Builder<'a> {
             fresh: self.meta.fresh,
             generator: self.meta.generator,
             is_async: self.meta.is_async,
-            source: self
-                .meta
-                .source
-                .filter(|_| !self.context.prelude)
-                .and_then(|span| self.context.source.text_of(span)),
+            source,
             blocks: fast,
             type_slots,
         });
@@ -4590,22 +4664,25 @@ impl<'a> Builder<'a> {
     }
 
     /// Closure bodies see every enclosing binding as a captured slot.
-    fn inherit(&mut self, inherited: Option<&[(String, Binding)]>) {
+    fn inherit(&mut self, inherited: Option<&Inherited>) {
         let Some(inherited) = inherited else {
             return;
         };
-        for (symbol, binding) in inherited {
+        let names = self.context.names;
+        #[cfg(debug_assertions)]
+        self.unseen.clone_from(&inherited.unseen);
+        for (symbol, binding) in &inherited.bindings {
             let captured = Binding {
                 slot: self.locals,
                 typed: None,
                 ..*binding
             };
-            self.scopes[0].insert(symbol.clone(), captured);
-            self.name_slot(self.locals, symbol);
+            self.scopes[0].insert(*symbol, captured);
+            self.name_slot(self.locals, &names.text(*symbol));
             self.locals += 1;
         }
         self.captures = self.locals;
-        self.scopes.push(Scope::new());
+        self.scopes.push(Scope::default());
         self.function_scope = 1;
     }
 
@@ -4616,16 +4693,17 @@ impl<'a> Builder<'a> {
         mutable: bool,
     ) -> Result<u32> {
         let symbol = name.sym.as_str();
+        let id = self.context.names.intern(symbol);
         // An inner scope may reuse an outer name (shadowing); one scope may not declare
         // a name twice.
-        if self.scopes.last().is_some_and(|scope| scope.contains_key(symbol)) {
+        if self.scopes.last().is_some_and(|scope| scope.contains_key(&id)) {
             return Err(self.error(name, format!("`{symbol}` is already declared in this scope")));
         }
         let slot = self.locals;
         self.locals += 1;
         self.name_slot(slot, symbol);
         self.scopes.last_mut().unwrap().insert(
-            symbol.into(),
+            id,
             Binding {
                 slot,
                 mutable,
@@ -4651,7 +4729,14 @@ impl<'a> Builder<'a> {
     }
 
     fn binding(&self, name: &str) -> Option<Binding> {
-        let local = self.scopes.iter().rev().find_map(|scope| scope.get(name));
+        let id = self.context.names.get(name);
+        let local = id.and_then(|id| self.scopes.iter().rev().find_map(|scope| scope.get(&id)));
+        #[cfg(debug_assertions)]
+        assert!(
+            local.is_some() || id.is_none_or(|id| !self.unseen.contains(&id)),
+            "`{name}` is read in {}, whose scan did not find it",
+            self.name
+        );
         local.copied().or_else(|| {
             let global = self.context.globals.get(name)?;
             Some(Binding {
@@ -4670,10 +4755,11 @@ impl<'a> Builder<'a> {
     }
 
     fn binding_mut(&mut self, name: &str) -> &mut Binding {
+        let id = self.context.names.get(name).expect("binding exists");
         self.scopes
             .iter_mut()
             .rev()
-            .find_map(|scope| scope.get_mut(name))
+            .find_map(|scope| scope.get_mut(&id))
             .expect("binding exists")
     }
 
@@ -4725,8 +4811,11 @@ impl<'a> Builder<'a> {
                 .collect();
             self.guard_parameters(entry, &wanted, &mut regs);
         }
-        for (&binding, (reg, ty)) in bindings.iter().zip(regs) {
+        for ((&binding, (reg, ty)), default) in bindings.iter().zip(regs).zip(&defaults) {
             let slot = self.declare(&binding.id, annotation(binding), true)?;
+            if default.is_none() && annotation(binding).is_some() {
+                self.typeable.push(slot);
+            }
             if ty == Type::Value {
                 self.emit(Op::LocalInit(slot, reg));
             } else {
@@ -4772,7 +4861,7 @@ impl<'a> Builder<'a> {
         });
         self.open(set);
         // Later parameters, still in their TDZ: uninitialized slots shadowing them.
-        self.scopes.push(Scope::new());
+        self.scopes.push(Scope::default());
         for &ident in later {
             self.declare(ident, None, false)?;
         }
@@ -4828,6 +4917,24 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// The type a typed copy gives a binding its initializer sets to a value of type
+    /// `actual`, if any.
+    fn initial_type(annotation: Option<Type>, actual: Type) -> Option<Type> {
+        match (annotation, actual) {
+            (Some(declared), Type::Value) => Some(declared),
+            (Some(declared), actual) if declared == actual => Some(declared),
+            // A statically wrong annotation would always deoptimize; keep it generic.
+            (Some(_), _) | (None, Type::Value) => None,
+            (None, actual) => Some(actual),
+        }
+    }
+
+    /// Plain copy, once lowered: whether a typed copy would type any slot. Exact: until a
+    /// typed copy types its first slot, its values have the types they have here.
+    fn would_type(&self) -> bool {
+        self.typeable.iter().any(|slot| !self.captured.contains(slot) && !self.generic_slots.contains(slot))
+    }
+
     /// Numbers a local write. The generic copy starts a resume block here.
     fn write_site(&mut self) -> usize {
         let site = self.sites;
@@ -4880,6 +4987,9 @@ impl<'a> Builder<'a> {
             resumes, captured, ..
         } = &self.mode
         else {
+            if init && Self::initial_type(binding.annotation, value.ty).is_some() {
+                self.typeable.push(slot);
+            }
             self.emit(generic);
             return value;
         };
@@ -4888,13 +4998,7 @@ impl<'a> Builder<'a> {
         } else if captured.contains(&slot) || self.generic_slots.contains(&slot) {
             None
         } else {
-            match (binding.annotation, value.ty) {
-                (Some(declared), Type::Value) => Some(declared),
-                (Some(declared), actual) if declared == actual => Some(declared),
-                // A statically wrong annotation would always deoptimize; keep it generic.
-                (Some(_), _) | (None, Type::Value) => None,
-                (None, actual) => Some(actual),
-            }
+            Self::initial_type(binding.annotation, value.ty)
         };
         let resume = resumes.get(site).copied();
         if init {
@@ -4970,7 +5074,8 @@ impl<'a> Builder<'a> {
         for name in names {
             // A `var` naming a parameter (or repeating an earlier `var`) is that binding;
             // one naming a captured variable shadows it.
-            if self.scopes[self.function_scope].contains_key(name.sym.as_str()) {
+            let id = self.context.names.intern(&name.sym);
+            if self.scopes[self.function_scope].contains_key(&id) {
                 continue;
             }
             let slot = self.declare(name, None, true)?;
@@ -5000,8 +5105,8 @@ impl<'a> Builder<'a> {
             })
         };
         // Slots a function declaration stores to rather than initializes.
-        let mut initialized = Vec::new();
-        let mut declared = Vec::new();
+        let mut initialized = HashSet::new();
+        let mut declared = HashSet::new();
         for statement in statements {
             match statement {
                 ast::Stmt::Decl(ast::Decl::Var(declaration))
@@ -5022,15 +5127,16 @@ impl<'a> Builder<'a> {
                 }
                 ast::Stmt::Decl(ast::Decl::Fn(declaration)) => {
                     let name = declaration.ident.sym.as_str();
+                    // The scope first: `lexical` reads every statement.
                     let repeat = function_top
-                        && !lexical(name)
-                        && self.scopes.last().is_some_and(|scope| scope.contains_key(name));
+                        && self.scopes.last().is_some_and(|scope| scope.contains_key(&self.context.names.intern(name)))
+                        && !lexical(name);
                     if !repeat {
-                        declared.push(self.declare(&declaration.ident, None, true)?);
+                        declared.insert(self.declare(&declaration.ident, None, true)?);
                     } else if let slot = self.binding(name).unwrap().slot
                         && !declared.contains(&slot)
                     {
-                        initialized.push(slot);
+                        initialized.insert(slot);
                     }
                 }
                 ast::Stmt::Decl(ast::Decl::Class(declaration))
@@ -5050,7 +5156,7 @@ impl<'a> Builder<'a> {
                 if initialized.contains(&slot) {
                     self.emit(Op::LocalSet(slot, closure.reg));
                 } else {
-                    initialized.push(slot);
+                    initialized.insert(slot);
                     self.emit(Op::LocalInit(slot, closure.reg));
                 }
             }
@@ -5098,9 +5204,9 @@ impl<'a> Builder<'a> {
     ) -> Result<ExprValue> {
         let slot = self.locals;
         self.locals += 1;
-        let mut scope = Scope::new();
+        let mut scope = Scope::default();
         scope.insert(
-            name.sym.to_string(),
+            self.context.names.intern(&name.sym),
             Binding {
                 slot,
                 mutable: false,
@@ -5129,17 +5235,34 @@ impl<'a> Builder<'a> {
             .iter()
             .map(|parameter| &parameter.pat)
             .collect();
-        let mentions = Mentions::of(|names| names.function(function));
-        let binds_this = uses_this(&params, &body.stmts);
+        let mentions = function_names(self.context.names, function);
+        let binds_this = mentions.as_ref().is_none_or(|names| names.contains(&THIS));
         self.constructible_next = !function.is_generator && !function.is_async;
         self.generator_next = function.is_generator;
         self.async_next = function.is_async;
         self.length_hint(function.span);
         self.source_next.get_or_insert(function.span);
         self.new_target_next = uses_new_target(&body.stmts);
-        self.closure(&params, mentions, binds_this, &|child| {
+        self.closure_of(Some(function.into()), &params, mentions, binds_this, &|child| {
             child.statements(&body.stmts)
         })
+    }
+
+    fn arrow_body(&mut self, arrow: &ast::ArrowExpr) -> Result<()> {
+        match &*arrow.body {
+            ast::ArrowFunctionBody::FunctionBody(block) => {
+                self.statements(&block.stmts)?
+            }
+            ast::ArrowFunctionBody::Expr(expression) => {
+                let result = self.expr(expression)?;
+                if self.meta.is_async {
+                    self.return_value(result.reg)?;
+                } else {
+                    self.seal(Terminator::Return(result.reg));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// A closure captures the enclosing bindings its body mentions, or all of them when
@@ -5147,7 +5270,19 @@ impl<'a> Builder<'a> {
     fn closure(
         &mut self,
         params: &[&ast::Pat],
-        mentions: Option<HashSet<String>>,
+        mentions: Option<NameSet<'_>>,
+        binds_this: bool,
+        body: Body<'_, 'a>,
+    ) -> Result<ExprValue> {
+        self.closure_of(None, params, mentions, binds_this, body)
+    }
+
+    /// [Builder::closure] for the code of `node`, which may then be compiled later.
+    fn closure_of(
+        &mut self,
+        node: Option<late::Node>,
+        params: &[&ast::Pat],
+        mentions: Option<NameSet<'_>>,
         binds_this: bool,
         body: Body<'_, 'a>,
     ) -> Result<ExprValue> {
@@ -5165,24 +5300,43 @@ impl<'a> Builder<'a> {
         let length = self.length_next.take();
         let source = self.source_next.take();
         let new_target = std::mem::take(&mut self.new_target_next);
-        let mut inherited = Vec::new();
-        let mut captures = Vec::new();
         // Innermost first: where a name is shadowed, the closure sees the inner binding.
-        let mut seen = HashSet::new();
-        for scope in self.scopes.iter().rev() {
-            for (symbol, binding) in scope {
-                // A function with its own `this` never sees the enclosing one.
-                if binds_this && symbol == "this" {
-                    continue;
+        let mut found: Vec<(usize, NameId, Binding)> = Vec::new();
+        // A function with its own `this` never sees the enclosing one.
+        let hidden = |name: NameId| binds_this && name == THIS;
+        match &mentions {
+            Some(names) => {
+                for &name in names.iter().filter(|&&name| !hidden(name)) {
+                    let mut scopes = self.scopes.iter().rev().enumerate();
+                    found.extend(scopes.find_map(|(depth, scope)| scope.get(&name).map(|&binding| (depth, name, binding))));
                 }
-                if mentions.as_ref().is_none_or(|names| names.contains(symbol))
-                    && seen.insert(symbol.as_str())
-                {
-                    inherited.push((symbol.clone(), *binding));
-                    captures.push(binding.slot);
+            }
+            None => {
+                let mut seen = HashSet::new();
+                for (depth, scope) in self.scopes.iter().rev().enumerate() {
+                    for (&name, &binding) in scope {
+                        if !hidden(name) && seen.insert(name) {
+                            found.push((depth, name, binding));
+                        }
+                    }
                 }
             }
         }
+        // By name within a scope: the order must not depend on how a map is laid out.
+        let names = self.context.names;
+        found.sort_unstable_by(|(a_depth, a, _), (b_depth, b, _)| {
+            a_depth.cmp(b_depth).then_with(|| names.text(*a).cmp(&names.text(*b)))
+        });
+        let captures: Vec<u32> = found.iter().map(|(_, _, binding)| binding.slot).collect();
+        let inherited = Inherited {
+            #[cfg(debug_assertions)]
+            unseen: {
+                let visible = self.scopes.iter().flat_map(|scope| scope.keys()).chain(&self.unseen).copied();
+                let caught: HashSet<NameId> = found.iter().map(|&(_, name, _)| name).collect();
+                visible.filter(|&name| !hidden(name) && !caught.contains(&name)).collect()
+            },
+            bindings: found.into_iter().map(|(_, name, binding)| (name, binding)).collect(),
+        };
         // The body is compiled once, by the first generic pass; later passes reuse its name.
         if let Mode::Generic { .. } = self.mode
             && self.compile_children
@@ -5198,17 +5352,23 @@ impl<'a> Builder<'a> {
                 source,
                 new_target,
             };
-            let functions = compile_function(
-                name.clone(),
-                display,
-                meta,
-                self.context,
-                Some(&inherited),
-                params,
-                binds_this,
-                body,
-            )?;
-            self.children.extend(functions);
+            if let (Some(late), Some(node)) = (self.context.late, node)
+                && late.can_wait(node, self.context.names, &inherited.bindings)
+            {
+                self.children.push(stub(name.clone(), display.clone(), &meta, captures.len() as u32, self.context));
+                late.defer(name.clone(), late::Deferred { display, meta, inherited: Some(inherited), binds_this, node });
+            } else {
+                self.children.extend(compile_function(
+                    name.clone(),
+                    display,
+                    meta,
+                    self.context,
+                    Some(&inherited),
+                    params,
+                    binds_this,
+                    body,
+                )?);
+            }
         }
         Ok(self.value(
             Op::Closure {
@@ -5220,7 +5380,7 @@ impl<'a> Builder<'a> {
     }
 
     fn scoped(&mut self, statement: &ast::Stmt) -> Result<()> {
-        self.scopes.push(Scope::new());
+        self.scopes.push(Scope::default());
         let result = self.statements([statement]);
         self.scopes.pop();
         result
@@ -5254,7 +5414,7 @@ impl<'a> Builder<'a> {
         match statement {
             ast::Stmt::Empty(_) => {}
             ast::Stmt::Block(block) => {
-                self.scopes.push(Scope::new());
+                self.scopes.push(Scope::default());
                 self.statements(&block.stmts)?;
                 self.scopes.pop();
             }
@@ -5469,9 +5629,7 @@ impl<'a> Builder<'a> {
     /// would continue in the generic copy, while a `throw` still went to the typed
     /// copy's handler.
     fn try_statement(&mut self, statement: &ast::TryStmt) -> Result<()> {
-        if let Mode::Typed { .. } = self.mode {
-            self.broken = true;
-        }
+        self.broken = true;
         match (&statement.handler, &statement.finalizer) {
             (Some(catch), None) => self.try_catch(&statement.block, catch),
             (None, Some(finally)) => {
@@ -5485,7 +5643,7 @@ impl<'a> Builder<'a> {
     }
 
     fn block_statements(&mut self, block: &ast::BlockStmt) -> Result<()> {
-        self.scopes.push(Scope::new());
+        self.scopes.push(Scope::default());
         let result = self.statements(&block.stmts);
         self.scopes.pop();
         result
@@ -5510,7 +5668,7 @@ impl<'a> Builder<'a> {
         let thrown = self.reg();
         self.open_with(handler, vec![(thrown, Type::Value)]);
         self.live.clear();
-        self.scopes.push(Scope::new());
+        self.scopes.push(Scope::default());
         let result = self.catch_body(catch, thrown);
         self.scopes.pop();
         result?;
@@ -5547,7 +5705,7 @@ impl<'a> Builder<'a> {
         let after = self.block();
         self.emit(Op::TryEnter(handler));
         self.tries.push(TryRegion {
-            finally: Some(finally.clone()),
+            finally: Some((finally.clone(), self.scopes.len())),
             close: None,
         });
         let result = body(self);
@@ -5589,9 +5747,12 @@ impl<'a> Builder<'a> {
                     self.emit(Op::TryExit(1));
                 }
             }
-            if let Some(finally) = &region.finally {
+            if let Some((finally, scopes)) = &region.finally {
                 self.live.clear();
+                // Not the bindings of the code that leaves.
+                let inner = self.scopes.split_off(*scopes);
                 result = self.block_statements(finally);
+                self.scopes.extend(inner);
             }
             left.push(region);
             if result.is_err() {
@@ -5693,14 +5854,18 @@ impl<'a> Builder<'a> {
     /// `default` wherever it stands. Bodies fall through in source order, and all cases
     /// share one scope.
     fn switch_statement(&mut self, statement: &ast::SwitchStmt) -> Result<()> {
-        self.scopes.push(Scope::new());
+        self.scopes.push(Scope::default());
         let all: Vec<&ast::Stmt> = statement.cases.iter().flat_map(|case| &case.cons).collect();
         self.hoist(&all)?;
         // A case can be entered past another case's `let`, so its bindings keep the checks.
         let declared: Vec<u32> = self.scopes.last().unwrap().values().map(|b| b.slot).collect();
         self.generic_slots.extend(declared);
         self.live.clear();
-        let discriminant = self.expr(&statement.discriminant)?;
+        // The cases' bindings are not in scope in it.
+        let cases = self.scopes.pop().expect("the cases' scope");
+        let discriminant = self.expr(&statement.discriminant);
+        self.scopes.push(cases);
+        let discriminant = discriminant?;
         let bodies: Vec<BlockId> = statement.cases.iter().map(|_| self.block()).collect();
         let exit = self.block();
         let default = statement
@@ -5792,17 +5957,17 @@ impl<'a> Builder<'a> {
     /// iteration, which closures can tell apart: before the first test and before each
     /// update, a captured one is copied into a fresh cell.
     fn for_statement(&mut self, statement: &ast::ForStmt) -> Result<()> {
-        self.scopes.push(Scope::new());
+        self.scopes.push(Scope::default());
         let mut per_iteration = Vec::new();
         match &statement.init {
             Some(ast::VarDeclOrExpr::VarDecl(declaration)) => {
-                let in_closures = Mentions::in_closures(|names| names.for_stmt(statement));
+                let in_closures = Mentions::in_closures(self.context.names, |names| names.for_stmt(statement));
                 // A `var` is one binding for the whole function, not one per iteration.
                 let fresh = declaration.kind != ast::VarDeclKind::Var;
                 for item in declaration.decls.iter().filter(|_| fresh) {
                     if let ast::Pat::Ident(binding) = &item.name {
                         let name = binding.id.sym.as_str();
-                        if in_closures.as_ref().is_none_or(|names| names.contains(name)) {
+                        if in_closures.as_ref().is_none_or(|names| names.contains(&self.context.names.intern(name))) {
                             per_iteration.push(name.to_string());
                         }
                     }
@@ -5868,7 +6033,7 @@ impl<'a> Builder<'a> {
         if self.async_promise.is_none() {
             return Err(self.error(statement, "for await is only valid in async functions"));
         }
-        self.scopes.push(Scope::new());
+        self.scopes.push(Scope::default());
         self.live.clear();
         let iterable = self.expr(&statement.right)?.reg;
         let helper = self.read_hidden("%async_iterator");
@@ -5929,7 +6094,7 @@ impl<'a> Builder<'a> {
         let element = self.reg();
         self.open_with(body, vec![(element, Type::Value)]);
         self.live = vec![(element, Type::Value)];
-        self.scopes.push(Scope::new());
+        self.scopes.push(Scope::default());
         self.emit(Op::TryEnter(handler));
         self.tries.push(TryRegion {
             finally: None,
@@ -6011,7 +6176,7 @@ impl<'a> Builder<'a> {
         if statement.is_await {
             return self.for_await_statement(statement);
         }
-        self.scopes.push(Scope::new());
+        self.scopes.push(Scope::default());
         self.live.clear();
         let iterable = self.expr(&statement.right)?.reg;
         let iterable = self.hidden_local(iterable);
@@ -6089,7 +6254,7 @@ impl<'a> Builder<'a> {
         } else {
             self.open(body);
         }
-        self.scopes.push(Scope::new());
+        self.scopes.push(Scope::default());
         // Leaving the body by `break` or `return` closes the iterator.
         if let Some((is_array, iterator)) = protocol {
             self.tries.push(TryRegion {
@@ -7389,8 +7554,9 @@ impl<'a> Builder<'a> {
     fn hidden_binding(&mut self, name: &str) -> u32 {
         let slot = self.locals;
         self.locals += 1;
+        let name = self.context.names.intern(name);
         self.scopes.last_mut().unwrap().insert(
-            name.into(),
+            name,
             Binding {
                 slot,
                 mutable: false,
@@ -7483,7 +7649,20 @@ impl<'a> Builder<'a> {
 
     /// Sets up `this` as its class says: private methods added, then each field defined
     /// (`this.name = value`, `#name` added) in order.
+    ///
+    /// Their names mean what they do in the class body: the constructor's parameters and
+    /// variables are not in scope, only its `this`.
     fn init_fields(&mut self, fields: &[FieldInit]) -> Result<()> {
+        let constructor = self.scopes.split_off(self.function_scope);
+        let this = constructor.iter().rev().find_map(|scope| scope.get(&THIS));
+        self.scopes.push(this.map(|&binding| (THIS, binding)).into_iter().collect());
+        let result = self.define_fields(fields);
+        self.scopes.truncate(self.function_scope);
+        self.scopes.extend(constructor);
+        result
+    }
+
+    fn define_fields(&mut self, fields: &[FieldInit]) -> Result<()> {
         for field in fields {
             match field {
                 FieldInit::Public(field) => {
@@ -7562,7 +7741,7 @@ impl<'a> Builder<'a> {
         if !class.decorators.is_empty() {
             return Err(self.error(&class.decorators[0], "decorators are unsupported"));
         }
-        self.scopes.push(Scope::new());
+        self.scopes.push(Scope::default());
         let result = self.class_body(class, name);
         self.scopes.pop();
         result
@@ -7850,7 +8029,9 @@ impl<'a> Builder<'a> {
                     {
                         self.name_by_key(value, *key, "");
                     }
-                    self.define(cls, key, value);
+                    // Defined, not set: `static name` replaces the class's read-only own
+                    // `name`, and an inherited setter does not run.
+                    self.define_with(cls, key, value, 7);
                 }
                 StaticElement::Private(prop) => {
                     let value = self.static_value(cls, prop.value.as_deref(), Some(format!("#{}", prop.key.name)))?;
@@ -7865,13 +8046,13 @@ impl<'a> Builder<'a> {
                     self.name_hint = Some("<static_initializer>".into());
                     let statements = block.body.stmts.clone();
                     self.in_static(|this| {
-                        let mentions = Mentions::of(|names| {
+                        let mentions = Mentions::of(this.context.names, |names| {
                             names.closure(|names| {
                                 names.functions += 1;
-                                names.stmts(&statements)
+                                names.body(&statements)
                             })
                         });
-                        let closure = this.closure(&[], mentions, true, &|child| child.statements(&statements))?;
+                        let closure = this.closure(&[], mentions.map(Into::into), true, &|child| child.statements(&statements))?;
                         this.emit(Op::CallThis {
                             callee: closure.reg,
                             this: cls,
@@ -7888,7 +8069,7 @@ impl<'a> Builder<'a> {
     /// Runs `f` where `super` means the parent class itself (static methods, static field
     /// initializers and blocks), not its prototype.
     fn in_static<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
-        self.scopes.push(Scope::new());
+        self.scopes.push(Scope::default());
         let slot = self.hidden_binding("%static_home");
         let marker = self.emit(Op::ConstBoolean(true));
         self.emit(Op::LocalInit(slot, marker));
@@ -7910,14 +8091,14 @@ impl<'a> Builder<'a> {
         let named = anonymous_function(value).then_some(name).flatten();
         self.in_static(|this| {
             let statements = [statement];
-            let mentions = Mentions::of(|names| {
+            let mentions = Mentions::of(this.context.names, |names| {
                 names.closure(|names| {
                     names.functions += 1;
-                    names.stmts(&statements)
+                    names.body(&statements)
                 })
             });
             this.name_hint = Some("<static_initializer>".into());
-            let closure = this.closure(&[], mentions, true, &|child| {
+            let closure = this.closure(&[], mentions.map(Into::into), true, &|child| {
                 child.name_next(named.clone());
                 child.statements(&statements)
             })?;
@@ -7938,11 +8119,11 @@ impl<'a> Builder<'a> {
         self.generator_next = function.is_generator;
         self.async_next = function.is_async;
         let params: Vec<_> = function.params.iter().map(|parameter| &parameter.pat).collect();
-        let mentions = Mentions::of(|names| names.function(function));
+        let mentions = function_names(self.context.names, function);
         self.length_hint(function.span);
         self.source_next.get_or_insert(function.span);
         self.new_target_next = uses_new_target(&body.stmts);
-        self.closure(&params, mentions, true, &|child| child.statements(&body.stmts))
+        self.closure_of(Some(function.into()), &params, mentions, true, &|child| child.statements(&body.stmts))
     }
 
     /// The next closure's source text: a method's, from its key (with `async`, `*`,
@@ -8007,13 +8188,13 @@ impl<'a> Builder<'a> {
                 Vec::new()
             };
             let params: Vec<&ast::Pat> = params.iter().collect();
-            let mentions = Mentions::of(|names| {
+            let mentions = Mentions::of(self.context.names, |names| {
                 if derived {
                     names.mention("%parent");
                 }
                 names.class_fields(fields)
             });
-            return self.closure(&params, mentions, true, &|child| {
+            return self.closure(&params, mentions.map(Into::into), true, &|child| {
                 child.class_fields = fields.to_vec();
                 if !derived {
                     return child.init_fields(fields);
@@ -8054,22 +8235,21 @@ impl<'a> Builder<'a> {
                 }
             }
         }
-        let mentions = Mentions::of(|names| {
+        let mentions = Mentions::of(self.context.names, |names| {
             names.class_fields(fields)?;
             names.closure(|names| {
                 names.functions += 1;
-                names.params(params.iter().copied())?;
-                names.stmts(&body.stmts)
+                names.with_params(params.iter().copied(), |names| names.body(&body.stmts))
             })
         });
-        let assigned = !derived && assigned_first(fields, &body.stmts);
+        let assigned = !derived && assigned_first(self.context.names, fields, &body.stmts);
         // A derived constructor that may construct something before `super()` passes its
         // `new.target` on to the parent itself. A bare `super(...)` still arms the
         // receiver (`armConstruct`); without that, `Error` and `TypeError` (callable
         // without `new`) would allocate a fresh instance and drop this class's prototype.
         self.new_target_next = uses_new_target(&body.stmts) || (derived && calls_anything(&body.stmts));
         self.length_hint(ctor.span);
-        self.closure(&params, mentions, true, &|child| {
+        self.closure(&params, mentions.map(Into::into), true, &|child| {
             child.class_fields = fields.to_vec();
             child.derived_ctor = derived;
             if !derived && !assigned {
@@ -8791,32 +8971,15 @@ impl<'a> Builder<'a> {
             ast::Expr::Update(update) => return self.update(update),
             ast::Expr::Arrow(arrow) if !arrow.is_generator => {
                 let params: Vec<_> = arrow.params.iter().collect();
-                let mentions = Mentions::of(|names| {
-                    names.params(arrow.params.iter())?;
-                    match &*arrow.body {
-                        ast::ArrowFunctionBody::FunctionBody(block) => names.stmts(&block.stmts),
-                        ast::ArrowFunctionBody::Expr(expression) => names.expr(expression),
-                    }
-                });
+                let names = self.context.names;
+                let mentions: Option<NameSet> = match names.arrow(arrow) {
+                    Some(known) => known.map(Into::into),
+                    None => Mentions::of(names, |names| names.arrow_body(arrow)).map(Into::into),
+                };
                 self.length_hint(arrow.span);
                 self.source_next = Some(arrow.span);
                 self.async_next = arrow.is_async;
-                return self.closure(&params, mentions, false, &|child| {
-                    match &*arrow.body {
-                        ast::ArrowFunctionBody::FunctionBody(block) => {
-                            child.statements(&block.stmts)?
-                        }
-                        ast::ArrowFunctionBody::Expr(expression) => {
-                            let result = child.expr(expression)?;
-                            if child.meta.is_async {
-                                child.return_value(result.reg)?;
-                            } else {
-                                child.seal(Terminator::Return(result.reg));
-                            }
-                        }
-                    }
-                    Ok(())
-                });
+                return self.closure_of(Some(arrow.into()), &params, mentions, false, &|child| child.arrow_body(arrow));
             }
             ast::Expr::Fn(function) => match &function.ident {
                 None => return self.function_expr(&function.function),
@@ -9045,37 +9208,51 @@ enum Link<'a> {
     Call(&'a [ast::ExprOrSpread]),
 }
 
-/// Names a closure body mentions. A mentioned name may be the closure's own binding
-/// shadowing an outer one; capturing the outer one too is harmless. Each method returns None when it meets
-/// syntax this scan does not cover; the closure then captures everything.
-#[derive(Default)]
-struct Mentions {
-    names: HashSet<String>,
+/// The names code uses and does not declare: what a closure captures, of those around it.
+/// Scopes are the ones lowering makes. A name too many is a needless capture; one too few
+/// is a wrong program, which debug builds check for (see [Inherited]). Each method returns
+/// None when it meets syntax this scan does not cover; the closure then captures everything.
+struct Mentions<'n> {
+    names: &'n Names,
+    /// The names met, as often as they are.
+    found: Vec<NameId>,
     /// How many closures the scan is inside.
     depth: u32,
     /// The names mentioned inside nested closures.
-    in_closures: HashSet<String>,
+    in_closures: Vec<NameId>,
     /// How many non-arrow functions the scan is inside: `this` there is their own.
     functions: u32,
 }
 
-impl Mentions {
-    fn of(body: impl FnOnce(&mut Self) -> Option<()>) -> Option<HashSet<String>> {
-        let mut mentions = Self::default();
-        body(&mut mentions).map(|()| mentions.names)
+impl<'n> Mentions<'n> {
+    fn new(names: &'n Names) -> Self {
+        Self { names, found: Vec::new(), depth: 0, in_closures: Vec::new(), functions: 0 }
+    }
+
+    /// In order, without repeats.
+    fn set(mut names: Vec<NameId>) -> Vec<NameId> {
+        names.sort_unstable();
+        names.dedup();
+        names
+    }
+
+    fn of(names: &'n Names, body: impl FnOnce(&mut Self) -> Option<()>) -> Option<Vec<NameId>> {
+        let mut mentions = Self::new(names);
+        body(&mut mentions).map(|()| Self::set(mentions.found))
     }
 
     /// The names closures inside the scanned code mention: the bindings they may capture.
-    fn in_closures(body: impl FnOnce(&mut Self) -> Option<()>) -> Option<HashSet<String>> {
-        let mut mentions = Self::default();
-        body(&mut mentions).map(|()| mentions.in_closures)
+    fn in_closures(names: &'n Names, body: impl FnOnce(&mut Self) -> Option<()>) -> Option<Vec<NameId>> {
+        let mut mentions = Self::new(names);
+        body(&mut mentions).map(|()| Self::set(mentions.in_closures))
     }
 
     fn mention(&mut self, name: &str) {
+        let name = self.names.intern(name);
         if self.depth > 0 {
-            self.in_closures.insert(name.to_string());
+            self.in_closures.push(name);
         }
-        self.names.insert(name.to_string());
+        self.found.push(name);
     }
 
     fn closure(&mut self, body: impl FnOnce(&mut Self) -> Option<()>) -> Option<()> {
@@ -9083,6 +9260,177 @@ impl Mentions {
         let result = body(self);
         self.depth -= 1;
         result
+    }
+
+    /// `body`, where `declared` are in scope: they are not names used from outside it.
+    fn scoped(&mut self, mut declared: Vec<NameId>, body: impl FnOnce(&mut Self) -> Option<()>) -> Option<()> {
+        let (found, in_closures) = (self.found.len(), self.in_closures.len());
+        body(self)?;
+        if !declared.is_empty() {
+            // A bundle's one function declares thousands.
+            declared.sort_unstable();
+            let outside = |names: &mut Vec<NameId>, start: usize| {
+                let mut kept = start;
+                for at in start..names.len() {
+                    if declared.binary_search(&names[at]).is_err() {
+                        names[kept] = names[at];
+                        kept += 1;
+                    }
+                }
+                names.truncate(kept);
+            };
+            outside(&mut self.found, found);
+            outside(&mut self.in_closures, in_closures);
+        }
+        Some(())
+    }
+
+    fn ids(&self, names: &[&ast::Ident]) -> Vec<NameId> {
+        names.iter().map(|name| self.names.intern(&name.sym)).collect()
+    }
+
+    /// Statements in a scope of their own.
+    fn block(&mut self, statements: &[ast::Stmt]) -> Option<()> {
+        let mut declared = Vec::new();
+        lexical_names(statements, &mut declared);
+        self.scoped(self.ids(&declared), |names| names.stmts(statements))
+    }
+
+    /// One statement in a scope of its own, as a loop's body is.
+    fn scoped_stmt(&mut self, statement: &ast::Stmt) -> Option<()> {
+        self.block(std::slice::from_ref(statement))
+    }
+
+    /// A function's statements: its `var`s are in scope too.
+    fn body(&mut self, statements: &[ast::Stmt]) -> Option<()> {
+        let mut declared = Vec::new();
+        var_names(statements, &mut declared);
+        lexical_names(statements, &mut declared);
+        self.scoped(self.ids(&declared), |names| names.stmts(statements))
+    }
+
+    /// Code that runs as a method: `this` there is its own.
+    fn as_method(&mut self, body: impl FnOnce(&mut Self) -> Option<()>) -> Option<()> {
+        self.closure(|names| {
+            names.functions += 1;
+            let result = body(names);
+            names.functions -= 1;
+            result
+        })
+    }
+
+    /// Parameters, their defaults, and the body that sees them.
+    fn with_params<'p>(
+        &mut self,
+        params: impl IntoIterator<Item = &'p ast::Pat>,
+        body: impl FnOnce(&mut Self) -> Option<()>,
+    ) -> Option<()> {
+        let params: Vec<&ast::Pat> = params.into_iter().collect();
+        let mut declared = Vec::new();
+        for param in &params {
+            let param = match param {
+                ast::Pat::Assign(assign) => &*assign.left,
+                ast::Pat::Rest(rest) => &*rest.arg,
+                param => param,
+            };
+            if let ast::Pat::Ident(binding) = param {
+                declared.push(&binding.id);
+            }
+        }
+        self.scoped(self.ids(&declared), |names| {
+            names.params(params)?;
+            body(names)
+        })
+    }
+
+    fn key(&mut self, key: &ast::PropName) -> Option<()> {
+        match key {
+            ast::PropName::Computed(key) => self.expr(&key.expr),
+            _ => Some(()),
+        }
+    }
+
+    /// A class, as `class_body` lowers it.
+    fn class(&mut self, class: &ast::Class, name: Option<&ast::Ident>) -> Option<()> {
+        let mut declared: Vec<NameId> = name.iter().map(|name| self.names.intern(&name.sym)).collect();
+        for member in &class.body {
+            match member {
+                ast::ClassMember::PrivateProp(prop) => declared.push(self.names.intern(&format!("%#{}", prop.key.name))),
+                ast::ClassMember::PrivateMethod(method) => {
+                    declared.push(self.names.intern(&format!("%#{}", method.key.name)));
+                }
+                _ => {}
+            }
+        }
+        let derived = class.super_class.is_some();
+        self.scoped(declared, |names| {
+            if let Some(parent) = &class.super_class {
+                names.expr(parent)?;
+            }
+            let parent = derived.then(|| names.names.intern("%parent"));
+            names.scoped(parent.into_iter().collect(), |names| {
+                class.body.iter().try_for_each(|member| names.class_member(member))
+            })
+        })
+    }
+
+    fn class_member(&mut self, member: &ast::ClassMember) -> Option<()> {
+        match member {
+            ast::ClassMember::Constructor(ctor) => {
+                let body = ctor.body.as_ref()?;
+                let params: Vec<&ast::Pat> = ctor
+                    .params
+                    .iter()
+                    .map(|param| match param {
+                        ast::ParamOrTsParamProp::Param(param) => Some(&param.pat),
+                        ast::ParamOrTsParamProp::TsParamProp(_) => None,
+                    })
+                    .collect::<Option<_>>()?;
+                self.as_method(|names| names.with_params(params, |names| names.body(&body.stmts)))
+            }
+            ast::ClassMember::Method(method) if !method.is_abstract => {
+                self.key(&method.key)?;
+                self.static_member(method.is_static, |names| names.function(&method.function))
+            }
+            ast::ClassMember::PrivateMethod(method) if !method.is_abstract => {
+                self.static_member(method.is_static, |names| names.function(&method.function))
+            }
+            ast::ClassMember::ClassProp(field) if !field.declare && !field.is_abstract => {
+                self.key(&field.key)?;
+                self.field(field.is_static, field.value.as_deref())
+            }
+            ast::ClassMember::PrivateProp(prop) => self.field(prop.is_static, prop.value.as_deref()),
+            ast::ClassMember::StaticBlock(block) => {
+                self.static_member(true, |names| names.as_method(|names| names.body(&block.body.stmts)))
+            }
+            ast::ClassMember::Method(_)
+            | ast::ClassMember::PrivateMethod(_)
+            | ast::ClassMember::ClassProp(_)
+            | ast::ClassMember::Empty(_)
+            | ast::ClassMember::TsIndexSignature(_) => Some(()),
+            _ => None,
+        }
+    }
+
+    fn field(&mut self, is_static: bool, value: Option<&ast::Expr>) -> Option<()> {
+        let Some(value) = value else {
+            return Some(());
+        };
+        self.static_member(is_static, |names| names.as_method(|names| names.expr(value)))
+    }
+
+    /// See `in_static`.
+    fn static_member(&mut self, is_static: bool, body: impl FnOnce(&mut Self) -> Option<()>) -> Option<()> {
+        let home = is_static.then(|| self.names.intern("%static_home"));
+        self.scoped(home.into_iter().collect(), body)
+    }
+
+    /// A nested closure whose names are known. `own_this`: its `this` is not the scanned
+    /// code's.
+    fn known(&mut self, names: &[NameId], own_this: bool) {
+        let skip = usize::from((own_this || self.functions > 0) && names.first() == Some(&THIS));
+        self.in_closures.extend_from_slice(&names[skip..]);
+        self.found.extend_from_slice(&names[skip..]);
     }
 
     fn for_stmt(&mut self, statement: &ast::ForStmt) -> Option<()> {
@@ -9103,7 +9451,7 @@ impl Mentions {
         if let Some(update) = &statement.update {
             self.expr(update)?;
         }
-        self.stmt(&statement.body)
+        self.scoped_stmt(&statement.body)
     }
 
     fn expr(&mut self, expression: &ast::Expr) -> Option<()> {
@@ -9168,6 +9516,14 @@ impl Mentions {
                             }
                             self.expr(&property.value)?;
                         }
+                        ast::Prop::Getter(getter) => {
+                            self.key(&getter.key)?;
+                            self.function(&getter.function)?;
+                        }
+                        ast::Prop::Setter(setter) => {
+                            self.key(&setter.key)?;
+                            self.function(&setter.function)?;
+                        }
                         _ => return None,
                     }
                 }
@@ -9195,7 +9551,11 @@ impl Mentions {
             ast::Expr::Call(call) => {
                 match &call.callee {
                     ast::Callee::Expr(callee) => self.expr(callee)?,
-                    ast::Callee::Super(_) => self.super_use(),
+                    ast::Callee::Super(_) => {
+                        self.super_use();
+                        // Passed on to the parent when the constructor has it.
+                        self.mention("%new_target");
+                    }
                     ast::Callee::Import(_) => return None,
                 }
                 for arg in &call.args {
@@ -9215,13 +9575,10 @@ impl Mentions {
                     self.expr(&arg.expr)?;
                 }
             }
-            ast::Expr::Arrow(arrow) => self.closure(|names| {
-                names.params(arrow.params.iter())?;
-                match &*arrow.body {
-                    ast::ArrowFunctionBody::FunctionBody(block) => names.stmts(&block.stmts),
-                    ast::ArrowFunctionBody::Expr(expression) => names.expr(expression),
-                }
-            })?,
+            ast::Expr::Arrow(arrow) => match self.names.arrow(arrow) {
+                Some(known) => self.known(known?, false),
+                None => self.closure(|names| names.arrow_body(arrow))?,
+            },
             ast::Expr::Tpl(template) => {
                 for expression in &template.exprs {
                     self.expr(expression)?;
@@ -9234,7 +9591,11 @@ impl Mentions {
                 }
             }
             ast::Expr::MetaProp(meta) if meta.kind == ast::MetaPropKind::NewTarget => self.mention("%new_target"),
-            ast::Expr::Fn(function) => self.function(&function.function)?,
+            ast::Expr::Fn(function) => {
+                let name = self.ids(&function.ident.iter().collect::<Vec<_>>());
+                self.scoped(name, |names| names.function(&function.function))?;
+            }
+            ast::Expr::Class(class) => self.class(&class.class, class.ident.as_ref())?,
             _ => return None,
         }
         Some(())
@@ -9251,14 +9612,24 @@ impl Mentions {
     }
 
     fn function(&mut self, function: &ast::Function) -> Option<()> {
+        if let Some(known) = self.names.function(function) {
+            self.known(known?, true);
+            return Some(());
+        }
+        self.as_method(|names| names.function_body(function))
+    }
+
+    /// A function's parameters and body, as the scanned code itself.
+    fn function_body(&mut self, function: &ast::Function) -> Option<()> {
         let body = function.body.as_ref()?;
-        self.closure(|names| {
-            names.functions += 1;
-            let result = names
-                .params(function.params.iter().map(|parameter| &parameter.pat))
-                .and_then(|()| names.stmts(&body.stmts));
-            names.functions -= 1;
-            result
+        let params = function.params.iter().map(|parameter| &parameter.pat);
+        self.with_params(params, |names| names.body(&body.stmts))
+    }
+
+    fn arrow_body(&mut self, arrow: &ast::ArrowExpr) -> Option<()> {
+        self.with_params(arrow.params.iter(), |names| match &*arrow.body {
+            ast::ArrowFunctionBody::FunctionBody(block) => names.body(&block.stmts),
+            ast::ArrowFunctionBody::Expr(expression) => names.expr(expression),
         })
     }
 
@@ -9332,7 +9703,12 @@ impl Mentions {
     fn stmt(&mut self, statement: &ast::Stmt) -> Option<()> {
         match statement {
             ast::Stmt::Empty(_) => {}
-            ast::Stmt::Block(block) => self.stmts(&block.stmts)?,
+            ast::Stmt::Debugger(_) => {}
+            ast::Stmt::Block(block) => self.block(&block.stmts)?,
+            ast::Stmt::Decl(ast::Decl::Class(declaration)) if declaration.declare => {}
+            ast::Stmt::Decl(ast::Decl::Class(declaration)) => {
+                self.class(&declaration.class, Some(&declaration.ident))?;
+            }
             ast::Stmt::Decl(ast::Decl::Var(declaration)) => {
                 for item in &declaration.decls {
                     if let Some(init) = &item.init {
@@ -9349,20 +9725,28 @@ impl Mentions {
             }
             ast::Stmt::If(statement) => {
                 self.expr(&statement.test)?;
-                self.stmt(&statement.cons)?;
+                self.scoped_stmt(&statement.cons)?;
                 if let Some(alternate) = &statement.alt {
-                    self.stmt(alternate)?;
+                    self.scoped_stmt(alternate)?;
                 }
             }
             ast::Stmt::While(statement) => {
                 self.expr(&statement.test)?;
-                self.stmt(&statement.body)?;
+                self.scoped_stmt(&statement.body)?;
             }
             ast::Stmt::DoWhile(statement) => {
-                self.stmt(&statement.body)?;
+                self.scoped_stmt(&statement.body)?;
                 self.expr(&statement.test)?;
             }
-            ast::Stmt::For(statement) => self.for_stmt(statement)?,
+            ast::Stmt::For(statement) => {
+                let mut declared = Vec::new();
+                if let Some(ast::VarDeclOrExpr::VarDecl(declaration)) = &statement.init
+                    && declaration.kind != ast::VarDeclKind::Var
+                {
+                    declared.extend(declaration.decls.iter().filter_map(|item| item.name.as_ident().map(|name| &name.id)));
+                }
+                self.scoped(self.ids(&declared), |names| names.for_stmt(statement))?;
+            }
             ast::Stmt::ForOf(statement) => {
                 if let ast::ForHead::Pat(pattern) = &statement.left {
                     let ast::Pat::Ident(name) = &**pattern else {
@@ -9371,27 +9755,39 @@ impl Mentions {
                     self.mention(name.id.sym.as_str());
                 }
                 self.expr(&statement.right)?;
-                self.stmt(&statement.body)?;
+                let mut declared = Vec::new();
+                if let ast::ForHead::VarDecl(declaration) = &statement.left
+                    && declaration.kind != ast::VarDeclKind::Var
+                {
+                    declared.extend(declaration.decls.iter().filter_map(|item| item.name.as_ident().map(|name| &name.id)));
+                }
+                self.scoped(self.ids(&declared), |names| names.scoped_stmt(&statement.body))?;
             }
             ast::Stmt::Switch(statement) => {
                 self.expr(&statement.discriminant)?;
-                for case in &statement.cases {
-                    if let Some(test) = &case.test {
-                        self.expr(test)?;
-                    }
-                    self.stmts(&case.cons)?;
-                }
+                let mut declared = Vec::new();
+                lexical_names(statement.cases.iter().flat_map(|case| &case.cons), &mut declared);
+                self.scoped(self.ids(&declared), |names| {
+                    statement.cases.iter().try_for_each(|case| {
+                        if let Some(test) = &case.test {
+                            names.expr(test)?;
+                        }
+                        names.stmts(&case.cons)
+                    })
+                })?;
             }
             ast::Stmt::Break(_) | ast::Stmt::Continue(_) => {}
             ast::Stmt::Labeled(statement) => self.stmt(&statement.body)?,
             ast::Stmt::Throw(statement) => self.expr(&statement.arg)?,
             ast::Stmt::Try(statement) => {
-                self.stmts(&statement.block.stmts)?;
+                self.block(&statement.block.stmts)?;
                 if let Some(catch) = &statement.handler {
-                    self.stmts(&catch.body.stmts)?;
+                    let mut declared = Vec::new();
+                    declared.extend(catch.param.iter().filter_map(|param| param.as_ident().map(|name| &name.id)));
+                    self.scoped(self.ids(&declared), |names| names.block(&catch.body.stmts))?;
                 }
                 if let Some(finally) = &statement.finalizer {
-                    self.stmts(&finally.stmts)?;
+                    self.block(&finally.stmts)?;
                 }
             }
             _ => return None,

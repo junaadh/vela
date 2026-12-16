@@ -195,6 +195,23 @@ defineValue('resourceUsage', function resourceUsage(): Record<string, number> {
     involuntaryContextSwitches: 0,
   };
 });
+// Node's deprecated `process.binding` (realm.js). Vela has no C++ bindings: only
+// `constants`, which packages still read, made of the public modules' constants. Any other
+// name throws what Node throws for a binding it does not have.
+let constantsBinding: object | undefined;
+defineValue('binding', function binding(module: unknown): object {
+  module = String(module);
+  if (module === 'constants') {
+    return constantsBinding ??= {
+      __proto__: null,
+      os: require('node:os').constants,
+      fs: require('node:fs').constants,
+      crypto: (require('node:crypto') as { constants: object }).constants,
+      zlib: (require('node:zlib') as { constants: object }).constants,
+    };
+  }
+  throw new Error(`No such module: ${module}`);
+});
 defineValue('_getActiveHandles', function _getActiveHandles(): unknown[] {
   return [];
 });

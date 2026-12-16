@@ -6,23 +6,23 @@ Node 26.12.1's test/parallel and test/sequential, run by
 | | tests |
 |---|---|
 | total | 5179 |
-| pass | 1753 |
-| skip | 376 |
-| fail | 3050 |
+| pass | 1761 |
+| skip | 363 |
+| fail | 3055 |
 
 ## Commonest failures
 
 | tests | reason | e.g. |
 |---|---|---|
-| 295 | error[AssertionError]: Expected values to be strictly equal: | test-async-hooks-promise-enable-disable.js |
+| 303 | error[AssertionError]: Expected values to be strictly equal: | test-async-hooks-promise-enable-disable.js |
 | 215 | timed out | test-abortsignal-cloneable.js |
-| 159 | error[AssertionError]: Expected values to be strictly deep-equal: | test-async-hooks-correctly-switch-promise-hook.js |
+| 157 | error[AssertionError]: Expected values to be strictly deep-equal: | test-async-hooks-correctly-switch-promise-hook.js |
 | 147 | needs node flags: --experimental-quic --no-warnings | test-quic-address-validation.mjs |
 | 140 | error[TypeError]: an object has no method '' | test-async-local-storage-run-scope.js |
 | 121 | needs node flags: --experimental-vfs | test-vfs-access-modes.js |
 | 118 | needs node flags: --experimental-quic --experimental-stream-iter --no-warnings | test-quic-callback-error-onstream-async.mjs |
-| 100 | exit code 1 | test-async-hooks-disable-during-promise.js |
-| 88 | error[TypeError]: cannot read properties of undefined (reading '') | test-async-hooks-promise.js |
+| 99 | exit code 1 | test-async-hooks-disable-during-promise.js |
+| 85 | error[TypeError]: cannot read properties of undefined (reading '') | test-async-hooks-promise.js |
 | 76 | error[AssertionError]: Missing expected exception. | test-async-local-storage-bind.js |
 | 67 | error[TypeError]: undefined is not a function | test-blob-file-backed.js |
 | 58 | needs node flags: --expose-gc | test-abort-controller-any-timeout.js |
@@ -30,12 +30,12 @@ Node 26.12.1's test/parallel and test/sequential, run by
 | 52 | error[Error]: Cannot find module '' | test-async-hooks-enabledhooksexits.js |
 | 52 | needs node flags: --experimental-dtls --no-warnings | test-dtls-accessors.mjs |
 | 51 | needs node flags: --experimental-stream-iter | test-fs-promises-file-handle-pull.js |
-| 48 | error[AssertionError]: The expression evaluated to a falsy value: | test-bad-unicode.js |
+| 49 | error[AssertionError]: The expression evaluated to a falsy value: | test-bad-unicode.js |
 | 46 | error[AssertionError]: Missing expected exception (TypeError). | test-child-process-fork-stdio-string-variant.js |
 | 40 | error[AssertionError]: function should not have been called at /Users/moosa.junad/Developer/rust/vela/target/node-suite/test/parallel/test-h | test-http-client-abort-completed-keepalive.js |
 | 37 | error: No such file or directory (os error N) | test-benchmark-compare.js |
+| 37 | error[Error]: vela: node:repl is not ported yet (start) | test-repl-autolibs.js |
 | 36 | error: a getter or setter cannot run here | test-fs-promises-file-handle-read-worker.js |
-| 34 | error[Error]: vela: node:repl is not ported yet (start) | test-repl-autolibs.js |
 | 25 | error[Error]: listen EINVAL ../../../../../../../private/var/folders/nl/ptcjNynnNcNqjNx_qxzghpfvNkN/T/vela-node-suite-N/N-test_parallel_test | test-child-process-server-close.js |
 | 24 | error[Error]: '' cannot be required: it is not a JavaScript module | test-repl-async-iife.js |
 | 24 | error[Error]: Cannot find module: a built-in module Vela has not ported yet | test-diff.js |
@@ -71,15 +71,15 @@ Node 26.12.1's test/parallel and test/sequential, run by
 | 5 | error[AssertionError]: The input did not match the regular expression /The "" argument must be of type function/. Input: | test-promise-hook-create-hook.js |
 | 5 | error[Error]: EADDRINUSE: address already in use, bind | test-child-process-dgram-reuseport.js |
 | 5 | error[Error]: kaboom | test-http-outgoing-message-capture-rejection.js |
+| 5 | error[Error]: write EPIPE | test-http-keep-alive-pipeline-max-requests.js |
 | 5 | error[TypeError]: The "" argument must be of type function. Received undefined | test-crypto-kem-shared-key.js |
 | 5 | error[TypeError]: The property '' is invalid. Received '' | test-crypto-jwk-raw-validation.js |
-| 5 | error[TypeError]: cannot set properties of undefined (setting '') | test-child-process-pipe-dataflow.js |
 
 ## By module
 
 | module | pass | of |
 |---|---|---|
-| http | 168 | 429 |
+| http | 167 | 429 |
 | fs | 311 | 389 |
 | http2 | 74 | 290 |
 | quic | 0 | 268 |
@@ -90,11 +90,11 @@ Node 26.12.1's test/parallel and test/sequential, run by
 | worker | 35 | 152 |
 | vfs | 0 | 123 |
 | child | 54 | 121 |
-| repl | 5 | 109 |
+| repl | 6 | 109 |
 | process | 34 | 104 |
 | vm | 22 | 104 |
 | zlib | 32 | 90 |
-| cluster | 32 | 88 |
+| cluster | 33 | 88 |
 | runner | 24 | 85 |
 | webcrypto | 4 | 85 |
 | debugger | 0 | 83 |
@@ -125,7 +125,7 @@ Node 26.12.1's test/parallel and test/sequential, run by
 | compile | 0 | 23 |
 | sqlite | 0 | 23 |
 | console | 21 | 22 |
-| readline | 11 | 22 |
+| readline | 18 | 22 |
 | promise | 2 | 20 |
 | trace | 0 | 18 |
 | fastutf8stream | 0 | 17 |

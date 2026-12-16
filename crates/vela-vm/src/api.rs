@@ -345,7 +345,8 @@ impl<'a> Cx<'a> {
             .ok_or(Throw::Vm(RunError::InvalidOperation("this host keeps no native functions")))?;
         let pool = self.program.pool();
         let func = *self
-            .program
+            .vm
+            .main_program_ref(self.program)
             .names
             .get(crate::NATIVE)
             .ok_or(Throw::Vm(RunError::InvalidOperation("a program without its native function")))?;
@@ -1080,11 +1081,13 @@ impl Cx<'_> {
     }
 
     /// Loads a dynamically compiled IR module onto this VM and runs its `@init` entry
-    /// function, returning its completion value.
+    /// function, returning its completion value. `late` has the code of the functions that
+    /// are stubs in `module`, each compiled when it is first called.
     pub fn eval_ir_module(
         &mut self,
         module: vela_ir::Module,
         prelude_globals: u32,
+        late: Option<Box<dyn vela_ir::FunctionSource>>,
     ) -> Result<JsValue, Throw> {
         let Some(inside) = self.inside else {
             return Err(Throw::Vm(RunError::InvalidOperation(
@@ -1093,7 +1096,7 @@ impl Cx<'_> {
         };
         let global_entry = self
             .vm
-            .load_dynamic_module(self.program, inside.host, module, prelude_globals)?;
+            .load_dynamic_module(self.program, inside.host, module, prelude_globals, late)?;
         let result = self.vm.call_foreign_values(
             self.program,
             inside.host,

@@ -19,13 +19,13 @@ impl Program {
     pub fn disassemble(&self) -> String {
         self.read_all();
         let mut out = String::new();
-        for (i, info) in self.funcs.iter().enumerate() {
+        for (i, info) in self.funcs.iter().map(std::cell::Cell::get).enumerate() {
             let start = info.entry as usize;
             let end = self
                 .funcs
                 .get(i + 1)
-                .map_or(self.code.len(), |next| next.entry as usize);
-            let constants = self.constants(info, start..end);
+                .map_or(self.code.len(), |next| next.get().entry as usize);
+            let constants = self.constants(&info, start..end);
 
             writeln!(
                 out,

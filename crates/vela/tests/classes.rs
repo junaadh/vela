@@ -189,3 +189,45 @@ fn prototypes() {
         "true | true | true | true | hi o | true | n |  | hi s | TypeError | hi w | n | true | true",
     );
 }
+
+#[test]
+fn static_fields_are_defined_not_set() {
+    // Over the class's own read-only `name` and `length`, and past an inherited setter.
+    agree(
+        "const log = []; class A { static name = null; static length = 5; static set s(v) { log.push(v); } } class B extends A { static name = \"b\"; static s = 1; static [\"na\" + \"me2\"] = 2; } function run() { const d = Object.getOwnPropertyDescriptor(A, \"name\"); return [A.name, A.length, B.name, B.s, B.name2, log.length, d.writable, d.enumerable, d.configurable].map(String).join(); }",
+        "null,5,b,1,2,0,true,true,true",
+    );
+    fails("class C { static prototype = 1; }", "cannot redefine");
+}
+
+#[test]
+fn field_initializers_do_not_see_the_constructor() {
+    agree(
+        "const a = 1; class A { x = a; f = () => a; constructor(a) { var b = a; this.p = b; } } class B extends A { y = a; constructor(a) { super(a); this.q = a; } } function run() { const n = new B(5); return [n.x, n.f(), n.p, n.y, n.q].join(); }",
+        "1,1,5,1,5",
+    );
+}
+
+#[test]
+fn closures_capture_through_classes() {
+    agree(
+        "function make(base, k) { const u = 7, late = () => v; let v = 3; return class Own extends base { #p = u; static s = k; static { this.t = late(); } [k]() { return [this.#p, k, Own === this.constructor, super.who()].join(); } get g() { return () => this.#p + v; } }; } class Base { who() { return 'base'; } } function run() { const C = make(Base, 'key'); const c = new C(); return [c.key(), c.g(), C.s, C.t].join(); }",
+        "7,key,true,base,10,key,3",
+    );
+}
+
+#[test]
+fn a_shadowed_name_is_not_the_outer_one() {
+    agree(
+        "function run() { let x = 1; const f = () => { let x = 2; return () => x; }; const g = (a = x) => { var x = 5; return a + x; }; const h = function x() { return typeof x; }; { let x = 9; } const loops = []; for (let x = 0; x < 2; x++) loops.push(() => x); for (const x of [7]) loops.push(() => x); return [f()(), g(), h(), x, ...loops.map((l) => l())].join(); }",
+        "2,6,function,1,0,1,7",
+    );
+}
+
+#[test]
+fn finally_and_switch_see_their_own_scope() {
+    agree(
+        "const a = 1, z = 3, log = []; function f(q) { try { let a = 9; if (q) return a; } finally { log.push(a); } } function g() { for (const a of [5]) { try { const a = 6; continue; } finally { log.push(a); } } } function s() { switch (z) { case 3: let z = 4; return z; } } function run() { log.length = 0; f(1); f(0); g(); return [...log, s()].join(); }",
+        "1,1,5,4",
+    );
+}

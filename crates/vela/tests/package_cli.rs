@@ -144,3 +144,133 @@ console.log(p.answer, reads, target.extra, Object.getOwnPropertyDescriptor(p, "e
     assert!(out.status.success(), "{out:?}");
     assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), "6 1 3 3");
 }
+
+#[test]
+fn runtime_required_files_import_node_builtins() {
+    // A file a computed `require` loads is compiled at run time: its `import()` still
+    // finds Node's modules, default exports included.
+    let dir = project();
+    let src = dir.path().join("src");
+    fs::write(src.join("dep.mjs"), "import process from 'node:process'; export default typeof process.env;").unwrap();
+    fs::write(src.join("inner.cjs"), "import('./dep.mjs').then((ns) => console.log('loaded', ns.default));").unwrap();
+    fs::write(src.join("outer.cjs"), "const file = './inner.cjs'; require(file);").unwrap();
+    let out = invoke(&dir, VELA, &["outer.cjs"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(String::from_utf8(out.stdout).unwrap().contains("loaded object"));
+}
+
+#[test]
+fn process_binding_has_constants() {
+    let dir = project();
+    fs::write(
+        dir.path().join("src/binding.cjs"),
+        r#"
+const c = process.binding("constants");
+let error = "";
+try { process.binding("nope"); } catch (err) { error = err.message; }
+console.log(c === process.binding("constants"), c.fs.O_CREAT === require("fs").constants.O_CREAT, c.os.errno.ENOENT, typeof c.zlib.Z_OK, error);
+"#,
+    )
+    .unwrap();
+    let out = invoke(&dir, VELA, &["binding.cjs"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(String::from_utf8(out.stdout).unwrap().contains("true true 2 number No such module: nope"));
+}
+
+#[test]
+fn files_loaded_at_runtime_share_one_program() {
+    let dir = project();
+    let src = dir.path().join("src");
+    // Paths the compiler cannot see, so that these load while the program runs.
+    fs::write(
+        src.join("ping.cjs"),
+        "const path = './pong.cjs'; const pong = require(path);
+         exports.ping = n => n === 0 ? 'done' : pong.pong(n - 1);
+         exports.twice = (f, x) => f(f(x));",
+    )
+    .unwrap();
+    fs::write(
+        src.join("pong.cjs"),
+        "const path = './ping.cjs';
+         exports.pong = n => n === 0 ? 'done' : require(path).ping(n - 1);
+         exports.fail = function fail() { throw new Error('from pong'); };
+         exports.steps = function* (n) { for (let i = 0; i < n; i++) yield i * 1.5; };
+         exports.later = async function later(v) { await null; return v + 1n; };",
+    )
+    .unwrap();
+    // `body` runs while the functions it calls are added after it.
+    fs::write(
+        src.join("body.cjs"),
+        "const a = './ping.cjs', b = './pong.cjs';
+         const ping = require(a), pong = require(b);
+         let sum = 0;
+         for (let i = 0; i < 500; i++) {
+             const f = new Function('a', 'const list = [' + i + ', 2.5, \"s' + i + '\"]; try { if (a % 7 === 0) throw { a }; return list[0] + list.length; } catch (e) { return -e.a; }');
+             sum += ping.twice(f, i);
+         }
+         let trace = '';
+         try { pong.fail(); } catch (e) { trace = e.stack.split('\\n')[1].trim().split(' ')[1] + ' ' + /pong\\.cjs:4:\\d+/.test(e.stack); }
+         pong.later(41n).then(v => console.log(ping.ping(200), sum, trace, [...pong.steps(3)].join(), v));",
+    )
+    .unwrap();
+    fs::write(src.join("start.cjs"), "const path = './body.cjs'; require(path);").unwrap();
+    let out = invoke(&dir, VELA, &["start.cjs"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(text.lines().next(), Some("done 90250 fail true 0,1.5,3 42n"), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
+#[test]
+fn functions_compile_when_first_called_in_files_with_imports() {
+    let dir = project();
+    let src = dir.path().join("src");
+    // Compiled together, some of them before (the built-ins): each function left for later
+    // has to find its own file's code.
+    let calls: String = (0..40).map(|i| format!("export function f{i}(n) {{ const g = () => join('a', String(n + {i})); return g(); }}\n")).collect();
+    fs::write(src.join("dep.mjs"), format!("import {{ join }} from 'node:path';\n{calls}")).unwrap();
+    fs::write(
+        src.join("lib.mjs"),
+        "import { inspect } from 'node:util'; import * as dep from './dep.mjs'; import { EventEmitter } from 'node:events';
+         export class Box extends EventEmitter { #v = 4; get v() { return this.#v; } show() { return inspect({ v: this.v }); } }
+         export const all = () => Object.keys(dep).filter(k => k[0] === 'f').map(k => dep[k](1)).length + dep.f39(1);",
+    )
+    .unwrap();
+    fs::write(src.join("bad.cjs"), "exports.never = () => { const inner = () => { let a; let a; }; };").unwrap();
+    fs::write(
+        src.join("start.cjs"),
+        "const lib = './lib.mjs', bad = './bad.cjs';
+         const { Box, all } = require(lib);
+         let early = 'no error'; try { require(bad); } catch (e) { early = /already declared/.test(e.message); }
+         console.log(new Box().show(), all(), early);",
+    )
+    .unwrap();
+    // All of it at once, what is usual, and as little as can be.
+    for eager in ["1", "", "0"] {
+        let out = Command::new(VELA).current_dir(&src).arg("start.cjs").env("VELA_EAGER", eager).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        let expected = format!("{{ v: 4 }} 40{} true", std::path::Path::new("a").join("40").display());
+        assert_eq!(text.trim(), expected, "VELA_EAGER={eager}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+}
+
+#[test]
+fn a_forked_child_that_exits_fails_the_sends_and_not_the_parent() {
+    let dir = project();
+    fs::write(
+        dir.path().join("src/fork.cjs"),
+        "if (process.argv[2] !== 'child') {
+             const child = require('child_process').fork(__filename, ['child']);
+             const seen = [];
+             child.on('error', (e) => seen.push('event ' + e.code + ' ' + e.syscall));
+             // More than a pipe holds, to a child that reads nothing.
+             const big = 'x'.repeat(1_000_000);
+             child.send(big);
+             child.send(big, (e) => seen.push('callback ' + e?.code));
+             child.on('exit', (code) => setTimeout(() => console.log(code, seen.join(', ')), 50));
+         }",
+    )
+    .unwrap();
+    let out = invoke(&dir, VELA, &["fork.cjs"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(text.lines().next(), Some("0 event EPIPE write, callback EPIPE"), "{}", String::from_utf8_lossy(&out.stderr));
+}

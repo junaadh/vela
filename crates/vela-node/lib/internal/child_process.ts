@@ -1020,17 +1020,28 @@ function fork(modulePath: string | { href: string }, args?: string[] | ForkOptio
   }
 
   child.connected = true;
+  // A child that exits with messages on their way to it breaks the pipe. Each write is
+  // told, and reports it: the stream's own event has nothing to add, and unheard it would
+  // end this process.
+  rawStdin?.on('error', () => {});
+  const sendFailed = (err: Error, callback?: (err: Error | null) => void): void => {
+    // Writes after the one that failed only know that the stream is gone.
+    const cause = (rawStdin as unknown as { errored?: Error | null } | null)?.errored ?? err;
+    if (callback) process.nextTick(callback, cause);
+    else process.nextTick(() => child.emit('error', cause));
+  };
   child._ipcSendFn = (message: unknown, callback?: (err: Error | null) => void): boolean => {
     if (!child.connected || !rawStdin || rawStdin.destroyed) {
       const err = new Error('Channel closed') as Error & { code?: string };
       err.code = 'ERR_IPC_CHANNEL_CLOSED';
-      if (callback) process.nextTick(callback, err);
+      sendFailed(err, callback);
       return false;
     }
     try {
       const payload = encodeIpcPayload(message, serialization);
       rawStdin.write(`${IPC_PREFIX}M:${payload}\n`, (err?: Error | null) => {
-        if (callback) callback(err ?? null);
+        if (err) sendFailed(err, callback);
+        else if (callback) callback(null);
       });
       return true;
     } catch (err) {
