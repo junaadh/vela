@@ -19,3 +19,72 @@ __vela_intrinsics(
   Function.prototype,
 );
 __vela_native("setIntrinsic", 33, SyntaxError);
+__vela_native("setIntrinsic", 40, mapStore);
+__vela_native("setIntrinsic", 41, setStore);
+__vela_native("setIntrinsic", 45, new Date(0));
+__vela_native("setIntrinsic", 46, stringOf);
+__vela_native("setIntrinsic", 47, Symbol.split);
+__vela_native("setIntrinsic", 48, Symbol.replace);
+__vela_native("setIntrinsic", 49, Symbol.isConcatSpreadable);
+
+// The functions the VM can do itself, in the order of `ALL` in heap/direct.rs.
+const directFunctions: unknown[] = [
+  RegExp.prototype.exec,
+  RegExp.prototype.test,
+  String.prototype.replace,
+  Function.prototype.call,
+  Array.isArray,
+  Object.prototype.hasOwnProperty,
+  Object.hasOwn,
+  Object.keys,
+  Object.assign,
+  String.prototype.startsWith,
+  String.prototype.endsWith,
+  String.prototype.charAt,
+  String.prototype.charCodeAt,
+  String.prototype.toLowerCase,
+  String.prototype.toUpperCase,
+  Map.prototype.get,
+  Map.prototype.has,
+  Map.prototype.set,
+  Set.prototype.has,
+  Set.prototype.add,
+  Array.prototype.map,
+  Array.prototype.forEach,
+  Array.prototype.filter,
+  Array.prototype.some,
+  Array.prototype.every,
+  Array.prototype.find,
+  Array.prototype.findIndex,
+  Array.prototype.reduce,
+  regexpLiteral,
+  String.prototype.match,
+  String.prototype.replaceAll,
+  String.prototype.split,
+  Date.now,
+  Date.prototype.getTime,
+  Date.prototype.valueOf,
+  Date.prototype.toISOString,
+  RegExp,
+  Date,
+  Array.prototype.push,
+  Array.prototype.pop,
+  Array.prototype.slice,
+  Array.prototype.indexOf,
+  Array.prototype.includes,
+  Array.prototype.join,
+  String.prototype.slice,
+  String.prototype.indexOf,
+  String.prototype.includes,
+  Object.defineProperty,
+  Object.freeze,
+  Array.prototype.concat,
+  decodeURI,
+  decodeURIComponent,
+  Function.prototype.apply,
+  Reflect.apply,
+  // The two functions `bind` makes closures of: one to construct, one not.
+  __vela_call(Function.prototype.bind, function () {}),
+  __vela_call(Function.prototype.bind, () => undefined),
+];
+for (let i = 0; i < directFunctions.length; i++) __vela_native("setDirect", i, directFunctions[i]);

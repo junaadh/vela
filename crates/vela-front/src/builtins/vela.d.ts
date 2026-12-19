@@ -46,6 +46,7 @@ declare function __vela_native(name: "parseInt", text: unknown, radix: unknown):
 declare function __vela_native(name: "parseFloat", text: unknown): number;
 declare function __vela_native(name: "numberToString", value: unknown, radix: unknown): string;
 declare function __vela_native(name: "toFixed", value: unknown, digits: unknown): string;
+declare function __vela_native(name: "toExponential" | "toPrecision", value: number, digits: number | undefined): string;
 declare function __vela_native(name: "charCodeAt", text: unknown, index: unknown): number;
 declare function __vela_native(name: "fromCharCode", code: unknown): string;
 declare function __vela_native(name: "split", text: unknown, separator: unknown, limit: unknown): string[];
@@ -62,7 +63,11 @@ declare function __vela_native(name: "holey", value: unknown): boolean;
 // Replaces `count` elements from `start` with `items`; false, with nothing done, unless
 // `array` is an array with no holes, accessors or restrictions.
 declare function __vela_native(name: "spliceElements", array: unknown, start: number, count: number, items: unknown): boolean;
-declare function __vela_native(name: "customProto", value: unknown): boolean;
+// Whether ArraySpeciesCreate makes a plain array for `value`, running nothing.
+declare function __vela_native(name: "plainSpecies", value: unknown): boolean;
+// Whether `value` is an array, and not a proxy for one.
+declare function __vela_native(name: "arrayItself", value: unknown): value is unknown[];
+declare function __vela_native(name: "arraySetup", cls: unknown, speciesGetter: unknown, species: symbol): void;
 declare function __vela_native(name: "armNewTarget", object: unknown, target: unknown): void;
 declare function __vela_native(name: "armConstruct"): void;
 declare function __vela_native(name: "privateHas", target: unknown, key: symbol): boolean;
@@ -74,6 +79,7 @@ declare function __vela_native(name: "ordinaryHasInstance", target: unknown, val
 declare function __vela_native(name: "functionSource", value: unknown): string | null | undefined;
 // The VM's own array method `name` on `array` (`push`, `pop`, `slice`, `indexOf`, `includes`).
 declare function __vela_native(name: "arrayBuiltin", array: unknown, method: string, args: unknown[]): any;
+declare function __vela_native(name: "deleteProperty", target: unknown, key: PropertyKey): boolean;
 declare function __vela_native(name: "keys", value: unknown): string[];
 declare function __vela_native(name: "ownNames", value: unknown): string[];
 declare function __vela_native(name: "ownSymbols", value: unknown): symbol[];
@@ -82,10 +88,11 @@ declare function __vela_native<T>(name: "defineProperty", target: T, key: Proper
 declare function __vela_native<T>(name: "defineAccessor", target: T, key: PropertyKey, get: unknown, set: unknown, which: number, flags: number): T;
 declare function __vela_native(name: "accessorPair", target: unknown, key: PropertyKey): [unknown, unknown];
 declare function __vela_native(name: "ownSnapshot", target: object): unknown[];
-declare function __vela_native(name: "makeProxy", target: unknown, handler: unknown): object;
+declare function __vela_native(name: "makeProxy", target: unknown, handler: unknown, callable?: object): object;
 declare function __vela_native(name: "proxyRecord", value: unknown): [object | null, object | null] | undefined;
 declare function __vela_native(name: "revokeProxy", proxy: unknown): void;
 declare function __vela_native<T>(name: "restrict", value: T, level: number): T;
+declare function __vela_native(name: "argumentsObject", made: object, values: unknown[]): object;
 declare function __vela_native(name: "restricted", value: unknown, level: number): boolean;
 declare function __vela_native(name: "prototypeOf", value: unknown): object | null;
 declare function __vela_native(name: "constructorName", value: unknown): string | undefined;
@@ -100,7 +107,7 @@ declare function __vela_native(name: "isConstructor", value: unknown): boolean;
 declare function __vela_native(name: "getterOf", target: unknown, key: PropertyKey): unknown;
 
 // Promises and the microtask queue (vela-vm src/heap/promise.rs).
-declare function __vela_native(name: "promiseSetup", cls: unknown, then: unknown, speciesGetter: unknown, species: symbol): void;
+declare function __vela_native(name: "promiseSetup", cls: unknown, then: unknown, speciesGetter: unknown): void;
 declare function __vela_native(name: "promiseInit", promise: unknown): void;
 declare function __vela_native(name: "newPromise"): object;
 declare function __vela_native(name: "isPromise", value: unknown): boolean;
@@ -117,11 +124,16 @@ declare function __vela_native(name: "promiseResolveWith", value: unknown): unkn
 declare function __vela_native(name: "enqueueThenable", promise: unknown, thenable: unknown, then: unknown): void;
 declare function __vela_native(name: "enqueueCallback", callback: unknown): void;
 declare function __vela_native(name: "jsonParse", text: string, sources: boolean): unknown[] | string;
+declare function __vela_native(name: "jsonPlain", value: unknown, dates: unknown[], time: symbol): string | undefined;
 declare function __vela_native(name: "jsonQuote", text: string): string;
 declare function __vela_native(name: "dateNow"): number;
 declare function __vela_native(name: "dateOffset", time: number, local: boolean): number;
 declare function __vela_native(name: "dateZoneName", time: number): string;
 declare function __vela_native(name: "dateParse", text: string): number;
+declare function __vela_native(name: "dateIso", time: number): string;
+declare function __vela_native(name: "protoGuard", object: object): unknown[];
+declare function __vela_native(name: "regexpLiteral", made: RegExp, source: string, flags: string): RegExp | string;
+declare function __vela_native(name: "regexpPlain", regexp: unknown, guard: unknown[], made: unknown): boolean;
 declare function __vela_native(name: "regexpCompile", source: string, flags: string): number | string;
 declare function __vela_native(name: "regexpExec", matcher: number, subject: string, from: number): unknown[] | null;
 declare function __vela_native(name: "traceCombination", element: unknown, promise: unknown, which: number, index: number): void;
@@ -141,6 +153,7 @@ declare function __vela_native(name: "loopNow", first: boolean): number;
 declare function __vela_native(name: "classCall", cls: object, kind: number): void;
 declare function __vela_native(name: "classParent", cls: object, parent: object | undefined): void;
 declare function __vela_native(name: "setIntrinsic", index: number, value: unknown): void;
+declare function __vela_native(name: "setDirect", which: number, callee: unknown): void;
 declare function __vela_native(name: "bigintFrom", value: unknown, fromNumber: boolean): bigint | undefined;
 declare function __vela_native(name: "bigintToNumber", value: bigint): number;
 declare function __vela_native(name: "bigintToString", value: bigint, radix: number): string;
@@ -191,6 +204,7 @@ declare const __vela_node_version: number;
 // 2 return): what it yields, or returns.
 declare function __vela_resume(generator: unknown, value: unknown, mode: number): unknown;
 /** The JavaScript stack at the call. */
+declare function __vela_native(name: "captureFrames", constructorOpt?: unknown): string | undefined;
 declare function __vela_stack(): string;
 
 // What the VM itself answers on arrays and strings, beside the methods the builtins'

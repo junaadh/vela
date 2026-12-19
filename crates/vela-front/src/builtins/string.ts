@@ -7,7 +7,8 @@ class String {
   // `String()` is "", `String(undefined)` is "undefined".
   // `new String(x)` is a wrapper holding that string, its characters own properties.
   constructor(...values: unknown[]) {
-    const value = values.length === 0 ? "" : stringOf(values[0]);
+    // Called as a function, `String` shows a symbol; everything else refuses one.
+    const value = values.length === 0 ? "" : this === undefined ? shownText(values[0]) : stringOf(values[0]);
     if (this === undefined) {
       return value;
     }
@@ -49,7 +50,7 @@ class String {
     for (const value of codePoints) {
       const codePoint = toNumber(value);
       if (codePoint !== codePoint || codePoint < 0 || codePoint > 0x10ffff || __vela_native("trunc", codePoint) !== codePoint) {
-        throw new RangeError("Invalid code point " + stringOf(codePoint));
+        throw new RangeError("Invalid code point " + shownText(codePoint));
       }
       if (codePoint <= 0xffff) {
         out += __vela_native("fromCharCode", codePoint);
@@ -75,11 +76,13 @@ class String {
     return i < 0 || i >= len ? undefined : this[i];
   }
   charAt(pos: number): string {
+    const text = searchReceiver(this, "charAt");
     const i = toInteger(pos);
-    return i < 0 || i >= this.length ? "" : this[i];
+    return i < 0 || i >= text.length ? "" : text[i];
   }
   charCodeAt(index: number): number {
-    return __vela_native("charCodeAt", this, index);
+    const text = searchReceiver(this, "charCodeAt");
+    return __vela_native("charCodeAt", text, toInteger(index));
   }
   codePointAt(pos: number): number | undefined {
     const i = toInteger(pos);
@@ -101,11 +104,12 @@ class String {
     return out;
   }
   endsWith(searchString: string, endPosition?: number): boolean {
+    const text = searchReceiver(this, "endsWith");
     rejectRegExp(searchString, "endsWith");
-    const text = "" + searchString;
-    const end = relative(endPosition, this.length, this.length);
-    const start = end - text.length;
-    return start >= 0 && this.slice(start, end) === text;
+    const part = stringOf(searchString);
+    const end = endPosition === undefined ? text.length : within(toInteger(endPosition), text.length);
+    const start = end - part.length;
+    return start >= 0 && text.slice(start, end) === part;
   }
   lastIndexOf(searchString: string, position?: number): number {
     const text = "" + searchString;
@@ -143,8 +147,8 @@ class String {
     if (n === 0 || this.length === 0) {
       return "";
     }
-    // The VM holds at most (1 << 24) - 1 units. V8's message for going past it.
-    const max = (1 << 24) - 1;
+    // The VM holds at most (1 << 29) - 24 units. V8's message for going past it.
+    const max = (1 << 29) - 24;
     if (n > max || this.length > max / n) {
       throw new RangeError("Invalid string length");
     }
@@ -172,17 +176,20 @@ class String {
   declare split: (separator: unknown, limit?: number) => string[];
   // The VM searches for a primitive itself; an object needle converts here first.
   indexOf(searchString: string, from?: number): number {
-    return this.indexOf(stringOf(searchString), position(from));
+    const text = searchReceiver(this, "indexOf");
+    return text.indexOf(templateString(searchString), position(from));
   }
   includes(searchString: string, from?: number): boolean {
+    const text = searchReceiver(this, "includes");
     rejectRegExp(searchString, "includes");
-    return this.indexOf(stringOf(searchString), position(from)) >= 0;
+    return text.indexOf(templateString(searchString), position(from)) >= 0;
   }
   startsWith(searchString: string, position?: number): boolean {
+    const text = searchReceiver(this, "startsWith");
     rejectRegExp(searchString, "startsWith");
-    const text = "" + searchString;
-    const start = relative(position, this.length, 0);
-    return this.slice(start, start + text.length) === text;
+    const part = stringOf(searchString);
+    const start = within(toInteger(position), text.length);
+    return text.slice(start, start + part.length) === part;
   }
   slice(start?: number, end?: number): string {
     if (this === undefined || this === null) {
@@ -249,10 +256,10 @@ class String {
     return from === 0 ? text : out + text.slice(from);
   }
   toLowerCase(): string {
-    return __vela_native("toLowerCase", this);
+    return __vela_native("toLowerCase", searchReceiver(this, "toLowerCase"));
   }
   toLocaleLowerCase(): string {
-    return __vela_native("toLowerCase", this);
+    return __vela_native("toLowerCase", searchReceiver(this, "toLocaleLowerCase"));
   }
   // A rest parameter, so that `length` is 0, as the specification has it.
   normalize(...args: unknown[]): string {
@@ -269,10 +276,10 @@ class String {
     return __vela_native("normalize", text, index);
   }
   toUpperCase(): string {
-    return __vela_native("toUpperCase", this);
+    return __vela_native("toUpperCase", searchReceiver(this, "toUpperCase"));
   }
   toLocaleUpperCase(): string {
-    return __vela_native("toUpperCase", this);
+    return __vela_native("toUpperCase", searchReceiver(this, "toLocaleUpperCase"));
   }
   toString(): string {
     return thisStringValue(this, "toString");
@@ -297,6 +304,14 @@ __vela_native("defineProperty", String.prototype, "length", 0, 0);
 // As the specification has them: one named parameter each.
 __vela_native("defineProperty", String.fromCharCode, "length", 1, 4);
 __vela_native("defineProperty", String.fromCodePoint, "length", 1, 4);
+
+// Search a primitive so a boxed receiver cannot dispatch back into the wrapper.
+function searchReceiver(value: unknown, method: string): string {
+  if (value === undefined || value === null) {
+    throw new TypeError("String.prototype." + method + " called on null or undefined");
+  }
+  return templateString(value);
+}
 
 // thisStringValue: a string, or the one a `String` wrapper holds.
 function thisStringValue(value: unknown, method: string): string {

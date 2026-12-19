@@ -106,7 +106,7 @@ function describeIterable(value: unknown): string {
   if (typeof value === "object" && value !== null) {
     return "an object";
   }
-  return stringOf(value);
+  return shownText(value);
 }
 
 // GetIterator: what `for...of`, spread and array patterns call on what is not an array.
@@ -132,7 +132,7 @@ const closeIterator = (iterator: unknown): void => {
   }
   const closed = __vela_call(close, iterator);
   if (closed === null || (typeof closed !== "object" && typeof closed !== "function")) {
-    throw new TypeError("Iterator result " + stringOf(closed) + " is not an object");
+    throw new TypeError("Iterator result " + shownText(closed) + " is not an object");
   }
 };
 
@@ -154,7 +154,7 @@ const patternStep = (record: PatternRecord): unknown => {
   const result = __vela_call(record.iterator.next, record.iterator) as Properties;
   if (result === null || (typeof result !== "object" && typeof result !== "function")) {
     record.done = true;
-    throw new TypeError("Iterator result " + stringOf(result) + " is not an object");
+    throw new TypeError("Iterator result " + shownText(result) + " is not an object");
   }
   if (result.done) {
     record.done = true;
@@ -209,7 +209,7 @@ const iterableOf = (value: unknown, count?: number): unknown[] => {
     }
     const step = iterator.next();
     if (typeof step !== "function" && (typeof step !== "object" || step === null)) {
-      throw new TypeError("Iterator result " + stringOf(step) + " is not an object");
+      throw new TypeError("Iterator result " + shownText(step) + " is not an object");
     }
     if (step.done) {
       return out;

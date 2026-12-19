@@ -15,20 +15,12 @@ const isFinite = function (number: number): boolean {
 };
 
 const parseInt = function (string: string, radix?: number): number {
-  return __vela_native("parseInt", string, radix);
+  return __vela_native("parseInt", stringOf(string), radix);
 };
 
 const parseFloat = function (string: string): number {
-  return __vela_native("parseFloat", string);
+  return __vela_native("parseFloat", stringOf(string));
 };
-
-// ToString for the URI functions: a symbol is a TypeError, as the specification has it.
-function uriString(value: unknown): string {
-  if (typeof value === "symbol") {
-    throw new TypeError("Cannot convert a Symbol value to a string");
-  }
-  return stringOf(value);
-}
 
 const hexDigits = "0123456789ABCDEF";
 
@@ -172,24 +164,24 @@ function uriDecode(text: string, preserve: string): string {
 }
 
 const encodeURI = function encodeURI(uri: string): string {
-  return uriEncode(uriString(uri), uriReservedAndHash);
+  return uriEncode(stringOf(uri), uriReservedAndHash);
 };
 
 const encodeURIComponent = function encodeURIComponent(uriComponent: string | number | boolean): string {
-  return uriEncode(uriString(uriComponent), "");
+  return uriEncode(stringOf(uriComponent), "");
 };
 
 const decodeURI = function decodeURI(encodedURI: string): string {
-  return uriDecode(uriString(encodedURI), uriReservedAndHash);
+  return uriDecode(stringOf(encodedURI), uriReservedAndHash);
 };
 
 const decodeURIComponent = function decodeURIComponent(encodedURIComponent: string): string {
-  return uriDecode(uriString(encodedURIComponent), "");
+  return uriDecode(stringOf(encodedURIComponent), "");
 };
 
 // Annex B's `escape`: what is not a letter, digit or `@*_+-./` as `%XX` or `%uXXXX`.
 const escape = function escape(string: string): string {
-  const text = uriString(string);
+  const text = stringOf(string);
   let out = "";
   for (let k = 0; k < text.length; k++) {
     const unit = text.charCodeAt(k);
@@ -209,7 +201,7 @@ const escape = function escape(string: string): string {
 
 // Annex B's `unescape`: `%uXXXX` and `%XX` back to their code units.
 const unescape = function unescape(string: string): string {
-  const text = uriString(string);
+  const text = stringOf(string);
   const length = text.length;
   let out = "";
   for (let k = 0; k < length; k++) {

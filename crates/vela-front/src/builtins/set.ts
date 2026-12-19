@@ -50,7 +50,7 @@ function eachOtherKey<T>(record: SetRecord<T>, visit: (key: T) => boolean | void
   for (;;) {
     const result = __vela_call(next, iterator);
     if (result === null || (typeof result !== "object" && typeof result !== "function")) {
-      throw new TypeError("Iterator result " + stringOf(result) + " is not an object");
+      throw new TypeError("Iterator result " + shownText(result) + " is not an object");
     }
     const step = result as IteratorResult<T>;
     if (step.done) {
@@ -71,6 +71,9 @@ class Set<T> {
   constructor(values?: Iterable<T> | null) {
     hide(this, setStore, __vela_native("collectionNew", 1));
     addEntries(this, values, "add", false);
+  }
+  static get [Symbol.species](): unknown {
+    return this;
   }
   add(value: T): this {
     __vela_native("collectionSet", storeOf(this, setStore, "Set", "add"), value, value);
@@ -232,7 +235,7 @@ class SetIterator<T> extends CollectionIterator<T> {
     super(store, kind, 1);
   }
 }
-__vela_native("defineProperty", SetIterator.prototype, Symbol.toStringTag, "Set Iterator", 4);
+installCollectionIterator(SetIterator.prototype, "Set Iterator");
 
 const weakSetStore: unique symbol = __vela_native("newPrivateSymbol", "WeakSet");
 

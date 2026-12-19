@@ -184,6 +184,10 @@ const JSON = {
     return internalize(root, "", reviver as Reviver, result[1]);
   },
   stringify(value: unknown, replacer?: unknown, space?: unknown): string | undefined {
+    if ((replacer === undefined || replacer === null) && (space === undefined || space === null) && isObject(value)) {
+      const text = __vela_native("jsonPlain", value, dateGuard, dateValue);
+      if (text !== undefined) return text;
+    }
     const state: JsonState = { stack: [], indent: "", gap: "", replacer: undefined, keys: undefined };
     if (typeof replacer === "function") {
       state.replacer = replacer as Replacer;

@@ -92,7 +92,7 @@ const yieldIterator = (value: unknown): Iterator<unknown> => {
         : value === null
           ? "object null"
           : kind === "number" || kind === "boolean"
-            ? kind + " " + stringOf(value)
+            ? kind + " " + shownText(value)
             : kind;
     throw new TypeError(shown + " is not iterable (cannot read property Symbol(Symbol.iterator))");
   }
@@ -121,7 +121,7 @@ const delegateYield = (iterator: object, next: unknown, received: unknown, mode:
     result = __vela_call(method, iterator, received);
   }
   if (result === null || (typeof result !== "object" && typeof result !== "function")) {
-    throw new TypeError("Iterator result " + stringOf(result) + " is not an object");
+    throw new TypeError("Iterator result " + shownText(result) + " is not an object");
   }
   return result;
 };

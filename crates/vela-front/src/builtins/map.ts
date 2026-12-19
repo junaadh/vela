@@ -11,7 +11,7 @@ type Store = unknown[];
 // How a receiver reads in an "incompatible receiver" message: `#<Object>`, `5`.
 function describeReceiver(value: unknown): string {
   if (value === null || (typeof value !== "object" && typeof value !== "function")) {
-    return stringOf(value);
+    return shownText(value);
   }
   // V8's: the constructor's name, else what `Object.prototype.toString` gives.
   const ctor = (value as Properties).constructor as { name?: unknown } | undefined;
@@ -24,7 +24,9 @@ function describeReceiver(value: unknown): string {
 // The store behind `receiver`, which must be a collection of `kind`.
 function storeOf(receiver: unknown, slot: symbol, kind: string, method: string): Store {
   const store =
-    receiver !== null && (typeof receiver === "object" || typeof receiver === "function")
+    // Its own: one that inherits from a collection is none, nor is a proxy for one.
+    receiver !== null && (typeof receiver === "object" || typeof receiver === "function") &&
+    __vela_native("proxyRecord", receiver) === undefined && __vela_native("propertyFlags", receiver, slot) >= 0
       ? ((receiver as Properties)[slot] as Store | undefined)
       : undefined;
   if (store === undefined) {
@@ -42,7 +44,7 @@ function addEntries(target: object, iterable: unknown, adderName: string, pairs:
   }
   const adder = (target as Properties)[adderName];
   if (typeof adder !== "function") {
-    throw new TypeError("'" + stringOf(adder) + "' returned for property '" + adderName + "' of object '" + describeReceiver(target) + "' is not a function");
+    throw new TypeError("'" + shownText(adder) + "' returned for property '" + adderName + "' of object '" + describeReceiver(target) + "' is not a function");
   }
   const items = __vela_native("isArray", iterable) ? (iterable as unknown[]) : iterableOf(iterable);
   for (let i = 0; i < items.length; i++) {
@@ -52,7 +54,7 @@ function addEntries(target: object, iterable: unknown, adderName: string, pairs:
       continue;
     }
     if (item === null || (typeof item !== "object" && typeof item !== "function")) {
-      throw new TypeError("Iterator value " + stringOf(item) + " is not an entry object");
+      throw new TypeError("Iterator value " + shownText(item) + " is not an entry object");
     }
     const entry = item as Properties;
     __vela_call(adder, target, entry[0], entry[1]);
@@ -78,6 +80,9 @@ class Map<K, V> {
   constructor(entries?: Iterable<readonly [K, V]> | null) {
     hide(this, mapStore, __vela_native("collectionNew", 2));
     addEntries(this, entries, "set", true);
+  }
+  static get [Symbol.species](): unknown {
+    return this;
   }
   static groupBy<T, G>(items: Iterable<T>, keyOf: (item: T, index: number) => G): Map<G, T[]> {
     callback(keyOf);
@@ -173,7 +178,15 @@ class MapIterator<T> extends CollectionIterator<T> {
     super(store, kind, 2);
   }
 }
-__vela_native("defineProperty", MapIterator.prototype, Symbol.toStringTag, "Map Iterator", 4);
+
+// The shared implementation must not add an observable prototype layer.
+// Polyfills may reparent these prototypes to %IteratorPrototype%.
+function installCollectionIterator(proto: object, tag: string): void {
+  __vela_native("defineProperty", proto, "next", CollectionIterator.prototype.next, 5);
+  __vela_native("setPrototype", proto, IteratorBase.prototype);
+  __vela_native("defineProperty", proto, Symbol.toStringTag, tag, 4);
+}
+installCollectionIterator(MapIterator.prototype, "Map Iterator");
 
 // Whether `value` can be a weak key: an object, or a symbol `Symbol.for` did not make.
 function canBeHeldWeakly(value: unknown): boolean {

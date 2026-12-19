@@ -1,9 +1,25 @@
 // `Function.prototype`: `call`, `apply` and `bind`.
 // Part of the prelude: see `builtins` in vela-front/src/lib.rs for the order.
 
-// The private name a bound function keeps its target under (the VM's `instanceof` reads it).
+// The private name a bound function keeps `[target, thisArg, ...bound]` under, for the VM,
+// which makes its calls and its `instanceof`.
 const boundTarget = __vela_native("newPrivateSymbol", "bound target");
 __vela_native("setIntrinsic", 27, boundTarget);
+
+// CreateListFromArrayLike: the arguments `apply` and `Reflect` are given. By `length` and
+// index: an iterator of its own is not asked.
+function argumentList(list: unknown): unknown[] {
+  if ((typeof list !== "object" && typeof list !== "function") || list === null) {
+    throw new TypeError("CreateListFromArrayLike called on non-object");
+  }
+  const source = list as ArrayLike<unknown>;
+  const length = toLength(source.length);
+  const out: unknown[] = [];
+  for (let i = 0; i < length; i++) {
+    out.push(source[i]);
+  }
+  return out;
+}
 
 // What every function inherits: `call`, `apply` and `bind`.
 class Function {
@@ -28,7 +44,7 @@ class Function {
     if (args === undefined || args === null) {
       return __vela_call(this, thisArg);
     }
-    return __vela_call(this, thisArg, ...Array.from(args));
+    return __vela_call(this, thisArg, ...argumentList(args));
   }
   bind(thisArg?: unknown, ...bound: unknown[]): (...args: unknown[]) => unknown {
     const target = this;
@@ -50,8 +66,7 @@ class Function {
     } else {
       bound_ = (...args: unknown[]): unknown => __vela_call(target, thisArg, ...bound, ...args);
     }
-    // For `instanceof`, which asks the target.
-    __vela_native("privateAdd", bound_, boundTarget, target, false);
+    __vela_native("privateAdd", bound_, boundTarget, [target, thisArg, ...bound], false);
     const name: unknown = target.name;
     __vela_native("defineProperty", bound_, "name", "bound " + (typeof name === "string" ? name : ""), 4);
     const length = target.length - bound.length;
@@ -61,6 +76,7 @@ class Function {
   // The function's source text, as written; a built-in or bound function shows as V8
   // shows one.
   toString(): string {
+    if (__vela_native("proxyRecord", this) !== undefined) return "function () { [native code] }";
     const source: string | null | undefined = __vela_native("functionSource", this);
     if (source === undefined) {
       throw new TypeError("Function.prototype.toString requires that 'this' be a Function");

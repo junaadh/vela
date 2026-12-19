@@ -16,6 +16,358 @@ interface PropertyDescriptor {
 // Any object's properties, by key: what the generic `Object.*` functions index.
 type Properties = Record<PropertyKey, unknown>;
 
+// The VM exposes the pair only to the prelude. Keep trap calls here so their
+// getters, results and exceptions follow the usual JavaScript call path.
+function proxyPair(value: unknown): [object, Properties] | undefined {
+  const pair = __vela_native("proxyRecord", value);
+  if (pair === undefined) return undefined;
+  if (pair[1] === null) throw new TypeError("Cannot perform operation on a revoked proxy");
+  return pair as [object, Properties];
+}
+
+function extensible(value: unknown): boolean {
+  const pair = proxyPair(value);
+  if (pair === undefined) return !__vela_native("restricted", value, 1);
+  const [target, handler] = pair;
+  const trap = handler.isExtensible;
+  if (trap === undefined || trap === null) return extensible(target);
+  if (typeof trap !== "function") throw new TypeError("isExtensible is not callable");
+  const result = !!__vela_call(trap, handler, target);
+  if (result !== extensible(target)) throw new TypeError("Inconsistent proxy extensibility");
+  return result;
+}
+
+function preventExtensions(value: unknown): boolean {
+  const pair = proxyPair(value);
+  if (pair === undefined) {
+    __vela_native("restrict", value, 1);
+    return true;
+  }
+  const [target, handler] = pair;
+  const trap = handler.preventExtensions;
+  if (trap === undefined || trap === null) return preventExtensions(target);
+  if (typeof trap !== "function") throw new TypeError("preventExtensions is not callable");
+  if (!__vela_call(trap, handler, target)) return false;
+  if (extensible(target)) throw new TypeError("Proxy target is still extensible");
+  return true;
+}
+
+function changePrototype(value: object, proto: object | null): boolean {
+  if (proto !== null && !isObject(proto)) throw new TypeError("Invalid prototype");
+  const pair = proxyPair(value);
+  if (pair === undefined) {
+    if (objectPrototype(value) === proto) return true;
+    try {
+      __vela_native("setPrototype", value, proto);
+      return true;
+    } catch (error) {
+      if (error instanceof TypeError) return false;
+      throw error;
+    }
+  }
+  const [target, handler] = pair;
+  const trap = handler.setPrototypeOf;
+  if (trap === undefined || trap === null) return changePrototype(target, proto);
+  if (typeof trap !== "function") throw new TypeError("setPrototypeOf is not callable");
+  if (!__vela_call(trap, handler, target, proto)) return false;
+  if (!extensible(target) && proto !== objectPrototype(target)) throw new TypeError("Inconsistent proxy prototype");
+  return true;
+}
+
+// Read each supplied field once, in ToPropertyDescriptor order. Missing
+// fields must stay absent for defineProperty, even when their default is false.
+function readDescriptor(input: unknown): PropertyDescriptor {
+  if (!isObject(input)) throw new TypeError("a property descriptor must be an object");
+  const source = input as PropertyDescriptor;
+  const desc: PropertyDescriptor = __vela_native("createObject", null);
+  if ("enumerable" in source) desc.enumerable = !!source.enumerable;
+  if ("configurable" in source) desc.configurable = !!source.configurable;
+  if ("value" in source) desc.value = source.value;
+  if ("writable" in source) desc.writable = !!source.writable;
+  if ("get" in source) {
+    desc.get = source.get;
+    if (desc.get !== undefined && typeof desc.get !== "function") throw new TypeError("Getter must be a function");
+  }
+  if ("set" in source) {
+    desc.set = source.set;
+    if (desc.set !== undefined && typeof desc.set !== "function") throw new TypeError("Setter must be a function");
+  }
+  if (("get" in desc || "set" in desc) && ("value" in desc || "writable" in desc)) {
+    throw new TypeError("Invalid property descriptor. Cannot both specify accessors and a value or writable attribute");
+  }
+  return desc;
+}
+
+// Both descriptor traps must respect fixed properties on the target. Even a
+// writable, non-configurable property cannot be reported read-only until the
+// trap has actually made that change.
+function checkDescriptor(old: PropertyDescriptor | undefined, desc: PropertyDescriptor, open: boolean): void {
+  if (!old) {
+    if (!open || desc.configurable === false) throw new TypeError("Invalid new proxy property");
+    return;
+  }
+  if (old.configurable) {
+    if (desc.configurable === false) throw new TypeError("Proxy property is still configurable");
+    return;
+  }
+  if (desc.configurable || ("enumerable" in desc && desc.enumerable !== old.enumerable)) {
+    throw new TypeError("Invalid attributes for fixed proxy property");
+  }
+  if ("value" in old) {
+    if ("get" in desc || "set" in desc ||
+        ("writable" in desc && desc.writable !== old.writable) ||
+        (!old.writable && "value" in desc && !Object.is(old.value, desc.value))) {
+      throw new TypeError("Invalid fixed proxy data property");
+    }
+  } else if ("value" in desc || "writable" in desc ||
+      ("get" in desc && desc.get !== old.get) || ("set" in desc && desc.set !== old.set)) {
+    throw new TypeError("Invalid fixed proxy accessor");
+  }
+}
+
+function ownDescriptor(value: unknown, key: PropertyKey): PropertyDescriptor | undefined {
+  const pair = proxyPair(value);
+  if (pair === undefined) return ordinaryDescriptor(value, key);
+  const [target, handler] = pair;
+  const trap = handler.getOwnPropertyDescriptor;
+  if (trap === undefined || trap === null) return ownDescriptor(target, key);
+  if (typeof trap !== "function") throw new TypeError("getOwnPropertyDescriptor is not callable");
+  const result = __vela_call(trap, handler, target, key);
+  if (result !== undefined && !isObject(result)) throw new TypeError("Invalid proxy descriptor");
+  const old = ownDescriptor(target, key);
+  if (result === undefined) {
+    if (old && (!old.configurable || !extensible(target))) throw new TypeError("Missing required proxy property");
+    return undefined;
+  }
+  const open = extensible(target);
+  const d = readDescriptor(result);
+  const desc = "get" in d || "set" in d
+    ? { get: d.get, set: d.set, enumerable: !!d.enumerable, configurable: !!d.configurable }
+    : { value: d.value, writable: !!d.writable, enumerable: !!d.enumerable, configurable: !!d.configurable };
+  checkDescriptor(old, desc, open);
+  return desc;
+}
+
+function ownFlags(value: unknown, key: PropertyKey): number {
+  if (__vela_native("proxyRecord", value) === undefined) return __vela_native("propertyFlags", value, key);
+  const desc = ownDescriptor(value, key);
+  if (desc === undefined) return -1;
+  return (desc.writable ? 1 : 0) | (desc.enumerable ? 2 : 0) | (desc.configurable ? 4 : 0) | ("get" in desc ? 8 : 0);
+}
+
+function defineOwn(value: object, key: PropertyKey, desc: PropertyDescriptor): boolean {
+  const pair = proxyPair(value);
+  if (pair === undefined) {
+    try {
+      ordinaryDefine(value, key, desc);
+      return true;
+    } catch (error) {
+      if (error instanceof TypeError) return false;
+      throw error;
+    }
+  }
+  const [target, handler] = pair;
+  const trap = handler.defineProperty;
+  if (trap === undefined || trap === null) return defineOwn(target, key, desc);
+  if (typeof trap !== "function") throw new TypeError("defineProperty is not callable");
+  // Mutating the trap's argument cannot change the request we validate.
+  const copy: PropertyDescriptor = {};
+  // FromPropertyDescriptor emits the data or accessor fields first.
+  if ("value" in desc) copy.value = desc.value;
+  if ("writable" in desc) copy.writable = desc.writable;
+  if ("get" in desc) copy.get = desc.get;
+  if ("set" in desc) copy.set = desc.set;
+  if ("enumerable" in desc) copy.enumerable = desc.enumerable;
+  if ("configurable" in desc) copy.configurable = desc.configurable;
+  if (!__vela_call(trap, handler, target, key, copy)) return false;
+  checkDescriptor(ownDescriptor(target, key), desc, extensible(target));
+  return true;
+}
+
+function setIntegrity<T>(value: T, frozen: boolean): T {
+  if (__vela_native("proxyRecord", value) === undefined) {
+    refuseElementViews(value, frozen ? "freeze" : "seal");
+    return __vela_native("restrict", value, frozen ? 3 : 2);
+  }
+  if (!preventExtensions(value)) throw new TypeError("Cannot prevent extensions");
+  for (const key of allOwnKeys(value)) {
+    const desc: PropertyDescriptor = { configurable: false };
+    if (frozen) {
+      const old = ownDescriptor(value, key);
+      if (!old) continue;
+      if ("value" in old) desc.writable = false;
+    }
+    if (!defineOwn(value as object, key, desc)) throw new TypeError("Cannot restrict proxy property");
+  }
+  return value;
+}
+
+function testIntegrity(value: unknown, frozen: boolean): boolean {
+  if (__vela_native("proxyRecord", value) === undefined) {
+    if (frozen && hasElementViews(value)) return false;
+    return __vela_native("restricted", value, frozen ? 3 : 2);
+  }
+  if (extensible(value)) return false;
+  for (const key of allOwnKeys(value)) {
+    const desc = ownDescriptor(value, key);
+    if (desc && (desc.configurable || (frozen && desc.writable))) return false;
+  }
+  return true;
+}
+
+// ArraySetLength, for `Object.defineProperty(array, "length", descriptor)`. False leaves
+// it to `ordinaryDefine`: a length that becomes read-only.
+function defineLength(array: unknown[], descriptor: PropertyDescriptor): boolean {
+  const writable = (__vela_native("propertyFlags", array, "length") & 1) !== 0;
+  const fixed = "get" in descriptor || "set" in descriptor || descriptor.configurable || descriptor.enumerable;
+  let length = array.length;
+  if ("value" in descriptor) {
+    length = toNumber(descriptor.value);
+    if (length < 0 || length > 4294967295 || __vela_native("trunc", length) !== length) {
+      throw new RangeError("Invalid array length");
+    }
+  }
+  if (fixed || (!writable && (length !== array.length || descriptor.writable))) {
+    throw new TypeError("Cannot redefine property: length");
+  }
+  if (writable && descriptor.writable === false) {
+    return false;
+  }
+  if (length !== array.length) {
+    array.length = length;
+  }
+  return true;
+}
+
+function ordinaryDefine<T>(target: T, key: PropertyKey, descriptor: PropertyDescriptor): T {
+  if (key === "length" && __vela_native("arrayItself", target) && defineLength(target, descriptor)) {
+    return target;
+  }
+  const old = __vela_native("propertyFlags", target, key);
+  const had = old >= 0;
+  if ("get" in descriptor || "set" in descriptor) {
+    const which = ("get" in descriptor ? 1 : 0) | ("set" in descriptor ? 2 : 0);
+    const enumerable = "enumerable" in descriptor ? (descriptor.enumerable ? 2 : 0) : had ? old & 2 : 0;
+    const configurable = "configurable" in descriptor ? (descriptor.configurable ? 4 : 0) : had ? old & 4 : 0;
+    return __vela_native("defineAccessor", target, key, descriptor.get, descriptor.set, which, enumerable | configurable);
+  }
+  // A generic descriptor (no value, writable, get or set) leaves an accessor an accessor:
+  // only its enumerable and configurable change (ValidateAndApplyPropertyDescriptor).
+  if (had && (old & 8) !== 0 && !("value" in descriptor) && !("writable" in descriptor)) {
+    const pair = __vela_native("accessorPair", target, key);
+    const enumerable = "enumerable" in descriptor ? (descriptor.enumerable ? 2 : 0) : old & 2;
+    const configurable = "configurable" in descriptor ? (descriptor.configurable ? 4 : 0) : old & 4;
+    return __vela_native("defineAccessor", target, key, pair[0], pair[1], 3, enumerable | configurable);
+  }
+  const attribute = (name: string, bit: number): number => {
+    if (name in descriptor) {
+      return (descriptor as Properties)[name] ? bit : 0;
+    }
+    return had ? old & bit : 0;
+  };
+  const flags = attribute("writable", 1) | attribute("enumerable", 2) | attribute("configurable", 4);
+  const value = "value" in descriptor ? descriptor.value : had ? (target as Properties)[key] : undefined;
+  return __vela_native("defineProperty", target, key, value, flags);
+}
+
+function ordinaryDescriptor(target: unknown, key: PropertyKey): PropertyDescriptor | undefined {
+  const flags = __vela_native("propertyFlags", target, key);
+  if (flags < 0) {
+    return undefined;
+  }
+  // A module namespace object's export: JavaScript's data property, read live.
+  if ((flags & 16) !== 0) {
+    return { value: (target as Properties)[key], writable: true, enumerable: true, configurable: false };
+  }
+  if ((flags & 8) !== 0) {
+    const pair = __vela_native("accessorPair", target, key);
+    return { get: pair[0], set: pair[1], enumerable: (flags & 2) !== 0, configurable: (flags & 4) !== 0 };
+  }
+  return {
+    value: (target as Properties)[key],
+    writable: (flags & 1) !== 0,
+    enumerable: (flags & 2) !== 0,
+    configurable: (flags & 4) !== 0,
+  };
+}
+
+function objectPrototype(value: unknown): object | null {
+  const pair = proxyPair(value);
+  if (pair === undefined) return __vela_native("prototypeOf", value);
+  const [target, handler] = pair;
+  const trap = handler.getPrototypeOf;
+  if (trap === undefined || trap === null) return objectPrototype(target);
+  if (typeof trap !== "function") throw new TypeError("getPrototypeOf is not callable");
+  const proto = __vela_call(trap, handler, target);
+  if (typeof proto !== "object" && typeof proto !== "function") throw new TypeError("Invalid proxy prototype");
+  if (!extensible(target) && proto !== objectPrototype(target)) throw new TypeError("Inconsistent proxy prototype");
+  return proto;
+}
+
+function deleteKey(value: unknown, key: PropertyKey): boolean {
+  const pair = proxyPair(value);
+  if (pair === undefined) return __vela_native("deleteProperty", value, key);
+  const [target, handler] = pair;
+  const trap = handler.deleteProperty;
+  if (trap === undefined || trap === null) return deleteKey(target, key);
+  if (typeof trap !== "function") throw new TypeError("deleteProperty is not callable");
+  if (!__vela_call(trap, handler, target, key)) return false;
+  const flags = ownFlags(target, key);
+  if (flags >= 0 && (!(flags & 4) || !extensible(target))) throw new TypeError("Invalid proxy deletion");
+  return true;
+}
+
+const deleteStrict = (value: unknown, key: unknown): boolean => {
+  if (!deleteKey(value, toPropertyKey(key))) throw new TypeError("cannot delete this property");
+  return true;
+};
+
+function allOwnKeys(value: unknown): (string | symbol)[] {
+  const pair = proxyPair(value);
+  if (pair === undefined) {
+    const out: (string | symbol)[] = __vela_native("ownNames", value);
+    for (const key of __vela_native("ownSymbols", value)) out.push(key);
+    return out;
+  }
+  const [target, handler] = pair;
+  const trap = handler.ownKeys;
+  if (trap === undefined || trap === null) return allOwnKeys(target);
+  if (typeof trap !== "function") throw new TypeError("ownKeys is not callable");
+  const list = __vela_call(trap, handler, target) as ArrayLike<unknown>;
+  if (list === null || (typeof list !== "object" && typeof list !== "function")) throw new TypeError("Invalid ownKeys result");
+  const keys: (string | symbol)[] = [];
+  const seen = new Set<string | symbol>();
+  const length = toLength(list.length);
+  for (let i = 0; i < length; i++) {
+    const key = list[i];
+    if (typeof key !== "string" && typeof key !== "symbol") throw new TypeError("Invalid property key");
+    if (seen.has(key)) throw new TypeError("Duplicate proxy key");
+    seen.add(key);
+    keys.push(key);
+  }
+  const open = extensible(target);
+  const actual = allOwnKeys(target);
+  for (const key of actual) {
+    const flags = ownFlags(target, key);
+    if (!seen.has(key) && (!open || (flags >= 0 && (flags & 4) === 0))) {
+      throw new TypeError("Missing required proxy key");
+    }
+  }
+  if (!open && keys.length !== actual.length) throw new TypeError("Extra proxy key");
+  return keys;
+}
+
+function enumerableKeys(value: unknown): string[] {
+  if (__vela_native("proxyRecord", value) === undefined) return __vela_native("keys", value);
+  const keys: string[] = [];
+  for (const key of allOwnKeys(value)) {
+    if (typeof key !== "string") continue;
+    const flags = ownFlags(value, key);
+    if (flags >= 0 && (flags & 2) !== 0) keys.push(key);
+  }
+  return keys;
+}
+
 // Whether `value` is a typed array with elements, which stay writable and configurable.
 function hasElementViews(value: unknown): boolean {
   const kind: number = __vela_native("viewKind", value);
@@ -76,7 +428,7 @@ class Object {
   }
   // `Object.prototype.__proto__`: the prototype, read and set through the chain.
   get __proto__(): object | null {
-    return __vela_native("prototypeOf", this);
+    return objectPrototype(this);
   }
   set __proto__(proto: unknown) {
     if (this === undefined || this === null) {
@@ -88,27 +440,27 @@ class Object {
     if (typeof this !== "object" && typeof this !== "function") {
       return;
     }
-    __vela_native("setPrototype", this, proto);
+    if (!changePrototype(this, proto)) throw new TypeError("Cannot set prototype");
   }
   hasOwnProperty(key: PropertyKey): boolean {
     const property = toPropertyKey(key);
-    return __vela_native("propertyFlags", toObject(this), property) >= 0;
+    return ownFlags(toObject(this), property) >= 0;
   }
   isPrototypeOf(value: unknown): boolean {
     if ((typeof value !== "object" && typeof value !== "function") || value === null) {
       return false;
     }
-    let proto = __vela_native("prototypeOf", value);
+    let proto = objectPrototype(value);
     while (proto !== null) {
       if (proto === this) {
         return true;
       }
-      proto = __vela_native("prototypeOf", proto);
+      proto = objectPrototype(proto);
     }
     return false;
   }
   propertyIsEnumerable(key: PropertyKey): boolean {
-    const flags = __vela_native("propertyFlags", this, key);
+    const flags = ownFlags(toObject(this), toPropertyKey(key));
     return flags >= 0 && (flags & 2) !== 0;
   }
   toString(): string {
@@ -158,17 +510,14 @@ class Object {
     }
     return a !== a && b !== b;
   }
-  static assign(target: Properties, ...sources: unknown[]): Properties {
+  static assign(value: unknown, ...sources: unknown[]): Properties {
+    const target = toObject(value) as Properties;
     for (const source of sources) {
       if (source !== undefined && source !== null) {
         const from = source as Properties;
-        for (const key of __vela_native("keys", source) as string[]) {
-          target[key] = from[key];
-        }
-        for (const key of __vela_native("ownSymbols", source) as symbol[]) {
-          if ((__vela_native("propertyFlags", source, key) & 2) !== 0) {
-            target[key] = from[key];
-          }
+        for (const key of allOwnKeys(source)) {
+          const flags = ownFlags(source, key);
+          if (flags >= 0 && (flags & 2) !== 0) target[key] = from[key];
         }
       }
     }
@@ -176,76 +525,39 @@ class Object {
   }
   static entries(value: unknown): [string, unknown][] {
     const out: [string, unknown][] = [];
-    for (const key of __vela_native("keys", value) as string[]) {
+    for (const key of enumerableKeys(value) as string[]) {
       out.push([key, (value as Properties)[key]]);
     }
     return out;
   }
   static freeze<T>(value: T): T {
-    refuseElementViews(value, "freeze");
-    return __vela_native("restrict", value, 3);
+    return setIntegrity(value, true);
   }
   static seal<T>(value: T): T {
-    refuseElementViews(value, "seal");
-    return __vela_native("restrict", value, 2);
+    return setIntegrity(value, false);
   }
   static preventExtensions<T>(value: T): T {
-    return __vela_native("restrict", value, 1);
+    if (!preventExtensions(value)) throw new TypeError("Cannot prevent extensions");
+    return value;
   }
   static isFrozen(value: unknown): boolean {
-    // A typed array's elements stay writable.
-    if (hasElementViews(value)) {
-      return false;
-    }
-    return __vela_native("restricted", value, 3);
+    return testIntegrity(value, true);
   }
   static isSealed(value: unknown): boolean {
-    return __vela_native("restricted", value, 2);
+    return testIntegrity(value, false);
   }
   static isExtensible(value: unknown): boolean {
-    return !__vela_native("restricted", value, 1);
+    return extensible(value);
   }
   static defineProperty<T>(target: T, key: PropertyKey, descriptor: PropertyDescriptor): T {
     if ((typeof target !== "object" && typeof target !== "function") || target === null) {
       throw new TypeError("Object.defineProperty called on a non-object");
     }
-    if (typeof descriptor !== "object" || descriptor === null) {
-      throw new TypeError("a property descriptor must be an object");
-    }
-    const old = __vela_native("propertyFlags", target, key);
-    const had = old >= 0;
-    if ("get" in descriptor || "set" in descriptor) {
-      if ("value" in descriptor || "writable" in descriptor) {
-        throw new TypeError("a property descriptor cannot have both an accessor and a value");
-      }
-      for (const name of ["get", "set"]) {
-        const accessor = (descriptor as Properties)[name];
-        if (name in descriptor && accessor !== undefined && typeof accessor !== "function") {
-          throw new TypeError("a getter or setter must be a function");
-        }
-      }
-      const which = ("get" in descriptor ? 1 : 0) | ("set" in descriptor ? 2 : 0);
-      const enumerable = "enumerable" in descriptor ? (descriptor.enumerable ? 2 : 0) : had ? old & 2 : 0;
-      const configurable = "configurable" in descriptor ? (descriptor.configurable ? 4 : 0) : had ? old & 4 : 0;
-      return __vela_native("defineAccessor", target, key, descriptor.get, descriptor.set, which, enumerable | configurable);
-    }
-    // A generic descriptor (no value, writable, get or set) leaves an accessor an accessor:
-    // only its enumerable and configurable change (ValidateAndApplyPropertyDescriptor).
-    if (had && (old & 8) !== 0 && !("value" in descriptor) && !("writable" in descriptor)) {
-      const pair = __vela_native("accessorPair", target, key);
-      const enumerable = "enumerable" in descriptor ? (descriptor.enumerable ? 2 : 0) : old & 2;
-      const configurable = "configurable" in descriptor ? (descriptor.configurable ? 4 : 0) : old & 4;
-      return __vela_native("defineAccessor", target, key, pair[0], pair[1], 3, enumerable | configurable);
-    }
-    const attribute = (name: string, bit: number): number => {
-      if (name in descriptor) {
-        return (descriptor as Properties)[name] ? bit : 0;
-      }
-      return had ? old & bit : 0;
-    };
-    const flags = attribute("writable", 1) | attribute("enumerable", 2) | attribute("configurable", 4);
-    const value = "value" in descriptor ? descriptor.value : had ? (target as Properties)[key] : undefined;
-    return __vela_native("defineProperty", target, key, value, flags);
+    const name = toPropertyKey(key);
+    const desc = readDescriptor(descriptor);
+    if (__vela_native("proxyRecord", target) === undefined) return ordinaryDefine(target, name, desc);
+    if (!defineOwn(target, name, desc)) throw new TypeError("Cannot define proxy property");
+    return target;
   }
   // ObjectDefineProperties: every own enumerable key of `descriptors`, symbols too, each
   // descriptor read and checked (ToPropertyDescriptor) before any is defined.
@@ -254,27 +566,14 @@ class Object {
       throw new TypeError("Object.defineProperties called on non-object");
     }
     const props = toObject(descriptors) as Properties;
-    const keys: PropertyKey[] = [...__vela_native("ownNames", props), ...__vela_native("ownSymbols", props)];
+    const keys: PropertyKey[] = allOwnKeys(props);
     const pending: [PropertyKey, PropertyDescriptor][] = [];
     for (const key of keys) {
-      const flags = __vela_native("propertyFlags", props, key);
+      const flags = ownFlags(props, key);
       if (flags < 0 || (flags & 2) === 0) {
         continue;
       }
-      const descriptor = props[key];
-      if (typeof descriptor !== "object" || descriptor === null) {
-        throw new TypeError("Property description must be an object: " + stringOf(descriptor));
-      }
-      const fields = descriptor as Properties;
-      if (("get" in fields || "set" in fields) && ("value" in fields || "writable" in fields)) {
-        throw new TypeError("Invalid property descriptor. Cannot both specify accessors and a value or writable attribute");
-      }
-      for (const name of ["get", "set"]) {
-        if (name in fields && fields[name] !== undefined && typeof fields[name] !== "function") {
-          throw new TypeError(name === "get" ? "Getter must be a function" : "Setter must be a function");
-        }
-      }
-      pending.push([key, descriptor as PropertyDescriptor]);
+      pending.push([key, readDescriptor(props[key])]);
     }
     for (const [key, descriptor] of pending) {
       Object.defineProperty(target, key, descriptor);
@@ -284,7 +583,7 @@ class Object {
   static getOwnPropertyDescriptors(target: unknown): Record<PropertyKey, PropertyDescriptor> {
     const object = toObject(target);
     const out: Record<PropertyKey, PropertyDescriptor> = {};
-    const keys: PropertyKey[] = [...__vela_native("ownNames", object), ...__vela_native("ownSymbols", object)];
+    const keys: PropertyKey[] = allOwnKeys(object);
     for (const key of keys) {
       const descriptor = Object.getOwnPropertyDescriptor(object, key);
       if (descriptor !== undefined) {
@@ -294,46 +593,38 @@ class Object {
     return out;
   }
   static getOwnPropertyDescriptor(target: unknown, key: PropertyKey): PropertyDescriptor | undefined {
-    const flags = __vela_native("propertyFlags", target, key);
-    if (flags < 0) {
-      return undefined;
-    }
-    // A module namespace object's export: JavaScript's data property, read live.
-    if ((flags & 16) !== 0) {
-      return { value: (target as Properties)[key], writable: true, enumerable: true, configurable: false };
-    }
-    if ((flags & 8) !== 0) {
-      const pair = __vela_native("accessorPair", target, key);
-      return { get: pair[0], set: pair[1], enumerable: (flags & 2) !== 0, configurable: (flags & 4) !== 0 };
-    }
-    return {
-      value: (target as Properties)[key],
-      writable: (flags & 1) !== 0,
-      enumerable: (flags & 2) !== 0,
-      configurable: (flags & 4) !== 0,
-    };
+    if (target === null || target === undefined) throw new TypeError("Cannot convert undefined or null to object");
+    return ownDescriptor(target, toPropertyKey(key));
   }
   static hasOwn(target: unknown, key: PropertyKey): boolean {
     const object = toObject(target);
-    return __vela_native("propertyFlags", object, toPropertyKey(key)) >= 0;
+    return ownFlags(object, toPropertyKey(key)) >= 0;
   }
   static getOwnPropertyNames(target: unknown): string[] {
-    return __vela_native("ownNames", target);
+    if (__vela_native("proxyRecord", target) === undefined) return __vela_native("ownNames", target);
+    const keys: string[] = [];
+    for (const key of allOwnKeys(target)) if (typeof key === "string") keys.push(key);
+    return keys;
   }
   static getOwnPropertySymbols(target: unknown): symbol[] {
-    return __vela_native("ownSymbols", target);
+    if (__vela_native("proxyRecord", target) === undefined) return __vela_native("ownSymbols", target);
+    const keys: symbol[] = [];
+    for (const key of allOwnKeys(target)) if (typeof key === "symbol") keys.push(key);
+    return keys;
   }
   static getPrototypeOf(value: unknown): object | null {
-    return __vela_native("prototypeOf", value);
+    return objectPrototype(value);
   }
   static setPrototypeOf<T>(target: T, proto: object | null): T {
     if (target === undefined || target === null) {
       throw new TypeError("Object.setPrototypeOf called on null or undefined");
     }
-    if (typeof target !== "object" && typeof target !== "function") {
-      return target;
+    if (proto !== null && !isObject(proto)) throw new TypeError("Invalid prototype");
+    if (isObject(target)) {
+      if (__vela_native("proxyRecord", target) === undefined) return __vela_native("setPrototype", target, proto);
+      if (!changePrototype(target, proto)) throw new TypeError("Cannot set prototype");
     }
-    return __vela_native("setPrototype", target, proto);
+    return target;
   }
   static create(proto: object | null, descriptors?: Record<string, PropertyDescriptor>): object {
     const object = __vela_native("createObject", proto);
@@ -347,7 +638,7 @@ class Object {
     const list = __vela_native("isArray", entries) ? (entries as unknown[]) : iterableOf(entries);
     for (const entry of list) {
       if (entry === null || (typeof entry !== "object" && typeof entry !== "function")) {
-        throw new TypeError("Iterator value " + stringOf(entry) + " is not an entry object");
+        throw new TypeError("Iterator value " + shownText(entry) + " is not an entry object");
       }
       const pair = entry as Properties;
       out[toPropertyKey(pair[0])] = pair[1];
@@ -370,14 +661,33 @@ class Object {
     return groups;
   }
   static keys(value: unknown): string[] {
-    return __vela_native("keys", value);
+    return enumerableKeys(value);
   }
   static values(value: unknown): unknown[] {
     const out: unknown[] = [];
-    for (const key of __vela_native("keys", value) as string[]) {
+    for (const key of enumerableKeys(value) as string[]) {
       out.push((value as Properties)[key]);
     }
     return out;
   }
 }
 __vela_native("setIntrinsic", 10, Object.prototype);
+__vela_native("setIntrinsic", 34, Object.prototype.isPrototypeOf);
+
+const enumerateProperties = (value: unknown): string[] => {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  let current: unknown = value;
+  while (current !== null) {
+    for (const key of allOwnKeys(current)) {
+      if (typeof key !== "string" || seen.has(key)) continue;
+      const flags = ownFlags(current, key);
+      if (flags < 0) continue;
+      seen.add(key);
+      if ((flags & 2) !== 0) out.push(key);
+    }
+    current = objectPrototype(current);
+  }
+  return out;
+};
+__vela_native("setIntrinsic", 35, enumerateProperties);

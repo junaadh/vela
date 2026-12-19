@@ -22,7 +22,7 @@ interface RegExpSlots {
 type MatchArray = unknown[] & { index?: unknown; input?: unknown; groups?: unknown; indices?: unknown };
 
 function isRegExpObject(value: unknown): value is RegExpSlots {
-  return isObject(value) && (value as Properties)[regexpMatcher] !== undefined;
+  return typeof value === "object" && value !== null && (value as Properties)[regexpMatcher] !== undefined;
 }
 
 // IsRegExp: `[Symbol.match]` says, else whether it is a RegExp.
@@ -60,7 +60,7 @@ function getMethod(value: unknown, key: symbol): Callable | undefined {
     return undefined;
   }
   if (typeof method !== "function") {
-    throw new TypeError(stringOf(method) + " is not a function");
+    throw new TypeError(shownText(method) + " is not a function");
   }
   return method as Callable;
 }
@@ -93,7 +93,7 @@ function regexpInitialize(target: RegExpSlots, pattern: unknown, flags: unknown)
   for (let i = 0; i < flagText.length; i++) {
     const flag = flagText[i];
     // `v` is Node 20's; a literal with it still runs (the `too-new-for-target` lint).
-    const known = __vela_node_version >= 200000 || regexpFromLiteral ? "dgimsuvy" : "dgimsuy";
+    const known = __vela_node_version >= 200000 ? "dgimsuvy" : "dgimsuy";
     if (known.indexOf(flag) < 0 || seen.indexOf(flag) >= 0) {
       throw new SyntaxError("Invalid flags supplied to RegExp constructor '" + flagText + "'");
     }
@@ -113,14 +113,13 @@ function regexpInitialize(target: RegExpSlots, pattern: unknown, flags: unknown)
   return target;
 }
 
-// A regular expression literal's value: a new RegExp each time it is evaluated. (A
-// literal's pattern and flags are valid, checked when it compiled, so nothing throws
-// between setting and clearing `regexpFromLiteral`.)
-let regexpFromLiteral = false;
+// A regular expression literal's value: a new RegExp each time it is evaluated, as
+// `new RegExp` would make it. Its pattern and flags were checked when it compiled.
 const regexpLiteral = (pattern: string, flags: string): RegExp => {
-  regexpFromLiteral = true;
-  const literal = new RegExp(pattern, flags);
-  regexpFromLiteral = false;
+  const literal = __vela_native("regexpLiteral", plainRegExp, pattern, flags);
+  if (typeof literal === "string") {
+    throw new SyntaxError(literal);
+  }
   return literal;
 };
 
@@ -129,24 +128,20 @@ function regexpBuiltinExec(R: RegExpSlots, S: string, search = false): MatchArra
   const length = S.length;
   let lastIndex = toLength(R.lastIndex);
   const flags = R[regexpFlags];
-  const isGlobal = flags.indexOf("g") >= 0;
-  const sticky = flags.indexOf("y") >= 0;
-  const hasIndices = flags.indexOf("d") >= 0;
+  const isGlobal = flags !== "" && flags.indexOf("g") >= 0;
+  const sticky = flags !== "" && flags.indexOf("y") >= 0;
+  const hasIndices = flags !== "" && flags.indexOf("d") >= 0;
   if (!isGlobal && !sticky) {
     lastIndex = 0;
   }
-  const fail = (): null => {
+  const found: unknown[] | null = lastIndex > length
+    ? null
+    : __vela_native("regexpExec", R[regexpMatcher], S, lastIndex);
+  if (found === null || (sticky && !search && found[1] !== lastIndex)) {
     if (isGlobal || sticky) {
       R.lastIndex = 0;
     }
     return null;
-  };
-  if (lastIndex > length) {
-    return fail();
-  }
-  const found: unknown[] | null = __vela_native("regexpExec", R[regexpMatcher], S, lastIndex);
-  if (found === null || (sticky && !search && found[1] !== lastIndex)) {
-    return fail();
   }
   const count = found[0] as number;
   const start = found[1] as number;
@@ -203,13 +198,22 @@ function regexpBuiltinExec(R: RegExpSlots, S: string, search = false): MatchArra
   return A;
 }
 
+// Whether `R` is as `RegExp` makes it and `RegExp.prototype` as this file leaves it. Then
+// nothing a program wrote runs while it matches, and its slots say what its properties do.
+function isPlainRegExp(R: unknown): R is RegExpSlots {
+  return __vela_native("regexpPlain", R, regexpGuard, plainRegExp);
+}
+
 // RegExpExec: a program's own `exec`, if it has one.
 function regexpExec(R: Properties, S: string): MatchArray | null {
+  if (isPlainRegExp(R)) {
+    return regexpBuiltinExec(R, S);
+  }
   const exec = R.exec;
   if (typeof exec === "function") {
     const result = __vela_call(exec, R, S);
     if (result !== null && !isObject(result)) {
-      throw new TypeError(stringOf(result) + " is not an object or null");
+      throw new TypeError(shownText(result) + " is not an object or null");
     }
     return result as MatchArray | null;
   }
@@ -221,21 +225,7 @@ function regexpExec(R: Properties, S: string): MatchArray | null {
 
 // SpeciesConstructor(R, %RegExp%).
 function regexpSpecies(R: Properties): new (pattern: unknown, flags?: unknown) => Properties {
-  const C = R.constructor;
-  if (C === undefined) {
-    return RegExp as unknown as new (pattern: unknown, flags?: unknown) => Properties;
-  }
-  if (!isObject(C)) {
-    throw new TypeError("The .constructor property is not an object");
-  }
-  const S = (C as Properties)[Symbol.species];
-  if (S === undefined || S === null) {
-    return RegExp as unknown as new (pattern: unknown, flags?: unknown) => Properties;
-  }
-  if (typeof S !== "function") {
-    throw new TypeError("object.constructor[Symbol.species] is not a constructor");
-  }
-  return S as unknown as new (pattern: unknown, flags?: unknown) => Properties;
+  return speciesOf(R.constructor, RegExp) as new (pattern: unknown, flags?: unknown) => Properties;
 }
 
 // GetSubstitution: `replacement` with its `$` patterns filled in.
@@ -314,7 +304,7 @@ function getSubstitution(
 class RegExp {
   declare lastIndex: number;
   constructor(pattern?: unknown, flags?: unknown) {
-    const patternIsRegExp = isRegExp(pattern);
+    const patternIsRegExp = typeof pattern !== "string" && isRegExp(pattern);
     // Called without `new` (`classCall` below): `this` is undefined.
     if (this === undefined) {
       if (patternIsRegExp && flags === undefined && (pattern as Properties).constructor === RegExp) {
@@ -354,7 +344,7 @@ class RegExp {
   }
   get flags(): string {
     if (!isObject(this)) {
-      throw new TypeError("RegExp.prototype.flags getter called on non-object " + stringOf(this));
+      throw new TypeError("RegExp.prototype.flags getter called on non-object " + shownText(this));
     }
     const R = this as unknown as Properties;
     let result = "";
@@ -404,7 +394,7 @@ class RegExp {
   [Symbol.match](string: unknown): unknown {
     const rx = regexpReceiver(this, "[Symbol.match]");
     const S = stringOf(string);
-    const flags = stringOf(rx.flags);
+    const flags = isPlainRegExp(rx) ? rx[regexpFlags] : stringOf(rx.flags);
     if (flags.indexOf("g") < 0) {
       return regexpExec(rx, S);
     }
@@ -447,20 +437,19 @@ class RegExp {
       fullUnicode = flags.indexOf("u") >= 0 || flags.indexOf("v") >= 0;
       rx.lastIndex = 0;
     }
+    let match = regexpExec(rx, S);
+    if (match === null) return S;
     const results: MatchArray[] = [];
-    for (;;) {
-      const result = regexpExec(rx, S);
-      if (result === null) {
-        break;
-      }
-      results.push(result);
+    while (match !== null) {
+      results.push(match);
       if (!isGlobal) {
         break;
       }
-      const matchStr = stringOf(result[0]);
+      const matchStr = stringOf(match[0]);
       if (matchStr === "") {
         rx.lastIndex = advanceStringIndex(S, toLength(rx.lastIndex), fullUnicode);
       }
+      match = regexpExec(rx, S);
     }
     let accumulated = "";
     let nextSourcePosition = 0;
@@ -813,7 +802,10 @@ function stringSplit(this: unknown, separator: unknown, limit: unknown): unknown
       return __vela_call(splitter, separator, O, limit);
     }
   }
-  return __vela_native("split", stringOf(O), separator, limit);
+  const text = stringOf(O);
+  const count = limit === undefined ? undefined : toNumber(limit);
+  const by = separator === undefined ? undefined : stringOf(separator);
+  return __vela_native("split", text, by, count);
 }
 
 for (const [name, method] of [
@@ -827,3 +819,12 @@ for (const [name, method] of [
   __vela_native("defineProperty", method, "name", name, 4);
   __vela_native("defineProperty", String.prototype, name, method, 5);
 }
+
+// What `isPlainRegExp` compares with.
+const plainRegExp = new RegExp("");
+const regexpGuard = __vela_native("protoGuard", RegExp.prototype);
+
+// What the VM needs to do the plain cases itself (see `regexp_call` in heap/regexp.rs).
+__vela_native("setIntrinsic", 42, plainRegExp);
+__vela_native("setIntrinsic", 43, regexpGuard);
+__vela_native("setIntrinsic", 44, regexpBuiltinExec(plainRegExp as unknown as RegExpSlots, ""));

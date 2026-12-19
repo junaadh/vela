@@ -17,13 +17,13 @@ function thisBigIntValue(value: unknown, method: string): bigint {
 function refuseBigInt(primitive: unknown, fromNumber: boolean): never {
   if (fromNumber && typeof primitive === "number") {
     throw new RangeError(
-      "The number " + stringOf(primitive) + " cannot be converted to a BigInt because it is not an integer",
+      "The number " + shownText(primitive) + " cannot be converted to a BigInt because it is not an integer",
     );
   }
   if (typeof primitive === "string") {
     throw new SyntaxError("Cannot convert " + primitive + " to a BigInt");
   }
-  throw new TypeError("Cannot convert " + stringOf(primitive) + " to a BigInt");
+  throw new TypeError("Cannot convert " + shownText(primitive) + " to a BigInt");
 }
 
 // ToBigInt: what `asIntN` and the 64-bit elements take. Numbers are refused.

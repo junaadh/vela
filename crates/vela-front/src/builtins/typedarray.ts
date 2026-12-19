@@ -50,6 +50,9 @@ class ArrayBuffer {
     }
     __vela_native("bufferNew", this, toIndex(byteLength, "Invalid array buffer length"));
   }
+  static get [Symbol.species](): unknown {
+    return this;
+  }
   static isView(value: unknown): boolean {
     return __vela_native("viewKind", value) >= 0;
   }
@@ -61,7 +64,15 @@ class ArrayBuffer {
     const first = relative(start, len, 0);
     const last = relative(end, len, len);
     const count = last > first ? last - first : 0;
-    const out = new ArrayBuffer(count);
+    const C = speciesOf((this as Properties).constructor, ArrayBuffer) as new (length: number) => ArrayBuffer;
+    const out = new C(count);
+    const made = bufferLengthOf(out, "ArrayBuffer.prototype.slice");
+    if (out === this) {
+      throw new TypeError("ArrayBuffer subclass returned this from species constructor");
+    }
+    if (made < count) {
+      throw new TypeError("Derived ArrayBuffer constructor created a buffer which was too small");
+    }
     __vela_native("bufferCopy", this, first, out, 0, count);
     return out;
   }
@@ -113,17 +124,7 @@ function typedSpeciesOf(like: unknown): (new (...args: unknown[]) => TypedArray)
   if (C === fallback || C === undefined) {
     return undefined;
   }
-  if (C === null || (typeof C !== "object" && typeof C !== "function")) {
-    throw new TypeError("object.constructor is not an object");
-  }
-  const S = (C as Properties)[Symbol.species];
-  if (S === undefined || S === null) {
-    return undefined;
-  }
-  if (!__vela_native("isConstructor", S)) {
-    throw new TypeError("object.constructor[Symbol.species] is not a constructor");
-  }
-  return S as new (...args: unknown[]) => TypedArray;
+  return speciesOf(C, undefined) as (new (...args: unknown[]) => TypedArray) | undefined;
 }
 
 // TypedArraySpeciesCreate: a new typed array of `count` zeros, made by `like`'s
@@ -144,7 +145,7 @@ function typedCreate(like: unknown, count: number): TypedArray {
 function typedAllocate(target: object, kind: number, count: number): void {
   const bytes = count * typedSizes[kind];
   if (bytes > MAX_BUFFER_BYTES) {
-    throw new RangeError("Invalid typed array length: " + stringOf(count));
+    throw new RangeError("Invalid typed array length: " + shownText(count));
   }
   __vela_native("viewNew", target, kind, new ArrayBuffer(bytes), 0, count);
 }
@@ -153,13 +154,13 @@ function typedAllocate(target: object, kind: number, count: number): void {
 // iterable or an array-like.
 function typedInit(target: object, kind: number, source: unknown, byteOffset: unknown, count: unknown): void {
   if (source === null || (typeof source !== "object" && typeof source !== "function")) {
-    typedAllocate(target, kind, toIndex(source, "Invalid typed array length: " + stringOf(source)));
+    typedAllocate(target, kind, toIndex(source, "Invalid typed array length: " + shownText(source)));
     return;
   }
   const size = typedSizes[kind];
   const total: number = __vela_native("bufferLength", source);
   if (total >= 0) {
-    const offset = toIndex(byteOffset, "Start offset " + stringOf(byteOffset) + " is outside the bounds of the buffer");
+    const offset = toIndex(byteOffset, "Start offset " + shownText(byteOffset) + " is outside the bounds of the buffer");
     if (offset % size !== 0) {
       throw new RangeError("start offset of " + typedNames[kind] + " should be a multiple of " + size);
     }
@@ -173,7 +174,7 @@ function typedInit(target: object, kind: number, source: unknown, byteOffset: un
       }
       elements = (total - offset) / size;
     } else {
-      elements = toIndex(count, "Invalid typed array length: " + stringOf(count));
+      elements = toIndex(count, "Invalid typed array length: " + shownText(count));
       if (offset + elements * size > total) {
         throw new RangeError("Invalid typed array length: " + elements);
       }
@@ -227,7 +228,7 @@ function sameValueZero(a: unknown, b: unknown): boolean {
 // The `comparefn` of `sort` and `toSorted`: undefined or a function.
 function typedComparator(compare: unknown): void {
   if (compare !== undefined && typeof compare !== "function") {
-    throw new TypeError("The comparison function must be either a function or undefined: " + stringOf(compare));
+    throw new TypeError("The comparison function must be either a function or undefined: " + shownText(compare));
   }
 }
 
@@ -758,11 +759,11 @@ class DataView {
     if (total < 0) {
       throw new TypeError("First argument to DataView constructor must be an ArrayBuffer");
     }
-    const offset = toIndex(byteOffset, "Start offset " + stringOf(byteOffset) + " is outside the bounds of the buffer");
+    const offset = toIndex(byteOffset, "Start offset " + shownText(byteOffset) + " is outside the bounds of the buffer");
     if (offset > total) {
       throw new RangeError("Start offset " + offset + " is outside the bounds of the buffer");
     }
-    const count = byteLength === undefined ? total - offset : toIndex(byteLength, "Invalid DataView length " + stringOf(byteLength));
+    const count = byteLength === undefined ? total - offset : toIndex(byteLength, "Invalid DataView length " + shownText(byteLength));
     if (offset + count > total) {
       throw new RangeError("Invalid DataView length " + count);
     }

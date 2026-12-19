@@ -43,7 +43,7 @@ class Symbol {
   }
   static keyFor(symbol: unknown): string | undefined {
     if (typeof symbol !== "symbol") {
-      throw new TypeError(stringOf(symbol) + " is not a symbol");
+      throw new TypeError(shownText(symbol) + " is not a symbol");
     }
     const description: string | undefined = __vela_native("symbolDescription", symbol);
     const table = symbolRegistry.byKey;
@@ -94,9 +94,16 @@ __vela_native("setIntrinsic", 26, Symbol.hasInstance);
 
 // Function.prototype[Symbol.hasInstance](value): OrdinaryHasInstance, which `instanceof`
 // uses for a class without one of its own (the VM, without calling this).
-const functionHasInstance = function (this: unknown, value: unknown): boolean {
+const functionHasInstance = functionHasInstanceImpl;
+function functionHasInstanceImpl(this: unknown, value: unknown): boolean {
+  if (__vela_native("proxyRecord", this) !== undefined) {
+    if (typeof this !== "function" || !isObject(value)) return false;
+    const proto = (this as Function & Properties).prototype;
+    if (!isObject(proto)) throw new TypeError("Invalid prototype in instanceof");
+    return !!__vela_call(Object.prototype.isPrototypeOf, proto, value);
+  }
   return __vela_native("ordinaryHasInstance", this, value);
-};
+}
 __vela_native("defineProperty", functionHasInstance, "name", "[Symbol.hasInstance]", 4);
 __vela_native("defineProperty", Function.prototype, Symbol.hasInstance, functionHasInstance, 0);
 __vela_native("setIntrinsic", 24, functionHasInstance);
@@ -105,6 +112,9 @@ __vela_native("setIntrinsic", 24, functionHasInstance);
 // with `C` as `this`.
 const instanceOfCall = function (this: unknown, value: unknown): boolean {
   const method = (this as Properties)[Symbol.hasInstance];
+  if ((method === undefined || method === null) && typeof this === "function") {
+    return !!__vela_call(functionHasInstance, this, value);
+  }
   if (typeof method !== "function") {
     throw new TypeError(shownValue(method) + " is not a function");
   }

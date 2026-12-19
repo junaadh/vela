@@ -1,13 +1,35 @@
 // Conversions and argument checks the other builtins share.
 // Part of the prelude: see `builtins` in vela-front/src/lib.rs for the order.
 
-// `String(value)`: the one conversion that allows a symbol (`"Symbol(desc)"`). The
-// builtins call this rather than `String` itself, a class.
+// ToString. A symbol is a TypeError.
 function stringOf(value: unknown): string {
-  if (typeof value === "symbol") {
-    return value.toString();
-  }
+  if (typeof value === "string") return value;
   return __vela_native("toString", toPrimitive(value, true));
+}
+
+// `value` as an error message shows it, and what `String(value)` gives: ToString,
+// but a symbol is `"Symbol(desc)"`.
+function shownText(value: unknown): string {
+  return typeof value === "symbol" ? value.toString() : stringOf(value);
+}
+
+// SpeciesConstructor, from the object's `constructor`: the constructor its
+// `[Symbol.species]` names, else `fallback`.
+function speciesOf(constructor: unknown, fallback: unknown): unknown {
+  if (constructor === undefined) {
+    return fallback;
+  }
+  if (!isObject(constructor)) {
+    throw new TypeError("The .constructor property is not an object");
+  }
+  const S = (constructor as Properties)[Symbol.species];
+  if (S === undefined || S === null) {
+    return fallback;
+  }
+  if (!isConstructor(S)) {
+    throw new TypeError("object.constructor[Symbol.species] is not a constructor");
+  }
+  return S;
 }
 
 // "Name: message", as `Error.prototype.toString` gives it.
@@ -35,13 +57,14 @@ type Callable = (...args: any[]) => unknown;
 
 function callback(fn: unknown): asserts fn is Callable {
   if (typeof fn !== "function") {
-    const shown = typeof fn === "object" && fn !== null ? "an object" : stringOf(fn);
+    const shown = typeof fn === "object" && fn !== null ? "an object" : shownText(fn);
     throw new TypeError(shown + " is not a function");
   }
 }
 
 // `Number(value)` and the conversions built on it.
 function toNumber(value: unknown): number {
+  if (typeof value === "number") return value;
   return __vela_native("toNumber", toPrimitive(value, false));
 }
 
@@ -76,8 +99,7 @@ function isPrimitive(value: unknown): value is Primitive {
 // string is wanted; with neither (`Object.create(null)`), a TypeError. `hint` is `"default"` for `+` and `==`, else what
 // `preferString` says.
 function toPrimitive(value: unknown, preferString: boolean, hint?: string): Primitive {
-  if ((typeof value !== "object" && typeof value !== "function") || value === null || __vela_native("isArray", value)) {
-    // Arrays convert in the VM (their joined elements).
+  if ((typeof value !== "object" && typeof value !== "function") || value === null) {
     return value as Primitive;
   }
   const exotic = (value as Properties)[Symbol.toPrimitive];
@@ -210,15 +232,10 @@ function copyDataProperties(target: Properties, source: unknown, excluded: strin
     return target;
   }
   const from = source as Properties;
-  for (const key of __vela_native("keys", source)) {
-    if (!excluded.includes(key)) {
-      __vela_native("defineProperty", target, key, from[key], 7);
-    }
-  }
-  for (const key of __vela_native("ownSymbols", source)) {
-    if ((__vela_native("propertyFlags", source, key) & 2) !== 0) {
-      __vela_native("defineProperty", target, key, from[key], 7);
-    }
+  for (const key of allOwnKeys(source)) {
+    if (typeof key === "string" && excluded.includes(key)) continue;
+    const flags = ownFlags(source, key);
+    if (flags >= 0 && (flags & 2) !== 0) __vela_native("defineProperty", target, key, from[key], 7);
   }
   return target;
 }
@@ -231,6 +248,11 @@ function toInteger(value: unknown): number {
     return 0;
   }
   return __vela_native("trunc", n);
+}
+
+// Integer `n` clamped to [0, len].
+function within(n: number, len: number): number {
+  return n < 0 ? 0 : n > len ? len : n;
 }
 
 // A relative position: negative counts from `len`, clamped to [0, len].

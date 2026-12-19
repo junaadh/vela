@@ -83,6 +83,12 @@ __vela_native("defineProperty", globalObject, "undefined", undefined, 0);
 __vela_native("defineProperty", globalObject, "NaN", NaN, 0);
 __vela_native("defineProperty", globalObject, "Infinity", Infinity, 0);
 
+// Node bootstrap records the realm's initial eval. A local replacement is
+// still an ordinary function and must receive only the original argument.
+const evalIntrinsic = { value: undefined as unknown };
+const directEvalBinding = (fn: (code: string) => unknown, code: string, read: () => unknown): unknown =>
+  fn === evalIntrinsic.value ? read() : fn(code);
+
 // A read of a name nothing declares: the global object's property, else a
 // ReferenceError.
 const globalGet = (name: string): unknown => {

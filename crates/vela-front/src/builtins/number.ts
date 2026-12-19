@@ -40,10 +40,31 @@ class Number {
     return Number.isInteger(value) && __vela_native("abs", value) <= 9007199254740991;
   }
   toFixed(fractionDigits?: number): string {
-    return __vela_native("toFixed", thisNumberValue(this, "toFixed"), fractionDigits === undefined ? 0 : fractionDigits);
+    const value = thisNumberValue(this, "toFixed");
+    return __vela_native("toFixed", value, toInteger(fractionDigits));
+  }
+  toExponential(fractionDigits?: number): string {
+    const value = thisNumberValue(this, "toExponential");
+    const digits = toInteger(fractionDigits);
+    if (!isFinite(value)) {
+      return "" + value;
+    }
+    return __vela_native("toExponential", value, fractionDigits === undefined ? undefined : digits);
+  }
+  toPrecision(precision?: number): string {
+    const value = thisNumberValue(this, "toPrecision");
+    if (precision === undefined) {
+      return "" + value;
+    }
+    const digits = toInteger(precision);
+    if (!isFinite(value)) {
+      return "" + value;
+    }
+    return __vela_native("toPrecision", value, digits);
   }
   toString(radix?: number): string {
-    return __vela_native("numberToString", thisNumberValue(this, "toString"), radix);
+    const value = thisNumberValue(this, "toString");
+    return __vela_native("numberToString", value, radix === undefined ? undefined : toInteger(radix));
   }
   valueOf(): number {
     return thisNumberValue(this, "valueOf");

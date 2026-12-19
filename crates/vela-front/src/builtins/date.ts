@@ -458,13 +458,7 @@ class Date {
     if (!finite(tv)) {
       throw new RangeError("Invalid time value");
     }
-    const year = yearFromTime(tv);
-    const [month, date] = monthAndDate(tv);
-    const yearText = year >= 0 && year <= 9999 ? pad(year, 4) : (year < 0 ? "-" : "+") + pad(Math.abs(year), 6);
-    return (
-      yearText + "-" + pad(month + 1, 2) + "-" + pad(date, 2) + "T" + pad(hourFromTime(tv), 2) + ":" +
-      pad(minFromTime(tv), 2) + ":" + pad(secFromTime(tv), 2) + "." + pad(msFromTime(tv), 3) + "Z"
-    );
+    return __vela_native("dateIso", tv);
   }
   toJSON(_key?: unknown): unknown {
     const O = this as unknown as Properties;
@@ -576,7 +570,7 @@ const dateToPrimitive = function (this: unknown, hint: unknown): unknown {
   } else if (hint === "number") {
     order = ["valueOf", "toString"];
   } else {
-    throw new TypeError("Invalid hint: " + stringOf(hint));
+    throw new TypeError("Invalid hint: " + shownText(hint));
   }
   for (const name of order) {
     const method = (this as Properties)[name];
@@ -591,3 +585,6 @@ const dateToPrimitive = function (this: unknown, hint: unknown): unknown {
 };
 __vela_native("defineProperty", dateToPrimitive, "name", "[Symbol.toPrimitive]", 4);
 __vela_native("defineProperty", Date.prototype, Symbol.toPrimitive, dateToPrimitive, 4);
+
+// For `JSON.stringify`, which writes a `Date` itself while this still holds.
+const dateGuard = __vela_native("protoGuard", Date.prototype);

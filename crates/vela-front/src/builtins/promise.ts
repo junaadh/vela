@@ -150,7 +150,7 @@ function inspectReason(value: unknown): string {
   if (value !== null && typeof value === "object") {
     return describeReceiver(value);
   }
-  return stringOf(value);
+  return shownText(value);
 }
 
 // How Node shows a wrong argument: "type number (1)", "an instance of Object".
@@ -177,7 +177,7 @@ function receivedValue(value: unknown): string {
   if (typeof value === "number" && value === 0 && 1 / value < 0) {
     return "type number (-0)";
   }
-  return "type " + typeof value + " (" + stringOf(value) + ")";
+  return "type " + typeof value + " (" + shownText(value) + ")";
 }
 
 // Node's argument check for a callback: ERR_INVALID_ARG_TYPE.
@@ -208,7 +208,7 @@ const process = {
 __vela_native("defineProperty", process, Symbol.toStringTag, "process", 4);
 
 function isObject(value: unknown): value is object {
-  return value !== null && (typeof value === "object" || typeof value === "function");
+  return typeof value === "object" ? value !== null : typeof value === "function";
 }
 
 // A pending `Promise`, made as `new Promise` would make it, without an executor.
@@ -372,20 +372,7 @@ function promiseSpecies(promise: object): unknown {
   if (C === Promise && __vela_native("getterOf", Promise, Symbol.species) === promiseSpeciesGetter) {
     return Promise;
   }
-  if (C === undefined) {
-    return Promise;
-  }
-  if (!isObject(C)) {
-    throw new TypeError("The .constructor property is not an object");
-  }
-  const S = (C as Properties)[Symbol.species];
-  if (S === undefined || S === null) {
-    return Promise;
-  }
-  if (isConstructor(S)) {
-    return S;
-  }
-  throw new TypeError("object.constructor[Symbol.species] is not a constructor");
+  return speciesOf(C, Promise);
 }
 
 // Invoke(value, "then", ...).
@@ -467,7 +454,7 @@ function eachElement(
     try {
       const result = iterator.next();
       if (!isObject(result)) {
-        throw new TypeError("Iterator result " + stringOf(result) + " is not an object");
+        throw new TypeError("Iterator result " + shownText(result) + " is not an object");
       }
       if (result.done) {
         finish();
@@ -712,4 +699,4 @@ class Promise<T> {
 __vela_native("defineAccessor", Promise, Symbol.species, promiseSpeciesGetter, undefined, 1, 4);
 __vela_native("defineProperty", Promise.prototype, Symbol.toStringTag, "Promise", 4);
 __vela_native("classCall", Promise, 1);
-__vela_native("promiseSetup", Promise, Promise.prototype.then, promiseSpeciesGetter, Symbol.species);
+__vela_native("promiseSetup", Promise, Promise.prototype.then, promiseSpeciesGetter);

@@ -256,7 +256,7 @@ const asyncDelegateAfter = (generator: object, result: unknown): number => {
     return 2;
   }
   if (!isObject(result)) {
-    throw new TypeError("Iterator result " + stringOf(result) + " is not an object");
+    throw new TypeError("Iterator result " + shownText(result) + " is not an object");
   }
   if (record.action === 2) {
     throw new TypeError("The iterator does not provide a 'throw' method.");
@@ -328,7 +328,7 @@ function asyncFromSyncContinuation(result: object, promise: object, iterator: ob
 
 function syncResult(result: unknown): object {
   if (!isObject(result)) {
-    throw new TypeError("Iterator result " + stringOf(result) + " is not an object");
+    throw new TypeError("Iterator result " + shownText(result) + " is not an object");
   }
   return result;
 }
@@ -420,13 +420,13 @@ function describeAsyncIterable(value: unknown): string {
   if (typeof value === "object" && value !== null) {
     return "an object";
   }
-  return stringOf(value);
+  return shownText(value);
 }
 
 // `for await`'s step: the awaited `next()` result must be an object; whether it is done.
 const forAwaitDone = (result: unknown): boolean => {
   if (!isObject(result)) {
-    throw new TypeError("Iterator result " + stringOf(result) + " is not an object");
+    throw new TypeError("Iterator result " + shownText(result) + " is not an object");
   }
   return !!(result as Properties).done;
 };
@@ -443,7 +443,7 @@ const asyncCloseStart = (iterator: unknown): unknown => {
 };
 const asyncCloseCheck = (result: unknown): void => {
   if (!isObject(result)) {
-    throw new TypeError("Iterator result " + stringOf(result) + " is not an object");
+    throw new TypeError("Iterator result " + shownText(result) + " is not an object");
   }
 };
 const asyncCloseThrowing = (iterator: unknown): unknown => {
