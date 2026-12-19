@@ -660,7 +660,8 @@ export function readFileUtf8(path: PathArg | number, flags: number): string {
     return text as string;
   }
   const text = host.readFileUtf8(pathString(path), flags, ctx);
-  throwIfFailed(ctx, { syscall: ctx.syscall ?? 'open', path });
+  // Node names the path only when it could not be opened.
+  throwIfFailed(ctx, ctx.syscall === 'read' ? { syscall: 'read' } : { syscall: 'open', path });
   return text as string;
 }
 

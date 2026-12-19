@@ -43,6 +43,7 @@ const {
   SafeArrayIterator,
   SafeMap,
   String,
+  StringPrototypeStartsWith,
   StringPrototypeEndsWith,
   StringPrototypeIncludes,
   StringPrototypeIndexOf,
@@ -161,30 +162,46 @@ function makeCallSite(frame: unknown): unknown {
       }
     }
   }
-  return {
-    getThis() { return undefined; },
-    getTypeName() { return null; },
-    getFunction() { return undefined; },
-    getFunctionName() { return fnName; },
-    getMethodName() { return null; },
-    getFileName() { return fileName; },
-    getScriptNameOrSourceURL() { return fileName; },
-    getScriptHash() { return ''; },
-    getLineNumber() { return lineNumber; },
-    getColumnNumber() { return columnNumber; },
-    getEnclosingLineNumber() { return lineNumber; },
-    getEnclosingColumnNumber() { return columnNumber; },
-    getPosition() { return 0; },
-    getEvalOrigin() { return undefined; },
-    isToplevel() { return fnName === null; },
-    isEval() { return false; },
-    isNative() { return fileName !== null && fileName.startsWith('host:'); },
-    isConstructor() { return false; },
-    isAsync() { return false; },
-    isPromiseAll() { return false; },
-    getPromiseIndex() { return null; },
-    toString() { return raw; },
-  };
+  return new CallSite(raw, fnName, fileName, lineNumber, columnNumber);
+}
+
+// Stack mappers copy the methods defined on CallSite.prototype, then
+// forward them with the original frame as the receiver.
+class CallSite {
+  #raw: string;
+  #fnName: string | null;
+  #fileName: string | null;
+  #lineNumber: number | null;
+  #columnNumber: number | null;
+  constructor(raw: string, fn: string | null, file: string | null, line: number | null, column: number | null) {
+    this.#raw = raw;
+    this.#fnName = fn;
+    this.#fileName = file;
+    this.#lineNumber = line;
+    this.#columnNumber = column;
+  }
+  getThis() { return undefined; }
+  getTypeName() { return null; }
+  getFunction() { return undefined; }
+  getFunctionName() { return this.#fnName; }
+  getMethodName() { return null; }
+  getFileName() { return this.#fileName; }
+  getScriptNameOrSourceURL() { return this.#fileName; }
+  getScriptHash() { return ''; }
+  getLineNumber() { return this.#lineNumber; }
+  getColumnNumber() { return this.#columnNumber; }
+  getEnclosingLineNumber() { return this.#lineNumber; }
+  getEnclosingColumnNumber() { return this.#columnNumber; }
+  getPosition() { return 0; }
+  getEvalOrigin() { return undefined; }
+  isToplevel() { return this.#fnName === null; }
+  isEval() { return false; }
+  isNative() { return this.#fileName !== null && StringPrototypeStartsWith(this.#fileName, 'host:'); }
+  isConstructor() { return false; }
+  isAsync() { return false; }
+  isPromiseAll() { return false; }
+  getPromiseIndex() { return null; }
+  toString() { return this.#raw; }
 }
 
 function toCallSites(trace: unknown[]): unknown[] {

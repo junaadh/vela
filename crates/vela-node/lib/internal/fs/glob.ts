@@ -303,9 +303,9 @@ export class Glob {
           walk(dir, relPrefix, segIdx + 1, true);
         }
 
-        let entries: Dirent[];
+        let entries: Array<Dirent & { name: string }>;
         try {
-          entries = readdirSync(dir, { withFileTypes: true }) as Dirent[];
+          entries = readdirSync(dir, { withFileTypes: true });
         } catch {
           return;
         }
@@ -398,9 +398,9 @@ export class Glob {
       }
 
       const segRegex = compileSingleGlob(seg, false);
-      let entries: Dirent[];
+      let entries: Array<Dirent & { name: string }>;
       try {
-        entries = readdirSync(dir, { withFileTypes: true }) as Dirent[];
+        entries = readdirSync(dir, { withFileTypes: true });
       } catch {
         return;
       }

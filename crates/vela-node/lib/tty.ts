@@ -1,6 +1,6 @@
 // Node's `node:tty` built-in (lib/tty.js).
 
-import { isatty as hostIsatty } from 'vela:node/process';
+import { isatty as hostIsatty, setRawMode as hostSetRawMode } from 'vela:node/process';
 import { StdioWriteStream } from 'node:internal/process/stdio';
 import { DescriptorReadStream } from 'node:internal/process/stdin';
 import { codes } from 'node:internal/errors';
@@ -35,6 +35,7 @@ export class ReadStream extends DescriptorReadStream {
   }
 
   setRawMode(flag: boolean): this {
+    hostSetRawMode(this.fd, Boolean(flag));
     this.isRaw = Boolean(flag);
     return this;
   }

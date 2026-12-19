@@ -19,7 +19,8 @@ const {
   ObjectDefineProperties,
   ReflectApply,
   SafeMap,
-  SafeSet,
+  ArrayPrototypeIndexOf,
+  ArrayPrototypeSplice,
   SymbolDispose,
 } = primordials;
 
@@ -36,7 +37,8 @@ interface HookCallbacks {
 let nextAsyncId = 2;
 const asyncIdStack: number[] = [1];
 const triggerIdStack: number[] = [0];
-const activeHooks: Set<AsyncHook> = new SafeSet();
+// A callback can enable or disable hooks. Keep each dispatch on its original snapshot.
+let activeHooks: AsyncHook[] = [];
 const resourceById: Map<number, object> = new SafeMap();
 
 function executionAsyncId(): number {
@@ -53,7 +55,9 @@ function executionAsyncResource(): object {
 }
 
 function emitInit(asyncId: number, type: string, triggerId: number, resource: object): void {
-  for (const hook of activeHooks) {
+  const hooks = activeHooks;
+  for (let i = 0; i < hooks.length; i++) {
+    const hook = hooks[i];
     if (hook._callbacks.init !== undefined) {
       hook._callbacks.init(asyncId, type, triggerId, resource);
     }
@@ -61,7 +65,9 @@ function emitInit(asyncId: number, type: string, triggerId: number, resource: ob
 }
 
 function emitBefore(asyncId: number): void {
-  for (const hook of activeHooks) {
+  const hooks = activeHooks;
+  for (let i = 0; i < hooks.length; i++) {
+    const hook = hooks[i];
     if (hook._callbacks.before !== undefined) {
       hook._callbacks.before(asyncId);
     }
@@ -69,7 +75,9 @@ function emitBefore(asyncId: number): void {
 }
 
 function emitAfter(asyncId: number): void {
-  for (const hook of activeHooks) {
+  const hooks = activeHooks;
+  for (let i = 0; i < hooks.length; i++) {
+    const hook = hooks[i];
     if (hook._callbacks.after !== undefined) {
       hook._callbacks.after(asyncId);
     }
@@ -77,7 +85,9 @@ function emitAfter(asyncId: number): void {
 }
 
 function emitDestroy(asyncId: number): void {
-  for (const hook of activeHooks) {
+  const hooks = activeHooks;
+  for (let i = 0; i < hooks.length; i++) {
+    const hook = hooks[i];
     if (hook._callbacks.destroy !== undefined) {
       hook._callbacks.destroy(asyncId);
     }
@@ -102,7 +112,7 @@ function activeProcessDomain(): DomainLike | null {
 
 function syncTimerAsyncHooks(): void {
   const loop = internalBinding('vela_loop');
-  if (activeHooks.size > 0 || alsActive) {
+  if (activeHooks.length > 0 || alsActive) {
     loop.setAsyncContextHooks(
       () => {
         const id = executionAsyncId();
@@ -114,7 +124,7 @@ function syncTimerAsyncHooks(): void {
       (captured: unknown, fn: () => void) => {
         const [id, ctx, domain] = captured as [number, unknown, DomainLike | null];
         const prevCtx = setAsyncContext(ctx);
-        const hasHooks = activeHooks.size > 0 && id !== 1;
+        const hasHooks = activeHooks.length > 0 && id !== 1;
         if (domain !== null) domain.enter();
         if (hasHooks) {
           ArrayPrototypePush(asyncIdStack, id);
@@ -170,13 +180,18 @@ class AsyncHook {
   }
 
   enable(): this {
-    activeHooks.add(this);
+    if (ArrayPrototypeIndexOf(activeHooks, this) !== -1) return this;
+    activeHooks = ArrayPrototypeSlice(activeHooks);
+    ArrayPrototypePush(activeHooks, this);
     syncTimerAsyncHooks();
     return this;
   }
 
   disable(): this {
-    activeHooks.delete(this);
+    const index = ArrayPrototypeIndexOf(activeHooks, this);
+    if (index === -1) return this;
+    activeHooks = ArrayPrototypeSlice(activeHooks);
+    ArrayPrototypeSplice(activeHooks, index, 1);
     syncTimerAsyncHooks();
     return this;
   }

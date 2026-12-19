@@ -7,7 +7,7 @@ import { childExecArgv } from 'node:internal/child_process';
 import { writeFileSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import pathModule from 'node:path';
-import { PassThrough, Readable, Writable } from 'node:stream';
+import { PassThrough, type ReadableInstance as Readable, type WritableInstance as Writable } from 'node:stream';
 import { fileURLToPath, isURL } from 'node:internal/url';
 import { codes } from 'node:internal/errors';
 import {
@@ -206,7 +206,7 @@ export class Worker extends EventEmitter {
 
     const child = spawn(process.execPath, args, {
       env: childEnv as Record<string, string>,
-      stdio: ['pipe', 'pipe', 'pipe'],
+      stdio: [opts.stdin ? 'pipe' : 'ignore', 'pipe', 'pipe', 'ipc'],
     });
     this.#child = child;
     if (opts.stdin && child.stdin) {
@@ -229,7 +229,7 @@ export class Worker extends EventEmitter {
         this.emit('online');
       } else if (body === 'C') {
         // The worker waits in a read of its end: closing ours is what lets it exit.
-        child.stdin?.end();
+        child._channelInput?.end();
       } else if (body.startsWith('M:')) {
         this.emit('message', decode(body.slice(2)));
       }
@@ -238,7 +238,7 @@ export class Worker extends EventEmitter {
     child.stdout?.on('end', () => frames.end());
 
     // A message for a worker that has gone is dropped, as a port drops it.
-    child.stdin?.on('error', () => {});
+    child._channelInput?.on('error', () => {});
 
     let errText = '';
     child.stderr?.on('data', (chunk: Buffer) => {
@@ -277,8 +277,8 @@ export class Worker extends EventEmitter {
   }
 
   postMessage(value: unknown): void {
-    if (this.#exited || !this.#child?.stdin) return;
-    this.#child.stdin.write(`${IPC_PREFIX}M:${encode(value)}\n`);
+    if (this.#exited || !this.#child?._channelInput) return;
+    this.#child._channelInput.write(`${IPC_PREFIX}M:${encode(value)}\n`);
   }
 
   terminate(): Promise<number> {

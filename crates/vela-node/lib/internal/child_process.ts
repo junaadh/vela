@@ -27,14 +27,14 @@ import {
   validateUint32,
 } from 'node:internal/validators';
 import {
-  endStdin,
+  endInput,
   killChild,
   readStderr,
   readStdout,
   spawn as hostSpawn,
   spawnSync as hostSpawnSync,
   waitChild,
-  writeStdin,
+  writeInput,
 } from 'vela:node/child_process';
 
 const {
@@ -319,6 +319,7 @@ class ChildProcess extends EventEmitter {
   spawnfile = '';
   spawnargs: string[] = [];
   stdin: WritableInstance | null = null;
+  _channelInput: WritableInstance | null = null;
   stdout: ReadableInstance | null = null;
   stderr: ReadableInstance | null = null;
   stdio: [WritableInstance | null, ReadableInstance | null, ReadableInstance | null] = [null, null, null];
@@ -406,13 +407,14 @@ class ChildProcess extends EventEmitter {
       return;
     }
 
+    const ipc = ArrayIsArray(options.stdio) && options.stdio[3] === 'ipc';
     const [handleId, pid, errno] = hostSpawn(
       resolved.file,
       resolved.args,
       cwd,
       envPairs,
       hasEnv,
-      [stdinMode, stdoutMode, stderrMode],
+      [stdinMode, stdoutMode, stderrMode, ipc ? 'ipc' : ''],
     );
 
     if (errno !== 0) {
@@ -427,30 +429,29 @@ class ChildProcess extends EventEmitter {
     this.#handleId = handleId;
     this.pid = pid;
 
-    if (stdinMode === 'pipe') {
-      const stdinStream = new Writable({
-        write(chunk: unknown, encoding: string, callback: (err?: Error | null) => void) {
-          const buf = Buffer.isBuffer(chunk)
-            ? chunk
-            : Buffer.from(String(chunk), encoding);
-          writeStdin(handleId, buf).then(
-            (writeErrno) => {
-              if (writeErrno !== 0) {
-                callback(makeSpawnError(writeErrno, 'write'));
-              } else {
-                callback(null);
-              }
-            },
-            (err: unknown) => callback(err as Error),
-          );
-        },
-        final(callback: (err?: Error | null) => void) {
-          endStdin(handleId);
-          callback(null);
-        },
-      });
-      this.stdin = stdinStream;
-    }
+    const inputStream = (channel: boolean): WritableInstance => new Writable({
+      write(chunk: unknown, encoding: string, callback: (err?: Error | null) => void) {
+        const buf = Buffer.isBuffer(chunk)
+          ? chunk
+          : Buffer.from(String(chunk), encoding);
+        writeInput(handleId, channel, buf).then(
+          (writeErrno) => {
+            if (writeErrno !== 0) {
+              callback(makeSpawnError(writeErrno, 'write'));
+            } else {
+              callback(null);
+            }
+          },
+          (err: unknown) => callback(err as Error),
+        );
+      },
+      final(callback: (err?: Error | null) => void) {
+        endInput(handleId, channel);
+        callback(null);
+      },
+    });
+    if (stdinMode === 'pipe') this.stdin = inputStream(false);
+    if (ipc) this._channelInput = inputStream(true);
 
     const onStreamClosed = (): void => {
       this.#pendingStreams--;
@@ -962,47 +963,36 @@ function fork(modulePath: string | { href: string }, args?: string[] | ForkOptio
     },
   );
 
+  const [input, output, error] = normalizeStdio(
+    resolvedOptions.stdio ?? (resolvedOptions.silent ? 'pipe' : 'inherit'),
+  );
+  // Only stdout needs demultiplexing for IPC. Give stderr its requested
+  // descriptor directly, including when stdout is inherited.
   const child = spawn(execPath, fullArgs, {
     ...resolvedOptions,
     env: childEnv,
-    stdio: ['pipe', 'pipe', 'pipe'],
+    stdio: [input, 'pipe', error, 'ipc'],
   });
 
-  const silent = Boolean(resolvedOptions.silent);
   const rawStdout = child.stdout;
-  const rawStderr = child.stderr;
-  const rawStdin = child.stdin;
-
-  if (silent) {
-    const outPT = new PassThrough();
-    const errPT = new PassThrough();
-    child.stdout = outPT;
-    child.stderr = errPT;
-    child.stdio[1] = outPT;
-    child.stdio[2] = errPT;
-    rawStderr?.on('data', (chunk: Buffer) => errPT.write(chunk));
-    rawStderr?.on('end', () => errPT.end());
-  } else {
-    child.stdout = null;
-    child.stderr = null;
-    child.stdin = null;
-    child.stdio = [null, null, null];
-    rawStderr?.on('data', (chunk: Buffer) => process.stderr.write(chunk));
-  }
+  const channelInput = child._channelInput;
+  const stdout = output === 'pipe' ? new PassThrough() : null;
+  child.stdout = stdout;
+  child.stdio[1] = stdout;
 
   child.connected = true;
   // A child that exits with messages on their way to it breaks the pipe. Each write is
   // told, and reports it: the stream's own event has nothing to add, and unheard it would
   // end this process.
-  rawStdin?.on('error', () => {});
+  channelInput?.on('error', () => {});
   const sendFailed = (err: Error, callback?: (err: Error | null) => void): void => {
     // Writes after the one that failed only know that the stream is gone.
-    const cause = (rawStdin as unknown as { errored?: Error | null } | null)?.errored ?? err;
+    const cause = channelInput?.errored ?? err;
     if (callback) process.nextTick(callback, cause);
     else process.nextTick(() => child.emit('error', cause));
   };
   child._ipcSendFn = (message: unknown, callback?: (err: Error | null) => void): boolean => {
-    if (!child.connected || !rawStdin || rawStdin.destroyed) {
+    if (!child.connected || !channelInput || channelInput.destroyed) {
       const err = new Error('Channel closed') as Error & { code?: string };
       err.code = 'ERR_IPC_CHANNEL_CLOSED';
       sendFailed(err, callback);
@@ -1010,7 +1000,7 @@ function fork(modulePath: string | { href: string }, args?: string[] | ForkOptio
     }
     try {
       const payload = encodeIpcPayload(message, serialization);
-      rawStdin.write(`${IPC_PREFIX}M:${payload}\n`, (err?: Error | null) => {
+      channelInput.write(`${IPC_PREFIX}M:${payload}\n`, (err?: Error | null) => {
         if (err) sendFailed(err, callback);
         else if (callback) callback(null);
       });
@@ -1022,9 +1012,9 @@ function fork(modulePath: string | { href: string }, args?: string[] | ForkOptio
   };
   child._ipcDisconnectFn = (): void => {
     try {
-      if (rawStdin && !rawStdin.destroyed) {
-        rawStdin.write(`${IPC_PREFIX}D\n`);
-        rawStdin.end();
+      if (channelInput && !channelInput.destroyed) {
+        channelInput.write(`${IPC_PREFIX}D\n`);
+        channelInput.end();
       }
     } catch {
       // ignore
@@ -1032,17 +1022,14 @@ function fork(modulePath: string | { href: string }, args?: string[] | ForkOptio
   };
 
   const writeOutput = (bytes: Buffer): void => {
-    if (silent && child.stdout) {
-      (child.stdout as InstanceType<typeof PassThrough>).write(bytes);
-    } else {
-      process.stdout.write(bytes);
-    }
+    if (stdout) stdout.write(bytes);
+    else if (output === 'inherit') process.stdout.write(bytes);
   };
   const disconnected = (): void => {
     if (!child.connected) return;
     child.connected = false;
     // The child waits in a read of its end: closing ours is what lets it exit.
-    if (rawStdin && !rawStdin.destroyed) rawStdin.end();
+    if (channelInput && !channelInput.destroyed) channelInput.end();
     child.emit('disconnect');
   };
   const frames = new FrameSplitter(IPC_PREFIX, (body) => {
@@ -1063,9 +1050,7 @@ function fork(modulePath: string | { href: string }, args?: string[] | ForkOptio
   // First of the listeners: one of them emits 'close', when `connected` is false already.
   rawStdout?.prependListener('end', () => {
     frames.end();
-    if (silent && child.stdout) {
-      (child.stdout as InstanceType<typeof PassThrough>).end();
-    }
+    stdout?.end();
     disconnected();
   });
 

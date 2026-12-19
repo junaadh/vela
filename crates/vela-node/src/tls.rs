@@ -1,12 +1,12 @@
 //! Host functions for `node:tls` (`vela:node/tls`), backed by `rustls` (ring provider)
-//! over non-blocking `TcpStream` with `rustix::event::poll` so concurrent reads and writes
-//! never deadlock.
+//! Handshakes run on the pool. The loop owns each established connection.
 
 use crate::crypto_x509::{
-    base64_encode, check_issued, json_escape, legacy_cert_json, parse_cert_der,
-    verify_chain_fallback, verify_tls_handshake_sig,
+    base64_encode, check_issued, json_escape, legacy_cert_json, parse_cert_der, verify_chain_fallback,
+    verify_tls_handshake_sig,
 };
-use crate::net::{DetachedStream, family_name, take_stream, uv_errno};
+use crate::handles::Handles;
+use crate::net::{DetachedStream, WriteWait, family_name, take_stream, uv_errno};
 use crate::{EINVAL, uv_error};
 use rustls::client::ResolvesClientCert;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
@@ -16,17 +16,18 @@ use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
 use rustls::server::{Accepted, Acceptor, ClientHello, ResolvesServerCert};
 use rustls::sign::CertifiedKey;
 use rustls::{
-    AlertDescription, CipherSuite, ClientConfig, ClientConnection, Connection,
-    DigitallySignedStruct, DistinguishedName, Error as TlsError, ProtocolVersion, RootCertStore,
-    ServerConfig, ServerConnection, SignatureAlgorithm, SignatureScheme, SupportedProtocolVersion,
+    AlertDescription, CipherSuite, ClientConfig, ClientConnection, Connection, DigitallySignedStruct,
+    DistinguishedName, Error as TlsError, ProtocolVersion, RootCertStore, ServerConfig, ServerConnection,
+    SignatureAlgorithm, SignatureScheme, SupportedProtocolVersion,
 };
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io::{self, BufReader, Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd};
 use std::os::unix::net::UnixStream;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use vela_host::{DetachedResolver, Registry, Resolver, Typed};
 use vela_sys::reactor::{self, Interest};
 use vela_vm::{Cx, Throw, TypedArray};
@@ -167,6 +168,7 @@ impl Write for RawStream {
 }
 
 struct TlsConn {
+    write_wait: WriteWait,
     conn: Connection,
     stream: RawStream,
 }
@@ -176,15 +178,11 @@ struct PendingAcceptor {
     stream: RawStream,
 }
 
-static NEXT_TLS_ID: AtomicU32 = AtomicU32::new(1);
-static TLS_SOCKETS: OnceLock<Mutex<HashMap<u32, TlsConn>>> = OnceLock::new();
-
-/// A duplicate fd for a handshake that has taken the net socket but has no TLS id yet.
-/// `abortHandshake` shuts this down so the blocked handshake and the peer both unblock.
-static HANDSHAKE_ABORT: OnceLock<Mutex<HashMap<u32, DetachedStream>>> = OnceLock::new();
-
-fn handshake_aborts() -> &'static Mutex<HashMap<u32, DetachedStream>> {
-    HANDSHAKE_ABORT.get_or_init(|| Mutex::new(HashMap::new()))
+thread_local! {
+    static TLS_SOCKETS: RefCell<Handles<TlsConn>> = const { RefCell::new(Handles::new()) };
+    static TLS_ACCEPTORS: RefCell<Handles<PendingAcceptor>> = const { RefCell::new(Handles::new()) };
+    // Indexed by the original net id until the pool returns the TLS connection.
+    static HANDSHAKE_ABORT: RefCell<HashMap<u32, DetachedStream>> = RefCell::new(HashMap::new());
 }
 
 fn arm_handshake_abort(id: u32, stream: &DetachedStream) {
@@ -192,21 +190,13 @@ fn arm_handshake_abort(id: u32, stream: &DetachedStream) {
         DetachedStream::Tcp(s) => s.try_clone().ok().map(DetachedStream::Tcp),
         DetachedStream::Unix(s) => s.try_clone().ok().map(DetachedStream::Unix),
     };
-    if let Some(cloned) = cloned
-        && let Ok(mut map) = handshake_aborts().lock()
-    {
-        map.insert(id, cloned);
-    }
-}
-
-fn disarm_handshake_abort(id: u32) {
-    if let Ok(mut map) = handshake_aborts().lock() {
-        map.remove(&id);
+    if let Some(cloned) = cloned {
+        HANDSHAKE_ABORT.with_borrow_mut(|m| m.insert(id, cloned));
     }
 }
 
 fn abort_handshake(id: u32) {
-    let stream = handshake_aborts().lock().ok().and_then(|mut map| map.remove(&id));
+    let stream = HANDSHAKE_ABORT.with_borrow_mut(|m| m.remove(&id));
     if let Some(stream) = stream {
         match stream {
             DetachedStream::Tcp(s) => {
@@ -217,16 +207,6 @@ fn abort_handshake(id: u32) {
             }
         }
     }
-}
-static NEXT_ACCEPTOR_ID: AtomicU32 = AtomicU32::new(1);
-static TLS_ACCEPTORS: OnceLock<Mutex<HashMap<u32, PendingAcceptor>>> = OnceLock::new();
-
-fn tls_sockets() -> &'static Mutex<HashMap<u32, TlsConn>> {
-    TLS_SOCKETS.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-fn tls_acceptors() -> &'static Mutex<HashMap<u32, PendingAcceptor>> {
-    TLS_ACCEPTORS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 /// `(errno, errCode, errMsg, tlsId, metaJson)`
@@ -453,7 +433,7 @@ struct TrackingServerVerifier {
     inner: Option<Arc<dyn ServerCertVerifier>>,
     ca_ders: Vec<Vec<u8>>,
     reject_unauthorized: bool,
-    auth_error: Mutex<Option<String>>,
+    auth_error: OnceLock<String>,
 }
 
 impl ServerCertVerifier for TrackingServerVerifier {
@@ -469,9 +449,6 @@ impl ServerCertVerifier for TrackingServerVerifier {
             match inner.verify_server_cert(end_entity, intermediates, server_name, ocsp_response, now)
             {
                 Ok(v) => {
-                    if let Ok(mut g) = self.auth_error.lock() {
-                        *g = None;
-                    }
                     return Ok(v);
                 }
                 Err(e) => {
@@ -486,9 +463,6 @@ impl ServerCertVerifier for TrackingServerVerifier {
                         // Chain & dates passed webpki; hostname validation is delegated to Node's
                         // JS `options.checkServerIdentity(servername, peerCert)`.
                         let _ = cert_matches_cn_without_san(end_entity.as_ref(), server_name);
-                        if let Ok(mut g) = self.auth_error.lock() {
-                            *g = None;
-                        }
                         return Ok(ServerCertVerified::assertion());
                     }
 
@@ -505,15 +479,10 @@ impl ServerCertVerifier for TrackingServerVerifier {
                             None,
                         ) {
                             Ok(()) => {
-                                if let Ok(mut g) = self.auth_error.lock() {
-                                    *g = None;
-                                }
                                 return Ok(ServerCertVerified::assertion());
                             }
                             Err(fallback_code) => {
-                                if let Ok(mut g) = self.auth_error.lock() {
-                                    *g = Some(fallback_code.to_string());
-                                }
+                                let _ = self.auth_error.set(fallback_code.to_string());
                                 if self.reject_unauthorized {
                                     return Err(e);
                                 }
@@ -523,9 +492,7 @@ impl ServerCertVerifier for TrackingServerVerifier {
                     }
 
                     let code = map_cert_error_code(&e, end_entity.as_ref()).to_string();
-                    if let Ok(mut g) = self.auth_error.lock() {
-                        *g = Some(code);
-                    }
+                    let _ = self.auth_error.set(code);
                     if self.reject_unauthorized {
                         return Err(e);
                     }
@@ -545,15 +512,10 @@ impl ServerCertVerifier for TrackingServerVerifier {
                 None,
             ) {
                 Ok(()) => {
-                    if let Ok(mut g) = self.auth_error.lock() {
-                        *g = None;
-                    }
                     return Ok(ServerCertVerified::assertion());
                 }
                 Err(code) => {
-                    if let Ok(mut g) = self.auth_error.lock() {
-                        *g = Some(code.to_string());
-                    }
+                    let _ = self.auth_error.set(code.to_string());
                     if self.reject_unauthorized {
                         return Err(TlsError::InvalidCertificate(
                             rustls::CertificateError::UnknownIssuer,
@@ -563,9 +525,7 @@ impl ServerCertVerifier for TrackingServerVerifier {
                 }
             }
         }
-        if let Ok(mut g) = self.auth_error.lock() {
-            *g = Some("UNABLE_TO_VERIFY_LEAF_SIGNATURE".to_string());
-        }
+        let _ = self.auth_error.set("UNABLE_TO_VERIFY_LEAF_SIGNATURE".to_string());
         if self.reject_unauthorized {
             Err(TlsError::InvalidCertificate(
                 rustls::CertificateError::UnknownIssuer,
@@ -633,7 +593,7 @@ struct TrackingClientVerifier {
     inner: Option<Arc<dyn ClientCertVerifier>>,
     ca_ders: Vec<Vec<u8>>,
     reject_unauthorized: bool,
-    auth_error: Mutex<Option<String>>,
+    auth_error: OnceLock<String>,
 }
 
 impl ClientCertVerifier for TrackingClientVerifier {
@@ -661,9 +621,6 @@ impl ClientCertVerifier for TrackingClientVerifier {
         if let Some(inner) = &self.inner {
             match inner.verify_client_cert(end_entity, intermediates, now) {
                 Ok(v) => {
-                    if let Ok(mut g) = self.auth_error.lock() {
-                        *g = None;
-                    }
                     return Ok(v);
                 }
                 Err(e) => {
@@ -678,15 +635,10 @@ impl ClientCertVerifier for TrackingClientVerifier {
                             None,
                         ) {
                             Ok(()) => {
-                                if let Ok(mut g) = self.auth_error.lock() {
-                                    *g = None;
-                                }
                                 return Ok(ClientCertVerified::assertion());
                             }
                             Err(fallback_code) => {
-                                if let Ok(mut g) = self.auth_error.lock() {
-                                    *g = Some(fallback_code.to_string());
-                                }
+                                let _ = self.auth_error.set(fallback_code.to_string());
                                 if self.reject_unauthorized {
                                     return Err(e);
                                 }
@@ -695,9 +647,7 @@ impl ClientCertVerifier for TrackingClientVerifier {
                         }
                     }
                     let code = map_cert_error_code(&e, end_entity.as_ref()).to_string();
-                    if let Ok(mut g) = self.auth_error.lock() {
-                        *g = Some(code);
-                    }
+                    let _ = self.auth_error.set(code);
                     if self.reject_unauthorized {
                         return Err(e);
                     }
@@ -716,15 +666,10 @@ impl ClientCertVerifier for TrackingClientVerifier {
                 None,
             ) {
                 Ok(()) => {
-                    if let Ok(mut g) = self.auth_error.lock() {
-                        *g = None;
-                    }
                     return Ok(ClientCertVerified::assertion());
                 }
                 Err(code) => {
-                    if let Ok(mut g) = self.auth_error.lock() {
-                        *g = Some(code.to_string());
-                    }
+                    let _ = self.auth_error.set(code.to_string());
                     if self.reject_unauthorized {
                         return Err(TlsError::InvalidCertificate(
                             rustls::CertificateError::UnknownIssuer,
@@ -734,9 +679,7 @@ impl ClientCertVerifier for TrackingClientVerifier {
                 }
             }
         }
-        if let Ok(mut g) = self.auth_error.lock() {
-            *g = Some("UNABLE_TO_VERIFY_LEAF_SIGNATURE".to_string());
-        }
+        let _ = self.auth_error.set("UNABLE_TO_VERIFY_LEAF_SIGNATURE".to_string());
         if self.reject_unauthorized {
             Err(TlsError::InvalidCertificate(
                 rustls::CertificateError::UnknownIssuer,
@@ -806,7 +749,7 @@ impl ClientCertVerifier for TrackingClientVerifier {
 #[derive(Debug)]
 struct MultiCertResolver {
     certs: Vec<Arc<CertifiedKey>>,
-    selected_leaf: Mutex<Option<Vec<u8>>>,
+    selected: AtomicUsize,
 }
 
 fn cipher_suite_prefers_ecdsa(suites: &[CipherSuite]) -> (bool, bool) {
@@ -826,6 +769,14 @@ fn cipher_suite_prefers_ecdsa(suites: &[CipherSuite]) -> (bool, bool) {
     (has_ecdsa, has_rsa)
 }
 
+impl MultiCertResolver {
+    fn selected_leaf(&self) -> Option<&[u8]> {
+        self.certs.get(self.selected.load(Ordering::Relaxed))
+            .and_then(|key| key.cert.first())
+            .map(|leaf| leaf.as_ref())
+    }
+}
+
 impl ResolvesServerCert for MultiCertResolver {
     fn resolve(&self, client_hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
         let schemes = client_hello.signature_schemes();
@@ -838,33 +789,12 @@ impl ResolvesServerCert for MultiCertResolver {
             None
         };
 
-        let mut chosen = None;
-        if let Some(pref) = preferred_alg {
-            for ck in &self.certs {
-                if ck.key.algorithm() == pref && ck.key.choose_scheme(schemes).is_some() {
-                    chosen = Some(ck.clone());
-                    break;
-                }
-            }
-        }
-        if chosen.is_none() {
-            for ck in &self.certs {
-                if ck.key.choose_scheme(schemes).is_some() {
-                    chosen = Some(ck.clone());
-                    break;
-                }
-            }
-        }
-        if chosen.is_none() {
-            chosen = self.certs.first().cloned();
-        }
-        if let Some(ref ck) = chosen
-            && let Some(leaf) = ck.cert.first()
-            && let Ok(mut g) = self.selected_leaf.lock()
-        {
-            *g = Some(leaf.as_ref().to_vec());
-        }
-        chosen
+        let index = preferred_alg.and_then(|pref| {
+            self.certs.iter().position(|ck| ck.key.algorithm() == pref && ck.key.choose_scheme(schemes).is_some())
+        }).or_else(|| self.certs.iter().position(|ck| ck.key.choose_scheme(schemes).is_some()))
+            .unwrap_or(0);
+        self.selected.store(index, Ordering::Relaxed);
+        self.certs.get(index).cloned()
     }
 }
 
@@ -1158,43 +1088,42 @@ fn complete_handshake(conn: &mut Connection, stream: &mut RawStream) -> Result<(
     Ok(())
 }
 
-fn insert_tls_conn(conn: Connection, stream: RawStream) -> u32 {
-    let id = NEXT_TLS_ID.fetch_add(1, Ordering::Relaxed);
-    if let Ok(mut map) = tls_sockets().lock() {
-        map.insert(id, TlsConn { conn, stream });
+type Handshake = Result<(TlsConn, String), TlsOpenResult>;
+
+fn register_tls(result: Handshake) -> TlsOpenResult {
+    match result {
+        Ok((socket, meta)) => {
+            let id = TLS_SOCKETS.with_borrow_mut(|m| m.insert(socket));
+            (0.0, String::new(), String::new(), f64::from(id), meta)
+        }
+        Err(error) => error,
     }
-    id
 }
 
-fn do_client_handshake(mut stream: RawStream, host_fallback: &str, cfg: TlsCfg) -> TlsOpenResult {
+fn do_client_handshake(mut stream: RawStream, host_fallback: &str, cfg: TlsCfg) -> Handshake {
     let provider = Arc::new(provider_for_ciphers(&cfg.ciphers));
     let (roots, ca_ders) = match build_root_store(&cfg.ca_pem) {
         Ok(r) => r,
-        Err(e) => return err_open(0.0, "ERR_TLS_INVALID_CA", &e),
+        Err(e) => return Err(err_open(0.0, "ERR_TLS_INVALID_CA", &e)),
     };
     let inner_verifier: Option<Arc<dyn ServerCertVerifier>> = if roots.is_empty() {
         None
     } else {
-        rustls::client::WebPkiServerVerifier::builder_with_provider(
-            Arc::new(roots),
-            provider.clone(),
-        )
-        .build()
-        .ok()
-        .map(|v| v as Arc<dyn ServerCertVerifier>)
+        rustls::client::WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider.clone())
+            .build()
+            .ok()
+            .map(|v| v as Arc<dyn ServerCertVerifier>)
     };
     let verifier = Arc::new(TrackingServerVerifier {
         inner: inner_verifier,
         ca_ders: ca_ders.clone(),
         reject_unauthorized: cfg.reject_unauthorized,
-        auth_error: Mutex::new(None),
+        auth_error: OnceLock::new(),
     });
     let versions = protocol_versions(&cfg.min_version, &cfg.max_version);
-    let builder = match ClientConfig::builder_with_provider(provider.clone())
-        .with_protocol_versions(&versions)
-    {
+    let builder = match ClientConfig::builder_with_provider(provider.clone()).with_protocol_versions(&versions) {
         Ok(b) => b.dangerous().with_custom_certificate_verifier(verifier.clone()),
-        Err(e) => return err_open(0.0, "ERR_TLS_INVALID_PROTOCOL_VERSION", &e.to_string()),
+        Err(e) => return Err(err_open(0.0, "ERR_TLS_INVALID_PROTOCOL_VERSION", &e.to_string())),
     };
     let mut local_cert_der: Option<Vec<u8>> = None;
     let first_cert = cfg.cert_pem.split('\x1e').next().unwrap_or("");
@@ -1202,7 +1131,7 @@ fn do_client_handshake(mut stream: RawStream, host_fallback: &str, cfg: TlsCfg) 
     let mut client_cfg = if !first_cert.is_empty() && !first_key.is_empty() {
         let mut certs = match parse_certs_pem(first_cert) {
             Ok(c) => c,
-            Err(e) => return err_open(0.0, "ERR_TLS_INVALID_CERT", &e),
+            Err(e) => return Err(err_open(0.0, "ERR_TLS_INVALID_CERT", &e)),
         };
         if !cfg.ca_pem.is_empty() {
             let ca_certs = parse_certs_pem(&cfg.ca_pem).unwrap_or_default();
@@ -1211,11 +1140,11 @@ fn do_client_handshake(mut stream: RawStream, host_fallback: &str, cfg: TlsCfg) 
         local_cert_der = certs.first().map(|c| c.as_ref().to_vec());
         let key = match parse_key_pem(first_key) {
             Ok(k) => k,
-            Err(e) => return err_open(0.0, "ERR_TLS_INVALID_KEY", &e),
+            Err(e) => return Err(err_open(0.0, "ERR_TLS_INVALID_KEY", &e)),
         };
         let signing_key = match provider.key_provider.load_private_key(key) {
             Ok(k) => k,
-            Err(e) => return err_open(0.0, "ERR_TLS_INVALID_KEY", &e.to_string()),
+            Err(e) => return Err(err_open(0.0, "ERR_TLS_INVALID_KEY", &e.to_string())),
         };
         let ck = Arc::new(CertifiedKey::new(certs, signing_key));
         builder.with_client_cert_resolver(Arc::new(SingleClientCertResolver { key: ck }))
@@ -1243,25 +1172,24 @@ fn do_client_handshake(mut stream: RawStream, host_fallback: &str, cfg: TlsCfg) 
     }
     let client_conn = match ClientConnection::new(Arc::new(client_cfg), server_name) {
         Ok(c) => c,
-        Err(e) => return err_open(0.0, "ERR_TLS_HANDSHAKE_FAILED", &format_tls_err(&e)),
+        Err(e) => return Err(err_open(0.0, "ERR_TLS_HANDSHAKE_FAILED", &format_tls_err(&e))),
     };
     let mut conn = Connection::Client(client_conn);
     if let Err(e) = complete_handshake(&mut conn, &mut stream) {
         let code = map_tls_error_code(&e);
-        return err_open(0.0, code, &format_tls_err(&e));
+        return Err(err_open(0.0, code, &format_tls_err(&e)));
     }
-    let err_opt = verifier.auth_error.lock().ok().and_then(|g| g.clone());
+    let err_opt = verifier.auth_error.get();
     let authorized = err_opt.is_none();
     let meta = build_meta_json(
         &conn,
         &stream,
         authorized,
-        err_opt.as_deref(),
+        err_opt.map(String::as_str),
         local_cert_der.as_deref(),
         &ca_ders,
     );
-    let id = insert_tls_conn(conn, stream);
-    (0.0, String::new(), String::new(), f64::from(id), meta)
+    Ok((TlsConn { conn, stream, write_wait: WriteWait::default() }, meta))
 }
 
 fn build_server_config(
@@ -1277,10 +1205,6 @@ fn build_server_config(
 > {
     let provider = Arc::new(provider_for_ciphers(&cfg.ciphers));
     let certified_keys = build_certified_keys(&cfg.cert_pem, &cfg.key_pem, &cfg.ca_pem, &provider)?;
-    let initial_leaf = certified_keys
-        .first()
-        .and_then(|ck| ck.cert.first())
-        .map(|c| c.as_ref().to_vec());
     let versions = protocol_versions(&cfg.min_version, &cfg.max_version);
     let builder = ServerConfig::builder_with_provider(provider.clone())
         .with_protocol_versions(&versions)
@@ -1288,25 +1212,21 @@ fn build_server_config(
     let mut server_ca_ders = Vec::new();
     let mut client_verifier = None;
     let builder_with_auth = if cfg.request_cert {
-        let (roots, ca_ders) = build_root_store(&cfg.ca_pem)
-            .map_err(|e| ("ERR_TLS_INVALID_CA".to_string(), e))?;
+        let (roots, ca_ders) = build_root_store(&cfg.ca_pem).map_err(|e| ("ERR_TLS_INVALID_CA".to_string(), e))?;
         server_ca_ders = ca_ders.clone();
         let inner: Option<Arc<dyn ClientCertVerifier>> = if roots.is_empty() {
             None
         } else {
-            rustls::server::WebPkiClientVerifier::builder_with_provider(
-                Arc::new(roots),
-                provider,
-            )
-            .allow_unauthenticated()
-            .build()
-            .ok()
+            rustls::server::WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider)
+                .allow_unauthenticated()
+                .build()
+                .ok()
         };
         let verifier = Arc::new(TrackingClientVerifier {
             inner,
             ca_ders,
             reject_unauthorized: cfg.reject_unauthorized,
-            auth_error: Mutex::new(None),
+            auth_error: OnceLock::new(),
         });
         client_verifier = Some(verifier.clone());
         builder.with_client_cert_verifier(verifier)
@@ -1315,7 +1235,7 @@ fn build_server_config(
     };
     let resolver = Arc::new(MultiCertResolver {
         certs: certified_keys,
-        selected_leaf: Mutex::new(initial_leaf),
+        selected: AtomicUsize::new(0),
     });
     let mut server_cfg = builder_with_auth.with_cert_resolver(resolver.clone());
     if !cfg.alpn.is_empty() {
@@ -1332,72 +1252,70 @@ fn send_handshake_failure_alert(stream: &mut RawStream) {
     let _ = stream.shutdown(Shutdown::Both);
 }
 
-fn do_server_handshake(mut stream: RawStream, cfg: TlsCfg) -> TlsOpenResult {
+fn do_server_handshake(mut stream: RawStream, cfg: TlsCfg) -> Handshake {
     let (server_cfg, client_verifier, resolver, ca_ders) = match build_server_config(&cfg) {
         Ok(x) => x,
         Err((code, msg)) => {
             if code == "ERR_SSL_NO_CERTIFICATE_SET" {
                 send_handshake_failure_alert(&mut stream);
             }
-            return err_open(0.0, &code, &msg);
+            return Err(err_open(0.0, &code, &msg));
         }
     };
     let server_conn = match ServerConnection::new(Arc::new(server_cfg)) {
         Ok(c) => c,
-        Err(e) => return err_open(0.0, "ERR_TLS_HANDSHAKE_FAILED", &format_tls_err(&e)),
+        Err(e) => return Err(err_open(0.0, "ERR_TLS_HANDSHAKE_FAILED", &format_tls_err(&e))),
     };
     let mut conn = Connection::Server(server_conn);
     if let Err(e) = complete_handshake(&mut conn, &mut stream) {
         let code = map_tls_error_code(&e);
-        return err_open(0.0, code, &format_tls_err(&e));
+        return Err(err_open(0.0, code, &format_tls_err(&e)));
     }
     let has_peer_cert = conn.peer_certificates().is_some_and(|c| !c.is_empty());
     let err_opt = client_verifier
         .as_ref()
-        .and_then(|v| v.auth_error.lock().ok().and_then(|g| g.clone()));
+        .and_then(|v| v.auth_error.get());
     let authorized = if cfg.request_cert {
         has_peer_cert && err_opt.is_none()
     } else {
         false
     };
-    let local_cert = resolver.selected_leaf.lock().ok().and_then(|g| g.clone());
+    let local_cert = resolver.selected_leaf();
     let meta = build_meta_json(
         &conn,
         &stream,
         authorized,
-        err_opt.as_deref(),
-        local_cert.as_deref(),
+        err_opt.map(String::as_str),
+        local_cert,
         &ca_ders,
     );
-    let id = insert_tls_conn(conn, stream);
-    (0.0, String::new(), String::new(), f64::from(id), meta)
+    Ok((TlsConn { conn, stream, write_wait: WriteWait::default() }, meta))
 }
 
-fn do_accept_hello(mut stream: RawStream) -> (f64, String, String, f64, String) {
+fn do_accept_hello(mut stream: RawStream) -> Result<(PendingAcceptor, String), TlsOpenResult> {
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_nodelay(true);
     let mut acceptor = Acceptor::default();
     let accepted = loop {
         match acceptor.read_tls(&mut stream) {
             Ok(0) => {
-                return (
+                return Err((
                     0.0,
                     "ERR_TLS_HANDSHAKE_FAILED".to_string(),
-                    "Client network socket disconnected before secure TLS connection was established"
-                        .to_string(),
+                    "Client network socket disconnected before secure TLS connection was established".to_string(),
                     0.0,
                     String::new(),
-                );
+                ));
             }
             Ok(_) => {}
             Err(e) => {
-                return (
+                return Err((
                     uv_errno(&e),
                     "ERR_TLS_HANDSHAKE_FAILED".to_string(),
                     e.to_string(),
                     0.0,
                     String::new(),
-                );
+                ));
             }
         }
         match acceptor.accept() {
@@ -1407,33 +1325,17 @@ fn do_accept_hello(mut stream: RawStream) -> (f64, String, String, f64, String) 
                 let _ = alert.write_all(&mut stream);
                 let _ = stream.flush();
                 let code = map_tls_error_code(&e);
-                return (0.0, code.to_string(), e.to_string(), 0.0, String::new());
+                return Err((0.0, code.to_string(), e.to_string(), 0.0, String::new()));
             }
         }
     };
-    let servername = accepted
-        .client_hello()
-        .server_name()
-        .unwrap_or("")
-        .to_string();
-    let id = NEXT_ACCEPTOR_ID.fetch_add(1, Ordering::Relaxed);
-    if let Ok(mut map) = tls_acceptors().lock() {
-        map.insert(id, PendingAcceptor { accepted, stream });
-    }
-    (0.0, String::new(), String::new(), f64::from(id), servername)
+    let servername = accepted.client_hello().server_name().unwrap_or("").to_string();
+    Ok((PendingAcceptor { accepted, stream }, servername))
 }
 
-fn do_finish_server(acceptor_id: u32, cfg: TlsCfg) -> TlsOpenResult {
-    let pending = tls_acceptors()
-        .lock()
-        .ok()
-        .and_then(|mut m| m.remove(&acceptor_id));
-    let Some(PendingAcceptor {
-        accepted,
-        mut stream,
-    }) = pending
-    else {
-        return err_open(0.0, "ERR_SOCKET_CLOSED", "TLS acceptor already closed");
+fn do_finish_server(pending: Option<PendingAcceptor>, cfg: TlsCfg) -> Handshake {
+    let Some(PendingAcceptor { accepted, mut stream }) = pending else {
+        return Err(err_open(0.0, "ERR_SOCKET_CLOSED", "TLS acceptor already closed"));
     };
     let (server_cfg, client_verifier, resolver, ca_ders) = match build_server_config(&cfg) {
         Ok(x) => x,
@@ -1441,7 +1343,7 @@ fn do_finish_server(acceptor_id: u32, cfg: TlsCfg) -> TlsOpenResult {
             if code == "ERR_SSL_NO_CERTIFICATE_SET" {
                 send_handshake_failure_alert(&mut stream);
             }
-            return err_open(0.0, &code, &msg);
+            return Err(err_open(0.0, &code, &msg));
         }
     };
     let server_conn = match accepted.into_connection(Arc::new(server_cfg)) {
@@ -1450,34 +1352,33 @@ fn do_finish_server(acceptor_id: u32, cfg: TlsCfg) -> TlsOpenResult {
             let _ = alert.write_all(&mut stream);
             let _ = stream.flush();
             let code = map_tls_error_code(&e);
-            return err_open(0.0, code, &format_tls_err(&e));
+            return Err(err_open(0.0, code, &format_tls_err(&e)));
         }
     };
     let mut conn = Connection::Server(server_conn);
     if let Err(e) = complete_handshake(&mut conn, &mut stream) {
         let code = map_tls_error_code(&e);
-        return err_open(0.0, code, &format_tls_err(&e));
+        return Err(err_open(0.0, code, &format_tls_err(&e)));
     }
     let has_peer_cert = conn.peer_certificates().is_some_and(|c| !c.is_empty());
     let err_opt = client_verifier
         .as_ref()
-        .and_then(|v| v.auth_error.lock().ok().and_then(|g| g.clone()));
+        .and_then(|v| v.auth_error.get());
     let authorized = if cfg.request_cert {
         has_peer_cert && err_opt.is_none()
     } else {
         false
     };
-    let local_cert = resolver.selected_leaf.lock().ok().and_then(|g| g.clone());
+    let local_cert = resolver.selected_leaf();
     let meta = build_meta_json(
         &conn,
         &stream,
         authorized,
-        err_opt.as_deref(),
-        local_cert.as_deref(),
+        err_opt.map(String::as_str),
+        local_cert,
         &ca_ders,
     );
-    let id = insert_tls_conn(conn, stream);
-    (0.0, String::new(), String::new(), f64::from(id), meta)
+    Ok((TlsConn { conn, stream, write_wait: WriteWait::default() }, meta))
 }
 
 fn drain_tls_writes(tc: &mut TlsConn) -> io::Result<()> {
@@ -1528,22 +1429,14 @@ fn load_system_root_pems() -> Vec<String> {
 }
 
 fn drive_tls_read(sock_id: u32, resolver: DetachedResolver<(f64, String, Typed<u8>)>) {
-    let mut buf = [0u8; 64 * 1024];
-    loop {
-        let wait_fd = {
-            let Ok(mut map) = tls_sockets().lock() else {
-                resolver.resolve((0.0, String::new(), Typed(Vec::new())));
-                return;
-            };
-            let Some(tc) = map.get_mut(&sock_id) else {
-                resolver.resolve((0.0, String::new(), Typed(Vec::new())));
-                return;
-            };
+    TLS_SOCKETS.with_borrow_mut(|map| {
+        let Some(tc) = map.get(sock_id) else {
+            resolver.resolve((0.0, String::new(), Typed(Vec::new())));
+            return;
+        };
+        let mut buf = [0u8; 64 * 1024];
+        loop {
             match tc.conn.reader().read(&mut buf) {
-                Ok(0) => {
-                    resolver.resolve((0.0, String::new(), Typed(Vec::new())));
-                    return;
-                }
                 Ok(n) => {
                     resolver.resolve((0.0, String::new(), Typed(buf[..n].to_vec())));
                     return;
@@ -1559,103 +1452,76 @@ fn drive_tls_read(sock_id: u32, resolver: DetachedResolver<(f64, String, Typed<u
                 }
             }
             match tc.conn.read_tls(&mut tc.stream) {
-                Ok(0) => {
-                    resolver.resolve((0.0, String::new(), Typed(Vec::new())));
-                    return;
-                }
+                Ok(0) => resolver.resolve((0.0, String::new(), Typed(Vec::new()))),
                 Ok(_) => {
-                    if let Err(tls_err) = tc.conn.process_new_packets() {
-                        let _ = drain_tls_writes(tc);
-                        resolver.resolve((0.0, tls_err.to_string(), Typed(Vec::new())));
-                        return;
-                    }
+                    let result = tc.conn.process_new_packets();
                     let _ = drain_tls_writes(tc);
-                    match tc.conn.reader().read(&mut buf) {
-                        Ok(0) => {
-                            resolver.resolve((0.0, String::new(), Typed(Vec::new())));
-                            return;
-                        }
-                        Ok(n) => {
-                            resolver.resolve((0.0, String::new(), Typed(buf[..n].to_vec())));
-                            return;
-                        }
-                        Err(e) if e.kind() == io::ErrorKind::WouldBlock => None,
-                        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
-                            resolver.resolve((0.0, String::new(), Typed(Vec::new())));
-                            return;
-                        }
-                        Err(e) => {
-                            resolver.resolve((uv_errno(&e), e.to_string(), Typed(Vec::new())));
-                            return;
-                        }
+                    match result {
+                        Ok(_) => continue,
+                        Err(err) => resolver.resolve((0.0, err.to_string(), Typed(Vec::new()))),
                     }
                 }
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => None,
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => Some(tc.stream.as_fd().as_raw_fd()),
-                Err(e) => {
-                    resolver.resolve((uv_errno(&e), e.to_string(), Typed(Vec::new())));
-                    return;
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    let _ = reactor::wait(
+                        tc.stream.as_fd().as_raw_fd(),
+                        Interest::Read,
+                        resolver.on_ready(move |resolver| drive_tls_read(sock_id, resolver)),
+                    );
                 }
+                Err(e) => resolver.resolve((uv_errno(&e), e.to_string(), Typed(Vec::new()))),
             }
-        };
-        if let Some(fd) = wait_fd {
-            let _ = reactor::wait(
-                fd,
-                Interest::Read,
-                Box::new(move || drive_tls_read(sock_id, resolver)),
-            );
             return;
         }
-    }
+    });
 }
 
-fn drive_tls_write(
-    sock_id: u32,
-    data: Vec<u8>,
-    mut offset: usize,
-    resolver: DetachedResolver<(f64, String)>,
-) {
-    let wait_fd = {
-        let Ok(mut map) = tls_sockets().lock() else {
-            resolver.resolve((0.0, String::new()));
-            return;
-        };
-        let Some(tc) = map.get_mut(&sock_id) else {
-            resolver.resolve((f64::from(uv_error(EINVAL).0), "socket is closed".to_string()));
-            return;
-        };
-        if offset < data.len() {
-            match tc.conn.writer().write(&data[offset..]) {
-                Ok(n) => offset += n,
-                Err(e) => {
-                    resolver.resolve((uv_errno(&e), e.to_string()));
+fn drive_tls_write(sock_id: u32, data: Vec<u8>, mut offset: usize, resolver: DetachedResolver<(f64, String)>) {
+    TLS_SOCKETS.with_borrow_mut(|map| {
+        let wait_fd = {
+            let Some(tc) = map.get(sock_id) else {
+                resolver.resolve((f64::from(uv_error(EINVAL).0), "socket is closed".to_string()));
+                return;
+            };
+            if offset < data.len() {
+                match tc.conn.writer().write(&data[offset..]) {
+                    Ok(n) => offset += n,
+                    Err(e) => {
+                        resolver.resolve((uv_errno(&e), e.to_string()));
+                        return;
+                    }
+                }
+            }
+            while tc.conn.wants_write() {
+                match tc.conn.write_tls(&mut tc.stream) {
+                    Ok(0) => break,
+                    Ok(_) => {}
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                    Err(e) => {
+                        resolver.resolve((uv_errno(&e), e.to_string()));
+                        return;
+                    }
+                }
+            }
+            if offset >= data.len() && !tc.conn.wants_write() {
+                resolver.resolve((0.0, String::new()));
+                return;
+            }
+            match tc.write_wait.fd(tc.stream.as_fd()) {
+                Ok(fd) => fd,
+                Err(err) => {
+                    resolver.resolve((uv_errno(&err), err.to_string()));
                     return;
                 }
             }
-        }
-        while tc.conn.wants_write() {
-            match tc.conn.write_tls(&mut tc.stream) {
-                Ok(0) => break,
-                Ok(_) => {}
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
-                Err(e) => {
-                    resolver.resolve((uv_errno(&e), e.to_string()));
-                    return;
-                }
-            }
-        }
-        if offset >= data.len() && !tc.conn.wants_write() {
-            resolver.resolve((0.0, String::new()));
-            return;
-        }
-        tc.stream.as_fd().as_raw_fd()
-    };
-    let _ = reactor::wait(
-        wait_fd,
-        Interest::Write,
-        Box::new(move || drive_tls_write(sock_id, data, offset, resolver)),
-    );
+        };
+        let _ = reactor::wait(
+            wait_fd,
+            Interest::Write,
+            resolver.on_ready(move |resolver| drive_tls_write(sock_id, data, offset, resolver)),
+        );
+    });
 }
 
 pub(crate) fn install(registry: &mut Registry) {
@@ -1664,71 +1530,58 @@ pub(crate) fn install(registry: &mut Registry) {
         .async_function(
             "connect",
             |host: String, port: f64, cfg_vec: Vec<String>, resolver: Resolver<TlsOpenResult>| {
-                resolver.spawn_blocking(move || {
-                    let cfg = TlsCfg::from_vec(cfg_vec);
-                    if !cfg.unix_path.is_empty() {
-                        match UnixStream::connect(&cfg.unix_path) {
-                            Ok(s) => {
-                                return Ok::<_, String>(do_client_handshake(
-                                    RawStream::Unix(s),
-                                    "localhost",
-                                    cfg,
-                                ));
-                            }
-                            Err(err) => {
-                                return Ok(err_open(
-                                    uv_errno(&err),
-                                    "ENOENT",
-                                    &err.to_string(),
-                                ));
+                resolver.spawn_blocking_map(
+                    move || {
+                        let cfg = TlsCfg::from_vec(cfg_vec);
+                        if !cfg.unix_path.is_empty() {
+                            match UnixStream::connect(&cfg.unix_path) {
+                                Ok(s) => {
+                                    return do_client_handshake(RawStream::Unix(s), "localhost", cfg);
+                                }
+                                Err(err) => {
+                                    return Err(err_open(uv_errno(&err), "ENOENT", &err.to_string()));
+                                }
                             }
                         }
-                    }
-                    let connect_host = if host.is_empty() { "localhost" } else { host.as_str() };
-                    let p = port as u16;
-                    let addrs: Vec<SocketAddr> = if connect_host == "localhost" {
-                        vec![
-                            SocketAddr::new(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), p),
-                            SocketAddr::new(IpAddr::V6(std::net::Ipv6Addr::LOCALHOST), p),
-                        ]
-                    } else if let Ok(ip) = connect_host.parse::<IpAddr>() {
-                        vec![SocketAddr::new(ip, p)]
-                    } else {
-                        match (connect_host, p).to_socket_addrs() {
-                            Ok(it) => it.collect(),
-                            Err(err) => {
-                                return Ok::<_, String>(err_open(
-                                    uv_errno(&err),
-                                    "ENOTFOUND",
-                                    &err.to_string(),
-                                ));
+                        let connect_host = if host.is_empty() { "localhost" } else { host.as_str() };
+                        let p = port as u16;
+                        let addrs: Vec<SocketAddr> = if connect_host == "localhost" {
+                            vec![
+                                SocketAddr::new(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), p),
+                                SocketAddr::new(IpAddr::V6(std::net::Ipv6Addr::LOCALHOST), p),
+                            ]
+                        } else if let Ok(ip) = connect_host.parse::<IpAddr>() {
+                            vec![SocketAddr::new(ip, p)]
+                        } else {
+                            match (connect_host, p).to_socket_addrs() {
+                                Ok(it) => it.collect(),
+                                Err(err) => {
+                                    return Err(err_open(uv_errno(&err), "ENOTFOUND", &err.to_string()));
+                                }
+                            }
+                        };
+                        if addrs.is_empty() {
+                            return Err(err_open(f64::from(uv_error(EINVAL).0), "EINVAL", "no address resolved"));
+                        }
+                        let mut last_err = None;
+                        let mut connected = None;
+                        for addr in addrs {
+                            match TcpStream::connect(addr) {
+                                Ok(s) => {
+                                    connected = Some(s);
+                                    break;
+                                }
+                                Err(e) => last_err = Some(e),
                             }
                         }
-                    };
-                    if addrs.is_empty() {
-                        return Ok(err_open(
-                            f64::from(uv_error(EINVAL).0),
-                            "EINVAL",
-                            "no address resolved",
-                        ));
-                    }
-                    let mut last_err = None;
-                    let mut connected = None;
-                    for addr in addrs {
-                        match TcpStream::connect(addr) {
-                            Ok(s) => {
-                                connected = Some(s);
-                                break;
-                            }
-                            Err(e) => last_err = Some(e),
-                        }
-                    }
-                    let Some(stream) = connected else {
-                        let err = last_err.unwrap_or_else(|| io::Error::from_raw_os_error(EINVAL));
-                        return Ok(err_open(uv_errno(&err), "ECONNREFUSED", &err.to_string()));
-                    };
-                    Ok(do_client_handshake(RawStream::Tcp(stream), connect_host, cfg))
-                })
+                        let Some(stream) = connected else {
+                            let err = last_err.unwrap_or_else(|| io::Error::from_raw_os_error(EINVAL));
+                            return Err(err_open(uv_errno(&err), "ECONNREFUSED", &err.to_string()));
+                        };
+                        do_client_handshake(RawStream::Tcp(stream), connect_host, cfg)
+                    },
+                    register_tls,
+                )
             },
         )
         .and_then(|module| {
@@ -1745,16 +1598,19 @@ pub(crate) fn install(registry: &mut Registry) {
                         return;
                     };
                     arm_handshake_abort(id, &stream);
-                    resolver.spawn_blocking(move || {
-                        let cfg = TlsCfg::from_vec(cfg_vec);
-                        let opened = do_client_handshake(
-                            RawStream::from_detached(stream),
-                            "localhost",
-                            cfg,
-                        );
-                        disarm_handshake_abort(id);
-                        Ok::<_, String>(opened)
-                    });
+                    resolver.spawn_blocking_map(
+                        move || {
+                            do_client_handshake(
+                                RawStream::from_detached(stream),
+                                "localhost",
+                                TlsCfg::from_vec(cfg_vec),
+                            )
+                        },
+                        move |result| {
+                            HANDSHAKE_ABORT.with_borrow_mut(|m| m.remove(&id));
+                            register_tls(result)
+                        },
+                    );
                 },
             )
         })
@@ -1762,36 +1618,43 @@ pub(crate) fn install(registry: &mut Registry) {
             module.async_function(
                 "upgradeServer",
                 |net_socket_id: f64, cfg_vec: Vec<String>, resolver: Resolver<TlsOpenResult>| {
-                    resolver.spawn_blocking(move || {
-                        let Some(stream) = take_stream(net_socket_id as u32) else {
-                            return Ok::<_, String>(err_open(
-                                f64::from(uv_error(EINVAL).0),
-                                "ERR_SOCKET_CLOSED",
-                                "underlying socket is not connected",
-                            ));
-                        };
-                        let cfg = TlsCfg::from_vec(cfg_vec);
-                        Ok(do_server_handshake(RawStream::from_detached(stream), cfg))
-                    })
+                    let Some(stream) = take_stream(net_socket_id as u32) else {
+                        resolver.resolve(err_open(
+                            f64::from(uv_error(EINVAL).0),
+                            "ERR_SOCKET_CLOSED",
+                            "underlying socket is not connected",
+                        ));
+                        return;
+                    };
+                    resolver.spawn_blocking_map(
+                        move || do_server_handshake(RawStream::from_detached(stream), TlsCfg::from_vec(cfg_vec)),
+                        register_tls,
+                    )
                 },
             )
         })
         .and_then(|module| {
             module.async_function(
                 "acceptHello",
-                |net_socket_id: f64, resolver: Resolver<(f64, String, String, f64, String)>| {
-                    resolver.spawn_blocking(move || {
-                        let Some(stream) = take_stream(net_socket_id as u32) else {
-                            return Ok::<_, String>((
-                                f64::from(uv_error(EINVAL).0),
-                                "ERR_SOCKET_CLOSED".to_string(),
-                                "underlying socket is not connected".to_string(),
-                                0.0,
-                                String::new(),
-                            ));
-                        };
-                        Ok(do_accept_hello(RawStream::from_detached(stream)))
-                    })
+                |net_socket_id: f64, resolver: Resolver<TlsOpenResult>| {
+                    let Some(stream) = take_stream(net_socket_id as u32) else {
+                        resolver.resolve(err_open(
+                            f64::from(uv_error(EINVAL).0),
+                            "ERR_SOCKET_CLOSED",
+                            "underlying socket is not connected",
+                        ));
+                        return;
+                    };
+                    resolver.spawn_blocking_map(
+                        move || do_accept_hello(RawStream::from_detached(stream)),
+                        |result| match result {
+                            Ok((pending, name)) => {
+                                let id = TLS_ACCEPTORS.with_borrow_mut(|m| m.insert(pending));
+                                (0.0, String::new(), String::new(), f64::from(id), name)
+                            }
+                            Err(error) => error,
+                        },
+                    )
                 },
             )
         })
@@ -1799,10 +1662,11 @@ pub(crate) fn install(registry: &mut Registry) {
             module.async_function(
                 "finishServer",
                 |acceptor_id: f64, cfg_vec: Vec<String>, resolver: Resolver<TlsOpenResult>| {
-                    resolver.spawn_blocking(move || {
-                        let cfg = TlsCfg::from_vec(cfg_vec);
-                        Ok::<_, String>(do_finish_server(acceptor_id as u32, cfg))
-                    })
+                    let pending = TLS_ACCEPTORS.with_borrow_mut(|m| m.remove(acceptor_id as u32));
+                    resolver.spawn_blocking_map(
+                        move || do_finish_server(pending, TlsCfg::from_vec(cfg_vec)),
+                        register_tls,
+                    )
                 },
             )
         })
@@ -1813,10 +1677,7 @@ pub(crate) fn install(registry: &mut Registry) {
         })
         .and_then(|module| {
             module.function("abortAcceptor", |_: &mut Cx, acceptor_id: f64| {
-                let pending = tls_acceptors()
-                    .lock()
-                    .ok()
-                    .and_then(|mut m| m.remove(&(acceptor_id as u32)));
+                let pending = TLS_ACCEPTORS.with_borrow_mut(|m| m.remove(acceptor_id as u32));
                 if let Some(p) = pending {
                     let _ = p.stream.shutdown(Shutdown::Both);
                 }
@@ -1825,7 +1686,10 @@ pub(crate) fn install(registry: &mut Registry) {
         .and_then(|module| {
             module.function(
                 "parsePfx",
-                |cx: &mut Cx, data: TypedArray<u8>, passphrase: String| -> Result<(bool, String, String, String, String, String), Throw> {
+                |cx: &mut Cx,
+                 data: TypedArray<u8>,
+                 passphrase: String|
+                 -> Result<(bool, String, String, String, String, String), Throw> {
                     let bytes = cx.slice(data)?;
                     Ok(match crate::pkcs12::parse_pfx(bytes, &passphrase) {
                         Ok(p) => (true, String::new(), String::new(), p.cert_pem, p.key_pem, p.ca_pem),
@@ -1835,12 +1699,9 @@ pub(crate) fn install(registry: &mut Registry) {
             )
         })
         .and_then(|module| {
-            module.async_function(
-                "read",
-                |id: f64, resolver: Resolver<(f64, String, Typed<u8>)>| {
-                    drive_tls_read(id as u32, resolver.detached());
-                },
-            )
+            module.async_function("read", |id: f64, resolver: Resolver<(f64, String, Typed<u8>)>| {
+                drive_tls_read(id as u32, resolver.detached());
+            })
         })
         .and_then(|module| {
             module.async_function(
@@ -1853,22 +1714,19 @@ pub(crate) fn install(registry: &mut Registry) {
         .and_then(|module| {
             module.async_function("shutdown", |id: f64, resolver: Resolver<(f64, String)>| {
                 let sock_id = id as u32;
-                if let Ok(mut map) = tls_sockets().lock()
-                    && let Some(tc) = map.get_mut(&sock_id)
-                {
-                    tc.conn.send_close_notify();
-                    let _ = drain_tls_writes(tc);
-                    let _ = tc.stream.shutdown(Shutdown::Write);
-                }
+                TLS_SOCKETS.with_borrow_mut(|m| {
+                    if let Some(tc) = m.get(sock_id) {
+                        tc.conn.send_close_notify();
+                        let _ = drain_tls_writes(tc);
+                        let _ = tc.stream.shutdown(Shutdown::Write);
+                    }
+                });
                 resolver.resolve((0.0, String::new()));
             })
         })
         .and_then(|module| {
             module.function("close", |_: &mut Cx, id: f64| {
-                let removed = tls_sockets()
-                    .lock()
-                    .ok()
-                    .and_then(|mut m| m.remove(&(id as u32)));
+                let removed = TLS_SOCKETS.with_borrow_mut(|m| m.remove(id as u32));
                 if let Some(mut tc) = removed {
                     let fd = tc.stream.as_fd().as_raw_fd();
                     tc.conn.send_close_notify();

@@ -50,7 +50,9 @@ fn main() {
     }
     lookup.push_str(
         "}; defineValue('getBuiltinModule', function getBuiltinModule(id: string): unknown { \
-         const mod = builtinLoaders[typeof id === 'string' && id.startsWith('node:') ? id.slice(5) : id]?.(); \
+         const key = typeof id === 'string' && id.startsWith('node:') ? id.slice(5) : id; \
+         if (typeof key === 'string' && key.startsWith('internal/') && !getOptionValue('--expose-internals')) return undefined; \
+         const mod = builtinLoaders[key]?.(); \
          return mod?.['module.exports'] ?? mod; });",
     );
     for path in files {

@@ -859,6 +859,49 @@ pub(crate) fn install(registry: &mut Registry) {
             )
         })
         .and_then(|m| {
+            m.function("generatePrivateKey", |kind: String| -> Option<Typed<u8>> {
+                use ring::{rand::SystemRandom, signature::*};
+                let rng = SystemRandom::new();
+                let pkcs8 = match kind.as_str() {
+                    "ed25519" => Ed25519KeyPair::generate_pkcs8(&rng),
+                    "P-256" => EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &rng),
+                    "P-384" => EcdsaKeyPair::generate_pkcs8(&ECDSA_P384_SHA384_ASN1_SIGNING, &rng),
+                    _ => return None,
+                };
+                pkcs8.ok().map(|key| Typed(key.as_ref().to_vec()))
+            })
+        })
+        .and_then(|m| {
+            m.function("keySign", |cx: &mut Cx, algorithm: String, key: TypedArray<u8>, data: TypedArray<u8>| -> Result<Typed<u8>, Throw> {
+                use ring::{rand::SystemRandom, signature::*};
+                let rng = SystemRandom::new();
+                let key = cx.slice(key)?;
+                let data = cx.slice(data)?;
+                let sig = match algorithm.as_str() {
+                    "ed25519" => Ed25519KeyPair::from_pkcs8_maybe_unchecked(key).ok().map(|pair| pair.sign(data)),
+                    "sha256" | "sha384" => {
+                        let alg = if algorithm == "sha256" { &ECDSA_P256_SHA256_ASN1_SIGNING } else { &ECDSA_P384_SHA384_ASN1_SIGNING };
+                        EcdsaKeyPair::from_pkcs8(alg, key, &rng).ok().and_then(|pair| pair.sign(&rng, data).ok())
+                    }
+                    _ => None,
+                };
+                Ok(Typed(sig.map_or_else(Vec::new, |s| s.as_ref().to_vec())))
+            })
+        })
+        .and_then(|m| {
+            m.function("keyVerify", |cx: &mut Cx, algorithm: String, key: TypedArray<u8>, data: TypedArray<u8>, signature: TypedArray<u8>| -> Result<bool, Throw> {
+                use ring::signature::*;
+                let Some(info) = crate::crypto_x509::parse_spki(cx.slice(key)?) else { return Ok(false) };
+                let alg: &'static dyn VerificationAlgorithm = match (algorithm.as_str(), info.alg_oid.as_str(), info.param_oid.as_deref()) {
+                    ("ed25519", "1.3.101.112", None) => &ED25519,
+                    ("sha256", "1.2.840.10045.2.1", Some("1.2.840.10045.3.1.7")) => &ECDSA_P256_SHA256_ASN1,
+                    ("sha384", "1.2.840.10045.2.1", Some("1.3.132.0.34")) => &ECDSA_P384_SHA384_ASN1,
+                    _ => return Ok(false),
+                };
+                Ok(UnparsedPublicKey::new(alg, &info.bitstring_bytes).verify(cx.slice(data)?, cx.slice(signature)?).is_ok())
+            })
+        })
+        .and_then(|m| {
             m.function(
                 "keyParsePublic",
                 |cx: &mut Cx, data: TypedArray<u8>| -> Result<(bool, String, Typed<u8>, String), Throw> {

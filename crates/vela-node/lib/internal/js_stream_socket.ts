@@ -36,7 +36,7 @@ function writeErrCode(err: Error): number {
   return uvConstant('EPIPE');
 }
 
-function jsStreamFrom(handle: { reading?: boolean } | null): JSStream | null {
+function jsStreamFrom(handle: Socket['_handle']): JSStream | null {
   if (handle instanceof JSStream) return handle;
   return null;
 }

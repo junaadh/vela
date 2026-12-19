@@ -56,7 +56,7 @@ function updateExceptionCapture(): void {
     return;
   }
   setUncaughtExceptionCaptureCallback((er: unknown) => {
-    if (activeDomain !== null) {
+    if (activeDomain != null) {
       activeDomain._errorHandler(er);
     }
   });

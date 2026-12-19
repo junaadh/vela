@@ -248,7 +248,7 @@ export class MessagePort extends EventTarget {
           const t = optionsOrTransferList.transfer;
           if (ArrayIsArray(t)) {
             transferList = t;
-          } else if (t !== null && typeof t === 'object' && typeof (t as Record<symbol, unknown>)[Symbol.iterator] === 'function') {
+          } else if (t !== null && typeof t === 'object' && typeof t[Symbol.iterator] === 'function') {
             transferList = Array.from(t as Iterable<unknown>);
           } else {
             throw new ERR_INVALID_ARG_TYPE('options.transfer', 'Array', t);

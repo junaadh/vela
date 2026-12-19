@@ -1,9 +1,11 @@
 // Ported from Node.js v26.12.1, lib/internal/encoding.js
 // (MIT: see crates/vela-node/LICENSE).
 
+import { encodeUtf8, isUtf8, stringLengthUtf8, utf8Slice, write } from 'vela:node/buffer';
 import { FastBuffer } from 'node:internal/buffer';
 import { codes } from 'node:internal/errors';
 import {
+  encodingsMap,
   getConstructorOf,
   customInspectSymbol as inspect,
   kEmptyObject,
@@ -29,8 +31,9 @@ const {
   ObjectValues,
   SafeMap,
   StringFromCharCode,
-  StringFromCodePoint,
-  StringPrototypeCharCodeAt,
+  TypedArrayPrototypeGetLength,
+  TypedArrayPrototypeGetBuffer,
+  TypedArrayPrototypeGetByteOffset,
   StringPrototypeSlice,
   StringPrototypeToLowerCase,
   SymbolToStringTag,
@@ -120,196 +123,14 @@ function getEncodingFromLabel(label: string): string | undefined {
   return encodings.get(trimAsciiWhitespace(StringPrototypeToLowerCase(label)));
 }
 
-function encodeUtf8String(input: string): Uint8Array {
-  const len = input.length;
-  // Allocate worst-case 3 bytes per UTF-16 code unit, then slice.
-  const out = new Uint8Array(len * 3);
-  let pos = 0;
-  for (let i = 0; i < len; i++) {
-    let code = StringPrototypeCharCodeAt(input, i);
-    if (code < 0x80) {
-      out[pos++] = code;
-    } else if (code < 0x800) {
-      out[pos++] = 0xc0 | (code >> 6);
-      out[pos++] = 0x80 | (code & 0x3f);
-    } else if (code >= 0xd800 && code <= 0xdbff) {
-      if (i + 1 < len) {
-        const next = StringPrototypeCharCodeAt(input, i + 1);
-        if (next >= 0xdc00 && next <= 0xdfff) {
-          code = 0x10000 + ((code - 0xd800) << 10) + (next - 0xdc00);
-          i++;
-          out[pos++] = 0xf0 | (code >> 18);
-          out[pos++] = 0x80 | ((code >> 12) & 0x3f);
-          out[pos++] = 0x80 | ((code >> 6) & 0x3f);
-          out[pos++] = 0x80 | (code & 0x3f);
-          continue;
-        }
-      }
-      // Unpaired high surrogate -> U+FFFD
-      out[pos++] = 0xef;
-      out[pos++] = 0xbf;
-      out[pos++] = 0xbd;
-    } else if (code >= 0xdc00 && code <= 0xdfff) {
-      // Unpaired low surrogate -> U+FFFD
-      out[pos++] = 0xef;
-      out[pos++] = 0xbf;
-      out[pos++] = 0xbd;
-    } else {
-      out[pos++] = 0xe0 | (code >> 12);
-      out[pos++] = 0x80 | ((code >> 6) & 0x3f);
-      out[pos++] = 0x80 | (code & 0x3f);
-    }
-  }
-  return out.subarray(0, pos);
-}
-
-function encodeIntoUtf8(src: string, dest: Uint8Array): { read: number; written: number } {
-  const len = src.length;
-  const maxBytes = dest.length;
-  let read = 0;
-  let written = 0;
-
-  while (read < len) {
-    const code = StringPrototypeCharCodeAt(src, read);
-    if (code < 0x80) {
-      if (written + 1 > maxBytes) break;
-      dest[written++] = code;
-      read++;
-    } else if (code < 0x800) {
-      if (written + 2 > maxBytes) break;
-      dest[written++] = 0xc0 | (code >> 6);
-      dest[written++] = 0x80 | (code & 0x3f);
-      read++;
-    } else if (code >= 0xd800 && code <= 0xdbff) {
-      if (read + 1 < len) {
-        const next = StringPrototypeCharCodeAt(src, read + 1);
-        if (next >= 0xdc00 && next <= 0xdfff) {
-          if (written + 4 > maxBytes) break;
-          const cp = 0x10000 + ((code - 0xd800) << 10) + (next - 0xdc00);
-          dest[written++] = 0xf0 | (cp >> 18);
-          dest[written++] = 0x80 | ((cp >> 12) & 0x3f);
-          dest[written++] = 0x80 | ((cp >> 6) & 0x3f);
-          dest[written++] = 0x80 | (cp & 0x3f);
-          read += 2;
-          continue;
-        }
-      }
-      if (written + 3 > maxBytes) break;
-      dest[written++] = 0xef;
-      dest[written++] = 0xbf;
-      dest[written++] = 0xbd;
-      read++;
-    } else if (code >= 0xdc00 && code <= 0xdfff) {
-      if (written + 3 > maxBytes) break;
-      dest[written++] = 0xef;
-      dest[written++] = 0xbf;
-      dest[written++] = 0xbd;
-      read++;
-    } else {
-      if (written + 3 > maxBytes) break;
-      dest[written++] = 0xe0 | (code >> 12);
-      dest[written++] = 0x80 | ((code >> 6) & 0x3f);
-      dest[written++] = 0x80 | (code & 0x3f);
-      read++;
-    }
-  }
-
-  return { read, written };
-}
-
 function decodeUTF8(bytes: Uint8Array, ignoreBom: boolean, fatal: boolean): string {
   const len = bytes.length;
   let i = 0;
   if (!ignoreBom && len >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
     i = 3;
   }
-  let result = '';
-  while (i < len) {
-    const b0 = bytes[i];
-    if (b0 < 0x80) {
-      result += StringFromCharCode(b0);
-      i++;
-      continue;
-    }
-    if (b0 >= 0xc2 && b0 <= 0xdf) {
-      if (i + 1 < len) {
-        const b1 = bytes[i + 1];
-        if ((b1 & 0xc0) === 0x80) {
-          result += StringFromCharCode(((b0 & 0x1f) << 6) | (b1 & 0x3f));
-          i += 2;
-          continue;
-        }
-      }
-      if (fatal) throw new ERR_ENCODING_INVALID_ENCODED_DATA('utf-8', 0);
-      result += '\ufffd';
-      i++;
-      continue;
-    }
-    if (b0 >= 0xe0 && b0 <= 0xef) {
-      const lower = b0 === 0xe0 ? 0xa0 : 0x80;
-      const upper = b0 === 0xed ? 0x9f : 0xbf;
-      if (i + 1 < len) {
-        const b1 = bytes[i + 1];
-        if (b1 >= lower && b1 <= upper) {
-          if (i + 2 < len) {
-            const b2 = bytes[i + 2];
-            if ((b2 & 0xc0) === 0x80) {
-              result += StringFromCharCode(((b0 & 0x0f) << 12) | ((b1 & 0x3f) << 6) | (b2 & 0x3f));
-              i += 3;
-              continue;
-            }
-          }
-          if (fatal) throw new ERR_ENCODING_INVALID_ENCODED_DATA('utf-8', 0);
-          result += '\ufffd';
-          i += 2;
-          continue;
-        }
-      }
-      if (fatal) throw new ERR_ENCODING_INVALID_ENCODED_DATA('utf-8', 0);
-      result += '\ufffd';
-      i++;
-      continue;
-    }
-    if (b0 >= 0xf0 && b0 <= 0xf4) {
-      const lower = b0 === 0xf0 ? 0x90 : 0x80;
-      const upper = b0 === 0xf4 ? 0x8f : 0xbf;
-      if (i + 1 < len) {
-        const b1 = bytes[i + 1];
-        if (b1 >= lower && b1 <= upper) {
-          if (i + 2 < len) {
-            const b2 = bytes[i + 2];
-            if ((b2 & 0xc0) === 0x80) {
-              if (i + 3 < len) {
-                const b3 = bytes[i + 3];
-                if ((b3 & 0xc0) === 0x80) {
-                  const cp = ((b0 & 0x07) << 18) | ((b1 & 0x3f) << 12) | ((b2 & 0x3f) << 6) | (b3 & 0x3f);
-                  result += StringFromCodePoint(cp);
-                  i += 4;
-                  continue;
-                }
-              }
-              if (fatal) throw new ERR_ENCODING_INVALID_ENCODED_DATA('utf-8', 0);
-              result += '\ufffd';
-              i += 3;
-              continue;
-            }
-          }
-          if (fatal) throw new ERR_ENCODING_INVALID_ENCODED_DATA('utf-8', 0);
-          result += '\ufffd';
-          i += 2;
-          continue;
-        }
-      }
-      if (fatal) throw new ERR_ENCODING_INVALID_ENCODED_DATA('utf-8', 0);
-      result += '\ufffd';
-      i++;
-      continue;
-    }
-    if (fatal) throw new ERR_ENCODING_INVALID_ENCODED_DATA('utf-8', 0);
-    result += '\ufffd';
-    i++;
-  }
-  return result;
+  if (fatal && !isUtf8(bytes)) throw new ERR_ENCODING_INVALID_ENCODED_DATA('utf-8', 0);
+  return utf8Slice(bytes, i, len);
 }
 
 function decodeWindows1252(bytes: Uint8Array): string {
@@ -386,7 +207,7 @@ class TextEncoder {
   }
 
   encode(input = ''): Uint8Array {
-    return encodeUtf8String(`${input}`);
+    return encodeUtf8(`${input}`);
   }
 
   encodeInto(src: string, dest: Uint8Array): { read: number; written: number } {
@@ -394,7 +215,11 @@ class TextEncoder {
     if (!dest || !isUint8Array(dest)) {
       throw new ERR_INVALID_ARG_TYPE('dest', 'Uint8Array', dest);
     }
-    return encodeIntoUtf8(src, dest);
+    const written = write(dest, src, 0, TypedArrayPrototypeGetLength(dest), encodingsMap.utf8);
+    // Buffer.write always stops at a complete code point.
+    const bytes = new Uint8Array(TypedArrayPrototypeGetBuffer(dest), TypedArrayPrototypeGetByteOffset(dest), written);
+    const read = stringLengthUtf8(bytes);
+    return { read, written };
   }
 
   [inspect](depth: number, opts: Record<string, unknown>): unknown {

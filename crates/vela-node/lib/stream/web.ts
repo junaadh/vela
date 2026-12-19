@@ -613,6 +613,9 @@ export class ReadableStream<R = unknown> {
     return this._cancel(reason);
   }
 
+  getReader(): ReadableStreamDefaultReader<R>;
+  getReader(options: { mode: 'byob' }): ReadableStreamBYOBReader;
+  getReader(options?: { mode?: 'byob' }): ReadableStreamDefaultReader<R> | ReadableStreamBYOBReader;
   getReader(options?: { mode?: 'byob' }): ReadableStreamDefaultReader<R> | ReadableStreamBYOBReader {
     if (options !== undefined && options !== null && typeof options !== 'object') {
       throw new ERR_INVALID_ARG_TYPE('options', 'Object', options);
@@ -649,7 +652,7 @@ export class ReadableStream<R = unknown> {
       throw new TypeError('WritableStream is locked');
     }
     const { preventClose = false, preventAbort = false, preventCancel = false, signal } = options;
-    const reader = this.getReader() as ReadableStreamDefaultReader<R>;
+    const reader = this.getReader();
     const writer = destination.getWriter();
 
     const abortError = (): unknown => signal?.reason ?? new Error('Aborted');
@@ -696,7 +699,7 @@ export class ReadableStream<R = unknown> {
     if (this.locked) {
       throw new TypeError('ReadableStream is locked');
     }
-    const reader = this.getReader() as ReadableStreamDefaultReader<R>;
+    const reader = this.getReader();
     let reading = false;
     let canceled1 = false;
     let canceled2 = false;
@@ -760,7 +763,7 @@ export class ReadableStream<R = unknown> {
   }
 
   async *values(options: { preventCancel?: boolean } = {}): AsyncGenerator<R, void, unknown> {
-    const reader = this.getReader() as ReadableStreamDefaultReader<R>;
+    const reader = this.getReader();
     try {
       while (true) {
         const { value, done } = await reader.read();

@@ -221,3 +221,80 @@ export default {
   getKeyObjectHandle,
   getKeyObjectType,
 };
+
+// One-shot operations for the PKCS#8 and SPKI keys handled by the host.
+import { generatePrivateKey, keySign, keyVerify } from 'vela:node/crypto';
+import { customPromisifyArgs } from 'node:internal/util';
+import { validateFunction, validateObject, validateString } from 'node:internal/validators';
+
+interface PairOptions { namedCurve?: string; publicKeyEncoding?: unknown; privateKeyEncoding?: unknown }
+type PairCallback = (error: unknown, publicKey?: PublicKeyObject, privateKey?: PrivateKeyObject) => void;
+
+export function generateKeyPairSync(type: string, options: PairOptions = {}) {
+  validateString(type, 'type');
+  validateObject(options, 'options');
+  if (options.publicKeyEncoding !== undefined || options.privateKeyEncoding !== undefined) {
+    throw new ERR_INVALID_ARG_VALUE('options', options);
+  }
+  let kind = type;
+  if (type === 'ec') {
+    validateString(options.namedCurve, 'options.namedCurve');
+    const curve = options.namedCurve;
+    if (curve === 'P-256' || curve === 'prime256v1') kind = 'P-256';
+    else if (curve === 'P-384' || curve === 'secp384r1') kind = 'P-384';
+    else throw new ERR_INVALID_ARG_VALUE('options.namedCurve', curve);
+  } else if (type !== 'ed25519') {
+    throw new ERR_INVALID_ARG_VALUE('type', type);
+  }
+  const bytes = generatePrivateKey(kind);
+  if (!bytes) throw new Error('Key generation failed');
+  const privateKey = createPrivateKey(bytes);
+  return { publicKey: createPublicKey(privateKey), privateKey };
+}
+
+export function generateKeyPair(type: string, options: PairOptions | PairCallback, callback?: PairCallback): void {
+  const cb = typeof options === 'function' ? options : callback;
+  validateFunction(cb, 'callback');
+  const settings = typeof options === 'function' ? {} : options;
+  process.nextTick(() => {
+    let pair;
+    try { pair = generateKeyPairSync(type, settings); } catch (error) { cb(error); return; }
+    cb(null, pair.publicKey, pair.privateKey);
+  });
+}
+primordials.ObjectDefineProperty(generateKeyPair, customPromisifyArgs, { value: ['publicKey', 'privateKey'] });
+
+function signatureAlgorithm(algorithm: string | null, key: KeyObject): string {
+  if (algorithm == null && key.asymmetricKeyType === 'ed25519') return 'ed25519';
+  if (typeof algorithm === 'string' && key.asymmetricKeyType === 'ec') {
+    const digest = primordials.StringPrototypeToLowerCase(algorithm);
+    if (digest === 'sha256' || digest === 'sha384') return digest;
+  }
+  throw new ERR_INVALID_ARG_VALUE('algorithm', algorithm);
+}
+
+function oneShot<T>(operation: () => T, callback?: (err: unknown, value?: T) => void): T | undefined {
+  if (callback === undefined) return operation();
+  validateFunction(callback, 'callback');
+  process.nextTick(() => {
+    let result;
+    try { result = operation(); } catch (err) { callback(err); return; }
+    callback(null, result);
+  });
+}
+
+export function sign(algorithm: string | null, data: Uint8Array, key: unknown, callback?: (err: unknown, sig?: Buffer) => void) {
+  const privateKey = createPrivateKey(key);
+  const digest = signatureAlgorithm(algorithm, privateKey);
+  return oneShot(() => {
+    const signature = keySign(digest, privateKey._keyData, data);
+    if (!signature.length) throw new Error('Signing failed');
+    return numsToBuf(signature);
+  }, callback);
+}
+
+export function verify(algorithm: string | null, data: Uint8Array, key: unknown, signature: Uint8Array, callback?: (err: unknown, ok?: boolean) => void) {
+  const publicKey = createPublicKey(key);
+  const digest = signatureAlgorithm(algorithm, publicKey);
+  return oneShot(() => keyVerify(digest, publicKey._keyData, data, signature), callback);
+}

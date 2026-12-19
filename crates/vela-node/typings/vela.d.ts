@@ -20,10 +20,15 @@ declare module 'vela:node/process' {
   export function writeBytes(fd: number, bytes: Uint8Array): void;
   /** Whether file descriptor `fd` is a terminal. */
   export function isatty(fd: number): boolean;
+  export function setRawMode(fd: number, raw: boolean): void;
   /** `process.argv` as the embedder set it: `[execPath, entry, ...args]`. */
   export function argv(): string[];
   /** `process.execArgv`: Vela's own options, those before the entry file. */
   export function execArgv(): string[];
+  export function envFiles(): string[];
+  export function nodeOptions(): string[];
+  export function sleep(ms: number): void;
+  export function requestGC(): void;
   /** What the event loop did: iterations, events, and events that waited for it. */
   export function loopMetrics(): [number, number, number];
   /** The source `-e` or `-p` gave. */
@@ -170,7 +175,24 @@ interface VelaInternalBindings {
 declare function internalBinding<T extends keyof VelaInternalBindings>(binding: T): VelaInternalBindings[T];
 declare function internalBinding(binding: string): object;
 // Node's `global`: the global object, as bootstrap/node.js sets it.
+declare const __vela_node_version: number;
+declare const evalIntrinsic: { value: unknown };
 declare var global: typeof globalThis;
+
+// Globals installed by internal/bootstrap/node. Use the port's own types
+// so checking the built-ins does not depend on DOM or external Node typings.
+type Buffer = import('node:buffer').Buffer;
+declare var Buffer: typeof import('node:buffer').Buffer;
+type BufferSource = ArrayBuffer | ArrayBufferView;
+type URL = import('node:internal/url').URL;
+declare var URL: typeof import('node:internal/url').URL;
+type URLSearchParams = import('node:internal/url').URLSearchParams;
+declare var URLSearchParams: typeof import('node:internal/url').URLSearchParams;
+declare var TextEncoder: typeof import('node:internal/encoding').TextEncoder;
+declare var TextDecoder: typeof import('node:internal/encoding').TextDecoder;
+declare var DOMException: typeof import('node:internal/per_context/domexception').DOMException;
+declare var performance: typeof import('node:perf_hooks').performance;
+declare var console: typeof import('node:internal/console/global').default;
 
 // Node's internal `require`: a built-in module, run the first time it is asked for (its
 // namespace object). Only for the built-in sources, and only with a literal name. A
@@ -181,6 +203,7 @@ interface VelaBuiltins {
   'node:os': typeof import('node:os');
   'node:internal/per_context/domexception': typeof import('node:internal/per_context/domexception');
   'node:module': typeof import('node:module');
+  'node:internal/errors': typeof import('node:internal/errors');
   'node:internal/validators': typeof import('node:internal/validators');
   'node:util': typeof import('node:util');
   'node:internal/util/colors': typeof import('node:internal/util/colors');
@@ -192,6 +215,8 @@ interface VelaBuiltins {
   'node:querystring': typeof import('node:querystring');
   'node:internal/querystring': typeof import('node:internal/querystring');
   'node:url': typeof import('node:url');
+  'node:timers/promises': typeof import('node:timers/promises');
+  'node:crypto': typeof import('node:crypto');
   'node:internal/url': typeof import('node:internal/url');
   'node:fs': typeof import('node:fs');
   'node:internal/fs/utils': typeof import('node:internal/fs/utils');
@@ -288,6 +313,7 @@ interface VelaHrtime {
 
 /** Node's `process`: the prelude makes the object, Node's bootstrap fills it in. */
 interface VelaProcess extends VelaEmitter {
+  send?: (message: unknown) => boolean;
   readonly platform: string;
   readonly arch: string;
   env: Record<string, string | undefined>;
@@ -300,6 +326,8 @@ interface VelaProcess extends VelaEmitter {
   connected?: boolean;
   dlopen(module: { exports: unknown }, filename: string): void;
   getBuiltinModule(id: string): unknown;
+  readonly sourceMapsEnabled: boolean;
+  setSourceMapsEnabled(enabled: boolean): void;
   readonly execArgv: string[];
   readonly _eval?: string;
   readonly execPath: string;
@@ -308,6 +336,7 @@ interface VelaProcess extends VelaEmitter {
   readonly version: string;
   readonly versions: Record<string, string>;
   readonly release: { name: string; lts?: string; sourceUrl?: string; headersUrl?: string };
+  readonly stdin: import('node:tty').ReadStream | import('node:internal/process/stdin').DescriptorReadStream;
   readonly stdout: VelaWriteStream;
   readonly stderr: VelaWriteStream;
   emitWarning(warning: string | Error, type?: string | { type?: string; code?: string; detail?: string; ctor?: Function }, code?: string | Function, ctor?: Function): void;
@@ -427,7 +456,6 @@ declare module 'vela:node/fs' {
   export function readFileFd(fd: number, ctx: VelaUVContext): Uint8Array | undefined;
   export function readFileFdAsync(fd: number): Promise<Outcome<Uint8Array>>;
   export function readFileUtf8(path: string, flags: number, ctx: VelaUVContext): string | undefined;
-  export function readFileUtf8Async(path: string, flags: number): Promise<Outcome<string>>;
   export function readFileUtf8Fd(fd: number, ctx: VelaUVContext): string | undefined;
   export function readFileUtf8FdAsync(fd: number): Promise<Outcome<string>>;
   export function writeFileUtf8(path: string, data: string, flags: number, mode: number, ctx: VelaUVContext): void;
@@ -450,6 +478,8 @@ declare module 'vela:node/buffer' {
   // (`encodingsMap`). Indices are the caller's to check; out of range ones are clamped.
   /** V8's `Utf8Length`: the UTF-8 bytes of `string`, a lone surrogate as U+FFFD. */
   export function byteLengthUtf8(string: string): number;
+  /** The UTF-8 bytes of `string`, a lone surrogate as U+FFFD. */
+  export function encodeUtf8(string: string): Uint8Array;
   /** `memcmp` over the shorter length, then the lengths: -1, 0 or 1. */
   export function compare(a: Uint8Array, b: Uint8Array): number;
   /** `compare` of `source[sourceStart, sourceEnd)` with `target[targetStart, targetEnd)`. */
@@ -672,8 +702,8 @@ declare module 'vela:node/child_process' {
     stdioModes: string[],
   ): [number, number, number];
 
-  export function writeStdin(id: number, data: Uint8Array): Promise<number>;
-  export function endStdin(id: number): void;
+  export function writeInput(id: number, ipc: boolean, data: Uint8Array): Promise<number>;
+  export function endInput(id: number, ipc: boolean): void;
   export function readStdout(id: number): Promise<[number, Uint8Array]>;
   export function readStderr(id: number): Promise<[number, Uint8Array]>;
   export function waitChild(id: number): Promise<[number, number]>;
@@ -736,6 +766,7 @@ declare module 'vela:node/zlib' {
 }
 
 declare module 'vela:addons' {
+  export function version(): string;
   export function load(path: string, global: typeof globalThis, node: number): unknown;
 }
 
@@ -788,6 +819,9 @@ declare module 'vela:node/http2' {
 }
 
 declare module 'vela:node/crypto' {
+  export function generatePrivateKey(kind: string): Uint8Array | undefined;
+  export function keySign(algorithm: string, key: Uint8Array, data: Uint8Array): Uint8Array;
+  export function keyVerify(algorithm: string, key: Uint8Array, data: Uint8Array, signature: Uint8Array): boolean;
   export function getHashes(): string[];
   export function getCiphers(): string[];
   export function getCipherInfo(name: string): [boolean, string, string, number, number, number];
@@ -860,6 +894,14 @@ declare module 'vela:eval' {
   export function evalCode(code: string, filename?: string): unknown;
   /** The function Node runs a CommonJS module in, or undefined when `code` is an ES module. */
   export function compileWrapper(code: string, filename: string): import('node:internal/modules/cjs/loader').Wrapper | undefined;
+}
+
+declare module 'vela:node/signal' {
+  /** Listens for a signal: `[errno, id]` (libuv's error numbers). */
+  export function start(signum: number): [number, number];
+  /** Waits for the signal: how often it came since the last call, 0 once stopped. */
+  export function next(id: number): Promise<number>;
+  export function stop(id: number): void;
 }
 
 declare module 'vela:node/fs_watch' {

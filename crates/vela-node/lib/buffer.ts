@@ -25,8 +25,7 @@
 // in `vela:node/buffer` behind node_buffer.cc's checks). `Buffer` is defined before the
 // lines that use it (Node's is a hoisted function declaration). Vela has no ICU, so
 // `transcode` throws ERR_METHOD_NOT_IMPLEMENTED (as Node does without Intl it is
-// undefined there); nor node:internal/blob or node:internal/file yet, so `Blob`, `File`
-// and `resolveObjectURL` throw ERR_METHOD_NOT_IMPLEMENTED when used.
+// undefined there).
 
 import assert from 'node:internal/assert';
 import { Blob, File } from 'node:internal/blob';
@@ -1584,8 +1583,8 @@ function stringLength(input: unknown, encoding: unknown = 'utf8'): number {
   }
 }
 
-function resolveObjectURL(_url: unknown): never {
-  throw new ERR_METHOD_NOT_IMPLEMENTED('resolveObjectURL()');
+function resolveObjectURL(url: unknown): Blob | undefined {
+  return require('node:internal/url').resolveObjectURL(url);
 }
 
 const bufferModule = {
@@ -1601,6 +1600,17 @@ const bufferModule = {
   btoa,
   atob,
 };
+
+// Node 22 lib/buffer.js. SlowBuffer was removed in Node 25.
+function SlowBuffer(size: number): Buffer {
+  validateNumber(size, 'size', 0, kMaxLength);
+  return createUnsafeBuffer(size);
+}
+if (__vela_node_version < 250000) {
+  ObjectDefineProperty(bufferModule, 'SlowBuffer', {
+    __proto__: null, value: SlowBuffer, writable: true, enumerable: true, configurable: true,
+  });
+}
 
 ObjectDefineProperties(bufferModule, {
   constants: {

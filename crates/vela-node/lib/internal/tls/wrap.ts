@@ -928,7 +928,7 @@ class TLSSocket extends NetSocketClass {
     if (this.#tlsClosed || this.#tlsEof || this.#tlsId === 0) return;
     if (this.#tlsReading) return;
     this.#tlsReading = true;
-    if (this._handle) this._handle.reading = true;
+    if (this._handle && 'reading' in this._handle) this._handle.reading = true;
     const id = this.#tlsId;
     const step = (): void => {
       if (this.#tlsClosed || this.#tlsEof || this.#tlsId !== id) {

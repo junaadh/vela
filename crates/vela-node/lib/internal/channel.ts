@@ -1,5 +1,5 @@
 // Vela's own, not a port: the channel between a program and the `fork`, `cluster` or
-// `Worker` child it started. The child is a process; messages are frames in its stdin and
+// `Worker` child it started. The child is a process; messages are frames on a separate input pipe and its
 // stdout, and what it was told at the start is in variables `process.env` does not show.
 
 import { environment } from 'vela:node/process';
@@ -10,7 +10,7 @@ const INTERNAL = '__VELA_';
 
 /** What the parent told this program, by variable name. A program the child starts in turn
  * does not inherit it. */
-export const told: Record<string, string | undefined> = { __proto__: null };
+export const told: Record<string, string | undefined> = primordials.ObjectCreate(null);
 
 /** The program's own environment, as `[name, value, name, value, ...]`. */
 export const ownEnvironment: string[] = [];
@@ -96,7 +96,7 @@ export class FrameSplitter {
 
 type Read = (fd: number, buf: Buffer, off: number, len: number, pos: null, done: (err: Error | null, n: number) => void) => void;
 
-/** Reads the parent's frames from stdin while `open`. `onEnd` hears that the parent closed
+/** Reads the parent's frames while `open`. `onEnd` hears that the parent closed
  * its end. */
 export function readFrames(prefix: string, open: () => boolean, onFrame: (body: string) => void, onEnd: () => void): void {
   const { read } = require('node:fs') as { read: Read };
@@ -104,7 +104,7 @@ export function readFrames(prefix: string, open: () => boolean, onFrame: (body: 
   const frames = new FrameSplitter(prefix, onFrame, () => {});
   const pump = (): void => {
     if (!open()) return;
-    read(0, buf, 0, buf.length, null, (err, count) => {
+    read(Number(told.__VELA_CHANNEL_FD), buf, 0, buf.length, null, (err, count) => {
       if (err || !count) {
         onEnd();
         return;

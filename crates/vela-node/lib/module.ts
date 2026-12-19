@@ -55,16 +55,12 @@ function createRequire(filename: unknown): Require {
   return createRequireAt(filename);
 }
 
-// Node's `module.findSourceMap`. With source maps off it is `undefined` for every file.
-// The function has to exist: Next calls it while printing a stack, and a missing function
-// throws, which Next logs as "Invalid source map" in place of the real frames.
-function findSourceMap(_sourceURL: unknown): undefined {
-  return undefined;
-}
+import { SourceMap } from 'node:internal/source_map/source_map';
+import { findSourceMap, getSourceMapsSupport, setSourceMapsSupport } from 'node:internal/source_map/source_map_cache';
 
-const NodeModule = ObjectAssign(Module, { builtinModules, isBuiltin, createRequire, findSourceMap, Module });
+const NodeModule = ObjectAssign(Module, { builtinModules, isBuiltin, createRequire, SourceMap, getSourceMapsSupport, setSourceMapsSupport, findSourceMap, Module });
 
 // Vela: Node's ES module facade for a built-in, written out: `module.exports` as the
 // default and `"module.exports"` export, and each of its properties by name.
 export default NodeModule;
-export { NodeModule as 'module.exports', NodeModule as Module, builtinModules, isBuiltin, createRequire, findSourceMap };
+export { NodeModule as 'module.exports', NodeModule as Module, builtinModules, isBuiltin, createRequire, SourceMap, getSourceMapsSupport, setSourceMapsSupport, findSourceMap };

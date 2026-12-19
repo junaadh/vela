@@ -9,6 +9,7 @@ import { told } from 'node:internal/channel';
 import { AbortError, codes, uvErrmapGet } from 'node:internal/errors';
 import { addAbortListener } from 'node:internal/events/abort_listener';
 import { BlockList } from 'node:internal/blocklist';
+import type { WriteCallback, WritevChunks } from 'node:internal/streams/writable';
 import { KeepAlive } from 'node:internal/vela/keepalive';
 import {
   Pipe,
@@ -129,6 +130,10 @@ export interface AddressInfo {
   address: string;
   family: string;
   port: number;
+}
+
+function socketBuffer(chunk: unknown, encoding: string): Buffer {
+  return Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), encoding);
 }
 
 export interface SocketOptions {
@@ -479,11 +484,15 @@ class Socket extends Duplex {
     pump();
   }
 
-  _write(chunk: unknown, encoding: string, callback: (err?: Error | null) => void): void {
-    const buf = Buffer.isBuffer(chunk)
-      ? chunk
-      : Buffer.from(String(chunk), encoding);
-    const data = buf;
+  _writev = (chunks: WritevChunks, callback: WriteCallback): void => {
+    // Flush queued writes together so a peer can respond and close without
+    // waiting for a host round trip per chunk.
+    const buffers = chunks.map(({ chunk, encoding }) => socketBuffer(chunk, encoding));
+    this._write(Buffer.concat(buffers), 'buffer', callback);
+  };
+
+  _write(chunk: unknown, encoding: string, callback: WriteCallback): void {
+    const data = socketBuffer(chunk, encoding);
     if (this.connecting) {
       this.#pendingWrites.push({ data, callback });
       return;
@@ -978,8 +987,8 @@ class Server extends EventEmitter {
       process.nextTick(() => {
         if (this.listening) {
           this.emit('listening');
-          if (told.__VELA_CLUSTER_WORKER_ID && typeof (process as Record<string, unknown>).send === 'function') {
-            (process as unknown as { send: (msg: unknown) => void }).send({
+          if (told.__VELA_CLUSTER_WORKER_ID && typeof process.send === 'function') {
+            process.send({
               __vela_cluster_internal: 'listening',
               address: { address, family, port: boundPort, addressType: family === 'IPv6' ? 6 : 4 },
             });

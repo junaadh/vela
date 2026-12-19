@@ -43,7 +43,7 @@ interface Tagged {
   [field: string]: unknown;
 }
 
-const errorClasses: Record<string, ErrorConstructor | undefined> = {
+const errorClasses: Record<string, ErrorConstructor | null | undefined> = {
   __proto__: null,
   EvalError,
   RangeError,

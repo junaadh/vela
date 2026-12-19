@@ -9,6 +9,7 @@
 
 mod buffer;
 mod child_process;
+pub use child_process::send_signal;
 mod crypto;
 mod crypto_cipher;
 mod crypto_x509;
@@ -20,6 +21,7 @@ mod handles;
 mod http2;
 mod net;
 mod pkcs12;
+mod signal;
 mod tls;
 mod url;
 mod wasm;
@@ -129,7 +131,21 @@ fn uv_code(linux: i32, macos: i32) -> i32 {
 /// `process.argv` as the embedder gave it ([set_argv]).
 static ARGV: OnceLock<Vec<String>> = OnceLock::new();
 
-/// `process.execArgv`, and the source `-e` or `-p` gave ([set_exec_argv]).
+static ENV_FILES: OnceLock<Vec<String>> = OnceLock::new();
+
+/// Contents in CLI order, parsed by the same binding as util.parseEnv.
+pub fn set_env_files(files: Vec<String>) {
+    let _ = ENV_FILES.set(files);
+}
+
+static NODE_FLAGS: OnceLock<Vec<String>> = OnceLock::new();
+
+/// Install the parsed CLI options before the first Node bootstrap.
+pub fn set_node_flags(flags: Vec<String>) {
+    let _ = NODE_FLAGS.set(flags);
+}
+
+/// Original arguments before the script and optional eval source.
 static EXEC_ARGV: OnceLock<(Vec<String>, Option<String>)> = OnceLock::new();
 
 /// When this process's `process.hrtime` and `process.uptime` count from.
@@ -258,6 +274,9 @@ pub fn install(registry: &mut Registry) {
                 let mut values = Vec::new();
                 for (name, value) in std::env::vars_os() {
                     let (Some(name), Some(value)) = (name.to_str(), value.to_str()) else { continue };
+                    if name == "__VELA_CHANNEL_FD" && let Ok(fd) = value.parse::<i32>() {
+                        let _ = vela_sys::fs::close_on_exec(fd);
+                    }
                     values.push(cx.string(name)?.value());
                     values.push(cx.string(value)?.value());
                 }
@@ -343,6 +362,27 @@ pub fn install(registry: &mut Registry) {
             module.function("writeBytes", |_: &mut Cx, fd: f64, bytes: vela_host::Typed<u8>| write_fd(fd, &bytes))
         })
         .and_then(|module| {
+            module.function("setRawMode", |_: &mut Cx, fd: f64, raw: bool| -> Result<(), Throw> {
+                thread_local! {
+                    static MODES: std::cell::RefCell<[Option<vela_sys::tty::RawMode>; 3]> =
+                        const { std::cell::RefCell::new([None, None, None]) };
+                }
+                MODES.with_borrow_mut(|modes| {
+                    let Some(mode) = modes.get_mut(fd as usize) else {
+                        return Err(Throw::error("invalid terminal descriptor"));
+                    };
+                    if raw && mode.is_none() {
+                        *mode = Some(vela_sys::tty::RawMode::enter(fd as i32)
+                            .map_err(|err| Throw::error(err.to_string()))?);
+                    } else if !raw && let Some(active) = mode {
+                        active.restore().map_err(|err| Throw::error(err.to_string()))?;
+                        *mode = None;
+                    }
+                    Ok(())
+                })
+            })
+        })
+        .and_then(|module| {
             module.function("isatty", |_: &mut Cx, fd: f64| -> bool {
                 use std::io::IsTerminal;
                 match fd as i32 {
@@ -366,6 +406,20 @@ pub fn install(registry: &mut Registry) {
                 strings(cx, EXEC_ARGV.get().map_or(&[], |(args, _)| args))
             })
         })
+        .and_then(|module| {
+            module.function("envFiles", |cx: &mut Cx| -> Result<JsValue, Throw> {
+                strings(cx, ENV_FILES.get().map_or(&[], Vec::as_slice))
+            })
+        })
+        .and_then(|module| {
+            module.function("nodeOptions", |cx: &mut Cx| -> Result<JsValue, Throw> {
+                strings(cx, NODE_FLAGS.get().map_or(&[], Vec::as_slice))
+            })
+        })
+        .and_then(|module| module.function("sleep", |_: &mut Cx, ms: u32| {
+            std::thread::sleep(std::time::Duration::from_millis(u64::from(ms)));
+        }))
+        .and_then(|module| module.function("requestGC", |cx: &mut Cx| cx.request_collection()))
         .and_then(|module| {
             module.function("evalSource", |_: &mut Cx| -> Option<String> {
                 EXEC_ARGV.get().and_then(|(_, eval)| eval.clone())
@@ -492,6 +546,7 @@ pub fn install(registry: &mut Registry) {
     fs_watch::install(registry);
     http2::install(registry);
     net::install(registry);
+    signal::install(registry);
     tls::install(registry);
     url::install(registry);
     wasm::install(registry);

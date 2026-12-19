@@ -7,8 +7,9 @@ import { setInterval, clearInterval } from 'node:timers';
 import { AbortError, UVException, codes } from 'node:internal/errors';
 import { addAbortListener } from 'node:internal/events/abort_listener';
 import {
-  Stats,
-  BigIntStats,
+  type StatsInstance as Stats,
+  type BigIntStatsInstance as BigIntStats,
+  getStatsFromBinding,
   getValidatedPath,
   type PathLike,
 } from 'node:internal/fs/utils';
@@ -30,20 +31,16 @@ const {
   Map,
   Promise,
   Symbol,
-  SymbolDispose,
 } = primordials;
 
-export const kFSWatchStart = Symbol('kFSWatchStart');
+export const kFSWatchStart: unique symbol = Symbol('kFSWatchStart') as typeof kFSWatchStart;
 export const kFSStatWatcherStart = Symbol('kFSStatWatcherStart');
 export const kFSStatWatcherAddOrCleanRef = Symbol('kFSStatWatcherAddOrCleanRef');
 
 function makeZeroStats(bigint: boolean): Stats | BigIntStats {
-  if (bigint) {
-    return new BigIntStats(
-      0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n,
-    );
-  }
-  return new Stats(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+  // The binding supplies ten metadata fields and four (seconds, nanoseconds)
+  // pairs. Use the normal decoder, including for an absent file.
+  return getStatsFromBinding(bigint ? new BigInt64Array(18) : new Float64Array(18));
 }
 
 function safeStat(filename: string, bigint: boolean): Stats | BigIntStats {
@@ -221,7 +218,7 @@ export class FSWatcher extends EventEmitter {
   close(): void {
     if (this.#closed) return;
     this.#closed = true;
-    this.#abortListener?.[SymbolDispose]();
+    this.#abortListener?.[primordials.SymbolDispose]();
     this.#abortListener = undefined;
     if (this.#id !== 0) {
       hostStop(this.#id);
@@ -332,7 +329,7 @@ export async function* watch(
       });
     }
   } finally {
-    abortCleanup?.[SymbolDispose]();
+    abortCleanup?.[primordials.SymbolDispose]();
     watcher.close();
   }
 }

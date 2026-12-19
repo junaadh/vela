@@ -1,64 +1,26 @@
 //! Host functions backing `node:dgram` (`vela:node/dgram`).
 //!
-//! Pure safe Rust over `std::net::UdpSocket`. Every blocking `recv_from` / `send_to` runs on
-//! the event loop's worker pool via `Resolver::spawn_blocking`, and `close` wakes any blocked
-//! `recv_from` by sending a zero-byte loopback datagram to the bound local address.
+//! The loop receives nonblocking datagrams. The pool resolves send targets.
 
-use std::collections::HashMap;
+use crate::handles::Handles;
+use std::cell::RefCell;
 use std::io::{self, ErrorKind};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::os::fd::AsRawFd;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Mutex, OnceLock};
 use vela_host::{DetachedResolver, Registry, Resolver, Typed};
 use vela_sys::reactor::{self, Interest};
 use vela_vm::Cx;
 
-use crate::{EINVAL, uv_error};
-
-fn uv_errno(err: &io::Error) -> f64 {
-    f64::from(uv_error(err.raw_os_error().unwrap_or(EINVAL)).0)
-}
+use crate::EINVAL;
+use crate::net::{family_name, uv_errno};
 
 struct UdpHandle {
     socket: UdpSocket,
     is_v6: bool,
-    wait_fds: Vec<i32>,
 }
 
-static NEXT_ID: AtomicU32 = AtomicU32::new(1);
-
-fn sockets() -> &'static Mutex<HashMap<u32, UdpHandle>> {
-    static SOCKETS: OnceLock<Mutex<HashMap<u32, UdpHandle>>> = OnceLock::new();
-    SOCKETS.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-fn is_open(id: u32) -> bool {
-    sockets().lock().is_ok_and(|m| m.contains_key(&id))
-}
-
-fn track_wait_fd(key: u32, fd: i32) -> bool {
-    let Ok(mut map) = sockets().lock() else { return false };
-    let Some(entry) = map.get_mut(&key) else { return false };
-    if !entry.wait_fds.contains(&fd) {
-        entry.wait_fds.push(fd);
-    }
-    true
-}
-
-fn untrack_wait_fd(key: u32, fd: i32) {
-    if let Ok(mut map) = sockets().lock()
-        && let Some(entry) = map.get_mut(&key)
-    {
-        entry.wait_fds.retain(|&f| f != fd);
-    }
-}
-
-fn family_name(addr: &SocketAddr) -> String {
-    match addr {
-        SocketAddr::V4(_) => "IPv4".into(),
-        SocketAddr::V6(_) => "IPv6".into(),
-    }
+thread_local! {
+    static SOCKETS: RefCell<Handles<UdpHandle>> = const { RefCell::new(Handles::new()) };
 }
 
 fn resolve_target(host: &str, port: u16, is_v6: bool) -> io::Result<SocketAddr> {
@@ -84,56 +46,37 @@ fn empty_recv(errno: f64) -> RecvResult {
     (errno, Typed(Vec::new()), String::new(), String::new(), 0.0)
 }
 
-fn drive_recv(key: u32, sock: UdpSocket, resolver: DetachedResolver<RecvResult>) {
-    let fd = sock.as_raw_fd();
-    untrack_wait_fd(key, fd);
-    let mut buf = [0u8; 65536];
-    loop {
-        if !is_open(key) {
+fn drive_recv(key: u32, resolver: DetachedResolver<RecvResult>) {
+    SOCKETS.with_borrow_mut(|m| {
+        let Some(handle) = m.get(key) else {
             resolver.resolve(empty_recv(0.0));
             return;
+        };
+        let mut buf = [0u8; 65536];
+        loop {
+            match handle.socket.recv_from(&mut buf) {
+                Ok((n, peer)) => {
+                    resolver.resolve((
+                        0.0,
+                        Typed(buf[..n].to_vec()),
+                        peer.ip().to_string(),
+                        family_name(&peer),
+                        f64::from(peer.port()),
+                    ));
+                }
+                Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+                Err(err) if err.kind() == ErrorKind::WouldBlock => {
+                    let _ = reactor::wait(
+                        handle.socket.as_raw_fd(),
+                        Interest::Read,
+                        resolver.on_ready(move |resolver| drive_recv(key, resolver)),
+                    );
+                }
+                Err(err) => resolver.resolve(empty_recv(uv_errno(&err))),
+            }
+            return;
         }
-        match sock.recv_from(&mut buf) {
-            Ok((n, peer)) => {
-                if !is_open(key) {
-                    resolver.resolve(empty_recv(0.0));
-                    return;
-                }
-                resolver.resolve((
-                    0.0,
-                    Typed(buf[..n].to_vec()),
-                    peer.ip().to_string(),
-                    family_name(&peer),
-                    f64::from(peer.port()),
-                ));
-                return;
-            }
-            Err(err) if err.kind() == ErrorKind::Interrupted => continue,
-            Err(err) if err.kind() == ErrorKind::WouldBlock => {
-                if !track_wait_fd(key, fd) {
-                    resolver.resolve(empty_recv(0.0));
-                    return;
-                }
-                let wait_res = reactor::wait(
-                    fd,
-                    Interest::Read,
-                    Box::new(move || drive_recv(key, sock, resolver)),
-                );
-                if wait_res.is_err() {
-                    untrack_wait_fd(key, fd);
-                }
-                return;
-            }
-            Err(err) => {
-                if !is_open(key) {
-                    resolver.resolve(empty_recv(0.0));
-                } else {
-                    resolver.resolve(empty_recv(uv_errno(&err)));
-                }
-                return;
-            }
-        }
-    }
+    });
 }
 
 pub(crate) fn install(registry: &mut Registry) {
@@ -157,15 +100,11 @@ pub(crate) fn install(registry: &mut Registry) {
                     Ok(socket) => {
                         let _ = socket.set_nonblocking(true);
                         let actual = socket.local_addr().unwrap_or(addr);
-                        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
                         let handle = UdpHandle {
                             socket,
                             is_v6: actual.is_ipv6(),
-                            wait_fds: Vec::new(),
                         };
-                        if let Ok(mut map) = sockets().lock() {
-                            map.insert(id, handle);
-                        }
+                        let id = SOCKETS.with_borrow_mut(|m| m.insert(handle));
                         (
                             0.0,
                             f64::from(id),
@@ -180,16 +119,7 @@ pub(crate) fn install(registry: &mut Registry) {
         )
         .and_then(|module| {
             module.async_function("recv", |id: f64, resolver: Resolver<RecvResult>| {
-                let key = id as u32;
-                let cloned = sockets()
-                    .lock()
-                    .ok()
-                    .and_then(|m| m.get(&key).and_then(|h| h.socket.try_clone().ok()));
-                let Some(sock) = cloned else {
-                    resolver.resolve(empty_recv(0.0));
-                    return;
-                };
-                drive_recv(key, sock, resolver.detached());
+                drive_recv(id as u32, resolver.detached());
             })
         })
         .and_then(|module| {
@@ -197,10 +127,8 @@ pub(crate) fn install(registry: &mut Registry) {
                 "send",
                 |id: f64, data: Typed<u8>, host: String, port: f64, resolver: Resolver<(f64, f64)>| {
                     let key = id as u32;
-                    let cloned = sockets().lock().ok().and_then(|m| {
-                        m.get(&key)
-                            .and_then(|h| h.socket.try_clone().ok().map(|s| (s, h.is_v6)))
-                    });
+                    let cloned = SOCKETS
+                        .with_borrow_mut(|m| m.get(key).and_then(|h| h.socket.try_clone().ok().map(|s| (s, h.is_v6))));
                     let bytes = data.0;
                     resolver.spawn_blocking(move || {
                         let Some((sock, is_v6)) = cloned else {
@@ -226,96 +154,80 @@ pub(crate) fn install(registry: &mut Registry) {
             module.function(
                 "connect",
                 |_: &mut Cx, id: f64, host: String, port: f64| -> (f64, String, String, f64) {
-                    let Ok(map) = sockets().lock() else {
-                        return (f64::from(-9), String::new(), String::new(), 0.0);
-                    };
-                    let Some(handle) = map.get(&(id as u32)) else {
-                        return (f64::from(-9), String::new(), String::new(), 0.0);
-                    };
-                    let addr = match resolve_target(&host, port as u16, handle.is_v6) {
-                        Ok(a) => a,
-                        Err(err) => return (uv_errno(&err), String::new(), String::new(), 0.0),
-                    };
-                    match handle.socket.connect(addr) {
-                        Ok(()) => {
-                            let peer = handle.socket.peer_addr().unwrap_or(addr);
-                            (0.0, peer.ip().to_string(), family_name(&peer), f64::from(peer.port()))
+                    SOCKETS.with_borrow_mut(|map| {
+                        let Some(handle) = map.get(id as u32) else {
+                            return (f64::from(-9), String::new(), String::new(), 0.0);
+                        };
+                        let addr = match resolve_target(&host, port as u16, handle.is_v6) {
+                            Ok(a) => a,
+                            Err(err) => return (uv_errno(&err), String::new(), String::new(), 0.0),
+                        };
+                        match handle.socket.connect(addr) {
+                            Ok(()) => {
+                                let peer = handle.socket.peer_addr().unwrap_or(addr);
+                                (0.0, peer.ip().to_string(), family_name(&peer), f64::from(peer.port()))
+                            }
+                            Err(err) => (uv_errno(&err), String::new(), String::new(), 0.0),
                         }
-                        Err(err) => (uv_errno(&err), String::new(), String::new(), 0.0),
-                    }
+                    })
                 },
             )
         })
         .and_then(|module| {
             module.function("disconnect", |_: &mut Cx, id: f64| -> f64 {
-                let Ok(map) = sockets().lock() else {
-                    return f64::from(-9);
-                };
-                let Some(handle) = map.get(&(id as u32)) else {
-                    return f64::from(-9);
-                };
-                let unspec = if handle.is_v6 {
-                    SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), 0)
-                } else {
-                    SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0)
-                };
-                let _ = handle.socket.connect(unspec);
-                0.0
+                SOCKETS.with_borrow_mut(|map| {
+                    let Some(handle) = map.get(id as u32) else {
+                        return f64::from(-9);
+                    };
+                    let unspec = if handle.is_v6 {
+                        SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), 0)
+                    } else {
+                        SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0)
+                    };
+                    let _ = handle.socket.connect(unspec);
+                    0.0
+                })
             })
         })
         .and_then(|module| {
             module.function("close", |_: &mut Cx, id: f64| {
-                let handle = sockets().lock().ok().and_then(|mut m| m.remove(&(id as u32)));
+                let handle = SOCKETS.with_borrow_mut(|m| m.remove(id as u32));
                 if let Some(handle) = handle {
-                    for fd in handle.wait_fds {
-                        reactor::cancel(fd);
-                    }
+                    reactor::cancel(handle.socket.as_raw_fd());
                 }
             })
         })
         .and_then(|module| {
             module.function("setBroadcast", |_: &mut Cx, id: f64, flag: bool| -> f64 {
-                let Ok(map) = sockets().lock() else {
-                    return f64::from(-9);
-                };
-                match map.get(&(id as u32)) {
+                SOCKETS.with_borrow_mut(|map| match map.get(id as u32) {
                     Some(h) => h.socket.set_broadcast(flag).err().map_or(0.0, |e| uv_errno(&e)),
                     None => f64::from(-9),
-                }
+                })
             })
         })
         .and_then(|module| {
             module.function("setTTL", |_: &mut Cx, id: f64, ttl: f64| -> f64 {
-                let Ok(map) = sockets().lock() else {
-                    return f64::from(-9);
-                };
-                match map.get(&(id as u32)) {
+                SOCKETS.with_borrow_mut(|map| match map.get(id as u32) {
                     Some(h) => h.socket.set_ttl(ttl as u32).err().map_or(0.0, |e| uv_errno(&e)),
                     None => f64::from(-9),
-                }
+                })
             })
         })
         .and_then(|module| {
             module.function("setMulticastTTL", |_: &mut Cx, id: f64, ttl: f64| -> f64 {
-                let Ok(map) = sockets().lock() else {
-                    return f64::from(-9);
-                };
-                match map.get(&(id as u32)) {
+                SOCKETS.with_borrow_mut(|map| match map.get(id as u32) {
                     Some(h) => h
                         .socket
                         .set_multicast_ttl_v4(ttl as u32)
                         .err()
                         .map_or(0.0, |e| uv_errno(&e)),
                     None => f64::from(-9),
-                }
+                })
             })
         })
         .and_then(|module| {
             module.function("setMulticastLoopback", |_: &mut Cx, id: f64, flag: bool| -> f64 {
-                let Ok(map) = sockets().lock() else {
-                    return f64::from(-9);
-                };
-                match map.get(&(id as u32)) {
+                SOCKETS.with_borrow_mut(|map| match map.get(id as u32) {
                     Some(h) => {
                         let res = if h.is_v6 {
                             h.socket.set_multicast_loop_v6(flag)
@@ -325,42 +237,33 @@ pub(crate) fn install(registry: &mut Registry) {
                         res.err().map_or(0.0, |e| uv_errno(&e))
                     }
                     None => f64::from(-9),
-                }
+                })
             })
         })
         .and_then(|module| {
             module.function(
                 "addMembership",
                 |_: &mut Cx, id: f64, multicast: String, iface: String| -> f64 {
-                    let Ok(map) = sockets().lock() else {
-                        return f64::from(-9);
-                    };
-                    let Some(h) = map.get(&(id as u32)) else {
-                        return f64::from(-9);
-                    };
-                    if let Ok(m4) = multicast.parse::<Ipv4Addr>() {
-                        let i4 = if iface.is_empty() {
-                            Ipv4Addr::UNSPECIFIED
-                        } else {
-                            match iface.parse::<Ipv4Addr>() {
-                                Ok(v) => v,
-                                Err(_) => return f64::from(-EINVAL),
-                            }
+                    SOCKETS.with_borrow_mut(|map| {
+                        let Some(h) = map.get(id as u32) else {
+                            return f64::from(-9);
                         };
-                        return h
-                            .socket
-                            .join_multicast_v4(&m4, &i4)
-                            .err()
-                            .map_or(0.0, |e| uv_errno(&e));
-                    }
-                    if let Ok(m6) = multicast.parse::<Ipv6Addr>() {
-                        return h
-                            .socket
-                            .join_multicast_v6(&m6, 0)
-                            .err()
-                            .map_or(0.0, |e| uv_errno(&e));
-                    }
-                    f64::from(-EINVAL)
+                        if let Ok(m4) = multicast.parse::<Ipv4Addr>() {
+                            let i4 = if iface.is_empty() {
+                                Ipv4Addr::UNSPECIFIED
+                            } else {
+                                match iface.parse::<Ipv4Addr>() {
+                                    Ok(v) => v,
+                                    Err(_) => return f64::from(-EINVAL),
+                                }
+                            };
+                            return h.socket.join_multicast_v4(&m4, &i4).err().map_or(0.0, |e| uv_errno(&e));
+                        }
+                        if let Ok(m6) = multicast.parse::<Ipv6Addr>() {
+                            return h.socket.join_multicast_v6(&m6, 0).err().map_or(0.0, |e| uv_errno(&e));
+                        }
+                        f64::from(-EINVAL)
+                    })
                 },
             )
         })
@@ -368,35 +271,30 @@ pub(crate) fn install(registry: &mut Registry) {
             module.function(
                 "dropMembership",
                 |_: &mut Cx, id: f64, multicast: String, iface: String| -> f64 {
-                    let Ok(map) = sockets().lock() else {
-                        return f64::from(-9);
-                    };
-                    let Some(h) = map.get(&(id as u32)) else {
-                        return f64::from(-9);
-                    };
-                    if let Ok(m4) = multicast.parse::<Ipv4Addr>() {
-                        let i4 = if iface.is_empty() {
-                            Ipv4Addr::UNSPECIFIED
-                        } else {
-                            match iface.parse::<Ipv4Addr>() {
-                                Ok(v) => v,
-                                Err(_) => return f64::from(-EINVAL),
-                            }
+                    SOCKETS.with_borrow_mut(|map| {
+                        let Some(h) = map.get(id as u32) else {
+                            return f64::from(-9);
                         };
-                        return h
-                            .socket
-                            .leave_multicast_v4(&m4, &i4)
-                            .err()
-                            .map_or(0.0, |e| uv_errno(&e));
-                    }
-                    if let Ok(m6) = multicast.parse::<Ipv6Addr>() {
-                        return h
-                            .socket
-                            .leave_multicast_v6(&m6, 0)
-                            .err()
-                            .map_or(0.0, |e| uv_errno(&e));
-                    }
-                    f64::from(-EINVAL)
+                        if let Ok(m4) = multicast.parse::<Ipv4Addr>() {
+                            let i4 = if iface.is_empty() {
+                                Ipv4Addr::UNSPECIFIED
+                            } else {
+                                match iface.parse::<Ipv4Addr>() {
+                                    Ok(v) => v,
+                                    Err(_) => return f64::from(-EINVAL),
+                                }
+                            };
+                            return h
+                                .socket
+                                .leave_multicast_v4(&m4, &i4)
+                                .err()
+                                .map_or(0.0, |e| uv_errno(&e));
+                        }
+                        if let Ok(m6) = multicast.parse::<Ipv6Addr>() {
+                            return h.socket.leave_multicast_v6(&m6, 0).err().map_or(0.0, |e| uv_errno(&e));
+                        }
+                        f64::from(-EINVAL)
+                    })
                 },
             )
         })

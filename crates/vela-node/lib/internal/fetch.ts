@@ -309,8 +309,8 @@ class BodyBase {
     if (this._bodyStream) return this._bodyStream;
     if (this._bodyBytes === null) return null;
     const bytes = this._bodyBytes;
-    this._bodyStream = new ReadableStream({
-      start(controller: { enqueue: (chunk: Uint8Array) => void; close: () => void }) {
+    this._bodyStream = new ReadableStream<unknown>({
+      start(controller) {
         controller.enqueue(bytes);
         controller.close();
       },

@@ -7,8 +7,8 @@
 //! of the wrong type, an index out of range) are made by the TypeScript that calls these,
 //! which is given only arguments in range; out of range ones are clamped here, never read.
 
-use vela_host::Registry;
-use vela_vm::{ArrayBuffer, Cx, JsString, JsValue, Throw, TypedArray};
+use vela_host::{Registry, Typed};
+use vela_vm::{ArrayBuffer, Cx, JsString, JsValue, Throw, TypedArray, run_while};
 
 /// Node's `enum encoding` (src/node.h), the numbers `encodingsMap` gives each name.
 const ASCII: u8 = 0;
@@ -53,19 +53,48 @@ fn chars(units: &[u16]) -> impl Iterator<Item = char> + '_ {
 
 /// V8's `String::Utf8Length`: a lone surrogate counts as U+FFFD (3 bytes).
 fn utf8_length(units: &[u16]) -> usize {
-    chars(units).map(char::len_utf8).sum()
+    let bytes: usize = units.iter().map(|&unit| 1 + usize::from(unit >= 0x80) + usize::from(unit >= 0x800)).sum();
+    // A surrogate pair is 4 bytes, not 3 for each half.
+    let pair = |pair: &&[u16]| (0xD800..0xDC00).contains(&pair[0]) && (0xDC00..0xE000).contains(&pair[1]);
+    bytes - 2 * units.windows(2).filter(pair).count()
 }
 
 /// V8's `WriteUtf8V2` with `kReplaceInvalidUtf8`: whole characters, at most `max` bytes.
 fn utf8_encode(units: &[u16], max: usize) -> Vec<u8> {
     let mut out = Vec::with_capacity(max.min(units.len() * 3));
     let mut scratch = [0u8; 4];
-    for c in chars(units) {
-        let encoded = c.encode_utf8(&mut scratch);
+    let mut rest = units;
+    while !rest.is_empty() && out.len() < max {
+        // ASCII as it is, then the characters up to the next ASCII one.
+        let run = run_while(rest, |unit| unit < 0x80).min(max - out.len());
+        out.extend(rest[..run].iter().map(|&unit| unit as u8));
+        rest = &rest[run..];
+        let other = rest.iter().position(|&unit| unit < 0x80).unwrap_or(rest.len());
+        for c in chars(&rest[..other]) {
+            let encoded = c.encode_utf8(&mut scratch);
+            if out.len() + encoded.len() > max {
+                return out;
+            }
+            out.extend_from_slice(encoded.as_bytes());
+        }
+        rest = &rest[other..];
+    }
+    out
+}
+
+/// [`utf8_encode`] of a string stored as Latin-1.
+fn utf8_from_latin1(text: &[u8], max: usize) -> Vec<u8> {
+    if text.is_ascii() {
+        return text[..text.len().min(max)].to_vec();
+    }
+    let mut out = Vec::with_capacity(max.min(text.len() * 2));
+    for &byte in text {
+        let two = [0xC0 | byte >> 6, 0x80 | byte & 0x3F];
+        let encoded = if byte < 0x80 { &[byte][..] } else { &two[..] };
         if out.len() + encoded.len() > max {
             break;
         }
-        out.extend_from_slice(encoded.as_bytes());
+        out.extend_from_slice(encoded);
     }
     out
 }
@@ -414,7 +443,21 @@ pub fn install(registry: &mut Registry) {
     registry
         .module("vela:node/buffer")
         .function("byteLengthUtf8", |cx: &mut Cx, string: JsString| -> Result<f64, Throw> {
-            Ok(utf8_length(cx.units(string)?) as f64)
+            let latin1 = cx.with_latin1(string, |text| text.len() + text.iter().filter(|&&byte| byte >= 0x80).count())?;
+            Ok(match latin1 {
+                Some(length) => length,
+                None => utf8_length(&cx.units(string)?),
+            } as f64)
+        })
+        .and_then(|module| {
+            // Node's EncodeUtf8String: the string's UTF-8 in an array of its own.
+            module.function("encodeUtf8", |cx: &mut Cx, string: JsString| -> Result<Typed<u8>, Throw> {
+                let latin1 = cx.with_latin1(string, |text| utf8_from_latin1(text, usize::MAX))?;
+                Ok(Typed(match latin1 {
+                    Some(bytes) => bytes,
+                    None => utf8_encode(&cx.units(string)?, usize::MAX),
+                }))
+            })
         })
         .and_then(|module| {
             // memcmp over the shorter length, then the lengths: -1, 0 or 1.
@@ -533,8 +576,8 @@ pub fn install(registry: &mut Registry) {
                     let units = cx.units(needle)?;
                     let needle = match encoding {
                         UCS2 => Needle::Units(units.to_vec()),
-                        UTF8 => Needle::Bytes(utf8_encode(units, usize::MAX)),
-                        _ => Needle::Bytes(one_byte(units, usize::MAX)),
+                        UTF8 => Needle::Bytes(utf8_encode(&units, usize::MAX)),
+                        _ => Needle::Bytes(one_byte(&units, usize::MAX)),
                     };
                     let haystack = cx.slice(buf)?;
                     // Rounded down to whole code units in UCS2.
@@ -608,10 +651,9 @@ pub fn install(registry: &mut Registry) {
         .and_then(|module| {
             // The decoded string (its bytes as latin1), or -2 or -1 (see [forgiving_base64]).
             module.function("atob", |cx: &mut Cx, input: JsString| -> Result<JsValue, Throw> {
-                match forgiving_base64(cx.units(input)?) {
+                match forgiving_base64(&cx.units(input)?) {
                     Ok(bytes) => {
-                        let units: Vec<u16> = bytes.into_iter().map(u16::from).collect();
-                        Ok(cx.string_from_units(&units)?.value())
+                        Ok(cx.string_from_latin1(&bytes)?.value())
                     }
                     Err(code) => Ok(cx.number(code)),
                 }
@@ -630,14 +672,14 @@ pub fn install(registry: &mut Registry) {
         })
         .and_then(|module| {
             module.function("asciiSlice", |cx: &mut Cx, buf: TypedArray<u8>, start: f64, end: f64| -> Result<JsString, Throw> {
-                let units: Vec<u16> = bytes_of(cx, buf, start, end)?.into_iter().map(|b| u16::from(b & 0x7F)).collect();
-                cx.string_from_units(&units)
+                let bytes: Vec<u8> = bytes_of(cx, buf, start, end)?.into_iter().map(|b| b & 0x7F).collect();
+                cx.string_from_latin1(&bytes)
             })
         })
         .and_then(|module| {
             module.function("latin1Slice", |cx: &mut Cx, buf: TypedArray<u8>, start: f64, end: f64| -> Result<JsString, Throw> {
-                let units: Vec<u16> = bytes_of(cx, buf, start, end)?.into_iter().map(u16::from).collect();
-                cx.string_from_units(&units)
+                let bytes: Vec<u8> = bytes_of(cx, buf, start, end)?.into_iter().collect();
+                cx.string_from_latin1(&bytes)
             })
         })
         .and_then(|module| {
@@ -689,7 +731,15 @@ pub fn install(registry: &mut Registry) {
                 "write",
                 |cx: &mut Cx, buf: TypedArray<u8>, string: JsString, offset: f64, length: f64, encoding: f64| -> Result<f64, Throw> {
                     let room = cx.slice(buf)?.len().saturating_sub(clamp(offset, usize::MAX));
-                    let bytes = encode(cx.units(string)?, encoding as u8, clamp(length, room));
+                    let (encoding, max) = (encoding as u8, clamp(length, room));
+                    let latin1 = match encoding {
+                        UTF8 => cx.with_latin1(string, |text| utf8_from_latin1(text, max))?,
+                        _ => None,
+                    };
+                    let bytes = match latin1 {
+                        Some(bytes) => bytes,
+                        None => encode(&cx.units(string)?, encoding, max),
+                    };
                     put(cx, buf, offset, &bytes)
                 },
             )
@@ -730,6 +780,31 @@ mod tests {
     fn hex_stops_at_the_first_bad_pair() {
         assert_eq!(hex_decode(&units("abcdxx12"), 100), [0xAB, 0xCD]);
         assert_eq!(hex_decode(&units("abc"), 100), [0xAB]);
+    }
+
+    #[test]
+    fn utf8_agrees_with_rust() {
+        let long = "plain text, then ".repeat(5);
+        let mixed = format!("{long}€{long}é\u{1F600}{long}");
+        for text in ["", "a", "é", "ހެލޯ ވޯލްޑް", "a\u{1F600}b", &long, &mixed] {
+            for lone in [None, Some(0xD800), Some(0xDC00)] {
+                let mut all = units(text);
+                all.extend(lone);
+                let expected = String::from_utf16_lossy(&all).into_bytes();
+                assert_eq!(utf8_length(&all), expected.len(), "{text}");
+                for max in 0..expected.len() + 2 {
+                    let whole = (0..=max.min(expected.len()))
+                        .rev()
+                        .find(|&end| std::str::from_utf8(&expected[..end]).is_ok())
+                        .unwrap_or(0);
+                    assert_eq!(utf8_encode(&all, max), &expected[..whole], "{text} {max}");
+                    if all.iter().all(|&unit| unit < 256) {
+                        let latin1: Vec<u8> = all.iter().map(|&unit| unit as u8).collect();
+                        assert_eq!(utf8_from_latin1(&latin1, max), &expected[..whole], "{text} {max}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

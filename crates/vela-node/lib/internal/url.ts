@@ -5,9 +5,9 @@
 // Node's binding writes each parsed URL's offsets into its `urlComponents`; here the array
 // is made below and handed to the host functions, which fill it in the same way.
 // Not yet in Vela: `URLPattern` (`internalBinding('url_pattern')`), which throws
-// ERR_METHOD_NOT_IMPLEMENTED, and Blob URLs (`URL.createObjectURL` takes a Blob, which
-// Vela does not have yet). Workers' `markTransferMode` is left out: Vela has no workers.
+// ERR_METHOD_NOT_IMPLEMENTED.
 
+import { Blob, isBlob } from 'node:internal/blob';
 import { codes } from 'node:internal/errors';
 import {
   CHAR_BACKWARD_SLASH,
@@ -1427,23 +1427,36 @@ ObjectDefineProperties(URL, {
   },
 });
 
-// Vela: Node's `createObjectURL` stores a Blob in `internalBinding('blob')`. Vela has no
-// Blob yet, so no value is one: each is refused as Node refuses a value that is not a Blob.
-// For the same reason no `blob:nodedata:` URL was ever made, and revoking one, as Node's
-// does for an unknown id, does nothing. (Node also needs crypto's `randomUUID` for the id.)
+// Each worker has its own module instance. A URL retains its Blob until
+// revocation, and each lookup returns a distinct Blob, including for Files.
+const objectURLs = new SafeMap<string, Blob>();
+
+function objectURLKey(url: unknown): string | undefined {
+  const parsed = URLParse(`${url}`);
+  if (parsed?.protocol === 'blob:') return parsed.pathname;
+}
+
+function resolveObjectURL(url: unknown): Blob | undefined {
+  const key = objectURLKey(url);
+  if (key === undefined) return;
+  const blob = objectURLs.get(key);
+  if (blob !== undefined) {
+    return new Blob([blob], { type: blob.type });
+  }
+}
+
 function installObjectURLMethods(): void {
   function createObjectURL(obj: unknown): string {
-    throw new ERR_INVALID_ARG_TYPE('obj', 'Blob', obj);
+    if (!isBlob(obj)) throw new ERR_INVALID_ARG_TYPE('obj', 'Blob', obj);
+    const key = `nodedata:${require('node:crypto').randomUUID()}`;
+    objectURLs.set(key, obj);
+    return `blob:${key}`;
   }
 
   function revokeObjectURL(url: unknown): void {
-    if (arguments.length === 0) {
-      throw new ERR_MISSING_ARGS('url');
-    }
-
-    // Vela: Node's `bindingBlob.revokeObjectURL(`${url}`)`: the string conversion, which
-    // can throw, then nothing to revoke.
-    `${url}`;
+    if (arguments.length === 0) throw new ERR_MISSING_ARGS('url');
+    const key = objectURLKey(url);
+    if (key !== undefined) objectURLs.delete(key);
   }
 
   ObjectDefineProperties(URL, {
@@ -1915,6 +1928,7 @@ export {
   pathToFileURL,
   toPathIfFileURL,
   installObjectURLMethods,
+  resolveObjectURL,
   URL,
   URLPattern,
   URLSearchParams,

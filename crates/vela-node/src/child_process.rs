@@ -4,17 +4,19 @@
 use crate::{EINVAL, EPIPE, uv_error};
 use crate::handles::Handles;
 use std::cell::RefCell;
+use std::fs::File;
 use std::io::{Read, Write};
+use std::os::fd::OwnedFd;
 use std::os::unix::process::ExitStatusExt;
-use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
+use std::process::{Child, ChildStderr, ChildStdout, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 use vela_host::{Declarations, IntoJs, Registry, Resolver, Typed};
 use vela_vm::{Cx, JsValue, Throw, TypedArray};
 
 struct ChildHandle {
     pid: u32,
-    stdin: Option<ChildStdin>,
-    stdin_closed: bool,
+    inputs: [Option<File>; 2],
+    closed: [bool; 2],
     stdout: Option<ChildStdout>,
     stderr: Option<ChildStderr>,
     child: Option<Child>,
@@ -72,7 +74,7 @@ impl<R: IntoJs> IntoJs for Returned<R> {
 fn on_pool<P: Send + 'static, R: IntoJs + Send + 'static>(
     id: f64,
     resolver: Resolver<Returned<R>>,
-    part: fn(&mut ChildHandle) -> &mut Option<P>,
+    part: impl FnOnce(&mut ChildHandle) -> &mut Option<P>,
     missing: R,
     work: impl FnOnce(P) -> (R, Box<dyn FnOnce(&mut ChildHandle) + Send>) + Send + 'static,
 ) {
@@ -156,7 +158,7 @@ fn build_command(
     cmd
 }
 
-fn send_signal(pid: u32, sig: i32) -> i32 {
+pub fn send_signal(pid: u32, sig: i32) -> i32 {
     let Some(target) = rustix::process::Pid::from_raw(pid as i32) else {
         return uv_error(EINVAL).0;
     };
@@ -299,13 +301,21 @@ pub(crate) fn install(registry: &mut Registry) {
                  stdio_modes: Vec<String>|
                  -> (f64, f64, f64) {
                     let mut cmd = build_command(&file, &args, &cwd, &env_pairs, has_env, &stdio_modes);
+                    let channel = if stdio_modes.get(3).is_some_and(|mode| mode == "ipc") {
+                        match vela_sys::fs::child_channel(&mut cmd) {
+                            Ok(pipe) => Some(pipe),
+                            Err(err) => return (0.0, 0.0, errno_of(&err)),
+                        }
+                    } else {
+                        None
+                    };
                     match cmd.spawn() {
                         Ok(mut child) => {
                             let pid = child.id();
                             let handle = ChildHandle {
                                 pid,
-                                stdin: child.stdin.take(),
-                                stdin_closed: false,
+                                inputs: [child.stdin.take().map(OwnedFd::from).map(File::from), channel],
+                                closed: [false; 2],
                                 stdout: child.stdout.take(),
                                 stderr: child.stderr.take(),
                                 child: Some(child),
@@ -321,24 +331,26 @@ pub(crate) fn install(registry: &mut Registry) {
             )
         })
         .and_then(|module| {
-            module.async_function("writeStdin", |id: f64, data: Typed<u8>, resolver: Resolver<Returned<f64>>| {
+            module.async_function("writeInput", |id: f64, ipc: bool, data: Typed<u8>, resolver: Resolver<Returned<f64>>| {
                 // Closed, or the child is gone: nothing was written.
                 let closed = f64::from(uv_error(EPIPE).0);
-                on_pool(id, resolver, |child| &mut child.stdin, closed, move |mut stdin: ChildStdin| {
+                let index = usize::from(ipc);
+                on_pool(id, resolver, move |child| &mut child.inputs[index], closed, move |mut stdin: File| {
                     let written = stdin.write_all(&data.0);
                     let left = written.is_ok().then_some(stdin);
                     (
                         written.err().map_or(0.0, |err| errno_of(&err)),
-                        Box::new(move |child| child.stdin = left.filter(|_| !child.stdin_closed)),
+                        Box::new(move |child| child.inputs[index] = left.filter(|_| !child.closed[index])),
                     )
                 });
             })
         })
         .and_then(|module| {
-            module.function("endStdin", |_: &mut Cx, id: f64| {
+            module.function("endInput", |_: &mut Cx, id: f64, ipc: bool| {
+                let index = usize::from(ipc);
                 with_child(id as u32, |child| {
-                    child.stdin_closed = true;
-                    child.stdin = None;
+                    child.closed[index] = true;
+                    child.inputs[index] = None;
                 });
             })
         })

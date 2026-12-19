@@ -29,6 +29,8 @@ export const {
   platform,
   ppid,
   release,
+  setSourceMapsEnabled,
+  sourceMapsEnabled,
   stderr,
   stdin,
   stdout,

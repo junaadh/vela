@@ -1,9 +1,6 @@
 // After Node.js v26.12.1, lib/internal/options.js (MIT: see crates/vela-node/LICENSE).
-// Node's options are what its command line, NODE_OPTIONS and its config file set, read
-// from C++ (`internalBinding('options')`). Vela takes none of Node's flags, so every
-// option is Node's default, as `node` with no flags has it: the table below, taken
-// from Node's `getCLIOptionsValues()` (options whose defaults are per-platform objects
-// are left out, so they read as `undefined`).
+// Overlay the parsed CLI flags on the defaults from getCLIOptionsValues().
+import { nodeOptions } from 'vela:node/process';
 
 const {
   ObjectFreeze,
@@ -214,7 +211,7 @@ const defaults: [name: string, value: OptionValue][] = [
   ['--no-v8-options', true],
   ['--no-verify-base-objects', true],
   ['--no-version', true],
-  ['--no-warnings', true],
+  ['--no-warnings', false],
   ['--no-watch', true],
   ['--no-watch-preserve-output', true],
   ['--no-zero-fill-buffers', true],
@@ -308,7 +305,7 @@ const defaults: [name: string, value: OptionValue][] = [
   ['--v8-pool-size', 4],
   ['--verify-base-objects', false],
   ['--version', false],
-  ['--warnings', false],
+  ['--warnings', true],
   ['--watch', false],
   ['--watch-kill-signal', 'SIGTERM'],
   ['--watch-path', []],
@@ -323,7 +320,26 @@ const defaults: [name: string, value: OptionValue][] = [
 let optionsDict: Map<string, OptionValue> | undefined;
 
 function getCLIOptionsFromBinding(): Map<string, OptionValue> {
-  return optionsDict ??= new SafeMap(defaults);
+  if (optionsDict !== undefined) return optionsDict;
+  const options = new SafeMap(defaults);
+  const pairs = nodeOptions();
+  for (let i = 0; i < pairs.length; i += 2) {
+    const name = pairs[i];
+    const value = pairs[i + 1];
+    const current = options.get(name);
+    if (current !== null && typeof current === 'object') {
+      options.set(name, [...current, value]);
+    } else if (typeof current === 'string') {
+      options.set(name, value);
+    } else if (name === '--stack-trace-limit') {
+      options.set(name, Number(value));
+    } else {
+      options.set(name, value === 'true');
+      options.set('--no-' + name.slice(2), value !== 'true');
+    }
+  }
+  optionsDict = options;
+  return options;
 }
 
 function refreshOptions(): void {

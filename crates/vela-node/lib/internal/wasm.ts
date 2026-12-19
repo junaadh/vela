@@ -15,6 +15,8 @@ import {
   tableElements as hostTableElements,
 } from 'vela:node/wasm';
 
+declare function __vela_native(name: 'bufferDetach', buffer: ArrayBuffer): void;
+
 const {
   ArrayBuffer,
   Error,
@@ -103,8 +105,10 @@ class WasmMemory {
   }
 
   _resizeFromHost(newByteLen: number): void {
-    if (newByteLen === this.#buffer.byteLength) return;
-    this.#buffer = new ArrayBuffer(newByteLen);
+    // wasm-bindgen caches views until growth detaches the old buffer.
+    const next = new ArrayBuffer(newByteLen);
+    __vela_native('bufferDetach', this.#buffer);
+    this.#buffer = next;
     this.#view = new Uint8Array(this.#buffer);
     if (newByteLen > 0 && this.#instId !== 0) {
       hostMemorySyncToJs(this.#instId, this.#name, this.#view);
@@ -118,11 +122,7 @@ class WasmMemory {
       if (!ok) {
         throw new RangeError('WebAssembly.Memory.grow(): Unable to grow instance memory');
       }
-      this.#buffer = new ArrayBuffer(newBytes);
-      this.#view = new Uint8Array(this.#buffer);
-      if (newBytes > 0) {
-        hostMemorySyncToJs(this.#instId, this.#name, this.#view);
-      }
+      this._resizeFromHost(newBytes);
       return prev;
     }
     const prevPages = this.#buffer.byteLength / 65536;
@@ -133,6 +133,7 @@ class WasmMemory {
     const nextBuf = new ArrayBuffer(nextPages * 65536);
     const nextView = new Uint8Array(nextBuf);
     nextView.set(this.#view);
+    __vela_native('bufferDetach', this.#buffer);
     this.#buffer = nextBuf;
     this.#view = nextView;
     return prevPages;

@@ -30,9 +30,9 @@ function nativeError(Base: NativeErrorClass, code: string, message: string): Nat
 }
 
 // V8's `v8::TypedArray::kMaxByteLength`. Strings stop at the VM's `MAX_STR_LEN`
-// (`(1 << 24) - 1` units): `Buffer.constants.MAX_STRING_LENGTH` is that limit.
+// (`(1 << 29) - 24` units): `Buffer.constants.MAX_STRING_LENGTH` is that limit.
 const kMaxLength = 2 ** 53 - 1;
-const kStringMaxLength = (1 << 24) - 1;
+const kStringMaxLength = (1 << 29) - 24;
 
 const UTF8 = encodingsMap.utf8;
 

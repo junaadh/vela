@@ -1,6 +1,6 @@
 // Ported from Node.js v26.12.1, lib/internal/errors/error_source.js (MIT: see crates/vela-node/LICENSE).
 // Vela's changes are types, ES module imports and exports, and host functions for V8's
-// source positions and acorn's tokenizer. Vela has no source maps yet.
+// source positions and acorn's tokenizer.
 
 import { tokenize } from 'node:internal/vela/tokenizer';
 import type { SourceToken } from 'node:internal/vela/tokenizer';
@@ -78,8 +78,7 @@ function getErrorSourceLocation(error: object): ErrorSourceLocation | undefined 
     return;
   }
 
-  // Source map is not enabled. Return the source line directly.
-  // Vela: there are no source maps (--enable-source-maps) yet, so it is always this.
+  // The stack formatter has already applied enabled source maps.
   return { sourceLine, startColumn };
 }
 

@@ -5,7 +5,7 @@ import {
   EventTarget,
 } from 'node:internal/event_target';
 import { told } from 'node:internal/channel';
-import { loopMetrics } from 'vela:node/process';
+import { loopMetrics, uptime } from 'vela:node/process';
 import { hrtimeBigInt } from 'node:internal/process/per_thread';
 import {
   validateArray,
@@ -58,7 +58,7 @@ const ownOrigin: number = DateNow() - Number(hrtimeBigInt()) / 1e6;
 const timeOrigin: number = told.__VELA_TIME_ORIGIN === undefined ? ownOrigin : Number(told.__VELA_TIME_ORIGIN);
 
 function now(): number {
-  return ownOrigin - timeOrigin + Number(hrtimeBigInt()) / 1e6;
+  return ownOrigin - timeOrigin + uptime() * 1000;
 }
 
 // ---------------------------------------------------------------------------

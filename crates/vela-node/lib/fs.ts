@@ -372,11 +372,7 @@ let ReadFileContext: typeof ReadFileContextClass | undefined;
 // monkeypatching.
 let FileReadStream: InternalFsStreams['ReadStream'] | undefined;
 let FileWriteStream: InternalFsStreams['WriteStream'] | undefined;
-let Utf8Stream: unknown;
-
-function lazyLoadUtf8Stream(): void {
-  Utf8Stream ??= require('node:internal/streams/fast-utf8-stream');
-}
+import { Utf8Stream } from 'node:internal/streams/fast-utf8-stream';
 
 // Ensure that callbacks run in the global context. Only use this function
 // for callbacks that are passed to the binding layer, callbacks that are
@@ -766,6 +762,8 @@ function tryReadSyncWithUserBuffer(fd: number, isUserFd: boolean, buffer: Buffer
  *   }} [options]
  * @returns {string | Buffer}
  */
+function readFileSync(path: PathLike | number, options: 'utf8' | 'utf-8'): string;
+function readFileSync(path: PathLike | number, options?: ReadFileOptions | string | null): string | Buffer;
 function readFileSync(path: PathLike | number, options?: ReadFileOptions | string | null): string | Buffer {
   options = getOptions(options, { flag: 'r' });
   validateReadFileBufferOptions(options);
@@ -2000,6 +1998,11 @@ function readdir(path: PathLike, options: ReaddirOptions | string | null | undef
  *   }} [options]
  * @returns {string | Buffer[] | Dirent[]}
  */
+function readdirSync(path: PathLike, options: ReaddirOptions & {
+  withFileTypes: true;
+  encoding?: 'utf8' | 'utf-8';
+}): Array<Dirent & { name: string }>;
+function readdirSync(path: PathLike, options?: ReaddirOptions | string | null): ReaddirEntries;
 function readdirSync(path: PathLike, options?: ReaddirOptions | string | null): ReaddirEntries {
   options = getOptions(options);
   path = getValidatedPath(path);
@@ -3927,7 +3930,6 @@ const fsModule = {
   },
 
   get Utf8Stream() {
-    lazyLoadUtf8Stream();
     return Utf8Stream;
   },
 
@@ -4075,4 +4077,4 @@ export {
 const lchmodExport = exported.lchmod;
 const lchmodSyncExport = exported.lchmodSync;
 const promisesExport: FsPromisesExports = exported.promises;
-export { lchmodExport as lchmod, lchmodSyncExport as lchmodSync, promisesExport as promises };
+export { Utf8Stream, lchmodExport as lchmod, lchmodSyncExport as lchmodSync, promisesExport as promises };

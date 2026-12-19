@@ -5,6 +5,8 @@
 // Vela's own code, not a port: Node's file sets up far more, and the rest comes as the
 // modules that need it are ported. Where Node's lines are followed, they are quoted.
 
+import { getSourceMapsSupport, setSourceMapsEnabled } from 'node:internal/source_map/source_map_cache';
+import { getOptionValue } from 'node:internal/options';
 import EventEmitter from 'node:events';
 import { initializeGlobalConsole } from 'node:internal/console/constructor';
 import { ownEnvironment, readFrames, told } from 'node:internal/channel';
@@ -12,18 +14,21 @@ import { prepareStackTraceCallback } from 'node:internal/errors';
 import { UVException } from 'node:internal/errors';
 import { defineLazyProperties } from 'node:internal/util';
 import { exit, hrtime, hrtimeBigInt, kill, kNoFailure, reallyExit } from 'node:internal/process/per_thread';
+import { startListeningIfSignal, stopListeningIfSignal } from 'node:internal/process/signal';
 import { StdioWriteStream } from 'node:internal/process/stdio';
 import { setHost as setLoaderHost } from 'node:internal/modules/cjs/loader';
 import { emitWarning, onWarning } from 'node:internal/process/warning';
 import { parseFileMode, validateInteger, validateString } from 'node:internal/validators';
-import { load as hostLoadAddon } from 'vela:addons';
+import { load as hostLoadAddon, version as napiVersion } from 'vela:addons';
 import { compileWrapper, evalCode as hostEvalCode, resolveImport, resolveRequire as hostResolveRequire } from 'vela:eval';
 import {
   abort as hostAbort,
   arch,
   argv,
+  envFiles,
   evalSource,
   execArgv,
+  requestGC,
   chdir as hostChdir,
   cwd,
   getegid,
@@ -132,6 +137,11 @@ defineValue('_rawDebug', function _rawDebug(...args: unknown[]): void {
 // `process.env`: the variables as they were when the program started.
 const pairs = ownEnvironment;
 const env: Record<string, string | undefined> = process.env;
+// Later files override earlier ones. The inherited environment wins over both.
+for (const content of envFiles()) {
+  const parsed = internalBinding('util').parseEnv(content);
+  for (const key of primordials.ObjectKeys(parsed)) env[key] = parsed[key];
+}
 for (let i = 0; i < pairs.length; i += 2) {
   env[pairs[i]] = pairs[i + 1];
 }
@@ -139,6 +149,14 @@ for (let i = 0; i < pairs.length; i += 2) {
 // What the process is: Node's node.cc sets these before any JavaScript runs.
 const args = argv();
 defineValue('argv', args);
+defineValue('setSourceMapsEnabled', setSourceMapsEnabled);
+ObjectDefineProperty(process, 'sourceMapsEnabled', {
+  __proto__: null,
+  get() { return getSourceMapsSupport().enabled; },
+  enumerable: true,
+  configurable: true,
+});
+if (getOptionValue('--enable-source-maps')) setSourceMapsEnabled(true);
 defineValue('argv0', args[0]);
 defineValue('execArgv', execArgv());
 defineValue('_eval', evalSource());
@@ -147,7 +165,7 @@ defineValue('pid', pid());
 defineValue('ppid', ppid());
 defineValue('title', 'vela');
 defineValue('version', 'v26.12.1');
-defineValue('versions', ObjectFreeze({ __proto__: null, node: '26.12.1', vela: velaVersion(), zlib: '1.3.1', openssl: '3.0.0' }));
+defineValue('versions', ObjectFreeze({ __proto__: null, node: '26.12.1', modules: '147', napi: napiVersion(), vela: velaVersion(), zlib: '1.3.1', openssl: '3.0.0' }));
 defineValue('release', ObjectFreeze({ __proto__: null, name: 'node' }));
 defineValue('features', ObjectFreeze({ __proto__: null, inspector: false, ipv6: true, tls: false, typescript: 'strip' }));
 defineValue('config', ObjectFreeze({ __proto__: null, target_defaults: ObjectFreeze({ __proto__: null }), variables: ObjectFreeze({ __proto__: null }) }));
@@ -323,6 +341,12 @@ if (told.__VELA_IPC_CHANNEL === '1') {
   });
 }
 
+// Worker threads don't receive signals.
+if (told.__VELA_WORKER_THREAD_ID === undefined) {
+  process.on('newListener', startListeningIfSignal);
+  process.on('removeListener', stopListeningIfSignal);
+}
+
 // `process.exitCode`, validated as Node's bootstrap does.
 let exitCode: number | string | undefined;
 ObjectDefineProperty(process, 'exitCode', {
@@ -354,7 +378,26 @@ const hrtimeWithBigInt = hrtime as typeof hrtime & { bigint: typeof hrtimeBigInt
 hrtimeWithBigInt.bigint = hrtimeBigInt;
 defineValue('hrtime', hrtimeWithBigInt);
 defineValue('emitWarning', emitWarning);
-process.on('warning', onWarning);
+if (getOptionValue('--no-warnings') || env.NODE_NO_WARNINGS === '1') {
+  defineValue('noProcessWarnings', true);
+} else {
+  process.on('warning', onWarning);
+}
+if (getOptionValue('--trace-warnings')) defineValue('traceProcessWarnings', true);
+if (getOptionValue('--no-deprecation')) defineValue('noDeprecation', true);
+if (getOptionValue('--trace-deprecation')) defineValue('traceDeprecation', true);
+if (getOptionValue('--throw-deprecation')) defineValue('throwDeprecation', true);
+const stackLimit = getOptionValue('--stack-trace-limit');
+if (typeof stackLimit === 'number') Error.stackTraceLimit = stackLimit;
+if (getOptionValue('--expose-gc')) {
+  ObjectDefineProperty(globalThis, 'gc', {
+    enumerable: true, writable: true, configurable: false,
+    value: function gc(options?: { execution?: string }): void | Promise<void> {
+      if (options?.execution === 'async') return Promise.resolve().then(() => requestGC());
+      requestGC();
+    },
+  });
+}
 
 // Node's is_main_thread.js: the streams are made the first time they are asked for.
 let stdout: StdioWriteStream | undefined;
@@ -380,11 +423,7 @@ ObjectDefineProperty(process, 'stdin', {
   enumerable: true,
   get(): unknown {
     if (!stdin) {
-      if (told.__VELA_IPC_CHANNEL === '1' || told.__VELA_WORKER_THREAD_ID !== undefined) {
-        // The parent's messages come in there: the program has no input of its own.
-        const { Readable } = require('node:stream') as typeof import('node:stream');
-        stdin = new Readable({ read() {} });
-      } else if (isatty(0)) {
+      if (isatty(0)) {
         const { ReadStream } = require('node:tty') as typeof import('node:tty');
         stdin = new ReadStream(0);
       } else {
@@ -451,6 +490,21 @@ internalBinding('vela_loop').setTimerWarning(function emitTimerWarning(message: 
 
 // `console` and `global`, as Node's bootstrap/node.js sets them up.
 globalThis.global = globalThis;
+// Install on the globals too, even when node:timers has never been loaded.
+{
+  const custom = primordials.SymbolFor('nodejs.util.promisify.custom');
+  ObjectDefineProperty(globalThis.setTimeout, custom, {
+    __proto__: null,
+    enumerable: true,
+    get() { return require('node:timers/promises').setTimeout; },
+  });
+  ObjectDefineProperty(globalThis.setImmediate, custom, {
+    __proto__: null,
+    enumerable: true,
+    get() { return require('node:timers/promises').setImmediate; },
+  });
+}
+
 // Node's exposed-wildcard.js (`exposeNamespace`), then pre_execution.js's
 // `initializeGlobalConsole`, which binds it to `process.stdout` and `process.stderr`.
 const globalConsole = require('node:internal/console/global').default;
@@ -537,29 +591,119 @@ defineLazyProperties(
 );
 
 if (typeof (globalThis as Record<string, unknown>).Intl === 'undefined') {
-  class NumberFormat {
+  // English list patterns for the bootstrap's English-only Intl fallback.
+  interface ListPart { type: 'literal' | 'element'; value: string }
+  class ListFormat {
+    #locale: string;
+    #style: string;
+    #type: string;
+    constructor(locales?: string | string[], options: { type?: string; style?: string } = {}) {
+      const locale = primordials.ArrayIsArray(locales) ? locales[0] : locales;
+      this.#locale = locale === 'en' || locale === 'en-GB' ? locale : 'en-US';
+      const { type = 'conjunction', style = 'long' } = options;
+      if (type !== 'conjunction' && type !== 'disjunction' && type !== 'unit') {
+        throw new primordials.RangeError('Invalid list type');
+      }
+      if (style !== 'long' && style !== 'short' && style !== 'narrow') {
+        throw new primordials.RangeError('Invalid list style');
+      }
+      this.#type = type;
+      this.#style = style;
+    }
+    resolvedOptions() {
+      return { locale: this.#locale, type: this.#type, style: this.#style };
+    }
+    formatToParts(list: Iterable<string> = []): ListPart[] {
+      const values: string[] = [];
+      for (const item of list) {
+        if (typeof item !== 'string') throw new primordials.TypeError('List items must be strings');
+        primordials.ArrayPrototypePush(values, item);
+      }
+      const parts: ListPart[] = [];
+      const separator = this.#type === 'unit' && this.#style === 'narrow' ? ' ' : ', ';
+      let last = separator;
+      if (this.#type === 'disjunction' || (this.#type === 'conjunction' && this.#style !== 'narrow')) {
+        const word = this.#type === 'disjunction' ? 'or' : this.#style === 'short' ? '&' : 'and';
+        last = (values.length > 2 && this.#locale !== 'en-GB' ? ', ' : ' ') + word + ' ';
+      }
+      for (let i = 0; i < values.length; i++) {
+        if (i > 0) {
+          primordials.ArrayPrototypePush(parts, { type: 'literal', value: i === values.length - 1 ? last : separator });
+        }
+        primordials.ArrayPrototypePush(parts, { type: 'element', value: values[i] });
+      }
+      return parts;
+    }
+    format(list?: Iterable<string>): string {
+      const parts = this.formatToParts(list);
+      let text = '';
+      for (let i = 0; i < parts.length; i++) text += parts[i].value;
+      return text;
+    }
+    get [SymbolToStringTag]() { return 'Intl.ListFormat'; }
+  }
+  interface NumberOptions {
+    minimumFractionDigits?: number;
+    maximumFractionDigits?: number;
+    useGrouping?: boolean;
+    style?: string;
+    currency?: string;
+  }
+  class NumberFormatter {
     #minFrac: number;
     #maxFrac: number;
-    constructor(_locales?: unknown, options?: { minimumFractionDigits?: number; maximumFractionDigits?: number }) {
-      this.#minFrac = options?.minimumFractionDigits ?? 0;
-      this.#maxFrac = options?.maximumFractionDigits ?? 3;
-    }
-    format(value: number): string {
-      const n = Number(value);
-      if (!Number.isFinite(n)) return String(n);
-      const s = n.toFixed(this.#maxFrac);
-      if (this.#maxFrac === 0 || this.#minFrac === this.#maxFrac) return s;
-      const parts = s.split('.');
-      let frac = parts[1] ?? '';
-      while (frac.length > this.#minFrac && frac.endsWith('0')) {
-        frac = frac.slice(0, -1);
+    #group: boolean;
+    #currency?: string;
+    constructor(options: NumberOptions = {}) {
+      if (options.style === 'currency') {
+        if (options.currency === undefined) throw new primordials.TypeError('Currency code is required');
+        if (!primordials.RegExpPrototypeExec(/^[a-z]{3}$/i, options.currency)) {
+          throw new primordials.RangeError('Invalid currency code');
+        }
+        this.#currency = primordials.StringPrototypeToUpperCase(options.currency);
       }
-      return frac.length > 0 ? `${parts[0]}.${frac}` : parts[0];
+      const digits = this.#currency === 'JPY' ? 0 : 2;
+      const min = this.#currency ? digits : 0;
+      this.#minFrac = options.minimumFractionDigits ?? primordials.MathMin(min, options.maximumFractionDigits ?? min);
+      this.#maxFrac = options.maximumFractionDigits ?? primordials.MathMax(this.#minFrac, this.#currency ? digits : 3);
+      if (this.#minFrac < 0 || this.#maxFrac > 100 || this.#minFrac > this.#maxFrac) {
+        throw new primordials.RangeError('Invalid fraction digits');
+      }
+      this.#group = options.useGrouping !== false;
     }
+    format = (value: number): string => {
+      const n = primordials.Number(value);
+      const sign = n < 0 || primordials.ObjectIs(n, -0) ? '-' : '';
+      const code = this.#currency;
+      const prefix = code === 'USD' ? '$' : code === 'EUR' ? '€' : code === 'GBP' ? '£' :
+        code === 'JPY' ? '¥' : code ? code + '\u00a0' : '';
+      if (!primordials.NumberIsFinite(n)) return sign + prefix + (NumberIsNaN(n) ? 'NaN' : '∞');
+      const s = primordials.NumberPrototypeToFixed(primordials.MathAbs(n), this.#maxFrac);
+      const parts = primordials.StringPrototypeSplit(s, '.');
+      let whole = parts[0];
+      if (this.#group) {
+        for (let i = whole.length - 3; i > 0; i -= 3) {
+          whole = primordials.StringPrototypeSlice(whole, 0, i) + ',' + primordials.StringPrototypeSlice(whole, i);
+        }
+      }
+      let frac = parts[1] ?? '';
+      while (frac.length > this.#minFrac && primordials.StringPrototypeEndsWith(frac, '0')) {
+        frac = primordials.StringPrototypeSlice(frac, 0, -1);
+      }
+      return sign + prefix + whole + (frac.length > 0 ? '.' + frac : '');
+    };
     resolvedOptions(): Record<string, unknown> {
-      return { locale: 'en-US', minimumFractionDigits: this.#minFrac, maximumFractionDigits: this.#maxFrac };
+      return { locale: 'en-US', style: this.#currency ? 'currency' : 'decimal', currency: this.#currency,
+        minimumFractionDigits: this.#minFrac, maximumFractionDigits: this.#maxFrac };
     }
+    get [SymbolToStringTag]() { return 'Intl.NumberFormat'; }
   }
+  // ECMA-402 NumberFormat supports calls both with and without new.
+  function NumberFormat(_locales?: unknown, options?: NumberOptions): NumberFormatter {
+    return new NumberFormatter(options);
+  }
+  NumberFormat.prototype = NumberFormatter.prototype;
+  ObjectDefineProperty(NumberFormatter.prototype, 'constructor', { value: NumberFormat, configurable: true, writable: true });
   class DateTimeFormat {
     format(date?: Date | number): string {
       const d = date instanceof Date ? date : new Date(date ?? Date.now());
@@ -718,7 +862,7 @@ if (typeof (globalThis as Record<string, unknown>).Intl === 'undefined') {
   }
   ObjectDefineProperty(globalThis, 'Intl', {
     __proto__: null,
-    value: { NumberFormat, DateTimeFormat, Collator, Segmenter },
+    value: { NumberFormat, DateTimeFormat, Collator, Segmenter, ListFormat },
     writable: true,
     enumerable: false,
     configurable: true,
@@ -860,6 +1004,8 @@ ObjectDefineProperty(globalThis, 'eval', {
   enumerable: false,
   configurable: true,
 });
+
+evalIntrinsic.value = globalThis.eval;
 
 defineValue('dlopen', function dlopen(mod: { exports: unknown }, filename: string): void {
   mod.exports = hostLoadAddon(filename, globalThis, 261201);

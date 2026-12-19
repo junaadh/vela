@@ -17,9 +17,11 @@ const {
   ObjectCreate,
   ObjectDefineProperty,
   ObjectFreeze,
+  ObjectGetOwnPropertyNames,
   ObjectKeys,
   PromiseResolve,
   SafeWeakSet,
+  StringPrototypeTrim,
   Symbol,
 } = primordials;
 
@@ -121,7 +123,10 @@ function evalInObject(code: string, ctx: Record<string, unknown>): unknown {
   // Execute code with `globalThis`/`global`/`self` bound to `ctx`, `this === ctx`,
   // and valid-identifier properties of `ctx` in scope (without `with`, which is disallowed
   // in strict mode).
-  const allKeys = ObjectKeys(ctx);
+  if (StringPrototypeTrim(code).length === 0) return undefined;
+  // Global bindings include non-enumerable names. Object.keys would also
+  // invoke the sandbox's descriptor trap for every name.
+  const allKeys = ObjectGetOwnPropertyNames(ctx);
   const paramNames: string[] = ['globalThis', 'global', 'self'];
   const paramVals: unknown[] = [ctx, ctx, ctx];
   for (let i = 0; i < allKeys.length; i++) {

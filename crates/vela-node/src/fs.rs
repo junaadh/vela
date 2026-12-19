@@ -117,17 +117,9 @@ fn chmod(path: &str, mode: u32) -> io::Result<()> {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
 }
 
-/// A whole file's bytes, read through `fd` from where it is, as Node's `ReadFileUtf8`.
-fn read_all(fd: i32) -> io::Result<Vec<u8>> {
-    let mut bytes = Vec::new();
-    let mut chunk = vec![0; 64 * 1024];
-    loop {
-        let read = sys::read(fd, &mut chunk, -1)?;
-        if read == 0 {
-            return Ok(bytes);
-        }
-        bytes.extend_from_slice(&chunk[..read]);
-    }
+/// `bytes` as text, as Node's `ReadFileUtf8` gives it: what is not UTF-8 becomes U+FFFD.
+fn utf8(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes).unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned())
 }
 
 fn write_all(fd: i32, mut bytes: &[u8]) -> io::Result<()> {
@@ -141,7 +133,7 @@ fn write_all(fd: i32, mut bytes: &[u8]) -> io::Result<()> {
 /// Node's `ReadFileUtf8` of a path: opened with `flags`, read whole, closed.
 fn read_file(path: &str, flags: i32) -> io::Result<Vec<u8>> {
     let fd = sys::open(path, flags, 0o666)?;
-    let bytes = read_all(fd);
+    let bytes = sys::read_to_end(fd);
     let closed = sys::close(fd);
     let bytes = bytes?;
     closed.map(|()| bytes)
@@ -305,12 +297,18 @@ fn register(registry: &mut Registry) -> Result<(), vela_host::RegistrationError>
     fs_call!(module, "mkdtemp", "mkdtemp", |prefix: String| -> String { sys::mkdtemp(&prefix) });
     fs_call!(module, "copyFile", "copyfile", |src: String, dest: String, mode: f64| -> () { copy_file(&src, &dest, mode as i32) });
     fs_call!(module, "readFile", "open", |path: String, flags: f64| -> Typed<u8> { read_file(&path, flags as i32).map(Typed) });
-    fs_call!(module, "readFileFd", "read", |fd: f64| -> Typed<u8> { read_all(fd as i32).map(Typed) });
-    fs_call!(module, "readFileUtf8", "open", |path: String, flags: f64| -> String {
-        read_file(&path, flags as i32).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-    });
+    fs_call!(module, "readFileFd", "read", |fd: f64| -> Typed<u8> { sys::read_to_end(fd as i32).map(Typed) });
+    module.function("readFileUtf8", |cx: &mut Cx, path: String, flags: f64, ctx: Object| -> Result<Option<String>, Throw> {
+        let fd = match sys::open(&path, flags as i32, 0o666) {
+            Ok(fd) => fd,
+            Err(error) => return checked(cx, ctx, Err(error), "open"),
+        };
+        let bytes = sys::read_to_end(fd);
+        let closed = sys::close(fd);
+        checked(cx, ctx, bytes.and_then(|bytes| closed.map(|()| utf8(bytes))), "read")
+    })?;
     fs_call!(module, "readFileUtf8Fd", "read", |fd: f64| -> String {
-        read_all(fd as i32).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        sys::read_to_end(fd as i32).map(utf8)
     });
     fs_call!(module, "writeFileUtf8", "open", |path: String, data: String, flags: f64, mode: f64| -> () {
         write_file(&path, data.as_bytes(), flags as i32, mode as u32)
