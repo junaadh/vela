@@ -19,11 +19,13 @@
 mod dis;
 mod fault;
 pub use fault::Fault;
+mod immediate;
 mod interactive;
 pub use interactive::{Inspection, Interactive};
 mod late;
 mod load;
 mod snapshot;
+mod switch;
 mod table;
 mod native;
 #[cfg(feature = "threaded")]
@@ -66,7 +68,7 @@ pub use api::{
 use heap::bigint::Arith;
 use table::Table;
 use value::{
-    Pool, Str, V, Val, less_eq, loose_eq, strict_eq, type_index, units,
+    Pool, Str, V, Val, less_eq, loose_eq, strict_eq, units,
 };
 
 /// An owned JavaScript value crossing the embedding boundary.
@@ -522,6 +524,15 @@ impl Program {
         }
     }
 
+    /// String constant `value`, as `Insn::Str` loads it.
+    #[inline]
+    pub(crate) fn string_constant(&self, value: u32) -> Val {
+        match self.dyn_strs.is_empty() {
+            true => Val::str(value),
+            false => self.dyn_strs[value as usize],
+        }
+    }
+
     #[inline(always)]
     pub(crate) fn is_local_func(&self, func: u32) -> Option<u32> {
         let local = func.checked_sub(self.func_base)?;
@@ -681,7 +692,7 @@ impl Program {
             strs: self.dyn_strs.len() as u32,
             bigints: self.bigints.len() as u32,
         }
-        .apply(&mut added.code, &mut added.funcs);
+        .apply(&mut added.code, &mut added.funcs, &mut added.operands);
         for (cell, &insn) in self.code[start..].iter().zip(&added.code) {
             cell.set(insn);
         }
@@ -3412,12 +3423,9 @@ impl Vm {
                 Insn::Bool { dst, value } => r!(dst) = Val::bool(value),
                 Insn::Num { dst, value } => r!(dst) = Val::num(program.nums[value as usize]),
                 Insn::Str { dst, value } => {
-                    r!(dst) = if !program.dyn_strs.is_empty() {
-                        program.dyn_strs[value as usize]
-                    } else {
-                        Val::str(value)
-                    };
+                    r!(dst) = program.string_constant(value);
                 }
+                Insn::ShortStr { units, dst } => r!(dst) = Val::short(value::Short::from_padded(units)),
                 Insn::Fn { dst, func } => r!(dst) = Val::function(func),
                 Insn::Move { dst, src } => r!(dst) = r!(src),
                 Insn::Add { dst, a, b } => {
@@ -3519,14 +3527,7 @@ impl Vm {
                 }
                 Insn::TypeOf { dst, src } => {
                     count!(generic_ops);
-                    let value = r!(src);
-                    // A class is an object that is `"function"`.
-                    let name = if self.heap.constructor(value).is_some() {
-                        5
-                    } else {
-                        type_index(value) as u32
-                    };
-                    r!(dst) = Val::str(value::TYPE_NAME_IDS + name);
+                    r!(dst) = Val::str(value::TYPE_NAME_IDS + immediate::type_of(&self.heap, r!(src)) as u32);
                 }
                 Insn::LessEq { dst, a, b } => {
                     count!(generic_ops);
@@ -4162,6 +4163,34 @@ impl Vm {
                     if !greater {
                         jump!(target(here, offset.into()));
                     }
+                }
+                Insn::JumpIfNotStrictEq { a, b, target: offset } => {
+                    count!(generic_ops);
+                    if !strict_eq(pool, &self.heap, r!(a), r!(b)) {
+                        jump!(target(here, offset.into()));
+                    }
+                }
+                Insn::JumpIfStrictEq { a, b, target: offset } => {
+                    count!(generic_ops);
+                    if strict_eq(pool, &self.heap, r!(a), r!(b)) {
+                        jump!(target(here, offset.into()));
+                    }
+                }
+                Insn::JumpIfNotIs { value, test, target: offset } => {
+                    count!(generic_ops);
+                    if !immediate::is(&self.heap, test, r!(value)) {
+                        jump!(target(here, offset.into()));
+                    }
+                }
+                Insn::JumpIfIs { value, test, target: offset } => {
+                    count!(generic_ops);
+                    if immediate::is(&self.heap, test, r!(value)) {
+                        jump!(target(here, offset.into()));
+                    }
+                }
+                Insn::Switch { src, table } => {
+                    count!(generic_ops);
+                    jump!(target(here, switch::find(program, &self.heap, table, r!(src))));
                 }
                 Insn::JumpIfNotLessNum { a, b, target: offset } => {
                     count!(typed_ops);

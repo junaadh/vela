@@ -5,7 +5,6 @@ use vela_ir::Type;
 
 use crate::heap::bigint::Arith;
 
-use crate::value::S;
 use crate::{
     Fault, Exit, Host, Limits, Program, RunError, Vm,
     load::Insn,
@@ -113,7 +112,7 @@ fn less_slow(cx: &mut Cx<'_>, a: Val, b: Val) -> Result<bool, RunError> {
     crate::value::less(cx.program.pool(), &cx.vm.heap, a, b, false)
 }
 
-/// `<=`, `==` and `===` when the operands are not both numbers.
+/// `<=` and `==` when the operands are not both numbers.
 #[inline(never)]
 fn compare_slow(cx: &mut Cx<'_>, insn: Insn, a: Val, b: Val) -> Result<bool, RunError> {
     let pool = cx.program.pool();
@@ -122,7 +121,6 @@ fn compare_slow(cx: &mut Cx<'_>, insn: Insn, a: Val, b: Val) -> Result<bool, Run
         Insn::LessEq { .. } => crate::value::less_eq(pool, strings, a, b),
         Insn::GreaterEq { .. } => crate::value::less_eq(pool, strings, b, a),
         Insn::Greater { .. } => crate::value::less(pool, strings, b, a, false),
-        Insn::StrictEq { .. } => Ok(crate::value::strict_eq(pool, strings, a, b)),
         Insn::LooseEq { .. } => crate::value::loose_eq(pool, strings, a, b),
         _ => unreachable!("compare_slow reached from a non-comparison instruction"),
     }
@@ -516,6 +514,9 @@ impl Zero for i16 {
 impl Zero for u32 {
     const ZERO: Self = 0;
 }
+impl Zero for [u8; crate::value::MAX_SHORT] {
+    const ZERO: Self = [0; crate::value::MAX_SHORT];
+}
 impl Zero for bool {
     const ZERO: Self = false;
 }
@@ -650,7 +651,7 @@ handler! {
 }
 
 handler! {
-    /// `less_eq`, `strict_eq` and `loose_eq` when the operands are not both numbers.
+    /// `less_eq` and `loose_eq` when the operands are not both numbers.
     // Never inlined: inlined, its calls would put the stack frame back in the fast handler.
     #[inline(never)]
     fn op_compare_slow(code, pc, cx) {
@@ -660,7 +661,6 @@ handler! {
             Insn::LessEq { dst, a, b }
             | Insn::GreaterEq { dst, a, b }
             | Insn::Greater { dst, a, b }
-            | Insn::StrictEq { dst, a, b }
             | Insn::LooseEq { dst, a, b } => (dst, a, b),
             _ => unreachable!("op_compare_slow reached from a non-comparison instruction"),
         };
@@ -673,6 +673,56 @@ handler! {
         // `compare_slow` reads `vm.heap`, never `vm.regs`: the frame is where it was.
         w!(dst, Val::bool(result));
         next!(pc + 1)
+    }
+}
+
+handler! {
+    /// `===` of two strings whose units must be compared.
+    // Never inlined: inlined, its calls would put the stack frame back in the fast handler.
+    #[inline(never)]
+    fn op_strict_eq_slow(code, pc, cx) {
+        decode!(Insn::StrictEq { dst, a, b });
+        let equal = crate::value::strict_eq(cx.program.pool(), &cx.vm.heap, r!(a), r!(b));
+        w!(dst, Val::bool(equal));
+        next!(pc + 1)
+    }
+}
+
+handler! {
+    /// As `op_strict_eq_slow`, for either jump.
+    #[inline(never)]
+    fn op_jump_eq_slow(code, pc, cx) {
+        // SAFETY: as in `decode!`: `pc` was checked before the fast handler ran.
+        let insn = unsafe { code.get_unchecked(pc) }.get();
+        let (a, b, target, when) = match insn {
+            Insn::JumpIfStrictEq { a, b, target } => (a, b, target, true),
+            Insn::JumpIfNotStrictEq { a, b, target } => (a, b, target, false),
+            _ => unreachable!("op_jump_eq_slow reached from another instruction"),
+        };
+        if crate::value::strict_eq(cx.program.pool(), &cx.vm.heap, r!(a), r!(b)) == when {
+            jump!(crate::load::target(pc, target.into()))
+        } else {
+            next!(pc + 1)
+        }
+    }
+}
+
+handler! {
+    /// Either jump on `typeof` of an object: some are functions.
+    #[inline(never)]
+    fn op_jump_is_slow(code, pc, cx) {
+        // SAFETY: as in `decode!`: `pc` was checked before the fast handler ran.
+        let insn = unsafe { code.get_unchecked(pc) }.get();
+        let (value, test, target, when) = match insn {
+            Insn::JumpIfIs { value, test, target } => (value, test, target, true),
+            Insn::JumpIfNotIs { value, test, target } => (value, test, target, false),
+            _ => unreachable!("op_jump_is_slow reached from another instruction"),
+        };
+        if crate::immediate::is(&cx.vm.heap, test, r!(value)) == when {
+            jump!(crate::load::target(pc, target.into()))
+        } else {
+            next!(pc + 1)
+        }
     }
 }
 
@@ -1420,6 +1470,10 @@ handlers! {
         w!(dst, Val::str(value));
         next!(pc + 1)
     }
+    ShortStr { units, dst } => fn op_short_str(code, pc, cx) {
+        w!(dst, Val::short(crate::value::Short::from_padded(units)));
+        next!(pc + 1)
+    }
     Fn { dst, func } => fn op_fn(code, pc, cx) {
         w!(dst, Val::function(func));
         next!(pc + 1)
@@ -1571,13 +1625,7 @@ handlers! {
     }
     TypeOf { dst, src } => fn op_typeof(code, pc, cx) {
         check!(dst, src);
-        let value = r!(src);
-        // A class is an object that is `"function"`.
-        let name = if cx.vm.heap.constructor(value).is_some() {
-            5
-        } else {
-            crate::value::type_index(value) as u32
-        };
+        let name = crate::immediate::type_of(&cx.vm.heap, r!(src)) as u32;
         w!(dst, Val::str(crate::value::TYPE_NAME_IDS + name));
         next!(pc + 1)
     }
@@ -1639,17 +1687,9 @@ handlers! {
     }
     StrictEq { dst, a, b } => fn op_strict_eq(code, pc, cx) {
         check!(dst, a, b);
-        let (x, y) = (r!(a), r!(b));
-        let result = match (x.unpack(), y.unpack()) {
-            (V::Num(x), V::Num(y)) => x == y,
-            // Two short ones are equal exactly when their bits are.
-            (V::Str(S::Short(_)), V::Str(S::Short(_))) => x == y,
-            // The same string, or two to compare unit by unit.
-            (V::Str(_), V::Str(_)) => x == y || crate::value::strict_eq(cx.program.pool(), &cx.vm.heap, x, y),
-            // Anything else is equal exactly when its bits are (`value::strict_eq`).
-            // `===` never converts, so an object needs no call to the prelude.
-            (V::Num(_), _) | (_, V::Num(_)) => false,
-            _ => x == y,
+        // `===` never converts, so an object needs no call to the prelude.
+        let Some(result) = crate::value::quick_eq(r!(a), r!(b)) else {
+            slow!(op_strict_eq_slow)
         };
         w!(dst, Val::bool(result));
         next!(pc + 1)
@@ -1915,6 +1955,48 @@ handlers! {
         } else {
             next!(pc + 1)
         }
+    }
+
+    JumpIfNotStrictEq { a, b, target } => fn op_jne(code, pc, cx) {
+        check!(a, b);
+        match crate::value::quick_eq(r!(a), r!(b)) {
+            Some(true) => next!(pc + 1),
+            Some(false) => jump!(crate::load::target(pc, target.into())),
+            None => slow!(op_jump_eq_slow),
+        }
+    }
+
+    JumpIfStrictEq { a, b, target } => fn op_jeq(code, pc, cx) {
+        check!(a, b);
+        match crate::value::quick_eq(r!(a), r!(b)) {
+            Some(true) => jump!(crate::load::target(pc, target.into())),
+            Some(false) => next!(pc + 1),
+            None => slow!(op_jump_eq_slow),
+        }
+    }
+
+    JumpIfNotIs { value, test, target } => fn op_jump_not_is(code, pc, cx) {
+        check!(value);
+        match crate::immediate::quick(test, r!(value)) {
+            Some(true) => next!(pc + 1),
+            Some(false) => jump!(crate::load::target(pc, target.into())),
+            None => slow!(op_jump_is_slow),
+        }
+    }
+
+    JumpIfIs { value, test, target } => fn op_jump_is(code, pc, cx) {
+        check!(value);
+        match crate::immediate::quick(test, r!(value)) {
+            Some(true) => jump!(crate::load::target(pc, target.into())),
+            Some(false) => next!(pc + 1),
+            None => slow!(op_jump_is_slow),
+        }
+    }
+
+    Switch { src, table } => fn op_switch(code, pc, cx) {
+        check!(src);
+        let offset = crate::switch::find(cx.program, &cx.vm.heap, table, r!(src));
+        jump!(crate::load::target(pc, offset))
     }
 
     JumpIfNotLessNum { a, b, target } => fn op_jnl_num(code, pc, cx) {

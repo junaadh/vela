@@ -71,6 +71,12 @@ fn every_call_path_agrees() {
 }
 
 #[test]
+fn switches_branches_and_locals() {
+    agree_with_file("switch_and_locals.mjs");
+    agree_with_file("switch_and_locals.cjs");
+}
+
+#[test]
 fn whole_files() {
     agree_with_file("read_file.mjs");
 }

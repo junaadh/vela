@@ -484,6 +484,33 @@ pub enum Terminator {
         on_match: Target,
         on_other: Target,
     },
+    /// To the first case that `value` is `===` to, or else to `default`.
+    Switch {
+        value: Reg,
+        cases: Vec<(Case, Target)>,
+        default: Target,
+    },
+}
+
+/// What a [`Terminator::Switch`] compares with.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum Case {
+    Number(f64),
+    String(Vec<u16>),
+}
+
+impl Terminator {
+    /// Where it can go, in order.
+    pub fn targets(&self) -> impl Iterator<Item = &Target> {
+        let (cases, first, second): (&[_], _, _) = match self {
+            Terminator::Return(_) | Terminator::Throw(_) => (&[], None, None),
+            Terminator::Jump(target) => (&[], Some(target), None),
+            Terminator::Branch { on_true, on_false, .. } => (&[], Some(on_true), Some(on_false)),
+            Terminator::Guard { on_match, on_other, .. } => (&[], Some(on_match), Some(on_other)),
+            Terminator::Switch { cases, default, .. } => (cases, Some(default), None),
+        };
+        cases.iter().map(|(_, target)| target).chain(first).chain(second)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -861,6 +888,12 @@ fn verify_function(function: &Function, names: &HashMap<&str, u32>, errors: &mut
                     errors,
                 );
                 check_target(function, at, &regs, &blocks, on_other, None, errors);
+            }
+            Terminator::Switch { value, .. } => {
+                check_reg(function, at, &regs, *value, Some(Type::Value), errors);
+                for target in block.terminator.targets() {
+                    check_target(function, at, &regs, &blocks, target, None, errors);
+                }
             }
         }
         for slot in function

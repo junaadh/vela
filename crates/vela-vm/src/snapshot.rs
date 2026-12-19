@@ -183,6 +183,15 @@ impl Field for i16 {
     }
 }
 
+impl Field for [u8; crate::value::MAX_SHORT] {
+    fn put(self, out: &mut Writer) {
+        self.into_iter().for_each(|unit| out.u8(unit));
+    }
+    fn get(input: &mut Reader<'_>) -> Option<Self> {
+        input.bytes(crate::value::MAX_SHORT)?.try_into().ok()
+    }
+}
+
 impl Field for bool {
     fn put(self, out: &mut Writer) {
         out.bool(self);

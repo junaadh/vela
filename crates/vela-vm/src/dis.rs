@@ -11,7 +11,8 @@ use std::ops::Range;
 use crate::{
     Program,
     load::{FuncInfo, Insn, target},
-    value::Str,
+    immediate, switch,
+    value::{MAX_SHORT, Str},
 };
 
 impl Program {
@@ -74,6 +75,7 @@ impl Program {
                 Insn::Bool { dst, value } => (dst, value.to_string()),
                 Insn::Num { dst, value } => (dst, self.nums[value as usize].to_string()),
                 Insn::Str { dst, value } => (dst, self.string(self.strs[value as usize])),
+                Insn::ShortStr { units, dst } => (dst, short(units)),
                 Insn::Fn { dst, func } => (dst, format!("fn {:?}", self.func_name(func))),
                 _ => continue,
             };
@@ -133,6 +135,7 @@ impl Line<'_> {
                 "str",
                 format!("r{dst}, {}", p.string(p.strs[value as usize])),
             ),
+            ShortStr { units, dst } => op("str", format!("r{dst}, {}", short(units))),
             Fn { dst, func } => op("fn", format!("r{dst}, fn {:?}", p.func_name(func))),
 
             // dst and one source
@@ -321,6 +324,30 @@ impl Line<'_> {
             JumpIfNotLess { a, b, target } => self.jnl("jnl", a, b, target),
             JumpIfNotGreater { a, b, target } => self.jnl("jng", a, b, target),
             JumpIfNotLessNum { a, b, target } => self.jnl("jnl.num", a, b, target),
+            JumpIfNotStrictEq { a, b, target } => self.jnl("jne", a, b, target),
+            JumpIfStrictEq { a, b, target } => self.jnl("jeq", a, b, target),
+            JumpIfNotIs { value, test, target } => self.jump_is("jisnt", value, test, target),
+            JumpIfIs { value, test, target } => self.jump_is("jis", value, test, target),
+            Switch { src, table } => {
+                let src = self.r(u32::from(src));
+                let table = &p.operands[table as usize..];
+                let mut cases: Vec<(usize, String)> = switch::string_slots(table)
+                    .map(|at| (at, p.string(p.strs[table[at + 1] as usize])))
+                    .chain(switch::number_slots(table).map(|at| {
+                        let bits = u64::from(table[at]) | u64::from(table[at + 1]) << 32;
+                        (at, f64::from_bits(bits).to_string())
+                    }))
+                    .collect();
+                // In the order of the cases' code, not of the table.
+                cases.sort_by_key(|&(at, _)| table[at + switch::OFFSET] as i32);
+                let mut text = format!("{src} ?");
+                for (at, case) in cases {
+                    let to = self.at(table[at + switch::OFFSET] as i32);
+                    text += &format!(" {case}: {to},");
+                }
+                let default = self.at(table[switch::DEFAULT] as i32);
+                op("switch", format!("{text} else {default}"))
+            }
             GuardOne {
                 ty,
                 val,
@@ -389,11 +416,23 @@ impl Line<'_> {
         op(name, format!("r{dst}, {a}, {b}"))
     }
 
+    fn jump_is(&mut self, name: &str, value: u16, test: u16, target: i16) -> String {
+        let value = self.r(u32::from(value));
+        let target = self.at(target);
+        op(name, format!("{}, {target}", immediate::text(test, &value)))
+    }
+
     fn jnl(&mut self, name: &str, a: u16, b: u16, target: i16) -> String {
         let (a, b) = (self.r(u32::from(a)), self.r(u32::from(b)));
         let target = self.at(target);
         op(name, format!("{a}, {b}, {target}"))
     }
+}
+
+/// An `Insn::ShortStr`'s string, quoted and escaped.
+fn short(units: [u8; MAX_SHORT]) -> String {
+    let text: String = units.into_iter().filter(|&unit| unit != 0).map(char::from).collect();
+    format!("{text:?}")
 }
 
 /// The mnemonic, padded to a column, then the operands.

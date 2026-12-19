@@ -192,12 +192,8 @@ impl Vm {
             let units = &lowered.pool[s.start as usize..(s.start + s.len) as usize];
             strs.push(if i as u32 <= value::OBJECT_STRING {
                 Val::str(i as u32)
-            } else if units.is_empty() {
-                Val::str(value::EMPTY)
             } else {
-                let v = self.heap.alloc_str(units)?;
-                self.heap.interactive_cells.push(v);
-                v
+                self.heap.literal(units)?
             });
         }
 

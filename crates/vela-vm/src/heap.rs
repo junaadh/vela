@@ -732,6 +732,8 @@ pub(crate) struct Heap {
     /// Cells `0..globals` are the module globals: always live.
     globals: u32,
     pub(crate) interactive_cells: Vec<Val>,
+    /// The string constants of code loaded at runtime: equal ones are one string.
+    pub(crate) literals: crate::FastMap<Box<[u16]>, Val>,
     /// Metadata for functions loaded dynamically via `eval` / `Function`, indexed by
     /// `func_id - main_program.fn_meta.len()`.
     pub(crate) dyn_fn_meta: Vec<FnMeta>,
@@ -790,6 +792,7 @@ impl Heap {
         }
         self.globals = globals;
         self.interactive_cells.clear();
+        self.literals.clear();
         self.dyn_fn_meta.clear();
         self.allocated = 0;
         self.trigger = MIN_TRIGGER;
@@ -939,6 +942,17 @@ impl Heap {
             narrow(units, &mut self.bytes.data[start..start + units.len()]);
         }
         self.string_prefix(block, units.len())
+    }
+
+    /// The string constant `units` of code loaded at runtime, which lives as long as the heap.
+    pub(crate) fn literal(&mut self, units: &[u16]) -> Result<Val, RunError> {
+        if let Some(&known) = self.literals.get(units) {
+            return Ok(known);
+        }
+        let value = self.alloc_str(units)?;
+        self.interactive_cells.push(value);
+        self.literals.insert(units.into(), value);
+        Ok(value)
     }
 
     /// Copies units of a byte each (Latin-1) into a new string.

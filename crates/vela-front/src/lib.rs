@@ -4723,7 +4723,7 @@ fn compile_function<'a>(
     let targeted: HashSet<BlockId> = fast
         .blocks
         .iter()
-        .flat_map(|block| edges(&block.terminator))
+        .flat_map(|block| block.terminator.targets())
         .map(|target| target.block)
         .collect();
     for resume in resume_blocks {
@@ -4734,19 +4734,28 @@ fn compile_function<'a>(
     Ok(generic.into_functions(fast.blocks, fast.slots))
 }
 
-fn edges(terminator: &Terminator) -> Vec<&Target> {
-    match terminator {
-        Terminator::Return(_) | Terminator::Throw(_) => vec![],
-        Terminator::Jump(target) => vec![target],
-        Terminator::Branch {
-            on_true, on_false, ..
-        }
-        | Terminator::Guard {
-            on_match: on_true,
-            on_other: on_false,
-            ..
-        } => vec![on_true, on_false],
+/// A block a test goes to, and the live values it takes.
+struct Way {
+    block: BlockId,
+    live: Vec<(Reg, Type)>,
+}
+
+/// The fewest cases a table of them is for: below it, comparing one by one is as fast.
+const TABLE_CASES: usize = 4;
+
+/// The cases of `statement`, with their places in it, when each is a number or a string
+/// written out: evaluating those does nothing, so they can be looked up at once.
+fn literal_cases(statement: &ast::SwitchStmt) -> Option<Vec<(usize, Case)>> {
+    let mut cases = Vec::with_capacity(statement.cases.len());
+    for (at, case) in statement.cases.iter().enumerate() {
+        cases.push((at, match case.test.as_deref() {
+            None => continue,
+            Some(ast::Expr::Lit(ast::Lit::Num(number))) => Case::Number(number.value),
+            Some(ast::Expr::Lit(ast::Lit::Str(text))) => Case::String(text.value.as_wtf8().to_ill_formed_utf16().collect()),
+            Some(_) => return None,
+        }));
     }
+    (cases.len() >= TABLE_CASES).then_some(cases)
 }
 
 /// Undoes the split at a resume point no guard jumps to. The split passes every live value
@@ -4758,7 +4767,7 @@ fn merge_into_predecessor(blocks: &mut Vec<Block>, id: BlockId) {
     let mut predecessors = blocks
         .iter()
         .enumerate()
-        .filter(|(_, block)| edges(&block.terminator).iter().any(|t| t.block == id));
+        .filter(|(_, block)| block.terminator.targets().any(|t| t.block == id));
     let (Some((before, _)), None) = (predecessors.next(), predecessors.next()) else {
         return;
     };
@@ -5773,9 +5782,11 @@ impl<'a> Builder<'a> {
                 self.store(declaration.ident.sym.as_str(), class, true);
             }
             ast::Stmt::Expr(expression) => {
-                let value = self.expr(&expression.expr)?;
                 // Only top-level, straight-line expression statements define the CLI result.
-                if self.name.ends_with(":@init") && self.scopes.len() == 1 {
+                if !(self.name.ends_with(":@init") && self.scopes.len() == 1) {
+                    self.effect(&expression.expr)?;
+                } else {
+                    let value = self.expr(&expression.expr)?;
                     self.completion = Some(value.reg);
                     self.completion_ty = value.ty;
                     // Across `await`s it lives in a local.
@@ -5871,32 +5882,112 @@ impl<'a> Builder<'a> {
         true
     }
 
-    /// A boolean register for a branch. Comparisons already produce one.
-    fn condition(&mut self, test: &ast::Expr) -> Result<Reg> {
-        let test = self.expr(test)?;
-        Ok(if test.ty == Type::Boolean {
-            test.reg
-        } else {
-            self.emit(Op::Truthy(test.reg))
-        })
+    /// Goes to `yes` when `test` is truthy and to `no` when it is not. Both blocks get the
+    /// values live now; returns those, with the types they have there, for each.
+    fn branch_on(&mut self, test: &ast::Expr, yes: BlockId, no: BlockId) -> Result<[Way; 2]> {
+        let mut ways = [yes, no].map(|block| Way { block, live: self.live.clone() });
+        let [yes, no] = &mut ways;
+        self.decide(test, yes, no)?;
+        Ok(ways)
+    }
+
+    /// `&&`, `||` and `!` become jumps: no boolean is made just to be tested again.
+    fn decide(&mut self, test: &ast::Expr, yes: &mut Way, no: &mut Way) -> Result<()> {
+        match test {
+            ast::Expr::Paren(inner) => return self.decide(&inner.expr, yes, no),
+            ast::Expr::Unary(unary) if unary.op == ast::UnaryOp::Bang => return self.decide(&unary.arg, no, yes),
+            ast::Expr::Bin(binary) if matches!(binary.op, ast::BinaryOp::LogicalAnd | ast::BinaryOp::LogicalOr) => {
+                let mut right = Way { block: self.block(), live: self.live[..yes.live.len()].to_vec() };
+                match binary.op {
+                    ast::BinaryOp::LogicalAnd => self.decide(&binary.left, &mut right, no)?,
+                    _ => self.decide(&binary.left, yes, &mut right)?,
+                }
+                self.follow(right);
+                return self.decide(&binary.right, yes, no);
+            }
+            _ => {}
+        }
+        let value = self.expr(test)?;
+        // Comparisons already give a boolean.
+        let condition = if value.ty == Type::Boolean { value.reg } else { self.emit(Op::Truthy(value.reg)) };
+        let on_true = self.way(yes);
+        let on_false = self.way(no);
+        self.seal(Terminator::Branch { condition, on_true, on_false });
+        Ok(())
+    }
+
+    /// Evaluates `expression`, whose value nothing reads: `a && b()` and `a ? b() : c()` are
+    /// then the `if`s they stand for. Leaves the live values as they were.
+    fn effect(&mut self, expression: &ast::Expr) -> Result<()> {
+        let outer = self.loc;
+        if let Some(loc) = self.context.source.locate(expression.span()) {
+            self.loc = loc;
+        }
+        let kept = self.live.len();
+        let way = |this: &mut Self| Way { block: this.block(), live: this.live.clone() };
+        match expression {
+            ast::Expr::Paren(inner) => self.effect(&inner.expr)?,
+            ast::Expr::Unary(unary) if matches!(unary.op, ast::UnaryOp::Bang | ast::UnaryOp::Void) => self.effect(&unary.arg)?,
+            ast::Expr::Seq(sequence) => {
+                for expression in &sequence.exprs {
+                    self.effect(expression)?;
+                }
+            }
+            ast::Expr::Bin(binary) if matches!(binary.op, ast::BinaryOp::LogicalAnd | ast::BinaryOp::LogicalOr) => {
+                let (mut right, mut exit) = (way(self), way(self));
+                match binary.op {
+                    ast::BinaryOp::LogicalAnd => self.decide(&binary.left, &mut right, &mut exit)?,
+                    _ => self.decide(&binary.left, &mut exit, &mut right)?,
+                }
+                self.effect_to(right, &binary.right, &mut exit)?;
+                self.follow(exit);
+            }
+            ast::Expr::Cond(conditional) => {
+                let (mut yes, mut no, mut exit) = (way(self), way(self), way(self));
+                self.decide(&conditional.test, &mut yes, &mut no)?;
+                self.effect_to(yes, &conditional.cons, &mut exit)?;
+                self.effect_to(no, &conditional.alt, &mut exit)?;
+                self.follow(exit);
+            }
+            _ => drop(self.expr(expression)?),
+        }
+        self.live.truncate(kept);
+        self.loc = outer;
+        Ok(())
+    }
+
+    /// Evaluates `expression` for its effects at the end of `from`, then goes to `exit`.
+    fn effect_to(&mut self, from: Way, expression: &ast::Expr, exit: &mut Way) -> Result<()> {
+        self.follow(from);
+        self.effect(expression)?;
+        let target = self.way(exit);
+        self.seal(Terminator::Jump(target));
+        Ok(())
+    }
+
+    /// The edge from here to `way`.
+    fn way(&self, way: &mut Way) -> Target {
+        // The registers are the ones from before the test: only types can have changed.
+        for (there, here) in way.live.iter_mut().zip(&self.live) {
+            debug_assert_eq!(there.0, here.0);
+            if there.1 != here.1 {
+                there.1 = Type::Value;
+            }
+        }
+        Target { block: way.block, args: way.live.iter().map(|&(reg, _)| reg).collect() }
+    }
+
+    /// Opens the block `way` leads to.
+    fn follow(&mut self, way: Way) {
+        self.open_with(way.block, way.live.clone());
+        self.live = way.live;
     }
 
     fn if_statement(&mut self, statement: &ast::IfStmt) -> Result<()> {
-        let condition = self.condition(&statement.test)?;
         let yes = self.block();
         let no = self.block();
         let join = self.block();
-        self.seal(Terminator::Branch {
-            condition,
-            on_true: Target {
-                block: yes,
-                args: vec![],
-            },
-            on_false: Target {
-                block: no,
-                args: vec![],
-            },
-        });
+        self.branch_on(&statement.test, yes, no)?;
         self.open(yes);
         self.scoped(&statement.cons)?;
         let yes_reaches_join = self.jump_if_reachable(join);
@@ -5918,18 +6009,7 @@ impl<'a> Builder<'a> {
         let exit = self.block();
         self.jump_if_reachable(header);
         self.open(header);
-        let condition = self.condition(&statement.test)?;
-        self.seal(Terminator::Branch {
-            condition,
-            on_true: Target {
-                block: body,
-                args: vec![],
-            },
-            on_false: Target {
-                block: exit,
-                args: vec![],
-            },
-        });
+        self.branch_on(&statement.test, body, exit)?;
         self.open(body);
         self.loop_body(exit, header, &statement.body)?;
         self.jump_if_reachable(header);
@@ -6186,33 +6266,39 @@ impl<'a> Builder<'a> {
             .iter()
             .position(|case| case.test.is_none())
             .map_or(exit, |i| bodies[i]);
-        // The discriminant is the only value carried from test to test.
-        let carried = vec![(discriminant.reg, discriminant.ty)];
-        for (case, &body) in statement.cases.iter().zip(&bodies) {
-            let Some(test) = &case.test else {
-                continue;
-            };
-            let value = self.expr(test)?;
-            let matched = self.emit(Op::StrictEq(discriminant.reg, value.reg));
-            let next = self.block();
-            self.seal(Terminator::Branch {
-                condition: matched,
-                on_true: Target {
-                    block: body,
-                    args: vec![],
-                },
-                on_false: Target {
-                    block: next,
-                    args: vec![discriminant.reg],
-                },
-            });
-            self.open_with(next, carried.clone());
-            self.live = carried.clone();
+        let to = |block| Target { block, args: vec![] };
+        if let Some(literals) = literal_cases(statement) {
+            let cases = literals.into_iter().map(|(at, case)| (case, to(bodies[at]))).collect();
+            self.seal(Terminator::Switch { value: discriminant.reg, cases, default: to(default) });
+        } else {
+            // The discriminant is the only value carried from test to test.
+            let carried = vec![(discriminant.reg, discriminant.ty)];
+            for (case, &body) in statement.cases.iter().zip(&bodies) {
+                let Some(test) = &case.test else {
+                    continue;
+                };
+                let value = self.expr(test)?;
+                let matched = self.emit(Op::StrictEq(discriminant.reg, value.reg));
+                let next = self.block();
+                self.seal(Terminator::Branch {
+                    condition: matched,
+                    on_true: Target {
+                        block: body,
+                        args: vec![],
+                    },
+                    on_false: Target {
+                        block: next,
+                        args: vec![discriminant.reg],
+                    },
+                });
+                self.open_with(next, carried.clone());
+                self.live = carried.clone();
+            }
+            self.seal(Terminator::Jump(Target {
+                block: default,
+                args: vec![],
+            }));
         }
-        self.seal(Terminator::Jump(Target {
-            block: default,
-            args: vec![],
-        }));
         let labels = std::mem::take(&mut self.pending_labels);
         self.loops.push(Loop {
             exit,
@@ -6249,18 +6335,7 @@ impl<'a> Builder<'a> {
         self.loop_body(exit, test, &statement.body)?;
         self.jump_if_reachable(test);
         self.open(test);
-        let condition = self.condition(&statement.test)?;
-        self.seal(Terminator::Branch {
-            condition,
-            on_true: Target {
-                block: body,
-                args: vec![],
-            },
-            on_false: Target {
-                block: exit,
-                args: vec![],
-            },
-        });
+        self.branch_on(&statement.test, body, exit)?;
         self.completion = None;
         self.open(exit);
         Ok(())
@@ -6302,20 +6377,7 @@ impl<'a> Builder<'a> {
         self.jump_if_reachable(header);
         self.open(header);
         match &statement.test {
-            Some(test) => {
-                let condition = self.condition(test)?;
-                self.seal(Terminator::Branch {
-                    condition,
-                    on_true: Target {
-                        block: body,
-                        args: vec![],
-                    },
-                    on_false: Target {
-                        block: exit,
-                        args: vec![],
-                    },
-                });
-            }
+            Some(test) => drop(self.branch_on(test, body, exit)?),
             None => self.seal(Terminator::Jump(Target {
                 block: body,
                 args: vec![],
@@ -6327,7 +6389,7 @@ impl<'a> Builder<'a> {
         self.open(next);
         self.fresh_bindings(&per_iteration);
         if let Some(update) = &statement.update {
-            self.expr(update)?;
+            self.effect(update)?;
         }
         self.jump_if_reachable(header);
         self.completion = None;
@@ -6936,27 +6998,14 @@ impl<'a> Builder<'a> {
 
     /// `test ? consequent : alternate`.
     fn conditional(&mut self, conditional: &ast::CondExpr) -> Result<ExprValue> {
-        let condition = self.condition(&conditional.test)?;
-        let start = self.live.clone();
-        let pass: Vec<Reg> = start.iter().map(|&(reg, _)| reg).collect();
         let (yes, no, join) = (self.block(), self.block(), self.block());
-        self.seal(Terminator::Branch {
-            condition,
-            on_true: Target {
-                block: yes,
-                args: pass.clone(),
-            },
-            on_false: Target {
-                block: no,
-                args: pass,
-            },
-        });
+        let ways = self.branch_on(&conditional.test, yes, no)?;
         let mut arms = Vec::new();
-        for (block, arm) in [(yes, &conditional.cons), (no, &conditional.alt)] {
-            self.live = start.clone();
-            self.open_with(block, start.clone());
+        for (way, arm) in ways.into_iter().zip([&conditional.cons, &conditional.alt]) {
+            let kept = way.live.len();
+            self.follow(way);
             let value = self.expr(arm)?;
-            arms.push(self.arm_end(start.len(), value, join));
+            arms.push(self.arm_end(kept, value, join));
         }
         Ok(self.join(join, &arms))
     }
@@ -9277,11 +9326,11 @@ impl<'a> Builder<'a> {
             }
             // `a, b`: evaluates both, the value is `b`.
             ast::Expr::Seq(sequence) => {
-                let mut last = None;
-                for expression in &sequence.exprs {
-                    last = Some(self.expr(expression)?);
+                let (last, before) = sequence.exprs.split_last().expect("a sequence has at least one expression");
+                for expression in before {
+                    self.effect(expression)?;
                 }
-                return Ok(last.expect("a sequence has at least one expression"));
+                return self.expr(last);
             }
             ast::Expr::Update(update) => return self.update(update),
             ast::Expr::Arrow(arrow) if !arrow.is_generator => {

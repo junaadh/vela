@@ -7,19 +7,21 @@
 //!
 //! A few peepholes remove instructions from typed code:
 //! - constants are hoisted to the function entry and run once per call;
-//! - a `typed_get` whose value is consumed before the next write to its local reads the
-//!   local's slot directly;
-//! - an operation whose only use is the `typed_set` right after it writes the local itself;
-//! - a comparison that only feeds a branch becomes one compare-and-jump instruction.
+//! - a read of a local known to be initialized, whose value is consumed before the next
+//!   write to the local, uses the local's slot directly;
+//! - an operation whose only use is the write to such a local right after it writes the
+//!   local itself;
+//! - a comparison, `!` or truth test that only feeds a branch is part of the branch;
+//! - a `switch` on literals is one lookup (see `switch`).
 
 use std::collections::HashMap;
 use std::sync::Arc;
 use vela_ir::{
     UnaryOp,
-    Block, Function, Instruction, Loc, Module, NumericOp, Op, Reg, Target, Terminator, Type,
+    Block, Case, Function, Instruction, Loc, Module, NumericOp, Op, Reg, Target, Terminator, Type,
 };
 
-use crate::{Fault, RunError};
+use crate::{Fault, RunError, immediate, switch, value::{MAX_SHORT, Units}};
 use crate::snapshot::{Reader, Writer, insns};
 use crate::value::{ATOM_NAMES, EMPTY, OBJECT_STRING, Str, TYPE_NAME_IDS, TYPE_NAMES};
 
@@ -50,6 +52,8 @@ pub(crate) enum Insn {
     Num { dst: u16, value: u32 },
     /// `value` indexes `Program::strs`.
     Str { dst: u16, value: u32 },
+    /// A string that fits here, zeros after it.
+    ShortStr { units: [u8; MAX_SHORT], dst: u16 },
     Fn { dst: u16, func: u32 },
     Move { dst: u16, src: u16 },
     Add { dst: u16, a: u16, b: u16 },
@@ -126,6 +130,17 @@ pub(crate) enum Insn {
     JumpIfNotGreater { a: u16, b: u16, target: i16 },
     /// Fused `number_less` + `branch`.
     JumpIfNotLessNum { a: u16, b: u16, target: i16 },
+    /// Fused `strict_eq` + `branch`: jumps when `a === b` is false.
+    JumpIfNotStrictEq { a: u16, b: u16, target: i16 },
+    /// The same for the other layout: jumps when `a === b` is true.
+    JumpIfStrictEq { a: u16, b: u16, target: i16 },
+    /// Jumps when `value` is not what `test` (see `immediate`) says: a fused comparison
+    /// with a constant, or of `typeof`.
+    JumpIfNotIs { value: u16, test: u16, target: i16 },
+    /// The same for the other layout: jumps when it is.
+    JumpIfIs { value: u16, test: u16, target: i16 },
+    /// To where `table` (see `switch`) says for the value of `src`.
+    Switch { src: u16, table: u32 },
     /// A type guard on one value. A guard on several values is a chain of these, each
     /// falling through to the next on a match.
     GuardOne { ty: Type, val: u16, on_match: i16, on_other: i16 },
@@ -234,6 +249,7 @@ impl Insn {
             | Bool { dst, .. }
             | Num { dst, .. }
             | Str { dst, .. }
+            | ShortStr { dst, .. }
             | Fn { dst, .. }
             | Move { dst, .. }
             | Add { dst, .. }
@@ -317,6 +333,11 @@ impl Insn {
             | JumpIfNotLess { .. }
             | JumpIfNotGreater { .. }
             | JumpIfNotLessNum { .. }
+            | JumpIfNotStrictEq { .. }
+            | JumpIfStrictEq { .. }
+            | JumpIfNotIs { .. }
+            | JumpIfIs { .. }
+            | Switch { .. }
             | GuardOne { .. }
             | Return { .. }
             | TryEnter { .. }
@@ -378,6 +399,8 @@ pub(crate) struct Lowered {
     /// String constants (ranges of `pool`), indexed by `Insn::Str`: `""` first
     /// ([`EMPTY`]), then `TYPE_NAMES` ([`TYPE_NAME_IDS`]).
     pub strs: Vec<Str>,
+    /// Those added since `fresh` or `get`, by their units.
+    pub str_ids: crate::FastMap<Box<[u16]>, u32>,
     pub funcs: Vec<FuncInfo>,
     /// Per function: what JavaScript sees of it as a value.
     pub meta: Vec<crate::heap::FnMeta>,
@@ -945,6 +968,7 @@ impl Lowered {
             nums,
             bigints,
             strs,
+            str_ids: Default::default(),
             funcs,
             meta,
             names,
@@ -992,6 +1016,7 @@ impl Lowered {
             nums: Vec::new(),
             bigints: Vec::new(),
             strs: Vec::new(),
+            str_ids: Default::default(),
             funcs: Vec::new(),
             meta: Vec::new(),
             names: Default::default(),
@@ -1104,9 +1129,9 @@ pub(crate) struct Shift {
 }
 
 impl Shift {
-    /// Moves what `code` and `funcs` point at by that much. Branches and guards are
-    /// relative; functions, globals, sites and imports have ids of their own.
-    pub(crate) fn apply(&self, code: &mut [Insn], funcs: &mut [FuncInfo]) {
+    /// Moves what `code` and `funcs` point at by that much. Branches, guards and switches
+    /// are relative; functions, globals, sites and imports have ids of their own.
+    pub(crate) fn apply(&self, code: &mut [Insn], funcs: &mut [FuncInfo], operands: &mut [u32]) {
         for info in funcs {
             if info.entry != FuncInfo::LATER {
                 info.entry += self.code;
@@ -1119,6 +1144,14 @@ impl Shift {
                 Str { value, .. } => *value += self.strs,
                 BigInt { value, .. } => *value += self.bigints,
                 Jump { target } | TryEnter { target, .. } => *target += self.code,
+                Switch { table: at, .. } => {
+                    let table = &mut operands[*at as usize..];
+                    let strings: Vec<usize> = switch::string_slots(table).collect();
+                    for slot in strings {
+                        table[slot + 1] += self.strs;
+                    }
+                    *at += self.operands;
+                }
                 Closure { caps: at, .. }
                 | NewArray { items: at, .. }
                 | Call { args: at, .. }
@@ -1140,7 +1173,7 @@ impl Shift {
                 | GetGlobal { cell: _, .. }
                 | GetProp { site: _, .. }
                 | SetProp { site: _, .. } => {}
-                Undef { .. } | Null { .. } | Bool { .. } | Move { .. } | Add { .. } | AddNum { .. } | AddStr { .. }
+                Undef { .. } | Null { .. } | Bool { .. } | ShortStr { .. } | Move { .. } | Add { .. } | AddNum { .. } | AddStr { .. }
                 | SubNum { .. } | MulNum { .. } | DivNum { .. } | LessNum { .. } | NegNum { .. } | Sub { .. }
                 | Mul { .. } | Div { .. } | Less { .. } | Greater { .. } | Neg { .. } | Truthy { .. }
                 | LessEq { .. } | GreaterEq { .. } | LessEqNum { .. } | Rem { .. } | RemNum { .. }
@@ -1149,7 +1182,8 @@ impl Shift {
                 | ToNumber { .. } | ToNumeric { .. } | Inc { .. } | Dec { .. } | Clear { .. }
                 | InitLocal { .. } | SetLocal { .. } | GetLocal { .. } | NewCell { .. } | InitCell { .. }
                 | SetCell { .. } | GetCell { .. } | Branch { .. } | JumpIfNotLess { .. }
-                | JumpIfNotGreater { .. } | JumpIfNotLessNum { .. } | GuardOne { .. } | Return { .. }
+                | JumpIfNotGreater { .. } | JumpIfNotLessNum { .. } | JumpIfNotStrictEq { .. }
+                | JumpIfStrictEq { .. } | JumpIfNotIs { .. } | JumpIfIs { .. } | GuardOne { .. } | Return { .. }
                 | TryExit { .. } | Throw { .. } | NewObject { .. } | GetIndex { .. } | SetIndex { .. }
                 | HasProp { .. } | IterLen { .. } | This { .. } | Callee { .. } | Suspend { .. }
                 | ResumeMode { .. } | Stack { .. } | NewObjectProto { .. } | MakeClass { .. }
@@ -1166,6 +1200,8 @@ enum Field {
     Catch,
     True,
     False,
+    /// The offset at this place in `Lowered::operands`.
+    Operand(usize),
 }
 
 struct FunctionLowering<'a> {
@@ -1185,8 +1221,8 @@ struct FunctionLowering<'a> {
     fates: Vec<Fate>,
     starts: Vec<usize>,
     hoist: Vec<(usize, usize)>,
-    /// Per block: the last instruction is a comparison fused into the branch.
-    fuse: Vec<bool>,
+    /// Per block: how its branch is decided.
+    tests: Vec<Option<Test>>,
     /// Per block id: its place in the function.
     block_index: Vec<u32>,
     block_pc: Vec<u32>,
@@ -1224,29 +1260,7 @@ impl<'a> FunctionLowering<'a> {
                 }
                 operands(&instruction.op, |reg| count(&reg));
             }
-            match &block.terminator {
-                Terminator::Return(reg) | Terminator::Throw(reg) => count(reg),
-                Terminator::Jump(target) => target.args.iter().for_each(&mut count),
-                Terminator::Branch {
-                    condition,
-                    on_true,
-                    on_false,
-                } => {
-                    count(condition);
-                    on_true.args.iter().for_each(&mut count);
-                    on_false.args.iter().for_each(&mut count);
-                }
-                Terminator::Guard {
-                    values,
-                    on_match,
-                    on_other,
-                    ..
-                } => {
-                    values.iter().for_each(&mut count);
-                    on_match.args.iter().for_each(&mut count);
-                    on_other.args.iter().for_each(&mut count);
-                }
-            }
+            reads(&block.terminator, |reg| count(&reg));
         }
 
         let mut block_index = vec![NONE; block_count];
@@ -1326,42 +1340,8 @@ impl<'a> FunctionLowering<'a> {
                 touch(instruction.dst, at);
                 operands(&instruction.op, |reg| touch(reg, at));
             }
-            let targets: [&Target; 2];
-            let target_slice: &[&Target] = match &block.terminator {
-                Terminator::Return(reg) | Terminator::Throw(reg) => {
-                    touch(*reg, bend);
-                    &[]
-                }
-                Terminator::Jump(target) => {
-                    targets = [target, target];
-                    &targets[..1]
-                }
-                Terminator::Branch {
-                    condition,
-                    on_true,
-                    on_false,
-                } => {
-                    touch(*condition, bend);
-                    targets = [on_true, on_false];
-                    &targets[..]
-                }
-                Terminator::Guard {
-                    values,
-                    on_match,
-                    on_other,
-                    ..
-                } => {
-                    for &reg in values {
-                        touch(reg, bend);
-                    }
-                    targets = [on_match, on_other];
-                    &targets[..]
-                }
-            };
-            for target in target_slice {
-                for &reg in &target.args {
-                    touch(reg, bend);
-                }
+            reads(&block.terminator, |reg| touch(reg, bend));
+            for target in block.terminator.targets() {
                 let dest = block_index[target.block.0 as usize] as usize;
                 if dest <= bi {
                     back_edges.push((dest, bi));
@@ -1450,7 +1430,7 @@ impl<'a> FunctionLowering<'a> {
             fates: plan.fates,
             starts,
             hoist: plan.hoist,
-            fuse: plan.fuse,
+            tests: plan.tests,
             block_index,
             block_pc: vec![0; function.blocks.len()],
             fixups: Vec::new(),
@@ -1472,8 +1452,8 @@ impl<'a> FunctionLowering<'a> {
             self.block(index, block)?;
         }
         for &(pc, field, block) in &self.fixups {
-            let target = self.block_pc[block] as usize;
-            patch(&mut self.out.code[pc], pc, field, target)?;
+            let target = self.block_pc[self.through(block)] as usize;
+            patch(self.out, pc, field, target)?;
         }
         Ok(FuncInfo {
             entry,
@@ -1489,6 +1469,20 @@ impl<'a> FunctionLowering<'a> {
                 .flat_map(|block| &block.instructions)
                 .any(|instruction| matches!(instruction.op, Op::Callee)),
         })
+    }
+
+    /// Where going to block `index` leads: past blocks that only jump on.
+    fn through(&self, mut index: usize) -> usize {
+        // As many steps as it takes, but not round a loop of them.
+        for _ in 0..8 {
+            let Terminator::Jump(target) = &self.function.blocks[index].terminator else { break };
+            let empty = (0..self.function.blocks[index].instructions.len()).all(|i| self.fates[self.starts[index] + i] == Fate::Skip);
+            if !empty || !self.pending(target).is_empty() {
+                break;
+            }
+            index = self.index_of(target.block);
+        }
+        index
     }
 
     fn index_of(&self, block: vela_ir::BlockId) -> usize {
@@ -1537,24 +1531,19 @@ impl<'a> FunctionLowering<'a> {
     }
 
     fn block(&mut self, index: usize, block: &Block) -> Result<(), RunError> {
-        let fused = self.fuse[index];
-        let last = block.instructions.len().wrapping_sub(1);
-        for (i, instruction) in block.instructions.iter().enumerate() {
-            let fate = self.fates[self.starts[index] + i];
-            if fate == Fate::Skip || (fused && i == last) {
-                continue;
+        let test = self.tests[index];
+        let emitted = test.map_or(block.instructions.len(), |test| test.from);
+        for (i, instruction) in block.instructions[..emitted].iter().enumerate() {
+            match (self.fates[self.starts[index] + i], &instruction.op) {
+                (Fate::Skip, _) => {}
+                (Fate::Unchecked, Op::LocalInit(slot, src) | Op::LocalSet(slot, src)) => {
+                    self.instruction(&Instruction { op: Op::TypedSet(*slot, *src), ..instruction.clone() })?;
+                }
+                (Fate::Unchecked, Op::LocalGet(slot)) => {
+                    self.instruction(&Instruction { op: Op::TypedGet(*slot, Type::Value), ..instruction.clone() })?;
+                }
+                _ => self.instruction(instruction)?,
             }
-            if let (true, Op::LocalInit(slot, src)) =
-                (fate == Fate::Store, &instruction.op)
-            {
-                let store = Instruction {
-                    op: Op::TypedSet(*slot, *src),
-                    ..instruction.clone()
-                };
-                self.instruction(&store)?;
-                continue;
-            }
-            self.instruction(instruction)?;
         }
 
         self.loc = block.loc;
@@ -1575,41 +1564,56 @@ impl<'a> FunctionLowering<'a> {
                     self.fixups.push((pc, Field::Jump, dest));
                 }
             }
-            Terminator::Branch {
-                on_true, on_false, ..
-            } if fused => {
-                let (a, b) = match block.instructions[last].op {
-                    Op::NumberLess(a, b) | Op::JsLess(a, b) | Op::JsGreater(a, b) => (self.slot(a), self.slot(b)),
-                    _ => unreachable!("only comparisons are fused"),
+            Terminator::Branch { on_true, on_false, .. } => {
+                let test = test.expect("a branch has a test");
+                let (on_true, on_false) = match test.negated {
+                    false => (on_true, on_false),
+                    true => (on_false, on_true),
                 };
-                let pc = self.emit(match block.instructions[last].op {
-                    Op::NumberLess(..) => Insn::JumpIfNotLessNum { a, b, target: 0 },
-                    Op::JsGreater(..) => Insn::JumpIfNotGreater { a, b, target: 0 },
-                    _ => Insn::JumpIfNotLess { a, b, target: 0 },
-                });
-                // The true edge falls through, unless the false edge needs a move stub there.
-                let stub = !self.pending(on_false).is_empty();
-                let dest = self.index_of(on_true.block);
-                let moved = self.moves(on_true);
+                // One edge falls through and the other jumps: the true one falls, unless the
+                // false one's block is next and the comparison has an inverse.
+                let next = |target: &Target| self.index_of(target.block) == index + 1 && self.pending(target).is_empty();
+                let inverse = next(on_false) && !next(on_true);
+                let target = 0;
+                let (insn, inverse) = match test.by {
+                    By::Is(value, test) if inverse => (Insn::JumpIfIs { value: self.slot(value), test, target }, true),
+                    By::Is(value, test) => (Insn::JumpIfNotIs { value: self.slot(value), test, target }, false),
+                    By::Compare => match block.instructions[test.from].op {
+                        Op::NumberLess(a, b) => (Insn::JumpIfNotLessNum { a: self.slot(a), b: self.slot(b), target }, false),
+                        Op::JsLess(a, b) => (Insn::JumpIfNotLess { a: self.slot(a), b: self.slot(b), target }, false),
+                        Op::JsGreater(a, b) => (Insn::JumpIfNotGreater { a: self.slot(a), b: self.slot(b), target }, false),
+                        Op::StrictEq(a, b) if inverse => (Insn::JumpIfStrictEq { a: self.slot(a), b: self.slot(b), target }, true),
+                        Op::StrictEq(a, b) => (Insn::JumpIfNotStrictEq { a: self.slot(a), b: self.slot(b), target }, false),
+                        _ => unreachable!("only comparisons are fused"),
+                    },
+                    By::Truth(condition) => {
+                        let cond = self.slot(condition);
+                        let pc = self.emit(Insn::Branch { cond, on_true: 0, on_false: 0 });
+                        self.edge(&[pc], Field::True, on_true)?;
+                        return self.edge(&[pc], Field::False, on_false);
+                    }
+                };
+                let (falls, jumps) = if inverse { (on_false, on_true) } else { (on_true, on_false) };
+                let pc = self.emit(insn);
+                // What falls through cannot where the other edge needs a move stub.
+                let stub = !self.pending(jumps).is_empty();
+                let dest = self.index_of(falls.block);
+                let moved = self.moves(falls);
                 if moved || stub || dest != index + 1 {
                     let jump = self.emit(Insn::Jump { target: 0 });
                     self.fixups.push((jump, Field::Jump, dest));
                 }
-                self.edge(&[pc], Field::False, on_false)?;
+                self.edge(&[pc], Field::False, jumps)?;
             }
-            Terminator::Branch {
-                condition,
-                on_true,
-                on_false,
-            } => {
-                let cond = self.slot(*condition);
-                let pc = self.emit(Insn::Branch {
-                    cond,
-                    on_true: 0,
-                    on_false: 0,
-                });
-                self.edge(&[pc], Field::True, on_true)?;
-                self.edge(&[pc], Field::False, on_false)?;
+            Terminator::Switch { value, cases, default } => {
+                let src = self.slot(*value);
+                let table = self.out.operands.len();
+                let edges = self.switch_table(cases);
+                let pc = self.emit(Insn::Switch { src, table: table as u32 });
+                for (at, target) in edges {
+                    self.edge(&[pc], Field::Operand(at), target)?;
+                }
+                self.edge(&[pc], Field::Operand(table + switch::DEFAULT), default)?;
             }
             Terminator::Guard {
                 ty,
@@ -1637,6 +1641,64 @@ impl<'a> FunctionLowering<'a> {
         Ok(())
     }
 
+    /// Adds string constant `units`.
+    fn string(&mut self, units: &[u16]) -> u32 {
+        if let Some(id) = crate::immediate::shared_string(units).or_else(|| self.out.str_ids.get(units).copied()) {
+            return id;
+        }
+        let start = self.out.pool.len() as u32;
+        self.out.pool.extend_from_slice(units);
+        self.out.strs.push(Str { start, len: units.len() as u32 });
+        let id = (self.out.strs.len() - 1) as u32;
+        self.out.str_ids.insert(units.into(), id);
+        id
+    }
+
+    /// Adds the table of a switch with `cases` (see `switch`), offsets left to fill in:
+    /// returns where those are, and what each should lead to.
+    fn switch_table<'t>(&mut self, cases: &'t [(Case, Target)]) -> Vec<(usize, &'t Target)> {
+        let start = self.out.operands.len();
+        // Each slot's two words and what it leads to. Of equal cases the first counts.
+        let (mut strings, mut numbers) = (Vec::new(), Vec::new());
+        let (mut texts, mut keys) = (std::collections::HashSet::new(), std::collections::HashSet::new());
+        for (case, target) in cases {
+            match case {
+                Case::String(units) if texts.insert(units) => {
+                    let hash = switch::hash_units(&Units::Two(units));
+                    strings.push((hash, [hash, self.string(units)], target));
+                }
+                Case::Number(number) if !number.is_nan() && keys.insert(switch::number_key(*number)) => {
+                    let key = switch::number_key(*number);
+                    numbers.push((switch::hash_number(key), [key.0, key.1], target));
+                }
+                // A repeated case, or `NaN`, which equals nothing.
+                _ => {}
+            }
+        }
+        let size = |count: usize| if count == 0 { 0 } else { (count * 2).next_power_of_two() };
+        let sizes = [size(strings.len()), size(numbers.len())];
+        let empty = EMPTY_CASE as u32;
+        self.out.operands.extend([sizes[0] as u32, sizes[1] as u32, empty]);
+        self.out.operands.resize(start + switch::HEAD + (sizes[0] + sizes[1]) * switch::SLOT, empty);
+        let mut edges = Vec::with_capacity(strings.len() + numbers.len());
+        let mut first = start + switch::HEAD;
+        for (slots, size) in [(strings, sizes[0]), (numbers, sizes[1])] {
+            let mut taken = vec![false; size];
+            for (hash, words, target) in slots {
+                let mut slot = hash as usize & (size - 1);
+                while taken[slot] {
+                    slot = (slot + 1) & (size - 1);
+                }
+                taken[slot] = true;
+                let at = first + slot * switch::SLOT;
+                self.out.operands[at..at + 2].copy_from_slice(&words);
+                edges.push((at + switch::OFFSET, target));
+            }
+            first += size * switch::SLOT;
+        }
+        edges
+    }
+
     fn instruction(&mut self, instruction: &Instruction) -> Result<(), RunError> {
         self.loc = instruction.loc;
         if let Op::GlobalGet(cell) | Op::GlobalInit(cell, _) | Op::GlobalSet(cell, _) =
@@ -1656,19 +1718,10 @@ impl<'a> FunctionLowering<'a> {
                     value: (self.out.nums.len() - 1) as u32,
                 }
             }
-            Op::ConstString(units) if units.is_empty() => Insn::Str { dst, value: EMPTY },
-            Op::ConstString(units) => {
-                let start = self.out.pool.len() as u32;
-                self.out.pool.extend_from_slice(units);
-                self.out.strs.push(Str {
-                    start,
-                    len: units.len() as u32,
-                });
-                Insn::Str {
-                    dst,
-                    value: (self.out.strs.len() - 1) as u32,
-                }
-            }
+            Op::ConstString(units) => match short_units(units) {
+                Some(units) => Insn::ShortStr { units, dst },
+                None => Insn::Str { dst, value: self.string(units) },
+            },
             Op::Undefined => Insn::Undef { dst },
             Op::Null => Insn::Null { dst },
             Op::ConstBoolean(value) => Insn::Bool { dst, value: *value },
@@ -2074,7 +2127,7 @@ impl<'a> FunctionLowering<'a> {
         let stub = self.out.code.len();
         if self.moves(target) {
             for &pc in pcs {
-                patch(&mut self.out.code[pc], pc, field, stub)?;
+                patch(self.out, pc, field, stub)?;
             }
             let jump = self.emit(Insn::Jump { target: 0 });
             self.fixups.push((jump, Field::Jump, dest));
@@ -2130,10 +2183,29 @@ impl<'a> FunctionLowering<'a> {
     }
 }
 
+/// `units` as `Insn::ShortStr` has them, if it can.
+fn short_units(units: &[u16]) -> Option<[u8; MAX_SHORT]> {
+    let mut short = [0; MAX_SHORT];
+    if units.is_empty() || units.len() > MAX_SHORT || units.iter().any(|&unit| unit == 0 || unit > 0xff) {
+        return None;
+    }
+    crate::value::narrow(units, &mut short);
+    Some(short)
+}
+
+/// The offset of a `Switch` slot without a case: no instruction is that far.
+pub(crate) const EMPTY_CASE: i32 = i32::MIN;
+
 /// Points `field` of the instruction at `pc` at `target`: as the pc itself in `Jump`, as
 /// an offset from `pc` everywhere else.
-fn patch(insn: &mut Insn, pc: usize, field: Field, target: usize) -> Result<(), RunError> {
+fn patch(out: &mut Lowered, pc: usize, field: Field, target: usize) -> Result<(), RunError> {
     let offset = target as isize - pc as isize;
+    if let Field::Operand(at) = field {
+        let offset = i32::try_from(offset).map_err(|_| RunError::Fault(Fault::JumpTooFar))?;
+        out.operands[at] = offset as u32;
+        return Ok(());
+    }
+    let insn = &mut out.code[pc];
     let short = || {
         i16::try_from(offset)
             .map_err(|_| RunError::Fault(Fault::BranchTooFar))
@@ -2149,7 +2221,11 @@ fn patch(insn: &mut Insn, pc: usize, field: Field, target: usize) -> Result<(), 
         | (Insn::GuardOne { on_other: to, .. }, Field::False)
         | (Insn::JumpIfNotLess { target: to, .. }, Field::False)
         | (Insn::JumpIfNotGreater { target: to, .. }, Field::False)
-        | (Insn::JumpIfNotLessNum { target: to, .. }, Field::False) => *to = short()?,
+        | (Insn::JumpIfNotLessNum { target: to, .. }, Field::False)
+        | (Insn::JumpIfNotStrictEq { target: to, .. }, Field::False)
+        | (Insn::JumpIfStrictEq { target: to, .. }, Field::False)
+        | (Insn::JumpIfNotIs { target: to, .. }, Field::False)
+        | (Insn::JumpIfIs { target: to, .. }, Field::False) => *to = short()?,
         _ => unreachable!("fixup does not match instruction"),
     }
     Ok(())
@@ -2268,8 +2344,97 @@ enum Fate {
     Emit,
     /// Emits nothing in place: hoisted or folded.
     Skip,
-    /// A `local_init` whose declaration was skipped: a plain store, with no TDZ check.
-    Store,
+    /// Reads or writes a local known to be initialized, or initializes one whose
+    /// declaration was skipped: no TDZ check.
+    Unchecked,
+}
+
+/// How a block's branch is decided. The instructions that only compute its condition are
+/// part of it.
+#[derive(Clone, Copy)]
+struct Test {
+    /// The first of those instructions, or how many the block has.
+    from: usize,
+    by: By,
+    /// The edges change places.
+    negated: bool,
+}
+
+#[derive(Clone, Copy)]
+enum By {
+    /// Whether the register's value is truthy.
+    Truth(Reg),
+    /// The comparison at `from`.
+    Compare,
+    /// Whether the register's value passes a test (see `immediate`), which is the
+    /// comparison at `from`.
+    Is(Reg, u16),
+}
+
+impl Test {
+    /// `once`: whether a register is read once and is no block parameter.
+    fn new(block: &Block, condition: Reg, once: impl Fn(Reg) -> bool) -> Test {
+        let mut test = Test { from: block.instructions.len(), by: By::Truth(condition), negated: false };
+        while let By::Truth(condition) = test.by
+            && let Some(last) = test.from.checked_sub(1)
+            && block.instructions[last].dst == condition
+            && once(condition)
+        {
+            test.by = match block.instructions[last].op {
+                Op::Truthy(value) => By::Truth(value),
+                Op::Not(value) => {
+                    test.negated = !test.negated;
+                    By::Truth(value)
+                }
+                Op::NumberLess(..) | Op::JsLess(..) | Op::JsGreater(..) | Op::StrictEq(..) => By::Compare,
+                // Only with a constant, which the next loop finds.
+                Op::LooseEq(a, b) if [a, b].into_iter().any(|reg| Self::constant(block, last, reg, true).is_some()) => By::Compare,
+                _ => break,
+            };
+            test.from = last;
+        }
+        test
+    }
+
+    /// The instruction that makes `reg` a constant `x === reg` can test for, before the one
+    /// at `from`, and the test.
+    fn constant(block: &Block, from: usize, reg: Reg, loose: bool) -> Option<(usize, u16)> {
+        let at = block.instructions[..from].iter().rposition(|instruction| instruction.dst == reg)?;
+        Some((at, immediate::of_constant(&block.instructions[at].op, loose)?))
+    }
+
+    /// Makes a comparison with a constant, or of `typeof`, part of the branch. Returns the
+    /// instructions that only made its operands.
+    fn immediate(&mut self, block: &Block, once: impl Fn(Reg) -> bool) -> [Option<usize>; 2] {
+        let By::Compare = self.by else { return [None; 2] };
+        let (a, b, loose) = match block.instructions[self.from].op {
+            Op::StrictEq(a, b) => (a, b, false),
+            Op::LooseEq(a, b) => (a, b, true),
+            _ => return [None; 2],
+        };
+        for (value, other) in [(a, b), (b, a)] {
+            if let Some((at, test)) = Self::constant(block, self.from, other, loose) {
+                self.by = By::Is(value, test);
+                return [once(other).then_some(at), None];
+            }
+        }
+        // `typeof x === "name"`, either way round. With only the constant after it, `typeof`
+        // reads what the branch would.
+        for (kind, name) in [(a, b), (b, a)] {
+            let made = |reg| block.instructions[..self.from].iter().rposition(|instruction| instruction.dst == reg);
+            if let (Some(kind_at), Some(name_at)) = (made(kind), made(name))
+                && kind_at.max(name_at) + 1 == self.from
+                && (kind_at + 1 == self.from || name_at == kind_at + 1)
+                && let (Op::TypeOf(value), Op::ConstString(units)) = (&block.instructions[kind_at].op, &block.instructions[name_at].op)
+                && let Some(test) = immediate::of_type(units)
+                && once(kind)
+            {
+                self.by = By::Is(*value, test);
+                return [Some(kind_at), once(name).then_some(name_at)];
+            }
+        }
+        [None; 2]
+    }
 }
 
 struct Plan {
@@ -2277,7 +2442,7 @@ struct Plan {
     alias: Vec<u32>,
     fates: Vec<Fate>,
     hoist: Vec<(usize, usize)>,
-    fuse: Vec<bool>,
+    tests: Vec<Option<Test>>,
     /// Per register: for a block parameter that shares the slot of its only incoming
     /// argument, that argument; else [NONE].
     coalesce: Vec<u32>,
@@ -2298,17 +2463,18 @@ fn plan(
         alias: vec![NONE; uses.len()],
         fates: vec![Fate::Emit; positions],
         hoist: Vec::new(),
-        fuse: vec![false; function.blocks.len()],
+        tests: vec![None; function.blocks.len()],
         coalesce: vec![NONE; uses.len()],
     };
     let used = |reg: Reg| uses[reg.0 as usize] > 0;
     let param = |reg: Reg| params[reg.0 as usize] > 0;
     let once = |reg: Reg| uses[reg.0 as usize] == 1 && !param(reg);
     let index_of = |target: &Target| index[target.block.0 as usize] as usize;
+    let mut initialized = Initialized::new(function, captured, index_of);
     // Blocks are laid out in source order, so a backward edge spans a loop body.
     let mut in_loop = vec![false; function.blocks.len()];
     for (from, block) in function.blocks.iter().enumerate() {
-        for target in targets(&block.terminator) {
+        for target in block.terminator.targets() {
             let to = index_of(target);
             if to <= from {
                 in_loop[to..=from].fill(true);
@@ -2330,70 +2496,79 @@ fn plan(
         for instruction in instructions {
             touches(&instruction.op, |slot| next_touch[slot as usize] = NONE);
         }
-        if let (Terminator::Branch { condition, .. }, Some(last)) =
-            (&block.terminator, instructions.last())
-        {
-            plan.fuse[index] = last.dst == *condition
-                && once(*condition)
-                && matches!(last.op, Op::NumberLess(..) | Op::JsLess(..) | Op::JsGreater(..));
+        if let Terminator::Branch { condition, .. } = block.terminator {
+            let mut test = Test::new(block, condition, once);
+            for folded in test.immediate(block, once).into_iter().flatten() {
+                plan.fates[starts[index] + folded] = Fate::Skip;
+            }
+            plan.tests[index] = Some(test);
         }
 
-        // Where each local is written, as (instruction index, slot).
+        // Where each local is written, as (instruction index, slot, the first instruction
+        // whose reads come too late).
         let mut writes = Vec::new();
+        initialized.enter(index);
         for (i, instruction) in instructions.iter().enumerate() {
+            let fate = &mut plan.fates[starts[index] + i];
             match instruction.op {
-                Op::TypedSet(slot, src)
-                    if i > 0
+                // Nothing touches the local between: the TDZ marker would never be
+                // observed. A captured local keeps its declaration, which makes the
+                // binding's fresh cell.
+                Op::LocalDeclare(slot) if !used(instruction.dst) => {
+                    let next = declared.pop().filter(|&at| at != NONE).map(|at| at as usize);
+                    match next.map(|at| (at, &instructions[at].op)) {
+                        Some((_, Op::TypedSet(..))) => *fate = Fate::Skip,
+                        // The initialization becomes a plain store.
+                        Some((at, Op::LocalInit(..))) if !captured[slot as usize] => {
+                            *fate = Fate::Skip;
+                            plan.fates[starts[index] + at] = Fate::Unchecked;
+                        }
+                        _ => {}
+                    }
+                }
+                Op::LocalDeclare(_) => drop(declared.pop()),
+                Op::LocalGet(slot) | Op::LocalSet(slot, _) if initialized.has(slot) => *fate = Fate::Unchecked,
+                _ => {}
+            }
+            initialized.step(&instruction.op);
+            let unchecked = plan.fates[starts[index] + i] == Fate::Unchecked;
+            match instruction.op {
+                Op::TypedSet(slot, src) | Op::LocalInit(slot, src) | Op::LocalSet(slot, src)
+                    if (unchecked || matches!(instruction.op, Op::TypedSet(..)))
+                        && i > 0
                         && instructions[i - 1].dst == src
                         && once(src)
                         && !used(instruction.dst)
-                        && foldable(&instructions[i - 1].op) =>
+                        && let Some(fold) = foldable(&instructions[i - 1].op) =>
                 {
                     // The producer writes the local itself, one instruction earlier.
                     plan.alias[src.0 as usize] = slot;
                     plan.fates[starts[index] + i] = Fate::Skip;
-                    writes.push((i - 1, slot));
+                    writes.push((i - 1, slot, if fold == Fold::Shared { i } else { i - 1 }));
                 }
                 Op::TypedSet(slot, _)
                 | Op::LocalDeclare(slot)
                 | Op::LocalInit(slot, _)
-                | Op::LocalSet(slot, _) => writes.push((i, slot)),
+                | Op::LocalSet(slot, _) => writes.push((i, slot, i + 1)),
                 _ => {}
             }
         }
 
         for (i, instruction) in instructions.iter().enumerate() {
             let reg = instruction.dst;
-            let next = match instruction.op {
-                Op::LocalDeclare(_) => declared.pop().filter(|&at| at != NONE).map(|at| at as usize),
-                _ => None,
-            };
+            let unchecked = plan.fates[starts[index] + i] == Fate::Unchecked;
             match instruction.op {
-                // Declaring a local that is written before anything else touches it: the
-                // TDZ marker would never be observed. A captured local keeps its
-                // declaration, which makes the binding's fresh cell.
-                Op::LocalDeclare(slot) if !used(reg) => {
-                    match next.map(|at| (at, &instructions[at].op)) {
-                        Some((_, Op::TypedSet(..))) => {
-                            plan.fates[starts[index] + i] = Fate::Skip;
-                        }
-                        // The initialization becomes a plain store: nothing could have
-                        // seen the slot in between.
-                        Some((at, Op::LocalInit(..))) if !captured[slot as usize] => {
-                            plan.fates[starts[index] + i] = Fate::Skip;
-                            plan.fates[starts[index] + at] = Fate::Store;
-                        }
-                        _ => {}
-                    }
-                }
-                Op::TypedGet(slot, _) if !param(reg) && used(reg) => {
+                // Read where it is, if nothing writes it before the last use.
+                Op::TypedGet(slot, _) | Op::LocalGet(slot)
+                    if (unchecked || matches!(instruction.op, Op::TypedGet(..))) && !param(reg) && used(reg) =>
+                {
                     let next_write = writes
                         .iter()
-                        .filter(|&&(at, written)| at > i && written == slot)
-                        .map(|&(at, _)| at)
+                        .filter(|&&(at, written, _)| at > i && written == slot)
+                        .map(|&(_, _, late)| late)
                         .min();
                     let last_use = last_use(block, i, reg);
-                    if next_write.is_none_or(|at| last_use <= at) {
+                    if next_write.is_none_or(|late| last_use < late) {
                         plan.alias[reg.0 as usize] = slot;
                     }
                 }
@@ -2403,6 +2578,7 @@ fn plan(
                 | Op::Undefined
                 | Op::Null
                     if in_loop[index]
+                        && plan.fates[starts[index] + i] == Fate::Emit
                         && !param(reg)
                         && used(reg)
                         && plan.alias[reg.0 as usize] == NONE =>
@@ -2420,7 +2596,7 @@ fn plan(
     let mut incoming = vec![0usize; function.blocks.len()];
     let mut defined = vec![false; uses.len()];
     for block in &function.blocks {
-        for target in targets(&block.terminator) {
+        for target in block.terminator.targets() {
             incoming[index_of(target)] += 1;
         }
         for instruction in &block.instructions {
@@ -2428,7 +2604,7 @@ fn plan(
         }
     }
     for block in &function.blocks {
-        for target in targets(&block.terminator) {
+        for target in block.terminator.targets() {
             let to = index_of(target);
             if to == 0 || incoming[to] != 1 {
                 continue;
@@ -2444,18 +2620,104 @@ fn plan(
     plan
 }
 
-fn targets(terminator: &Terminator) -> impl Iterator<Item = &Target> {
-    let (first, second) = match terminator {
-        Terminator::Return(_) | Terminator::Throw(_) => (None, None),
-        Terminator::Jump(target) => (Some(target), None),
-        Terminator::Branch {
-            on_true, on_false, ..
-        } => (Some(on_true), Some(on_false)),
-        Terminator::Guard {
-            on_match, on_other, ..
-        } => (Some(on_match), Some(on_other)),
-    };
-    first.into_iter().chain(second)
+/// Which locals are initialized wherever control can have come from: reading or assigning
+/// one needs no TDZ check. A captured one never is, since its cell can change in a call.
+struct Initialized {
+    /// Words per set, a bit per local.
+    words: usize,
+    /// Per block, the set at its start.
+    starts: Vec<u64>,
+    /// The set where the walk is.
+    now: Vec<u64>,
+    /// The locals not captured.
+    known: Vec<u64>,
+}
+
+impl Initialized {
+    fn new(function: &Function, captured: &[bool], index_of: impl Fn(&Target) -> usize) -> Self {
+        let words = captured.len().div_ceil(64);
+        let mut known = vec![0; words];
+        for (local, _) in captured.iter().enumerate().filter(|&(_, &captured)| !captured) {
+            known[local / 64] |= 1 << (local % 64);
+        }
+        // Every set starts full and loses what some way in does not have.
+        let mut all = Self { words, starts: known.repeat(function.blocks.len()), now: Vec::new(), known };
+        if words == 0 {
+            return all;
+        }
+        all.starts[..words].fill(0);
+        let mut at = vec![NONE; numbers(function).map_or(0, |(_, blocks)| blocks)];
+        for (index, block) in function.blocks.iter().enumerate() {
+            at[block.id.0 as usize] = index as u32;
+        }
+        // A handler is entered from anywhere its region reaches.
+        for instruction in function.blocks.iter().flat_map(|block| &block.instructions) {
+            if let Op::TryEnter(handler) = instruction.op {
+                let handler = at[handler.0 as usize] as usize;
+                all.starts[handler * words..][..words].fill(0);
+            }
+        }
+        loop {
+            let mut again = false;
+            for (from, block) in function.blocks.iter().enumerate() {
+                all.enter(from);
+                block.instructions.iter().for_each(|instruction| all.step(&instruction.op));
+                for target in block.terminator.targets() {
+                    let to = index_of(target);
+                    for (start, now) in all.starts[to * words..][..words].iter_mut().zip(&all.now) {
+                        let both = *start & now;
+                        // Blocks after this one are still to come in this round.
+                        again |= both != *start && to <= from;
+                        *start = both;
+                    }
+                }
+            }
+            if !again {
+                return all;
+            }
+        }
+    }
+
+    /// Goes to the start of a block.
+    fn enter(&mut self, block: usize) {
+        self.now.clear();
+        self.now.extend_from_slice(&self.starts[block * self.words..][..self.words]);
+    }
+
+    fn has(&self, local: u32) -> bool {
+        self.now[local as usize / 64] >> (local % 64) & 1 != 0
+    }
+
+    /// Goes past `op`. One that fails goes to a handler, where nothing is known.
+    fn step(&mut self, op: &Op) {
+        let (local, set) = match *op {
+            Op::LocalDeclare(local) => (local, false),
+            Op::LocalInit(local, _)
+            | Op::LocalSet(local, _)
+            | Op::LocalGet(local)
+            | Op::TypedSet(local, _)
+            | Op::TypedGet(local, _) => (local, true),
+            _ => return,
+        };
+        let (word, bit) = (local as usize / 64, 1 << (local % 64));
+        match set {
+            true => self.now[word] |= bit & self.known[word],
+            false => self.now[word] &= !bit,
+        }
+    }
+}
+
+/// Calls `each` with every register `terminator` reads, as `operands` does.
+fn reads(terminator: &Terminator, mut each: impl FnMut(Reg)) {
+    match terminator {
+        Terminator::Return(reg)
+        | Terminator::Throw(reg)
+        | Terminator::Branch { condition: reg, .. }
+        | Terminator::Switch { value: reg, .. } => each(*reg),
+        Terminator::Guard { values, .. } => values.iter().copied().for_each(&mut each),
+        Terminator::Jump(_) => {}
+    }
+    terminator.targets().flat_map(|target| &target.args).copied().for_each(each);
 }
 
 /// Calls `touched` with each local `op` reads, writes or captures.
@@ -2472,51 +2734,77 @@ fn touches(op: &Op, mut touched: impl FnMut(u32)) {
     }
 }
 
-/// Single-instruction producers that read all operands before writing their destination.
-fn foldable(op: &Op) -> bool {
-    matches!(
-        op,
+/// How an instruction can write a local instead of a register of its own.
+#[derive(PartialEq, Eq)]
+enum Fold {
+    /// Even one it reads: it reads all its operands before it writes.
+    Shared,
+    /// One it does not read: it can call code, and read operands again after.
+    Apart,
+}
+
+/// For single-instruction producers that do not write if they throw.
+fn foldable(op: &Op) -> Option<Fold> {
+    Some(match op {
         Op::NumberAdd(..)
-            | Op::NumberSub(..)
-            | Op::NumberMul(..)
-            | Op::NumberDiv(..)
-            | Op::NumberRem(..)
-            | Op::NumberNeg(..)
-            | Op::StringAdd(..)
-            | Op::JsAdd(..)
-            | Op::JsSub(..)
-            | Op::JsMul(..)
-            | Op::JsDiv(..)
-            | Op::JsRem(..)
-            | Op::JsNumeric(..)
-            | Op::JsBitNot(..)
-            | Op::JsUnary(..)
-            | Op::JsNeg(..)
-            | Op::ConstNumber(..)
-            | Op::ConstBigInt(..)
-            | Op::ConstString(..)
-            | Op::ConstBoolean(..)
-    )
+        | Op::NumberSub(..)
+        | Op::NumberMul(..)
+        | Op::NumberDiv(..)
+        | Op::NumberRem(..)
+        | Op::NumberNeg(..)
+        | Op::NumberLess(..)
+        | Op::NumberLessEq(..)
+        | Op::StringAdd(..)
+        | Op::JsAdd(..)
+        | Op::JsSub(..)
+        | Op::JsMul(..)
+        | Op::JsDiv(..)
+        | Op::JsRem(..)
+        | Op::JsNumeric(..)
+        | Op::JsBitNot(..)
+        | Op::JsUnary(..)
+        | Op::JsNeg(..)
+        | Op::StrictEq(..)
+        | Op::Not(..)
+        | Op::Truthy(..)
+        | Op::TypeOf(..)
+        | Op::ConstNumber(..)
+        | Op::ConstBigInt(..)
+        | Op::ConstString(..)
+        | Op::ConstBoolean(..)
+        | Op::Undefined
+        | Op::Null
+        | Op::GlobalGet(..)
+        | Op::This
+        | Op::NewObject => Fold::Shared,
+        Op::JsLess(..)
+        | Op::JsLessEq(..)
+        | Op::JsGreater(..)
+        | Op::JsGreaterEq(..)
+        | Op::LooseEq(..)
+        | Op::InstanceOf(..)
+        | Op::HasProp(..)
+        | Op::GetProp(..)
+        | Op::GetIndex(..)
+        | Op::NewArray(..)
+        | Op::Call { .. }
+        | Op::CallValue { .. }
+        | Op::CallThis { .. }
+        | Op::CallMethod { .. }
+        | Op::CallSpread { .. }
+        | Op::CallMethodSpread { .. }
+        | Op::HostCall { .. }
+        | Op::Native { .. }
+        | Op::ConstructResult(..) => Fold::Apart,
+        _ => return None,
+    })
 }
 
 /// The index of the last instruction in `block` after `def` that reads `reg`; the
 /// terminator counts as one past the last instruction.
 fn last_use(block: &Block, def: usize, reg: Reg) -> usize {
-    let terminator = match &block.terminator {
-        Terminator::Return(r) | Terminator::Throw(r) => *r == reg,
-        Terminator::Jump(target) => target.args.contains(&reg),
-        Terminator::Branch {
-            condition,
-            on_true,
-            on_false,
-        } => *condition == reg || on_true.args.contains(&reg) || on_false.args.contains(&reg),
-        Terminator::Guard {
-            values,
-            on_match,
-            on_other,
-            ..
-        } => values.contains(&reg) || on_match.args.contains(&reg) || on_other.args.contains(&reg),
-    };
+    let mut terminator = false;
+    reads(&block.terminator, |operand| terminator |= operand == reg);
     if terminator {
         return block.instructions.len();
     }

@@ -569,6 +569,24 @@ fn parse_terminator(command: &str, mut parts: Parts<'_>) -> Result<Terminator, S
                 on_other: target(on_other)?,
             })
         }
+        "switch" => {
+            let value = reg(required(&mut parts)?)?;
+            let (cases, default) = split(parts.as_slice(), "else")?;
+            // Each is `case`, the literal, then its target.
+            let cases = cases
+                .split(|&token| token == "case")
+                .skip(1)
+                .map(|case| {
+                    let (literal, edge) = case.split_first().ok_or("expected a case")?;
+                    let literal = match literal.starts_with('"') {
+                        true => Case::String(string(literal)?),
+                        false => Case::Number(number(literal)?),
+                    };
+                    Ok((literal, target(edge)?))
+                })
+                .collect::<Result<_, String>>()?;
+            Ok(Terminator::Switch { value, cases, default: target(default)? })
+        }
         _ => Err(format!("unknown terminator {command}")),
     }
 }
@@ -894,6 +912,18 @@ pub fn print(module: &Module) -> String {
                     write_target(&mut out, on_match);
                     out.push_str(" else");
                     write_target(&mut out, on_other);
+                }
+                Terminator::Switch { value, cases, default } => {
+                    write!(out, "switch %{}", value.0).unwrap();
+                    for (case, target) in cases {
+                        match case {
+                            Case::Number(number) => write!(out, " case {number:?}").unwrap(),
+                            Case::String(units) => write!(out, " case {}", quote(units.iter().copied())).unwrap(),
+                        }
+                        write_target(&mut out, target);
+                    }
+                    out.push_str(" else");
+                    write_target(&mut out, default);
                 }
             }
             write_loc(&mut out, block.loc);

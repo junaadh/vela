@@ -139,6 +139,13 @@ impl Short {
         Some(Short { units, len: text.len() as u8 })
     }
 
+    /// The string of the units before the first zero, of which there is at least one.
+    #[inline(always)]
+    pub(crate) fn from_padded(units: [u8; MAX_SHORT]) -> Short {
+        let len = units.iter().filter(|&&unit| unit != 0).count();
+        Short { units, len: len as u8 }
+    }
+
     #[inline(always)]
     pub(crate) fn bytes(&self) -> &[u8] {
         &self.units[..usize::from(self.len).min(MAX_SHORT)]
@@ -536,6 +543,15 @@ impl<'a> Units<'a> {
         }
     }
 
+    /// What `one` or `two` gives for the units, as they are stored.
+    #[inline(always)]
+    pub(crate) fn with<R>(&self, one: impl FnOnce(&[u8]) -> R, two: impl FnOnce(&[u16]) -> R) -> R {
+        match self.view() {
+            View::One(units) => one(units),
+            View::Two(units) => two(units),
+        }
+    }
+
     pub(crate) fn wide(self) -> Wide<'a> {
         let one = match &self {
             Units::Two(units) => return Wide::Borrowed(units),
@@ -690,13 +706,30 @@ pub(crate) fn type_index(v: Val) -> usize {
 /// `a === b`. Numbers compare as IEEE doubles (`NaN` is unequal to itself, `0 === -0`),
 /// strings by their UTF-16 code units, functions by identity.
 pub(crate) fn strict_eq(pool: Pool<'_>, heap: &Heap, a: Val, b: Val) -> bool {
+    quick_eq(a, b).unwrap_or_else(|| match (a.unpack(), b.unpack()) {
+        (V::Str(x), V::Str(y)) => units(pool, heap, x) == units(pool, heap, y),
+        _ => false,
+    })
+}
+
+/// `a === b` when their bits and lengths tell.
+#[inline(always)]
+pub(crate) fn quick_eq(a: Val, b: Val) -> Option<bool> {
     match (a.unpack(), b.unpack()) {
-        (V::Num(x), V::Num(y)) => x == y,
-        // Two short ones are equal exactly when their bits are.
-        (V::Str(S::Short(x)), V::Str(S::Short(y))) => x == y,
-        (V::Str(x), V::Str(y)) => x == y || units(pool, heap, x) == units(pool, heap, y),
+        (V::Num(x), V::Num(y)) => Some(x == y),
+        (V::Num(_), _) | (_, V::Num(_)) => Some(false),
+        (V::Str(x), V::Str(y)) if a != b => match (x, y) {
+            // Two short ones are equal exactly when their bits are.
+            (S::Short(_), S::Short(_)) => Some(false),
+            // Nor are two of those every program starts with.
+            (S::Const(x), S::Const(y)) if x.max(y) <= OBJECT_STRING => Some(false),
+            // One too long for its length to be here is longer than any whose is.
+            (S::Heap { len: x, .. }, S::Heap { len: y, .. }) if x != y => Some(false),
+            (S::Heap { len, .. }, S::Short(text)) | (S::Short(text), S::Heap { len, .. }) if len != text.len() => Some(false),
+            _ => None,
+        },
         // The rest are equal exactly when their bits are.
-        _ => a == b,
+        _ => Some(a == b),
     }
 }
 
