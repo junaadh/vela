@@ -66,7 +66,7 @@ The fallback is what makes specialization safe to try. Without it, a compiler ca
 
 **In Vela today (2026-12-12):** `Val` is 8 bytes, NaN-boxed as in JavaScriptCore. A number is its own IEEE bits. Anything else is a tag in the top 16 bits (`0xFFF9` to `0xFFFD`) over a 48-bit payload, in NaN patterns that canonical arithmetic never produces. Values from outside (host numbers, IR constants) are canonicalized on the way in.
 - `Val` holds an `f64`, not a `u64`. Numbers load straight into floating-point registers, and "is it a number" is `x == x` first (every non-NaN number). Only NaN patterns reach the integer tag compare. With a `u64`, a typed `x + 1` chain crossed register domains on every operation (store from `d0`, reload into `x`, `fmov` back), and typed workloads were 25–65% slower.
-- Strings are either a constant id (tag `0xFFFA`; `""` is id 0, so truthiness needs no lookup; the `typeof` names are 1–6) or a heap string (tag `0xFFFE`): a 24-bit block index and a 24-bit length, so a string's length is in the value itself (see §5).
+- Strings are either a constant id (tag `0xFFFA`; `""` is id 0, so truthiness needs no lookup; the `typeof` names are 1–6) or a heap string (tag `0xFFFE`): a 24-bit block index and a 24-bit length, with all length bits set for long strings (see §5).
 - `fill(Val::UNINIT)` on a callee's locals became a `memset_pattern16` call and gave `op_call` a stack frame. The fill is now a conditional store loop, which LLVM leaves alone.
 
 Measured against the 16-byte enum, best of 3 alternating runs: untyped and wrong-annotation code 4–19% faster (`num_loop` −19%), `str_concat` 4–9% faster in every configuration, typed numeric code within ±4%. Typed `str_build` (`s = s + "x"`) was ~35% slower, from one record push per concatenation; the collected heap (§9) fixed that.
@@ -97,7 +97,7 @@ Measured against the 16-byte enum, best of 3 alternating runs: untyped and wrong
 **Why it works:** a "copy" whose original nobody else can observe can be done as a mutation instead. Value-semantics runtimes check uniqueness (a reference count of 1) at run time and mutate in place. That turns a functional-style `append` in a loop from O(n) into amortized O(1).
 
 **In Vela today (2026-12-12), done the way Go's `append` works:**
-- A heap string is a block (`{start, capacity, used}` in `crates/vela-vm/src/heap.rs`) plus a length carried in the value. Units below `used` never change.
+- A heap string is a block (`{start, capacity, used}` in `crates/vela-vm/src/heap.rs`) plus a length carried in the value. At 16,777,215 units and above, an immutable view holds the full length and keeps the backing block alive. Units below `used` never change.
 - `Heap::concat`: when `a` is the longest string in its block (`len == used`) and the block has room, `b` is written after it and `used` grows. Holders of shorter strings in the block still see their own length. No reference count is needed.
 - Otherwise the result gets a new block with room to double, so `s = s + x` in a loop is amortized O(len x).
 - `append` is a direct path for that case (heap string plus string, room left). It skips the conversion machinery and stores a single character without a `memcpy` call. Before it, typed `str_build` was 66% slower than the old arena despite the in-place append. After it, it is within 5%.
@@ -153,7 +153,7 @@ Measured against the 16-byte enum, best of 3 alternating runs: untyped and wrong
 - **Layout.** Fixed-size objects (cells, closures, string block headers) live in slabs with a state byte per slot and a free list. Variable-size storage (string units, captured-cell lists) comes in power-of-two size classes, each with its own free list. Indices never move, so a `Val` stays valid.
 - **Safe points.** A collection runs only at the end of an allocating instruction, when every live value is in a register. Roots are the registers in use, the module globals (cells `0..globals`) and the host call arguments. The `match` loop checks between instructions. A frameless threaded handler that allocates checks `due()` and jumps to `op_collect_slow`, so the check costs no stack frame. The framed and slow handlers collect directly.
 - **Pacer.** Collect when bytes allocated since the last collection reach max(1 MiB, live × 2), like Go's `GOGC=100`.
-- **Limit.** `Limits::heap_bytes` (default 1 GiB). Live data past it fails the call with `RunError::HeapLimit`.
+- **Limit.** `Limits::heap_bytes` (default 1 GiB for embedders and 4 GiB for the 64-bit CLI, configurable with `--max-old-space-size` in MiB). Live data past it fails the call with `RunError::HeapLimit`.
 - **Reset.** The heap is still reset, keeping capacity, at the start of each top-level call, so short calls never collect and a warmed-up VM doesn't allocate (`tests/alloc.rs`).
 - **Stress mode.** `Rt::set_gc_stress` collects at every safe point. Every language test runs with it on and off, typed and untyped.
 - Tests: `crates/vela/tests/gc.rs`. A million short-lived strings and closures run under a 4 MiB limit; live data over the limit fails; values reachable only through closures, cells and globals survive.

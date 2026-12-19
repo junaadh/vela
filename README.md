@@ -18,6 +18,10 @@ cargo install --path crates/vela
 vela run app.ts
 vela app.js arg1 arg2
 
+# Node runtime options work in both forms
+vela --trace-warnings app.js --verbose
+vela run --trace-warnings app.js -- --verbose
+
 # Run a package.json script or an installed binary
 vela run dev -- --port 5173
 vela dev
@@ -173,11 +177,14 @@ With the `node` feature (enabled by default), `node:*` modules are ported from N
 
 ### Node.js test suite progress
 
-Node 26.12.1's own `test/parallel` and `test/sequential` suites run directly against Vela via [crates/vela/tests/node_suite.rs](crates/vela/tests/node_suite.rs):
+The [regression list](tests/node/passing.txt) covers **1,823 of 5,179** files from
+Node 26.12.1’s parallel and sequential suites. The [last full report](tests/node/status.md)
+predates the [Node CLI options](docs/language.md#node-command-line-options) work.
+The harness forwards supported `// Flags:` directives and reports missing options.
 
-- **1,110 / 5,179** tests passing (see [tests/node/status.md](tests/node/status.md) for the per-module breakdown and [tests/node/passing.txt](tests/node/passing.txt) for the regression guard).
-- Run the regression guard: `cargo test --release -p vela --test node_suite`
-- Run the full parallelized report: `VELA_NODE_SUITE=report cargo test --release -p vela --test node_suite -- --nocapture`
+- Run the regression list with `cargo test --release -p vela --test node_suite`.
+- Measure the files enabled by the flag work with `VELA_NODE_SUITE=flags cargo test --release -p vela --test node_suite -- --nocapture`. This prints results without changing the list.
+- Regenerate the full report and list with `VELA_NODE_SUITE=report cargo test --release -p vela --test node_suite -- --nocapture`.
 
 ---
 
