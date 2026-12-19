@@ -77,9 +77,15 @@ fn parameters(
     ret: Option<&ast::TsTypeAnn>,
 ) -> String {
     let generic = types.map(|n| part(text, n)).unwrap_or_default();
+    // `name: T = undefined` is how the built-ins write an optional parameter that
+    // `length` does not count: shown as TypeScript declares it.
+    let optional = |p: String| match p.strip_suffix(" = undefined").and_then(|p| p.split_once(": ")) {
+        Some((name, ty)) => format!("{name}?: {}", ty.strip_suffix(" | undefined").unwrap_or(ty)),
+        None => p,
+    };
     let args = params
         .iter()
-        .map(|p| part(text, p))
+        .map(|p| optional(part(text, p)))
         .collect::<Vec<_>>()
         .join(", ");
     let result = ret.map(|r| part(text, r)).unwrap_or_default();

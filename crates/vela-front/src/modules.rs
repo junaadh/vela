@@ -138,18 +138,7 @@ pub(crate) fn namespace_statements(exports: &[(String, String)]) -> Vec<ast::Stm
         }],
     })))];
     for (name, alias) in exports {
-        let getter = Box::new(ast::Expr::Arrow(ast::ArrowExpr {
-            span: DUMMY_SP,
-            ctxt: SyntaxContext::empty(),
-            params: Vec::new(),
-            body: Box::new(ast::ArrowFunctionBody::Expr(Box::new(ast::Expr::Ident(
-                ident(alias),
-            )))),
-            is_async: false,
-            is_generator: false,
-            type_params: None,
-            return_type: None,
-        }));
+        let getter = expression_getter(Box::new(ast::Expr::Ident(ident(alias))));
         let key = Box::new(ast::Expr::Lit(ast::Lit::Str(ast::Str {
             span: DUMMY_SP,
             value: name.as_str().into(),
@@ -165,6 +154,19 @@ pub(crate) fn namespace_statements(exports: &[(String, String)]) -> Vec<ast::Stm
         expr: call("%seal_namespace", vec![namespace()]),
     }));
     statements
+}
+
+fn expression_getter(expr: Box<ast::Expr>) -> Box<ast::Expr> {
+    Box::new(ast::Expr::Arrow(ast::ArrowExpr {
+        span: DUMMY_SP,
+        ctxt: SyntaxContext::empty(),
+        params: Vec::new(),
+        body: Box::new(ast::ArrowFunctionBody::Expr(expr)),
+        is_async: false,
+        is_generator: false,
+        type_params: None,
+        return_type: None,
+    }))
 }
 
 fn ident(name: &str) -> ast::Ident {
@@ -243,11 +245,43 @@ fn pattern_names(pattern: &ast::Pat, out: &mut Vec<String>) {
 }
 
 /// What an import specifier names on disk.
+#[derive(Clone)]
 pub(crate) enum Found {
     /// A file to compile.
     Code(PathBuf),
     /// Only a declaration file: types, nothing to run.
     Types(PathBuf),
+}
+
+/// TypeScript resolves an exact mapping first, then the wildcard with
+/// the longest matching prefix. Only that mapping's fallbacks are tried.
+#[derive(Default)]
+pub(crate) struct Paths {
+    pub base: PathBuf,
+    pub mappings: Vec<(String, Vec<String>)>,
+    pub base_url: bool,
+    pub probe_extensions: bool,
+}
+
+impl Paths {
+    pub fn lookup(&self, specifier: &str) -> Option<Found> {
+        let best = self.mappings.iter().filter_map(|(key, targets)| {
+            if key == specifier {
+                return Some((usize::MAX, targets, ""));
+            }
+            let (prefix, suffix) = key.split_once('*')?;
+            let matched = specifier.strip_prefix(prefix)?.strip_suffix(suffix)?;
+            Some((prefix.len(), targets, matched))
+        }).max_by_key(|(length, _, _)| *length);
+        if let Some((_, targets, matched)) = best {
+            for target in targets {
+                if let Some(found) = resolve(&self.base, &target.replacen('*', matched, 1)) {
+                    return Some(found);
+                }
+            }
+        }
+        if self.base_url { resolve(&self.base, specifier) } else { None }
+    }
 }
 
 /// Resolves a relative specifier from `dir` as TypeScript (`moduleResolution: bundler`)
@@ -730,26 +764,6 @@ pub(crate) fn has_top_level_await(body: &[ast::ModuleItem]) -> bool {
     finder.0
 }
 
-/// Whether `body` has a regular expression literal.
-pub(crate) fn has_regex_literal(body: &[ast::ModuleItem]) -> bool {
-    use swc_ecma_visit::{Visit, VisitWith};
-    struct Finder(bool);
-    impl Visit for Finder {
-        // Found: nothing more to look for.
-        fn visit_expr(&mut self, expr: &ast::Expr) {
-            if !self.0 {
-                expr.visit_children_with(self);
-            }
-        }
-        fn visit_regex(&mut self, _: &ast::Regex) {
-            self.0 = true;
-        }
-    }
-    let mut finder = Finder(false);
-    body.visit_with(&mut finder);
-    finder.0
-}
-
 /// Which of `names` `body` reads as values rather than only calls (`f` in `[1].map(f)`,
 /// not in `f(1)`). Shadowing is not looked at: a name it counts may never need it.
 pub(crate) fn value_uses(body: &[ast::ModuleItem], names: &HashSet<String>) -> HashSet<String> {
@@ -778,7 +792,9 @@ pub(crate) fn value_uses(body: &[ast::ModuleItem], names: &HashSet<String>) -> H
         names,
         found: HashSet::new(),
     };
-    body.visit_with(&mut finder);
+    if !names.is_empty() {
+        body.visit_with(&mut finder);
+    }
     finder.found
 }
 
@@ -840,38 +856,6 @@ pub(crate) fn assigned_names(body: &[ast::ModuleItem]) -> HashSet<String> {
     }
     let mut finder = Finder(HashSet::new());
     body.visit_with(&mut finder);
-    finder.0
-}
-
-/// Whether anything is decorated (`@dec class`, `@dec method()`, ...) or is an
-/// `accessor` field: the decorators pass lowers both.
-pub(crate) fn has_decorators(module: &ast::Module) -> bool {
-    use swc_ecma_visit::{Visit, VisitWith};
-    struct Finder(bool);
-    impl Visit for Finder {
-        fn visit_decorator(&mut self, _: &ast::Decorator) {
-            self.0 = true;
-        }
-        fn visit_auto_accessor(&mut self, _: &ast::AutoAccessor) {
-            self.0 = true;
-        }
-    }
-    let mut finder = Finder(false);
-    module.visit_with(&mut finder);
-    finder.0
-}
-
-/// Whether `module` declares with `using` or `await using`.
-pub(crate) fn has_using(module: &ast::Module) -> bool {
-    use swc_ecma_visit::{Visit, VisitWith};
-    struct Finder(bool);
-    impl Visit for Finder {
-        fn visit_using_decl(&mut self, _: &ast::UsingDecl) {
-            self.0 = true;
-        }
-    }
-    let mut finder = Finder(false);
-    module.visit_with(&mut finder);
     finder.0
 }
 
@@ -946,21 +930,67 @@ pub(crate) fn has_computed_function_key(body: &[ast::ModuleItem]) -> bool {
     finder.0
 }
 
-/// The first regular expression literal in `body` that is not a pattern (or has flags
-/// JavaScript does not have), with the reason: an early `SyntaxError`, as in JavaScript.
-pub(crate) fn invalid_regex(body: &[ast::ModuleItem]) -> Option<(swc_common::Span, String)> {
-    use swc_ecma_visit::{Visit, VisitWith};
-    struct Finder(Option<(swc_common::Span, String)>);
-    impl Visit for Finder {
-        fn visit_regex(&mut self, regex: &ast::Regex) {
-            if self.0.is_none() {
-                self.0 = regex_error(&regex.exp, &regex.flags).map(|reason| (regex.span, reason));
-            }
+/// The syntax few files have that takes a pass of its own, found in one walk.
+#[derive(Default)]
+pub(crate) struct Special {
+    /// Something is decorated (`@dec class`, `@dec method()`, ...) or is an `accessor`
+    /// field: the decorators pass lowers both.
+    pub decorators: bool,
+    /// `using` or `await using`.
+    pub using: bool,
+    pub new_target: bool,
+    /// What [`dynamic_imports`] rewrites: `import(...)`, `import.meta` or a call of `eval`.
+    pub dynamic: bool,
+    pub regex: bool,
+    /// The first regular expression literal that is not a pattern (or has flags JavaScript
+    /// does not have), with the reason: an early `SyntaxError`, as in JavaScript.
+    pub invalid_regex: Option<(swc_common::Span, String)>,
+}
+
+impl Special {
+    pub(crate) fn of(body: &[ast::ModuleItem]) -> Self {
+        use swc_ecma_visit::VisitWith;
+        let mut found = Self::default();
+        body.visit_with(&mut found);
+        found
+    }
+}
+
+impl swc_ecma_visit::Visit for Special {
+    fn visit_decorator(&mut self, decorator: &ast::Decorator) {
+        use swc_ecma_visit::VisitWith;
+        self.decorators = true;
+        decorator.visit_children_with(self);
+    }
+    fn visit_auto_accessor(&mut self, accessor: &ast::AutoAccessor) {
+        use swc_ecma_visit::VisitWith;
+        self.decorators = true;
+        accessor.visit_children_with(self);
+    }
+    fn visit_using_decl(&mut self, using: &ast::UsingDecl) {
+        use swc_ecma_visit::VisitWith;
+        self.using = true;
+        using.visit_children_with(self);
+    }
+    fn visit_meta_prop_expr(&mut self, meta: &ast::MetaPropExpr) {
+        self.new_target |= meta.kind == ast::MetaPropKind::NewTarget;
+        self.dynamic |= meta.kind == ast::MetaPropKind::ImportMeta;
+    }
+    fn visit_call_expr(&mut self, call: &ast::CallExpr) {
+        use swc_ecma_visit::VisitWith;
+        self.dynamic |= match &call.callee {
+            ast::Callee::Import(_) => true,
+            ast::Callee::Expr(callee) => matches!(&**callee, ast::Expr::Ident(name) if name.sym == "eval"),
+            ast::Callee::Super(_) => false,
+        };
+        call.visit_children_with(self);
+    }
+    fn visit_regex(&mut self, regex: &ast::Regex) {
+        self.regex = true;
+        if self.invalid_regex.is_none() {
+            self.invalid_regex = regex_error(&regex.exp, &regex.flags).map(|reason| (regex.span, reason));
         }
     }
-    let mut finder = Finder(None);
-    body.visit_with(&mut finder);
-    finder.0
 }
 
 /// Why `/pattern/flags` is not a regular expression, if it is not.
@@ -1428,8 +1458,41 @@ pub(crate) struct Dynamic {
     pub(crate) patterns: HashMap<usize, Vec<String>>,
 }
 
-/// Rewrites `import(x)` into `%dyn:i(x)` (the loader makes each what its specifier
-/// resolved to) and `import.meta` into `%import_meta`.
+/// A single expression reading lexical bindings can use the enclosing
+/// capture analysis. Leave declarations and unsupported syntax to runtime
+/// eval, including malformed input that might never be executed.
+fn eval_expression(code: &str, span: Span, map: &swc_common::SourceMap) -> Option<Box<ast::Expr>> {
+    use swc_ecma_visit::{VisitMut, VisitMutWith};
+    fn supported(expr: &ast::Expr) -> bool {
+        match expr {
+            ast::Expr::Ident(_) | ast::Expr::Lit(ast::Lit::Str(_) | ast::Lit::Bool(_) | ast::Lit::Num(_) | ast::Lit::Null(_)) => true,
+            ast::Expr::Paren(inner) => supported(&inner.expr),
+            ast::Expr::Member(member) => matches!(member.prop, ast::MemberProp::Ident(_)) && supported(&member.obj),
+            ast::Expr::Bin(bin) => supported(&bin.left) && supported(&bin.right),
+            ast::Expr::Call(call) => matches!(&call.callee, ast::Callee::Expr(callee) if supported(callee))
+                && call.args.iter().all(|arg| arg.spread.is_none() && supported(&arg.expr)),
+            _ => false,
+        }
+    }
+    let file = map.new_source_file(swc_common::FileName::Anon.into(), code.to_owned());
+    let mut errors = Vec::new();
+    let mut script = swc_ecma_parser::parse_file_as_script(
+        &file, swc_ecma_parser::Syntax::Es(Default::default()), ast::EsVersion::latest(), None, &mut errors,
+    ).ok()?;
+    if !errors.is_empty() || script.body.len() != 1 {
+        return None;
+    }
+    let ast::Stmt::Expr(mut statement) = script.body.pop()? else { return None };
+    if !supported(&statement.expr) { return None; }
+    // The expression was parsed in a different file. Attribute it to the call.
+    struct At(Span);
+    impl VisitMut for At {
+        fn visit_mut_span(&mut self, span: &mut Span) { *span = self.0; }
+    }
+    statement.expr.visit_mut_with(&mut At(span));
+    Some(statement.expr)
+}
+
 /// `require("specifier")` in a built-in source, as Node's internal modules `require`
 /// one another: the module is loaded with the program but runs the first time the call
 /// does (once), and the call is its namespace object. Each becomes
@@ -1475,10 +1538,13 @@ pub(crate) fn host_requires(body: &mut [ast::ModuleItem]) -> Vec<(String, Span)>
     rewrite.0
 }
 
-pub(crate) fn dynamic_imports(body: &mut [ast::ModuleItem]) -> Dynamic {
+/// Rewrites `import(x)` into `%dyn:i(x)` (the loader makes each what its specifier
+/// resolved to) and `import.meta` into `%import_meta`.
+/// Literal direct eval expressions also need their enclosing lexical bindings.
+pub(crate) fn dynamic_imports(body: &mut [ast::ModuleItem], map: &swc_common::SourceMap) -> Dynamic {
     use swc_ecma_visit::{VisitMut, VisitMutWith};
-    struct Rewrite(Dynamic);
-    impl VisitMut for Rewrite {
+    struct Rewrite<'a>(Dynamic, &'a swc_common::SourceMap);
+    impl VisitMut for Rewrite<'_> {
         fn visit_mut_expr(&mut self, expr: &mut ast::Expr) {
             expr.visit_mut_children_with(self);
             match expr {
@@ -1494,6 +1560,20 @@ pub(crate) fn dynamic_imports(body: &mut [ast::ModuleItem]) -> Dynamic {
                     call.callee = ast::Callee::Expr(Box::new(ast::Expr::Ident(ast::Ident::new_no_ctxt(name.into(), DUMMY_SP))));
                 }
                 ast::Expr::Call(call) => {
+                    // Bundlers hide CommonJS wrapper parameters from static
+                    // analysis with direct eval. Expose the read before capture
+                    // analysis, even in a nested function compiled on demand.
+                    if let ast::Callee::Expr(callee) = &mut call.callee
+                        && matches!(&**callee, ast::Expr::Ident(id) if id.sym == "eval")
+                        && let [arg] = call.args.as_slice()
+                        && arg.spread.is_none()
+                        && let Some(code) = literal(&arg.expr)
+                        && let Some(expression) = eval_expression(&code, call.span, self.1)
+                    {
+                        let function = std::mem::replace(callee, Box::new(ast::Expr::Ident(ident("%direct_eval"))));
+                        call.args.insert(0, ast::ExprOrSpread { spread: None, expr: function });
+                        call.args.push(ast::ExprOrSpread { spread: None, expr: expression_getter(expression) });
+                    }
                     if let ast::Callee::Expr(callee) = &call.callee
                         && let ast::Expr::Member(member) = &**callee
                         && let ast::Expr::Ident(object) = &*member.obj
@@ -1564,7 +1644,7 @@ pub(crate) fn dynamic_imports(body: &mut [ast::ModuleItem]) -> Dynamic {
         };
         (parts.len() > 1 && (parts[0].starts_with("./") || parts[0].starts_with("../"))).then_some(parts)
     }
-    let mut rewrite = Rewrite(Dynamic::default());
+    let mut rewrite = Rewrite(Dynamic::default(), map);
     for item in body {
         item.visit_mut_with(&mut rewrite);
     }

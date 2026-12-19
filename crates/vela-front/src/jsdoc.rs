@@ -11,7 +11,13 @@ use swc_ecma_visit::{VisitMut, VisitMutWith};
 
 /// Annotates the functions and variables in `module` (JavaScript) that JSDoc types.
 pub(crate) fn apply(module: &mut ast::Module, comments: &SingleThreadedComments) {
-    module.visit_mut_with(&mut Reader { comments });
+    // Most files have no tag with a type: nothing to walk for.
+    let typed = comments.borrow_all().0.values().flatten().any(|comment| {
+        comment.kind == CommentKind::Block && comment.text.starts_with('*') && comment.text.contains('@') && comment.text.contains('{')
+    });
+    if typed {
+        module.visit_mut_with(&mut Reader { comments });
+    }
 }
 
 #[derive(Default)]
@@ -184,7 +190,7 @@ impl VisitMut for Reader<'_> {
     }
 }
 
-fn annotate(binding: &mut ast::BindingIdent, kind: ast::TsKeywordTypeKind) {
+pub(crate) fn annotate(binding: &mut ast::BindingIdent, kind: ast::TsKeywordTypeKind) {
     if binding.type_ann.is_none() {
         binding.type_ann = Some(Box::new(ast::TsTypeAnn {
             span: DUMMY_SP,

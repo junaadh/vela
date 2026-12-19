@@ -67,6 +67,32 @@ impl Names {
         reader.0
     }
 
+    /// Reads the functions of `body`, a part of the same module: its names keep their ids.
+    pub(crate) fn read_again(&mut self, body: &[ast::ModuleItem]) {
+        let table = std::mem::take(&mut self.table);
+        let mut reader = Reader(Self { table, functions: FxHashMap::default() });
+        for item in body {
+            item.visit_with(&mut reader);
+        }
+        *self = reader.0;
+    }
+
+    /// Forgets what each function mentions, when the tree they are in goes.
+    pub(crate) fn forget_functions(&mut self) {
+        self.functions = FxHashMap::default();
+    }
+
+    /// Forgets every name but those `used`, which get new ids.
+    pub(crate) fn keep_only<'n>(&mut self, used: impl Iterator<Item = &'n mut NameId>) {
+        let before = std::mem::replace(self, Self::of(&[]));
+        for id in used {
+            *id = self.intern(&before.text(*id));
+        }
+        let table = self.table.get_mut();
+        table.ids.shrink_to_fit();
+        table.texts.shrink_to_fit();
+    }
+
     pub(crate) fn intern(&self, name: &str) -> NameId {
         self.table.borrow_mut().intern(name)
     }
@@ -176,6 +202,19 @@ mod tests {
             item.visit_with(&mut check);
         }
         assert!(check.checked >= 12, "only {} functions were checked", check.checked);
+    }
+
+    #[test]
+    fn kept_names_get_new_ids() {
+        let mut names = Names::of(&[]);
+        let mut used = ["b", "this", "a"].map(|name| {
+            names.intern("unused");
+            names.intern(name)
+        });
+        names.keep_only(used.iter_mut());
+        assert_eq!(used.map(|id| names.text(id).to_string()), ["b", "this", "a"]);
+        assert_eq!((used[1], names.get("this"), names.get("a")), (THIS, Some(THIS), Some(used[2])));
+        assert_eq!(names.get("unused"), None);
     }
 
     /// The free names of the first function in `text`.

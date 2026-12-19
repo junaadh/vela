@@ -3,49 +3,185 @@
 //! Most of a large file's functions never run. For a file loaded at runtime, lowering
 //! leaves a nested function as a stub, a [Function] without blocks, and keeps here what
 //! compiling it needs. The VM asks for the rest when the stub is called
-//! ([FunctionSource]).
+//! ([FunctionSource]). Only that function's text is parsed then, where it stands in the
+//! file, so the file's syntax tree goes once the file is lowered.
 //!
 //! A file's errors still come when it loads: a function lowering might reject is never
 //! left for later, nor is one around it (see [Risks]).
 
 use crate::names::NameId;
 use crate::{
-    Binding, Callee, Context, Globals, Inherited, Meta, Options, Result, Source, ast, compile_function,
+    Binding, Callee, Context, Inherited, Meta, Options, Result, Source, Visible, ast,
+    compile_function,
 };
 use rustc_hash::FxHashSet;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ptr::NonNull;
-use swc_ecma_visit::{Visit, VisitWith};
+use swc_common::{BytePos, Span};
+use swc_ecma_visit::{Visit, VisitMut, VisitMutWith, VisitWith};
 use vela_ir::{Function, FunctionSource};
 
 use crate::names::Names;
 
-/// A function of the module's own tree, where it stands in it.
-#[derive(Clone, Copy)]
-pub(crate) enum Node {
-    Function(NonNull<ast::Function>),
-    Arrow(NonNull<ast::ArrowExpr>),
+/// How a function is written, which is what must be around its text to parse it alone.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Form {
+    /// `function () {}`.
+    Function,
+    Arrow,
+    /// A method or accessor of an object literal.
+    Property,
+    /// A method or accessor of a class.
+    Member,
 }
 
-impl Node {
-    pub(crate) fn address(self) -> usize {
+/// A function of the module's own tree.
+#[derive(Clone, Copy)]
+pub(crate) enum Node<'t> {
+    Function(&'t ast::Function, Form),
+    Arrow(&'t ast::ArrowExpr),
+}
+
+impl Node<'_> {
+    fn address(self) -> usize {
         match self {
-            Node::Function(node) => node.addr().get(),
-            Node::Arrow(node) => node.addr().get(),
+            Node::Function(node, _) => std::ptr::from_ref(node).addr(),
+            Node::Arrow(node) => std::ptr::from_ref(node).addr(),
+        }
+    }
+
+    fn span(self) -> Span {
+        match self {
+            Node::Function(node, _) => node.span,
+            Node::Arrow(node) => node.span,
         }
     }
 }
 
-impl From<&ast::Function> for Node {
-    fn from(node: &ast::Function) -> Self {
-        Node::Function(node.into())
+impl<'t> From<&'t ast::Function> for Node<'t> {
+    fn from(node: &'t ast::Function) -> Self {
+        Node::Function(node, Form::Function)
     }
 }
 
-impl From<&ast::ArrowExpr> for Node {
-    fn from(node: &ast::ArrowExpr) -> Self {
-        Node::Arrow(node.into())
+impl<'t> From<&'t ast::ArrowExpr> for Node<'t> {
+    fn from(node: &'t ast::ArrowExpr) -> Self {
+        Node::Arrow(node)
+    }
+}
+
+/// Where a function is in a tree that is in memory.
+#[derive(Clone, Copy)]
+enum InTree {
+    Function(NonNull<ast::Function>),
+    Arrow(NonNull<ast::ArrowExpr>),
+}
+
+/// Where a function is in its file's text, and what is known of it from around there.
+struct InText {
+    span: Span,
+    form: Form,
+    /// The types JSDoc before the function gives its parameters, by their place.
+    types: Box<[(usize, ast::TsKeywordTypeKind)]>,
+}
+
+impl InText {
+    fn of(node: Node<'_>) -> Self {
+        let (form, params): (_, Vec<&ast::Pat>) = match node {
+            Node::Function(function, form) => (form, function.params.iter().map(|param| &param.pat).collect()),
+            Node::Arrow(arrow) => (Form::Arrow, arrow.params.iter().collect()),
+        };
+        let types = params.into_iter().enumerate().filter_map(|(at, param)| {
+            let annotation = param.as_ident()?.type_ann.as_ref()?;
+            Some((at, annotation.type_ann.as_ts_keyword_type()?.kind))
+        });
+        Self { span: node.span(), form, types: types.collect() }
+    }
+
+    /// The function as it was in the file's tree, in a small one of its own.
+    fn parse(&self, source: &Source) -> Result<Vec<ast::ModuleItem>> {
+        let Span { lo, hi } = self.span;
+        let start = source.file.start.0;
+        let text = &source.text[(lo.0 - start) as usize..(hi.0 - start) as usize];
+        // An arrow may use the `super` and `new.target` of a method around it. Nothing
+        // before the text reaches back past position 0: what is written there in the file
+        // is at least as long, except around an arrow without a method.
+        let (before, after) = match self.form {
+            Form::Arrow if lo.0 >= 7 => ("({m(){(", ")}})"),
+            Form::Function | Form::Arrow => ("(", ")"),
+            Form::Property => ("({", "})"),
+            Form::Member => ("(class{", "})"),
+        };
+        let code = [before, text, after].concat();
+        let mut body = source.parse_part(&code, BytePos(lo.0 - before.len() as u32))?;
+        if !self.types.is_empty() {
+            body.visit_mut_with(&mut Annotate(self));
+        }
+        Ok(body)
+    }
+
+    /// The function in what `parse` gave.
+    fn find(&self, body: &[ast::ModuleItem]) -> Option<InTree> {
+        let mut finder = Finder { wanted: self, found: None };
+        body.visit_with(&mut finder);
+        finder.found
+    }
+}
+
+struct Finder<'a> {
+    wanted: &'a InText,
+    found: Option<InTree>,
+}
+
+impl Visit for Finder<'_> {
+    fn visit_function(&mut self, function: &ast::Function) {
+        if self.wanted.form != Form::Arrow && function.span == self.wanted.span {
+            self.found = Some(InTree::Function(function.into()));
+        } else if self.found.is_none() {
+            function.visit_children_with(self);
+        }
+    }
+
+    fn visit_arrow_expr(&mut self, arrow: &ast::ArrowExpr) {
+        if self.wanted.form == Form::Arrow && arrow.span == self.wanted.span {
+            self.found = Some(InTree::Arrow(arrow.into()));
+        } else if self.found.is_none() {
+            arrow.visit_children_with(self);
+        }
+    }
+}
+
+/// Gives the function's parameters the types known from around it.
+struct Annotate<'a>(&'a InText);
+
+impl Annotate<'_> {
+    fn params<'p>(&self, params: impl Iterator<Item = &'p mut ast::Pat>) {
+        for (at, param) in params.enumerate() {
+            if let ast::Pat::Ident(binding) = param
+                && let Some(&(_, kind)) = self.0.types.iter().find(|&&(typed, _)| typed == at)
+            {
+                crate::jsdoc::annotate(binding, kind);
+            }
+        }
+    }
+}
+
+impl VisitMut for Annotate<'_> {
+    fn visit_mut_function(&mut self, function: &mut ast::Function) {
+        if function.span == self.0.span {
+            self.params(function.params.iter_mut().map(|param| &mut param.pat));
+        } else {
+            function.visit_mut_children_with(self);
+        }
+    }
+
+    fn visit_mut_arrow_expr(&mut self, arrow: &mut ast::ArrowExpr) {
+        if arrow.span == self.0.span {
+            self.params(arrow.params.iter_mut());
+        } else {
+            arrow.visit_mut_children_with(self);
+        }
     }
 }
 
@@ -55,30 +191,155 @@ pub(crate) struct Deferred {
     pub meta: Meta,
     pub inherited: Option<Inherited>,
     pub binds_this: bool,
-    pub node: Node,
+}
+
+struct Kept {
+    text: InText,
+    /// Where it is in the unit's tree, while there is one.
+    tree: Option<InTree>,
+}
+
+/// A part of [Packed]'s texts or bindings.
+#[derive(Clone, Copy)]
+struct Part {
+    start: u32,
+    end: u32,
+}
+
+impl Part {
+    fn of<T>(self, all: &[T]) -> &[T] {
+        &all[self.start as usize..self.end as usize]
+    }
+}
+
+/// The functions a lowered module left, when its tree is gone. Most are never compiled, so
+/// they are kept small: all their names in one text, all they capture in one list.
+#[derive(Default)]
+struct Packed {
+    texts: Box<[u8]>,
+    bindings: Box<[(NameId, Binding)]>,
+    /// In order of their names.
+    functions: Box<[PackedFunction]>,
+}
+
+/// A [Deferred] and its [InText].
+struct PackedFunction {
+    name: Part,
+    display: Part,
+    js_name: Part,
+    /// Without its `js_name`.
+    meta: Meta,
+    inherited: Option<Part>,
+    #[cfg(debug_assertions)]
+    unseen: std::collections::HashSet<NameId>,
+    binds_this: bool,
+    text: InText,
+    taken: bool,
+}
+
+impl Packed {
+    /// Packs `deferred`, whose names are of `names`: the others there are forgotten.
+    fn new(deferred: HashMap<String, (Deferred, Kept)>, names: &mut Names) -> Self {
+        let mut deferred: Vec<_> = deferred.into_iter().collect();
+        deferred.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+        let (mut texts, mut bindings) = (Vec::new(), Vec::new());
+        let mut text = |text: &str| {
+            let start = texts.len() as u32;
+            texts.extend_from_slice(text.as_bytes());
+            Part { start, end: texts.len() as u32 }
+        };
+        let functions = deferred.into_iter().map(|(name, (deferred, kept))| {
+            let Deferred { display, mut meta, inherited, binds_this } = deferred;
+            let (name, display_at) = (text(&name), text(&display));
+            let js_name = std::mem::take(&mut meta.js_name);
+            // Usually the end of `display`.
+            let js_name = if display.ends_with(&js_name) {
+                Part { start: display_at.end - js_name.len() as u32, end: display_at.end }
+            } else {
+                text(&js_name)
+            };
+            PackedFunction {
+                name,
+                display: display_at,
+                js_name,
+                meta,
+                #[cfg(debug_assertions)]
+                unseen: inherited.as_ref().map(|inherited| inherited.unseen.clone()).unwrap_or_default(),
+                inherited: inherited.map(|inherited| {
+                    let start = bindings.len() as u32;
+                    bindings.extend(inherited.bindings);
+                    Part { start, end: bindings.len() as u32 }
+                }),
+                binds_this,
+                text: kept.text,
+                taken: false,
+            }
+        });
+        #[cfg_attr(not(debug_assertions), allow(unused_mut))]
+        let mut functions: Box<[_]> = functions.collect();
+        let used = bindings.iter_mut().map(|(name, _)| name);
+        #[cfg(not(debug_assertions))]
+        names.keep_only(used);
+        #[cfg(debug_assertions)]
+        {
+            let mut unseen: Vec<Vec<NameId>> =
+                functions.iter_mut().map(|function| std::mem::take(&mut function.unseen).into_iter().collect()).collect();
+            names.keep_only(used.chain(unseen.iter_mut().flatten()));
+            for (function, unseen) in functions.iter_mut().zip(unseen) {
+                function.unseen = unseen.into_iter().collect();
+            }
+        }
+        Self { texts: texts.into(), bindings: bindings.into(), functions }
+    }
+
+    fn text(&self, part: Part) -> &str {
+        std::str::from_utf8(part.of(&self.texts)).expect("a whole text")
+    }
+
+    /// The function `name`, the first time it is asked for.
+    fn take(&mut self, name: &str) -> Option<(Deferred, InText)> {
+        let at = self.functions.binary_search_by(|function| self.text(function.name).cmp(name)).ok()?;
+        let function = &mut self.functions[at];
+        if std::mem::replace(&mut function.taken, true) {
+            return None;
+        }
+        let text = InText { types: std::mem::take(&mut function.text.types), ..function.text };
+        let function = &self.functions[at];
+        let inherited = function.inherited.map(|part| Inherited {
+            bindings: part.of(&self.bindings).to_vec(),
+            #[cfg(debug_assertions)]
+            unseen: function.unseen.clone(),
+        });
+        let deferred = Deferred {
+            display: self.text(function.display).into(),
+            meta: Meta { js_name: self.text(function.js_name).into(), ..function.meta.clone() },
+            inherited,
+            binds_this: function.binds_this,
+        };
+        Some((deferred, text))
+    }
 }
 
 /// The functions a module leaves for later, while it is lowered.
 pub(crate) struct Late {
-    risks: FxHashSet<usize>,
-    deferred: RefCell<HashMap<String, Deferred>>,
+    /// Those that cannot wait, by address.
+    now: FxHashSet<usize>,
+    deferred: RefCell<HashMap<String, (Deferred, Kept)>>,
+    /// The tree being lowered does not stay.
+    passing: bool,
 }
 
 impl Late {
     pub(crate) fn new(body: &[ast::ModuleItem], symbols: &HashMap<String, Callee>) -> Self {
-        let mut risks = Risks {
-            host_calls: symbols.values().any(|callee| matches!(callee, Callee::Host { .. })),
-            ..Risks::default()
-        };
-        body.visit_with(&mut risks);
-        Self { risks: risks.found, deferred: RefCell::default() }
+        Self { now: Risks::of(body, symbols), deferred: RefCell::default(), passing: false }
     }
 
     /// Whether `node` can wait. `names`: the module's, which recorded its own functions
     /// (a copy made while lowering does not outlive it, and is not among them) and what
     /// they mention; `found`: those of the mentioned names that are in scope.
-    pub(crate) fn can_wait(&self, node: Node, names: &Names, found: &[(NameId, Binding)]) -> bool {
-        if self.risks.contains(&node.address()) {
+    pub(crate) fn can_wait(&self, node: Node<'_>, names: &Names, found: &[(NameId, Binding)]) -> bool {
+        // Code the compiler made is nowhere in the text.
+        if node.span().is_dummy() || self.now.contains(&node.address()) {
             return false;
         }
         let Some(Some(mentions)) = names.at(node.address()) else {
@@ -91,45 +352,88 @@ impl Late {
         })
     }
 
-    pub(crate) fn defer(&self, name: String, deferred: Deferred) {
-        self.deferred.borrow_mut().insert(name, deferred);
+    pub(crate) fn defer(&self, name: String, node: Node<'_>, deferred: Deferred) {
+        let tree = (!self.passing).then(|| match node {
+            Node::Function(node, _) => InTree::Function(node.into()),
+            Node::Arrow(node) => InTree::Arrow(node.into()),
+        });
+        self.deferred.borrow_mut().insert(name, (deferred, Kept { text: InText::of(node), tree }));
     }
 }
 
 /// A lowered module with functions left to compile.
 pub(crate) struct LateUnit {
-    /// Never changed: the nodes of `deferred` are in its tree.
+    /// Its body is empty, or stays whole and in place: the [InTree] nodes of `late` are
+    /// in it.
     source: Source,
     symbols: HashMap<String, Callee>,
-    globals: Globals,
+    globals: Visible,
     names: Names,
     options: Options,
     late: Late,
+    /// Those of `late`, once the tree is gone. What compiling one leaves goes to `late`.
+    packed: Packed,
 }
 
 impl LateUnit {
-    /// `names` is of `source`, and `late` was filled by lowering it: the nodes in `late` are
-    /// read for as long as `source` lives. `None` when nothing was left.
+    /// `names` is of `source`, and `late` was filled by lowering it. `from_text`: parsing
+    /// a function's text gives what is in the tree, which then goes. `None` when nothing was
+    /// left.
     pub(crate) fn new(
         source: Source,
         symbols: HashMap<String, Callee>,
-        globals: Globals,
+        globals: Visible,
         names: Names,
         options: Options,
         late: Late,
+        from_text: bool,
     ) -> Option<Self> {
-        let unit = Self { source, symbols, globals, names, options, late };
-        // What `compile` relies on.
-        debug_assert!({
-            let tree = Names::of(&unit.source.body);
-            unit.late.deferred.borrow().values().all(|deferred| tree.at(deferred.node.address()).is_some())
-        });
-        let left = !unit.late.deferred.borrow().is_empty();
-        left.then_some(unit)
+        let mut unit = Self { source, symbols, globals, names, options, late, packed: Packed::default() };
+        if unit.late.deferred.get_mut().is_empty() {
+            return None;
+        }
+        if from_text {
+            unit.late.passing = true;
+            unit.late.now = FxHashSet::default();
+            unit.names.forget_functions();
+            unit.source.body = Vec::new();
+            unit.packed = Packed::new(std::mem::take(unit.late.deferred.get_mut()), &mut unit.names);
+            unit.symbols.shrink_to_fit();
+            unit.globals.own.shrink_to_fit();
+        }
+        Some(unit)
     }
 
     fn compile(&mut self, name: &str) -> Option<Result<Vec<Function>>> {
-        let deferred = self.late.deferred.get_mut().remove(name)?;
+        let Some((deferred, kept)) = self.late.deferred.get_mut().remove(name) else {
+            let (deferred, text) = self.packed.take(name)?;
+            return Some(self.compile_text(name, &deferred, &text));
+        };
+        let Some(node) = kept.tree else {
+            return Some(self.compile_text(name, &deferred, &kept.text));
+        };
+        // SAFETY: `defer` took the node from `source.body` (`can_wait` found its address
+        // among the tree's). The body's items and boxes are allocations of their own, which
+        // stay put when `source` moves. Only `new` drops them, and leaves no node behind.
+        Some(unsafe { self.compile_node(name, &deferred, node) })
+    }
+
+    fn compile_text(&mut self, name: &str, deferred: &Deferred, text: &InText) -> Result<Vec<Function>> {
+        let body = text.parse(&self.source)?;
+        let node = text.find(&body).unwrap_or_else(|| panic!("{}: `{name}` is not where it was", self.source.name));
+        self.names.read_again(&body);
+        self.late.now = Risks::of(&body, &self.symbols);
+        // SAFETY: the node is in `body`, which outlives the call. What the call defers is
+        // kept as text only (`passing`).
+        let functions = unsafe { self.compile_node(name, deferred, node) };
+        self.names.forget_functions();
+        self.late.now = FxHashSet::default();
+        functions
+    }
+
+    /// # Safety
+    /// `node` must be in a tree that is in memory and unchanged until this returns.
+    unsafe fn compile_node(&self, name: &str, deferred: &Deferred, node: InTree) -> Result<Vec<Function>> {
         let context = Context {
             source: &self.source,
             symbols: &self.symbols,
@@ -139,28 +443,27 @@ impl LateUnit {
             prelude: false,
             late: Some(&self.late),
         };
-        let Deferred { display, meta, inherited, binds_this, node } = deferred;
-        let (name, inherited) = (name.to_string(), inherited.as_ref());
-        // SAFETY: a deferred node is in `source.body` (`can_wait` found its address among
-        // the tree's). Its items and boxes are allocations of their own, which stay put when
-        // `source` moves, and nothing changes or drops them while `self` has them.
-        Some(match node {
-            Node::Function(node) => {
+        let Deferred { display, meta, inherited, binds_this } = deferred;
+        let (name, display, meta) = (name.to_string(), display.clone(), meta.clone());
+        match node {
+            InTree::Function(node) => {
+                // SAFETY: see above.
                 let function = unsafe { node.as_ref() };
                 let params: Vec<_> = function.params.iter().map(|parameter| &parameter.pat).collect();
                 let body = function.body.as_ref().expect("a function without a body is an error at once");
-                compile_function(name, display, meta, &context, inherited, &params, binds_this, &|child| {
+                compile_function(name, display, meta, &context, inherited.as_ref(), &params, *binds_this, &|child| {
                     child.statements(&body.stmts)
                 })
             }
-            Node::Arrow(node) => {
+            InTree::Arrow(node) => {
+                // SAFETY: see above.
                 let arrow = unsafe { node.as_ref() };
                 let params: Vec<_> = arrow.params.iter().collect();
-                compile_function(name, display, meta, &context, inherited, &params, binds_this, &|child| {
+                compile_function(name, display, meta, &context, inherited.as_ref(), &params, *binds_this, &|child| {
                     child.arrow_body(arrow)
                 })
             }
-        })
+        }
     }
 }
 
@@ -191,6 +494,9 @@ impl FunctionSource for LateUnits {
 /// at once as everything used to be. It must not miss one, or an error in the file would
 /// wait for a call. What the scan for names gives up on (see `Mentions`) is not repeated
 /// here: such a function cannot wait either.
+///
+/// Functions called where they are written are named too, though nothing is wrong with
+/// them: waiting would only parse them twice.
 #[derive(Default)]
 struct Risks {
     found: FxHashSet<usize>,
@@ -211,8 +517,26 @@ struct Place {
 }
 
 impl Risks {
+    fn of(body: &[ast::ModuleItem], symbols: &HashMap<String, Callee>) -> FxHashSet<usize> {
+        let mut risks = Self {
+            host_calls: symbols.values().any(|callee| matches!(callee, Callee::Host { .. })),
+            ..Self::default()
+        };
+        body.visit_with(&mut risks);
+        risks.found
+    }
+
     fn risk(&mut self, risky: bool) {
         self.here.risky |= risky;
+    }
+
+    /// `value`, if it is a function, is about to be called.
+    fn called(&mut self, value: &ast::Expr) {
+        match value.unwrap_parens() {
+            ast::Expr::Fn(function) => self.found.insert(std::ptr::from_ref(&*function.function).addr()),
+            ast::Expr::Arrow(arrow) => self.found.insert(std::ptr::from_ref(arrow).addr()),
+            _ => return,
+        };
     }
 
     /// `read` in a function of its own; whether that found a risk.
@@ -504,7 +828,31 @@ impl Visit for Risks {
         unary.visit_children_with(self);
     }
 
+    fn visit_fn_expr(&mut self, function: &ast::FnExpr) {
+        // A CommonJS module's body (`modules::wrapped`), which runs when it is loaded.
+        if function.ident.as_ref().is_some_and(|name| name.sym == "Object.<anonymous>") {
+            self.found.insert(std::ptr::from_ref(&*function.function).addr());
+        }
+        function.visit_children_with(self);
+    }
+
     fn visit_call_expr(&mut self, call: &ast::CallExpr) {
+        if let ast::Callee::Expr(callee) = &call.callee {
+            // `(function () {})()`, `(function () {}).call(this)`, and the functions given
+            // to one, as a UMD wrapper is given the module.
+            let callee = match callee.unwrap_parens() {
+                ast::Expr::Member(member)
+                    if matches!(&member.prop, ast::MemberProp::Ident(name) if matches!(&*name.sym, "call" | "apply")) =>
+                {
+                    member.obj.unwrap_parens()
+                }
+                callee => callee,
+            };
+            if matches!(callee, ast::Expr::Fn(_) | ast::Expr::Arrow(_)) {
+                self.called(callee);
+                call.args.iter().for_each(|arg| self.called(&arg.expr));
+            }
+        }
         self.risk(match &call.callee {
             ast::Callee::Super(_) => false,
             // A name may be a host function's, which takes no spread.
@@ -523,5 +871,117 @@ impl Visit for Risks {
 
     fn visit_assign_prop(&mut self, _: &ast::AssignProp) {
         self.risk(true);
+    }
+}
+
+// `compile_eval` is there with the feature, which testing the workspace turns on.
+#[cfg(all(test, feature = "clap"))]
+mod tests {
+    use crate::Options;
+    use crate::lint::repl::{EvalLoader, compile_eval};
+    use crate::packages::LoaderConfig;
+    use std::collections::HashMap;
+    use std::path::Path;
+    use vela_ir::Function;
+
+    /// The functions of `text` as a CommonJS module, by name: all compiled with the file,
+    /// or each from its own text.
+    fn functions(path: &Path, text: &str, alone: bool) -> Result<HashMap<String, Function>, String> {
+        let loader = EvalLoader::new(LoaderConfig::default(), Options { use_type_evidence: true });
+        let loader = loader.waits_from(if alone { 0 } else { usize::MAX });
+        let compiled = compile_eval(path, text, &loader, true).map_err(|error| error.to_string())?;
+        let mut late = compiled.late;
+        let mut left = compiled.module.functions;
+        let mut done = HashMap::new();
+        while let Some(function) = left.pop() {
+            if !function.blocks.is_empty() {
+                done.insert(function.name.clone(), function);
+                continue;
+            }
+            let source = late.as_mut().expect("a stub has a source");
+            let mut more = source.compile(&function.name).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+            let whole = more.pop().expect("the function itself");
+            assert_eq!(whole.name, function.name);
+            assert!(!whole.blocks.is_empty());
+            done.insert(whole.name.clone(), whole);
+            left.extend(more);
+        }
+        Ok(done)
+    }
+
+    /// How many functions of `text` came out the same both ways; which did not.
+    fn compare(path: &Path, text: &str) -> Result<(usize, Vec<String>), String> {
+        let together = functions(path, text, false)?;
+        let alone = functions(path, text, true).expect("the file compiled");
+        let mut differ: Vec<String> =
+            together.keys().filter(|name| alone.get(*name) != together.get(*name)).cloned().collect();
+        differ.extend(alone.keys().filter(|name| !together.contains_key(*name)).cloned());
+        differ.sort();
+        if let Some(name) = differ.first() {
+            let show = |functions: &HashMap<String, Function>| format!("{:#?}", functions.get(name));
+            let (a, b) = (show(&together), show(&alone));
+            if let Some((a, b)) = a.lines().zip(b.lines()).find(|(a, b)| a != b) {
+                eprintln!("{} {name}\n  together {a}\n  alone    {b}", path.display());
+            }
+        }
+        Ok((together.len(), differ))
+    }
+
+    #[test]
+    fn a_function_read_alone_is_the_same() {
+        let text = r#"
+exports.plain = function named(a, b = a) { return () => [a, b, named, this, arguments.length]; };
+exports.patterns = ({ a, b: [c = 1, ...d] = [], ...e }, [f] = [2]) => { ({ a, x: exports.y } = e); return () => a + c + d + f; };
+/** @param {number} n @param {string} s */
+function typed(n, s) { let t = n * 2; for (let i = 0; i < n; i++) t += i; return s + t; }
+exports.typed = typed;
+exports.object = {
+  /** @param {number} n */
+  method(n) { const up = () => this.toString() + n * 2; return up(); },
+  constructor() { return new.target; },
+  static() { return 010; },
+  async *[exports.key]() { for await (const x of this) yield* x; },
+  get size() { return (() => this.length)(); },
+  set size(value) { for (const key in value) (() => key)(); },
+  async later() { const one = async x => { await x; }; await one(1); return async () => await one(2); },
+  'quoted key'() {}, 12() {}, async() {}, get() {}, set() {},
+};
+class Base { constructor() { this.kind = new.target; } }
+exports.Derived = class Derived extends Base {
+  #count = 0; static #made = 1; field = () => this.#count;
+  constructor(...all) { const go = () => super(...all); go(); this.f = () => new.target; }
+  #add(n) { return () => { this.#count += n; return #count in this; }; }
+  static #hidden() { return () => Derived.#made; }
+  static static() { return () => super.name; }
+  static async *constructor() { yield () => super.x; }
+  get count() { return this.#count; } set count(n) { this.#add(n)(); }
+  static { exports.made = () => this.#hidden(); }
+};
+exports.evals = () => { const dir = () => eval('__dirname'); return dir; };
+exports.pattern = text => { for (const [, k] of text.matchAll(/(é)\/[/]/gu)) (() => k)(); return `${() => text}`; };
+(function (root, factory) { root.x = factory(); })(exports, function () { return () => function inner() { return inner; }; });
+exports.labels = async function* (xs) { out: for (const x of xs) { try { if (await x) continue out; } catch { break out; } finally { yield x; } } };
+"#;
+        let (count, differ) = compare(Path::new("/alone/corpus.cjs"), text).expect("it compiles");
+        assert_eq!(differ, Vec::<String>::new());
+        assert!(count > 50, "{count} functions");
+    }
+
+    /// `import()` links modules of Vela's own in, which are not CommonJS.
+    #[test]
+    fn a_file_with_dynamic_imports() {
+        let text = "exports.load = async name => { const one = () => import(name); return one(); }; exports.other = () => () => 1;";
+        let (count, differ) = compare(Path::new("/alone/import.cjs"), text).expect("it compiles");
+        assert_eq!(differ, Vec::<String>::new());
+        assert!(count > 5, "{count} functions");
+    }
+
+    #[test]
+    fn functions_at_the_start_of_a_file() {
+        for text in ["()=>()=>1", "x=>()=>x", "(()=>()=>2)", "({a(){return()=>1}})", "(class{a(){return()=>1}})"] {
+            let (count, differ) = compare(Path::new("/alone/start.cjs"), text).expect("it compiles");
+            assert_eq!(differ, Vec::<String>::new(), "{text}");
+            assert!(count > 2, "{text}");
+        }
     }
 }

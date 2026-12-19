@@ -32,6 +32,20 @@ impl SourceText {
     }
 }
 
+/// Written as its place only: what reads it back has the file's text.
+impl serde::Serialize for SourceText {
+    fn serialize<S: serde::Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        (self.start, self.end).serialize(to)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for SourceText {
+    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        let (start, end) = serde::Deserialize::deserialize(from)?;
+        Ok(SourceText { text: Arc::default(), start, end })
+    }
+}
+
 /// Equal when the text is, wherever it sits in its file.
 impl PartialEq for SourceText {
     fn eq(&self, other: &Self) -> bool {
@@ -49,13 +63,13 @@ pub mod text;
 
 pub const IR_VERSION: u16 = 2;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Reg(pub u32);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct BlockId(pub u32);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Type {
     /// Any JavaScript value, including values that contradict TS annotations.
     Value,
@@ -64,7 +78,7 @@ pub enum Type {
     Boolean,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Evidence {
     Annotation,
     LocalInference,
@@ -74,7 +88,7 @@ pub enum Evidence {
 }
 
 /// Advisory type information. It never changes the runtime contract by itself.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TypeSlot {
     pub block: BlockId,
     pub reg: Reg,
@@ -86,7 +100,7 @@ pub struct TypeSlot {
 /// its top level): the host reads the value it settles with, once the loop is done.
 pub const ASYNC_ENTRY: &str = "@async_entry";
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Module {
     pub version: u16,
     pub functions: Vec<Function>,
@@ -103,7 +117,7 @@ impl Default for Module {
 
 /// Where code came from: the 1-based line and column (in characters) where it starts,
 /// and how many characters it covers on that line. All zero when unknown.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Loc {
     pub line: u32,
     pub column: u32,
@@ -116,7 +130,7 @@ impl Loc {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Function {
     pub name: String,
     /// The name stack traces show (`area`, `Point.norm`, `new Point`). Empty: `name`.
@@ -161,7 +175,7 @@ pub trait FunctionSource {
     fn compile(&mut self, name: &str) -> Result<Vec<Function>, String>;
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Block {
     pub id: BlockId,
     pub params: Vec<(Reg, Type)>,
@@ -171,7 +185,7 @@ pub struct Block {
     pub loc: Loc,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Instruction {
     pub dst: Reg,
     pub op: Op,
@@ -180,7 +194,7 @@ pub struct Instruction {
 
 /// The operators of [`Op::JsNumeric`]: both operands become numbers, and the bitwise
 /// ones then 32-bit integers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum NumericOp {
     /// `**`
     Pow,
@@ -206,7 +220,7 @@ pub fn arithmetic(a: Type, b: Type) -> Type {
 }
 
 /// The numeric conversions and steps that BigInts need their own instructions for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum UnaryOp {
     /// `+a`: ToNumber, which a BigInt refuses.
     ToNumber,
@@ -257,7 +271,7 @@ impl NumericOp {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Op {
     ConstNumber(f64),
     /// A BigInt literal: its decimal digits, `-` first when negative.
@@ -351,6 +365,9 @@ pub enum Op {
     NewObject,
     /// `object.name`. Fails on `undefined` and `null`.
     GetProp(Reg, Vec<u16>),
+    /// Prototype for the provisional receiver of `new`. A Proxy's construct
+    /// trap may return its own object without ever reading `prototype`.
+    NewPrototype(Reg),
     /// `object.name = value`. The result is `value`. Fails on primitives.
     SetProp(Reg, Vec<u16>, Reg),
     /// `object[key]`: the key is converted to a property name.
@@ -442,13 +459,13 @@ pub enum Op {
     },
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Target {
     pub block: BlockId,
     pub args: Vec<Reg>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Terminator {
     Return(Reg),
     /// Throws to the innermost `try` region, unwinding calls; with none, the call fails.
@@ -744,7 +761,7 @@ fn verify_function(function: &Function, names: &HashMap<&str, u32>, errors: &mut
                     }
                     Op::HostCall { args, .. } => (args.clone(), Some(Type::Value), Type::Value),
                     Op::NewObject => (vec![], None, Type::Value),
-                    Op::GetProp(object, _) => (vec![*object], Some(Type::Value), Type::Value),
+                    Op::GetProp(object, _) | Op::NewPrototype(object) => (vec![*object], Some(Type::Value), Type::Value),
                     Op::SetProp(object, _, value) => {
                         (vec![*object, *value], Some(Type::Value), Type::Value)
                     }

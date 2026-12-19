@@ -46,14 +46,14 @@ impl Subpaths {
 pub(crate) fn subpaths(dir: &Path, name: &str, mode: Mode, module_sync: bool) -> Subpaths {
     let conditions = conditions(mode, module_sync, Default::default());
     let resolver = Resolver {
+        files: &Files::default(),
+        probe_extensions: false,
         mode,
         conditions: &conditions,
     };
     // Stop at the first installation, even when it has no export map.
-    let Some(root) = dir
-        .ancestors()
-        .filter(|p| !p.ends_with("node_modules"))
-        .map(|p| p.join("node_modules").join(name))
+    let Some(root) = module_roots(dir)
+        .map(|modules| modules.join(name))
         .find(|p| p.is_dir())
     else {
         return Subpaths::Exports(vec![]);

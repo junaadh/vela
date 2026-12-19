@@ -876,6 +876,14 @@ fn bind_from_rest(params: Vec<ast::Pat>, name: &str, span: Span) -> (ast::Pat, a
         arg: Box::new(binding(name)),
         type_ann: None,
     });
+    // Simple parameters lowered for `arguments` share their bindings
+    // with var declarations in the body. Defaults and patterns still
+    // need lexical bindings for the parameter initialization TDZ.
+    let kind = if params.iter().all(|param| matches!(param, ast::Pat::Ident(_))) {
+        ast::VarDeclKind::Var
+    } else {
+        ast::VarDeclKind::Let
+    };
     let pattern = ast::Pat::Array(ast::ArrayPat {
         span,
         elems: params.into_iter().map(Some).collect(),
@@ -883,7 +891,7 @@ fn bind_from_rest(params: Vec<ast::Pat>, name: &str, span: Span) -> (ast::Pat, a
         type_ann: None,
     });
     let prologue = declaration(
-        ast::VarDeclKind::Let,
+        kind,
         vec![declarator(pattern, Some(ident(name)), span)],
     );
     (rest, prologue)

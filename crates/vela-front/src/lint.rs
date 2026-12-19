@@ -150,6 +150,14 @@ lints! {
     DuplicateKey = "duplicate-key" {
         default: Warn, groups: [], tsconfig: None, typescript_only: false, swc: None,
     }
+    /// A TypeScript config cannot be read or contains an invalid setting
+    InvalidTsconfig = "invalid-tsconfig" {
+        default: Warn, groups: [], tsconfig: None, typescript_only: false, swc: None,
+    }
+    /// A named import or export marked type inside an already type-only statement
+    RedundantTypeModifier = "redundant-type-modifier" {
+        default: Warn, groups: [], tsconfig: None, typescript_only: true, swc: None,
+    }
     /// A local, function, class, enum or import that is never read
     UnusedVariable = "unused-variable" {
         default: Warn, groups: [Unused], tsconfig: Some("noUnusedLocals"), typescript_only: false, swc: None,
@@ -881,17 +889,17 @@ pub(crate) fn resolve(
     out
 }
 
-/// The settings `tsconfig.json` and `package.json` give files under `dir`, and any
-/// problems reading them.
 /// `path` relative to the current directory when it is under it.
-fn shown(path: &Path) -> String {
+pub(crate) fn shown(path: &Path) -> String {
     std::env::current_dir()
         .ok()
         .and_then(|dir| path.strip_prefix(dir).ok().map(|p| p.display().to_string()))
         .unwrap_or_else(|| path.display().to_string())
 }
 
-pub(crate) fn project_layers(dir: &Path) -> (Vec<Layer>, Vec<Diagnostic>) {
+/// The settings `tsconfig.json` and `package.json` give files under `dir`, and any
+/// problems reading them.
+pub(crate) fn project_layers(dir: &Path, config: Option<&crate::sources::Config>, map: &SourceMap) -> (Vec<Layer>, Vec<Diagnostic>) {
     let mut layers = Vec::new();
     let mut problems = Vec::new();
     let mut problem = |path: &Path, message: String| {
@@ -908,43 +916,37 @@ pub(crate) fn project_layers(dir: &Path) -> (Vec<Layer>, Vec<Diagnostic>) {
             note: "`unknown-lint` is on by default".into(),
         });
     };
-    if let Some(path) = find_up(dir, "tsconfig.json") {
-        match tsconfig_options(&path, 0) {
-            Ok(options) => {
-                let shown = shown(&path);
-                let mut settings: Vec<(Selector, Level, String)> = Vec::new();
-                // `strict` first: a flag set on its own overrides it.
-                if let Some(strict) = options.get("strict").and_then(|value| value.as_bool()) {
-                    let level = if strict { Level::Warn } else { Level::Allow };
-                    settings.push((Group::Strict.into(), level, "strict".into()));
-                }
-                for &lint in Lint::ALL {
-                    let Some(flag) = lint.tsconfig() else {
-                        continue;
-                    };
-                    let Some(on) = options.get(flag).and_then(|value| value.as_bool()) else {
-                        continue;
-                    };
-                    // `allowUnreachableCode` is the one flag that turns its check off.
-                    let on = if flag == "allowUnreachableCode" {
-                        !on
-                    } else {
-                        on
-                    };
-                    let level = if on { Level::Warn } else { Level::Allow };
-                    settings.push((lint.into(), level, flag.into()));
-                }
-                for (name, level, flag) in settings {
-                    layers.push(Layer {
-                        origin: Origin::Tsconfig {
-                            path: shown.clone(),
-                            flag,
-                        },
-                        settings: vec![(name, level)],
-                    });
-                }
-            }
-            Err(message) => problem(&path, message),
+    if let Some(options) = config {
+        let mut settings: Vec<(Selector, Level, String)> = Vec::new();
+        // `strict` first: a flag set on its own overrides it.
+        if let Some(strict) = options.get("strict").and_then(|value| value.as_bool()) {
+            let level = if strict { Level::Warn } else { Level::Allow };
+            settings.push((Group::Strict.into(), level, "strict".into()));
+        }
+        for &lint in Lint::ALL {
+            let Some(flag) = lint.tsconfig() else {
+                continue;
+            };
+            let Some(on) = options.get(flag).and_then(|value| value.as_bool()) else {
+                continue;
+            };
+            // `allowUnreachableCode` is the one flag that turns its check off.
+            let on = if flag == "allowUnreachableCode" {
+                !on
+            } else {
+                on
+            };
+            let level = if on { Level::Warn } else { Level::Allow };
+            settings.push((lint.into(), level, flag.into()));
+        }
+        for (name, level, flag) in settings {
+            layers.push(Layer {
+                origin: Origin::Tsconfig {
+                    path: options.location(&flag, map),
+                    flag,
+                },
+                settings: vec![(name, level)],
+            });
         }
     }
     if let Some(path) = find_up(dir, "package.json") {
@@ -992,12 +994,9 @@ fn find_up(dir: &Path, name: &str) -> Option<PathBuf> {
 /// Without a setting (where `tsc` would refuse JSX), the automatic runtime from
 /// `react`; `preserve` and `react-native`, which leave JSX for another tool, also
 /// compile with it, since Vela runs the file itself.
-pub(crate) fn jsx_options(dir: &Path) -> swc_ecma_transforms_react::Options {
+pub(crate) fn jsx_options(config: Option<&crate::sources::Config>) -> swc_ecma_transforms_react::Options {
     use swc_ecma_transforms_react::{Options, Runtime};
-    let options = find_up(dir, "tsconfig.json")
-        .and_then(|path| tsconfig_options(&path, 0).ok())
-        .unwrap_or_default();
-    let text = |key: &str| options.get(key).and_then(|value| value.as_str()).map(str::to_owned);
+    let text = |key: &str| config?.get(key)?.as_str().map(str::to_owned);
     let mode = text("jsx").unwrap_or_default().to_ascii_lowercase();
     let classic = mode == "react";
     Options {
@@ -1008,54 +1007,6 @@ pub(crate) fn jsx_options(dir: &Path) -> swc_ecma_transforms_react::Options {
         pragma_frag: text("jsxFragmentFactory").map(Into::into),
         ..Options::default()
     }
-}
-
-/// Whether the nearest `tsconfig.json` turns on `experimentalDecorators`: TypeScript's
-/// older decorators, not the standard ones.
-pub(crate) fn legacy_decorators(dir: &Path) -> bool {
-    find_up(dir, "tsconfig.json")
-        .and_then(|path| tsconfig_options(&path, 0).ok())
-        .is_some_and(|options| options.get("experimentalDecorators").and_then(|value| value.as_bool()) == Some(true))
-}
-
-/// `compilerOptions` of a `tsconfig.json`, following `extends`.
-fn tsconfig_options(
-    path: &Path,
-    depth: u32,
-) -> Result<serde_json::Map<String, serde_json::Value>, String> {
-    let text = std::fs::read_to_string(path).map_err(|error| format!("cannot read it: {error}"))?;
-    let value: serde_json::Value = serde_json::from_str(&strip_jsonc(&text))
-        .map_err(|error| format!("cannot parse it: {error}"))?;
-    let mut options = serde_json::Map::new();
-    if let Some(base) = value.get("extends").and_then(|value| value.as_str())
-        && depth < 8
-    {
-        let dir = path.parent().unwrap_or(Path::new("."));
-        let mut target = if base.starts_with('.') || base.starts_with('/') {
-            dir.join(base)
-        } else {
-            find_up(dir, "node_modules")
-                .map(|modules| modules.join(base))
-                .unwrap_or_else(|| dir.join(base))
-        };
-        if target.is_dir() {
-            target = target.join("tsconfig.json");
-        } else if target.extension().is_none() {
-            target.set_extension("json");
-        }
-        if target.is_file() {
-            options = tsconfig_options(&target, depth + 1)?;
-        }
-    }
-    if let Some(own) = value
-        .get("compilerOptions")
-        .and_then(|value| value.as_object())
-    {
-        for (key, value) in own {
-            options.insert(key.clone(), value.clone());
-        }
-    }
-    Ok(options)
 }
 
 /// `vela.lints` of a `package.json`, as name and level text.
@@ -1073,81 +1024,6 @@ fn package_lints(path: &Path) -> Result<Vec<(String, String)>, String> {
         .iter()
         .map(|(name, level)| (name.clone(), level.as_str().unwrap_or("").to_string()))
         .collect())
-}
-
-/// JSON with comments and trailing commas (as `tsconfig.json` allows) as plain JSON.
-fn strip_jsonc(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    let mut in_string = false;
-    while let Some(c) = chars.next() {
-        if in_string {
-            out.push(c);
-            if c == '\\' {
-                if let Some(next) = chars.next() {
-                    out.push(next);
-                }
-            } else if c == '"' {
-                in_string = false;
-            }
-            continue;
-        }
-        match c {
-            '"' => {
-                in_string = true;
-                out.push(c);
-            }
-            '/' if chars.peek() == Some(&'/') => {
-                for c in chars.by_ref() {
-                    if c == '\n' {
-                        out.push('\n');
-                        break;
-                    }
-                }
-            }
-            '/' if chars.peek() == Some(&'*') => {
-                chars.next();
-                let mut last = ' ';
-                for c in chars.by_ref() {
-                    if last == '*' && c == '/' {
-                        break;
-                    }
-                    last = c;
-                }
-            }
-            _ => out.push(c),
-        }
-    }
-    // Trailing commas: a comma followed only by space before } or ].
-    let mut cleaned = String::with_capacity(out.len());
-    let bytes: Vec<char> = out.chars().collect();
-    let mut in_string = false;
-    let mut i = 0;
-    while i < bytes.len() {
-        let c = bytes[i];
-        if in_string {
-            if c == '\\' && i + 1 < bytes.len() {
-                cleaned.push(c);
-                cleaned.push(bytes[i + 1]);
-                i += 2;
-                continue;
-            }
-            if c == '"' {
-                in_string = false;
-            }
-        } else if c == '"' {
-            in_string = true;
-        } else if c == ',' {
-            let next = bytes[i + 1..].iter().find(|c| !c.is_whitespace());
-            if matches!(next, Some('}' | ']')) {
-                i += 1;
-                continue;
-            }
-        }
-        cleaned.push(c);
-        i += 1;
-    }
-    cleaned
 }
 
 /// A name within edit distance 2 of `name`, the closest first.

@@ -370,6 +370,7 @@ fn parse_op(mut parts: Parts<'_>) -> Result<Op, String> {
         }
         "number_neg" => Op::NumberNeg(reg(required(&mut parts)?)?),
         "new_object" => Op::NewObject,
+        "new_prototype" => Op::NewPrototype(reg(required(&mut parts)?)?),
         "get_prop" => Op::GetProp(reg(required(&mut parts)?)?, string(required(&mut parts)?)?),
         "set_prop" => Op::SetProp(
             reg(required(&mut parts)?)?,
@@ -654,6 +655,7 @@ fn write_op(out: &mut String, op: &Op) {
                 Op::ConstBigInt(digits) => write!(out, "bigint {digits}").unwrap(),
                 Op::NumberNeg(reg) => write!(out, "number_neg %{}", reg.0).unwrap(),
                 Op::NewObject => out.push_str("new_object"),
+                Op::NewPrototype(object) => write!(out, "new_prototype %{}", object.0).unwrap(),
                 Op::GetProp(object, name) => {
                     write!(out, "get_prop %{} {}", object.0, quote(name.iter().copied())).unwrap()
                 }

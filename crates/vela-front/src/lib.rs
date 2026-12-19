@@ -16,6 +16,8 @@ mod packages;
 mod desugar;
 mod modules;
 mod names;
+mod sources;
+use sources::{FileId, Sources};
 pub mod lint;
 mod versions;
 pub mod target;
@@ -24,51 +26,45 @@ use names::{NameId, NameMap, NameSet, Names, THIS};
 use vela_ir::*;
 
 pub use lint::{Diagnostic, Level, LintConfig};
-pub use packages::LoaderConfig;
+pub use packages::{Files, LoaderConfig};
 
 /// Resolve a computed bare specifier using the same package rules as an ESM import.
-pub fn resolve_import_url(loader: &LoaderConfig, specifier: &str, filename: &str) -> Option<String> {
+pub fn resolve_import_url(loader: &LoaderConfig, files: &Files, specifier: &str, filename: &str) -> Option<String> {
     if packages::is_builtin(specifier) {
         return Some(format!("node:{specifier}"));
     }
     let dir = std::path::Path::new(filename).parent()?;
     let conditions = packages::conditions(packages::Mode::Import, true, loader);
-    let path = packages::resolve(specifier, dir, packages::Mode::Import, &conditions, loader.preserve_symlinks).ok()??;
+    let path = packages::resolve(files, specifier, dir, packages::Mode::Import, &conditions, loader.preserve_symlinks, false).ok()??;
     Some(modules::file_url(&path.display().to_string()))
-}
-
-/// What a module found at `path` is known by: the file its symbolic links lead to, unless
-/// they are preserved.
-fn file_name(loader: &LoaderConfig, path: std::path::PathBuf) -> String {
-    packages::module_path(&path, loader.preserve_symlinks).unwrap_or(path).display().to_string()
 }
 
 /// Resolve a CommonJS `require()` / `require.resolve()` specifier from `parent_dir`
 /// using Node's full resolution rules (`exports`, `imports`, `main`, extensions, symlinks).
-pub fn resolve_require(loader: &LoaderConfig, specifier: &str, parent_dir: &str) -> Option<String> {
+pub fn resolve_require(loader: &LoaderConfig, files: &Files, specifier: &str, parent_dir: &str) -> Option<String> {
     if packages::is_builtin(specifier) || specifier.starts_with("node:") {
         return None;
     }
-    let dir = std::path::Path::new(parent_dir);
-    if specifier.starts_with("./")
-        || specifier.starts_with("../")
-        || specifier == "."
-        || specifier == ".."
-        || std::path::Path::new(specifier).is_absolute()
-    {
-        if let Some(modules::Found::Code(path)) = modules::resolve(dir, specifier) {
-            return Some(file_name(loader, path));
-        }
-        // Also handle exact file paths with non-JS extensions (e.g. `.css`, `.wasm`, `.node`, `.json`).
-        let candidate = dir.join(specifier);
-        if candidate.is_file() {
-            return Some(file_name(loader, candidate));
-        }
-        return None;
-    }
-    let conditions = packages::conditions(packages::Mode::Require, true, loader);
-    let path = packages::resolve(specifier, dir, packages::Mode::Require, &conditions, loader.preserve_symlinks).ok()??;
-    Some(path.display().to_string())
+    files.required(parent_dir, specifier, || {
+        let dir = std::path::Path::new(parent_dir);
+        let found = if specifier.starts_with("./")
+            || specifier.starts_with("../")
+            || specifier == "."
+            || specifier == ".."
+            || std::path::Path::new(specifier).is_absolute()
+        {
+            let path = match packages::relative_require(files, dir, specifier) {
+                Some(modules::Found::Code(path)) => path,
+                // Also handle exact file paths with non-JS extensions (e.g. `.css`, `.wasm`, `.node`, `.json`).
+                _ => Some(dir.join(specifier)).filter(|candidate| candidate.is_file())?,
+            };
+            files.module_path(path, loader.preserve_symlinks)
+        } else {
+            let conditions = packages::conditions(packages::Mode::Require, true, loader);
+            packages::resolve(files, specifier, dir, packages::Mode::Require, &conditions, loader.preserve_symlinks, false).ok()??
+        };
+        Some(found.display().to_string())
+    })
 }
 pub use target::TargetConfig;
 
@@ -145,11 +141,13 @@ fn help_for(message: &str) -> Option<String> {
 /// Boxed: the error carries the source text and a span, and errors are rare.
 type Result<T> = std::result::Result<T, Box<CompileError>>;
 
-/// What text given to [Source::parse_as] is.
+/// What text given to [Sources::parse_as] is.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Shape {
     /// A file, read as its extension and package say.
     File,
+    /// Built-in TypeScript compiled independently of the application.
+    Host,
     /// JavaScript evaluated at runtime, as a module.
     Eval,
     /// The body of the function Node runs a CommonJS module in, which is the module's one
@@ -163,7 +161,10 @@ struct Source {
     map: Arc<SourceMap>,
     text: Arc<str>,
     /// Where the file starts in `map`'s positions.
-    start: BytePos,
+    file: FileId,
+    /// Where its lines start, once asked.
+    lines: std::cell::OnceCell<sources::Lines>,
+    typescript: bool,
     body: Vec<ast::ModuleItem>,
     /// The text mentions `Error` or `try`: the module gets the prelude's classes. A cheap
     /// test that may say yes for nothing (`entry`), which only costs the prelude's setup.
@@ -179,9 +180,34 @@ struct Source {
     /// An ES module with `await` (or `for await`) at its top level: its body runs as an
     /// async function, and the modules that import it wait for it.
     top_level_await: bool,
+    /// Decorators or `using` were lowered, with helpers and names for the whole file: its
+    /// functions cannot be read from their text alone.
+    rewritten: bool,
     /// Names something assigns (`x = ...`, `x++`): a class declared under one is a
     /// binding that changes (as `experimentalDecorators` makes them), not a constant.
     assigned: HashSet<String>,
+    /// Some function may read `new.target`.
+    new_target: bool,
+    /// There may be something for [`modules::dynamic_imports`] to rewrite.
+    dynamic: bool,
+}
+
+/// Parse a single file without resolving imports or executing the program.
+pub fn check_syntax(path: &Path, source: String) -> Result<()> {
+    Source::parse(path, source.into(), None, true).map(drop)
+}
+
+/// The final expression to display for Node's --print. Use parser offsets
+/// so strings, comments and multiline expressions retain their meaning.
+pub fn print_expression(path: &Path, code: &str) -> Result<Option<std::ops::Range<usize>>> {
+    let source = Source::parse(path, code.into(), None, true)?;
+    let last = source.body.iter().rev().find(|item| {
+        !matches!(item, ast::ModuleItem::Stmt(ast::Stmt::Empty(_)))
+    });
+    let Some(ast::ModuleItem::Stmt(ast::Stmt::Expr(statement))) = last else {
+        return Ok(None);
+    };
+    Ok(source.text_of(statement.expr.span()).map(|text| text.start as usize..text.end as usize))
 }
 
 impl Source {
@@ -189,68 +215,89 @@ impl Source {
     /// array patterns over non-arrays to the iterator protocol, which the prelude, where
     /// they are always arrays, does without.
     /// `lint`: the target to check the file against, when its lints run.
-    fn parse(path: &Path, content: String, lint: Option<target::Target>, iteration: bool) -> Result<Self> {
-        Self::parse_as(Shape::File, path, content, lint, iteration)
+    fn parse(path: &Path, content: Arc<str>, lint: Option<target::Target>, iteration: bool) -> Result<Self> {
+        Sources::default().parse(path, content, lint, iteration)
+    }
+}
+
+/// Decorators and `accessor` fields parse everywhere: tsc and bundlers run them.
+fn javascript() -> swc_ecma_parser::EsSyntax {
+    swc_ecma_parser::EsSyntax {
+        decorators: true,
+        decorators_before_export: true,
+        auto_accessors: true,
+        explicit_resource_management: true,
+        ..Default::default()
+    }
+}
+
+impl Sources {
+    fn parse(&mut self, path: &Path, content: Arc<str>, lint: Option<target::Target>, iteration: bool) -> Result<Source> {
+        self.parse_as(Shape::File, path, content, lint, iteration)
     }
 
     fn parse_as(
+        &mut self,
         shape: Shape,
         path: &Path,
-        content: String,
+        content: Arc<str>,
         lint: Option<target::Target>,
         iteration: bool,
-    ) -> Result<Self> {
+    ) -> Result<Source> {
         let json = shape == Shape::File && path.extension().is_some_and(|extension| extension == "json");
         // A native addon arrives as its module's text (`modules::addon_module`).
         let addon = shape == Shape::File && path.extension().is_some_and(|extension| extension == "node");
         let (content, lint) = if json {
-            (modules::json_module(&content, &path.display().to_string()), None)
+            (modules::json_module(&content, &path.display().to_string()).into(), None)
         } else if addon {
             (content, None)
         } else {
             (content, lint)
         };
-        let mut source = Self {
-            name: path.display().to_string(),
-            map: Arc::default(),
-            text: Arc::from(content.as_str()),
-            start: BytePos(0),
-            body: Vec::new(),
-            wants_prelude: mentions_prelude(&content),
-            top_level_await: false,
-            lints: None,
-            lengths: HashMap::new(),
-            commonjs: false,
-            json,
-            assigned: HashSet::new(),
-        };
-        // Decorators and `accessor` fields parse everywhere: tsc and bundlers run them.
-        let es = swc_ecma_parser::EsSyntax {
-            decorators: true,
-            decorators_before_export: true,
-            auto_accessors: true,
-            explicit_resource_management: true,
-            ..Default::default()
-        };
+        let es = javascript();
         let ts = swc_ecma_parser::TsSyntax {
             decorators: true,
             ..Default::default()
         };
         let syntax = match path.extension().and_then(|ext| ext.to_str()) {
-            _ if shape != Shape::File => Syntax::Es(es),
+            _ if matches!(shape, Shape::Eval | Shape::Wrapper) => Syntax::Es(es),
             Some("ts" | "mts" | "cts") => Syntax::Typescript(ts),
             Some("tsx") => Syntax::Typescript(swc_ecma_parser::TsSyntax { tsx: true, ..ts }),
             Some("json") => Syntax::Es(Default::default()),
             Some("js" | "mjs" | "cjs" | "node") | None => Syntax::Es(es),
             Some("jsx") => Syntax::Es(swc_ecma_parser::EsSyntax { jsx: true, ..es }),
-            _ => return Err(source.error(None, "expected a .js, .mjs, .cjs, .jsx, .ts, .mts, .cts or .tsx source file")),
+            _ => return Err(Box::new(CompileError {
+                source: path.display().to_string(),
+                message: "expected a .js, .mjs, .cjs, .jsx, .ts, .mts, .cts or .tsx source file".into(),
+                ..Default::default()
+            })),
         };
-        let file = source
-            .map
-            .new_source_file(FileName::Real(path.to_owned()).into(), content);
-        source.start = file.start_pos;
         let typescript = matches!(syntax, Syntax::Typescript(_));
         let jsx = shape == Shape::File && matches!(path.extension().and_then(|ext| ext.to_str()), Some("jsx" | "tsx"));
+        let project = shape == Shape::File && iteration && !json && !addon;
+        let text = sources::unmarked(content);
+        let file = self.add(path, text.clone(), project);
+        let mut source = Source {
+            name: path.display().to_string(),
+            map: self.map.clone(),
+            file: FileId { start: file.start_pos },
+            lines: Default::default(),
+            typescript,
+            // Code compiled as the program runs is linked with the prelude anyway.
+            wants_prelude: matches!(shape, Shape::Eval | Shape::Wrapper) || mentions_prelude(&text),
+            text,
+            json,
+            body: Vec::new(),
+            top_level_await: false,
+            lints: None,
+            lengths: HashMap::new(),
+            commonjs: false,
+            rewritten: false,
+            assigned: HashSet::new(),
+            new_target: false,
+            dynamic: true,
+        };
+        let config = self.config(source.file);
         let kind = if json || addon {
             modules::Kind::CommonJs
         } else if shape != Shape::File {
@@ -280,7 +327,8 @@ impl Source {
                 }),
             }
         };
-        let as_module = || {
+        let mut type_findings = Vec::new();
+        let mut as_module = || {
             let mut errors = Vec::new();
             let module = parse_file_as_module(
                 &file,
@@ -289,10 +337,21 @@ impl Source {
                 Some(&comments),
                 &mut errors,
             )?;
-            match errors.into_iter().next() {
-                Some(error) => Err(error),
-                None => Ok(module),
+            // Type-only imports and exports disappear entirely. A redundant
+            // modifier is a TypeScript diagnostic, with no runtime effect.
+            use swc_ecma_parser::error::SyntaxError;
+            for error in errors {
+                if !typescript || !matches!(error.kind(), SyntaxError::TS2206 | SyntaxError::TS2207) {
+                    return Err(error);
+                }
+                type_findings.push(lint::Finding {
+                    lint: lint::Lint::RedundantTypeModifier,
+                    span: error.span(),
+                    message: error.kind().msg().into_owned(),
+                    help: Some("remove the inner `type` modifier".into()),
+                });
             }
+            Ok(module)
         };
         // Code that does not parse is a `SyntaxError`, as in JavaScript.
         let parse_error = |error: swc_ecma_parser::error::Error| {
@@ -324,14 +383,13 @@ impl Source {
         };
         // A regular expression literal is a prelude `RegExp`; one that is not a pattern
         // is an early `SyntaxError`.
-        if modules::has_regex_literal(&parsed.body) {
-            source.wants_prelude = true;
-            if let Some((span, reason)) = modules::invalid_regex(&parsed.body) {
-                return Err(source.error(Some(span), format!("SyntaxError: {reason}")));
-            }
-        }
-        if modules::has_computed_function_key(&parsed.body) {
-            source.wants_prelude = true;
+        let special = modules::Special::of(&parsed.body);
+        source.wants_prelude |= special.regex;
+        // The helpers of lowered syntax may read it too.
+        source.new_target = special.new_target || special.decorators || special.using;
+        source.dynamic = special.dynamic;
+        if let Some((span, reason)) = special.invalid_regex {
+            return Err(source.error(Some(span), format!("SyntaxError: {reason}")));
         }
         if !source.commonjs && modules::has_top_level_await(&parsed.body) {
             source.top_level_await = true;
@@ -341,6 +399,11 @@ impl Source {
             // Its `require` throws an `Error` for an unknown specifier.
             source.wants_prelude = true;
         }
+        source.wants_prelude = source.wants_prelude || modules::has_computed_function_key(&parsed.body);
+        // What each name means is for the lints, the passes that rewrite syntax, and for
+        // whether the file needs the prelude, when that is still open.
+        let resolves =
+            lint.is_some() || typescript || jsx || special.decorators || special.using || !source.wants_prelude;
         let known_globals = if source.commonjs { commonjs_global_names() } else { prelude_global_names() };
         let gated = lint.map(|target| target.gated_globals()).unwrap_or_default();
         let narrowed: HashSet<String>;
@@ -354,12 +417,14 @@ impl Source {
             use swc_ecma_visit::VisitMutWith;
             let mut module = parsed;
             let marks = (swc_common::Mark::new(), swc_common::Mark::new());
-            module.visit_mut_with(&mut swc_ecma_transforms_base::resolver(marks.0, marks.1, typescript));
+            if resolves {
+                module.visit_mut_with(&mut swc_ecma_transforms_base::resolver(marks.0, marks.1, typescript));
+            }
             // JSX first: the lints then see the factory (`h`, `React`) used, and the
             // TypeScript pass keeps the imports the calls use.
             if jsx {
                 use swc_ecma_ast::Pass;
-                let options = lint::jsx_options(path.parent().unwrap_or(Path::new(".")));
+                let options = lint::jsx_options(config);
                 let mut program = ast::Program::Module(module);
                 // `react-jsxdev`: each element is told where it is written.
                 if options.development == Some(true) {
@@ -377,21 +442,23 @@ impl Source {
                     &mut module,
                     &comments,
                     &source.text,
-                    source.start,
+                    source.file.start,
                     typescript,
                     known_globals,
                     &source.map,
                     marks,
                 );
+                lints.extend(type_findings);
                 // Before TypeScript's syntax is lowered away: `satisfies` and the like.
-                lints.extend(versions::check(&module, &source.text, source.start, typescript, &target));
+                lints.extend(versions::check(&module, &source.text, source.file.start, typescript, &target));
                 lints
             });
             // Decorators, lowered as tsc lowers them (helpers inlined), types still there.
-            if modules::has_decorators(&module) {
+            if special.decorators {
+                source.rewritten = true;
                 use swc_ecma_ast::Pass;
                 use swc_ecma_transforms_base::helpers::{HELPERS, Helpers, inject_helpers};
-                let legacy = typescript && lint::legacy_decorators(path.parent().unwrap_or(Path::new(".")));
+                let legacy = typescript && config.and_then(|config| config.get("experimentalDecorators")).and_then(|v| v.as_bool()) == Some(true);
                 let mut program = ast::Program::Module(module);
                 HELPERS.set(&Helpers::new(false), || {
                     if legacy {
@@ -414,7 +481,8 @@ impl Source {
                 module = lowered;
             }
             // `using` and `await using`, lowered as tsc lowers them (helpers inlined).
-            if modules::has_using(&module) {
+            if special.using {
+                source.rewritten = true;
                 use swc_ecma_ast::Pass;
                 use swc_ecma_transforms_base::helpers::{HELPERS, Helpers, inject_helpers};
                 let mut program = ast::Program::Module(module);
@@ -436,7 +504,7 @@ impl Source {
                 jsdoc::apply(&mut module, &comments);
             }
             // A name nothing declares is looked up on the prelude's `globalThis`.
-            let free = modules::has_free_names(&module, marks.0, known_globals);
+            let free = !source.wants_prelude && modules::has_free_names(&module, marks.0, known_globals);
             (module, lints, free)
         });
         source.lints = lints;
@@ -468,19 +536,52 @@ impl Source {
         source.lengths = desugared.lengths;
         // `for...of`, generators and async functions need the prelude's helpers too.
         // `arguments` does as well: it is the prelude's `argumentsObject`.
-        source.wants_prelude |= iteration && (desugared.iterates || has_for_of(&body));
-        source.wants_prelude |= desugared.arguments;
-        source.assigned = modules::assigned_names(&body);
+        source.wants_prelude |= desugared.arguments || (iteration && desugared.iterates);
+        source.wants_prelude = source.wants_prelude || (iteration && has_for_of(&body));
+        // Asked only of classes.
+        if source.text.contains("class") {
+            source.assigned = modules::assigned_names(&body);
+        }
         source.body = body;
         Ok(source)
     }
 
+}
+
+impl Source {
+    /// Parses `code`, a part of this JavaScript file from position `start` on with what the
+    /// part needs around it, into the statements the whole file had for it. The file parsed
+    /// before, so whether the part is allowed where it stands is not asked again.
+    fn parse_part(&self, code: &str, start: BytePos) -> Result<Vec<ast::ModuleItem>> {
+        let comments = swc_common::comments::SingleThreadedComments::default();
+        let end = BytePos(start.0 + code.len() as u32);
+        let lexer = swc_ecma_parser::Lexer::new(
+            Syntax::Es(javascript()),
+            ast::EsVersion::latest(),
+            swc_ecma_parser::StringInput::new(code, start, end),
+            Some(&comments),
+        );
+        let script = swc_ecma_parser::Parser::new_from(lexer)
+            .parse_commonjs()
+            .map_err(|error| self.error(Some(error.span()), format!("SyntaxError: {}", error.kind().msg())))?;
+        let body = script.body.into_iter().map(ast::ModuleItem::Stmt).collect();
+        let mut module = ast::Module { span: script.span, body, shebang: None };
+        jsdoc::apply(&mut module, &comments);
+        let mut body = module.body;
+        desugar::patterns(&mut body, true).map_err(|(span, message)| self.error(Some(span), message))?;
+        // What linking rewrites in a file read this way: direct `eval` of a literal.
+        if self.dynamic {
+            modules::dynamic_imports(&mut body, &self.map);
+        }
+        Ok(body)
+    }
+
     /// The text `span` covers, as a function's source text; `None` for generated code.
     fn text_of(&self, span: Span) -> Option<SourceText> {
-        if span.is_dummy() || span.lo < self.start || span.hi < span.lo {
+        if span.is_dummy() || span.lo < self.file.start || span.hi < span.lo {
             return None;
         }
-        let (start, end) = (span.lo.0 - self.start.0, span.hi.0 - self.start.0);
+        let (start, end) = (span.lo.0 - self.file.start.0, span.hi.0 - self.file.start.0);
         (end as usize <= self.text.len()).then(|| SourceText {
             text: self.text.clone(),
             start,
@@ -490,30 +591,26 @@ impl Source {
 
     /// Where `span` starts, and how much of its first line it covers.
     fn locate(&self, span: Span) -> Option<Loc> {
-        if span.is_dummy() || span.lo < self.start {
+        if span.is_dummy() || span.lo < self.file.start || (span.lo - self.file.start).0 as usize > self.text.len() {
             return None;
         }
-        let at = self.map.lookup_char_pos(span.lo);
-        let lo = (span.lo.0 - self.start.0) as usize;
-        let hi = ((span.hi.0.saturating_sub(self.start.0)) as usize).min(self.text.len()).max(lo);
-        let covered = self.text.get(lo..hi).unwrap_or_default();
-        let len = covered.split('\n').next().unwrap_or_default().chars().count();
-        Some(Loc {
-            line: at.line as u32,
-            column: at.col.0 as u32 + 1,
-            len: len.max(1) as u32,
-        })
+        let lines = self.lines.get_or_init(|| sources::Lines::of(&self.text));
+        let lo = span.lo.0 - self.file.start.0;
+        let hi = span.hi.0.saturating_sub(self.file.start.0).min(self.text.len() as u32).max(lo);
+        Some(lines.locate(lo, hi))
     }
 
     fn error(&self, span: Option<Span>, message: impl Into<String>) -> Box<CompileError> {
-        let (line, column) = span.filter(|span| !span.is_dummy()).map_or((0, 0), |span| {
+        let span = span.filter(|span| !span.is_dummy() && span.lo >= self.file.start
+            && (span.lo - self.file.start).0 as usize <= self.text.len());
+        let (line, column) = span.map_or((0, 0), |span| {
             let location = self.map.lookup_char_pos(span.lo);
             (location.line, location.col.0 + 1)
         });
-        let span = span.filter(|span| !span.is_dummy()).map(|span| {
+        let span = span.map(|span| {
             let len = self.text.len();
-            let lo = ((span.lo.0.saturating_sub(self.start.0)) as usize).min(len);
-            let hi = ((span.hi.0.saturating_sub(self.start.0)) as usize).clamp(lo, len);
+            let lo = ((span.lo.0.saturating_sub(self.file.start.0)) as usize).min(len);
+            let hi = ((span.hi.0.saturating_sub(self.file.start.0)) as usize).clamp(lo, len);
             lo..hi
         });
         let message = message.into();
@@ -687,30 +784,31 @@ const MODULE_EXPORTS: &str = "module.exports";
 /// modules it re-exports, read from its text.
 fn deferred_names(
     loader: &LoaderConfig,
+    files: &Files,
     target: target::Target,
     specifier: &str,
     directory: &Path,
     seen: &mut HashSet<PathBuf>,
     names: &mut Vec<String>,
 ) {
-    let Some(path) = resolve_require(loader, specifier, &directory.display().to_string()).map(PathBuf::from) else {
+    let Some(path) = resolve_require(loader, files, specifier, &directory.display().to_string()).map(PathBuf::from) else {
         return;
     };
     if path.extension().is_some_and(|extension| extension == "json" || extension == "node") || !seen.insert(path.clone()) {
         return;
     }
     // A file that does not read or parse says so when it is loaded.
-    let Some(source) = std::fs::read_to_string(&path).ok().and_then(|text| Source::parse(&path, text, None, true).ok()) else {
+    let Some(source) = std::fs::read_to_string(&path).ok().and_then(|text| Source::parse(&path, text.into(), None, true).ok()) else {
         return;
     };
     if !source.commonjs {
         return;
     }
-    let info = commonjs::CommonJs::read(&source.body, &source.text, source.start, target.merve_lexer());
+    let info = commonjs::CommonJs::read(&source.body, &source.text, source.file.start, target.merve_lexer());
     names.extend(info.names);
     let directory = path.parent().unwrap_or(directory);
     for specifier in &info.reexports {
-        deferred_names(loader, target, specifier, directory, seen, names);
+        deferred_names(loader, files, target, specifier, directory, seen, names);
     }
 }
 
@@ -853,6 +951,7 @@ struct Compiler<'a> {
     /// Every module of the program, in load order.
     units: Vec<Unit>,
     by_path: HashMap<PathBuf, usize>,
+    sources: Sources,
     /// The units of host modules with sources, by name.
     by_host: HashMap<String, usize>,
     /// The host module the unit being added is the source of.
@@ -880,6 +979,7 @@ struct Compiler<'a> {
     /// Node's bootstrap (`node:internal/bootstrap/node`), when the host gives it: it runs
     /// before the entry, as Node's does before a program.
     bootstrap: Option<usize>,
+    preloads: Vec<usize>,
     /// Whether that module is CommonJS (its jobs run in Node's order for one).
     entry_commonjs: bool,
     /// The CommonJS loader's module, once a CommonJS module needs it.
@@ -887,11 +987,10 @@ struct Compiler<'a> {
     /// Borrowed: it holds all of the host's sources, and a program compiles many times.
     loader: &'a LoaderConfig,
     options: Options,
-    /// The prelude's globals, once a module needed it.
-    prelude_globals: Option<Globals>,
-    /// The prelude's bindings programs see: what it installs on `globalThis`. The rest
-    /// (`primordials`, its helpers) only the prelude and the host's built-in sources see.
-    prelude_public: HashSet<String>,
+    /// The prelude, once a module needed it.
+    linked_prelude: Option<&'static Prelude>,
+    /// The program this one is added to has set `NODE_VERSION`.
+    version_set: bool,
     /// The caller's lint settings; `None`: no lints.
     lint_settings: Option<LintConfig>,
     /// What the lints reported, with levels.
@@ -909,7 +1008,7 @@ struct Compiler<'a> {
     /// Whether functions may be left as stubs (see [late]), and what those need then, by
     /// the id of their unit. A library's unit has none: it was compiled before.
     wait: bool,
-    late: HashMap<String, (Globals, Names, late::Late)>,
+    late: HashMap<String, (Visible, Names, late::Late)>,
 }
 
 /// Whether `text` names something the prelude defines: one of its globals, a method of
@@ -950,6 +1049,7 @@ const HIDDEN_ALIASES: &[(&str, &str)] = &[
     ("%module_done", "moduleDone"),
     ("%regexp_literal", "regexpLiteral"),
     ("%template_string", "templateString"),
+    ("%direct_eval", "directEvalBinding"),
     ("%global_get", "globalGet"),
     ("%global_typeof", "globalTypeof"),
     ("%global_set", "globalSet"),
@@ -960,6 +1060,7 @@ const HIDDEN_ALIASES: &[(&str, &str)] = &[
     ("%dynamic_import_unknown", "dynamicImportUnknown"),
     ("%make_import_meta", "makeImportMeta"),
     ("%name_by_key", "nameByKeyGlobal"),
+    ("%delete_strict", "deleteStrict"),
     ("%to_property_key", "toPropertyKeyGlobal"),
     ("%template_object", "templateObjectGlobal"),
 ];
@@ -974,7 +1075,7 @@ fn mentions_prelude(text: &str) -> bool {
 /// The prelude's globals and its classes' method names.
 fn prelude_names() -> HashSet<String> {
     let mut names: HashSet<String> = PRELUDE_GLOBALS.iter().chain(PRELUDE_METHODS).map(|name| name.to_string()).collect();
-    names.extend(["try", "globalThis"].map(String::from));
+    names.extend(["try", "globalThis", "delete"].map(String::from));
     names
 }
 
@@ -1162,6 +1263,8 @@ const PRELUDE_SOURCE: &str = concat!(
 /// A compiled program and what the lints reported about it.
 #[derive(Debug)]
 pub struct Compiled {
+    /// A CommonJS entry returns its exports to the loader, not a printable script result.
+    pub entry_commonjs: bool,
     /// The program's functions: linked with the prelude's when `prelude` (see
     /// [`Compiled::into_module`]).
     pub module: Module,
@@ -1188,6 +1291,8 @@ pub struct Prelude {
     globals: Globals,
     /// What it installs on `globalThis`: the bindings programs see.
     public: HashSet<String>,
+    /// What [Prelude::seen_by] gives.
+    views: [std::sync::OnceLock<Globals>; 3],
     var_slots: Vec<u32>,
     /// Its initializer.
     init: String,
@@ -1201,7 +1306,7 @@ impl Prelude {
     /// Compiles the prelude.
     pub fn compile() -> Result<Self> {
         let mut compiler = Compiler::default();
-        let mut source = Source::parse(Path::new("builtins.ts"), PRELUDE_SOURCE.into(), None, false)?;
+        let mut source = compiler.sources.parse(Path::new("builtins.ts"), PRELUDE_SOURCE.into(), None, false)?;
         source.wants_prelude = false;
         let public = public_globals(&source.body);
         let mut unit = compiler.declare(source, PRELUDE.into())?;
@@ -1213,6 +1318,7 @@ impl Prelude {
             module: std::sync::OnceLock::from(compiler.module),
             globals: unit.globals,
             public,
+            views: Default::default(),
             var_slots: compiler.var_slots,
             init,
             next_global: compiler.next_global,
@@ -1232,6 +1338,33 @@ impl Prelude {
                     ..Default::default()
                 })
             })
+    }
+
+    /// The bindings a module finds when it declares no such name itself, one table for all
+    /// modules. `trusted`: one of the built-ins (sources the host gives, as `node:*`), which
+    /// see everything, `primordials` among them; a program sees the public globals but the
+    /// `gated` ones, which the target Node does not have yet (`Float16Array` before 24).
+    fn seen_by(&self, trusted: bool, gated: &[&str]) -> &Globals {
+        let view = if trusted { 0 } else { 1 + usize::from(!gated.is_empty()) };
+        self.views[view].get_or_init(|| {
+            let visible = |name: &str| {
+                trusted
+                    || (self.public.contains(name) || name.starts_with("$$vela_") || name.starts_with('%')) && !gated.contains(&name)
+            };
+            let seen = self.globals.iter().filter(|(name, _)| visible(name));
+            let mut seen: Globals = seen.map(|(name, global)| (name.clone(), *global)).collect();
+            // Its iterator helpers, under names no program can write.
+            for &(alias, name) in HIDDEN_ALIASES {
+                if let Some(global) = self.globals.get(name) {
+                    seen.insert(alias.into(), *global);
+                }
+            }
+            // Its `globalObject` (TypeScript reserves the name) is `globalThis`.
+            if let Some(global) = self.globals.get("globalObject") {
+                seen.entry("globalThis".into()).or_insert(*global);
+            }
+            seen
+        })
     }
 
     /// Makes what [Prelude::to_bytes] wrote (when Vela was built) the shared prelude,
@@ -1286,6 +1419,7 @@ impl Prelude {
             module: std::sync::OnceLock::new(),
             globals: Globals::new(),
             public: HashSet::new(),
+            views: Default::default(),
             var_slots: Vec::new(),
             init: String::new(),
             next_global: 0,
@@ -1483,22 +1617,12 @@ impl Library {
         hasher.finish()
     }
 
-    /// Whether a program compiled with `loader`, `options` and `target` compiles its
-    /// host sources to just this: the same sources, nothing of theirs hidden by the target
-    /// Node version, and no host function module they import turned into a source.
-    fn fits(&self, loader: &LoaderConfig, options: Options, target: &target::Target) -> bool {
-        if self.units.is_empty() || self.hosts.iter().any(|host| loader.host_sources.contains_key(host)) {
-            return false;
-        }
-        let gated = target.gated_globals();
-        let hidden = !gated.is_empty()
-            && self.units.iter().any(|unit| {
-                loader
-                    .host_sources
-                    .get(&unit.name)
-                    .is_some_and(|source| gated.iter().any(|name| source.contains(name)))
-            });
-        !hidden && self.fingerprint(loader, options) == self.fingerprint
+    /// Built-ins always see the complete prelude. The entry and runtime
+    /// imports must use the same library slots, including for older targets.
+    fn fits(&self, loader: &LoaderConfig, options: Options) -> bool {
+        !self.units.is_empty()
+            && !self.hosts.iter().any(|host| loader.host_sources.contains_key(host))
+            && self.fingerprint(loader, options) == self.fingerprint
     }
 
     /// The library programs compile against: the one [Library::preset] gave. Never
@@ -1670,6 +1794,7 @@ pub fn compile(
     target: &TargetConfig,
     loader: &LoaderConfig,
 ) -> Result<Compiled> {
+    // Resolve the target before following npm bin links so workspace engines apply.
     let dir = match path.parent() {
         Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
         _ => PathBuf::from("."),
@@ -1685,35 +1810,64 @@ pub fn compile(
         options,
         target,
         lint_settings: Some(lints.clone()),
+
         loader,
         // The prelude's globals come first (see `Prelude`).
         next_global: Prelude::shared()?.next_global,
         ..Default::default()
     };
+    compiler.sources.watch = loader.on_load;
     // Then the library's, when this program can link against it.
-    if let Some(library) = Library::shared().filter(|library| library.fits(loader, options, &compiler.target)) {
+    if let Some(library) = Library::shared().filter(|library| library.fits(loader, options)) {
         compiler.library = Some(library);
         compiler.next_global = library.next_global;
     }
     let entry = match content {
         Some(content) => {
-            let source = Source::parse(path, content.into(), Some(compiler.target), true)?;
+            let source = compiler.sources.parse(path, content.into(), Some(compiler.target), true)?;
             let base = path.parent().filter(|dir| dir.is_dir()).map(Path::to_path_buf);
             compiler.add(None, source, base)?
         }
         None => compiler.load_entry(path)?,
     };
+    // Separate roots keep the main module's identity, source positions and
+    // resolution base intact. Node runs all requires before the first import.
+    if !loader.require.is_empty() || !loader.import.is_empty() {
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let mut preload = |name: &str, code: String| -> Result<()> {
+            let mut source = compiler.sources.parse(&cwd.join(name), code.into(), None, true)?;
+            source.wants_prelude = true;
+            let index = compiler.add(None, source, Some(cwd.clone()))?;
+            compiler.preloads.push(index);
+            Ok(())
+        };
+        // The CommonJS cache keys the wrapper by filename. Use one parent
+        // for all requires, just as Node's Module._preloadModules does.
+        if !loader.require.is_empty() {
+            let code = loader.require.iter()
+                .map(|specifier| format!("require({});\n", modules::quote(specifier)))
+                .collect();
+            preload("[preload].cjs", code)?;
+        }
+        for specifier in &loader.import {
+            preload("[preload].mjs", format!("import {};", modules::quote(specifier)))?;
+        }
+    }
     // Node's bootstrap sets up what the prelude holds (`process`): a program that does not
     // use the prelude has nothing for it to set up.
     if loader.host_sources.contains_key(BOOTSTRAP) && compiler.units.iter().any(|unit| unit.source.wants_prelude) {
         compiler.bootstrap = Some(compiler.host_source(BOOTSTRAP)?);
     }
     compiler.link_and_compile(entry)?;
+    if let Some(settings) = &compiler.lint_settings {
+        compiler.diagnostics.extend(compiler.sources.diagnostics(settings));
+    }
     let diagnostics = std::mem::take(&mut compiler.diagnostics);
     // The library's code is in the prelude's bytecode: a program using it links with it.
     let library = compiler.library_used.then(|| Box::new((loader.clone(), options)));
-    let prelude = compiler.prelude_globals.is_some() || library.is_some();
+    let prelude = compiler.linked_prelude.is_some() || library.is_some();
     Ok(Compiled {
+        entry_commonjs: compiler.entry_commonjs,
         module: compiler.finish(),
         prelude,
         diagnostics,
@@ -1782,6 +1936,9 @@ impl Compiler<'_> {
         if let Some(&index) = self.by_path.get(&path) {
             return Ok(Found::Loaded(index));
         }
+        if let Some(on_load) = self.loader.on_load {
+            on_load(&path);
+        }
         let content = if path.extension().is_some_and(|extension| extension == "node") {
             modules::addon_module(&path.display().to_string(), self.target.node_number())
         } else {
@@ -1789,7 +1946,7 @@ impl Compiler<'_> {
         };
         let heard = |settings: &LintConfig| !settings.silent() || content.contains("vela:") || !self.target.gated_globals().is_empty();
         let lint = self.lint_settings.as_ref().is_some_and(heard).then_some(self.target);
-        let source = Source::parse(&path, content, lint, true)?;
+        let source = self.sources.parse(&path, content.into(), lint, true)?;
         Ok(Found::Parsed(path, source))
     }
 
@@ -1798,10 +1955,10 @@ impl Compiler<'_> {
         let (Some(found), Some(settings)) = (source.lints.take(), &self.lint_settings) else {
             return;
         };
-        let (mut layers, problems) = lint::project_layers(base.unwrap_or(Path::new(".")));
+        let (mut layers, problems) = lint::project_layers(base.unwrap_or(Path::new(".")), self.sources.config(source.file), &self.sources.map);
         layers.push(lint::Layer::settings(settings));
         self.diagnostics.extend(problems);
-        self.diagnostics.extend(lint::resolve(found, &layers, &source.name, &source.text, source.start));
+        self.diagnostics.extend(lint::resolve(found, &layers, &source.name, &source.text, source.file.start));
     }
 
     /// The entry. A large CommonJS file is run by Node's loader, as `require` of it is, so
@@ -1829,7 +1986,7 @@ impl Compiler<'_> {
             modules::quote(commonjs::RUNTIME_SPECIFIER),
             modules::quote(&path.display().to_string()),
         );
-        let mut main = Source::parse(&path.with_extension("mjs"), text, None, true)?;
+        let mut main = self.sources.parse(&path.with_extension("mjs"), text.into(), None, true)?;
         // No frame of its own in traces.
         main.name = "vela:main".into();
         main.wants_prelude = true;
@@ -1843,7 +2000,11 @@ impl Compiler<'_> {
         self.report_lints(&mut source, base.as_deref());
         let id = format!("{}{}", self.id_prefix, self.next_module);
         self.next_module += 1;
-        let dynamic = modules::dynamic_imports(&mut source.body);
+        let dynamic = if source.dynamic {
+            modules::dynamic_imports(&mut source.body, &source.map)
+        } else {
+            modules::Dynamic::default()
+        };
         if let Some(span) = dynamic.meta
             && source.commonjs
         {
@@ -1959,7 +2120,12 @@ impl Compiler<'_> {
                 let Some(base) = unit.base.clone() else {
                     return Err(unit.source.error(Some(span), "relative imports require compile_file"));
                 };
-                match modules::resolve(&base, &specifier) {
+                let found = if unit.lazy.contains(&specifier) && !unit.dynamic_only.contains(&specifier) {
+                    packages::relative_require(&self.sources.files, &base, &specifier)
+                } else {
+                    modules::resolve(&base, &specifier)
+                };
+                match found {
                     Some(modules::Found::Code(path)) => self.load_found(index, &specifier, span, &path)?,
                     Some(modules::Found::Types(path)) => Dependency::Types(path),
                     // `require` of what is not there: `MODULE_NOT_FOUND` when it runs.
@@ -1987,11 +2153,12 @@ impl Compiler<'_> {
     /// registered under the bare name (`rt.module("events")`) is theirs: it wins over
     /// Node's for `events`, never for `node:events`.
     fn builtin_source(&self, index: usize, specifier: &str) -> Option<String> {
-        if !packages::is_builtin(specifier) || (!specifier.starts_with("node:") && self.is_host(specifier)) {
+        let internal = self.loader.expose_internals && specifier.starts_with("internal/");
+        if (!internal && !packages::is_builtin(specifier)) || (!specifier.starts_with("node:") && self.is_host(specifier)) {
             return None;
         }
         let name = format!("node:{}", specifier.strip_prefix("node:").unwrap_or(specifier));
-        if name.starts_with("node:internal/") && self.units[index].host.is_none() {
+        if name.starts_with("node:internal/") && self.units[index].host.is_none() && !self.loader.expose_internals {
             return None;
         }
         self.loader.host_sources.contains_key(&name).then_some(name)
@@ -2054,8 +2221,8 @@ impl Compiler<'_> {
         {
             return self.library_unit(unit);
         }
-        let content = self.loader.host_sources[name].clone();
-        let source = Source::parse(Path::new(&format!("host:{name}.ts")), content, None, true)?;
+        let content = Arc::from(&*self.loader.host_sources[name]);
+        let source = self.sources.parse_as(Shape::Host, Path::new(&format!("host:{name}.ts")), content, None, true)?;
         self.adding_host = Some(name.to_string());
         let index = self.add(None, source, None)?;
         self.by_host.insert(name.to_string(), index);
@@ -2072,9 +2239,9 @@ impl Compiler<'_> {
         let mode = if lazy && !unit.dynamic_only.contains(specifier) { packages::Mode::Require } else { packages::Mode::Import };
         let base = unit.base.clone().unwrap_or_default();
         let parent = unit.path.clone().unwrap_or_default();
-        let conditions = packages::conditions(mode, self.target.require_module(), &self.loader);
-        match packages::resolve(specifier, &base, mode, &conditions, self.loader.preserve_symlinks) {
-            Ok(Some(path)) => self.load_found(index, specifier, span, &path),
+        match self.sources.resolve(unit, specifier, mode, self.loader, self.target.require_module()) {
+            Ok(Some(modules::Found::Code(path))) => self.load_found(index, specifier, span, &path),
+            Ok(Some(modules::Found::Types(path))) => Ok(Dependency::Types(path)),
             Ok(None) if lazy && !self.is_host(specifier) => Ok(Dependency::Missing),
             Ok(None) if self.loader.hosts.as_ref().is_some_and(|hosts| !hosts.iter().any(|host| host == specifier)) => {
                 let mut error = unit.source.error(
@@ -2197,18 +2364,17 @@ impl Compiler<'_> {
         self.loader.hosts.as_ref().is_some_and(|hosts| hosts.iter().any(|host| host == specifier))
     }
 
-    /// The prelude's globals, the first time a module wants them: from the prelude
-    /// compiled once ([Prelude::shared]), whose functions the program is linked with.
-    fn prelude(&mut self) -> Result<Globals> {
-        if let Some(globals) = &self.prelude_globals {
-            return Ok(globals.clone());
+    /// The prelude, compiled once ([Prelude::shared]). The first time a module wants it,
+    /// the program is linked with its functions.
+    fn prelude(&mut self) -> Result<&'static Prelude> {
+        if let Some(prelude) = self.linked_prelude {
+            return Ok(prelude);
         }
         let prelude = Prelude::shared()?;
-        self.prelude_public = prelude.public.clone();
         self.var_slots.extend(&prelude.var_slots);
         self.initializers.push(prelude.init.clone());
-        self.prelude_globals = Some(prelude.globals.clone());
-        Ok(prelude.globals.clone())
+        self.linked_prelude = Some(prelude);
+        Ok(prelude)
     }
 
     /// A module's own bindings: its functions, its globals (module-level `let`, `const`,
@@ -2238,7 +2404,9 @@ impl Compiler<'_> {
                     .ok_or_else(|| source.error(Some(name.span), "export name must be valid UTF-8")),
             }
         };
-        let reassigned_fns = assigned_idents(&source.body);
+        let functions = |item: &ast::ModuleItem| matches!(item, ast::ModuleItem::Stmt(ast::Stmt::Decl(ast::Decl::Fn(_))));
+        let reassigned_fns =
+            if source.body.iter().any(functions) { assigned_idents(&source.body) } else { HashSet::new() };
         for item in &source.body {
             match item {
                 ast::ModuleItem::Stmt(ast::Stmt::Decl(ast::Decl::Fn(declaration))) => {
@@ -2401,8 +2569,11 @@ impl Compiler<'_> {
         };
         let mut vars = Vec::new();
         var_names(statements.iter().copied(), &mut vars);
+        let mut seen = HashSet::new();
         for ident in vars {
-            declare(&mut unit, ident, true, true)?;
+            if seen.insert(&ident.sym) {
+                declare(&mut unit, ident, true, true)?;
+            }
         }
         for statement in &statements {
             if let ast::Stmt::Decl(ast::Decl::Class(class)) = statement
@@ -2452,7 +2623,7 @@ impl Compiler<'_> {
         let mut info = if source.json {
             commonjs::CommonJs::default()
         } else {
-            commonjs::CommonJs::read(&source.body, &source.text, source.start, self.target.merve_lexer())
+            commonjs::CommonJs::read(&source.body, &source.text, source.file.start, self.target.merve_lexer())
         };
         let statements: Vec<ast::Stmt> = std::mem::take(&mut source.body)
             .into_iter()
@@ -2513,7 +2684,7 @@ impl Compiler<'_> {
             let mut names = Vec::new();
             for specifier in &info.reexports {
                 if matches!(unit.resolved.get(specifier), Some(Dependency::Missing)) {
-                    deferred_names(&self.loader, self.target, specifier, base, &mut HashSet::new(), &mut names);
+                    deferred_names(&self.loader, &self.sources.files, self.target, specifier, base, &mut HashSet::new(), &mut names);
                 }
             }
             for name in names {
@@ -2816,7 +2987,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         if let Some(index) = self.commonjs_runtime {
             return Ok(index);
         }
-        let source = Source::parse(Path::new("vela:commonjs.ts"), commonjs::RUNTIME.into(), None, false)?;
+        let source = self.sources.parse(Path::new("vela:commonjs.ts"), commonjs::RUNTIME.into(), None, false)?;
         let index = self.add(None, source, None)?;
         self.commonjs_runtime = Some(index);
         Ok(index)
@@ -3046,8 +3217,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         let url = modules::file_url(&filename);
         // What the bare names `import.meta.resolve` is called with resolve to.
         let mut resolved = Vec::new();
-        if let Some(base) = unit.base.clone() {
-            let conditions = packages::conditions(packages::Mode::Import, self.target.require_module(), &self.loader);
+        if unit.base.is_some() {
             for specifier in &unit.dynamic.resolves {
                 let bare = !(specifier.starts_with('.') || specifier.starts_with('/') || specifier.contains(':'));
                 if !bare {
@@ -3056,8 +3226,8 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 let found = if packages::is_builtin(specifier) {
                     Some(format!("node:{specifier}"))
                 } else {
-                    match packages::resolve(specifier, &base, packages::Mode::Import, &conditions, self.loader.preserve_symlinks) {
-                        Ok(Some(path)) => Some(modules::file_url(&path.display().to_string())),
+                    match self.sources.resolve(unit, specifier, packages::Mode::Import, self.loader, self.target.require_module()) {
+                        Ok(Some(modules::Found::Code(path))) => Some(modules::file_url(&path.display().to_string())),
                         _ => None,
                     }
                 };
@@ -3155,7 +3325,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 let Some(&Dependency::Module(dependency)) = self.units[index].resolved.get(&specifier) else {
                     // A module not ported yet: Node has all of its own, so its lazy
                     // `require` never fails; here it throws when it runs.
-                    let Some(&global) = self.prelude()?.get("missingBuiltin") else {
+                    let Some(&global) = self.prelude()?.globals.get("missingBuiltin") else {
                         return Err(self.units[index].source.error(None, format!("cannot require '{specifier}': not a built-in source")));
                     };
                     self.bind(index, format!("%hreq_init:{at}"), Binds::Global(global));
@@ -3222,7 +3392,18 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         if let Some(bootstrap) = self.bootstrap {
             evaluation_order(&units, bootstrap, &mut visited, &mut order);
         }
-        evaluation_order(&units, entry, &mut visited, &mut order);
+        // A top-level await in a preload must settle before even the next
+        // root's dependencies start. Shared modules still evaluate only once.
+        let mut after = HashMap::new();
+        let mut previous = None;
+        for root in self.preloads.iter().copied().chain([entry]) {
+            let start = order.len();
+            evaluation_order(&units, root, &mut visited, &mut order);
+            if let Some(prior) = previous {
+                after.extend(order[start..].iter().map(|&index| (index, prior)));
+            }
+            previous = Some(root);
+        }
         if order.iter().any(|&index| units[index].source.top_level_await) {
             let position: HashMap<usize, usize> = order.iter().enumerate().map(|(at, &index)| (index, at)).collect();
             let plan = order
@@ -3237,6 +3418,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                             Some(Dependency::Module(dependency)) => position.get(dependency).copied(),
                             _ => None,
                         })
+                        .chain(after.get(&index).map(|prior| position[prior]))
                         .collect();
                     (inits[index].clone(), unit.source.top_level_await, dependencies)
                 })
@@ -3494,15 +3676,18 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         }
         let source = &unit.source;
         let id = &unit.id;
+        // The prelude's classes, unless the module declares the name itself.
         let prelude = if source.wants_prelude {
-            Some(self.prelude()?)
+            let trusted = unit.host.is_some();
+            let gated = if trusted { &[][..] } else { self.target.gated_globals() };
+            Some(self.prelude()?.seen_by(trusted, gated))
         } else {
             None
         };
         let symbols = &unit.symbols;
         let mut globals = unit.globals.clone();
         // The prelude calls its own helpers under `%` names (`%arguments_object`). Every
-        // other module gets those aliases from the shared prelude below; the prelude is
+        // other module gets those aliases from the shared prelude; the prelude is
         // compiled with `wants_prelude` false, so it aliases its own globals here.
         if id == PRELUDE {
             let found: Vec<(String, Global)> = HIDDEN_ALIASES
@@ -3513,33 +3698,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 globals.insert(alias, global);
             }
         }
-        // The prelude's classes, unless the module declares the name itself.
-        if let Some(prelude) = &prelude {
-            // Its iterator helpers, under names no program can write.
-            for &(alias, name) in HIDDEN_ALIASES {
-                if let Some(global) = prelude.get(name) {
-                    globals.insert(alias.into(), *global);
-                }
-            }
-            // Not the globals the target Node does not have yet (`Float16Array` before 24).
-            let gated = self.target.gated_globals();
-            // A program sees the public globals; the prelude and the built-ins (sources
-            // the host gives, as `node:*`) see every binding, `primordials` among them.
-            let trusted = id == PRELUDE || unit.host.is_some();
-            for (name, global) in prelude {
-                let visible = trusted || self.prelude_public.contains(name) || name.starts_with("$$vela_") || name.starts_with('%');
-                if visible && !symbols.contains_key(name) && !globals.contains_key(name) && !gated.contains(&name.as_str()) {
-                    globals.insert(name.clone(), *global);
-                }
-            }
-            // The prelude's `globalObject` (TypeScript reserves the name) is `globalThis`.
-            if let Some(global) = prelude.get("globalObject")
-                && !symbols.contains_key("globalThis")
-                && !globals.contains_key("globalThis")
-            {
-                globals.insert("globalThis".into(), *global);
-            }
-        }
+        let globals = Visible { own: globals, prelude };
         let names = Names::of(&source.body);
         let late = wait.then(|| late::Late::new(&source.body, symbols));
         let context = Context {
@@ -3626,7 +3785,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             generator: function.is_generator,
             is_async: function.is_async,
             source: Some(function.span),
-            new_target: uses_new_target(&body.stmts),
+            new_target: source.new_target && uses_new_target(&body.stmts),
         };
         // A CommonJS module's code, as Node's traces call it.
         let display = if declaration.ident.sym == "%cjs_body" {
@@ -3639,7 +3798,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             && late.can_wait((&**function).into(), context.names, &[])
         {
             self.module.functions.push(stub(name.clone(), display.clone(), &meta, 0, context));
-            late.defer(name, late::Deferred { display, meta, inherited: None, binds_this, node: (&**function).into() });
+            late.defer(name, (&**function).into(), late::Deferred { display, meta, inherited: None, binds_this });
             return Ok(());
         }
         self.module.functions.extend(compile_function(
@@ -3685,7 +3844,9 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             }
         }
         // The target Node version, which the prelude reads as it runs.
-        if let Some(version) = self.prelude_globals.as_ref().and_then(|globals| globals.get(NODE_VERSION)) {
+        if !self.version_set
+            && let Some(version) = self.linked_prelude.and_then(|prelude| prelude.globals.get(NODE_VERSION))
+        {
             let number = reg();
             instructions.push(Instruction {
                 dst: number,
@@ -3727,9 +3888,8 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             // modules (those that wait for one later), and the entry's result is the
             // promise of the main module's completion value.
             let evaluate = self
-                .prelude_globals
-                .as_ref()
-                .and_then(|globals| globals.get("evaluateModules"))
+                .linked_prelude
+                .and_then(|prelude| prelude.globals.get("evaluateModules"))
                 .expect("a module with a top-level await loads the prelude")
                 .slot;
             let mut inits = Vec::new();
@@ -3784,7 +3944,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         // Then the job queues, as Node runs them once the main module is done: the
         // prelude's `runJobs`, when a module needed the prelude. The event loop's turns
         // come after, from the host, through `TURN`.
-        if let Some(run_jobs) = self.prelude_globals.as_ref().and_then(|globals| globals.get("runJobs")) {
+        if let Some(run_jobs) = self.linked_prelude.and_then(|prelude| prelude.globals.get("runJobs")) {
             let mut jobs = Vec::new();
             let (body, callee, es_module, done) = if separate_jobs.is_some() {
                 (&mut jobs, Reg(0), Reg(1), Reg(2))
@@ -3939,7 +4099,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         }
         // `TURN(phase, first, thrown)`: one phase of an event loop turn, the prelude's
         // `loopTurn`.
-        if let Some(turn) = self.prelude_globals.as_ref().and_then(|globals| globals.get("loopTurn")) {
+        if let Some(turn) = self.linked_prelude.and_then(|prelude| prelude.globals.get("loopTurn")) {
             let (phase, first, thrown, callee, result) = (Reg(0), Reg(1), Reg(2), Reg(3), Reg(4));
             self.module.functions.push(Function {
                 name: TURN.into(),
@@ -3984,10 +4144,18 @@ const $$vela_cjs_default = $$vela_cjs_exports;
     }
 }
 
+/// The globals a module's code can name.
+struct Visible {
+    /// Its own, and the bindings it imports.
+    own: Globals,
+    /// The prelude's, for names it does not declare.
+    prelude: Option<&'static Globals>,
+}
+
 struct Context<'a> {
     source: &'a Source,
     symbols: &'a HashMap<String, Callee>,
-    globals: &'a Globals,
+    globals: &'a Visible,
     /// The module's names, and those each function mentions.
     names: &'a Names,
     options: Options,
@@ -3998,6 +4166,13 @@ struct Context<'a> {
 }
 
 impl Context<'_> {
+    /// The global the module's code means by `name`.
+    fn global(&self, name: &str) -> Option<Global> {
+        let Visible { own, prelude } = self.globals;
+        let shared = || prelude.filter(|_| !self.symbols.contains_key(name))?.get(name);
+        own.get(name).or_else(shared).copied()
+    }
+
     /// The file traces show for function `name`, shown as `display`.
     fn file_of(&self, name: &str, display: &str) -> String {
         let source = self.source;
@@ -4223,7 +4398,7 @@ struct Global {
 }
 
 /// The names `var` declares in `statements`, nested blocks included and nested functions
-/// not, in order and without repeats.
+/// not, in order and as often as they are declared.
 fn var_names<'s>(statements: impl IntoIterator<Item = &'s ast::Stmt>, out: &mut Vec<&'s ast::Ident>) {
     for statement in statements {
         match statement {
@@ -4274,9 +4449,7 @@ fn var_declaration<'s>(declaration: &'s ast::VarDecl, out: &mut Vec<&'s ast::Ide
         return;
     }
     for item in &declaration.decls {
-        if let ast::Pat::Ident(binding) = &item.name
-            && !out.iter().any(|name| name.sym == binding.id.sym)
-        {
+        if let ast::Pat::Ident(binding) = &item.name {
             out.push(&binding.id);
         }
     }
@@ -4878,7 +5051,7 @@ impl<'a> Builder<'a> {
             self.name
         );
         local.copied().or_else(|| {
-            let global = self.context.globals.get(name)?;
+            let global = self.context.global(name)?;
             Some(Binding {
                 slot: global.slot,
                 mutable: global.mutable,
@@ -5205,12 +5378,12 @@ impl<'a> Builder<'a> {
     /// `var` bindings: `undefined` from the start of the function. A `var` naming a
     /// parameter is the parameter. At module level they are globals.
     fn hoist_vars(&mut self, statements: &[&ast::Stmt]) -> Result<()> {
-        let mut names = Vec::new();
-        var_names(statements.iter().copied(), &mut names);
         // Module-level ones are `undefined` from the program's start (see `finish`).
         if self.module_scope() {
             return Ok(());
         }
+        let mut names = Vec::new();
+        var_names(statements.iter().copied(), &mut names);
         for name in names {
             // A `var` naming a parameter (or repeating an earlier `var`) is that binding;
             // one naming a captured variable shadows it.
@@ -5382,7 +5555,7 @@ impl<'a> Builder<'a> {
         self.async_next = function.is_async;
         self.length_hint(function.span);
         self.source_next.get_or_insert(function.span);
-        self.new_target_next = uses_new_target(&body.stmts);
+        self.new_target_next = self.context.source.new_target && uses_new_target(&body.stmts);
         self.closure_of(Some(function.into()), &params, mentions, binds_this, &|child| {
             child.statements(&body.stmts)
         })
@@ -5420,7 +5593,7 @@ impl<'a> Builder<'a> {
     /// [Builder::closure] for the code of `node`, which may then be compiled later.
     fn closure_of(
         &mut self,
-        node: Option<late::Node>,
+        node: Option<late::Node<'_>>,
         params: &[&ast::Pat],
         mentions: Option<NameSet<'_>>,
         binds_this: bool,
@@ -5496,7 +5669,7 @@ impl<'a> Builder<'a> {
                 && late.can_wait(node, self.context.names, &inherited.bindings)
             {
                 self.children.push(stub(name.clone(), display.clone(), &meta, captures.len() as u32, self.context));
-                late.defer(name.clone(), late::Deferred { display, meta, inherited: Some(inherited), binds_this, node });
+                late.defer(name.clone(), node, late::Deferred { display, meta, inherited: Some(inherited), binds_this });
             } else {
                 self.children.extend(compile_function(
                     name.clone(),
@@ -6454,7 +6627,7 @@ impl<'a> Builder<'a> {
     fn iterator_setup(&mut self, iterable: u32) -> (u32, u32) {
         let target = self.emit(Op::LocalGet(iterable));
         let array = self.emit(Op::Native {
-            name: "isArray".into(),
+            name: "arrayItself".into(),
             args: vec![target],
         });
         let array = self.emit(Op::Truthy(array));
@@ -6586,7 +6759,7 @@ impl<'a> Builder<'a> {
                 Type::Value,
             )
         } else if let Some(Callee::Host { .. }) = self.context.symbols.get(ident.sym.as_str())
-            && let Some(global) = self.context.globals.get(&format!("%host_value:{}", ident.sym))
+            && let Some(global) = self.context.global(&format!("%host_value:{}", ident.sym))
         {
             (Op::GlobalGet(global.slot), Type::Value)
         } else if ident.sym == "undefined"
@@ -6597,7 +6770,7 @@ impl<'a> Builder<'a> {
             // Nothing declares it: the global object's property (`globalThis.x = 1`
             // then `x`), else a `ReferenceError` if this runs, as in JavaScript.
             let name = self.emit(Op::ConstString(ident.sym.encode_utf16().collect()));
-            if self.context.globals.contains_key("%global_get") {
+            if self.context.global("%global_get").is_some() {
                 let helper = self.read_hidden("%global_get");
                 return Ok((
                     Op::CallValue {
@@ -6858,7 +7031,7 @@ impl<'a> Builder<'a> {
                 (callee, self.value(Op::Undefined, Type::Value).reg)
             }
         };
-        let site = format!("{}:{}", self.context.source.name, tagged.span.lo.0);
+        let site = format!("{}:{}", self.context.source.name, tagged.span.lo.0.saturating_sub(self.context.source.file.start.0));
         let mut args = vec![self.value(Op::ConstString(units(&site)), Type::String).reg];
         for element in &tagged.tpl.quasis {
             let cooked = match &element.cooked {
@@ -6894,7 +7067,7 @@ impl<'a> Builder<'a> {
             let mut value = self.expr(expression)?;
             // ToString, not an addition's ToPrimitive: an object gets the hint "string".
             // (Without the prelude, nothing in the file can change an object's hint.)
-            if value.ty == Type::Value && self.context.globals.contains_key("%template_string") {
+            if value.ty == Type::Value && self.context.global("%template_string").is_some() {
                 let helper = self.read_hidden("%template_string");
                 let op = Op::CallValue {
                     callee: helper,
@@ -8053,9 +8226,9 @@ impl<'a> Builder<'a> {
                     }
                     self.method_source(method.key.span(), function.span.hi);
                     let closure = if method.is_static {
-                        self.in_static(|this| this.method(function))?
+                        self.in_static(|this| this.method(function, late::Form::Member))?
                     } else {
-                        self.method(function)?
+                        self.method(function, late::Form::Member)?
                     };
                     let prefix = match method.kind {
                         ast::MethodKind::Method => "",
@@ -8082,9 +8255,9 @@ impl<'a> Builder<'a> {
                     self.js_name_next = Some(shown);
                     self.method_source(method.key.span, method.function.span.hi);
                     let closure = if method.is_static {
-                        self.in_static(|this| this.method(&method.function))?
+                        self.in_static(|this| this.method(&method.function, late::Form::Member))?
                     } else {
-                        self.method(&method.function)?
+                        self.method(&method.function, late::Form::Member)?
                     };
                     let binding = private_function(&name, method.kind);
                     let slot = match self.binding(&binding) {
@@ -8251,7 +8424,7 @@ impl<'a> Builder<'a> {
     }
 
     /// A method: a function with its own `this`.
-    fn method(&mut self, function: &ast::Function) -> Result<ExprValue> {
+    fn method(&mut self, function: &ast::Function, form: late::Form) -> Result<ExprValue> {
         let body = function
             .body
             .as_ref()
@@ -8262,19 +8435,20 @@ impl<'a> Builder<'a> {
         let mentions = function_names(self.context.names, function);
         self.length_hint(function.span);
         self.source_next.get_or_insert(function.span);
-        self.new_target_next = uses_new_target(&body.stmts);
-        self.closure_of(Some(function.into()), &params, mentions, true, &|child| child.statements(&body.stmts))
+        self.new_target_next = self.context.source.new_target && uses_new_target(&body.stmts);
+        let node = late::Node::Function(function, form);
+        self.closure_of(Some(node), &params, mentions, true, &|child| child.statements(&body.stmts))
     }
 
     /// The next closure's source text: a method's, from its key (with `async`, `*`,
     /// `get` or `set` before it, as V8 shows it; not `static`) to `hi`.
     fn method_source(&mut self, key: Span, hi: BytePos) {
         let source = &self.context.source;
-        if key.is_dummy() || key.lo < source.start {
+        if key.is_dummy() || key.lo < source.file.start {
             return;
         }
         let text = source.text.as_bytes();
-        let mut lo = (key.lo.0 - source.start.0) as usize;
+        let mut lo = (key.lo.0 - source.file.start.0) as usize;
         let skip_space = |at: usize| {
             let mut at = at;
             while at > 0 && text[at - 1].is_ascii_whitespace() {
@@ -8296,7 +8470,7 @@ impl<'a> Builder<'a> {
                 break;
             }
         }
-        self.source_next = Some(Span::new(BytePos(lo as u32 + source.start.0), hi));
+        self.source_next = Some(Span::new(BytePos(lo as u32 + source.file.start.0), hi));
     }
 
     /// The next closure's `length`, when desugaring rewrote the parameters of the
@@ -8387,7 +8561,8 @@ impl<'a> Builder<'a> {
         // `new.target` on to the parent itself. A bare `super(...)` still arms the
         // receiver (`armConstruct`); without that, `Error` and `TypeError` (callable
         // without `new`) would allocate a fresh instance and drop this class's prototype.
-        self.new_target_next = uses_new_target(&body.stmts) || (derived && calls_anything(&body.stmts));
+        self.new_target_next =
+            (self.context.source.new_target && uses_new_target(&body.stmts)) || (derived && calls_anything(&body.stmts));
         self.length_hint(ctor.span);
         self.closure(&params, mentions.map(Into::into), true, &|child| {
             child.class_fields = fields.to_vec();
@@ -8564,7 +8739,7 @@ impl<'a> Builder<'a> {
             "%is_array" => {
                 let value = self.expr(&args[0].expr)?.reg;
                 let op = Op::Native {
-                    name: "isArray".into(),
+                    name: "arrayItself".into(),
                     args: vec![value],
                 };
                 Ok(self.value(op, Type::Value))
@@ -8736,8 +8911,8 @@ impl<'a> Builder<'a> {
             Place::Local(_) => unreachable!("a member is never a local"),
             Place::Private(..) => return Err(self.error(member, "SyntaxError: Private fields can not be deleted")),
         };
-        let op = Op::Native {
-            name: "deleteProperty".into(),
+        let op = Op::CallValue {
+            callee: self.read_hidden("%delete_strict"),
             args: vec![object, key],
         };
         Ok(self.value(op, Type::Value))
@@ -8868,7 +9043,7 @@ impl<'a> Builder<'a> {
             // Assigning a name nothing declares, or a `const`, throws when it runs.
             Place::Local(name) => match self.binding(name.sym.as_str()) {
                 // The global object's property, when it has one.
-                None if self.context.globals.contains_key("%global_set") => {
+                None if self.context.global("%global_set").is_some() => {
                     let helper = self.read_hidden("%global_set");
                     let key = self.emit(Op::ConstString(name.sym.encode_utf16().collect()));
                     self.emit(Op::CallValue {
@@ -8981,7 +9156,7 @@ impl<'a> Builder<'a> {
                     let key = self.key(&method.key)?;
                     self.name_next(static_key(&method.key));
                     self.method_source(method.key.span(), method.function.span.hi);
-                    let closure = self.method(&method.function)?;
+                    let closure = self.method(&method.function, late::Form::Property)?;
                     let key = self.computed_name(&method.key, key, closure.reg, "");
                     self.define_with(object.reg, key, closure.reg, 7);
                 }
@@ -8990,7 +9165,7 @@ impl<'a> Builder<'a> {
                     let key = self.key(&getter.key)?;
                     self.name_next(static_key(&getter.key).map(|name| format!("get {name}")));
                     self.source_next = Some(getter.span);
-                    let closure = self.method(&getter.function)?;
+                    let closure = self.method(&getter.function, late::Form::Property)?;
                     let key = self.computed_name(&getter.key, key, closure.reg, "get");
                     self.define_accessor(object.reg, key, Some(closure.reg), None, 2 | 4);
                 }
@@ -8998,7 +9173,7 @@ impl<'a> Builder<'a> {
                     let key = self.key(&setter.key)?;
                     self.name_next(static_key(&setter.key).map(|name| format!("set {name}")));
                     self.source_next = Some(setter.span);
-                    let closure = self.method(&setter.function)?;
+                    let closure = self.method(&setter.function, late::Form::Property)?;
                     let key = self.computed_name(&setter.key, key, closure.reg, "set");
                     self.define_accessor(object.reg, key, None, Some(closure.reg), 2 | 4);
                 }
@@ -9054,7 +9229,7 @@ impl<'a> Builder<'a> {
                     && matches!(unary.arg.unwrap_parens(), ast::Expr::Ident(name) if self.undeclared(&name.sym)) =>
             {
                 match unary.arg.unwrap_parens() {
-                    ast::Expr::Ident(name) if self.context.globals.contains_key("%global_typeof") => {
+                    ast::Expr::Ident(name) if self.context.global("%global_typeof").is_some() => {
                         let helper = self.read_hidden("%global_typeof");
                         let key = self.emit(Op::ConstString(name.sym.encode_utf16().collect()));
                         (
@@ -9196,7 +9371,7 @@ impl<'a> Builder<'a> {
                 } else {
                     self.arguments(args)?
                 };
-                let prototype = self.emit(Op::GetProp(callee, units("prototype")));
+                let prototype = self.emit(Op::NewPrototype(callee));
                 let object = self.emit(Op::NewInstance(callee, prototype));
                 let result = if spread {
                     self.emit(Op::CallSpread {

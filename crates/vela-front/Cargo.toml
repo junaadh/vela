@@ -12,9 +12,11 @@ clap = { version = "4", optional = true }
 vela-ir = { path = "../vela-ir" }
 rustc-hash = "2"
 swc_common = "28"
+# The type `swc_common` keeps a file's text in.
+bytes-str = "0.2"
 swc_ecma_ast = "31"
 swc_ecma_visit = "31"
-serde_json = "1"
+serde_json = { version = "1", features = ["raw_value"] }
 url = "2"
 # Regular expression literals are checked as they parse, as JavaScript's early errors are.
 regress = { version = "0.12", default-features = false, features = ["backend-pikevm", "std", "utf16", "prohibit-unsafe"] }
@@ -29,3 +31,5 @@ swc_ecma_transforms_proposal = "52"
 # JSX and TSX, which Vela runs though Node does not.
 swc_ecma_transforms_react = "58"
 swc_ecma_parser = { version = "48.1", default-features = false, features = ["typescript", "stacker"] }
+postcard = { version = "1", default-features = false, features = ["use-std"] }
+serde = { version = "1", features = ["derive"] }

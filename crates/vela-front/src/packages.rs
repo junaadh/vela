@@ -4,7 +4,10 @@
 //! names exactly, `require` also tries `.js`, `.json`, `.node` and `index` files.
 //! Errors carry Node's codes and messages.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use swc_ecma_ast as ast;
 
 use crate::modules;
@@ -15,6 +18,13 @@ pub(crate) mod completion;
 /// How modules are found, as Node's flags set it.
 #[derive(Clone, Debug, Default)]
 pub struct LoaderConfig {
+    /// Notify the watch supervisor about files as the loader opens them.
+    pub on_load: Option<fn(&Path)>,
+    /// Command-line preloads, resolved from the working directory.
+    pub require: Vec<String>,
+    pub import: Vec<String>,
+    /// Allow application imports of Node internal modules.
+    pub expose_internals: bool,
     /// `--conditions`: more conditions `exports` and `imports` match.
     pub conditions: Vec<String>,
     /// `--no-addons`: `node-addons` is not a condition they match.
@@ -42,6 +52,10 @@ pub struct LoaderConfig {
 
 /// Node's defaults, with no host modules.
 static DEFAULT_LOADER: LoaderConfig = LoaderConfig {
+    on_load: None,
+    require: Vec::new(),
+    import: Vec::new(),
+    expose_internals: false,
     conditions: Vec::new(),
     no_addons: false,
     preserve_symlinks: false,
@@ -55,6 +69,75 @@ static DEFAULT_LOADER: LoaderConfig = LoaderConfig {
 impl Default for &LoaderConfig {
     fn default() -> Self {
         &DEFAULT_LOADER
+    }
+}
+
+/// What resolving has found on disk. As in Node, it is kept for as long as the program runs,
+/// whatever becomes of the files; what was missing is looked for again.
+#[derive(Default)]
+pub struct Files {
+    manifests: RefCell<HashMap<PathBuf, Rc<Manifest>>>,
+    /// The file each path leads to (Node's `realpathCache`).
+    real: RefCell<HashMap<PathBuf, PathBuf>>,
+    /// What `require` found, by directory and specifier (Node's `Module._pathCache`).
+    required: RefCell<HashMap<String, HashMap<String, String>>>,
+}
+
+impl Files {
+    /// The `package.json` in `dir`, if there is one.
+    fn manifest(&self, dir: &Path) -> Result<Option<Rc<Manifest>>, Problem> {
+        if let Some(found) = self.manifests.borrow().get(dir) {
+            return Ok(Some(found.clone()));
+        }
+        let found = manifest(dir)?.map(Rc::new);
+        if let Some(found) = &found {
+            self.manifests.borrow_mut().insert(dir.to_path_buf(), found.clone());
+        }
+        Ok(found)
+    }
+
+    /// [module_path], or `path` itself where that fails.
+    pub(crate) fn module_path(&self, path: PathBuf, preserve: bool) -> PathBuf {
+        if preserve {
+            return module_path(&path, preserve).unwrap_or(path);
+        }
+        if let Some(real) = self.real.borrow().get(&path) {
+            return real.clone();
+        }
+        let Ok(real) = module_path(&path, preserve) else { return path };
+        self.real.borrow_mut().insert(path, real.clone());
+        real
+    }
+
+    /// What `require(specifier)` in `dir` finds: what it found before, else what `find` does.
+    pub(crate) fn required(&self, dir: &str, specifier: &str, find: impl FnOnce() -> Option<String>) -> Option<String> {
+        if let Some(found) = self.required.borrow().get(dir).and_then(|here| here.get(specifier)) {
+            return Some(found.clone());
+        }
+        let found = find()?;
+        // Node resolves `#name` and a package's own name anew each time.
+        let own = || {
+            let (name, _) = split_package(specifier)?;
+            Some(self.scope(Path::new(dir)).ok()??.name.as_deref() == Some(name))
+        };
+        if !specifier.starts_with('#') && own() != Some(true) {
+            self.required.borrow_mut().entry(dir.into()).or_default().insert(specifier.into(), found.clone());
+        }
+        Some(found)
+    }
+
+    /// The `package.json` that governs `dir`: the nearest one, not looking past a
+    /// `node_modules` directory.
+    fn scope(&self, dir: &Path) -> Result<Option<Rc<Manifest>>, Problem> {
+        for here in dir.ancestors() {
+            if here.file_name().is_some_and(|name| name == "node_modules") {
+                return Ok(None);
+            }
+            if let Some(found) = self.manifest(here)? {
+                return Ok(Some(found));
+            }
+        }
+        Ok(None)
     }
 }
 
@@ -86,7 +169,7 @@ pub(crate) fn module_path(path: &Path, preserve: bool) -> std::io::Result<PathBu
 }
 
 /// How the specifier is loaded.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) enum Mode {
     Import,
     Require,
@@ -227,19 +310,21 @@ pub(crate) fn conditions(mode: Mode, module_sync: bool, loader: &LoaderConfig) -
 /// The file bare (or `#`) `specifier` names from a module in `dir`, its symbolic links
 /// resolved; `None` when no package by that name is installed.
 pub(crate) fn resolve(
+    files: &Files,
     specifier: &str,
     dir: &Path,
     mode: Mode,
     conditions: &[&str],
     preserve_symlinks: bool,
+    probe_extensions: bool,
 ) -> Result<Option<PathBuf>, Problem> {
-    let resolver = Resolver { mode, conditions };
+    let resolver = Resolver { files, mode, conditions, probe_extensions };
     let found = if specifier.starts_with('#') {
         resolver.imports(specifier, dir).map(Some)?
     } else {
         resolver.package(specifier, dir)?
     };
-    Ok(found.map(|path| module_path(&path, preserve_symlinks).unwrap_or(path)))
+    Ok(found.map(|path| files.module_path(path, preserve_symlinks)))
 }
 
 /// A `package.json` value.
@@ -360,6 +445,7 @@ struct Manifest {
     dir: PathBuf,
     name: Option<String>,
     main: Option<String>,
+    tsconfig: Option<String>,
     exports: Option<Json>,
     imports: Option<Json>,
 }
@@ -388,6 +474,7 @@ fn manifest(dir: &Path) -> Result<Option<Manifest>, Problem> {
     Ok(Some(Manifest {
         name: field("name"),
         main: field("main"),
+        tsconfig: field("tsconfig"),
         exports: present("exports"),
         imports: present("imports"),
         dir: dir.to_path_buf(),
@@ -395,18 +482,8 @@ fn manifest(dir: &Path) -> Result<Option<Manifest>, Problem> {
     }))
 }
 
-/// The `package.json` that governs `dir`: the nearest one, not looking past a
-/// `node_modules` directory.
-fn package_scope(dir: &Path) -> Result<Option<Manifest>, Problem> {
-    for here in dir.ancestors() {
-        if here.file_name().is_some_and(|name| name == "node_modules") {
-            return Ok(None);
-        }
-        if let Some(found) = manifest(here)? {
-            return Ok(Some(found));
-        }
-    }
-    Ok(None)
+pub(crate) fn tsconfig_entry(dir: &Path) -> Option<String> {
+    manifest(dir).ok()??.tsconfig
 }
 
 /// What a target in `exports` or `imports` gave.
@@ -419,6 +496,8 @@ enum Target {
 }
 
 struct Resolver<'a> {
+    files: &'a Files,
+    probe_extensions: bool,
     mode: Mode,
     conditions: &'a [&'a str],
 }
@@ -428,7 +507,18 @@ impl Resolver<'_> {
     fn package(&self, specifier: &str, dir: &Path) -> Result<Option<PathBuf>, Problem> {
         let Some((name, subpath)) = split_package(specifier) else {
             return match self.mode {
-                Mode::Require => Ok(None),
+                // LOAD_NODE_MODULES still tries the literal file/directory
+                // when the request cannot name a package with exports (e.g.
+                // a generated client under node_modules/.prisma).
+                Mode::Require if specifier.is_empty() => Ok(None),
+                Mode::Require => {
+                    for here in module_roots(dir) {
+                        if let Some(path) = file_or_directory(self.files, &here.join(specifier))? {
+                            return Ok(Some(path));
+                        }
+                    }
+                    Ok(None)
+                }
                 Mode::Import => {
                     let mut problem = Problem::new(
                         "ERR_INVALID_MODULE_SPECIFIER",
@@ -443,7 +533,7 @@ impl Resolver<'_> {
             };
         };
         // A package may import itself by name, through its `exports`.
-        if let Some(scope) = package_scope(dir)?
+        if let Some(scope) = self.files.scope(dir)?
             && scope.name.as_deref() == Some(name)
             && let Some(exports) = &scope.exports
         {
@@ -452,16 +542,12 @@ impl Resolver<'_> {
                 .and_then(|path| self.finish(path))
                 .map(Some);
         }
-        for here in dir.ancestors() {
-            if here.file_name().is_some_and(|name| name == "node_modules") {
-                continue;
-            }
-            let modules_dir = here.join("node_modules");
+        for modules_dir in module_roots(dir) {
             let package_dir = modules_dir.join(name);
             if self.mode == Mode::Import && !package_dir.is_dir() {
                 continue;
             }
-            let found = manifest(&package_dir)?;
+            let found = self.files.manifest(&package_dir)?;
             if let Some(found) = &found
                 && let Some(exports) = &found.exports
             {
@@ -473,13 +559,19 @@ impl Resolver<'_> {
             match self.mode {
                 Mode::Import => {
                     if subpath == "." {
-                        return legacy_main(&package_dir, found.as_ref()).map(Some);
+                        return legacy_main(&package_dir, found.as_deref()).map(Some);
                     }
-                    return self.finish(package_dir.join(&subpath[2..])).map(Some);
+                    // TypeScript node and bundler resolution probe extensions for
+                    // legacy deep imports. Never bypass an exports map.
+                    let target = &subpath[2..];
+                    if self.probe_extensions && let Some(modules::Found::Code(path)) = modules::resolve(&package_dir, target) {
+                        return Ok(Some(path));
+                    }
+                    return self.finish(package_dir.join(target)).map(Some);
                 }
                 Mode::Require => {
                     let target = modules_dir.join(specifier);
-                    if let Some(path) = file_or_directory(&target)? {
+                    if let Some(path) = file_or_directory(self.files, &target)? {
                         return Ok(Some(path));
                     }
                 }
@@ -495,7 +587,7 @@ impl Resolver<'_> {
         }
         // What `require` would have found, which `import` must be given exactly.
         let suggestion = || {
-            file_or_directory(&path).ok().flatten().map(|found| {
+            file_or_directory(self.files, &path).ok().flatten().map(|found| {
                 format!(
                     "`import` takes a file's exact name, extension included: {}",
                     found.display()
@@ -600,7 +692,7 @@ impl Resolver<'_> {
             problem.type_error = true;
             return Err(problem);
         }
-        let scope = package_scope(dir)?;
+        let scope = self.files.scope(dir)?;
         if let Some(package) = &scope
             && let Some(Json::Obj(map)) = &package.imports
             && let Target::File(path) = self.mapped(package, map, specifier, true)?
@@ -848,6 +940,12 @@ fn bad_segments(path: &str) -> bool {
     })
 }
 
+pub(crate) fn module_roots(dir: &Path) -> impl Iterator<Item = PathBuf> + '_ {
+    dir.ancestors()
+        .filter(|here| !here.file_name().is_some_and(|name| name == "node_modules"))
+        .map(|here| here.join("node_modules"))
+}
+
 /// The package name and the subpath (`.` or `./rest`) of a bare specifier; `None` when
 /// it is not a valid name.
 fn split_package(specifier: &str) -> Option<(&str, String)> {
@@ -894,12 +992,27 @@ fn legacy_main(dir: &Path, manifest: Option<&Manifest>) -> Result<PathBuf, Probl
         })
 }
 
+/// Relative CommonJS paths consult package.json main before index files.
+pub(crate) fn relative_require(files: &Files, dir: &Path, specifier: &str) -> Option<modules::Found> {
+    let target = dir.join(specifier);
+    let found = if specifier.ends_with('/') || matches!(specifier, "." | "..") {
+        as_directory(files, &target)
+    } else {
+        file_or_directory(files, &target)
+    };
+    found.ok()?.map(modules::Found::Code).or_else(|| modules::resolve(dir, specifier))
+}
+
 /// `require`'s `LOAD_AS_FILE` then `LOAD_AS_DIRECTORY`.
-fn file_or_directory(target: &Path) -> Result<Option<PathBuf>, Problem> {
+fn file_or_directory(files: &Files, target: &Path) -> Result<Option<PathBuf>, Problem> {
     if let Some(found) = as_file(target) {
         return Ok(Some(found));
     }
-    if let Some(manifest) = manifest(target)?
+    as_directory(files, target)
+}
+
+fn as_directory(files: &Files, target: &Path) -> Result<Option<PathBuf>, Problem> {
+    if let Some(manifest) = files.manifest(target)?
         && let Some(main) = &manifest.main
     {
         let main = target.join(main);

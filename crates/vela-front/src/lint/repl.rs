@@ -3,6 +3,7 @@
 use crate::*;
 
 mod declarations;
+pub mod cache;
 pub mod diagnostics;
 pub use declarations::Declarations;
 pub mod editor;
@@ -215,7 +216,7 @@ impl Scope {
             })
         })?;
         let prelude = Prelude::shared()?;
-        let library = Library::shared().filter(|lib| lib.fits(&loader, options, &target));
+        let library = Library::shared().filter(|lib| lib.fits(&loader, options));
         let first = self.next_module == 0;
         let mut compiler = Compiler {
             next_global: self
@@ -229,11 +230,10 @@ impl Scope {
             ..Default::default()
         };
         if !first {
-            compiler.prelude_globals = Some(prelude.globals.clone());
-            compiler.prelude_public = prelude.public.clone();
+            compiler.linked_prelude = Some(prelude);
             compiler.library_used = library.is_some();
         }
-        let mut source = Source::parse(path, prepare(text), Some(target), true)?;
+        let mut source = compiler.sources.parse(path, prepare(text).into(), Some(target), true)?;
         restore_imports(&mut source, text);
         if text.contains("import") || text.contains("require") || text.contains("export") {
             for module in &self.modules {
@@ -250,13 +250,14 @@ impl Scope {
             Some(ast::ModuleItem::Stmt(ast::Stmt::Decl(_)))
         );
         if text.contains("require") && modules::uses_commonjs(&source.body) {
-            let helper = Source::parse(
+            let helper = compiler.sources.parse(
                 path,
                 "import {createRequire} from 'node:module'; const require = createRequire(import.meta.url);"
                     .into(),
                 Some(target),
                 true,
             )?;
+            source.dynamic |= helper.dynamic;
             source.body.splice(..0, helper.body);
         }
         if declaration {
@@ -360,9 +361,7 @@ impl Scope {
             next_global: compiler.next_global,
         };
         // finish() emits a one-time initialization of the target Node version.
-        if !first && let Some(globals) = &mut compiler.prelude_globals {
-            globals.remove(NODE_VERSION);
-        }
+        compiler.version_set = !first;
         Ok((scope, compiler.finish_with_jobs((!first).then_some(JOBS))))
     }
 }
@@ -371,11 +370,14 @@ impl Scope {
 /// modules, and whether the shared [Library] is what that gives. Checking hashes all of
 /// the host's sources, so it happens once, not for every file.
 pub struct EvalLoader {
-    loader: LoaderConfig,
+    loader: std::rc::Rc<LoaderConfig>,
+    files: packages::Files,
     options: Options,
     library: std::cell::OnceCell<Option<&'static Library>>,
     /// Files at least this long leave their functions until they are called.
     waits_from: usize,
+    /// Compiled code of earlier runs, for the files `require` loads.
+    cache: Option<std::rc::Rc<cache::Cache>>,
 }
 
 /// What [compile_eval] makes: `@init` returns the script's completion value.
@@ -389,28 +391,65 @@ pub struct Evaluated {
     pub text: Arc<str>,
 }
 
-/// Below this, keeping a file's tree for later costs more than compiling all of it.
+/// Below this, parsing functions again costs more than compiling all of them at once.
 const WAITS_FROM: usize = 2048;
 
 impl EvalLoader {
     pub fn new(loader: LoaderConfig, options: Options) -> Self {
         Self {
-            loader,
+            loader: loader.into(),
+            files: packages::Files::default(),
             options,
             library: std::cell::OnceCell::new(),
             waits_from: WAITS_FROM,
+            cache: None,
         }
+    }
+
+    /// Keeps what `require`d files compile to in `cache`. Not with another [waits_from](
+    /// Self::waits_from): that is for comparing what is compiled when.
+    pub fn set_cache(&mut self, cache: std::rc::Rc<cache::Cache>) {
+        self.cache = (self.waits_from == WAITS_FROM).then_some(cache);
+    }
+
+    /// For compiling one of its files again.
+    fn without_cache(&self) -> Self {
+        Self {
+            loader: self.loader.clone(),
+            files: packages::Files::default(),
+            options: self.options,
+            library: self.library.clone(),
+            waits_from: self.waits_from,
+            cache: None,
+        }
+    }
+
+    /// The globals code compiled here starts after.
+    fn prelude_globals(&self) -> Result<u32> {
+        Ok(match self.library() {
+            Some(library) => library.next_global,
+            None => Prelude::shared()?.next_global,
+        })
     }
 
     pub fn config(&self) -> &LoaderConfig {
         &self.loader
     }
 
+    /// What the program's own resolving has found.
+    pub fn files(&self) -> &packages::Files {
+        &self.files
+    }
+
     /// Takes the flags of `loader`; what host modules there are stays.
     pub fn set_flags(&mut self, loader: &LoaderConfig) {
-        self.loader.conditions.clone_from(&loader.conditions);
-        self.loader.no_addons = loader.no_addons;
-        self.loader.preserve_symlinks = loader.preserve_symlinks;
+        let own = std::rc::Rc::make_mut(&mut self.loader);
+        own.on_load = loader.on_load;
+        own.conditions.clone_from(&loader.conditions);
+        own.expose_internals = loader.expose_internals;
+        own.no_addons = loader.no_addons;
+        own.preserve_symlinks = loader.preserve_symlinks;
+        self.files = packages::Files::default();
     }
 
     /// Leaves functions until they are called in files from `length` bytes on: 0 for all,
@@ -423,7 +462,7 @@ impl EvalLoader {
     fn library(&self) -> Option<&'static Library> {
         *self
             .library
-            .get_or_init(|| Library::shared().filter(|lib| lib.fits(&self.loader, self.options, &target::Target::default())))
+            .get_or_init(|| Library::shared().filter(|lib| lib.fits(&self.loader, self.options)))
     }
 }
 
@@ -437,12 +476,37 @@ pub fn compile_eval(
     eval: &EvalLoader,
     wrapper: bool,
 ) -> Result<Evaluated> {
+    if wrapper && let Some(on_load) = eval.loader.on_load {
+        on_load(path);
+    }
+    let text = sources::unmarked(text.into());
+    let Some(cache) = eval.cache.as_ref().filter(|_| wrapper) else {
+        return compile_now(path, &text, eval, wrapper).map(|(made, _)| made);
+    };
+    if let Some(found) = cache.find(path, &text, eval) {
+        return Ok(found);
+    }
+    let (mut made, alone) = compile_now(path, &text, eval, wrapper)?;
+    if alone {
+        cache.keep(path, &mut made, eval);
+    }
+    Ok(made)
+}
+
+/// What stack frames call `path` (`foo.js`, or `<eval>.js`), and `sourceLine` looks it up by.
+fn shown(path: &Path) -> String {
+    std::path::absolute(path).unwrap_or_else(|_| path.to_owned()).display().to_string()
+}
+
+/// [compile_eval] without the cache, and whether what it made depends on nothing but the
+/// file's path and text, the options and this build: no other module was linked in.
+fn compile_now(path: &Path, text: &Arc<str>, eval: &EvalLoader, wrapper: bool) -> Result<(Evaluated, bool)> {
     let target = target::Target::default();
     let prelude = Prelude::shared()?;
     // A runtime import shares the initialized library with its caller. Only
     // the newly compiled modules need fresh global slots.
     let library = eval.library();
-    let prelude_globals = library.map_or(prelude.next_global, |lib| lib.next_global);
+    let prelude_globals = eval.prelude_globals()?;
     let mut compiler = Compiler {
         next_global: prelude_globals,
         next_module: 1,
@@ -454,10 +518,9 @@ pub fn compile_eval(
         wait: text.len() >= eval.waits_from,
         ..Default::default()
     };
-    compiler.prelude_globals = Some(prelude.globals.clone());
-    compiler.prelude_public = prelude.public.clone();
+    compiler.linked_prelude = Some(prelude);
     let shape = if wrapper { Shape::Wrapper } else { Shape::Eval };
-    let mut source = Source::parse_as(shape, path, text.to_string(), None, true)?;
+    let mut source = compiler.sources.parse_as(shape, path, text.clone(), None, true)?;
     let text = source.text.clone();
     let needs_void = source.body.is_empty()
         || matches!(
@@ -477,9 +540,7 @@ pub fn compile_eval(
     } else {
         std::path::absolute(path).unwrap_or_else(|_| path.to_owned())
     };
-    // Stack frames name this path (`foo.js`, or `<eval>.js`), and `sourceLine` looks them
-    // up by it.
-    let shown = location.display().to_string();
+    let shown = shown(path);
     let entry = compiler.add(None, source, location.parent().map(Path::to_owned))?;
     // `require()` of an ES module: link the facade (`__esModule` beside a default) before
     // the module runs. A plain `import *` would hand back the namespace without it.
@@ -488,15 +549,25 @@ pub fn compile_eval(
     }
     compiler.units[entry].path = Some(location);
     compiler.link_and_compile(entry)?;
-    if let Some(globals) = &mut compiler.prelude_globals {
-        globals.remove(NODE_VERSION);
-    }
+    compiler.version_set = true;
+    let alone = compiler.units.iter().all(|unit| {
+        compiler.units.len() == 1 && unit.dynamic.imports.is_empty() && unit.dynamic.meta.is_none() && unit.created_requires.is_none()
+    });
     let mut left = std::mem::take(&mut compiler.late);
     let units: Vec<_> = std::mem::take(&mut compiler.units)
         .into_iter()
-        .filter_map(|unit| {
+        .enumerate()
+        .filter_map(|(index, unit)| {
             let (globals, names, late) = left.remove(&unit.id)?;
-            late::LateUnit::new(unit.source, unit.symbols, globals, names, eval.options, late)
+            // Linking rewrites only these in a file `require` loads. Vela's own modules,
+            // which may be linked in beside it, are TypeScript.
+            let from_text = wrapper
+                && index == entry
+                && !unit.source.rewritten
+                && unit.dynamic.imports.is_empty()
+                && unit.dynamic.meta.is_none()
+                && unit.created_requires.is_none();
+            late::LateUnit::new(unit.source, unit.symbols, globals, names, eval.options, late, from_text)
         })
         .collect();
     let late = (!units.is_empty()).then(|| Box::new(late::LateUnits { units, file: shown.clone() }) as Box<dyn FunctionSource>);
@@ -506,7 +577,7 @@ pub fn compile_eval(
             function.file = shown.clone();
         }
     }
-    Ok(Evaluated { module, prelude_globals, late, file: shown, text })
+    Ok((Evaluated { module, prelude_globals, late, file: shown, text }, alone))
 }
 
 /// One editor line. Refresh on the next prompt so installs and edits show up.
@@ -699,7 +770,7 @@ fn collect_exports(
         path
     } else {
         let conditions = packages::conditions(mode, target.require_module(), Default::default());
-        let Ok(Some(path)) = packages::resolve(specifier, dir, mode, &conditions, false) else {
+        let Ok(Some(path)) = packages::resolve(&Default::default(), specifier, dir, mode, &conditions, false, false) else {
             return;
         };
         path
@@ -714,12 +785,12 @@ fn collect_exports(
     let Ok(text) = std::fs::read_to_string(&path) else {
         return;
     };
-    let Ok(source) = Source::parse(&path, text, None, true) else {
+    let Ok(source) = Source::parse(&path, text.into(), None, true) else {
         return;
     };
     let Some(dir) = path.parent() else { return };
     if source.commonjs {
-        let info = commonjs::CommonJs::read(&source.body, &source.text, source.start, target.merve_lexer());
+        let info = commonjs::CommonJs::read(&source.body, &source.text, source.file.start, target.merve_lexer());
         out.extend(info.names);
         for dep in info.reexports {
             collect_exports(dir, &dep, packages::Mode::Require, target, seen, out);
