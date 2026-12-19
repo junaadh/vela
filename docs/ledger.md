@@ -161,6 +161,14 @@ React `renderToString` of 150 rows went from 2.79 to 2.75 ms. A LOS login went f
   - It works on its own only when cycles are impossible, which immutable values guarantee.
   - Shared across threads, the counts need atomic operations.
 - **A tracing collector** handles cycles. It is cheap when most values never reach the heap (§3, §4).
+  - **Done (2026-12-19), from measurements of LOS logins.** A login allocated about 33 MB, more than half of it two-byte text, and a collection took 9.7 ms every 4 logins. Of that, 8.1 ms was marking the same long-lived 74 MB again.
+    - The budget between collections is 250% of the live size. It was meant to be that before, but a guard for string ids, which have 24 bits, took every byte for an empty string and cut it to about 180%. Strings are now counted themselves.
+    - A value is checked for its mark where it lies, and only newly marked ones are listed: marking 8.1 → 6.8 ms. Asking for memory ahead (prefetching) gained nothing, in two designs.
+    - UTF-8 from the host is decoded into the heap directly: 720,000 characters 243 → 110 µs (Node 22: 86).
+    - Text put in front of a string of 64 Ki units or more is written into room left before it, and the new string takes the units over. A login did that three times to 2 MB of text, copying it each time.
+    - Login 28.8 → 27.4 ms of CPU (medians of 240 logins; Node 22 24.3, Bun 1.4.2 21.0). Resident memory 482 → 578 MB (Node 517, Bun 897). By budget: 400% 27.0 ms and 777 MB, 300% 27.1 and 638, 200% 27.8 and 522, 150% 28.0 and 468, 100% 28.5 and 421.
+    - These are with a warm compile cache. It holds one build of Vela, so the first start of a new build compiles everything again and keeps about 170 MB more.
+    - Not done: objects with their slots inside. Arrays, closures and trees of objects already take no longer to make than in Node's interpreter; an object of three fields takes 14 ns against 9.
   - What has worked in practice: concurrent marking, not moving objects, and a "pacer" that triggers collection with a memory/CPU knob plus a soft memory limit.
   - Recent work scans memory in cache-friendly page-sized spans, cutting GC overhead by 10–40% in programs that collect heavily.
 - **The host should own the policy.** A CLI can skip freeing altogether, and a server can reset an arena per request.

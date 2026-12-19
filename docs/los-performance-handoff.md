@@ -81,7 +81,7 @@ Found, not fixed: `statSync` takes about 12 µs, Node 1 to 2; most of it is the 
 60 logins, medians of 4 alternating runs, every login answered 200: 2.27 s, Node 22.23.1 1.72 s. Startup 1.16 s, Node 0.73 s. Two changes led here:
 
 - The built-ins below gave about 3% (30 logins, medians of 3: 1.29 to 1.25 s, close to the noise).
-- The heap may now grow 250% over its live size between collections, from 125% (`GROWTH_PERCENT` in [heap.rs](../crates/vela-vm/src/heap.rs)): 2.33 to 2.27 s in every round, for about 40 MiB more after 60 logins (456 to 497). 400% gave nothing more.
+- The heap may now grow 250% over its live size between collections, from 125% (`GROWTH_PERCENT` in [heap.rs](../crates/vela-vm/src/heap.rs)): 2.33 to 2.27 s in every round, for about 40 MiB more after 60 logins (456 to 497). 400% gave nothing more. A string-id guard in fact capped it at about 180% until 2026-12-19 (ledger §9).
 
 The VM now does these itself, when a program could not notice: `match`, `replace` and `replaceAll` (a text, `$` patterns or a function), `split` with a string, regular expression literals, `new RegExp`, `new Date` with at most one argument, `Date.now`, `getTime`, `valueOf` and `toISOString`. Nanoseconds per call from a required file:
 
