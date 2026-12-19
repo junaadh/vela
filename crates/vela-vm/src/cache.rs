@@ -1,0 +1,175 @@
+//! Inline caches: what a named property access found last time, and when that still holds.
+//!
+//! An own property depends on the object's structure alone. Everything else (an inherited
+//! property, an absent one, adding one that no setter up the chain takes) also depends on
+//! every object of the prototype chain. Each chain has a counter: a cache keeps the count
+//! it saw, and a change to the structure of any object in the chain moves the counter on
+//! ([`Chains::changed`]). So a hit is one comparison, however long the chain.
+
+use crate::FastMap;
+use crate::shape::NO_PROTO;
+
+/// An inline cache for one named property access. A get hits when the object has structure
+/// `shape`: the value is in `slot` of `holder`. A set hits on the same test, writes `slot`
+/// and moves the object to structure `next` (the same one when the property existed).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Ic {
+    /// A structure, with [`GETTER`] for an accessor; or a kind of primitive or array
+    /// ([`STRINGS`] and the rest).
+    pub shape: u32,
+    pub slot: u32,
+    pub next: u32,
+    /// The prototype that has the property; `NO_PROTO` for the object itself, [`ABSENT`]
+    /// when none has.
+    pub holder: u32,
+    /// What it assumes of the object's prototypes, unless it finds an own property.
+    pub chain: Chain,
+}
+
+/// In `Ic::shape`: `slot` holds an accessor. No object's structure has it, so the paths that
+/// read a value miss.
+pub(crate) const GETTER: u32 = 1 << 31;
+
+/// The `shape` of a cache for strings, for arrays with no properties of their own (so with
+/// the usual prototype) and for numbers: no structure's id.
+pub(crate) const STRINGS: u32 = u32::MAX - 1;
+pub(crate) const ARRAYS: u32 = u32::MAX - 2;
+pub(crate) const NUMBERS: u32 = u32::MAX - 3;
+
+/// The `holder` of a property no object of the chain has.
+pub(crate) const ABSENT: u32 = u32::MAX - 1;
+
+impl Ic {
+    /// Matches no object.
+    pub(crate) const EMPTY: Ic = Ic {
+        shape: u32::MAX,
+        slot: 0,
+        next: 0,
+        holder: NO_PROTO,
+        chain: Chain::NEVER,
+    };
+
+    /// An own property in `slot` of objects with structure `shape`.
+    pub(crate) fn existing(shape: u32, slot: u32) -> Ic {
+        Ic { shape, slot, next: shape, holder: NO_PROTO, chain: Chain::ALWAYS }
+    }
+
+    /// Whether it finds an own data property of the object.
+    pub(crate) fn own(&self) -> bool {
+        self.holder == NO_PROTO && self.shape & GETTER == 0
+    }
+}
+
+/// A prototype chain and the count of its changes a cache saw.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Chain {
+    id: u32,
+    count: u32,
+}
+
+impl Chain {
+    /// No prototype: nothing can change.
+    pub(crate) const ALWAYS: Chain = Chain { id: 0, count: 1 };
+    /// Never holds: a chain with a proxy in it.
+    pub(crate) const NEVER: Chain = Chain { id: 0, count: 0 };
+}
+
+struct Count {
+    count: u32,
+    /// Whether the chain's objects are watched: not since the last change.
+    live: bool,
+}
+
+pub(crate) struct Chains {
+    counts: Vec<Count>,
+    /// The chains each watched object is in.
+    users: FastMap<u32, FastMap<u32, ()>>,
+}
+
+impl Default for Chains {
+    fn default() -> Self {
+        Chains { counts: vec![Count { count: 1, live: true }], users: FastMap::default() }
+    }
+}
+
+impl Chains {
+    pub(crate) fn clear(&mut self) {
+        self.counts.truncate(1);
+        self.users.clear();
+    }
+
+    /// Whether nothing in `chain` changed since it was made.
+    #[inline(always)]
+    pub(crate) fn holds(&self, chain: Chain) -> bool {
+        self.counts.get(chain.id as usize).is_some_and(|c| c.count == chain.count)
+    }
+
+    /// Chain `id` as it is now, if its objects are watched.
+    #[inline]
+    pub(crate) fn live(&self, id: u32) -> Option<Chain> {
+        let chain = self.counts.get(id as usize)?;
+        chain.live.then_some(Chain { id, count: chain.count })
+    }
+
+    /// A chain not watched yet.
+    pub(crate) fn add(&mut self) -> u32 {
+        self.counts.push(Count { count: 1, live: false });
+        self.counts.len() as u32 - 1
+    }
+
+    /// Watches `objects`, all those of chain `id`.
+    pub(crate) fn watch(&mut self, id: u32, objects: &[u32]) -> Chain {
+        for &object in objects {
+            self.users.entry(object).or_default().insert(id, ());
+        }
+        let chain = &mut self.counts[id as usize];
+        chain.live = true;
+        Chain { id, count: chain.count }
+    }
+
+    /// The structure of watched object `index` changes: no cache of its chains holds.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn changed(&mut self, index: u32) {
+        for (id, ()) in self.users.remove(&index).unwrap_or_default() {
+            let chain = &mut self.counts[id as usize];
+            chain.count += 1;
+            chain.live = false;
+        }
+    }
+}
+
+/// What lookups found last, by structure and name, for all sites: an access that meets more
+/// structures than its own cache holds finds most of them here.
+#[derive(Default)]
+pub(crate) struct Shared {
+    entries: Vec<(u32, u32, Ic)>,
+}
+
+impl Shared {
+    const BITS: u32 = 11;
+
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    #[inline(always)]
+    fn place(shape: u32, atom: u32) -> usize {
+        let mixed = shape.wrapping_mul(0x9E37_79B1) ^ atom.wrapping_mul(0x85EB_CA77);
+        (mixed >> (32 - Self::BITS)) as usize
+    }
+
+    /// The caller checks the chain.
+    #[inline(always)]
+    pub(crate) fn get(&self, shape: u32, atom: u32) -> Option<Ic> {
+        let &(of, name, ic) = self.entries.get(Self::place(shape, atom))?;
+        (of == shape && name == atom).then_some(ic)
+    }
+
+    pub(crate) fn put(&mut self, shape: u32, atom: u32, ic: Ic) {
+        if self.entries.is_empty() {
+            self.entries.resize(1 << Self::BITS, (u32::MAX, u32::MAX, Ic::EMPTY));
+        }
+        self.entries[Self::place(shape, atom)] = (shape, atom, ic);
+    }
+}

@@ -106,8 +106,8 @@ function proxySet(this: object, key: PropertyKey, value: unknown): void {
 }
 __vela_native("setIntrinsic", 37, proxySet);
 
-function proxyGet(this: object, key: PropertyKey): unknown {
-  return reflectGet(this, key, this);
+function proxyGet(this: object, key: PropertyKey, receiver: unknown): unknown {
+  return reflectGet(this, key, receiver);
 }
 __vela_native("setIntrinsic", 38, proxyGet);
 

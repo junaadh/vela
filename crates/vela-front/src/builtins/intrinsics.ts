@@ -86,5 +86,7 @@ const directFunctions: unknown[] = [
   // The two functions `bind` makes closures of: one to construct, one not.
   __vela_call(Function.prototype.bind, function () {}),
   __vela_call(Function.prototype.bind, () => undefined),
+  Object.getOwnPropertyDescriptor(Map.prototype, "size")?.get,
+  Object.getOwnPropertyDescriptor(Set.prototype, "size")?.get,
 ];
 for (let i = 0; i < directFunctions.length; i++) __vela_native("setDirect", i, directFunctions[i]);

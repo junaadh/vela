@@ -237,6 +237,9 @@ pub(crate) struct ObjectRec {
     /// The function `new` called to make this object, or [`NO_MADE_FUNC`]. Its name is
     /// what `GetConstructorName` reports after `setPrototype` replaces the chain.
     pub made_func: u32,
+    /// Not 0 when caches assume its structure stays as it is: it is in a chain of
+    /// `Heap::chains`.
+    pub watched: u32,
 }
 
 /// `new` did not make this object, so it has no recorded constructor.
@@ -537,46 +540,8 @@ fn index_name(name: &[u16]) -> Option<u32> {
     u32::try_from(n).ok().filter(|&i| i != u32::MAX)
 }
 
-/// An inline cache for one named property access. A get hits when the object has
-/// structure `shape`: the value is in `slot`. A set hits on the same test, writes `slot`
-/// and moves the object to structure `next` (the same one when the property existed).
-///
-/// A get may also hit on the prototype: `holder` is then the prototype object, which must
-/// still have structure `next` (the receiver's structure fixes which prototype it has,
-/// and that the receiver lacks the property).
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Ic {
-    pub shape: u32,
-    pub slot: u32,
-    pub next: u32,
-    pub holder: u32,
-    /// For a property two prototypes up: the prototype in between, which must still
-    /// have structure `via_shape` (nothing added that would hide it). `NO_PROTO` else.
-    pub via: u32,
-    pub via_shape: u32,
-}
-
-/// The `shape` of a cache for a method of strings, or of arrays with no properties of their
-/// own (so with the usual prototype): no structure's id. `holder` is their prototype.
-const STRINGS: u32 = u32::MAX - 1;
-const ARRAYS: u32 = u32::MAX - 2;
-
-impl Ic {
-    /// Whether it finds an own property of the object (not one on a prototype).
-    pub(crate) fn own(&self) -> bool {
-        self.holder == NO_PROTO
-    }
-
-    /// Matches no object.
-    pub(crate) const EMPTY: Ic = Ic {
-        shape: u32::MAX,
-        slot: 0,
-        next: 0,
-        holder: NO_PROTO,
-        via: NO_PROTO,
-        via_shape: 0,
-    };
-}
+pub(crate) use crate::cache::Ic;
+use crate::cache::{self, Chain, Chains, Shared};
 
 /// Property names made at run time (computed keys), numbered after the program's.
 #[derive(Default)]
@@ -676,9 +641,10 @@ pub(crate) struct Heap {
     /// The host's handle stack (`api::Cx::push_handle`): values native code holds across
     /// calls into JavaScript. Roots.
     pub(crate) handles: Vec<Val>,
-    /// An attribute changed in a way the inline caches may not see (an accessor
-    /// defined, a property made read-only): the VM empties them.
-    pub(crate) caches_stale: bool,
+    /// Which caches of inherited properties still hold.
+    chains: Chains,
+    /// The lookups all sites share.
+    shared: Shared,
     /// Symbols: each one's description (a string or `undefined`) and the atom it is as a
     /// property key. Never collected.
     symbols: Vec<(Val, u32)>,
@@ -786,6 +752,8 @@ impl Heap {
         self.arrays.clear();
         self.slots.clear();
         self.shapes.reset();
+        self.chains.clear();
+        self.shared.clear();
         self.atoms.clear();
         for _ in 0..globals {
             self.cells.alloc(Val::UNINIT);
@@ -1483,6 +1451,7 @@ impl Heap {
             host: NO_HOST,
             proxy: NO_PROXY,
             made_func: NO_MADE_FUNC,
+            watched: 0,
         });
         self.allocated += size_of::<ObjectRec>() + capacity as usize * size_of::<Val>();
         Ok(Val::object(index))
@@ -1512,6 +1481,7 @@ impl Heap {
             host: NO_HOST,
             proxy: proxy_id,
             made_func: NO_MADE_FUNC,
+            watched: 0,
         });
         self.allocated += size_of::<ObjectRec>() + size_of::<ProxyRec>();
         // Use a fresh forwarding closure for calls, with the proxy itself
@@ -1761,6 +1731,7 @@ impl Heap {
             host: NO_HOST,
             proxy: NO_PROXY,
             made_func: NO_MADE_FUNC,
+            watched: 0,
         })?;
         self.allocated += size_of::<ObjectRec>() + capacity as usize * size_of::<Val>();
         Some(Val::object(index))
@@ -1849,64 +1820,43 @@ impl Heap {
         Err(RunError::Fault(Fault::AccessorCall))
     }
 
-    fn proxy_get(&mut self, pool: Pool<'_>, receiver: Val, atom: u32) -> Result<(Val, Option<Ic>), RunError> {
+    fn proxy_get(&mut self, pool: Pool<'_>, proxy: Val, atom: u32, receiver: Val) -> Result<Val, RunError> {
         let prop = self.atom_to_val(pool, atom)?;
-        self.pending = Some(Pending::call(self.intrinsics[PROXY_GET], receiver, &[prop]));
+        self.pending = Some(Pending::call(self.intrinsics[PROXY_GET], proxy, &[prop, receiver]));
         Err(RunError::Fault(Fault::AccessorCall))
     }
 
     /// Callable proxies do not allocate the final receiver here. Only
     /// forwarding to the target needs to read newTarget.prototype.
-    pub(crate) fn get_site(&mut self, pool: Pool<'_>, target: Val, site: crate::load::Site) -> Result<(Val, Option<Ic>), RunError> {
+    pub(crate) fn get_site(&mut self, pool: Pool<'_>, target: Val, site: crate::load::Site) -> Result<Val, RunError> {
         if site.new_prototype && self.proxy_id(target).is_some() {
-            return Ok((self.intrinsics[OBJECT_PROTO], None));
+            return Ok(self.intrinsics[OBJECT_PROTO]);
         }
         self.get(pool, target, site.atom)
     }
 
-    /// `target[atom]`, and the cache entry that would find it again when it is an own
-    /// property of an object. Never inlined: the interpreters' loops call it on their slow
-    /// paths, and inlined it would crowd them.
+    /// `target[atom]`. Never inlined: the interpreters' loops call it on their slow paths,
+    /// and inlined it would crowd them.
     #[inline(never)]
-    pub(crate) fn get(
-        &mut self,
-        pool: Pool<'_>,
-        target: Val,
-        atom: u32,
-    ) -> Result<(Val, Option<Ic>), RunError> {
+    pub(crate) fn get(&mut self, pool: Pool<'_>, target: Val, atom: u32) -> Result<Val, RunError> {
         match target.unpack() {
             V::Object(index) => {
                 let rec = self.object(index)?;
                 if rec.proxy != NO_PROXY {
-                    return self.proxy_get(pool, target, atom);
+                    return self.proxy_get(pool, target, atom, target);
                 }
                 if rec.host & buffers::TAG_MASK == buffers::VIEW_TAG
                     && rec.host != NO_HOST
                     && let Some(n) = self.typed_index(pool, target, atom)
                 {
-                    return Ok((self.typed_read(target, n), None));
+                    return Ok(self.typed_read(target, n));
                 }
-                let Some((slot, flags)) = self.shapes.property(rec.shape, atom) else {
-                    return self.inherited(rec.shape, atom, target);
-                };
-                let value = self.slots.data[(rec.start + slot) as usize];
-                if flags & shape::ACCESSOR != 0 {
-                    return Ok((self.getter(value, target)?, None));
-                }
-                let ic = Ic {
-                    shape: rec.shape,
-                    slot,
-                    next: rec.shape,
-                    holder: NO_PROTO,
-                    via: NO_PROTO,
-                    via_shape: 0,
-                };
-                Ok((value, Some(ic)))
+                self.look_up(pool, index, atom, target)
             }
             V::Array(index) => {
                 let rec = self.array(index)?;
                 if atom == LENGTH {
-                    return Ok((Val::num(f64::from(rec.len)), None));
+                    return Ok(Val::num(f64::from(rec.len)));
                 }
                 let Some(i) = index_name(self.atoms.name(pool, atom)) else {
                     if rec.props != NO_OBJECT {
@@ -1914,9 +1864,9 @@ impl Heap {
                         if let Some((slot, flags)) = self.shapes.property(props.shape, atom) {
                             let value = self.slots.data[(props.start + slot) as usize];
                             if flags & shape::ACCESSOR != 0 {
-                                return Ok((self.getter(value, target)?, None));
+                                return self.getter(value, target);
                             }
-                            return Ok((value, None));
+                            return Ok(value);
                         }
                     }
                     return self.array_inherited(pool, index, atom, target);
@@ -1925,7 +1875,7 @@ impl Heap {
                 if rec.flags & INDEX_ACCESSOR != 0
                     && let Some(pair) = self.index_accessor(index, atom)
                 {
-                    return Ok((self.getter(pair, target)?, None));
+                    return self.getter(pair, target);
                 }
                 let value = if i < rec.len {
                     self.slots.data[(rec.start + i) as usize]
@@ -1935,14 +1885,14 @@ impl Heap {
                 if value == Val::HOLE {
                     return self.array_inherited(pool, index, atom, target);
                 }
-                Ok((value, None))
+                Ok(value)
             }
             V::Str(s) if atom == LENGTH => {
                 let len = units(pool, self, s).len();
-                Ok((Val::num(len as f64), None))
+                Ok(Val::num(len as f64))
             }
             V::Str(s) => match index_name(self.atoms.name(pool, atom)) {
-                Some(i) => Ok((self.char_at(pool, s, i)?, None)),
+                Some(i) => self.char_at(pool, s, i),
                 None => self.inherited_from(pool, STRING_PROTO, atom, target),
             },
             V::Num(_) => self.inherited_from(pool, NUMBER_PROTO, atom, target),
@@ -1952,25 +1902,25 @@ impl Heap {
             V::Undefined | V::Null | V::Uninit | V::Cell(_) => Err(RunError::Fault(Fault::ReadNullish)),
             V::Fn(_) | V::Closure(_) => {
                 if self.proxy_id(target).is_some() {
-                    return self.proxy_get(pool, target, atom);
+                    return self.proxy_get(pool, target, atom, target);
                 }
                 let object = self.as_object(pool, target)?;
-                Ok((self.get_on(pool, object, atom, target)?, None))
+                self.get_on(pool, object, atom, target)
             }
         }
     }
 
-    /// A primitive's or an array's property `atom` from the prototype the prelude
-    /// registered at `intrinsic`. Not cached: the caches key on object structures.
     /// What array `index` inherits under `atom`: from `Array.prototype`, or from its own
     /// prototype when it has one (`CUSTOM_PROTO`).
-    fn array_inherited(&mut self, pool: Pool<'_>, index: u32, atom: u32, receiver: Val) -> Result<(Val, Option<Ic>), RunError> {
+    fn array_inherited(&mut self, pool: Pool<'_>, index: u32, atom: u32, receiver: Val) -> Result<Val, RunError> {
         let rec = self.array(index)?;
         if rec.flags & CUSTOM_PROTO == 0 {
             return self.inherited_from(pool, ARRAY_PROTO, atom, receiver);
         }
-        let props = self.object(rec.props)?;
-        Ok((self.inherited(props.shape, atom, receiver)?.0, None))
+        match self.shapes.proto(self.object(rec.props)?.shape) {
+            NO_PROTO => Ok(Val::UNDEFINED),
+            proto => self.look_up(pool, proto, atom, receiver),
+        }
     }
 
     /// `new.target` in a function called with `this`: the constructor, when `new` made
@@ -2039,46 +1989,141 @@ impl Heap {
         })
     }
 
-    fn inherited_from(
-        &mut self,
-        _pool: Pool<'_>,
-        intrinsic: usize,
-        atom: u32,
-        receiver: Val,
-    ) -> Result<(Val, Option<Ic>), RunError> {
-        let proto = self.intrinsics[intrinsic];
-        let V::Object(index) = proto.unpack() else {
-            return Ok((Val::UNDEFINED, None));
-        };
-        let rec = self.object(index)?;
-        match self.shapes.property(rec.shape, atom) {
-            Some((slot, flags)) => {
-                let value = self.slots.data[(rec.start + slot) as usize];
-                if flags & shape::ACCESSOR != 0 {
-                    return Ok((self.getter(value, receiver)?, None));
-                }
-                Ok((value, None))
-            }
-            None => Ok((self.inherited(rec.shape, atom, receiver)?.0, None)),
+    /// A primitive's or an array's property `atom`, from the prototype the prelude registered
+    /// at `intrinsic`.
+    fn inherited_from(&mut self, pool: Pool<'_>, intrinsic: usize, atom: u32, receiver: Val) -> Result<Val, RunError> {
+        match self.intrinsics[intrinsic].unpack() {
+            V::Object(index) => self.look_up(pool, index, atom, receiver),
+            _ => Ok(Val::UNDEFINED),
         }
     }
 
     /// Property `atom` of object `holder` (own or inherited), with a getter run on
     /// `receiver`: `super.x`.
     pub(crate) fn get_on(&mut self, pool: Pool<'_>, holder: Val, atom: u32, receiver: Val) -> Result<Val, RunError> {
-        let V::Object(index) = holder.unpack() else {
-            return Ok(self.get(pool, holder, atom)?.0);
-        };
+        match holder.unpack() {
+            V::Object(index) => self.look_up(pool, index, atom, receiver),
+            _ => self.get(pool, holder, atom),
+        }
+    }
+
+    /// Property `atom` of object `index`, own or inherited, with a getter run on `receiver`.
+    fn look_up(&mut self, pool: Pool<'_>, index: u32, atom: u32, receiver: Val) -> Result<Val, RunError> {
         let rec = self.object(index)?;
-        match self.shapes.property(rec.shape, atom) {
-            Some((slot, flags)) => {
-                let value = self.slots.data[(rec.start + slot) as usize];
-                if flags & shape::ACCESSOR != 0 {
-                    return self.getter(value, receiver);
-                }
-                Ok(value)
+        let ic = self.find(rec.shape, atom)?;
+        if ic.chain == Chain::NEVER
+            && let Some(proxy) = self.proxy_above(rec.shape, ic.holder)?
+        {
+            return self.proxy_get(pool, proxy, atom, receiver);
+        }
+        let value = self.found(&rec, ic).ok_or(Fault::ObjectRange)?;
+        if ic.shape & cache::GETTER != 0 {
+            return self.getter(value, receiver);
+        }
+        Ok(value)
+    }
+
+    /// The first proxy among the prototypes of `shape` before `holder`: it answers for all
+    /// that come after it.
+    #[cold]
+    fn proxy_above(&self, shape: u32, holder: u32) -> Result<Option<Val>, RunError> {
+        let mut at = self.shapes.proto(shape);
+        while at != NO_PROTO && at != holder {
+            let rec = self.object(at)?;
+            if rec.proxy != NO_PROXY {
+                return Ok(Some(self.prototype_value(at)));
             }
-            None => Ok(self.inherited(rec.shape, atom, receiver)?.0),
+            at = self.shapes.proto(rec.shape);
+        }
+        Ok(None)
+    }
+
+    /// Where objects with structure `shape` have property `atom`.
+    fn find(&mut self, shape: u32, atom: u32) -> Result<Ic, RunError> {
+        if let Some(ic) = self.shared.get(shape, atom)
+            && (ic.holder == NO_PROTO || self.chains.holds(ic.chain))
+        {
+            return Ok(ic);
+        }
+        let ic = match self.shapes.property(shape, atom) {
+            Some((slot, flags)) => {
+                let mut ic = Ic::existing(shape, slot);
+                if flags & shape::ACCESSOR != 0 {
+                    ic.shape |= cache::GETTER;
+                }
+                ic
+            }
+            None => {
+                let chain = self.chain(shape)?;
+                self.find_up(shape, self.shapes.proto(shape), atom, chain)?
+            }
+        };
+        self.shared.put(shape, atom, ic);
+        Ok(ic)
+    }
+
+    /// Where the prototypes from `holder` up, which make up `chain`, have property `atom`,
+    /// for receivers of structure or kind `shape`.
+    fn find_up(&mut self, shape: u32, mut holder: u32, atom: u32, chain: Chain) -> Result<Ic, RunError> {
+        while holder != NO_PROTO {
+            let proto = self.object(holder)?.shape;
+            if let Some((slot, flags)) = self.shapes.property(proto, atom) {
+                let getter = if flags & shape::ACCESSOR != 0 { cache::GETTER } else { 0 };
+                return Ok(Ic { shape: shape | getter, slot, next: shape, holder, chain });
+            }
+            holder = self.shapes.proto(proto);
+        }
+        Ok(Ic { shape, slot: 0, next: shape, holder: cache::ABSENT, chain })
+    }
+
+    /// The prototypes of objects with structure `shape`, watched for changes.
+    fn chain(&mut self, shape: u32) -> Result<Chain, RunError> {
+        let proto = self.shapes.proto(shape);
+        if proto == NO_PROTO {
+            return Ok(Chain::ALWAYS);
+        }
+        let id = match self.shapes.chain(shape) {
+            Some(id) => id,
+            None => {
+                let id = self.chains.add();
+                self.shapes.set_chain(shape, id);
+                id
+            }
+        };
+        match self.chains.live(id) {
+            Some(chain) => Ok(chain),
+            None => self.watch(id, proto),
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn watch(&mut self, id: u32, proto: u32) -> Result<Chain, RunError> {
+        let mut objects = Vec::new();
+        let mut at = proto;
+        while at != NO_PROTO {
+            let rec = self.object(at)?;
+            if rec.proxy != NO_PROXY {
+                return Ok(Chain::NEVER);
+            }
+            objects.push(at);
+            at = self.shapes.proto(rec.shape);
+        }
+        for &object in &objects {
+            self.objects.items[object as usize].watched = 1;
+        }
+        Ok(self.chains.watch(id, &objects))
+    }
+
+    /// Object `index` gets structure `shape`: how every change to an object in use is made,
+    /// since caches may assume it has the old one.
+    #[inline(always)]
+    fn restructure(&mut self, index: u32, shape: u32) {
+        let rec = &mut self.objects.items[index as usize];
+        rec.shape = shape;
+        if rec.watched != 0 {
+            rec.watched = 0;
+            self.chains.changed(index);
         }
     }
 
@@ -2289,17 +2334,7 @@ impl Heap {
             return Err(RunError::Fault(Fault::NotExtensible));
         }
         let extensible = self.shapes.extensible(rec.shape);
-        self.changed_beneath_caches(index);
         self.reshape_onto(index, proto, extensible, |_, flags| Some(flags))
-    }
-
-    /// Object `index` changes in a way a cache may not see. One that found a property of the
-    /// object itself compares its structure, which changes too; only one for objects that
-    /// inherit from it can go wrong.
-    fn changed_beneath_caches(&mut self, index: u32) {
-        if self.shapes.is_proto(index) || self.intrinsics.contains(&Val::object(index)) {
-            self.caches_stale = true;
-        }
     }
 
     /// `Object.setPrototypeOf(array, proto)`: kept as its property object's prototype.
@@ -2316,7 +2351,6 @@ impl Heap {
         let extensible = self.shapes.extensible(self.object(props)?.shape);
         self.reshape_onto(props, proto, extensible, |_, flags| Some(flags))?;
         self.arrays.items[array as usize].flags |= CUSTOM_PROTO;
-        self.caches_stale = true;
         Ok(())
     }
 
@@ -2465,14 +2499,7 @@ impl Heap {
                 return Ok(Ic::EMPTY);
             }
             self.slots.data[(rec.start + slot) as usize] = value;
-            return Ok(Ic {
-                shape: rec.shape,
-                slot,
-                next: rec.shape,
-                holder: NO_PROTO,
-                via: NO_PROTO,
-                via_shape: 0,
-            });
+            return Ok(Ic::existing(rec.shape, slot));
         }
         // A setter or a read-only property up the prototype chain decides first.
         let mut holder = self.shapes.proto(rec.shape);
@@ -2490,7 +2517,9 @@ impl Heap {
             }
             holder = self.shapes.proto(proto.shape);
         }
-        self.add_own(pool, index, atom, value, shape::DATA)
+        // No setter up the chain takes it, until the chain changes.
+        let chain = self.chain(rec.shape)?;
+        Ok(Ic { chain, ..self.add_own(pool, index, atom, value, shape::DATA)? })
     }
 
     // Array.prototype must remain a shape parent, so its indices use ordinary
@@ -2566,18 +2595,12 @@ impl Heap {
             self.allocated += (capacity - rec.capacity) as usize * size_of::<Val>();
             rec.start = start;
             rec.capacity = capacity;
+            self.objects.items[index as usize] = rec;
         }
         self.slots.data[(rec.start + slot) as usize] = value;
-        rec.shape = next;
-        self.objects.items[index as usize] = rec;
-        Ok(Ic {
-            shape: from,
-            slot,
-            next,
-            holder: NO_PROTO,
-            via: NO_PROTO,
-            via_shape: 0,
-        })
+        self.restructure(index, next);
+        // Only `set` knows what it assumes of the prototypes.
+        Ok(Ic { shape: from, slot, next, holder: NO_PROTO, chain: Chain::NEVER })
     }
 
     /// `atom in target`.
@@ -2877,7 +2900,7 @@ impl Heap {
             }
         }
         let atom = self.key(pool, key)?;
-        Ok(self.get(pool, target, atom)?.0)
+        Ok(self.get(pool, target, atom)?)
     }
 
     /// `target[key] = value`.
@@ -2934,7 +2957,8 @@ impl Heap {
                         let end = start + self.shapes.len(rec.shape) as usize;
                         self.slots.data.copy_within(start + 1..end, start);
                         self.slots.data[end - 1] = Val::UNDEFINED;
-                        self.objects.items[index as usize].shape = self.shapes.without_first(rec.shape);
+                        let shape = self.shapes.without_first(rec.shape);
+                        self.restructure(index, shape);
                         Ok(())
                     }
                     Some(_) => {
@@ -3246,39 +3270,6 @@ impl Heap {
         }
     }
 
-    /// A property `shape` lacks, from its prototype chain, with a cache entry when the
-    /// first prototype has it.
-    fn inherited(&mut self, shape: u32, atom: u32, receiver: Val) -> Result<(Val, Option<Ic>), RunError> {
-        let mut holder = self.shapes.proto(shape);
-        let mut depth = 0;
-        // The first prototype and its structure, for a hit on the second.
-        let mut via = (NO_PROTO, 0);
-        while holder != NO_PROTO {
-            let rec = self.object(holder)?;
-            if let Some((slot, flags)) = self.shapes.property(rec.shape, atom) {
-                let value = self.slots.data[(rec.start + slot) as usize];
-                if flags & shape::ACCESSOR != 0 {
-                    return Ok((self.getter(value, receiver)?, None));
-                }
-                // Two prototypes up at most (an instance's class's parent, a generator's
-                // methods): deeper hits would need more structures checked.
-                let ic = (depth <= 1).then_some(Ic {
-                    shape,
-                    slot,
-                    next: rec.shape,
-                    holder,
-                    via: via.0,
-                    via_shape: via.1,
-                });
-                return Ok((value, ic));
-            }
-            via = (holder, rec.shape);
-            holder = self.shapes.proto(rec.shape);
-            depth += 1;
-        }
-        Ok((Val::UNDEFINED, None))
-    }
-
     /// An object whose prototype is `proto`: an object, or `null` for none.
     /// What `new F()` makes its object from: `F.prototype` when that is an object, else
     /// `Object.prototype` (a bound function has none; `F.prototype = null` or `5` too).
@@ -3555,7 +3546,7 @@ impl Heap {
         extensible: bool,
         mut change: impl FnMut(u32, u8) -> Option<u8>,
     ) -> Result<(), RunError> {
-        let mut rec = self.object(index)?;
+        let rec = self.object(index)?;
         let properties = self.shapes.properties(rec.shape);
         let mut shape = self.shapes.root_with(proto, extensible);
         let mut kept = 0;
@@ -3572,8 +3563,7 @@ impl Heap {
         for slot in kept..properties.len() as u32 {
             self.slots.data[(rec.start + slot) as usize] = Val::UNDEFINED;
         }
-        rec.shape = shape;
-        self.objects.items[index as usize] = rec;
+        self.restructure(index, shape);
         Ok(())
     }
 
@@ -3747,16 +3737,9 @@ impl Heap {
             V::Object(index) => {
                 let rec = self.object(index)?;
                 let Some((slot, old)) = self.shapes.property(rec.shape, atom) else {
-                    // A new property changes the object's structure, which every cache
-                    // checks; only a read-only one changes what a set further down the
-                    // prototype chain does, which a cache that adds the property assumed.
-                    if flags & shape::WRITABLE == 0 {
-                        self.changed_beneath_caches(index);
-                    }
                     self.add_own(pool, index, atom, value, flags)?;
                     return Ok(());
                 };
-                self.changed_beneath_caches(index);
                 if old & (shape::CONFIGURABLE | shape::ACCESSOR) == shape::ACCESSOR {
                     return Err(redefine());
                 }
@@ -3823,7 +3806,6 @@ impl Heap {
         let target = self.descriptor_target(pool, target)?;
         if let V::Array(array) = target.unpack() && atom != LENGTH {
             if index_name(self.atoms.name(pool, atom)).is_some() {
-                self.caches_stale = true;
                 return self.define_index_accessor(pool, array, atom, getter, setter, which, flags);
             }
             let props = self.array_props(pool, array)?;
@@ -3832,7 +3814,6 @@ impl Heap {
         let V::Object(index) = target.unpack() else {
             return Err(RunError::Fault(Fault::DefineOnPrimitive));
         };
-        self.changed_beneath_caches(index);
         let flags = (flags & (shape::ENUMERABLE | shape::CONFIGURABLE | shape::EXPORT)) | shape::ACCESSOR;
         let rec = self.object(index)?;
         let existing = self.shapes.property(rec.shape, atom);
@@ -3937,7 +3918,7 @@ impl Heap {
             });
         }
         let holder = self.as_object(pool, parent)?;
-        let proto = self.get(pool, holder, PROTOTYPE)?.0;
+        let proto = self.get(pool, holder, PROTOTYPE)?;
         match proto.unpack() {
             V::Null => Ok(proto),
             V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_) => self.prototype_object(pool, proto),
@@ -4080,7 +4061,6 @@ impl Heap {
         if !extensible {
             self.reshape(holder, false, |_, flags| Some(flags))?;
         }
-        self.changed_beneath_caches(holder);
         Ok(())
     }
 
@@ -4104,7 +4084,6 @@ impl Heap {
         let target = self.as_object(pool, target)?;
         match target.unpack() {
             V::Object(index) => {
-                self.changed_beneath_caches(index);
                 // Freezing leaves accessors as they are, but not configurable; private
                 // members as they are.
                 let private = std::mem::take(&mut self.private_atoms);
@@ -4292,7 +4271,7 @@ impl Heap {
     ) -> Result<Val, RunError> {
         let class = self.intrinsics[kind as usize];
         let object = if self.constructor(class).is_some() {
-            let prototype = self.get(pool, class, PROTOTYPE)?.0;
+            let prototype = self.get(pool, class, PROTOTYPE)?;
             let object = self.new_object_proto(prototype)?;
             self.install_stack(pool, object, &[])?;
             object
@@ -4398,7 +4377,7 @@ impl Heap {
         let name: Vec<u16> = name.encode_utf16().collect();
         let name = self.alloc_str(&name)?;
         let atom = self.key(pool, name)?;
-        let value = self.get(pool, object, atom)?.0;
+        let value = self.get(pool, object, atom)?;
         Ok(match value.unpack() {
             V::Str(s) => Some(units(pool, self, s).lossy()),
             _ => None,
@@ -4556,7 +4535,7 @@ impl Heap {
         let symbol = self.intrinsics[HAS_INSTANCE_SYMBOL];
         if symbol != Val::UNDEFINED && matches!(class.unpack(), V::Object(_) | V::Fn(_) | V::Closure(_)) {
             let atom = self.key(pool, symbol)?;
-            let method = self.get(pool, class, atom)?.0;
+            let method = self.get(pool, class, atom)?;
             if !matches!(method.unpack(), V::Undefined | V::Null) && method != self.intrinsics[FUNCTION_HAS_INSTANCE] {
                 self.pending = Some(Pending::setter(
                     self.intrinsics[INSTANCE_OF_CALL],
@@ -4602,7 +4581,7 @@ impl Heap {
         if !callable {
             return Ok(false);
         }
-        let V::Object(target) = self.get(pool, class, PROTOTYPE)?.0.unpack() else {
+        let V::Object(target) = self.get(pool, class, PROTOTYPE)?.unpack() else {
             return Err(RunError::Fault(Fault::InstanceofNoPrototype));
         };
         // Where the left side's prototype chain starts: arrays at `Array.prototype`,
@@ -4755,75 +4734,143 @@ impl Heap {
         self.concat_slow(pool, a, b)
     }
 
+    /// What cache `ic` finds for object `rec`, whose structure it matches: a value or an
+    /// accessor.
+    #[inline(always)]
+    fn found(&self, rec: &ObjectRec, ic: Ic) -> Option<Val> {
+        let start = match ic.holder {
+            NO_PROTO => rec.start,
+            cache::ABSENT => return Some(Val::UNDEFINED),
+            holder => self.objects.get(holder)?.start,
+        };
+        self.slots.data.get((start + ic.slot) as usize).copied()
+    }
+
     /// A get through cache `ic`: `None` on a miss. No calls, for the threaded handlers.
     #[inline(always)]
     pub(crate) fn get_cached(&self, target: Val, ic: Ic) -> Option<Val> {
         let V::Object(index) = target.unpack() else {
             return None;
         };
-        let rec = self.objects.get(index)?;
-        if rec.shape != ic.shape || rec.proxy != NO_PROXY {
-            return None;
-        }
-        // The object's structure fixes its prototype; the one between must be unchanged.
-        if ic.via != NO_PROTO && self.objects.get(ic.via)?.shape != ic.via_shape {
-            return None;
-        }
-        let rec = if ic.holder == NO_PROTO {
-            rec
-        } else {
-            let holder = self.objects.get(ic.holder)?;
-            if holder.shape != ic.next {
-                return None;
-            }
-            holder
-        };
-        self.slots.data.get((rec.start + ic.slot) as usize).copied()
+        self.object_cached(index, ic, ic.shape)
     }
 
-    /// [`get_cached`](Self::get_cached) for a call's method, whose receiver may also be a
-    /// string, an array or a function. No calls.
+    /// A get through the cache all sites share, for an object: what it finds and the cache
+    /// for next time. No calls, as `get_cached`.
+    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
     #[inline(always)]
-    pub(crate) fn method_cached(&self, target: Val, ic: Ic) -> Option<Val> {
-        let receiver = match target.unpack() {
-            V::Object(_) => return self.get_cached(target, ic),
-            V::Str(_) => STRINGS,
-            V::Array(index) if self.arrays.get(index)?.props == NO_OBJECT => ARRAYS,
-            V::Fn(func) => {
-                let object = *self.fn_objects.get(func as usize)?;
-                return if object == NO_OBJECT { None } else { self.get_cached(Val::object(object), ic) };
-            }
-            V::Closure(index) => {
-                let object = self.closure(index)?.props;
-                return if object == NO_OBJECT { None } else { self.get_cached(Val::object(object), ic) };
-            }
-            _ => return None,
-        };
-        let holder = self.objects.get(ic.holder)?;
-        if ic.shape != receiver || holder.shape != ic.next {
+    pub(crate) fn get_shared(&self, target: Val, atom: u32) -> Option<(Val, Ic)> {
+        let V::Object(index) = target.unpack() else {
             return None;
-        }
-        self.slots.data.get((holder.start + ic.slot) as usize).copied()
+        };
+        let ic = self.shared.get(self.objects.get(index)?.shape, atom)?;
+        Some((self.object_cached(index, ic, ic.shape)?, ic))
     }
 
-    /// The cache through which `method_cached` finds `target.atom`, a data property, for
-    /// the receivers `get` gives none.
-    pub(crate) fn method_ic(&mut self, pool: Pool<'_>, target: Val, atom: u32) -> Option<Ic> {
-        let (receiver, proto) = match target.unpack() {
-            V::Str(_) => (STRINGS, STRING_PROTO),
-            V::Array(index) if self.array(index).ok()?.props == NO_OBJECT => (ARRAYS, ARRAY_PROTO),
-            V::Fn(_) | V::Closure(_) => {
-                let object = self.as_object(pool, target).ok()?;
-                return self.get(pool, object, atom).ok()?.1;
-            }
+    /// What `ic` finds for object `index` when it has structure `shape`.
+    #[inline(always)]
+    fn object_cached(&self, index: u32, ic: Ic, shape: u32) -> Option<Val> {
+        let rec = self.objects.get(index)?;
+        if rec.shape != shape || rec.proxy != NO_PROXY {
+            return None;
+        }
+        if ic.holder != NO_PROTO && !self.chains.holds(ic.chain) {
+            return None;
+        }
+        self.found(rec, ic)
+    }
+
+    /// The object with the properties of function `f`, if it has one yet.
+    #[inline(always)]
+    fn function_props(&self, f: Val) -> Option<u32> {
+        let object = match f.unpack() {
+            V::Fn(func) => *self.fn_objects.get(func as usize)?,
+            V::Closure(index) => self.closure(index)?.props,
             _ => return None,
         };
-        let V::Object(holder) = self.intrinsics[proto].unpack() else {
+        (object != NO_OBJECT).then_some(object)
+    }
+
+    /// [`get_cached`](Self::get_cached) whose receiver may also be a string, a number, an
+    /// array or a function. No calls.
+    #[inline(always)]
+    pub(crate) fn value_cached(&self, target: Val, ic: Ic) -> Option<Val> {
+        let kind = match target.unpack() {
+            V::Object(index) => return self.object_cached(index, ic, ic.shape),
+            V::Fn(_) | V::Closure(_) => return self.object_cached(self.function_props(target)?, ic, ic.shape),
+            V::Str(_) => cache::STRINGS,
+            V::Num(_) => cache::NUMBERS,
+            V::Array(index) if self.arrays.get(index)?.props == NO_OBJECT => cache::ARRAYS,
+            _ => return None,
+        };
+        if ic.shape != kind || !self.chains.holds(ic.chain) {
+            return None;
+        }
+        match ic.holder {
+            cache::ABSENT => Some(Val::UNDEFINED),
+            holder => self.slots.data.get((self.objects.get(holder)?.start + ic.slot) as usize).copied(),
+        }
+    }
+
+    /// The getter cache `ic` finds for an object or a function: `undefined` when the
+    /// accessor has none. `None` on a miss.
+    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
+    #[inline(always)]
+    pub(crate) fn getter_cached(&self, target: Val, ic: Ic) -> Option<Val> {
+        if ic.shape & cache::GETTER == 0 {
+            return None;
+        }
+        let index = match target.unpack() {
+            V::Object(index) => index,
+            _ => self.function_props(target)?,
+        };
+        let V::Array(pair) = self.object_cached(index, ic, ic.shape & !cache::GETTER)?.unpack() else {
             return None;
         };
-        let next = self.object(holder).ok()?.shape;
-        let (slot, flags) = self.shapes.property(next, atom)?;
-        (flags & shape::ACCESSOR == 0).then_some(Ic { shape: receiver, slot, next, holder, via: NO_PROTO, via_shape: 0 })
+        self.elements(pair).first().copied()
+    }
+
+    /// The cache that finds `target.atom` again, unless only `get` can tell.
+    pub(crate) fn site_ic(&mut self, pool: Pool<'_>, target: Val, atom: u32) -> Option<Ic> {
+        let (kind, proto) = match target.unpack() {
+            V::Object(index) => {
+                let rec = self.object(index).ok()?;
+                if rec.proxy != NO_PROXY
+                    || (rec.host != NO_HOST
+                        && rec.host & buffers::TAG_MASK == buffers::VIEW_TAG
+                        && self.typed_index(pool, target, atom).is_some())
+                {
+                    return None;
+                }
+                return self.find(rec.shape, atom).ok();
+            }
+            V::Fn(_) | V::Closure(_) => {
+                if self.proxy_id(target).is_some() {
+                    return None;
+                }
+                let V::Object(index) = self.as_object(pool, target).ok()?.unpack() else {
+                    return None;
+                };
+                let shape = self.object(index).ok()?.shape;
+                return self.find(shape, atom).ok();
+            }
+            V::Str(_) => (cache::STRINGS, STRING_PROTO),
+            V::Num(_) => (cache::NUMBERS, NUMBER_PROTO),
+            V::Array(index) if self.array(index).ok()?.props == NO_OBJECT => (cache::ARRAYS, ARRAY_PROTO),
+            _ => return None,
+        };
+        // Their own properties have no cache.
+        if kind != cache::NUMBERS && (atom == LENGTH || index_name(self.atoms.name(pool, atom)).is_some()) {
+            return None;
+        }
+        let V::Object(proto) = self.intrinsics[proto].unpack() else {
+            return None;
+        };
+        let root = self.shapes.root(proto);
+        let chain = self.chain(root).ok()?;
+        // With `GETTER` a kind would be no other shape than without.
+        let ic = self.find_up(0, proto, atom, chain).ok()?;
+        (ic.shape & cache::GETTER == 0).then_some(Ic { shape: kind, ..ic })
     }
 
     /// A set through cache `ic`: `None` on a miss, or when adding the property needs
@@ -4835,6 +4882,10 @@ impl Heap {
         };
         let rec = self.objects.get_mut(index)?;
         if rec.shape != ic.shape || ic.slot >= rec.capacity || rec.proxy != NO_PROXY {
+            return None;
+        }
+        // Adding it: no setter may take it, and no cache assume the object lacks it.
+        if ic.next != ic.shape && (rec.watched != 0 || !self.chains.holds(ic.chain)) {
             return None;
         }
         let entry = self.slots.data.get_mut((rec.start + ic.slot) as usize)?;

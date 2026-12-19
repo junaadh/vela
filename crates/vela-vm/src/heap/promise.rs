@@ -375,7 +375,7 @@ impl Heap {
         then: Val,
         getter: Val,
     ) -> Result<(), RunError> {
-        let proto = self.get(pool, class, PROTOTYPE)?.0;
+        let proto = self.get(pool, class, PROTOTYPE)?;
         let then_name: Vec<u16> = "then".encode_utf16().collect();
         let p = &mut self.promises;
         p.class = class;

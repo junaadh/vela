@@ -71,6 +71,12 @@ fn every_call_path_agrees() {
 }
 
 #[test]
+fn caches_see_changes_up_the_chain() {
+    agree_with_file("chain_changes.mjs");
+    agree_with_file("chain_changes.cjs");
+}
+
+#[test]
 fn switches_branches_and_locals() {
     agree_with_file("switch_and_locals.mjs");
     agree_with_file("switch_and_locals.cjs");

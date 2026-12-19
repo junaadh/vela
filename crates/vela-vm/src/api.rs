@@ -384,7 +384,7 @@ impl<'a> Cx<'a> {
         let pool = self.program.pool();
         let atom = self.vm.heap.key(pool, key)?;
         match self.vm.heap.get(pool, target, atom) {
-            Ok((val, _)) => Ok(self.handle(if val == Val::HOLE { Val::UNDEFINED } else { val })),
+            Ok(val) => Ok(self.handle(if val == Val::HOLE { Val::UNDEFINED } else { val })),
             Err(RunError::Fault(Fault::AccessorCall)) => {
                 self.call_pending()
             }
@@ -840,7 +840,7 @@ impl<'a> Cx<'a> {
         let result = self.vm.heap.get(pool, target, atom);
         // An accessor the read met, which the host does not call.
         self.vm.heap.pending = None;
-        let (val, _) = result.map_err(|error| accessor(error, name))?;
+        let val = result.map_err(|error| accessor(error, name))?;
         Ok(self.handle(if val == Val::HOLE {
             Val::UNDEFINED
         } else {
@@ -1064,8 +1064,8 @@ impl Cx<'_> {
         let pool = self.program.pool();
         let result = self.vm.heap.get(pool, target, atom);
         self.vm.heap.pending = None;
-        let (val, ic) = result.map_err(|error| accessor(error, key.name))?;
-        if let Some(ic) = ic.filter(|ic| ic.own()) {
+        let val = result.map_err(|error| accessor(error, key.name))?;
+        if let Some(ic) = self.vm.heap.site_ic(pool, target, atom).filter(heap::Ic::own) {
             self.vm.keys[index].shape = ic.shape;
             self.vm.keys[index].slot = ic.slot;
         }

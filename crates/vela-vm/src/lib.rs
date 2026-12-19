@@ -16,6 +16,7 @@
 //! register stack, frame stack and execution heap; it reuses them across calls, so a
 //! warmed-up VM runs numeric and closure code without allocating.
 
+mod cache;
 mod dis;
 mod fault;
 pub use fault::Fault;
@@ -873,11 +874,6 @@ pub struct Vm {
     sites: Vec<load::Site>,
     /// The program's `prelude_sites`.
     prelude_sites: usize,
-    /// The sites whose cache was filled since the caches were last emptied, each once:
-    /// what `flush_caches` empties. A program (the prelude and Node's library with it)
-    /// has far more sites than a run fills, and the prelude changes attributes often
-    /// while it starts.
-    filled: Vec<u32>,
     heap: Heap,
     links: Vec<Option<u32>>,
     /// A built-in method's arguments.
@@ -1231,7 +1227,6 @@ impl Vm {
             self.sites.clear();
             self.sites.extend_from_slice(&program.sites);
             self.prelude_sites = program.prelude_sites;
-            self.filled.clear();
             self.links.clear();
             self.links.extend(
                 program
@@ -2445,9 +2440,6 @@ impl Vm {
         }
         if let Some(leaf) = entry.leaf {
             let value = leaf(&mut self.heap, program.pool(), this, &self.regs[top..top + argc]);
-            if self.heap.caches_stale {
-                self.flush_caches();
-            }
             if value != Val::UNINIT {
                 return Ok(Some(value));
             }
@@ -2898,11 +2890,11 @@ impl Vm {
         if let Some(callee) = self.take_getter_result(here, top) {
             return Ok(callee);
         }
-        let (callee, ic) = self.heap.get(pool, target, self.sites[site].atom)?;
-        if let Some(ic) = ic {
+        let atom = self.sites[site].atom;
+        if let Some(ic) = self.heap.site_ic(pool, target, atom) {
             self.cache(site, ic);
         }
-        Ok(callee)
+        self.heap.get(pool, target, atom)
     }
 
     /// When a property access (the instruction at `fault_pc`) failed because it met a
@@ -3008,17 +3000,6 @@ impl Vm {
         Ok((pc, base, top))
     }
 
-    /// Empties every inline cache, after an attribute change they may not see.
-    #[cold]
-    #[inline(never)]
-    pub(crate) fn flush_caches(&mut self) {
-        for &site in &self.filled {
-            self.sites[site as usize].ic = heap::Ic::EMPTY;
-        }
-        self.filled.clear();
-        self.heap.caches_stale = false;
-    }
-
     /// Whether the method call at `site` of `target`, an array or a string, means the built-in
     /// method by that name without looking it up: in the prelude, or without one.
     pub(crate) fn calls_by_name(&self, site: usize, target: Val) -> bool {
@@ -3030,13 +3011,10 @@ impl Vm {
         site < self.prelude_sites || !self.heap.registered(proto)
     }
 
-    /// Fills site `site`'s inline cache with `ic`, noting it for `flush_caches`.
+    /// Fills site `site`'s inline cache with `ic`.
     #[inline]
     pub(crate) fn cache(&mut self, site: usize, ic: heap::Ic) {
         if let Some(entry) = self.sites.get_mut(site) {
-            if entry.ic.shape == heap::Ic::EMPTY.shape {
-                self.filled.push(site as u32);
-            }
             entry.ic = ic;
         }
     }
@@ -3808,14 +3786,13 @@ impl Vm {
                 Insn::GetProp { dst, site: index } => {
                     let site = self.sites[index as usize];
                     let target = r!(site.obj);
-                    r!(dst) = match self.heap.get_cached(target, site.ic) {
+                    r!(dst) = match self.heap.value_cached(target, site.ic) {
                         Some(value) => value,
                         None => {
-                            let (value, ic) = self.heap.get_site(pool, target, site)?;
-                            if let Some(ic) = ic {
+                            if let Some(ic) = self.heap.site_ic(pool, target, site.atom) {
                                 self.cache(index as usize, ic);
                             }
-                            value
+                            self.heap.get_site(pool, target, site)?
                         }
                     };
                 }
@@ -3868,7 +3845,7 @@ impl Vm {
                     if let Some(value) = builtin {
                         r!(dst) = value;
                     } else {
-                        let callee = match self.heap.get_cached(target, site.ic) {
+                        let callee = match self.heap.value_cached(target, site.ic) {
                             Some(value) => value,
                             None => self.method_callee(pool, index, target, here, top)?,
                         };
@@ -3986,9 +3963,6 @@ impl Vm {
                     let value = native::call(self, program, ops[at], &args);
                     self.native_args = args;
                     r!(dst) = value?;
-                    if self.heap.caches_stale {
-                        self.flush_caches();
-                    }
                 }
                 Insn::Stack { dst } => {
                     let text = stack_text("", &self.trace(program, Some(here), TRACE_FRAMES, None));

@@ -151,6 +151,22 @@ fn enter_fast(
     ret_pc: usize,
     dst: u32,
 ) -> Option<usize> {
+    let operands = &cx.program.operands;
+    let argc = *operands.get(args as usize)? as usize;
+    let argv = operands.get(args as usize + 1..)?.get(..argc)?;
+    enter_with(cx, func, captures, argv, ret_pc, dst)
+}
+
+/// [`enter_fast`] with the arguments in the caller's slots `argv`.
+#[inline(always)]
+fn enter_with(
+    cx: &mut Cx<'_>,
+    func: u32,
+    captures: Option<ClosureRec>,
+    argv: &[u32],
+    ret_pc: usize,
+    dst: u32,
+) -> Option<usize> {
     let program = cx.program;
     let vm = &mut *cx.vm;
     if vm.frames.len() >= cx.limits.call_depth {
@@ -162,8 +178,6 @@ fn enter_fast(
     if info.rest || info.callee {
         return None;
     }
-    let argc = *program.operands.get(args as usize)? as usize;
-    let argv = program.operands.get(args as usize + 1..)?.get(..argc)?;
     let caps = match captures {
         Some(rec) => vm.heap.captures(rec)?,
         None => &[],
@@ -958,9 +972,6 @@ handler! {
         let vm = &mut *cx.vm;
         let value = (cx.leaf)(&mut vm.heap, cx.program.pool(), call.this, &vm.regs[top..top + argc]);
         refresh!();
-        if cx.vm.heap.caches_stale {
-            cx.vm.flush_caches();
-        }
         if value == Val::UNINIT {
             if let Some(error) = cx.vm.heap.failed.take() {
                 fail!(error)
@@ -1061,6 +1072,31 @@ handler! {
 }
 
 handler! {
+    /// `get.prop` whose cache finds a getter: enters it. No calls, as the fast handlers.
+    #[inline(never)]
+    fn op_get_getter(code, pc, cx) {
+        decode!(Insn::GetProp { dst, site });
+        let Some(&s) = cx.vm.sites.get(site as usize) else { slow!(op_get_prop_slow) };
+        let target = r!(s.obj);
+        let (func, captures) = match cx.vm.heap.getter_cached(target, s.ic).map(Val::unpack) {
+            Some(V::Fn(func)) => (func, None),
+            Some(V::Closure(index)) => match cx.vm.heap.closure(index) {
+                Some(rec) => (rec.func, Some(rec)),
+                None => slow!(op_get_prop_slow),
+            },
+            _ => slow!(op_get_prop_slow),
+        };
+        if cx.vm.heap.direct(func).is_some() {
+            slow!(op_get_prop_slow)
+        }
+        let Some(entry) = enter_with(cx, func, captures, &[], pc + 1, dst.into()) else { slow!(op_get_prop_slow) };
+        cx.vm.this_arg = target;
+        refresh!();
+        next!(entry)
+    }
+}
+
+handler! {
     /// `get.prop` on an inline cache miss: looks the name up, and caches where an own
     /// property was found.
     #[inline(never)]
@@ -1071,13 +1107,42 @@ handler! {
             fail!(RunError::Fault(Fault::SiteRange))
         };
         let target = r!(s.obj);
-        let (value, ic) = match cx.vm.heap.get_site(cx.program.pool(), target, s) {
-            Ok(found) => found,
-            Err(error) => accessor_or_fail!(error, u32::from(dst)),
-        };
-        if let Some(ic) = ic {
-            cx.vm.cache(site as usize, ic);
+        let pool = cx.program.pool();
+        // A function's property, or a string's, an array's or a number's inherited one; or a
+        // getter that is a built-in.
+        let mut value = cx.vm.heap.value_cached(target, s.ic);
+        if value.is_none() {
+            match cx.vm.heap.getter_cached(target, s.ic).map(Val::unpack) {
+                Some(V::Undefined) => value = Some(Val::UNDEFINED),
+                Some(getter) => {
+                    let func = match getter {
+                        V::Fn(func) => Some(func),
+                        V::Closure(index) => cx.vm.heap.closure(index).map(|rec| rec.func),
+                        _ => None,
+                    };
+                    if let Some(Entry { leaf: Some(leaf), .. }) = func.and_then(|func| cx.vm.heap.direct(func)) {
+                        let got = leaf(&mut cx.vm.heap, pool, target, &[]);
+                        if got != Val::UNINIT {
+                            value = Some(got);
+                        } else if let Some(error) = cx.vm.heap.failed.take() {
+                            fail!(error)
+                        }
+                    }
+                }
+                None => {
+                    if let Some(ic) = cx.vm.heap.site_ic(pool, target, s.atom) {
+                        cx.vm.cache(site as usize, ic);
+                    }
+                }
+            }
         }
+        let value = match value {
+            Some(value) => value,
+            None => match cx.vm.heap.get_site(pool, target, s) {
+                Ok(value) => value,
+                Err(error) => accessor_or_fail!(error, u32::from(dst)),
+            },
+        };
         w!(dst, value);
         next!(pc + 1)
     }
@@ -1230,15 +1295,15 @@ handler! {
         // Back after a getter gave the method (see `Vm::catch`), or looked up.
         let callee = match cx.vm.take_getter_result(pc, cx.top) {
             Some(callee) => callee,
-            None => match cx.vm.heap.get(pool, target, s.atom) {
-                Ok((callee, ic)) => {
-                    if let Some(ic) = ic.or_else(|| cx.vm.heap.method_ic(pool, target, s.atom)) {
-                        cx.vm.cache(site, ic);
-                    }
-                    callee
+            None => {
+                if let Some(ic) = cx.vm.heap.site_ic(pool, target, s.atom) {
+                    cx.vm.cache(site, ic);
                 }
-                Err(error) => fail!(error),
-            },
+                match cx.vm.heap.get(pool, target, s.atom) {
+                    Ok(callee) => callee,
+                    Err(error) => fail!(error),
+                }
+            }
         };
         let is_class_call = matches!(cx.vm.heap.class_call(callee), Some(crate::heap::ClassCall::Constructor));
         let callee = if is_class_call {
@@ -1388,12 +1453,19 @@ handlers! {
         let target = r!(s.obj);
         let value = match cx.vm.heap.get_cached(target, s.ic) {
             Some(value) => value,
-            // The `length` of an array or a string, which has no cache entry.
-            None => match cx.vm.heap.array_length(target, s.atom) {
-                Some(value) => value,
-                None => match cx.vm.heap.string_length(target, s.atom) {
+            // Another structure than last time.
+            None => match cx.vm.heap.get_shared(target, s.atom) {
+                Some((value, ic)) => {
+                    cx.vm.cache(site as usize, ic);
+                    value
+                }
+                // The `length` of an array or a string, which has no cache entry.
+                None => match cx.vm.heap.array_length(target, s.atom) {
                     Some(value) => value,
-                    None => slow!(op_get_prop_slow),
+                    None => match cx.vm.heap.string_length(target, s.atom) {
+                        Some(value) => value,
+                        None => slow!(op_get_getter),
+                    },
                 },
             },
         };
@@ -2095,9 +2167,6 @@ handlers! {
             Err(error) => accessor_or_fail!(error, u32::from(dst)),
         };
         w!(dst, value);
-        if cx.vm.heap.caches_stale {
-            cx.vm.flush_caches();
-        }
         safepoint!();
         next!(pc + 1)
     }
@@ -2268,7 +2337,13 @@ handlers! {
         let Some(&site) = ops.get(at) else { slow!(op_call_method_slow) };
         let Some(&s) = cx.vm.sites.get(site as usize) else { slow!(op_call_method_slow) };
         let target = r!(s.obj);
-        let cached = cx.vm.heap.method_cached(target, s.ic);
+        let mut cached = cx.vm.heap.value_cached(target, s.ic);
+        if cached.is_none()
+            && let Some((value, ic)) = cx.vm.heap.get_shared(target, s.atom)
+        {
+            cx.vm.cache(site as usize, ic);
+            cached = Some(value);
+        }
         // `array.push(item)`, by name in the prelude (see `Vm::calls_by_name`).
         let pushes = match cached {
             Some(callee) => cx.vm.heap.is_push(callee),

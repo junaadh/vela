@@ -41,6 +41,8 @@ pub(crate) enum Direct {
     MapSet,
     SetHas,
     SetAdd,
+    MapSize,
+    SetSize,
     /// These call a function for each element: see `Vm::each_element`.
     Each(Each),
     /// What evaluating a regular expression literal calls.
@@ -91,7 +93,7 @@ pub(crate) enum Each {
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 56] = [
+const ALL: [Direct; 58] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -148,6 +150,8 @@ const ALL: [Direct; 56] = [
     Direct::ReflectApply,
     Direct::Bound,
     Direct::Bound,
+    Direct::MapSize,
+    Direct::SetSize,
 ];
 
 /// A built-in function's own entry: its receiver and its arguments, where every call leaves
@@ -183,7 +187,7 @@ macro_rules! leaves {
 
 const LEAVES: [Leaf; ALL.len()] = leaves!(
     0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33
-    34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55
+    34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57
 );
 
 impl Heap {
@@ -324,6 +328,13 @@ impl Heap {
                 let kind = if direct == Direct::MapHas { MAP_STORE } else { SET_STORE };
                 match self.store_of(pool, target, kind)? {
                     Some(store) => Some(Val::bool(self.collection_has(pool, store, arg(0))?)),
+                    None => None,
+                }
+            }
+            Direct::MapSize | Direct::SetSize => {
+                let kind = if direct == Direct::MapSize { MAP_STORE } else { SET_STORE };
+                match self.store_of(pool, target, kind)? {
+                    Some(store) => Some(Val::num(f64::from(self.collection_size(store)?))),
                     None => None,
                 }
             }

@@ -111,7 +111,7 @@ impl Interactive {
             }
             let result = heap.get(pool, value, atom);
             heap.pending = None;
-            value = result.ok()?.0;
+            value = result.ok()?;
         }
         match mode {
             Inspection::FunctionLabel => {

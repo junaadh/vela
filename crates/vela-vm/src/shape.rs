@@ -45,7 +45,8 @@ struct Shape {
     parent: u32,
     /// For a suffix, the original shape whose lookup table it reuses.
     suffix_of: u32,
-    /// The property this structure added: the one in slot `len - 1`.
+    /// The property this structure added: the one in slot `len - 1`. A root added none: the
+    /// chain of its prototypes in `cache::Chains`, or `NONE`.
     atom: u32,
     /// Its attributes.
     flags: u8,
@@ -171,15 +172,23 @@ impl Shapes {
         self.shapes.get(shape as usize).map_or(NO_PROTO, |s| s.proto)
     }
 
+    /// The chain of caches' assumptions about the prototypes of `shape`, if it has one yet.
+    #[inline]
+    pub(crate) fn chain(&self, shape: u32) -> Option<u32> {
+        let root = self.shapes.get(shape as usize)?.root;
+        let chain = self.shapes.get(root as usize)?.atom;
+        (chain != NONE).then_some(chain)
+    }
+
+    pub(crate) fn set_chain(&mut self, shape: u32, chain: u32) {
+        let root = self.shapes[shape as usize].root;
+        self.shapes[root as usize].atom = chain;
+    }
+
     /// How many properties objects starting at root `root` grow to, at most so far.
     #[inline(always)]
     pub(crate) fn widest(&self, root: u32) -> u32 {
         self.shapes.get(root as usize).map_or(0, |s| s.widest)
-    }
-
-    /// Whether some structure has object `index` as its prototype.
-    pub(crate) fn is_proto(&self, index: u32) -> bool {
-        self.roots.contains_key(&(index, true)) || self.roots.contains_key(&(index, false))
     }
 
     /// Every object some structure uses as a prototype. Structures are not collected, so
