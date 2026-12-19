@@ -61,9 +61,8 @@ Other work is done when Vela is built, or done once, rather than on every start:
 - Node's primordials record each built-in's own properties with one native call
   (`ownSnapshot`) instead of a descriptor object per property.
 - Changing a property's attributes (`defineProperty`, `freeze`, a prototype change)
-  empties only the inline caches that were filled since the last such change. Before, it
-  emptied every site in the program, including the prelude's and the library's, and the
-  prelude makes such changes many times while it starts.
+  empties no inline caches. Each prototype chain counts the changes to its objects, and a
+  cache that depends on the chain compares the count.
 - Property-name interning and the VM's own tables hash with foldhash, which is seeded per
   process. They used SipHash before.
 

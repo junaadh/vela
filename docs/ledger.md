@@ -130,6 +130,22 @@ Measured against the 16-byte enum, best of 3 alternating runs: untyped and wrong
 - Save these as a profile. A second compile then uses them to type slots that inference couldn't, and to devirtualize calls (§6).
 - This is also the "runtime feedback baseline" the README lists as pending. It answers whether annotations add anything beyond inference plus feedback.
 
+**Done (2026-12-19): caches for every property read.** A site's cache (`cache.rs`) holds an own, inherited or absent property, or a getter, at any depth. One counter for each prototype chain says whether it still holds; a change to the structure of any object in the chain moves it on. A table shared by all sites, keyed by structure and name, answers sites that see many structures. It replaced emptying all caches after some changes.
+
+| ns, loop included | Before | After | Node 22, interpreter only | Node 22 |
+|---|---|---|---|---|
+| Method, 4 prototypes up | 42.5 | 14.8 | 16.1 | 0.4 |
+| Getter on the prototype | 29.3 | 16.7 | 14.0 | 0.3 |
+| `map.size` | 95 | 23 | 10.4 | 0.4 |
+| Absent property of an object | 15.3 | 7.2 | 9.0 | 0.3 |
+| Absent property of a function | 21.9 | 9.5 | 8.6 | 0.4 |
+| `array.hasOwnProperty` | 41.9 | 19.3 | 14.3 | 3.3 |
+| Own property, 16 structures | 15.6 | 12.1 | 12.7 | 2.1 |
+| Method 4 up, 16 structures | 48.0 | 21 | 22.0 | 3.2 |
+| `{}`, then two properties added | 16.7 | 18 | 16.7 | 0.3 |
+
+React `renderToString` of 150 rows went from 2.79 to 2.75 ms. A LOS login went from 29.5 to 29.2 ms of CPU (medians of 3 runs of 240; Node 22 24.5, Bun 1.4.2 21.4): property access is not what is slow there.
+
 ## 8. Keep safety checks, but make them cheap
 
 **Why it works:** safe runtimes keep bounds, overflow and tag checks, but hoist or remove the ones that are proven redundant. Removing checks without proof trades safety for speed; hoisting them gets the speed and keeps the safety.
@@ -196,7 +212,7 @@ Measured against the 16-byte enum, best of 3 alternating runs: untyped and wrong
 
 - **Arrays** (2026-12-12): a slab record `{start, len, capacity}` with elements in the same chunks as object slots, grown by doubling. They share the object tag, told apart by payload bit 47. A number key that is an array index skips interning entirely: the threaded `get.index`/`set.index` handlers load or store an element in range (or append one with room) with no stack frame, and `a.length` is answered in `get.prop` without a cache entry. Built-in methods run behind `call.method`, which the arrays and strings answer before any property lookup. `arrays` workload (push, `for...of`, index loop over 10^6 elements), ns per element, best of 3: 25.87 untyped, 21.48 annotated, against QuickJS 52.58 and node --jitless 39.15 (43.9 annotated before the fixes below).
 
-- **Prototypes and classes** (2026-12-12): a structure also fixes the object's prototype, as in JSC. Each prototype object has its own empty root structure, so an inline cache that checks the receiver's structure knows its prototype and that it lacks the name. A get that misses on the object walks the chain; a hit on the first prototype is cached as `{receiver structure, slot, holder, holder structure}` and costs one more load and compare. Deeper hits are not cached yet. Prototypes are kept alive by the structures that name them. A class is an object holding its constructor closure; `new C(a)` lowers to `prototype = C.prototype`, `new.object` with that prototype, `call.this`, and `construct` (the returned object or the new one). `this` is a VM register the caller sets after entering the callee, which the callee copies into a local as its first instruction, so frame entry stays unchanged for plain calls (one store). `classes` workload (`new Vec2(i, 1)` and one `dot` call per iteration), ns per iteration, best of 3: 81.0 untyped, against QuickJS 133.6 and node --jitless 68.3.
+- **Prototypes and classes** (2026-12-12): a structure also fixes the object's prototype, as in JSC. Each prototype object has its own empty root structure, so an inline cache that checks the receiver's structure knows its prototype and that it lacks the name. A get that misses on the object walks the chain; a hit at any depth is cached with the count of the changes to its prototype chain (§7), and costs one more load and compare. Prototypes are kept alive by the structures that name them. A class is an object holding its constructor closure; `new C(a)` lowers to `prototype = C.prototype`, `new.object` with that prototype, `call.this`, and `construct` (the returned object or the new one). `this` is a VM register the caller sets after entering the callee, which the callee copies into a local as its first instruction, so frame entry stays unchanged for plain calls (one store). `classes` workload (`new Vec2(i, 1)` and one `dot` call per iteration), ns per iteration, best of 3: 81.0 untyped, against QuickJS 133.6 and node --jitless 68.3.
 
 **Do:**
 - **Done (2026-12-12): class hot paths.** Three changes took `classes` from 81 to 54 ns untyped, below node --jitless (68):
