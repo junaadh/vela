@@ -1,0 +1,679 @@
+//! Built-in functions the VM does itself when nothing a program wrote could tell: the
+//! prelude's function, which does the same and the rest, is not entered.
+
+use super::{
+    ARRAY_PROTO, HOLEY, Heap, INDEX_ACCESSOR, MAP_STORE, MAX_ARRAY, NO_PROXY, OBJECT_PROTO, PLAIN_DATE, PLAIN_REGEXP, SET_STORE,
+    SPLIT_SYMBOL, SPREADABLE_SYMBOL, STRING_PROTO,
+};
+use crate::shape;
+use crate::value::{
+    CONFIGURABLE, ENUMERABLE, GET, INCLUDES, INDEX_OF, JOIN, LENGTH, POP, PUSH, Pool, S, SET, SLICE, Units, V, VALUE, Val,
+    WRITABLE, strict_eq, units,
+};
+use crate::{Fault, RunError, native};
+
+/// A function with a direct way, by what `setDirect` registers it as.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Direct {
+    RegExpExec,
+    RegExpTest,
+    StringReplace,
+    /// `Function.prototype.call` and the others that only call a function: the calling
+    /// instruction enters that one itself, see `Vm::redirect`.
+    Call,
+    Apply,
+    ReflectApply,
+    /// What `Function.prototype.bind` returns.
+    Bound,
+    ArrayIsArray,
+    HasOwnProperty,
+    ObjectHasOwn,
+    ObjectKeys,
+    ObjectAssign,
+    StartsWith,
+    EndsWith,
+    CharAt,
+    CharCodeAt,
+    ToLowerCase,
+    ToUpperCase,
+    MapGet,
+    MapHas,
+    MapSet,
+    SetHas,
+    SetAdd,
+    /// These call a function for each element: see `Vm::each_element`.
+    Each(Each),
+    /// What evaluating a regular expression literal calls.
+    RegExpLiteral,
+    StringMatch,
+    StringReplaceAll,
+    StringSplit,
+    DateNow,
+    DateGetTime,
+    DateToISOString,
+    /// Constructors: see `Heap::direct_construct`.
+    NewRegExp,
+    NewDate,
+    /// The method of arrays, or of strings, `Heap::call_builtin` has by that name.
+    OfArray(u32),
+    OfString(u32),
+    DefineProperty,
+    ObjectFreeze,
+    ArrayConcat,
+    /// `decodeURI` and `decodeURIComponent` of a text with nothing to decode.
+    DecodeUri,
+    /// Every function with a native body: see `Vm::call_body`.
+    Body,
+}
+
+impl Direct {
+    /// Whether it may call a function it is given, which its `Leaf` leaves to `Vm::make_call`.
+    pub(crate) fn calls(self) -> bool {
+        self.redirects() || matches!(self, Direct::Each(_) | Direct::Body | Direct::StringReplace | Direct::StringReplaceAll)
+    }
+
+    /// Whether a call of it is one of another function.
+    pub(crate) fn redirects(self) -> bool {
+        matches!(self, Direct::Call | Direct::Apply | Direct::ReflectApply | Direct::Bound)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Each {
+    Map,
+    Visit,
+    Filter,
+    Some,
+    Every,
+    Find,
+    FindIndex,
+    Reduce,
+}
+
+/// By the number `setDirect` gets.
+const ALL: [Direct; 56] = [
+    Direct::RegExpExec,
+    Direct::RegExpTest,
+    Direct::StringReplace,
+    Direct::Call,
+    Direct::ArrayIsArray,
+    Direct::HasOwnProperty,
+    Direct::ObjectHasOwn,
+    Direct::ObjectKeys,
+    Direct::ObjectAssign,
+    Direct::StartsWith,
+    Direct::EndsWith,
+    Direct::CharAt,
+    Direct::CharCodeAt,
+    Direct::ToLowerCase,
+    Direct::ToUpperCase,
+    Direct::MapGet,
+    Direct::MapHas,
+    Direct::MapSet,
+    Direct::SetHas,
+    Direct::SetAdd,
+    Direct::Each(Each::Map),
+    Direct::Each(Each::Visit),
+    Direct::Each(Each::Filter),
+    Direct::Each(Each::Some),
+    Direct::Each(Each::Every),
+    Direct::Each(Each::Find),
+    Direct::Each(Each::FindIndex),
+    Direct::Each(Each::Reduce),
+    Direct::RegExpLiteral,
+    Direct::StringMatch,
+    Direct::StringReplaceAll,
+    Direct::StringSplit,
+    Direct::DateNow,
+    Direct::DateGetTime,
+    Direct::DateGetTime,
+    Direct::DateToISOString,
+    Direct::NewRegExp,
+    Direct::NewDate,
+    Direct::OfArray(PUSH),
+    Direct::OfArray(POP),
+    Direct::OfArray(SLICE),
+    Direct::OfArray(INDEX_OF),
+    Direct::OfArray(INCLUDES),
+    Direct::OfArray(JOIN),
+    Direct::OfString(SLICE),
+    Direct::OfString(INDEX_OF),
+    Direct::OfString(INCLUDES),
+    Direct::DefineProperty,
+    Direct::ObjectFreeze,
+    Direct::ArrayConcat,
+    Direct::DecodeUri,
+    Direct::DecodeUri,
+    Direct::Apply,
+    Direct::ReflectApply,
+    Direct::Bound,
+    Direct::Bound,
+];
+
+/// A built-in function's own entry: its receiver and its arguments, where every call leaves
+/// them, in; its result out, in a register. [`Val::UNINIT`], which no program sees, says that
+/// only the prelude's function can tell, nothing done, or that it failed (`Heap::failed`).
+pub(crate) type Leaf = fn(&mut Heap, Pool<'_>, Val, &[Val]) -> Val;
+
+/// How the VM does a function itself.
+#[derive(Clone, Copy)]
+pub(crate) struct Entry {
+    pub direct: Direct,
+    /// `None` for those that call JavaScript: `Vm::make_call` does them.
+    pub leaf: Option<Leaf>,
+}
+
+/// `Heap::direct_call` compiled for `ALL[WHICH]` alone.
+fn leaf<const WHICH: usize>(heap: &mut Heap, pool: Pool<'_>, this: Val, args: &[Val]) -> Val {
+    match heap.direct_call(pool, const { ALL[WHICH] }, this, args) {
+        Ok(Some(value)) => value,
+        Ok(None) => Val::UNINIT,
+        Err(error) => {
+            heap.failed = Some(error);
+            Val::UNINIT
+        }
+    }
+}
+
+macro_rules! leaves {
+    ($($which:literal)*) => {
+        [$(leaf::<$which>),*]
+    };
+}
+
+const LEAVES: [Leaf; ALL.len()] = leaves!(
+    0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33
+    34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55
+);
+
+impl Heap {
+    /// Registers prelude function `callee` as `ALL[which]`.
+    pub(crate) fn set_direct(&mut self, which: usize, callee: Val) {
+        let func = match self.constructor(callee).unwrap_or(callee).unpack() {
+            V::Fn(func) => Some(func),
+            V::Closure(index) => self.closure(index).map(|rec| rec.func),
+            _ => None,
+        };
+        if let (Some(func), Some(&direct)) = (func, ALL.get(which)) {
+            let calls = direct.redirects() || matches!(direct, Direct::Each(_));
+            self.make_direct(func, Entry { direct, leaf: LEAVES.get(which).copied().filter(|_| !calls) });
+        }
+    }
+
+    pub(crate) fn make_direct(&mut self, func: u32, entry: Entry) {
+        let at = func as usize;
+        if self.direct.len() <= at {
+            self.direct.resize(at + 1, None);
+        }
+        self.direct[at] = Some(entry);
+    }
+
+    /// Whether `callee` is `Array.prototype.push`.
+    #[inline(always)]
+    pub(crate) fn is_push(&self, callee: Val) -> bool {
+        matches!(callee.unpack(), V::Fn(func) if self.direct(func).is_some_and(|entry| entry.direct == Direct::OfArray(PUSH)))
+    }
+
+    /// The direct way function `func` has. The prelude's functions come first, so for a
+    /// program's own this is one comparison.
+    #[inline(always)]
+    pub(crate) fn direct(&self, func: u32) -> Option<Entry> {
+        self.direct.get(func as usize).copied().flatten()
+    }
+
+    /// `target.f(...args)` for the function `direct` stands for. `None`, with nothing
+    /// done, when only the prelude's function can tell.
+    #[inline(always)]
+    fn direct_call(&mut self, pool: Pool<'_>, direct: Direct, target: Val, args: &[Val]) -> Result<Option<Val>, RunError> {
+        let arg = |i: usize| args.get(i).copied().unwrap_or(Val::UNDEFINED);
+        Ok(match direct {
+            Direct::RegExpExec | Direct::RegExpTest | Direct::StringMatch => {
+                return self.regexp_call(pool, direct, target, args);
+            }
+            Direct::StringReplace => return self.replace_call(pool, target, args, false),
+            Direct::StringReplaceAll => return self.replace_call(pool, target, args, true),
+            // One that is not a pattern is the prelude's to throw.
+            Direct::RegExpLiteral => {
+                let literal = self.regexp_literal(pool, self.intrinsics[PLAIN_REGEXP], arg(0), arg(1))?;
+                matches!(literal.unpack(), V::Object(_)).then_some(literal)
+            }
+            Direct::StringSplit => {
+                let limit = match arg(1).unpack() {
+                    V::Undefined => u32::MAX,
+                    V::Num(n) => native::to_uint32(n),
+                    _ => return Ok(None),
+                };
+                match (target.unpack(), arg(0).unpack()) {
+                    (V::Str(text), V::Str(separator)) if self.strings_lack(pool, SPLIT_SYMBOL) => {
+                        Some(self.split(pool, text, Some(separator), limit as usize)?)
+                    }
+                    _ => None,
+                }
+            }
+            Direct::DateNow => Some(self.date_now()),
+            Direct::DateGetTime => self.date_value(target),
+            Direct::DateToISOString => match self.date_value(target).and_then(Val::as_num) {
+                Some(time) if time.is_finite() => Some(self.alloc_bytes(super::date::iso_text(time).as_bytes())?),
+                _ => None,
+            },
+            Direct::NewRegExp | Direct::NewDate => None,
+            // `Vm::make_call` does these.
+            Direct::Call | Direct::Apply | Direct::ReflectApply | Direct::Bound | Direct::Each(_) | Direct::Body => None,
+            Direct::OfArray(atom) if matches!(target.unpack(), V::Array(_)) => return self.call_builtin(pool, target, atom, args),
+            Direct::OfString(atom) if matches!(target.unpack(), V::Str(_)) => return self.call_builtin(pool, target, atom, args),
+            Direct::OfArray(_) | Direct::OfString(_) => None,
+            Direct::ArrayIsArray => Some(Val::bool(self.is_array(arg(0))?)),
+            Direct::HasOwnProperty => self.has_own(pool, target, arg(0))?,
+            Direct::ObjectHasOwn => self.has_own(pool, arg(0), arg(1))?,
+            Direct::ObjectKeys => match arg(0).unpack() {
+                V::Object(_) | V::Array(_) if self.proxy_id(arg(0)).is_none() => {
+                    let keys = self.own_keys(pool, arg(0))?;
+                    Some(self.new_array(keys.into_iter())?)
+                }
+                _ => None,
+            },
+            Direct::ObjectAssign => self.assign(pool, args)?,
+            Direct::DefineProperty => self.define_new(pool, arg(0), arg(1), arg(2))?,
+            Direct::ObjectFreeze => match arg(0).unpack() {
+                V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_)
+                    if self.proxy_id(arg(0)).is_none() && self.typed_array(arg(0)).is_none() =>
+                {
+                    self.restrict(pool, arg(0), 3)?;
+                    Some(arg(0))
+                }
+                _ => None,
+            },
+            Direct::ArrayConcat => self.joined_parts(pool, target, args)?,
+            Direct::DecodeUri => match arg(0).unpack() {
+                V::Str(text) if units(pool, self, text).find(Units::One(b"%"), 0).is_none() => Some(arg(0)),
+                _ => None,
+            },
+            Direct::StartsWith | Direct::EndsWith => match (target.unpack(), arg(0).unpack(), arg(1).unpack()) {
+                (V::Str(text), V::Str(part), V::Undefined) => {
+                    let (text, part) = (units(pool, self, text), units(pool, self, part));
+                    let at = if direct == Direct::EndsWith { text.len().checked_sub(part.len()) } else { Some(0) };
+                    Some(Val::bool(at.is_some_and(|at| text.has_at(&part, at))))
+                }
+                _ => None,
+            },
+            Direct::CharAt | Direct::CharCodeAt => {
+                let at = match arg(0).unpack() {
+                    V::Num(n) => if n.is_nan() { 0.0 } else { n.trunc() },
+                    V::Undefined => 0.0,
+                    _ => return Ok(None),
+                };
+                let V::Str(text) = target.unpack() else {
+                    return Ok(None);
+                };
+                let unit = if at >= 0.0 { units(pool, self, text).get(at as usize) } else { None };
+                Some(match (direct, unit) {
+                    (Direct::CharAt, Some(_)) => self.substring(pool, text, at as usize, at as usize + 1)?,
+                    (Direct::CharAt, None) => Val::str(crate::value::EMPTY),
+                    (_, unit) => Val::num(unit.map_or(f64::NAN, f64::from)),
+                })
+            }
+            Direct::ToLowerCase | Direct::ToUpperCase => match target.unpack() {
+                V::Str(_) => Some(native::change_case(self, pool, target, direct == Direct::ToUpperCase)?),
+                _ => None,
+            },
+            Direct::MapGet => match self.store_of(pool, target, MAP_STORE)? {
+                Some(store) => Some(self.collection_get(pool, store, arg(0))?),
+                None => None,
+            },
+            Direct::MapHas | Direct::SetHas => {
+                let kind = if direct == Direct::MapHas { MAP_STORE } else { SET_STORE };
+                match self.store_of(pool, target, kind)? {
+                    Some(store) => Some(Val::bool(self.collection_has(pool, store, arg(0))?)),
+                    None => None,
+                }
+            }
+            Direct::MapSet | Direct::SetAdd => {
+                let (kind, value) = if direct == Direct::MapSet { (MAP_STORE, arg(1)) } else { (SET_STORE, arg(0)) };
+                match self.store_of(pool, target, kind)? {
+                    Some(store) => {
+                        self.collection_set(pool, store, arg(0), value)?;
+                        Some(target)
+                    }
+                    None => None,
+                }
+            }
+        })
+    }
+
+    /// `new callee(...args)` for the constructor `direct` stands for, `this` being the new
+    /// object. False, with nothing done, when only the prelude's can tell.
+    pub(crate) fn direct_construct(&mut self, pool: Pool<'_>, direct: Direct, this: Val, args: &[Val]) -> Result<bool, RunError> {
+        match direct {
+            Direct::NewRegExp => self.construct_regexp(pool, this, args),
+            Direct::NewDate if self.made_like(this, self.intrinsics[PLAIN_DATE]) => {
+                let time = match args {
+                    [] => self.date_now(),
+                    &[value] => match value.unpack() {
+                        V::Num(_) => value,
+                        V::Str(_) => self.date_parse(pool, value)?,
+                        _ => match self.date_value(value) {
+                            Some(time) => time,
+                            None => return Ok(false),
+                        },
+                    },
+                    _ => return Ok(false),
+                };
+                // TimeClip.
+                let time = time.as_num().filter(|time| time.abs() <= 8.64e15).map_or(f64::NAN, |time| time.trunc() + 0.0);
+                self.fill(this, self.intrinsics[PLAIN_DATE], &[Val::num(time)])
+            }
+            _ => Ok(false),
+        }
+    }
+
+    /// The time of a `Date` with no more than `new Date` gives it.
+    fn date_value(&self, date: Val) -> Option<Val> {
+        let (V::Object(date), V::Object(made)) = (date.unpack(), self.intrinsics[PLAIN_DATE].unpack()) else {
+            return None;
+        };
+        let date = self.objects.get(date)?;
+        let plain = date.shape == self.objects.get(made)?.shape && date.proxy == NO_PROXY;
+        plain.then(|| self.slots.data[date.start as usize])
+    }
+
+    /// Adds to `out` what CreateListFromArrayLike makes of `list`. False when that may run
+    /// code or fail, `out` then being of no use.
+    pub(crate) fn list_values(&mut self, pool: Pool<'_>, list: Val, out: &mut Vec<Val>) -> bool {
+        match list.unpack() {
+            V::Array(index) if self.arrays.get(index).is_some_and(|rec| rec.flags & (HOLEY | INDEX_ACCESSOR) == 0) => {
+                out.extend_from_slice(self.elements(index));
+                true
+            }
+            // An `arguments` object, or another with all its elements its own.
+            V::Object(index) => {
+                let Some(rec) = self.objects.get(index).copied().filter(|rec| rec.proxy == NO_PROXY) else {
+                    return false;
+                };
+                let own = |heap: &mut Heap, atom: u32| match heap.shapes.property(rec.shape, atom) {
+                    Some((slot, flags)) if flags & shape::ACCESSOR == 0 => heap.slots.data.get((rec.start + slot) as usize).copied(),
+                    _ => None,
+                };
+                let Some(len) = own(self, LENGTH).and_then(Val::as_num).filter(|len| (0.0..=f64::from(MAX_ARRAY)).contains(len)) else {
+                    return false;
+                };
+                for i in 0..len as u32 {
+                    let Some(value) = self.key(pool, Val::num(f64::from(i))).ok().and_then(|atom| own(self, atom)) else {
+                        return false;
+                    };
+                    out.push(value);
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether a string has no property `which`, one of the symbols by which a separator or
+    /// a pattern takes over.
+    pub(super) fn strings_lack(&mut self, pool: Pool<'_>, which: usize) -> bool {
+        self.lacks(pool, self.intrinsics[STRING_PROTO], which)
+    }
+
+    /// Whether object `value` neither has nor inherits the property of symbol `which`. False
+    /// when a proxy would have to tell.
+    fn lacks(&mut self, pool: Pool<'_>, value: Val, which: usize) -> bool {
+        let found = self.key(pool, self.intrinsics[which]).and_then(|atom| self.has(pool, value, atom));
+        if found.is_err() {
+            self.pending = None;
+        }
+        matches!(found, Ok(false))
+    }
+
+    /// `target.concat(...args)` for a plain array, when each array in it has all its elements
+    /// and nothing says what to spread (`Symbol.isConcatSpreadable`).
+    fn joined_parts(&mut self, pool: Pool<'_>, target: Val, args: &[Val]) -> Result<Option<Val>, RunError> {
+        if !matches!(target.unpack(), V::Array(_)) || !self.plain_array_species(target) {
+            return Ok(None);
+        }
+        let mut out = Vec::new();
+        for part in std::iter::once(target).chain(args.iter().copied()) {
+            let object = matches!(part.unpack(), V::Array(_) | V::Object(_) | V::Fn(_) | V::Closure(_));
+            if object && !self.lacks(pool, part, SPREADABLE_SYMBOL) {
+                return Ok(None);
+            }
+            match part.unpack() {
+                V::Array(index) => {
+                    if self.arrays.get(index).is_none_or(|rec| rec.flags & (HOLEY | INDEX_ACCESSOR) != 0) {
+                        return Ok(None);
+                    }
+                    out.extend_from_slice(self.elements(index));
+                }
+                _ => out.push(part),
+            }
+        }
+        if out.len() > MAX_ARRAY as usize {
+            return Ok(None);
+        }
+        self.new_array(out.into_iter()).map(Some)
+    }
+
+    /// `text.split(separator, limit)`.
+    pub(crate) fn split(&mut self, pool: Pool<'_>, s: S, separator: Option<S>, limit: usize) -> Result<Val, RunError> {
+        // Each part's range in the text.
+        let mut parts: Vec<(usize, usize)> = Vec::new();
+        let text = units(pool, self, s);
+        let len = text.len();
+        match separator.map(|separator| units(pool, self, separator)) {
+            None => parts.push((0, len)),
+            Some(separator) if separator.len() == 0 => parts.extend((0..len.min(limit)).map(|i| (i, i + 1))),
+            Some(separator) => {
+                let mut start = 0;
+                while parts.len() < limit
+                    && let Some(at) = text.find(separator, start)
+                {
+                    parts.push((start, at));
+                    start = at + separator.len();
+                }
+                parts.push((start, len));
+            }
+        }
+        parts.truncate(limit);
+        let mut values = Vec::with_capacity(parts.len());
+        for (start, end) in parts {
+            values.push(self.substring(pool, s, start, end)?);
+        }
+        self.new_array(values.into_iter())
+    }
+
+    pub(crate) fn array_len(&self, array: u32) -> u32 {
+        self.arrays.get(array).map_or(0, |rec| rec.len)
+    }
+
+    /// Element `i` of array `array`; `None` past its end and for a hole.
+    #[inline(always)]
+    pub(crate) fn array_item(&self, array: u32, i: u32) -> Option<Val> {
+        let rec = self.arrays.get(array).filter(|rec| i < rec.len)?;
+        self.slots.data.get((rec.start + i) as usize).copied().filter(|&item| item != Val::HOLE)
+    }
+
+    /// Writes element `i` of `made`, an array that long no program has seen.
+    #[inline(always)]
+    pub(crate) fn put_item(&mut self, made: Val, i: u32, item: Val) {
+        if let V::Array(array) = made.unpack()
+            && let Some(rec) = self.arrays.get(array)
+            && let Some(slot) = self.slots.data.get_mut((rec.start + i) as usize)
+        {
+            *slot = item;
+        }
+    }
+
+    pub(crate) fn leave_hole(&mut self, made: Val, i: u32) {
+        self.put_item(made, i, Val::HOLE);
+        if let V::Array(array) = made.unpack()
+            && let Some(rec) = self.arrays.get_mut(array)
+        {
+            rec.flags |= super::HOLEY;
+        }
+    }
+
+    pub(crate) fn push_item(&mut self, made: Val, item: Val) -> Result<(), RunError> {
+        match made.unpack() {
+            V::Array(array) if self.push_fast(made, item).is_none() => self.set_element(array, self.array_len(array), item),
+            _ => Ok(()),
+        }
+    }
+
+    fn has_own(&mut self, pool: Pool<'_>, target: Val, key: Val) -> Result<Option<Val>, RunError> {
+        let plain = matches!(target.unpack(), V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_))
+            && matches!(key.unpack(), V::Str(_) | V::Symbol(_) | V::Num(_))
+            && self.proxy_id(target).is_none();
+        if !plain {
+            return Ok(None);
+        }
+        let atom = self.key(pool, key)?;
+        Ok(Some(Val::bool(self.own_flags(pool, target, atom)?.is_some())))
+    }
+
+    /// The entries of the `Map` or `Set` `target`: its own private property `kind`.
+    fn store_of(&mut self, pool: Pool<'_>, target: Val, kind: usize) -> Result<Option<Val>, RunError> {
+        let V::Object(index) = target.unpack() else {
+            return Ok(None);
+        };
+        let rec = self.object(index)?;
+        if rec.proxy != NO_PROXY {
+            return Ok(None);
+        }
+        let atom = self.key(pool, self.intrinsics[kind])?;
+        Ok(self.shapes.property(rec.shape, atom).map(|(slot, _)| self.slots.data[(rec.start + slot) as usize]))
+    }
+
+    /// The structure and slots of `value` when it is an object like `{}` makes.
+    fn plain_object(&self, value: Val) -> Option<(u32, usize)> {
+        let (V::Object(index), V::Object(proto)) = (value.unpack(), self.intrinsics[OBJECT_PROTO].unpack()) else {
+            return None;
+        };
+        let rec = self.objects.get(index)?;
+        let plain = rec.proxy == NO_PROXY && self.shapes.proto(rec.shape) == proto && self.typed_array(value).is_none();
+        plain.then_some((rec.shape, rec.start as usize))
+    }
+
+    /// `Object.defineProperty(target, key, descriptor)` for a property an ordinary object or
+    /// a function lacks and can gain, when reading the descriptor runs no code.
+    fn define_new(&mut self, pool: Pool<'_>, target: Val, key: Val, descriptor: Val) -> Result<Option<Val>, RunError> {
+        let ordinary = matches!(target.unpack(), V::Object(_) | V::Fn(_) | V::Closure(_))
+            && target != self.intrinsics[ARRAY_PROTO]
+            && self.proxy_id(target).is_none()
+            && self.typed_array(target).is_none();
+        if !ordinary || !matches!(key.unpack(), V::Str(_) | V::Symbol(_) | V::Num(_)) {
+            return Ok(None);
+        }
+        let (Some((shape, start)), V::Object(proto)) = (self.plain_object(descriptor), self.intrinsics[OBJECT_PROTO].unpack())
+        else {
+            return Ok(None);
+        };
+        let inherited = self.object(proto)?.shape;
+        let mut fields = [None; 6];
+        for (field, atom) in fields.iter_mut().zip([ENUMERABLE, CONFIGURABLE, VALUE, WRITABLE, GET, SET]) {
+            if let Some((slot, flags)) = self.shapes.property(shape, atom) {
+                let value = self.slots.data[start + slot as usize];
+                if flags & shape::ACCESSOR != 0 || value == Val::UNINIT {
+                    return Ok(None);
+                }
+                *field = Some(value);
+            } else if self.shapes.property(inherited, atom).is_some() {
+                return Ok(None);
+            }
+        }
+        let [enumerable, configurable, value, writable, get, set] = fields;
+        let accessor = get.is_some() || set.is_some();
+        let callable = |f: Option<Val>| f.is_none_or(|f| f == Val::UNDEFINED || f.is_function());
+        if accessor && (value.is_some() || writable.is_some() || !callable(get) || !callable(set)) {
+            return Ok(None);
+        }
+        let V::Object(index) = self.as_object(pool, target)?.unpack() else {
+            return Ok(None);
+        };
+        let atom = self.key(pool, key)?;
+        let own = self.object(index)?.shape;
+        if !self.shapes.extensible(own) || self.shapes.property(own, atom).is_some() {
+            return Ok(None);
+        }
+        let flag = |field: Option<Val>, flag: u8| if field.is_some_and(Val::truthy) { flag } else { 0 };
+        let flags = flag(enumerable, shape::ENUMERABLE) | flag(configurable, shape::CONFIGURABLE);
+        if accessor {
+            let or_undefined = |f: Option<Val>| f.unwrap_or(Val::UNDEFINED);
+            self.define_accessor(pool, target, atom, or_undefined(get), or_undefined(set), 3, flags)?;
+        } else {
+            let flags = flags | flag(writable, shape::WRITABLE);
+            self.define(pool, target, atom, value.unwrap_or(Val::UNDEFINED), flags)?;
+        }
+        Ok(Some(target))
+    }
+
+    /// The `arguments` object of a call with `values`: `made`, the one for none, and the
+    /// values by their index.
+    pub(crate) fn arguments_object(&mut self, pool: Pool<'_>, made: Val, values: Val) -> Result<Val, RunError> {
+        let (V::Object(made), V::Array(values)) = (made.unpack(), values.unpack()) else {
+            return Err(RunError::Fault(Fault::NotObject));
+        };
+        let made = self.object(made)?;
+        let (own, count) = (self.shapes.len(made.shape) as usize, self.array_len(values));
+        let object = self.new_object(own + count as usize)?;
+        let V::Object(index) = object.unpack() else {
+            return Ok(object);
+        };
+        let start = self.object(index)?.start as usize;
+        self.slots.data.copy_within(made.start as usize..made.start as usize + own, start);
+        self.objects.items[index as usize].shape = made.shape;
+        if let Some(slot) = self.shapes.slot(made.shape, LENGTH) {
+            self.slots.data[start + slot as usize] = Val::num(f64::from(count));
+        }
+        for i in 0..count {
+            let atom = self.key(pool, Val::num(f64::from(i)))?;
+            let value = self.elements(values)[i as usize];
+            self.add_property(index, atom, value, shape::DATA)?;
+        }
+        Ok(object)
+    }
+
+    /// `Object.assign` among plain objects where no getter or setter would run.
+    fn assign(&mut self, pool: Pool<'_>, args: &[Val]) -> Result<Option<Val>, RunError> {
+        let Some((&target, sources)) = args.split_first() else {
+            return Ok(None);
+        };
+        let Some((shape, _)) = self.plain_object(target) else {
+            return Ok(None);
+        };
+        let V::Object(proto) = self.intrinsics[OBJECT_PROTO].unpack() else {
+            return Ok(None);
+        };
+        let inherited = self.object(proto)?.shape;
+        let mut props = Vec::new();
+        for &source in sources {
+            if source == Val::UNDEFINED || source == Val::NULL {
+                continue;
+            }
+            // One that is the target too is read after the writes before it.
+            let Some((from, start)) = self.plain_object(source).filter(|_| !strict_eq(pool, self, source, target)) else {
+                return Ok(None);
+            };
+            let mut found = Vec::new();
+            for (slot, (atom, flags)) in self.shapes.properties(from).into_iter().enumerate() {
+                if flags & shape::ENUMERABLE == 0 {
+                    continue;
+                }
+                let value = self.slots.data[start + slot];
+                let writable = match self.shapes.property(shape, atom) {
+                    Some((_, own)) => own & (shape::WRITABLE | shape::ACCESSOR) == shape::WRITABLE,
+                    None => self.shapes.property(inherited, atom).is_none(),
+                };
+                if flags & shape::ACCESSOR != 0 || value == Val::UNINIT || !writable {
+                    return Ok(None);
+                }
+                found.push((atom, value));
+            }
+            for (atom, at) in self.key_order(pool, found.iter().map(|&(atom, _)| atom)) {
+                props.push((atom, found[at].1));
+            }
+        }
+        for (atom, value) in props {
+            self.set(pool, target, atom, value)?;
+        }
+        Ok(Some(target))
+    }
+}

@@ -28,6 +28,8 @@ pub(crate) struct Late {
 #[derive(Default)]
 struct File {
     source: Option<Box<dyn FunctionSource>>,
+    /// Includes nested stubs discovered when compiling another stub.
+    pending: usize,
     /// Its functions' ids.
     names: FastMap<String, u32>,
     /// The module's globals from `first_global` on have cells of their own.
@@ -61,7 +63,7 @@ impl Vm {
         let mut file = File { source, first_global: prelude_globals, ..File::default() };
         self.add_functions(current, host, module.functions, &mut file, None)?;
         let entry = file.names.get("@entry").copied().ok_or(RunError::UnknownFunction("@entry".into()))?;
-        if file.source.is_some() {
+        if file.pending != 0 {
             self.late.files.push(file);
         }
         Ok(entry)
@@ -99,7 +101,15 @@ impl Vm {
             None => Err(MISSING),
         };
         let added = functions.and_then(|functions| self.add_functions(program, host, functions, &mut file, Some((at, func))));
-        self.late.files[at as usize] = file;
+        if added.is_ok() {
+            file.pending -= 1;
+        }
+        // The last compilation can introduce nested stubs. Only after adding
+        // them can we drop the source and the file's name and cell maps.
+        // Keep the empty slot so other files' ids remain valid.
+        if file.pending != 0 {
+            self.late.files[at as usize] = file;
+        }
         let compiled = added?;
         self.late.stubs.remove(&func);
         if compiled != func {
@@ -201,7 +211,6 @@ impl Vm {
             imports: lowered.imports,
             strs,
             debug: lowered.debug,
-            empty_args: lowered.empty_args,
         };
         // The program so far, if this follows on from it.
         let last = self.dynamic_programs.last().filter(|last| {
@@ -244,6 +253,7 @@ impl Vm {
         let at = stub.map_or(self.late.files.len() as u32, |(at, _)| at);
         for (i, function) in functions[..new].iter_mut().enumerate() {
             if function.blocks.is_empty() {
+                file.pending += 1;
                 self.late.stubs.insert(func_base + i as u32, (at, std::mem::take(&mut function.name)));
             }
         }

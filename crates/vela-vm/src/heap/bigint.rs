@@ -4,7 +4,7 @@
 
 use super::Heap;
 use crate::{Fault, RunError};
-use crate::value::{Big, Pool, S, SMALL_MAX, SMALL_MIN, V, Val, is_whitespace, to_int32, units};
+use crate::value::{Big, Pool, SMALL_MAX, SMALL_MIN, V, Val, is_whitespace, to_int32, units};
 use num_bigint::BigInt;
 use num_traits::{FromPrimitive, One, Signed, ToPrimitive, Zero};
 use std::borrow::Cow;
@@ -273,7 +273,7 @@ impl Heap {
             V::Bool(b) => Some(Val::small_bigint(i64::from(b))),
             V::Num(n) if from_number => bigint_of_f64(n).map(|n| self.bigint(n)),
             V::Str(s) => {
-                let n = parse_bigint(units(pool, self, s))?;
+                let n = parse_bigint(&units(pool, self, s).wide())?;
                 Some(self.bigint(n))
             }
             _ => None,
@@ -373,7 +373,7 @@ impl Heap {
             Operand::Value(value) => match self.big(value) {
                 Some(n) => Cmp::Big(n),
                 None => match value.unpack() {
-                    V::Str(s) => match parse_bigint(units(pool, self, s)) {
+                    V::Str(s) => match parse_bigint(&units(pool, self, s).wide()) {
                         Some(n) => Cmp::Big(Cow::Owned(n)),
                         None => return Ok(None),
                     },
@@ -388,7 +388,7 @@ impl Heap {
         if matches!(b.unpack(), V::BigInt(_)) {
             return Ok(a == b);
         }
-        if let V::Str(S::Const(_) | S::Heap { .. }) = b.unpack() {
+        if let V::Str(_) = b.unpack() {
             // A string that is no BigInt equals none.
             let is_big = |v: Val| self.comparable(pool, Operand::Value(v));
             return Ok(matches!(

@@ -25,6 +25,33 @@ fn days_to_month(year: f64, month: f64) -> f64 {
     from_year + BEFORE[month] + if leap && month > 1 { 1.0 } else { 0.0 }
 }
 
+/// The year, month (from 1) and day of the month that is `days` after 1970-01-01, in
+/// years that start in March, so that a leap day is the last of one.
+fn civil(days: i64) -> (i64, i64, i64) {
+    const ERA: i64 = 146_097; // 400 years
+    let days = days + 719_468; // from 0000-03-01
+    let day = days.rem_euclid(ERA);
+    let year = (day - day / 1460 + day / 36_524 - day / (ERA - 1)) / 365;
+    let day = day - (365 * year + year / 4 - year / 100);
+    let month = (5 * day + 2) / 153;
+    let date = day - (153 * month + 2) / 5 + 1;
+    let month = if month < 10 { month + 3 } else { month - 9 };
+    (year + days.div_euclid(ERA) * 400 + i64::from(month <= 2), month, date)
+}
+
+/// `toISOString`'s text for a finite time value.
+pub(crate) fn iso_text(time: f64) -> String {
+    let time = time as i64;
+    let (days, ms) = (time.div_euclid(MS_PER_DAY as i64), time.rem_euclid(MS_PER_DAY as i64));
+    let (year, month, date) = civil(days);
+    let year = match year {
+        0..=9999 => format!("{year:04}"),
+        _ => format!("{}{:06}", if year < 0 { '-' } else { '+' }, year.abs()),
+    };
+    let (hour, minute, second) = (ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60);
+    format!("{year}-{month:02}-{date:02}T{hour:02}:{minute:02}:{second:02}.{:03}Z", ms % 1000)
+}
+
 /// A date and time, as read from a string, before its zone applies.
 #[derive(Default)]
 struct Fields {

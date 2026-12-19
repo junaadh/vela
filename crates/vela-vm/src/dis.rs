@@ -181,7 +181,8 @@ impl Line<'_> {
             NewObject { dst } => op("new.object", format!("r{dst}")),
             GetProp { dst, site } => {
                 let site = p.sites[site as usize];
-                op("get.prop", format!("r{dst}, r{}.{}", site.obj, p.atom(site.atom)))
+                let name = if site.new_prototype { "new.prototype" } else { "get.prop" };
+                op(name, format!("r{dst}, r{}.{}", site.obj, p.atom(site.atom)))
             }
             SetProp { src, site } => {
                 let site = p.sites[site as usize];

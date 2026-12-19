@@ -64,7 +64,7 @@ impl Interactive {
                         *id = *self
                             .cells
                             .get(*id as usize)
-                            .ok_or(RunError::Fault(Fault::InteractiveGlobalRange))?;
+                            .ok_or(Fault::InteractiveGlobalRange)?;
                     }
                 }
             }
@@ -72,6 +72,7 @@ impl Interactive {
         self.base.lowered = load::lower_onto(out, &module)?;
         if first {
             self.bootstrap_functions = self.base.lowered.funcs.len();
+            self.base.lowered.prelude_sites = self.base.lowered.sites.len();
         }
         vm.heap.atoms.clear();
         self.base.externs.extend(
@@ -220,7 +221,7 @@ impl Vm {
             V::Symbol(_) => {
                 let description = self.heap.symbol_description(value);
                 let name = match description.unpack() {
-                    V::Str(s) => String::from_utf16_lossy(units(program.pool(), &self.heap, s)),
+                    V::Str(s) => units(program.pool(), &self.heap, s).lossy(),
                     _ => String::new(),
                 };
                 Ok(Value::from(format!("Symbol({name})")))
@@ -319,6 +320,7 @@ impl Vm {
         limits: Limits,
     ) -> Result<(), RunError> {
         self.sites.extend_from_slice(&program.sites[self.sites.len()..]);
+        self.prelude_sites = program.prelude_sites;
         self.links
             .extend(program.imports[self.links.len()..].iter().map(|(m, e)| {
                 if m == NATIVE_MODULE {

@@ -424,7 +424,7 @@ impl Heap {
         let rec = self
             .objects
             .get_mut(index)
-            .ok_or(RunError::Fault(Fault::NotObject))?;
+            .ok_or(Fault::NotObject)?;
         if rec.host != NO_HOST {
             return Err(RunError::Fault(Fault::AlreadyInitialized));
         }
@@ -559,7 +559,7 @@ impl Heap {
         let size = ElementKind::from_code(kind).map_or(1, ElementKind::size);
         let total = self
             .buffer_len(buffer)
-            .ok_or(RunError::Fault(Fault::NotArrayBuffer))?;
+            .ok_or(Fault::NotArrayBuffer)?;
         if offset < 0.0 || length < 0.0 || offset as usize + length as usize * size > total {
             return Err(RunError::Fault(Fault::ViewRange));
         }
@@ -809,9 +809,9 @@ impl Heap {
         let view = self
             .view(value)
             .filter(|view| view.kind == DATA_VIEW)
-            .ok_or(RunError::Fault(Fault::NotDataView))?;
+            .ok_or(Fault::NotDataView)?;
         let kind =
-            ElementKind::from_code(kind).ok_or(RunError::Fault(Fault::BadElementKind))?;
+            ElementKind::from_code(kind).ok_or(Fault::BadElementKind)?;
         if offset < 0.0 || offset + kind.size() as f64 > f64::from(view.length) {
             return Err(RunError::Thrown {
                 kind: crate::api::ErrorKind::RangeError,
@@ -866,7 +866,7 @@ impl Heap {
     ) -> Result<(), RunError> {
         let (view, kind) = self
             .typed_array(target)
-            .ok_or(RunError::Fault(Fault::NotTypedArray))?;
+            .ok_or(Fault::NotTypedArray)?;
         let end = end.min(view.length);
         if start >= end {
             return Ok(());
@@ -886,7 +886,7 @@ impl Heap {
     pub(crate) fn typed_sort(&mut self, target: Val) -> Result<(), RunError> {
         let (view, kind) = self
             .typed_array(target)
-            .ok_or(RunError::Fault(Fault::NotTypedArray))?;
+            .ok_or(Fault::NotTypedArray)?;
         let size = kind.size();
         let bytes = self.view_bytes_mut(&view);
         if kind.is_bigint() {

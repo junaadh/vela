@@ -32,6 +32,8 @@ pub(crate) struct Task {
     pub pc: u32,
     /// Program whose bytecode contains the saved instruction.
     pub program_base: u32,
+    /// Closure whose frame became the root at first suspension.
+    pub closure: u64,
     /// The slot that gets the value a resumption sends.
     pub dst: u16,
     pub state: TaskState,
@@ -82,10 +84,12 @@ impl Tasks {
             top: 0,
             pc: 0,
             program_base: 0,
+            closure: 0,
             dst: 0,
             state: TaskState::Start,
             owner,
             resumer: Frame {
+                closure: 0,
                 ret_pc: 0,
                 base: 0,
                 top: 0,

@@ -27,7 +27,7 @@ const NONE: u32 = u32::MAX;
 /// No prototype: an object index no object has.
 pub(crate) const NO_PROTO: u32 = u32::MAX;
 /// Up to this many properties a lookup walks the chain instead of building a table.
-const WALK: u32 = 8;
+pub(crate) const WALK: u32 = 8;
 
 /// Property attributes, as JavaScript's property descriptors have them.
 pub(crate) const WRITABLE: u8 = 1;
@@ -43,6 +43,8 @@ pub(crate) const DATA: u8 = WRITABLE | ENUMERABLE | CONFIGURABLE;
 
 struct Shape {
     parent: u32,
+    /// For a suffix, the original shape whose lookup table it reuses.
+    suffix_of: u32,
     /// The property this structure added: the one in slot `len - 1`.
     atom: u32,
     /// Its attributes.
@@ -54,19 +56,52 @@ struct Shape {
     proto: u32,
     /// The empty structure this one descends from.
     root: u32,
-    /// On a root: the most properties any descendant has. New objects with this root
-    /// start with room for that many, so a constructor fills them without growing.
+    /// Bounded initial capacity for objects with this root.
     widest: u32,
-    transitions: HashMap<(u32, u8), u32>,
+    transitions: Transitions,
     /// Name to slot and attributes, built on demand for structures with more than `WALK`
     /// properties.
-    table: Option<HashMap<u32, (u32, u8)>>,
+    table: Option<Box<HashMap<u32, (u32, u8)>>>,
+}
+
+/// The structures one more property leads to, by its name and attributes. Nearly every
+/// structure has one at most, which needs no table.
+#[derive(Default)]
+enum Transitions {
+    #[default]
+    None,
+    One(u32, u8, u32),
+    Many(Box<HashMap<(u32, u8), u32>>),
+}
+
+impl Transitions {
+    fn get(&self, atom: u32, flags: u8) -> Option<u32> {
+        match self {
+            Transitions::None => None,
+            &Transitions::One(name, attributes, child) => (name == atom && attributes == flags).then_some(child),
+            Transitions::Many(children) => children.get(&(atom, flags)).copied(),
+        }
+    }
+
+    /// Adds one that is not there.
+    fn insert(&mut self, atom: u32, flags: u8, child: u32) {
+        match self {
+            Transitions::None => *self = Transitions::One(atom, flags, child),
+            &mut Transitions::One(name, attributes, first) => {
+                *self = Transitions::Many(Box::new(HashMap::from_iter([((name, attributes), first), ((atom, flags), child)])));
+            }
+            Transitions::Many(children) => {
+                children.insert((atom, flags), child);
+            }
+        }
+    }
 }
 
 impl Shape {
     fn root(proto: u32, id: u32, extensible: bool) -> Shape {
         Shape {
             parent: NONE,
+            suffix_of: NONE,
             atom: NONE,
             flags: 0,
             extensible,
@@ -74,7 +109,7 @@ impl Shape {
             proto,
             root: id,
             widest: 0,
-            transitions: HashMap::default(),
+            transitions: Transitions::None,
             table: None,
         }
     }
@@ -84,6 +119,7 @@ pub(crate) struct Shapes {
     shapes: Vec<Shape>,
     /// The empty structure of each prototype, extensible or not.
     roots: HashMap<(u32, bool), u32>,
+    suffixes: HashMap<u32, u32>,
 }
 
 impl Default for Shapes {
@@ -91,6 +127,7 @@ impl Default for Shapes {
         Shapes {
             shapes: vec![Shape::root(NO_PROTO, ROOT, true)],
             roots: HashMap::default(),
+            suffixes: HashMap::default(),
         }
     }
 }
@@ -100,6 +137,7 @@ impl Shapes {
         self.shapes.clear();
         self.shapes.push(Shape::root(NO_PROTO, ROOT, true));
         self.roots.clear();
+        self.suffixes.clear();
     }
 
     /// The empty structure of objects whose prototype is object `proto`.
@@ -139,6 +177,11 @@ impl Shapes {
         self.shapes.get(root as usize).map_or(0, |s| s.widest)
     }
 
+    /// Whether some structure has object `index` as its prototype.
+    pub(crate) fn is_proto(&self, index: u32) -> bool {
+        self.roots.contains_key(&(index, true)) || self.roots.contains_key(&(index, false))
+    }
+
     /// Every object some structure uses as a prototype. Structures are not collected, so
     /// these stay alive.
     pub(crate) fn protos(&self) -> impl Iterator<Item = u32> + '_ {
@@ -164,50 +207,61 @@ impl Shapes {
 
     /// The slot and attributes of property `atom` in `shape`.
     pub(crate) fn property(&mut self, shape: u32, atom: u32) -> Option<(u32, u8)> {
-        let len = self.shapes.get(shape as usize)?.len;
+        let current = self.shapes.get(shape as usize)?;
+        let len = current.len;
         if len <= WALK {
-            let mut id = shape;
-            while self.shapes[id as usize].len > 0 {
-                let s = &self.shapes[id as usize];
-                if s.atom == atom {
-                    return Some((s.len - 1, s.flags));
-                }
-                id = s.parent;
-            }
+            return self.reverse(shape).find_map(|(slot, key, flags)| (key == atom).then_some((slot, flags)));
+        }
+        // An existing add transition proves the property was absent. Replaying
+        // a wide object literal or JSON record must not materialize a lookup
+        // table for every intermediate prefix of the same chain.
+        if current.table.is_none() && current.transitions.get(atom, DATA).is_some() {
             return None;
         }
+        let shape = if current.suffix_of == NONE { shape } else { current.suffix_of };
+        let skipped = self.shapes[shape as usize].len - len;
         if self.shapes[shape as usize].table.is_none() {
             let table = self.build(shape);
-            self.shapes[shape as usize].table = Some(table);
+            self.shapes[shape as usize].table = Some(Box::new(table));
         }
         self.shapes[shape as usize]
             .table
             .as_ref()
             .and_then(|table| table.get(&atom).copied())
+            .and_then(|(slot, flags)| Some((slot.checked_sub(skipped)?, flags)))
     }
 
     fn build(&self, shape: u32) -> HashMap<u32, (u32, u8)> {
         let mut table = HashMap::with_capacity_and_hasher(self.shapes[shape as usize].len as usize, Default::default());
-        let mut id = shape;
-        while self.shapes[id as usize].len > 0 {
-            let s = &self.shapes[id as usize];
-            table.insert(s.atom, (s.len - 1, s.flags));
-            id = s.parent;
+        for (slot, atom, flags) in self.reverse(shape) {
+            table.insert(atom, (slot, flags));
         }
         table
+    }
+
+    /// The ordinary property objects with structure `shape` gained next, if it was always
+    /// the same one. `shape` does not have it.
+    #[inline]
+    pub(crate) fn only_next(&self, shape: u32) -> Option<u32> {
+        match self.shapes.get(shape as usize)?.transitions {
+            Transitions::One(atom, DATA, _) => Some(atom),
+            _ => None,
+        }
     }
 
     /// The structure after adding `atom`, which `shape` does not have, with attributes
     /// `flags`.
     pub(crate) fn add_with(&mut self, shape: u32, atom: u32, flags: u8) -> u32 {
-        if let Some(&child) = self.shapes[shape as usize].transitions.get(&(atom, flags)) {
+        if let Some(child) = self.shapes[shape as usize].transitions.get(atom, flags) {
             return child;
         }
         let len = self.shapes[shape as usize].len + 1;
         let proto = self.shapes[shape as usize].proto;
         let root = self.shapes[shape as usize].root;
         let widest = &mut self.shapes[root as usize].widest;
-        *widest = (*widest).max(len);
+        // One dictionary with thousands of keys must not determine the
+        // initial allocation of every subsequent instance.
+        *widest = (*widest).max(len.min(16));
         let extensible = self.shapes[shape as usize].extensible;
         let table = self.shapes[shape as usize].table.take().map(|mut table| {
             table.insert(atom, (len - 1, flags));
@@ -216,6 +270,7 @@ impl Shapes {
         let child = self.shapes.len() as u32;
         self.shapes.push(Shape {
             parent: shape,
+            suffix_of: NONE,
             atom,
             flags,
             extensible,
@@ -223,35 +278,54 @@ impl Shapes {
             proto,
             root,
             widest: 0,
-            transitions: HashMap::default(),
+            transitions: Transitions::None,
             table,
         });
-        self.shapes[shape as usize].transitions.insert((atom, flags), child);
+        self.shapes[shape as usize].transitions.insert(atom, flags, child);
         child
+    }
+
+    /// Deleting keys in insertion order would otherwise rebuild every
+    /// remaining prefix at each step. Share the chain and its lookup table.
+    pub(crate) fn without_first(&mut self, shape: u32) -> u32 {
+        if let Some(&id) = self.suffixes.get(&shape) {
+            return id;
+        }
+        let source = &self.shapes[shape as usize];
+        debug_assert!(source.len > 1);
+        let id = self.shapes.len() as u32;
+        self.shapes.push(Shape {
+            suffix_of: if source.suffix_of == NONE { shape } else { source.suffix_of },
+            parent: source.parent,
+            atom: source.atom,
+            flags: source.flags,
+            len: source.len - 1,
+            ..Shape::root(source.proto, source.root, source.extensible)
+        });
+        self.suffixes.insert(shape, id);
+        id
+    }
+
+    // A suffix ends before the root. Count the visible slots, including
+    // when new properties have subsequently been appended to a suffix.
+    fn reverse(&self, mut id: u32) -> impl Iterator<Item = (u32, u32, u8)> + '_ {
+        (0..self.len(id)).rev().map(move |slot| {
+            let s = &self.shapes[id as usize];
+            id = s.parent;
+            (slot, s.atom, s.flags)
+        })
     }
 
     /// The property names and attributes of `shape`, in slot order.
     pub(crate) fn properties(&self, shape: u32) -> Vec<(u32, u8)> {
-        let mut out = Vec::new();
-        let mut id = shape;
-        while (id as usize) < self.shapes.len() && self.shapes[id as usize].len > 0 {
-            let s = &self.shapes[id as usize];
-            out.push((s.atom, s.flags));
-            id = s.parent;
-        }
+        let mut out: Vec<_> = self.reverse(shape).map(|(_, atom, flags)| (atom, flags)).collect();
         out.reverse();
         out
     }
 
     /// The property names of `shape`, in slot order.
     pub(crate) fn names(&self, shape: u32) -> Vec<u32> {
-        let mut names = Vec::new();
-        let mut id = shape;
-        while (id as usize) < self.shapes.len() && self.shapes[id as usize].len > 0 {
-            let s = &self.shapes[id as usize];
-            names.push(s.atom);
-            id = s.parent;
-        }
+        let mut names: Vec<_> = self.reverse(shape).map(|(_, atom, _)| atom).collect();
         names.reverse();
         names
     }
@@ -276,6 +350,73 @@ mod tests {
         assert_eq!(shapes.slot(ba, 1), Some(1));
         assert_eq!(shapes.slot(ab, 3), None);
         assert_eq!(shapes.names(ba), vec![2, 1]);
+    }
+
+    #[test]
+    fn the_only_next_property_is_known_until_another_follows() {
+        let mut shapes = Shapes::default();
+        assert_eq!(shapes.only_next(ROOT), None);
+        let a = shapes.add_with(ROOT, 1, DATA);
+        assert_eq!(shapes.only_next(ROOT), Some(1));
+        shapes.add_with(a, 2, ENUMERABLE);
+        assert_eq!(shapes.only_next(a), None);
+        shapes.add_with(ROOT, 2, DATA);
+        assert_eq!(shapes.only_next(ROOT), None);
+    }
+
+    #[test]
+    fn removing_first_keys_reuses_the_chain_without_reserving_dictionary_sized_instances() {
+        let mut shapes = Shapes::default();
+        let mut full = ROOT;
+        for atom in 0..1024 {
+            full = shapes.add_with(full, atom, DATA);
+        }
+        assert!(shapes.widest(ROOT) <= 16);
+        let mut suffix = full;
+        for atom in 0..1000 {
+            let next = shapes.without_first(suffix);
+            assert_eq!(shapes.without_first(suffix), next);
+            suffix = next;
+            assert_eq!(shapes.slot(suffix, atom), None);
+            assert_eq!(shapes.slot(suffix, atom + 1), Some(0));
+        }
+        assert!(shapes.count() <= 2049);
+        assert_eq!(shapes.slot(full, 0), Some(0));
+        let appended = shapes.add_with(suffix, 0, ENUMERABLE);
+        assert_eq!(shapes.property(appended, 0), Some((24, ENUMERABLE)));
+        assert_eq!(shapes.slot(appended, 1000), Some(0));
+        assert_eq!(shapes.slot(suffix, 0), None);
+        assert_eq!(shapes.names(appended), (1000..1024).chain([0]).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn rebuilding_wide_records_keeps_lookup_tables_linear() {
+        let mut shapes = Shapes::default();
+        for _ in 0..3 {
+            let mut shape = ROOT;
+            for atom in 0..2048 {
+                assert_eq!(shapes.slot(shape, atom), None);
+                shape = shapes.add_with(shape, atom, DATA);
+            }
+            assert_eq!(shapes.slot(shape, 42), Some(42));
+        }
+        assert_eq!(shapes.shapes.iter().filter(|s| s.table.is_some()).count(), 1);
+    }
+
+    #[test]
+    fn a_structure_finds_each_of_its_children() {
+        let mut shapes = Shapes::default();
+        let flags = [DATA, ENUMERABLE, 0];
+        let children: Vec<u32> = (0..60).map(|i| shapes.add_with(ROOT, i / 3, flags[i as usize % 3])).collect();
+        assert_eq!(shapes.count(), 61);
+        for (i, &child) in children.iter().enumerate() {
+            let (atom, flags) = (i as u32 / 3, flags[i % 3]);
+            assert_eq!(shapes.add_with(ROOT, atom, flags), child);
+            assert_eq!(shapes.properties(child), vec![(atom, flags)]);
+        }
+        assert_eq!(shapes.count(), 61);
+        // There are a hundred thousand of them in a large program.
+        assert!(size_of::<Shape>() <= 56);
     }
 
     #[test]

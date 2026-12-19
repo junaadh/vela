@@ -4,17 +4,273 @@
 //! (builtins/regexp.ts); the VM only compiles and matches.
 
 use super::Heap;
+use super::direct::Direct;
 use crate::{Fault, RunError};
-use crate::value::{Pool, V, Val};
-use std::collections::HashMap;
+use crate::value::{Pool, S, V, Val, Units, run_while};
+use crate::FastMap;
+use std::hash::BuildHasher;
 
 /// Every pattern compiled so far, by source and flags. A compiled pattern is a pure
 /// function of those, so it is kept for the VM's life and shared by every `RegExp`
 /// made from the same source.
 #[derive(Default)]
 pub(crate) struct Regexps {
-    items: Vec<(regress::Regex, bool)>,
-    by_key: HashMap<(Box<[u16]>, Box<str>), u32>,
+    items: Vec<Pattern>,
+    /// By the hash of the source and flags, or the first free number after it.
+    by_hash: FastMap<u64, u32>,
+}
+
+impl Regexps {
+    /// The pattern compiled from `source` and `flags`, or the hash to keep it under.
+    fn find(&self, source: &[u16], flags: &[u16]) -> Result<u32, u64> {
+        let mut hash = self.by_hash.hasher().hash_one((source, flags));
+        while let Some(&index) = self.by_hash.get(&hash) {
+            let pattern = &self.items[index as usize];
+            if *pattern.source == *source && *pattern.flags == *flags {
+                return Ok(index);
+            }
+            hash = hash.wrapping_add(1);
+        }
+        Err(hash)
+    }
+}
+
+struct Pattern {
+    source: Box<[u16]>,
+    flags: Box<[u16]>,
+    regex: regress::Regex,
+    unicode: bool,
+    starts: Option<Starts>,
+}
+
+/// The code units a match must start with, when they are few and the pattern is simple
+/// enough to tell: where none of them is, the engine need not look.
+struct Starts {
+    /// Unused places repeat the first.
+    units: [u16; 8],
+    alternatives: Vec<Alternative>,
+    /// The pattern is no more than one of them.
+    whole: bool,
+    /// A match starts where the text does (`^`).
+    anchored: bool,
+}
+
+/// What one alternative of a pattern starts with: one of `first`, and the text `then`.
+struct Alternative {
+    first: Box<[u16]>,
+    then: Box<[u16]>,
+}
+
+impl Starts {
+    /// Those of pattern `source`.
+    fn of(source: &[u16], flags: &str) -> Option<Starts> {
+        if flags.contains(['i', 'u', 'v']) {
+            return None;
+        }
+        let mut units = Vec::new();
+        let mut alternatives = Vec::new();
+        let anchored = source.first() == Some(&u16::from(b'^'));
+        if anchored && (flags.contains('m') || next_alternative(source, 1).is_some()) {
+            return None;
+        }
+        let (mut at, mut whole) = (usize::from(anchored), true);
+        loop {
+            let first = units.len();
+            let next = first_atom(source, at, &mut units)?;
+            if units.len() > 8 || units.iter().any(|unit| (0xD800..0xE000).contains(unit)) {
+                return None;
+            }
+            // An atom that may be absent, or (`{`) that might be.
+            if next < source.len() && b"*?{".iter().any(|&c| source[next] == u16::from(c)) {
+                return None;
+            }
+            alternatives.push(Alternative { first: units[first..].into(), then: literal(source, next).into() });
+            whole &= next == source.len();
+            match next_alternative(source, next) {
+                Some(alternative) => (at, whole) = (alternative, false),
+                None => break,
+            }
+        }
+        let mut all = [*units.first()?; 8];
+        all[..units.len()].copy_from_slice(&units);
+        Some(Starts { units: all, alternatives, whole, anchored })
+    }
+
+    /// The first place in `text`, at or after `from`, where a match may start.
+    fn find(&self, text: &[u16], mut from: usize) -> Option<usize> {
+        let other = |unit| self.units.iter().fold(true, |all, &start| all & (unit != start));
+        loop {
+            let at = if self.anchored { from } else { from + run_while(&text[from..], other) };
+            if self.anchored && at > 0 {
+                return None;
+            }
+            let unit = text.get(at)?;
+            let rest = &text[at + 1..];
+            if self.alternatives.iter().any(|one| one.first.contains(unit) && rest.starts_with(&one.then)) {
+                return Some(at);
+            }
+            from = at + 1;
+        }
+    }
+}
+
+/// The plain text the pattern goes on with at `source[at]`: what any match has there.
+fn literal(source: &[u16], mut at: usize) -> Vec<u16> {
+    let is = |at: usize, set: &[u8]| source.get(at).is_some_and(|&unit| set.iter().any(|&c| unit == u16::from(c)));
+    let mut out = Vec::new();
+    while !is(at, b"[](){}^$.*+?|")
+        && let Some((unit, next)) = character(source, at)
+        && !(0xD800..0xE000).contains(&unit)
+        && !is(next, b"*?{")
+    {
+        out.push(unit);
+        at = next;
+    }
+    out
+}
+
+/// Adds what the one-character atom at `source[at]` matches to `units`: where it ends.
+/// `None` for any other atom, and for one that matches more than a few characters.
+fn first_atom(source: &[u16], at: usize, units: &mut Vec<u16>) -> Option<usize> {
+    let byte = |at: usize| source.get(at).map(|&unit| u8::try_from(unit).unwrap_or(0));
+    match byte(at)? {
+        b'[' if byte(at + 1) != Some(b'^') => {
+            let mut at = at + 1;
+            while byte(at)? != b']' {
+                let (low, next) = character(source, at)?;
+                at = next;
+                if byte(at)? != b'-' || byte(at + 1)? == b']' {
+                    units.push(low);
+                    continue;
+                }
+                let (high, next) = character(source, at + 1)?;
+                if high.checked_sub(low)? >= 8 {
+                    return None;
+                }
+                units.extend(low..=high);
+                at = next;
+            }
+            Some(at + 1)
+        }
+        b'[' | b']' | b'(' | b')' | b'{' | b'}' | b'^' | b'$' | b'.' | b'*' | b'+' | b'?' | b'|' => None,
+        _ => {
+            let (unit, next) = character(source, at)?;
+            units.push(unit);
+            Some(next)
+        }
+    }
+}
+
+/// The character at `source[at]`, written as itself or with a simple escape, and where it
+/// ends.
+fn character(source: &[u16], at: usize) -> Option<(u16, usize)> {
+    let unit = *source.get(at)?;
+    if unit != u16::from(b'\\') {
+        return Some((unit, at + 1));
+    }
+    let escaped = u8::try_from(*source.get(at + 1)?).ok()?;
+    match escaped {
+        b'n' => Some((0x0A, at + 2)),
+        b'r' => Some((0x0D, at + 2)),
+        b't' => Some((0x09, at + 2)),
+        b'u' => {
+            let digits = String::from_utf16(source.get(at + 2..at + 6)?).ok()?;
+            let hex = digits.bytes().all(|digit| digit.is_ascii_hexdigit());
+            Some((u16::from_str_radix(&digits, 16).ok().filter(|_| hex)?, at + 6))
+        }
+        _ if escaped.is_ascii_punctuation() => Some((u16::from(escaped), at + 2)),
+        _ => None,
+    }
+}
+
+/// Where the next alternative starts after `source[at]`, outside any group.
+fn next_alternative(source: &[u16], mut at: usize) -> Option<usize> {
+    let (mut depth, mut class) = (0, false);
+    while let Some(&unit) = source.get(at) {
+        at += 1;
+        match u8::try_from(unit).unwrap_or(0) {
+            b'\\' => at += 1,
+            b']' => class = false,
+            _ if class => {}
+            b'[' => class = true,
+            b'(' => depth += 1,
+            b')' => depth -= 1,
+            b'|' if depth == 0 => return Some(at),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// How to match with a plain `RegExp`: where its slots start, `lastIndex` being the first,
+/// and what they hold.
+struct Matcher {
+    start: usize,
+    last: f64,
+    pattern: Val,
+    global: bool,
+}
+
+/// Adds the replacement text `with` for `found` in `text` to `out`, its `$` patterns filled
+/// in (GetSubstitution, without named groups).
+fn substitute(with: &[u16], text: Units<'_>, found: &Found, out: &mut Vec<u16>) {
+    let captures = found.captures();
+    let digit = |at: usize| with.get(at).and_then(|&unit| char::from_u32(unit.into())?.to_digit(10)).map(|digit| digit as usize);
+    let mut at = 0;
+    while let Some(dollar) = with[at..].iter().position(|&unit| unit == u16::from(b'$')) {
+        out.extend_from_slice(&with[at..at + dollar]);
+        at += dollar;
+        let sign = with.get(at + 1).map_or(0, |&unit| u8::try_from(unit).unwrap_or(0));
+        let part = match (sign, digit(at + 1)) {
+            (b'$', _) => {
+                out.push(u16::from(b'$'));
+                at += 2;
+                continue;
+            }
+            (b'&', _) => Some((found.range.clone(), 2)),
+            (b'`', _) => Some((0..found.range.start, 2)),
+            (b'\'', _) => Some((found.range.end..text.len(), 2)),
+            (_, Some(one)) => {
+                let two = digit(at + 2).map(|next| one * 10 + next).filter(|&two| two <= captures.len());
+                let (index, used) = two.map_or((one, 2), |two| (two, 3));
+                index.checked_sub(1).and_then(|index| captures.get(index)).map(|group| (group.clone().unwrap_or(0..0), used))
+            }
+            _ => None,
+        };
+        match part {
+            Some((range, used)) => {
+                text.append_part(range, out);
+                at += used;
+            }
+            None => {
+                out.push(u16::from(b'$'));
+                at += 1;
+            }
+        }
+    }
+    out.extend_from_slice(&with[at..]);
+}
+
+/// A match: where it is, and the engine's account of its groups when it may have any.
+pub(crate) struct Found {
+    pub(crate) range: std::ops::Range<usize>,
+    groups: Option<regress::Match>,
+}
+
+impl Found {
+    pub(crate) fn captures(&self) -> &[Option<std::ops::Range<usize>>] {
+        self.groups.as_ref().map_or(&[], |found| &found.captures)
+    }
+
+    fn named_groups(&self) -> impl Iterator<Item = (&str, Option<std::ops::Range<usize>>)> {
+        self.groups.iter().flat_map(|found| found.named_groups())
+    }
+}
+
+impl From<regress::Match> for Found {
+    fn from(found: regress::Match) -> Found {
+        Found { range: found.range.clone(), groups: Some(found) }
+    }
 }
 
 /// The flags `regress` takes from a `RegExp`'s (`g`, `y` and `d` are the prelude's).
@@ -175,6 +431,14 @@ fn unbalanced_close(pattern: &str) -> bool {
     false
 }
 
+/// A group's range as the prelude reads it.
+fn span(range: Option<std::ops::Range<usize>>) -> [Val; 2] {
+    match range {
+        Some(range) => [Val::num(range.start as f64), Val::num(range.end as f64)],
+        None => [Val::UNDEFINED, Val::UNDEFINED],
+    }
+}
+
 impl Heap {
     /// `regexpCompile(source, flags)`: the compiled pattern's number, or the message of
     /// the `SyntaxError` it is.
@@ -184,25 +448,354 @@ impl Heap {
         source: Val,
         flags: Val,
     ) -> Result<Val, RunError> {
-        let source = self.to_units(pool, source)?;
-        let flags = String::from_utf16_lossy(&self.to_units(pool, flags)?);
-        let key = (source.into_boxed_slice(), flags.into_boxed_str());
-        if let Some(&index) = self.regexps.by_key.get(&key) {
-            return Ok(Val::num(f64::from(index)));
-        }
-        match compile(&key.0, &key.1) {
-            Ok(regex) => {
-                let index = self.regexps.items.len() as u32;
-                let unicode = key.1.contains('u') || key.1.contains('v');
-                self.regexps.items.push((regex, unicode));
-                self.regexps.by_key.insert(key, index);
-                Ok(Val::num(f64::from(index)))
-            }
+        match self.pattern(pool, source, flags)? {
+            Ok(index) => Ok(Val::num(f64::from(index))),
             Err(message) => {
                 let units: Vec<u16> = message.encode_utf16().collect();
                 self.alloc_str(&units)
             }
         }
+    }
+
+    /// The compiled pattern for strings `source` and `flags`, or why it is not one.
+    fn pattern(&mut self, pool: Pool<'_>, source: Val, flags: Val) -> Result<Result<u32, String>, RunError> {
+        let (V::Str(source), V::Str(flags)) = (source.unpack(), flags.unpack()) else {
+            return Err(RunError::Fault(Fault::RegExpPattern));
+        };
+        let (source, flags) = (super::units(pool, self, source).wide(), super::units(pool, self, flags).wide());
+        let hash = match self.regexps.find(&source, &flags) {
+            Ok(index) => return Ok(Ok(index)),
+            Err(hash) => hash,
+        };
+        let text = String::from_utf16_lossy(&flags);
+        let regex = match compile(&source, &text) {
+            Ok(regex) => regex,
+            Err(message) => return Ok(Err(message)),
+        };
+        let pattern = Pattern {
+            regex,
+            unicode: text.contains(['u', 'v']),
+            starts: Starts::of(&source, &text),
+            source: (*source).into(),
+            flags: (*flags).into(),
+        };
+        let index = self.regexps.items.len() as u32;
+        self.regexps.items.push(pattern);
+        self.regexps.by_hash.insert(hash, index);
+        Ok(Ok(index))
+    }
+
+    /// `regexpLiteral(made, source, flags)`: the value of a literal, with the structure of
+    /// `made`, one as `new RegExp` gives it: `lastIndex`, then the compiled pattern, the
+    /// source and the flags. The message of the `SyntaxError` if it is not a pattern.
+    pub(crate) fn regexp_literal(&mut self, pool: Pool<'_>, made: Val, source: Val, flags: Val) -> Result<Val, RunError> {
+        let compiled = self.regexp_compile(pool, source, flags)?;
+        if !compiled.is_num() {
+            return Ok(compiled);
+        }
+        let slots = [Val::num(0.0), compiled, source, flags];
+        let object = self.new_object(slots.len())?;
+        if !self.fill(object, made, &slots)? {
+            return Err(RunError::Fault(Fault::ObjectRange));
+        }
+        Ok(object)
+    }
+
+    /// `new RegExp(source, flags)` for strings, into the new object `this`. False, with
+    /// nothing done, when the prelude has to tell.
+    pub(super) fn construct_regexp(&mut self, pool: Pool<'_>, this: Val, args: &[Val]) -> Result<bool, RunError> {
+        let text = |i: usize| match args.get(i).map(|value| value.unpack()) {
+            None | Some(V::Undefined) => Some(Val::str(crate::value::EMPTY)),
+            Some(V::Str(_)) => args.get(i).copied(),
+            _ => None,
+        };
+        let made = self.intrinsics[super::PLAIN_REGEXP];
+        let (Some(source), Some(flags)) = (text(0), text(1)) else {
+            return Ok(false);
+        };
+        if !self.made_like(this, made) {
+            return Ok(false);
+        }
+        if let V::Str(flags) = flags.unpack() {
+            let flags = super::units(pool, self, flags).wide();
+            // `v` depends on the Node version.
+            let known = |(i, flag): (usize, &u16)| {
+                b"dgimsuy".iter().any(|&one| u16::from(one) == *flag) && !flags[..i].contains(flag)
+            };
+            if !flags.iter().enumerate().all(known) {
+                return Ok(false);
+            }
+        }
+        match self.pattern(pool, source, flags)? {
+            Ok(index) => self.fill(this, made, &[Val::num(0.0), Val::num(f64::from(index)), source, flags]),
+            Err(_) => Ok(false),
+        }
+    }
+
+    /// Whether `regexp` has just what `new RegExp` gives it, as `made` does, and
+    /// `RegExp.prototype` is as the prelude left it (`guard`): matching runs no code of the
+    /// program's.
+    pub(crate) fn regexp_plain(&self, regexp: Val, guard: Val, made: Val) -> bool {
+        let (V::Object(regexp), V::Object(made)) = (regexp.unpack(), made.unpack()) else {
+            return false;
+        };
+        let (Some(regexp), Some(made)) = (self.objects.get(regexp), self.objects.get(made)) else {
+            return false;
+        };
+        regexp.shape == made.shape && regexp.proxy == super::NO_PROXY && self.untouched(guard).is_some()
+    }
+
+    /// Takes `Heap::regexp_text`, with `subject` widened for the engine in it if it is a
+    /// one-byte string: at most once per string. The caller puts it back.
+    fn widened(&mut self, pool: Pool<'_>, subject: Val) -> (u64, Vec<u16>) {
+        let mut cache = std::mem::take(&mut self.regexp_text);
+        if let V::Str(s) = subject.unpack() {
+            let text = super::units(pool, self, s);
+            if !matches!(text, Units::Two(_)) && cache.0 != subject.raw_bits() {
+                cache.0 = subject.raw_bits();
+                cache.1.clear();
+                text.append_to(&mut cache.1);
+            }
+        }
+        cache
+    }
+
+    /// Passes `each` the matches in string `subject` at or after `from`, in order, until
+    /// it returns false. `widened` is from `Heap::widened`. Returns the text.
+    fn regexp_each<'a>(
+        &'a self,
+        pool: Pool<'a>,
+        pattern: Val,
+        subject: Val,
+        from: usize,
+        widened: &'a [u16],
+        mut each: impl FnMut(&[u16], Found) -> bool,
+    ) -> Result<&'a [u16], RunError> {
+        let index = pattern.as_num().filter(|&index| index >= 0.0);
+        let Some(pattern) = index.and_then(|index| self.regexps.items.get(index as usize)) else {
+            return Err(RunError::Fault(Fault::RegExpPattern));
+        };
+        let V::Str(s) = subject.unpack() else {
+            return Err(RunError::Fault(Fault::RegExpPattern));
+        };
+        let text = match super::units(pool, self, s) {
+            Units::Two(units) => units,
+            Units::One(_) | Units::Short(_) => widened,
+        };
+        if from > text.len() {
+            return Ok(text);
+        }
+        if let Some(starts) = &pattern.starts {
+            let mut from = from;
+            while let Some(at) = starts.find(text, from) {
+                let found = match starts.whole {
+                    true => Found { range: at..at + 1, groups: None },
+                    false => match pattern.regex.find_from_ucs2(text, at).next() {
+                        Some(found) => found.into(),
+                        None => break,
+                    },
+                };
+                // Past it: a match is never empty, having one of `starts`.
+                from = found.range.end;
+                if !each(text, found) {
+                    break;
+                }
+            }
+        } else if pattern.unicode {
+            pattern.regex.find_from_utf16(text, from).all(|found| each(text, found.into()));
+        } else {
+            pattern.regex.find_from_ucs2(text, from).all(|found| each(text, found.into()));
+        }
+        Ok(text)
+    }
+
+    /// What `subject.replace(pattern, ...)` replaces, or with `every` `replaceAll`: where it
+    /// is, in order. `None`, with nothing done, when only the prelude can tell. For a
+    /// pattern with `g`, `lastIndex` is 0 after it.
+    pub(crate) fn replaced(&mut self, pool: Pool<'_>, subject: Val, pattern: Val, every: bool) -> Result<Option<Vec<Found>>, RunError> {
+        let V::Str(text) = subject.unpack() else {
+            return Ok(None);
+        };
+        let mut all = Vec::new();
+        if let V::Str(part) = pattern.unpack() {
+            if !self.strings_lack(pool, super::REPLACE_SYMBOL) {
+                return Ok(None);
+            }
+            let (text, part) = (super::units(pool, self, text), super::units(pool, self, part));
+            let mut from = 0;
+            while from + part.len() <= text.len()
+                && let Some(at) = text.find(part, from)
+            {
+                all.push(Found { range: at..at + part.len(), groups: None });
+                from = at + part.len().max(1);
+                if !every {
+                    break;
+                }
+            }
+            return Ok(Some(all));
+        }
+        let Some(matcher) = self.matcher(pool, pattern).filter(|matcher| matcher.global || !every) else {
+            return Ok(None);
+        };
+        self.regexp_search(pool, matcher.pattern, subject, 0, |found| {
+            all.push(found);
+            matcher.global
+        })?;
+        if all.first().is_some_and(|found| found.named_groups().next().is_some()) {
+            return Ok(None);
+        }
+        if matcher.global {
+            self.slots.data[matcher.start] = Val::num(0.0);
+        }
+        Ok(Some(all))
+    }
+
+    /// Passes `each` the matches in string `subject` at or after `from` until it returns false.
+    fn regexp_search(&mut self, pool: Pool<'_>, pattern: Val, subject: Val, from: usize, mut each: impl FnMut(Found) -> bool) -> Result<(), RunError> {
+        let cache = self.widened(pool, subject);
+        let searched = self.regexp_each(pool, pattern, subject, from, &cache.1, |_, found| each(found)).map(|_| ());
+        self.regexp_text = cache;
+        searched
+    }
+
+    /// The first match in string `subject` at or after `from`.
+    fn regexp_first(&mut self, pool: Pool<'_>, pattern: Val, subject: Val, from: usize) -> Result<Option<Found>, RunError> {
+        let mut first = None;
+        self.regexp_search(pool, pattern, subject, from, |found| {
+            first = Some(found);
+            false
+        })?;
+        Ok(first)
+    }
+
+    /// How to match with `regexp`, if it is as `regexp_plain` tells and has no `y` or `d`.
+    fn matcher(&self, pool: Pool<'_>, regexp: Val) -> Option<Matcher> {
+        // Its structure is that of a `RegExp` just made, so it is not frozen either.
+        if !self.regexp_plain(regexp, self.intrinsics[super::REGEXP_GUARD], self.intrinsics[super::PLAIN_REGEXP]) {
+            return None;
+        }
+        let V::Object(index) = regexp.unpack() else {
+            return None;
+        };
+        let start = self.objects.get(index)?.start as usize;
+        let [last, pattern, _, flags] = self.slots.data[start..start + 4] else {
+            return None;
+        };
+        let V::Str(flags) = flags.unpack() else {
+            return None;
+        };
+        let last = last.as_num()?;
+        let flags = super::units(pool, self, flags).wide();
+        let has = |flag: u8| flags.contains(&u16::from(flag));
+        (!has(b'y') && !has(b'd')).then(|| Matcher { start, last, pattern, global: has(b'g') })
+    }
+
+    /// `Heap::direct_call` for `replace` and `replaceAll` with a text.
+    pub(super) fn replace_call(&mut self, pool: Pool<'_>, subject: Val, args: &[Val], every: bool) -> Result<Option<Val>, RunError> {
+        let &[pattern, with, ..] = args else {
+            return Ok(None);
+        };
+        let (V::Str(text), V::Str(with)) = (subject.unpack(), with.unpack()) else {
+            return Ok(None);
+        };
+        let Some(all) = self.replaced(pool, subject, pattern, every)? else {
+            return Ok(None);
+        };
+        if all.is_empty() {
+            return Ok(Some(subject));
+        }
+        let (text, with) = (super::units(pool, self, text), super::units(pool, self, with).wide());
+        let mut out = Vec::with_capacity(text.len() + with.len());
+        let mut next = 0;
+        for found in &all {
+            text.append_part(next..found.range.start, &mut out);
+            substitute(&with, text, found, &mut out);
+            next = found.range.end;
+        }
+        text.append_part(next..text.len(), &mut out);
+        drop(with);
+        self.alloc_str(&out).map(Some)
+    }
+
+    /// `Heap::direct_call` for `exec`, `test` and `match`.
+    pub(super) fn regexp_call(&mut self, pool: Pool<'_>, direct: Direct, target: Val, args: &[Val]) -> Result<Option<Val>, RunError> {
+        let first = args.first().copied().unwrap_or(Val::UNDEFINED);
+        let test = direct == Direct::RegExpTest;
+        let (regexp, subject) = if direct == Direct::StringMatch { (first, target) } else { (target, first) };
+        let V::Str(text) = subject.unpack() else {
+            return Ok(None);
+        };
+        let Some(Matcher { start, last, pattern, global }) = self.matcher(pool, regexp) else {
+            return Ok(None);
+        };
+        if global && direct == Direct::StringMatch {
+            let mut all = Vec::new();
+            self.regexp_search(pool, pattern, subject, 0, |found| {
+                all.push(found.range);
+                true
+            })?;
+            self.slots.data[start] = Val::num(0.0);
+            if all.is_empty() {
+                return Ok(Some(Val::NULL));
+            }
+            let mut items = Vec::with_capacity(all.len());
+            for range in all {
+                items.push(self.substring(pool, text, range.start, range.end)?);
+            }
+            return self.new_array(items.into_iter()).map(Some);
+        }
+        // ToLength, as far as it matters: a place past the end is past it however far.
+        let from = if global { last as usize } else { 0 };
+        let found = if from > super::units(pool, self, text).len() {
+            None
+        } else {
+            self.regexp_first(pool, pattern, subject, from)?
+        };
+        let Some(found) = found else {
+            if global {
+                self.slots.data[start] = Val::num(0.0);
+            }
+            return Ok(Some(if test { Val::bool(false) } else { Val::NULL }));
+        };
+        if !test && found.named_groups().next().is_some() {
+            return Ok(None);
+        }
+        let matched = if test { Val::bool(true) } else { self.regexp_match(pool, subject, text, &found)? };
+        if global {
+            self.slots.data[start] = Val::num(found.range.end as f64);
+        }
+        Ok(Some(matched))
+    }
+
+    /// What `exec` returns for `found`, which has no named groups: the match and its groups,
+    /// with `index`, `input` and `groups`.
+    fn regexp_match(&mut self, pool: Pool<'_>, subject: Val, text: S, found: &Found) -> Result<Val, RunError> {
+        let V::Array(made) = self.intrinsics[super::PLAIN_MATCH].unpack() else {
+            return Err(RunError::Fault(Fault::ArrayRange));
+        };
+        let shape = self.object(self.array(made)?.props)?.shape;
+        let named = [Val::num(found.range.start as f64), subject, Val::UNDEFINED];
+        if self.shapes.len(shape) as usize != named.len() {
+            return Err(RunError::Fault(Fault::ObjectRange));
+        }
+        let mut items = Vec::with_capacity(found.captures().len() + 1);
+        items.push(self.substring(pool, text, found.range.start, found.range.end)?);
+        for group in found.captures() {
+            items.push(match group {
+                Some(range) => self.substring(pool, text, range.start, range.end)?,
+                None => Val::UNDEFINED,
+            });
+        }
+        let matched = self.new_array(items.into_iter())?;
+        let props = self.new_object(named.len())?;
+        if let (V::Array(matched), V::Object(props)) = (matched.unpack(), props.unpack()) {
+            let rec = &mut self.objects.items[props as usize];
+            rec.shape = shape;
+            let start = rec.start as usize;
+            self.slots.data[start..start + named.len()].copy_from_slice(&named);
+            self.arrays.items[matched as usize].props = props;
+        }
+        Ok(matched)
     }
 
     /// `regexpExec(pattern, string, from)`: the first match at or after `from`, or
@@ -215,42 +808,15 @@ impl Heap {
         subject: Val,
         from: Val,
     ) -> Result<Val, RunError> {
-        let index = pattern.as_num().unwrap_or(-1.0);
-        let Some((regex, unicode)) = (index >= 0.0)
-            .then(|| self.regexps.items.get(index as usize))
-            .flatten()
-        else {
-            return Err(RunError::Fault(Fault::RegExpPattern));
-        };
-        let converted;
-        let text = match subject.unpack() {
-            V::Str(s) => super::units(pool, self, s),
-            _ => {
-                converted = self.to_units(pool, subject)?;
-                &converted
-            }
-        };
         let from = from.as_num().unwrap_or(0.0).max(0.0) as usize;
-        if from > text.len() {
-            return Ok(Val::NULL);
-        }
-        let found = if *unicode {
-            regex.find_from_utf16(text, from).next()
-        } else {
-            regex.find_from_ucs2(text, from).next()
-        };
-        let Some(found) = found else {
+        let Some(found) = self.regexp_first(pool, pattern, subject, from)? else {
             return Ok(Val::NULL);
         };
-        let range = |range: Option<std::ops::Range<usize>>| match range {
-            Some(range) => [Val::num(range.start as f64), Val::num(range.end as f64)],
-            None => [Val::UNDEFINED, Val::UNDEFINED],
-        };
-        let count = found.captures.len() + 1;
+        let count = found.captures().len() + 1;
         let mut out = vec![Val::num(count as f64)];
-        out.extend(range(Some(found.range.clone())));
-        for capture in &found.captures {
-            out.extend(range(capture.clone()));
+        out.extend(span(Some(found.range.clone())));
+        for capture in found.captures() {
+            out.extend(span(capture.clone()));
         }
         let named: Vec<(String, Option<std::ops::Range<usize>>)> = found
             .named_groups()
@@ -259,8 +825,48 @@ impl Heap {
         for (name, group) in named {
             let units: Vec<u16> = name.encode_utf16().collect();
             out.push(self.alloc_str(&units)?);
-            out.extend(range(group));
+            out.extend(span(group));
         }
         self.new_array(out.into_iter())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The units `Starts` finds for `source`, without the padding, and `whole`.
+    fn starts(source: &str, flags: &str) -> Option<(String, bool)> {
+        let units: Vec<u16> = source.encode_utf16().collect();
+        let found = Starts::of(&units, flags)?;
+        let used = found.units.iter().skip(1).take_while(|&&unit| unit != found.units[0]).count() + 1;
+        Some((String::from_utf16_lossy(&found.units[..used]), found.whole))
+    }
+
+    #[test]
+    fn what_a_match_starts_with() {
+        let some = |units: &str, whole| Some((units.to_string(), whole));
+        assert_eq!(starts(r"[&><\u2028\u2029]", "g"), some("&><\u{2028}\u{2029}", true));
+        assert_eq!(starts(r"<|css-([a-z]+)", "gm"), some("<c", false));
+        assert_eq!(starts(r"\/+", ""), some("/", false));
+        assert_eq!(starts("a", ""), some("a", true));
+        assert_eq!(starts(r"[a-c\]-]x|y(z|[|)])|w", ""), some("abc]-yw", false));
+        for none in ["", "(?:)", "a*", "a?b", "a{0}b", "^", "^a|b", "^a*", "[^a]", r"\d", r"[\d]", "[]", ".", "a|", "a|b*", "[a-z]", "(a)", r"\b", "a|(?=b)"] {
+            assert_eq!(starts(none, ""), None, "{none}");
+        }
+        let then = |source: &str| {
+            let units: Vec<u16> = source.encode_utf16().collect();
+            let found = Starts::of(&units, "").expect("starts are known");
+            found.alternatives.iter().map(|one| String::from_utf16_lossy(&one.then)).collect::<Vec<_>>()
+        };
+        assert_eq!(then(r"<|css-([a-z]+)|ab+c|d+e|fgh?|[xy]z\.\w|k\n{2}"), ["", "ss-", "b", "", "g", "z.", ""]);
+        assert_eq!(starts("^a", ""), some("a", true));
+        assert_eq!(starts("^[ab]c", "g"), some("ab", false));
+        assert_eq!(starts("^a", "m"), None);
+        let text: Vec<u16> = "ba".encode_utf16().collect();
+        let anchored = Starts::of(&text[1..], "").map(|starts| Starts { anchored: true, ..starts }).expect("starts are known");
+        assert_eq!((anchored.find(&text, 0), anchored.find(&text, 1), anchored.find(&text[1..], 0)), (None, None, Some(0)));
+        assert_eq!(starts("a", "i"), None);
+        assert_eq!(starts("a", "u"), None);
     }
 }

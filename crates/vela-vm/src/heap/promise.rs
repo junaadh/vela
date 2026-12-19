@@ -7,7 +7,7 @@
 //! Natives never call JavaScript: where a step would, they return a code and the
 //! prelude does it.
 
-use super::{ARRAY_PROTO, Heap, NO_TASK};
+use super::{ARRAY_PROTO, Heap, NO_OBJECT, NO_PROXY, NO_TASK};
 use crate::{Fault, RunError};
 use crate::shape::{self, NO_PROTO};
 use crate::value::{PROTOTYPE, Pool, V, Val};
@@ -186,11 +186,14 @@ pub(crate) struct Promises {
     /// combination's promise, which (0 `all`, 1 `allSettled`, 2 `any`) and the index,
     /// for async stack traces (`at async Promise.all (index 0)`).
     combinations: HashMap<u32, (Val, u8, u32)>,
-    /// `Promise`, `Promise.prototype`, the original `then` and `get [Symbol.species]`.
+    /// `Promise`, `Promise.prototype` and the original `then`.
     class: Val,
     proto: Val,
     then: Val,
+    /// `Promise`'s original `get [Symbol.species]`, and `Array` with its own.
     species_getter: Val,
+    array_class: Val,
+    array_species_getter: Val,
     /// The atoms of `then`, `constructor` and `Symbol.species`.
     then_atom: u32,
     constructor_atom: u32,
@@ -225,6 +228,8 @@ impl Default for Promises {
             proto: Val::UNDEFINED,
             then: Val::UNDEFINED,
             species_getter: Val::UNDEFINED,
+            array_class: Val::UNDEFINED,
+            array_species_getter: Val::UNDEFINED,
             then_atom: u32::MAX,
             constructor_atom: u32::MAX,
             species_atom: u32::MAX,
@@ -279,7 +284,7 @@ impl Promises {
         out.push(self.resumed);
         out.extend(self.combinations.values().map(|&(promise, _, _)| promise));
         out.extend_from_slice(&self.rejected);
-        out.extend([self.class, self.proto, self.then, self.species_getter, self.held, self.uncaught, self.async_ctx]);
+        out.extend([self.class, self.proto, self.then, self.species_getter, self.array_class, self.array_species_getter, self.held, self.uncaught, self.async_ctx]);
         out.extend(self.host.iter().copied().filter(|value| *value != Val::UNDEFINED));
         out.extend(self.handles.iter().copied().filter(|value| *value != Val::UNDEFINED));
     }
@@ -334,28 +339,50 @@ impl Promises {
 }
 
 impl Heap {
-    /// `promiseSetup(Promise, then, speciesGetter, Symbol.species)`: what the fast paths
-    /// compare against.
+    /// `arraySetup(Array, speciesGetter, Symbol.species)`: what
+    /// [`Heap::plain_array_species`] compares against.
+    pub(crate) fn array_setup(
+        &mut self,
+        pool: Pool<'_>,
+        class: Val,
+        getter: Val,
+        species: Val,
+    ) -> Result<(), RunError> {
+        let constructor: Vec<u16> = "constructor".encode_utf16().collect();
+        let species = self.key(pool, species)?;
+        let p = &mut self.promises;
+        p.array_class = class;
+        p.array_species_getter = getter;
+        p.constructor_atom = self.atoms.intern(pool, &constructor);
+        p.species_atom = species;
+        Ok(())
+    }
+
+    /// Whether ArraySpeciesCreate makes a plain array for `array` without running
+    /// anything. An array with properties of its own is left to the prelude.
+    pub(crate) fn plain_array_species(&mut self, array: Val) -> bool {
+        let class = self.promises.array_class;
+        // The prelude's own arrays, before `arraySetup`.
+        class == Val::UNDEFINED || self.plain_species(array, class, self.promises.array_species_getter)
+    }
+
+    /// `promiseSetup(Promise, then, speciesGetter)`: what the fast paths compare
+    /// against, with the atoms `arraySetup` gave.
     pub(crate) fn promise_setup(
         &mut self,
         pool: Pool<'_>,
         class: Val,
         then: Val,
         getter: Val,
-        species: Val,
     ) -> Result<(), RunError> {
         let proto = self.get(pool, class, PROTOTYPE)?.0;
         let then_name: Vec<u16> = "then".encode_utf16().collect();
-        let constructor_name: Vec<u16> = "constructor".encode_utf16().collect();
         let p = &mut self.promises;
         p.class = class;
         p.proto = proto;
         p.then = then;
         p.species_getter = getter;
         p.then_atom = self.atoms.intern(pool, &then_name);
-        p.constructor_atom = self.atoms.intern(pool, &constructor_name);
-        let species = self.key(pool, species)?;
-        self.promises.species_atom = species;
         Ok(())
     }
 
@@ -576,12 +603,11 @@ impl Heap {
     }
 
     /// `value[atom]` when reading it runs nothing: through data properties only. `None`
-    /// when it meets an accessor, or for a value whose properties this does not read
-    /// (a function).
+    /// for accessors, proxy traps, functions and arrays with named properties.
     fn data_get(&mut self, value: Val, atom: u32) -> Option<Val> {
         let mut holder = match value.unpack() {
             V::Object(index) => index,
-            V::Array(_) => match self.intrinsics[ARRAY_PROTO].unpack() {
+            V::Array(i) if self.array(i).ok()?.props == NO_OBJECT => match self.intrinsics[ARRAY_PROTO].unpack() {
                 V::Object(index) => index,
                 _ => return Some(Val::UNDEFINED),
             },
@@ -589,6 +615,9 @@ impl Heap {
         };
         loop {
             let rec = *self.objects.get(holder)?;
+            if rec.proxy != NO_PROXY {
+                return None;
+            }
             if let Some((slot, flags)) = self.shapes.property(rec.shape, atom) {
                 if flags & shape::ACCESSOR != 0 {
                     return None;
@@ -607,12 +636,11 @@ impl Heap {
         matches!(value.unpack(), V::Fn(_) | V::Closure(_)) || self.constructor(value).is_some()
     }
 
-    /// Whether SpeciesConstructor(`promise`, Promise) is `Promise` without running
-    /// anything: its `constructor` is `Promise` through data properties, and
-    /// `Promise[Symbol.species]` is still the original getter.
-    fn plain_species(&mut self, promise: Val) -> bool {
-        let class = self.promises.class;
-        if self.data_get(promise, self.promises.constructor_atom) != Some(class) {
+    /// Whether SpeciesConstructor(`value`, `class`) is `class` without running
+    /// anything: `value`'s `constructor` is `class` through data properties, and
+    /// `class[Symbol.species]` is still `getter`, the original.
+    fn plain_species(&mut self, value: Val, class: Val, getter: Val) -> bool {
+        if self.data_get(value, self.promises.constructor_atom) != Some(class) {
             return false;
         }
         let V::Object(index) = class.unpack() else {
@@ -623,7 +651,7 @@ impl Heap {
             Some((slot, flags)) if flags & shape::ACCESSOR != 0 => {
                 match self.slots.data[(rec.start + slot) as usize].unpack() {
                     V::Array(pair) => {
-                        self.elements(pair).first() == Some(&self.promises.species_getter)
+                        self.elements(pair).first() == Some(&getter)
                     }
                     _ => false,
                 }
@@ -684,7 +712,7 @@ impl Heap {
         let Some(index) = self.promise_index(promise) else {
             return Ok(Val::UNDEFINED);
         };
-        if !self.plain_species(promise) {
+        if !self.plain_species(promise, self.promises.class, self.promises.species_getter) {
             return Ok(Val::UNDEFINED);
         }
         let derived = self.new_promise()?;
@@ -715,7 +743,7 @@ impl Heap {
         let [promise, on_fulfilled, on_rejected, derived, resolve, reject] = args;
         let index = self
             .promise_index(promise)
-            .ok_or(RunError::Fault(Fault::NotPromise))?;
+            .ok_or(Fault::NotPromise)?;
         let reaction = Reaction {
             derived,
             resolve,
@@ -853,7 +881,7 @@ impl Heap {
     pub(crate) fn await_promise(&mut self, owner: Val, promise: Val) -> Result<(), RunError> {
         let index = self
             .promise_index(promise)
-            .ok_or(RunError::Fault(Fault::NotPromise))?;
+            .ok_or(Fault::NotPromise)?;
         self.perform_then(index, Reaction::resume(owner));
         Ok(())
     }
@@ -968,7 +996,7 @@ impl Heap {
                     // as a reaction that passes the outcome on. The same ticks.
                     if then == self.promises.then
                         && let Some(index) = self.promise_index(thenable)
-                        && self.plain_species(thenable)
+                        && self.plain_species(thenable, self.promises.class, self.promises.species_getter)
                     {
                         self.perform_then(index, Reaction::forward(promise));
                         continue;

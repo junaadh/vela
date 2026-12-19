@@ -141,7 +141,7 @@ pub(crate) const CONFIGURABLE: c_int = 1 << 2;
 pub(crate) const STATIC: c_int = 1 << 10;
 
 /// The Node-API version Vela implements, as Node 26 reports it.
-pub(crate) const NAPI_VERSION: u32 = 10;
+pub const NAPI_VERSION: u32 = 10;
 
 /// What a call of a native function gives `napi_get_cb_info`: its handles.
 pub struct CallbackInfo {

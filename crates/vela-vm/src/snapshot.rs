@@ -5,7 +5,7 @@
 use vela_ir::Type;
 
 /// Bytes being written.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Writer {
     pub out: Vec<u8>,
 }
@@ -21,6 +21,15 @@ impl Writer {
 
     pub fn u32(&mut self, value: u32) {
         self.out.extend_from_slice(&value.to_le_bytes());
+    }
+
+    /// `value`, in fewer bytes the smaller it is: one below 128.
+    pub fn short(&mut self, mut value: u32) {
+        while value >= 0x80 {
+            self.u8(value as u8 | 0x80);
+            value >>= 7;
+        }
+        self.u8(value as u8);
     }
 
     pub fn f64(&mut self, value: f64) {
@@ -81,6 +90,19 @@ impl<'a> Reader<'a> {
 
     pub fn u32(&mut self) -> Option<u32> {
         Some(u32::from_le_bytes(self.array()?))
+    }
+
+    /// What [Writer::short] wrote.
+    pub fn short(&mut self) -> Option<u32> {
+        let mut value = 0;
+        for shift in (0..u32::BITS).step_by(7) {
+            let byte = self.u8()?;
+            value |= u32::from(byte & 0x7F) << shift;
+            if byte < 0x80 {
+                return Some(value);
+            }
+        }
+        None
     }
 
     pub fn f64(&mut self) -> Option<f64> {

@@ -4,8 +4,8 @@
 //! objects (`Math.floor`, `Number.parseInt`, `"s".toUpperCase()`, ...).
 
 use crate::{Fault, RunError};
-use crate::heap::{Heap, find_units, number_units};
-use crate::value::{Pool, S, V, Val, parse_number, to_number};
+use crate::heap::{Heap, number_units};
+use crate::value::{Pool, S, Units, V, Val, parse_number, to_number};
 
 /// Every native, by the name the prelude calls it with, and the id the loader turns that
 /// name into: its index in `NATIVES`.
@@ -67,6 +67,8 @@ natives! {
     PARSE_FLOAT = "parseFloat",
     PARSE_INT = "parseInt",
     TO_FIXED = "toFixed",
+    TO_EXPONENTIAL = "toExponential",
+    TO_PRECISION = "toPrecision",
     NUMBER_TO_STRING = "numberToString",
     // Strings
     FROM_CHAR_CODE = "fromCharCode",
@@ -82,6 +84,7 @@ natives! {
     IS_ARRAY = "isArray",
     KEYS = "keys",
     FOR_IN_KEYS = "forInKeys",
+    ARGUMENTS_OBJECT = "argumentsObject",
     DELETE_PROPERTY = "deleteProperty",
     // Names
     NOT_DEFINED = "notDefined",
@@ -105,7 +108,9 @@ natives! {
     CLASS_PARENT = "classParent",
     CLASS_HERITAGE = "classHeritage",
     SUPER_RESULT = "superResult",
-    CUSTOM_PROTO = "customProto",
+    PLAIN_SPECIES = "plainSpecies",
+    ARRAY_ITSELF = "arrayItself",
+    ARRAY_SETUP = "arraySetup",
     ARRAY_BUILTIN = "arrayBuiltin",
     FUNCTION_SOURCE = "functionSource",
     NEW_TARGET = "newTarget",
@@ -119,6 +124,7 @@ natives! {
     SET_PROTOTYPE = "setPrototype",
     CREATE_OBJECT = "createObject",
     SET_INTRINSIC = "setIntrinsic",
+    SET_DIRECT = "setDirect",
     // Symbols
     NEW_SYMBOL = "newSymbol",
     SYMBOL_DESCRIPTION = "symbolDescription",
@@ -154,10 +160,14 @@ natives! {
     TRACE_COMBINATION = "traceCombination",
     REGEXP_COMPILE = "regexpCompile",
     REGEXP_EXEC = "regexpExec",
+    REGEXP_PLAIN = "regexpPlain",
+    REGEXP_LITERAL = "regexpLiteral",
+    PROTO_GUARD = "protoGuard",
     DATE_NOW = "dateNow",
     DATE_OFFSET = "dateOffset",
     DATE_ZONE_NAME = "dateZoneName",
     DATE_PARSE = "dateParse",
+    DATE_ISO = "dateIso",
     JSON_PARSE = "jsonParse",
     JSON_QUOTE = "jsonQuote",
     // Promises
@@ -209,6 +219,8 @@ natives! {
     BIGINT_TO_NUMBER = "bigintToNumber",
     BIGINT_TO_STRING = "bigintToString",
     BIGINT_AS_N = "bigintAsN",
+    CAPTURE_FRAMES = "captureFrames",
+    JSON_PLAIN = "jsonPlain",
 }
 
 /// The index of native `name`.
@@ -216,14 +228,34 @@ pub(crate) fn lookup(name: &str) -> Option<u32> {
     NATIVES.iter().position(|&n| n == name).map(|i| i as u32)
 }
 
+/// `text.toUpperCase()` (`upper`) or `text.toLowerCase()`.
+pub(crate) fn change_case(heap: &mut Heap, pool: Pool<'_>, text: Val, upper: bool) -> Result<Val, RunError> {
+    if let V::Str(s) = text.unpack()
+        && let Some(ascii) = crate::value::units(pool, heap, s).ascii()
+    {
+        // Most are in that case already.
+        if !ascii.bytes().any(|byte| if upper { byte.is_ascii_lowercase() } else { byte.is_ascii_uppercase() }) {
+            return Ok(text);
+        }
+        let changed = if upper { ascii.to_ascii_uppercase() } else { ascii.to_ascii_lowercase() };
+        return heap.alloc_bytes(changed.as_bytes());
+    }
+    let text = heap.to_units(pool, text)?;
+    let out = map_text(&text, |run| if upper { run.to_uppercase() } else { run.to_lowercase() });
+    heap.alloc_str(&out)
+}
+
 /// Calls native `id` with `args`.
-pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Result<Val, RunError> {
+pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: &[Val]) -> Result<Val, RunError> {
+    let pool = program.pool();
+    let heap = &mut vm.heap;
     let arg = |i: usize| args.get(i).copied().unwrap_or(Val::UNDEFINED);
     let num = |heap: &Heap, i: usize| to_number(pool, heap, arg(i));
     let math1 = |heap: &Heap, f: fn(f64) -> f64| -> Result<Val, RunError> {
         Ok(Val::num(f(num(heap, 0)?)))
     };
     match id {
+        id::CAPTURE_FRAMES => vm.capture_frames(program, arg(0)),
         id::ABS => math1(heap, f64::abs),
         id::ACOS => math1(heap, f64::acos),
         id::ACOSH => math1(heap, f64::acosh),
@@ -329,6 +361,27 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
             let text: Vec<u16> = to_fixed(x, digits as usize).encode_utf16().collect();
             heap.alloc_str(&text)
         }
+        // `toExponential(x, digits)`: `digits` undefined for as many as `x` needs.
+        id::TO_EXPONENTIAL => {
+            let x = num(heap, 0)?;
+            let digits = match arg(1) {
+                digits if digits == Val::UNDEFINED => None,
+                _ => Some(num(heap, 1)?),
+            };
+            if digits.is_some_and(|digits| !(0.0..=100.0).contains(&digits)) {
+                return Err(RunError::Fault(Fault::ExponentialDigits));
+            }
+            let text: Vec<u16> = to_exponential(x, digits.map(|digits| digits as usize)).encode_utf16().collect();
+            heap.alloc_str(&text)
+        }
+        id::TO_PRECISION => {
+            let (x, digits) = (num(heap, 0)?, num(heap, 1)?);
+            if !(1.0..=100.0).contains(&digits) {
+                return Err(RunError::Fault(Fault::PrecisionDigits));
+            }
+            let text: Vec<u16> = to_precision(x, digits as usize).encode_utf16().collect();
+            heap.alloc_str(&text)
+        }
         id::NUMBER_TO_STRING => {
             let x = num(heap, 0)?;
             let radix = match arg(1).unpack() {
@@ -361,58 +414,28 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
                 V::Str(s) => crate::value::units(pool, heap, s),
                 _ => {
                     converted = heap.to_units(pool, arg(0))?;
-                    &converted
+                    Units::Two(&converted)
                 }
             };
             let i = num(heap, 1)?;
             let i = if i.is_nan() { 0.0 } else { i.trunc() };
-            Ok(Val::num(if i >= 0.0 && (i as usize) < text.len() {
-                f64::from(text[i as usize])
-            } else {
-                f64::NAN
-            }))
+            let unit = if i >= 0.0 { text.get(i as usize) } else { None };
+            Ok(Val::num(unit.map_or(f64::NAN, f64::from)))
         }
-        id::TO_UPPER_CASE | id::TO_LOWER_CASE => {
-            let text = String::from_utf16_lossy(&heap.to_units(pool, arg(0))?);
-            let text = if id == id::TO_UPPER_CASE {
-                text.to_uppercase()
-            } else {
-                text.to_lowercase()
-            };
-            let text: Vec<u16> = text.encode_utf16().collect();
-            heap.alloc_str(&text)
-        }
+        id::TO_UPPER_CASE | id::TO_LOWER_CASE => change_case(heap, pool, arg(0), id == id::TO_UPPER_CASE),
         id::NORMALIZE => {
-            // `form`: 0 NFC, 1 NFD, 2 NFKC, 3 NFKD (the prelude checked it). Lone
-            // surrogates stay as they are, as V8 leaves them; the runs between them are
-            // normalized.
+            // `form`: 0 NFC, 1 NFD, 2 NFKC, 3 NFKD (the prelude checked it).
             let text = heap.to_units(pool, arg(0))?;
             let form = num(heap, 1)? as u32;
-            let mut out: Vec<u16> = Vec::with_capacity(text.len());
-            let mut run = String::new();
-            let flush = |run: &mut String, out: &mut Vec<u16>| {
-                if run.is_empty() {
-                    return;
-                }
-                let normalized = match form {
+            let out = map_text(&text, |run| {
+                match form {
                     0 => icu_normalizer::ComposingNormalizerBorrowed::new_nfc().normalize(run),
                     1 => icu_normalizer::DecomposingNormalizerBorrowed::new_nfd().normalize(run),
                     2 => icu_normalizer::ComposingNormalizerBorrowed::new_nfkc().normalize(run),
                     _ => icu_normalizer::DecomposingNormalizerBorrowed::new_nfkd().normalize(run),
-                };
-                out.extend(normalized.encode_utf16());
-                run.clear();
-            };
-            for unit in char::decode_utf16(text.iter().copied()) {
-                match unit {
-                    Ok(c) => run.push(c),
-                    Err(lone) => {
-                        flush(&mut run, &mut out);
-                        out.push(lone.unpaired_surrogate());
-                    }
                 }
-            }
-            flush(&mut run, &mut out);
+                .into_owned()
+            });
             heap.alloc_str(&out)
         }
         id::TRIM | id::TRIM_START | id::TRIM_END => {
@@ -421,12 +444,12 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
             let mut start = 0;
             let mut end = text.len();
             if id != id::TRIM_END {
-                while start < end && is_space(text[start]) {
+                while start < end && text.get(start).is_some_and(is_space) {
                     start += 1;
                 }
             }
             if id != id::TRIM_START {
-                while end > start && is_space(text[end - 1]) {
+                while end > start && text.get(end - 1).is_some_and(is_space) {
                     end -= 1;
                 }
             }
@@ -437,33 +460,12 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
             let limit = match arg(2).unpack() {
                 V::Undefined => u32::MAX,
                 _ => to_uint32(num(heap, 2)?),
-            } as usize;
-            // Each part's range in the text.
-            let mut parts: Vec<(usize, usize)> = Vec::new();
-            let len = crate::value::units(pool, heap, s).len();
-            match arg(1).unpack() {
-                V::Undefined => parts.push((0, len)),
-                _ => {
-                    let separator = heap.to_units(pool, arg(1))?;
-                    if separator.is_empty() {
-                        parts.extend((0..len.min(limit)).map(|i| (i, i + 1)));
-                    } else {
-                        let text = crate::value::units(pool, heap, s);
-                        let mut start = 0;
-                        while let Some(at) = find_units(text, &separator, start) {
-                            parts.push((start, at));
-                            start = at + separator.len();
-                        }
-                        parts.push((start, len));
-                    }
-                }
-            }
-            parts.truncate(limit);
-            let mut values = Vec::with_capacity(parts.len());
-            for (start, end) in parts {
-                values.push(heap.substring(pool, s, start, end)?);
-            }
-            heap.new_array(values.into_iter())
+            };
+            let separator = match arg(1).unpack() {
+                V::Undefined => None,
+                _ => Some(string(heap, pool, arg(1))?),
+            };
+            heap.split(pool, s, separator, limit as usize)
         }
 
         id::IS_ARRAY => Ok(Val::bool(heap.is_array(arg(0))?)),
@@ -494,7 +496,7 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
             let atom = heap.key(pool, arg(1))?;
             heap.getter_of(arg(0), atom)
         }
-        id::PROMISE_SETUP => heap.promise_setup(pool, arg(0), arg(1), arg(2), arg(3)).map(|()| Val::UNDEFINED),
+        id::PROMISE_SETUP => heap.promise_setup(pool, arg(0), arg(1), arg(2)).map(|()| Val::UNDEFINED),
         id::PROMISE_INIT => heap.promise_init(arg(0)).map(|()| Val::UNDEFINED),
         id::NEW_PROMISE => heap.new_promise(),
         id::IS_PROMISE => Ok(Val::bool(heap.is_promise(arg(0)))),
@@ -601,11 +603,16 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
         id::TRACE_COMBINATION => Ok(heap.trace_combination(arg(0), arg(1), arg(2), arg(3))),
         id::REGEXP_COMPILE => heap.regexp_compile(pool, arg(0), arg(1)),
         id::REGEXP_EXEC => heap.regexp_exec(pool, arg(0), arg(1), arg(2)),
+        id::REGEXP_LITERAL => heap.regexp_literal(pool, arg(0), arg(1), arg(2)),
+        id::REGEXP_PLAIN => Ok(Val::bool(heap.regexp_plain(arg(0), arg(1), arg(2)))),
+        id::PROTO_GUARD => heap.proto_guard(arg(0)),
         id::DATE_NOW => Ok(heap.date_now()),
         id::DATE_OFFSET => heap.date_offset(arg(0), arg(1)),
         id::DATE_ZONE_NAME => heap.date_zone_name(pool, arg(0)),
         id::DATE_PARSE => heap.date_parse(pool, arg(0)),
+        id::DATE_ISO => heap.alloc_bytes(crate::heap::date::iso_text(num(heap, 0)?).as_bytes()),
         id::JSON_PARSE => heap.json_parse(pool, arg(0), arg(1)),
+        id::JSON_PLAIN => heap.json_plain(pool, arg(0), arg(1), arg(2)),
         id::JSON_QUOTE => heap.json_quote(pool, arg(0)),
         id::TASK_END => {
             heap.end_task(arg(0));
@@ -700,13 +707,18 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
             heap.set_intrinsic(arg(0).as_num().unwrap_or(-1.0) as usize, arg(1));
             Ok(Val::UNDEFINED)
         }
+        // `setDirect(which, f)`: a function the VM can do itself (see heap/direct.rs).
+        id::SET_DIRECT => {
+            heap.set_direct(arg(0).as_num().unwrap_or(-1.0) as usize, arg(1));
+            Ok(Val::UNDEFINED)
+        }
         id::SET_PROTOTYPE => {
             heap.set_prototype(pool, arg(0), arg(1))?;
             Ok(arg(0))
         }
         // `Object.create(proto)`: `proto` an object or `null`.
         id::CREATE_OBJECT => {
-            let proto = heap.as_object(pool, arg(0))?;
+            let proto = heap.prototype_object(pool, arg(0))?;
             match proto.unpack() {
                 V::Object(_) | V::Null => heap.new_object_proto(proto),
                 _ => Err(RunError::Fault(Fault::BadPrototype)),
@@ -725,8 +737,15 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
         id::CLASS_HERITAGE => heap.class_heritage(pool, arg(0)),
         // `superResult(this, result)`: what a parent constructor returned when it is an
         // object, else `this`.
-        // `customProto(a)`: whether array `a` has a prototype of its own (a subclass's).
-        id::CUSTOM_PROTO => Ok(Val::bool(heap.custom_proto(arg(0)))),
+        // `plainSpecies(value)`: whether ArraySpeciesCreate makes a plain array for
+        // `value` and runs nothing: not an array, or one whose constructor is `Array`.
+        id::PLAIN_SPECIES => Ok(Val::bool(match arg(0).unpack() {
+            V::Array(_) => heap.plain_array_species(arg(0)),
+            _ => !heap.is_array(arg(0))?,
+        })),
+        // `arrayItself(value)`: whether `value` is an array, and not a proxy for one.
+        id::ARRAY_ITSELF => Ok(Val::bool(arg(0).is_array())),
+        id::ARRAY_SETUP => heap.array_setup(pool, arg(0), arg(1), arg(2)).map(|()| Val::UNDEFINED),
         // `newTarget(this)`: `new.target` (see `Heap::new_target`).
         id::NEW_TARGET => Ok(heap.new_target(arg(0))),
         // `isConstructor(f)`: whether `new f()` may run (a class, an ordinary function;
@@ -793,7 +812,7 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
         // order, as one flat array of (key, flags, value) triples; an accessor's value is
         // its [getter, setter] pair. What `getOwnPropertyDescriptor` on each key would
         // give, without making the descriptor objects.
-        id::MAKE_PROXY => heap.new_proxy(arg(0), arg(1)),
+        id::MAKE_PROXY => heap.new_proxy(arg(0), arg(1), arg(2)),
         id::REVOKE_PROXY => {
             heap.revoke_proxy(arg(0))?;
             Ok(Val::UNDEFINED)
@@ -842,14 +861,19 @@ pub(crate) fn call(heap: &mut Heap, pool: Pool<'_>, id: u32, args: &[Val]) -> Re
             Ok(Val::bool(heap.restricted(pool, arg(0), level)?))
         }
         id::DELETE_PROPERTY => {
-            heap.delete(pool, arg(0), arg(1))?;
-            Ok(Val::bool(true))
+            match heap.delete(pool, arg(0), arg(1)) {
+                Ok(()) => Ok(Val::bool(true)),
+                Err(RunError::Fault(Fault::Undeletable)) => Ok(Val::bool(false)),
+                Err(error) => Err(error),
+            }
         }
         // `for...in`: own and inherited enumerable keys; nothing for `null` and `undefined`.
         id::FOR_IN_KEYS => {
             let keys = heap.for_in_keys(pool, arg(0))?;
             heap.new_array(keys.into_iter())
         }
+        // `argumentsObject(made, values)`: `made`, the one for no arguments, with `values`.
+        id::ARGUMENTS_OBJECT => heap.arguments_object(pool, arg(0), arg(1)),
         _ => Err(RunError::Fault(Fault::UnknownNativeId)),
     }
 }
@@ -867,7 +891,7 @@ fn string(heap: &mut Heap, pool: Pool<'_>, value: Val) -> Result<S, RunError> {
 }
 
 /// ToUint32.
-fn to_uint32(n: f64) -> u32 {
+pub(crate) fn to_uint32(n: f64) -> u32 {
     if !n.is_finite() {
         return 0;
     }
@@ -881,6 +905,25 @@ fn is_space(unit: u16) -> bool {
         0x09 | 0x0a | 0x0b | 0x0c | 0x0d | 0x20 | 0xa0 | 0x1680 | 0x2000..=0x200a
             | 0x2028 | 0x2029 | 0x202f | 0x205f | 0x3000 | 0xfeff
     )
+}
+
+/// `text` with `change` applied to the runs between lone surrogates, which stay as they
+/// are, as V8 leaves them.
+fn map_text(text: &[u16], change: impl Fn(&str) -> String) -> Vec<u16> {
+    let mut out = Vec::with_capacity(text.len());
+    let mut run = String::new();
+    for unit in char::decode_utf16(text.iter().copied()) {
+        match unit {
+            Ok(c) => run.push(c),
+            Err(lone) => {
+                out.extend(change(&run).encode_utf16());
+                out.push(lone.unpaired_surrogate());
+                run.clear();
+            }
+        }
+    }
+    out.extend(change(&run).encode_utf16());
+    out
 }
 
 /// `parseFloat`: the longest prefix, after white space, that reads as a decimal number.
@@ -969,6 +1012,83 @@ fn parse_int(text: &[u16], radix: i32) -> f64 {
     if any { sign * value } else { f64::NAN }
 }
 
+/// The first `count` of decimal `digits`, rounded half up by the rest; one more digit,
+/// a leading 1, when that carries all the way.
+fn round_digits(mut digits: Vec<u8>, count: usize) -> Vec<u8> {
+    let up = digits.get(count).is_some_and(|&d| d >= b'5');
+    digits.truncate(count);
+    if up {
+        match digits.iter().rposition(|&d| d != b'9') {
+            Some(last) => {
+                digits[last] += 1;
+                digits[last + 1..].fill(b'0');
+            }
+            None => {
+                digits.fill(b'0');
+                digits.insert(0, b'1');
+            }
+        }
+    }
+    digits
+}
+
+/// `x`'s first `count` significant digits (with `None`, the fewest that read back as
+/// `x`) and the exponent of the first. `x` is finite and not negative.
+fn significant_digits(x: f64, count: Option<usize>) -> (Vec<u8>, i32) {
+    // Rust prints the exact decimal value, as in `to_fixed`.
+    let text = match count {
+        Some(count) => format!("{x:.*e}", count + 60),
+        None => format!("{x:e}"),
+    };
+    let (digits, exponent) = text.split_once('e').unwrap_or((&text, "0"));
+    let digits: Vec<u8> = digits.bytes().filter(|&d| d != b'.').collect();
+    let exponent = exponent.parse().unwrap_or(0);
+    let Some(count) = count else {
+        return (digits, exponent);
+    };
+    let mut digits = round_digits(digits, count);
+    if digits.len() > count {
+        digits.pop();
+        return (digits, exponent + 1);
+    }
+    (digits, exponent)
+}
+
+/// `digits` with a point after the first `whole`, when any follow.
+fn push_decimal(out: &mut String, digits: &[u8], whole: usize) {
+    for (i, &digit) in digits.iter().enumerate() {
+        if i == whole {
+            out.push('.');
+        }
+        out.push(char::from(digit));
+    }
+}
+
+/// `x.toExponential(digits)`, `x` finite.
+fn to_exponential(x: f64, digits: Option<usize>) -> String {
+    let (digits, exponent) = significant_digits(x.abs(), digits.map(|digits| digits + 1));
+    let mut out = String::from(if x < 0.0 { "-" } else { "" });
+    push_decimal(&mut out, &digits, 1);
+    out + &format!("e{exponent:+}")
+}
+
+/// `x.toPrecision(precision)`, `x` finite.
+fn to_precision(x: f64, precision: usize) -> String {
+    let (digits, exponent) = significant_digits(x.abs(), Some(precision));
+    if exponent < -6 || exponent >= precision as i32 {
+        return to_exponential(x, Some(precision - 1));
+    }
+    let mut out = String::from(if x < 0.0 { "-" } else { "" });
+    if exponent < 0 {
+        out.push_str("0.");
+        out.extend(std::iter::repeat_n('0', (-exponent - 1) as usize));
+        push_decimal(&mut out, &digits, digits.len());
+    } else {
+        push_decimal(&mut out, &digits, exponent as usize + 1);
+    }
+    out
+}
+
 /// `x.toFixed(digits)`: halves round away from zero, as the exact value decides.
 fn to_fixed(x: f64, digits: usize) -> String {
     if !x.is_finite() || x.abs() >= 1e21 {
@@ -979,23 +1099,7 @@ fn to_fixed(x: f64, digits: usize) -> String {
     // Rust prints the exact decimal value; round it here, half up in magnitude.
     let exact = format!("{:.*}", digits + 60, x.abs());
     let (whole, fraction) = exact.split_once('.').unwrap_or((&exact, ""));
-    let mut kept: Vec<u8> = whole.bytes().chain(fraction.bytes().take(digits)).collect();
-    if fraction.as_bytes().get(digits).is_some_and(|&d| d >= b'5') {
-        let mut i = kept.len();
-        loop {
-            if i == 0 {
-                kept.insert(0, b'1');
-                break;
-            }
-            i -= 1;
-            if kept[i] == b'9' {
-                kept[i] = b'0';
-            } else {
-                kept[i] += 1;
-                break;
-            }
-        }
-    }
+    let kept = round_digits(whole.bytes().chain(fraction.bytes()).collect(), whole.len() + digits);
     let split = kept.len() - digits;
     let mut out = String::new();
     if x < 0.0 && kept.iter().any(|&d| d != b'0') {

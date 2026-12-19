@@ -1,11 +1,12 @@
-//! `JSON.parse`'s reading of text into values, and `JSON.stringify`'s quoting of
-//! strings. The rest of `JSON` (revivers, replacers, `toJSON`, indentation) is the
-//! prelude's (builtins/json.ts).
+//! JSON parsing, quoting and compact serialization of plain data. The prelude
+//! (builtins/json.ts) handles revivers, replacers, toJSON and indentation.
+
+use std::ops::Range;
 
 use super::Heap;
-use crate::RunError;
 use crate::shape;
-use crate::value::{Pool, Val};
+use crate::value::{Pool, Units, V, Val, is_narrow, run_while, units};
+use crate::{FastMap, RunError};
 
 /// Nesting deeper than this is a `RangeError` rather than a native stack overflow.
 const MAX_DEPTH: usize = 5000;
@@ -17,16 +18,48 @@ enum Problem {
     TooDeep,
 }
 
-struct Reader<'a> {
-    units: &'a [u16],
+/// A code unit of JSON text as the text's string stores it.
+trait Unit: Copy + Into<u16> {
+    fn units(text: &[Self]) -> Units<'_>;
+}
+
+impl Unit for u8 {
+    fn units(text: &[u8]) -> Units<'_> {
+        Units::One(text)
+    }
+}
+
+impl Unit for u16 {
+    fn units(text: &[u16]) -> Units<'_> {
+        Units::Two(text)
+    }
+}
+
+/// What a string in JSON text says.
+enum Text<'a, T> {
+    Plain(&'a [T]),
+    Escaped(Vec<u16>),
+}
+
+impl<T: Unit> Text<'_, T> {
+    fn units(&self) -> Units<'_> {
+        match self {
+            Text::Plain(text) => T::units(text),
+            Text::Escaped(text) => Units::Two(text),
+        }
+    }
+}
+
+struct Reader<'a, T> {
+    units: &'a [T],
     at: usize,
     /// Whether to record each value's source text for a reviver's `context`.
     sources: bool,
 }
 
-impl Reader<'_> {
+impl<'a, T: Unit> Reader<'a, T> {
     fn peek(&self) -> Option<u16> {
-        self.units.get(self.at).copied()
+        self.units.get(self.at).map(|&unit| unit.into())
     }
 
     fn white(&mut self) {
@@ -51,19 +84,28 @@ impl Reader<'_> {
         Ok(())
     }
 
-    fn string(&mut self) -> Result<Vec<u16>, Problem> {
+    fn string(&mut self) -> Result<Text<'a, T>, Problem> {
         self.expect(b'"')?;
+        let start = self.at;
+        let mut run = start;
         let mut out = Vec::new();
+        let add = |out: &mut Vec<u16>, text: &[T]| out.extend(text.iter().map(|&unit| -> u16 { unit.into() }));
         loop {
             let Some(unit) = self.peek() else {
                 return Err(Problem::Syntax);
             };
             match unit {
                 0x22 => {
+                    let tail = &self.units[run..self.at];
                     self.at += 1;
-                    return Ok(out);
+                    if run == start {
+                        return Ok(Text::Plain(tail));
+                    }
+                    add(&mut out, tail);
+                    return Ok(Text::Escaped(out));
                 }
                 0x5C => {
+                    add(&mut out, &self.units[run..self.at]);
                     self.at += 1;
                     let Some(escape) = self.peek() else {
                         return Err(Problem::Syntax);
@@ -92,13 +134,14 @@ impl Reader<'_> {
                     };
                     out.push(decoded);
                     self.at += 1;
+                    run = self.at;
                 }
                 // Control characters must be escaped.
                 0x00..=0x1F => return Err(Problem::Syntax),
-                _ => {
-                    out.push(unit);
-                    self.at += 1;
-                }
+                _ => self.at += run_while(&self.units[self.at..], |unit| {
+                    let unit: u16 = unit.into();
+                    unit >= 0x20 && unit != 0x22 && unit != 0x5C
+                }),
             }
         }
     }
@@ -137,10 +180,16 @@ impl Reader<'_> {
                 return Err(Problem::Syntax);
             }
         }
-        let text: String = self.units[start..self.at]
-            .iter()
-            .map(|&u| u as u8 as char)
-            .collect();
+        // Short integer tokens fit exactly in a double, including negative zero.
+        let token = &self.units[start..self.at];
+        let unit = |&unit: &T| -> u16 { unit.into() };
+        let negative = unit(&token[0]) == u16::from(b'-');
+        let digits = &token[usize::from(negative)..];
+        if digits.len() <= 15 && digits.iter().map(unit).all(|d| matches!(d, 0x30..=0x39)) {
+            let n = digits.iter().map(unit).fold(0u64, |n, d| n * 10 + u64::from(d - 0x30)) as f64;
+            return Ok(if negative { -n } else { n });
+        }
+        let text: String = token.iter().map(unit).map(|digit| digit as u8 as char).collect();
         Ok(text.parse().unwrap_or(f64::NAN))
     }
 }
@@ -149,10 +198,10 @@ impl Heap {
     /// The next value, and with `reader.sources` its record: for a primitive
     /// `[source, value]`, for an array an array of its elements' records, for an object
     /// a null-prototype object of its properties'.
-    fn json_value(
+    fn json_value<T: Unit>(
         &mut self,
         pool: Pool<'_>,
-        reader: &mut Reader<'_>,
+        reader: &mut Reader<'_, T>,
         depth: usize,
     ) -> Result<Result<(Val, Val), Problem>, RunError> {
         if depth > MAX_DEPTH {
@@ -190,8 +239,14 @@ impl Heap {
                     };
                     // CreateDataProperty: `__proto__` is an own property like any other,
                     // and a repeated key keeps its first place with the last value.
-                    let atom = self.atom(pool, &key);
-                    self.define(pool, object, atom, item, shape::DATA)?;
+                    let expected = self.expected_key(pool, object, key.units())?;
+                    let atom = expected.unwrap_or_else(|| self.atom(pool, &key.units().wide()));
+                    match object.unpack() {
+                        V::Object(index) if expected.is_some() => {
+                            self.add_property(index, atom, item, shape::DATA)?;
+                        }
+                        _ => self.define(pool, object, atom, item, shape::DATA)?,
+                    }
                     if reader.sources {
                         self.define(pool, record, atom, item_record, shape::DATA)?;
                     }
@@ -219,7 +274,9 @@ impl Heap {
                         match self.json_value(pool, reader, depth + 1)? {
                             Ok((item, record)) => {
                                 items.push(item);
-                                records.push(record);
+                                if reader.sources {
+                                    records.push(record);
+                                }
                             }
                             Err(problem) => return Ok(Err(problem)),
                         }
@@ -243,7 +300,7 @@ impl Heap {
                 return Ok(Ok((array, record)));
             }
             Some(0x22) => match reader.string() {
-                Ok(units) => self.alloc_str(&units)?,
+                Ok(text) => self.alloc_units(text.units())?,
                 Err(problem) => return Ok(Err(problem)),
             },
             Some(0x74) => match reader.literal("true") {
@@ -264,12 +321,24 @@ impl Heap {
             },
         };
         let record = if reader.sources {
-            let source = self.alloc_str(&reader.units[start..reader.at])?;
+            let source = self.alloc_units(T::units(&reader.units[start..reader.at]))?;
             self.new_array([source, value].into_iter())?
         } else {
             Val::UNDEFINED
         };
         Ok(Ok((value, record)))
+    }
+
+    /// The atom of `key`, if it is what every earlier object with `object`'s structure
+    /// gained next, as in a list of records alike: `object` lacks it, and neither its name
+    /// nor its place has to be looked up.
+    fn expected_key(&self, pool: Pool<'_>, object: Val, key: Units<'_>) -> Result<Option<u32>, RunError> {
+        let V::Object(index) = object.unpack() else {
+            return Ok(None);
+        };
+        let next = self.shapes.only_next(self.object(index)?.shape);
+        // A symbol's atom is named by its description.
+        Ok(next.filter(|&atom| Units::Two(self.atoms.name(pool, atom)) == key && !self.is_symbol_atom(atom)))
     }
 
     /// `jsonParse(text, sources)`: `[value]`, with `sources` `[value, record]` (see
@@ -281,16 +350,25 @@ impl Heap {
         text: Val,
         sources: Val,
     ) -> Result<Val, RunError> {
-        let units = self.to_units(pool, text)?;
-        let mut reader = Reader {
-            units: &units,
-            at: 0,
-            sources: sources.truthy(),
-        };
+        // A copy: the heap the text is in grows as it is read.
+        if let V::Str(s) = text.unpack() {
+            let text = units(pool, self, s);
+            if let Some(bytes) = text.latin1() {
+                let bytes = bytes.to_vec();
+                return self.json_read(pool, &bytes, sources.truthy());
+            }
+        }
+        let text = self.to_units(pool, text)?;
+        self.json_read(pool, &text, sources.truthy())
+    }
+
+    /// `json_parse` of `text`.
+    fn json_read<T: Unit>(&mut self, pool: Pool<'_>, text: &[T], sources: bool) -> Result<Val, RunError> {
+        let mut reader = Reader { units: text, at: 0, sources };
         let mut outcome = self.json_value(pool, &mut reader, 0)?;
         if outcome.is_ok() {
             reader.white();
-            if reader.at < units.len() {
+            if reader.at < text.len() {
                 outcome = Err(Problem::Syntax);
             }
         }
@@ -302,7 +380,8 @@ impl Heap {
             Err(Problem::TooDeep) => "RangeError: JSON nested too deeply".to_string(),
             // Read again, for why: what is not JSON is rare, and the words are long.
             Err(Problem::Syntax) => {
-                let why = vela_ir::json::error(&units).unwrap_or_else(|| "Unexpected end of JSON input".into());
+                let why = vela_ir::json::error(&T::units(text).wide())
+                    .unwrap_or_else(|| "Unexpected end of JSON input".into());
                 format!("SyntaxError: {why}")
             }
         };
@@ -310,43 +389,319 @@ impl Heap {
         self.alloc_str(&message)
     }
 
+    /// Compact JSON without calling user code. On a miss the prelude starts
+    /// from the original value, so no getter, proxy or toJSON may run here, but a
+    /// `Date`'s own: `dates` guards `Date.prototype` (see `Heap::untouched`), and
+    /// `time` is the private symbol a `Date` has its time value under.
+    pub(crate) fn json_plain(&mut self, pool: Pool<'_>, value: Val, dates: Val, time: Val) -> Result<Val, RunError> {
+        let hook = self.atom(pool, &(*b"toJSON").map(u16::from));
+        let (dates, time) = (self.untouched(dates), self.key(pool, time)?);
+        let (V::Object(object), V::Object(array)) = (
+            self.intrinsics[super::OBJECT_PROTO].unpack(),
+            self.intrinsics[super::ARRAY_PROTO].unpack(),
+        ) else {
+            return Ok(Val::UNDEFINED);
+        };
+        for (index, parent) in [(object, shape::NO_PROTO), (array, object)] {
+            let shape = self.object(index)?.shape;
+            if self.shapes.proto(shape) != parent || self.shapes.slot(shape, hook).is_some() {
+                return Ok(Val::UNDEFINED);
+            }
+        }
+        let mut writer = Writer {
+            heap: self,
+            pool,
+            hook,
+            dates,
+            time,
+            stack: Vec::new(),
+            // Room for a small object: growing step by step costs more than writing it.
+            layouts: FastMap::with_capacity_and_hasher(4, Default::default()),
+            keys: Vec::with_capacity(16),
+            names: Out::Narrow(Vec::with_capacity(256)),
+            out: Out::Narrow(Vec::with_capacity(512)),
+        };
+        if writer.value(value).is_none() {
+            return Ok(Val::UNDEFINED);
+        }
+        let out = writer.out;
+        self.alloc_units(out.units(0..out.len()))
+    }
+
     /// `jsonQuote(text)`: QuoteJSONString, `text` in double quotes with the escapes
     /// JSON needs (and lone surrogates as `\\u` escapes).
     pub(crate) fn json_quote(&mut self, pool: Pool<'_>, text: Val) -> Result<Val, RunError> {
-        let units = self.to_units(pool, text)?;
-        let mut out: Vec<u16> = Vec::with_capacity(units.len() + 2);
-        out.push(u16::from(b'"'));
-        let hex = |out: &mut Vec<u16>, unit: u16| {
-            out.extend("\\u".encode_utf16());
-            out.extend(format!("{unit:04x}").encode_utf16());
+        let V::Str(s) = text.unpack() else {
+            return Ok(Val::UNDEFINED);
         };
+        let input = units(pool, self, s);
+        let mut out = Out::Narrow(Vec::with_capacity(input.len() + 2));
+        out.quote(input);
+        self.alloc_units(out.units(0..out.len()))
+    }
+
+    /// Copies `text` into a new string.
+    fn alloc_units(&mut self, text: Units<'_>) -> Result<Val, RunError> {
+        match text.latin1() {
+            Some(bytes) => self.alloc_bytes(bytes),
+            None => self.alloc_str(&text.wide()),
+        }
+    }
+}
+
+/// Text being written: a byte a unit until one does not fit.
+enum Out {
+    Narrow(Vec<u8>),
+    Wide(Vec<u16>),
+}
+
+impl Out {
+    fn len(&self) -> usize {
+        match self {
+            Out::Narrow(text) => text.len(),
+            Out::Wide(text) => text.len(),
+        }
+    }
+
+    fn units(&self, range: Range<usize>) -> Units<'_> {
+        match self {
+            Out::Narrow(text) => Units::One(&text[range]),
+            Out::Wide(text) => Units::Two(&text[range]),
+        }
+    }
+
+    fn byte(&mut self, unit: u8) {
+        match self {
+            Out::Narrow(text) => text.push(unit),
+            Out::Wide(text) => text.push(u16::from(unit)),
+        }
+    }
+
+    fn bytes(&mut self, units: &[u8]) {
+        match self {
+            Out::Narrow(text) => text.extend_from_slice(units),
+            Out::Wide(text) => text.extend(units.iter().map(|&unit| u16::from(unit))),
+        }
+    }
+
+    fn wide(&mut self, units: &[u16]) {
+        match self {
+            Out::Wide(text) => text.extend_from_slice(units),
+            Out::Narrow(text) if is_narrow(units) => text.extend(units.iter().map(|&unit| unit as u8)),
+            Out::Narrow(text) => {
+                let mut wide = Vec::with_capacity((text.len() + units.len()) * 2);
+                wide.extend(text.iter().map(|&unit| u16::from(unit)));
+                wide.extend_from_slice(units);
+                *self = Out::Wide(wide);
+            }
+        }
+    }
+
+    fn add(&mut self, text: Units<'_>) {
+        match text.latin1() {
+            Some(bytes) => self.bytes(bytes),
+            None => self.wide(&text.wide()),
+        }
+    }
+
+    /// QuoteJSONString.
+    fn quote(&mut self, text: Units<'_>) {
+        self.byte(b'"');
+        match text.latin1() {
+            Some(bytes) => self.escaped(bytes),
+            None => self.escaped(&text.wide()),
+        }
+        self.byte(b'"');
+    }
+
+    fn escaped<T: Unit>(&mut self, text: &[T]) {
         let mut i = 0;
-        while i < units.len() {
-            let unit = units[i];
-            match unit {
-                0x08 => out.extend("\\b".encode_utf16()),
-                0x09 => out.extend("\\t".encode_utf16()),
-                0x0A => out.extend("\\n".encode_utf16()),
-                0x0C => out.extend("\\f".encode_utf16()),
-                0x0D => out.extend("\\r".encode_utf16()),
-                0x22 => out.extend("\\\"".encode_utf16()),
-                0x5C => out.extend("\\\\".encode_utf16()),
-                0x00..=0x1F => hex(&mut out, unit),
-                0xD800..=0xDBFF
-                    if units
-                        .get(i + 1)
-                        .is_some_and(|next| (0xDC00..=0xDFFF).contains(next)) =>
-                {
-                    out.push(unit);
-                    out.push(units[i + 1]);
+        loop {
+            let run = run_while(&text[i..], |unit| {
+                let unit: u16 = unit.into();
+                unit >= 0x20 && unit != 0x22 && unit != 0x5C && !(0xD800..0xE000).contains(&unit)
+            });
+            self.add(T::units(&text[i..i + run]));
+            i += run;
+            let Some(&unit) = text.get(i) else {
+                break;
+            };
+            let next = text.get(i + 1).map(|&next| -> u16 { next.into() }).filter(|next| (0xDC00..=0xDFFF).contains(next));
+            match (unit.into(), next) {
+                (0x08, _) => self.bytes(b"\\b"),
+                (0x09, _) => self.bytes(b"\\t"),
+                (0x0A, _) => self.bytes(b"\\n"),
+                (0x0C, _) => self.bytes(b"\\f"),
+                (0x0D, _) => self.bytes(b"\\r"),
+                (0x22, _) => self.bytes(b"\\\""),
+                (0x5C, _) => self.bytes(b"\\\\"),
+                (high @ 0xD800..=0xDBFF, Some(low)) => {
+                    self.wide(&[high, low]);
                     i += 1;
                 }
-                0xD800..=0xDFFF => hex(&mut out, unit),
-                _ => out.push(unit),
+                // Only control characters and lone surrogates are left.
+                (unit, _) => self.bytes(format!("\\u{unit:04x}").as_bytes()),
             }
             i += 1;
         }
-        out.push(u16::from(b'"'));
-        self.alloc_str(&out)
+    }
+}
+
+/// A property of every object with some structure.
+struct Key {
+    slot: usize,
+    /// Its name, quoted and with its colon, in `Writer::names`.
+    name: Range<usize>,
+}
+
+/// Writes values as JSON (`Heap::json_plain`).
+struct Writer<'a> {
+    heap: &'a Heap,
+    pool: Pool<'a>,
+    /// The atom of `toJSON`.
+    hook: u32,
+    /// `Date.prototype`, if its methods are the original ones.
+    dates: Option<u32>,
+    /// The atom a `Date` has its time value under.
+    time: u32,
+    /// The objects and arrays it is inside.
+    stack: Vec<Val>,
+    /// By structure, which of `keys` are its, in order: lists have many objects of one.
+    layouts: FastMap<u32, Range<usize>>,
+    keys: Vec<Key>,
+    names: Out,
+    out: Out,
+}
+
+impl Writer<'_> {
+    /// Writes `value`. `None` when only the prelude can.
+    fn value(&mut self, value: Val) -> Option<()> {
+        // Bound speculative work and native stack use. The prelude handles
+        // deep trees and reports cycles with the usual JavaScript error.
+        const MAX_UNITS: usize = 8 * 1024 * 1024;
+        if self.stack.len() >= 64 || self.out.len() >= MAX_UNITS {
+            return None;
+        }
+        let heap = self.heap;
+        match value.unpack() {
+            V::Null => self.out.bytes(b"null"),
+            V::Bool(b) => self.out.bytes(if b { b"true" } else { b"false" }),
+            V::Num(n) if n.is_finite() => super::number_bytes(n, |digits| self.out.bytes(digits)),
+            V::Num(_) => self.out.bytes(b"null"),
+            V::Str(s) => {
+                let text = units(self.pool, heap, s);
+                if text.len() > MAX_UNITS - self.out.len() {
+                    return None;
+                }
+                self.out.quote(text);
+            }
+            V::Array(index) => {
+                let rec = heap.arrays.get(index)?;
+                if rec.props != super::NO_OBJECT
+                    || rec.flags & !(super::INTEGRITY | super::HOLEY) != 0
+                    || self.stack.contains(&value)
+                {
+                    return None;
+                }
+                self.stack.push(value);
+                self.out.byte(b'[');
+                for (i, &item) in heap.elements(index).iter().enumerate() {
+                    if item == Val::HOLE || self.out.len() >= MAX_UNITS {
+                        return None;
+                    }
+                    if i != 0 {
+                        self.out.byte(b',');
+                    }
+                    if item == Val::UNDEFINED {
+                        self.out.bytes(b"null");
+                    } else {
+                        self.value(item)?;
+                    }
+                }
+                self.out.byte(b']');
+                self.stack.pop();
+            }
+            V::Object(index) => {
+                let rec = heap.objects.get(index)?;
+                let start = rec.start as usize;
+                let proto = heap.shapes.proto(rec.shape);
+                if self.dates == Some(proto) {
+                    let [(atom, _)] = heap.shapes.properties(rec.shape)[..] else {
+                        return None;
+                    };
+                    let time = heap.slots.data[start].as_num().filter(|_| atom == self.time)?;
+                    if time.is_finite() {
+                        self.out.byte(b'"');
+                        self.out.bytes(super::date::iso_text(time).as_bytes());
+                        self.out.byte(b'"');
+                    } else {
+                        self.out.bytes(b"null");
+                    }
+                    return Some(());
+                }
+                if rec.proxy != super::NO_PROXY
+                    || rec.host != super::NO_HOST
+                    || rec.call != Val::UNDEFINED
+                    || (proto != shape::NO_PROTO && Val::object(proto) != heap.intrinsics[super::OBJECT_PROTO])
+                    || self.stack.contains(&value)
+                {
+                    return None;
+                }
+                let layout = match self.layouts.get(&rec.shape) {
+                    Some(layout) => layout.clone(),
+                    None => self.layout(rec.shape)?,
+                };
+                self.stack.push(value);
+                self.out.byte(b'{');
+                let mut comma = false;
+                for at in layout {
+                    let Key { slot, ref name } = self.keys[at];
+                    let item = heap.slots.data[start + slot];
+                    if item == Val::UNDEFINED {
+                        continue;
+                    }
+                    if self.out.len() + name.len() >= MAX_UNITS {
+                        return None;
+                    }
+                    if comma {
+                        self.out.byte(b',');
+                    }
+                    comma = true;
+                    self.out.add(self.names.units(name.clone()));
+                    self.value(item)?;
+                }
+                self.out.byte(b'}');
+                self.stack.pop();
+            }
+            _ => return None,
+        }
+        Some(())
+    }
+
+    /// Which of `keys`, made here, are those of structure `shape`. `None` when one needs the
+    /// prelude.
+    fn layout(&mut self, shape: u32) -> Option<Range<usize>> {
+        let (heap, pool) = (self.heap, self.pool);
+        let properties = heap.shapes.properties(shape);
+        if properties.iter().any(|&(atom, flags)| flags != shape::DATA || atom == self.hook || heap.is_symbol_atom(atom)) {
+            return None;
+        }
+        let atoms = properties.iter().map(|&(atom, _)| atom);
+        // Integer keys come first, in numeric order.
+        let order: Vec<(u32, usize)> = if atoms.clone().any(|atom| super::index_name(heap.atoms.name(pool, atom)).is_some()) {
+            heap.key_order(pool, atoms)
+        } else {
+            atoms.zip(0..).collect()
+        };
+        let first = self.keys.len();
+        for (atom, slot) in order {
+            let start = self.names.len();
+            self.names.quote(Units::Two(heap.atoms.name(pool, atom)));
+            self.names.byte(b':');
+            self.keys.push(Key { slot, name: start..self.names.len() });
+        }
+        let layout = first..self.keys.len();
+        self.layouts.insert(shape, layout.clone());
+        Some(layout)
     }
 }

@@ -15,7 +15,7 @@ pub use crate::heap::hosted::Unhosted;
 use crate::heap::{self, Heap};
 use std::any::{Any, TypeId};
 use std::sync::atomic::{AtomicU32, Ordering};
-use crate::value::{V, Val, units};
+use crate::value::{Units, V, Val, Wide, units};
 use crate::{Fault, Host, Limits, Program, RunError, Vm};
 
 /// A JavaScript value, for the scope that made it.
@@ -274,6 +274,11 @@ fn no_prelude() -> Throw {
 const SHORT: usize = 64;
 
 impl<'a> Cx<'a> {
+    /// Collect at the safe point immediately after returning from the host.
+    pub fn request_collection(&mut self) {
+        self.vm.heap.request_collection();
+    }
+
     fn heap(&mut self) -> &mut Heap {
         &mut self.vm.heap
     }
@@ -349,6 +354,8 @@ impl<'a> Cx<'a> {
             .get(crate::NATIVE)
             .ok_or(Throw::Vm(RunError::Fault(Fault::NativeWithoutFunction)))?;
         let heap = &mut self.vm.heap;
+        let body = crate::heap::direct::Entry { direct: crate::heap::direct::Direct::Body, leaf: None };
+        heap.make_direct(func, body);
         let cell = heap.new_cell();
         let crate::value::V::Cell(cell) = cell.unpack() else {
             unreachable!("new_cell makes a cell")
@@ -522,19 +529,26 @@ impl<'a> Cx<'a> {
     }
 
     pub fn string(&mut self, value: &str) -> Result<JsString, Throw> {
-        let val = if value.len() <= SHORT {
+        let val = if value.is_ascii() {
+            self.heap().alloc_bytes(value.as_bytes())?
+        } else if value.len() <= SHORT {
             let mut buffer = [0u16; SHORT];
             let len = encode(value, &mut buffer);
             self.heap().alloc_str(&buffer[..len])?
         } else {
-            let units: Vec<u16> = value.encode_utf16().collect();
-            self.heap().alloc_str(&units)?
+            self.heap().alloc_str(&crate::value::utf16(value))?
         };
         Ok(JsString(self.handle(val)))
     }
 
     pub fn string_from_units(&mut self, units: &[u16]) -> Result<JsString, Throw> {
         let val = self.heap().alloc_str(units)?;
+        Ok(JsString(self.handle(val)))
+    }
+
+    /// The string of `bytes`, each a code unit.
+    pub fn string_from_latin1(&mut self, bytes: &[u8]) -> Result<JsString, Throw> {
+        let val = self.heap().alloc_bytes(bytes)?;
         Ok(JsString(self.handle(val)))
     }
 
@@ -769,8 +783,18 @@ impl<'a> Cx<'a> {
         )
     }
 
-    /// The string's UTF-16 code units, in place.
-    pub fn units(&self, string: JsString) -> Result<&[u16], Throw> {
+    /// The string's UTF-16 code units: in place, or widened from one byte each.
+    pub fn units(&self, string: JsString) -> Result<Wide<'_>, Throw> {
+        Ok(self.stored(string)?.wide())
+    }
+
+    /// `f` with the string's code units when they are stored as one byte each (Latin-1);
+    /// `None` when they are not.
+    pub fn with_latin1<R>(&self, string: JsString, f: impl FnOnce(&[u8]) -> R) -> Result<Option<R>, Throw> {
+        Ok(self.stored(string)?.latin1().map(f))
+    }
+
+    fn stored(&self, string: JsString) -> Result<Units<'_>, Throw> {
         let V::Str(s) = self.val(string)?.unpack() else {
             unreachable!("a JsString holds a string")
         };
@@ -779,7 +803,7 @@ impl<'a> Cx<'a> {
 
     /// The string as Rust's UTF-8; lone surrogates become U+FFFD.
     pub fn to_rust_string(&self, string: JsString) -> Result<String, Throw> {
-        Ok(String::from_utf16_lossy(self.units(string)?))
+        Ok(self.stored(string)?.lossy())
     }
 
     /// `f` with the string as `&str`, decoded on the stack when it is short. `None` when
@@ -789,7 +813,11 @@ impl<'a> Cx<'a> {
         string: JsString,
         f: impl FnOnce(&str) -> R,
     ) -> Result<Option<R>, Throw> {
-        Ok(with_utf8(self.units(string)?, f))
+        let units = self.stored(string)?;
+        Ok(match units.ascii() {
+            Some(text) => Some(f(text)),
+            None => with_utf8(&units.wide(), f),
+        })
     }
 
     fn atom(&mut self, name: &str) -> u32 {

@@ -43,10 +43,12 @@ pub(crate) type FastSet<K> = std::collections::HashSet<K, foldhash::fast::Random
 use std::fmt;
 use vela_ir::{Module, Type, VerifyError, verify};
 
+use heap::direct::{Direct, Each, Entry};
 use load::{FuncInfo, Insn, target};
 pub use load::StackFrame;
 /// An arbitrary-precision integer: what a JavaScript BigInt crosses as.
 pub use num_bigint::BigInt;
+pub use value::{Wide, run_while};
 use heap::{ClassCall, ClosureRec, ErrorKind, Heap, number_units};
 
 pub mod api;
@@ -302,6 +304,14 @@ impl fmt::Display for RunError {
 
 impl std::error::Error for RunError {}
 
+/// So that `ok_or(Fault::X)?` makes a `RunError`, which has to be dropped, only on failure.
+impl From<Fault> for RunError {
+    #[inline]
+    fn from(fault: Fault) -> RunError {
+        RunError::Fault(fault)
+    }
+}
+
 impl RunError {
     /// The JavaScript error class this error is caught as, if it can be.
     pub fn kind(&self) -> Option<&'static str> {
@@ -328,7 +338,6 @@ impl RunError {
     }
 }
 
-/// Most frames a trace keeps.
 /// V8's default `Error.stackTraceLimit`.
 const TRACE_FRAMES: usize = 10;
 
@@ -411,11 +420,13 @@ pub struct Program {
     atoms: Box<[Box<[u16]>]>,
     atom_ids: FastMap<Box<[u16]>, u32>,
     sites: Box<[load::Site]>,
+    /// How many of `sites` are the base's: the prelude's own code, whose calls of an array's
+    /// or a string's built-in methods mean those, whatever a program put in their place.
+    prelude_sites: usize,
     /// The debug tables, whole: read when first asked for (see [Program::debug]).
     debug: std::sync::OnceLock<load::DebugInfo>,
     /// Until then, those of what was lowered onto a lazily read base.
     own_debug: load::DebugInfo,
-    empty_args: u32,
     /// Per function, what JavaScript sees of it as a value.
     fn_meta: Box<[heap::FnMeta]>,
     /// What of a base read from bytes is still to read.
@@ -450,7 +461,8 @@ const UNREADABLE: RunError = RunError::Fault(Fault::UnreadableBytecode);
 impl Base {
     pub fn new(module: Module) -> Result<Self, RunError> {
         verify(&module).map_err(RunError::InvalidIr)?;
-        let lowered = load::lower(&module)?;
+        let mut lowered = load::lower(&module)?;
+        lowered.prelude_sites = lowered.sites.len();
         let externs = module.functions.iter().map(|function| (function.name.clone(), function.captures)).collect();
         Ok(Self { lowered, externs })
     }
@@ -487,7 +499,7 @@ impl Base {
 }
 
 /// What a [Base::to_bytes] snapshot starts with.
-const SNAPSHOT_MAGIC: &[u8] = b"vela-base\x01";
+const SNAPSHOT_MAGIC: &[u8] = b"vela-base\x02";
 
 impl Program {
     /// Whether the program has a function named `name` to call.
@@ -628,9 +640,9 @@ impl Program {
                 atoms: Box::new([]),
                 atom_ids: FastMap::default(),
                 sites: Box::new([]),
+                prelude_sites: 0,
                 debug: std::sync::OnceLock::new(),
                 own_debug: load::DebugInfo::default(),
-                empty_args: first.empty_args,
                 fn_meta: Box::new([]),
                 lazy: None,
                 func_base,
@@ -643,7 +655,7 @@ impl Program {
         };
         sized(true)
             .or_else(|| sized(false))
-            .ok_or(RunError::Fault(Fault::NoCodeMemory))
+            .ok_or(Fault::NoCodeMemory).map_err(RunError::Fault)
     }
 
     /// Whether `added` fits in what is left of a [Program::runtime].
@@ -679,6 +691,7 @@ impl Program {
         self.bigints.push_all(added.bigints);
         self.imports.push_all(added.imports);
         self.dyn_strs.push_all(added.strs);
+        added.debug.shrink();
         self.files.borrow_mut().push((start as u32, added.debug));
         let here = added.funcs.iter().filter(|info| info.entry != FuncInfo::LATER);
         self.frames.borrow_mut().extend(here.map(|info| (info.entry, info.frame)));
@@ -721,9 +734,9 @@ impl Program {
             atoms: lowered.atoms.into(),
             atom_ids: lowered.atom_ids,
             sites: lowered.sites.into(),
+            prelude_sites: lowered.prelude_sites,
             debug,
             own_debug,
-            empty_args: lowered.empty_args,
             fn_meta: lowered.meta.into(),
             lazy: lowered.lazy,
             func_base: 0,
@@ -759,16 +772,54 @@ struct Added {
     imports: Vec<(String, String)>,
     strs: Vec<Val>,
     debug: load::DebugInfo,
-    empty_args: u32,
+}
+
+/// A call about to be made, once it is known what it calls.
+#[derive(Clone, Copy)]
+pub(crate) struct Call {
+    pub(crate) callee: Val,
+    pub(crate) this: Val,
+    /// The operand list of its arguments: `[len, slots...]`.
+    pub(crate) args: u32,
+    /// Caller-relative slot receiving the return value.
+    pub(crate) dst: u16,
+    /// Its function's [`Leaf`](heap::direct::Leaf) left it to the prelude's function.
+    pub(crate) left: bool,
+}
+
+/// What `Vm::make_call` did: the whole call, or only entered the function.
+pub(crate) enum Made {
+    Value(Val),
+    Entered { pc: usize, base: usize, top: usize },
 }
 
 #[derive(Clone, Copy)]
 pub(crate) struct Frame {
+    /// Identity of the closure entered at this call, zero for a plain function.
+    pub(crate) closure: u64,
     pub(crate) ret_pc: u32,
     pub(crate) base: u32,
     pub(crate) top: u32,
     /// Caller-relative slot receiving the return value.
     pub(crate) dst: u32,
+}
+
+/// Pair each call site with the closure running there. The return PC belongs
+/// to the caller, so its identity comes from the next frame down.
+fn stack_sites(frames: &[Frame], pc: u32, root: u64) -> impl Iterator<Item = (u32, u64)> + '_ {
+    let callers = frames.iter().rev().map(|frame| frame.ret_pc.saturating_sub(1));
+    let closures = frames.iter().rev().map(|frame| frame.closure);
+    std::iter::once(pc).chain(callers).zip(closures.chain(std::iter::once(root)))
+}
+
+struct SavedStack {
+    program: *const Program,
+    /// The program's frames, and where the one running was: what `stack_sites` takes.
+    frames: Vec<Frame>,
+    pc: u32,
+    root: u64,
+    /// The closure entered by the foreign call above this stack.
+    callee: u64,
 }
 
 /// An active `try` region: where a `throw` resumes, and the frame it unwinds to.
@@ -809,6 +860,8 @@ pub struct Vm {
     scratch: Vec<u32>,
     /// The program's named property sites with this call's inline caches.
     sites: Vec<load::Site>,
+    /// The program's `prelude_sites`.
+    prelude_sites: usize,
     /// The sites whose cache was filled since the caches were last emptied, each once:
     /// what `flush_caches` empties. A program (the prelude and Node's library with it)
     /// has far more sites than a run fills, and the prelude changes attributes often
@@ -816,7 +869,6 @@ pub struct Vm {
     filled: Vec<u32>,
     heap: Heap,
     links: Vec<Option<u32>>,
-    host_args: Vec<Val>,
     /// A built-in method's arguments.
     native_args: Vec<Val>,
     /// The receiver of the call being entered, for the callee's `this` instruction.
@@ -886,7 +938,9 @@ pub struct Vm {
     /// The host of the innermost running `run_any`, for calls across programs.
     active_host: Option<*const (dyn Host + 'static)>,
     /// Outer program call stacks saved across nested/foreign calls, for complete stack traces.
-    saved_call_stacks: Vec<(*const Program, Vec<u32>)>,
+    saved_call_stacks: Vec<SavedStack>,
+    /// The room the last call across programs had for its frames, for the next one.
+    spare_frames: Vec<Frame>,
 }
 
 
@@ -911,7 +965,6 @@ const NEST_STACK: usize = 256 * 1024;
 /// What a call into JavaScript from a host call sets aside: the state of the run it
 /// interrupts, put back when it returns.
 struct Interrupted {
-    frames: Vec<Frame>,
     handlers: Vec<Catch>,
     outer_depth: usize,
     task_floor: usize,
@@ -1166,6 +1219,7 @@ impl Vm {
             // Cached structures die with the heap: start from the program's empty caches.
             self.sites.clear();
             self.sites.extend_from_slice(&program.sites);
+            self.prelude_sites = program.prelude_sites;
             self.filled.clear();
             self.links.clear();
             self.links.extend(
@@ -1196,30 +1250,17 @@ impl Vm {
         self.handlers.clear();
         self.frames.clear();
         self.outer_depth = 0;
-        let frame = info.frame as usize;
-        if self.regs.len() < frame {
-            self.regs.resize(frame, Val::UNDEFINED);
-        }
-        self.regs[..info.locals as usize].fill(Val::UNINIT);
-        let fixed = info.params as usize - usize::from(info.rest);
-        let count = match args {
-            Params::Values(values) => values.len(),
-            Params::Vals(vals) => vals.len(),
+        let argc = match args {
+            Params::Values(values) => {
+                self.reserve(values.len());
+                for (i, value) in values.iter().enumerate() {
+                    self.regs[i] = self.import(program, value, 0)?;
+                }
+                values.len()
+            }
+            Params::Vals(vals) => self.pass_values(vals, 0),
         };
-        let mut params = Vec::with_capacity(count);
-        for i in 0..count {
-            params.push(match args {
-                Params::Values(values) => self.import(program, &values[i], 0)?,
-                Params::Vals(vals) => vals[i],
-            });
-        }
-        for i in 0..fixed {
-            self.regs[info.locals as usize + i] = params.get(i).copied().unwrap_or(Val::UNDEFINED);
-        }
-        if info.rest {
-            let rest = params.get(fixed..).unwrap_or_default().to_vec();
-            self.regs[info.locals as usize + fixed] = self.heap.new_array(rest.into_iter())?;
-        }
+        self.open_frame(info, None, 0, argc)?;
         self.run_any(program, func, host, limits, 0)
     }
 
@@ -1325,14 +1366,17 @@ impl Vm {
     }
 
     /// Resolves a global function id to its owning program pointer and local function index.
-    fn resolve_foreign(&self, current: &Program, global_func: u32) -> Result<(*const Program, u32), RunError> {
+    fn resolve_foreign<'a>(&self, current: &'a Program, global_func: u32) -> Result<(&'a Program, u32), RunError> {
         let main = self.main_program_ref(current);
         if (global_func as usize) < main.funcs.len() {
-            return Ok((main as *const Program, global_func));
+            return Ok((main, global_func));
         }
         for prog in &self.dynamic_programs {
             if let Some(local) = prog.is_local_func(global_func) {
-                return Ok((&**prog as *const Program, local));
+                let prog: *const Program = &**prog;
+                // SAFETY: a `Box<Program>` inside `self.dynamic_programs`, which is
+                // append-only during a run and never moves its boxed allocations.
+                return Ok((unsafe { &*prog }, local));
             }
         }
         Err(RunError::Fault(Fault::FunctionRange))
@@ -1353,50 +1397,61 @@ impl Vm {
         this: Val,
         values: &[Val],
     ) -> Result<Val, RunError> {
+        let argc = self.pass_values(values, top);
+        self.call_foreign(current, host, limits, top, global_func, callee, captures, this, argc)
+    }
+
+    /// [`call_foreign_values`](Self::call_foreign_values) once the `argc` arguments are at
+    /// `top`.
+    #[allow(clippy::too_many_arguments)]
+    fn call_foreign(
+        &mut self,
+        current: &Program,
+        host: &dyn Host,
+        limits: Limits,
+        top: usize,
+        global_func: u32,
+        callee: Val,
+        captures: Option<ClosureRec>,
+        this: Val,
+        argc: usize,
+    ) -> Result<Val, RunError> {
         if stacker::remaining_stack().is_some_and(|left| left < NEST_STACK) {
             return Err(RunError::CallLimit);
         }
-        let (target_ptr, local_func) = self.resolve_foreign(current, global_func)?;
-        // SAFETY: `target_ptr` points either to the live main `Program` or to a `Box<Program>`
-        // inside `self.dynamic_programs`, which is append-only during a run and never moves its
-        // boxed allocations.
-        let mut target_ref: &Program = unsafe { &*target_ptr };
-        let mut local_func = local_func;
-        let compiled = self.compiled(target_ref, global_func)?;
-        if compiled != global_func {
-            let (moved, local) = self.resolve_foreign(current, compiled)?;
-            // SAFETY: as above.
-            (target_ref, local_func) = (unsafe { &*moved }, local);
-        }
-        let info = target_ref.funcs[local_func as usize].get();
-        let base = top;
-        let locals = info.locals as usize;
-        let end = base + info.frame as usize;
-        if self.regs.len() < end {
-            let grown = end.max(self.regs.len() * 2);
-            self.regs.resize(grown, Val::UNDEFINED);
-        }
-        self.regs[base..base + locals].fill(Val::UNINIT);
-        if let Some(rec) = captures {
-            let caps = self
-                .heap
-                .captures(rec)
-                .ok_or(RunError::Fault(Fault::ClosureRange))?;
-            for (i, &cell) in caps.iter().enumerate() {
-                self.regs[base + i] = Val::cell(cell);
-            }
-        }
-        let params = base + locals;
-        let fixed = info.params as usize - usize::from(info.rest);
-        for i in 0..fixed {
-            self.regs[params + i] = values.get(i).copied().unwrap_or(Val::UNDEFINED).unhole();
-        }
-        if info.rest {
-            let rest = values.get(fixed..).unwrap_or_default();
-            self.regs[params + fixed] = self.heap.new_array(rest.iter().map(|v| v.unhole()))?;
-        }
+        let (target, func) = self.foreign(current, global_func)?;
+        let saved = self.interrupt(current, captures);
+        let result = self.run_passed(target, func, host, limits, top, callee, captures, this, argc);
+        self.restore(saved);
+        result
+    }
+
+    /// The program of function `global_func`, compiled if it was not, and its place there.
+    fn foreign<'a>(&mut self, current: &'a Program, global_func: u32) -> Result<(&'a Program, u32), RunError> {
+        let compiled = self.compiled(self.resolve_foreign(current, global_func)?.0, global_func)?;
+        self.resolve_foreign(current, compiled)
+    }
+
+    /// Sets aside the run of `current`, whose call instruction at `fault_pc` enters a
+    /// function of another program: [`restore`](Self::restore) puts it back.
+    fn interrupt(&mut self, current: &Program, captures: Option<ClosureRec>) -> Interrupted {
+        // The frames above are this program's callers. The function making the foreign
+        // call is the one running, so it has no frame yet: its call instruction is
+        // `fault_pc` (the threaded handlers set it before they get here). Without it,
+        // a stack captured in the other program never shows `eval` / `new Function` /
+        // a required file.
+        let root = self.stack_root();
+        let room = std::mem::take(&mut self.spare_frames);
+        let frames = std::mem::replace(&mut self.frames, room);
+        let depth = frames.len();
+        self.saved_call_stacks.push(SavedStack {
+            program: current,
+            frames,
+            pc: self.fault_pc as u32,
+            root,
+            callee: captures.map_or(0, |rec| rec.identity),
+        });
         let saved = Interrupted {
-            frames: std::mem::take(&mut self.frames),
             handlers: std::mem::take(&mut self.handlers),
             outer_depth: self.outer_depth,
             task_floor: self.task_floor,
@@ -1409,26 +1464,17 @@ impl Vm {
             pending: self.heap.pending.take(),
             uncaught_frames: std::mem::take(&mut self.uncaught_frames),
         };
-        self.this_arg = this;
-        if info.callee {
-            self.callee = callee;
-        }
-        self.outer_depth += saved.frames.len() + 1;
+        self.outer_depth += depth + 1;
         self.task_floor = self.heap.tasks.running.len();
         self.nesting += 1;
-        // The frames above are this program's callers. The function making the foreign
-        // call is the one running, so it has no frame yet: its call instruction is
-        // `fault_pc` (the threaded handlers set it before they get here). Without it,
-        // a stack captured in the other program never shows `eval` / `new Function` /
-        // a required file.
-        let mut outer_pcs = Vec::with_capacity(saved.frames.len() + 1);
-        outer_pcs.push(self.fault_pc as u32);
-        outer_pcs.extend(saved.frames.iter().rev().map(|f| f.ret_pc.saturating_sub(1)));
-        self.saved_call_stacks.push((current as *const Program, outer_pcs));
-        let result = self.run_any_dyn(target_ref, local_func, host, limits, base);
-        self.saved_call_stacks.pop();
+        saved
+    }
+
+    fn restore(&mut self, saved: Interrupted) {
         self.nesting -= 1;
-        self.frames = saved.frames;
+        let frames = self.saved_call_stacks.pop().map(|stack| stack.frames).unwrap_or_default();
+        self.spare_frames = std::mem::replace(&mut self.frames, frames);
+        self.spare_frames.clear();
         self.handlers = saved.handlers;
         self.outer_depth = saved.outer_depth;
         self.task_floor = saved.task_floor;
@@ -1440,38 +1486,291 @@ impl Vm {
         self.getter_result = saved.getter_result;
         self.heap.pending = saved.pending;
         self.uncaught_frames = saved.uncaught_frames;
-        match result {
-            Ok(val) => Ok(val),
+    }
+
+    /// Runs function `func` of `target` with its frame at `base`, above every frame of the
+    /// run `interrupt` set aside.
+    #[allow(clippy::too_many_arguments)]
+    fn run_call(
+        &mut self,
+        target: &Program,
+        func: u32,
+        host: &dyn Host,
+        limits: Limits,
+        base: usize,
+        callee: Val,
+        captures: Option<ClosureRec>,
+        this: Val,
+        values: &[Val],
+    ) -> Result<Val, RunError> {
+        let argc = self.pass_values(values, base);
+        self.run_passed(target, func, host, limits, base, callee, captures, this, argc)
+    }
+
+    /// [`run_call`](Self::run_call) once the `argc` arguments are at `base`.
+    #[allow(clippy::too_many_arguments)]
+    fn run_passed(
+        &mut self,
+        target: &Program,
+        func: u32,
+        host: &dyn Host,
+        limits: Limits,
+        base: usize,
+        callee: Val,
+        captures: Option<ClosureRec>,
+        this: Val,
+        argc: usize,
+    ) -> Result<Val, RunError> {
+        let info = target.funcs[func as usize].get();
+        self.open_frame(info, captures, base, argc)?;
+        self.this_arg = this;
+        if info.callee {
+            self.callee = callee;
+        }
+        match self.run_any_dyn(target, func, host, limits, base) {
             Err(error) if matches!(error.inner(), RunError::Fault(Fault::NestedThrow)) => {
                 let thrown = self.nested_thrown.take().unwrap_or(Val::UNDEFINED);
                 self.thrown = Some(thrown);
                 Err(RunError::Fault(Fault::HostThrow))
             }
-            Err(error) => Err(error),
+            result => result,
         }
     }
 
+    /// `array.map(f)` and its kin, `values` the arguments: the loop here, `f` called from
+    /// it. `None`, with nothing done, for what only the prelude's function does: anything but
+    /// an array and a function.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn call_foreign_args(
+    pub(crate) fn each_element(
+        &mut self,
+        current: &Program,
+        host: &dyn Host,
+        limits: Limits,
+        top: usize,
+        each: Each,
+        target: Val,
+        argc: usize,
+    ) -> Result<Option<Val>, RunError> {
+        let arg = |i: usize| if i < argc { self.regs[top + i] } else { Val::UNDEFINED };
+        let (callee, second) = (arg(0), arg(1));
+        let Some((func, captures)) = self.function(callee) else {
+            return Ok(None);
+        };
+        let V::Array(array) = target.unpack() else {
+            return Ok(None);
+        };
+        let len = self.heap.array_len(array);
+        let makes = matches!(each, Each::Map | Each::Filter);
+        // `reduce` without a first value takes the first element, or throws.
+        let reduces = each == Each::Reduce;
+        if (makes && !self.heap.plain_array_species(target)) || (reduces && argc < 2) {
+            return Ok(None);
+        }
+        if stacker::remaining_stack().is_some_and(|left| left < NEST_STACK) {
+            return Err(RunError::CallLimit);
+        }
+        let (program, func) = self.foreign(current, func)?;
+        // What the loop holds while `f` runs, where a collection sees it: the result so
+        // far and the element.
+        let held = top + argc;
+        let base = held + 2;
+        self.reserve(base);
+        self.regs[held] = match each {
+            Each::Map => self.heap.new_array((0..len).map(|_| Val::UNDEFINED))?,
+            Each::Filter => self.heap.new_array(std::iter::empty())?,
+            Each::Reduce => second,
+            _ => Val::UNDEFINED,
+        };
+        self.regs[held + 1] = Val::UNDEFINED;
+        let this = if reduces { Val::UNDEFINED } else { second };
+        let saved = self.interrupt(current, captures);
+        let mut result = Ok(match each {
+            Each::Some => Val::bool(false),
+            Each::Every => Val::bool(true),
+            Each::FindIndex => Val::num(-1.0),
+            _ => Val::UNDEFINED,
+        });
+        for i in 0..len {
+            let at = Val::num(f64::from(i));
+            let item = match self.heap.array_item(array, i) {
+                Some(item) => item,
+                None => match self.missing_item(current, host, limits, base, target, at, matches!(each, Each::Find | Each::FindIndex)) {
+                    Ok(Some(item)) => item,
+                    Ok(None) => {
+                        if each == Each::Map {
+                            self.heap.leave_hole(self.regs[held], i);
+                        }
+                        continue;
+                    }
+                    Err(error) => {
+                        result = Err(error);
+                        break;
+                    }
+                },
+            };
+            self.regs[held + 1] = item;
+            let called = if reduces {
+                let so_far = self.regs[held];
+                self.run_call(program, func, host, limits, base, callee, captures, this, &[so_far, item, at, target])
+            } else {
+                self.run_call(program, func, host, limits, base, callee, captures, this, &[item, at, target])
+            };
+            let given = match called {
+                Ok(given) => given,
+                Err(error) => {
+                    result = Err(error);
+                    break;
+                }
+            };
+            let item = self.regs[held + 1];
+            match each {
+                Each::Map => self.heap.put_item(self.regs[held], i, given),
+                Each::Reduce => self.regs[held] = given,
+                Each::Filter if given.truthy() => {
+                    if let Err(error) = self.heap.push_item(self.regs[held], item) {
+                        result = Err(error);
+                        break;
+                    }
+                }
+                Each::Some | Each::Find | Each::FindIndex if given.truthy() => {
+                    result = Ok(match each {
+                        Each::Some => Val::bool(true),
+                        Each::Find => item,
+                        _ => at,
+                    });
+                    break;
+                }
+                Each::Every if !given.truthy() => {
+                    result = Ok(Val::bool(false));
+                    break;
+                }
+                _ => {}
+            }
+        }
+        self.restore(saved);
+        let result = result?;
+        Ok(Some(if makes || reduces { self.regs[held] } else { result }))
+    }
+
+    /// The element `at` an array lacks itself: what its prototypes have by that name, if
+    /// anything (`undefined` when `always`).
+    #[allow(clippy::too_many_arguments)]
+    #[cold]
+    fn missing_item(
         &mut self,
         current: &Program,
         host: &dyn Host,
         limits: Limits,
         base: usize,
-        top: usize,
-        global_func: u32,
-        callee: Val,
-        captures: Option<ClosureRec>,
-        this: Val,
-        args: u32,
-    ) -> Result<Val, RunError> {
-        let argc = current.operands[args as usize] as usize;
-        let argv = &current.operands[args as usize + 1..args as usize + 1 + argc];
-        let values: Vec<Val> = argv.iter().map(|&slot| self.regs[base + slot as usize]).collect();
-        self.call_foreign_values(current, host, limits, top, global_func, callee, captures, this, &values)
+        target: Val,
+        at: Val,
+        always: bool,
+    ) -> Result<Option<Val>, RunError> {
+        let pool = current.pool();
+        if !always {
+            let atom = self.heap.key(pool, at)?;
+            let has = self.heap.has(pool, target, atom).map(Val::bool);
+            if !self.accessed(current, host, limits, base, has)?.truthy() {
+                return Ok(None);
+            }
+        }
+        let item = self.heap.get_index(pool, target, at);
+        self.accessed(current, host, limits, base, item).map(Some)
     }
 
-    /// Calls host export `id` with `host_args`: its result, or for an async export a new
+    /// What a property access gave, or what the getter or proxy trap it met gives.
+    fn accessed(
+        &mut self,
+        current: &Program,
+        host: &dyn Host,
+        limits: Limits,
+        base: usize,
+        given: Result<Val, RunError>,
+    ) -> Result<Val, RunError> {
+        let Some(call) = self.heap.pending.take_if(|_| given.is_err()) else {
+            return given;
+        };
+        let Some((func, captures)) = self.function(call.function) else {
+            return given;
+        };
+        self.call_foreign_values(current, host, limits, base, func, call.function, captures, call.this, call.args())
+    }
+
+    /// What calling `callee`, a function and not a class, runs.
+    fn function(&self, callee: Val) -> Option<(u32, Option<ClosureRec>)> {
+        match callee.unpack() {
+            V::Fn(func) => Some((func, None)),
+            V::Closure(index) => self.heap.closure(index).map(|rec| (rec.func, Some(rec))),
+            _ => None,
+        }
+    }
+
+    /// `target.replace(pattern, f)`, or `replaceAll` with `every`, `values` the arguments.
+    /// `None`, with nothing done, for what only the prelude's function does.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn replace_each(
+        &mut self,
+        current: &Program,
+        host: &dyn Host,
+        limits: Limits,
+        top: usize,
+        every: bool,
+        target: Val,
+        argc: usize,
+    ) -> Result<Option<Val>, RunError> {
+        let &[pattern, callee, ..] = &self.regs[top..top + argc] else {
+            return Ok(None);
+        };
+        let (Some((func, captures)), V::Str(text)) = (self.function(callee), target.unpack()) else {
+            return Ok(None);
+        };
+        if stacker::remaining_stack().is_some_and(|left| left < NEST_STACK) {
+            return Err(RunError::CallLimit);
+        }
+        let (program, func) = self.foreign(current, func)?;
+        let pool = current.pool();
+        let Some(all) = self.heap.replaced(pool, target, pattern, every)? else {
+            return Ok(None);
+        };
+        if all.is_empty() {
+            return Ok(Some(target));
+        }
+        let saved = self.interrupt(current, captures);
+        let (mut out, mut next) = (Vec::new(), 0);
+        let mut args = Vec::new();
+        let mut replace = |vm: &mut Vm, found: &heap::regexp::Found| -> Result<(), RunError> {
+            args.clear();
+            args.push(vm.heap.substring(pool, text, found.range.start, found.range.end)?);
+            for group in found.captures() {
+                args.push(match group {
+                    Some(range) => vm.heap.substring(pool, text, range.start, range.end)?,
+                    None => Val::UNDEFINED,
+                });
+            }
+            args.extend([Val::num(found.range.start as f64), target]);
+            let mut given = vm.run_call(program, func, host, limits, top, callee, captures, Val::UNDEFINED, &args)?;
+            if !matches!(given.unpack(), V::Str(_) | V::Num(_) | V::Bool(_) | V::Undefined | V::Null) {
+                let helper = vm.heap.intrinsics[heap::STRING_OF];
+                let (func, captures) = vm.function(helper).ok_or(Fault::NotFunction)?;
+                given = vm.call_foreign_values(current, host, limits, top, func, helper, captures, Val::UNDEFINED, &[given])?;
+            }
+            value::units(pool, &vm.heap, text).append_part(next..found.range.start, &mut out);
+            match given.unpack() {
+                V::Str(given) => value::units(pool, &vm.heap, given).append_to(&mut out),
+                _ => out.extend(vm.heap.to_units(pool, given)?),
+            }
+            next = found.range.end;
+            Ok(())
+        };
+        let result = all.iter().try_for_each(|found| replace(self, found));
+        self.restore(saved);
+        result?;
+        let rest = value::units(pool, &self.heap, text);
+        rest.append_part(next..rest.len(), &mut out);
+        self.heap.alloc_str(&out).map(Some)
+    }
+
+    /// Calls host export `id` with the `argc` arguments at `top`: its result, or for an async export a new
     /// promise (see [Host::call_async]). What it throws comes back as the error that
     /// throws it.
     pub(crate) fn host_call<H: Host>(
@@ -1480,15 +1779,18 @@ impl Vm {
         host: &H,
         id: u32,
         top: usize,
+        argc: usize,
         limits: Limits,
     ) -> Result<Val, RunError> {
-        let vals = std::mem::take(&mut self.host_args);
+        // What JavaScript it calls runs in is above its arguments, where a collection sees them.
+        let end = top + argc;
         let mut args = std::mem::take(&mut self.host_values);
         args.clear();
         let epoch = self.epoch;
-        args.extend(vals.iter().map(|&val| JsValue { val, epoch }));
+        args.extend(self.regs[top..end].iter().map(|&val| JsValue { val, epoch }));
+        let top = end;
         let result = if id == NATIVE_LINK {
-            self.native_call(program, host, &vals, limits, top)
+            self.native_call(program, host, &args, limits, top)
         } else if host.is_async(id) {
             match self.heap.new_host_promise() {
                 Ok((promise, slot)) => {
@@ -1515,7 +1817,6 @@ impl Vm {
             };
             host.call(id, &mut cx, &args).and_then(|value| cx.val(value))
         };
-        self.host_args = vals;
         self.host_values = args;
         // The call's handles are spent.
         self.epoch = self.epoch.wrapping_add(1);
@@ -1528,32 +1829,52 @@ impl Vm {
         &mut self,
         program: &Program,
         host: &H,
-        vals: &[Val],
+        vals: &[JsValue],
         limits: Limits,
         top: usize,
     ) -> Result<Val, Throw> {
         let broken = || Throw::Vm(RunError::Fault(Fault::NativeWithoutBody));
-        let [callee, this, new_target, list] = vals[..] else {
+        let &[callee, this, new_target, list] = vals else {
             return Err(broken());
         };
+        let [callee, this, new_target, list] = [callee.val, this.val, new_target.val, list.val];
         let V::Closure(index) = callee.unpack() else {
             return Err(broken());
         };
         let rec = self.heap.closure(index).ok_or_else(broken)?;
-        let cell = *self.heap.captures(rec).and_then(|cells| cells.first()).ok_or_else(broken)?;
-        let id = self.heap.cell_mut(cell).and_then(|value| value.as_num()).ok_or_else(broken)? as u32;
-        let body = host.native(id).ok_or_else(broken)?;
         let V::Array(list) = list.unpack() else {
             return Err(broken());
         };
         let epoch = self.epoch;
         let args: Vec<JsValue> = self.heap.elements(list).iter().map(|&val| JsValue { val, epoch }).collect();
+        self.run_body(program, host, limits, top, callee, rec, this, new_target, &args)
+    }
+
+    /// The native body of `callee`, a closure of `NATIVE`, called.
+    #[allow(clippy::too_many_arguments)]
+    fn run_body(
+        &mut self,
+        program: &Program,
+        host: &dyn Host,
+        limits: Limits,
+        top: usize,
+        callee: Val,
+        rec: ClosureRec,
+        this: Val,
+        new_target: Val,
+        args: &[JsValue],
+    ) -> Result<Val, Throw> {
+        let broken = || Throw::Vm(RunError::Fault(Fault::NativeWithoutBody));
+        let cell = *self.heap.captures(rec).and_then(|cells| cells.first()).ok_or_else(broken)?;
+        let id = self.heap.cell_mut(cell).and_then(|value| value.as_num()).ok_or_else(broken)? as u32;
+        let body = host.native(id).ok_or_else(broken)?;
+        let epoch = self.epoch;
         let handle = |val| JsValue { val, epoch };
         let call = Invocation {
             callee: handle(callee),
             this: handle(this),
             new_target: handle(new_target),
-            args: &args,
+            args,
         };
         let mut cx = Cx {
             vm: self,
@@ -1561,6 +1882,39 @@ impl Vm {
             inside: Some(api::Inside { host, limits, top }),
         };
         body(&mut cx, call).and_then(|value| cx.val(value))
+    }
+
+    /// A call, not `new`, of `callee`, a function with a native body: as `NATIVE`'s code
+    /// does it, without its frame or an array of the arguments. `None` for `new`.
+    #[allow(clippy::too_many_arguments)]
+    fn call_body(
+        &mut self,
+        program: &Program,
+        host: &dyn Host,
+        limits: Limits,
+        callee: Val,
+        captures: Option<ClosureRec>,
+        this: Val,
+        argc: usize,
+        top: usize,
+    ) -> Result<Option<Val>, RunError> {
+        let Some(rec) = captures.filter(|_| !self.heap.construct_call) else {
+            return Ok(None);
+        };
+        // Below what JavaScript it calls runs in, where a collection sees them.
+        let end = top + argc;
+        self.reserve(end + 2);
+        self.regs[end] = callee;
+        self.regs[end + 1] = this;
+        let mut args = std::mem::take(&mut self.host_values);
+        args.clear();
+        let epoch = self.epoch;
+        args.extend(self.regs[top..end].iter().map(|&val| JsValue { val, epoch }));
+        let result = self.run_body(program, host, limits, end + 2, callee, rec, this, Val::UNDEFINED, &args);
+        self.host_values = args;
+        // The call's handles are spent.
+        self.epoch = self.epoch.wrapping_add(1);
+        result.map(Some).map_err(|thrown| self.throw(thrown))
     }
 
     /// The error that throws `thrown` where the host was called.
@@ -1610,19 +1964,15 @@ impl Vm {
         let func = *main_prog
             .names
             .get(APPLY)
-            .ok_or(RunError::Fault(Fault::WithoutApply))?;
+            .ok_or(Fault::WithoutApply)?;
         let info = main_prog.funcs[func as usize].get();
         let list = self.heap.new_array(args.iter().copied())?;
         // `APPLY(callee, this, list)`, in a frame above the caller's.
-        let (base, locals) = (top, info.locals as usize);
-        let end = base + info.frame as usize;
-        if self.regs.len() < end {
-            self.regs.resize(end, Val::UNDEFINED);
-        }
-        self.regs[base..base + locals].fill(Val::UNINIT);
-        self.regs[base + locals..base + locals + 3].copy_from_slice(&[callee, this, list]);
+        let base = top;
+        let argc = self.pass_values(&[callee, this, list], base);
+        self.open_frame(info, None, base, argc)?;
+        let frames = std::mem::take(&mut self.frames);
         let saved = Interrupted {
-            frames: std::mem::take(&mut self.frames),
             handlers: std::mem::take(&mut self.handlers),
             outer_depth: self.outer_depth,
             task_floor: self.task_floor,
@@ -1636,14 +1986,14 @@ impl Vm {
             uncaught_frames: std::mem::take(&mut self.uncaught_frames),
         };
         // The interrupted frames count against the call depth.
-        self.outer_depth += saved.frames.len() + 1;
+        self.outer_depth += frames.len() + 1;
         self.task_floor = self.heap.tasks.running.len();
         self.nesting += 1;
         // JavaScript runs: the host's handles are spent.
         self.epoch = self.epoch.wrapping_add(1);
         let result = self.run_any(main_prog, func, host, limits, base);
         self.nesting -= 1;
-        self.frames = saved.frames;
+        self.frames = frames;
         self.handlers = saved.handlers;
         self.outer_depth = saved.outer_depth;
         self.task_floor = saved.task_floor;
@@ -1807,7 +2157,7 @@ impl Vm {
             V::Null => Value::Null,
             V::Bool(b) => Value::Boolean(b),
             V::Num(n) => Value::Number(n),
-            V::Str(s) => Value::String(units(program.pool(), &self.heap, s).into()),
+            V::Str(s) => Value::String(units(program.pool(), &self.heap, s).wide()[..].into()),
             V::Fn(_) | V::Closure(_) => Value::Function,
             V::BigInt(_) => Value::BigInt(self.heap.big(value).map(|n| n.into_owned()).unwrap_or_default()),
             V::Symbol(_) => {
@@ -1816,10 +2166,75 @@ impl Vm {
         })
     }
 
+    /// Makes room for registers up to `top`.
+    #[inline(always)]
+    fn reserve(&mut self, top: usize) {
+        if self.regs.len() < top {
+            let grown = top.max(self.regs.len() * 2);
+            self.regs.resize(grown, Val::UNDEFINED);
+        }
+    }
+
+    /// Copies the arguments operand list `args` names, in the frame at `base`, to `top`,
+    /// where that frame ends. Every call's arguments go there, whether a Vela function (the
+    /// first registers of its frame) or Rust (a slice) takes them. How many there are.
+    #[inline(always)]
+    pub(crate) fn pass_args(&mut self, program: &Program, args: u32, base: usize, top: usize) -> usize {
+        let args = args as usize;
+        let argc = program.operands[args] as usize;
+        self.reserve(top + argc);
+        for (i, &slot) in program.operands[args + 1..][..argc].iter().enumerate() {
+            self.regs[top + i] = self.regs[base + slot as usize];
+        }
+        argc
+    }
+
+    /// [`pass_args`](Self::pass_args) for arguments in hand.
+    fn pass_values(&mut self, values: &[Val], top: usize) -> usize {
+        self.reserve(top + values.len());
+        for (reg, value) in self.regs[top..].iter_mut().zip(values) {
+            *reg = value.unhole();
+        }
+        values.len()
+    }
+
+    /// Makes the frame of a function around its `argc` arguments, at `base` already: the
+    /// parameters no argument was given for, the rest parameter and the locals. Where the
+    /// frame ends.
+    #[inline(always)]
+    fn open_frame(
+        &mut self,
+        info: load::FuncInfo,
+        captures: Option<ClosureRec>,
+        base: usize,
+        argc: usize,
+    ) -> Result<usize, RunError> {
+        let top = base + info.frame as usize;
+        self.reserve(top);
+        let params = info.params as usize;
+        let fixed = params - usize::from(info.rest);
+        if argc < fixed {
+            self.regs[base + argc..base + fixed].fill(Val::UNDEFINED);
+        }
+        if info.rest {
+            let rest = self.regs[base + fixed..base + argc.max(fixed)].iter().copied();
+            self.regs[base + fixed] = self.heap.new_array(rest)?;
+        }
+        let locals = &mut self.regs[base + params..][..info.locals as usize];
+        locals.fill(Val::UNINIT);
+        if let Some(rec) = captures {
+            let caps = self.heap.captures(rec).ok_or(Fault::ClosureRange)?;
+            for (local, &cell) in locals.iter_mut().zip(caps) {
+                *local = Val::cell(cell);
+            }
+        }
+        Ok(top)
+    }
+
     /// Pushes a frame for `callee`. Arguments are read from the caller's frame at `base`.
     #[allow(clippy::too_many_arguments)]
     #[inline(always)]
-    fn enter(
+    pub(crate) fn enter(
         &mut self,
         program: &Program,
         callee: u32,
@@ -1827,6 +2242,26 @@ impl Vm {
         captures: Option<ClosureRec>,
         this: Val,
         args: u32,
+        base: usize,
+        top: usize,
+        ret_pc: usize,
+        dst: u32,
+        limits: &Limits,
+    ) -> Result<(usize, usize, usize), RunError> {
+        let argc = self.pass_args(program, args, base, top);
+        self.enter_passed(program, callee, function, captures, this, argc, base, top, ret_pc, dst, limits)
+    }
+
+    /// [`enter`](Self::enter) once the `argc` arguments are at `top`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn enter_passed(
+        &mut self,
+        program: &Program,
+        callee: u32,
+        function: Val,
+        captures: Option<ClosureRec>,
+        this: Val,
+        argc: usize,
         base: usize,
         top: usize,
         ret_pc: usize,
@@ -1841,14 +2276,12 @@ impl Vm {
         }
         let callee = self.compiled(program, callee)?;
         let Some(local) = program.is_local_func(callee) else {
-            // A function of another program (code from `eval`/`Function`, or the main
-            // program called from such code): run it to completion, as a nested call.
-            let host = self.active_host.ok_or(RunError::Fault(Fault::FunctionRange))?;
+            // A function of another program (code from `eval`/`Function`, a required file, or
+            // the main program called from such code): run to completion, as a nested call.
+            let host = self.active_host.ok_or(Fault::FunctionRange)?;
             // SAFETY: `active_host` is set for the duration of the enclosing `run_any`.
             let host: &dyn Host = unsafe { &*host };
-            let val = self.call_foreign_args(
-                program, host, *limits, base, top, callee, function, captures, this, args,
-            )?;
+            let val = self.call_foreign(program, host, *limits, top, callee, function, captures, this, argc)?;
             self.regs[base + dst as usize] = val;
             return Ok((base, top, ret_pc));
         };
@@ -1857,60 +2290,26 @@ impl Vm {
         if info.callee {
             self.callee = function;
         }
-        let new_base = top;
-        let new_top = new_base + info.frame as usize;
-        if self.regs.len() < new_top {
-            let grown = new_top.max(self.regs.len() * 2);
-            self.regs.resize(grown, Val::UNDEFINED);
-        }
-        let locals = info.locals as usize;
-        self.regs[new_base..new_base + locals].fill(Val::UNINIT);
-        if let Some(rec) = captures {
-            let caps = self
-                .heap
-                .captures(rec)
-                .ok_or(RunError::Fault(Fault::ClosureRange))?;
-            for (i, &cell) in caps.iter().enumerate() {
-                self.regs[new_base + i] = Val::cell(cell);
-            }
-        }
-        let argc = program.operands[args as usize] as usize;
-        let argv = &program.operands[args as usize + 1..args as usize + 1 + argc];
-        let params = new_base + locals;
-        let fixed = info.params as usize - usize::from(info.rest);
-        for i in 0..fixed {
-            self.regs[params + i] = match argv.get(i) {
-                Some(&slot) => self.regs[base + slot as usize],
-                None => Val::UNDEFINED,
-            };
-        }
-        if info.rest {
-            let extra = argv.get(fixed..).unwrap_or_default();
-            let regs = &self.regs;
-            let rest = self
-                .heap
-                .new_array(extra.iter().map(|&slot| regs[base + slot as usize]))?;
-            self.regs[params + fixed] = rest;
-        }
+        let new_top = self.open_frame(info, captures, top, argc)?;
         self.frames.push(Frame {
+            closure: captures.map_or(0, |rec| rec.identity),
             ret_pc: ret_pc as u32,
             base: base as u32,
             top: top as u32,
             dst,
         });
-        Ok((new_base, new_top, info.entry as usize))
+        Ok((top, new_top, info.entry as usize))
     }
 
     /// Enters `callee` (a function, or a class's constructor) with receiver `this` and
-    /// `values` as its arguments. `args` is an empty operand list for `enter`.
+    /// `values` as its arguments.
     #[allow(clippy::too_many_arguments)]
-    fn enter_spread(
+    pub(crate) fn enter_spread(
         &mut self,
         program: &Program,
         callee: Val,
         this: Val,
         values: &[Val],
-        args: u32,
         base: usize,
         top: usize,
         ret_pc: usize,
@@ -1918,47 +2317,138 @@ impl Vm {
         limits: &Limits,
     ) -> Result<(usize, usize, usize), RunError> {
         let callee = self.heap.constructor(callee).unwrap_or(callee);
-        let (func, captures) = match callee.unpack() {
-            V::Fn(func) => (func, None),
-            V::Closure(index) => {
-                let rec = self
-                    .heap
-                    .closure(index)
-                    .ok_or(RunError::Fault(Fault::ClosureRange))?;
-                (rec.func, Some(rec))
+        let (func, captures) = self.function(callee).ok_or(Fault::NotFunction)?;
+        let argc = self.pass_values(values, top);
+        self.enter_passed(program, func, callee, captures, this, argc, base, top, ret_pc, dst, limits)
+    }
+
+    /// The function a call of `direct` (`callee`, with `this` and `argc` arguments at `top`)
+    /// calls, with its receiver and how many arguments, now at `top`. `None`, with nothing
+    /// done, when only the prelude's function can tell.
+    #[inline]
+    fn redirect(&mut self, program: &Program, direct: Direct, callee: Val, this: Val, argc: usize, top: usize) -> Option<(Val, Val, usize)> {
+        let arg = |i: usize| if i < argc { self.regs[top + i] } else { Val::UNDEFINED };
+        let (target, receiver, list) = match direct {
+            // `f.call(this, ...args)` is `f` called with one argument less.
+            Direct::Call if this.is_function() => {
+                let receiver = arg(0);
+                self.regs.copy_within(top + argc.min(1)..top + argc, top);
+                return Some((this, receiver, argc.saturating_sub(1)));
             }
-            _ => return Err(RunError::Fault(Fault::NotFunction)),
+            Direct::Bound => {
+                let parts = self.heap.bound_parts(program.pool(), callee)?;
+                let &[target, receiver, ref first @ ..] = self.heap.elements(parts) else {
+                    return None;
+                };
+                if !target.is_function() {
+                    return None;
+                }
+                let count = first.len();
+                if count > 0 {
+                    let end = top + count + argc;
+                    if self.regs.len() < end {
+                        self.regs.resize(end.max(self.regs.len() * 2), Val::UNDEFINED);
+                    }
+                    self.regs.copy_within(top..top + argc, top + count);
+                    self.regs[top..top + count].copy_from_slice(first);
+                }
+                return Some((target, receiver, count + argc));
+            }
+            Direct::Apply => (this, arg(0), arg(1)),
+            Direct::ReflectApply => (arg(0), arg(1), arg(2)),
+            _ => return None,
         };
-        let func = self.compiled(program, func)?;
-        if program.is_local_func(func).is_none() {
-            if self.frames.len() >= limits.call_depth {
-                return Err(RunError::CallLimit);
+        if !target.is_function() {
+            return None;
+        }
+        if direct == Direct::Apply && (list == Val::UNDEFINED || list == Val::NULL) {
+            return Some((target, receiver, 0));
+        }
+        let mut values = std::mem::take(&mut self.native_args);
+        values.clear();
+        let known = self.heap.list_values(program.pool(), list, &mut values);
+        let count = if known { self.pass_values(&values, top) } else { 0 };
+        self.native_args = values;
+        known.then_some((target, receiver, count))
+    }
+
+    /// Makes `call`, its `argc` arguments at `top`: in Rust when the function has a way
+    /// there, else by entering it.
+    #[allow(clippy::too_many_arguments)]
+    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
+    pub(crate) fn make_call(
+        &mut self,
+        program: &Program,
+        host: &dyn Host,
+        limits: Limits,
+        call: Call,
+        mut argc: usize,
+        base: usize,
+        top: usize,
+        ret_pc: usize,
+    ) -> Result<Made, RunError> {
+        let Call { mut callee, mut this, dst, mut left, .. } = call;
+        let (func, captures) = loop {
+            let (func, captures) = self.function(callee).ok_or(Fault::NotFunction)?;
+            let Some(entry) = self.heap.direct(func).filter(|entry| !left || entry.leaf.is_none() || entry.direct.calls()) else {
+                break (func, captures);
+            };
+            if entry.direct.redirects()
+                && !self.heap.construct_call
+                && let Some(next) = self.redirect(program, entry.direct, callee, this, argc, top)
+            {
+                (callee, this, argc) = next;
+                left = false;
+                continue;
             }
-            let host = self.active_host.ok_or(RunError::Fault(Fault::FunctionRange))?;
-            // SAFETY: as in `enter`.
-            let host: &dyn Host = unsafe { &*host };
-            let values = values.to_vec();
-            let val = self.call_foreign_values(
-                program, host, *limits, top, func, callee, captures, this, &values,
-            )?;
-            self.regs[base + dst as usize] = val;
-            return Ok((base, top, ret_pc));
+            match self.call_direct(program, host, limits, entry, callee, captures, this, argc, top)? {
+                Some(value) => return Ok(Made::Value(value)),
+                None => break (func, captures),
+            }
+        };
+        let (base, top, pc) =
+            self.enter_passed(program, func, callee, captures, this, argc, base, top, ret_pc, dst.into(), &limits)?;
+        Ok(Made::Entered { pc, base, top })
+    }
+
+    /// The function `direct` stands for, called with the `argc` arguments at `top`. `None`,
+    /// with nothing done and the arguments still there, when only the prelude's can tell.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn call_direct(
+        &mut self,
+        program: &Program,
+        host: &dyn Host,
+        limits: Limits,
+        entry: Entry,
+        callee: Val,
+        captures: Option<ClosureRec>,
+        this: Val,
+        argc: usize,
+        top: usize,
+    ) -> Result<Option<Val>, RunError> {
+        match entry.direct {
+            Direct::Body => return self.call_body(program, host, limits, callee, captures, this, argc, top),
+            Direct::Each(each) => return self.each_element(program, host, limits, top, each, this, argc),
+            _ => {}
         }
-        let frame = self.enter(program, func, callee, captures, this, args, base, top, ret_pc, dst, limits)?;
-        let local = program
-            .is_local_func(func)
-            .ok_or(RunError::Fault(Fault::FunctionRange))?;
-        let info = program.funcs[local as usize].get();
-        let params = frame.0 + info.locals as usize;
-        let fixed = info.params as usize - usize::from(info.rest);
-        for (i, &value) in values.iter().take(fixed).enumerate() {
-            self.regs[params + i] = value.unhole();
+        if let Some(leaf) = entry.leaf {
+            let value = leaf(&mut self.heap, program.pool(), this, &self.regs[top..top + argc]);
+            if self.heap.caches_stale {
+                self.flush_caches();
+            }
+            if value != Val::UNINIT {
+                return Ok(Some(value));
+            }
+            if let Some(error) = self.heap.failed.take() {
+                return Err(error);
+            }
         }
-        if info.rest {
-            let rest = values.get(fixed..).unwrap_or_default();
-            self.regs[params + fixed] = self.heap.new_array(rest.iter().map(|value| value.unhole()))?;
+        match entry.direct {
+            Direct::StringReplace => self.replace_each(program, host, limits, top, false, this, argc),
+            Direct::StringReplaceAll => self.replace_each(program, host, limits, top, true, this, argc),
+            _ => Ok(None),
         }
-        Ok(frame)
     }
 
     fn run<H: Host, const COUNT: bool>(
@@ -2019,7 +2509,8 @@ impl Vm {
         let error = self.detail(program, error);
         // An error's own stack says where it was made; a `finally` or a rethrow it passed on
         // the way out does not. Thrown right there, the trace says it with the code's extent.
-        let mut frames = self.trace(program, self.fault_pc);
+        let limit = self.heap.stack_limit(program.pool()).unwrap_or(0);
+        let mut frames = self.trace(program, Some(self.fault_pc), limit, None);
         let made = std::mem::take(&mut self.uncaught_frames);
         if matches!(error, RunError::Uncaught { .. })
             && let Some(top) = made.first()
@@ -2169,12 +2660,14 @@ impl Vm {
         if frame.is_none() && self.nesting == 0 {
             return Err(RunError::Fault(Fault::OutermostSuspend));
         }
+        let closure = frame.map_or_else(|| self.stack_root(), |frame| frame.closure);
         let index = self
             .heap
             .new_task(value)
-            .ok_or(RunError::Fault(Fault::SuspendedNeedsObject))?;
+            .ok_or(Fault::SuspendedNeedsObject)?;
         let task = &mut self.heap.tasks.items[index as usize];
         task.program_base = program_base;
+        task.closure = closure;
         task.regs.extend_from_slice(&self.regs[base..top]);
         // Its `try` regions go with it, to the bottom of the new stack.
         let depth = self.frames.len();
@@ -2260,7 +2753,7 @@ impl Vm {
             let args = [generator, value, mode];
             // `enter_spread` gives (base, top, pc); `resume` gives (pc, base, top).
             let (base, top, pc) =
-                self.enter_spread(program, helper, Val::UNDEFINED, &args, program.empty_args, base, top, pc, dst.into(), limits)?;
+                self.enter_spread(program, helper, Val::UNDEFINED, &args, base, top, pc, dst.into(), limits)?;
             return Ok((pc, base, top));
         }
         let owner = self.heap.tasks.items[index as usize].program_base;
@@ -2281,7 +2774,7 @@ impl Vm {
         // SAFETY: `target_ptr` points to the live main `Program` or a `Box<Program>` in
         // `self.dynamic_programs`, which is append-only during the run.
         let target: &Program = unsafe { &*target_ptr };
-        let host = self.active_host.ok_or(RunError::Fault(Fault::NoTaskHost))?;
+        let host = self.active_host.ok_or(Fault::NoTaskHost)?;
         let saved_mode = self.resume_mode;
         let saved_pc = self.fault_pc;
         let (start, _, end) = self.resume(index, value, mode, dst, u32::MAX as usize, base, top)?;
@@ -2317,6 +2810,7 @@ impl Vm {
     ) -> Result<(usize, usize, usize), RunError> {
         let task = &mut self.heap.tasks.items[index as usize];
         task.resumer = Frame {
+            closure: 0,
             ret_pc: pc as u32,
             base: base as u32,
             top: top as u32,
@@ -2380,7 +2874,7 @@ impl Vm {
         let Some((helper, args, dst)) = self.object_operation(insn, base, top) else {
             return Ok(None);
         };
-        self.enter_spread(program, helper, Val::UNDEFINED, &args, program.empty_args, base, top, pc, dst, limits)
+        self.enter_spread(program, helper, Val::UNDEFINED, &args, base, top, pc, dst, limits)
             .map(Some)
     }
 
@@ -2435,7 +2929,7 @@ impl Vm {
         let args = call.args();
         // `catch` gives (pc, base, top); `enter_spread` gives (base, top, pc).
         let (base, top, pc) =
-            self.enter_spread(program, call.function, call.this, args, program.empty_args, base, top, ret, dst, limits)?;
+            self.enter_spread(program, call.function, call.this, args, base, top, ret, dst, limits)?;
         Ok((pc, base, top))
     }
 
@@ -2456,7 +2950,7 @@ impl Vm {
     ) -> Result<(usize, usize, usize), RunError> {
         let args = call.args();
         let (base, top, pc) =
-            self.enter_spread(program, call.function, call.this, args, program.empty_args, base, top, ret, dst, limits)?;
+            self.enter_spread(program, call.function, call.this, args, base, top, ret, dst, limits)?;
         Ok((pc, base, top))
     }
 
@@ -2494,7 +2988,6 @@ impl Vm {
             helper,
             Val::UNDEFINED,
             &args,
-            program.empty_args,
             base,
             top,
             here + 1,
@@ -2513,6 +3006,17 @@ impl Vm {
         }
         self.filled.clear();
         self.heap.caches_stale = false;
+    }
+
+    /// Whether the method call at `site` of `target`, an array or a string, means the built-in
+    /// method by that name without looking it up: in the prelude, or without one.
+    pub(crate) fn calls_by_name(&self, site: usize, target: Val) -> bool {
+        let proto = match target.unpack() {
+            V::Array(_) => heap::ARRAY_PROTO,
+            V::Str(_) => heap::STRING_PROTO,
+            _ => return false,
+        };
+        site < self.prelude_sites || !self.heap.registered(proto)
     }
 
     /// Fills site `site`'s inline cache with `ic`, noting it for `flush_caches`.
@@ -2660,7 +3164,7 @@ impl Vm {
                 String::from_utf16_lossy(&text)
             }
             V::Str(s) => {
-                let text = String::from_utf16_lossy(units(program.pool(), &self.heap, s));
+                let text = units(program.pool(), &self.heap, s).lossy();
                 let short: String = text.chars().take(24).collect();
                 let more = if short.len() < text.len() { "..." } else { "" };
                 format!("{short:?}{more}")
@@ -2674,34 +3178,76 @@ impl Vm {
         }
     }
 
-    /// The JavaScript stack at `pc`: its frame, then each caller's call site. Frames of
-    /// the prelude are left out.
-    fn trace(&mut self, program: &Program, pc: usize) -> Vec<StackFrame> {
-        let callers = self.frames.iter().rev().map(|frame| (frame.ret_pc as usize).saturating_sub(1));
-        let mut frames: Vec<StackFrame> = std::iter::once(pc)
-            .chain(callers)
-            .filter_map(|pc| program.frame(pc))
-            .take(TRACE_FRAMES)
-            .collect();
-        if frames.len() < TRACE_FRAMES {
-            for &(prog_ptr, ref pcs) in self.saved_call_stacks.iter().rev() {
-                // SAFETY: `prog_ptr` is pushed by `call_foreign_values` while that `Program`
-                // is alive on the call stack and popped before it returns.
-                let outer = unsafe { &*prog_ptr };
-                for &outer_pc in pcs {
-                    if frames.len() >= TRACE_FRAMES {
+    /// A resumed task owns its bottom frame. Foreign calls above it start
+    /// another stack, whose root is the callee saved at the program boundary.
+    fn stack_root(&self) -> u64 {
+        let tasks = &self.heap.tasks;
+        match tasks.running.get(self.task_floor..).and_then(|active| active.last()) {
+            Some(&index) => tasks.items[index as usize].closure,
+            None => self.saved_call_stacks.last().map_or(0, |stack| stack.callee),
+        }
+    }
+
+    fn capture_frames(&mut self, program: &Program, constructor: Val) -> Result<Val, RunError> {
+        let Some(limit) = self.heap.stack_limit(program.pool()) else {
+            return Ok(Val::UNDEFINED);
+        };
+        let function = self.heap.constructor(constructor).unwrap_or(constructor);
+        let skip = match function.unpack() {
+            V::Closure(index) => self.heap.closure(index).map(|rec| (rec.func, rec.identity)),
+            V::Fn(func) => Some((func, 0)),
+            _ => None,
+        };
+        let frames = self.trace(program, None, limit, skip);
+        let text = stack_text("", &frames);
+        self.heap.alloc_str(&text.encode_utf16().collect::<Vec<_>>())
+    }
+
+    /// Drop frames through the requested function before counting visible frames.
+    fn trace(&mut self, program: &Program, pc: Option<usize>, limit: usize, mut skip: Option<(u32, u64)>) -> Vec<StackFrame> {
+        let mut frames = Vec::new();
+        let mut visit = |program: &Program, (pc, closure): (u32, u64)| {
+            let pc = pc as usize;
+            if let Some((func, identity)) = skip {
+                if identity != 0 {
+                    if closure == identity {
+                        skip = None;
+                    }
+                } else if let Some(local) = program.is_local_func(func) {
+                    let i = local as usize;
+                    if program.funcs[i].get().entry as usize <= pc
+                        && program.funcs.get(i + 1).is_none_or(|next| pc < next.get().entry as usize)
+                    {
+                        skip = None;
+                    }
+                }
+                return None;
+            }
+            program.frame(pc)
+        };
+        let root = self.stack_root();
+        let sites = stack_sites(&self.frames, pc.unwrap_or_default() as u32, root);
+        frames.extend(sites.skip(usize::from(pc.is_none())).filter_map(|site| visit(program, site)).take(limit));
+        if frames.len() < limit {
+            for stack in self.saved_call_stacks.iter().rev() {
+                // SAFETY: call_foreign_values keeps the program alive until it pops this stack.
+                let outer = unsafe { &*stack.program };
+                for site in stack_sites(&stack.frames, stack.pc, stack.root) {
+                    if frames.len() >= limit {
                         break;
                     }
-                    if let Some(frame) = outer.frame(outer_pc as usize) {
+                    if let Some(frame) = visit(outer, site) {
                         frames.push(frame);
                     }
                 }
-                if frames.len() >= TRACE_FRAMES {
+                if frames.len() >= limit {
                     break;
                 }
             }
         }
-        self.async_frames(program, &mut frames);
+        if skip.is_none() && frames.len() < limit {
+            self.async_frames(program, &mut frames, limit);
+        }
         frames
     }
 
@@ -2710,7 +3256,7 @@ impl Vm {
     /// promise's one reaction, while it leads on: an `await` (`at async f`, where it
     /// waits), `Promise.all` and its kin (`at async Promise.all (index 0)`), or a
     /// reaction that passes the outcome on.
-    fn async_frames(&mut self, program: &Program, frames: &mut Vec<StackFrame>) {
+    fn async_frames(&mut self, program: &Program, frames: &mut Vec<StackFrame>, limit: usize) {
         let pool = program.pool();
         let Some(mut promise) = self.heap.async_trace_start(pool) else {
             return;
@@ -2718,7 +3264,7 @@ impl Vm {
         // A chain cannot loop (a promise resolved with itself rejects), but a bound keeps
         // a bug from hanging the trace.
         for _ in 0..10_000 {
-            if frames.len() >= TRACE_FRAMES {
+            if frames.len() >= limit {
                 return;
             }
             let Some(step) = self.heap.async_trace_step(pool, promise) else {
@@ -3203,7 +3749,6 @@ impl Vm {
                                     helper,
                                     Val::UNDEFINED,
                                     &values,
-                                    program.empty_args,
                                     base,
                                     top,
                                     pc,
@@ -3221,7 +3766,7 @@ impl Vm {
                             let rec = self
                                 .heap
                                 .closure(index)
-                                .ok_or(RunError::Fault(Fault::ClosureRange))?;
+                                .ok_or(Fault::ClosureRange)?;
                             (rec.func, Some(rec))
                         }
                         _ => return Err(RunError::Fault(Fault::NotFunction)),
@@ -3243,13 +3788,8 @@ impl Vm {
                 Insn::HostCall { dst, args } => {
                     // `[import, len, slots...]`
                     let import = ops[args as usize];
-                    let args = args + 1;
                     count!(host_calls);
-                    let argc = ops[args as usize] as usize;
-                    self.host_args.clear();
-                    for &slot in &ops[args as usize + 1..args as usize + 1 + argc] {
-                        self.host_args.push(self.regs[base + slot as usize]);
-                    }
+                    let argc = self.pass_args(program, args + 1, base, top);
                     let host_error = |message: String| {
                         let (module, export) = &program.imports[(import - program.import_base) as usize];
                         RunError::Host {
@@ -3261,7 +3801,7 @@ impl Vm {
                     let Some(id) = self.links[import as usize] else {
                         return Err(host_error("unknown host export".into()));
                     };
-                    r!(dst) = self.host_call(program, host, id, top, limits)?;
+                    r!(dst) = self.host_call(program, host, id, top, argc, limits)?;
                 }
                 Insn::NewObject { dst } => r!(dst) = self.heap.new_object(0)?,
                 Insn::GetProp { dst, site: index } => {
@@ -3270,7 +3810,7 @@ impl Vm {
                     r!(dst) = match self.heap.get_cached(target, site.ic) {
                         Some(value) => value,
                         None => {
-                            let (value, ic) = self.heap.get(pool, target, site.atom)?;
+                            let (value, ic) = self.heap.get_site(pool, target, site)?;
                             if let Some(ic) = ic {
                                 self.cache(index as usize, ic);
                             }
@@ -3319,9 +3859,11 @@ impl Vm {
                     for &slot in &ops[args as usize + 1..args as usize + 1 + argc] {
                         self.native_args.push(self.regs[base + slot as usize]);
                     }
-                    let builtin =
-                        self.heap
-                            .call_builtin(pool, target, site.atom, &self.native_args)?;
+                    let builtin = if self.calls_by_name(index, target) {
+                        self.heap.call_builtin(pool, target, site.atom, &self.native_args)?
+                    } else {
+                        None
+                    };
                     if let Some(value) = builtin {
                         r!(dst) = value;
                     } else {
@@ -3343,7 +3885,7 @@ impl Vm {
                                 let rec = self
                                     .heap
                                     .closure(index)
-                                    .ok_or(RunError::Fault(Fault::ClosureRange))?;
+                                    .ok_or(Fault::ClosureRange)?;
                                 (rec.func, Some(rec))
                             }
                             _ => return Err(RunError::Fault(Fault::NotFunction)),
@@ -3384,7 +3926,6 @@ impl Vm {
                             helper,
                             Val::UNDEFINED,
                             &values,
-                            program.empty_args,
                             base,
                             top,
                             pc,
@@ -3400,7 +3941,7 @@ impl Vm {
                             let rec = self
                                 .heap
                                 .closure(index)
-                                .ok_or(RunError::Fault(Fault::ClosureRange))?;
+                                .ok_or(Fault::ClosureRange)?;
                             (rec.func, Some(rec))
                         }
                         _ => return Err(RunError::Fault(Fault::NotFunction)),
@@ -3441,7 +3982,7 @@ impl Vm {
                         self.native_args.push(self.regs[base + slot as usize]);
                     }
                     let args = std::mem::take(&mut self.native_args);
-                    let value = native::call(&mut self.heap, pool, ops[at], &args);
+                    let value = native::call(self, program, ops[at], &args);
                     self.native_args = args;
                     r!(dst) = value?;
                     if self.heap.caches_stale {
@@ -3449,7 +3990,7 @@ impl Vm {
                     }
                 }
                 Insn::Stack { dst } => {
-                    let text = stack_text("", &self.trace(program, here));
+                    let text = stack_text("", &self.trace(program, Some(here), TRACE_FRAMES, None));
                     let units: Vec<u16> = text.encode_utf16().collect();
                     r!(dst) = self.heap.alloc_str(&units)?;
                 }
@@ -3505,7 +4046,7 @@ impl Vm {
                         values.insert(0, callee);
                         let helper = self.heap.intrinsics[heap::CONSTRUCT];
                         let entered = self.enter_spread(
-                            program, helper, Val::UNDEFINED, &values, program.empty_args,
+                            program, helper, Val::UNDEFINED, &values,
                             base, top, pc, dst.into(), &limits,
                         );
                         self.native_args = values;
@@ -3513,29 +4054,18 @@ impl Vm {
                         continue;
                     }
                     let resolved = self.heap.constructor(callee).unwrap_or(callee);
-                    let foreign = match resolved.unpack() {
-                        V::Fn(f) if program.is_local_func(f).is_none() => Some((f, None)),
-                        V::Closure(idx) => self
-                            .heap
-                            .closure(idx)
-                            .filter(|r| program.is_local_func(r.func).is_none())
-                            .map(|r| (r.func, Some(r))),
-                        _ => None,
-                    };
-                    if let Some((f, caps)) = foreign {
-                        let vals = values.clone();
-                        self.native_args = values;
-                        let val = self.call_foreign_values(
-                            program, host, limits, top, f, resolved, caps, this, &vals,
-                        )?;
-                        r!(dst) = val;
-                    } else {
-                        let entered = self.enter_spread(
-                            program, callee, this, &values, args + 3, base, top, pc, dst.into(),
-                            &limits,
-                        );
+                    if armed {
+                        let entered = self.enter_spread(program, resolved, this, &values, base, top, pc, dst.into(), &limits);
                         self.native_args = values;
                         (base, top, pc) = entered?;
+                        continue;
+                    }
+                    let argc = self.pass_values(&values, top);
+                    self.native_args = values;
+                    let call = Call { callee: resolved, this, args: 0, dst, left: false };
+                    match self.make_call(program, host, limits, call, argc, base, top, pc)? {
+                        Made::Value(value) => r!(dst) = value,
+                        Made::Entered { pc: entry, base: entered, top: end } => (pc, base, top) = (entry, entered, end),
                     }
                 }
                 Insn::CallMethodSpread { dst, args } => {
@@ -3546,51 +4076,24 @@ impl Vm {
                     let (target, array) = (r!(site.obj), r!(ops[at + 1]));
                     let mut values = std::mem::take(&mut self.native_args);
                     values.clear();
-                    let builtin = self
-                        .heap
-                        .spread_values(pool, array, &mut values)
-                        .and_then(|()| self.heap.call_builtin(pool, target, site.atom, &values));
-                    let result = match builtin {
-                        Err(error) => Err(error),
-                        Ok(Some(value)) => {
-                            r!(dst) = value;
-                            Ok(None)
-                        }
-                        Ok(None) => self.method_callee(pool, index, target, here, top).and_then(|callee| {
-                            *steps = match steps.checked_sub(1) {
-                                Some(left) => left,
-                                None => self.refuel(host)?,
-                            };
-                            let resolved = self.heap.constructor(callee).unwrap_or(callee);
-                            let foreign = match resolved.unpack() {
-                                V::Fn(f) if program.is_local_func(f).is_none() => Some((f, None)),
-                                V::Closure(idx) => self
-                                    .heap
-                                    .closure(idx)
-                                    .filter(|r| program.is_local_func(r.func).is_none())
-                                    .map(|r| (r.func, Some(r))),
-                                _ => None,
-                            };
-                            if let Some((f, caps)) = foreign {
-                                let vals = values.clone();
-                                let val = self.call_foreign_values(
-                                    program, host, limits, top, f, resolved, caps, target, &vals,
-                                )?;
-                                r!(dst) = val;
-                                Ok(None)
-                            } else {
-                                self.enter_spread(
-                                    program, callee, target, &values, args + 2, base, top, pc,
-                                    dst.into(), &limits,
-                                )
-                                .map(Some)
-                            }
-                        }),
-                    };
+                    let spread = self.heap.spread_values(pool, array, &mut values);
+                    let argc = self.pass_values(&values, top);
                     self.native_args = values;
-                    if let Some(frame) = result? {
-                        count!(calls);
-                        (base, top, pc) = frame;
+                    spread?;
+                    if self.calls_by_name(index, target)
+                        && let Some(value) = self.heap.call_builtin(pool, target, site.atom, &self.regs[top..top + argc])?
+                    {
+                        r!(dst) = value;
+                        continue;
+                    }
+                    let callee = self.method_callee(pool, index, target, here, top)?;
+                    tick!();
+                    count!(calls);
+                    let callee = self.heap.constructor(callee).unwrap_or(callee);
+                    let call = Call { callee, this: target, args: 0, dst, left: false };
+                    match self.make_call(program, host, limits, call, argc, base, top, pc)? {
+                        Made::Value(value) => r!(dst) = value,
+                        Made::Entered { pc: entry, base: entered, top: end } => (pc, base, top) = (entry, entered, end),
                     }
                 }
                 Insn::NewObjectProto { dst, proto, callee } => {

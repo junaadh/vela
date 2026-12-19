@@ -5,12 +5,13 @@ use vela_ir::Type;
 
 use crate::heap::bigint::Arith;
 
+use crate::value::S;
 use crate::{
     Fault, Exit, Host, Limits, Program, RunError, Vm,
     load::Insn,
-    heap::ClosureRec,
+    heap::{ClosureRec, direct::{Entry, Leaf}},
     value::{V, Val},
-    Frame,
+    Call, Frame, Made,
 };
 
 pub(crate) type Handler = for<'c, 'x, 'a> extern "rust-preserve-none" fn(
@@ -32,6 +33,10 @@ pub(crate) struct Cx<'a> {
     pub top: usize,
     /// Step budget left.
     pub steps: u64,
+    /// The call `op_make_call` is to make, from the handler that jumped there.
+    pub call: Call,
+    /// For `op_call_leaf`, the entry of what `call` calls.
+    pub leaf: Leaf,
     /// Set by whichever handler ends the run: a final `Return`, or an error.
     pub outcome: Option<Result<Val, RunError>>,
 }
@@ -57,6 +62,8 @@ pub(crate) fn run_threaded(
         top,
         // Taken from the budget as they are needed: see `Vm::refuel`.
         steps: 0,
+        call: Call { callee: Val::UNDEFINED, this: Val::UNDEFINED, args: 0, dst: 0, left: false },
+        leaf: |_, _, _, _| Val::UNINIT,
         outcome: None,
     };
     // Taken after `cx` exists, from the `Vm` that `cx` now holds.
@@ -168,14 +175,20 @@ fn enter_fast(
     let (locals, params) = (info.locals as usize, info.params as usize);
     // The caller's frame and the callee's, side by side. Not there: `enter` grows `regs`.
     let (caller, callee) = vm.regs.get_mut(base..new_top)?.split_at_mut_checked(top - base)?;
-    let (callee_locals, rest) = callee.split_at_mut_checked(locals)?;
-    let callee_params = rest.get_mut(..params)?;
+    let (callee_params, rest) = callee.split_at_mut_checked(params)?;
+    let callee_locals = rest.get_mut(..locals)?;
     if caps.len() > locals || argv.iter().take(params).any(|&slot| slot as usize >= caller.len()) {
         return None;
     }
     // Room for the frame is the last thing checked: from here on nothing can fail.
     vm.frames
-        .push_within_capacity(Frame { ret_pc: ret_pc as u32, base: base as u32, top: top as u32, dst })
+        .push_within_capacity(Frame {
+            closure: captures.map_or(0, |rec| rec.identity),
+            ret_pc: ret_pc as u32,
+            base: base as u32,
+            top: top as u32,
+            dst,
+        })
         .ok()?;
     // Not `fill`: with an 8-byte `Val`, LLVM makes that a `memset_pattern16` call, and
     // the call gives this handler a stack frame. A conditional store is no memset.
@@ -379,7 +392,6 @@ macro_rules! handler {
                             helper,
                             Val::UNDEFINED,
                             &args,
-                            $cx.program.empty_args,
                             $cx.base,
                             $cx.top,
                             $d ret,
@@ -577,7 +589,9 @@ handler! {
     fn op_add_slow(code, pc, cx) {
         decode!(Insn::Add { dst, a, b });
         check!(dst, a, b);
-        object_operator!(pc + 1);
+        if r!(a).converts() || r!(b).converts() {
+            object_operator!(pc + 1);
+        }
         let value = match add_slow(cx, r!(a), r!(b)) {
             Ok(value) => value,
             Err(error) => fail!(error),
@@ -803,27 +817,7 @@ handler! {
         decode!(Insn::Call { dst, args });
         // `[func, len, slots...]`
         let func = cx.program.operands[args as usize];
-        if cx.program.is_local_func(func).is_none() {
-            cx.vm.fault_pc = pc;
-            let val = match cx.vm.call_foreign_args(
-                cx.program,
-                cx.host,
-                cx.limits,
-                cx.base,
-                cx.top,
-                func,
-                Val::function(func),
-                None,
-                Val::UNDEFINED,
-                args + 1,
-            ) {
-                Ok(v) => v,
-                Err(error) => fail!(error),
-            };
-            refresh!();
-            w!(dst, val);
-            next!(pc + 1)
-        }
+        cx.vm.fault_pc = pc;
         let entered = cx.vm.enter(
             cx.program,
             func,
@@ -875,37 +869,12 @@ handler! {
                         values.push(r!(slot));
                     }
                     let helper = cx.vm.heap.intrinsics[crate::heap::CONSTRUCT];
-                    if let Some((hfunc, hcaps)) = match helper.unpack() {
-                        V::Fn(f) => Some((f, None)),
-                        V::Closure(idx) => cx.vm.heap.closure(idx).map(|r| (r.func, Some(r))),
-                        _ => None,
-                    } && cx.program.is_local_func(hfunc).is_none()
-                    {
-                        cx.vm.fault_pc = pc;
-                        let val = match cx.vm.call_foreign_values(
-                            cx.program,
-                            cx.host,
-                            cx.limits,
-                            cx.top,
-                            hfunc,
-                            helper,
-                            hcaps,
-                            Val::UNDEFINED,
-                            &values,
-                        ) {
-                            Ok(v) => v,
-                            Err(error) => fail!(error),
-                        };
-                        refresh!();
-                        w!(dst, val);
-                        next!(pc + 1)
-                    }
+                    cx.vm.fault_pc = pc;
                     let entered = cx.vm.enter_spread(
                         cx.program,
                         helper,
                         Val::UNDEFINED,
                         &values,
-                        cx.program.empty_args,
                         cx.base,
                         cx.top,
                         pc + 1,
@@ -924,56 +893,62 @@ handler! {
                 Some(crate::heap::ClassCall::Constructor) => {}
             }
         }
-        let (func, captures) = match class.unwrap_or(value).unpack() {
-            V::Fn(func) => (func, None),
-            V::Closure(index) => match cx.vm.heap.closure(index) {
-                Some(rec) => (rec.func, Some(rec)),
-                None => fail!(RunError::Fault(Fault::ClosureRange)),
-            },
-            _ => fail!(RunError::Fault(Fault::NotFunction)),
-        };
-        if cx.program.is_local_func(func).is_none() {
-            cx.vm.fault_pc = pc;
-            let val = match cx.vm.call_foreign_args(
-                cx.program,
-                cx.host,
-                cx.limits,
-                cx.base,
-                cx.top,
-                func,
-                class.unwrap_or(value),
-                captures,
-                Val::UNDEFINED,
-                args + 1,
-            ) {
-                Ok(v) => v,
-                Err(error) => fail!(error),
-            };
-            refresh!();
-            w!(dst, val);
-            next!(pc + 1)
-        }
-        let entered = cx.vm.enter(
-            cx.program,
-            func,
-            class.unwrap_or(value),
-            captures,
-            Val::UNDEFINED,
-            args + 1,
-            cx.base,
-            cx.top,
-            pc + 1,
-            dst.into(),
-            &cx.limits,
-        );
-        let (base, top, entry) = match entered {
-            Ok(callee) => callee,
-            Err(error) => fail!(error),
-        };
-        cx.base = base;
-        cx.top = top;
+        cx.call = Call { callee: class.unwrap_or(value), this: Val::UNDEFINED, args: args + 1, dst, left: false };
+        slow!(op_make_call)
+    }
+}
+
+handler! {
+    /// Makes `cx.call`, a step spent for it, through `cx.leaf`.
+    #[inline(never)]
+    fn op_call_leaf(code, pc, cx) {
+        let call = cx.call;
+        let (base, top) = (cx.base, cx.top);
+        let argc = cx.vm.pass_args(cx.program, call.args, base, top);
+        let vm = &mut *cx.vm;
+        let value = (cx.leaf)(&mut vm.heap, cx.program.pool(), call.this, &vm.regs[top..top + argc]);
         refresh!();
-        next!(entry)
+        if cx.vm.heap.caches_stale {
+            cx.vm.flush_caches();
+        }
+        if value == Val::UNINIT {
+            if let Some(error) = cx.vm.heap.failed.take() {
+                fail!(error)
+            }
+            cx.call.left = true;
+            slow!(op_make_call)
+        }
+        w!(call.dst, value);
+        safepoint!();
+        next!(pc + 1)
+    }
+}
+
+handler! {
+    /// Makes `cx.call`, a step spent for it: in Rust for a function that has a way there,
+    /// else by entering its code. Its arguments are put in the same place for either.
+    #[inline(never)]
+    fn op_make_call(code, pc, cx) {
+        let call = cx.call;
+        let (base, top) = (cx.base, cx.top);
+        // For a stack captured in what is called.
+        cx.vm.fault_pc = pc;
+        let argc = cx.vm.pass_args(cx.program, call.args, base, top);
+        match cx.vm.make_call(cx.program, cx.host, cx.limits, call, argc, base, top, pc + 1) {
+            Ok(Made::Value(value)) => {
+                refresh!();
+                w!(call.dst, value);
+                safepoint!();
+                next!(pc + 1)
+            }
+            Ok(Made::Entered { pc, base, top }) => {
+                cx.base = base;
+                cx.top = top;
+                refresh!();
+                next!(pc)
+            }
+            Err(error) => fail!(error),
+        }
     }
 }
 
@@ -1046,7 +1021,7 @@ handler! {
             fail!(RunError::Fault(Fault::SiteRange))
         };
         let target = r!(s.obj);
-        let (value, ic) = match cx.vm.heap.get(cx.program.pool(), target, s.atom) {
+        let (value, ic) = match cx.vm.heap.get_site(cx.program.pool(), target, s) {
             Ok(found) => found,
             Err(error) => accessor_or_fail!(error, u32::from(dst)),
         };
@@ -1187,29 +1162,27 @@ handler! {
             fail!(RunError::Fault(Fault::SiteRange))
         };
         let target = r!(s.obj);
-        let argc = ops[args as usize] as usize;
-        let mut values = std::mem::take(&mut cx.vm.native_args);
-        values.clear();
-        for &slot in &ops[args as usize + 1..][..argc] {
-            values.push(r!(slot));
-        }
-        let builtin = cx.vm.heap.call_builtin(pool, target, s.atom, &values);
-        cx.vm.native_args = values;
-        match builtin {
-            Err(error) => fail!(error),
-            Ok(Some(value)) => {
-                w!(dst, value);
-                safepoint!();
-                next!(pc + 1)
+        if cx.vm.calls_by_name(site, target) {
+            let (base, top) = (cx.base, cx.top);
+            let argc = cx.vm.pass_args(program, args, base, top);
+            refresh!();
+            let vm = &mut *cx.vm;
+            match vm.heap.call_builtin(pool, target, s.atom, &vm.regs[top..top + argc]) {
+                Err(error) => fail!(error),
+                Ok(Some(value)) => {
+                    w!(dst, value);
+                    safepoint!();
+                    next!(pc + 1)
+                }
+                Ok(None) => {}
             }
-            Ok(None) => {}
         }
         // Back after a getter gave the method (see `Vm::catch`), or looked up.
         let callee = match cx.vm.take_getter_result(pc, cx.top) {
             Some(callee) => callee,
             None => match cx.vm.heap.get(pool, target, s.atom) {
                 Ok((callee, ic)) => {
-                    if let Some(ic) = ic {
+                    if let Some(ic) = ic.or_else(|| cx.vm.heap.method_ic(pool, target, s.atom)) {
                         cx.vm.cache(site, ic);
                     }
                     callee
@@ -1223,58 +1196,10 @@ handler! {
         } else {
             callee
         };
-        let (func, captures) = match callee.unpack() {
-            V::Fn(func) => (func, None),
-            V::Closure(index) => match cx.vm.heap.closure(index) {
-                Some(rec) => (rec.func, Some(rec)),
-                None => fail!(RunError::Fault(Fault::ClosureRange)),
-            },
-            _ => fail!(RunError::Fault(Fault::NotFunction)),
-        };
         spend!();
-        let receiver = if is_class_call { Val::UNDEFINED } else { target };
-        if cx.program.is_local_func(func).is_none() {
-            cx.vm.fault_pc = pc;
-            let val = match cx.vm.call_foreign_args(
-                cx.program,
-                cx.host,
-                cx.limits,
-                cx.base,
-                cx.top,
-                func,
-                callee,
-                captures,
-                receiver,
-                args,
-            ) {
-                Ok(v) => v,
-                Err(error) => fail!(error),
-            };
-            refresh!();
-            w!(dst, val);
-            next!(pc + 1)
-        }
-        let entered = cx.vm.enter(
-            cx.program,
-            func,
-            callee,
-            captures,
-            if is_class_call { Val::UNDEFINED } else { target },
-            args,
-            cx.base,
-            cx.top,
-            pc + 1,
-            dst.into(),
-            &cx.limits,
-        );
-        let (base, top, entry) = match entered {
-            Ok(callee) => callee,
-            Err(error) => fail!(error),
-        };
-        cx.base = base;
-        cx.top = top;
-        refresh!();
-        next!(entry)
+        let this = if is_class_call { Val::UNDEFINED } else { target };
+        cx.call = Call { callee, this, args, dst, left: false };
+        slow!(op_make_call)
     }
 }
 
@@ -1296,37 +1221,12 @@ handler! {
                 values.push(r!(slot));
             }
             let helper = cx.vm.heap.intrinsics[crate::heap::CONSTRUCT];
-            if let Some((hfunc, hcaps)) = match helper.unpack() {
-                V::Fn(f) => Some((f, None)),
-                V::Closure(idx) => cx.vm.heap.closure(idx).map(|r| (r.func, Some(r))),
-                _ => None,
-            } && cx.program.is_local_func(hfunc).is_none()
-            {
-                cx.vm.fault_pc = pc;
-                let val = match cx.vm.call_foreign_values(
-                    cx.program,
-                    cx.host,
-                    cx.limits,
-                    cx.top,
-                    hfunc,
-                    helper,
-                    hcaps,
-                    Val::UNDEFINED,
-                    &values,
-                ) {
-                    Ok(v) => v,
-                    Err(error) => fail!(error),
-                };
-                refresh!();
-                w!(dst, val);
-                next!(pc + 1)
-            }
+            cx.vm.fault_pc = pc;
             let entered = cx.vm.enter_spread(
                 cx.program,
                 helper,
                 Val::UNDEFINED,
                 &values,
-                cx.program.empty_args,
                 cx.base,
                 cx.top,
                 pc + 1,
@@ -1352,39 +1252,24 @@ handler! {
             _ => fail!(RunError::Fault(Fault::NotFunction)),
         };
         spend!();
-        if cx.program.is_local_func(func).is_none() {
-            cx.vm.fault_pc = pc;
-            let val = match cx.vm.call_foreign_args(
-                cx.program,
-                cx.host,
-                cx.limits,
-                cx.base,
-                cx.top,
-                func,
-                callee,
-                captures,
-                this,
-                args + 2,
-            ) {
-                Ok(v) => v,
+        cx.vm.fault_pc = pc;
+        let (base, top) = (cx.base, cx.top);
+        let argc = cx.vm.pass_args(cx.program, args + 2, base, top);
+        refresh!();
+        if let Some(entry) = cx.vm.heap.direct(func) {
+            let vm = &mut *cx.vm;
+            match vm.heap.direct_construct(cx.program.pool(), entry.direct, this, &vm.regs[top..top + argc]) {
                 Err(error) => fail!(error),
-            };
-            refresh!();
-            w!(dst, val);
-            next!(pc + 1)
+                Ok(true) => {
+                    w!(dst, Val::UNDEFINED);
+                    safepoint!();
+                    next!(pc + 1)
+                }
+                Ok(false) => {}
+            }
         }
-        let entered = cx.vm.enter(
-            cx.program,
-            func,
-            callee,
-            captures,
-            this,
-            args + 2,
-            cx.base,
-            cx.top,
-            pc + 1,
-            dst.into(),
-            &cx.limits,
+        let entered = cx.vm.enter_passed(
+            cx.program, func, callee, captures, this, argc, base, top, pc + 1, dst.into(), &cx.limits,
         );
         let (base, top, entry) = match entered {
             Ok(callee) => callee,
@@ -1453,10 +1338,13 @@ handlers! {
         let target = r!(s.obj);
         let value = match cx.vm.heap.get_cached(target, s.ic) {
             Some(value) => value,
-            // `array.length`, which has no cache entry.
+            // The `length` of an array or a string, which has no cache entry.
             None => match cx.vm.heap.array_length(target, s.atom) {
                 Some(value) => value,
-                None => slow!(op_get_prop_slow),
+                None => match cx.vm.heap.string_length(target, s.atom) {
+                    Some(value) => value,
+                    None => slow!(op_get_prop_slow),
+                },
             },
         };
         w!(dst, value);
@@ -1754,6 +1642,8 @@ handlers! {
         let (x, y) = (r!(a), r!(b));
         let result = match (x.unpack(), y.unpack()) {
             (V::Num(x), V::Num(y)) => x == y,
+            // Two short ones are equal exactly when their bits are.
+            (V::Str(S::Short(_)), V::Str(S::Short(_))) => x == y,
             // The same string, or two to compare unit by unit.
             (V::Str(_), V::Str(_)) => x == y || crate::value::strict_eq(cx.program.pool(), &cx.vm.heap, x, y),
             // Anything else is equal exactly when its bits are (`value::strict_eq`).
@@ -1971,8 +1861,18 @@ handlers! {
             _ => slow!(op_call_value_slow),
         };
         spend!();
-        let Some(entry) = enter_fast(cx, func, captures, args + 1, pc + 1, dst.into()) else {
-            slow!(op_call_value_slow)
+        let entered = match cx.vm.heap.direct(func) {
+            None => enter_fast(cx, func, captures, args + 1, pc + 1, dst.into()),
+            Some(Entry { leaf: Some(leaf), .. }) => {
+                cx.call = Call { callee: r!(callee), this: Val::UNDEFINED, args: args + 1, dst, left: false };
+                cx.leaf = leaf;
+                slow!(op_call_leaf)
+            }
+            Some(_) => None,
+        };
+        let Some(entry) = entered else {
+            cx.call = Call { callee: r!(callee), this: Val::UNDEFINED, args: args + 1, dst, left: false };
+            slow!(op_make_call)
         };
         refresh!();
         next!(entry)
@@ -2051,13 +1951,8 @@ handlers! {
         let ops = &program.operands[..];
         // `[import, len, slots...]`
         let import = ops[args as usize];
-        let args = args + 1;
-        let argc = ops[args as usize] as usize;
-        cx.vm.host_args.clear();
-        for &slot in &ops[args as usize + 1..args as usize + 1 + argc] {
-            let value = r!(slot);
-            cx.vm.host_args.push(value);
-        }
+        let (base, top) = (cx.base, cx.top);
+        let argc = cx.vm.pass_args(program, args + 1, base, top);
         let host_error = |message: String| {
             let (module, export) = &program.imports[(import - program.import_base) as usize];
             RunError::Host {
@@ -2069,7 +1964,7 @@ handlers! {
         let Some(id) = cx.vm.links[import as usize] else {
             fail!(host_error("unknown host export".into()))
         };
-        let value = match cx.vm.host_call(cx.program, &cx.host, id, cx.top, cx.limits) {
+        let value = match cx.vm.host_call(cx.program, &cx.host, id, top, argc, cx.limits) {
             Ok(value) => value,
             Err(error) => fail!(error),
         };
@@ -2111,7 +2006,7 @@ handlers! {
         for &slot in &ops[at + 2..at + 2 + len] {
             values.push(r!(slot));
         }
-        let value = crate::native::call(&mut cx.vm.heap, cx.program.pool(), ops[at], &values);
+        let value = crate::native::call(cx.vm, cx.program, ops[at], &values);
         cx.vm.native_args = values;
         let value = match value {
             Ok(value) => value,
@@ -2228,6 +2123,9 @@ handlers! {
             },
             _ => slow!(op_call_this_slow),
         };
+        if cx.vm.heap.direct(func).is_some() {
+            slow!(op_call_this_slow)
+        }
         spend!();
         let Some(entry) = enter_fast(cx, func, captures, args + 2, pc + 1, dst.into()) else {
             slow!(op_call_this_slow)
@@ -2288,17 +2186,21 @@ handlers! {
         let Some(&site) = ops.get(at) else { slow!(op_call_method_slow) };
         let Some(&s) = cx.vm.sites.get(site as usize) else { slow!(op_call_method_slow) };
         let target = r!(s.obj);
-        if s.atom == crate::value::PUSH && ops.get(at + 1) == Some(&1) {
-            let Some(&slot) = ops.get(at + 2) else { slow!(op_call_method_slow) };
-            let Some(len) = cx.vm.heap.push_fast(target, r!(slot)) else {
-                slow!(op_call_method_slow)
-            };
+        let cached = cx.vm.heap.method_cached(target, s.ic);
+        // `array.push(item)`, by name in the prelude (see `Vm::calls_by_name`).
+        let pushes = match cached {
+            Some(callee) => cx.vm.heap.is_push(callee),
+            None => s.atom == crate::value::PUSH && (site as usize) < cx.vm.prelude_sites,
+        };
+        if pushes
+            && ops.get(at + 1) == Some(&1)
+            && let Some(&slot) = ops.get(at + 2)
+            && let Some(len) = cx.vm.heap.push_fast(target, r!(slot))
+        {
             w!(dst, Val::num(f64::from(len)));
             next!(pc + 1)
         }
-        // A method of an object, own or on its prototype, through the site's cache.
-        // Objects have no built-in methods, so a hit needs no check for one.
-        let Some(callee) = cx.vm.heap.get_cached(target, s.ic) else { slow!(op_call_method_slow) };
+        let Some(callee) = cached else { slow!(op_call_method_slow) };
         let (func, captures) = match callee.unpack() {
             V::Fn(func) => (func, None),
             V::Closure(index) => match cx.vm.heap.closure(index) {
@@ -2308,8 +2210,18 @@ handlers! {
             _ => slow!(op_call_method_slow),
         };
         spend!();
-        let Some(entry) = enter_fast(cx, func, captures, args + 1, pc + 1, dst.into()) else {
-            slow!(op_call_method_slow)
+        let entered = match cx.vm.heap.direct(func) {
+            None => enter_fast(cx, func, captures, args + 1, pc + 1, dst.into()),
+            Some(Entry { leaf: Some(leaf), .. }) => {
+                cx.call = Call { callee, this: target, args: args + 1, dst, left: false };
+                cx.leaf = leaf;
+                slow!(op_call_leaf)
+            }
+            Some(_) => None,
+        };
+        let Some(entry) = entered else {
+            cx.call = Call { callee, this: target, args: args + 1, dst, left: false };
+            slow!(op_make_call)
         };
         cx.vm.this_arg = target;
         refresh!();

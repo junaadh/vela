@@ -6,7 +6,6 @@
 use crate::{Fault, RunError};
 use crate::heap::Heap;
 use crate::heap::bigint::Operand;
-use std::borrow::Cow;
 use vela_ir::NumericOp;
 
 /// A string constant's code units: a range of the program's pool.
@@ -32,7 +31,13 @@ pub(crate) const INDEX_OF: u32 = 4;
 pub(crate) const INCLUDES: u32 = 5;
 pub(crate) const SLICE: u32 = 6;
 pub(crate) const PROTOTYPE: u32 = 7;
-pub(crate) const ATOM_NAMES: [&str; 8] = [
+pub(crate) const ENUMERABLE: u32 = 8;
+pub(crate) const CONFIGURABLE: u32 = 9;
+pub(crate) const VALUE: u32 = 10;
+pub(crate) const WRITABLE: u32 = 11;
+pub(crate) const GET: u32 = 12;
+pub(crate) const SET: u32 = 13;
+pub(crate) const ATOM_NAMES: [&str; 14] = [
     "length",
     "push",
     "pop",
@@ -41,6 +46,12 @@ pub(crate) const ATOM_NAMES: [&str; 8] = [
     "includes",
     "slice",
     "prototype",
+    "enumerable",
+    "configurable",
+    "value",
+    "writable",
+    "get",
+    "set",
 ];
 
 /// The largest number bits. Arithmetic on canonical NaNs only makes canonical NaNs (on
@@ -62,7 +73,10 @@ const PAYLOAD: u64 = (1 << TAG_SHIFT) - 1;
 /// symbol by its index in the heap's symbol table.
 const TAG_SPECIAL: u64 = 0xFFF9;
 const SYMBOL_BASE: u64 = 16;
+/// A string constant's id, or, with `SHORT_BIT`, a short string itself: its length from bit
+/// 40, its units in the low 40 bits (Swift's small strings).
 const TAG_STR: u64 = 0xFFFA;
+const SHORT_BIT: u64 = 1 << 47;
 const TAG_FN: u64 = 0xFFFB;
 const TAG_CLOSURE: u64 = 0xFFFC;
 const TAG_CELL: u64 = 0xFFFD;
@@ -75,7 +89,7 @@ const ARRAY_BIT: u64 = 1 << 47;
 
 /// Held as an `f64` so numbers load straight into floating-point registers: a typed
 /// `x + 1` chain stays in that domain, and the tag check is the side branch.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(transparent)]
 pub(crate) struct Val(f64);
 
@@ -97,10 +111,45 @@ impl Default for Val {
 
 const _: () = assert!(std::mem::size_of::<Val>() == 8);
 
-/// A string: a program constant, or a prefix of a heap block.
+/// The most units a value holds itself.
+pub(crate) const MAX_SHORT: usize = 5;
+
+/// A string of 1 to `MAX_SHORT` one-byte units, held in the value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Short {
+    /// Zero past `len`, so equal strings are equal bits.
+    units: [u8; MAX_SHORT],
+    len: u8,
+}
+
+impl Short {
+    #[inline(always)]
+    pub(crate) fn len(self) -> u32 {
+        u32::from(self.len)
+    }
+
+    /// `None` for an empty string (always `EMPTY`) or one too long.
+    #[inline]
+    pub(crate) fn new(text: &[u8]) -> Option<Short> {
+        if text.is_empty() {
+            return None;
+        }
+        let mut units = [0; MAX_SHORT];
+        units.get_mut(..text.len())?.copy_from_slice(text);
+        Some(Short { units, len: text.len() as u8 })
+    }
+
+    #[inline(always)]
+    pub(crate) fn bytes(&self) -> &[u8] {
+        &self.units[..usize::from(self.len).min(MAX_SHORT)]
+    }
+}
+
+/// A string: a program constant, a short one, or a prefix of a heap block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum S {
     Const(u32),
+    Short(Short),
     Heap { block: u32, len: u32 },
 }
 
@@ -197,10 +246,18 @@ impl Val {
         Val::tagged(TAG_STR, u64::from(id))
     }
 
-    /// The first `len` units of heap block `block`. Both fit in 24 bits: the heap checks.
+    #[inline(always)]
+    pub(crate) fn short(text: Short) -> Val {
+        let [a, b, c, d, e] = text.units;
+        let units = u64::from_le_bytes([a, b, c, d, e, text.len, 0, 0]);
+        Val::tagged(TAG_STR, SHORT_BIT | units)
+    }
+
+    /// The first `len` units of heap block `block`. Long strings use the block’s length.
     #[inline(always)]
     pub(crate) fn heap_str(block: u32, len: u32) -> Val {
-        debug_assert!(block < 1 << 24 && len < 1 << 24);
+        debug_assert!(block < 1 << 24 && len as usize <= crate::heap::MAX_STR_LEN);
+        let len = len.min(crate::heap::LONG_STR);
         Val::tagged(TAG_HEAP_STR, u64::from(block) << 24 | u64::from(len))
     }
 
@@ -269,6 +326,13 @@ impl Val {
         self.is_num().then_some(self.0)
     }
 
+    /// Whether an operator calls its `valueOf` or `toString`. Functions convert as objects
+    /// do (`f + ""` is their source text).
+    #[inline(always)]
+    pub(crate) fn converts(self) -> bool {
+        matches!(self.unpack(), V::Object(_) | V::Fn(_) | V::Closure(_))
+    }
+
     #[inline(always)]
     pub(crate) fn unpack(self) -> V {
         if self.is_num() {
@@ -276,6 +340,11 @@ impl Val {
         }
         let payload = self.bits() & PAYLOAD;
         match self.bits() >> TAG_SHIFT {
+            TAG_STR if payload & SHORT_BIT != 0 => {
+                let [a, b, c, d, e, len, ..] = payload.to_le_bytes();
+                // The length's byte is `SHORT_BIT`'s too.
+                V::Str(S::Short(Short { units: [a, b, c, d, e], len: len & 0x7F }))
+            }
             TAG_STR => V::Str(S::Const(payload as u32)),
             TAG_HEAP_STR => V::Str(S::Heap {
                 block: (payload >> 24) as u32,
@@ -308,6 +377,7 @@ impl Val {
             V::Bool(b) => b,
             V::Num(n) => n != 0.0 && !n.is_nan(),
             V::Str(S::Const(id)) => id != EMPTY,
+            V::Str(S::Short(_)) => true,
             V::Str(S::Heap { len, .. }) => len != 0,
             // Only small BigInts can be 0.
             V::BigInt(big) => big != Big::Small(0),
@@ -349,11 +419,249 @@ impl<'a> Pool<'a> {
     }
 }
 
+/// A string's code units where they are stored: a byte each when all are below 256, as
+/// most strings' are (Swift's and V8's strings have the same two forms).
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Units<'a> {
+    One(&'a [u8]),
+    Two(&'a [u16]),
+    Short(Short),
+}
+
+/// [Units] as a slice of one width or the other.
+enum View<'a> {
+    One(&'a [u8]),
+    Two(&'a [u16]),
+}
+
+/// A string's code units as UTF-16: in place, or widened, on the stack when short.
+pub enum Wide<'a> {
+    Borrowed(&'a [u16]),
+    Short([u16; SHORT], u8),
+    Long(Vec<u16>),
+}
+
+const SHORT: usize = 32;
+
+impl std::ops::Deref for Wide<'_> {
+    type Target = [u16];
+
+    #[inline]
+    fn deref(&self) -> &[u16] {
+        match self {
+            Wide::Borrowed(units) => units,
+            Wide::Short(units, len) => &units[..usize::from(*len)],
+            Wide::Long(units) => units,
+        }
+    }
+}
+
+/// Whether every unit fits in a byte.
+#[inline]
+pub(crate) fn is_narrow(units: &[u16]) -> bool {
+    // All of them, with no early exit: the compiler vectorizes this.
+    units.iter().fold(0, |all, unit| all | unit) < 256
+}
+
+/// How many of `units`, from the first on, `holds` accepts. Sixteen at a time with no
+/// early exit, which the compiler vectorizes.
+#[inline]
+pub fn run_while<T: Copy>(units: &[T], holds: impl Fn(T) -> bool) -> usize {
+    let mut at = 0;
+    for chunk in units.as_chunks::<16>().0 {
+        if !chunk.iter().fold(true, |all, &unit| all & holds(unit)) {
+            break;
+        }
+        at += 16;
+    }
+    at + units[at..].iter().take_while(|&&unit| holds(unit)).count()
+}
+
+/// `text` as UTF-16.
+pub(crate) fn utf16(text: &str) -> Vec<u16> {
+    let mut out = Vec::with_capacity(text.len());
+    let mut rest = text;
+    while !rest.is_empty() {
+        let bytes = rest.as_bytes();
+        let whole = bytes.as_chunks::<16>().0.iter().take_while(|chunk| chunk.is_ascii()).count() * 16;
+        let run = whole + bytes[whole..].iter().take_while(|byte| byte.is_ascii()).count();
+        out.extend(bytes[..run].iter().map(|&byte| u16::from(byte)));
+        rest = &rest[run..];
+        let other = rest.find(|c: char| c.is_ascii()).unwrap_or(rest.len());
+        out.extend(rest[..other].encode_utf16());
+        rest = &rest[other..];
+    }
+    out
+}
+
+/// Copies one-byte units into UTF-16 storage.
+#[inline]
+pub(crate) fn widen(from: &[u8], to: &mut [u16]) {
+    for (to, &from) in to.iter_mut().zip(from) {
+        *to = u16::from(from);
+    }
+}
+
+/// Copies units that are all below 256 into one-byte storage.
+#[inline]
+pub(crate) fn narrow(from: &[u16], to: &mut [u8]) {
+    for (to, &from) in to.iter_mut().zip(from) {
+        *to = from as u8;
+    }
+}
+
+impl<'a> Units<'a> {
+    #[inline(always)]
+    fn view(&self) -> View<'_> {
+        match self {
+            Units::One(units) => View::One(units),
+            Units::Two(units) => View::Two(units),
+            Units::Short(text) => View::One(text.bytes()),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn len(&self) -> usize {
+        match self.view() {
+            View::One(units) => units.len(),
+            View::Two(units) => units.len(),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn get(&self, i: usize) -> Option<u16> {
+        match self.view() {
+            View::One(units) => units.get(i).map(|&unit| u16::from(unit)),
+            View::Two(units) => units.get(i).copied(),
+        }
+    }
+
+    pub(crate) fn wide(self) -> Wide<'a> {
+        let one = match &self {
+            Units::Two(units) => return Wide::Borrowed(units),
+            Units::One(units) => units,
+            Units::Short(text) => text.bytes(),
+        };
+        if one.len() > SHORT {
+            return Wide::Long(one.iter().map(|&unit| u16::from(unit)).collect());
+        }
+        let mut short = [0; SHORT];
+        widen(one, &mut short);
+        Wide::Short(short, one.len() as u8)
+    }
+
+    pub(crate) fn append_to(&self, out: &mut Vec<u16>) {
+        match self.view() {
+            View::One(units) => out.extend(units.iter().map(|&unit| u16::from(unit))),
+            View::Two(units) => out.extend_from_slice(units),
+        }
+    }
+
+    pub(crate) fn append_part(&self, part: std::ops::Range<usize>, out: &mut Vec<u16>) {
+        match self.view() {
+            View::One(units) => out.extend(units[part].iter().map(|&unit| u16::from(unit))),
+            View::Two(units) => out.extend_from_slice(&units[part]),
+        }
+    }
+
+    /// The code units when they are stored as one byte each.
+    pub(crate) fn latin1(&self) -> Option<&[u8]> {
+        match self.view() {
+            View::One(units) => Some(units),
+            View::Two(_) => None,
+        }
+    }
+
+    /// The text when it is ASCII stored as bytes: UTF-8 already.
+    pub(crate) fn ascii(&self) -> Option<&str> {
+        match self.view() {
+            View::One(units) if units.is_ascii() => std::str::from_utf8(units).ok(),
+            _ => None,
+        }
+    }
+
+    /// As Rust's UTF-8; lone surrogates become U+FFFD.
+    pub(crate) fn lossy(&self) -> String {
+        match self.view() {
+            View::One(units) => units.iter().map(|&unit| char::from(unit)).collect(),
+            View::Two(units) => String::from_utf16_lossy(units),
+        }
+    }
+
+    /// By code unit, as JavaScript orders strings.
+    pub(crate) fn order(&self, other: Units<'_>) -> std::cmp::Ordering {
+        match (self.view(), other.view()) {
+            (View::One(a), View::One(b)) => a.cmp(b),
+            (View::Two(a), View::Two(b)) => a.cmp(b),
+            (View::One(a), View::Two(b)) => a.iter().map(|&unit| u16::from(unit)).cmp(b.iter().copied()),
+            (View::Two(a), View::One(b)) => a.iter().copied().cmp(b.iter().map(|&unit| u16::from(unit))),
+        }
+    }
+
+    /// Whether `part` is what starts at `at`.
+    pub(crate) fn has_at(&self, part: &Units<'_>, at: usize) -> bool {
+        let end = at + part.len();
+        if end > self.len() {
+            return false;
+        }
+        match (self.view(), part.view()) {
+            (View::One(a), View::One(b)) => a[at..end] == *b,
+            (View::One(a), View::Two(b)) => same(&a[at..end], b),
+            (View::Two(a), View::One(b)) => same(&a[at..end], b),
+            (View::Two(a), View::Two(b)) => a[at..end] == *b,
+        }
+    }
+
+    /// Where `needle` first is, at or after `from` (at most the length).
+    pub(crate) fn find(&self, needle: Units<'_>, from: usize) -> Option<usize> {
+        match (self.view(), needle.view()) {
+            (View::One(text), View::One(needle)) => find_in(text, needle, from),
+            (View::One(text), View::Two(needle)) => find_in(text, needle, from),
+            (View::Two(text), View::One(needle)) => find_in(text, needle, from),
+            (View::Two(text), View::Two(needle)) => find_in(text, needle, from),
+        }
+    }
+}
+
+fn same<A: Copy + Into<u16>, B: Copy + Into<u16>>(a: &[A], b: &[B]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(&a, &b)| a.into() == b.into())
+}
+
+fn find_in<A: Copy + Into<u16>, B: Copy + Into<u16>>(text: &[A], needle: &[B], from: usize) -> Option<usize> {
+    let Some((&first, rest)) = needle.split_first() else {
+        return Some(from);
+    };
+    let first = first.into();
+    let last = text.len().checked_sub(needle.len())?;
+    let mut at = from;
+    while at <= last {
+        at += text[at..=last].iter().position(|&unit| unit.into() == first)?;
+        if same(&text[at + 1..at + needle.len()], rest) {
+            return Some(at);
+        }
+        at += 1;
+    }
+    None
+}
+
+impl PartialEq for Units<'_> {
+    #[inline]
+    fn eq(&self, other: &Units<'_>) -> bool {
+        match (self.view(), other.view()) {
+            (View::One(a), View::One(b)) => a == b,
+            (View::Two(a), View::Two(b)) => a == b,
+            (View::One(a), View::Two(b)) => same(a, b),
+            (View::Two(a), View::One(b)) => same(a, b),
+        }
+    }
+}
+
 /// The code units of string `s`.
 #[inline]
-pub(crate) fn units<'a>(pool: Pool<'a>, heap: &'a Heap, s: S) -> &'a [u16] {
+pub(crate) fn units<'a>(pool: Pool<'a>, heap: &'a Heap, s: S) -> Units<'a> {
     match s {
-        S::Const(id) => pool.get(id),
+        S::Const(id) => Units::Two(pool.get(id)),
+        S::Short(text) => Units::Short(text),
         S::Heap { block, len } => heap.str_units(block, len),
     }
 }
@@ -384,6 +692,8 @@ pub(crate) fn type_index(v: Val) -> usize {
 pub(crate) fn strict_eq(pool: Pool<'_>, heap: &Heap, a: Val, b: Val) -> bool {
     match (a.unpack(), b.unpack()) {
         (V::Num(x), V::Num(y)) => x == y,
+        // Two short ones are equal exactly when their bits are.
+        (V::Str(S::Short(x)), V::Str(S::Short(y))) => x == y,
         (V::Str(x), V::Str(y)) => x == y || units(pool, heap, x) == units(pool, heap, y),
         // The rest are equal exactly when their bits are.
         _ => a == b,
@@ -392,7 +702,7 @@ pub(crate) fn strict_eq(pool: Pool<'_>, heap: &Heap, a: Val, b: Val) -> bool {
 
 /// A value after ToPrimitive: a string's code units, or a primitive that is not a string.
 enum Prim<'a> {
-    Str(Cow<'a, [u16]>),
+    Str(Wide<'a>),
     Other(Val),
 }
 
@@ -400,9 +710,9 @@ enum Prim<'a> {
 /// an array its elements joined with commas, as `Array.prototype.toString` does.
 fn prim<'a>(pool: Pool<'a>, heap: &'a Heap, v: Val) -> Result<Prim<'a>, RunError> {
     Ok(match v.unpack() {
-        V::Str(s) => Prim::Str(Cow::Borrowed(units(pool, heap, s))),
-        V::Object(_) => Prim::Str(Cow::Borrowed(pool.get(OBJECT_STRING))),
-        V::Array(index) => Prim::Str(Cow::Owned(heap.joined(pool, index)?)),
+        V::Str(s) => Prim::Str(units(pool, heap, s).wide()),
+        V::Object(_) => Prim::Str(Wide::Borrowed(pool.get(OBJECT_STRING))),
+        V::Array(index) => Prim::Str(Wide::Long(heap.joined(pool, index)?)),
         _ => Prim::Other(v),
     })
 }
@@ -423,12 +733,16 @@ pub(crate) fn less(
     b: Val,
     or_equal: bool,
 ) -> Result<bool, RunError> {
+    if let (V::Str(x), V::Str(y)) = (a.unpack(), b.unpack()) {
+        let order = units(pool, heap, x).order(units(pool, heap, y));
+        return Ok(if or_equal { order.is_le() } else { order.is_lt() });
+    }
     Ok(match (prim(pool, heap, a)?, prim(pool, heap, b)?) {
         (Prim::Str(x), Prim::Str(y)) => {
             if or_equal {
-                x <= y
+                *x <= *y
             } else {
-                x < y
+                *x < *y
             }
         }
         (x, y) if is_bigint(&x) || is_bigint(&y) => {
@@ -473,7 +787,7 @@ pub(crate) fn loose_eq(pool: Pool<'_>, heap: &Heap, a: Val, b: Val) -> Result<bo
             }
         }
         (V::Num(x), V::Str(s)) | (V::Str(s), V::Num(x)) => {
-            x == parse_number(units(pool, heap, s))
+            x == parse_number(&units(pool, heap, s).wide())
         }
         (V::Bool(x), other) if !matches!(other, V::Bool(_)) => {
             return loose_eq(pool, heap, Val::num(f64::from(u8::from(x))), b);
@@ -484,7 +798,7 @@ pub(crate) fn loose_eq(pool: Pool<'_>, heap: &Heap, a: Val, b: Val) -> Result<bo
         // A function converts to its source text.
         (V::Fn(_) | V::Closure(_), V::Str(s)) | (V::Str(s), V::Fn(_) | V::Closure(_)) => {
             let function = if a.is_function() { a } else { b };
-            heap.function_text(pool, function) == units(pool, heap, s)
+            Units::Two(&heap.function_text(pool, function)) == units(pool, heap, s)
         }
         (V::Fn(_) | V::Closure(_), V::Num(_)) | (V::Num(_), V::Fn(_) | V::Closure(_)) => false,
         // Two objects compare by identity (below); an object and a primitive compare
@@ -492,7 +806,7 @@ pub(crate) fn loose_eq(pool: Pool<'_>, heap: &Heap, a: Val, b: Val) -> Result<bo
         (V::Object(_) | V::Array(_), V::Num(_) | V::Str(_))
         | (V::Num(_) | V::Str(_), V::Object(_) | V::Array(_)) => {
             match (prim(pool, heap, a)?, prim(pool, heap, b)?) {
-                (Prim::Str(x), Prim::Str(y)) => x == y,
+                (Prim::Str(x), Prim::Str(y)) => *x == *y,
                 (x, y) => prim_number(pool, heap, x)? == prim_number(pool, heap, y)?,
             }
         }
@@ -559,7 +873,7 @@ pub(crate) fn to_number(pool: Pool<'_>, heap: &Heap, v: Val) -> Result<f64, RunE
         V::Bool(b) => f64::from(u8::from(b)),
         V::Null => 0.0,
         V::Undefined => f64::NAN,
-        V::Str(s) => parse_number(units(pool, heap, s)),
+        V::Str(s) => parse_number(&units(pool, heap, s).wide()),
         // `"[object Object]"` is not a number.
         V::Object(_) => f64::NAN,
         // `[]` is 0, `[5]` is 5, `[1, 2]` is NaN: the joined string, converted.
@@ -735,6 +1049,20 @@ mod tests {
         for v in [Val::UNDEFINED, Val::NULL, Val::TRUE, Val::str(0), Val::cell(0)] {
             assert!(!v.is_num(), "{v:?}");
         }
+    }
+
+    #[test]
+    fn short_strings_are_held_in_the_value() {
+        let mut heap = Heap::default();
+        for text in [&b"a"[..], b"\0", b"\xFF\xFF", b"abcde", b"a\0\0\0\0"] {
+            let short = Short::new(text).unwrap();
+            assert_eq!(short.bytes(), text);
+            assert!(matches!(Val::short(short).unpack(), V::Str(S::Short(s)) if s == short));
+            assert_eq!(heap.alloc_bytes(text).unwrap(), Val::short(short));
+            assert!(Val::short(short).truthy() && !Val::short(short).is_num());
+        }
+        assert!(Short::new(b"").is_none() && Short::new(b"abcdef").is_none());
+        assert_ne!(Val::short(Short::new(b"a").unwrap()), Val::short(Short::new(b"a\0").unwrap()));
     }
 
     #[test]

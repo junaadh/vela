@@ -12,8 +12,8 @@
 
 use super::{ArrayRec, COLLECTION, Heap, LIVE};
 use crate::{Fault, RunError};
-use crate::value::{Pool, V, Val, units};
-use std::collections::HashMap;
+use crate::value::{Pool, V, Val, Wide, units};
+use crate::FastMap;
 
 
 /// The index beside one store.
@@ -22,9 +22,9 @@ pub(crate) struct Collection {
     /// Elements per entry: 2 for a `Map`, 1 for a `Set`.
     stride: u32,
     /// Positions (entry numbers) of non-string keys, by their normalized bits.
-    bits: HashMap<u64, u32>,
+    bits: FastMap<u64, u32>,
     /// Positions of string keys, by content.
-    strings: HashMap<Box<[u16]>, u32>,
+    strings: FastMap<Box<[u16]>, u32>,
     /// Entries that are not holes: `size`.
     live: u32,
     /// Iterators running over the store; positions must not move while there are any.
@@ -34,7 +34,7 @@ pub(crate) struct Collection {
 /// A key as the index looks it up.
 enum Key<'a> {
     Bits(u64),
-    Units(&'a [u16]),
+    Units(Wide<'a>),
 }
 
 /// A key as stored: `-0` becomes `+0` (`map.set(-0, x)` has key `0`).
@@ -78,7 +78,7 @@ impl Heap {
             V::Num(n) if n.is_nan() => Key::Bits(f64::NAN.to_bits()),
             V::Num(0.0) => Key::Bits(0.0f64.to_bits()),
             V::Num(n) => Key::Bits(n.to_bits()),
-            V::Str(s) => Key::Units(units(pool, self, s)),
+            V::Str(s) => Key::Units(units(pool, self, s).wide()),
             _ => Key::Bits(key.raw_bits()),
         }
     }
@@ -88,7 +88,7 @@ impl Heap {
         let collection = self.stores.get(&index)?;
         match self.lookup_key(pool, key) {
             Key::Bits(bits) => collection.bits.get(&bits).copied(),
-            Key::Units(text) => collection.strings.get(text).copied(),
+            Key::Units(text) => collection.strings.get(&*text).copied(),
         }
     }
 
@@ -150,7 +150,7 @@ impl Heap {
         }
         let owned = match self.lookup_key(pool, key) {
             Key::Bits(bits) => Ok(bits),
-            Key::Units(text) => Err(Box::<[u16]>::from(text)),
+            Key::Units(text) => Err(Box::<[u16]>::from(&*text)),
         };
         let collection = self.stores.get_mut(&index).expect("checked above");
         match owned {
@@ -270,7 +270,7 @@ impl Heap {
         }
         self.arrays.items[index as usize].len = kept * stride;
         let collection = self.stores.get_mut(&index).expect("checked above");
-        let moved: HashMap<u32, u32> = moves.into_iter().collect();
+        let moved: FastMap<u32, u32> = moves.into_iter().collect();
         for position in collection
             .bits
             .values_mut()

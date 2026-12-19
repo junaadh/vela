@@ -24,7 +24,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Wake, Waker};
-use vela_vm::{Host, with_utf8};
+use vela_vm::Host;
 
 /// What this thread's event loop did, as libuv counts it (`uv_metrics_info`).
 #[derive(Clone, Copy, Default)]
@@ -108,7 +108,7 @@ pub fn describe(cx: &mut Cx<'_>, value: JsValue) -> String {
                 .as_string(value)
                 .ok()
                 .flatten()
-                .and_then(|s| cx.units(s).ok().map(<[u16]>::to_vec))
+                .and_then(|s| cx.units(s).ok().map(|units| units.to_vec()))
                 .unwrap_or_default();
             // Longer than 28 code units: the first 25 and "...".
             let text = if units.len() > 28 {
@@ -734,7 +734,7 @@ fn copy_out(cx: &mut Cx<'_>, value: JsValue, depth: usize) -> Result<Value, Thro
         Kind::Number => Value::Number(cx.as_number(value)?.unwrap_or(f64::NAN)),
         Kind::String => {
             let s = cx.as_string(value)?.expect("a string");
-            Value::String(cx.units(s)?.into())
+            Value::String(cx.units(s)?[..].into())
         }
         Kind::Function => Value::Function,
         Kind::Symbol => return Err(Throw::type_error("a symbol cannot be copied to the host")),
@@ -1060,6 +1060,8 @@ pub enum Completion {
     Spawn(Slot, Task),
     /// Poll the future in this slot of the futures ([Registry::poll_future]).
     Poll(Slot),
+    /// Resume an I/O operation on its owning loop.
+    Resume(Slot, Box<dyn FnOnce() + Send>),
 }
 
 /// A host promise: its slot in the heap's table, in the run that made it.
@@ -1238,6 +1240,20 @@ impl<'a, R: IntoJs + Send + 'static> Resolver<'a, R> {
         self.send(Completion::Spawn(self.slot, task));
     }
 
+    /// Run blocking work on the pool and transfer its result to the loop before
+    /// assigning thread-local handles or converting the result to JavaScript.
+    pub fn spawn_blocking_map<T: Send + 'static>(
+        mut self,
+        work: impl FnOnce() -> T + Send + 'static,
+        finish: impl FnOnce(T) -> R + Send + 'static,
+    ) {
+        let task: Task = Box::new(move || {
+            let result = work();
+            Box::new(move |cx| finish(result).into_js(cx))
+        });
+        self.send(Completion::Spawn(self.slot, task));
+    }
+
     /// Detaches this resolver from the current turn's lifetime so an I/O reactor or
     /// callback thread can settle the promise later without occupying a worker thread.
     pub fn detached(mut self) -> DetachedResolver<R> {
@@ -1266,6 +1282,19 @@ pub struct DetachedResolver<R> {
 }
 
 impl<R: IntoJs + Send + 'static> DetachedResolver<R> {
+    /// A one-shot notification for a reactor. Only the loop may run the continuation,
+    /// and only while the run that owns this promise is current.
+    pub fn on_ready(self, resume: impl FnOnce(Self) + Send + 'static) -> Box<dyn FnOnce() + Send> {
+        Box::new(move || {
+            let sender = self.sender.clone();
+            let waker = self.waker.clone();
+            let ready = Completion::Resume(self.slot, Box::new(move || resume(self)));
+            if sender.send(ready).is_ok() && std::thread::current().id() != waker.id() {
+                waker.unpark();
+            }
+        })
+    }
+
     pub fn resolve(self, value: R) {
         self.settle(Ok::<R, Throw>(value));
     }
@@ -1456,7 +1485,8 @@ impl Registry {
 
     /// Whether `completion` is for the current run.
     pub fn is_current(&self, completion: &Completion) -> bool {
-        let (Completion::Settle(slot, _) | Completion::Spawn(slot, _) | Completion::Poll(slot)) = completion;
+        let (Completion::Settle(slot, _) | Completion::Spawn(slot, _) | Completion::Poll(slot)
+            | Completion::Resume(slot, _)) = completion;
         slot.run == self.run.get()
     }
 
@@ -1692,8 +1722,7 @@ pub fn with_str_argument<R>(
     let Some(string) = cx.as_string(value)? else {
         return Err(located(expected(cx, "of type string", value), At::Argument(format!("arg{index}"))));
     };
-    let units = cx.units(string)?;
-    with_utf8(units, f).ok_or_else(|| {
+    cx.with_str(string, f)?.ok_or_else(|| {
         Throw::type_error(format!("The \"arg{index}\" argument must be a string without lone surrogates"))
     })
 }

@@ -1,7 +1,7 @@
 //! Lowers verified IR into flat bytecode.
 //!
 //! Every IR register and every local slot gets a dense index in the function's frame:
-//! `[locals][entry params][other registers][move temp]`. Block arguments become
+//! `[entry params][locals][other registers][move temp]`. Block arguments become
 //! sequentialized moves on the edge, so the interpreter never sees block parameters.
 //! Locals that no closure captures stay in the frame; only captured locals use cells.
 //!
@@ -13,6 +13,7 @@
 //! - a comparison that only feeds a branch becomes one compare-and-jump instruction.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use vela_ir::{
     UnaryOp,
     Block, Function, Instruction, Loc, Module, NumericOp, Op, Reg, Target, Terminator, Type,
@@ -335,6 +336,7 @@ const _: () = assert!(std::mem::size_of::<Insn>() == 8);
 /// cache. The program's copy has an empty cache; each call works on a copy in the `Vm`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Site {
+    pub new_prototype: bool,
     pub obj: u16,
     pub atom: u32,
     pub ic: crate::heap::Ic,
@@ -389,9 +391,9 @@ pub(crate) struct Lowered {
     pub atom_ids: crate::FastMap<Box<[u16]>, u32>,
     /// Named property accesses, indexed by `Insn::GetProp` and `Insn::SetProp`.
     pub sites: Vec<Site>,
+    /// How many of them are the base's (see `Program::prelude_sites`).
+    pub prelude_sites: usize,
     pub debug: DebugInfo,
-    /// An empty operand list, for calls whose arguments are not in one.
-    pub empty_args: u32,
     /// For a base read from bytes: the code and debug tables still to read. Its
     /// functions' code is [Insn::Undecoded] until they first run, and `debug` holds only
     /// what was lowered onto it.
@@ -432,14 +434,16 @@ impl Lazy {
     /// The base's debug tables.
     pub(crate) fn read_debug(&self) -> Option<DebugInfo> {
         let input = &mut Reader { input: self.debug };
-        let locs = input.list(|input| Some(Loc { line: input.u32()?, column: input.u32()?, len: input.u32()? }))?;
+        let locs = Locs::read(input)?;
         let starts = input.u32s()?;
-        let labels = input.list(|input| Some((input.string()?.into(), input.string()?.into())))?;
-        let names = input.list(|input| {
-            let names: Vec<Box<str>> = input.list(|input| Some(input.string()?.into()))?;
-            Some(names.into_boxed_slice())
+        let mut debug = DebugInfo { locs, starts, ..DebugInfo::default() };
+        input.list(|input| {
+            let label = input.string()?.into();
+            debug.label(label, &input.string()?);
+            Some(())
         })?;
-        Some(DebugInfo { locs, starts, labels, names })
+        debug.names = input.list(|input| Some(input.string()?.into()))?;
+        Some(debug)
     }
 
     /// Debug tables for the base that say nothing (its own did not read): the right size,
@@ -447,9 +451,9 @@ impl Lazy {
     pub(crate) fn blank_debug(&self, funcs: &[std::cell::Cell<FuncInfo>]) -> DebugInfo {
         let functions = self.functions as usize;
         DebugInfo {
-            locs: vec![Loc::default(); self.code_len as usize],
+            locs: Locs { len: self.code_len, ..Locs::default() },
             starts: funcs.iter().take(functions).map(|info| info.get().entry).collect(),
-            labels: vec![(Box::from(""), Box::from("")); functions],
+            labels: vec![(Box::from(""), Arc::from("")); functions],
             names: vec![Box::default(); functions],
         }
     }
@@ -458,14 +462,128 @@ impl Lazy {
 /// Where bytecode came from, for stack traces. Never read while code runs normally.
 #[derive(Clone, Default)]
 pub(crate) struct DebugInfo {
-    /// Per instruction: its source location.
-    pub locs: Vec<Loc>,
+    pub locs: Locs,
     /// Per function, in code order: where its code starts.
     pub starts: Vec<u32>,
     /// Per function: the name traces show, and its file (empty for the prelude).
-    pub labels: Vec<(Box<str>, Box<str>)>,
-    /// Per function: its local slots' source names (empty when unnamed).
-    pub names: Vec<Box<[Box<str>]>>,
+    pub labels: Vec<(Box<str>, Arc<str>)>,
+    /// Per function: its local slots' source names (empty when unnamed), a `NUL` after each.
+    pub names: Vec<Box<str>>,
+}
+
+/// The source location of each instruction. Neighbours mostly share one: a run. One run
+/// in `SPAN` is a mark, and the others take a few bytes each, for how far they are from
+/// the run before.
+#[derive(Clone, Default)]
+pub(crate) struct Locs {
+    marks: Vec<Mark>,
+    /// The runs after each mark: see [Locs::push].
+    runs: Writer,
+    /// The last run's first instruction and location, and how many runs after a mark it is.
+    last: (u32, Loc),
+    since: u32,
+    /// How many instructions there are.
+    len: u32,
+}
+
+#[derive(Clone, Copy)]
+struct Mark {
+    /// The run's first instruction, and the location from there.
+    start: u32,
+    loc: Loc,
+    /// Where in `Locs::runs` the runs after it are.
+    at: u32,
+}
+
+impl Locs {
+    const SPAN: u32 = 64;
+
+    /// The next instruction's location.
+    fn push(&mut self, loc: Loc) {
+        // Near zero, whichever way it went, is a small number.
+        let moved = |from: u32, to: u32| {
+            let by = to.wrapping_sub(from) as i32;
+            (by << 1 ^ by >> 31) as u32
+        };
+        let (start, from) = self.last;
+        if self.marks.is_empty() || self.since + 1 == Self::SPAN && from != loc {
+            self.marks.push(Mark { start: self.len, loc, at: self.runs.out.len() as u32 });
+            (self.last, self.since) = ((self.len, loc), 0);
+        } else if from != loc {
+            self.runs.short(self.len - start);
+            self.runs.short(moved(from.line, loc.line));
+            self.runs.short(moved(from.column, loc.column));
+            self.runs.short(loc.len);
+            (self.last, self.since) = ((self.len, loc), self.since + 1);
+        }
+        self.len += 1;
+    }
+
+    /// The run after the one at `start` with location `from`.
+    fn next(input: &mut Reader<'_>, start: u32, from: Loc) -> Option<(u32, Loc)> {
+        let moved = |from: u32, by: u32| from.wrapping_add(by >> 1 ^ (by & 1).wrapping_neg());
+        let start = start.wrapping_add(input.short()?);
+        let line = moved(from.line, input.short()?);
+        let column = moved(from.column, input.short()?);
+        Some((start, Loc { line, column, len: input.short()? }))
+    }
+
+    fn get(&self, pc: usize) -> Loc {
+        let after = self.marks.partition_point(|mark| mark.start as usize <= pc);
+        let Some(&mark) = after.checked_sub(1).filter(|_| pc < self.len as usize).and_then(|at| self.marks.get(at)) else {
+            return Loc::default();
+        };
+        let end = self.marks.get(after).map_or(self.runs.out.len(), |next| next.at as usize);
+        let mut input = Reader { input: self.runs.out.get(mark.at as usize..end).unwrap_or_default() };
+        let mut run = (mark.start, mark.loc);
+        while let Some(next) = Self::next(&mut input, run.0, run.1)
+            && next.0 as usize <= pc
+        {
+            run = next;
+        }
+        run.1
+    }
+
+    fn append(&mut self, after: &Locs) {
+        let at = self.runs.out.len() as u32;
+        let moved = |mark: &Mark| Mark { start: self.len + mark.start, at: at + mark.at, ..*mark };
+        self.marks.extend(after.marks.iter().map(moved));
+        self.runs.out.extend_from_slice(&after.runs.out);
+        if !after.marks.is_empty() {
+            (self.last, self.since) = ((self.len + after.last.0, after.last.1), after.since);
+        }
+        self.len += after.len;
+    }
+
+    fn write(&self, out: &mut Writer) {
+        let run = |out: &mut Writer, start: u32, loc: Loc| {
+            [start, loc.line, loc.column, loc.len].into_iter().for_each(|n| out.u32(n));
+        };
+        out.len(self.marks.len());
+        for mark in &self.marks {
+            run(out, mark.start, mark.loc);
+            out.u32(mark.at);
+        }
+        out.len(self.runs.out.len());
+        out.out.extend_from_slice(&self.runs.out);
+        run(out, self.last.0, self.last.1);
+        out.u32(self.since);
+        out.u32(self.len);
+    }
+
+    /// Reads what [Self::write] wrote.
+    fn read(input: &mut Reader<'_>) -> Option<Self> {
+        let run = |input: &mut Reader<'_>| {
+            Some((input.u32()?, Loc { line: input.u32()?, column: input.u32()?, len: input.u32()? }))
+        };
+        let marks = input.list(|input| {
+            let (start, loc) = run(input)?;
+            Some(Mark { start, loc, at: input.u32()? })
+        })?;
+        let len = input.len()?;
+        let runs = Writer { out: input.bytes(len)?.to_vec() };
+        Some(Self { marks, runs, last: run(input)?, since: input.u32()?, len: input.u32()? })
+    }
 }
 
 /// One line of a stack trace.
@@ -539,17 +657,44 @@ impl StackFrame {
 impl DebugInfo {
     /// `self` with `after`'s tables, for the code and functions that follow its own.
     pub(crate) fn append(&mut self, after: &DebugInfo) {
-        self.locs.extend_from_slice(&after.locs);
+        self.locs.append(&after.locs);
         self.starts.extend_from_slice(&after.starts);
         self.labels.extend(after.labels.iter().cloned());
         self.names.extend(after.names.iter().cloned());
     }
 
+    /// The next function's label and file. Neighbours share the file's name.
+    fn label(&mut self, label: Box<str>, file: &str) {
+        let file = match self.labels.last() {
+            Some((_, last)) if **last == *file => last.clone(),
+            _ => file.into(),
+        };
+        self.labels.push((label, file));
+    }
+
+    /// Adds what traces need of `function`, whose code starts at `entry`.
+    fn function(&mut self, function: &Function, entry: u32) {
+        self.starts.push(entry);
+        self.label(label(function), &function.file);
+        // By frame slot: the parameters, which no instruction names, are first.
+        let unnamed = function.blocks[0].params.iter().map(|_| "\0");
+        self.names.push(unnamed.chain(function.names.iter().flat_map(|name| [name.as_str(), "\0"])).collect::<String>().into());
+    }
+
+    /// Gives back what growing the tables left over: they are whole.
+    pub(crate) fn shrink(&mut self) {
+        self.locs.marks.shrink_to_fit();
+        self.locs.runs.out.shrink_to_fit();
+        self.starts.shrink_to_fit();
+        self.labels.shrink_to_fit();
+        self.names.shrink_to_fit();
+    }
+
     /// The source name of local `slot` in the function holding `pc`.
     pub(crate) fn local_name(&self, pc: usize, slot: u16) -> Option<&str> {
         let func = self.starts.partition_point(|&start| start as usize <= pc);
-        let name = self.names.get(func.checked_sub(1)?)?.get(slot as usize)?;
-        (!name.is_empty()).then_some(&**name)
+        let name = self.names.get(func.checked_sub(1)?)?.split('\0').nth(slot as usize)?;
+        (!name.is_empty()).then_some(name)
     }
 
     /// The frame for code at `pc`; `None` for the prelude and generated code.
@@ -559,7 +704,7 @@ impl DebugInfo {
         if file.is_empty() {
             return None;
         }
-        let loc = self.locs.get(pc).copied().unwrap_or_default();
+        let loc = self.locs.get(pc);
         Some(StackFrame {
             function: function.to_string(),
             file: file.to_string(),
@@ -593,7 +738,12 @@ impl Lowered {
 
     fn site(&mut self, obj: u16, name: &[u16]) -> u32 {
         let atom = self.atom(name);
+        self.atom_site(obj, atom, false)
+    }
+
+    fn atom_site(&mut self, obj: u16, atom: u32, new_prototype: bool) -> u32 {
         self.sites.push(Site {
+            new_prototype,
             obj,
             atom,
             ic: crate::heap::Ic::EMPTY,
@@ -701,18 +851,14 @@ impl Lowered {
         }
         out.len(self.sites.len());
         for site in &self.sites {
+            out.bool(site.new_prototype);
             out.u16(site.obj);
             out.u32(site.atom);
         }
         // The debug tables, a section of their own: read when first needed.
         let debug = &self.debug;
         let mut tables = Writer::default();
-        tables.len(debug.locs.len());
-        for loc in &debug.locs {
-            tables.u32(loc.line);
-            tables.u32(loc.column);
-            tables.u32(loc.len);
-        }
+        debug.locs.write(&mut tables);
         tables.u32s(&debug.starts);
         tables.len(debug.labels.len());
         for (label, file) in &debug.labels {
@@ -721,14 +867,10 @@ impl Lowered {
         }
         tables.len(debug.names.len());
         for names in &debug.names {
-            tables.len(names.len());
-            for name in names {
-                tables.str(name);
-            }
+            tables.str(names);
         }
         out.len(tables.out.len());
         out.out.extend_from_slice(&tables.out);
-        out.u32(self.empty_args);
     }
 
     /// Reads what [Self::put] wrote.
@@ -770,10 +912,14 @@ impl Lowered {
         let globals = input.u32()?;
         let atoms: Vec<Box<[u16]>> = input.list(|input| Some(input.units()?.into()))?;
         let atom_ids = atoms.iter().enumerate().map(|(id, atom)| (atom.clone(), id as u32)).collect();
-        let sites = input.list(|input| Some(Site { obj: input.u16()?, atom: input.u32()?, ic: crate::heap::Ic::EMPTY }))?;
+        let sites = input.list(|input| Some(Site {
+            new_prototype: input.bool()?,
+            obj: input.u16()?,
+            atom: input.u32()?,
+            ic: crate::heap::Ic::EMPTY,
+        }))?;
         let debug_size = input.len()?;
         let debug_bytes = input.bytes(debug_size)?;
-        let empty_args = input.u32()?;
         // Each function's code is read when it first runs: until then, `Undecoded`.
         let in_order = funcs.first().is_none_or(|info| info.entry == 0)
             && funcs.windows(2).all(|pair| pair[0].entry <= pair[1].entry)
@@ -807,9 +953,9 @@ impl Lowered {
             globals,
             atoms,
             atom_ids,
+            prelude_sites: sites.len(),
             sites,
             debug: DebugInfo::default(),
-            empty_args,
             lazy: Some(lazy),
         })
     }
@@ -855,8 +1001,8 @@ impl Lowered {
             atoms: Vec::new(),
             atom_ids: Default::default(),
             sites: Vec::new(),
+            prelude_sites: 0,
             debug: DebugInfo::default(),
-            empty_args: 0,
             lazy: None,
         };
         for name in ATOM_NAMES {
@@ -903,17 +1049,9 @@ pub(crate) fn lower_onto(mut out: Lowered, module: &Module) -> Result<Lowered, R
         out.imports.iter().enumerate().map(|(i, import)| (import.clone(), i as u32)).collect();
     for function in &module.functions {
         let info = FunctionLowering::new(function, &mut out, &mut import_ids, &[])?.run()?;
-        out.debug.starts.push(info.entry);
-        out.debug
-            .labels
-            .push((label(function), function.file.as_str().into()));
-        out.debug
-            .names
-            .push(function.names.iter().map(|name| name.as_str().into()).collect());
+        out.debug.function(function, info.entry);
         out.funcs.push(info);
     }
-    out.empty_args = out.operands.len() as u32;
-    out.operands.push(0);
     // Constant ids and pool ranges are `u32`.
     if out.strs.len() > u32::MAX as usize || out.pool.len() > u32::MAX as usize {
         return Err(RunError::Fault(Fault::StringPoolTooLarge));
@@ -947,17 +1085,9 @@ pub(crate) fn lower_dynamic(
             continue;
         }
         let info = FunctionLowering::new(function, &mut out, &mut import_ids, &[names, main])?.run()?;
-        out.debug.starts.push(info.entry);
-        out.debug
-            .labels
-            .push((label(function), function.file.as_str().into()));
-        out.debug
-            .names
-            .push(function.names.iter().map(|name| name.as_str().into()).collect());
+        out.debug.function(function, info.entry);
         out.funcs.push(info);
     }
-    out.empty_args = out.operands.len() as u32;
-    out.operands.push(0);
     if out.strs.len() > u32::MAX as usize || out.pool.len() > u32::MAX as usize {
         return Err(RunError::Fault(Fault::StringPoolTooLarge));
     }
@@ -1045,6 +1175,8 @@ struct FunctionLowering<'a> {
     names: &'a [&'a crate::FastMap<String, u32>],
     /// Per register: its slot.
     slots: Vec<u32>,
+    /// The slot of local 0.
+    first_local: u32,
     temp: u32,
     captured: Vec<bool>,
     /// Per register: how often it is read.
@@ -1137,16 +1269,17 @@ impl<'a> FunctionLowering<'a> {
 
         let plan = plan(function, &uses, &params, &captured, &block_index, &starts, pos);
 
-        // Dense slots: entry params first, so callers can copy arguments to a fixed range.
+        // Dense slots: entry params first, where every call leaves its arguments whatever
+        // it calls, then the locals.
+        let first_local = function.blocks[0].params.len() as u32;
         let mut slots = plan.alias;
-        let mut next = function.locals;
-        for &(reg, _) in &function.blocks[0].params {
-            let slot = &mut slots[reg.0 as usize];
-            if *slot == NONE {
-                *slot = next;
-                next += 1;
-            }
+        for slot in slots.iter_mut().filter(|slot| **slot != NONE) {
+            *slot += first_local;
         }
+        for (i, &(reg, _)) in function.blocks[0].params.iter().enumerate() {
+            slots[reg.0 as usize] = i as u32;
+        }
+        let mut next = first_local + function.locals;
 
         // Resolve coalesce chains to their root register so coalesced params share one
         // live interval and one register slot.
@@ -1310,6 +1443,7 @@ impl<'a> FunctionLowering<'a> {
             import_ids,
             names,
             slots,
+            first_local,
             temp,
             captured,
             uses,
@@ -1364,6 +1498,11 @@ impl<'a> FunctionLowering<'a> {
     /// `reg`'s slot. In range for `u16`: `run` checked the frame size first.
     fn slot(&self, reg: Reg) -> u16 {
         self.slots[reg.0 as usize] as u16
+    }
+
+    /// Local `local`'s slot: in range as `slot`'s are.
+    fn local(&self, local: u32) -> u16 {
+        (self.first_local + local) as u16
     }
 
     fn emit(&mut self, insn: Insn) -> usize {
@@ -1677,9 +1816,9 @@ impl<'a> FunctionLowering<'a> {
                     .map_err(|_| RunError::Fault(Fault::TooManyTries))?,
             },
             Op::LocalDeclare(slot) => {
-                // Locals come first in the frame, so they fit too.
-                let slot = *slot as u16;
-                self.emit(if self.captured[slot as usize] {
+                let captured = self.captured[*slot as usize];
+                let slot = self.local(*slot);
+                self.emit(if captured {
                     Insn::NewCell { slot }
                 } else {
                     Insn::Clear { slot }
@@ -1690,9 +1829,10 @@ impl<'a> FunctionLowering<'a> {
                 return Ok(());
             }
             Op::LocalInit(slot, src) | Op::LocalSet(slot, src) => {
-                let (slot, src) = (*slot as u16, r(src));
+                let captured = self.captured[*slot as usize];
+                let (slot, src) = (self.local(*slot), r(src));
                 let init = matches!(instruction.op, Op::LocalInit(..));
-                self.emit(match (self.captured[slot as usize], init) {
+                self.emit(match (captured, init) {
                     (true, true) => Insn::InitCell { slot, src },
                     (true, false) => Insn::SetCell { slot, src },
                     (false, true) => Insn::InitLocal { slot, src },
@@ -1712,21 +1852,26 @@ impl<'a> FunctionLowering<'a> {
                 }
             }
             Op::LocalGet(slot) => {
-                let slot = *slot as u16;
-                if self.captured[slot as usize] {
+                let captured = self.captured[*slot as usize];
+                let slot = self.local(*slot);
+                if captured {
                     Insn::GetCell { dst, slot }
                 } else {
                     Insn::GetLocal { dst, slot }
                 }
             }
             // An aliased read has its register mapped onto the local: nothing to emit.
-            Op::TypedGet(_, _) if !used || u32::from(dst) < self.function.locals => return Ok(()),
+            Op::TypedGet(_, _)
+                if !used || (self.first_local..self.first_local + self.function.locals).contains(&u32::from(dst)) =>
+            {
+                return Ok(());
+            }
             Op::TypedGet(slot, _) => Insn::Move {
                 dst,
-                src: *slot as u16,
+                src: self.local(*slot),
             },
             Op::TypedSet(slot, src) => {
-                let (slot, src) = (*slot as u16, r(src));
+                let (slot, src) = (self.local(*slot), r(src));
                 if slot != src {
                     self.emit(Insn::Move { dst: slot, src });
                 }
@@ -1743,7 +1888,7 @@ impl<'a> FunctionLowering<'a> {
                 if captures.is_empty() && !fresh {
                     Insn::Fn { dst, func }
                 } else {
-                    let caps = self.headed_list(func, captures.iter().copied());
+                    let caps = self.headed_list(func, captures.iter().map(|&local| u32::from(self.local(local))).collect::<Vec<_>>());
                     Insn::Closure { dst, caps }
                 }
             }
@@ -1775,6 +1920,10 @@ impl<'a> FunctionLowering<'a> {
                 Insn::HostCall { dst, args }
             }
             Op::NewObject => Insn::NewObject { dst },
+            Op::NewPrototype(object) => {
+                let site = self.out.atom_site(r(object), crate::value::PROTOTYPE, true);
+                Insn::GetProp { dst, site }
+            }
             Op::GetProp(object, name) => {
                 let obj = r(object);
                 let site = self.out.site(obj, name);
@@ -1834,7 +1983,7 @@ impl<'a> FunctionLowering<'a> {
             Op::Stack => Insn::Stack { dst },
             Op::Native { name, args } => {
                 let native = crate::native::lookup(name)
-                    .ok_or(RunError::Fault(Fault::UnknownNative))?;
+                    .ok_or(Fault::UnknownNative)?;
                 let slots: Vec<u32> = args.iter().map(|arg| u32::from(r(arg))).collect();
                 let start = self.out.operands.len() as u32;
                 self.out.operands.push(native);
@@ -2047,6 +2196,7 @@ fn operands(op: &Op, mut each: impl FnMut(Reg)) {
         | Op::HasProp(a, b)
         | Op::SetProp(a, _, b) => [*a, *b].into_iter().for_each(each),
         Op::GetProp(a, _)
+        | Op::NewPrototype(a)
         | Op::IterLen(a)
         | Op::NewObjectProto(a)
         | Op::MakeClass(a)
@@ -2383,4 +2533,59 @@ fn last_use(block: &Block, def: usize, reg: Reg) -> usize {
         })
         .map(|(i, _)| i)
         .unwrap_or(def)
+}
+
+#[cfg(test)]
+#[test]
+fn locations_are_kept_per_run() {
+    let at = |line| Loc { line, column: 1, len: 1 };
+    let locs = |lines: &[u32]| {
+        let mut locs = Locs::default();
+        lines.iter().for_each(|&line| locs.push(at(line)));
+        locs
+    };
+    // A base whose own tables did not read, then code that did.
+    let mut all = Locs { len: 2, ..Locs::default() };
+    all.append(&locs(&[1, 1, 2]));
+    all.append(&locs(&[2, 2, 3]));
+    let lines: Vec<u32> = (0..9).map(|pc| all.get(pc).line).collect();
+    assert_eq!(lines, [0, 0, 1, 1, 2, 2, 2, 3, 0]);
+    assert_eq!(locs(&[1, 1, 2, 2]).since, 1);
+}
+
+#[cfg(test)]
+#[test]
+fn locations_read_back_as_they_were() {
+    // Short and long runs, moves either way, the widest numbers and unknown locations.
+    let mut seed = 7u32;
+    let mut random = move |below: u32| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 8) % below
+    };
+    let (mut all, mut expected) = (Locs::default(), Vec::new());
+    for _ in 0..40 {
+        let mut part = Locs::default();
+        for _ in 0..random(300) {
+            let loc = match random(12) {
+                0 => Loc::default(),
+                1 => Loc { line: u32::MAX, column: u32::MAX, len: u32::MAX },
+                _ => Loc { line: 1 + random(400), column: 1 + random(90_000), len: random(300) },
+            };
+            for _ in 0..=random(5) {
+                part.push(loc);
+                expected.push(loc);
+            }
+        }
+        all.append(&part);
+        let next = Loc { line: 3, column: 1, len: 1 };
+        all.push(next);
+        expected.push(next);
+    }
+    let mut out = Writer::default();
+    all.write(&mut out);
+    let read = Locs::read(&mut Reader { input: &out.out }).expect("what was written reads");
+    for locs in [&all, &read] {
+        assert!(expected.iter().enumerate().all(|(pc, &loc)| locs.get(pc) == loc));
+        assert_eq!(locs.get(expected.len()), Loc::default());
+    }
 }

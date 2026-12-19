@@ -485,8 +485,7 @@ pub unsafe extern "C" fn napi_create_bigint_words(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_create_string_latin1(env: napi_env, text: *const c_char, length: usize, result: *mut napi_value) -> napi_status {
     run(env, |_, cx| {
-        let units: Vec<u16> = c_bytes(text, length)?.iter().map(|&byte| u16::from(byte)).collect();
-        let string = cx.string_from_units(&units)?;
+        let string = cx.string_from_latin1(c_bytes(text, length)?)?;
         write(result, to_napi(cx, string)?)
     })
 }
@@ -891,24 +890,32 @@ pub unsafe extern "C" fn napi_get_value_string_utf8(
     result: *mut usize,
 ) -> napi_status {
     run(env, |_, cx| {
-        let text = String::from_utf16_lossy(&string_units(cx, value)?);
-        if buf.is_null() {
-            return write(result, text.len());
+        let value = from_napi(cx, value)?;
+        let string = cx.as_string(value)?.ok_or(status(NAPI_STRING_EXPECTED))?;
+        let copy = |text: &str| {
+            if buf.is_null() {
+                return write(result, text.len());
+            }
+            if bufsize == 0 {
+                return if result.is_null() { Ok(()) } else { write(result, 0) };
+            }
+            // Whole characters only, as many as fit before the NUL.
+            let mut count = text.len().min(bufsize - 1);
+            while !text.is_char_boundary(count) {
+                count -= 1;
+            }
+            // SAFETY: room for `bufsize` bytes; `count < bufsize`.
+            unsafe {
+                std::ptr::copy_nonoverlapping(text.as_ptr(), buf.cast::<u8>(), count);
+                *buf.add(count) = 0;
+            }
+            if result.is_null() { Ok(()) } else { write(result, count) }
+        };
+        // In place when it can be; a lone surrogate is written as U+FFFD.
+        match cx.with_str(string, &copy)? {
+            Some(copied) => copied,
+            None => copy(&cx.to_rust_string(string)?),
         }
-        if bufsize == 0 {
-            return if result.is_null() { Ok(()) } else { write(result, 0) };
-        }
-        // Whole characters only, as many as fit before the NUL.
-        let mut count = text.len().min(bufsize - 1);
-        while !text.is_char_boundary(count) {
-            count -= 1;
-        }
-        // SAFETY: room for `bufsize` bytes; `count < bufsize`.
-        unsafe {
-            std::ptr::copy_nonoverlapping(text.as_ptr(), buf.cast::<u8>(), count);
-            *buf.add(count) = 0;
-        }
-        if result.is_null() { Ok(()) } else { write(result, count) }
     })
 }
 
