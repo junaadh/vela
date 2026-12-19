@@ -269,7 +269,23 @@ Measured against the 16-byte enum, best of 3 alternating runs: untyped and wrong
    - Keep calls off the fast paths; faults, frame growth and the step limit go to cold handlers.
    - Keep bounds checks as compare-and-trap: they are well predicted and cheap, and they keep malformed IR from causing undefined behaviour.
 2. **Then 16 against 8 bytes, as its own measured step.** Getting to 8 bytes means `u16` slot numbers and a constant pool for `Num`'s `f64`.
-3. **Keep fusing common instruction pairs.**
+3. **Keep fusing common instruction pairs.** **Done for text and branches (2026-12-19):**
+   - A read of a local that is certainly initialized uses the local's slot; a result stored in one is written there directly. Only reads that can fail keep `get.local`.
+   - `&&`, `||` and `!` in conditions, and expressions whose value nothing reads, are jumps and make no booleans.
+   - `===`, comparisons with `undefined`, `null`, booleans and whole numbers, and `typeof x === "name"` are one compare-and-jump.
+   - A `switch` with four or more cases, all literal strings or numbers, is one table lookup (`switch.rs`).
+   - Equal literals of code loaded at runtime are one string; strings up to 5 bytes are in the instruction.
+
+   | | Before | After | Node 22, interpreter only | Node 22 |
+   |---|---|---|---|---|
+   | 20-case string `switch`, last case (ns) | 178–183 | 14 | 56 | 10 |
+   | 20-case number `switch`, last case (ns) | 64 | 6.0 | 15 | 1.1 |
+   | `===` of two equal literals (ns) | 13.2–13.5 | 6.3–6.6 | 8.0–8.3 | 0.7 |
+   | `===` of unequal strings in the entry file (ns) | 10.7–11.6 | 10.9–12.1 | 7.1–7.9 | 0.7–0.8 |
+   | React 18 `renderToString`, 150 rows (ms) | 4.00–4.02 | 2.79–2.82 | 1.25 | 0.16–0.17 |
+   | LOS login, CPU (ms, 3 runs of 240) | 30.7–30.9 | 29.3–29.4 | – | 24.0–24.5 |
+
+   The `switch` and `===` rows include the loop around them. What is left on top of the render is calls and property lookup.
 4. **Measure honestly:** the same pinned compiler for both interpreters, runs interleaved, and branch-miss counters where the platform exposes them.
 
 ---
