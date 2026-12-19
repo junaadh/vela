@@ -5,8 +5,9 @@
 
 use super::Heap;
 use super::direct::Direct;
+use super::sequence::{Ends, NO_ENDS, Sequence};
 use crate::{Fault, RunError};
-use crate::value::{Pool, S, V, Val, Units, run_while};
+use crate::value::{Pool, S, V, Val, Units, View, run_while};
 use crate::FastMap;
 use std::hash::BuildHasher;
 
@@ -41,6 +42,41 @@ struct Pattern {
     regex: regress::Regex,
     unicode: bool,
     starts: Option<Starts>,
+    /// What matches it instead of `regex`, if it is simple enough.
+    sequence: Option<Sequence>,
+}
+
+/// From this many units on, looking for how a match starts first pays off.
+const LONG: usize = 64;
+
+impl Pattern {
+    /// The match of `sequence`, this pattern's, at or after `from`.
+    fn next<T: Copy + Into<u16>>(&self, sequence: &Sequence, text: &[T], mut from: usize, ends: &mut Ends) -> Option<std::ops::Range<usize>> {
+        let Some(starts) = self.starts.as_ref().filter(|starts| !starts.anchored && text.len() >= from + LONG) else {
+            return sequence.find(text, from, ends);
+        };
+        loop {
+            let at = starts.find(text, from)?;
+            if let Some(found) = sequence.match_at(text, at, ends) {
+                return Some(found);
+            }
+            from = at + 1;
+        }
+    }
+
+    /// Passes `each` the matches of `sequence`, this pattern's, at or after `from`, until it
+    /// returns false.
+    fn each<T: Copy + Into<u16>>(&self, sequence: &Sequence, text: &[T], mut from: usize, mut each: impl FnMut(Found) -> bool) {
+        let mut ends = NO_ENDS;
+        while from <= text.len()
+            && let Some(range) = self.next(sequence, text, from, &mut ends)
+        {
+            from = range.end + usize::from(range.is_empty());
+            if !each(Found { range, groups: None, own: sequence.captures(&ends) }) {
+                break;
+            }
+        }
+    }
 }
 
 /// The code units a match must start with, when they are few and the pattern is simple
@@ -53,6 +89,9 @@ struct Starts {
     whole: bool,
     /// A match starts where the text does (`^`).
     anchored: bool,
+    /// When every match starts with the same text of two or more characters: its first and
+    /// last, and how far apart they are.
+    pair: Option<(u16, u16, usize)>,
 }
 
 /// What one alternative of a pattern starts with: one of `first`, and the text `then`.
@@ -93,20 +132,39 @@ impl Starts {
         }
         let mut all = [*units.first()?; 8];
         all[..units.len()].copy_from_slice(&units);
-        Some(Starts { units: all, alternatives, whole, anchored })
+        let pair = match &alternatives[..] {
+            [Alternative { first, then }] if first.len() == 1 => then.last().map(|&last| (first[0], last, then.len())),
+            _ => None,
+        };
+        Some(Starts { units: all, alternatives, whole, anchored, pair })
     }
 
     /// The first place in `text`, at or after `from`, where a match may start.
-    fn find(&self, text: &[u16], mut from: usize) -> Option<usize> {
-        let other = |unit| self.units.iter().fold(true, |all, &start| all & (unit != start));
+    fn find<T: Copy + Into<u16>>(&self, text: &[T], mut from: usize) -> Option<usize> {
+        let other = |unit: T| self.units.iter().fold(true, |all, &start| all & (unit.into() != start));
         loop {
-            let at = if self.anchored { from } else { from + run_while(&text[from..], other) };
+            let at = match self.pair {
+                _ if self.anchored => from,
+                // Two characters at once: one alone stops at every `c` before the next `css-`.
+                Some((first, last, apart)) => {
+                    let far = text.get(from + apart..)?;
+                    let near = &text[from..from + far.len()];
+                    from + near
+                        .chunks(32)
+                        .zip(far.chunks(32))
+                        .position(|(near, far)| near.iter().zip(far).fold(false, |any, (&a, &b)| any | ((a.into() == first) & (b.into() == last))))
+                        .map(|chunk| chunk * 32)
+                        .and_then(|at| Some(at + near[at..].iter().zip(&far[at..]).position(|(&a, &b)| a.into() == first && b.into() == last)?))?
+                }
+                None => from + run_while(&text[from..], other),
+            };
             if self.anchored && at > 0 {
                 return None;
             }
-            let unit = text.get(at)?;
+            let unit = (*text.get(at)?).into();
             let rest = &text[at + 1..];
-            if self.alternatives.iter().any(|one| one.first.contains(unit) && rest.starts_with(&one.then)) {
+            let follows = |then: &[u16]| rest.len() >= then.len() && rest.iter().zip(then).all(|(&a, &b)| a.into() == b);
+            if self.alternatives.iter().any(|one| one.first.contains(&unit) && follows(&one.then)) {
                 return Some(at);
             }
             from = at + 1;
@@ -255,11 +313,13 @@ fn substitute(with: &[u16], text: Units<'_>, found: &Found, out: &mut Vec<u16>) 
 pub(crate) struct Found {
     pub(crate) range: std::ops::Range<usize>,
     groups: Option<regress::Match>,
+    /// Its groups when the engine had no part in it.
+    own: Box<[Option<std::ops::Range<usize>>]>,
 }
 
 impl Found {
     pub(crate) fn captures(&self) -> &[Option<std::ops::Range<usize>>] {
-        self.groups.as_ref().map_or(&[], |found| &found.captures)
+        self.groups.as_ref().map_or(&self.own, |found| &found.captures)
     }
 
     fn named_groups(&self) -> impl Iterator<Item = (&str, Option<std::ops::Range<usize>>)> {
@@ -269,7 +329,7 @@ impl Found {
 
 impl From<regress::Match> for Found {
     fn from(found: regress::Match) -> Found {
-        Found { range: found.range.clone(), groups: Some(found) }
+        Found { range: found.range.clone(), groups: Some(found), own: Box::default() }
     }
 }
 
@@ -476,6 +536,7 @@ impl Heap {
             regex,
             unicode: text.contains(['u', 'v']),
             starts: Starts::of(&source, &text),
+            sequence: Sequence::of(&source, &text),
             source: (*source).into(),
             flags: (*flags).into(),
         };
@@ -589,7 +650,7 @@ impl Heap {
             let mut from = from;
             while let Some(at) = starts.find(text, from) {
                 let found = match starts.whole {
-                    true => Found { range: at..at + 1, groups: None },
+                    true => Found { range: at..at + 1, groups: None, own: Box::default() },
                     false => match pattern.regex.find_from_ucs2(text, at).next() {
                         Some(found) => found.into(),
                         None => break,
@@ -626,7 +687,7 @@ impl Heap {
             while from + part.len() <= text.len()
                 && let Some(at) = text.find(part, from)
             {
-                all.push(Found { range: at..at + part.len(), groups: None });
+                all.push(Found { range: at..at + part.len(), groups: None, own: Box::default() });
                 from = at + part.len().max(1);
                 if !every {
                     break;
@@ -652,6 +713,16 @@ impl Heap {
 
     /// Passes `each` the matches in string `subject` at or after `from` until it returns false.
     fn regexp_search(&mut self, pool: Pool<'_>, pattern: Val, subject: Val, from: usize, mut each: impl FnMut(Found) -> bool) -> Result<(), RunError> {
+        if let (V::Str(s), Some(index)) = (subject.unpack(), pattern.as_num().filter(|&index| index >= 0.0))
+            && let Some(pattern) = self.regexps.items.get(index as usize)
+            && let Some(sequence) = &pattern.sequence
+        {
+            match super::units(pool, self, s).view() {
+                View::One(text) => pattern.each(sequence, text, from, each),
+                View::Two(text) => pattern.each(sequence, text, from, each),
+            }
+            return Ok(());
+        }
         let cache = self.widened(pool, subject);
         let searched = self.regexp_each(pool, pattern, subject, from, &cache.1, |_, found| each(found)).map(|_| ());
         self.regexp_text = cache;
@@ -704,7 +775,22 @@ impl Heap {
         if all.is_empty() {
             return Ok(Some(subject));
         }
-        let (text, with) = (super::units(pool, self, text), super::units(pool, self, with).wide());
+        let (text, with) = (super::units(pool, self, text), super::units(pool, self, with));
+        // Characters as they are, between one-byte ones: no need to widen any.
+        if let (View::One(text), View::One(with)) = (text.view(), with.view())
+            && !with.contains(&b'$')
+        {
+            let mut out = Vec::with_capacity(text.len() + all.len() * with.len());
+            let mut next = 0;
+            for found in &all {
+                out.extend_from_slice(&text[next..found.range.start]);
+                out.extend_from_slice(with);
+                next = found.range.end;
+            }
+            out.extend_from_slice(&text[next..]);
+            return self.alloc_bytes(&out).map(Some);
+        }
+        let with = with.wide();
         let mut out = Vec::with_capacity(text.len() + with.len());
         let mut next = 0;
         for found in &all {
@@ -868,5 +954,14 @@ mod tests {
         assert_eq!((anchored.find(&text, 0), anchored.find(&text, 1), anchored.find(&text[1..], 0)), (None, None, Some(0)));
         assert_eq!(starts("a", "i"), None);
         assert_eq!(starts("a", "u"), None);
+        // A pair is found wherever it is, among many of each of its characters.
+        let css: Vec<u16> = "css-([a-z]+)".encode_utf16().collect();
+        let css = Starts::of(&css, "g").expect("starts are known");
+        assert_eq!(css.pair, Some((u16::from(b'c'), u16::from(b'-'), 3)));
+        for before in 0..100 {
+            let text: Vec<u16> = "c--s".chars().cycle().take(before).chain("css-a css-".chars()).map(|c| c as u16).collect();
+            assert_eq!((css.find(&text, 0), css.find(&text, before + 1)), (Some(before), Some(before + 6)));
+            assert_eq!((css.find(&text, before + 7), css.find(&text[..before + 3], 0), css.find(&text, text.len())), (None, None, None));
+        }
     }
 }

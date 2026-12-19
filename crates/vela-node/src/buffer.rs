@@ -71,11 +71,13 @@ fn utf8_encode(units: &[u16], max: usize) -> Vec<u8> {
         rest = &rest[run..];
         let other = rest.iter().position(|&unit| unit < 0x80).unwrap_or(rest.len());
         for c in chars(&rest[..other]) {
-            let encoded = c.encode_utf8(&mut scratch);
-            if out.len() + encoded.len() > max {
+            let end = out.len() + c.encode_utf8(&mut scratch).len();
+            if end > max {
                 return out;
             }
-            out.extend_from_slice(encoded.as_bytes());
+            // Four bytes, cut to length: no call to copy one to three.
+            out.extend_from_slice(&scratch);
+            out.truncate(end);
         }
         rest = &rest[other..];
     }

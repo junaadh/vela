@@ -21,17 +21,65 @@ enum Problem {
 /// A code unit of JSON text as the text's string stores it.
 trait Unit: Copy + Into<u16> {
     fn units(text: &[Self]) -> Units<'_>;
+
+    /// How many of `text`, from the first on, are written as they are: no control character,
+    /// `"` or `\`, nor with `SURROGATES` half of a pair.
+    fn plain<const SURROGATES: bool>(text: &[Self]) -> usize;
+}
+
+/// Every lane of `word` that is zero, as its highest bit. Exact up to the first one.
+/// `ONES` is 1 in every lane.
+const fn zeros<const ONES: u64>(word: u64) -> u64 {
+    word.wrapping_sub(ONES) & !word & (ONES << (u64::BITS / ONES.count_ones() - 1))
+}
+
+/// Every lane of `word` that JSON text escapes, as `zeros` gives them.
+const fn special<const ONES: u64>(word: u64) -> u64 {
+    let control = word.wrapping_sub(ONES * 0x20) & !word & (ONES << (u64::BITS / ONES.count_ones() - 1));
+    control | zeros::<ONES>(word ^ (ONES * 0x22)) | zeros::<ONES>(word ^ (ONES * 0x5C))
 }
 
 impl Unit for u8 {
     fn units(text: &[u8]) -> Units<'_> {
         Units::One(text)
     }
+
+    #[inline]
+    fn plain<const SURROGATES: bool>(text: &[u8]) -> usize {
+        let holds = |unit: u8| unit >= 0x20 && unit != b'"' && unit != b'\\';
+        let Some(first) = text.first_chunk() else {
+            return text.iter().take_while(|&&unit| holds(unit)).count();
+        };
+        // Most runs are short.
+        match special::<0x0101_0101_0101_0101>(u64::from_le_bytes(*first)) {
+            0 => 8 + run_while(&text[8..], holds),
+            found => found.trailing_zeros() as usize / 8,
+        }
+    }
 }
 
 impl Unit for u16 {
     fn units(text: &[u16]) -> Units<'_> {
         Units::Two(text)
+    }
+
+    #[inline]
+    fn plain<const SURROGATES: bool>(text: &[u16]) -> usize {
+        const ONES: u64 = 0x0001_0001_0001_0001;
+        let holds = |unit: u16| unit >= 0x20 && unit != 0x22 && unit != 0x5C && !(SURROGATES && unit & 0xF800 == 0xD800);
+        let mut at = 0;
+        // Most runs are short.
+        while at < 8
+            && let Some(&[a, b, c, d]) = text[at..].first_chunk()
+        {
+            let word = u64::from(a) | u64::from(b) << 16 | u64::from(c) << 32 | u64::from(d) << 48;
+            let half = if SURROGATES { zeros::<ONES>(word & (ONES * 0xF800) ^ (ONES * 0xD800)) } else { 0 };
+            match special::<ONES>(word) | half {
+                0 => at += 4,
+                found => return at + found.trailing_zeros() as usize / 16,
+            }
+        }
+        at + run_while(&text[at..], holds)
     }
 }
 
@@ -55,6 +103,10 @@ struct Reader<'a, T> {
     at: usize,
     /// Whether to record each value's source text for a reviver's `context`.
     sources: bool,
+    /// The items and property values so far of the arrays and objects it is inside.
+    values: Vec<Val>,
+    /// For the next string with escapes.
+    unescaped: Vec<u16>,
 }
 
 impl<'a, T: Unit> Reader<'a, T> {
@@ -88,24 +140,33 @@ impl<'a, T: Unit> Reader<'a, T> {
         self.expect(b'"')?;
         let start = self.at;
         let mut run = start;
-        let mut out = Vec::new();
-        let add = |out: &mut Vec<u16>, text: &[T]| out.extend(text.iter().map(|&unit| -> u16 { unit.into() }));
+        let mut out = std::mem::take(&mut self.unescaped);
+        out.clear();
+        // Text with escapes has one every few units: a short piece is eight, cut to length.
+        let add = |out: &mut Vec<u16>, from: usize, to: usize| match self.units[from..].first_chunk::<8>() {
+            Some(piece) if to - from <= 8 => {
+                let len = out.len() + to - from;
+                out.extend_from_slice(&piece.map(T::into));
+                out.truncate(len);
+            }
+            _ => out.extend(self.units[from..to].iter().map(|&unit| -> u16 { unit.into() })),
+        };
         loop {
             let Some(unit) = self.peek() else {
                 return Err(Problem::Syntax);
             };
             match unit {
                 0x22 => {
-                    let tail = &self.units[run..self.at];
+                    let end = self.at;
                     self.at += 1;
                     if run == start {
-                        return Ok(Text::Plain(tail));
+                        return Ok(Text::Plain(&self.units[run..end]));
                     }
-                    add(&mut out, tail);
+                    add(&mut out, run, end);
                     return Ok(Text::Escaped(out));
                 }
                 0x5C => {
-                    add(&mut out, &self.units[run..self.at]);
+                    add(&mut out, run, self.at);
                     self.at += 1;
                     let Some(escape) = self.peek() else {
                         return Err(Problem::Syntax);
@@ -138,10 +199,7 @@ impl<'a, T: Unit> Reader<'a, T> {
                 }
                 // Control characters must be escaped.
                 0x00..=0x1F => return Err(Problem::Syntax),
-                _ => self.at += run_while(&self.units[self.at..], |unit| {
-                    let unit: u16 = unit.into();
-                    unit >= 0x20 && unit != 0x22 && unit != 0x5C
-                }),
+                _ => self.at += T::plain::<false>(&self.units[self.at..]),
             }
         }
     }
@@ -212,7 +270,10 @@ impl Heap {
         let value = match reader.peek() {
             Some(0x7B) => {
                 reader.at += 1;
-                let object = self.new_object(4)?;
+                // Its structure grows by one property after another; the object itself is
+                // made when all are there.
+                let mut shape = self.object_root;
+                let first = reader.values.len();
                 let record = if reader.sources {
                     self.new_object_proto(Val::NULL)?
                 } else {
@@ -221,7 +282,7 @@ impl Heap {
                 reader.white();
                 if reader.peek() == Some(u16::from(b'}')) {
                     reader.at += 1;
-                    return Ok(Ok((object, record)));
+                    return Ok(Ok((self.new_object(4)?, record)));
                 }
                 loop {
                     reader.white();
@@ -239,13 +300,17 @@ impl Heap {
                     };
                     // CreateDataProperty: `__proto__` is an own property like any other,
                     // and a repeated key keeps its first place with the last value.
-                    let expected = self.expected_key(pool, object, key.units())?;
+                    let expected = self.expected_key(pool, shape, key.units());
                     let atom = expected.unwrap_or_else(|| self.atom(pool, &key.units().wide()));
-                    match object.unpack() {
-                        V::Object(index) if expected.is_some() => {
-                            self.add_property(index, atom, item, shape::DATA)?;
+                    if let Text::Escaped(text) = key {
+                        reader.unescaped = text;
+                    }
+                    match expected.map_or_else(|| self.shapes.property(shape, atom), |_| None) {
+                        Some((slot, _)) => reader.values[first + slot as usize] = item,
+                        None => {
+                            shape = self.shapes.add_with(shape, atom, shape::DATA);
+                            reader.values.push(item);
                         }
-                        _ => self.define(pool, object, atom, item, shape::DATA)?,
                     }
                     if reader.sources {
                         self.define(pool, record, atom, item_record, shape::DATA)?;
@@ -260,11 +325,13 @@ impl Heap {
                         _ => return Ok(Err(Problem::Syntax)),
                     }
                 }
+                let object = self.object_of(shape, &reader.values[first..])?;
+                reader.values.truncate(first);
                 return Ok(Ok((object, record)));
             }
             Some(0x5B) => {
                 reader.at += 1;
-                let mut items = Vec::new();
+                let first = reader.values.len();
                 let mut records = Vec::new();
                 reader.white();
                 if reader.peek() == Some(u16::from(b']')) {
@@ -273,7 +340,7 @@ impl Heap {
                     loop {
                         match self.json_value(pool, reader, depth + 1)? {
                             Ok((item, record)) => {
-                                items.push(item);
+                                reader.values.push(item);
                                 if reader.sources {
                                     records.push(record);
                                 }
@@ -291,7 +358,7 @@ impl Heap {
                         }
                     }
                 }
-                let array = self.new_array(items.into_iter())?;
+                let array = self.new_array(reader.values.drain(first..))?;
                 let record = if reader.sources {
                     self.new_array(records.into_iter())?
                 } else {
@@ -300,7 +367,13 @@ impl Heap {
                 return Ok(Ok((array, record)));
             }
             Some(0x22) => match reader.string() {
-                Ok(text) => self.alloc_units(text.units())?,
+                Ok(text) => {
+                    let value = self.alloc_units(text.units())?;
+                    if let Text::Escaped(text) = text {
+                        reader.unescaped = text;
+                    }
+                    value
+                }
                 Err(problem) => return Ok(Err(problem)),
             },
             Some(0x74) => match reader.literal("true") {
@@ -332,13 +405,20 @@ impl Heap {
     /// The atom of `key`, if it is what every earlier object with `object`'s structure
     /// gained next, as in a list of records alike: `object` lacks it, and neither its name
     /// nor its place has to be looked up.
-    fn expected_key(&self, pool: Pool<'_>, object: Val, key: Units<'_>) -> Result<Option<u32>, RunError> {
-        let V::Object(index) = object.unpack() else {
-            return Ok(None);
-        };
-        let next = self.shapes.only_next(self.object(index)?.shape);
+    fn expected_key(&self, pool: Pool<'_>, shape: u32, key: Units<'_>) -> Option<u32> {
         // A symbol's atom is named by its description.
-        Ok(next.filter(|&atom| Units::Two(self.atoms.name(pool, atom)) == key && !self.is_symbol_atom(atom)))
+        self.shapes.only_next(shape).filter(|&atom| Units::Two(self.atoms.name(pool, atom)) == key && !self.is_symbol_atom(atom))
+    }
+
+    /// A new object with structure `shape`, whose properties have `values`.
+    fn object_of(&mut self, shape: u32, values: &[Val]) -> Result<Val, RunError> {
+        let object = self.new_object(values.len())?;
+        if let V::Object(index) = object.unpack() {
+            let start = self.object(index)?.start as usize;
+            self.slots.data[start..start + values.len()].copy_from_slice(values);
+            self.restructure(index, shape);
+        }
+        Ok(object)
     }
 
     /// `jsonParse(text, sources)`: `[value]`, with `sources` `[value, record]` (see
@@ -364,7 +444,7 @@ impl Heap {
 
     /// `json_parse` of `text`.
     fn json_read<T: Unit>(&mut self, pool: Pool<'_>, text: &[T], sources: bool) -> Result<Val, RunError> {
-        let mut reader = Reader { units: text, at: 0, sources };
+        let mut reader = Reader { units: text, at: 0, sources, values: Vec::new(), unescaped: Vec::new() };
         let mut outcome = self.json_value(pool, &mut reader, 0)?;
         if outcome.is_ok() {
             reader.white();
@@ -504,6 +584,26 @@ impl Out {
         }
     }
 
+    /// The first `len` units of `piece`, without a call, if they need not be copied one by one.
+    #[inline]
+    fn short<T: Unit>(&mut self, piece: &[T; 8], len: usize) -> bool {
+        let piece = piece.map(T::into);
+        match self {
+            Out::Wide(text) => {
+                let end = text.len() + len;
+                text.extend_from_slice(&piece);
+                text.truncate(end);
+            }
+            Out::Narrow(text) if is_narrow(&piece) => {
+                let end = text.len() + len;
+                text.extend_from_slice(&piece.map(|unit| unit as u8));
+                text.truncate(end);
+            }
+            Out::Narrow(_) => return false,
+        }
+        true
+    }
+
     /// QuoteJSONString.
     fn quote(&mut self, text: Units<'_>) {
         self.byte(b'"');
@@ -517,11 +617,11 @@ impl Out {
     fn escaped<T: Unit>(&mut self, text: &[T]) {
         let mut i = 0;
         loop {
-            let run = run_while(&text[i..], |unit| {
-                let unit: u16 = unit.into();
-                unit >= 0x20 && unit != 0x22 && unit != 0x5C && !(0xD800..0xE000).contains(&unit)
-            });
-            self.add(T::units(&text[i..i + run]));
+            let run = T::plain::<true>(&text[i..]);
+            match text[i..].first_chunk() {
+                Some(piece) if run <= 8 && self.short(piece, run) => {}
+                _ => self.add(T::units(&text[i..i + run])),
+            }
             i += run;
             let Some(&unit) = text.get(i) else {
                 break;
@@ -703,5 +803,31 @@ impl Writer<'_> {
         let layout = first..self.keys.len();
         self.layouts.insert(shape, layout.clone());
         Some(layout)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_runs_end_where_an_escape_is() {
+        let units: Vec<u16> = (0..0x100).chain([0x2220, 0x5C5C, 0x7FFF, 0x8000, 0x8022, 0xD7FF, 0xD800, 0xDBFF, 0xDC00, 0xDFFF, 0xE000, 0xFFFF]).collect();
+        for len in 0..40 {
+            for at in 0..=len {
+                for &unit in &units {
+                    let mut text = vec![0x61; len];
+                    text.extend([0x22; 3]);
+                    text[at] = unit;
+                    let special = unit < 0x20 || unit == 0x22 || unit == 0x5C;
+                    let half = (0xD800..0xE000).contains(&unit);
+                    assert_eq!(u16::plain::<false>(&text), if special { at } else { len.max(at + usize::from(at == len)) }, "{unit:x} at {at} of {len}");
+                    assert_eq!(u16::plain::<true>(&text), if special || half { at } else { len.max(at + usize::from(at == len)) }, "{unit:x} at {at} of {len}");
+                    if let Some(bytes) = text.iter().map(|&unit| u8::try_from(unit).ok()).collect::<Option<Vec<u8>>>() {
+                        assert_eq!(u8::plain::<true>(&bytes), u16::plain::<true>(&text), "{unit:x} at {at} of {len}");
+                    }
+                }
+            }
+        }
     }
 }

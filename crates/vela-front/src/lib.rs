@@ -6882,6 +6882,7 @@ impl<'a> Builder<'a> {
         let (a, b) = (left.reg, right.reg);
         let both = |ty| left.ty == ty && right.ty == ty;
         let numeric = both(Type::Number);
+        let same = numeric || both(Type::String) || both(Type::Boolean);
         // A number unless both could be BigInts (see `vela_ir::arithmetic`).
         let arithmetic = vela_ir::arithmetic(left.ty, right.ty);
         Ok(match op {
@@ -6908,6 +6909,9 @@ impl<'a> Builder<'a> {
             GtEq if numeric => (Op::NumberLessEq(b, a), Type::Boolean),
             GtEq => (Op::JsGreaterEq(a, b), Type::Boolean),
             EqEqEq => (Op::StrictEq(a, b), Type::Boolean),
+            // Of one type, such as `typeof x == "object"`: nothing converts.
+            EqEq if same => (Op::StrictEq(a, b), Type::Boolean),
+            NotEq if same => (Op::Not(self.emit(Op::StrictEq(a, b))), Type::Boolean),
             EqEq => (Op::LooseEq(a, b), Type::Boolean),
             NotEqEq => (Op::Not(self.emit(Op::StrictEq(a, b))), Type::Boolean),
             NotEq => (Op::Not(self.emit(Op::LooseEq(a, b))), Type::Boolean),

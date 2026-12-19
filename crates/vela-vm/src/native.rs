@@ -470,8 +470,7 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
 
         id::IS_ARRAY => Ok(Val::bool(heap.is_array(arg(0))?)),
         id::KEYS => {
-            let keys = heap.own_keys(pool, arg(0))?;
-            heap.new_array(keys.into_iter())
+            heap.keys_array(pool, arg(0))
         }
         // Reading or assigning a name nothing declares: a `ReferenceError` when it runs.
         id::NOT_DEFINED => {

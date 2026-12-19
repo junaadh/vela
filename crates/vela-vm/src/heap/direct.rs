@@ -277,8 +277,7 @@ impl Heap {
             Direct::ObjectHasOwn => self.has_own(pool, arg(0), arg(1))?,
             Direct::ObjectKeys => match arg(0).unpack() {
                 V::Object(_) | V::Array(_) if self.proxy_id(arg(0)).is_none() => {
-                    let keys = self.own_keys(pool, arg(0))?;
-                    Some(self.new_array(keys.into_iter())?)
+                    Some(self.keys_array(pool, arg(0))?)
                 }
                 _ => None,
             },
@@ -659,6 +658,31 @@ impl Heap {
         Ok(object)
     }
 
+    /// Whether all of the plain object `source` is ordinary properties that assigning to
+    /// another, `target`, sets: none is in `inherited`, the structure of `Object.prototype`.
+    fn assignable(&mut self, pool: Pool<'_>, target: Val, source: Val, inherited: u32) -> Result<bool, RunError> {
+        if source == target || self.plain_object(source).is_none() {
+            return Ok(false);
+        }
+        let Some((rec, listing)) = self.listed(pool, source)? else {
+            return Ok(false);
+        };
+        if !listing.plain {
+            return Ok(false);
+        }
+        if listing.clear_of != inherited {
+            let properties = self.shapes.properties(rec.shape);
+            if properties.iter().any(|&(atom, _)| self.shapes.property(inherited, atom).is_some()) {
+                return Ok(false);
+            }
+            if let Some(listing) = self.shapes.listing(rec.shape) {
+                listing.clear_of = inherited;
+            }
+        }
+        let start = rec.start as usize;
+        Ok(!self.slots.data[start..start + self.shapes.len(rec.shape) as usize].contains(&Val::UNINIT))
+    }
+
     /// `Object.assign` among plain objects where no getter or setter would run.
     fn assign(&mut self, pool: Pool<'_>, args: &[Val]) -> Result<Option<Val>, RunError> {
         let Some((&target, sources)) = args.split_first() else {
@@ -671,6 +695,28 @@ impl Heap {
             return Ok(None);
         };
         let inherited = self.object(proto)?.shape;
+        // Most are all ordinary properties, which are copied as they lie.
+        let mut plain = self.shapes.all_data(shape) && self.shapes.extensible(shape);
+        for &source in sources {
+            plain = plain && (source == Val::UNDEFINED || source == Val::NULL || self.assignable(pool, target, source, inherited)?);
+        }
+        if plain {
+            let V::Object(index) = target.unpack() else {
+                unreachable!("plain_object is an object")
+            };
+            for &source in sources {
+                let V::Object(from) = source.unpack() else { continue };
+                let from = self.object(from)?;
+                if self.fillable(index)? {
+                    self.copy_whole(index, from, &[])?;
+                    continue;
+                }
+                for (slot, (atom, _)) in self.shapes.properties(from.shape).into_iter().enumerate() {
+                    self.set(pool, target, atom, self.slots.data[from.start as usize + slot])?;
+                }
+            }
+            return Ok(Some(target));
+        }
         let mut props = Vec::new();
         for &source in sources {
             if source == Val::UNDEFINED || source == Val::NULL {

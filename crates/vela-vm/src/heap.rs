@@ -14,7 +14,7 @@
 use crate::{Fault, RunError};
 use bytemuck::AnyBitPattern;
 use vela_sys::pages::Pages;
-use crate::shape::{self, NO_PROTO, ROOT, Shapes};
+use crate::shape::{self, Listing, NO_PROTO, ROOT, Shapes};
 use crate::value::{
     INCLUDES, INDEX_OF, JOIN, LENGTH, OBJECT_STRING, POP, PROTOTYPE, PUSH, Pool, S, SLICE, V, Val,
     MAX_SHORT, Short, Units, is_narrow, narrow, strict_eq, to_number, units, widen,
@@ -25,6 +25,7 @@ mod arena;
 pub(crate) mod bigint;
 pub(crate) mod buffers;
 mod collections;
+mod sequence;
 pub(crate) mod direct;
 pub(crate) mod hosted;
 mod mark;
@@ -280,6 +281,9 @@ pub(crate) const NO_TASK: u32 = u32::MAX;
 
 /// No structure.
 const NO_SHAPE: u32 = u32::MAX;
+/// The most properties a structure's keys are kept for: one with more is likely a table
+/// of its own, listed once.
+const MAX_LISTED: u32 = 128;
 
 /// What the prelude registers, by position in `Heap::intrinsics`: the error classes
 /// (by [`ErrorKind`]), then the prototypes of arrays, strings and numbers, then the
@@ -545,6 +549,15 @@ pub(crate) fn array_index(key: Val) -> Option<u32> {
     (f64::from(i) == n && i != u32::MAX).then_some(i)
 }
 
+/// How many places `Heap::key_atoms` has, as a power of two.
+const KEY_BITS: u32 = 10;
+
+/// The place of `key` in `Heap::key_atoms`.
+#[inline(always)]
+fn key_place(key: Val) -> usize {
+    (key.raw_bits().wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - KEY_BITS)) as usize
+}
+
 /// A property name that is an array index: canonical digits, below 2^32 - 1.
 fn index_name(name: &[u16]) -> Option<u32> {
     if name.is_empty() || name.len() > 10 || (name.len() > 1 && name[0] == u16::from(b'0')) {
@@ -663,6 +676,8 @@ pub(crate) struct Heap {
     chains: Chains,
     /// The lookups all sites share.
     shared: Shared,
+    /// The writes through computed keys found last.
+    written: Shared,
     /// Symbols: each one's description (a string or `undefined`) and the atom it is as a
     /// property key. Never collected.
     symbols: Vec<(Val, u32)>,
@@ -777,6 +792,7 @@ impl Heap {
         self.shapes.reset();
         self.chains.clear();
         self.shared.clear();
+        self.written.clear();
         self.atoms.clear();
         for _ in 0..globals {
             self.cells.alloc(Val::UNINIT);
@@ -1756,24 +1772,34 @@ impl Heap {
                 Ok(symbol.1)
             }
             V::Str(_) => {
-                // Equal values are the same text, until a collection frees one.
-                let bits = key.raw_bits();
-                let at = (bits.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 56) as usize;
-                if let Some(&(seen, atom)) = self.key_atoms.get(at)
-                    && seen == bits
-                {
+                if let Some(atom) = self.known_key(key) {
                     return Ok(atom);
                 }
                 let atom = self.name_key(pool, key)?;
                 if self.key_atoms.is_empty() {
-                    // No string is the number 0.
-                    self.key_atoms.resize(1 << 8, (0, 0));
+                    // No key is `UNINIT`.
+                    self.key_atoms.resize(1 << KEY_BITS, (Val::UNINIT.raw_bits(), 0));
                 }
-                self.key_atoms[at] = (bits, atom);
+                self.key_atoms[key_place(key)] = (key.raw_bits(), atom);
                 Ok(atom)
             }
             _ => self.name_key(pool, key),
         }
+    }
+
+    /// The atom of `key`, if it is a string `key` met lately. Equal values are the same text,
+    /// until a collection frees one.
+    #[inline(always)]
+    fn known_key(&self, key: Val) -> Option<u32> {
+        let &(seen, atom) = self.key_atoms.get(key_place(key))?;
+        (seen == key.raw_bits()).then_some(atom)
+    }
+
+    /// Whether `target` is an object with nothing of the host's: a typed array answers for
+    /// names that are numbers itself.
+    #[inline(always)]
+    fn hostless(&self, target: Val) -> bool {
+        matches!(target.unpack(), V::Object(index) if self.objects.get(index).is_some_and(|rec| rec.host == NO_HOST))
     }
 
     fn name_key(&mut self, pool: Pool<'_>, key: Val) -> Result<u32, RunError> {
@@ -2916,6 +2942,12 @@ impl Heap {
     /// through the key's name.
     #[inline(never)]
     pub(crate) fn get_index(&mut self, pool: Pool<'_>, target: Val, key: Val) -> Result<Val, RunError> {
+        if let Some(atom) = self.known_key(key)
+            && let Some((value, _)) = self.get_shared(target, atom)
+            && self.hostless(target)
+        {
+            return Ok(value);
+        }
         if let Some(i) = array_index(key) {
             match target.unpack() {
                 V::Array(index) => {
@@ -2952,6 +2984,14 @@ impl Heap {
         key: Val,
         value: Val,
     ) -> Result<(), RunError> {
+        let known = self.known_key(key);
+        if let (Some(atom), V::Object(index)) = (known, target.unpack())
+            && let Some(ic) = self.objects.get(index).and_then(|rec| self.written.get(rec.shape, atom))
+            && self.hostless(target)
+            && self.set_cached(target, ic, value).is_some()
+        {
+            return Ok(());
+        }
         match (target.unpack(), array_index(key)) {
             (V::Array(index), Some(i)) => {
                 if self.array(index)?.flags & INDEX_ACCESSOR != 0 {
@@ -2968,7 +3008,11 @@ impl Heap {
             _ => {}
         }
         let atom = self.key(pool, key)?;
-        self.set(pool, target, atom, value).map(drop)
+        let ic = self.set(pool, target, atom, value)?;
+        if ic.shape != Ic::EMPTY.shape {
+            self.written.put(ic.shape, atom, ic);
+        }
+        Ok(())
     }
 
     /// `delete target[key]`. An object moves to the structure it would have had without
@@ -3386,12 +3430,83 @@ impl Heap {
         Ok(())
     }
 
-    /// Copies `src`'s own properties onto `target`, in order, except the atoms in
-    /// `excluded`. Arrays and strings have index properties; other primitives none.
+    /// The listing of the structure of object `value`, made the first time. `None` when its
+    /// keys are not the structure's alone (a proxy, a typed array), or too many to keep.
+    fn listed(&mut self, pool: Pool<'_>, value: Val) -> Result<Option<(ObjectRec, &mut Listing)>, RunError> {
+        let V::Object(index) = value.unpack() else {
+            return Ok(None);
+        };
+        let rec = self.object(index)?;
+        if rec.proxy != NO_PROXY || self.typed_array(value).is_some() || self.shapes.len(rec.shape) > MAX_LISTED {
+            return Ok(None);
+        }
+        if self.shapes.listing(rec.shape).is_none() {
+            let properties = self.shapes.properties(rec.shape);
+            let order = self.key_order(pool, properties.iter().map(|&(atom, _)| atom));
+            let mut plain = self.shapes.all_data(rec.shape);
+            let mut keys = Vec::with_capacity(order.len());
+            for (place, (atom, slot)) in order.into_iter().enumerate() {
+                let symbol = self.is_symbol_atom(atom);
+                plain &= place == slot && !symbol;
+                if !symbol && properties[slot].1 & shape::ENUMERABLE != 0 {
+                    let name = self.atoms.name(pool, atom).to_vec();
+                    keys.push(self.literal(&name)?);
+                }
+            }
+            let listing = Listing { keys: keys.into(), plain, clear_of: NO_SHAPE };
+            *self.shapes.listing(rec.shape) = Some(listing);
+        }
+        Ok(self.shapes.listing(rec.shape).as_mut().map(|listing| (rec, listing)))
+    }
+
+    /// Whether object `index` is empty and may gain any property.
+    fn fillable(&self, index: u32) -> Result<bool, RunError> {
+        let rec = self.object(index)?;
+        Ok(self.shapes.len(rec.shape) == 0 && self.shapes.extensible(rec.shape) && rec.proxy == NO_PROXY)
+    }
+
+    /// Gives the empty object `index` the properties of `from`, whose listing is plain, but
+    /// for those in `excluded`.
+    fn copy_whole(&mut self, index: u32, from: ObjectRec, excluded: &[u32]) -> Result<(), RunError> {
+        let mut rec = self.object(index)?;
+        let len = self.shapes.len(from.shape);
+        if rec.capacity < len {
+            let (start, capacity) = self.slots.alloc(len as usize)?;
+            self.slots.release(rec.start, rec.capacity);
+            self.allocated += (capacity - rec.capacity) as usize * size_of::<Val>();
+            (rec.start, rec.capacity) = (start, capacity);
+            self.objects.items[index as usize] = rec;
+        }
+        let (source, start) = (from.start as usize, rec.start as usize);
+        if excluded.is_empty() && self.shapes.root_of(from.shape) == rec.shape {
+            self.slots.data.copy_within(source..source + len as usize, start);
+            self.restructure(index, from.shape);
+            return Ok(());
+        }
+        let (mut shape, mut filled) = (rec.shape, 0);
+        for (slot, (atom, flags)) in self.shapes.properties(from.shape).into_iter().enumerate() {
+            if !excluded.contains(&atom) {
+                shape = self.shapes.add_with(shape, atom, flags);
+                self.slots.data[start + filled] = self.slots.data[source + slot];
+                filled += 1;
+            }
+        }
+        self.restructure(index, shape);
+        Ok(())
+    }
+
     /// `Object.keys(value)`: own property names, in the order they were added; indexes
     /// for arrays and strings.
-    pub(crate) fn own_keys(&mut self, pool: Pool<'_>, value: Val) -> Result<Vec<Val>, RunError> {
-        self.own_names(pool, value, false)
+    pub(crate) fn keys_array(&mut self, pool: Pool<'_>, value: Val) -> Result<Val, RunError> {
+        let Some((rec, _)) = self.listed(pool, value)? else {
+            let keys = self.own_names(pool, value, false)?;
+            return self.new_array(keys.into_iter());
+        };
+        // Out of its place meanwhile, as the array is made in the same heap.
+        let listing = self.shapes.listing(rec.shape).take();
+        let array = self.new_array(listing.as_ref().map_or(&[][..], |listing| &listing.keys).iter().copied());
+        *self.shapes.listing(rec.shape) = listing;
+        array
     }
 
     /// `Object.getOwnPropertyNames(value)` (`all`), or its enumerable ones
@@ -3410,6 +3525,9 @@ impl Heap {
                         .map(|p| p.target)
                         .ok_or(Fault::ProxyRevokedKeys)?;
                     return self.own_names(pool, inner, all);
+                }
+                if !all && let Some((_, listing)) = self.listed(pool, value)? {
+                    return Ok(listing.keys.to_vec());
                 }
                 self.typed_names(value, &mut keys)?;
                 let properties: Vec<(u32, u8)> = self.shapes.properties(rec.shape);
@@ -4218,6 +4336,8 @@ impl Heap {
         (z >> 11) as f64 / (1u64 << 53) as f64
     }
 
+    /// Copies `src`'s own properties onto `target`, in order, except the atoms in
+    /// `excluded`. Arrays and strings have index properties; other primitives none.
     pub(crate) fn copy_props(
         &mut self,
         pool: Pool<'_>,
@@ -4226,6 +4346,20 @@ impl Heap {
         excluded: &[u32],
     ) -> Result<(), RunError> {
         let src = self.as_object(pool, src)?;
+        if let V::Object(index) = target.unpack()
+            && self.fillable(index)?
+            && let Some((rec, Listing { plain: true, .. })) = self.listed(pool, src)?
+        {
+            return self.copy_whole(index, rec, excluded);
+        }
+        // Those with names beside the elements are the prelude's too.
+        let mixed = match src.unpack() {
+            V::Array(index) => self.array(index)?.props != NO_OBJECT,
+            _ => self.typed_array(src).is_some(),
+        };
+        if mixed && self.intrinsics[COPY_PROPERTIES].is_function() {
+            return Err(RunError::Fault(Fault::SpreadGetters));
+        }
         let mut props = Vec::new();
         match src.unpack() {
             V::Object(index) => {

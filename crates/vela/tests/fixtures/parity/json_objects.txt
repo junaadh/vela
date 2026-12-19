@@ -1,0 +1,506 @@
+{}
+[object Object]
+||true
+{}
+[object Object]
+||true
+:undefined
+{}
+[object Object]
+||true
+{"w":"จ","v":{}}
+[object Object]
+w,v|w,v|true
+{"w":"จ","v":{}}
+[object Object]
+w,v|w,v|true
+w:"จ"
+v:undefined
+:undefined
+{"w":"จ","v":{}}
+[object Object]
+w,v|w,v|true
+[]
+[object Array]
+|length|false
+[]
+[object Array]
+|length|false
+:undefined
+[]
+[object Array]
+|length|false
+{"w":"จ","v":[]}
+[object Object]
+w,v|w,v|true
+{"w":"จ","v":[]}
+[object Object]
+w,v|w,v|true
+w:"จ"
+v:undefined
+:undefined
+{"w":"จ","v":[]}
+[object Object]
+w,v|w,v|true
+[[],{}]
+[object Array]
+0,1|0,1,length|false
+[[],{}]
+[object Array]
+0,1|0,1,length|false
+0:undefined
+1:undefined
+:undefined
+[[],{}]
+[object Array]
+0,1|0,1,length|false
+{"w":"จ","v":[[],{}]}
+[object Object]
+w,v|w,v|true
+{"w":"จ","v":[[],{}]}
+[object Object]
+w,v|w,v|true
+w:"จ"
+0:undefined
+1:undefined
+v:undefined
+:undefined
+{"w":"จ","v":[[],{}]}
+[object Object]
+w,v|w,v|true
+{"a":3,"b":2}
+[object Object]
+a,b|a,b|true
+{"a":3,"b":2}
+[object Object]
+a,b|a,b|true
+a:3
+b:2
+:undefined
+{"a":3,"b":2}
+[object Object]
+a,b|a,b|true
+{"w":"จ","v":{"a":3,"b":2}}
+[object Object]
+w,v|w,v|true
+{"w":"จ","v":{"a":3,"b":2}}
+[object Object]
+w,v|w,v|true
+w:"จ"
+a:3
+b:2
+v:undefined
+:undefined
+{"w":"จ","v":{"a":3,"b":2}}
+[object Object]
+w,v|w,v|true
+{"a":{"a":[1,2]}}
+[object Object]
+a|a|true
+{"a":{"a":[1,2]}}
+[object Object]
+a|a|true
+0:1
+1:2
+a:undefined
+a:undefined
+:undefined
+{"a":{"a":[1,2]}}
+[object Object]
+a|a|true
+{"w":"จ","v":{"a":{"a":[1,2]}}}
+[object Object]
+w,v|w,v|true
+{"w":"จ","v":{"a":{"a":[1,2]}}}
+[object Object]
+w,v|w,v|true
+w:"จ"
+0:1
+1:2
+a:undefined
+a:undefined
+v:undefined
+:undefined
+{"w":"จ","v":{"a":{"a":[1,2]}}}
+[object Object]
+w,v|w,v|true
+{"__proto__":{"x":1},"a":2}
+[object Object]
+__proto__,a|__proto__,a|true
+{"__proto__":{"x":1},"a":2}
+[object Object]
+__proto__,a|__proto__,a|true
+x:1
+__proto__:undefined
+a:2
+:undefined
+{"__proto__":{"x":1},"a":2}
+[object Object]
+__proto__,a|__proto__,a|true
+{"w":"จ","v":{"__proto__":{"x":1},"a":2}}
+[object Object]
+w,v|w,v|true
+{"w":"จ","v":{"__proto__":{"x":1},"a":2}}
+[object Object]
+w,v|w,v|true
+w:"จ"
+x:1
+__proto__:undefined
+a:2
+v:undefined
+:undefined
+{"w":"จ","v":{"__proto__":{"x":1},"a":2}}
+[object Object]
+w,v|w,v|true
+{"a":2,"__proto__":5}
+[object Object]
+a,__proto__|a,__proto__|true
+{"a":2,"__proto__":5}
+[object Object]
+a,__proto__|a,__proto__|true
+a:2
+__proto__:5
+:undefined
+{"a":2,"__proto__":5}
+[object Object]
+a,__proto__|a,__proto__|true
+{"w":"จ","v":{"a":2,"__proto__":5}}
+[object Object]
+w,v|w,v|true
+{"w":"จ","v":{"a":2,"__proto__":5}}
+[object Object]
+w,v|w,v|true
+w:"จ"
+a:2
+__proto__:5
+v:undefined
+:undefined
+{"w":"จ","v":{"a":2,"__proto__":5}}
+[object Object]
+w,v|w,v|true
+{"0":4,"1":2,"2":1,"b":3}
+[object Object]
+0,1,2,b|0,1,2,b|true
+{"0":4,"1":2,"2":1,"b":3}
+[object Object]
+0,1,2,b|0,1,2,b|true
+0:4
+1:2
+2:1
+b:3
+:undefined
+{"0":4,"1":2,"2":1,"b":3}
+[object Object]
+0,1,2,b|0,1,2,b|true
+{"w":"จ","v":{"0":4,"1":2,"2":1,"b":3}}
+[object Object]
+w,v|w,v|true
+{"w":"จ","v":{"0":4,"1":2,"2":1,"b":3}}
+[object Object]
+w,v|w,v|true
+w:"จ"
+0:4
+1:2
+2:1
+b:3
+v:undefined
+:undefined
+{"w":"จ","v":{"0":4,"1":2,"2":1,"b":3}}
+[object Object]
+w,v|w,v|true
+{"a":{"b":{"c":[1,{"d":[2,3,{"e":4}]},5]},"z":1},"y":2}
+[object Object]
+a,y|a,y|true
+{"a":{"b":{"c":[1,{"d":[2,3,{"e":4}]},5]},"z":1},"y":2}
+[object Object]
+a,y|a,y|true
+0:1
+0:2
+1:3
+e:4
+2:undefined
+d:undefined
+1:undefined
+2:5
+c:undefined
+b:undefined
+z:1
+a:undefined
+y:2
+:undefined
+{"a":{"b":{"c":[1,{"d":[2,3,{"e":4}]},5]},"z":1},"y":2}
+[object Object]
+a,y|a,y|true
+{"w":"จ","v":{"a":{"b":{"c":[1,{"d":[2,3,{"e":4}]},5]},"z":1},"y":2}}
+[object Object]
+w,v|w,v|true
+{"w":"จ","v":{"a":{"b":{"c":[1,{"d":[2,3,{"e":4}]},5]},"z":1},"y":2}}
+[object Object]
+w,v|w,v|true
+w:"จ"
+0:1
+0:2
+1:3
+e:4
+2:undefined
+d:undefined
+1:undefined
+2:5
+c:undefined
+b:undefined
+z:1
+a:undefined
+y:2
+v:undefined
+:undefined
+{"w":"จ","v":{"a":{"b":{"c":[1,{"d":[2,3,{"e":4}]},5]},"z":1},"y":2}}
+[object Object]
+w,v|w,v|true
+SyntaxErrortrue
+SyntaxErrortrue
+SyntaxErrortrue
+SyntaxErrortrue
+SyntaxErrortrue
+SyntaxErrortrue
+SyntaxErrortrue
+SyntaxErrortrue
+SyntaxErrortrue
+SyntaxErrortrue
+SyntaxErrortrue
+SyntaxErrortrue
+SyntaxErrortrue
+SyntaxErrortrue
+SyntaxErrortrue
+SyntaxErrortrue
+SyntaxErrortrue
+SyntaxErrortrue
+SyntaxErrortrue
+SyntaxErrortrue
+SyntaxErrortrue
+SyntaxErrortrue
+SyntaxErrortrue
+SyntaxErrortrue
+{"":2}
+[object Object]
+||true
+{"":2}
+[object Object]
+||true
+:2
+:undefined
+{"":2}
+[object Object]
+||true
+{"w":"จ","v":{"":2}}
+[object Object]
+w,v|w,v|true
+{"w":"จ","v":{"":2}}
+[object Object]
+w,v|w,v|true
+w:"จ"
+:2
+v:undefined
+:undefined
+{"w":"จ","v":{"":2}}
+[object Object]
+w,v|w,v|true
+{"toString":1,"constructor":2}
+[object Object]
+toString,constructor|toString,constructor|true
+{"toString":1,"constructor":2}
+[object Object]
+toString,constructor|toString,constructor|true
+toString:1
+constructor:2
+:undefined
+{"toString":1,"constructor":2}
+[object Object]
+toString,constructor|toString,constructor|true
+{"w":"จ","v":{"toString":1,"constructor":2}}
+[object Object]
+w,v|w,v|true
+{"w":"จ","v":{"toString":1,"constructor":2}}
+[object Object]
+w,v|w,v|true
+w:"จ"
+toString:1
+constructor:2
+v:undefined
+:undefined
+{"w":"จ","v":{"toString":1,"constructor":2}}
+[object Object]
+w,v|w,v|true
+"a\nb\t\"\\/"
+[object String]
+
+"a\nb\t\"\\/"
+[object String]
+
+:"a\nb\t\"\\\/"
+"a\nb\t\"\\/"
+[object String]
+
+{"w":"จ","v":"a\nb\t\"\\/"}
+[object Object]
+w,v|w,v|true
+{"w":"จ","v":"a\nb\t\"\\/"}
+[object Object]
+w,v|w,v|true
+w:"จ"
+v:"a\nb\t\"\\\/"
+:undefined
+{"w":"จ","v":"a\nb\t\"\\/"}
+[object Object]
+w,v|w,v|true
+"A😀\ud800x"
+[object String]
+
+"A😀\ud800x"
+[object String]
+
+:"\u0041\ud83d\ude00\ud800x"
+"A😀\ud800x"
+[object String]
+
+{"w":"จ","v":"A😀\ud800x"}
+[object Object]
+w,v|w,v|true
+{"w":"จ","v":"A😀\ud800x"}
+[object Object]
+w,v|w,v|true
+w:"จ"
+v:"\u0041\ud83d\ude00\ud800x"
+:undefined
+{"w":"จ","v":"A😀\ud800x"}
+[object Object]
+w,v|w,v|true
+{"a":2,"b\n":3}
+[object Object]
+a,b
+|a,b
+|true
+{"a":2,"b\n":3}
+[object Object]
+a,b
+|a,b
+|true
+a:2
+b
+:3
+:undefined
+{"a":2,"b\n":3}
+[object Object]
+a,b
+|a,b
+|true
+{"w":"จ","v":{"a":2,"b\n":3}}
+[object Object]
+w,v|w,v|true
+{"w":"จ","v":{"a":2,"b\n":3}}
+[object Object]
+w,v|w,v|true
+w:"จ"
+a:2
+b
+:3
+v:undefined
+:undefined
+{"w":"จ","v":{"a":2,"b\n":3}}
+[object Object]
+w,v|w,v|true
+SyntaxErrortrue
+SyntaxErrortrue
+SyntaxErrortrue
+SyntaxErrortrue
+SyntaxErrortrue
+SyntaxErrortrue
+SyntaxErrortrue
+SyntaxErrortrue
+SyntaxErrortrue
+SyntaxErrortrue
+SyntaxErrortrue
+SyntaxErrortrue
+"12345678\n123456789\n1234567"
+[object String]
+
+"12345678\n123456789\n1234567"
+[object String]
+
+:"12345678\n123456789\n1234567"
+"12345678\n123456789\n1234567"
+[object String]
+
+{"w":"จ","v":"12345678\n123456789\n1234567"}
+[object Object]
+w,v|w,v|true
+{"w":"จ","v":"12345678\n123456789\n1234567"}
+[object Object]
+w,v|w,v|true
+w:"จ"
+v:"12345678\n123456789\n1234567"
+:undefined
+{"w":"จ","v":"12345678\n123456789\n1234567"}
+[object Object]
+w,v|w,v|true
+"é\nจ\t12345678901234567890"
+[object String]
+
+"é\nจ\t12345678901234567890"
+[object String]
+
+:"é\nจ\t12345678901234567890"
+"é\nจ\t12345678901234567890"
+[object String]
+
+{"w":"จ","v":"é\nจ\t12345678901234567890"}
+[object Object]
+w,v|w,v|true
+{"w":"จ","v":"é\nจ\t12345678901234567890"}
+[object Object]
+w,v|w,v|true
+w:"จ"
+v:"é\nจ\t12345678901234567890"
+:undefined
+{"w":"จ","v":"é\nจ\t12345678901234567890"}
+[object Object]
+w,v|w,v|true
+3000
+true
+36795
+{"a":"x","z":1,"q1":1,"q2":2,"q3":3}
+{"a":"x","c":3,"z":1,"q1":1,"q2":2,"q3":3}
+{"a":"x","c":3,"z":1,"q1":1,"q2":2,"q3":3}
+{"a":"x","z":1,"q1":1,"q2":2,"q3":3}
+{"a":"x","z":1,"q1":1,"q2":2,"q3":3}
+"จa\nำ"
+"จa\nำจ"
+"จa\n"
+{"จa\nำ":"จa\nำ"}
+e0b888610ae0b8b3
+e0b888610ae0b8b3e0b888610ae0b8b3e0b888610ae0b8b3e0b888610ae0b8b3e0b888610ae0b8b3e0b888610ae0b8b3e0b888610ae0b8b3e0b888610ae0b8b3e0b888610ae0b8b3e0b888610ae0b8b3
+40
+e0b888610ae0b8b3e0b888610ae0b8b3e0b888610ae0b8b3e0b888610ae0b8b3e0b888610ae0b8b300
+"abcdefgh\"ijklmnop\\qé\""
+"abcdefgh\"ijklmnop\\qé\"a"
+"abcdefgh\"ijklmnop\\qé"
+{"abcdefgh\"ijklmnop\\qé\"":"abcdefgh\"ijklmnop\\qé\""}
+616263646566676822696a6b6c6d6e6f705c71c3a922
+616263646566676822696a6b6c6d6e6f705c71c3a922616263646566676822696a6b6c6d6e6f705c71c3a922616263646566676822696a6b6c6d6e6f705c71c3a922616263646566676822696a6b6c6d6e6f705c71c3a922616263646566676822696a6b6c6d6e6f705c71c3a922616263646566676822696a6b6c6d6e6f705c71c3a922616263646566676822696a6b6c6d6e6f705c71c3a922616263646566676822696a6b6c6d6e6f705c71c3a922616263646566676822696a6b6c6d6e6f705c71c3a922616263646566676822696a6b6c6d6e6f705c71c3a922
+41
+616263646566676822696a6b6c6d6e6f705c71c3a922616263646566676822696a6b6c6d6e6f705c71
+"😀😀"
+"😀😀\ud83d"
+"😀\ud83d"
+{"😀😀":"😀😀"}
+f09f9880f09f9880
+f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880
+40
+f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f9880f09f988000
+"aaaaaaa\nbbbbbbbb\ncccccccccจ\tdddddddddddddddddddddddddddddddddddddddd"
+"aaaaaaa\nbbbbbbbb\ncccccccccจ\tdddddddddddddddddddddddddddddddddddddddda"
+"aaaaaaa\nbbbbbbbb\ncccccccccจ\tddddddddddddddddddddddddddddddddddddddd"
+{"aaaaaaa\nbbbbbbbb\ncccccccccจ\tdddddddddddddddddddddddddddddddddddddddd":"aaaaaaa\nbbbbbbbb\ncccccccccจ\tdddddddddddddddddddddddddddddddddddddddd"}
+616161616161610a62626262626262620a636363636363636363e0b8880964646464646464646464646464646464646464646464646464646464646464646464646464646464
+616161616161610a62626262626262620a636363636363636363e0b8880964646464646464646464646464646464646464646464646464646464646464646464646464646464616161616161610a62626262626262620a636363636363636363e0b8880964646464646464646464646464646464646464646464646464646464646464646464646464646464616161616161610a62626262626262620a636363636363636363e0b8880964646464646464646464646464646464646464646464646464646464646464646464646464646464616161616161610a62626262626262620a636363636363636363e0b8880964646464646464646464646464646464646464646464646464646464646464646464646464646464616161616161610a62626262626262620a636363636363636363e0b8880964646464646464646464646464646464646464646464646464646464646464646464646464646464616161616161610a62626262626262620a636363636363636363e0b8880964646464646464646464646464646464646464646464646464646464646464646464646464646464616161616161610a62626262626262620a636363636363636363e0b8880964646464646464646464646464646464646464646464646464646464646464646464646464646464616161616161610a62626262626262620a636363636363636363e0b8880964646464646464646464646464646464646464646464646464646464646464646464646464646464616161616161610a62626262626262620a636363636363636363e0b8880964646464646464646464646464646464646464646464646464646464646464646464646464646464616161616161610a62626262626262620a636363636363636363e0b8880964646464646464646464646464646464646464646464646464646464646464646464646464646464
+41
+616161616161610a62626262626262620a636363636363636363e0b888096464646464646464646464

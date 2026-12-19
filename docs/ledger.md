@@ -124,6 +124,8 @@ Measured against the 16-byte enum, best of 3 alternating runs: untyped and wrong
   - `arguments.length` alone: 114, 37, 21, 0.4. No object is made. `arguments[0]`: 132, 96, 23, 0.3.
   - A LOS login did not change: 27.4 and 27.3 ms of CPU (medians of 4 alternating runs of 240).
 
+**Text, objects and JSON in a login (2026-12-19).** The busy time of a login's JavaScript thread is about 23% JSON, 23% instruction handlers, 11% text, 8% collection, 6% structures and 5% calls, so most of what was slow was not bytecode. Six changes: a structure keeps the list of its keys, so `Object.keys`, spread and `Object.assign` of plain objects copy whole (`Heap::listed`, `copy_whole`); computed keys have a cache (`known_key`, `written`); patterns that are only characters in a row are matched without the engine or any allocation (`heap/sequence.rs`, checked against the engine on 30,000 random patterns); `==` of two values of one known primitive type is `===`; JSON text is scanned a word at a time and short pieces are copied in place; a JSON object is made once its structure is known. Per login: 556 to 491 million instructions and 28.4 to 25.5 ms of CPU (Node 22: 461 and 25.2; without its JIT: 506 and 26.6; means of three alternating runs). In µs, before, after, Node without JIT, Node: `Object.keys` of 12 0.37, 0.03, 0.01, 0.01; spread of 12 0.40, 0.03, 0.02, 0.01; `Object.assign` 0.64, 0.09, 0.11, 0.10; parse nested JSON 285, 239, 191, 197; quote it 361, 169, 144, 140. Still slower than Node without JIT: a `/^\/*/` replace 2.4×, dense `exec` loops 2.5×, `joinPaths` 1.9×, `new RegExp` of unseen text 10×. Not done: a collection marks the same 650,000 long-lived cells each time, about 9 ms every ten logins.
+
 
 ## 7. Specialize from runtime feedback
 

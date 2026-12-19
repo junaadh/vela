@@ -20,6 +20,7 @@
 //! object one property at a time stays O(1) per property.
 
 use crate::FastMap as HashMap;
+use crate::value::Val;
 
 /// The empty structure with no prototype.
 pub(crate) const ROOT: u32 = 0;
@@ -57,12 +58,26 @@ struct Shape {
     proto: u32,
     /// The empty structure this one descends from.
     root: u32,
-    /// Bounded initial capacity for objects with this root.
+    /// On a root, the bounded initial capacity for its objects. On others, which of
+    /// `Shapes::listings` is theirs, or `NONE`.
     widest: u32,
     transitions: Transitions,
     /// Name to slot and attributes, built on demand for structures with more than `WALK`
     /// properties.
     table: Option<Box<HashMap<u32, (u32, u8)>>>,
+    /// Whether every property is an ordinary one (`DATA`).
+    data: bool,
+}
+
+/// The keys of objects with one structure, which `Object.keys`, `{...x}` and the rest copy.
+pub(crate) struct Listing {
+    /// The enumerable string keys, in JavaScript's order. The heap keeps them alive.
+    pub keys: Box<[Val]>,
+    /// Whether the properties are ordinary ones, in the order of their slots.
+    pub plain: bool,
+    /// A structure, if none of the properties is in it: that of `Object.prototype`, where
+    /// one could be a setter.
+    pub clear_of: u32,
 }
 
 /// The structures one more property leads to, by its name and attributes. Nearly every
@@ -112,6 +127,7 @@ impl Shape {
             widest: 0,
             transitions: Transitions::None,
             table: None,
+            data: true,
         }
     }
 }
@@ -121,6 +137,8 @@ pub(crate) struct Shapes {
     /// The empty structure of each prototype, extensible or not.
     roots: HashMap<(u32, bool), u32>,
     suffixes: HashMap<u32, u32>,
+    /// The keys of structures something listed (`Heap::listed`). The first is for the empty ones.
+    listings: Vec<Option<Listing>>,
 }
 
 impl Default for Shapes {
@@ -129,6 +147,7 @@ impl Default for Shapes {
             shapes: vec![Shape::root(NO_PROTO, ROOT, true)],
             roots: HashMap::default(),
             suffixes: HashMap::default(),
+            listings: Vec::new(),
         }
     }
 }
@@ -139,6 +158,7 @@ impl Shapes {
         self.shapes.push(Shape::root(NO_PROTO, ROOT, true));
         self.roots.clear();
         self.suffixes.clear();
+        self.listings.clear();
     }
 
     /// The empty structure of objects whose prototype is object `proto`.
@@ -170,6 +190,30 @@ impl Shapes {
     #[inline(always)]
     pub(crate) fn proto(&self, shape: u32) -> u32 {
         self.shapes.get(shape as usize).map_or(NO_PROTO, |s| s.proto)
+    }
+
+    /// The empty structure `shape` descends from.
+    pub(crate) fn root_of(&self, shape: u32) -> u32 {
+        self.shapes.get(shape as usize).map_or(ROOT, |s| s.root)
+    }
+
+    /// Whether every property of `shape` is an ordinary one.
+    pub(crate) fn all_data(&self, shape: u32) -> bool {
+        self.shapes.get(shape as usize).is_some_and(|s| s.data)
+    }
+
+    /// The place for the listing of `shape`, made now if it has none.
+    pub(crate) fn listing(&mut self, shape: u32) -> &mut Option<Listing> {
+        let shape = &mut self.shapes[shape as usize];
+        if self.listings.is_empty() {
+            self.listings.push(None);
+        }
+        let at = if shape.len == 0 { &mut 0 } else { &mut shape.widest };
+        if *at == NONE {
+            *at = self.listings.len() as u32;
+            self.listings.push(None);
+        }
+        &mut self.listings[*at as usize]
     }
 
     /// The chain of caches' assumptions about the prototypes of `shape`, if it has one yet.
@@ -276,6 +320,7 @@ impl Shapes {
             table.insert(atom, (len - 1, flags));
             table
         });
+        let data = self.shapes[shape as usize].data && flags == DATA;
         let child = self.shapes.len() as u32;
         self.shapes.push(Shape {
             parent: shape,
@@ -286,9 +331,10 @@ impl Shapes {
             len,
             proto,
             root,
-            widest: 0,
+            widest: NONE,
             transitions: Transitions::None,
             table,
+            data,
         });
         self.shapes[shape as usize].transitions.insert(atom, flags, child);
         child
@@ -309,6 +355,8 @@ impl Shapes {
             atom: source.atom,
             flags: source.flags,
             len: source.len - 1,
+            data: source.data,
+            widest: NONE,
             ..Shape::root(source.proto, source.root, source.extensible)
         });
         self.suffixes.insert(shape, id);

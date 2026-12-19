@@ -444,7 +444,7 @@ pub(crate) enum Units<'a> {
 }
 
 /// [Units] as a slice of one width or the other.
-enum View<'a> {
+pub(crate) enum View<'a> {
     One(&'a [u8]),
     Two(&'a [u16]),
 }
@@ -558,7 +558,7 @@ pub(crate) fn narrow(from: &[u16], to: &mut [u8]) {
 
 impl<'a> Units<'a> {
     #[inline(always)]
-    fn view(&self) -> View<'_> {
+    pub(crate) fn view(&self) -> View<'_> {
         match self {
             Units::One(units) => View::One(units),
             Units::Two(units) => View::Two(units),

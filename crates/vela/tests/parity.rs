@@ -129,6 +129,21 @@ fn long_sorts_spread_calls_and_arguments() {
 }
 
 #[test]
+fn json_objects() {
+    agree_with_file("json_objects.cjs");
+}
+
+#[test]
+fn replacing_text_and_equality() {
+    agree_with_file("replacing_and_equality.cjs");
+}
+
+#[test]
+fn listing_and_copying_objects() {
+    agree_with_file("copied_objects.cjs");
+}
+
+#[test]
 fn changes_beneath_cached_properties() {
     agree_with_file("cached_changes.mjs");
 }
