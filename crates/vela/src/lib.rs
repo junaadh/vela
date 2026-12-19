@@ -86,6 +86,10 @@ pub struct Rt {
     /// The exit code the last run's program ended with, once its loop ran out of work and
     /// ran Node's 'exit' (see [Rt::exit_code]).
     exit_code: std::cell::Cell<Option<i32>>,
+    /// Compiled code kept between runs (see [Rt::cache_code]), and the thread writing it or
+    /// removing what is old.
+    code: Option<std::rc::Rc<vela_front::lint::repl::cache::Cache>>,
+    writing: RefCell<Option<std::thread::JoinHandle<()>>>,
 }
 
 impl Default for Rt {
@@ -139,6 +143,8 @@ impl Rt {
             vm: RefCell::new(Vm::new()),
             sources: RefCell::default(),
             exit_code: std::cell::Cell::new(None),
+            code: None,
+            writing: RefCell::default(),
         };
         #[cfg(feature = "napi")]
         rt.register_addons();
@@ -170,11 +176,13 @@ impl Rt {
         self.host
             .module("vela:eval")
             .function("resolveImport", move |specifier: String, filename: String| {
-                vela_front::resolve_import_url(imports.borrow().config(), &specifier, &filename).unwrap_or_default()
+                let loader = imports.borrow();
+                vela_front::resolve_import_url(loader.config(), loader.files(), &specifier, &filename).unwrap_or_default()
             })
             .expect("resolveImport registers once")
             .function("resolveRequire", move |specifier: String, parent_dir: String| {
-                vela_front::resolve_require(requires.borrow().config(), &specifier, &parent_dir).unwrap_or_default()
+                let loader = requires.borrow();
+                vela_front::resolve_require(loader.config(), loader.files(), &specifier, &parent_dir).unwrap_or_default()
             })
             .expect("resolveRequire registers once")
             .function("evalCode", move |cx: &mut Cx, code: String, filename: Option<String>| -> Result<JsValue, Throw> {
@@ -201,7 +209,9 @@ impl Rt {
             .function("load", |cx: &mut Cx, path: String, global: JsValue, node: f64| {
                 vela_napi::load(cx, &path, global, node as u32)
             })
-            .expect("vela:addons registers once");
+            .expect("vela:addons registers once")
+            .function("version", |_: &mut Cx| vela_napi::NAPI_VERSION.to_string())
+            .expect("vela:addons version registers once");
     }
 
     pub fn set_options(&mut self, options: Options) {
@@ -367,11 +377,44 @@ impl Rt {
         self.exit_code.get()
     }
 
+    /// Keeps the compiled code of the files the program with main file `main` `require`s in
+    /// directory `dir`, and uses what an earlier run left there.
+    pub fn cache_code(&mut self, dir: &Path, main: &Path) {
+        let cache = vela_front::lint::repl::cache::Cache::open(dir, main, Options { use_type_evidence: true });
+        self.code = cache.map(std::rc::Rc::new);
+        if let Some(code) = &self.code {
+            *self.writing.borrow_mut() = code.sweep();
+            self.runtime_loader.borrow_mut().set_cache(code.clone());
+        }
+    }
+
+    /// Writes new compiled code, when it is due: beside the program, or at its end
+    /// (`last`) before this returns. A cache that cannot be written is no error.
+    fn save_code(&self, last: bool) {
+        let Some(code) = &self.code else { return };
+        let mut writing = self.writing.borrow_mut();
+        if !last && writing.as_ref().is_some_and(|thread| !thread.is_finished()) {
+            return;
+        }
+        if last && let Some(thread) = writing.take() {
+            let _ = thread.join();
+        }
+        let Some(pack) = code.save(last) else { return };
+        if last {
+            let _ = pack.write();
+        } else {
+            *writing = std::thread::Builder::new().name("code cache".into()).spawn(move || drop(pack.write())).ok();
+        }
+    }
+
     /// Runs `entry` of `program`, then its event loop until nothing keeps it alive.
     pub fn run_program(&self, program: &Program, entry: &str) -> Result<Value, Error> {
-        let mut run = Run::start(self, program, entry)?;
-        run.run_until_idle()?;
-        run.result()
+        let result = Run::start(self, program, entry).and_then(|mut run| {
+            run.run_until_idle()?;
+            run.result()
+        });
+        self.save_code(true);
+        result
     }
 
     /// Turns execution counters on or off for later calls. See [Stats].

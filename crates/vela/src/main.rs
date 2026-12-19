@@ -1,7 +1,10 @@
 //! The `vela` command line.
 
+mod node_args;
 mod package;
 mod repl;
+#[cfg(feature = "node")]
+mod watch;
 
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueHint};
 use std::path::PathBuf;
@@ -11,10 +14,148 @@ use vela::{Error, Options, Rt, TargetConfig, Value};
 
 /// Runs JavaScript and TypeScript.
 #[derive(Parser)]
-#[command(name = "vela", version, about, propagate_version = true)]
+#[command(name = "vela", version, about, propagate_version = true, args_conflicts_with_subcommands = true, args_override_self = true)]
 struct Cli {
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
+    #[command(flatten, next_help_heading = "Node options")]
+    direct: Direct,
+}
+
+#[derive(Args)]
+struct Runtime {
+    /// Limit live heap storage in MiB.
+    #[arg(long, alias = "max_old_space_size", value_name = "MIB", value_parser = heap_mib)]
+    max_old_space_size: Option<usize>,
+    /// Load a module before evaluating code.
+    #[arg(short = 'r', long, value_name = "MODULE")]
+    require: Vec<String>,
+    /// Import an ES module after all --require preloads.
+    #[arg(long, value_name = "MODULE")]
+    import: Vec<String>,
+    #[cfg(feature = "node")]
+    /// Load environment variables from a file.
+    #[arg(long, value_name = "FILE")]
+    env_file: Vec<PathBuf>,
+    #[cfg(feature = "node")]
+    /// Load environment variables if the file exists.
+    #[arg(long, value_name = "FILE")]
+    env_file_if_exists: Vec<PathBuf>,
+    #[cfg(feature = "node")]
+    #[command(flatten)]
+    watch: watch::Watch,
+    /// Check syntax without executing the script.
+    #[arg(short = 'c', long)]
+    check: bool,
+    #[cfg(feature = "node")]
+    #[command(flatten)]
+    flags: node_args::NodeFlags,
+}
+
+fn heap_mib(value: &str) -> Result<usize, String> {
+    value.parse::<usize>().ok().and_then(|mib| mib.checked_mul(1 << 20))
+        .filter(|bytes| *bytes > 0).ok_or_else(|| "expected a positive heap size in MiB".to_owned())
+}
+
+fn runtime_limits(heap: Option<usize>, steps: Option<u64>) -> vela::Limits {
+    vela::Limits {
+        heap_bytes: heap.unwrap_or_else(|| usize::try_from(4_u64 << 30).unwrap_or(vela::Limits::default().heap_bytes)),
+        steps: steps.unwrap_or(u64::MAX),
+        ..vela::Limits::default()
+    }
+}
+
+#[cfg(feature = "node")]
+impl Runtime {
+    fn values(&self) -> Vec<String> {
+        let mut values = self.flags.values();
+        for (name, modules) in [("--require", &self.require), ("--import", &self.import)] {
+            for module in modules {
+                values.extend([name.into(), module.clone()]);
+            }
+        }
+        for (name, paths) in [("--env-file", &self.env_file), ("--env-file-if-exists", &self.env_file_if_exists)] {
+            if let Some(path) = paths.last() {
+                values.extend([name.into(), path.display().to_string()]);
+            }
+        }
+        values
+    }
+
+    fn load_env(&self, matches: &clap::ArgMatches) -> Result<(), String> {
+        let mut files = Vec::new();
+        for (id, paths, optional) in [
+            ("env_file", &self.env_file, false),
+            ("env_file_if_exists", &self.env_file_if_exists, true),
+        ] {
+            if let Some(indices) = matches.indices_of(id) {
+                files.extend(indices.zip(paths).map(|(index, path)| (index, path, optional)));
+            }
+        }
+        files.sort_unstable_by_key(|item| item.0);
+        let mut contents = Vec::new();
+        for (_, path, optional) in files {
+            match std::fs::read_to_string(path) {
+                Ok(content) => contents.push(content),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    if !optional {
+                        return Err(format!("{}: not found", path.display()));
+                    }
+                    eprintln!("{} not found. Continuing without it.", path.display());
+                }
+                Err(error) => return Err(format!("{}: {error}", path.display())),
+            }
+        }
+        vela_node::set_env_files(contents);
+        Ok(())
+    }
+}
+
+#[derive(Args)]
+struct Direct {
+    /// Print the compatible Node version.
+    #[arg(short = 'v')]
+    node_version: bool,
+    /// Evaluate JavaScript.
+    #[arg(short = 'e', long, allow_hyphen_values = true, conflicts_with_all = ["check", "print"])]
+    #[cfg_attr(feature = "node", arg(conflicts_with_all = ["watch", "watch_path"]))]
+    eval: Option<String>,
+    /// Evaluate JavaScript and print the result.
+    #[arg(long, allow_hyphen_values = true, conflicts_with = "check")]
+    #[cfg_attr(feature = "node", arg(conflicts_with_all = ["watch", "watch_path"]))]
+    print: Option<String>,
+    /// Print the first expression argument or the result of -e (also -pe).
+    #[arg(short = 'p', conflicts_with_all = ["check", "print"])]
+    #[cfg_attr(feature = "node", arg(conflicts_with_all = ["watch", "watch_path"]))]
+    print_result: bool,
+    /// Select the module format for evaluated code or stdin.
+    #[arg(long, value_parser = ["module", "commonjs"])]
+    input_type: Option<String>,
+    #[command(flatten)]
+    loader: node_args::Loader,
+    #[command(flatten)]
+    runtime: Runtime,
+    /// Script followed by its arguments, or arguments to evaluated code.
+    #[arg(value_name = "FILE_OR_ARG", trailing_var_arg = true, help_heading = "Arguments")]
+    args: Vec<String>,
+
+    // Accepted for child processes. These switches do not provide V8
+    // tuning or test discovery and are excluded from the
+    // suite's supported directives.
+    #[arg(short = 'i', long, hide = true)]
+    interactive: bool,
+    #[arg(long, hide = true)]
+    no_node_snapshot: bool,
+    #[arg(long, alias = "stack_size", hide = true, require_equals = true)]
+    stack_size: Option<u32>,
+    #[arg(long, hide = true)]
+    test: bool,
+    #[arg(long, hide = true)]
+    test_reporter: Option<String>,
+    #[arg(long, hide = true)]
+    test_isolation: Option<String>,
+    #[arg(long, hide = true)]
+    experimental_test_tag_filter: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -22,7 +163,16 @@ enum Command {
     /// Start an interactive TypeScript and JavaScript session.
     Repl,
     /// Run a package.json script or compile and run a file.
-    Run(Compile),
+    #[command(args_override_self = true)]
+    Run {
+        #[command(flatten)]
+        compile: Compile,
+        #[command(flatten, next_help_heading = "Node options")]
+        runtime: Runtime,
+        /// Arguments passed to the script after --.
+        #[arg(last = true, help_heading = "Arguments")]
+        args: Vec<String>,
+    },
     /// Run an installed executable from node_modules/.bin.
     #[command(trailing_var_arg = true)]
     X {
@@ -61,22 +211,12 @@ struct Compile {
     max_steps: Option<u64>,
     /// Follow this Node release's semantics, the newest the range allows (`22`,
     /// `^24.14`); over `package.json`'s `vela.node`, then `engines.node`.
-    #[arg(long, value_name = "RANGE")]
+    #[arg(long, value_name = "RANGE", help_heading = "Node options")]
     node: Option<String>,
     /// Follow this TypeScript release's semantics; over `package.json`'s
     /// `vela.typescript`, then its `typescript` dependency.
     #[arg(long, value_name = "RANGE")]
     typescript: Option<String>,
-    /// Another condition for packages' `exports` and `imports`, as Node's `--conditions`.
-    #[arg(short = 'C', long = "conditions", value_name = "CONDITION")]
-    conditions: Vec<String>,
-    /// Know modules by the path they were found at, not the file a symbolic link leads
-    /// to (Node's `--preserve-symlinks`).
-    #[arg(long)]
-    preserve_symlinks: bool,
-    /// The same for the entry file (Node's `--preserve-symlinks-main`).
-    #[arg(long)]
-    preserve_symlinks_main: bool,
     /// Allow a lint or group: never report it (`vela lints` lists them).
     #[arg(
         short = 'A',
@@ -101,14 +241,8 @@ struct Compile {
         hide_possible_values = true
     )]
     deny: Vec<Selector>,
-}
-
-fn is_vela_subcommand(arg: &str) -> bool {
-    matches!(
-        arg,
-        "repl" | "run" | "x" | "emit-ir" | "dis" | "run-ir" | "lints" | "completions" | "help"
-            | "-h" | "--help" | "-V" | "--version"
-    )
+    #[command(flatten, next_help_heading = "Node options")]
+    loader: node_args::Loader,
 }
 
 fn exit_from_result(res: Result<i32, Error>, style: Style) -> std::process::ExitCode {
@@ -131,16 +265,40 @@ fn exit_from_result(res: Result<i32, Error>, style: Style) -> std::process::Exit
     }
 }
 
+/// Where compiled code is kept between runs: `VELA_CODE_CACHE` (`0` for nowhere), else the
+/// user's cache directory. Node's `NODE_DISABLE_COMPILE_CACHE` turns it off too.
+fn code_cache_dir() -> Option<std::path::PathBuf> {
+    use std::path::PathBuf;
+    let set = |name| std::env::var_os(name).filter(|value| !value.is_empty());
+    if set("NODE_DISABLE_COMPILE_CACHE").is_some() {
+        return None;
+    }
+    if let Some(dir) = set("VELA_CODE_CACHE") {
+        return (dir != "0").then(|| dir.into());
+    }
+    let home = || set("HOME").map(PathBuf::from);
+    let caches = if cfg!(target_os = "macos") {
+        home()?.join("Library/Caches")
+    } else {
+        set("XDG_CACHE_HOME").map(PathBuf::from).or_else(|| Some(home()?.join(".cache")))?
+    };
+    Some(caches.join("vela/code"))
+}
+
 fn main() -> std::process::ExitCode {
     use std::io::IsTerminal;
+    #[cfg(all(unix, feature = "node"))]
+    vela_sys::signal::reset();
     let style = Style {
         color: std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none(),
     };
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    let command = Cli::command().arg_required_else_help(true);
+    let direct = raw_args.first().is_some_and(|arg| arg != "help" && command.find_subcommand(arg).is_none());
     let explicit = raw_args.first().is_some_and(|arg| arg == "run");
     let invocation = &raw_args[usize::from(explicit)..];
     if let [name, args @ ..] = invocation
-        && (explicit || !is_vela_subcommand(name))
+        && (explicit || direct)
     {
         match package::script(name, args, explicit) {
             Ok(None) => {}
@@ -148,147 +306,99 @@ fn main() -> std::process::ExitCode {
             Err(error) => return exit_from_result(Err(error), style),
         }
     }
-    if let Some(first) = raw_args.first()
-        && !is_vela_subcommand(first)
-    {
-        return exit_from_result(run_node_compat(&raw_args, style), style);
-    }
-    let matches = Cli::command().get_matches();
+    let matches = command.try_get_matches().unwrap_or_else(|err| {
+        if direct && err.use_stderr() {
+            let _ = err.print();
+            std::process::exit(9);
+        }
+        err.exit()
+    });
     let lints = lint_settings(&matches);
-    let cli = match Cli::from_arg_matches(&matches) {
-        Ok(cli) => cli,
-        Err(error) => error.exit(),
+    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|err| err.exit());
+    #[cfg(feature = "node")]
+    {
+        let startup = match &cli.command {
+            None if !cli.direct.node_version => Some((
+                &cli.direct.runtime,
+                &matches,
+                cli.direct.args.first().map(std::path::Path::new),
+                cli.direct.args.get(1..).unwrap_or_default(),
+            )),
+            Some(Command::Run { runtime, compile, args }) => Some((
+                runtime,
+                matches.subcommand().unwrap().1,
+                Some(compile.file.as_path()),
+                args.as_slice(),
+            )),
+            _ => None,
+        };
+        if let Some((runtime, parsed, file, args)) = startup {
+            if runtime.watch.enabled() {
+                return exit_from_result(runtime.watch.run(file, &raw_args, args), style);
+            }
+            if let Err(error) = runtime.load_env(parsed) {
+                eprintln!("node: {error}");
+                return std::process::ExitCode::from(9);
+            }
+        }
+    }
+    let result = match cli.command {
+        Some(command) => run(command, lints, style, invocation),
+        None => run_node_compat(cli.direct, &raw_args, style),
     };
-    exit_from_result(run(cli, lints, style), style)
+    exit_from_result(result, style)
 }
 
-fn run_node_compat(args: &[String], style: Style) -> Result<i32, Error> {
-    let mut eval_code: Option<String> = None;
-    let mut print_eval = false;
-    let mut input_type: Option<String> = None;
-    let mut preloads: Vec<String> = Vec::new();
-    let mut conditions: Vec<String> = Vec::new();
-    let mut no_addons = false;
-    let mut preserve_symlinks = false;
-    let mut preserve_symlinks_main = false;
-    let mut entry_file: Option<PathBuf> = None;
-    let mut script_args: Vec<String> = Vec::new();
-    // Where Vela's own options end: `process.execArgv` is the arguments before it.
-    let mut own = args.len();
-
-    let mut i = 0;
-    while i < args.len() {
-        let arg = &args[i];
-        if arg == "--" {
-            own = i;
-            i += 1;
-            if entry_file.is_none() && eval_code.is_none() && i < args.len() {
-                entry_file = Some(PathBuf::from(&args[i]));
-                i += 1;
-            }
-            script_args.extend(args[i..].iter().cloned());
-            break;
+fn check_syntax(entry_file: Option<PathBuf>, input_type: Option<&str>) -> Result<i32, Error> {
+    let (path, source) = match entry_file {
+        Some(path) if path.as_os_str() != "-" => {
+            let source = std::fs::read_to_string(&path)?;
+            (path, source)
         }
-        if arg == "-v" {
-            println!("v26.12.1");
-            return Ok(0);
+        _ => {
+            let name = if input_type == Some("module") { "[stdin].mjs" } else { "[stdin].cjs" };
+            (PathBuf::from(name), std::io::read_to_string(std::io::stdin())?)
         }
-        if arg == "-e" || arg == "--eval" {
-            i += 1;
-            let code = args.get(i).ok_or_else(|| format!("{arg} requires an argument"))?;
-            eval_code = Some(code.clone());
-            i += 1;
-            continue;
-        }
-        if let Some(code) = arg.strip_prefix("--eval=") {
-            eval_code = Some(code.to_string());
-            i += 1;
-            continue;
-        }
-        if arg == "-p" || arg == "--print" {
-            i += 1;
-            let code = args.get(i).ok_or_else(|| format!("{arg} requires an argument"))?;
-            eval_code = Some(code.clone());
-            print_eval = true;
-            i += 1;
-            continue;
-        }
-        if let Some(code) = arg.strip_prefix("--print=") {
-            eval_code = Some(code.to_string());
-            print_eval = true;
-            i += 1;
-            continue;
-        }
-        if arg == "-r" || arg == "--require" {
-            i += 1;
-            let req = args.get(i).ok_or_else(|| format!("{arg} requires an argument"))?;
-            preloads.push(req.clone());
-            i += 1;
-            continue;
-        }
-        if let Some(req) = arg.strip_prefix("--require=") {
-            preloads.push(req.to_string());
-            i += 1;
-            continue;
-        }
-        if arg == "-C" || arg == "--conditions" {
-            i += 1;
-            if let Some(c) = args.get(i) {
-                conditions.push(c.clone());
-            }
-            i += 1;
-            continue;
-        }
-        if let Some(c) = arg.strip_prefix("--conditions=") {
-            conditions.push(c.to_string());
-            i += 1;
-            continue;
-        }
-        if arg == "--input-type" {
-            i += 1;
-            if let Some(t) = args.get(i) {
-                input_type = Some(t.clone());
-            }
-            i += 1;
-            continue;
-        }
-        if let Some(t) = arg.strip_prefix("--input-type=") {
-            input_type = Some(t.to_string());
-            i += 1;
-            continue;
-        }
-        if arg == "--no-addons" {
-            no_addons = true;
-            i += 1;
-            continue;
-        }
-        if arg == "--preserve-symlinks" {
-            preserve_symlinks = true;
-            i += 1;
-            continue;
-        }
-        if arg == "--preserve-symlinks-main" {
-            preserve_symlinks_main = true;
-            i += 1;
-            continue;
-        }
-        if arg.starts_with('-') {
-            // Skip common Node boolean/value flags that Vela doesn't reject.
-            i += 1;
-            continue;
-        }
-        own = i;
-        if eval_code.is_some() {
-            script_args.extend(args[i..].iter().cloned());
-            break;
-        }
-        entry_file = Some(PathBuf::from(arg));
-        script_args.extend(args[i + 1..].iter().cloned());
-        break;
+    };
+    if let Err(error) = vela_front::check_syntax(&path, source) {
+        eprintln!("{}:{}:{}\nSyntaxError: {}", error.source, error.line, error.column, error.message);
+        return Ok(1);
     }
+    Ok(0)
+}
 
+fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, Error> {
+    if direct.node_version {
+        println!("v26.12.1");
+        return Ok(0);
+    }
+    let print_eval = direct.print_result || direct.print.is_some();
+    let eval_code = direct.print.or(direct.eval);
+    let input_type = direct.input_type;
+
+    let node_args::Loader { conditions, no_addons, preserve_symlinks, preserve_symlinks_main } = direct.loader;
+    // Clap leaves the entire script tail intact. Use its length to preserve
+    // the original spelling and grouping of options in process.execArgv.
+    let mut script_args = direct.args.into_iter();
+    let eval_code = if direct.print_result && eval_code.is_none() {
+        script_args.next()
+    } else {
+        eval_code
+    };
+    let own = raw.len() - script_args.len();
+    let entry_file = if eval_code.is_none() { script_args.next().map(PathBuf::from) } else { None };
+    if direct.runtime.check {
+        return check_syntax(entry_file, input_type.as_deref());
+    }
     #[cfg(feature = "node")]
-    vela_node::set_exec_argv(args[..own].to_vec(), eval_code.clone());
+    let expose_internals = direct.runtime.flags.expose_internals;
+    #[cfg(feature = "node")]
+    {
+        vela_node::set_node_flags(direct.runtime.values());
+        let opts = &raw[..own];
+        let end = own - usize::from(opts.last().is_some_and(|s| s == "--"));
+        vela_node::set_exec_argv(raw[..end].to_vec(), eval_code.clone());
+    }
     let mut temp_file: Option<PathBuf> = None;
     let file_to_run = if let Some(code) = eval_code {
         let ext = if input_type.as_deref() == Some("module") { "mjs" } else { "cjs" };
@@ -300,12 +410,17 @@ fn run_node_compat(args: &[String], style: Style) -> Result<i32, Error> {
                 .map_or(0, |d| d.as_nanos())
         ));
         let mut full_code = String::new();
-        for preload in &preloads {
-            full_code.push_str(&format!("require({preload:?});\n"));
-        }
-        if print_eval && !code.contains(';') && !code.contains('\n') {
-            full_code.push_str(&format!("console.log(({code}));\n"));
-            print_eval = false;
+        if print_eval {
+            if let Some(expr) = vela_front::print_expression(&path, &code)? {
+                full_code.push_str(&code[..expr.start]);
+                full_code.push_str("console.log((");
+                full_code.push_str(&code[expr.clone()]);
+                full_code.push_str("))");
+                full_code.push_str(&code[expr.end..]);
+            } else {
+                full_code.push_str(&code);
+                full_code.push_str("\n;console.log(undefined);");
+            }
         } else {
             full_code.push_str(&code);
         }
@@ -319,21 +434,29 @@ fn run_node_compat(args: &[String], style: Style) -> Result<i32, Error> {
     };
 
     let mut rt = Rt::new();
-    rt.set_limits(vela::Limits {
-        steps: u64::MAX,
-        ..vela::Limits::default()
-    });
+    rt.set_limits(runtime_limits(direct.runtime.max_old_space_size, None));
     let mut lints = LintConfig::new();
     lints.set(Selector::Group(vela::lint::Group::All), Level::Allow);
     rt.set_lints(lints);
     rt.set_target(TargetConfig::new());
     rt.set_loader(vela::LoaderConfig {
+        #[cfg(feature = "node")]
+        on_load: watch::reporter(),
+        require: direct.runtime.require,
+        import: direct.runtime.import,
         conditions,
+        #[cfg(feature = "node")]
+        expose_internals,
         no_addons,
         preserve_symlinks,
         preserve_symlinks_main,
         ..Default::default()
     });
+    if temp_file.is_none()
+        && let Some(dir) = code_cache_dir()
+    {
+        rt.cache_code(&dir, &file_to_run);
+    }
     let compiled = rt.compile(&file_to_run);
     for diagnostic in rt.take_diagnostics() {
         eprintln!("{}\n", vela::diagnostic::render_lint(&diagnostic, style));
@@ -357,12 +480,7 @@ fn run_node_compat(args: &[String], style: Style) -> Result<i32, Error> {
                 vela_node::set_argv(argv);
             }
             match rt.run_program(&rt.link(compiled)?, vela_front::ENTRY) {
-                Ok(val) => {
-                    if print_eval {
-                        print_result(val);
-                    }
-                    Ok(rt.exit_code().unwrap_or(0))
-                }
+                Ok(_) => Ok(rt.exit_code().unwrap_or(0)),
                 Err(error) if error.downcast_ref::<vela::RunError>().and_then(vela::RunError::exit_code).is_none() => {
                     if let Some(code) = rt.exit_code() {
                         eprintln!("{}", vela::diagnostic::render(error.as_ref(), style));
@@ -415,11 +533,51 @@ fn lint_settings(matches: &clap::ArgMatches) -> LintConfig {
     config
 }
 
-fn run(cli: Cli, lints: LintConfig, style: Style) -> Result<i32, Error> {
-    let (compile, action) = match cli.command {
+/// Preserve the original spelling of Node options, excluding the file,
+/// script arguments and compiler-only switches such as --no-types.
+#[cfg(feature = "node")]
+fn run_exec_argv(invocation: &[String]) -> Vec<String> {
+    let mut parser = Runtime::augment_args(node_args::loader_options());
+    let mut options = Vec::new();
+    let mut args = invocation.iter().take_while(|s| s.as_str() != "--").peekable();
+    while let Some(arg) = args.next() {
+        if !arg.starts_with('-') {
+            continue;
+        }
+        if parser.try_get_matches_from_mut([arg]).is_ok() {
+            options.push(arg.clone());
+        } else if let Some(&value) = args.peek()
+            && parser.try_get_matches_from_mut([arg, value]).is_ok()
+        {
+            options.extend([arg.clone(), value.clone()]);
+            args.next();
+        }
+    }
+    options
+}
+
+fn run(command: Command, lints: LintConfig, style: Style, invocation: &[String]) -> Result<i32, Error> {
+    #[cfg(feature = "node")]
+    let mut expose_internals = false;
+    let mut heap_size = None;
+    let mut preloads = (Vec::new(), Vec::new());
+    let (compile, action) = match command {
         Command::X { args } => return package::binary(&args[0], &args[1..]),
         Command::Repl => return repl::run(style),
-        Command::Run(compile) => (compile, Action::Run),
+        Command::Run { compile, runtime, args } => {
+            if runtime.check {
+                return check_syntax(Some(compile.file), None);
+            }
+            #[cfg(feature = "node")]
+            {
+                expose_internals = runtime.flags.expose_internals;
+                vela_node::set_node_flags(runtime.values());
+                vela_node::set_exec_argv(run_exec_argv(invocation), None);
+            }
+            heap_size = runtime.max_old_space_size;
+            preloads = (runtime.require, runtime.import);
+            (compile, Action::Run(args))
+        }
         Command::EmitIr(compile) => (compile, Action::EmitIr),
         Command::Dis(compile) => (compile, Action::Dis),
         Command::RunIr { file, entry } => {
@@ -439,10 +597,7 @@ fn run(cli: Cli, lints: LintConfig, style: Style) -> Result<i32, Error> {
     };
     let mut rt = Rt::new();
     // As `node` runs: no step budget unless asked for (embedders keep `Limits`' default).
-    rt.set_limits(vela::Limits {
-        steps: compile.max_steps.unwrap_or(u64::MAX),
-        ..vela::Limits::default()
-    });
+    rt.set_limits(runtime_limits(heap_size, compile.max_steps));
     if compile.no_types {
         rt.set_options(Options {
             use_type_evidence: false,
@@ -458,26 +613,40 @@ fn run(cli: Cli, lints: LintConfig, style: Style) -> Result<i32, Error> {
     }
     rt.set_target(target);
     rt.set_loader(vela::LoaderConfig {
-        conditions: compile.conditions.clone(),
-        preserve_symlinks: compile.preserve_symlinks,
-        preserve_symlinks_main: compile.preserve_symlinks_main,
+        #[cfg(feature = "node")]
+        on_load: watch::reporter(),
+        require: preloads.0,
+        import: preloads.1,
+        conditions: compile.loader.conditions,
+        no_addons: compile.loader.no_addons,
+        #[cfg(feature = "node")]
+        expose_internals,
+        preserve_symlinks: compile.loader.preserve_symlinks,
+        preserve_symlinks_main: compile.loader.preserve_symlinks_main,
         ..Default::default()
     });
+    if matches!(action, Action::Run(_))
+        && let Some(dir) = code_cache_dir()
+    {
+        rt.cache_code(&dir, &compile.file);
+    }
     let compiled = rt.compile(&compile.file);
     for diagnostic in rt.take_diagnostics() {
         eprintln!("{}\n", vela::diagnostic::render_lint(&diagnostic, style));
     }
     let compiled = compiled?;
     match action {
-        Action::Run => {
+        Action::Run(args) => {
             // Node's `process.argv`: the program, then the entry file's absolute path.
             #[cfg(feature = "node")]
             vela_node::set_argv(vec![
                 std::env::current_exe().map(|path| path.display().to_string()).unwrap_or_default(),
                 std::path::absolute(&compile.file).unwrap_or_else(|_| compile.file.clone()).display().to_string(),
-            ]);
+            ].into_iter().chain(args).collect());
+            let print_value = !compiled.entry_commonjs;
             match rt.run_program(&rt.link(compiled)?, vela_front::ENTRY) {
-                Ok(result) => print_result(result),
+                Ok(result) if print_value => print_result(result),
+                Ok(_) => {}
                 // A throw nothing caught, after Node's 'exit': with the code it left.
                 Err(error) if error.downcast_ref::<vela::RunError>().and_then(vela::RunError::exit_code).is_none() => {
                     let Some(code) = rt.exit_code() else {
@@ -498,7 +667,7 @@ fn run(cli: Cli, lints: LintConfig, style: Style) -> Result<i32, Error> {
 }
 
 enum Action {
-    Run,
+    Run(Vec<String>),
     EmitIr,
     Dis,
 }
@@ -561,6 +730,16 @@ fn print_result(result: Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "node")]
+    #[test]
+    fn suite_flags_cannot_start_a_supervisor_or_skip_execution() {
+        let mut parser = node_args::runtime_options();
+        for arg in ["--watch", "--watch-path=.", "--check", "--import=./pre.mjs"] {
+            assert!(parser.try_get_matches_from_mut([arg]).is_err());
+        }
+        assert!(parser.try_get_matches_from_mut(["--no-warnings"]).is_ok());
+    }
 
     #[test]
     fn commands_without_lint_flags_do_not_panic() {

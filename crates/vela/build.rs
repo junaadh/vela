@@ -56,7 +56,7 @@ fn library() -> Option<vela_front::Library> {
     #[cfg(feature = "napi")]
     {
         hosts.push("vela:addons".to_string());
-        host_exports.insert("vela:addons".to_string(), vec!["load".to_string()]);
+        host_exports.insert("vela:addons".to_string(), vec!["load".to_string(), "version".to_string()]);
     }
     hosts.push("vela:eval".to_string());
     host_exports.insert(

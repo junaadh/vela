@@ -22,7 +22,7 @@ cli = ["dep:serde_json", "dep:tempfile", "dep:clap", "dep:clap_complete", "vela-
 # Native addons (`.node` files) through Node-API.
 napi = ["dep:vela-napi"]
 # Node's built-in modules (`node:path`, ...), ported from Node's own library.
-node = ["dep:vela-node"]
+node = ["dep:vela-node", "dep:vela-sys"]
 
 [build-dependencies]
 # The prelude and Node's library are compiled and lowered when Vela is built (see build.rs).
@@ -31,6 +31,7 @@ vela-vm = { path = "../vela-vm", default-features = false }
 vela-node = { path = "../vela-node", optional = true }
 
 [dependencies]
+vela-sys = { path = "../vela-sys", optional = true }
 vela-ir = { path = "../vela-ir" }
 vela-vm = { path = "../vela-vm", default-features = false }
 vela-front = { path = "../vela-front" }

@@ -93,8 +93,7 @@ impl<'rt> Run<'rt> {
             phase: Phase::Timers,
             interactive,
             first: !interactive,
-            // The main module may have queued immediates: the first turn tells.
-            left: if turns { IMMEDIATES | REFED_IMMEDIATES } else { 0 },
+            left: if interactive && turns { IMMEDIATES } else { 0 },
             // An idle prompt is still a live process. Skip beforeExit and exit.
             exited: interactive,
             jobs: Vec::new(),
@@ -157,6 +156,9 @@ impl<'rt> Run<'rt> {
             let jobs = std::mem::take(&mut self.jobs);
             if !jobs.is_empty() {
                 pool.dispatch(jobs);
+            }
+            if let Poll::Wait(_) = state {
+                self.rt.save_code(false);
             }
             match state {
                 Poll::Idle => return Ok(()),
@@ -232,6 +234,11 @@ impl<'rt> Run<'rt> {
                 Phase::Timers => {
                     self.metrics.loops += 1;
                     vela_host::set_loop_metrics(self.metrics);
+                    // Read the actual immediate count after entry and its jobs.
+                    // An unref'ed callback alone must not start the first turn.
+                    if self.first && self.turns {
+                        self.turn(2)?;
+                    }
                     if !self.alive()? {
                         if self.turns && !self.exited {
                             // Node's 'beforeExit': its listeners may queue more work, and
@@ -356,6 +363,7 @@ impl<'rt> Run<'rt> {
                     task,
                     resolver: host.resolver(slot),
                 }),
+                Completion::Resume(_, resume) => resume(),
                 Completion::Poll(future) => {
                     if let Some((slot, settle)) = host.poll_future(future.index) {
                         self.rt.vm()?.settle_with(self.program, slot.index, settle)?;
