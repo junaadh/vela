@@ -536,7 +536,7 @@ impl<'a> Cx<'a> {
             let len = encode(value, &mut buffer);
             self.heap().alloc_str(&buffer[..len])?
         } else {
-            self.heap().alloc_str(&crate::value::utf16(value))?
+            self.heap().alloc_utf8(value)?
         };
         Ok(JsString(self.handle(val)))
     }

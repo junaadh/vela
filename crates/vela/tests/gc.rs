@@ -110,6 +110,43 @@ fn strings_sharing_a_block_stay_intact() {
     }
 }
 
+/// Text put in front of a long string is written into the room before it. Only one string
+/// can have that room, and the strings that were there before stay as they are.
+#[test]
+fn long_strings_share_their_units_with_longer_ones() {
+    let source = r#"
+        function run(last) {
+            const body = "0123456789".repeat(9000) + last;
+            const same = (text, ...parts) => text.length === parts.join("").length && text === parts.join("");
+            const part = body.slice(5, 70000);
+            const one = "<a>" + body;
+            // The room before it is taken: a copy.
+            const two = "<bc>" + body;
+            const both = "[" + one;
+            const more = both + "]";
+            const other = both + ")";
+            const wide = "€" + body;
+            const inner = body.slice(80000);
+            let far = body;
+            for (let i = 0; i < 40; i++) { far = "prefix of some length ".repeat(20) + far; }
+            return [
+                same(body, "0123456789".repeat(9000), last), same(part, body.slice(5, 70000)),
+                same(one, "<a>", body), same(two, "<bc>", body), same(both, "[<a>", body),
+                same(more, "[<a>", body, "]"), same(other, "[<a>", body, ")"),
+                same(wide, "€", body), same(inner, "0123456789".repeat(1000), last),
+                same(far, "prefix of some length ".repeat(800), body),
+            ].join();
+        }
+        run("z") + "/" + run("€");
+    "#;
+    let all = ["true"; 10].join(",");
+    for gc_stress in [false, true] {
+        let rt = rt(true, 1 << 30);
+        rt.set_gc_stress(gc_stress);
+        assert_eq!(run(&rt, source), Ok(Value::from(format!("{all}/{all}").as_str())));
+    }
+}
+
 /// A million short-lived objects, some growing past their first storage chunk.
 #[test]
 fn garbage_objects_are_reclaimed() {

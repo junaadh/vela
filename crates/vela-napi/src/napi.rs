@@ -3,6 +3,7 @@
 
 use crate::*;
 use num_bigint::{BigInt, Sign};
+use std::borrow::Cow;
 use std::ffi::{CStr, c_char, c_void};
 
 /// `NAPI_AUTO_LENGTH`: a NUL-terminated string.
@@ -25,8 +26,8 @@ fn c_bytes<'a>(text: *const c_char, length: usize) -> Result<&'a [u8]> {
 }
 
 /// A UTF-8 C string argument, invalid sequences replaced as V8 does.
-fn c_text(text: *const c_char, length: usize) -> Result<String> {
-    Ok(String::from_utf8_lossy(c_bytes(text, length)?).into_owned())
+fn c_text<'a>(text: *const c_char, length: usize) -> Result<Cow<'a, str>> {
+    Ok(vela_vm::utf8_text(c_bytes(text, length)?))
 }
 
 /// A NUL-terminated name, or `""` for none.
@@ -1446,7 +1447,7 @@ pub unsafe extern "C" fn napi_create_function(
     result: *mut napi_value,
 ) -> napi_status {
     run(env, |env, cx| {
-        let name = if utf8name.is_null() { String::new() } else { c_text(utf8name, length)? };
+        let name = if utf8name.is_null() { Cow::Borrowed("") } else { c_text(utf8name, length)? };
         let function = native_function(env, cx, &name, cb, data)?;
         write(result, to_napi(cx, function)?)
     })

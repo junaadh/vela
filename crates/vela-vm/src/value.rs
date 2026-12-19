@@ -3,6 +3,7 @@
 //! payload, in bit patterns no number uses. Strings, closures and cells are indices into
 //! the collected [`Heap`].
 
+use std::borrow::Cow;
 use crate::{Fault, RunError};
 use crate::heap::Heap;
 use crate::heap::bigint::Operand;
@@ -340,6 +341,13 @@ impl Val {
         matches!(self.unpack(), V::Object(_) | V::Fn(_) | V::Closure(_))
     }
 
+    /// Whether it refers to something the collector may free. Also small BigInts.
+    #[inline(always)]
+    pub(crate) fn on_heap(self) -> bool {
+        let tag = self.bits() >> TAG_SHIFT;
+        tag >= TAG_CLOSURE || tag == TAG_BIGINT
+    }
+
     #[inline(always)]
     pub(crate) fn unpack(self) -> V {
         if self.is_num() {
@@ -471,7 +479,8 @@ pub(crate) fn is_narrow(units: &[u16]) -> bool {
 }
 
 /// How many of `units`, from the first on, `holds` accepts. Sixteen at a time with no
-/// early exit, which the compiler vectorizes.
+/// early exit, which the compiler vectorizes. Finding the place in the last sixteen that way
+/// too is slower: most runs are short.
 #[inline]
 pub fn run_while<T: Copy>(units: &[T], holds: impl Fn(T) -> bool) -> usize {
     let mut at = 0;
@@ -484,21 +493,51 @@ pub fn run_while<T: Copy>(units: &[T], holds: impl Fn(T) -> bool) -> usize {
     at + units[at..].iter().take_while(|&&unit| holds(unit)).count()
 }
 
+/// How many UTF-16 units `text` has, and whether one of them needs more than a byte.
+pub(crate) fn utf16_len(text: &str) -> (usize, bool) {
+    // Each character has one byte that is no continuation, and is a pair from U+10000 on.
+    let units = |byte: u8| u8::from(byte as i8 >= -0x40) + u8::from(byte >= 0xF0);
+    let (mut len, mut most) = (0, 0);
+    // So few that their sum fits a byte, which the compiler vectorizes best.
+    for chunk in text.as_bytes().chunks(64) {
+        len += usize::from(chunk.iter().fold(0, |sum, &byte| sum + units(byte)));
+        most = chunk.iter().fold(most, |most, &byte| byte.max(most));
+    }
+    (len, most >= 0xC4)
+}
+
 /// `text` as UTF-16.
 pub(crate) fn utf16(text: &str) -> Vec<u16> {
-    let mut out = Vec::with_capacity(text.len());
+    let mut out = vec![0; utf16_len(text).0];
+    write_utf16(text, &mut out);
+    out
+}
+
+/// Writes `text` as UTF-16 to `out`, which has its length.
+pub(crate) fn write_utf16(text: &str, out: &mut [u16]) {
+    let mut at = 0;
     let mut rest = text;
     while !rest.is_empty() {
         let bytes = rest.as_bytes();
         let whole = bytes.as_chunks::<16>().0.iter().take_while(|chunk| chunk.is_ascii()).count() * 16;
         let run = whole + bytes[whole..].iter().take_while(|byte| byte.is_ascii()).count();
-        out.extend(bytes[..run].iter().map(|&byte| u16::from(byte)));
+        widen(&bytes[..run], &mut out[at..at + run]);
+        at += run;
         rest = &rest[run..];
         let other = rest.find(|c: char| c.is_ascii()).unwrap_or(rest.len());
-        out.extend(rest[..other].encode_utf16());
+        for unit in rest[..other].encode_utf16() {
+            out[at] = unit;
+            at += 1;
+        }
         rest = &rest[other..];
     }
-    out
+}
+
+/// `bytes` as text, invalid UTF-8 replaced as JavaScript's decoders do. As
+/// `String::from_utf8_lossy`, but valid text, nearly all there is, is checked many bytes at
+/// a time.
+pub fn utf8_text(bytes: &[u8]) -> Cow<'_, str> {
+    std::str::from_utf8(bytes).map_or_else(|_| String::from_utf8_lossy(bytes), Cow::Borrowed)
 }
 
 /// Copies one-byte units into UTF-16 storage.
@@ -1105,4 +1144,18 @@ mod tests {
         assert!(!Val::str(EMPTY).truthy());
         assert!(heap.alloc_str(&[b'a'.into()]).unwrap().truthy());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn text_becomes_the_units_the_standard_library_gives() {
+    let long = "plain text, then ".repeat(5);
+    let mixed = format!("{long}€{long}é\u{1F600}{long}ÿ");
+    for text in ["", "a", "é", "ÿĀ", "ހެލޯ ވޯލްޑް", "a\u{1F600}b", "\u{FFFF}\u{10000}", &long, &mixed] {
+        let expected: Vec<u16> = text.encode_utf16().collect();
+        assert_eq!(utf16(text), expected, "{text}");
+        assert_eq!(utf16_len(text), (expected.len(), !is_narrow(&expected)), "{text}");
+        assert_eq!(utf8_text(text.as_bytes()), text);
+    }
+    assert_eq!(utf8_text(b"a\xE2\x82b\xFF"), "a\u{FFFD}b\u{FFFD}");
 }

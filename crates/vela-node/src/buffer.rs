@@ -8,7 +8,7 @@
 //! which is given only arguments in range; out of range ones are clamped here, never read.
 
 use vela_host::{Registry, Typed};
-use vela_vm::{ArrayBuffer, Cx, JsString, JsValue, Throw, TypedArray, run_while};
+use vela_vm::{ArrayBuffer, Cx, JsString, JsValue, Throw, TypedArray, run_while, utf8_text};
 
 /// Node's `enum encoding` (src/node.h), the numbers `encodingsMap` gives each name.
 const ASCII: u8 = 0;
@@ -565,7 +565,7 @@ pub fn install(registry: &mut Registry) {
         .and_then(|module| {
             // The UTF-16 length of the bytes decoded as `utf8Slice` decodes them.
             module.function("stringLengthUtf8", |cx: &mut Cx, view: TypedArray<u8>| -> Result<f64, Throw> {
-                Ok(String::from_utf8_lossy(cx.slice(view)?).chars().map(char::len_utf16).sum::<usize>() as f64)
+                Ok(utf8_text(cx.slice(view)?).chars().map(char::len_utf16).sum::<usize>() as f64)
             })
         })
         .and_then(|module| {
@@ -697,7 +697,7 @@ pub fn install(registry: &mut Registry) {
                 let bytes = cx.slice(buf)?;
                 let end = clamp(end, bytes.len());
                 let start = clamp(start, end);
-                Ok(String::from_utf8_lossy(&bytes[start..end]).into_owned())
+                Ok(utf8_text(&bytes[start..end]).into_owned())
             })
         })
         .and_then(|module| {

@@ -67,7 +67,7 @@ impl<T: Pod> Default for Chunks<T> {
 
 impl<T: Pod> Chunks<T> {
     /// Elements in a page.
-    const PAGE: usize = PAGE_BYTES / size_of::<T>();
+    pub(crate) const PAGE: usize = PAGE_BYTES / size_of::<T>();
 
     pub(crate) fn clear(&mut self) {
         self.free.iter_mut().for_each(Vec::clear);
@@ -99,10 +99,13 @@ impl<T: Pod> Chunks<T> {
         Some((start, capacity as u32))
     }
 
+    /// Frees a chunk. Of one longer than a page, `start` may be anywhere in its first page,
+    /// and `capacity` what follows, if that is more than half.
     pub(crate) fn release(&mut self, start: u32, capacity: u32) {
-        let (class, _) = size_class(capacity as usize);
-        self.free_list(class).push(start);
-        self.freed += capacity as usize;
+        let (class, capacity) = size_class(capacity as usize);
+        let before = if capacity > Self::PAGE { start % Self::PAGE as u32 } else { 0 };
+        self.free_list(class).push(start - before);
+        self.freed += capacity;
     }
 
     fn free_list(&mut self, class: usize) -> &mut Vec<u32> {

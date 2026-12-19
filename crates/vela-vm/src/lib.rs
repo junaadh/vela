@@ -51,7 +51,7 @@ use load::{FuncInfo, Insn, target};
 pub use load::StackFrame;
 /// An arbitrary-precision integer: what a JavaScript BigInt crosses as.
 pub use num_bigint::BigInt;
-pub use value::{Wide, run_while};
+pub use value::{Wide, run_while, utf8_text};
 use heap::{ClassCall, ClosureRec, ErrorKind, Heap, number_units};
 
 pub mod api;

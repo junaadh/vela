@@ -27,6 +27,7 @@ pub(crate) mod buffers;
 mod collections;
 pub(crate) mod direct;
 pub(crate) mod hosted;
+mod mark;
 mod promise;
 pub(crate) mod date;
 pub(crate) mod json;
@@ -48,24 +49,36 @@ pub(crate) const MAX_STR_LEN: usize = (1 << 29) - 24;
 pub(crate) const LONG_STR: u32 = (1 << 24) - 1;
 const MAX_BLOCKS: usize = 1 << 24;
 
-// A short-lived string or view costs at least one block. Even with a
-// large live heap, collect before its 24-bit block id can overflow.
-// Leave headroom for native operations allocating between safe points.
-fn allocation_budget(live: usize, limit: usize, blocks: usize) -> usize {
-    // The allocation counter starts at zero after each collection.
-    let growth = (live * GROWTH_PERCENT / 100).clamp(MIN_TRIGGER, limit.max(MIN_TRIGGER));
-    let remaining = MAX_BLOCKS.saturating_sub(blocks);
-    growth.min((remaining / 2 * size_of::<Block>()).max(MIN_TRIGGER))
+/// The bytes to allocate before the next collection.
+fn allocation_budget(live: usize, limit: usize) -> usize {
+    (live * GROWTH_PERCENT / 100).clamp(MIN_TRIGGER, limit.max(MIN_TRIGGER))
+}
+
+/// The block that makes a collection due, with `blocks` live: a string's id has 24 bits.
+/// Leaves as much again for native operations allocating between safe points.
+fn block_budget(blocks: usize) -> usize {
+    blocks + MAX_BLOCKS.saturating_sub(blocks) / 2
 }
 
 #[cfg(test)]
 #[test]
-fn string_block_pressure_caps_the_allocation_budget() {
+fn the_next_collection_is_due_by_bytes_or_by_strings() {
     let limit = 1 << 30;
-    let remaining = 1 << 20;
-    assert!(allocation_budget(limit / 2, limit, MAX_BLOCKS - remaining) < remaining * size_of::<Block>());
-    assert_eq!(allocation_budget(0, limit, 0), MIN_TRIGGER);
-    assert_eq!(allocation_budget(8 * MIN_TRIGGER, limit, 0), 20 * MIN_TRIGGER);
+    assert_eq!(allocation_budget(0, limit), MIN_TRIGGER);
+    assert_eq!(allocation_budget(8 * MIN_TRIGGER, limit), 8 * MIN_TRIGGER * GROWTH_PERCENT / 100);
+    assert_eq!(allocation_budget(limit, limit), limit);
+    assert_eq!(block_budget(0), MAX_BLOCKS / 2);
+    assert_eq!(block_budget(MAX_BLOCKS - 2), MAX_BLOCKS - 1);
+
+    let mut heap = Heap::default();
+    heap.reset(0);
+    heap.block_limit = 2;
+    for due in [false, false, true] {
+        heap.alloc_bytes(b"long enough to need a block").unwrap();
+        assert_eq!(heap.due(), due);
+    }
+    heap.collect(&[], limit).unwrap();
+    assert!(!heap.due());
 }
 
 const FREE: u8 = 0;
@@ -191,12 +204,15 @@ pub(crate) struct Block {
     size: u32,
     pub used: u32,
     /// For a view of part of another string: the block whose units these are, which lives
-    /// as long as this one does. `NO_PARENT` for a block with units of its own. Never a
-    /// view itself. A view's capacity is its length, so it never grows in place.
+    /// as long as this one does. `NO_PARENT` for a block with units of its own. A view
+    /// itself if a longer string took its units over (`Heap::prepend`). A view's capacity is its length, so it never grows in place.
     pub parent: u32,
 }
 
 const NO_PARENT: u32 = u32::MAX;
+/// From this many units on, a string leaves room before it: text is often put in front of a
+/// long one (`"<script>" + json`), and then need not be copied.
+const LONG: usize = 1 << 16;
 const WIDE: u32 = 1 << 31;
 
 impl Block {
@@ -708,6 +724,8 @@ pub(crate) struct Heap {
     /// Bytes allocated since the last collection, and the amount that makes one due.
     allocated: usize,
     trigger: usize,
+    /// The block that makes one due.
+    block_limit: usize,
     /// Collect at every safe point: for testing the collector.
     pub(crate) stress: bool,
     /// Marking's to-do list, kept for its capacity.
@@ -764,6 +782,7 @@ impl Heap {
         self.dyn_fn_meta.clear();
         self.allocated = 0;
         self.trigger = MIN_TRIGGER;
+        self.block_limit = block_budget(0);
         self.collections = 0;
     }
 
@@ -875,17 +894,32 @@ impl Heap {
         if n > MAX_STR_LEN {
             return Err(RunError::Fault(Fault::StringTooLong));
         }
-        let (start, capacity) = if wide { self.units.alloc(n)? } else { self.bytes.alloc(n)? };
+        let (mut start, mut capacity) = if wide { self.units.alloc(n)? } else { self.bytes.alloc(n)? };
+        if n >= LONG {
+            let most = if wide { Chunks::<u16>::PAGE } else { Chunks::<u8>::PAGE };
+            let before = ((capacity - n as u32) / 2).min(most as u32 - 1);
+            start += before;
+            capacity -= before;
+        }
         let block = self.blocks.alloc(Block {
             start,
             size: if wide { capacity | WIDE } else { capacity },
             used: n as u32,
             parent: NO_PARENT,
         });
-        if block as usize >= MAX_BLOCKS {
-            return Err(RunError::Fault(Fault::TooManyStrings));
+        // Room to grow costs nothing until it is written.
+        self.allocated += size_of::<Block>() + (n << u32::from(wide));
+        self.count_block(block)
+    }
+
+    /// A new block's id, which a string has 24 bits for.
+    fn count_block(&mut self, block: u32) -> Result<u32, RunError> {
+        if block as usize >= self.block_limit {
+            self.trigger = 0;
+            if block as usize >= MAX_BLOCKS {
+                return Err(RunError::Fault(Fault::TooManyStrings));
+            }
         }
-        self.allocated += size_of::<Block>() + ((capacity as usize) << u32::from(wide));
         Ok(block)
     }
 
@@ -937,6 +971,21 @@ impl Heap {
         self.string_prefix(block, units.len())
     }
 
+    /// `text` as a string, a byte each when its units fit.
+    pub(crate) fn alloc_utf8(&mut self, text: &str) -> Result<Val, RunError> {
+        if text.is_ascii() {
+            return self.alloc_bytes(text.as_bytes());
+        }
+        let (len, wide) = crate::value::utf16_len(text);
+        if !wide {
+            return self.alloc_str(&crate::value::utf16(text));
+        }
+        let block = self.new_block(len, true)?;
+        let start = self.blocks.items[block as usize].start as usize;
+        crate::value::write_utf16(text, &mut self.units.data[start..start + len]);
+        self.string_prefix(block, len)
+    }
+
     // A long prefix must keep its own length even as the backing block grows.
     fn string_prefix(&mut self, block: u32, len: usize) -> Result<Val, RunError> {
         if len < LONG_STR as usize {
@@ -955,11 +1004,8 @@ impl Heap {
             used: len,
             parent: if source.parent == NO_PARENT { from } else { source.parent },
         });
-        if view as usize >= MAX_BLOCKS {
-            return Err(RunError::Fault(Fault::TooManyStrings));
-        }
         self.allocated += size_of::<Block>();
-        Ok(Val::heap_str(view, len))
+        Ok(Val::heap_str(self.count_block(view)?, len))
     }
 
     /// Units `start..end` of `s` (within it) as a string: a long one shares `s`'s units.
@@ -1156,6 +1202,12 @@ impl Heap {
         let head = Piece::of(self, a, &mut digits_a, &mut scratch_a);
         let head_len = head.len(pool);
         let total = head_len + tail_len;
+        if tail_len >= LONG
+            && let V::Str(S::Heap { block, .. }) = b.unpack()
+            && let Some(text) = self.prepend(pool, &head, head_len, block, tail_len)?
+        {
+            return Ok(text);
+        }
         if total == 0 {
             return Ok(Val::str(crate::value::EMPTY));
         }
@@ -1177,13 +1229,37 @@ impl Heap {
         self.string_prefix(block, total)
     }
 
+    /// `head` followed by the `len` units, at least `LONG`, of string `block`: written into the
+    /// room before them, if there is enough. The new string's block takes the units over, and
+    /// `block` is a view of it from then on, so only one string can have that room.
+    fn prepend(&mut self, pool: Pool<'_>, head: &Piece<'_>, head_len: usize, block: u32, len: usize) -> Result<Option<Val>, RunError> {
+        let old = self.blocks.items[block as usize];
+        let wide = old.wide();
+        let page = if wide { Chunks::<u16>::PAGE } else { Chunks::<u8>::PAGE };
+        // Storage this long starts at a page.
+        let room = old.start as usize % page;
+        let total = head_len + len;
+        let whole = old.parent == NO_PARENT && old.used as usize == len;
+        if !whole || head_len > room || total > MAX_STR_LEN || !(wide || head.narrow(self, pool)) {
+            return Ok(None);
+        }
+        let start = old.start - head_len as u32;
+        let new = self.blocks.alloc(Block { start, size: old.size + head_len as u32, used: total as u32, parent: NO_PARENT });
+        let view = &mut self.blocks.items[block as usize];
+        view.parent = new;
+        view.size = old.used | (old.size & WIDE);
+        head.copy_to(self, pool, wide, start as usize);
+        self.allocated += size_of::<Block>() + (head_len << u32::from(wide));
+        self.count_block(new)?;
+        self.string_prefix(new, total).map(Some)
+    }
+
     /// Marks everything reachable from `roots` and the globals, frees the rest, and sets
     /// the next trigger. Fails if more than `limit` bytes stay live.
     pub(crate) fn collect(&mut self, roots: &[Val], limit: usize) -> Result<(), RunError> {
         self.key_atoms.clear();
         self.collections += 1;
-        let mut work = std::mem::take(&mut self.work);
-        work.extend_from_slice(roots);
+        let mut work = roots.to_vec();
         work.extend((0..self.globals).map(Val::cell));
         work.extend_from_slice(&self.interactive_cells);
         work.extend(self.shapes.protos().map(Val::object));
@@ -1198,78 +1274,7 @@ impl Heap {
         self.promises.roots(&mut work);
         self.timers.roots(&mut work);
         self.hosted.roots(&mut work);
-        while let Some(value) = work.pop() {
-            match value.unpack() {
-                V::Str(S::Heap { block, .. }) => {
-                    if self.blocks.mark(block) {
-                        let parent = self.blocks.items[block as usize].parent;
-                        if parent != NO_PARENT {
-                            self.blocks.mark(parent);
-                        }
-                    }
-                }
-                V::BigInt(crate::value::Big::Heap(index)) => self.mark_bigint(index),
-                V::Closure(index) => {
-                    if self.closures.mark(index) {
-                        let rec = self.closures.items[index as usize];
-                        if let Some(cells) = self.captures(rec) {
-                            work.extend(cells.iter().map(|&cell| Val::cell(cell)));
-                        }
-                        if rec.props != NO_OBJECT {
-                            work.push(Val::object(rec.props));
-                        }
-                    }
-                }
-                V::Cell(index) => {
-                    if self.cells.mark(index) {
-                        work.push(self.cells.items[index as usize]);
-                    }
-                }
-                V::Object(index) => {
-                    if self.objects.mark(index) {
-                        let rec = self.objects.items[index as usize];
-                        work.push(rec.call);
-                        let start = rec.start as usize;
-                        let len = self.shapes.len(rec.shape) as usize;
-                        if let Some(values) = self.slots.data.get(start..start + len) {
-                            work.extend_from_slice(values);
-                        }
-                        if rec.task != NO_TASK
-                            && let Some(task) = self.tasks.items.get(rec.task as usize)
-                        {
-                            work.extend_from_slice(task.live());
-                            work.push(task.data);
-                        }
-                        if rec.promise != NO_PROMISE {
-                            self.promises.trace(rec.promise, &mut work);
-                        }
-                        if rec.host != NO_HOST {
-                            self.buffers.trace(rec.host, &mut work);
-                        }
-                        if rec.proxy != NO_PROXY
-                            && let Some(p) = self.proxies.get(rec.proxy as usize)
-                        {
-                            work.push(p.target);
-                            work.push(p.handler);
-                        }
-                    }
-                }
-                V::Array(index) => {
-                    if self.arrays.mark(index) {
-                        let rec = self.arrays.items[index as usize];
-                        if rec.props != NO_OBJECT {
-                            work.push(Val::object(rec.props));
-                        }
-                        let start = rec.start as usize;
-                        if let Some(values) = self.slots.data.get(start..start + rec.len as usize) {
-                            work.extend_from_slice(values);
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-        self.work = work;
+        self.mark(&work);
 
         self.regexp_text = (0, Vec::new());
         let units = &mut self.units;
@@ -1346,7 +1351,8 @@ impl Heap {
             return Err(RunError::HeapLimit);
         }
         self.allocated = 0;
-        self.trigger = allocation_budget(live, limit, blocks);
+        self.trigger = allocation_budget(live, limit);
+        self.block_limit = block_budget(blocks);
         Ok(())
     }
 
