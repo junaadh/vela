@@ -963,6 +963,59 @@ handler! {
 }
 
 handler! {
+    #[inline(never)]
+    fn op_array_extend_slow(code, pc, cx) {
+        decode!(Insn::ArrayExtend { dst, array, src });
+        check!(dst, array, src);
+        let target = r!(array);
+        if let Err(error) = cx.vm.extend_array(cx.program.pool(), target, r!(src)) {
+            fail!(error)
+        }
+        w!(dst, target);
+        safepoint!();
+        next!(pc + 1)
+    }
+}
+
+handler! {
+    /// `call.spread` and `call.method.spread`.
+    #[inline(never)]
+    fn op_call_spread_slow(code, pc, cx) {
+        let insn = code[pc].get();
+        let (Insn::CallSpread { dst, .. } | Insn::CallMethodSpread { dst, .. }) = insn else {
+            unreachable!("only these two come here")
+        };
+        check!(dst);
+        spend!();
+        let (base, top) = (cx.base, cx.top);
+        // For a stack captured in what is called.
+        cx.vm.fault_pc = pc;
+        let made = match insn {
+            Insn::CallMethodSpread { args, .. } => {
+                cx.vm.call_method_spread(cx.program, cx.host, cx.limits, args, dst, base, top, pc, pc + 1)
+            }
+            Insn::CallSpread { args, .. } => cx.vm.call_spread(cx.program, cx.host, cx.limits, args, dst, base, top, pc + 1),
+            _ => unreachable!("matched above"),
+        };
+        match made {
+            Ok(Made::Value(value)) => {
+                refresh!();
+                w!(dst, value);
+                safepoint!();
+                next!(pc + 1)
+            }
+            Ok(Made::Entered { pc, base, top }) => {
+                cx.base = base;
+                cx.top = top;
+                refresh!();
+                next!(pc)
+            }
+            Err(error) => fail!(error),
+        }
+    }
+}
+
+handler! {
     /// Makes `cx.call`, a step spent for it, through `cx.leaf`.
     #[inline(never)]
     fn op_call_leaf(code, pc, cx) {
@@ -1988,6 +2041,18 @@ handlers! {
         };
         refresh!();
         next!(entry)
+    }
+
+    ArrayExtend { dst, array, src } => fn op_array_extend(code, pc, cx) {
+        slow!(op_array_extend_slow)
+    }
+
+    CallSpread { dst, args } => fn op_call_spread(code, pc, cx) {
+        slow!(op_call_spread_slow)
+    }
+
+    CallMethodSpread { dst, args } => fn op_call_method_spread(code, pc, cx) {
+        slow!(op_call_spread_slow)
     }
 
     /// `target` is a pc, not an offset: see `Insn`.

@@ -22,87 +22,12 @@ function defaultCompare(a: unknown, b: unknown): number {
   return x > y ? 1 : 0;
 }
 
-// A stable sort of a few `items` by `compare`, in place, which compares as V8 does: the
-// sorted or descending start is kept or reversed, and the place of each item after it is
-// found by halving.
-function insertionSort<T>(items: T[], compare: Comparator<T>): void {
-  const len = items.length;
-  if (len < 2) {
-    return;
-  }
-  const descending = +compare(items[1], items[0]) < 0;
-  let sorted = 2;
-  while (sorted < len && +compare(items[sorted], items[sorted - 1]) < 0 === descending) {
-    sorted++;
-  }
-  if (descending) {
-    for (let low = 0, high = sorted - 1; low < high; low++, high--) {
-      const item = items[low];
-      items[low] = items[high];
-      items[high] = item;
-    }
-  }
-  for (; sorted < len; sorted++) {
-    const item = items[sorted];
-    let left = 0;
-    let right = sorted;
-    while (left < right) {
-      const middle = (left + right) >> 1;
-      if (+compare(item, items[middle]) < 0) {
-        right = middle;
-      } else {
-        left = middle + 1;
-      }
-    }
-    for (let i = sorted; i > left; i--) {
-      items[i] = items[i - 1];
-    }
-    items[left] = item;
-  }
-}
-
-// A stable merge sort of `items` by `compare`, in place.
-function mergeSort<T>(items: T[], compare: Comparator<T>): T[] {
-  const len = items.length;
-  let from = copyRange(items, 0, len);
-  let to = copyRange(items, 0, len);
-  for (let width = 1; width < len; width = width * 2) {
-    for (let start = 0; start < len; start = start + 2 * width) {
-      const middle = start + width < len ? start + width : len;
-      const end = start + 2 * width < len ? start + 2 * width : len;
-      let i = start;
-      let j = middle;
-      let k = start;
-      while (i < middle && j < end) {
-        if (+compare(from[j], from[i]) < 0) {
-          to[k] = from[j];
-          j++;
-        } else {
-          to[k] = from[i];
-          i++;
-        }
-        k++;
-      }
-      while (i < middle) {
-        to[k] = from[i];
-        i++;
-        k++;
-      }
-      while (j < end) {
-        to[k] = from[j];
-        j++;
-        k++;
-      }
-    }
-    const swap = from;
-    from = to;
-    to = swap;
-  }
-  for (let i = 0; i < len; i++) {
-    items[i] = from[i];
-  }
-  return items;
-}
+// Sorts `items`, an array no program sees, in place: by what `compare` gives, or with
+// `byText` by their text when no conversion runs code. The VM does it (`Vm::sort_items`):
+// this only runs for a `compare` that is a class or a proxy.
+const sortItems = <T>(items: T[], compare: Comparator<T>, byText: boolean): void => {
+  sortItems(items, (a: T, b: T): number => compare(a, b), byText);
+};
 
 // ArraySpeciesCreate, when it makes anything but a plain array: what
 // `source.constructor[Symbol.species]` constructs from `length` (a subclass of
@@ -770,11 +695,7 @@ class Array<T> {
     }
     present.length = count;
     const order: Comparator<T> = compare === undefined ? defaultCompare : compare;
-    if (count < 64) {
-      insertionSort(present, order);
-    } else {
-      mergeSort(present, order);
-    }
+    sortItems(present, order, compare === undefined);
     for (let i = 0; i < count; i++) {
       this[i] = present[i];
     }

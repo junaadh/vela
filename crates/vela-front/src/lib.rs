@@ -8669,7 +8669,7 @@ impl<'a> Builder<'a> {
             }
         }
         let op = if has_spread(args) {
-            let array = self.spread_array(args.iter().map(Some))?;
+            let array = self.call_array(args)?;
             arm(self);
             Op::CallSpread {
                 callee,
@@ -8682,6 +8682,15 @@ impl<'a> Builder<'a> {
             Op::CallThis { callee, this, args }
         };
         Ok(self.value(op, Type::Value))
+    }
+
+    /// The array a call spreads for `args`, one of which is `...x`. For a lone one that is
+    /// `x`, as it is an array by now: nothing runs before the call reads it.
+    fn call_array(&mut self, args: &[ast::ExprOrSpread]) -> Result<Reg> {
+        match args {
+            [only] if only.spread.is_some() => Ok(self.expr(&only.expr)?.reg),
+            _ => self.spread_array(args.iter().map(Some)),
+        }
     }
 
     /// A new array of `items` in order, `...x` items spread into it.
@@ -9063,7 +9072,7 @@ impl<'a> Builder<'a> {
                 {
                     let (object, name) = (*object, name.clone());
                     let op = if has_spread(args) {
-                        let args = self.spread_array(args.iter().map(Some))?;
+                        let args = self.call_array(args)?;
                         Op::CallMethodSpread { object, name, args }
                     } else {
                         let args = self.arguments(args)?;
@@ -9476,7 +9485,7 @@ impl<'a> Builder<'a> {
                     // At the property, as V8 places a method call in stack traces.
                     let at = self.context.source.locate(member.prop.span());
                     if has_spread(&call.args) {
-                        let args = self.spread_array(call.args.iter().map(Some))?;
+                        let args = self.call_array(&call.args)?;
                         let outer = self.loc;
                         self.loc = at.unwrap_or(outer);
                         let op = Op::CallMethodSpread { object, name, args };

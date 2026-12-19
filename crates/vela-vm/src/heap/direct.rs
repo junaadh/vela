@@ -2,7 +2,7 @@
 //! prelude's function, which does the same and the rest, is not entered.
 
 use super::{
-    ARRAY_PROTO, HOLEY, Heap, INDEX_ACCESSOR, MAP_STORE, MAX_ARRAY, NO_PROXY, OBJECT_PROTO, PLAIN_DATE, PLAIN_REGEXP, SET_STORE,
+    ARRAY_PROTO, HOLEY, Heap, INDEX_ACCESSOR, MAP_STORE, MAX_ARRAY, NO_PROXY, NO_SHAPE, OBJECT_PROTO, PLAIN_DATE, PLAIN_ARGUMENTS, PLAIN_REGEXP, SET_STORE,
     SPLIT_SYMBOL, SPREADABLE_SYMBOL, STRING_PROTO,
 };
 use crate::shape;
@@ -64,6 +64,9 @@ pub(crate) enum Direct {
     ArrayConcat,
     /// `decodeURI` and `decodeURIComponent` of a text with nothing to decode.
     DecodeUri,
+    /// The prelude's `argumentsObject` and `sortItems`.
+    ArgumentsObject,
+    SortItems,
     /// Every function with a native body: see `Vm::call_body`.
     Body,
 }
@@ -71,7 +74,7 @@ pub(crate) enum Direct {
 impl Direct {
     /// Whether it may call a function it is given, which its `Leaf` leaves to `Vm::make_call`.
     pub(crate) fn calls(self) -> bool {
-        self.redirects() || matches!(self, Direct::Each(_) | Direct::Body | Direct::StringReplace | Direct::StringReplaceAll)
+        self.redirects() || matches!(self, Direct::Each(_) | Direct::SortItems | Direct::Body | Direct::StringReplace | Direct::StringReplaceAll)
     }
 
     /// Whether a call of it is one of another function.
@@ -93,7 +96,7 @@ pub(crate) enum Each {
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 58] = [
+const ALL: [Direct; 60] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -152,6 +155,8 @@ const ALL: [Direct; 58] = [
     Direct::Bound,
     Direct::MapSize,
     Direct::SetSize,
+    Direct::ArgumentsObject,
+    Direct::SortItems,
 ];
 
 /// A built-in function's own entry: its receiver and its arguments, where every call leaves
@@ -187,7 +192,7 @@ macro_rules! leaves {
 
 const LEAVES: [Leaf; ALL.len()] = leaves!(
     0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33
-    34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57
+    34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59
 );
 
 impl Heap {
@@ -199,7 +204,7 @@ impl Heap {
             _ => None,
         };
         if let (Some(func), Some(&direct)) = (func, ALL.get(which)) {
-            let calls = direct.redirects() || matches!(direct, Direct::Each(_));
+            let calls = direct.redirects() || matches!(direct, Direct::Each(_) | Direct::SortItems);
             self.make_direct(func, Entry { direct, leaf: LEAVES.get(which).copied().filter(|_| !calls) });
         }
     }
@@ -262,7 +267,8 @@ impl Heap {
             },
             Direct::NewRegExp | Direct::NewDate => None,
             // `Vm::make_call` does these.
-            Direct::Call | Direct::Apply | Direct::ReflectApply | Direct::Bound | Direct::Each(_) | Direct::Body => None,
+            Direct::Call | Direct::Apply | Direct::ReflectApply | Direct::Bound | Direct::Each(_) | Direct::SortItems | Direct::Body => None,
+            Direct::ArgumentsObject => Some(self.arguments_object(pool, self.intrinsics[PLAIN_ARGUMENTS], arg(0))?),
             Direct::OfArray(atom) if matches!(target.unpack(), V::Array(_)) => return self.call_builtin(pool, target, atom, args),
             Direct::OfString(atom) if matches!(target.unpack(), V::Str(_)) => return self.call_builtin(pool, target, atom, args),
             Direct::OfArray(_) | Direct::OfString(_) => None,
@@ -630,14 +636,25 @@ impl Heap {
         };
         let start = self.object(index)?.start as usize;
         self.slots.data.copy_within(made.start as usize..made.start as usize + own, start);
+        let known = self.arguments_shapes.get(count as usize).copied().filter(|&shape| shape != NO_SHAPE);
         self.objects.items[index as usize].shape = made.shape;
         if let Some(slot) = self.shapes.slot(made.shape, LENGTH) {
             self.slots.data[start + slot as usize] = Val::num(f64::from(count));
+        }
+        if let Some(shape) = known {
+            let from = self.arrays.items[values as usize].start as usize;
+            self.slots.data.copy_within(from..from + count as usize, start + own);
+            self.objects.items[index as usize].shape = shape;
+            return Ok(object);
         }
         for i in 0..count {
             let atom = self.key(pool, Val::num(f64::from(i)))?;
             let value = self.elements(values)[i as usize];
             self.add_property(index, atom, value, shape::DATA)?;
+        }
+        if count < 16 {
+            self.arguments_shapes.resize(16, NO_SHAPE);
+            self.arguments_shapes[count as usize] = self.objects.items[index as usize].shape;
         }
         Ok(object)
     }

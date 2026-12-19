@@ -26,6 +26,7 @@ pub use interactive::{Inspection, Interactive};
 mod late;
 mod load;
 mod snapshot;
+mod sort;
 mod switch;
 mod table;
 mod native;
@@ -1658,6 +1659,59 @@ impl Vm {
         Ok(Some(if makes || reduces { self.regs[held] } else { result }))
     }
 
+    /// The prelude's `sortItems(items, compare, byText)`: sorts array `items`, which no
+    /// program sees, by what `compare` gives, or with `byText`, when no code can tell, by
+    /// their text. `None`, with nothing done, when `compare` is no plain function.
+    fn sort_items(
+        &mut self,
+        current: &Program,
+        host: &dyn Host,
+        limits: Limits,
+        top: usize,
+        argc: usize,
+    ) -> Result<Option<Val>, RunError> {
+        let &[array, compare, by_text] = &self.regs[top..top + argc] else {
+            return Ok(None);
+        };
+        let V::Array(index) = array.unpack() else {
+            return Ok(None);
+        };
+        if by_text == Val::TRUE && self.heap.sort_by_text(current.pool(), index)? {
+            return Ok(Some(Val::UNDEFINED));
+        }
+        let Some((func, captures)) = self.function(compare) else {
+            return Ok(None);
+        };
+        if stacker::remaining_stack().is_some_and(|left| left < NEST_STACK) {
+            return Err(RunError::CallLimit);
+        }
+        let (program, func) = self.foreign(current, func)?;
+        // The array stays as it is until the end, so a collection sees all the items there.
+        let mut items = self.heap.elements(index).to_vec();
+        let base = top + argc;
+        let saved = self.interrupt(current, captures);
+        let sorted: Result<(), RunError> = sort::sort(&mut items, |a, b| {
+            let order = self.run_call(program, func, host, limits, base, compare, captures, Val::UNDEFINED, &[a, b])?;
+            if let V::Num(order) = order.unpack() {
+                return Ok(order < 0.0);
+            }
+            let order = if matches!(order.unpack(), V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_)) {
+                // `+order`.
+                let helper = self.heap.intrinsics[heap::OBJECT_OPERATOR];
+                let (func, captures) = self.function(helper).ok_or(Fault::NotFunction)?;
+                let args = [Val::num(17.0), order, Val::UNDEFINED];
+                self.call_foreign_values(current, host, limits, base, func, helper, captures, Val::UNDEFINED, &args)?
+            } else {
+                order
+            };
+            Ok(value::to_number(current.pool(), &self.heap, order)? < 0.0)
+        });
+        self.restore(saved);
+        sorted?;
+        self.heap.put_elements(index, &items);
+        Ok(Some(Val::UNDEFINED))
+    }
+
     /// The element `at` an array lacks itself: what its prototypes have by that name, if
     /// anything (`undefined` when `always`).
     #[allow(clippy::too_many_arguments)]
@@ -2417,6 +2471,96 @@ impl Vm {
         Ok(Made::Entered { pc, base, top })
     }
 
+    /// `call.spread`, whose operands at `args` are `[callee, this, array, 0]`.
+    #[allow(clippy::too_many_arguments)]
+    fn call_spread(
+        &mut self,
+        program: &Program,
+        host: &dyn Host,
+        limits: Limits,
+        args: u32,
+        dst: u16,
+        base: usize,
+        top: usize,
+        ret_pc: usize,
+    ) -> Result<Made, RunError> {
+        let operand = |at: usize| self.regs[base + program.operands[args as usize + at] as usize];
+        let (callee, this, array) = (operand(0), operand(1), operand(2));
+        let armed = self.heap.take_construct_receiver(this);
+        let constructs = !armed && self.heap.class_call(callee) == Some(ClassCall::Construct);
+        if !armed && !constructs {
+            let argc = self.pass_spread(program, array, top)?;
+            let callee = self.heap.constructor(callee).unwrap_or(callee);
+            let call = Call { callee, this, args: 0, dst, left: false };
+            return self.make_call(program, host, limits, call, argc, base, top, ret_pc);
+        }
+        let mut values = std::mem::take(&mut self.native_args);
+        values.clear();
+        // `construct(class, ...args)`.
+        values.extend(constructs.then_some(callee));
+        let spread = self.heap.spread_values(program.pool(), array, &mut values);
+        let (callee, this) =
+            if constructs { (self.heap.intrinsics[heap::CONSTRUCT], Val::UNDEFINED) } else { (callee, this) };
+        let entered =
+            spread.and_then(|()| self.enter_spread(program, callee, this, &values, base, top, ret_pc, dst.into(), &limits));
+        self.native_args = values;
+        entered.map(|(base, top, pc)| Made::Entered { pc, base, top })
+    }
+
+    /// `call.method.spread` at `here`, whose operands at `args` are `[site, array, 0]`.
+    #[allow(clippy::too_many_arguments)]
+    fn call_method_spread(
+        &mut self,
+        program: &Program,
+        host: &dyn Host,
+        limits: Limits,
+        args: u32,
+        dst: u16,
+        base: usize,
+        top: usize,
+        here: usize,
+        ret_pc: usize,
+    ) -> Result<Made, RunError> {
+        let pool = program.pool();
+        let index = program.operands[args as usize] as usize;
+        let site = *self.sites.get(index).ok_or(Fault::SiteRange)?;
+        let target = self.regs[base + site.obj as usize];
+        let array = self.regs[base + program.operands[args as usize + 1] as usize];
+        let argc = self.pass_spread(program, array, top)?;
+        if self.calls_by_name(index, target)
+            && let Some(value) = self.heap.call_builtin(pool, target, site.atom, &self.regs[top..top + argc])?
+        {
+            return Ok(Made::Value(value));
+        }
+        let callee = match self.heap.value_cached(target, site.ic) {
+            Some(callee) => callee,
+            None => self.method_callee(pool, index, target, here, top)?,
+        };
+        let callee = self.heap.constructor(callee).unwrap_or(callee);
+        let call = Call { callee, this: target, args: 0, dst, left: false };
+        self.make_call(program, host, limits, call, argc, base, top, ret_pc)
+    }
+
+    /// Appends what `...src` spreads to array `target`.
+    fn extend_array(&mut self, pool: Pool<'_>, target: Val, src: Val) -> Result<(), RunError> {
+        let mut values = std::mem::take(&mut self.native_args);
+        values.clear();
+        let spread = self.heap.spread_values(pool, src, &mut values);
+        let extended = spread.and_then(|()| self.heap.append_elements(target, &values));
+        self.native_args = values;
+        extended
+    }
+
+    /// Puts what `...array` spreads at `top`, as arguments: how many there are.
+    fn pass_spread(&mut self, program: &Program, array: Val, top: usize) -> Result<usize, RunError> {
+        let mut values = std::mem::take(&mut self.native_args);
+        values.clear();
+        let spread = self.heap.spread_values(program.pool(), array, &mut values);
+        let argc = self.pass_values(&values, top);
+        self.native_args = values;
+        spread.map(|()| argc)
+    }
+
     /// The function `direct` stands for, called with the `argc` arguments at `top`. `None`,
     /// with nothing done and the arguments still there, when only the prelude's can tell.
     #[allow(clippy::too_many_arguments)]
@@ -2436,6 +2580,7 @@ impl Vm {
         match entry.direct {
             Direct::Body => return self.call_body(program, host, limits, callee, captures, this, argc, top),
             Direct::Each(each) => return self.each_element(program, host, limits, top, each, this, argc),
+            Direct::SortItems => return self.sort_items(program, host, limits, top, argc),
             _ => {}
         }
         if let Some(leaf) = entry.leaf {
@@ -3135,6 +3280,10 @@ impl Vm {
             (Fault::NotIterable, Insn::IterLen { src, .. } | Insn::ArrayExtend { src, .. }) => {
                 format!("{} is not iterable", show(reg(src.into())))
             }
+            (Fault::NotIterable, Insn::CallSpread { args, .. }) => format!("{} is not iterable", show(reg(op(args + 2)))),
+            (Fault::NotIterable, Insn::CallMethodSpread { args, .. }) => {
+                format!("{} is not iterable", show(reg(op(args + 1))))
+            }
             _ => return None,
         };
         Some(message)
@@ -3750,6 +3899,18 @@ impl Vm {
                         }
                         _ => return Err(RunError::Fault(Fault::NotFunction)),
                     };
+                    // What only the VM does: the prelude's own is for what this leaves to it.
+                    if let Some(entry) = self.heap.direct(func).filter(|entry| matches!(entry.direct, Direct::SortItems)) {
+                        self.fault_pc = pc;
+                        let argc = self.pass_args(program, args, base, top);
+                        let done = self.call_direct(
+                            program, host, limits, entry, value, captures, Val::UNDEFINED, argc, top,
+                        )?;
+                        if let Some(value) = done {
+                            r!(dst) = value;
+                            continue;
+                        }
+                    }
                     (base, top, pc) = self.enter(
                         program,
                         func,
@@ -3992,81 +4153,22 @@ impl Vm {
                     r!(dst) = target;
                 }
                 Insn::ArrayExtend { dst, array, src } => {
-                    let (target, src) = (r!(array), r!(src));
-                    let mut values = std::mem::take(&mut self.native_args);
-                    values.clear();
-                    let result = self
-                        .heap
-                        .spread_values(pool, src, &mut values)
-                        .and_then(|()| self.heap.append_elements(target, &values));
-                    self.native_args = values;
-                    result?;
+                    let target = r!(array);
+                    self.extend_array(pool, target, r!(src))?;
                     r!(dst) = target;
                 }
                 Insn::CallSpread { dst, args } => {
-                    // `[callee, this, array, 0]`
-                    let at = args as usize;
-                    let (callee, this, array) = (r!(ops[at]), r!(ops[at + 1]), r!(ops[at + 2]));
                     tick!();
                     count!(calls);
-                    let mut values = std::mem::take(&mut self.native_args);
-                    values.clear();
-                    let spread_res = self.heap.spread_values(pool, array, &mut values);
-                    if let Err(err) = spread_res {
-                        self.native_args = values;
-                        return Err(err);
-                    }
-                    let armed = self.heap.take_construct_receiver(this);
-                    if !armed && self.heap.class_call(callee) == Some(ClassCall::Construct) {
-                        values.insert(0, callee);
-                        let helper = self.heap.intrinsics[heap::CONSTRUCT];
-                        let entered = self.enter_spread(
-                            program, helper, Val::UNDEFINED, &values,
-                            base, top, pc, dst.into(), &limits,
-                        );
-                        self.native_args = values;
-                        (base, top, pc) = entered?;
-                        continue;
-                    }
-                    let resolved = self.heap.constructor(callee).unwrap_or(callee);
-                    if armed {
-                        let entered = self.enter_spread(program, resolved, this, &values, base, top, pc, dst.into(), &limits);
-                        self.native_args = values;
-                        (base, top, pc) = entered?;
-                        continue;
-                    }
-                    let argc = self.pass_values(&values, top);
-                    self.native_args = values;
-                    let call = Call { callee: resolved, this, args: 0, dst, left: false };
-                    match self.make_call(program, host, limits, call, argc, base, top, pc)? {
+                    match self.call_spread(program, host, limits, args, dst, base, top, pc)? {
                         Made::Value(value) => r!(dst) = value,
                         Made::Entered { pc: entry, base: entered, top: end } => (pc, base, top) = (entry, entered, end),
                     }
                 }
                 Insn::CallMethodSpread { dst, args } => {
-                    // `[site, array, 0]`
-                    let at = args as usize;
-                    let index = ops[at] as usize;
-                    let site = self.sites[index];
-                    let (target, array) = (r!(site.obj), r!(ops[at + 1]));
-                    let mut values = std::mem::take(&mut self.native_args);
-                    values.clear();
-                    let spread = self.heap.spread_values(pool, array, &mut values);
-                    let argc = self.pass_values(&values, top);
-                    self.native_args = values;
-                    spread?;
-                    if self.calls_by_name(index, target)
-                        && let Some(value) = self.heap.call_builtin(pool, target, site.atom, &self.regs[top..top + argc])?
-                    {
-                        r!(dst) = value;
-                        continue;
-                    }
-                    let callee = self.method_callee(pool, index, target, here, top)?;
                     tick!();
                     count!(calls);
-                    let callee = self.heap.constructor(callee).unwrap_or(callee);
-                    let call = Call { callee, this: target, args: 0, dst, left: false };
-                    match self.make_call(program, host, limits, call, argc, base, top, pc)? {
+                    match self.call_method_spread(program, host, limits, args, dst, base, top, here, pc)? {
                         Made::Value(value) => r!(dst) = value,
                         Made::Entered { pc: entry, base: entered, top: end } => (pc, base, top) = (entry, entered, end),
                     }

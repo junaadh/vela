@@ -243,10 +243,7 @@ function typedSortBy(target: TypedArray, len: number, compare: unknown): void {
   for (let i = 0; i < len; i++) {
     values.push(elements[i]);
   }
-  mergeSort(values, (a: number, b: number) => {
-    const order = toNumber(__vela_call(compare, undefined, a, b));
-    return order !== order ? 0 : order;
-  });
+  sortItems(values, compare as Comparator<number>, false);
   for (let i = 0; i < len; i++) {
     elements[i] = values[i];
   }

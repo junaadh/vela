@@ -118,6 +118,12 @@ Measured against the 16-byte enum, best of 3 alternating runs: untyped and wrong
 - **Statically:** a `const` binding initialized with an arrow function and never reassigned has exactly one target. Calls through it can become direct calls that pass the captures, with no closure record lookup. This covers `closure_call`.
 - **With feedback (§7):** at a `CallValue` site, record the targets seen. Then specialize with a guard on the dominant target, falling back to `CallValue`. Vela's guard and deopt machinery already does the guarding.
 - **Later, compile-time sets of targets:** compute the set of functions that can reach each call site, and switch over them directly. This is powerful, but it's the hardest piece to get right; one compiler was rewritten largely because of it.
+- **Done (2026-12-19): three slow calls.** Nanoseconds before, after, Node 22 without its JIT, Node 22:
+  - `sort` with a callback, per item of a reversed list: 262, 43, 13, 7.7. The VM sorts (`sort.rs`, V8's TimSort, so a callback gets the same pairs in the same order as in Node) and calls the callback itself. 1,000 random numbers, made and sorted: 474, 351, 205, 144 µs.
+  - `f(...list)`: 82, 40, 19, 4.6. The list is passed as it is, not copied first. `f(x, ...list)` still makes one: 82, 76, 17, 4.6.
+  - `arguments.length` alone: 114, 37, 21, 0.4. No object is made. `arguments[0]`: 132, 96, 23, 0.3.
+  - A LOS login did not change: 27.4 and 27.3 ms of CPU (medians of 4 alternating runs of 240).
+
 
 ## 7. Specialize from runtime feedback
 

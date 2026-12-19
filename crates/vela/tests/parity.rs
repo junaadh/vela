@@ -124,6 +124,11 @@ fn sorting_joining_arrays_and_decoding() {
 }
 
 #[test]
+fn long_sorts_spread_calls_and_arguments() {
+    agree_with_file("calls_and_sorting.cjs");
+}
+
+#[test]
 fn changes_beneath_cached_properties() {
     agree_with_file("cached_changes.mjs");
 }

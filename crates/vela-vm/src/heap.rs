@@ -369,7 +369,9 @@ const SPLIT_SYMBOL: usize = 47;
 const REPLACE_SYMBOL: usize = 48;
 /// `Symbol.isConcatSpreadable`.
 const SPREADABLE_SYMBOL: usize = 49;
-const INTRINSICS: usize = 50;
+/// The `arguments` object of a call without any.
+const PLAIN_ARGUMENTS: usize = 50;
+const INTRINSICS: usize = 51;
 
 /// Fixed-size table of prelude-registered intrinsics (`[Val; INTRINSICS]` exceeds std's
 /// 32-element `Default` impl).
@@ -691,6 +693,8 @@ pub(crate) struct Heap {
     /// The built-in classes callable without `new`, by object index. The prelude's
     /// classes are globals, so their indices are never reused.
     class_calls: HashMap<u32, ClassCall>,
+    /// The structure of an `arguments` object, by how many arguments; `NO_SHAPE` before one was made.
+    arguments_shapes: Vec<u32>,
     pub(crate) units: Chunks<u16>,
     /// The same for strings whose units all fit in a byte.
     bytes: Chunks<u8>,
@@ -742,6 +746,7 @@ impl Heap {
         self.key_atoms.clear();
         self.handles.clear();
         self.class_calls.clear();
+        self.arguments_shapes.clear();
         self.fn_objects.clear();
         self.callable_protos.clear();
         self.object_root = ROOT;
@@ -2746,6 +2751,35 @@ impl Heap {
             Some(rec) => &self.slots.data[rec.start as usize..(rec.start + rec.len) as usize],
             None => &[],
         }
+    }
+
+    /// Replaces array `index`'s elements by `items`, as many.
+    pub(crate) fn put_elements(&mut self, index: u32, items: &[Val]) {
+        if let Some(rec) = self.arrays.get(index) {
+            self.slots.data[rec.start as usize..(rec.start + rec.len) as usize].copy_from_slice(items);
+        }
+    }
+
+    /// Sorts array `index` by its elements' text, stably. False, with nothing done, when one
+    /// is an object, whose conversion may run code, or a symbol, which has none.
+    pub(crate) fn sort_by_text(&mut self, pool: Pool<'_>, index: u32) -> Result<bool, RunError> {
+        let mut items = self.elements(index).to_vec();
+        if !items.iter().all(|item| matches!(item.unpack(), V::Str(_) | V::Num(_) | V::Bool(_) | V::Null | V::BigInt(_))) {
+            return Ok(false);
+        }
+        if items.iter().all(|item| matches!(item.unpack(), V::Str(_))) {
+            items.sort_by(|a, b| match (a.unpack(), b.unpack()) {
+                (V::Str(a), V::Str(b)) => units(pool, self, a).order(units(pool, self, b)),
+                _ => std::cmp::Ordering::Equal,
+            });
+        } else {
+            let texts: Result<Vec<_>, RunError> = items.iter().map(|&item| Ok((self.to_units(pool, item)?, item))).collect();
+            let mut texts = texts?;
+            texts.sort_by(|a, b| a.0.cmp(&b.0));
+            items = texts.into_iter().map(|(_, item)| item).collect();
+        }
+        self.put_elements(index, &items);
+        Ok(true)
     }
 
     /// Sets an array's length: shorter drops elements, longer adds holes. Storage grows

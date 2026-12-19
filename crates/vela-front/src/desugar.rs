@@ -526,10 +526,6 @@ impl VisitMut for Desugar {
                 None
             };
             if let Some(name) = name {
-                if uses_args {
-                    arguments_from = Some(name.clone());
-                    self.arguments = true;
-                }
                 self.lengths.insert(
                     function.span.lo,
                     param_length(function.params.iter().map(|param| &param.pat)),
@@ -544,6 +540,10 @@ impl VisitMut for Desugar {
                     pat: rest,
                 }];
                 body.stmts.insert(0, prologue);
+                if uses_args && !only_counts_arguments(body, &name) {
+                    arguments_from = Some(name);
+                    self.arguments = true;
+                }
             }
         }
         let prologue = self.parameters(function.params.iter_mut().map(|param| &mut param.pat));
@@ -577,10 +577,6 @@ impl VisitMut for Desugar {
         {
             let uses_args = uses_arguments(body);
             let name = self.fresh("params");
-            if uses_args {
-                arguments_from = Some(name.clone());
-                self.arguments = true;
-            }
             self.lengths.insert(constructor.span.lo, param_length(params.iter()));
             let span = params.first().map_or(DUMMY_SP, |param| param.span());
             let (rest, prologue) = bind_from_rest(params, &name, span);
@@ -590,6 +586,10 @@ impl VisitMut for Desugar {
                 pat: rest,
             })];
             body.stmts.insert(0, prologue);
+            if uses_args && !only_counts_arguments(body, &name) {
+                arguments_from = Some(name);
+                self.arguments = true;
+            }
         }
         let prologue = self.parameters(constructor.params.iter_mut().filter_map(
             |param| match param {
@@ -903,6 +903,67 @@ fn uses_arguments(body: &impl VisitWith<ArgumentsFinder>) -> bool {
     let mut finder = ArgumentsFinder(false);
     body.visit_with(&mut finder);
     finder.0
+}
+
+/// Whether `body` does nothing with `arguments` but read its length. Then it reads that of
+/// `name`, the array of them, from now on, and no object is made.
+fn only_counts_arguments(body: &mut ast::FunctionBody, name: &str) -> bool {
+    let mut finder = OtherUses(false);
+    body.visit_with(&mut finder);
+    if !finder.0 {
+        body.visit_mut_with(&mut CountFrom(name));
+    }
+    !finder.0
+}
+
+/// `arguments` in `arguments.length`.
+fn counted(expr: &ast::Expr) -> bool {
+    matches!(expr, ast::Expr::Member(ast::MemberExpr { obj, prop: ast::MemberProp::Ident(prop), .. })
+        if prop.sym == "length" && matches!(&**obj, ast::Expr::Ident(ident) if ident.sym == "arguments"))
+}
+
+/// Finds `arguments` but for reads of its length. Code in `eval` may do anything.
+struct OtherUses(bool);
+
+impl Visit for OtherUses {
+    fn visit_ident(&mut self, ident: &ast::Ident) {
+        self.0 |= ident.sym == "arguments" || ident.sym == "eval";
+    }
+    fn visit_expr(&mut self, expr: &ast::Expr) {
+        if !counted(expr) {
+            expr.visit_children_with(self);
+        }
+    }
+    fn visit_update_expr(&mut self, update: &ast::UpdateExpr) {
+        self.0 |= counted(&update.arg);
+        update.visit_children_with(self);
+    }
+    fn visit_unary_expr(&mut self, unary: &ast::UnaryExpr) {
+        self.0 |= unary.op == ast::UnaryOp::Delete && counted(&unary.arg);
+        unary.visit_children_with(self);
+    }
+    fn visit_pat(&mut self, pat: &ast::Pat) {
+        self.0 |= matches!(pat, ast::Pat::Expr(target) if counted(target));
+        pat.visit_children_with(self);
+    }
+    fn visit_function(&mut self, _: &ast::Function) {}
+    fn visit_constructor(&mut self, _: &ast::Constructor) {}
+}
+
+struct CountFrom<'a>(&'a str);
+
+impl VisitMut for CountFrom<'_> {
+    fn visit_mut_expr(&mut self, expr: &mut ast::Expr) {
+        if counted(expr)
+            && let ast::Expr::Member(member) = expr
+        {
+            member.obj = ident(self.0);
+        } else {
+            expr.visit_mut_children_with(self);
+        }
+    }
+    fn visit_mut_function(&mut self, _: &mut ast::Function) {}
+    fn visit_mut_constructor(&mut self, _: &mut ast::Constructor) {}
 }
 
 struct ArgumentsFinder(bool);
