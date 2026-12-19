@@ -95,3 +95,54 @@ fn programs_may_declare_their_own_error_class() {
         "TypeError,1",
     );
 }
+
+#[test]
+fn stack_limit_at_capture() {
+    agree(
+        r#"
+function run() {
+  function deep(n) {
+    if (n) return deep(n - 1);
+    try { null.x; } catch (e) { return [new Error(), e]; }
+  }
+  const out = [];
+  for (const limit of [1, 0, 2.9, 13, -1, NaN, "4"]) {
+    Error.stackTraceLimit = limit;
+    const errors = deep(15);
+    Error.stackTraceLimit = 10;
+    for (const e of errors) out.push(e.stack === undefined ? "off" : e.stack.split("\n").length - 1);
+  }
+  Error.stackTraceLimit = 1;
+  function trim() {
+    const x = {};
+    Error.captureStackTrace(x, trim);
+    return x.stack.includes("at run ");
+  }
+  out.push(trim());
+  return out.join();
+}
+        "#,
+        "1,1,0,0,2,2,13,13,0,0,0,0,off,off,true",
+    );
+}
+
+#[test]
+fn stack_capture_matches_the_closure() {
+    agree(
+        r#"
+function run() {
+  function make(id) {
+    return function capture(skip, next) {
+      if (next) return next(skip);
+      const e = {};
+      Error.captureStackTrace(e, skip);
+      return [id, e.stack.includes("at capture "), e.stack.includes("at run ")].join(",");
+    };
+  }
+  const a = make("a"), b = make("b");
+  return [a(a,b), a(b,b), b(a), b(b)].join("|");
+}
+        "#,
+        "b,false,true|b,true,true|b,false,false|b,false,true",
+    );
+}

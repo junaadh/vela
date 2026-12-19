@@ -25,6 +25,122 @@ fn agree(name: &str, expected: &str) {
     }
 }
 
+/// As [`agree`], with what Node 26 gives in `name`'s `.txt`.
+#[track_caller]
+fn agree_with_file(name: &str) {
+    let expected = std::fs::read_to_string(fixture(name).with_extension("txt")).expect("the fixture's expected value");
+    agree(name, &expected);
+}
+
+#[test]
+fn array_methods_make_what_species_says() {
+    agree_with_file("array_species.mjs");
+}
+
+#[test]
+fn array_methods_on_changing_arrays_and_proxies() {
+    agree_with_file("array_methods.mjs");
+}
+
+#[test]
+fn calls_between_programs() {
+    agree_with_file("program_calls.mjs");
+}
+
+#[test]
+fn regexp_literals() {
+    agree_with_file("regexp_literals.mjs");
+}
+
+#[test]
+fn direct_calls_of_built_ins() {
+    agree_with_file("direct_calls.mjs");
+    agree_with_file("direct_calls.cjs");
+}
+
+#[test]
+fn array_methods_call_for_each_element() {
+    agree_with_file("each_element.mjs");
+    agree_with_file("each_element.cjs");
+}
+
+#[test]
+fn every_call_path_agrees() {
+    agree_with_file("call_paths.mjs");
+    agree_with_file("call_paths.cjs");
+}
+
+#[test]
+fn whole_files() {
+    agree_with_file("read_file.mjs");
+}
+
+#[test]
+fn text_and_date_built_ins_of_the_vm() {
+    agree_with_file("native_text.mjs");
+    agree_with_file("native_text.cjs");
+}
+
+#[test]
+fn regexp_calls_from_a_required_file() {
+    agree_with_file("regexp_calls.mjs");
+}
+
+#[test]
+fn json_text_of_either_width() {
+    agree_with_file("json_text.mjs");
+}
+
+#[test]
+fn text_joined_with_each_kind() {
+    agree_with_file("concat_kinds.mjs");
+}
+
+#[test]
+fn defining_freezing_and_arguments() {
+    agree_with_file("define_property.mjs");
+}
+
+#[test]
+fn calls_through_call_apply_and_bind() {
+    agree_with_file("redirected_calls.mjs");
+}
+
+#[test]
+fn sorting_joining_arrays_and_decoding() {
+    agree_with_file("sort_concat_decode.mjs");
+}
+
+#[test]
+fn changes_beneath_cached_properties() {
+    agree_with_file("cached_changes.mjs");
+}
+
+#[test]
+fn for_in_visits_names_once() {
+    agree_with_file("for_in.mjs");
+}
+
+#[test]
+fn a_modules_own_names_hide_built_ins() {
+    agree_with_file("own_names.mjs");
+}
+
+#[test]
+fn text_in_long_runs() {
+    agree_with_file("text_runs.mjs");
+}
+
+#[test]
+fn symbols_do_not_convert_to_strings() {
+    agree_with_file("symbol_to_string.mjs");
+}
+
+#[test]
+fn numbers_format_with_digits() {
+    agree_with_file("number_formats.mjs");
+}
+
 #[test]
 fn global_this_holds_the_built_ins_and_undeclared_names() {
     // Node also has web APIs (`fetch`, `crypto`, ...) that Vela does not. `atob` and

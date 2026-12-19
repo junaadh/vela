@@ -1,0 +1,106 @@
+apply none ["T",[]]
+Reflect.apply none ! TypeError
+Reflect.construct none ! TypeError
+apply null ["T",[]]
+Reflect.apply null ! TypeError
+Reflect.construct null ! TypeError
+apply empty ["T",[]]
+Reflect.apply empty ["T",[]]
+Reflect.construct empty {a:[]}
+apply two ["T",[1,2]]
+Reflect.apply two ["T",[1,2]]
+Reflect.construct two {a:[1,2]}
+apply holes ["T",[1,undefined,3]]
+Reflect.apply holes ["T",[1,undefined,3]]
+Reflect.construct holes {a:[1,undefined,3]}
+apply like ["T",["a","b"]]
+Reflect.apply like ["T",["a","b"]]
+Reflect.construct like {a:["a","b"]}
+apply gap ["T",["a",undefined,"c"]]
+Reflect.apply gap ["T",["a",undefined,"c"]]
+Reflect.construct gap {a:["a",undefined,"c"]}
+apply nolen ["T",[]]
+Reflect.apply nolen ["T",[]]
+Reflect.construct nolen {a:[]}
+apply neg ["T",[]]
+Reflect.apply neg ["T",[]]
+Reflect.construct neg {a:[]}
+apply frac ["T",[5]]
+Reflect.apply frac ["T",[5]]
+Reflect.construct frac {a:[5]}
+apply nan ["T",[]]
+Reflect.apply nan ["T",[]]
+Reflect.construct nan {a:[]}
+apply strlen ["T",[1,2]]
+Reflect.apply strlen ["T",[1,2]]
+Reflect.construct strlen {a:[1,2]}
+apply set ["T",[]]
+Reflect.apply set ["T",[]]
+Reflect.construct set {a:[]}
+apply map ["T",[]]
+Reflect.apply map ["T",[]]
+Reflect.construct map {a:[]}
+apply typed ["T",[7,8]]
+Reflect.apply typed ["T",[7,8]]
+Reflect.construct typed {a:[7,8]}
+apply string ! TypeError
+Reflect.apply string ! TypeError
+Reflect.construct string ! TypeError
+apply number ! TypeError
+Reflect.apply number ! TypeError
+Reflect.construct number ! TypeError
+apply bool ! TypeError
+Reflect.apply bool ! TypeError
+Reflect.construct bool ! TypeError
+apply symbol ! TypeError
+Reflect.apply symbol ! TypeError
+Reflect.construct symbol ! TypeError
+apply boxed ["T",["x","y"]]
+Reflect.apply boxed ["T",["x","y"]]
+Reflect.construct boxed {a:["x","y"]}
+apply fn ["T",[undefined,undefined]]
+Reflect.apply fn ["T",[undefined,undefined]]
+Reflect.construct fn {a:[undefined,undefined]}
+apply frozen ["T",[4,5]]
+Reflect.apply frozen ["T",[4,5]]
+Reflect.construct frozen {a:[4,5]}
+apply inherits ["T",["i"]]
+Reflect.apply inherits ["T",["i"]]
+Reflect.construct inherits {a:["i"]}
+apply no args [undefined,[]]
+apply arguments ["T",[1,2,3]]
+arguments changed [0,[1,"w"]]
+arguments longer [0,[1,2,undefined,undefined]]
+arguments deleted [0,[undefined,2]]
+arguments getter [0,["g0",2]]
+holes inherit [0,[1,"p",3]]
+element getter [0,["got",2]]
+iterator not asked [1,2,3]
+list traps [[0,["a","b"]],["length","0","1"]]
+not functions ["TypeError","TypeError","TypeError","TypeError","TypeError"]
+nested [[1,[2]],[1,[2]],[1,[2,3]],[1,[2,3]],[1,[2]],[1,[2]]]
+bound [[undefined,[]],[1,[2]],[1,[2]],[1,[2,3,4,5]],[1,[2,8]],[1,[2,8,9]],[1,[2,4,5]],[1,[2,8]]]
+bound arrow [2,3]
+uncurried [[2,3],true,false,[1,[2,3]]]
+apply bound [[1,[2,3]],9,2]
+new bound [{a:1,b:2,t:true},true,true,true,false]
+new bound class ! TypeError
+new unbound ! TypeError
+instanceof bound twice true
+instanceof bound arrow ! TypeError
+Reflect.construct bound [{a:[1,2],t:false},true]
+names ["bound see","bound bound see","bound ","bound K",0,2,0]
+bound keys [["x"],["length","name","x"],true,[1,[2]]]
+bound args kept [{n:2},[{n:2}]]
+callbacks [[12,13],3,13,[3,2,1],[12,13]]
+accessor bound [[4,5],7]
+method this [true,true,true,true,true]
+throws ["x","x","x"]
+generator [[1,2,3],[4,5,6],[7]]
+proxy callee [[1,[2]],[3,[4,5]],[6,[7,8]],[9,[1]],[1,1,3,2,6,2,9,1]]
+depth ["RangeError",true]
+depth bound ["RangeError",true]
+many [49999,1000,300]
+replaced call ["mine","own"]
+evaluated [[2],3,"ok"]
+stack [["inner","outer"],["inner","outer2"]]

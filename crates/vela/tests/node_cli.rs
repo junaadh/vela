@@ -1,0 +1,746 @@
+//! Node startup and watch mode, checked against Node 22.
+#![cfg(all(unix, feature = "node", feature = "cli"))]
+
+use std::fs;
+use std::io::{BufRead, BufReader};
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+fn vela() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_vela"))
+}
+
+/// The expected output is Node's.
+#[test]
+fn signals_reach_their_listeners() {
+    let output = vela().arg("tests/fixtures/signals.cjs").output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/signals.txt"), "{output:?}");
+    assert_eq!(output.status.code(), Some(0));
+}
+
+#[test]
+fn a_signal_stops_a_server() {
+    use std::os::unix::process::ExitStatusExt;
+    // Run as from a shell, and as from one that ignores the signals itself.
+    for ignored in ["", "trap '' INT TERM; "] {
+        for (name, number) in [("INT", 2), ("TERM", 15)] {
+            let run = |file: &str| {
+                let mut child = Command::new("sh")
+                    .args(["-c", &format!("{ignored}exec \"$0\" \"$@\""), env!("CARGO_BIN_EXE_vela"), file])
+                    .stdout(Stdio::piped())
+                    .spawn()
+                    .unwrap();
+                let mut lines = BufReader::new(child.stdout.take().unwrap()).lines().map(Result::unwrap);
+                assert_eq!(lines.next().as_deref(), Some("up"));
+                assert!(Command::new("kill").args(["-s", name, &child.id().to_string()]).status().unwrap().success());
+                (lines.collect::<Vec<_>>(), child.wait().unwrap())
+            };
+            let (lines, status) = run("tests/fixtures/signal_server.cjs");
+            assert_eq!(lines, [format!("got SIG{name}").as_str(), "closed undefined", "exit 0"], "{ignored}");
+            assert_eq!(status.code(), Some(0));
+            // Without a listener the signal ends the process.
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("plain.cjs");
+            fs::write(&file, "console.log('up'); setTimeout(() => console.log('late'), 10000);").unwrap();
+            let (lines, status) = run(file.to_str().unwrap());
+            assert_eq!((lines.len(), status.signal()), (0, Some(number)), "{ignored}");
+        }
+    }
+}
+
+#[test]
+fn node_help_keeps_compiler_options_separate() {
+    for args in [vec!["--help"], vec!["run", "--help"]] {
+        let output = vela().args(args).output().unwrap();
+        let text = String::from_utf8(output.stdout).unwrap();
+        let (_, node) = text.split_once("Node options:").unwrap();
+        for flag in [
+            "--conditions",
+            "--require",
+            "--import",
+            "--watch",
+            "--enable-source-maps",
+            "--env-file",
+            "--check",
+            "--no-warnings",
+        ] {
+            assert!(node.contains(flag), "{text}");
+        }
+        assert!(
+            !node.contains("--allow") && !node.contains("--max-steps"),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn startup_order_and_arguments() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |name: &str, code: &str| fs::write(dir.path().join(name), code).unwrap();
+    fs::create_dir(dir.path().join("sub")).unwrap();
+    write("another.cjs", "console.log('second',globalThis.foo)");
+    write("base", "PROBE=one\nKEPT=file\n");
+    write("second", "export PROBE='two # three'\n");
+    write(
+        "pre.cjs",
+        "console.log('require', process.env.PROBE, process.env.KEPT); globalThis.foo = 'ok';",
+    );
+    write(
+        "pre.mjs",
+        "console.log('import',globalThis.foo); await Promise.resolve(); console.log('after');",
+    );
+    write(
+        "sub/entry.cjs",
+        "console.log('script',globalThis.foo,process.argv.slice(2).join(' '),process.execArgv.join(' '));",
+    );
+    let options = [
+        "--env-file=base",
+        "--env-file-if-exists",
+        "second",
+        "--import",
+        "./pre.mjs",
+        "-r",
+        "./pre.cjs",
+        "--require=./another.cjs",
+    ];
+    for run in [false, true] {
+        let mut command = vela();
+        if run {
+            command.args(["run", "-A", "all"]);
+        }
+        command
+            .current_dir(dir.path())
+            .env_remove("PROBE")
+            .env("KEPT", "parent")
+            .args(options)
+            .arg("sub/entry.cjs");
+        if run {
+            command.arg("--");
+        }
+        let output = command.arg("--watch").output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            format!(
+                "require two # three parent\nsecond ok\nimport ok\nafter\nscript ok --watch {}\n",
+                options.join(" ")
+            )
+        );
+    }
+    let url = format!("file://{}/pre.mjs", dir.path().display());
+    let output = vela()
+        .current_dir(dir.path())
+        .args(["--import", &url, "--import", &url, "-p", "42"])
+        .output()
+        .unwrap();
+    assert_eq!(output.stdout, b"import undefined\nafter\n42\n");
+}
+
+#[test]
+fn invalid_startup_flags_do_not_execute() {
+    let dir = tempfile::tempdir().unwrap();
+    for args in [
+        vec!["--watch"],
+        vec!["--watch", "-e", "console.log(1)"],
+        vec!["--env-file=missing", "-p", "1"],
+        vec!["--import"],
+    ] {
+        let output = vela().current_dir(dir.path()).args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(9));
+        assert!(output.stdout.is_empty());
+    }
+    let output = vela()
+        .current_dir(dir.path())
+        .args(["--env-file-if-exists=missing", "-p", "1"])
+        .output()
+        .unwrap();
+    assert_eq!(output.stdout, b"1\n");
+    assert_eq!(
+        output.stderr,
+        b"missing not found. Continuing without it.\n"
+    );
+}
+
+#[test]
+fn watch_restarts_after_a_dependency_changes() {
+    for flag in ["--watch", "--watch-path=."] {
+        let dir = tempfile::tempdir().unwrap();
+        let dep = dir.path().join("dep.mjs");
+        fs::write(&dep, "console.log('one')").unwrap();
+        fs::write(dir.path().join("main.mjs"), "import './dep.mjs'; console.log(process.execArgv.join(' '),process.argv.slice(2).join(' '));").unwrap();
+        let mut child = vela()
+            .current_dir(dir.path())
+            .args([flag, "--watch-preserve-output", "main.mjs", "--watch"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stderr = child.stderr.take().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let first = rx.recv_timeout(Duration::from_secs(10));
+        fs::write(&dep, "console.log('two')").unwrap();
+        let restart = rx.recv_timeout(Duration::from_secs(10));
+        let second = rx.recv_timeout(Duration::from_secs(10));
+        vela_node::send_signal(child.id(), 15);
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while child.try_wait().unwrap().is_none() {
+            if std::time::Instant::now() >= deadline {
+                let _ = child.kill();
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let output = child.wait_with_output().unwrap();
+        assert_eq!(
+            output.stdout,
+            b"one\n--watch-preserve-output --watch\ntwo\n--watch-preserve-output --watch\n",
+            "{flag}: {first:?}, {restart:?}, {second:?}"
+        );
+    }
+}
+
+#[test]
+fn source_map_switches_and_stack_locations() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("mapped.cjs");
+    let map = r#"{"version":3,"sources":["original.ts"],"names":[],"mappings":";;AACA"}"#;
+    fs::write(dir.path().join("mapped.cjs.map"), map).unwrap();
+    for url in [
+        "mapped.cjs.map".to_owned(),
+        "data:application/json;base64,eyJ2ZXJzaW9uIjozLCJzb3VyY2VzIjpbIm9yaWdpbmFsLnRzIl0sIm5hbWVzIjpbXSwibWFwcGluZ3MiOiI7O0FBQ0EifQ==".to_owned(),
+    ] {
+        let text = r#"const m = require('node:module')
+console.log(process.sourceMapsEnabled, Object.isFrozen(m.getSourceMapsSupport()))
+console.log(new Error('mapped').stack.split('\n')[1].includes('original.ts:2:1'))
+console.log(m.findSourceMap(__filename).findEntry(2, 0).originalLine)
+process.setSourceMapsEnabled(false)
+console.log(process.sourceMapsEnabled)
+try { process.setSourceMapsEnabled(1) } catch (e) { console.log(e.code) }
+process.setSourceMapsEnabled(true)
+console.log(JSON.stringify(m.getSourceMapsSupport()))
+//# sourceMappingURL="#;
+        fs::write(&script, format!("{text}{url}\n")).unwrap();
+        let out = vela()
+            .arg("--enable-source-maps")
+            .arg(&script)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, b"true true\ntrue\n1\nfalse\nERR_INVALID_ARG_TYPE\n{\"enabled\":true,\"nodeModules\":true,\"generatedCode\":true}\n");
+    }
+}
+
+#[test]
+fn utf8_stream_writes_multibyte_data_and_closes() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("stream.cjs");
+    fs::write(
+        &script,
+        r#"
+const fs = require('node:fs');
+try { new fs.Utf8Stream({ dest: false }) } catch (e) { console.log(e.code) }
+const sync = process.argv[3] === 'sync';
+const s = new fs.Utf8Stream({ dest: process.argv[2], append: false, sync, minLength: 16 });
+s.on('finish', () => console.log('finish'));
+s.on('close', () => console.log(fs.readFileSync(process.argv[2], 'utf8')));
+function write() {
+  console.log(s.write('héllo 👋'), s.contentMode);
+  if (sync) s.flushSync();
+  s.end();
+}
+if (sync) write(); else s.on('ready', write);
+"#,
+    )
+    .unwrap();
+    for mode in ["sync", "async"] {
+        let out = vela()
+            .arg(&script)
+            .arg(dir.path().join(mode))
+            .arg(mode)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            out.stdout,
+            "ERR_INVALID_ARG_TYPE\ntrue utf8\nfinish\nhéllo 👋\n".as_bytes()
+        );
+    }
+}
+
+#[test]
+fn english_list_formats_used_by_remix() {
+    let out = vela()
+        .args([
+            "-e",
+            r#"
+      const names = ['a', 'b', 'c'];
+      const and = new Intl.ListFormat('en', {style:'long',type:'conjunction'});
+      console.log(and.format(names), and.formatToParts(names)[3].value.trim());
+      console.log(new Intl.ListFormat('en', {type:'disjunction'}).format(names));
+      console.log(new Intl.ListFormat('en', {style:'short'}).format(['a','b']));
+      console.log(new Intl.ListFormat('en', {style:'narrow', type:'unit'}).format(names));
+      try { and.format([1]) } catch (e) { console.log(e.name) }
+    "#,
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.stdout, b"a, b, and c , and\na, b, or c\na & b\na b c\nTypeError\n",
+        "{out:?}"
+    );
+}
+
+#[test]
+fn wasm_growth_detaches_cached_views() {
+    let out = vela()
+        .args([
+            "-e",
+            r#"
+      const memory = new WebAssembly.Memory({initial:1});
+      const first = new Uint8Array(memory.buffer);
+      first[0] = 42;
+      memory.grow(0);
+      console.log(first.byteLength, new Uint8Array(memory.buffer)[0]);
+      // (memory (export "memory") 1) (func (export "grow") (result i32)
+      //   i32.const 1 memory.grow)
+      const bytes = new Uint8Array([0,97,115,109,1,0,0,0,1,5,1,96,0,1,127,
+        3,2,1,0,5,3,1,0,1,7,17,2,6,109,101,109,111,114,121,2,0,
+        4,103,114,111,119,0,0,10,8,1,6,0,65,1,64,0,11]);
+      const api = new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports;
+      const view = new Int32Array(api.memory.buffer);
+      view[0] = 7;
+      console.log(api.grow(), view.byteLength, new Int32Array(api.memory.buffer)[0]);
+    "#,
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.stdout, b"0 42\n1 0 7\n", "{out:?}");
+}
+
+#[test]
+fn number_format_can_be_called_without_new() {
+    let out = vela()
+        .args([
+            "-e",
+            r#"
+        const f = Intl.NumberFormat('en-US', {style:'currency',currency:'mvr'});
+        const format = f.format;
+        console.log(f instanceof Intl.NumberFormat, format(-1234.5));
+        console.log(new Intl.NumberFormat('en-US').format(1234));
+    "#,
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.stdout,
+        "true -MVR\u{a0}1,234.50\n1,234\n".as_bytes(),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn node_heap_limit_is_applied_to_runtime_allocations() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("heap.cjs");
+    fs::write(&entry, "globalThis.live = new Uint8Array(16 * 1024 * 1024); for (let i = 0; i < 3; i++) gc(); console.log(live.length);").unwrap();
+    for prefix in [vec![], vec!["run"]] {
+        let out = vela()
+            .args(&prefix)
+            .args(["--expose-gc", "--max-old-space-size=8"])
+            .arg(&entry)
+            .output()
+            .unwrap();
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("heap limit exceeded"),
+            "{out:?}"
+        );
+        let out = vela()
+            .args(&prefix)
+            .args(["--expose-gc", "--max_old_space_size=64"])
+            .arg(&entry)
+            .output()
+            .unwrap();
+        assert_eq!(out.stdout, b"16777216\n", "{out:?}");
+    }
+}
+
+#[test]
+fn call_site_methods_can_be_forwarded_by_stack_mappers() {
+    let out = vela().args(["-e", r#"
+        Error.prepareStackTrace = (_, frames) => {
+          const frame = frames[0], proto = Object.getPrototypeOf(frame);
+          return [Object.hasOwn(frame,'isNative'), proto.isNative.call(frame), typeof proto.getFileName.call(frame)].join(',');
+        };
+        console.log(new Error().stack);
+    "#]).output().unwrap();
+    assert_eq!(out.stdout, b"false,false,string\n", "{out:?}");
+}
+
+#[test]
+fn commonjs_slow_buffer_follows_node_target() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("buffer.cjs");
+    fs::write(
+        &entry,
+        r#"
+        const { SlowBuffer, Buffer } = require('node:buffer');
+        console.log(typeof SlowBuffer);
+        if (SlowBuffer) console.log(Buffer.isBuffer(SlowBuffer(3)), new SlowBuffer(3).length);
+    "#,
+    )
+    .unwrap();
+    for (version, expected) in [("22", "function\ntrue 3\n"), ("26", "undefined\n")] {
+        let out = vela()
+            .args(["run", "--node", version])
+            .arg(&entry)
+            .output()
+            .unwrap();
+        assert_eq!(out.stdout, expected.as_bytes(), "{out:?}");
+    }
+}
+
+#[cfg(feature = "napi")]
+#[test]
+fn package_installers_can_select_a_node_api_binary() {
+    let out = vela()
+        .args([
+            "-p",
+            "process.versions.napi + '/' + process.versions.modules",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.stdout,
+        format!("{}/147\n", vela_napi::NAPI_VERSION).as_bytes(),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn async_hook_dispatch_preserves_snapshot() {
+    let out = vela()
+        .args([
+            "-e",
+            r#"
+const { AsyncResource, createHook } = require('async_hooks');
+const calls = [];
+const first = createHook({init(id,type) {
+  if (type === 'test') { calls.push(1); second.disable(); }
+}});
+const second = createHook({init(id,type) {
+  if (type === 'test') calls.push(2);
+}});
+first.enable().enable();
+second.enable();
+new AsyncResource('test');
+new AsyncResource('test');
+first.disable();
+console.log(calls.join(','));
+"#,
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"1,2,1\n", "{out:?}");
+}
+
+#[test]
+fn promisified_signatures_reject_changed_messages() {
+    let out = vela().args(["-e", r#"
+const c = require('node:crypto');
+const {promisify} = require('node:util');
+(async()=>{
+ for(const [type,options,alg] of [['ed25519',{},null],['ec',{namedCurve:'prime256v1'},'sha256'],['ec',{namedCurve:'secp384r1'},'sha384']]){
+  const {publicKey,privateKey}=await promisify(c.generateKeyPair)(type,options);
+  const msg=Buffer.from('abc');
+  const sig=await promisify(c.sign)(alg,msg,privateKey);
+  console.log(publicKey.asymmetricKeyType,await promisify(c.verify)(alg,msg,publicKey,sig),c.verify(alg,Buffer.from('other'),publicKey,sig));
+ }
+})().catch(e=>{console.error(e.stack);process.exitCode=1})
+"#]).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        out.stdout, b"ed25519 true false\nec true false\nec true false\n",
+        "{out:?}"
+    );
+}
+
+#[test]
+fn collection_iterators_survive_polyfill_prototype_repair() {
+    let out = vela()
+        .args([
+            "-e",
+            r#"
+        const base = Object.getPrototypeOf(Object.getPrototypeOf([].keys()));
+        for (const collection of [new Set([1]), new Map([[1, 2]])]) {
+            const proto = Object.getPrototypeOf(collection.keys());
+            console.log(Object.hasOwn(proto, 'next'), Object.getPrototypeOf(proto) === base);
+            Object.setPrototypeOf(proto, base);
+            console.log([...collection.keys()].join());
+        }
+    "#,
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.stdout, b"true true\n1\ntrue true\n1\n", "{out:?}");
+}
+
+#[test]
+fn await_reads_then_through_proxy_traps_and_array_properties() {
+    let out = vela()
+        .args([
+            "-e",
+            r#"
+(async () => {
+  let reads = 0;
+  const query = new Proxy({}, {get(target, key) {
+    if (key === 'then') {
+      reads++;
+      return resolve => resolve(42);
+    }
+  }});
+  const array = Object.assign([], {then(resolve) {resolve(21)}});
+  console.log(await query, await Promise.resolve(query), await array, reads);
+  const bad = new Proxy({}, {get() {throw new RangeError('query')}});
+  try { await bad; } catch (err) { console.log(err.name); }
+})();
+"#,
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.stdout, b"42 42 21 2\nRangeError\n", "{out:?}");
+}
+
+#[test]
+fn decoded_strings_and_views_keep_lengths_past_24_bits() {
+    let out = vela()
+        .args([
+            "-e",
+            r#"
+const n = 1 << 24;
+const input = Buffer.alloc(n + 3, 97);
+input[0] = 98;
+input[n] = 99;
+const text = new TextDecoder().decode(input);
+const a = text.slice(0, n - 1);
+const b = a + 'z';
+const c = b + '!';
+console.log(text.length, text[0], text[n], a.length, b.length, c.length, c.slice(-2));
+console.log(('x' + text).slice(n, n + 3), text.slice(1).length, text.slice(0,n).length);
+const first = text + 'x';
+const later = first + 'y';
+const branch = first + 'z';
+console.log(text.length, first.slice(-2), later.slice(-2), branch.slice(-2));
+"#,
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.stdout,
+        b"16777219 b c 16777215 16777216 16777217 z!\naca 16777218 16777216\n16777219 ax xy xz\n",
+        "{out:?}"
+    );
+}
+
+#[test]
+fn fork_respects_piped_stderr_with_inherited_stdout() {
+    let dir = tempfile::tempdir().unwrap();
+    let child = dir.path().join("child.cjs");
+    let parent = dir.path().join("parent.cjs");
+    fs::write(&child, "process.stderr.write('response\\n');").unwrap();
+    fs::write(
+        &parent,
+        r#"
+const child = require('child_process').fork(process.argv[2], [], {
+  stdio: ['pipe','inherit','pipe','ipc']
+});
+console.log(child.stdout === null, child.stderr === child.stdio[2]);
+child.stderr.on('data', b => process.stdout.write(b));
+child.stdin.end();
+"#,
+    )
+    .unwrap();
+    let out = vela().arg(parent).arg(child).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"true true\nresponse\n", "{out:?}");
+    assert!(out.stderr.is_empty(), "{out:?}");
+}
+
+#[test]
+fn inherited_constructor_keeps_callable_identity_after_gc() {
+    let out = vela()
+        .args([
+            "--expose-gc",
+            "-e",
+            r#"
+function Derived() {}
+function setup(value) {
+  function Base() { this.value = value; }
+  Object.setPrototypeOf(Derived, Base);
+  const obj = Object.create(Base);
+  console.log(Object.getPrototypeOf(obj) === Base, Reflect.getPrototypeOf(Derived) === Base);
+}
+setup(42);
+gc();
+const instance = Reflect.construct(Object.getPrototypeOf(Derived), [], Derived);
+console.log(instance instanceof Derived, instance.value);
+"#,
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.stdout, b"true true\ntrue 42\n", "{out:?}");
+}
+
+#[test]
+fn boxed_string_search_converts_the_receiver_once() {
+    let out = vela().args(["-e", r#"
+const s = new String('a/b');
+console.log(s.includes('/'), s.indexOf('b'), s.includes('/',2));
+const receiver = {toString() {return 'a/b'}, indexOf(){throw Error('unexpected')}};
+console.log(String.prototype.includes.call(receiver,'/'), String.prototype.indexOf.call(receiver,'b'));
+"#]).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"true 2 false\ntrue 2\n", "{out:?}");
+}
+
+#[test]
+fn text_encoder_exact_buffer_and_partial_code_points() {
+    let out = vela()
+        .args([
+            "-e",
+            r#"
+const encoder = new TextEncoder();
+const encoded = encoder.encode('a📜\ud800');
+console.log(encoded.byteLength, encoded.buffer.byteLength, encoded.join(','));
+for (const n of [0,1,4,5,7,8]) {
+ const target = new Uint8Array(12).fill(1);
+ const {read,written} = encoder.encodeInto('a📜\ud800',target.subarray(2,2+n));
+ console.log(read,written,target[2+written]);
+}
+"#,
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        out.stdout,
+        b"8 8 97,240,159,147,156,239,191,189\n0 0 1\n1 1 1\n1 1 1\n3 5 1\n3 5 1\n4 8 1\n",
+        "{out:?}"
+    );
+}
+
+#[test]
+fn large_property_deletions_preserve_slot_order_and_reinsertions() {
+    let out = vela()
+        .args([
+            "-e",
+            r#"
+const o = Object.create(null);
+for(let i=0;i<2048;i++) o['k'+i] = i;
+for(let i=0;i<2000;i++) {
+ if (o['k'+i] !== i) throw new Error('value');
+ delete o['k'+i];
+}
+o.k0=100;
+delete o.k2000;
+console.log(Object.keys(o).length, Object.keys(o)[0], o.k0, o.k2001, o.k1999);
+"#,
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.stdout, b"48 k2001 100 2001 undefined\n", "{out:?}");
+}
+
+#[test]
+fn array_string_conversion_calls_element_to_string() {
+    let out = vela()
+        .args([
+            "-e",
+            "console.log(String([{toString(){return '.group'}}]));",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.stdout, b".group\n", "{out:?}");
+}
+
+#[test]
+fn deferred_modules_keep_nested_functions_and_captures() {
+    let dir = tempfile::tempdir().unwrap();
+    let module = "module.exports = x => { let n = x; return function next() { return ++n; }; };";
+    for file in ["a.cjs", "b.cjs"] {
+        fs::write(dir.path().join(file), module).unwrap();
+    }
+    let script = r#"
+        const load = name => require('./' + name + '.cjs');
+        const a = load('a'), b = load('b');
+        const first = a(10), second = b(20);
+        console.log(first(), second(), first(), a(30)(), first.toString());
+    "#;
+    fs::write(dir.path().join("main.cjs"), script).unwrap();
+    let output = vela()
+        .current_dir(dir.path())
+        .env("VELA_EAGER", "0")
+        .arg("main.cjs")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap().trim(),
+        "11 21 12 31 function next() { return ++n; }"
+    );
+}
+
+#[test]
+fn functions_are_compiled_from_their_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let module = r#"exports.make = start => {
+  let n = start;
+  class Counter { #step = 2; next() { n += this.#step; return () => [n, this.#step, arguments.length]; } }
+  return { counter: new Counter(), read: function read(a, b = 1) { return n; }, fail() { throw new TypeError('late'); } };
+};
+exports.where = () => { const dir = () => eval('__dirname'); return dir() === __dirname; };
+exports.lazy = function* ({ from, to } = { from: 0, to: 3 }) { for (let i = from; i < to; i++) yield (() => i * i)(); };
+exports.wait = async x => { const inner = async () => (await x) + 1; return inner(); };
+"#;
+    for file in ["a.cjs", "b.cjs", "c.cjs"] {
+        fs::write(dir.path().join(file), module).unwrap();
+    }
+    let script = r#"const files = ['a', 'b', 'c'].map(name => require('./' + name + '.cjs'));
+(async () => {
+  for (let round = 0; round < 2; round++) {
+    for (const [at, file] of files.entries()) {
+      const made = file.make(at * 10);
+      const then = made.counter.next(1);
+      let failed;
+      try { made.fail(); } catch (error) { failed = error; }
+      const line = failed.stack.split('\n')[1].match(/([abc]\.cjs:\d+:\d+)/)[1];
+      console.log(then().join(), made.read(), made.read.length, failed instanceof TypeError, line,
+        file.where(), [...file.lazy()].join(), await file.wait(at), made.read.toString());
+    }
+  }
+})();
+"#;
+    fs::write(dir.path().join("main.cjs"), script).unwrap();
+    // What Node 22 prints.
+    let round = "\
+2,2,1 2 1 true a.cjs:4:96 true 0,1,4 1 function read(a, b = 1) { return n; }
+12,2,1 12 1 true b.cjs:4:96 true 0,1,4 2 function read(a, b = 1) { return n; }
+22,2,1 22 1 true c.cjs:4:96 true 0,1,4 3 function read(a, b = 1) { return n; }
+";
+    for eager in ["", "0"] {
+        let output = vela().current_dir(dir.path()).env("VELA_EAGER", eager).arg("main.cjs").output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(String::from_utf8(output.stdout).unwrap(), round.repeat(2), "VELA_EAGER={eager}");
+    }
+}

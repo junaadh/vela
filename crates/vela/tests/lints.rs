@@ -278,3 +278,12 @@ class B extends A { constructor() { } }
         ]
     );
 }
+
+#[test]
+fn redundant_type_modifiers_do_not_load_type_only_modules() {
+    let source = "import type { type A } from './missing';\nexport type { type B } from './missing';\n42;";
+    let rt = Rt::new();
+    assert_eq!(rt.run_source("case.ts", source).unwrap(), vela::Value::Number(42.0));
+    let reports = rt.take_diagnostics();
+    assert_eq!(reports.iter().filter(|report| report.lint == Lint::RedundantTypeModifier).count(), 2);
+}

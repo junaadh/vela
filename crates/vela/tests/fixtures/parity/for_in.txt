@@ -1,0 +1,19 @@
+plain 1,2,b,a
+inherited a,b,3,p
+hidden by own y
+hidden by middle z,x
+three levels b,a,c
+null proto n
+primitives ||||0,1,2|
+symbols r
+string proto 0,1,2,length2
+array 0,2,name,-1
+array proto 0,2,1,extra|0,1,extra
+object proto own,all,length|0,all|all|0,all|all,length
+class f,g|s
+function x|y
+getter g,h
+arguments 0,1
+proxy a,b 3
+proxy proto a,c
+added while running a

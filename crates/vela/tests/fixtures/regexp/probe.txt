@@ -83,4 +83,6 @@ fake-regexp {"0":"c","1":"u","2":"s","3":"t","4":"o","5":"m","6":" ","7":"a","8"
 isregexp ! TypeError
 literal-each {"0":false,"1":0}
 toString-recv {"0":"/","1":"x","2":"/","3":"y"}
+replace-miss {"text":"abc","calls":"replacement,abc,0"}
+exec-miss {"past":null,"reset":0,"gap":null,"end":0,"zero":-Infinity}
 string-recv ! TypeError

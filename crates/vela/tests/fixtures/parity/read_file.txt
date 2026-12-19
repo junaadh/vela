@@ -1,0 +1,14 @@
+empty: [[0,0],"",[0,0],0,[0,0],0]
+ascii: [[11,266535],"plain text\n",[11,266535],3,[8,313249],0]
+accents: [[9,144379],"héllo ÿ",[9,144379],3,[6,22780],0]
+wide: [[11,458033],"你好 😀",[11,458033],3,[8,151709],0]
+broken: [[15,871783],"a��(�b�",[9,543376],3,[8,858039],0]
+marked: [[4,305776],"﻿x",[4,305776],3,[1,120],0]
+block: [[65536,287304],"xxxxxxxxxxxx",[65536,287304],3,[65533,767958],0]
+large: [[395971,53401],"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b",[200001,449136],3,[395968,915234],0]
+not a file: ""
+directory: Error EISDIR read -21 false EISDIR: illegal operation on a directory, read
+directory bytes: Error EISDIR read -21 false EISDIR: illegal operation on a directory, read
+directory to write: Error EISDIR open -21 true EISDIR: illegal operation on a directory, open 'DIR'
+missing: Error ENOENT open -2 true ENOENT: no such file or directory, open 'DIR/missing'
+closed: Error EBADF read -9 false EBADF: bad file descriptor, read

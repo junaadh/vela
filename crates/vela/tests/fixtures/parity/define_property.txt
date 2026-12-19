@@ -1,0 +1,79 @@
+value {value:1,writable:false,enumerable:false,configurable:false}
+empty {value:undefined,writable:false,enumerable:false,configurable:false}
+all {value:1,writable:true,enumerable:true,configurable:true}
+truthy {value:undefined,writable:true,enumerable:true,configurable:false}
+falsy {value:undefined,writable:false,enumerable:false,configurable:false}
+truthy objects {value:undefined,writable:true,enumerable:true,configurable:true}
+getter {get:f,set:undefined,enumerable:false,configurable:false}
+setter {get:undefined,set:f,enumerable:false,configurable:true}
+undefined getter {get:undefined,set:undefined,enumerable:true,configurable:false}
+both undefined {get:undefined,set:undefined,enumerable:false,configurable:false}
+getter runs 1,2,2
+class as getter {get:f,set:undefined,enumerable:false,configurable:false}
+bad getter ! TypeError
+bad setter ! TypeError
+mixed ! TypeError
+mixed undefined ! TypeError
+descriptor none ! TypeError
+descriptor null ! TypeError
+descriptor number ! TypeError
+descriptor string ! TypeError
+target undefined ! TypeError
+target null ! TypeError
+target number ! TypeError
+target string ! TypeError
+target symbol ! TypeError
+function descriptor {value:5,writable:false,enumerable:true,configurable:false}
+array descriptor {value:5,writable:false,enumerable:false,configurable:false}
+bare descriptor {value:5,writable:true,enumerable:false,configurable:false}
+inherited fields {value:7,writable:false,enumerable:true,configurable:false}
+fields of Object.prototype {0:{value:9,writable:false,enumerable:true,configurable:false},1:{value:1,writable:false,enumerable:true,configurable:false},length:2}
+getter of Object.prototype ! TypeError
+reading order enumerable,configurable,value,writable,get,set,TypeError
+proxy descriptor enumerable,configurable,value,writable,get,set
+again true
+again, other ! TypeError
+again, partly {value:1,writable:true,enumerable:false,configurable:true}
+data to accessor {get:f,set:undefined,enumerable:true,configurable:true}
+frozen ! TypeError
+frozen, same {a:1}
+not extensible ! TypeError
+keys {0:1,1:1,10:1,1.5:1,b:1,:1,null:1,undefined:1,true:1,1,2:1,str:1,Symbol(s):1}
+bad key ! RangeError
+returns target true
+function {0:{value:1,writable:false,enumerable:true,configurable:false},1:x,length:2}
+function name n
+class 1,2
+array 4,1,false
+array length 11
+Array.prototype 3
+read-only inherited ! TypeError
+setter inherited {},1
+cached get 3
+proxy a{value:1,enumerable:true}
+proxy refuses ! TypeError
+patched Reflect {a:1}
+freeze true,{value:1,writable:false,enumerable:true,configurable:false},{get:f,set:undefined,enumerable:true,configurable:false},true,false
+freeze, write ! TypeError
+freeze, add ! TypeError
+freeze array true,{value:1,writable:false,enumerable:true,configurable:false},{value:2,writable:false,enumerable:false,configurable:false}
+freeze array, push ! TypeError
+freeze function true,{value:g,writable:false,enumerable:false,configurable:false}
+freeze private 2,3,true
+freeze primitives 1,s,,,true
+freeze none undefined
+freeze typed array ! TypeError
+freeze empty typed array true
+freeze DataView true
+freeze proxy prevent,keys,a{writable:false,configurable:false}
+freeze twice true
+freeze Map 2
+arguments 3,x,,3,true,false,0,1,2,false,[object Arguments],true
+no arguments 0,0,false
+arguments length {value:2,writable:true,enumerable:false,configurable:true},{value:2,writable:true,enumerable:true,configurable:true}
+arguments iterate 1,2,34,57,8
+arguments iterator true
+arguments apart 9,1,1,2,,true,false
+many arguments 300,299,300
+arguments and a setter 5,0
+arguments in a constructor 3

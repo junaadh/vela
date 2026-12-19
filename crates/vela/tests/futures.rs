@@ -189,8 +189,13 @@ fn a_new_run_drops_the_futures_of_the_last() {
     let mut rt = rt();
     let drops = Rc::new(RefCell::new(0));
     let counter = drops.clone();
+    // Interrupted before the call, the run would leave no future to drop.
+    static CALLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     rt.module("forever")
-        .async_function("forever", move || Forever(counter.clone()))
+        .async_function("forever", move || {
+            CALLED.store(true, std::sync::atomic::Ordering::Relaxed);
+            Forever(counter.clone())
+        })
         .unwrap();
     let source = r#"import { forever } from "forever"; forever(); 1;"#;
     // A run clears interrupts asked for before it started, so ask until it ends.
@@ -201,7 +206,9 @@ fn a_new_run_drops_the_futures_of_the_last() {
         scope.spawn(move || {
             while !done.load(std::sync::atomic::Ordering::Relaxed) {
                 std::thread::sleep(Duration::from_millis(10));
-                interrupter.interrupt();
+                if CALLED.load(std::sync::atomic::Ordering::Relaxed) {
+                    interrupter.interrupt();
+                }
             }
         });
         let outcome = rt.run_source("main.ts", source);

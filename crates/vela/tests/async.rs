@@ -215,3 +215,8 @@ fn async_stack_traces_match_node() {
     at async awaitsRet (stacks.js:38:30)"##,
     );
 }
+
+#[test]
+fn stack_capture_keeps_closure_identity_across_await() {
+    agree("capture.js", "caller|empty|caller");
+}

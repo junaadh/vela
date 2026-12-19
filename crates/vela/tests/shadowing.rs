@@ -195,3 +195,12 @@ fn function_declarations_repeat_var_and_parameter_names() {
         "`f` is already declared in this module",
     );
 }
+
+#[test]
+fn var_reuses_parameters_when_arguments_is_read() {
+    agree(
+        "function f(r) { const before = arguments[0]; for (var i = 0; i < 1; i++) { var r = i + 3; }
+         return [before, r, arguments[0]].join(); } function run() { return f(2); }",
+        "2,3,2",
+    );
+}

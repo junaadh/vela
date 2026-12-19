@@ -205,6 +205,27 @@ fn array_elements_survive_collection() {
     }
 }
 
+/// `"" + text` is the text, not a copy: a hundred of a long one fit where two copies would
+/// not. Appending to one leaves the others alone.
+#[test]
+fn adding_to_the_empty_string_shares_the_text() {
+    let source = r#"
+        function run() {
+            const text = "ab".repeat(200000);
+            const empty = text.slice(0, 0);
+            const kept = [];
+            for (let i = 0; i < 100; i++) { kept.push(empty + text); }
+            const longer = kept[0] + "!";
+            return [kept.length, kept[99] === text, kept[0].length, longer.length, longer.slice(-2), typeof ("" + 1)].join();
+        }
+        run();
+    "#;
+    for typed in [false, true] {
+        let rt = rt(typed, 8 << 20);
+        assert_eq!(run(&rt, source), Ok(Value::from("100,true,400000,400001,b!,string")));
+    }
+}
+
 /// A long slice shares its string's units: they outlive the string, appending to either
 /// leaves the other alone, and a slice of a slice keeps them too.
 #[test]
@@ -240,4 +261,20 @@ fn long_slices_outlive_their_string() {
             assert_eq!(run(&rt, source), Ok(Value::from("true,true,true,true,true,89!,16000")));
         }
     }
+}
+
+#[test]
+fn host_collection_request_runs_at_the_return_safe_point() {
+    let mut rt = Rt::new();
+    rt.module("collector")
+        .function("collect", |cx: &mut vela::Cx| cx.request_collection())
+        .unwrap();
+    let value = run(&rt, r#"
+        import { collect } from "collector";
+        const live = {value: 42};
+        for (let i = 0; i < 8; i++) collect();
+        live.value;
+    "#).unwrap();
+    assert_eq!(value, Value::Number(42.0));
+    assert!(rt.collections() >= 8);
 }

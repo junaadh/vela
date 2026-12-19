@@ -66,3 +66,9 @@ roundtrip true
 date "2026-01-02T00:00:00.000Z" {"d":null}
 map {}{}
 typed {"0":1,"1":2}
+shared-data [{"b":[null,null,0,true,"\ud800","😀"]},{"b":[null,null,0,true,"\ud800","😀"]}]
+late-getter [{"a":1},"1"] 1
+array-hook {"items":"items"}
+inherited-index [1,2,3,42,5]
+string-runs {"abcd\t":"\nabc\\def\t","plain":"xyz"}
+parse-integers -Infinity [0,999999999999999,-999999999999999,9007199254740992,100,-3.25]

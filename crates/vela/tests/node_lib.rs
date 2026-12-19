@@ -38,3 +38,32 @@ fn upgrade_hands_off_the_socket_and_buffered_bytes() {
     };
     assert_eq!(String::from_utf16_lossy(&units), "true|true|first|0|second");
 }
+
+#[cfg(feature = "cli")]
+#[test]
+fn socket_batches_corked_writes_in_order() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_vela"))
+        .arg(fixture("socket_batch.mjs"))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(output.stdout, "abcé 123 3\n".as_bytes());
+}
+
+#[test]
+fn socket_readiness_survives_close_and_slot_reuse() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_vela"))
+        .arg(fixture("socket_reuse.mjs"))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(output.stdout, b"tcp\nudp1\nudp2\n");
+}
+
+#[test]
+fn empty_context_does_not_inspect_the_sandbox() {
+    let Value::String(units) = Rt::new().run(fixture("context.mjs")).unwrap() else {
+        panic!("expected the context results");
+    };
+    assert_eq!(String::from_utf16_lossy(&units), "undefined|42");
+}

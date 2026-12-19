@@ -79,3 +79,98 @@ fn exec_argv_is_the_options_before_the_file() {
 fn stdin_is_read_and_a_paused_one_lets_the_program_end() {
     prints(&[], "stdin.js", &[], "data 200000\niterate 200000\npaused left");
 }
+
+#[test]
+fn stdin_eof_and_ipc_messages_are_independent() {
+    prints(&[], "channel_stdin.js", &[], "fork 100000 0 255\nworker 100000 0 255");
+}
+
+#[test]
+fn node_flags_apply_before_bootstrap_and_stop_at_the_script() {
+    let output = Command::new(env!("CARGO_BIN_EXE_vela"))
+        .args([
+            "--expose-internals", "--no-warnings", "--no-deprecation", "--trace-warnings",
+            "--trace-deprecation", "--pending-deprecation", "--expose_gc", "--stack-trace-limit=3",
+        ])
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/children/node_flags.cjs"))
+        .arg("--warnings")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(output.stdout, b"true true true true true false\n3 function --warnings\nWarning visible\ndone\n");
+}
+
+#[test]
+fn invalid_stack_limit_does_not_run_the_program() {
+    let output = Command::new(env!("CARGO_BIN_EXE_vela"))
+        .args(["--stack-trace-limit=bad", "-e", "console.log('ran')"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(9));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--stack-trace-limit=bad"));
+}
+
+#[test]
+fn syntax_check_does_not_load_or_execute_the_script() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("check.mjs");
+    std::fs::write(&file, "import './missing.js'; throw new Error('ran');").unwrap();
+    let check = |flag: &str| Command::new(env!("CARGO_BIN_EXE_vela")).arg(flag).arg(&file).output().unwrap();
+    let valid = check("--check");
+    assert!(valid.status.success());
+    assert!(valid.stdout.is_empty() && valid.stderr.is_empty());
+    std::fs::write(&file, "const value = ;").unwrap();
+    let invalid = check("-c");
+    assert_eq!(invalid.status.code(), Some(1));
+    assert!(invalid.stdout.is_empty());
+    let diagnostic = String::from_utf8_lossy(&invalid.stderr);
+    assert!(diagnostic.contains("check.mjs:1:") && diagnostic.contains("SyntaxError:"), "{diagnostic}");
+}
+
+#[test]
+fn run_forwards_node_options_and_keeps_compiler_options_local() {
+    prints(&["run", "--no-types", "-A", "all", "--expose_gc", "-C", "dev", "--no-warnings"],
+        "exec_argv.js", &["--", "--warnings"],
+        r#"[["--expose_gc","-C","dev","--no-warnings"],["--warnings"],null]"#);
+    prints(&["run", "-A", "all", "--expose-internals", "--no-warnings", "--no-deprecation",
+        "--trace-warnings", "--trace-deprecation", "--pending-deprecation", "--expose_gc",
+        "--stack-trace-limit=3"], "node_flags.cjs", &["--", "--warnings"],
+        "true true true true true false\n3 function --warnings\nWarning visible\ndone");
+}
+
+#[test]
+fn clap_lists_node_options_and_rejects_unknown_switches() {
+    for args in [vec!["--help"], vec!["run", "--help"], vec!["completions", "zsh"]] {
+        let output = Command::new(env!("CARGO_BIN_EXE_vela")).args(args).output().unwrap();
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success() && text.contains("--expose-gc") && text.contains("--stack-trace-limit"), "{text}");
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_vela"))
+        .args(["--expose-gcc", "-e", "console.log('ran')"]).output().unwrap();
+    assert_eq!(output.status.code(), Some(9));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--expose-gcc"));
+}
+
+#[test]
+fn blob_urls_and_global_promise_timers_match_node() {
+    prints(&[], "blob_timers.cjs", &[], "true true\ntrue true Blob text/plain 5\nundefined 5\nhello");
+}
+
+#[test]
+fn print_eval_short_options_and_unrefed_immediates() {
+    for args in [vec!["-pe"], vec!["-p", "-e"], vec!["-p"]] {
+        let output = Command::new(env!("CARGO_BIN_EXE_vela")).args(args)
+            .arg("const x = 40; setImmediate(() => console.log('unexpected')).unref();\nx + 2; // end")
+            .output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(output.stdout, b"42\n");
+    }
+}
+
+#[test]
+fn watch_file_deletion_returns_zero_stats_of_the_requested_type() {
+    prints(&[], "watch_delete.cjs", &[], "number 0 3 0 0\nbigint 0 3 0 0");
+}

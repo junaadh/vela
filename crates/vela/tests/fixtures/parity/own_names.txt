@@ -1,0 +1,12 @@
+function => ["function",false,"function"]
+const => ["const","function"]
+let => ["changed","function"]
+var => ["var","function"]
+class => ["class",false]
+inner => [1,"function"]
+the rest => [true,true,true]
+nothing else shows => ["undefined","undefined","undefined","undefined","undefined"]
+helpers => [[[1,2]],"text",2]
+assigned => [2,2]
+missing => ReferenceError
+run later => ["functionfunctionundefined","function%E9"]

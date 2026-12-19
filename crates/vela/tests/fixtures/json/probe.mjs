@@ -55,4 +55,26 @@ t("roundtrip", () => { const v = { s: "é\u{1F600}", n: [1.5, -2, 1e21, 5e-7], o
 t("date", () => S(new Date(Date.UTC(2026, 0, 2))) + " " + S({ d: new Date(NaN) }));
 t("map", () => S(new Map([[1, 2]])) + S(new Set([1])));
 t("typed", () => S(new Uint8Array([1, 2])));
+t("shared-data", () => {
+  const v = { a: undefined, b: [undefined, NaN, -0, true, "\ud800", "😀"] };
+  return S([v, v]);
+});
+t("late-getter", () => {
+  let calls = 0;
+  const value = S([{ a: 1 }, { get toJSON() { calls++; return k => k; } }]);
+  return value + " " + calls;
+});
+t("array-hook", () => {
+  Array.prototype.toJSON = function (key) { return key; };
+  try { return S({ items: [1] }); } finally { delete Array.prototype.toJSON; }
+});
+t("inherited-index", () => {
+  Array.prototype[3] = 42;
+  try { return S([1,2,3,,5]); } finally { delete Array.prototype[3]; }
+});
+t("string-runs", () => S(JSON.parse('{"ab\\u0063d\\t":"\\nabc\\\\def\\t","plain":"xyz"}')));
+t("parse-integers", () => {
+  const v = JSON.parse('[-0,999999999999999,-999999999999999,9007199254740993,1e2,-3.25]');
+  return 1 / v[0] + " " + S(v);
+});
 log.join("\n");

@@ -381,3 +381,76 @@ fn shift_unshift_and_splice_move_the_rest() {
         "false|2|1|7,2,3|true|TypeError",
     );
 }
+
+#[test]
+fn array_from_constructs_subclasses() {
+    agree(r#"
+function run() {
+  const args = [];
+  class Sub extends Array {
+    constructor(...values) { super(...values); args.push(values.length + ":" + values.join()); }
+  }
+  const a = Sub.from([3, 5], (v, i) => v + i);
+  const b = Sub.from({length: 2, 0: "x", 1: "y"});
+  const c = Sub.from("a🍏");
+  return [a instanceof Sub, b instanceof Sub, c instanceof Sub, a, b, c.length, args].join("|");
+}
+"#,
+        "true|true|true|3,6|x,y|2|0:,1:2,0:",
+    );
+}
+
+#[test]
+fn array_from_closes_the_iterator_when_mapping_throws() {
+    agree(
+        r#"function run() {
+          class Sub extends Array {}
+          const log = [];
+          const source = { *[Symbol.iterator]() {
+            try { yield 1; yield 2; } finally { log.push("closed"); }
+          }};
+          try { Sub.from(source, x => { log.push(x); throw Error("stop"); }); }
+          catch (e) { log.push(e.message); }
+          return log.join();
+        }"#,
+        "1,closed,stop",
+    );
+}
+
+#[test]
+fn array_prototype_identity() {
+    agree(
+        r#"
+function run() {
+  const p = Array.prototype;
+  const d = Object.getOwnPropertyDescriptor(p,"length");
+  return [Array.isArray(p),Array.isArray(new Proxy(p,{})),Array.isArray(Object.create(p)),
+    Object.prototype.toString.call(p),JSON.stringify(p),p.length,d.enumerable,d.configurable,d.writable,
+    Object.getPrototypeOf(p) === Object.prototype,Object.getPrototypeOf([]) === p].join("|");
+}
+        "#,
+        "true|true|false|[object Array]|[]|0|false|false|true|true|true",
+    );
+}
+
+#[test]
+fn array_prototype_length() {
+    agree(
+        r#"
+function run() {
+  const p = Array.prototype;
+  p[2] = 7;
+  const out = [p.length, [,,,][2], JSON.stringify(p)];
+  p.length = 0;
+  out.push(2 in p);
+  Object.defineProperty(p, "4", {value: 1, writable: true, configurable: true});
+  out.push(p.length);
+  Object.defineProperty(p, "length", {value: 0});
+  out.push(4 in p);
+  try {p.length = -1;} catch(e) {out.push(e.name);}
+  return out.join("|");
+}
+        "#,
+        "3|7|[null,null,7]|false|5|false|RangeError",
+    );
+}

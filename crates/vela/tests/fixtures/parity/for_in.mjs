@@ -1,0 +1,25 @@
+// What for...in visits, and in which order. for_in.txt is what Node gives.
+const log = [];
+const t = (label, f) => { try { log.push(label + " " + f()); } catch (e) { log.push(label + " ! " + e.name); } };
+const K = (o) => { const out = []; for (const k in o) out.push(k); return out.join(); };
+const hide = (o, k, v = 1) => Object.defineProperty(o, k, { value: v, enumerable: false, configurable: true, writable: true });
+t("plain", () => K({ b: 1, a: 2, 2: 1, 1: 1 }));
+t("inherited", () => K(Object.assign(Object.create({ p: 1, a: 2, 3: 1 }), { a: 1, b: 1 })));
+t("hidden by own", () => K(hide(Object.create({ x: 1, y: 2 }), "x")));
+t("hidden by middle", () => K(Object.assign(Object.create(hide(Object.create({ x: 1, y: 2, z: 3 }), "y")), { z: 0 })));
+t("three levels", () => K(Object.create(Object.create(Object.create({ c: 1, a: 1 }), { a: { value: 1, enumerable: true } }), { b: { value: 1, enumerable: true } })));
+t("null proto", () => K(Object.assign(Object.create(null), { n: 1 })) + K(Object.create(null)));
+t("primitives", () => [K(null), K(undefined), K(5), K(true), K("hey"), K(Symbol("s"))].join("|"));
+t("symbols", () => K({ [Symbol("q")]: 1, r: 1 }));
+t("string proto", () => { String.prototype[1] = 1; String.prototype.length2 = 1; try { return K("hey"); } finally { delete String.prototype[1]; delete String.prototype.length2; } });
+t("array", () => { const a = [1, , 3]; a.name = 1; a[-1] = 2; return K(a); });
+t("array proto", () => { Array.prototype[1] = "p"; Array.prototype[0] = "q"; Array.prototype.extra = 1; try { return K([1, , 3]) + "|" + K([]); } finally { Array.prototype.length = 0; delete Array.prototype.extra; } });
+t("object proto", () => { Object.prototype.all = 1; Object.prototype.length = 1; try { return [K({ own: 1 }), K([7]), K(() => 1), K("s"), K(1)].join("|"); } finally { delete Object.prototype.all; delete Object.prototype.length; } });
+t("class", () => { class A { f = 1; m() {} static s = 2; } class B extends A { g = 1; } return K(new B()) + "|" + K(B); });
+t("function", () => { function f() {} f.x = 1; f.prototype.y = 2; return K(f) + "|" + K(new f()); });
+t("getter", () => K({ get g() { throw 1; }, h: 1 }));
+t("arguments", () => (function () { return K(arguments); })(1, 2));
+t("proxy", () => { const log = []; const p = new Proxy({ a: 1, b: 2 }, { ownKeys(o) { log.push("keys"); return Reflect.ownKeys(o); }, getOwnPropertyDescriptor(o, k) { log.push("desc " + String(k)); return Reflect.getOwnPropertyDescriptor(o, k); } }); return K(p) + " " + log.length; });
+t("proxy proto", () => K(Object.assign(Object.create(new Proxy({ a: 1, c: 2 }, {})), { a: 1 })));
+t("added while running", () => { const o = { a: 1 }, out = []; for (const k in o) { out.push(k); o.z = 1; } return out.join(); });
+log.join("\n");

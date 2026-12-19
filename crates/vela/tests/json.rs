@@ -54,11 +54,26 @@ fn fails(name: &str, expected: &str) {
 }
 
 #[test]
+fn texts_of_one_and_two_bytes_a_unit() {
+    agree("units.mjs", &std::fs::read_to_string(fixture("units.txt")).unwrap());
+}
+
+#[test]
 fn json_matches_node() {
     agree(
         "probe.mjs",
         &std::fs::read_to_string(fixture("probe.txt")).unwrap(),
     );
+}
+
+#[test]
+fn plain_data_matches_node() {
+    agree("plain.mjs", std::fs::read_to_string(fixture("plain.txt")).unwrap().trim_end());
+}
+
+#[test]
+fn records_match_node() {
+    agree("records.mjs", std::fs::read_to_string(fixture("records.txt")).unwrap().trim_end());
 }
 
 #[test]

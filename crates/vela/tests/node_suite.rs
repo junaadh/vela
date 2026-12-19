@@ -5,7 +5,8 @@
 //! of them no longer passes. With `VELA_NODE_SUITE=report` it runs all of them, one at a
 //! time, and rewrites `passing.txt` and `tests/node/status.md` (passes and failures per
 //! module, and the commonest reasons). `VELA_NODE_SUITE=<substring>` runs only the tests
-//! whose names have it and prints each one's output.
+//! whose names have it and prints each one's output. The reserved filter `flags`
+//! measures tests with supported flags without rewriting the baseline.
 //!
 //! A test passes as it does under Node's tools/test.py: it exits with 0 (a test that
 //! skips itself prints `1..0 # Skipped` and counts as skipped). Node's test/common needs
@@ -97,17 +98,27 @@ fn guard_builtin_requires(text: &str) -> String {
     out
 }
 
-/// The `// Flags:` a test asks Node for: Vela has none of Node's flags yet.
-fn flags(text: &str) -> Option<String> {
-    text.lines().take(30).find_map(|line| line.trim().strip_prefix("// Flags:").map(|flags| flags.trim().to_string()))
-}
+#[path = "../src/node_args.rs"]
+#[allow(dead_code)]
+mod node_args;
 
-/// Flags that still stop the test. `--expose-internals` only opens `internal/*`,
-/// which `getBuiltinModule` already serves, so that flag alone is not a skip.
-fn blocking_flags(text: &str) -> Option<String> {
-    let flags = flags(text)?;
-    let rest: Vec<&str> = flags.split_whitespace().filter(|flag| *flag != "--expose-internals").collect();
-    if rest.is_empty() { None } else { Some(rest.join(" ")) }
+/// Forward every supported directive, keeping order and original spellings.
+/// Report missing capabilities before launching a partially configured test.
+fn test_flags(text: &str) -> Result<Vec<&str>, String> {
+    let mut parser = node_args::runtime_options();
+    let mut args = Vec::new();
+    let mut missing = Vec::new();
+    for arg in text.lines().take(30)
+        .filter_map(|line| line.trim().strip_prefix("// Flags:"))
+        .flat_map(str::split_whitespace)
+    {
+        if arg.starts_with("--") && arg != "--" && parser.try_get_matches_from_mut([arg]).is_ok() {
+            args.push(arg);
+        } else {
+            missing.push(arg);
+        }
+    }
+    if missing.is_empty() { Ok(args) } else { Err(missing.join(" ")) }
 }
 
 fn worker_count() -> usize {
@@ -139,9 +150,10 @@ fn kill_group(pid: u32) {
 fn run_one(vela: &Path, suite: &Path, test: &str, scratch: &Path, worker_id: usize) -> (Outcome, String) {
     let path = suite.join(test);
     let text = std::fs::read_to_string(&path).unwrap_or_default();
-    if let Some(flags) = blocking_flags(&text) {
-        return (Outcome::Fail(format!("needs node flags: {flags}")), String::new());
-    }
+    let flags = match test_flags(&text) {
+        Ok(flags) => flags,
+        Err(flags) => return (Outcome::Fail(format!("needs node flags: {flags}")), String::new()),
+    };
     let log = scratch.join(format!("output-{worker_id}.txt"));
     let file = std::fs::File::create(&log).expect("the output file");
     // Node's `test/common/tmpdir.js` roots its temp dir at `NODE_TEST_DIR`. One directory
@@ -150,8 +162,7 @@ fn run_one(vela: &Path, suite: &Path, test: &str, scratch: &Path, worker_id: usi
     let _ = std::fs::remove_dir_all(&test_dir);
     std::fs::create_dir_all(&test_dir).expect("the test directory");
     let mut cmd = Command::new(vela);
-    cmd.args(["run", "-A", "all"])
-        .arg(&path)
+    cmd.args(flags).arg(&path)
         .current_dir(suite)
         .env("NODE_SKIP_FLAG_CHECK", "1")
         .env("TEST_SERIAL_ID", worker_id.to_string())
@@ -343,7 +354,7 @@ fn node_suite() {
             let names: Vec<String> = regressed.iter().map(|(_, t, _)| t.clone()).collect();
             assert!(names.is_empty(), "{} of Node's tests no longer pass: {names:?}", names.len());
         }
-        "report" => report(&root, &suite, &vela, &scratch, &passing),
+        "report" | "flags" => report(&root, &suite, &vela, &scratch, &passing, mode == "flags"),
         filter => {
             for test in all_tests(&suite).iter().filter(|test| test.contains(filter)) {
                 let (outcome, output) = run_one(&vela, &suite, test, &scratch, 0);
@@ -354,8 +365,14 @@ fn node_suite() {
     let _ = std::fs::remove_dir_all(&scratch);
 }
 
-fn report(root: &Path, suite: &Path, vela: &Path, scratch: &Path, before: &[String]) {
-    let tests = all_tests(suite);
+fn report(root: &Path, suite: &Path, vela: &Path, scratch: &Path, before: &[String], flags_only: bool) {
+    let mut tests = all_tests(suite);
+    if flags_only {
+        tests.retain(|test| {
+            let source = std::fs::read_to_string(suite.join(test)).unwrap_or_default();
+            test_flags(&source).is_ok_and(|args| args.iter().any(|arg| *arg != "--expose-internals"))
+        });
+    }
     let total = tests.len();
     let parallel_indices: Vec<usize> = tests
         .iter()
@@ -443,6 +460,17 @@ fn report(root: &Path, suite: &Path, vela: &Path, scratch: &Path, before: &[Stri
             Outcome::Skip => skipped += 1,
             Outcome::Fail(reason) => reasons.entry(reason).or_default().push(test.clone()),
         }
+    }
+    if flags_only {
+        for test in &passed {
+            println!("PASS {test}");
+        }
+        for (reason, names) in &reasons {
+            eprintln!("{} failures: {reason} ({})", names.len(), names[0]);
+        }
+        eprintln!("node_suite flags: {total} tests, {} passed, {skipped} skipped, {} failed",
+            passed.len(), total - passed.len() - skipped);
+        return;
     }
     let lost: Vec<&String> = before.iter().filter(|test| !passed.contains(test)).collect();
     let mut text = String::from("# Passing tests from Node 26.12.1's suite (written by node_suite.rs in report mode)\n");

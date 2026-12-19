@@ -1,0 +1,192 @@
+own, freeze 1,undefined,true,! TypeError,! TypeError
+own, seal 1,undefined,true,5,! TypeError
+own, prevent 1,undefined,true,5,! TypeError
+own, read-only ro,undefined,true,! TypeError,6
+own, getter got,undefined,true,! TypeError,6
+own, accessor got,undefined,true,got,6
+own, proto 1,new q,true,5,6
+own, read-only proto 1,new q,true,5,! TypeError
+own, null proto 1,undefined,true,5,6
+own, remove undefined,undefined,false,5,6
+own, add 1,q,true,5,6
+own, Reflect r,undefined,true,5,6
+own, by apply 1,undefined,true,! TypeError,! TypeError
+own, by call c,undefined,true,! TypeError,6
+own, by forEach 1,undefined,true,! TypeError,! TypeError
+empty, freeze undefined,undefined,false,5,6
+empty, seal undefined,undefined,false,5,6
+empty, prevent undefined,undefined,false,5,6
+empty, read-only ro,undefined,true,! TypeError,6
+empty, getter got,undefined,true,! TypeError,6
+empty, accessor got,undefined,true,got,6
+empty, proto new,new q,true,5,6
+empty, read-only proto new,new q,true,! TypeError,! TypeError
+empty, null proto undefined,undefined,false,5,6
+empty, remove undefined,undefined,false,5,6
+empty, add undefined,q,false,5,6
+empty, Reflect r,undefined,true,! TypeError,6
+empty, by apply undefined,undefined,false,5,6
+empty, by call c,undefined,true,! TypeError,6
+empty, by forEach undefined,undefined,false,5,6
+proto, freeze 1,undefined,true,! TypeError,6
+proto, seal 1,undefined,true,5,6
+proto, prevent 1,undefined,true,5,6
+proto, read-only ro,undefined,true,! TypeError,6
+proto, getter got,undefined,true,! TypeError,6
+proto, accessor got,undefined,true,got,6
+proto, proto 1,new q,true,5,6
+proto, read-only proto 1,new q,true,5,! TypeError
+proto, null proto 1,undefined,true,5,6
+proto, remove undefined,undefined,false,5,6
+proto, add 1,q,true,5,6
+proto, Reflect r,undefined,true,5,6
+proto, by apply 1,undefined,true,! TypeError,6
+proto, by call c,undefined,true,! TypeError,6
+proto, by forEach 1,undefined,true,! TypeError,6
+two up, freeze 1,undefined,true,! TypeError,6
+two up, seal 1,undefined,true,5,6
+two up, prevent 1,undefined,true,5,6
+two up, read-only ro,undefined,true,! TypeError,6
+two up, getter got,undefined,true,! TypeError,6
+two up, accessor got,undefined,true,got,6
+two up, proto 1,new q,true,5,6
+two up, read-only proto 1,new q,true,5,! TypeError
+two up, null proto 1,undefined,true,5,6
+two up, remove undefined,undefined,false,5,6
+two up, add 1,q,true,5,6
+two up, Reflect r,undefined,true,5,6
+two up, by apply 1,undefined,true,! TypeError,6
+two up, by call c,undefined,true,! TypeError,6
+two up, by forEach 1,undefined,true,! TypeError,6
+middle, freeze 1,undefined,true,5,6
+middle, seal 1,undefined,true,5,6
+middle, prevent 1,undefined,true,5,6
+middle, read-only ro,undefined,true,! TypeError,6
+middle, getter got,undefined,true,! TypeError,6
+middle, accessor got,undefined,true,got,6
+middle, proto new,new q,true,5,6
+middle, read-only proto new,new q,true,! TypeError,! TypeError
+middle, null proto undefined,undefined,false,5,6
+middle, remove 1,undefined,true,5,6
+middle, add 1,q,true,5,6
+middle, Reflect r,undefined,true,! TypeError,6
+middle, by apply 1,undefined,true,5,6
+middle, by call c,undefined,true,! TypeError,6
+middle, by forEach 1,undefined,true,5,6
+three up, freeze 1,undefined,true,! TypeError,6
+three up, seal 1,undefined,true,5,6
+three up, prevent 1,undefined,true,5,6
+three up, read-only ro,undefined,true,! TypeError,6
+three up, getter got,undefined,true,! TypeError,6
+three up, accessor got,undefined,true,got,6
+three up, proto 1,new q,true,5,6
+three up, read-only proto 1,new q,true,5,! TypeError
+three up, null proto 1,undefined,true,5,6
+three up, remove undefined,undefined,false,5,6
+three up, add 1,q,true,5,6
+three up, Reflect r,undefined,true,5,6
+three up, by apply 1,undefined,true,! TypeError,6
+three up, by call c,undefined,true,! TypeError,6
+three up, by forEach 1,undefined,true,! TypeError,6
+class, freeze 1,undefined,true,! TypeError,6
+class, seal 1,undefined,true,5,6
+class, prevent 1,undefined,true,5,6
+class, read-only ro,undefined,true,! TypeError,6
+class, getter got,undefined,true,! TypeError,6
+class, accessor got,undefined,true,got,6
+class, proto 1,new q,true,5,6
+class, read-only proto 1,new q,true,5,! TypeError
+class, null proto 1,undefined,true,5,6
+class, remove undefined,undefined,false,5,6
+class, add 1,q,true,5,6
+class, Reflect r,undefined,true,5,6
+class, by apply 1,undefined,true,! TypeError,6
+class, by call c,undefined,true,! TypeError,6
+class, by forEach 1,undefined,true,! TypeError,6
+parent class, freeze 1,undefined,true,! TypeError,6
+parent class, seal 1,undefined,true,5,6
+parent class, prevent 1,undefined,true,5,6
+parent class, read-only ro,undefined,true,! TypeError,6
+parent class, getter got,undefined,true,! TypeError,6
+parent class, accessor got,undefined,true,got,6
+parent class, proto 1,new q,true,5,6
+parent class, read-only proto 1,new q,true,5,! TypeError
+parent class, null proto 1,undefined,true,5,6
+parent class, remove undefined,undefined,false,5,6
+parent class, add 1,q,true,5,6
+parent class, Reflect r,undefined,true,5,6
+parent class, by apply 1,undefined,true,! TypeError,6
+parent class, by call c,undefined,true,! TypeError,6
+parent class, by forEach 1,undefined,true,! TypeError,6
+statics, freeze 2,3,true,5,6
+statics, seal 2,3,true,5,6
+statics, prevent 2,3,true,5,6
+statics, read-only 2,3,true,5,6
+statics, getter 2,3,true,5,6
+statics, accessor 2,3,true,5,6
+statics, proto 2,3,true,5,6
+statics, read-only proto 2,3,true,5,6
+statics, null proto 2,3,true,5,6
+statics, remove 2,3,true,5,6
+statics, add 2,3,true,5,6
+statics, Reflect 2,3,true,5,6
+statics, by apply 2,3,true,5,6
+statics, by call 2,3,true,5,6
+statics, by forEach 2,3,true,5,6
+function, freeze 1,undefined,true,! TypeError,6
+function, seal 1,undefined,true,5,6
+function, prevent 1,undefined,true,5,6
+function, read-only ro,undefined,true,! TypeError,6
+function, getter got,undefined,true,! TypeError,6
+function, accessor got,undefined,true,got,6
+function, proto 1,new q,true,5,6
+function, read-only proto 1,new q,true,5,! TypeError
+function, null proto 1,undefined,true,5,6
+function, remove undefined,undefined,false,5,6
+function, add 1,q,true,5,6
+function, Reflect r,undefined,true,5,6
+function, by apply 1,undefined,true,! TypeError,6
+function, by call c,undefined,true,! TypeError,6
+function, by forEach 1,undefined,true,! TypeError,6
+own function, freeze 1,undefined,true,! TypeError,! TypeError
+own function, seal 1,undefined,true,5,! TypeError
+own function, prevent 1,undefined,true,5,! TypeError
+own function, read-only ro,undefined,true,! TypeError,6
+own function, getter got,undefined,true,! TypeError,6
+own function, accessor got,undefined,true,got,6
+own function, proto 1,new q,true,5,6
+own function, read-only proto 1,new q,true,5,! TypeError
+own function, null proto 1,undefined,true,5,6
+own function, remove undefined,undefined,false,5,6
+own function, add 1,q,true,5,6
+own function, Reflect r,undefined,true,5,6
+own function, by apply 1,undefined,true,! TypeError,! TypeError
+own function, by call c,undefined,true,! TypeError,6
+own function, by forEach 1,undefined,true,! TypeError,! TypeError
+own array, freeze 1,undefined,true,! TypeError,! TypeError
+own array, seal 1,undefined,true,5,! TypeError
+own array, prevent 1,undefined,true,5,! TypeError
+own array, read-only ro,undefined,true,! TypeError,6
+own array, getter got,undefined,true,! TypeError,6
+own array, accessor got,undefined,true,got,6
+own array, proto 1,new q,true,5,6
+own array, read-only proto 1,new q,true,5,! TypeError
+own array, null proto 1,undefined,true,5,6
+own array, remove undefined,undefined,false,5,6
+own array, add 1,q,true,5,6
+own array, Reflect r,undefined,true,5,6
+own array, by apply 1,undefined,true,! TypeError,! TypeError
+own array, by call c,undefined,true,! TypeError,6
+own array, by forEach 1,undefined,true,! TypeError,! TypeError
+Object.prototype o,o,o,! TypeError
+String.prototype 1,got,
+String.prototype method number,function
+Number.prototype 1,got,
+Number.prototype method number,function
+Array.prototype 1,got,
+Array.prototype method number,function
+Function.prototype 1,got,
+Function.prototype method number,function
+private fields 400
+private on frozen 7,! TypeError
+frozen elements 4950,! TypeError

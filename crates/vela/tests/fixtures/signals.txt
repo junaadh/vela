@@ -1,0 +1,30 @@
+sent SIGINT 1
+once [ 'SIGINT', 2 ] true
+after 0
+sent SIGTERM 1
+once [ 'SIGTERM', 15 ] true
+after 0
+sent SIGHUP 1
+once [ 'SIGHUP', 1 ] true
+after 0
+sent SIGALRM 1
+once [ 'SIGALRM', 14 ] true
+after 0
+sent SIGWINCH 1
+once [ 'SIGWINCH', 28 ] true
+after 0
+sent SIGQUIT 1
+once [ 'SIGQUIT', 3 ] true
+after 0
+a
+b
+b
+a
+SIGABRT
+SIGIOT
+uncaught from a listener
+Error EINVAL -22 uv_signal_start uv_signal_start EINVAL 0
+Error EINVAL -22 uv_signal_start uv_signal_start EINVAL 0
+a
+by hand [ 1, 2 ]
+exit 0

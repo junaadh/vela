@@ -352,3 +352,239 @@ fn errors_the_vm_finds_can_be_caught() {
     )]);
     assert_eq!(text, "TypeError\n".repeat(6));
 }
+
+/// npm links workspaces at the root, alongside dependencies hoisted out
+/// of the app. Node with tsx resolves aliases relative to the app config.
+#[test]
+fn workspace_paths_and_hoisted_reexports() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for (path, source) in [
+        ("package.json", r#"{"workspaces":["apps/*","packages/*"]}"#),
+        ("apps/api/package.json", r#"{"type":"module","name":"api"}"#),
+        ("apps/api/tsconfig.json", r#"{"compilerOptions":{
+            "moduleResolution":"Bundler",
+            "paths":{"~/*":["./src/*"],"~/lib/*":["./missing/*","./lib/*"],"~/exact":["./exact.ts"]}
+        }}"#),
+        ("apps/api/src/lib/x.ts", "export const n = 0;"),
+        ("apps/api/lib/x.ts", "export const n = 42;"),
+        ("apps/api/exact.ts", "export default 7;"),
+        ("apps/api/src/nested/main.ts", r#"
+            import { n } from "~/lib/x";
+            import exact from "~/exact";
+            import plugin from "dep/plugin";
+            import { Client } from "data";
+            console.log(n, exact, plugin, Client);"#),
+        ("packages/data/package.json", r#"{"name":"data","main":"index.js"}"#),
+        ("packages/data/index.js", "module.exports = {...require('.generated/client/default')};"),
+        ("node_modules/.generated/client/default.js", "module.exports = {...require('.')};"),
+        ("node_modules/.generated/client/index.js", "exports.Client = 'hoisted';"),
+        ("node_modules/dep/plugin.js", "module.exports = 'deep';"),
+    ] {
+        let file = root.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, source).unwrap();
+    }
+    symlink("../packages/data", root.join("node_modules/data")).unwrap();
+    let run = || Command::new(VELA).current_dir(root).arg("apps/api/src/nested/main.ts").output().unwrap();
+    let output = run();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(output.stdout, b"42 7 deep hoisted\n");
+
+    // Extension probing must never bypass an explicit exports map.
+    fs::write(root.join("node_modules/dep/package.json"), r#"{"exports":{"./plugin":null}}"#).unwrap();
+    let denied = run();
+    assert!(!denied.status.success());
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("ERR_PACKAGE_PATH_NOT_EXPORTED"));
+}
+
+#[test]
+fn inherited_paths_keep_the_declaring_configs_base() {
+    let dir = project();
+    fs::create_dir_all(dir.path().join("config/lib")).unwrap();
+    fs::write(dir.path().join("config/lib/value.ts"), "export default 12;").unwrap();
+    fs::write(dir.path().join("config/base.json"), r#"{"compilerOptions":{
+        "baseUrl":"./lib", "paths":{"@value":["value"]}
+    }}"#).unwrap();
+    fs::create_dir(dir.path().join("src/node_modules")).unwrap();
+    symlink("../config", dir.path().join("node_modules/tsconfig")).unwrap();
+    fs::write(dir.path().join("config/node.json"), r#"{"extends":"./base"}"#).unwrap();
+    fs::write(dir.path().join("src/tsconfig.json"), r#"{"extends":"tsconfig/node.json"}"#).unwrap();
+    fs::write(dir.path().join("src/main.ts"),
+        "import a from '@value'; import b from 'value'; console.log(a, b);").unwrap();
+    let output = invoke(&dir, VELA, &["main.ts"]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(output.stdout, b"12 12\n");
+}
+
+#[test]
+fn util_named_encoders_match_the_default_export() {
+    let dir = project();
+    fs::write(dir.path().join("src/main.mjs"), "
+        import util, { TextEncoder, TextDecoder } from 'util';
+        console.log(TextEncoder === util.TextEncoder, TextDecoder === util.TextDecoder);
+    ").unwrap();
+    let output = invoke(&dir, VELA, &["main.mjs"]);
+    assert_eq!(output.stdout, b"true true\n");
+}
+
+#[test]
+fn inherited_config_origins_and_workspace_scopes() {
+    let dir = project();
+    let root = dir.path();
+    fs::write(root.join("src/main.ts"), "import './a/main.ts'; import './b/main.ts';").unwrap();
+    fs::write(root.join("base.json"), r#"{"compilerOptions":{"paths":{"@val":["./wrong"]}}}"#).unwrap();
+    for name in ["a", "b"] {
+        let base = root.join("src").join(name);
+        fs::create_dir_all(base.join("cfg")).unwrap();
+        fs::write(base.join("tsconfig.json"), "\u{feff}{/* 🐚 */\"extends\":[\"../../base\",\"./cfg/base.dev\",],}").unwrap();
+        fs::write(base.join("cfg/base.dev.json"), r#"{"compilerOptions":{
+          "paths":{"@val":["./value.ts"]}, // relative to this config
+        }}"#).unwrap();
+        fs::write(base.join("cfg/value.ts"), format!("export default '{name}'")).unwrap();
+        fs::write(base.join("main.ts"), r#"import val from '@val';
+            console.log(val, import.meta.resolve('@val').endsWith('/' + val + '/cfg/value.ts'));"#).unwrap();
+    }
+    let out = invoke(&dir, VELA, &["main.ts"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"a true\nb true\n");
+}
+
+#[test]
+fn tsconfig_diagnostics_have_local_spans_and_respect_levels() {
+    let dir = project();
+    let root = dir.path().join("src");
+    fs::write(root.join("main.ts"), "import './other.ts';").unwrap();
+    fs::write(root.join("other.ts"), "export const x = 1;").unwrap();
+    fs::write(root.join("tsconfig.json"), "{\n  \"extends\": \"./base\"\n}").unwrap();
+    fs::write(root.join("base.json"), "{\n  /* é */ \"extends\": \"./tsconfig\",\n  \"compilerOptions\": {\"paths\": 1}\n}").unwrap();
+    let out = invoke(&dir, VELA, &["run", "-D", "invalid-tsconfig", "main.ts"]);
+    let err = String::from_utf8(out.stderr).unwrap();
+    assert!(!out.status.success(), "{err}");
+    assert_eq!(err.matches("circular tsconfig").count(), 1, "{err}");
+    assert!(err.contains("base.json:2:22"), "{err}");
+    assert!(err.contains("base.json:3:32"), "{err}");
+    let out = invoke(&dir, VELA, &["run", "-A", "all", "main.ts"]);
+    assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+}
+
+#[test]
+fn config_package_can_select_its_entry() {
+    let dir = project();
+    let package = dir.path().join("node_modules/@org/config");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(package.join("package.json"), r#"{"tsconfig":"./base.json"}"#).unwrap();
+    fs::write(package.join("base.json"), r#"{"compilerOptions":{"paths":{"alias":["./value.ts"]}}}"#).unwrap();
+    fs::write(package.join("value.ts"), "export default 42;").unwrap();
+    fs::write(dir.path().join("src/tsconfig.json"), r#"{"extends":"@org/config"}"#).unwrap();
+    fs::write(dir.path().join("src/main.ts"), "import v from 'alias'; console.log(v);").unwrap();
+    let out = invoke(&dir, VELA, &["main.ts"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"42\n");
+}
+
+#[test]
+fn node_resolution_probes_legacy_package_files_and_directories() {
+    let dir = project();
+    let dep = dir.path().join("node_modules/widgets");
+    fs::create_dir_all(dep.join("icons")).unwrap();
+    fs::write(dep.join("icons/index.js"), "exports.icon = 3").unwrap();
+    fs::write(dep.join("plugin.js"), "module.exports = 4").unwrap();
+    fs::write(dir.path().join("src/main.ts"), "import { icon } from 'widgets/icons'; import plugin from 'widgets/plugin'; console.log(icon, plugin)").unwrap();
+    for mode in ["node", "Node10", "NodeNext"] {
+        fs::write(dir.path().join("src/tsconfig.json"), format!(r#"{{"compilerOptions":{{"moduleResolution":"{mode}"}}}}"#)).unwrap();
+        let out = invoke(&dir, VELA, &["main.ts"]);
+        if mode == "NodeNext" {
+            assert!(String::from_utf8_lossy(&out.stderr).contains("ERR_UNSUPPORTED_DIR_IMPORT"), "{out:?}");
+        } else {
+            assert_eq!(out.stdout, b"3 4\n", "{out:?}");
+        }
+    }
+}
+
+#[test]
+fn relative_require_uses_package_main_before_index() {
+    let dir = project();
+    let package = dir.path().join("src/lib");
+    fs::create_dir_all(package.join("configure")).unwrap();
+    fs::write(package.join("package.json"), r#"{"main":"./entry.js"}"#).unwrap();
+    fs::write(package.join("entry.js"), "module.exports = 42").unwrap();
+    fs::write(package.join("index.js"), "module.exports = 0").unwrap();
+    fs::write(package.join("configure/probe.js"), "module.exports = require('../')").unwrap();
+    fs::write(dir.path().join("src/main.cjs"), r#"
+        const path = './lib';
+        console.log(require('./lib/configure/probe'), require(path), require.resolve(path).endsWith('/entry.js'));
+    "#).unwrap();
+    let out = invoke(&dir, VELA, &["main.cjs"]);
+    assert_eq!(out.stdout, b"42 42 true\n", "{out:?}");
+}
+
+/// What Node 22 and 26 print too.
+#[test]
+fn require_remembers_what_it_found() {
+    let dir = project();
+    fs::write(dir.path().join("src/main.cjs"), include_str!("fixtures/resolved_files.cjs")).unwrap();
+    let out = invoke(&dir, VELA, &["main.cjs"]);
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "a/one.js e/x.js MODULE_NOT_FOUND d/index.js a/one.js a/one.js e/x.js e/y.js c/index.js d/index.js a/one.js s.js i.js MODULE_NOT_FOUND MODULE_NOT_FOUND a/one.js\n", "{out:?}");
+}
+
+#[test]
+fn direct_eval_captures_commonjs_wrapper_bindings() {
+    let dir = project();
+    let root = dir.path().join("src");
+    fs::create_dir(root.join("nested")).unwrap();
+    fs::write(root.join("nested/probe.cjs"), r#"
+        module.exports = () => [
+            eval(" __dirname ") === __dirname,
+            eval("__filename") === __filename,
+            eval("require")("./value") === 42,
+            eval("module").exports === module.exports,
+            eval("exports") === exports
+        ].join(",");
+    "#).unwrap();
+    fs::write(root.join("nested/value.js"), "module.exports = 42;").unwrap();
+    fs::write(root.join("main.cjs"), r#"
+        const name = "./nested/probe.cjs";
+        console.log(require(name)());
+        const local = 39;
+        console.log(eval("require('./nested/value')"), eval("local + 3"), eval("require.main === module"));
+        function shadow(eval) { return eval("__dirname") }
+        console.log(shadow(x => x), eval("__dirname") === __dirname);
+        const old = globalThis.eval;
+        globalThis.eval = x => x;
+        console.log(eval("__filename"));
+        globalThis.eval = old;
+    "#).unwrap();
+    let out = invoke(&dir, VELA, &["main.cjs"]);
+    assert_eq!(out.stdout, b"true,true,true,true,true\n42 42 true\n__dirname true\n__filename\n", "{out:?}");
+}
+
+#[test]
+fn bin_link_uses_the_consuming_workspace_target() {
+    let dir = project();
+    let package = dir.path().join("node_modules/cli");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(dir.path().join("package.json"), r#"{"engines":{"node":"18.x"}}"#).unwrap();
+    fs::write(package.join("package.json"), r#"{"engines":{"node":">=22"}}"#).unwrap();
+    fs::write(package.join("cli.js"), "console.log(typeof Array.prototype.toSorted)").unwrap();
+    symlink("../cli/cli.js", dir.path().join("node_modules/.bin/cli")).unwrap();
+    let entry = "../node_modules/.bin/cli";
+    assert_eq!(invoke(&dir, VELA, &[entry]).stdout, b"undefined\n");
+    assert_eq!(invoke(&dir, VELA, &["--preserve-symlinks-main", entry]).stdout, b"undefined\n");
+}
+
+#[test]
+fn runtime_imports_use_the_entry_library_on_older_targets() {
+    let dir = project();
+    let root = dir.path().join("src");
+    fs::write(root.join("main.cjs"), r#"
+        const file = './load.cjs';
+        require(file)().then(config => console.log(config.default.port, typeof Float16Array));
+    "#).unwrap();
+    fs::write(root.join("load.cjs"), r#"
+        module.exports = async () => import(require('url').pathToFileURL(__dirname + '/config.cjs').href);
+    "#).unwrap();
+    fs::write(root.join("config.cjs"), "module.exports = { port: 9001 };").unwrap();
+    let out = invoke(&dir, VELA, &["run", "--node", "22", "main.cjs"]);
+    assert_eq!(out.stdout, b"9001 undefined\n", "{out:?}");
+}

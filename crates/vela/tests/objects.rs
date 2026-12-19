@@ -301,3 +301,203 @@ fn functions_take_their_computed_keys_as_names() {
         "get x|set [d]|\"\"|x2|named|1.5|a.b|[Symbol.iterator]|2|x|[d]|\"get \"|str|7|get g|t|1",
     );
 }
+
+#[test]
+fn proxy_keys_prototype_and_delete() {
+    agree(r#"
+function run() {
+  const sym = Symbol("k");
+  const proto = {};
+  const target = {a: 1, b: 2, [sym]: 3};
+  let calls = 0;
+  const handler = {
+    ownKeys(t) { calls++; return [sym, "b", "virtual", "a"]; },
+    getPrototypeOf(t) { return this === handler && t === target ? proto : null; },
+    deleteProperty(t, k) { return k === "a" && Reflect.deleteProperty(t, k); }
+  };
+  const p = new Proxy(target, handler);
+  const out = [Reflect.ownKeys(p).map(String).join(","), Object.keys(p), Object.values(p),
+    Object.getOwnPropertyNames(p), Object.getOwnPropertySymbols(p)[0] === sym,
+    Object.getPrototypeOf(p) === proto, Reflect.getPrototypeOf(p) === proto,
+    Object.keys({...p}), calls, Reflect.deleteProperty(p, "b"), delete p.a, "a" in target];
+  for (const key in p) out.push(key);
+  const fixed = Object.freeze({x: 1});
+  for (const op of [() => delete p.b,
+    () => Reflect.ownKeys(new Proxy({}, {ownKeys() {return ["a","a"];}})),
+    () => Reflect.ownKeys(new Proxy(fixed, {ownKeys() {return [];}})),
+    () => Reflect.getPrototypeOf(new Proxy(fixed, {getPrototypeOf() {return null;}})),
+    () => Reflect.deleteProperty(new Proxy(fixed, {deleteProperty() {return true;}}), "x")]) {
+    try { op(); out.push("missed"); } catch (e) { out.push(e.name); }
+  }
+  return out.join("|");
+}
+"#,
+        "Symbol(k),b,virtual,a|b,a|2,1|b,virtual,a|true|true|true|b,a|6|false|true|false|b|TypeError|TypeError|TypeError|TypeError|TypeError",
+    );
+}
+
+#[test]
+fn proxy_prototypes_participate_in_instanceof() {
+    agree(
+        r#"function run() {
+          class C {}
+          const p = new Proxy({x: 1, y: 2}, {
+            getPrototypeOf() { return C.prototype; },
+            ownKeys() { return ["y"]; }
+          });
+          const child = Object.create(p);
+          const keys = [];
+          for (const key in child) keys.push(key);
+          return [p instanceof C, child instanceof C, C.prototype.isPrototypeOf(p), keys].join();
+        }"#,
+        "true,true,true,y",
+    );
+}
+
+#[test]
+fn proxy_descriptors_and_integrity() {
+    agree(
+        r#"
+function run() {
+  const out = [];
+  const proto = {};
+  const target = {};
+  const handler = {
+    isExtensible(t) { return Reflect.isExtensible(t); },
+    preventExtensions(t) { return Reflect.preventExtensions(t); },
+    setPrototypeOf(t, v) { return Reflect.setPrototypeOf(t, v); },
+    ownKeys(t) { return ["virtual", ...Reflect.ownKeys(t)]; },
+    getOwnPropertyDescriptor(t, k) {
+      if (k === "virtual") return {value: 42, enumerable: true, configurable: true};
+      return Reflect.getOwnPropertyDescriptor(t, k);
+    },
+    defineProperty(t, k, d) {
+      out.push(this === handler, k, Object.keys(d).join(","));
+      return Reflect.defineProperty(t, k, d);
+    }
+  };
+  const p = new Proxy(target, handler);
+  out.push(Object.isExtensible(p), Object.setPrototypeOf(p, proto) === p, Object.getPrototypeOf(target) === proto);
+  Object.defineProperty(p, "x", { value: 1, enumerable: true, configurable: true });
+  out.push(target.x, Object.keys(p), Object.hasOwn(p, "virtual"), Object.getOwnPropertyDescriptor(p, "virtual").value);
+  delete handler.ownKeys;
+  delete handler.getOwnPropertyDescriptor;
+  Object.freeze(p);
+  out.push(Object.isFrozen(target), Object.isFrozen(p), Object.isExtensible(p));
+  const deny = new Proxy({}, {
+    defineProperty() {return false;}, preventExtensions() {return false;}, setPrototypeOf() {return false;}
+  });
+  out.push(Reflect.defineProperty(deny, "x", {}), Reflect.preventExtensions(deny), Reflect.setPrototypeOf(deny, null));
+  const fixed = Object.freeze({x: 2});
+  for (const op of [
+    () => Object.preventExtensions(deny), () => Object.setPrototypeOf(deny, null),
+    () => Object.defineProperty(deny, "x", {}),
+    () => Reflect.isExtensible(new Proxy(fixed, {isExtensible() {return true;}})),
+    () => Reflect.preventExtensions(new Proxy({}, {preventExtensions() {return true;}})),
+    () => Reflect.setPrototypeOf(new Proxy(fixed, {setPrototypeOf() {return true;}}), null),
+    () => Object.hasOwn(new Proxy(fixed, {getOwnPropertyDescriptor() {}}), "x"),
+    () => Reflect.defineProperty(new Proxy(fixed, {defineProperty() {return true;}}), "x", {value: 3})
+  ]) {
+    try { op(); out.push("missed"); } catch(e) { out.push(e.name); }
+  }
+  return out.join("|");
+}
+        "#,
+        "true|true|true|true|x|value,enumerable,configurable|1|virtual,x|true|42|true|x|writable,configurable|true|true|false|false|false|false|TypeError|TypeError|TypeError|TypeError|TypeError|TypeError|TypeError|TypeError",
+    );
+}
+
+#[test]
+fn proxy_assignment() {
+    agree(
+        r#"
+function run() {
+  const log = [];
+  const t = { x: 1, set y(v) { log.push(this === p, v); } };
+  const p = new Proxy(t, {
+    getOwnPropertyDescriptor(o,k) { log.push("get",k); return Reflect.getOwnPropertyDescriptor(o,k); },
+    defineProperty(o,k,d) { log.push("define",k,Object.keys(d)); return Reflect.defineProperty(o,k,d); }
+  });
+  p.x = 2;
+  p.z = 3;
+  p.y = 4;
+  log.push(t.x,t.z);
+  const no = new Proxy({}, {set() {return false;}});
+  const blocked = new Proxy({}, {defineProperty() {return false;}});
+  log.push(Reflect.set(no,"k",5),Reflect.set(blocked,"k",5));
+  const fixed = new Proxy(Object.freeze({a:1}), {set(){return true;}});
+  log.push(Reflect.set(fixed,"a",1));
+  for (const op of [()=> no.k = 5, ()=> blocked.k = 5, ()=> Reflect.set(fixed,"a",2),
+      ()=> Reflect.set(new Proxy({}, {set(){throw new TypeError("trap");}}),"a",2)]) {
+    try { op(); log.push("miss"); } catch(e) { log.push(e.name); }
+  }
+  return log.join("|");
+}
+        "#,
+        "get|x|define|x|value|get|z|define|z|value,writable,enumerable,configurable|true|4|2|3|false|false|true|TypeError|TypeError|TypeError|TypeError",
+    );
+}
+
+#[test]
+fn callable_proxies() {
+    agree(
+        r#"
+function run() {
+  const log = [];
+  function Box(x) {
+    if (!new.target) return this.base + x;
+    this.x = x;
+    this.c = new.target;
+  }
+  const h = {
+    apply(t, self, args) {
+      log.push(this === h, t === Box, self.base, args.length);
+      return Reflect.apply(t, self, args);
+    },
+    construct(t, args, ctor) {
+      log.push(this === h, t === Box, ctor === p);
+      return Reflect.construct(t, args, ctor);
+    }
+  };
+  const p = new Proxy(Box, h);
+  const obj = {base:5, p};
+  log.push(typeof p, p.name, p.length, obj.p(4), p.call(obj,6));
+  const b = new p(9);
+  log.push(b.x, b.c === p, b instanceof Box, b instanceof p);
+  const direct = new Proxy(Box, {});
+  const d = new direct(8);
+  log.push(d.x, d.c === direct, Reflect.apply(direct,obj,[3]));
+  const pair = Proxy.revocable(x=>x+1, {});
+  log.push(pair.proxy(2));
+  const bad = new Proxy(Box, {construct(){return 0;}});
+  for (const op of [()=>new pair.proxy(), ()=>new bad(), ()=>{pair.revoke();pair.proxy(0);}, ()=>pair.proxy.name]) {
+    try { op(); log.push("miss"); } catch(e) { log.push(e.name); }
+  }
+  return log.join("|");
+}
+        "#,
+        "true|true|5|1|true|true|5|1|function|Box|1|9|11|true|true|true|9|true|true|true|8|true|8|3|TypeError|TypeError|TypeError|TypeError",
+    );
+}
+
+#[test]
+fn proxy_construct_prototype_reads() {
+    agree(
+        r#"
+function run() {
+  function C() {this.ctor = new.target;}
+  const log = [];
+  const h = {
+    get(t,k,r) {log.push(k); return Reflect.get(t,k,r);},
+    construct(t,args,ctor) {log.push(ctor === p); return {x:args[0]};}
+  };
+  const p = new Proxy(C,h);
+  log.push(new p(1).x, Reflect.construct(p,[2]).x);
+  delete h.construct;
+  log.push(new p().ctor === p, Reflect.construct(p,[]).ctor === p);
+  return log.join("|");
+}
+        "#,
+        "true|true|1|2|prototype|prototype|true|true",
+    );
+}

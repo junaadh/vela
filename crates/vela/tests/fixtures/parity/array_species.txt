@@ -1,0 +1,97 @@
+concat species object: {"0":1,"1":[2],"2":3,"3":4,"foo":1,"len":"1:0","length":4}
+concat species null: true
+concat species undefined: true
+concat plain object: true
+concat constructor undefined: true
+concat constructor null: TypeError
+concat constructor number: TypeError
+concat species not constructor: TypeError
+concat subclass: true
+concat Sub constructor on array: true
+concat getter order: c,s
+map species object: {"0":1,"1":[2],"2":3,"foo":1,"len":"1:3"}
+map species null: true
+map species undefined: true
+map plain object: true
+map constructor undefined: true
+map constructor null: TypeError
+map constructor number: TypeError
+map species not constructor: TypeError
+map subclass: true
+map Sub constructor on array: true
+map getter order: c,s
+filter species object: {"0":1,"1":[2],"2":3,"foo":1,"len":"1:0"}
+filter species null: true
+filter species undefined: true
+filter plain object: true
+filter constructor undefined: true
+filter constructor null: TypeError
+filter constructor number: TypeError
+filter species not constructor: TypeError
+filter subclass: true
+filter Sub constructor on array: true
+filter getter order: c,s
+slice species object: {"0":1,"1":[2],"foo":1,"len":"1:2","length":2}
+slice species null: true
+slice species undefined: true
+slice plain object: true
+slice constructor undefined: true
+slice constructor null: TypeError
+slice constructor number: TypeError
+slice species not constructor: TypeError
+slice subclass: true
+slice Sub constructor on array: true
+slice getter order: c,s
+splice species object: {"0":1,"foo":1,"len":"1:1","length":1}
+splice species null: true
+splice species undefined: true
+splice plain object: true
+splice constructor undefined: true
+splice constructor null: TypeError
+splice constructor number: TypeError
+splice species not constructor: TypeError
+splice subclass: true
+splice Sub constructor on array: true
+splice getter order: c,s
+flat species object: {"0":1,"1":2,"2":3,"foo":1,"len":"1:0"}
+flat species null: true
+flat species undefined: true
+flat plain object: true
+flat constructor undefined: true
+flat constructor null: TypeError
+flat constructor number: TypeError
+flat species not constructor: TypeError
+flat subclass: true
+flat Sub constructor on array: true
+flat getter order: c,s
+flatMap species object: {"0":1,"1":2,"2":3,"foo":1,"len":"1:0"}
+flatMap species null: true
+flatMap species undefined: true
+flatMap plain object: true
+flatMap constructor undefined: true
+flatMap constructor null: TypeError
+flatMap constructor number: TypeError
+flatMap species not constructor: TypeError
+flatMap subclass: true
+flatMap Sub constructor on array: true
+flatMap getter order: c,s
+toSorted species object: [1,[2],3]
+toSorted species null: true
+toSorted species undefined: true
+toSorted plain object: true
+toSorted constructor undefined: true
+toSorted constructor null: [1,[2],3]
+toSorted constructor number: [1,[2],3]
+toSorted species not constructor: [1,[2],3]
+toSorted subclass: false
+toSorted Sub constructor on array: false
+toSorted getter order: 
+prototype constructor changed: {"0":1,"p":1}
+Array species changed: {"0":1,"q":1}
+Array species: ["function","get [Symbol.species]",true,false,true,true]
+Map species: ["function","get [Symbol.species]",true,false,true,true]
+Set species: ["function","get [Symbol.species]",true,false,true,true]
+Promise species: ["function","get [Symbol.species]",true,false,true,true]
+RegExp species: ["function","get [Symbol.species]",true,false,true,true]
+ArrayBuffer species: ["function","get [Symbol.species]",true,false,true,true]
+TypedArray species: ["function","get [Symbol.species]",true,false,true,true]

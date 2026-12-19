@@ -1,0 +1,14 @@
+alike [{"rA":1,"rB":[{"rC":1},{"rC":2}],"rD":"x"},{"rA":2,"rB":[],"rD":"y"}]
+diverging dA,dB,dC dA,dC,dB dA dB,dA dA,dB,dC
+prefixes {"pA":1,"pLong":2} {"pA":1,"pLon":3} {"pA":1,"pLonger":4} {"pA":1,"":5}
+repeated [{"qA":1,"qB":2},{"qA":3,"qB":4},{"qA":6,"qB":5}]
+proto oA,__proto__true oA,__proto__true
+escaped [{"eA":1,"eB":2},{"eA":3,"eB":4},{"eA":5,"e\"B":6},{"eA":7,"e\"B":8}]
+integers {"1":2,"2":1,"iA":1} {"1":4,"2":3,"iA":1}
+symbol sA,sB30
+attributes {"value":3,"writable":true,"enumerable":true,"configurable":true}
+setter [{"uA":1,"uB":2},{"uA":1,"uB":3}]0
+wide 40:39:3:30 40:40:4:31 39:41:32:undefined
+later [{"lA":1,"lB":2,"lC":5},{"lB":4,"lA":6},{"lA":1,"lB":2,"lC":3}]
+reviver [{"vA":1,"vB":20},{"vA":3,"vB":40}]
+errors ! SyntaxError

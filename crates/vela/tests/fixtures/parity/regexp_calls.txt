@@ -1,0 +1,105 @@
+/\d+/ null false 0
+/^a(\d)?(z)?/ null false 0
+/^a/ null false 0
+/^[ax]/ null false 0
+/(x)|(\d)/ null false 0
+/$/ [""] 0 "" undefined 0,index,input,groups true 0
+/^/m [""] 0 "" undefined 0,index,input,groups true 0
+/A/i null false 0
+/./u null false 0
+/\d+/ ["1"] 1 "a1b22" undefined 0,index,input,groups true 0
+/^a(\d)?(z)?/ ["a1","1",null] 0 "a1b22" undefined 0,1,2,index,input,groups true 0
+/^a/ ["a"] 0 "a1b22" undefined 0,index,input,groups true 0
+/^[ax]/ ["a"] 0 "a1b22" undefined 0,index,input,groups true 0
+/(x)|(\d)/ ["1",null,"1"] 1 "a1b22" undefined 0,1,2,index,input,groups true 0
+/$/ [""] 5 "a1b22" undefined 0,index,input,groups true 0
+/^/m [""] 0 "a1b22" undefined 0,index,input,groups true 0
+/A/i ["a"] 0 "a1b22" undefined 0,index,input,groups true 0
+/./u ["a"] 0 "a1b22" undefined 0,index,input,groups true 0
+/\d+/ ["1"] 2 "xa1" undefined 0,index,input,groups true 0
+/^a(\d)?(z)?/ null false 0
+/^a/ null false 0
+/^[ax]/ ["x"] 0 "xa1" undefined 0,index,input,groups true 0
+/(x)|(\d)/ ["x","x",null] 0 "xa1" undefined 0,1,2,index,input,groups true 0
+/$/ [""] 3 "xa1" undefined 0,index,input,groups true 0
+/^/m [""] 0 "xa1" undefined 0,index,input,groups true 0
+/A/i ["a"] 1 "xa1" undefined 0,index,input,groups true 0
+/./u ["x"] 0 "xa1" undefined 0,index,input,groups true 0
+/\d+/ ["7"] 4 "café7" undefined 0,index,input,groups true 0
+/^a(\d)?(z)?/ null false 0
+/^a/ null false 0
+/^[ax]/ null false 0
+/(x)|(\d)/ ["7",null,"7"] 4 "café7" undefined 0,1,2,index,input,groups true 0
+/$/ [""] 5 "café7" undefined 0,index,input,groups true 0
+/^/m [""] 0 "café7" undefined 0,index,input,groups true 0
+/A/i ["a"] 1 "café7" undefined 0,index,input,groups true 0
+/./u ["c"] 0 "café7" undefined 0,index,input,groups true 0
+/\d+/ ["12"] 3 "އިނ12އިނ" undefined 0,index,input,groups true 0
+/^a(\d)?(z)?/ null false 0
+/^a/ null false 0
+/^[ax]/ null false 0
+/(x)|(\d)/ ["1",null,"1"] 3 "އިނ12އިނ" undefined 0,1,2,index,input,groups true 0
+/$/ [""] 8 "އިނ12އިނ" undefined 0,index,input,groups true 0
+/^/m [""] 0 "އިނ12އިނ" undefined 0,index,input,groups true 0
+/A/i null false 0
+/./u ["އ"] 0 "އިނ12އިނ" undefined 0,index,input,groups true 0
+/\d+/ ["42"] 59 "a fairly long line of text, longer than short strings are, 42 in it" undefined 0,index,input,groups true 0
+/^a(\d)?(z)?/ ["a",null,null] 0 "a fairly long line of text, longer than short strings are, 42 in it" undefined 0,1,2,index,input,groups true 0
+/^a/ ["a"] 0 "a fairly long line of text, longer than short strings are, 42 in it" undefined 0,index,input,groups true 0
+/^[ax]/ ["a"] 0 "a fairly long line of text, longer than short strings are, 42 in it" undefined 0,index,input,groups true 0
+/(x)|(\d)/ ["x","x",null] 24 "a fairly long line of text, longer than short strings are, 42 in it" undefined 0,1,2,index,input,groups true 0
+/$/ [""] 67 "a fairly long line of text, longer than short strings are, 42 in it" undefined 0,index,input,groups true 0
+/^/m [""] 0 "a fairly long line of text, longer than short strings are, 42 in it" undefined 0,index,input,groups true 0
+/A/i ["a"] 0 "a fairly long line of text, longer than short strings are, 42 in it" undefined 0,index,input,groups true 0
+/./u ["a"] 0 "a fairly long line of text, longer than short strings are, 42 in it" undefined 0,index,input,groups true 0
+anchored ba
+a ba
+x xa xaa x xb
+g ["a1","1"] 0 "a1a2a3" undefined 0,1,index,input,groups 2
+g ["a2","2"] 2 "a1a2a3" undefined 0,1,index,input,groups 4
+g ["a3","3"] 4 "a1a2a3" undefined 0,1,index,input,groups 6
+g null 0
+g test true 2
+g test true 4
+g test true 6
+g test false 0
+lastIndex 2 ["a2","2"] 2 "a1a2a3" undefined 0,1,index,input,groups 4
+lastIndex 2.9 ["a2","2"] 2 "a1a2a3" undefined 0,1,index,input,groups 4
+lastIndex -1 ["a1","1"] 0 "a1a2a3" undefined 0,1,index,input,groups 2
+lastIndex NaN ["a1","1"] 0 "a1a2a3" undefined 0,1,index,input,groups 2
+lastIndex 6 null 0
+lastIndex 7 null 0
+lastIndex Infinity null 0
+lastIndex 3 ["a3","3"] 4 "a1a2a3" undefined 0,1,index,input,groups 6
+lastIndex undefined ["a1","1"] 0 "a1a2a3" undefined 0,1,index,input,groups 2
+lastIndex null ["a1","1"] 0 "a1a2a3" undefined 0,1,index,input,groups 2
+valueOf
+lastIndex [object Object] ["a2","2"] 2 "a1a2a3" undefined 0,1,index,input,groups 4
+empty [""] 0 "ab" undefined 0,index,input,groups 0 -a-b-
+no g true 5
+y false 0 true 1 xab
+d [[0,2],[1,2]]
+named ["a","a",null] 0 "ab" {"first":"a"} 0,1,2,index,input,groups true [a]b xb
+converted ["1"] 0 "123" undefined 0,index,input,groups true true ["o"] 1 "foo" undefined 0,index,input,groups TypeError a2 aundefined anull
+replace a+b+c a+b-c a[-ab$]b a--b abc abc a["-",1,"a-b"]b
+replace g xx 0
+replace g, none zzz 0 zzz 0
+wide true true
+result true 3 ["bc","c","more"] 9 "abcd" undefined 0,1,2,index,input,groups,extra true {"value":0,"writable":true,"enumerable":true,"configurable":true} ["a"] 0 "a" undefined 0,index,input,groups
+frozen TypeError TypeError TypeError
+own exec
+own exec
+own exec
+own false null a
+sub exec
+sub exec
+sub exec
+subclass true ["a"] 0 "a" undefined 0,index,input,groups b
+detached TypeError TypeError ["a"] 0 "a" undefined 0,index,input,groups
+patched exec
+patched exec
+patched exec
+patched true ["a"] 0 "a" undefined 0,index,input,groups b
+patched patched replace true
+patched mine
+restored b true ["a"] 0 "a" undefined 0,index,input,groups

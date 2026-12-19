@@ -1,0 +1,469 @@
+map numbers => Array(6)[["0","1"],["1","2"],["2","3"],["3","0"],["4","-0"],["5","NaN"]]
+1:0true2true 2:1true2true 3:2true2true 0:3true2true -0:4true2true NaN:5true2true
+map empty => Array(0)[]
+
+map holes => Array(6)[["0","1"],["2","3"],["4","undefined"],["5","null"]]
+1:0true2true 3:2true2true undefined:4true2true null:5true2true
+map strings => Array(3)[["0","\"a\""],["1","\"\""],["2","\"b\""]]
+"a":0true2true "":1true2true "b":2true2true
+map list => List(3)[["0","1"],["1","2"],["2","0"]]
+1:0true2true 2:1true2true 0:2true2true
+map long => Array(100)[["0","-50"],["1","-49"],["2","-48"],["3","-47"],["4","-46"],["5","-45"],["6","-44"],["7","-43"],["8","-42"],["9","-41"],["10","-40"],["11","-39"],["12","-38"],["13","-37"],["14","-36"],["15","-35"],["16","-34"],["17","-33"],["18","-32"],["19","-31"],["20","-30"],["21","-29"],["22","-28"],["23","-27"],["24","-26"],["25","-25"],["26","-24"],["27","-23"],["28","-22"],["29","-21"],["30","-20"],["31","-19"],["32","-18"],["33","-17"],["34","-16"],["35","-15"],["36","-14"],["37","-13"],["38","-12"],["39","-11"],["40","-10"],["41","-9"],["42","-8"],["43","-7"],["44","-6"],["45","-5"],["46","-4"],["47","-3"],["48","-2"],["49","-1"],["50","0"],["51","1"],["52","2"],["53","3"],["54","4"],["55","5"],["56","6"],["57","7"],["58","8"],["59","9"],["60","10"],["61","11"],["62","12"],["63","13"],["64","14"],["65","15"],["66","16"],["67","17"],["68","18"],["69","19"],["70","20"],["71","21"],["72","22"],["73","23"],["74","24"],["75","25"],["76","26"],["77","27"],["78","28"],["79","29"],["80","30"],["81","31"],["82","32"],["83","33"],["84","34"],["85","35"],["86","36"],["87","37"],["88","38"],["89","39"],["90","40"],["91","41"],["92","42"],["93","43"],["94","44"],["95","45"],["96","46"],["97","47"],["98","48"],["99","49"]]
+-50:0true2true -49:1true2true -48:2true2true -47:3true2true -46:4true2true -45:5true2true -44:6true2true -43:7true2true -42:8true2true -41:9true2true -40:10true2true -39:11true2true -38:12true2true -37:13true2true -36:14true2true -35:15true2true -34:16true2true -33:17true2true -32:18true2true -31:19true2true -30:20true2true -29:21true2true -28:22true2true -27:23true2true -26:24true2true -25:25true2true -24:26true2true -23:27true2true -22:28true2true -21:29true2true -20:30true2true -19:31true2true -18:32true2true -17:33true2true -16:34true2true -15:35true2true -14:36true2true -13:37true2true -12:38true2true -11:39true2true -10:40true2true -9:41true2true -8:42true2true -7:43true2true -6:44true2true -5:45true2true -4:46true2true -3:47true2true -2:48true2true -1:49true2true 0:50true2true 1:51true2true 2:52true2true 3:53true2true 4:54true2true 5:55true2true 6:56true2true 7:57true2true 8:58true2true 9:59true2true 10:60true2true 11:61true2true 12:62true2true 13:63true2true 14:64true2true 15:65true2true 16:66true2true 17:67true2true 18:68true2true 19:69true2true 20:70true2true 21:71true2true 22:72true2true 23:73true2true 24:74true2true 25:75true2true 26:76true2true 27:77true2true 28:78true2true 29:79true2true 30:80true2true 31:81true2true 32:82true2true 33:83true2true 34:84true2true 35:85true2true 36:86true2true 37:87true2true 38:88true2true 39:89true2true 40:90true2true 41:91true2true 42:92true2true 43:93true2true 44:94true2true 45:95true2true 46:96true2true 47:97true2true 48:98true2true 49:99true2true
+map frozen => Array(3)[["0","1"],["1","0"],["2","2"]]
+1:0true2true 0:1true2true 2:2true2true
+map sparse => Array(6)[["5","1"]]
+1:5true2true
+map like => Array(3)[["0","\"x\""],["2","\"z\""]]
+"x":0true2true "z":2true2true
+map typed => Array(0)[]
+
+map proxy => Array(3)[["0","1"],["2","3"]]
+1:0true2true 3:2true2true
+map species => List(2)[["0","1"],["1","2"]]
+1:0true2true 2:1true2true
+map getter => Array(3)[["0","1"],["1","\"got\""],["2","3"]]
+1:0true2true "got":1true2true 3:2true2true
+map this => true
+map this primitive => 5
+map bound => Array(1)[["0","\"it,3\""]]
+map rest, arguments => Array(2)[["0","3"],["1","2"]]
+map with undefined => throws TypeError
+map with object => throws TypeError
+map with number => throws TypeError
+map with string => throws TypeError
+map with object => throws TypeError
+map with function => Array(2)[["0","1"],["1","1"]]
+map with nothing => throws TypeError
+map empty with nothing => throws TypeError
+map truthy => "Array(2)[[\"0\",\"\\\"\\\"\"],[\"1\",\"\\\"\\\"\"]],Array(2)[[\"0\",\"0\"],[\"1\",\"0\"]],Array(2)[[\"0\",\"NaN\"],[\"1\",\"NaN\"]],Array(2)[[\"0\",\"null\"],[\"1\",\"null\"]],Array(2)[[\"0\",\"undefined\"],[\"1\",\"undefined\"]],Array(2)[[\"0\",\"\\\"0\\\"\"],[\"1\",\"\\\"0\\\"\"]],Array(2)[[\"0\",\"{}\"],[\"1\",\"{}\"]]"
+map async => "object"
+map throws => throws RangeError
+map throws a value => 7
+map finally => "inner,caught,outer"
+map caught inside => 3
+map grows => Array(2)[["0","2"],["1","4"]]
+map shrinks => Array(2)[["0","Array(2)[[\"0\",\"1\"],[\"1\",\"2\"]]"],["1","Array(4)[[\"0\",\"false\"],[\"1\",\"false\"]]"]]
+map empties => Array(2)[["0","1"],["1","Array(3)[[\"0\",\"true\"]]"]]
+map deletes => Array(2)[["0","Array(2)[[\"0\",\"1\"],[\"1\",\"3\"]]"],["1","Array(3)[[\"0\",\"false\"],[\"2\",\"false\"]]"]]
+map writes => Array(3)[["0","true"],["1","true"],["2","true"]]
+map accessor appears => "Array(3)[[\"0\",\"1\"],[\"1\",\"2\"],[\"2\",\"\\\"late\\\"\"]]"
+map accessor throws => throws SyntaxError
+map inherited element => Array(3)[["0","1"],["1","\"proto\""],["2","3"]]
+map nested => Array(2)[["0","Array(2)[[\"0\",\"Array(1)[[\\\"0\\\",\\\"1\\\"]]\"],[\"1\",\"Array(1)[[\\\"0\\\",\\\"1\\\"]]\"]]"],["1","Array(2)[[\"0\",\"Array(1)[[\\\"0\\\",\\\"2\\\"]]\"],[\"1\",\"Array(1)[[\\\"0\\\",\\\"2\\\"]]\"]]"]]
+map deep => "done"
+map too deep => throws RangeError
+map garbage => Array(4)[["0","300"],["1","{\"was\":0,\"kept\":{\"item\":\"xxxxxxxxxxxxxxxxxxxx399\",\"list\":[399,0]}}"],["2","{\"was\":299,\"kept\":{\"item\":\"xxxxxxxxxxxxxxxxxxxx399\",\"list\":[399,299]}}"],["3","true"]]
+forEach numbers => undefined
+1:0true2true 2:1true2true 3:2true2true 0:3true2true -0:4true2true NaN:5true2true
+forEach empty => undefined
+
+forEach holes => undefined
+1:0true2true 3:2true2true undefined:4true2true null:5true2true
+forEach strings => undefined
+"a":0true2true "":1true2true "b":2true2true
+forEach list => undefined
+1:0true2true 2:1true2true 0:2true2true
+forEach long => undefined
+-50:0true2true -49:1true2true -48:2true2true -47:3true2true -46:4true2true -45:5true2true -44:6true2true -43:7true2true -42:8true2true -41:9true2true -40:10true2true -39:11true2true -38:12true2true -37:13true2true -36:14true2true -35:15true2true -34:16true2true -33:17true2true -32:18true2true -31:19true2true -30:20true2true -29:21true2true -28:22true2true -27:23true2true -26:24true2true -25:25true2true -24:26true2true -23:27true2true -22:28true2true -21:29true2true -20:30true2true -19:31true2true -18:32true2true -17:33true2true -16:34true2true -15:35true2true -14:36true2true -13:37true2true -12:38true2true -11:39true2true -10:40true2true -9:41true2true -8:42true2true -7:43true2true -6:44true2true -5:45true2true -4:46true2true -3:47true2true -2:48true2true -1:49true2true 0:50true2true 1:51true2true 2:52true2true 3:53true2true 4:54true2true 5:55true2true 6:56true2true 7:57true2true 8:58true2true 9:59true2true 10:60true2true 11:61true2true 12:62true2true 13:63true2true 14:64true2true 15:65true2true 16:66true2true 17:67true2true 18:68true2true 19:69true2true 20:70true2true 21:71true2true 22:72true2true 23:73true2true 24:74true2true 25:75true2true 26:76true2true 27:77true2true 28:78true2true 29:79true2true 30:80true2true 31:81true2true 32:82true2true 33:83true2true 34:84true2true 35:85true2true 36:86true2true 37:87true2true 38:88true2true 39:89true2true 40:90true2true 41:91true2true 42:92true2true 43:93true2true 44:94true2true 45:95true2true 46:96true2true 47:97true2true 48:98true2true 49:99true2true
+forEach frozen => undefined
+1:0true2true 0:1true2true 2:2true2true
+forEach sparse => undefined
+1:5true2true
+forEach like => undefined
+"x":0true2true "z":2true2true
+forEach typed => undefined
+1:0true2true 0:1true2true
+forEach proxy => undefined
+1:0true2true 3:2true2true
+forEach species => undefined
+1:0true2true 2:1true2true
+forEach getter => undefined
+1:0true2true "got":1true2true 3:2true2true
+forEach this => true
+forEach this primitive => 5
+forEach bound => undefined
+forEach rest, arguments => Array(2)[["0","3"],["1","2"]]
+forEach with undefined => throws TypeError
+forEach with object => throws TypeError
+forEach with number => throws TypeError
+forEach with string => throws TypeError
+forEach with object => throws TypeError
+forEach with function => undefined
+forEach with nothing => throws TypeError
+forEach empty with nothing => throws TypeError
+forEach truthy => "undefined,undefined,undefined,undefined,undefined,undefined,undefined"
+forEach async => "undefined"
+forEach throws => throws RangeError
+forEach throws a value => 7
+forEach finally => "inner,caught,outer"
+forEach caught inside => 3
+forEach grows => Array(2)[["0","2"],["1","4"]]
+forEach shrinks => Array(2)[["0","Array(2)[[\"0\",\"1\"],[\"1\",\"2\"]]"],["1","undefined"]]
+forEach empties => Array(2)[["0","1"],["1","undefined"]]
+forEach deletes => Array(2)[["0","Array(2)[[\"0\",\"1\"],[\"1\",\"3\"]]"],["1","undefined"]]
+forEach writes => undefined
+forEach accessor appears => "undefined"
+forEach accessor throws => throws SyntaxError
+forEach inherited element => undefined
+forEach nested => undefined
+forEach deep => "done"
+forEach too deep => throws RangeError
+forEach garbage => undefined
+filter numbers => Array(3)[["0","1"],["1","2"],["2","3"]]
+1:0true2true 2:1true2true 3:2true2true 0:3true2true -0:4true2true NaN:5true2true
+filter empty => Array(0)[]
+
+filter holes => Array(2)[["0","1"],["1","3"]]
+1:0true2true 3:2true2true undefined:4true2true null:5true2true
+filter strings => Array(2)[["0","\"a\""],["1","\"b\""]]
+"a":0true2true "":1true2true "b":2true2true
+filter list => List(2)[["0","1"],["1","2"]]
+1:0true2true 2:1true2true 0:2true2true
+filter long => Array(99)[["0","-50"],["1","-49"],["2","-48"],["3","-47"],["4","-46"],["5","-45"],["6","-44"],["7","-43"],["8","-42"],["9","-41"],["10","-40"],["11","-39"],["12","-38"],["13","-37"],["14","-36"],["15","-35"],["16","-34"],["17","-33"],["18","-32"],["19","-31"],["20","-30"],["21","-29"],["22","-28"],["23","-27"],["24","-26"],["25","-25"],["26","-24"],["27","-23"],["28","-22"],["29","-21"],["30","-20"],["31","-19"],["32","-18"],["33","-17"],["34","-16"],["35","-15"],["36","-14"],["37","-13"],["38","-12"],["39","-11"],["40","-10"],["41","-9"],["42","-8"],["43","-7"],["44","-6"],["45","-5"],["46","-4"],["47","-3"],["48","-2"],["49","-1"],["50","1"],["51","2"],["52","3"],["53","4"],["54","5"],["55","6"],["56","7"],["57","8"],["58","9"],["59","10"],["60","11"],["61","12"],["62","13"],["63","14"],["64","15"],["65","16"],["66","17"],["67","18"],["68","19"],["69","20"],["70","21"],["71","22"],["72","23"],["73","24"],["74","25"],["75","26"],["76","27"],["77","28"],["78","29"],["79","30"],["80","31"],["81","32"],["82","33"],["83","34"],["84","35"],["85","36"],["86","37"],["87","38"],["88","39"],["89","40"],["90","41"],["91","42"],["92","43"],["93","44"],["94","45"],["95","46"],["96","47"],["97","48"],["98","49"]]
+-50:0true2true -49:1true2true -48:2true2true -47:3true2true -46:4true2true -45:5true2true -44:6true2true -43:7true2true -42:8true2true -41:9true2true -40:10true2true -39:11true2true -38:12true2true -37:13true2true -36:14true2true -35:15true2true -34:16true2true -33:17true2true -32:18true2true -31:19true2true -30:20true2true -29:21true2true -28:22true2true -27:23true2true -26:24true2true -25:25true2true -24:26true2true -23:27true2true -22:28true2true -21:29true2true -20:30true2true -19:31true2true -18:32true2true -17:33true2true -16:34true2true -15:35true2true -14:36true2true -13:37true2true -12:38true2true -11:39true2true -10:40true2true -9:41true2true -8:42true2true -7:43true2true -6:44true2true -5:45true2true -4:46true2true -3:47true2true -2:48true2true -1:49true2true 0:50true2true 1:51true2true 2:52true2true 3:53true2true 4:54true2true 5:55true2true 6:56true2true 7:57true2true 8:58true2true 9:59true2true 10:60true2true 11:61true2true 12:62true2true 13:63true2true 14:64true2true 15:65true2true 16:66true2true 17:67true2true 18:68true2true 19:69true2true 20:70true2true 21:71true2true 22:72true2true 23:73true2true 24:74true2true 25:75true2true 26:76true2true 27:77true2true 28:78true2true 29:79true2true 30:80true2true 31:81true2true 32:82true2true 33:83true2true 34:84true2true 35:85true2true 36:86true2true 37:87true2true 38:88true2true 39:89true2true 40:90true2true 41:91true2true 42:92true2true 43:93true2true 44:94true2true 45:95true2true 46:96true2true 47:97true2true 48:98true2true 49:99true2true
+filter frozen => Array(2)[["0","1"],["1","2"]]
+1:0true2true 0:1true2true 2:2true2true
+filter sparse => Array(1)[["0","1"]]
+1:5true2true
+filter like => Array(2)[["0","\"x\""],["1","\"z\""]]
+"x":0true2true "z":2true2true
+filter typed => Array(1)[["0","1"]]
+1:0true2true 0:1true2true
+filter proxy => Array(2)[["0","1"],["1","3"]]
+1:0true2true 3:2true2true
+filter species => List(2)[["0","1"],["1","2"]]
+1:0true2true 2:1true2true
+filter getter => Array(3)[["0","1"],["1","\"got\""],["2","3"]]
+1:0true2true "got":1true2true 3:2true2true
+filter this => true
+filter this primitive => 5
+filter bound => Array(1)[["0","4"]]
+filter rest, arguments => Array(2)[["0","3"],["1","2"]]
+filter with undefined => throws TypeError
+filter with object => throws TypeError
+filter with number => throws TypeError
+filter with string => throws TypeError
+filter with object => throws TypeError
+filter with function => Array(2)[["0","1"],["1","2"]]
+filter with nothing => throws TypeError
+filter empty with nothing => throws TypeError
+filter truthy => "Array(0)[],Array(0)[],Array(0)[],Array(0)[],Array(0)[],Array(2)[[\"0\",\"1\"],[\"1\",\"2\"]],Array(2)[[\"0\",\"1\"],[\"1\",\"2\"]]"
+filter async => "object"
+filter throws => throws RangeError
+filter throws a value => 7
+filter finally => "inner,caught,outer"
+filter caught inside => 3
+filter grows => Array(2)[["0","2"],["1","4"]]
+filter shrinks => Array(2)[["0","Array(2)[[\"0\",\"1\"],[\"1\",\"2\"]]"],["1","Array(0)[]"]]
+filter empties => Array(2)[["0","1"],["1","Array(1)[[\"0\",\"{\\\"a\\\":1}\"]]"]]
+filter deletes => Array(2)[["0","Array(2)[[\"0\",\"1\"],[\"1\",\"3\"]]"],["1","Array(0)[]"]]
+filter writes => Array(3)[["0","1"],["1","9"],["2","9"]]
+filter accessor appears => "Array(3)[[\"0\",\"1\"],[\"1\",\"2\"],[\"2\",\"\\\"late\\\"\"]]"
+filter accessor throws => throws SyntaxError
+filter inherited element => Array(3)[["0","1"],["1","\"proto\""],["2","3"]]
+filter nested => Array(2)[["0","1"],["1","2"]]
+filter deep => "done"
+filter too deep => throws RangeError
+filter garbage => Array(6)[["0","{\"i\":0}"],["1","{\"i\":50}"],["2","{\"i\":100}"],["3","{\"i\":150}"],["4","{\"i\":200}"],["5","{\"i\":250}"]]
+some numbers => true
+1:0true2true
+some empty => false
+
+some holes => true
+1:0true2true
+some strings => true
+"a":0true2true
+some list => true
+1:0true2true
+some long => true
+-50:0true2true
+some frozen => true
+1:0true2true
+some sparse => true
+1:5true2true
+some like => true
+"x":0true2true
+some typed => true
+1:0true2true
+some proxy => true
+1:0true2true
+some species => true
+1:0true2true
+some getter => true
+1:0true2true
+some this => true
+some this primitive => 5
+some bound => true
+some rest, arguments => Array(2)[["0","3"],["1","2"]]
+some with undefined => throws TypeError
+some with object => throws TypeError
+some with number => throws TypeError
+some with string => throws TypeError
+some with object => throws TypeError
+some with function => true
+some with nothing => throws TypeError
+some empty with nothing => throws TypeError
+some truthy => "false,false,false,false,false,true,true"
+some async => "boolean"
+some throws => throws RangeError
+some throws a value => 7
+some finally => "inner,caught,outer"
+some caught inside => 3
+some grows => Array(2)[["0","2"],["1","4"]]
+some shrinks => Array(2)[["0","Array(2)[[\"0\",\"1\"],[\"1\",\"2\"]]"],["1","false"]]
+some empties => Array(2)[["0","1"],["1","true"]]
+some deletes => Array(2)[["0","Array(2)[[\"0\",\"1\"],[\"1\",\"3\"]]"],["1","false"]]
+some writes => true
+some accessor appears => "true"
+some accessor throws => throws SyntaxError
+some inherited element => true
+some nested => true
+some deep => "done"
+some too deep => throws RangeError
+some garbage => true
+every numbers => false
+1:0true2true 2:1true2true 3:2true2true 0:3true2true
+every empty => true
+
+every holes => false
+1:0true2true 3:2true2true undefined:4true2true
+every strings => false
+"a":0true2true "":1true2true
+every list => false
+1:0true2true 2:1true2true 0:2true2true
+every long => false
+-50:0true2true -49:1true2true -48:2true2true -47:3true2true -46:4true2true -45:5true2true -44:6true2true -43:7true2true -42:8true2true -41:9true2true -40:10true2true -39:11true2true -38:12true2true -37:13true2true -36:14true2true -35:15true2true -34:16true2true -33:17true2true -32:18true2true -31:19true2true -30:20true2true -29:21true2true -28:22true2true -27:23true2true -26:24true2true -25:25true2true -24:26true2true -23:27true2true -22:28true2true -21:29true2true -20:30true2true -19:31true2true -18:32true2true -17:33true2true -16:34true2true -15:35true2true -14:36true2true -13:37true2true -12:38true2true -11:39true2true -10:40true2true -9:41true2true -8:42true2true -7:43true2true -6:44true2true -5:45true2true -4:46true2true -3:47true2true -2:48true2true -1:49true2true 0:50true2true
+every frozen => false
+1:0true2true 0:1true2true
+every sparse => true
+1:5true2true
+every like => true
+"x":0true2true "z":2true2true
+every typed => false
+1:0true2true 0:1true2true
+every proxy => true
+1:0true2true 3:2true2true
+every species => true
+1:0true2true 2:1true2true
+every getter => true
+1:0true2true "got":1true2true 3:2true2true
+every this => true
+every this primitive => 5
+every bound => true
+every rest, arguments => Array(2)[["0","3"],["1","2"]]
+every with undefined => throws TypeError
+every with object => throws TypeError
+every with number => throws TypeError
+every with string => throws TypeError
+every with object => throws TypeError
+every with function => true
+every with nothing => throws TypeError
+every empty with nothing => throws TypeError
+every truthy => "false,false,false,false,false,true,true"
+every async => "boolean"
+every throws => false
+every throws a value => 7
+every finally => "inner,caught,outer"
+every caught inside => 3
+every grows => Array(2)[["0","2"],["1","4"]]
+every shrinks => Array(2)[["0","Array(2)[[\"0\",\"1\"],[\"1\",\"2\"]]"],["1","true"]]
+every empties => Array(2)[["0","1"],["1","true"]]
+every deletes => Array(2)[["0","Array(2)[[\"0\",\"1\"],[\"1\",\"3\"]]"],["1","true"]]
+every writes => true
+every accessor appears => "true"
+every accessor throws => throws SyntaxError
+every inherited element => true
+every nested => true
+every deep => "done"
+every too deep => throws RangeError
+every garbage => true
+find numbers => 1
+1:0true2true
+find empty => undefined
+
+find holes => 1
+1:0true2true
+find strings => "a"
+"a":0true2true
+find list => 1
+1:0true2true
+find long => -50
+-50:0true2true
+find frozen => 1
+1:0true2true
+find sparse => 1
+undefined:0true2true undefined:1true2true undefined:2true2true undefined:3true2true undefined:4true2true 1:5true2true
+find like => "x"
+"x":0true2true
+find typed => 1
+1:0true2true
+find proxy => 1
+1:0true2true
+find species => 1
+1:0true2true
+find getter => 1
+1:0true2true
+find this => true
+find this primitive => 5
+find bound => 4
+find rest, arguments => Array(2)[["0","3"],["1","2"]]
+find with undefined => throws TypeError
+find with object => throws TypeError
+find with number => throws TypeError
+find with string => throws TypeError
+find with object => throws TypeError
+find with function => 1
+find with nothing => throws TypeError
+find empty with nothing => throws TypeError
+find truthy => "undefined,undefined,undefined,undefined,undefined,1,1"
+find async => "number"
+find throws => throws RangeError
+find throws a value => 7
+find finally => "inner,caught,outer"
+find caught inside => 3
+find grows => Array(2)[["0","2"],["1","4"]]
+find shrinks => Array(2)[["0","Array(4)[[\"0\",\"1\"],[\"1\",\"2\"],[\"2\",\"undefined\"],[\"3\",\"undefined\"]]"],["1","undefined"]]
+find empties => Array(2)[["0","1"],["1","{\"a\":1}"]]
+find deletes => Array(2)[["0","Array(3)[[\"0\",\"1\"],[\"1\",\"undefined\"],[\"2\",\"3\"]]"],["1","undefined"]]
+find writes => undefined
+find accessor appears => "\"late\""
+find accessor throws => throws SyntaxError
+find inherited element => "proto"
+find nested => 1
+find deep => "done"
+find too deep => throws RangeError
+find garbage => {"i":299}
+findIndex numbers => 0
+1:0true2true
+findIndex empty => -1
+
+findIndex holes => 0
+1:0true2true
+findIndex strings => 0
+"a":0true2true
+findIndex list => 0
+1:0true2true
+findIndex long => 0
+-50:0true2true
+findIndex frozen => 0
+1:0true2true
+findIndex sparse => 5
+undefined:0true2true undefined:1true2true undefined:2true2true undefined:3true2true undefined:4true2true 1:5true2true
+findIndex like => 0
+"x":0true2true
+findIndex typed => 0
+1:0true2true
+findIndex proxy => 0
+1:0true2true
+findIndex species => 0
+1:0true2true
+findIndex getter => 0
+1:0true2true
+findIndex this => true
+findIndex this primitive => 5
+findIndex bound => 0
+findIndex rest, arguments => Array(2)[["0","3"],["1","2"]]
+findIndex with undefined => throws TypeError
+findIndex with object => throws TypeError
+findIndex with number => throws TypeError
+findIndex with string => throws TypeError
+findIndex with object => throws TypeError
+findIndex with function => 0
+findIndex with nothing => throws TypeError
+findIndex empty with nothing => throws TypeError
+findIndex truthy => "-1,-1,-1,-1,-1,0,0"
+findIndex async => "number"
+findIndex throws => throws RangeError
+findIndex throws a value => 7
+findIndex finally => "inner,caught,outer"
+findIndex caught inside => 3
+findIndex grows => Array(2)[["0","2"],["1","4"]]
+findIndex shrinks => Array(2)[["0","Array(4)[[\"0\",\"1\"],[\"1\",\"2\"],[\"2\",\"undefined\"],[\"3\",\"undefined\"]]"],["1","-1"]]
+findIndex empties => Array(2)[["0","1"],["1","0"]]
+findIndex deletes => Array(2)[["0","Array(3)[[\"0\",\"1\"],[\"1\",\"undefined\"],[\"2\",\"3\"]]"],["1","-1"]]
+findIndex writes => 0
+findIndex accessor appears => "0"
+findIndex accessor throws => throws SyntaxError
+findIndex inherited element => 1
+findIndex nested => 0
+findIndex deep => "done"
+findIndex too deep => throws RangeError
+findIndex garbage => 299
+reduce numbers => "start12300NaN"
+"start":1:0true3true "start1":2:1true3true "start12":3:2true3true "start123":0:3true3true "start1230":-0:4true3true "start12300":NaN:5true3true
+reduce empty => "start"
+
+reduce holes => "start13undefinednull"
+"start":1:0true3true "start1":3:2true3true "start13":undefined:4true3true "start13undefined":null:5true3true
+reduce strings => "startab"
+"start":"a":0true3true "starta":"":1true3true "starta":"b":2true3true
+reduce list => "start120"
+"start":1:0true3true "start1":2:1true3true "start12":0:2true3true
+reduce long => "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-1012345678910111213141516171819202122232425262728293031323334353637383940414243444546474849"
+"start":-50:0true3true "start-50":-49:1true3true "start-50-49":-48:2true3true "start-50-49-48":-47:3true3true "start-50-49-48-47":-46:4true3true "start-50-49-48-47-46":-45:5true3true "start-50-49-48-47-46-45":-44:6true3true "start-50-49-48-47-46-45-44":-43:7true3true "start-50-49-48-47-46-45-44-43":-42:8true3true "start-50-49-48-47-46-45-44-43-42":-41:9true3true "start-50-49-48-47-46-45-44-43-42-41":-40:10true3true "start-50-49-48-47-46-45-44-43-42-41-40":-39:11true3true "start-50-49-48-47-46-45-44-43-42-41-40-39":-38:12true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38":-37:13true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37":-36:14true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36":-35:15true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35":-34:16true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34":-33:17true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33":-32:18true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32":-31:19true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31":-30:20true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30":-29:21true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29":-28:22true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28":-27:23true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27":-26:24true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26":-25:25true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25":-24:26true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24":-23:27true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23":-22:28true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22":-21:29true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21":-20:30true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20":-19:31true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19":-18:32true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18":-17:33true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17":-16:34true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16":-15:35true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15":-14:36true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14":-13:37true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13":-12:38true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12":-11:39true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11":-10:40true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10":-9:41true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9":-8:42true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8":-7:43true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7":-6:44true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6":-5:45true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5":-4:46true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4":-3:47true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3":-2:48true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2":-1:49true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-1":0:50true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-10":1:51true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-101":2:52true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-1012":3:53true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-10123":4:54true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-101234":5:55true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-1012345":6:56true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-10123456":7:57true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-101234567":8:58true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-1012345678":9:59true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-10123456789":10:60true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-1012345678910":11:61true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-101234567891011":12:62true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-10123456789101112":13:63true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-1012345678910111213":14:64true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-101234567891011121314":15:65true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-10123456789101112131415":16:66true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-1012345678910111213141516":17:67true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-101234567891011121314151617":18:68true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-10123456789101112131415161718":19:69true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-1012345678910111213141516171819":20:70true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-101234567891011121314151617181920":21:71true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-10123456789101112131415161718192021":22:72true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-1012345678910111213141516171819202122":23:73true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-101234567891011121314151617181920212223":24:74true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-10123456789101112131415161718192021222324":25:75true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-1012345678910111213141516171819202122232425":26:76true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-101234567891011121314151617181920212223242526":27:77true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-10123456789101112131415161718192021222324252627":28:78true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-1012345678910111213141516171819202122232425262728":29:79true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-101234567891011121314151617181920212223242526272829":30:80true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-10123456789101112131415161718192021222324252627282930":31:81true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-1012345678910111213141516171819202122232425262728293031":32:82true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-101234567891011121314151617181920212223242526272829303132":33:83true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-10123456789101112131415161718192021222324252627282930313233":34:84true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-1012345678910111213141516171819202122232425262728293031323334":35:85true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-101234567891011121314151617181920212223242526272829303132333435":36:86true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-10123456789101112131415161718192021222324252627282930313233343536":37:87true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-1012345678910111213141516171819202122232425262728293031323334353637":38:88true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-101234567891011121314151617181920212223242526272829303132333435363738":39:89true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-10123456789101112131415161718192021222324252627282930313233343536373839":40:90true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-1012345678910111213141516171819202122232425262728293031323334353637383940":41:91true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-101234567891011121314151617181920212223242526272829303132333435363738394041":42:92true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-10123456789101112131415161718192021222324252627282930313233343536373839404142":43:93true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-1012345678910111213141516171819202122232425262728293031323334353637383940414243":44:94true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-101234567891011121314151617181920212223242526272829303132333435363738394041424344":45:95true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-10123456789101112131415161718192021222324252627282930313233343536373839404142434445":46:96true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-1012345678910111213141516171819202122232425262728293031323334353637383940414243444546":47:97true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-101234567891011121314151617181920212223242526272829303132333435363738394041424344454647":48:98true3true "start-50-49-48-47-46-45-44-43-42-41-40-39-38-37-36-35-34-33-32-31-30-29-28-27-26-25-24-23-22-21-20-19-18-17-16-15-14-13-12-11-10-9-8-7-6-5-4-3-2-10123456789101112131415161718192021222324252627282930313233343536373839404142434445464748":49:99true3true
+reduce frozen => "start102"
+"start":1:0true3true "start1":0:1true3true "start10":2:2true3true
+reduce sparse => "start1"
+"start":1:5true3true
+reduce like => "startxz"
+"start":"x":0true3true "startx":"z":2true3true
+reduce typed => "start10"
+"start":1:0true3true "start1":0:1true3true
+reduce proxy => "start13"
+"start":1:0true3true "start1":3:2true3true
+reduce species => "start12"
+"start":1:0true3true "start1":2:1true3true
+reduce getter => "start1got3"
+"start":1:0true3true "start1":"got":1true3true "start1got":3:2true3true
+reduce this => false
+reduce this primitive => undefined
+reduce bound => "it,4"
+reduce rest, arguments => Array(2)[["0","4"],["1","3"]]
+reduce with undefined => throws TypeError
+reduce with object => throws TypeError
+reduce with number => throws TypeError
+reduce with string => throws TypeError
+reduce with object => throws TypeError
+reduce with function => 1
+reduce with nothing => throws TypeError
+reduce empty with nothing => throws TypeError
+reduce truthy => "\"\",0,NaN,null,undefined,\"0\",{}"
+reduce async => "object"
+reduce throws => throws RangeError
+reduce throws a value => 7
+reduce finally => "inner,caught,outer"
+reduce caught inside => 3
+reduce grows => Array(2)[["0","2"],["1","4"]]
+reduce shrinks => Array(2)[["0","Array(2)[[\"0\",\"1\"],[\"1\",\"2\"]]"],["1","false"]]
+reduce empties => Array(2)[["0","1"],["1","true"]]
+reduce deletes => Array(2)[["0","Array(2)[[\"0\",\"1\"],[\"1\",\"3\"]]"],["1","false"]]
+reduce writes => 19
+reduce accessor appears => "\"012late\""
+reduce accessor throws => throws SyntaxError
+reduce inherited element => "01proto3"
+reduce nested => 0
+reduce deep => "done"
+reduce too deep => throws RangeError
+reduce garbage => {"sum":44850,"last":{"item":"xxxxxxxxxxxxxxxxxxxx399","list":[399,299]}}
+reduce with no value => Array(3)[["0","6"],["1","5"],["2","5"]]
+reduce nothing => throws TypeError
+reduce holes only => throws TypeError
+reduce from undefined => "undefined12"
+map keeps holes => Array(4)[["0","false"],["1","true"],["2","6"],["3","Array(6)[[\"0\",\"1\"],[\"2\",\"3\"],[\"4\",\"undefined\"],[\"5\",\"null\"]]"]]
+map at the end => Array(2)[["0","3"],["1","false"]]
+map result is its own => Array(3)[["0","Array(2)[[\"0\",\"1\"],[\"1\",\"2\"]]"],["1","Array(3)[[\"0\",\"9\"],[\"1\",\"2\"],[\"2\",\"3\"]]"],["2","false"]]
+subclass => "mine 2"
+called on others => Array(3)[["0","Array(2)[[\"0\",\"\\\"aa\\\"\"],[\"1\",\"\\\"bb\\\"\"]]"],["1","Array(1)[[\"0\",\"1\"]]"],["2","Array(2)[[\"0\",\"2\"],[\"1\",\"4\"]]"]]
+on null => throws TypeError
+generator inside => Array(2)[["0","Array(2)[[\"0\",\"2\"],[\"1\",\"3\"]]"],["1","true"]]
+from a callback of sort => Array(3)[["0","1"],["1","2"],["2","3"]]
+encode 0 => Array(4)[["0","true"],["1","true"],["2","0"],["3","\"\""]]
+encode 1 => Array(4)[["0","true"],["1","true"],["2","0"],["3","\"97\""]]
+encode 4 => Array(4)[["0","true"],["1","true"],["2","0"],["3","\"99,97,102,195,169\""]]
+encode 2 => Array(4)[["0","true"],["1","true"],["2","0"],["3","\"222,135,226,130,172\""]]
+encode 3 => Array(4)[["0","true"],["1","true"],["2","0"],["3","\"240,159,152,128,120\""]]
+encode 2 => Array(4)[["0","true"],["1","true"],["2","0"],["3","\"97,239,191,189\""]]
+encode 2 => Array(4)[["0","true"],["1","true"],["2","0"],["3","\"239,191,189,98\""]]
+encode 300 => Array(4)[["0","true"],["1","true"],["2","0"],["3","\"120,120,120,120,120,120,120,120,120,120,120,120\""]]
+encode others => Array(4)[["0","0"],["1","0"],["2","\"110,117,108,108\""],["3","\"49,50\""]]

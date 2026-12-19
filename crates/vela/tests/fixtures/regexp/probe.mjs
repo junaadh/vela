@@ -95,6 +95,23 @@ async function main() {
   t("isregexp", () => "a".startsWith(/a/));
   t("literal-each", () => { const f = () => /a/g; return [f() === f(), f().lastIndex]; });
   t("toString-recv", () => RegExp.prototype.toString.call({ source: "x", flags: "y" }));
+  t("replace-miss", () => {
+    const calls = [];
+    const rx = /z/g;
+    rx.lastIndex = 3;
+    rx.exec = function (s) { calls.push(s, this.lastIndex); return null; };
+    const text = "abc".replace(rx, { toString() { calls.push("replacement"); return "x"; } });
+    return { text, calls: calls.join(",") };
+  });
+  t("exec-miss", () => {
+    const rx = /x/y;
+    rx.lastIndex = { valueOf() { return 7; } };
+    const past = rx.exec("abc");
+    const reset = rx.lastIndex;
+    rx.lastIndex = 1;
+    const gap = rx.exec("abx");
+    return { past, reset, gap, end: rx.lastIndex, zero: 1 / Number(-0) };
+  });
   t("string-recv", () => String.prototype.replace.call(null, "a", "b"));
 }
 main().then(() => {}, (e) => log.push("FAIL " + e + " " + (e && e.stack)));

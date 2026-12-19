@@ -48,9 +48,11 @@ fn agree(source: &str, expected: &str) {
 
 #[test]
 fn regexp_matches_node() {
-    let expected = std::fs::read_to_string(fixture("probe.txt")).unwrap();
-    for got in outcomes(&fixture("probe.mjs"), None) {
-        assert_eq!(got.as_deref().map(str::trim_end), Ok(expected.trim_end()));
+    for name in ["probe", "plain"] {
+        let expected = std::fs::read_to_string(fixture(&format!("{name}.txt"))).unwrap();
+        for got in outcomes(&fixture(&format!("{name}.mjs")), None) {
+            assert_eq!(got.as_deref().map(str::trim_end), Ok(expected.trim_end()));
+        }
     }
 }
 

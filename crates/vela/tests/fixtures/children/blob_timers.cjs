@@ -1,0 +1,13 @@
+const { resolveObjectURL } = require('node:buffer');
+const { promisify } = require('node:util');
+const timers = require('node:timers/promises');
+console.log(promisify(setTimeout) === timers.setTimeout, promisify(setImmediate) === timers.setImmediate);
+const file = new File(['hello'], 'name', {type:'TEXT/PLAIN'});
+const id = URL.createObjectURL(file);
+const other = URL.createObjectURL(file);
+const blob = resolveObjectURL(new URL(id + '?t#fragment'));
+console.log(other !== id, blob !== resolveObjectURL(id), blob.constructor.name, blob.type, blob.size);
+URL.revokeObjectURL(id + '#fragment');
+console.log(resolveObjectURL(id), resolveObjectURL(other).size);
+URL.revokeObjectURL(other);
+blob.text().then(console.log);
