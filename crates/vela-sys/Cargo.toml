@@ -8,4 +8,5 @@ license = "MIT"
 # makes them (Node gets these from libuv). The crate's FFI is its only unsafe code.
 
 [dependencies]
+bytemuck = "1"
 libc = "0.2"

@@ -6,7 +6,8 @@
 //! Errors are `std::io::Error`s carrying the system's errno.
 
 use std::ffi::{CStr, CString, c_int};
-use std::io;
+use std::io::{self, Read};
+use std::os::fd::FromRawFd;
 
 fn path(path: &str) -> io::Result<CString> {
     CString::new(path).map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))
@@ -55,6 +56,18 @@ pub fn read(fd: i32, buffer: &mut [u8], position: i64) -> io::Result<usize> {
         };
         check_size(result)
     })
+}
+
+/// What is left to read of `fd`, which stays open. The buffer is made from the file's size.
+pub fn read_to_end(fd: i32) -> io::Result<Vec<u8>> {
+    if fd < 0 {
+        return Err(io::Error::from_raw_os_error(libc::EBADF));
+    }
+    // SAFETY: `fd` is not negative; a wrong one is EBADF. It is the caller's: never closed here.
+    let mut file = std::mem::ManuallyDrop::new(unsafe { std::fs::File::from_raw_fd(fd) });
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 /// `uv_fs_write`: at `position`, or at the file's offset when it is negative.
@@ -276,6 +289,34 @@ pub fn fs_constants() -> Vec<(&'static str, i64)> {
         ("UV_FS_COPYFILE_FICLONE_FORCE", 4), ("COPYFILE_FICLONE_FORCE", 4),
     ]);
     constants
+}
+
+/// Give only this child the read end of a private pipe. Clearing CLOEXEC in
+/// the parent would leak the descriptor into concurrently spawned children.
+pub fn child_channel(command: &mut std::process::Command) -> io::Result<std::fs::File> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::process::CommandExt;
+
+    let (reader, writer) = io::pipe()?;
+    // Keep clear of the standard descriptors even if one was closed.
+    // SAFETY: fcntl returns a fresh descriptor on success.
+    let fd = check(unsafe { libc::fcntl(reader.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 3) })?;
+    // SAFETY: the duplicate belongs to this closure until Command is dropped.
+    let input = unsafe { OwnedFd::from_raw_fd(fd) };
+    command.env("__VELA_CHANNEL_FD", fd.to_string());
+    // SAFETY: after fork only call async-signal-safe fcntl and read errno.
+    unsafe {
+        command.pre_exec(move || {
+            check(libc::fcntl(input.as_raw_fd(), libc::F_SETFD, 0)).map(|_| ())
+        });
+    }
+    Ok(std::fs::File::from(OwnedFd::from(writer)))
+}
+
+/// Restore close-on-exec in the child before it starts children of its own.
+pub fn close_on_exec(fd: i32) -> io::Result<()> {
+    // SAFETY: fcntl checks the descriptor and takes an integer flags argument.
+    check(unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) }).map(|_| ())
 }
 
 #[cfg(test)]

@@ -125,6 +125,42 @@ pub fn next(id: u32) -> Option<Vec<Event>> {
     }
 }
 
+/// Wait for any of a supervisor's watches, consuming their pending events.
+pub fn changed(ids: &[u32], timeout: std::time::Duration, interested: impl Fn(&Path) -> bool) -> bool {
+    let (mut guard, _) = READY.wait_timeout_while(table(), timeout, |table| {
+        ids.iter().all(|id| table.watches.get(id).is_none_or(|watch| watch.pending.is_empty()))
+    }).unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut changed = false;
+    for id in ids {
+        if let Some(watch) = guard.watches.get_mut(id) {
+            changed |= watch.pending.iter().any(|event| interested(&watch.root.join(&event.name)));
+            watch.pending.clear();
+        }
+    }
+    changed
+}
+
+/// A watch supervisor must reap its child on termination, including when
+/// only the supervisor (not the whole foreground process group) is signalled.
+static INTERRUPTED: AtomicU32 = AtomicU32::new(0);
+
+pub fn listen_for_shutdown() -> io::Result<()> {
+    extern "C" fn interrupt(signal: libc::c_int) {
+        INTERRUPTED.store(signal as u32, Ordering::Relaxed);
+    }
+    for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+        // SAFETY: the process-lifetime handler performs only an atomic store.
+        if unsafe { libc::signal(signal, interrupt as *const () as libc::sighandler_t) } == libc::SIG_ERR {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+
+pub fn shutdown_signal() -> i32 {
+    INTERRUPTED.load(Ordering::Relaxed) as i32
+}
+
 /// Ends the watch and wakes a `next` blocked on it. Stopping twice is harmless.
 pub fn stop(id: u32) {
     let removed = table().watches.remove(&id);
