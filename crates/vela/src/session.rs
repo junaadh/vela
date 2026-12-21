@@ -208,10 +208,7 @@ impl Session {
                     Poll::Idle if self.await_interrupt.is_none() => break,
                     Poll::Idle => std::thread::park(),
                     Poll::Ready => {}
-                    Poll::Wait(Some(deadline)) => std::thread::park_timeout(
-                        deadline.saturating_duration_since(std::time::Instant::now()),
-                    ),
-                    Poll::Wait(None) => std::thread::park(),
+                    Poll::Wait(deadline) => vela_host::sleep_until(deadline),
                 }
             }
             display(self)

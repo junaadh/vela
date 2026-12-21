@@ -334,7 +334,8 @@ mod tests {
         assert_eq!(&buffer, b"ell");
         assert_eq!(fstat(fd).unwrap()[8], 5.0);
         close(fd).unwrap();
-        assert_eq!(close(fd).unwrap_err().raw_os_error(), Some(libc::EBADF));
+        // Not `fd` again: another test's thread may have been given that number since.
+        assert_eq!(close(-1).unwrap_err().raw_os_error(), Some(libc::EBADF));
         assert_eq!(stat(&format!("{dir}/none")).unwrap_err().raw_os_error(), Some(libc::ENOENT));
         std::fs::remove_dir_all(dir).unwrap();
     }

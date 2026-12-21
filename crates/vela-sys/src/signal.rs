@@ -3,7 +3,7 @@
 
 use std::io::{self, PipeReader, PipeWriter, Read};
 use std::os::fd::{AsRawFd, IntoRawFd};
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 /// How many signals can be listened for at once, in the whole process.
@@ -50,18 +50,58 @@ extern "C" fn on_signal(signal: libc::c_int) {
     unsafe { *errno() = saved };
 }
 
-fn dispose(signal: i32, handler: libc::sighandler_t) -> io::Result<()> {
+/// Sets what `signal` does: what it did before.
+fn dispose(signal: i32, handler: libc::sighandler_t) -> io::Result<libc::sigaction> {
     // SAFETY: `sigaction` is plain data, and all of it is set below.
     let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
     action.sa_sigaction = handler;
     action.sa_flags = libc::SA_RESTART;
-    // SAFETY: `action` is live, and `handler` is a default or `on_signal`, which only
-    // does what a handler may.
+    let mut before = action;
+    // SAFETY: both are live, and `handler` is a default, `on_signal` or `on_break`, which
+    // only do what a handler may.
     let result = unsafe {
         libc::sigfillset(&raw mut action.sa_mask);
-        libc::sigaction(signal, &raw const action, std::ptr::null_mut())
+        libc::sigaction(signal, &raw const action, &raw mut before)
     };
-    if result == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+    if result == 0 { Ok(before) } else { Err(io::Error::last_os_error()) }
+}
+
+/// SIGINT came while a [Break] lived, and nothing took it yet.
+static BROKEN: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn on_break(_: libc::c_int) {
+    BROKEN.store(true, Ordering::Release);
+}
+
+/// While it lives, SIGINT has no effect but to make [Break::came] true: listeners do not
+/// hear it (Node's `SigintWatchdog`).
+pub struct Break {
+    before: libc::sigaction,
+}
+
+impl Break {
+    pub fn start() -> io::Result<Self> {
+        Ok(Self { before: dispose(libc::SIGINT, on_break as *const () as libc::sighandler_t)? })
+    }
+
+    pub fn came() -> bool {
+        BROKEN.load(Ordering::Acquire)
+    }
+
+    /// Whether it came, which it then has not any more.
+    pub fn take() -> bool {
+        BROKEN.swap(false, Ordering::AcqRel)
+    }
+}
+
+impl Drop for Break {
+    fn drop(&mut self) {
+        // SAFETY: `before` is what `sigaction` gave for the same signal.
+        unsafe { libc::sigaction(libc::SIGINT, &raw const self.before, std::ptr::null_mut()) };
+        if self.before.sa_sigaction != on_break as *const () as libc::sighandler_t {
+            BROKEN.store(false, Ordering::Release);
+        }
+    }
 }
 
 /// Gives every signal the effect a program started afresh has, whatever the parent

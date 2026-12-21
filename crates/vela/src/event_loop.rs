@@ -51,7 +51,6 @@ pub struct Run<'rt> {
     /// The loop ran out of work and ran 'exit' (phase 4 of `loopTurn`).
     exited: bool,
     jobs: Vec<Job<'rt>>,
-    metrics: vela_host::LoopMetrics,
     /// The loop slept since it last took events: the next were not waiting for it.
     slept: bool,
 }
@@ -97,7 +96,6 @@ impl<'rt> Run<'rt> {
             // An idle prompt is still a live process. Skip beforeExit and exit.
             exited: interactive,
             jobs: Vec::new(),
-            metrics: vela_host::loop_metrics(),
             slept: false,
         }
     }
@@ -163,13 +161,7 @@ impl<'rt> Run<'rt> {
             match state {
                 Poll::Idle => return Ok(()),
                 Poll::Ready => {}
-                Poll::Wait(Some(deadline)) => {
-                    let now = Instant::now();
-                    if deadline > now {
-                        std::thread::park_timeout(deadline - now);
-                    }
-                }
-                Poll::Wait(None) => std::thread::park(),
+                Poll::Wait(deadline) => vela_host::sleep_until(deadline),
             }
         }
     }
@@ -232,8 +224,7 @@ impl<'rt> Run<'rt> {
             }
             match self.phase {
                 Phase::Timers => {
-                    self.metrics.loops += 1;
-                    vela_host::set_loop_metrics(self.metrics);
+                    vela_host::loop_turned();
                     // Read the actual immediate count after entry and its jobs.
                     // An unref'ed callback alone must not start the first turn.
                     if self.first && self.turns {
@@ -249,6 +240,7 @@ impl<'rt> Run<'rt> {
                             }
                             // Node's 'exit': what it gives is the process's exit code.
                             self.exited = true;
+                            vela_host::count_loop(|metrics| metrics.ended = Some(Instant::now()));
                             let code = self.call_turn(4)?;
                             self.rt.exit_code.set(Some(code as i32));
                         }
@@ -351,8 +343,10 @@ impl<'rt> Run<'rt> {
         let mut settled = false;
         let slept = std::mem::take(&mut self.slept);
         while let Some(completion) = host.try_completion() {
-            self.metrics.events += 1;
-            self.metrics.waiting += u64::from(!slept);
+            vela_host::count_loop(|metrics| {
+                metrics.events += 1;
+                metrics.waiting += u64::from(!slept);
+            });
             match completion {
                 completion if !host.is_current(&completion) => {}
                 Completion::Settle(slot, outcome) => {

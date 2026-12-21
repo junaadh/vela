@@ -35,6 +35,12 @@ macro_rules! switches {
             /// Set the initial Error.stackTraceLimit.
             #[arg(long, alias = "stack_trace_limit", require_equals = true, value_name = "N", value_parser = stack_limit)]
             pub stack_trace_limit: Option<i32>,
+            /// How unhandled promise rejections are reported.
+            #[arg(long, alias = "unhandled_rejections", require_equals = true, value_name = "MODE", value_parser = unhandled_rejections_mode)]
+            pub unhandled_rejections: Option<String>,
+            /// Maximum HTTP header size in bytes.
+            #[arg(long = "max-http-header-size", alias = "max_http_header_size", value_name = "N")]
+            pub max_http_header_size: Option<u32>,
         }
 
         impl NodeFlags {
@@ -47,6 +53,12 @@ macro_rules! switches {
                 )*
                 if let Some(limit) = self.stack_trace_limit {
                     values.extend(["--stack-trace-limit".into(), limit.to_string()]);
+                }
+                if let Some(mode) = &self.unhandled_rejections {
+                    values.extend(["--unhandled-rejections".into(), mode.clone()]);
+                }
+                if let Some(size) = self.max_http_header_size {
+                    values.extend(["--max-http-header-size".into(), size.to_string()]);
                 }
                 values
             }
@@ -65,6 +77,8 @@ switches! {
     pending_deprecation, no_pending_deprecation, "pending-deprecation", "Enable pending deprecation warnings.", false;
     expose_gc, no_expose_gc, "expose-gc", "Expose the garbage collector as gc().", false;
     expose_internals, no_expose_internals, "expose-internals", "Allow imports of internal Node modules.", false;
+    use_system_ca, no_use_system_ca, "use-system-ca", "Use the system CA store.", false;
+    use_openssl_ca, no_use_openssl_ca, "use-openssl-ca", "Use OpenSSL's default CA store.", false;
 }
 
 #[cfg(feature = "node")]
@@ -72,6 +86,16 @@ fn stack_limit(value: &str) -> Result<i32, String> {
     value
         .parse()
         .map_err(|_| format!("--stack-trace-limit={value} requires an integer"))
+}
+
+#[cfg(feature = "node")]
+fn unhandled_rejections_mode(value: &str) -> Result<String, String> {
+    match value {
+        "throw" | "strict" | "warn" | "none" | "warn-with-error-code" => Ok(value.to_owned()),
+        _ => Err(format!(
+            "--unhandled-rejections={value} must be throw, strict, warn, none, or warn-with-error-code"
+        )),
+    }
 }
 
 /// Common parser for preserving the spelling of forwarded options.

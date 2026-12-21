@@ -117,10 +117,7 @@ impl Reader {
                 return Ok(Some(self.replies.recv()??));
             }
             Poll::Wait(deadline) if deadline.is_none_or(|at| at > Instant::now()) => {
-                match deadline {
-                    Some(at) => thread::park_timeout(at.saturating_duration_since(Instant::now())),
-                    None => thread::park(),
-                }
+                vela_host::sleep_until(deadline);
                 if let Ok(reply) = self.replies.try_recv() {
                     self.reading.set(false);
                     return Ok(Some(reply?));

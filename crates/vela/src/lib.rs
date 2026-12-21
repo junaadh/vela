@@ -107,9 +107,86 @@ fn evaluate(
     file: &str,
     wrapper: bool,
 ) -> Result<Result<JsValue, Throw>, Box<vela_front::CompileError>> {
-    let compiled = vela_front::lint::repl::compile_eval(Path::new(file), code, loader, wrapper)?;
+    evaluate_script(cx, loader, code, file, wrapper, None)
+}
+
+fn evaluate_script(
+    cx: &mut Cx,
+    loader: &vela_front::lint::repl::EvalLoader,
+    code: &str,
+    file: &str,
+    wrapper: bool,
+    script: Option<Bounds>,
+) -> Result<Result<JsValue, Throw>, Box<vela_front::CompileError>> {
+    let compiled = vela_front::lint::repl::compile_eval_script(Path::new(file), code, loader, wrapper, script.is_some())?;
     vela_vm::note_eval_source(compiled.file, compiled.text);
-    Ok(cx.eval_ir_module(compiled.module, compiled.prelude_globals, compiled.late))
+    let run = |cx: &mut Cx| cx.eval_ir_module(compiled.module, compiled.prelude_globals, compiled.late);
+    Ok(match script {
+        Some(bounds) if bounds.any() => bounded(cx, bounds, run),
+        _ => run(cx),
+    })
+}
+
+/// What `vm` runs a script with.
+#[derive(Default)]
+struct Bounds {
+    /// Milliseconds after which it is stopped.
+    timeout: Option<f64>,
+    /// SIGINT stops it.
+    sigint: bool,
+    /// It has a microtask queue of its own, which this function runs.
+    checkpoint: Option<JsValue>,
+}
+
+impl Bounds {
+    fn any(&self) -> bool {
+        self.timeout.is_some() || self.sigint || self.checkpoint.is_some()
+    }
+}
+
+/// Runs a script within `bounds` (Node's `ContextifyScript::EvalMachine`).
+fn bounded(cx: &mut Cx, bounds: Bounds, run: impl FnOnce(&mut Cx) -> Result<JsValue, Throw>) -> Result<JsValue, Throw> {
+    let handles = cx.handles_len();
+    // JavaScript running spends the values given as arguments.
+    let checkpoint = bounds.checkpoint.map(|function| cx.push_handle(function)).transpose()?;
+    #[cfg(feature = "node")]
+    let (_listening, signal) = if bounds.sigint {
+        (vela_sys::signal::Break::start().ok(), Some(vela_sys::signal::Break::came as fn() -> bool))
+    } else {
+        (None, None)
+    };
+    #[cfg(not(feature = "node"))]
+    let signal = None;
+    let timeout = bounds.timeout.map(|ms| std::time::Duration::from_secs_f64(ms.max(0.0) / 1e3));
+    let (result, stop) = vela_host::watched(timeout, signal, || {
+        cx.isolated(checkpoint.is_some(), |cx| {
+            let value = run(cx)?;
+            let Some(checkpoint) = checkpoint else {
+                return Ok(value);
+            };
+            let value = cx.push_handle(value)?;
+            let (function, this) = (cx.handle_at(checkpoint)?, cx.undefined());
+            cx.call(function, this, &[])?;
+            cx.handle_at(value)
+        })
+    });
+    cx.truncate_handles(handles);
+    let (code, message) = match stop {
+        None => return result,
+        Some(vela_host::Stop::Timeout) => (
+            "ERR_SCRIPT_EXECUTION_TIMEOUT",
+            format!("Script execution timed out after {}ms", bounds.timeout.unwrap_or_default()),
+        ),
+        Some(vela_host::Stop::Signal) => {
+            #[cfg(feature = "node")]
+            vela_sys::signal::Break::take();
+            ("ERR_SCRIPT_EXECUTION_INTERRUPTED", "Script execution was interrupted by `SIGINT`".to_string())
+        }
+    };
+    let error = cx.new_error(ErrorKind::Error, &message)?;
+    let code = cx.string(code)?;
+    cx.set(error, "code", code)?;
+    Err(Throw::Value(error.value()))
 }
 
 /// The `SyntaxError` for code that does not compile: what is wrong, then where.
@@ -172,7 +249,7 @@ impl Rt {
             _ => loader,
         };
         *self.runtime_loader.borrow_mut() = loader;
-        let [imports, requires, loader, wrappers] = std::array::from_fn(|_| self.runtime_loader.clone());
+        let [imports, requires, loader, scripts, wrappers] = std::array::from_fn(|_| self.runtime_loader.clone());
         self.host
             .module("vela:eval")
             .function("resolveImport", move |specifier: String, filename: String| {
@@ -190,6 +267,21 @@ impl Rt {
                 evaluate(cx, &loader.borrow(), &code, file, false).map_err(syntax_error)?
             })
             .expect("evalCode registers once")
+            .function(
+                "evalScript",
+                move |cx: &mut Cx,
+                      code: String,
+                      filename: Option<String>,
+                      timeout: Option<f64>,
+                      sigint: Option<bool>,
+                      checkpoint: Option<JsValue>|
+                      -> Result<JsValue, Throw> {
+                    let file = filename.as_deref().unwrap_or("<eval>.js");
+                    let bounds = Bounds { timeout, sigint: sigint.unwrap_or(false), checkpoint };
+                    evaluate_script(cx, &scripts.borrow(), &code, file, false, Some(bounds)).map_err(syntax_error)?
+                },
+            )
+            .expect("evalScript registers once")
             .function("compileWrapper", move |cx: &mut Cx, code: String, filename: String| -> Result<Option<JsValue>, Throw> {
                 match evaluate(cx, &wrappers.borrow(), &code, &filename, true) {
                     Ok(function) => function.map(Some),

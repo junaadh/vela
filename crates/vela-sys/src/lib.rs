@@ -7,6 +7,7 @@
 
 pub mod fs;
 pub mod pages;
+pub mod process;
 pub mod reactor;
 pub mod signal;
 pub mod tty;
@@ -275,6 +276,73 @@ pub fn uptime() -> io::Result<f64> {
             .next()
             .and_then(|s| s.parse().ok())
             .ok_or_else(|| io::Error::from_raw_os_error(libc::EINVAL))
+    }
+}
+
+/// `uv_getrusage`, in the order of Node's `process.resourceUsage()`: user and system CPU
+/// time in microseconds, the largest resident size in kilobytes, then the counts.
+pub fn resource_usage() -> [f64; 16] {
+    // SAFETY: all zeros is a valid `rusage`, and the kernel fills it. With these
+    // arguments the call cannot fail.
+    let usage = unsafe {
+        let mut usage: libc::rusage = std::mem::zeroed();
+        libc::getrusage(libc::RUSAGE_SELF, &mut usage);
+        usage
+    };
+    // macOS counts it in bytes.
+    let max_rss = usage.ru_maxrss as f64 / if cfg!(target_os = "macos") { 1024.0 } else { 1.0 };
+    [
+        micros(usage.ru_utime),
+        micros(usage.ru_stime),
+        max_rss.floor(),
+        usage.ru_ixrss as f64,
+        usage.ru_idrss as f64,
+        usage.ru_isrss as f64,
+        usage.ru_minflt as f64,
+        usage.ru_majflt as f64,
+        usage.ru_nswap as f64,
+        usage.ru_inblock as f64,
+        usage.ru_oublock as f64,
+        usage.ru_msgsnd as f64,
+        usage.ru_msgrcv as f64,
+        usage.ru_nsignals as f64,
+        usage.ru_nvcsw as f64,
+        usage.ru_nivcsw as f64,
+    ]
+}
+
+fn micros(time: libc::timeval) -> f64 {
+    time.tv_sec as f64 * 1e6 + time.tv_usec as f64
+}
+
+/// `uv_getrusage_thread`: this thread's user and system CPU time, in microseconds.
+pub fn thread_cpu_time() -> [f64; 2] {
+    #[cfg(target_os = "macos")]
+    {
+        // SAFETY: `info` has the size `count` says, and the port is this thread's own.
+        let info = unsafe {
+            let mut info: libc::thread_basic_info = std::mem::zeroed();
+            let mut count = libc::THREAD_BASIC_INFO_COUNT;
+            libc::thread_info(
+                libc::pthread_mach_thread_np(libc::pthread_self()),
+                libc::THREAD_BASIC_INFO as libc::thread_flavor_t,
+                (&raw mut info).cast(),
+                &mut count,
+            );
+            info
+        };
+        let micros = |time: libc::time_value_t| f64::from(time.seconds) * 1e6 + f64::from(time.microseconds);
+        [micros(info.user_time), micros(info.system_time)]
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        // SAFETY: as in `resource_usage`.
+        let usage = unsafe {
+            let mut usage: libc::rusage = std::mem::zeroed();
+            libc::getrusage(libc::RUSAGE_THREAD, &mut usage);
+            usage
+        };
+        [micros(usage.ru_utime), micros(usage.ru_stime)]
     }
 }
 

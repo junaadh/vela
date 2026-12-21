@@ -245,6 +245,17 @@ struct Compile {
     loader: node_args::Loader,
 }
 
+/// The diagnostic Vela prints, plus Node's `Name: message` line. Tests look for that
+/// line on stderr; `error[Error]: message` does not contain it.
+fn report_error(error: &Error, style: Style) {
+    eprintln!("{}", vela::diagnostic::render(error.as_ref(), style));
+    if let Some(run) = error.downcast_ref::<vela::RunError>()
+        && let vela::RunError::Uncaught { summary: Some(summary), .. } = run.inner()
+    {
+        eprintln!("{summary}");
+    }
+}
+
 fn exit_from_result(res: Result<i32, Error>, style: Style) -> std::process::ExitCode {
     match res {
         // As Node's exit codes: the low byte.
@@ -254,7 +265,7 @@ fn exit_from_result(res: Result<i32, Error>, style: Style) -> std::process::Exit
             std::process::ExitCode::from(code as u8)
         }
         Err(error) => {
-            eprintln!("{}", vela::diagnostic::render(error.as_ref(), style));
+            report_error(&error, style);
             // Node's code for a main module still awaiting at its top level.
             let unsettled = matches!(
                 error.downcast_ref::<vela::RunError>(),
@@ -352,6 +363,7 @@ fn main() -> std::process::ExitCode {
 fn check_syntax(entry_file: Option<PathBuf>, input_type: Option<&str>) -> Result<i32, Error> {
     let (path, source) = match entry_file {
         Some(path) if path.as_os_str() != "-" => {
+            let path = vela_front::resolve_main(&path);
             let source = std::fs::read_to_string(&path)?;
             (path, source)
         }
@@ -483,7 +495,7 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
                 Ok(_) => Ok(rt.exit_code().unwrap_or(0)),
                 Err(error) if error.downcast_ref::<vela::RunError>().and_then(vela::RunError::exit_code).is_none() => {
                     if let Some(code) = rt.exit_code() {
-                        eprintln!("{}", vela::diagnostic::render(error.as_ref(), style));
+                        report_error(&error, style);
                         Ok(code)
                     } else {
                         Err(error)
@@ -652,7 +664,7 @@ fn run(command: Command, lints: LintConfig, style: Style, invocation: &[String])
                     let Some(code) = rt.exit_code() else {
                         return Err(error);
                     };
-                    eprintln!("{}", vela::diagnostic::render(error.as_ref(), style));
+                    report_error(&error, style);
                     return Ok(code);
                 }
                 Err(error) => return Err(error),
