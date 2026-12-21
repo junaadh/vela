@@ -19,6 +19,7 @@ const defaults: [name: string, value: OptionValue][] = [
   ['--allow-fs-write', []],
   ['--allow-wasi', false],
   ['--allow-worker', false],
+  ['--async-context-frame', true],
   ['--build-snapshot', false],
   ['--build-snapshot-config', ''],
   ['--check', false],
@@ -109,6 +110,7 @@ const defaults: [name: string, value: OptionValue][] = [
   ['--no-allow-child-process', true],
   ['--no-allow-wasi', true],
   ['--no-allow-worker', true],
+  ['--no-async-context-frame', false],
   ['--no-build-snapshot', true],
   ['--no-check', true],
   ['--no-completion-bash', true],
@@ -323,20 +325,27 @@ function getCLIOptionsFromBinding(): Map<string, OptionValue> {
   if (optionsDict !== undefined) return optionsDict;
   const options = new SafeMap(defaults);
   const pairs = nodeOptions();
+  let sawSystemCa = false;
   for (let i = 0; i < pairs.length; i += 2) {
     const name = pairs[i];
     const value = pairs[i + 1];
+    if (name === '--use-system-ca') sawSystemCa = true;
     const current = options.get(name);
     if (current !== null && typeof current === 'object') {
       options.set(name, [...current, value]);
     } else if (typeof current === 'string') {
       options.set(name, value);
-    } else if (name === '--stack-trace-limit') {
+    } else if (name === '--stack-trace-limit' || name === '--max-http-header-size') {
       options.set(name, Number(value));
     } else {
       options.set(name, value === 'true');
       options.set('--no-' + name.slice(2), value !== 'true');
     }
+  }
+  // Node's HandleEnvOptions: NODE_USE_SYSTEM_CA=1 turns the flag on unless the CLI set it.
+  if (!sawSystemCa && process.env.NODE_USE_SYSTEM_CA === '1') {
+    options.set('--use-system-ca', true);
+    options.set('--no-use-system-ca', false);
   }
   optionsDict = options;
   return options;

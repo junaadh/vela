@@ -3,7 +3,9 @@
 // The spawn binding is called from here.
 
 import { Buffer } from 'node:buffer';
+import dgram from 'node:dgram';
 import EventEmitter from 'node:events';
+import net from 'node:net';
 import { constants as osConstants } from 'node:os';
 import { PassThrough, Readable, Writable } from 'node:stream';
 import { clearTimeout, setTimeout } from 'node:timers';
@@ -23,6 +25,7 @@ import {
   validateFunction,
   validateNumber,
   validateObject,
+  validateOneOf,
   validateString,
   validateUint32,
 } from 'node:internal/validators';
@@ -51,20 +54,31 @@ const {
   ObjectKeys,
   SafeMap,
   String,
+  StringPrototypeIncludes,
   SymbolDispose,
 } = primordials;
 
 const {
+  ERR_CHILD_PROCESS_IPC_REQUIRED,
   ERR_CHILD_PROCESS_STDIO_MAXBUFFER,
   ERR_INVALID_ARG_TYPE,
   ERR_INVALID_ARG_VALUE,
+  ERR_INVALID_HANDLE_TYPE,
   ERR_INVALID_SYNC_FORK_INPUT,
+  ERR_IPC_DISCONNECTED,
   ERR_IPC_SYNC_FORK,
   ERR_OUT_OF_RANGE,
   ERR_UNKNOWN_SIGNAL,
 } = codes;
 
 const kChannelHandle: unique symbol = Symbol('kChannelHandle') as typeof kChannelHandle;
+
+function isSendableHandle(handle: object): boolean {
+  if (handle instanceof net.Socket || handle instanceof net.Server) return true;
+  if (handle instanceof dgram.Socket) return true;
+  const name = (handle as { constructor?: { name?: string } }).constructor?.name;
+  return name === 'TCP' || name === 'Pipe' || name === 'UDP';
+}
 
 const MAX_BUFFER = 1024 * 1024;
 const signals: Record<string, number> = osConstants.signals;
@@ -230,6 +244,7 @@ function toInputBytes(input: unknown): { bytes: Uint8Array; hasInput: boolean } 
 }
 
 export interface SpawnOptions {
+  serialization?: 'json' | 'advanced';
   cwd?: string | { href: string };
   env?: Record<string, string | undefined>;
   stdio?: string | unknown[];
@@ -348,10 +363,21 @@ class ChildProcess extends EventEmitter {
     let cb: ((err: Error | null) => void) | undefined;
     if (typeof sendHandle === 'function') {
       cb = sendHandle as (err: Error | null) => void;
+      sendHandle = undefined;
+      options = undefined;
     } else if (typeof options === 'function') {
       cb = options as (err: Error | null) => void;
+      options = undefined;
     } else if (typeof callback === 'function') {
       cb = callback;
+    }
+    if (options !== undefined) {
+      validateObject(options, 'options');
+    }
+    if (typeof sendHandle !== 'function' && sendHandle !== undefined && sendHandle !== null) {
+      if (typeof sendHandle !== 'object' || !isSendableHandle(sendHandle)) {
+        throw new ERR_INVALID_HANDLE_TYPE();
+      }
     }
     if (message === undefined) {
       throw new ERR_INVALID_ARG_TYPE('message', 'not undefined', message);
@@ -370,7 +396,10 @@ class ChildProcess extends EventEmitter {
   }
 
   disconnect(): void {
-    if (!this.connected) return;
+    if (!this.connected) {
+      this.emit('error', new ERR_IPC_DISCONNECTED());
+      return;
+    }
     this.connected = false;
     if (this._ipcDisconnectFn) {
       const fn = this._ipcDisconnectFn;
@@ -546,12 +575,37 @@ class ChildProcess extends EventEmitter {
   }
 }
 
+function validateArgumentNullCheck(arg: unknown, propName: string): void {
+  if (typeof arg === 'string' && StringPrototypeIncludes(arg, '\u0000')) {
+    throw new ERR_INVALID_ARG_VALUE(propName, arg, 'must be a string without null bytes');
+  }
+}
+
+function validateArgumentsNullCheck(args: unknown[], propName: string): void {
+  for (let i = 0; i < args.length; i++) {
+    validateArgumentNullCheck(args[i], `${propName}[${i}]`);
+  }
+}
+
+function validateOptionsNullCheck(options: SpawnOptions): void {
+  validateArgumentNullCheck(options.cwd, 'options.cwd');
+  validateArgumentNullCheck(options.argv0, 'options.argv0');
+  validateArgumentNullCheck(options.shell, 'options.shell');
+  if (options.env !== undefined && options.env !== null) {
+    for (const key of ObjectKeys(options.env)) {
+      validateArgumentNullCheck(key, `options.env['${key}']`);
+      validateArgumentNullCheck(options.env[key], `options.env['${key}']`);
+    }
+  }
+}
+
 function normalizeSpawnArgs(
   file: unknown,
   args?: unknown,
   options?: unknown,
 ): { file: string; args: string[]; options: SpawnOptions } {
   validateString(file, 'file');
+  validateArgumentNullCheck(file, 'file');
   if ((file as string).length === 0) {
     throw new ERR_INVALID_ARG_VALUE('file', file, 'cannot be empty');
   }
@@ -573,18 +627,132 @@ function normalizeSpawnArgs(
   }
 
   validateObject(resolvedOptions, 'options');
+  validateArgumentsNullCheck(resolvedArgs, 'args');
+  validateOptionsNullCheck(resolvedOptions);
   if (resolvedOptions.shell !== undefined && typeof resolvedOptions.shell !== 'boolean' && typeof resolvedOptions.shell !== 'string') {
     throw new ERR_INVALID_ARG_TYPE('options.shell', ['boolean', 'string'], resolvedOptions.shell);
   }
+  validateOneOf(resolvedOptions.serialization, 'options.serialization', [undefined, 'json', 'advanced']);
 
   return { file: file as string, args: resolvedArgs, options: resolvedOptions };
+}
+
+function stdioHasIpc(stdio: unknown): boolean {
+  if (!ArrayIsArray(stdio)) return false;
+  for (let i = 0; i < stdio.length; i++) {
+    if (stdio[i] === 'ipc') return true;
+  }
+  return false;
+}
+
+function spawnStdioModes(stdio: unknown): [string, string, string] {
+  if (!ArrayIsArray(stdio)) return normalizeStdio(stdio);
+  const cleaned: unknown[] = [];
+  for (let i = 0; i < 3; i++) {
+    cleaned[i] = stdio[i] === 'ipc' ? 'ignore' : stdio[i];
+  }
+  return normalizeStdio(cleaned);
 }
 
 function spawn(file: string, args?: string[] | SpawnOptions, options?: SpawnOptions): ChildProcess {
   const normalized = normalizeSpawnArgs(file, args, options);
   const child = new ChildProcess();
-  child._spawn(normalized.file, normalized.args, normalized.options);
+  if (!stdioHasIpc(normalized.options.stdio)) {
+    child._spawn(normalized.file, normalized.args, normalized.options);
+    return child;
+  }
+  const serialization = normalized.options.serialization ?? 'json';
+  const [input, output, error] = spawnStdioModes(normalized.options.stdio);
+  const childEnv: Record<string, string | undefined> = ObjectAssign(
+    {},
+    normalized.options.env ?? process.env,
+    {
+      __VELA_IPC_CHANNEL: '1',
+      __VELA_IPC_SERIALIZATION: serialization,
+    },
+  );
+  // The child writes IPC frames on stdout, so the parent always pipes stdout and
+  // forwards the program's own output when the caller asked to inherit it.
+  child._spawn(normalized.file, normalized.args, {
+    ...normalized.options,
+    env: childEnv,
+    stdio: [input, 'pipe', error, 'ipc'],
+  });
+  attachIpc(child, serialization, output);
   return child;
+}
+
+function attachIpc(child: ChildProcess, serialization: string, output: string): void {
+  const rawStdout = child.stdout;
+  const channelInput = child._channelInput;
+  const stdout = output === 'pipe' ? new PassThrough() : null;
+  child.stdout = stdout;
+  child.stdio[1] = stdout;
+  child.connected = true;
+  channelInput?.on('error', () => {});
+  const sendFailed = (err: Error, callback?: (err: Error | null) => void): void => {
+    const cause = channelInput?.errored ?? err;
+    if (callback) process.nextTick(callback, cause);
+    else process.nextTick(() => child.emit('error', cause));
+  };
+  child._ipcSendFn = (message: unknown, callback?: (err: Error | null) => void): boolean => {
+    if (!child.connected || !channelInput || channelInput.destroyed) {
+      const err = new Error('Channel closed') as Error & { code?: string };
+      err.code = 'ERR_IPC_CHANNEL_CLOSED';
+      sendFailed(err, callback);
+      return false;
+    }
+    try {
+      const payload = encodeIpcPayload(message, serialization);
+      channelInput.write(`${IPC_PREFIX}M:${payload}\n`, (err?: Error | null) => {
+        if (err) sendFailed(err, callback);
+        else if (callback) callback(null);
+      });
+      return true;
+    } catch (err) {
+      if (callback) process.nextTick(callback, err as Error);
+      return false;
+    }
+  };
+  child._ipcDisconnectFn = (): void => {
+    try {
+      if (channelInput && !channelInput.destroyed) {
+        channelInput.write(`${IPC_PREFIX}D\n`);
+        channelInput.end();
+      }
+    } catch {
+      // ignore
+    }
+  };
+  const writeOutput = (bytes: Buffer): void => {
+    if (stdout) stdout.write(bytes);
+    else if (output === 'inherit') process.stdout.write(bytes);
+  };
+  const disconnected = (): void => {
+    if (!child.connected) return;
+    child.connected = false;
+    if (channelInput && !channelInput.destroyed) channelInput.end();
+    child.emit('disconnect');
+  };
+  const frames = new FrameSplitter(IPC_PREFIX, (body) => {
+    if (body === 'D') {
+      disconnected();
+    } else if (body.startsWith('M:')) {
+      let msg: unknown;
+      try {
+        msg = decodeIpcPayload(body.slice(2), serialization);
+      } catch {
+        return;
+      }
+      child.emit('message', msg);
+    }
+  }, writeOutput);
+  rawStdout?.on('data', (chunk: Buffer) => frames.push(chunk));
+  rawStdout?.prependListener('end', () => {
+    frames.end();
+    stdout?.end();
+    disconnected();
+  });
 }
 
 function spawnSync(
@@ -813,6 +981,7 @@ function exec(
   callback?: ExecCallback,
 ): ChildProcess {
   validateString(command, 'command');
+  validateArgumentNullCheck(command, 'command');
   if (typeof options === 'function') {
     return execFile(command, [], { shell: true }, options);
   }
@@ -875,6 +1044,7 @@ function execFileSync(
 
 function execSync(command: string, options?: SpawnSyncOptions): Buffer | string {
   validateString(command, 'command');
+  validateArgumentNullCheck(command, 'command');
   const opts: SpawnSyncOptions = { shell: true, ...(options ?? {}) };
   return execFileSync(command, [], opts);
 }
@@ -925,6 +1095,7 @@ function fork(modulePath: string | { href: string }, args?: string[] | ForkOptio
   } else {
     throw new ERR_INVALID_ARG_TYPE('modulePath', ['string', 'URL'], modulePath);
   }
+  validateArgumentNullCheck(resolvedPath, 'modulePath');
   let resolvedArgs: string[];
   let resolvedOptions: ForkOptions;
   if (ArrayIsArray(args)) {
@@ -939,9 +1110,13 @@ function fork(modulePath: string | { href: string }, args?: string[] | ForkOptio
   } else {
     throw new ERR_INVALID_ARG_TYPE('args', 'Array', args);
   }
+  validateArgumentsNullCheck(resolvedArgs, 'args');
   validateObject(resolvedOptions, 'options');
+  validateArgumentNullCheck(resolvedOptions.execPath, 'options.execPath');
+  validateOptionsNullCheck(resolvedOptions);
   if (resolvedOptions.execArgv !== undefined) {
     validateArray(resolvedOptions.execArgv, 'options.execArgv');
+    validateArgumentsNullCheck(resolvedOptions.execArgv, 'options.execArgv');
   }
   if (resolvedOptions.silent !== undefined) {
     validateBoolean(resolvedOptions.silent, 'options.silent');
@@ -963,98 +1138,29 @@ function fork(modulePath: string | { href: string }, args?: string[] | ForkOptio
     },
   );
 
-  const [input, output, error] = normalizeStdio(
-    resolvedOptions.stdio ?? (resolvedOptions.silent ? 'pipe' : 'inherit'),
-  );
-  // Only stdout needs demultiplexing for IPC. Give stderr its requested
-  // descriptor directly, including when stdout is inherited.
-  const child = spawn(execPath, fullArgs, {
+  // Node's fork: a string or omitted stdio gets an IPC channel appended.
+  // An explicit array must already name 'ipc'.
+  let modes: unknown[];
+  if (typeof resolvedOptions.stdio === 'string') {
+    if (resolvedOptions.stdio !== 'pipe' && resolvedOptions.stdio !== 'ignore' && resolvedOptions.stdio !== 'inherit' && resolvedOptions.stdio !== 'overlapped') {
+      throw new ERR_INVALID_ARG_VALUE('stdio', resolvedOptions.stdio);
+    }
+    modes = resolvedOptions.stdio === 'inherit'
+      ? [0, 1, 2, 'ipc']
+      : [resolvedOptions.stdio, resolvedOptions.stdio, resolvedOptions.stdio, 'ipc'];
+  } else if (!ArrayIsArray(resolvedOptions.stdio)) {
+    modes = resolvedOptions.silent ? ['pipe', 'pipe', 'pipe', 'ipc'] : [0, 1, 2, 'ipc'];
+  } else if (!stdioHasIpc(resolvedOptions.stdio)) {
+    throw new ERR_CHILD_PROCESS_IPC_REQUIRED('options.stdio');
+  } else {
+    modes = ArrayPrototypeSlice(resolvedOptions.stdio);
+  }
+  return spawn(execPath, fullArgs, {
     ...resolvedOptions,
     env: childEnv,
-    stdio: [input, 'pipe', error, 'ipc'],
+    stdio: modes,
+    serialization,
   });
-
-  const rawStdout = child.stdout;
-  const channelInput = child._channelInput;
-  const stdout = output === 'pipe' ? new PassThrough() : null;
-  child.stdout = stdout;
-  child.stdio[1] = stdout;
-
-  child.connected = true;
-  // A child that exits with messages on their way to it breaks the pipe. Each write is
-  // told, and reports it: the stream's own event has nothing to add, and unheard it would
-  // end this process.
-  channelInput?.on('error', () => {});
-  const sendFailed = (err: Error, callback?: (err: Error | null) => void): void => {
-    // Writes after the one that failed only know that the stream is gone.
-    const cause = channelInput?.errored ?? err;
-    if (callback) process.nextTick(callback, cause);
-    else process.nextTick(() => child.emit('error', cause));
-  };
-  child._ipcSendFn = (message: unknown, callback?: (err: Error | null) => void): boolean => {
-    if (!child.connected || !channelInput || channelInput.destroyed) {
-      const err = new Error('Channel closed') as Error & { code?: string };
-      err.code = 'ERR_IPC_CHANNEL_CLOSED';
-      sendFailed(err, callback);
-      return false;
-    }
-    try {
-      const payload = encodeIpcPayload(message, serialization);
-      channelInput.write(`${IPC_PREFIX}M:${payload}\n`, (err?: Error | null) => {
-        if (err) sendFailed(err, callback);
-        else if (callback) callback(null);
-      });
-      return true;
-    } catch (err) {
-      if (callback) process.nextTick(callback, err as Error);
-      return false;
-    }
-  };
-  child._ipcDisconnectFn = (): void => {
-    try {
-      if (channelInput && !channelInput.destroyed) {
-        channelInput.write(`${IPC_PREFIX}D\n`);
-        channelInput.end();
-      }
-    } catch {
-      // ignore
-    }
-  };
-
-  const writeOutput = (bytes: Buffer): void => {
-    if (stdout) stdout.write(bytes);
-    else if (output === 'inherit') process.stdout.write(bytes);
-  };
-  const disconnected = (): void => {
-    if (!child.connected) return;
-    child.connected = false;
-    // The child waits in a read of its end: closing ours is what lets it exit.
-    if (channelInput && !channelInput.destroyed) channelInput.end();
-    child.emit('disconnect');
-  };
-  const frames = new FrameSplitter(IPC_PREFIX, (body) => {
-    if (body === 'D') {
-      disconnected();
-    } else if (body.startsWith('M:')) {
-      let msg: unknown;
-      try {
-        msg = decodeIpcPayload(body.slice(2), serialization);
-      } catch {
-        return;
-      }
-      child.emit('message', msg);
-    }
-  }, writeOutput);
-  rawStdout?.on('data', (chunk: Buffer) => frames.push(chunk));
-  // The channel is closed once all the child wrote is read, which may be after it exits.
-  // First of the listeners: one of them emits 'close', when `connected` is false already.
-  rawStdout?.prependListener('end', () => {
-    frames.end();
-    stdout?.end();
-    disconnected();
-  });
-
-  return child;
 }
 
 function stdioEntryFd(value: unknown): number | undefined {

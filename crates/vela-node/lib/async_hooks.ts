@@ -3,6 +3,7 @@
 // supporting AsyncResource, AsyncLocalStorage, createHook, executionAsyncId, and triggerAsyncId.
 
 import { codes } from 'node:internal/errors';
+import { createHook as createPromiseHook } from 'node:internal/promise_hooks';
 import { getAsyncContext, setAsyncContext } from 'vela:node/process';
 import {
   validateBoolean,
@@ -21,6 +22,8 @@ const {
   SafeMap,
   ArrayPrototypeIndexOf,
   ArrayPrototypeSplice,
+  NumberIsSafeInteger,
+  SafeWeakMap,
   SymbolDispose,
 } = primordials;
 
@@ -94,6 +97,51 @@ function emitDestroy(asyncId: number): void {
   }
 }
 
+function emitPromiseResolve(asyncId: number): void {
+  const hooks = activeHooks;
+  for (let i = 0; i < hooks.length; i++) {
+    const hook = hooks[i];
+    if (hook._callbacks.promiseResolve !== undefined) {
+      hook._callbacks.promiseResolve(asyncId);
+    }
+  }
+}
+
+const promiseIds: WeakMap<object, number> = new SafeWeakMap();
+const promiseTriggers: WeakMap<object, number> = new SafeWeakMap();
+
+function onPromiseInit(promise: object, parent?: object): void {
+  if (promiseIds.has(promise)) return;
+  const id = nextAsyncId++;
+  let triggerId = executionAsyncId();
+  if (parent !== undefined) {
+    const parentId = promiseIds.get(parent);
+    if (parentId !== undefined) triggerId = parentId;
+  }
+  promiseIds.set(promise, id);
+  promiseTriggers.set(promise, triggerId);
+  resourceById.set(id, promise);
+  emitInit(id, 'PROMISE', triggerId, promise);
+}
+
+function onPromiseResolve(promise: object): void {
+  const id = promiseIds.get(promise);
+  if (id !== undefined) emitPromiseResolve(id);
+}
+
+function onResourceInit(resource: object, type: string): number {
+  const id = nextAsyncId++;
+  const triggerId = executionAsyncId();
+  resourceById.set(id, resource);
+  emitInit(id, type, triggerId, resource);
+  return id;
+}
+
+function onResourceDestroy(asyncId: number): void {
+  resourceById.delete(asyncId);
+  emitDestroy(asyncId);
+}
+
 let alsActive = false;
 
 /** A domain, as `domain.ts` puts it on `process.domain`. */
@@ -110,26 +158,65 @@ function activeProcessDomain(): DomainLike | null {
   return domain as DomainLike;
 }
 
+function onPromiseBefore(promise: object): void {
+  const id = promiseIds.get(promise);
+  if (id === undefined) return;
+  const triggerId = promiseTriggers.get(promise) ?? id;
+  ArrayPrototypePush(asyncIdStack, id);
+  ArrayPrototypePush(triggerIdStack, triggerId);
+  emitBefore(id);
+}
+
+function onPromiseAfter(promise: object): void {
+  const id = promiseIds.get(promise);
+  if (id === undefined) return;
+  emitAfter(id);
+  ArrayPrototypePop(asyncIdStack);
+  ArrayPrototypePop(triggerIdStack);
+}
+
+let stopPromiseHook: (() => void) | undefined;
+
 function syncTimerAsyncHooks(): void {
   const loop = internalBinding('vela_loop');
+  if (activeHooks.length > 0) {
+    if (stopPromiseHook === undefined) {
+      stopPromiseHook = createPromiseHook({
+        init: onPromiseInit,
+        before: onPromiseBefore,
+        after: onPromiseAfter,
+        settled: onPromiseResolve,
+      });
+    }
+    loop.setResourceInitHook(onResourceInit);
+    loop.setResourceDestroyHook(onResourceDestroy);
+  } else {
+    if (stopPromiseHook !== undefined) {
+      stopPromiseHook();
+      stopPromiseHook = undefined;
+    }
+    loop.setResourceInitHook(undefined);
+    loop.setResourceDestroyHook(undefined);
+  }
   if (activeHooks.length > 0 || alsActive) {
     loop.setAsyncContextHooks(
       () => {
-        const id = executionAsyncId();
+        const trigger = executionAsyncId();
         const ctx = getAsyncContext();
         const domain = activeProcessDomain();
-        if (id === 1 && ctx === undefined && domain === null) return undefined;
-        return [id, ctx, domain];
+        return [trigger, ctx, domain];
       },
-      (captured: unknown, fn: () => void) => {
-        const [id, ctx, domain] = captured as [number, unknown, DomainLike | null];
+      (captured: unknown, asyncId: number, triggerAsyncId: number, fn: () => void) => {
+        const snapshot = Array.isArray(captured) ? captured as [number, unknown, DomainLike | null] : undefined;
+        const ctx = snapshot?.[1];
+        const domain = snapshot?.[2] ?? null;
         const prevCtx = setAsyncContext(ctx);
-        const hasHooks = activeHooks.length > 0 && id !== 1;
+        const hasHooks = activeHooks.length > 0 && asyncId !== 0;
         if (domain !== null) domain.enter();
         if (hasHooks) {
-          ArrayPrototypePush(asyncIdStack, id);
-          ArrayPrototypePush(triggerIdStack, id);
-          emitBefore(id);
+          ArrayPrototypePush(asyncIdStack, asyncId);
+          ArrayPrototypePush(triggerIdStack, triggerAsyncId);
+          emitBefore(asyncId);
         }
         try {
           fn();
@@ -143,7 +230,7 @@ function syncTimerAsyncHooks(): void {
         } finally {
           setAsyncContext(prevCtx);
           if (hasHooks) {
-            emitAfter(id);
+            emitAfter(asyncId);
             ArrayPrototypePop(asyncIdStack);
             ArrayPrototypePop(triggerIdStack);
           }
@@ -201,6 +288,18 @@ function createHook(callbacks: HookCallbacks): AsyncHook {
   return new AsyncHook(callbacks);
 }
 
+function enabledHooksExist(): boolean {
+  return activeHooks.length > 0;
+}
+
+function newAsyncId(): number {
+  return nextAsyncId++;
+}
+
+const asyncIdSymbol: unique symbol = Symbol('async_id_symbol') as typeof asyncIdSymbol;
+const triggerAsyncIdSymbol: unique symbol = Symbol('trigger_async_id_symbol') as typeof triggerAsyncIdSymbol;
+const asyncLocalStorageContextSymbol: unique symbol = Symbol('kAsyncLocalStorageContext') as typeof asyncLocalStorageContextSymbol;
+
 interface AsyncResourceOptions {
   triggerAsyncId?: number;
   requireManualDestroy?: boolean;
@@ -210,6 +309,7 @@ class AsyncResource {
   #asyncId: number;
   #triggerAsyncId: number;
   #destroyed: boolean;
+  #asyncContext: unknown;
 
   constructor(type: string, opts: number | AsyncResourceOptions = {}) {
     validateString(type, 'type');
@@ -233,7 +333,8 @@ class AsyncResource {
       }
     }
 
-    if (triggerId < 0) {
+    // Node rejects a non-integer id and anything below -1. -1 itself is allowed.
+    if (!NumberIsSafeInteger(triggerId) || triggerId < -1) {
       throw new ERR_INVALID_ASYNC_ID('triggerAsyncId', triggerId);
     }
 
@@ -241,6 +342,7 @@ class AsyncResource {
     this.#asyncId = id;
     this.#triggerAsyncId = triggerId;
     this.#destroyed = false;
+    this.#asyncContext = getAsyncContext();
     resourceById.set(id, this);
     emitInit(id, type, triggerId, this);
   }
@@ -255,9 +357,11 @@ class AsyncResource {
     ArrayPrototypePush(asyncIdStack, id);
     ArrayPrototypePush(triggerIdStack, triggerId);
     emitBefore(id);
+    const prevContext = setAsyncContext(this.#asyncContext);
     try {
       return ReflectApply(fn, thisArg as This, args);
     } finally {
+      setAsyncContext(prevContext);
       emitAfter(id);
       ArrayPrototypePop(asyncIdStack);
       ArrayPrototypePop(triggerIdStack);
@@ -337,15 +441,7 @@ class AsyncLocalStorage<T = unknown> {
   }
 
   static bind<Args extends unknown[], Result>(fn: (...args: Args) => Result): (...args: Args) => Result {
-    const snap = getAsyncContext();
-    return function (this: unknown, ...args: Args): Result {
-      const prev = setAsyncContext(snap);
-      try {
-        return ReflectApply(fn, this, args);
-      } finally {
-        setAsyncContext(prev);
-      }
-    };
+    return AsyncResource.bind(fn);
   }
 
   static snapshot(): <R, Args extends unknown[]>(fn: (...args: Args) => R, ...args: Args) => R {
@@ -398,44 +494,53 @@ class AsyncLocalStorage<T = unknown> {
 
   withScope(store: T): Disposable {
     this.#ensurePropagation();
-    const prev = getAsyncContext();
-    const cur = prev as Map<AsyncLocalStorage<unknown>, unknown> | undefined;
+    const previousStore = this.getStore();
+    this.enterWith(store);
+    let disposed = false;
+    const scope = {
+      dispose: (): void => {
+        if (!disposed) {
+          disposed = true;
+          this.enterWith(previousStore as T);
+        }
+      },
+      [Symbol.dispose]: (): void => {
+        scope.dispose();
+      },
+    };
+    return scope;
+  }
+
+  // `run` and `exit` restore only this storage. `enterWith` on another storage
+  // inside the callback stays in effect after the callback returns, as in Node.
+  #restoreOwn(had: boolean, previous: unknown): void {
+    const cur = getAsyncContext() as Map<AsyncLocalStorage<unknown>, unknown> | undefined;
     const next = cur
       ? new SafeMap<AsyncLocalStorage<unknown>, unknown>(cur)
       : new SafeMap<AsyncLocalStorage<unknown>, unknown>();
-    next.set(this as AsyncLocalStorage<unknown>, store);
-    setAsyncContext(next);
-    let disposed = false;
-    return {
-      [Symbol.dispose]: (): void => {
-        if (!disposed) {
-          disposed = true;
-          setAsyncContext(prev);
-        }
-      },
-    };
+    if (had) next.set(this as AsyncLocalStorage<unknown>, previous);
+    else next.delete(this as AsyncLocalStorage<unknown>);
+    setAsyncContext(next.size > 0 ? next : undefined);
   }
 
   run<R, Args extends unknown[]>(store: T, callback: (...args: Args) => R, ...args: Args): R {
     this.#ensurePropagation();
-    const prev = getAsyncContext();
-    const cur = prev as Map<AsyncLocalStorage<unknown>, unknown> | undefined;
-    const next = cur
-      ? new SafeMap<AsyncLocalStorage<unknown>, unknown>(cur)
-      : new SafeMap<AsyncLocalStorage<unknown>, unknown>();
-    next.set(this as AsyncLocalStorage<unknown>, store);
-    setAsyncContext(next);
+    const cur = getAsyncContext() as Map<AsyncLocalStorage<unknown>, unknown> | undefined;
+    const had = cur !== undefined && cur.has(this as AsyncLocalStorage<unknown>);
+    const previous = had ? cur.get(this as AsyncLocalStorage<unknown>) : undefined;
+    this.enterWith(store);
     try {
       return ReflectApply(callback, undefined, ArrayPrototypeSlice(args));
     } finally {
-      setAsyncContext(prev);
+      this.#restoreOwn(had, previous);
     }
   }
 
   exit<R, Args extends unknown[]>(callback: (...args: Args) => R, ...args: Args): R {
-    const prev = getAsyncContext();
-    const cur = prev as Map<AsyncLocalStorage<unknown>, unknown> | undefined;
-    if (cur && cur.has(this as AsyncLocalStorage<unknown>)) {
+    const cur = getAsyncContext() as Map<AsyncLocalStorage<unknown>, unknown> | undefined;
+    const had = cur !== undefined && cur.has(this as AsyncLocalStorage<unknown>);
+    const previous = had ? cur.get(this as AsyncLocalStorage<unknown>) : undefined;
+    if (had && cur) {
       const next = new SafeMap<AsyncLocalStorage<unknown>, unknown>(cur);
       next.delete(this as AsyncLocalStorage<unknown>);
       setAsyncContext(next.size > 0 ? next : undefined);
@@ -443,7 +548,7 @@ class AsyncLocalStorage<T = unknown> {
     try {
       return ReflectApply(callback, undefined, ArrayPrototypeSlice(args));
     } finally {
-      setAsyncContext(prev);
+      this.#restoreOwn(had, previous);
     }
   }
 }
@@ -466,5 +571,10 @@ export {
   executionAsyncId,
   executionAsyncResource,
   triggerAsyncId,
+  enabledHooksExist,
+  newAsyncId,
+  asyncIdSymbol,
+  triggerAsyncIdSymbol,
+  asyncLocalStorageContextSymbol,
 };
 export type { AsyncResourceOptions, HookCallbacks };

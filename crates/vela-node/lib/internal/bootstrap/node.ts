@@ -5,6 +5,7 @@
 // Vela's own code, not a port: Node's file sets up far more, and the rest comes as the
 // modules that need it are ported. Where Node's lines are followed, they are quoted.
 
+import { HTTPParser as HttpParserBinding } from 'node:internal/http_parser';
 import { getSourceMapsSupport, setSourceMapsEnabled } from 'node:internal/source_map/source_map_cache';
 import { getOptionValue } from 'node:internal/options';
 import EventEmitter from 'node:events';
@@ -13,18 +14,19 @@ import { ownEnvironment, readFrames, told } from 'node:internal/channel';
 import { prepareStackTraceCallback } from 'node:internal/errors';
 import { UVException } from 'node:internal/errors';
 import { defineLazyProperties } from 'node:internal/util';
-import { exit, hrtime, hrtimeBigInt, kill, kNoFailure, reallyExit } from 'node:internal/process/per_thread';
+import { cpuUsage, exit, hrtime, hrtimeBigInt, kill, kNoFailure, memoryUsage, reallyExit, resourceUsage, threadCpuUsage } from 'node:internal/process/per_thread';
 import { startListeningIfSignal, stopListeningIfSignal } from 'node:internal/process/signal';
 import { StdioWriteStream } from 'node:internal/process/stdio';
 import { setHost as setLoaderHost } from 'node:internal/modules/cjs/loader';
 import { emitWarning, onWarning } from 'node:internal/process/warning';
 import { parseFileMode, validateInteger, validateString } from 'node:internal/validators';
 import { load as hostLoadAddon, version as napiVersion } from 'vela:addons';
-import { compileWrapper, evalCode as hostEvalCode, resolveImport, resolveRequire as hostResolveRequire } from 'vela:eval';
+import { compileWrapper, evalCode as hostEvalCode, evalScript as hostEvalScript, resolveImport, resolveRequire as hostResolveRequire } from 'vela:eval';
 import {
   abort as hostAbort,
   arch,
   argv,
+  availableMemory as hostAvailableMemory,
   envFiles,
   evalSource,
   execArgv,
@@ -39,6 +41,7 @@ import {
   kill as hostKill,
   umask as hostUmask,
   writeString,
+  adjustKeepAlive,
   execPath,
   pid,
   platform,
@@ -145,6 +148,30 @@ for (const content of envFiles()) {
 for (let i = 0; i < pairs.length; i += 2) {
   env[pairs[i]] = pairs[i + 1];
 }
+// Node's `process.env` stores every assignment as a string (`EnvSetter` in
+// `src/node_env_var.cc`). The raw object above is what bootstrap itself writes.
+process.env = new Proxy(env, {
+  get(target, key) {
+    if (typeof key === 'symbol') return Reflect.get(target, key);
+    return target[String(key)];
+  },
+  set(target, key, value) {
+    if (typeof key === 'symbol') return Reflect.set(target, key, value);
+    const name = String(key);
+    // Node drops an empty name and a name that starts with '=' (`MapKVStore::Set`).
+    if (name.length === 0 || name.charCodeAt(0) === 61) return true;
+    target[name] = String(value);
+    return true;
+  },
+  deleteProperty(target, key) {
+    if (typeof key !== 'symbol') delete target[String(key)];
+    return true;
+  },
+  has(target, key) {
+    if (typeof key === 'symbol') return Reflect.has(target, key);
+    return String(key) in target;
+  },
+});
 
 // What the process is: Node's node.cc sets these before any JavaScript runs.
 const args = argv();
@@ -167,57 +194,45 @@ defineValue('title', 'vela');
 defineValue('version', 'v26.12.1');
 defineValue('versions', ObjectFreeze({ __proto__: null, node: '26.12.1', modules: '147', napi: napiVersion(), vela: velaVersion(), zlib: '1.3.1', openssl: '3.0.0' }));
 defineValue('release', ObjectFreeze({ __proto__: null, name: 'node' }));
-defineValue('features', ObjectFreeze({ __proto__: null, inspector: false, ipv6: true, tls: false, typescript: 'strip' }));
+defineValue('features', {
+  __proto__: null,
+  inspector: false,
+  debug: false,
+  uv: true,
+  ipv6: true,
+  tls_alpn: true,
+  tls_sni: true,
+  tls_ocsp: true,
+  tls: true,
+  openssl_is_boringssl: false,
+  cached_builtins: false,
+  require_module: false,
+  dtls: false,
+  quic: false,
+  typescript: 'strip',
+});
 defineValue('config', ObjectFreeze({ __proto__: null, target_defaults: ObjectFreeze({ __proto__: null }), variables: ObjectFreeze({ __proto__: null }) }));
 defineValue('uptime', function uptime_(): number {
   return uptime();
 });
-defineValue('memoryUsage', Object.assign(
-  function memoryUsage(): { rss: number; heapTotal: number; heapUsed: number; external: number; arrayBuffers: number } {
-    return { rss: 32 * 1024 * 1024, heapTotal: 16 * 1024 * 1024, heapUsed: 4 * 1024 * 1024, external: 0, arrayBuffers: 0 };
-  },
-  {
-    rss(): number {
-      return 32 * 1024 * 1024;
-    },
-  },
-));
-defineValue('cpuUsage', function cpuUsage(prev?: { user: number; system: number }): { user: number; system: number } {
-  const now = Math.floor(uptime() * 1e6);
-  if (prev !== undefined) {
-    return { user: Math.max(0, now - (prev.user || 0)), system: Math.max(0, -(prev.system || 0)) };
-  }
-  return { user: now, system: 0 };
-});
+defineValue('memoryUsage', memoryUsage);
+defineValue('cpuUsage', cpuUsage);
+defineValue('threadCpuUsage', threadCpuUsage);
+// Vela: only the timers so far, not the handles and requests Node also lists.
 defineValue('getActiveResourcesInfo', function getActiveResourcesInfo(): string[] {
-  return [];
+  const { 0: timeouts, 1: immediates } = internalBinding('vela_loop').activeTimers();
+  const active: string[] = [];
+  for (let i = 0; i < timeouts; i++) active.push('Timeout');
+  for (let i = 0; i < immediates; i++) active.push('Immediate');
+  return active;
 });
 defineValue('availableMemory', function availableMemory(): number {
-  return 1024 * 1024 * 1024;
+  return hostAvailableMemory();
 });
 defineValue('constrainedMemory', function constrainedMemory(): number {
   return 0;
 });
-defineValue('resourceUsage', function resourceUsage(): Record<string, number> {
-  return {
-    userCPUTime: Math.floor(uptime() * 1e6),
-    systemCPUTime: 0,
-    maxRSS: 32768,
-    sharedMemorySize: 0,
-    unsharedDataSize: 0,
-    unsharedStackSize: 0,
-    minorPageFault: 0,
-    majorPageFault: 0,
-    swappedOut: 0,
-    fsRead: 0,
-    fsWrite: 0,
-    ipcSent: 0,
-    ipcReceived: 0,
-    signalsCount: 0,
-    voluntaryContextSwitches: 0,
-    involuntaryContextSwitches: 0,
-  };
-});
+defineValue('resourceUsage', resourceUsage);
 // Node's deprecated `process.binding` (realm.js). Vela has no C++ bindings: only
 // `constants`, which packages still read, made of the public modules' constants. Any other
 // name throws what Node throws for a binding it does not have.
@@ -252,6 +267,7 @@ defineValue('unref', function unref(maybeRefable: unknown): void {
   }
 });
 let uncaughtExceptionCaptureCallback: ((err: unknown) => void) | null = null;
+const uncaughtExceptionAuxiliaryCallbacks: Array<(err: unknown) => boolean | void> = [];
 defineValue('setUncaughtExceptionCaptureCallback', function setUncaughtExceptionCaptureCallback(fn: ((err: unknown) => void) | null): void {
   if (fn === null) {
     uncaughtExceptionCaptureCallback = null;
@@ -270,6 +286,15 @@ defineValue('setUncaughtExceptionCaptureCallback', function setUncaughtException
 defineValue('hasUncaughtExceptionCaptureCallback', function hasUncaughtExceptionCaptureCallback(): boolean {
   return uncaughtExceptionCaptureCallback !== null;
 });
+// Node's process/execution.js `addUncaughtExceptionCaptureCallback`: auxiliary
+// callbacks run before 'uncaughtException' and coexist with the primary capture.
+defineValue('addUncaughtExceptionCaptureCallback', function addUncaughtExceptionCaptureCallback(fn: (err: unknown) => boolean | void): void {
+  if (typeof fn !== 'function') {
+    const { codes } = require('node:internal/errors');
+    throw new codes.ERR_INVALID_ARG_TYPE('fn', 'Function', fn);
+  }
+  uncaughtExceptionAuxiliaryCallbacks.push(fn);
+});
 
 // IPC channel when spawned via child_process.fork()
 if (told.__VELA_IPC_CHANNEL === '1') {
@@ -277,11 +302,21 @@ if (told.__VELA_IPC_CHANNEL === '1') {
   const serialization = told.__VELA_IPC_SERIALIZATION || 'json';
   let ipcConnected = true;
   let ipcReading = false;
+  // Node starts the child's IPC pipe unref'd and refs it while `message` or
+  // `disconnect` has a listener, so a fork child can exit after it drops them.
+  let ipcRefs = 0;
+  let ipcPending = false;
+  let ipcReleased = false;
+  const ipcKeepAlive = (): void => {
+    const release = ipcPending && ipcRefs === 0;
+    if (release === ipcReleased) return;
+    ipcReleased = release;
+    adjustKeepAlive(release ? -1 : 1);
+  };
   const channelClosed = (): void => {
     if (!ipcConnected) return;
-    ipcConnected = false;
-    process.connected = false;
-    process.emit('disconnect');
+    // Node's child calls `process.disconnect()` when the parent closes the channel.
+    if (process.disconnect !== undefined) process.disconnect();
   };
   const startIpcRead = (): void => {
     if (ipcReading || !ipcConnected) return;
@@ -295,7 +330,10 @@ if (told.__VELA_IPC_CHANNEL === '1') {
           ? (require('node:v8') as { deserialize: (b: Buffer) => unknown }).deserialize(raw)
           : JSON.parse(raw.toString('utf8')));
       }
-    }, channelClosed);
+    }, channelClosed, (pending) => {
+      ipcPending = pending;
+      ipcKeepAlive();
+    });
   };
 
   defineValue('connected', true);
@@ -306,9 +344,43 @@ if (told.__VELA_IPC_CHANNEL === '1') {
     callback?: (err: Error | null) => void,
   ): boolean {
     let cb: ((err: Error | null) => void) | undefined;
-    if (typeof sendHandle === 'function') cb = sendHandle as (err: Error | null) => void;
-    else if (typeof options === 'function') cb = options as (err: Error | null) => void;
-    else if (typeof callback === 'function') cb = callback;
+    if (typeof sendHandle === 'function') {
+      cb = sendHandle as (err: Error | null) => void;
+      sendHandle = undefined;
+      options = undefined;
+    } else if (typeof options === 'function') {
+      cb = options as (err: Error | null) => void;
+      options = undefined;
+    } else if (typeof callback === 'function') {
+      cb = callback;
+    }
+    if (options !== undefined) {
+      const { validateObject } = require('node:internal/validators') as {
+        validateObject: (value: unknown, name: string) => void;
+      };
+      validateObject(options, 'options');
+    }
+    if (typeof sendHandle !== 'function' && sendHandle !== undefined && sendHandle !== null) {
+      const net = require('node:net') as {
+        Socket: abstract new () => object;
+        Server: abstract new () => object;
+      };
+      const dgram = require('node:dgram') as { Socket: abstract new () => object };
+      const handle = sendHandle as object;
+      const name = (handle as { constructor?: { name?: string } }).constructor?.name;
+      const sendable = typeof sendHandle === 'object' && (
+        handle instanceof net.Socket ||
+        handle instanceof net.Server ||
+        handle instanceof dgram.Socket ||
+        name === 'TCP' || name === 'Pipe' || name === 'UDP'
+      );
+      if (!sendable) {
+        const { codes } = require('node:internal/errors') as {
+          codes: Record<string, new () => Error>;
+        };
+        throw new codes.ERR_INVALID_HANDLE_TYPE();
+      }
+    }
     if (!ipcConnected) {
       const err = new Error('Channel closed') as Error & { code?: string };
       err.code = 'ERR_IPC_CHANNEL_CLOSED';
@@ -336,7 +408,15 @@ if (told.__VELA_IPC_CHANNEL === '1') {
   });
   process.on('newListener', (ev: unknown) => {
     if (ev === 'message' || ev === 'disconnect') {
+      ipcRefs++;
+      ipcKeepAlive();
       startIpcRead();
+    }
+  });
+  process.on('removeListener', (ev: unknown) => {
+    if ((ev === 'message' || ev === 'disconnect') && ipcRefs > 0) {
+      ipcRefs--;
+      ipcKeepAlive();
     }
   });
 }
@@ -439,49 +519,127 @@ ObjectDefineProperty(process, 'stdin', {
 // EmitProcessBeforeExit and EmitProcessExitInternal): 'beforeExit' may queue more work;
 // once it has not, 'exit', and the process exits with `process.exitCode`.
 function exitCodeNumber(): number {
-  return +(process.exitCode || kNoFailure) | 0;
+  return +(runtimeProcess.exitCode || kNoFailure) | 0;
 }
 // Node's `ExitCode::kGenericUserError` (src/node_exit_code.h).
 const kGenericUserError = 1;
-internalBinding('vela_loop').setExitHooks(function emitBeforeExit(): void {
-  if (process._exiting) return;
-  process.emit('beforeExit', exitCodeNumber());
-}, function emitExit(): number {
-  if (!process._exiting) {
-    process._exiting = true;
-    process.emit('exit', exitCodeNumber());
-  }
-  return exitCodeNumber();
-}, function onGlobalUncaughtException(er: unknown): number {
+let uncaughtOrigin = 'uncaughtException';
+// Bound here so a vm script, which hides the global `process`, cannot break the
+// uncaught-exception path that runs while that script is still on the stack.
+const runtimeProcess = process;
+function onGlobalUncaughtException(er: unknown): number {
   // Node's process/execution.js `createOnGlobalUncaughtException`: -1 when a listener
   // handled it, else the code to exit with (C++ prints the error after 'exit').
-  const type = 'uncaughtException';
-  process.emit('uncaughtExceptionMonitor', er, type);
+  const type = uncaughtOrigin;
+  uncaughtOrigin = 'uncaughtException';
+  runtimeProcess.emit('uncaughtExceptionMonitor', er, type);
   if (uncaughtExceptionCaptureCallback !== null) {
     uncaughtExceptionCaptureCallback(er);
     return -1;
   }
-  if (!process.emit('uncaughtException', er, type)) {
+  for (let i = uncaughtExceptionAuxiliaryCallbacks.length - 1; i >= 0; i--) {
+    if (uncaughtExceptionAuxiliaryCallbacks[i](er) === true) {
+      return -1;
+    }
+  }
+  if (!runtimeProcess.emit('uncaughtException', er, type)) {
     try {
-      if (!process._exiting) {
-        process._exiting = true;
-        process.exitCode = kGenericUserError;
-        process.emit('exit', kGenericUserError);
+      if (!runtimeProcess._exiting) {
+        runtimeProcess._exiting = true;
+        runtimeProcess.exitCode = kGenericUserError;
+        runtimeProcess.emit('exit', kGenericUserError);
       }
     } catch {
       // Nothing to be done about it at this point.
     }
     // node::errors::TriggerUncaughtException: process.exitCode if set, else 1.
-    return process.exitCode === undefined ? kGenericUserError : exitCodeNumber();
+    return runtimeProcess.exitCode === undefined ? kGenericUserError : exitCodeNumber();
   }
   return -1;
+}
+internalBinding('vela_loop').setExitHooks(function emitBeforeExit(): void {
+  if (runtimeProcess._exiting) return;
+  runtimeProcess.emit('beforeExit', exitCodeNumber());
+}, function emitExit(): number {
+  if (!runtimeProcess._exiting) {
+    runtimeProcess._exiting = true;
+    runtimeProcess.emit('exit', exitCodeNumber());
+  }
+  return exitCodeNumber();
+}, onGlobalUncaughtException);
+
+// Node's process/promises.js. A rejection reported as unhandled, kept until a handler
+// is added so `rejectionHandled` can fire.
+const reportedUnhandled: unknown[] = [];
+
+function isErrorLike(reason: unknown): reason is Error {
+  return typeof reason === 'object' && reason !== null && Object.prototype.hasOwnProperty.call(reason, 'stack');
+}
+
+function emitUnhandledRejectionWarning(reason: unknown): void {
+  if (isErrorLike(reason)) {
+    process.emitWarning(reason.stack ?? String(reason), 'UnhandledPromiseRejectionWarning');
+  } else {
+    process.emitWarning(String(reason), 'UnhandledPromiseRejectionWarning');
+  }
+  const warning = new Error(
+    'Unhandled promise rejection. This error originated either by throwing inside of an ' +
+    'async function without a catch block, or by rejecting a promise which was not handled with .catch().',
+  );
+  warning.name = 'UnhandledPromiseRejectionWarning';
+  process.emitWarning(warning);
+}
+
+function drainHandledRejections(): void {
+  const loop = internalBinding('vela_loop');
+  for (let i = 0; i < reportedUnhandled.length; ) {
+    const promise = reportedUnhandled[i];
+    if (loop.promiseHandled(promise)) {
+      reportedUnhandled.splice(i, 1);
+      process.emit('rejectionHandled', promise);
+    } else {
+      i++;
+    }
+  }
+}
+
+internalBinding('errors').setTriggerUncaughtException(function reportUncaught(error: unknown, fromPromise: boolean): boolean {
+  uncaughtOrigin = fromPromise ? 'unhandledRejection' : 'uncaughtException';
+  return onGlobalUncaughtException(error) < 0;
 });
 
-// Node's process/promises.js `processPromiseRejections` in throw mode: 'unhandledRejection'
-// first; without a listener the prelude throws the reason.
+// Node's process/promises.js `processPromiseRejections`. The default is throw:
+// 'unhandledRejection' first; without a listener the prelude throws the reason.
 internalBinding('vela_loop').setRejectionHook(function emitUnhandledRejection(reason: unknown, promise: unknown): boolean {
-  return process.emit('unhandledRejection', reason, promise);
-});
+  reportedUnhandled.push(promise);
+  const mode = getOptionValue('--unhandled-rejections');
+  if (mode === 'none') {
+    process.emit('unhandledRejection', reason, promise);
+    return true;
+  }
+  if (mode === 'warn') {
+    process.emit('unhandledRejection', reason, promise);
+    emitUnhandledRejectionWarning(reason);
+    return true;
+  }
+  if (mode === 'warn-with-error-code') {
+    const handled = process.emit('unhandledRejection', reason, promise);
+    if (!handled) {
+      emitUnhandledRejectionWarning(reason);
+      process.exitCode = 1;
+    }
+    return true;
+  }
+  if (mode === 'strict') {
+    uncaughtOrigin = 'unhandledRejection';
+    onGlobalUncaughtException(reason);
+    process.emit('unhandledRejection', reason, promise);
+    return true;
+  }
+  const handled = process.emit('unhandledRejection', reason, promise);
+  if (!handled) uncaughtOrigin = 'unhandledRejection';
+  return handled;
+}, drainHandledRejections);
 
 // Node's Timeout constructor warns through `process.emitWarning`.
 internalBinding('vela_loop').setTimerWarning(function emitTimerWarning(message: string, type: string): void {
@@ -545,7 +703,7 @@ initializeGlobalConsole(globalConsole);
 // configurable, not enumerable. Vela: all read from their modules the first time they are
 // asked for (Node loads event_target for `Event` and `EventTarget` at startup), as
 // accessors that become data properties then.
-defineLazyProperties(globalThis, () => require('node:internal/per_context/domexception'), ['DOMException'], false);
+defineLazyProperties(globalThis, () => require('node:internal/per_context/domexception'), ['DOMException', 'QuotaExceededError'], false);
 defineLazyProperties(globalThis, () => require('node:internal/abort_controller'), ['AbortController', 'AbortSignal'], false);
 defineLazyProperties(globalThis, () => require('node:internal/event_target'), ['Event', 'EventTarget', 'CustomEvent'], false);
 defineLazyProperties(globalThis, () => require('node:internal/encoding') as object, ['TextEncoder', 'TextDecoder'], false);
@@ -581,7 +739,10 @@ defineLazyProperties(
   ['MessageChannel', 'MessagePort', 'MessageEvent', 'BroadcastChannel'],
   false,
 );
-defineLazyProperties(globalThis, () => require('node:crypto') as object, ['crypto', 'CryptoKey', 'SubtleCrypto'], false);
+defineLazyProperties(globalThis, () => require('node:crypto') as object, ['crypto', 'Crypto', 'CryptoKey', 'SubtleCrypto'], false);
+if (getOptionValue('--experimental-global-navigator') !== false && getOptionValue('--no-experimental-global-navigator') !== true) {
+  defineLazyProperties(globalThis, () => require('node:internal/navigator') as object, ['navigator', 'Navigator'], false);
+}
 defineLazyProperties(globalThis, () => require('node:internal/wasm') as object, ['WebAssembly'], false);
 defineLazyProperties(
   globalThis,
@@ -970,6 +1131,11 @@ if (typeof (globalThis as Record<string, unknown>).WeakRef === 'undefined') {
   }
 }
 
+// Captured at load. A `vm` sandbox hides this hook from `globalThis`.
+const checkStringsCodeGen = (globalThis as Record<string, unknown>).__velaCheckStringsCodeGen as
+  | (() => void)
+  | undefined;
+
 // Runtime `eval` and `Function` support backed by `vela:eval`.
 ObjectDefineProperty(globalThis, '__velaResolveImport', {
   __proto__: null,
@@ -979,6 +1145,13 @@ ObjectDefineProperty(globalThis, '__velaResolveImport', {
 ObjectDefineProperty(globalThis, '__velaEvalCode', {
   __proto__: null,
   value: hostEvalCode,
+  writable: true,
+  enumerable: false,
+  configurable: true,
+});
+ObjectDefineProperty(globalThis, '__velaEvalScript', {
+  __proto__: null,
+  value: hostEvalScript,
   writable: true,
   enumerable: false,
   configurable: true,
@@ -998,6 +1171,7 @@ ObjectDefineProperty(globalThis, 'eval', {
       };
       return createRequire(process.cwd() + '/');
     }
+    if (typeof checkStringsCodeGen === 'function') checkStringsCodeGen();
     return hostEvalCode(code);
   },
   writable: true,
@@ -1006,6 +1180,10 @@ ObjectDefineProperty(globalThis, 'eval', {
 });
 
 evalIntrinsic.value = globalThis.eval;
+
+// `_http_common` reads this constructor when it loads. Tests replace it on the
+// binding object before that require.
+(internalBinding('http_parser') as { HTTPParser: unknown }).HTTPParser = HttpParserBinding;
 
 defineValue('dlopen', function dlopen(mod: { exports: unknown }, filename: string): void {
   mod.exports = hostLoadAddon(filename, globalThis, 261201);
@@ -1025,3 +1203,50 @@ setLoaderHost({
   addon: (module, filename) => process.dlopen(module, filename),
   inspect: (value) => require('node:internal/util/inspect').inspect(value),
 });
+
+// Node's `internal/main/eval_string.js`: `-e` and `-p` see built-in modules as globals.
+if (typeof process._eval === 'string') {
+  const { Module, builtinModules } = require('node:module') as {
+    Module: new (id: string) => { require(id: string): unknown };
+    builtinModules: readonly string[];
+  };
+  const dummy = new Module('<eval>');
+  for (let i = 0; i < builtinModules.length; i++) {
+    const name = builtinModules[i];
+    if (name[0] === '_' || name.includes('/') || Object.prototype.hasOwnProperty.call(globalThis, name)) {
+      continue;
+    }
+    const setReal = (val: unknown): void => {
+      delete (globalThis as Record<string, unknown>)[name];
+      (globalThis as Record<string, unknown>)[name] = val;
+    };
+    Object.defineProperty(globalThis, name, {
+      configurable: true,
+      enumerable: false,
+      get(): unknown {
+        const lib = dummy.require(name);
+        try {
+          Object.defineProperty(globalThis, name, {
+            configurable: true,
+            enumerable: false,
+            get: () => lib,
+            set: setReal,
+          });
+        } catch {
+          // The property is no longer configurable.
+        }
+        return lib;
+      },
+      set: setReal,
+    });
+  }
+  // WebCrypto already owns `crypto`. Eval that names `crypto` means `node:crypto`.
+  if (/\bcrypto\b/.test(process._eval)) {
+    Object.defineProperty(globalThis, 'crypto', {
+      configurable: true,
+      enumerable: true,
+      writable: true,
+      value: require('node:crypto'),
+    });
+  }
+}

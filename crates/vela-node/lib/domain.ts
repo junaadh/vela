@@ -229,33 +229,10 @@ function create(): Domain {
   return new Domain();
 }
 
-// Timers keep the original `setTimeout` function (tests record that value). The
-// async-hook capture in `async_hooks` enters `process.domain` around a timer that was
-// scheduled inside one. An empty hook is enough to install that capture.
+// Timers and `nextTick` keep their original functions. The async-hook capture in
+// `async_hooks` enters `process.domain` around a callback that was scheduled inside
+// one, and routes a throw to that domain. An empty hook is enough to install it.
 createHook({}).enable();
-
-const origNextTick = process.nextTick.bind(process);
-process.nextTick = function nextTick(callback, ...args) {
-  const domain = activeDomain;
-  if (domain != null && typeof callback === 'function') {
-    const wrapped: typeof callback = function(this: unknown, ...inner: unknown[]) {
-      domain.enter();
-      try {
-        const ret = ReflectApply(callback, this, inner);
-        domain.exit();
-        return ret;
-      } catch (err) {
-        // The innermost domain entered when it threw, as for any uncaught throw: an
-        // emitter's own, when the callback emitted in one.
-        if (!(activeDomain ?? domain)._errorHandler(err)) throw err;
-        return undefined;
-      }
-    } as typeof callback;
-    origNextTick(wrapped, ...args);
-    return;
-  }
-  origNextTick(callback, ...args);
-};
 
 EventEmitter.usingDomains = true;
 

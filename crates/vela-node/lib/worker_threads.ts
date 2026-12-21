@@ -20,15 +20,20 @@ import {
   moveMessagePortToContext,
   receiveMessageOnPort,
 } from 'node:internal/worker/io';
-import { deserialize, serialize } from 'node:v8';
-import { validateObject, validateStringArray } from 'node:internal/validators';
+import { DOMException } from 'node:internal/per_context/domexception';
+import { DefaultSerializer, deserialize } from 'node:v8';
+import { internalEventLoopUtilization, type EventLoopUtilization } from 'node:internal/perf/event_loop_utilization';
+import { validateNumber, validateObject, validateStringArray } from 'node:internal/validators';
+import { processCpuUsage, shareLoop, unwatchLoop, watchedLoop, watchLoop } from 'vela:node/process';
 
 const {
   ArrayBufferIsView,
   Error,
   Number,
+  NumberMAX_SAFE_INTEGER,
   ObjectAssign,
   Promise,
+  PromiseReject,
   PromiseResolve,
   ReflectApply,
   SafeMap,
@@ -38,6 +43,7 @@ const {
 
 const {
   ERR_INVALID_ARG_TYPE,
+  ERR_WORKER_NOT_RUNNING,
 } = codes;
 
 export const SHARE_ENV = SymbolFor('nodejs.worker_threads.SHARE_ENV');
@@ -51,7 +57,13 @@ export const isInternalThread = false;
 export const resourceLimits: Record<string, number> = {};
 
 /** A value as text for a frame or a variable, cloned as `postMessage` clones. */
-const encode = (value: unknown): string => serialize(value).toString('base64');
+const encode = (value: unknown): string => {
+  const serializer = new DefaultSerializer();
+  serializer._getDataCloneError = (message) => new DOMException(message, 'DataCloneError');
+  serializer.writeHeader();
+  serializer.writeValue(value);
+  return serializer.releaseBuffer().toString('base64');
+};
 const decode = (text: string): unknown => deserialize(Buffer.from(text, 'base64'));
 
 export const workerData: unknown = told.__VELA_WORKER_DATA === undefined ? null : decode(told.__VELA_WORKER_DATA);
@@ -78,6 +90,7 @@ export function setEnvironmentData(key: unknown, value?: unknown): void {
 
 let activeParentPort: MessagePort | null = null;
 if (!isMainThread) {
+  if (told.__VELA_WORKER_LOOP !== undefined) shareLoop(told.__VELA_WORKER_LOOP);
   // Each write reaches the parent as a chunk of its own, as Node's worker stdio does over
   // its message port; a pipe alone would join two written close together.
   const rawWrite = process.stdout.write;
@@ -141,6 +154,14 @@ export class Worker extends EventEmitter {
   resourceLimits: Record<string, number> = {};
   #child: ChildProcess | null = null;
   #tempFile: string | null = null;
+  // The file the worker shares its event loop's times through, until it has opened it,
+  // and the number they are read by.
+  #loopFile: string | null = null;
+  #loop = 0;
+  #online = false;
+  performance: {
+    eventLoopUtilization(util1?: EventLoopUtilization, util2?: EventLoopUtilization): EventLoopUtilization;
+  };
   #exited = false;
   #exitCode: number | null = null;
   #exitResolvers: Array<(code: number) => void> = [];
@@ -192,6 +213,19 @@ export class Worker extends EventEmitter {
       childEnv.__VELA_WORKER_ENV_DATA = encode(entries);
     }
 
+    const loopFile = pathModule.join(tmpdir(), `vela-worker-loop-${process.pid}-${this.threadId}-${Date.now()}`);
+    this.#loop = watchLoop(loopFile);
+    if (this.#loop !== 0) {
+      this.#loopFile = loopFile;
+      childEnv.__VELA_WORKER_LOOP = loopFile;
+    }
+    this.performance = {
+      eventLoopUtilization: (util1, util2) => {
+        const { 0: elapsed, 1: idle } = this.#online ? watchedLoop(this.#loop) : [-1, 0];
+        return internalEventLoopUtilization(elapsed, idle, util1, util2);
+      },
+    };
+
     const args: string[] = [...childExecArgv(opts.execArgv), targetPath];
     if (Array.isArray(opts.argv)) {
       for (let i = 0; i < opts.argv.length; i++) {
@@ -226,6 +260,8 @@ export class Worker extends EventEmitter {
         return;
       }
       if (body === 'N') {
+        this.#online = true;
+        this.#removeLoopFile();
         this.emit('online');
       } else if (body === 'C') {
         // The worker waits in a read of its end: closing ours is what lets it exit.
@@ -253,6 +289,9 @@ export class Worker extends EventEmitter {
     // Not 'exit': the worker's last output and messages may still be in the pipe.
     child.on('close', (code: number | null) => {
       this.#exited = true;
+      this.#online = false;
+      this.#removeLoopFile();
+      unwatchLoop(this.#loop);
       const finalCode = code ?? 1;
       this.#exitCode = finalCode;
       if (this.#tempFile) {
@@ -274,6 +313,26 @@ export class Worker extends EventEmitter {
     child.on('error', (err: Error) => {
       this.emit('error', err);
     });
+  }
+
+  #removeLoopFile(): void {
+    if (this.#loopFile === null) return;
+    try { unlinkSync(this.#loopFile); } catch {}
+    this.#loopFile = null;
+  }
+
+  cpuUsage(prev?: { user: number; system: number }): Promise<{ user: number; system: number }> {
+    if (prev) {
+      validateObject(prev, 'prev');
+      validateNumber(prev.user, 'prev.user', 0, NumberMAX_SAFE_INTEGER);
+      validateNumber(prev.system, 'prev.system', 0, NumberMAX_SAFE_INTEGER);
+    }
+    // Vela: a worker is a process, so its thread's time is the process's.
+    const pid = this.#exited ? undefined : this.#child?.pid;
+    const current = pid === undefined ? undefined : processCpuUsage(pid);
+    if (current === undefined) return PromiseReject(new ERR_WORKER_NOT_RUNNING());
+    const { 0: user, 1: system } = current;
+    return PromiseResolve(prev ? { user: user - prev.user, system: system - prev.system } : { user, system });
   }
 
   postMessage(value: unknown): void {

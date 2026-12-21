@@ -5,7 +5,8 @@ import {
   EventTarget,
 } from 'node:internal/event_target';
 import { told } from 'node:internal/channel';
-import { loopMetrics, uptime } from 'vela:node/process';
+import { internalEventLoopUtilization, type EventLoopUtilization } from 'node:internal/perf/event_loop_utilization';
+import { loopMetrics, loopTimes, uptime } from 'vela:node/process';
 import { hrtimeBigInt } from 'node:internal/process/per_thread';
 import {
   validateArray,
@@ -246,14 +247,19 @@ ObjectDefineProperty(PerformanceResourceTiming.prototype, SymbolToStringTag, {
   value: 'PerformanceResourceTiming',
 });
 
+// A time the host counts from this process's start, as `now` counts; -1 is "not yet".
+function milestone(time: number): number {
+  return time < 0 ? -1 : ownOrigin - timeOrigin + time;
+}
+
 class PerformanceNodeTiming extends PerformanceEntry {
   readonly nodeStart = 0;
   readonly v8Start = 0;
   readonly bootstrapComplete = 0;
   readonly environment = 0;
-  readonly loopStart = 0;
-  readonly loopExit = -1;
-  readonly idleTime = 0;
+  declare readonly loopStart: number;
+  declare readonly loopExit: number;
+  declare readonly idleTime: number;
 
   get uvMetricsInfo(): { loopCount: number; events: number; eventsWaiting: number } {
     const { 0: loopCount, 1: events, 2: eventsWaiting } = loopMetrics();
@@ -267,6 +273,24 @@ class PerformanceNodeTiming extends PerformanceEntry {
 
   constructor() {
     super('node', 'node', 0, 0);
+    ObjectDefineProperty(this, 'loopStart', {
+      __proto__: null,
+      enumerable: true,
+      configurable: true,
+      get: () => milestone(loopTimes()[0]),
+    });
+    ObjectDefineProperty(this, 'loopExit', {
+      __proto__: null,
+      enumerable: true,
+      configurable: true,
+      get: () => milestone(loopTimes()[1]),
+    });
+    ObjectDefineProperty(this, 'idleTime', {
+      __proto__: null,
+      enumerable: true,
+      configurable: true,
+      get: () => loopTimes()[2],
+    });
   }
 
   get duration(): number {
@@ -667,31 +691,14 @@ function monitorEventLoopDelay(options?: { resolution?: number }): IntervalHisto
 // eventLoopUtilization & timerify
 // ---------------------------------------------------------------------------
 
-export interface EventLoopUtilization {
-  idle: number;
-  active: number;
-  utilization: number;
-}
+export type { EventLoopUtilization };
 
 function eventLoopUtilization(
   util1?: EventLoopUtilization,
   util2?: EventLoopUtilization,
 ): EventLoopUtilization {
-  const active = now();
-  const idle = 0;
-  if (util1 && util2) {
-    const dIdle = util1.idle - util2.idle;
-    const dActive = util1.active - util2.active;
-    const total = dIdle + dActive;
-    return { idle: dIdle, active: dActive, utilization: total > 0 ? dActive / total : 0 };
-  }
-  if (util1) {
-    const dIdle = idle - util1.idle;
-    const dActive = active - util1.active;
-    const total = dIdle + dActive;
-    return { idle: dIdle, active: dActive, utilization: total > 0 ? dActive / total : 0 };
-  }
-  return { idle, active, utilization: active > 0 ? 1 : 0 };
+  const { 0: start, 2: loopIdleTime } = loopTimes();
+  return internalEventLoopUtilization(start < 0 ? -1 : now() - milestone(start), loopIdleTime, util1, util2);
 }
 
 export interface TimerifyOptions {

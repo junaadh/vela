@@ -24,6 +24,7 @@ export const {
   getuid,
   hrtime,
   kill,
+  memoryUsage,
   nextTick,
   pid,
   platform,

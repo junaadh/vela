@@ -31,6 +31,30 @@ declare module 'vela:node/process' {
   export function requestGC(): void;
   /** What the event loop did: iterations, events, and events that waited for it. */
   export function loopMetrics(): [number, number, number];
+  /**
+   * Milliseconds from the process's start to the event loop's first iteration and to its
+   * end (-1: not yet), and how long it slept.
+   */
+  export function loopTimes(): [number, number, number];
+  /** `uv_getrusage`, in the order of `process.resourceUsage()`. */
+  export function resourceUsage(): number[];
+  /** The heap's bytes: total, used, external, `ArrayBuffer`s, ever allocated, limit. */
+  export function heapStatistics(): [number, number, number, number, number, number];
+  /** `uv_resident_set_memory`, in bytes. */
+  export function residentMemory(): number;
+  /** `uv_get_available_memory`, in bytes. */
+  export function availableMemory(): number;
+  /** User and system CPU time of process `pid` in microseconds; undefined once it is gone. */
+  export function processCpuUsage(pid: number): [number, number] | undefined;
+  /** In a worker: shares its event loop's times through the file its parent made. */
+  export function shareLoop(path: string): void;
+  /** Makes the file a worker shares them through: a number to read them by, or 0. */
+  export function watchLoop(path: string): number;
+  /** Milliseconds since the worker's loop started (-1: not yet), and those it slept. */
+  export function watchedLoop(id: number): [number, number];
+  export function unwatchLoop(id: number): void;
+  /** `uv_getrusage_thread`: user and system CPU time in microseconds. */
+  export function threadCpuUsage(): [number, number];
   /** The source `-e` or `-p` gave. */
   export function evalSource(): string | undefined;
   export function execPath(): string;
@@ -131,6 +155,14 @@ interface ErrorConstructor {
 interface VelaInternalBindings {
   types: import('./internalBinding/types').TypesBinding;
   util: import('./internalBinding/util').UtilBinding;
+  timers: {
+    /** Node's `internalBinding('timers').getLibuvNow`: the loop clock in milliseconds. */
+    getLibuvNow(): number;
+  };
+  contextify: {
+    startSigintWatchdog(): boolean;
+    stopSigintWatchdog(): boolean;
+  };
   buffer: {
     /**
      * Node's `internalBinding('buffer').compare`: the bytes two views cover, as `memcmp`
@@ -142,6 +174,8 @@ interface VelaInternalBindings {
   errors: {
     /** V8's SetPrepareStackTraceCallback. The trace is the frames' text for now. */
     setPrepareStackTraceCallback(callback: (global: object, error: Error, trace: string[]) => unknown): void;
+    /** Bootstrap installs how `triggerUncaughtException` reports. True when a listener handled it. */
+    setTriggerUncaughtException(report: (error: unknown, fromPromise: boolean) => boolean): void;
     /**
      * Node's: reports `error` as an exception nothing caught, as if thrown from the top of
      * the stack (`fromPromise`: it comes from a rejected promise). Process's
@@ -162,14 +196,38 @@ interface VelaInternalBindings {
      * How a rejection nothing handled is reported: true when a listener took it, else
      * it ends the program as an uncaught exception (Node's `--unhandled-rejections=throw`).
      */
-    setRejectionHook(emit: (reason: unknown, promise: unknown) => boolean): void;
+    setRejectionHook(emit: (reason: unknown, promise: unknown) => boolean, handled?: () => void): void;
+    /** Whether a reaction or `markPromiseAsHandled` has taken `promise`. */
+    promiseHandled(promise: unknown): boolean;
     /** How a timer reports a delay outside 1 to 2^31 - 1 (Node's Timeout*Warning). */
     setTimerWarning(emit: (message: string, type: string) => void): void;
     /** Optional async_hooks context capture/restore for timers and immediates. */
     setAsyncContextHooks(
       capture: (() => unknown) | undefined,
+      run: ((ctx: unknown, asyncId: number, triggerAsyncId: number, fn: () => void) => void) | undefined,
+    ): void;
+    /** Restore the `vm` context a timer or immediate was scheduled in. */
+    setVmContextHooks(
+      capture: (() => unknown) | undefined,
       run: ((ctx: unknown, fn: () => void) => void) | undefined,
     ): void;
+    /** Promise init/resolve/before/after for `async_hooks`. */
+    setPromiseHooks(
+      init: ((promise: object, parent?: object) => void) | undefined,
+      resolve: ((promise: object) => void) | undefined,
+      before: ((promise: object) => void) | undefined,
+      after: ((promise: object) => void) | undefined,
+    ): void;
+    /** How many timeouts and immediates keep the loop running. */
+    activeTimers(): [number, number];
+    runMicrotasks(): void;
+    /** How many async functions are running, and ends the hooks of those past `depth`. */
+    asyncDepth(): number;
+    leaveAsync(depth: number): void;
+    /** Timeout/Immediate init for `async_hooks`. Returns the async id. */
+    setResourceInitHook(init: ((resource: object, type: string) => number) | undefined): void;
+    /** `TickObject` destroy after `process.nextTick`, for `async_hooks`. */
+    setResourceDestroyHook(destroy: ((asyncId: number) => void) | undefined): void;
   };
 }
 declare function internalBinding<T extends keyof VelaInternalBindings>(binding: T): VelaInternalBindings[T];
@@ -177,6 +235,8 @@ declare function internalBinding(binding: string): object;
 // Node's `global`: the global object, as bootstrap/node.js sets it.
 declare const __vela_node_version: number;
 declare const evalIntrinsic: { value: unknown };
+declare const __velaWasmCodeGenAllowed: (() => boolean) | undefined;
+declare const __velaCheckStringsCodeGen: (() => void) | undefined;
 declare var global: typeof globalThis;
 
 // Globals installed by internal/bootstrap/node. Use the port's own types
@@ -314,6 +374,7 @@ interface VelaHrtime {
 /** Node's `process`: the prelude makes the object, Node's bootstrap fills it in. */
 interface VelaProcess extends VelaEmitter {
   send?: (message: unknown) => boolean;
+  disconnect?: () => void;
   readonly platform: string;
   readonly arch: string;
   env: Record<string, string | undefined>;
@@ -342,6 +403,10 @@ interface VelaProcess extends VelaEmitter {
   emitWarning(warning: string | Error, type?: string | { type?: string; code?: string; detail?: string; ctor?: Function }, code?: string | Function, ctor?: Function): void;
   hrtime: VelaHrtime;
   uptime(): number;
+  memoryUsage: {
+    (): { rss: number; heapTotal: number; heapUsed: number; external: number; arrayBuffers: number };
+    rss(): number;
+  };
   noDeprecation?: boolean;
   throwDeprecation?: boolean;
   traceDeprecation?: boolean;
@@ -364,6 +429,8 @@ interface VelaProcess extends VelaEmitter {
   readonly title: string;
   readonly features: Record<string, boolean>;
   readonly config: object;
+  domain?: { listenerCount(event: string): number; emit(event: string, error: unknown): boolean } | null;
+  addUncaughtExceptionCaptureCallback(fn: (err: unknown) => boolean | void): void;
 }
 
 declare const process: VelaProcess;
@@ -662,7 +729,11 @@ declare module 'vela:node/net' {
   export function writeSocketSync(id: number, data: Uint8Array): number;
   export function shutdownSocket(id: number): Promise<number>;
   export function closeSocket(id: number): void;
+  /** Wake a blocked read so destroy can deliver bytes already received. */
+  export function cancelSocketRead(id: number): void;
   export function setNoDelay(id: number, enable: boolean): number;
+  /** Whether the OS receive buffer already holds unread bytes. */
+  export function hasPendingRead(id: number): boolean;
 }
 
 declare module 'vela:node/tls' {
@@ -801,9 +872,10 @@ declare module 'vela:node/wasm' {
 
 declare module 'vela:node/http2' {
   export function http2Open(server: boolean): number;
-  export function http2Preface(id: number): Uint8Array;
+  export function http2Preface(id: number, settings: Uint8Array): Uint8Array;
   export function http2Feed(id: number, data: Uint8Array): string;
   export function http2Request(id: number, names: string[], values: string[], end: boolean): string;
+  export function http2Push(id: number, parent: number, names: string[], values: string[]): string;
   export function http2Respond(
     id: number,
     stream: number,
@@ -815,6 +887,7 @@ declare module 'vela:node/http2' {
   export function http2Ping(id: number, payload: Uint8Array): string;
   export function http2Goaway(id: number): string;
   export function http2Rst(id: number, stream: number, code: number): string;
+  export function http2Pending(id: number, stream: number): boolean;
   export function http2Close(id: number): void;
 }
 
@@ -881,6 +954,14 @@ declare module 'vela:node/crypto' {
   export function keyParsePublic(data: Uint8Array): [boolean, string, Uint8Array, string];
   export function keyParsePrivate(data: Uint8Array): [boolean, string, Uint8Array, Uint8Array, string];
   export function keyExportPem(der: Uint8Array, label: string): string;
+  export function generateRsaKey(bits: number, exponent: number): Uint8Array | undefined;
+  export function rsaDetails(spki: Uint8Array): [boolean, number, string];
+  export function rsaEncode(der: Uint8Array, publicKey: boolean, pkcs1: boolean): [boolean, Uint8Array];
+  export function rsaSign(hash: string, key: Uint8Array, data: Uint8Array, saltLen: number): Uint8Array;
+  export function rsaVerify(hash: string, key: Uint8Array, data: Uint8Array, signature: Uint8Array, saltLen: number): boolean;
+  export function rsaCrypt(key: Uint8Array, data: Uint8Array, publicKey: boolean, oaep: boolean, hash: string): [boolean, Uint8Array];
+  export function ecCurve(spki: Uint8Array): string;
+  export function ecSec1(pkcs8: Uint8Array): [boolean, Uint8Array];
 }
 
 declare module 'node:internal/process/task_queues' {
@@ -892,6 +973,19 @@ declare module 'vela:eval' {
   export function resolveImport(specifier: string, filename: string): string;
   export function resolveRequire(specifier: string, parentDir: string): string;
   export function evalCode(code: string, filename?: string): unknown;
+  /** A classic script: `var` and `function` become global properties, and `let` stays lexical. */
+  /**
+   * It is stopped after `timeout` ms, or by SIGINT if `breakOnSigint`: an error whose
+   * `code` says which. With `runMicrotasks` it has a microtask queue of its own, which
+   * that function runs before it returns.
+   */
+  export function evalScript(
+    code: string,
+    filename?: string,
+    timeout?: number,
+    breakOnSigint?: boolean,
+    runMicrotasks?: () => void,
+  ): unknown;
   /** The function Node runs a CommonJS module in, or undefined when `code` is an ES module. */
   export function compileWrapper(code: string, filename: string): import('node:internal/modules/cjs/loader').Wrapper | undefined;
 }

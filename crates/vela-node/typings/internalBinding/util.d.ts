@@ -66,6 +66,8 @@ export interface UtilBinding {
   getConstructorName(object: object): string;
   /** Node's `internalBinding('util').getExternalValue`: the address a V8 External holds. */
   getExternalValue(external: object): bigint;
+  /** A V8 External stand-in: `types.isExternal` is true for it. */
+  createExternal(): object;
   /**
    * Node's `internalBinding('util').getCallSites`: the `frameCount` (1 to 200) innermost
    * frames of the stack of the caller of `util.getCallSites` (that call's own frame left
@@ -88,4 +90,17 @@ export interface UtilBinding {
   /** Node's `internalBinding('util').markPromiseAsHandled`: marks the promise as having a
    * rejection handler, so its rejection is not reported as unhandled. */
   markPromiseAsHandled(promise: Promise<unknown>): void;
+  /**
+   * Node's `internalBinding('util').arrayBufferViewHasBuffer` (V8's
+   * `ArrayBufferView::HasBuffer`): false for a view of at most 64 bytes that
+   * allocated its own storage and whose `.buffer` has not been read.
+   */
+  arrayBufferViewHasBuffer(view: ArrayBufferView): boolean;
+  /** Node's private symbols the library stores on objects without listing them. */
+  readonly privateSymbols: {
+    readonly arrow_message_private_symbol: symbol;
+    readonly decorated_private_symbol: symbol;
+  };
+  /** Node's `uv_sleep`: blocks for `msec` milliseconds. */
+  sleep(msec: number): void;
 }

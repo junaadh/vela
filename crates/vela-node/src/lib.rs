@@ -22,6 +22,7 @@ mod http2;
 mod net;
 mod pkcs12;
 mod signal;
+mod worker;
 mod tls;
 mod url;
 mod wasm;
@@ -432,6 +433,57 @@ pub fn install(registry: &mut Registry) {
                 Ok(cx.array_of(&counts)?.value())
             })
         })
+        .and_then(|module| {
+            module.function("loopTimes", |cx: &mut Cx| -> Result<JsValue, Throw> {
+                let metrics = vela_host::loop_metrics();
+                let origin = *ORIGIN.get_or_init(Instant::now);
+                let since = |at: Option<Instant>| at.map_or(-1.0, |at| at.saturating_duration_since(origin).as_secs_f64() * 1e3);
+                let times = [since(metrics.started), since(metrics.ended), metrics.idle.as_secs_f64() * 1e3].map(|time| cx.number(time));
+                Ok(cx.array_of(&times)?.value())
+            })
+        })
+        .and_then(|module| {
+            module.function("resourceUsage", |cx: &mut Cx| -> Result<JsValue, Throw> {
+                let values = vela_sys::resource_usage().map(|value| cx.number(value));
+                Ok(cx.array_of(&values)?.value())
+            })
+        })
+        .and_then(|module| {
+            module.function("threadCpuUsage", |cx: &mut Cx| -> Result<JsValue, Throw> {
+                let values = vela_sys::thread_cpu_time().map(|value| cx.number(value));
+                Ok(cx.array_of(&values)?.value())
+            })
+        })
+        .and_then(|module| {
+            module.function("heapStatistics", |cx: &mut Cx| -> Result<JsValue, Throw> {
+                let (heap, limit) = cx.heap_statistics();
+                let values = [heap.total, heap.used, heap.external, heap.buffers, heap.allocated, limit];
+                let values = values.map(|value| cx.number(value as f64));
+                Ok(cx.array_of(&values)?.value())
+            })
+        })
+        .and_then(|module| {
+            module.function("residentMemory", |_: &mut Cx| -> f64 {
+                vela_sys::process::usage(std::process::id() as i32).map_or(0.0, |usage| usage.resident as f64)
+            })
+        })
+        .and_then(|module| module.function("availableMemory", |_: &mut Cx| -> f64 { vela_sys::free_memory() as f64 }))
+        .and_then(|module| {
+            module.function("processCpuUsage", |cx: &mut Cx, pid: i32| -> Result<JsValue, Throw> {
+                let Ok(usage) = vela_sys::process::usage(pid) else { return Ok(cx.undefined()) };
+                let values = [cx.number(usage.user), cx.number(usage.system)];
+                Ok(cx.array_of(&values)?.value())
+            })
+        })
+        .and_then(|module| module.function("shareLoop", |_: &mut Cx, path: String| worker::share_loop(&path)))
+        .and_then(|module| module.function("watchLoop", |_: &mut Cx, path: String| -> u32 { worker::watch_loop(&path) }))
+        .and_then(|module| {
+            module.function("watchedLoop", |cx: &mut Cx, id: u32| -> Result<JsValue, Throw> {
+                let values = worker::watched_loop(id).map(|value| cx.number(value));
+                Ok(cx.array_of(&values)?.value())
+            })
+        })
+        .and_then(|module| module.function("unwatchLoop", |_: &mut Cx, id: u32| worker::unwatch_loop(id)))
         .and_then(|module| module.function("execPath", |_: &mut Cx| -> String { exec_path() }))
         .and_then(|module| module.function("velaVersion", |_: &mut Cx| -> String { env!("CARGO_PKG_VERSION").to_string() }))
         .and_then(|module| module.function("pid", |_: &mut Cx| -> f64 { f64::from(std::process::id()) }))

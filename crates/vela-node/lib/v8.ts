@@ -1,9 +1,10 @@
 // Ported from Node.js v26.12.1, lib/v8.js (MIT: see crates/vela-node/LICENSE).
 
 import { Buffer } from 'node:buffer';
-import { structuredClone } from 'node:internal/structured_clone';
 import { codes } from 'node:internal/errors';
 import { validateString } from 'node:internal/validators';
+import { heapStatistics } from 'vela:node/process';
+import promiseHooks from 'node:internal/promise_hooks';
 
 const {
   ArrayBufferIsView,
@@ -57,7 +58,13 @@ function bytesOf(val: ArrayBufferView): string {
   return Buffer.from(val.buffer, val.byteOffset, val.byteLength).toString('base64');
 }
 
-function encodeValue(val: unknown, seen: Map<object, number>): unknown {
+/** Makes the error for a value that cannot be cloned: `Serializer.prototype._getDataCloneError`. */
+type CloneError = (message: string) => Error;
+
+function encodeValue(val: unknown, seen: Map<object, number>, refuse: CloneError): unknown {
+  if (typeof val === 'function' || typeof val === 'symbol') {
+    throw refuse(`${String(val)} could not be cloned.`);
+  }
   if (val === undefined) return { $t: 'undef' };
   if (typeof val === 'number') {
     return NumberIsFinite(val) && !ObjectIs(val, -0) ? val : { $t: 'num', v: ObjectIs(val, -0) ? '-0' : String(val) };
@@ -70,25 +77,25 @@ function encodeValue(val: unknown, seen: Map<object, number>): unknown {
   if (ArrayIsArray(val)) {
     const items: unknown[] = [];
     // By index: `map` would leave a hole, which JSON makes null.
-    for (let i = 0; i < val.length; i++) ArrayPrototypePush(items, i in val ? encodeValue(val[i], seen) : { $t: 'hole' });
+    for (let i = 0; i < val.length; i++) ArrayPrototypePush(items, i in val ? encodeValue(val[i], seen, refuse) : { $t: 'hole' });
     return items;
   }
   if (val instanceof Date) return { $t: 'date', v: val.getTime() };
   if (val instanceof RegExp) return { $t: 'regexp', s: val.source, f: val.flags };
   if (val instanceof Boolean || val instanceof Number || val instanceof String) {
-    return { $t: 'box', v: encodeValue(val.valueOf(), seen) };
+    return { $t: 'box', v: encodeValue(val.valueOf(), seen, refuse) };
   }
   if (Buffer.isBuffer(val)) return { $t: 'buf', v: val.toString('base64') };
   if (ArrayBufferIsView(val)) return { $t: 'ta', c: val.constructor.name, v: bytesOf(val) };
   if (val instanceof ArrayBuffer) return { $t: 'ab', v: Buffer.from(val).toString('base64') };
   if (val instanceof Map) {
     const entries: unknown[] = [];
-    val.forEach((v, k) => ArrayPrototypePush(entries, [encodeValue(k, seen), encodeValue(v, seen)]));
+    val.forEach((v, k) => ArrayPrototypePush(entries, [encodeValue(k, seen, refuse), encodeValue(v, seen, refuse)]));
     return { $t: 'map', v: entries };
   }
   if (val instanceof Set) {
     const items: unknown[] = [];
-    val.forEach((v) => ArrayPrototypePush(items, encodeValue(v, seen)));
+    val.forEach((v) => ArrayPrototypePush(items, encodeValue(v, seen, refuse)));
     return { $t: 'set', v: items };
   }
   if (val instanceof Error) {
@@ -98,13 +105,13 @@ function encodeValue(val: unknown, seen: Map<object, number>): unknown {
       name: val.name,
       message: val.message,
       stack: val.stack,
-      cause: cause === undefined ? undefined : [encodeValue(cause.value, seen)],
+      cause: cause === undefined ? undefined : [encodeValue(cause.value, seen, refuse)],
     };
   }
   const obj: Record<string, unknown> = { __proto__: null };
   const keys = ObjectKeys(val);
   for (let i = 0; i < keys.length; i++) {
-    obj[keys[i]] = encodeValue(ReflectGet(val, keys[i]), seen);
+    obj[keys[i]] = encodeValue(ReflectGet(val, keys[i]), seen, refuse);
   }
   return { $t: 'obj', v: obj };
 }
@@ -190,6 +197,7 @@ function decodeValue(node: unknown, seen: object[]): unknown {
 }
 
 export class Serializer {
+  declare _getDataCloneError: CloneError;
   #chunks: Buffer[] = [];
 
   writeHeader(): void {
@@ -197,7 +205,9 @@ export class Serializer {
   }
 
   writeValue(value: unknown): boolean {
-    const json = JSONStringify(encodeValue(structuredClone(value), new SafeMap()));
+    // Encode the live value. `structuredClone` turns a Buffer into a Uint8Array,
+    // and Node's serializer keeps a Buffer a Buffer.
+    const json = JSONStringify(encodeValue(value, new SafeMap(), this._getDataCloneError));
     const buf = Buffer.from(json, 'utf8');
     const len = Buffer.alloc(4);
     len.writeUInt32BE(buf.length, 0);
@@ -234,6 +244,8 @@ export class Serializer {
     return out;
   }
 }
+
+Serializer.prototype._getDataCloneError = Error;
 
 export class DefaultSerializer extends Serializer {}
 
@@ -316,13 +328,14 @@ export function cachedDataVersionTag(): number {
 }
 
 export function getHeapStatistics(): Record<string, number> {
+  const { 0: total, 1: used, 2: external, 4: allocated, 5: limit } = heapStatistics();
   return {
-    total_heap_size: 16 * 1024 * 1024,
+    total_heap_size: total,
     total_heap_size_executable: 0,
-    total_physical_size: 16 * 1024 * 1024,
-    total_available_size: 128 * 1024 * 1024,
-    used_heap_size: 4 * 1024 * 1024,
-    heap_size_limit: 512 * 1024 * 1024,
+    total_physical_size: total,
+    total_available_size: limit - used,
+    used_heap_size: used,
+    heap_size_limit: limit,
     malloced_memory: 0,
     peak_malloced_memory: 0,
     does_zap_garbage: 0,
@@ -330,27 +343,32 @@ export function getHeapStatistics(): Record<string, number> {
     number_of_detached_contexts: 0,
     total_global_handles_size: 0,
     used_global_handles_size: 0,
-    external_memory: 0,
+    external_memory: external,
+    total_allocated_bytes: allocated,
   };
 }
 
+// V8's spaces. Vela's heap is one: all of it is in `old_space`.
+const HEAP_SPACES = [
+  'read_only_space', 'new_space', 'old_space', 'code_space', 'shared_space', 'trusted_space',
+  'shared_trusted_space', 'new_large_object_space', 'large_object_space', 'code_large_object_space',
+  'shared_large_object_space', 'shared_trusted_large_object_space', 'trusted_large_object_space',
+];
+
 export function getHeapSpaceStatistics(): Array<Record<string, unknown>> {
-  return [
-    {
-      space_name: 'new_space',
-      space_size: 4 * 1024 * 1024,
-      space_used_size: 1 * 1024 * 1024,
-      space_available_size: 3 * 1024 * 1024,
-      physical_space_size: 4 * 1024 * 1024,
-    },
-    {
-      space_name: 'old_space',
-      space_size: 12 * 1024 * 1024,
-      space_used_size: 3 * 1024 * 1024,
-      space_available_size: 9 * 1024 * 1024,
-      physical_space_size: 12 * 1024 * 1024,
-    },
-  ];
+  const { 0: total, 1: used } = heapStatistics();
+  const spaces: Array<Record<string, unknown>> = [];
+  for (let i = 0; i < HEAP_SPACES.length; i++) {
+    const whole = HEAP_SPACES[i] === 'old_space';
+    spaces.push({
+      space_name: HEAP_SPACES[i],
+      space_size: whole ? total : 0,
+      space_used_size: whole ? used : 0,
+      space_available_size: whole ? total - used : 0,
+      physical_space_size: whole ? total : 0,
+    });
+  }
+  return spaces;
 }
 
 export function getHeapCodeStatistics(): Record<string, number> {
@@ -387,6 +405,7 @@ const v8Exports = {
   DefaultDeserializer,
   serialize,
   deserialize,
+  promiseHooks,
   startupSnapshot,
 };
 

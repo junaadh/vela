@@ -97,14 +97,25 @@ export class FrameSplitter {
 type Read = (fd: number, buf: Buffer, off: number, len: number, pos: null, done: (err: Error | null, n: number) => void) => void;
 
 /** Reads the parent's frames while `open`. `onEnd` hears that the parent closed
- * its end. */
-export function readFrames(prefix: string, open: () => boolean, onFrame: (body: string) => void, onEnd: () => void): void {
+ * its end. `onPending` is true while a read is waiting, so the caller can unref it. */
+export function readFrames(
+  prefix: string,
+  open: () => boolean,
+  onFrame: (body: string) => void,
+  onEnd: () => void,
+  onPending?: (pending: boolean) => void,
+): void {
   const { read } = require('node:fs') as { read: Read };
   const buf = Buffer.allocUnsafe(65536);
   const frames = new FrameSplitter(prefix, onFrame, () => {});
   const pump = (): void => {
-    if (!open()) return;
+    if (!open()) {
+      onPending?.(false);
+      return;
+    }
+    onPending?.(true);
     read(Number(told.__VELA_CHANNEL_FD), buf, 0, buf.length, null, (err, count) => {
+      onPending?.(false);
       if (err || !count) {
         onEnd();
         return;

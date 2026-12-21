@@ -22,6 +22,20 @@ const {
   ERR_MISSING_ARGS,
 } = codes;
 
+function transferTypeError(message: string): TypeError {
+  const error = new TypeError(message) as TypeError & { code: string };
+  error.code = 'ERR_INVALID_ARG_TYPE';
+  return error;
+}
+
+function iterableList(value: unknown, message: string): unknown[] {
+  try {
+    return Array.from(value as Iterable<unknown>);
+  } catch {
+    throw transferTypeError(message);
+  }
+}
+
 const untransferableObjects = new SafeWeakSet<object>();
 const uncloneableObjects = new SafeWeakSet<object>();
 
@@ -237,25 +251,26 @@ export class MessagePort extends EventTarget {
   postMessage(value: unknown, optionsOrTransferList?: Iterable<unknown> | { transfer?: Iterable<unknown> }): void {
     if (this._closed) return;
     let transferList: unknown[] | undefined;
-    if (optionsOrTransferList !== undefined) {
+    // Node ignores a null or undefined transfer list (`GetTransferList`).
+    if (optionsOrTransferList !== undefined && optionsOrTransferList !== null) {
       if (ArrayIsArray(optionsOrTransferList)) {
         transferList = optionsOrTransferList;
       } else if (typeof optionsOrTransferList === 'object' && optionsOrTransferList !== null) {
         const symIter = (optionsOrTransferList as Record<symbol, unknown>)[Symbol.iterator];
         if (typeof symIter === 'function') {
-          transferList = Array.from(optionsOrTransferList as Iterable<unknown>);
+          transferList = iterableList(optionsOrTransferList, 'Optional transferList argument must be an iterable');
         } else if ('transfer' in optionsOrTransferList && optionsOrTransferList.transfer !== undefined) {
           const t = optionsOrTransferList.transfer;
           if (ArrayIsArray(t)) {
             transferList = t;
           } else if (t !== null && typeof t === 'object' && typeof t[Symbol.iterator] === 'function') {
-            transferList = Array.from(t as Iterable<unknown>);
+            transferList = iterableList(t, 'Optional options.transfer argument must be an iterable');
           } else {
-            throw new ERR_INVALID_ARG_TYPE('options.transfer', 'Array', t);
+            throw transferTypeError('Optional options.transfer argument must be an iterable');
           }
         }
       } else {
-        throw new ERR_INVALID_ARG_TYPE('transferList', 'Array', optionsOrTransferList);
+        throw transferTypeError('Optional transferList argument must be an iterable');
       }
     }
     if (transferList) {
@@ -270,7 +285,9 @@ export class MessagePort extends EventTarget {
     if (typeof value === 'object' && value !== null && uncloneableObjects.has(value)) {
       throw new DOMException('Object could not be cloned.', 'DataCloneError');
     }
-    const cloned = structuredClone(value);
+    const cloned = transferList === undefined
+      ? structuredClone(value)
+      : structuredClone(value, { transfer: transferList as Iterable<ArrayBuffer> });
     if (this._customSend) {
       this._customSend(cloned);
       return;
