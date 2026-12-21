@@ -7,7 +7,7 @@ use crate::{EINVAL, uv_error};
 use std::cell::RefCell;
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
-use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use vela_host::{DetachedResolver, Registry, Resolver, Typed};
 use vela_sys::reactor::{self, Interest};
@@ -76,6 +76,8 @@ impl Drop for WriteWait {
 struct StreamEntry {
     kind: StreamKind,
     write_wait: WriteWait,
+    /// Set when destroy wants the in-flight read to finish before the handle closes.
+    closing: bool,
 }
 
 enum ListenerKind {
@@ -103,6 +105,71 @@ fn is_listener_open(id: u32) -> bool {
 
 pub(crate) fn uv_errno(err: &io::Error) -> f64 {
     f64::from(uv_error(err.raw_os_error().unwrap_or(EINVAL)).0)
+}
+
+/// A Darwin `sockaddr_un` sized to `path`. `std` refuses a path of 104 bytes or more,
+/// and this macOS accepts one up to what fits in `sun_len`.
+#[cfg(target_os = "macos")]
+fn unix_sockaddr(path: &str) -> io::Result<Vec<u8>> {
+    let bytes = path.as_bytes();
+    if bytes.is_empty() || bytes.contains(&0) {
+        return Err(io::Error::from_raw_os_error(libc::EINVAL));
+    }
+    // sun_len, sun_family, path, trailing NUL. sun_len is a u8.
+    let len = 2 + bytes.len() + 1;
+    if len > u8::MAX as usize {
+        return Err(io::Error::from_raw_os_error(libc::EINVAL));
+    }
+    let mut addr = vec![0u8; len];
+    addr[0] = len as u8;
+    addr[1] = libc::AF_UNIX as u8;
+    addr[2..2 + bytes.len()].copy_from_slice(bytes);
+    Ok(addr)
+}
+
+#[cfg(target_os = "macos")]
+fn unix_socket() -> io::Result<i32> {
+    let fd = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0) };
+    if fd < 0 { Err(io::Error::last_os_error()) } else { Ok(fd) }
+}
+
+/// Binds a Unix listener. Paths that fit `sockaddr_un` use `std`; longer ones bind
+/// through `libc`, which this kernel accepts.
+pub(crate) fn bind_unix(path: &str) -> io::Result<UnixListener> {
+    #[cfg(target_os = "macos")]
+    if path.len() >= 104 {
+        let addr = unix_sockaddr(path)?;
+        let fd = unix_socket()?;
+        let bound = unsafe {
+            libc::bind(fd, addr.as_ptr().cast(), addr.len() as libc::socklen_t)
+        };
+        if bound != 0 || unsafe { libc::listen(fd, 128) } != 0 {
+            let err = io::Error::last_os_error();
+            unsafe { libc::close(fd) };
+            return Err(err);
+        }
+        return Ok(unsafe { UnixListener::from_raw_fd(fd) });
+    }
+    UnixListener::bind(path)
+}
+
+/// Connects a Unix socket, including a path `std` rejects as too long.
+pub(crate) fn connect_unix(path: &str) -> io::Result<UnixStream> {
+    #[cfg(target_os = "macos")]
+    if path.len() >= 104 {
+        let addr = unix_sockaddr(path)?;
+        let fd = unix_socket()?;
+        let connected = unsafe {
+            libc::connect(fd, addr.as_ptr().cast(), addr.len() as libc::socklen_t)
+        };
+        if connected != 0 {
+            let err = io::Error::last_os_error();
+            unsafe { libc::close(fd) };
+            return Err(err);
+        }
+        return Ok(unsafe { UnixStream::from_raw_fd(fd) });
+    }
+    UnixStream::connect(path)
 }
 
 pub(crate) fn family_name(addr: &SocketAddr) -> String {
@@ -158,6 +225,7 @@ fn open_stream(result: io::Result<StreamKind>) -> SocketOpenResult {
         m.insert(StreamEntry {
             kind: stream,
             write_wait: WriteWait::default(),
+            closing: false,
         })
     });
     let (la, lf, lp) = match local {
@@ -227,11 +295,16 @@ fn drive_read(key: u32, resolver: DetachedResolver<(f64, Typed<u8>)>) {
                 Ok(n) => resolver.resolve((0.0, Typed(buf[..n].to_vec()))),
                 Err(err) if err.kind() == ErrorKind::Interrupted => continue,
                 Err(err) if err.kind() == ErrorKind::WouldBlock => {
-                    let _ = reactor::wait(
-                        entry.kind.as_fd().as_raw_fd(),
-                        Interest::Read,
-                        resolver.on_ready(move |resolver| drive_read(key, resolver)),
-                    );
+                    if entry.closing {
+                        // Destroy cancelled the wait. Nothing more is readable.
+                        resolver.resolve((0.0, Typed(Vec::new())));
+                    } else {
+                        let _ = reactor::wait(
+                            entry.kind.as_fd().as_raw_fd(),
+                            Interest::Read,
+                            resolver.on_ready(move |resolver| drive_read(key, resolver)),
+                        );
+                    }
                 }
                 Err(err) => resolver.resolve((uv_errno(&err), Typed(Vec::new()))),
             }
@@ -328,7 +401,7 @@ pub(crate) fn install(registry: &mut Registry) {
         .and_then(|module| {
             // Listen on Unix domain socket `path`. Returns `(errno, listenerId)`.
             module.function("listenUnix", |_: &mut Cx, path: String| -> (f64, f64) {
-                match UnixListener::bind(&path) {
+                match bind_unix(&path) {
                     Ok(listener) => {
                         let _ = listener.set_nonblocking(true);
                         let id = LISTENERS.with_borrow_mut(|m| m.insert(ListenerKind::Unix { listener, path }));
@@ -398,7 +471,7 @@ pub(crate) fn install(registry: &mut Registry) {
         })
         .and_then(|module| {
             module.async_function("connectUnix", |path: String, resolver: Resolver<SocketOpenResult>| {
-                resolver.spawn_blocking_map(move || UnixStream::connect(path).map(StreamKind::Unix), open_stream)
+                resolver.spawn_blocking_map(move || connect_unix(&path).map(StreamKind::Unix), open_stream)
             })
         })
         .and_then(|module| {
@@ -451,6 +524,16 @@ pub(crate) fn install(registry: &mut Registry) {
             })
         })
         .and_then(|module| {
+            module.function("cancelSocketRead", |_: &mut Cx, id: f64| {
+                SOCKETS.with_borrow_mut(|m| {
+                    if let Some(entry) = m.get(id as u32) {
+                        entry.closing = true;
+                        reactor::cancel(entry.kind.as_fd().as_raw_fd());
+                    }
+                });
+            })
+        })
+        .and_then(|module| {
             module.function("closeSocket", |_: &mut Cx, id: f64| {
                 let entry = SOCKETS.with_borrow_mut(|m| m.remove(id as u32));
                 if let Some(entry) = entry {
@@ -467,6 +550,21 @@ pub(crate) fn install(registry: &mut Registry) {
                         ..
                     }) => s.set_nodelay(enable).err().map_or(0.0, |err| uv_errno(&err)),
                     _ => 0.0,
+                })
+            })
+        })
+        .and_then(|module| {
+            // Bytes already in the OS receive buffer. The HTTP agent checks this
+            // before reusing a free socket, including while the loop is blocked.
+            module.function("hasPendingRead", |_: &mut Cx, id: f64| -> bool {
+                SOCKETS.with_borrow_mut(|m| {
+                    let Some(entry) = m.get(id as u32) else {
+                        return false;
+                    };
+                    let fd = entry.kind.as_fd().as_raw_fd();
+                    let mut pending: libc::c_int = 0;
+                    let rc = unsafe { libc::ioctl(fd, libc::FIONREAD, &mut pending) };
+                    rc == 0 && pending > 0
                 })
             })
         })

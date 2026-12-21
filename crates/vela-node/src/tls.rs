@@ -305,7 +305,9 @@ fn parse_key_pem(pem: &str) -> Result<PrivateKeyDer<'static>, String> {
 fn build_root_store(ca_pem: &str) -> Result<(RootCertStore, Vec<Vec<u8>>), String> {
     let mut roots = RootCertStore::empty();
     let mut raw_ders = Vec::new();
-    if ca_pem.is_empty() {
+    if ca_pem == "vela-empty-ca-store" {
+        // tls.setDefaultCACertificates([]) replaced the default roots.
+    } else if ca_pem.is_empty() {
         roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     } else {
         let certs = parse_certs_pem(ca_pem)?;
@@ -334,7 +336,7 @@ fn map_tls_error_code(err: &TlsError) -> &'static str {
                 "CERT_NOT_YET_VALID"
             } else if s.contains("NotValidForName") {
                 "ERR_TLS_CERT_ALTNAME_INVALID"
-            } else if s.contains("UnknownIssuer") {
+            } else if s.contains("UnknownIssuer") || s.contains("UnsupportedCertVersion") {
                 "UNABLE_TO_VERIFY_LEAF_SIGNATURE"
             } else if s.contains("SelfSigned") {
                 "DEPTH_ZERO_SELF_SIGNED_CERT"
@@ -1534,7 +1536,7 @@ pub(crate) fn install(registry: &mut Registry) {
                     move || {
                         let cfg = TlsCfg::from_vec(cfg_vec);
                         if !cfg.unix_path.is_empty() {
-                            match UnixStream::connect(&cfg.unix_path) {
+                            match crate::net::connect_unix(&cfg.unix_path) {
                                 Ok(s) => {
                                     return do_client_handshake(RawStream::Unix(s), "localhost", cfg);
                                 }

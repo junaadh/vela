@@ -118,12 +118,12 @@ impl Conn {
         }
     }
 
-    fn preface(&mut self) -> Vec<u8> {
+    fn preface(&mut self, settings: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
         if !self.server {
             out.extend_from_slice(PREFACE);
         }
-        out.extend_from_slice(&frame(SETTINGS, 0, 0, &[]));
+        out.extend_from_slice(&frame(SETTINGS, 0, 0, settings));
         out.extend_from_slice(&frame(WINDOW_UPDATE, 0, 0, &WINDOW_BUMP.to_be_bytes()));
         out
     }
@@ -172,7 +172,7 @@ impl Conn {
                 Ok(())
             }
             SETTINGS => self.on_settings(flags, payload, out),
-            PUSH_PROMISE => Ok(()),
+            PUSH_PROMISE => self.on_push(flags, id, payload, out),
             PING => self.on_ping(flags, payload, out),
             GOAWAY => {
                 if payload.len() < 8 {
@@ -305,7 +305,10 @@ impl Conn {
             i += 6;
         }
         out.write.extend(frame(SETTINGS, ACK, 0, &[]));
-        out.events.push("{\"t\":\"settings\"}".to_string());
+        let mut event = String::from("{\"t\":\"settings\",\"d\":\"");
+        event.push_str(&b64(payload));
+        event.push_str("\"}");
+        out.events.push(event);
         Ok(())
     }
 
@@ -346,6 +349,50 @@ impl Conn {
 
     fn fresh_stream(&self) -> StreamState {
         StreamState { send_window: self.peer_initial_window, recv_window: self.local_initial_window }
+    }
+
+    fn on_push(&mut self, flags: u8, id: u32, payload: &[u8], out: &mut Outcome) -> Result<(), String> {
+        let body = unpad(flags, payload)?;
+        if body.len() < 4 {
+            return Err("push_promise length".to_string());
+        }
+        let promised = u32::from_be_bytes([body[0], body[1], body[2], body[3]]) & 0x7fff_ffff;
+        let block = &body[4..];
+        let headers = self.decoder.decode(block).map_err(|err| format!("hpack: {err:?}"))?;
+        let fresh = self.fresh_stream();
+        self.streams.entry(promised).or_insert(fresh);
+        let mut event = format!("{{\"t\":\"push\",\"id\":{promised},\"parent\":{id},\"h\":[");
+        for (i, (name, value)) in headers.iter().enumerate() {
+            if i > 0 {
+                event.push(',');
+            }
+            event.push('[');
+            push_json_str(&mut event, &String::from_utf8_lossy(name));
+            event.push(',');
+            push_json_str(&mut event, &String::from_utf8_lossy(value));
+            event.push(']');
+        }
+        event.push_str("]}");
+        out.events.push(event);
+        Ok(())
+    }
+
+    fn push(&mut self, parent: u32, names: &[String], values: &[String]) -> Outcome {
+        let mut out = Outcome::new();
+        let id = self.next_stream;
+        self.next_stream = self.next_stream.saturating_add(2);
+        self.streams.insert(id, self.fresh_stream());
+        out.stream_id = Some(id);
+        match encode_block(&mut self.encoder, names, values) {
+            Ok(block) => {
+                let mut payload = Vec::with_capacity(4 + block.len());
+                payload.extend_from_slice(&id.to_be_bytes());
+                payload.extend_from_slice(&block);
+                out.write.extend(frame(PUSH_PROMISE, END_HEADERS, parent, &payload));
+            }
+            Err(err) => out.err = Some(err),
+        }
+        out
     }
 
     fn request(&mut self, names: &[String], values: &[String], end: bool) -> Outcome {
@@ -397,6 +444,10 @@ impl Conn {
         let mut out = Outcome::new();
         out.write.extend(frame(GOAWAY, 0, 0, &payload));
         out
+    }
+
+    fn stream_pending(&self, id: u32) -> bool {
+        self.pending.iter().any(|item| item.stream == id)
     }
 
     fn rst(&mut self, id: u32, code: u32) -> Outcome {
@@ -567,8 +618,11 @@ pub(crate) fn install(registry: &mut Registry) {
             f64::from(CONNS.with_borrow_mut(|conns| conns.insert(Conn::new(server))))
         })
         .and_then(|m| {
-            m.function("http2Preface", |_: &mut Cx, id: f64| -> Typed<u8> {
-                Typed(CONNS.with_borrow_mut(|conns| conns.get(id as u32).map(Conn::preface)).unwrap_or_default())
+            m.function("http2Preface", |cx: &mut Cx, id: f64, settings: TypedArray<u8>| -> Result<Typed<u8>, Throw> {
+                let bytes = cx.slice(settings)?;
+                Ok(Typed(
+                    CONNS.with_borrow_mut(|conns| conns.get(id as u32).map(|conn| conn.preface(bytes))).unwrap_or_default(),
+                ))
             })
         })
         .and_then(|m| {
@@ -580,6 +634,11 @@ pub(crate) fn install(registry: &mut Registry) {
         .and_then(|m| {
             m.function("http2Request", |_: &mut Cx, id: f64, names: Vec<String>, values: Vec<String>, end: bool| -> String {
                 with_conn(id, |conn| conn.request(&names, &values, end))
+            })
+        })
+        .and_then(|m| {
+            m.function("http2Push", |_: &mut Cx, id: f64, parent: f64, names: Vec<String>, values: Vec<String>| -> String {
+                with_conn(id, |conn| conn.push(parent as u32, &names, &values))
             })
         })
         .and_then(|m| {
@@ -610,6 +669,13 @@ pub(crate) fn install(registry: &mut Registry) {
             })
         })
         .and_then(|m| {
+            m.function("http2Pending", |_: &mut Cx, id: f64, stream: f64| -> bool {
+                CONNS.with_borrow_mut(|conns| {
+                    conns.get(id as u32).is_some_and(|conn| conn.stream_pending(stream as u32))
+                })
+            })
+        })
+        .and_then(|m| {
             m.function("http2Close", |_: &mut Cx, id: f64| {
                 CONNS.with_borrow_mut(|conns| conns.remove(id as u32));
             })
@@ -625,8 +691,8 @@ mod tests {
     fn client_and_server_exchange_a_request() {
         let mut client = Conn::new(false);
         let mut server = Conn::new(true);
-        let client_hello = client.preface();
-        let server_hello = server.preface();
+        let client_hello = client.preface(&[]);
+        let server_hello = server.preface(&[]);
         let to_client = server.feed(&client_hello);
         assert!(to_client.err.is_none(), "{:?}", to_client.err);
         assert!(to_client.events.iter().any(|e| e.contains("settings")));

@@ -13,9 +13,13 @@ export interface JSStreamReadTarget {
 }
 
 /** Node's `JSStream`: a stream handle whose read, write, and shutdown call back into JS. */
+const { createExternal } = internalBinding('util');
+
 class JSStream {
   reading = false;
   owner: JSStreamReadTarget | null = null;
+  /** Node's handle field: a V8 External the inspector test prints as `[External: …]`. */
+  _externalStream: object = createExternal();
   /** Replaced by the socket. Node's `handle.close`. */
   close: ((cb: () => void) => void) | undefined;
   onreadstart: (() => number) | undefined;

@@ -20,6 +20,8 @@ export {
   connect,
   convertALPNProtocols,
   getCiphers,
+  getCACertificates,
+  setDefaultCACertificates,
   checkServerIdentity,
   type SecureContextOptions,
   type TLSSocketOptions,

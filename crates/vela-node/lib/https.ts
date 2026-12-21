@@ -126,12 +126,16 @@ type RequestListener = (req: IncomingMessage, res: ServerResponse) => void;
 class Server extends TlsServerClass {
   timeout = 0;
   keepAliveTimeout = 5000;
+  keepAliveTimeoutBuffer = 1000;
   headersTimeout = 60000;
   requestTimeout = 300000;
   maxHeadersCount: number | null = null;
   maxRequestsPerSocket = 0;
+  IncomingMessage?: unknown;
+  ServerResponse?: unknown;
   #activeSockets: Set<TLSSocket> = new SafeSet();
   #idleSockets: Set<TLSSocket> = new SafeSet();
+  #closingHttp = false;
 
   constructor(
     opts?: TLSSocketOptions | RequestListener,
@@ -148,9 +152,19 @@ class Server extends TlsServerClass {
     super(options);
 
     const optRecord = options as Record<string, unknown>;
+    if (typeof optRecord.IncomingMessage === 'function') {
+      this.IncomingMessage = optRecord.IncomingMessage;
+    }
+    if (typeof optRecord.ServerResponse === 'function') {
+      this.ServerResponse = optRecord.ServerResponse;
+    }
     if (optRecord.keepAliveTimeout !== undefined) {
       validateNumber(optRecord.keepAliveTimeout, 'options.keepAliveTimeout');
       this.keepAliveTimeout = optRecord.keepAliveTimeout as number;
+    }
+    if (optRecord.keepAliveTimeoutBuffer !== undefined) {
+      validateNumber(optRecord.keepAliveTimeoutBuffer, 'options.keepAliveTimeoutBuffer');
+      this.keepAliveTimeoutBuffer = optRecord.keepAliveTimeoutBuffer as number;
     }
     if (optRecord.headersTimeout !== undefined) {
       validateNumber(optRecord.headersTimeout, 'options.headersTimeout');
@@ -199,9 +213,19 @@ class Server extends TlsServerClass {
   }
 
   close(cb?: (err?: Error) => void): this {
+    this.#closingHttp = true;
     super.close(cb);
     this.closeIdleConnections();
     return this;
+  }
+
+  _dropSocketIfClosing(socket: TLSSocket): void {
+    if (!this.#closingHttp || socket.destroyed) return;
+    if (typeof socket.destroySoon === 'function') {
+      socket.destroySoon();
+    } else {
+      socket.end();
+    }
   }
 }
 

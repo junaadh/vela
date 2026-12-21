@@ -1,6 +1,8 @@
 // Ported from Node.js v26.12.1, lib/net.js (MIT: see crates/vela-node/LICENSE).
 
 import { Buffer } from 'node:buffer';
+import { asyncIdSymbol, newAsyncId } from 'node:async_hooks';
+import { getAsyncContext, setAsyncContext } from 'vela:node/process';
 import EventEmitter from 'node:events';
 import { Duplex } from 'node:stream';
 import { clearTimeout, setTimeout } from 'node:timers';
@@ -41,14 +43,17 @@ import {
 import {
   accept as hostAccept,
   closeListener as hostCloseListener,
+  cancelSocketRead as hostCancelSocketRead,
   closeSocket as hostCloseSocket,
   connectTcp as hostConnectTcp,
   connectUnix as hostConnectUnix,
   listenTcp as hostListenTcp,
   listenUnix as hostListenUnix,
   readSocket as hostReadSocket,
+  hasPendingRead as hostHasPendingRead,
   shutdownSocket as hostShutdownSocket,
   writeSocket as hostWriteSocket,
+  writeSocketSync as hostWriteSocketSync,
 } from 'node:internal/net';
 
 const {
@@ -59,10 +64,30 @@ const {
   ReflectConstruct,
   Number,
   SafeSet,
+  SafeWeakMap,
   String,
   SymbolAsyncDispose,
   SymbolDispose,
 } = primordials;
+
+interface NetServerState {
+  listenerId: number;
+  address: AddressInfo | string | null;
+  connections: Set<Socket>;
+  closing: boolean;
+  abortListener: { [Symbol.dispose](): void } | undefined;
+  keep: KeepAlive;
+}
+
+const netServers = new SafeWeakMap<Server, NetServerState>();
+
+function netServerState(self: Server): NetServerState {
+  const state = netServers.get(self);
+  if (state === undefined) {
+    throw new TypeError('Cannot read private member from an object whose class did not declare it');
+  }
+  return state;
+}
 
 const {
   ERR_INVALID_ARG_TYPE,
@@ -142,6 +167,8 @@ export interface SocketOptions {
   writable?: boolean;
   signal?: AbortSignal;
   highWaterMark?: number;
+  readableHighWaterMark?: number;
+  writableHighWaterMark?: number;
   noDelay?: boolean;
   keepAlive?: boolean;
   keepAliveInitialDelay?: number;
@@ -215,18 +242,26 @@ class Socket extends Duplex {
   timeout: number | undefined = undefined;
   server: Server | null = null;
   _server: Server | null = null;
-  _handle: TCP | { reading?: boolean } | null = null;
+  _handle: TCP | { reading?: boolean; hasPendingRead?: () => boolean; owner?: object } | null = null;
+  // Set by the HTTP client while this socket carries a request.
+  _httpMessage: object | null = null;
   allowHalfOpen: boolean;
   [kSetNoDelay]?: boolean;
   [kSetKeepAlive]?: boolean;
   [kSetKeepAliveInitialDelay]?: number;
   [kSetKeepAliveInterval]?: number;
   [kSetKeepAliveCount]?: number;
+  [asyncIdSymbol]: number;
+  // Promise reactions restore the context from when the read started. A reused
+  // keep-alive socket must deliver later reads in the context of the new request.
+  #asyncContext: unknown = undefined;
 
   #handleId = 0;
   #reading = false;
   #eof = false;
   #closed = false;
+  #closing = false;
+  #destroyFinish: (() => void) | null = null;
   #hadError = false;
   #timeoutTimer: ReturnType<typeof setTimeout> | undefined;
   #timeoutMs = 0;
@@ -244,8 +279,11 @@ class Socket extends Duplex {
       allowHalfOpen: Boolean(opts.allowHalfOpen),
       autoDestroy: true,
       highWaterMark: opts.highWaterMark,
+      readableHighWaterMark: opts.readableHighWaterMark,
+      writableHighWaterMark: opts.writableHighWaterMark,
     });
     this.allowHalfOpen = Boolean(opts.allowHalfOpen);
+    this[asyncIdSymbol] = -1;
     if (opts.noDelay !== undefined) {
       this[kSetNoDelay] = Boolean(opts.noDelay);
     }
@@ -310,9 +348,15 @@ class Socket extends Duplex {
     remotePort: number,
   ): void {
     this.#handleId = handleId;
-    this._handle = { reading: false };
+    this._handle = {
+      reading: false,
+      owner: this,
+      hasPendingRead: (): boolean => this.#handleId !== 0 && hostHasPendingRead(this.#handleId),
+    };
     this.connecting = false;
     this.pending = false;
+    this[asyncIdSymbol] = newAsyncId();
+    this.#asyncContext = getAsyncContext();
     if (localAddress) {
       this.localAddress = localAddress;
       this.localFamily = localFamily;
@@ -332,7 +376,27 @@ class Socket extends Duplex {
     this.#reading = false;
     this._handle = null;
     this.connecting = false;
+    this[asyncIdSymbol] = -1;
     return id;
+  }
+
+  resetAsyncId(): void {
+    this[asyncIdSymbol] = -1;
+    this.#asyncContext = undefined;
+  }
+
+  assignAsyncId(): void {
+    this[asyncIdSymbol] = newAsyncId();
+    this.#asyncContext = getAsyncContext();
+  }
+
+  #inAsyncContext(fn: () => void): void {
+    const prev = setAsyncContext(this.#asyncContext);
+    try {
+      fn();
+    } finally {
+      setAsyncContext(prev);
+    }
   }
 
   #flushPendingWrites(): void {
@@ -402,6 +466,20 @@ class Socket extends Duplex {
     }
   }
 
+  /** Put bytes in the kernel before returning. HTTP/2 uses this so a later
+   * frame is not still queued when a timer destroys the peer. */
+  writeSync(data: Uint8Array): void {
+    const id = this.#handleId;
+    if (id === 0 || this.#closed) return;
+    const errno = hostWriteSocketSync(id, data);
+    if (errno !== 0) {
+      this.destroy(makeNetError(errno, 'write'));
+      return;
+    }
+    this.#bytesDispatched += data.byteLength;
+    this.#resetTimeout();
+  }
+
   #closeHandle(hadError: boolean): void {
     if (this.#closed) return;
     this.#closed = true;
@@ -438,46 +516,64 @@ class Socket extends Duplex {
       }
       this.#keep.track(hostReadSocket(id)).then(
         ([errno, bytes]) => {
-          this.#reading = false;
-          if (this.#closed) {
-            return;
-          }
-          try {
-            if (errno !== 0) {
-              this.#eof = true;
-              this.destroy(makeNetError(errno, 'read'));
+          this.#inAsyncContext(() => {
+            this.#reading = false;
+            if (this.#closed) {
+              this.#finishDestroy();
               return;
             }
-            if (bytes.length === 0) {
-              this.#eof = true;
-              this.push(null);
-              if (this.readableLength === 0) {
-                this.read(0);
+            try {
+              if (this.#closing) {
+                // Destroy waited for this read. Deliver bytes that arrived first.
+                if (errno === 0 && bytes.length > 0) {
+                  this.bytesRead += bytes.byteLength;
+                  this.push(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+                }
+                this.#finishDestroy();
+                return;
               }
-              return;
+              if (errno !== 0) {
+                this.#eof = true;
+                this.destroy(makeNetError(errno, 'read'));
+                return;
+              }
+              if (bytes.length === 0) {
+                this.#eof = true;
+                this.push(null);
+                if (this.readableLength === 0) {
+                  this.read(0);
+                }
+                return;
+              }
+              this.bytesRead += bytes.byteLength;
+              this.#resetTimeout();
+              if (this.push(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength))) {
+                this.#reading = true;
+                pump();
+              }
+            } catch (err) {
+              process.nextTick(() => {
+                throw err;
+              });
             }
-            this.bytesRead += bytes.byteLength;
-            this.#resetTimeout();
-            if (this.push(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength))) {
-              this.#reading = true;
-              pump();
-            }
-          } catch (err) {
-            process.nextTick(() => {
-              throw err;
-            });
-          }
+          });
         },
         (err: unknown) => {
-          this.#reading = false;
-          this.#eof = true;
-          try {
-            this.destroy(err as Error);
-          } catch (e) {
-            process.nextTick(() => {
-              throw e;
-            });
-          }
+          this.#inAsyncContext(() => {
+            this.#reading = false;
+            if (this.#closing) {
+              this.#finishDestroy();
+              return;
+            }
+            this.#eof = true;
+            try {
+              this.destroy(err as Error);
+            } catch (e) {
+              process.nextTick(() => {
+                throw e;
+              });
+            }
+          });
         },
       );
     };
@@ -511,18 +607,35 @@ class Socket extends Duplex {
   _destroy(err: Error | null, callback: (err?: Error | null) => void): void {
     // A blocked read or connect must not keep the process alive after destroy.
     this.#keep.unref();
-    this.#closeHandle(err !== null);
-    const writes = this.#pendingWrites;
-    this.#pendingWrites = [];
-    for (let i = 0; i < writes.length; i++) {
-      writes[i].callback(err);
+    const finish = (): void => {
+      this.#closeHandle(err !== null);
+      const writes = this.#pendingWrites;
+      this.#pendingWrites = [];
+      for (let i = 0; i < writes.length; i++) {
+        writes[i].callback(err);
+      }
+      if (this.#pendingEnd) {
+        const cb = this.#pendingEnd;
+        this.#pendingEnd = null;
+        cb(err);
+      }
+      callback(err);
+    };
+    // A read that already took bytes from the kernel must deliver them before
+    // the handle closes, or the peer's last response disappears.
+    if (this.#reading && this.#handleId !== 0 && !this.#closed) {
+      this.#closing = true;
+      this.#destroyFinish = finish;
+      hostCancelSocketRead(this.#handleId);
+      return;
     }
-    if (this.#pendingEnd) {
-      const cb = this.#pendingEnd;
-      this.#pendingEnd = null;
-      cb(err);
-    }
-    callback(err);
+    finish();
+  }
+
+  #finishDestroy(): void {
+    const finish = this.#destroyFinish;
+    this.#destroyFinish = null;
+    if (finish !== null) finish();
   }
 
   connect(...args: unknown[]): this {
@@ -580,6 +693,7 @@ class Socket extends Duplex {
       }
       this.connecting = true;
       if (!(this._handle instanceof TCP)) this._handle = new TCP(0);
+      this._handle.owner = this;
       this.#keep.track(hostConnectTcp(host, portNum)).then(
         ([errno, id, la, lf, lp, pa, pf, pp]) => {
           if (this.#closed || this.destroyed) {
@@ -593,6 +707,7 @@ class Socket extends Duplex {
           }
           try {
             const tcp = this._handle instanceof TCP ? this._handle : new TCP(0);
+            tcp.owner = this;
             this._attachHandle(id, la, lf, lp, pa, pf, pp);
             if (options.noDelay) this[kSetNoDelay] = true;
             tcp.attachConnected(id);
@@ -691,6 +806,7 @@ class Socket extends Duplex {
   /** The connected id is a `TCP`, so `setNoDelay` and `setKeepAlive` go through that handle. */
   _bindTcp(id: number): void {
     const tcp = this._handle instanceof TCP ? this._handle : new TCP(0);
+    tcp.owner = this;
     tcp.attachConnected(id);
     this._handle = tcp;
     if (this[kSetNoDelay]) tcp.setNoDelay(true);
@@ -836,35 +952,14 @@ interface ListenHandleRecord {
 class Server extends EventEmitter {
   listening = false;
   maxConnections: number | undefined = undefined;
-  allowHalfOpen: boolean;
-  pauseOnConnect: boolean;
-  noDelay: boolean;
+  allowHalfOpen = false;
+  pauseOnConnect = false;
+  noDelay = false;
   highWaterMark: number | undefined;
-
-  #listenerId = 0;
-  #address: AddressInfo | string | null = null;
-  #connections: Set<Socket> = new SafeSet();
-  #closing = false;
-  #abortListener: { [Symbol.dispose](): void } | undefined;
-  #keep = new KeepAlive();
 
   constructor(options?: ServerOptions | ((socket: Socket) => void), connectionListener?: (socket: Socket) => void) {
     super();
-    let opts: ServerOptions = {};
-    let listener = connectionListener;
-    if (typeof options === 'function') {
-      listener = options;
-    } else if (options != null && typeof options === 'object') {
-      opts = options;
-    }
-    this.allowHalfOpen = Boolean(opts.allowHalfOpen);
-    this.pauseOnConnect = Boolean(opts.pauseOnConnect);
-    this.noDelay = Boolean(opts.noDelay);
-    this.highWaterMark = opts.highWaterMark;
-
-    if (typeof listener === 'function') {
-      this.on('connection', listener);
-    }
+    initNetServer(this, options, connectionListener);
   }
 
   listen(...args: unknown[]): this {
@@ -922,12 +1017,12 @@ class Server extends EventEmitter {
         process.nextTick(() => this.emit('error', new AbortError(undefined, { cause: sig.reason })));
         return this;
       }
-      this.#abortListener = addAbortListener(sig, () => {
+      netServerState(this).abortListener = addAbortListener(sig, () => {
         this.close();
       });
     }
 
-    this.#closing = false;
+    netServerState(this).closing = false;
 
     if (adopted !== undefined) {
       const id = adopted.listenerId();
@@ -937,7 +1032,7 @@ class Server extends EventEmitter {
         });
         return this;
       }
-      this.#listenExisting(id, adopted.localAddress());
+      listenExistingNet(this, id, adopted.localAddress());
       return this;
     }
     if (adoptedFd !== undefined) {
@@ -948,7 +1043,7 @@ class Server extends EventEmitter {
         });
         return this;
       }
-      this.#listenExisting(id, null);
+      listenExistingNet(this, id, null);
       return this;
     }
 
@@ -961,15 +1056,16 @@ class Server extends EventEmitter {
         });
         return this;
       }
-      this.#listenerId = id;
-      this.#address = path;
+      const state = netServerState(this);
+      state.listenerId = id;
+      state.address = path;
       this.listening = true;
       process.nextTick(() => {
         if (this.listening) {
           this.emit('listening');
         }
       });
-      this.#acceptLoop(id);
+      acceptLoopNet(this, id);
     } else {
       const port = options.port ?? 0;
       validatePort(port, 'port', true);
@@ -981,8 +1077,9 @@ class Server extends EventEmitter {
         });
         return this;
       }
-      this.#listenerId = id;
-      this.#address = { address, family, port: boundPort };
+      const state = netServerState(this);
+      state.listenerId = id;
+      state.address = { address, family, port: boundPort };
       this.listening = true;
       process.nextTick(() => {
         if (this.listening) {
@@ -995,112 +1092,25 @@ class Server extends EventEmitter {
           }
         }
       });
-      this.#acceptLoop(id);
+      acceptLoopNet(this, id);
     }
 
     return this;
   }
 
-  #listenExisting(id: number, address: AddressInfo | string | null): void {
-    this.#listenerId = id;
-    this.#address = address;
-    this.listening = true;
-    process.nextTick(() => {
-      if (this.listening) {
-        this.emit('listening');
-      }
-    });
-    this.#acceptLoop(id);
-  }
-
-  #acceptLoop(id: number): void {
-    const next = (): void => {
-      if (!this.listening || this.#closing || this.#listenerId !== id) {
-        return;
-      }
-      this.#keep.track(hostAccept(id)).then(
-        ([errno, socketId, la, lf, lp, pa, pf, pp]) => {
-          if (!this.listening || this.#closing || this.#listenerId !== id) {
-            if (socketId !== 0) hostCloseSocket(socketId);
-            return;
-          }
-          if (errno !== 0) {
-            this.emit('error', makeNetError(errno, 'accept'));
-            return;
-          }
-          if (socketId === 0) {
-            return;
-          }
-          if (this.maxConnections !== undefined && this.#connections.size >= this.maxConnections) {
-            hostCloseSocket(socketId);
-            this.emit('drop', {
-              localAddress: la,
-              localPort: lp,
-              localFamily: lf,
-              remoteAddress: pa,
-              remotePort: pp,
-              remoteFamily: pf,
-            });
-            next();
-            return;
-          }
-          const socket = new Socket({
-            allowHalfOpen: this.allowHalfOpen,
-            highWaterMark: this.highWaterMark,
-            noDelay: this.noDelay,
-          });
-          socket.server = this;
-          socket._server = this;
-          socket._attachHandle(socketId, la, lf, lp, pa, pf, pp);
-          socket._bindTcp(socketId);
-          try {
-            this.#connections.add(socket);
-            this.emit('connection', socket);
-            if (!this.pauseOnConnect) {
-              socket._read();
-            }
-          } catch (err) {
-            process.nextTick(() => {
-              throw err;
-            });
-          }
-          next();
-        },
-        (err: unknown) => {
-          if (this.listening && !this.#closing) {
-            this.emit('error', err);
-          }
-        },
-      );
-    };
-    next();
-  }
-
   _removeConnection(socket: Socket): void {
-    this.#connections.delete(socket);
-    this.#maybeEmitClose();
-  }
-
-  #maybeEmitClose(): void {
-    if (this.#closing && !this.listening && this.#connections.size === 0) {
-      this.#closing = false;
-      this.#address = null;
-      this.#abortListener?.[Symbol.dispose]();
-      this.#abortListener = undefined;
-      process.nextTick(() => {
-        this.emit('close');
-      });
-    }
+    netServerState(this).connections.delete(socket);
+    maybeEmitCloseNet(this);
   }
 
   address(): AddressInfo | string | null {
-    return this.#address;
+    return netServerState(this).address;
   }
 
   getConnections(cb: (err: Error | null, count: number) => void): this {
     validateFunction(cb, 'cb');
     process.nextTick(() => {
-      cb(null, this.#connections.size);
+      cb(null, netServerState(this).connections.size);
     });
     return this;
   }
@@ -1118,23 +1128,24 @@ class Server extends EventEmitter {
       return this;
     }
     this.listening = false;
-    this.#closing = true;
-    const id = this.#listenerId;
-    this.#listenerId = 0;
+    const state = netServerState(this);
+    state.closing = true;
+    const id = state.listenerId;
+    state.listenerId = 0;
     if (id !== 0) {
       hostCloseListener(id);
     }
-    this.#maybeEmitClose();
+    maybeEmitCloseNet(this);
     return this;
   }
 
   ref(): this {
-    this.#keep.ref();
+    netServerState(this).keep.ref();
     return this;
   }
 
   unref(): this {
-    this.#keep.unref();
+    netServerState(this).keep.unref();
     return this;
   }
 
@@ -1148,6 +1159,97 @@ class Server extends EventEmitter {
         if (err) reject(err);
         else resolve();
       });
+    });
+  }
+}
+
+function listenExistingNet(self: Server, id: number, address: AddressInfo | string | null): void {
+  const state = netServerState(self);
+  state.listenerId = id;
+  state.address = address;
+  self.listening = true;
+  process.nextTick(() => {
+    if (self.listening) {
+      self.emit('listening');
+    }
+  });
+  acceptLoopNet(self, id);
+}
+
+function acceptLoopNet(self: Server, id: number): void {
+  const next = (): void => {
+    const state = netServerState(self);
+    if (!self.listening || state.closing || state.listenerId !== id) {
+      return;
+    }
+    state.keep.track(hostAccept(id)).then(
+      ([errno, socketId, la, lf, lp, pa, pf, pp]) => {
+        const current = netServerState(self);
+        if (!self.listening || current.closing || current.listenerId !== id) {
+          if (socketId !== 0) hostCloseSocket(socketId);
+          return;
+        }
+        if (errno !== 0) {
+          self.emit('error', makeNetError(errno, 'accept'));
+          return;
+        }
+        if (socketId === 0) {
+          return;
+        }
+        if (self.maxConnections !== undefined && current.connections.size >= self.maxConnections) {
+          hostCloseSocket(socketId);
+          self.emit('drop', {
+            localAddress: la,
+            localPort: lp,
+            localFamily: lf,
+            remoteAddress: pa,
+            remotePort: pp,
+            remoteFamily: pf,
+          });
+          next();
+          return;
+        }
+        const socket = new Socket({
+          allowHalfOpen: self.allowHalfOpen,
+          highWaterMark: self.highWaterMark,
+          noDelay: self.noDelay,
+        });
+        socket.server = self;
+        socket._server = self;
+        socket._attachHandle(socketId, la, lf, lp, pa, pf, pp);
+        socket._bindTcp(socketId);
+        try {
+          current.connections.add(socket);
+          self.emit('connection', socket);
+          if (!self.pauseOnConnect) {
+            socket._read();
+          }
+        } catch (err) {
+          process.nextTick(() => {
+            throw err;
+          });
+        }
+        next();
+      },
+      (err: unknown) => {
+        if (self.listening && !netServerState(self).closing) {
+          self.emit('error', err);
+        }
+      },
+    );
+  };
+  next();
+}
+
+function maybeEmitCloseNet(self: Server): void {
+  const state = netServerState(self);
+  if (state.closing && !self.listening && state.connections.size === 0) {
+    state.closing = false;
+    state.address = null;
+    state.abortListener?.[Symbol.dispose]();
+    state.abortListener = undefined;
+    process.nextTick(() => {
+      self.emit('close');
     });
   }
 }
@@ -1200,15 +1302,49 @@ class SocketAddress {
   }
 }
 
+function initNetServer(
+  self: Server,
+  options?: ServerOptions | ((socket: Socket) => void),
+  connectionListener?: (socket: Socket) => void,
+): void {
+  let opts: ServerOptions = {};
+  let listener = connectionListener;
+  if (typeof options === 'function') {
+    listener = options;
+  } else if (options != null && typeof options === 'object') {
+    opts = options;
+  }
+  self.allowHalfOpen = Boolean(opts.allowHalfOpen);
+  self.pauseOnConnect = Boolean(opts.pauseOnConnect);
+  self.noDelay = Boolean(opts.noDelay);
+  self.highWaterMark = opts.highWaterMark;
+  self.listening = false;
+  self.maxConnections = undefined;
+  netServers.set(self, {
+    listenerId: 0,
+    address: null,
+    connections: new SafeSet(),
+    closing: false,
+    abortListener: undefined,
+    keep: new KeepAlive(),
+  });
+  if (typeof listener === 'function') {
+    self.on('connection', listener);
+  }
+}
+
 function CallableServer(
   this: unknown,
   options?: ServerOptions | ((socket: Socket) => void),
   connectionListener?: (socket: Socket) => void,
 ): Server {
-  if (new.target) {
-    return ReflectConstruct(Server, [options, connectionListener], new.target) as Server;
+  // Node: `if (!(this instanceof Server)) return new Server(...)`.
+  if (!(this instanceof CallableServer)) {
+    return new Server(options, connectionListener);
   }
-  return new Server(options, connectionListener);
+  EventEmitter.init.call(this, undefined);
+  initNetServer(this, options, connectionListener);
+  return this;
 }
 CallableServer.prototype = Server.prototype;
 

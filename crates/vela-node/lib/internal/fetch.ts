@@ -2,7 +2,7 @@
 
 import http from 'node:http';
 import https from 'node:https';
-import { URL } from 'node:internal/url';
+import { resolveObjectURL, URL } from 'node:internal/url';
 import { Blob } from 'node:internal/blob';
 import { AbortController, AbortSignal } from 'node:internal/abort_controller';
 import { ReadableStream } from 'node:internal/webstreams/readablestream';
@@ -500,6 +500,11 @@ export class Response extends BodyBase {
     this.#type = type;
   }
 
+  override async blob(): Promise<Blob> {
+    const u8 = await this.bytes();
+    return new Blob([u8], { type: this.headers.get('content-type') ?? '' });
+  }
+
   clone(): Response {
     const res = new Response(this._bodyBytes, {
       status: this.#status,
@@ -537,6 +542,18 @@ export class Response extends BodyBase {
 export async function fetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
   const req = input instanceof Request && !init ? input : new Request(input, init);
   const parsed = new URL(req.url);
+  if (parsed.protocol === 'blob:') {
+    const blob = resolveObjectURL(req.url);
+    if (blob === undefined) {
+      throw new TypeError('fetch failed', { cause: new Error('invalid blob URL') });
+    }
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const headers = new Headers();
+    if (blob.type !== '') headers.set('content-type', blob.type);
+    const response = new Response(bytes, { status: 200, headers });
+    response._setMeta(req.url, false, 'basic');
+    return response;
+  }
   const transport = parsed.protocol === 'https:' ? https : http;
   const reqHeaders: Record<string, string> = {};
   for (const [k, v] of req.headers) {
@@ -578,10 +595,10 @@ export async function fetch(input: string | URL | Request, init?: RequestInit): 
           response._setMeta(req.url, false, 'basic');
           resolve(response);
         });
-        res.on('error', reject);
+        res.on('error', (err: Error) => reject(new TypeError('fetch failed', { cause: err })));
       },
     );
-    clientReq.on('error', reject);
+    clientReq.on('error', (err: Error) => reject(new TypeError('fetch failed', { cause: err })));
     if (bodyBytes && bodyBytes.byteLength > 0) {
       clientReq.write(Buffer.from(bodyBytes.buffer, bodyBytes.byteOffset, bodyBytes.byteLength));
     }

@@ -7,7 +7,6 @@ import {
   type ShutdownWrap,
   type WriteWrap,
 } from 'node:internal/stream_wrap';
-import { isIP as hostIsIP } from 'vela:node/net';
 import {
   accept,
   closeListener,
@@ -17,6 +16,7 @@ import {
   listenUnix,
   readSocket,
   setNoDelay as hostSetNoDelay,
+  hasPendingRead as hostHasPendingRead,
   shutdownSocket,
   writeSocketSync,
 } from 'vela:node/net';
@@ -24,6 +24,7 @@ import {
 export {
   accept,
   closeListener,
+  cancelSocketRead,
   closeSocket,
   connectTcp,
   connectUnix,
@@ -32,8 +33,10 @@ export {
   listenUnix,
   readSocket,
   setNoDelay,
+  hasPendingRead,
   shutdownSocket,
   writeSocket,
+  writeSocketSync,
 } from 'vela:node/net';
 
 const {
@@ -102,6 +105,8 @@ class TCPConnectWrap {
 class TCP {
   fd = -1;
   writeQueueSize = 0;
+  /** The `net.Socket` that owns this handle. `HTTPParser.consume` reads it. */
+  owner: object | null = null;
   onconnection: ((status: number, client: TCP) => void) | undefined;
   onread: ((buffer: ArrayBuffer | null) => void) | undefined;
   #id = 0;
@@ -249,6 +254,12 @@ class TCP {
     return hostSetNoDelay(this.#id, enable);
   }
 
+  /** Node's `TCP.prototype.hasPendingRead`. True when the OS buffer has unread bytes. */
+  hasPendingRead(): boolean {
+    if (this.#role !== 'socket' || this.#id === 0) return false;
+    return hostHasPendingRead(this.#id);
+  }
+
   /**
    * Node's `TCP.prototype.setKeepAlive`. Delays are seconds.
    * The host call is not wired yet; the socket still forwards the arguments here.
@@ -363,20 +374,40 @@ class Pipe {
   }
 }
 
-// IPv4 / IPv6 helpers matching Node's internal/net.js.
-function isIP(input: unknown): 0 | 4 | 6 {
-  if (typeof input !== 'string') {
-    return 0;
-  }
-  return hostIsIP(input) as 0 | 4 | 6;
-}
+// IPv4 / IPv6 helpers matching Node's internal/net.js. The regexes call ToString,
+// so an object with a `toString` is accepted the way Node accepts it.
+const v4Seg = '(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])';
+const v4Str = `(?:${v4Seg}\\.){3}${v4Seg}`;
+const IPv4Reg = new RegExp(`^${v4Str}$`);
+const v6Seg = '(?:[0-9a-fA-F]{1,4})';
+const IPv6Reg = new RegExp('^(?:' +
+  `(?:${v6Seg}:){7}(?:${v6Seg}|:)|` +
+  `(?:${v6Seg}:){6}(?:${v4Str}|:${v6Seg}|:)|` +
+  `(?:${v6Seg}:){5}(?::${v4Str}|(?::${v6Seg}){1,2}|:)|` +
+  `(?:${v6Seg}:){4}(?:(?::${v6Seg}){0,1}:${v4Str}|(?::${v6Seg}){1,3}|:)|` +
+  `(?:${v6Seg}:){3}(?:(?::${v6Seg}){0,2}:${v4Str}|(?::${v6Seg}){1,4}|:)|` +
+  `(?:${v6Seg}:){2}(?:(?::${v6Seg}){0,3}:${v4Str}|(?::${v6Seg}){1,5}|:)|` +
+  `(?:${v6Seg}:){1}(?:(?::${v6Seg}){0,4}:${v4Str}|(?::${v6Seg}){1,6}|:)|` +
+  `(?::(?:(?::${v6Seg}){0,5}:${v4Str}|(?::${v6Seg}){1,7}|:))` +
+')(?:%[0-9a-zA-Z-.:]{1,})?$');
 
 function isIPv4(input: unknown): boolean {
-  return isIP(input) === 4;
+  return IPv4Reg.test(input as string);
 }
 
 function isIPv6(input: unknown): boolean {
-  return isIP(input) === 6;
+  if (typeof input === 'string') {
+    if (input.length < 2 || input.indexOf(':') === -1) {
+      return false;
+    }
+  }
+  return IPv6Reg.test(input as string);
+}
+
+function isIP(input: unknown): 0 | 4 | 6 {
+  if (isIPv4(input)) return 4;
+  if (isIPv6(input)) return 6;
+  return 0;
 }
 
 function isLegalPort(port: unknown): boolean {
