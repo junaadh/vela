@@ -663,7 +663,7 @@ pub(crate) fn install(registry: &mut Registry) {
                 "hmac",
                 |cx: &mut Cx, alg: String, key: TypedArray<u8>, data: TypedArray<u8>| -> Result<(bool, String, Typed<u8>), Throw> {
                     let Some(parsed) = HashAlg::parse(&alg) else {
-                        return Ok((false, format!("Digest method not supported: {alg}"), Typed(Vec::new())));
+                        return Ok((false, format!("Invalid digest: {alg}"), Typed(Vec::new())));
                     };
                     let key_bytes = cx.slice(key)?;
                     let data_bytes = cx.slice(data)?;
@@ -879,10 +879,9 @@ pub(crate) fn install(registry: &mut Registry) {
                 let data = cx.slice(data)?;
                 let sig = match algorithm.as_str() {
                     "ed25519" => Ed25519KeyPair::from_pkcs8_maybe_unchecked(key).ok().map(|pair| pair.sign(data)),
-                    "sha256" | "sha384" => {
-                        let alg = if algorithm == "sha256" { &ECDSA_P256_SHA256_ASN1_SIGNING } else { &ECDSA_P384_SHA384_ASN1_SIGNING };
-                        EcdsaKeyPair::from_pkcs8(alg, key, &rng).ok().and_then(|pair| pair.sign(&rng, data).ok())
-                    }
+                    "sha256" | "sha384" => ecdsa_signing_alg(key, &algorithm)
+                        .and_then(|alg| EcdsaKeyPair::from_pkcs8(alg, key, &rng).ok())
+                        .and_then(|pair| pair.sign(&rng, data).ok()),
                     _ => None,
                 };
                 Ok(Typed(sig.map_or_else(Vec::new, |s| s.as_ref().to_vec())))
@@ -895,6 +894,8 @@ pub(crate) fn install(registry: &mut Registry) {
                 let alg: &'static dyn VerificationAlgorithm = match (algorithm.as_str(), info.alg_oid.as_str(), info.param_oid.as_deref()) {
                     ("ed25519", "1.3.101.112", None) => &ED25519,
                     ("sha256", "1.2.840.10045.2.1", Some("1.2.840.10045.3.1.7")) => &ECDSA_P256_SHA256_ASN1,
+                    ("sha384", "1.2.840.10045.2.1", Some("1.2.840.10045.3.1.7")) => &ECDSA_P256_SHA384_ASN1,
+                    ("sha256", "1.2.840.10045.2.1", Some("1.3.132.0.34")) => &ECDSA_P384_SHA256_ASN1,
                     ("sha384", "1.2.840.10045.2.1", Some("1.3.132.0.34")) => &ECDSA_P384_SHA384_ASN1,
                     _ => return Ok(false),
                 };
@@ -928,7 +929,259 @@ pub(crate) fn install(registry: &mut Registry) {
                 Ok(crate::crypto_x509::encode_pem(&label, cx.slice(der)?))
             })
         })
+        .and_then(|m| {
+            m.function("generateRsaKey", |bits: f64, exponent: f64| -> Option<Typed<u8>> {
+                generate_rsa(bits as usize, exponent as u64).map(Typed)
+            })
+        })
+        .and_then(|m| {
+            m.function("rsaDetails", |cx: &mut Cx, spki: TypedArray<u8>| -> Result<(bool, f64, String), Throw> {
+                Ok(match rsa_details(cx.slice(spki)?) {
+                    Some((bits, exponent)) => (true, bits as f64, exponent),
+                    None => (false, 0.0, String::new()),
+                })
+            })
+        })
+        .and_then(|m| {
+            m.function("rsaEncode", |cx: &mut Cx, der: TypedArray<u8>, public_key: bool, pkcs1: bool| -> Result<(bool, Typed<u8>), Throw> {
+                Ok(match rsa_encode(cx.slice(der)?, public_key, pkcs1) {
+                    Some(bytes) => (true, Typed(bytes)),
+                    None => (false, Typed(Vec::new())),
+                })
+            })
+        })
+        .and_then(|m| {
+            m.function("rsaSign", |cx: &mut Cx, hash: String, key: TypedArray<u8>, data: TypedArray<u8>, salt_len: f64| -> Result<Typed<u8>, Throw> {
+                Ok(Typed(rsa_sign(&hash, cx.slice(key)?, cx.slice(data)?, salt_len as i32).unwrap_or_default()))
+            })
+        })
+        .and_then(|m| {
+            m.function("rsaVerify", |cx: &mut Cx, hash: String, key: TypedArray<u8>, data: TypedArray<u8>, signature: TypedArray<u8>, salt_len: f64| -> Result<bool, Throw> {
+                Ok(rsa_verify(&hash, cx.slice(key)?, cx.slice(data)?, cx.slice(signature)?, salt_len as i32))
+            })
+        })
+        .and_then(|m| {
+            m.function("rsaCrypt", |cx: &mut Cx, key: TypedArray<u8>, data: TypedArray<u8>, public_key: bool, oaep: bool, hash: String| -> Result<(bool, Typed<u8>), Throw> {
+                Ok(match rsa_crypt(cx.slice(key)?, cx.slice(data)?, public_key, oaep, &hash) {
+                    Some(bytes) => (true, Typed(bytes)),
+                    None => (false, Typed(Vec::new())),
+                })
+            })
+        })
+        .and_then(|m| {
+            m.function("ecCurve", |cx: &mut Cx, spki: TypedArray<u8>| -> Result<String, Throw> {
+                Ok(crate::crypto_x509::ec_curve_name(cx.slice(spki)?).unwrap_or("").to_string())
+            })
+        })
+        .and_then(|m| {
+            m.function("ecSec1", |cx: &mut Cx, pkcs8: TypedArray<u8>| -> Result<(bool, Typed<u8>), Throw> {
+                Ok(match crate::crypto_x509::ec_pkcs8_to_sec1(cx.slice(pkcs8)?) {
+                    Some(bytes) => (true, Typed(bytes)),
+                    None => (false, Typed(Vec::new())),
+                })
+            })
+        })
         .expect("vela:node/crypto installs");
+}
+
+fn ecdsa_signing_alg(pkcs8: &[u8], digest: &str) -> Option<&'static ring::signature::EcdsaSigningAlgorithm> {
+    let curve = crate::crypto_x509::ec_pkcs8_curve(pkcs8)?;
+    match (curve.as_str(), digest) {
+        ("1.2.840.10045.3.1.7", "sha256") => Some(&ring::signature::ECDSA_P256_SHA256_ASN1_SIGNING),
+        ("1.3.132.0.34", "sha384") => Some(&ring::signature::ECDSA_P384_SHA384_ASN1_SIGNING),
+        _ => None,
+    }
+}
+
+fn generate_rsa(bits: usize, exponent: u64) -> Option<Vec<u8>> {
+    use rsa::pkcs8::EncodePrivateKey;
+    if !(512..=16384).contains(&bits) || exponent < 3 {
+        return None;
+    }
+    let mut rng = rand::thread_rng();
+    let key = rsa::RsaPrivateKey::new_with_exp(&mut rng, bits, &rsa::BigUint::from(exponent)).ok()?;
+    Some(key.to_pkcs8_der().ok()?.as_bytes().to_vec())
+}
+
+fn rsa_private(der: &[u8]) -> Option<rsa::RsaPrivateKey> {
+    use rsa::pkcs8::DecodePrivateKey;
+    rsa::RsaPrivateKey::from_pkcs8_der(der).ok()
+}
+
+fn rsa_public(der: &[u8]) -> Option<rsa::RsaPublicKey> {
+    use rsa::pkcs8::DecodePublicKey;
+    rsa::RsaPublicKey::from_public_key_der(der).ok()
+}
+
+fn rsa_details(spki: &[u8]) -> Option<(usize, String)> {
+    use rsa::traits::PublicKeyParts;
+    let key = rsa_public(spki)?;
+    Some((key.n().bits(), key.e().to_str_radix(10)))
+}
+
+fn rsa_encode(der: &[u8], public_key: bool, pkcs1: bool) -> Option<Vec<u8>> {
+    use rsa::pkcs1::{EncodeRsaPrivateKey, EncodeRsaPublicKey};
+    use rsa::pkcs8::{EncodePrivateKey, EncodePublicKey};
+    if public_key {
+        let key = rsa_public(der)?;
+        if pkcs1 {
+            Some(key.to_pkcs1_der().ok()?.as_bytes().to_vec())
+        } else {
+            Some(key.to_public_key_der().ok()?.as_bytes().to_vec())
+        }
+    } else {
+        let key = rsa_private(der)?;
+        if pkcs1 {
+            Some(key.to_pkcs1_der().ok()?.as_bytes().to_vec())
+        } else {
+            Some(key.to_pkcs8_der().ok()?.as_bytes().to_vec())
+        }
+    }
+}
+
+fn pss_salt_len(key_bits: usize, hash_len: usize, salt_len: i32) -> Option<usize> {
+    let em_len = (key_bits.saturating_sub(1) + 7) / 8;
+    let max = em_len.checked_sub(hash_len + 2)?;
+    match salt_len {
+        -1 => Some(hash_len),
+        -2 => Some(max),
+        n if n >= 0 && (n as usize) <= max => Some(n as usize),
+        _ => None,
+    }
+}
+
+fn rsa_sign(hash: &str, pkcs8: &[u8], data: &[u8], salt_len: i32) -> Option<Vec<u8>> {
+    use rsa::traits::PublicKeyParts;
+    use rsa::{Pkcs1v15Sign, Pss};
+    use sha2::Digest;
+    let key = rsa_private(pkcs8)?;
+    let mut rng = rand::thread_rng();
+    match hash {
+        "sha1" => {
+            let hashed = sha1::Sha1::digest(data);
+            key.sign(Pkcs1v15Sign::new::<sha1::Sha1>(), &hashed).ok()
+        }
+        "sha256" => {
+            let hashed = sha2::Sha256::digest(data);
+            key.sign(Pkcs1v15Sign::new::<sha2::Sha256>(), &hashed).ok()
+        }
+        "sha384" => {
+            let hashed = sha2::Sha384::digest(data);
+            key.sign(Pkcs1v15Sign::new::<sha2::Sha384>(), &hashed).ok()
+        }
+        "sha512" => {
+            let hashed = sha2::Sha512::digest(data);
+            key.sign(Pkcs1v15Sign::new::<sha2::Sha512>(), &hashed).ok()
+        }
+        "pss-sha1" => {
+            let hashed = sha1::Sha1::digest(data);
+            let salt = pss_salt_len(key.n().bits(), 20, salt_len)?;
+            key.sign_with_rng(&mut rng, Pss::new_with_salt::<sha1::Sha1>(salt), &hashed).ok()
+        }
+        "pss-sha256" => {
+            let hashed = sha2::Sha256::digest(data);
+            let salt = pss_salt_len(key.n().bits(), 32, salt_len)?;
+            key.sign_with_rng(&mut rng, Pss::new_with_salt::<sha2::Sha256>(salt), &hashed).ok()
+        }
+        "pss-sha384" => {
+            let hashed = sha2::Sha384::digest(data);
+            let salt = pss_salt_len(key.n().bits(), 48, salt_len)?;
+            key.sign_with_rng(&mut rng, Pss::new_with_salt::<sha2::Sha384>(salt), &hashed).ok()
+        }
+        "pss-sha512" => {
+            let hashed = sha2::Sha512::digest(data);
+            let salt = pss_salt_len(key.n().bits(), 64, salt_len)?;
+            key.sign_with_rng(&mut rng, Pss::new_with_salt::<sha2::Sha512>(salt), &hashed).ok()
+        }
+        _ => None,
+    }
+}
+
+fn rsa_verify_pss<D>(key: &rsa::RsaPublicKey, hashed: &[u8], signature: &[u8], hash_len: usize, salt_len: i32) -> bool
+where
+    D: 'static + sha2::Digest + sha2::digest::DynDigest + Send + Sync,
+{
+    use rsa::traits::PublicKeyParts;
+    use rsa::Pss;
+    let bits = key.n().bits();
+    let check = |salt: usize| {
+        let scheme = Pss::new_with_salt::<D>(salt);
+        key.verify(scheme, hashed, signature).is_ok()
+    };
+    if salt_len == -2 {
+        let em_len = (bits.saturating_sub(1) + 7) / 8;
+        let Some(max) = em_len.checked_sub(hash_len + 2) else { return false };
+        return (0..=max).any(check);
+    }
+    let Some(salt) = pss_salt_len(bits, hash_len, salt_len) else { return false };
+    check(salt)
+}
+
+fn rsa_verify(hash: &str, spki: &[u8], data: &[u8], signature: &[u8], salt_len: i32) -> bool {
+    use rsa::Pkcs1v15Sign;
+    use sha2::Digest;
+    let Some(key) = rsa_public(spki) else { return false };
+    match hash {
+        "sha1" => {
+            let hashed = sha1::Sha1::digest(data);
+            key.verify(Pkcs1v15Sign::new::<sha1::Sha1>(), &hashed, signature).is_ok()
+        }
+        "sha256" => {
+            let hashed = sha2::Sha256::digest(data);
+            key.verify(Pkcs1v15Sign::new::<sha2::Sha256>(), &hashed, signature).is_ok()
+        }
+        "sha384" => {
+            let hashed = sha2::Sha384::digest(data);
+            key.verify(Pkcs1v15Sign::new::<sha2::Sha384>(), &hashed, signature).is_ok()
+        }
+        "sha512" => {
+            let hashed = sha2::Sha512::digest(data);
+            key.verify(Pkcs1v15Sign::new::<sha2::Sha512>(), &hashed, signature).is_ok()
+        }
+        "pss-sha1" => {
+            let hashed = sha1::Sha1::digest(data);
+            rsa_verify_pss::<sha1::Sha1>(&key, &hashed, signature, 20, salt_len)
+        }
+        "pss-sha256" => {
+            let hashed = sha2::Sha256::digest(data);
+            rsa_verify_pss::<sha2::Sha256>(&key, &hashed, signature, 32, salt_len)
+        }
+        "pss-sha384" => {
+            let hashed = sha2::Sha384::digest(data);
+            rsa_verify_pss::<sha2::Sha384>(&key, &hashed, signature, 48, salt_len)
+        }
+        "pss-sha512" => {
+            let hashed = sha2::Sha512::digest(data);
+            rsa_verify_pss::<sha2::Sha512>(&key, &hashed, signature, 64, salt_len)
+        }
+        _ => false,
+    }
+}
+
+fn rsa_crypt(key: &[u8], data: &[u8], public_key: bool, oaep: bool, hash: &str) -> Option<Vec<u8>> {
+    use rsa::{Oaep, Pkcs1v15Encrypt};
+    let mut rng = rand::thread_rng();
+    if public_key {
+        let public = rsa_public(key)?;
+        if oaep {
+            match hash {
+                "sha256" => public.encrypt(&mut rng, Oaep::new::<sha2::Sha256>(), data).ok(),
+                _ => public.encrypt(&mut rng, Oaep::new::<sha1::Sha1>(), data).ok(),
+            }
+        } else {
+            public.encrypt(&mut rng, Pkcs1v15Encrypt, data).ok()
+        }
+    } else {
+        let private = rsa_private(key)?;
+        if oaep {
+            match hash {
+                "sha256" => private.decrypt(Oaep::new::<sha2::Sha256>(), data).ok(),
+                _ => private.decrypt(Oaep::new::<sha1::Sha1>(), data).ok(),
+            }
+        } else {
+            private.decrypt(Pkcs1v15Encrypt, data).ok()
+        }
+    }
 }
 
 #[cfg(test)]

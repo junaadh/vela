@@ -14,6 +14,10 @@ import {
   cipherSetAAD as hostCipherSetAAD,
   cipherSetAuthTag as hostCipherSetAuthTag,
   cipherGetAuthTag as hostCipherGetAuthTag,
+  keyParsePrivate as hostKeyParsePrivate,
+  keyParsePublic as hostKeyParsePublic,
+  rsaCrypt as hostRsaCrypt,
+  rsaDetails as hostRsaDetails,
 } from 'vela:node/crypto';
 
 const {
@@ -35,7 +39,7 @@ function domError(message: string, name: string): Error {
 }
 
 function toBytes(data: unknown): Uint8Array {
-  if (data instanceof ArrayBuffer) {
+  if (data instanceof ArrayBuffer || data instanceof SharedArrayBuffer) {
     return new Uint8Array(data);
   }
   if (ArrayBuffer.isView(data)) {
@@ -56,6 +60,68 @@ function concatToArrayBuffer(a: Uint8Array, b: Uint8Array): ArrayBuffer {
   out.set(a, 0);
   out.set(b, a.byteLength);
   return out.buffer as ArrayBuffer;
+}
+
+function exponentBytes(exponent: string): Uint8Array {
+  let value = BigInt(exponent);
+  const bytes: number[] = [];
+  while (value > 0n) {
+    bytes.push(Number(value & 0xffn));
+    value >>= 8n;
+  }
+  bytes.reverse();
+  return new Uint8Array(bytes.length === 0 ? [0] : bytes);
+}
+
+function importRsaOaep(
+  format: 'spki' | 'pkcs8',
+  keyData: unknown,
+  alg: { name: string; [k: string]: unknown },
+  extractable: boolean,
+  keyUsages: string[],
+): CryptoKey {
+  const der = toBytes(keyData);
+  const hash = normalizeAlg(alg.hash);
+  let spki: Uint8Array;
+  let material: Uint8Array;
+  let type: 'public' | 'private';
+  if (format === 'spki') {
+    const [ok, , parsed] = hostKeyParsePublic(der);
+    if (!ok) throw domError('Invalid key data', 'DataError');
+    spki = parsed;
+    material = parsed;
+    type = 'public';
+  } else {
+    const [ok, , pkcs8, parsedSpki] = hostKeyParsePrivate(der);
+    if (!ok) throw domError('Invalid key data', 'DataError');
+    spki = parsedSpki;
+    material = pkcs8;
+    type = 'private';
+  }
+  const [detailsOk, modulusLength, exponent] = hostRsaDetails(spki);
+  if (!detailsOk) throw domError('Invalid key data', 'DataError');
+  return new CryptoKey(type, extractable, {
+    name: 'RSA-OAEP',
+    modulusLength,
+    publicExponent: exponentBytes(exponent),
+    hash: { name: StringPrototypeToUpperCase(hash.name) },
+  }, keyUsages, material);
+}
+
+function rsaOaepCrypt(key: CryptoKey, data: Uint8Array, encrypt: boolean): ArrayBuffer {
+  if (StringPrototypeToUpperCase(String(key.algorithm.name)) !== 'RSA-OAEP') {
+    throw domError('Key algorithm mismatch', 'InvalidAccessError');
+  }
+  if (encrypt && key.type !== 'public') {
+    throw domError('The requested operation is not valid for the provided key', 'InvalidAccessError');
+  }
+  if (!encrypt && key.type !== 'private') {
+    throw domError('The requested operation is not valid for the provided key', 'InvalidAccessError');
+  }
+  const hash = normalizeHashName(key.algorithm.hash);
+  const [ok, bytes] = hostRsaCrypt(key._raw, data, encrypt, true, hash);
+  if (!ok) throw domError('The operation failed for an operation-specific reason', 'OperationError');
+  return bytesToArrayBuffer(bytes);
 }
 
 function normalizeAlg(alg: unknown): { name: string; [k: string]: unknown } {
@@ -134,6 +200,9 @@ export class SubtleCrypto {
   ): Promise<CryptoKey> {
     const alg = normalizeAlg(algorithm);
     const upper = StringPrototypeToUpperCase(alg.name);
+    if (upper === 'RSA-OAEP' && (format === 'spki' || format === 'pkcs8')) {
+      return importRsaOaep(format, keyData, alg, extractable, keyUsages);
+    }
     let raw: Uint8Array;
 
     if (format === 'raw') {
@@ -307,6 +376,9 @@ export class SubtleCrypto {
       hostCipherFinal(id);
       return bytesToArrayBuffer(ct);
     }
+    if (upper === 'RSA-OAEP') {
+      return rsaOaepCrypt(key, plain, true);
+    }
     throw domError(`Unsupported algorithm: ${alg.name}`, 'NotSupportedError');
   }
 
@@ -359,6 +431,9 @@ export class SubtleCrypto {
       if (!uOk) throw domError(uErr, 'OperationError');
       hostCipherFinal(id);
       return bytesToArrayBuffer(pt);
+    }
+    if (upper === 'RSA-OAEP') {
+      return rsaOaepCrypt(key, input, false);
     }
     throw domError(`Unsupported algorithm: ${alg.name}`, 'NotSupportedError');
   }
@@ -422,7 +497,18 @@ export class SubtleCrypto {
 
 export const subtle = new SubtleCrypto();
 
+export class Crypto {
+  constructor() {
+    throw new TypeError('Illegal constructor');
+  }
+
+  get subtle(): SubtleCrypto {
+    return subtle;
+  }
+}
+
 export default {
+  Crypto,
   CryptoKey,
   SubtleCrypto,
   subtle,

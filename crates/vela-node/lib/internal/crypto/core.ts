@@ -10,8 +10,19 @@ import type {
   TransformOptions,
 } from 'node:internal/streams/transform';
 import { codes } from 'node:internal/errors';
-import { validateInt32, validateUint32 } from 'node:internal/validators';
-import { isAnyArrayBuffer, isArrayBufferView } from 'node:internal/util/types';
+import { validateInt32, validateNumber, validateUint32 } from 'node:internal/validators';
+import { deprecate, lazyDOMException } from 'node:internal/util';
+import {
+  isAnyArrayBuffer,
+  isArrayBufferView,
+  isDataView,
+  isFloat16Array,
+  isFloat32Array,
+  isFloat64Array,
+  isSharedArrayBuffer,
+  isTypedArray,
+} from 'node:internal/util/types';
+import { QuotaExceededError } from 'node:internal/per_context/domexception';
 import {
   getHashes as hostGetHashes,
   getCiphers as hostGetCiphers,
@@ -35,14 +46,27 @@ import {
 import { kHandle } from 'node:internal/crypto/util';
 
 const {
+  ArrayBufferIsView,
+  ArrayBufferPrototypeGetByteLength,
+  ArrayBufferPrototypeGetResizable,
   ArrayPrototypePush,
   ArrayPrototypeSlice,
+  DataViewPrototypeGetBuffer,
+  DataViewPrototypeGetByteLength,
+  DataViewPrototypeGetByteOffset,
   Error,
+  MathMin,
+  NumberIsNaN,
   NumberIsSafeInteger,
   ObjectFreeze,
   ObjectSetPrototypeOf,
   RangeError,
   TypeError,
+  TypedArrayPrototypeGetBuffer,
+  TypedArrayPrototypeGetByteLength,
+  TypedArrayPrototypeGetByteOffset,
+  TypedArrayPrototypeGetLength,
+  TypedArrayPrototypeGetSymbolToStringTag,
   Uint8Array,
 } = primordials;
 
@@ -131,49 +155,117 @@ export interface HashConstructor {
   readonly prototype: HashInstance;
 }
 
-export const Hash: HashConstructor = function (
+function hashDigestSize(algorithm: string): number | undefined {
+  const name = algorithm.trim().toLowerCase().replace(/-/g, '');
+  switch (name) {
+    case 'md5':
+    case 'shake128':
+      return 16;
+    case 'sha1':
+    case 'sha-1':
+      return 20;
+    case 'sha224':
+    case 'sha512224':
+    case 'sha512/224':
+    case 'sha3224':
+      return 28;
+    case 'sha256':
+    case 'sha512256':
+    case 'sha512/256':
+    case 'sha3256':
+    case 'shake256':
+      return 32;
+    case 'sha384':
+    case 'sha3384':
+      return 48;
+    case 'sha512':
+    case 'sha3512':
+      return 64;
+    default:
+      return undefined;
+  }
+}
+
+function isXofHash(algorithm: string): boolean {
+  const name = algorithm.trim().toLowerCase().replace(/-/g, '');
+  return name === 'shake128' || name === 'shake256';
+}
+
+let shakeLengthWarned = false;
+
+function hashOutputLength(algorithm: string, options?: HashOptions): number | undefined {
+  if (options === undefined || options === null || typeof options !== 'object') {
+    return undefined;
+  }
+  const outputLength = options.outputLength;
+  if (outputLength === undefined) {
+    return undefined;
+  }
+  validateUint32(outputLength, 'options.outputLength');
+  const length = outputLength + 0;
+  if (!isXofHash(algorithm)) {
+    const size = hashDigestSize(algorithm);
+    if (size !== undefined && length !== size) {
+      const error = new Error('error:0300009C:digital envelope routines::not XOF or invalid length') as CodedError;
+      error.code = 'ERR_OSSL_EVP_NOT_XOF_OR_INVALID_LENGTH';
+      throw error;
+    }
+  }
+  return length;
+}
+
+const HashImpl: HashConstructor = function (
   this: HashInstance | undefined,
   algorithm: string,
   options?: HashOptions,
 ): HashInstance {
-  if (!(this instanceof Hash)) {
-    return new Hash(algorithm, options);
+  if (!(this instanceof HashImpl)) {
+    return new HashImpl(algorithm, options);
   }
   if (typeof algorithm !== 'string') {
     throw new ERR_INVALID_ARG_TYPE('algorithm', 'string', algorithm);
   }
+  const outputLength = hashOutputLength(algorithm, options);
+  if (outputLength === undefined && isXofHash(algorithm) && !shakeLengthWarned) {
+    shakeLengthWarned = true;
+    process.emitWarning(
+      'Creating SHAKE128/256 digests without an explicit options.outputLength is deprecated.',
+      'DeprecationWarning',
+      'DEP0198',
+    );
+  }
   Transform.call(this, options);
-  const [ok, errMsg] = hostHash(algorithm, EMPTY_U8, options?.outputLength ?? -1);
+  const [ok, errMsg] = hostHash(algorithm, EMPTY_U8, outputLength ?? -1);
   if (!ok) {
     throw makeCryptoError(Error, 'ERR_CRYPTO_HASH_UNKNOWN', errMsg);
   }
   this._algorithm = algorithm;
   this._chunks = [];
   this._finalized = false;
-  this._outputLength = options?.outputLength;
-  const chunks = this._chunks;
+  this._outputLength = outputLength;
   this[kHandle] = {
-    update(data: Buffer): boolean {
-      ArrayPrototypePush(chunks, data);
+    // `copy` gives the hash chunks of its own.
+    update: (data: Buffer): boolean => {
+      ArrayPrototypePush(this._chunks, data);
       return true;
     },
   };
   return this;
 } as HashConstructor;
 
-ObjectSetPrototypeOf(Hash.prototype, Transform.prototype);
-ObjectSetPrototypeOf(Hash, Transform);
+ObjectSetPrototypeOf(HashImpl.prototype, Transform.prototype);
+ObjectSetPrototypeOf(HashImpl, Transform);
 
-Hash.prototype.copy = function copy(this: HashInstance, options?: HashOptions): HashInstance {
+HashImpl.prototype.copy = function copy(this: HashInstance, options?: HashOptions): HashInstance {
   if (this._finalized) {
     throw makeCryptoError(Error, 'ERR_CRYPTO_HASH_FINALIZED', 'Digest already called');
   }
-  const clone = new Hash(this._algorithm, options);
+  const clone = new HashImpl(this._algorithm, options);
   clone._chunks = ArrayPrototypeSlice(this._chunks);
   return clone;
 };
 
-Hash.prototype.update = function update(
+HashImpl.prototype.update = function update(
   this: HashInstance,
   data: BinaryLike,
   inputEncoding?: string,
@@ -181,14 +273,13 @@ Hash.prototype.update = function update(
   if (this._finalized) {
     throw makeCryptoError(Error, 'ERR_CRYPTO_HASH_FINALIZED', 'Digest already called');
   }
-  const buf = toBuffer(data, 'data', inputEncoding);
-  if (this[kHandle].update(buf) === false) {
+  if (!this[kHandle].update(toBuffer(data, 'data', inputEncoding))) {
     throw makeCryptoError(Error, 'ERR_CRYPTO_HASH_UPDATE_FAILED', 'Hash update failed');
   }
   return this;
 };
 
-Hash.prototype.digest = function digest(
+HashImpl.prototype.digest = function digest(
   this: HashInstance,
   encoding?: string,
 ): Buffer | string {
@@ -206,7 +297,7 @@ Hash.prototype.digest = function digest(
   return encodeDigest(result, encoding);
 } as HashInstance['digest'];
 
-Hash.prototype._transform = function _transform(
+HashImpl.prototype._transform = function _transform(
   this: HashInstance,
   chunk: unknown,
   encoding: string,
@@ -220,7 +311,7 @@ Hash.prototype._transform = function _transform(
   }
 };
 
-Hash.prototype._flush = function _flush(this: HashInstance, callback: TransformCallback): void {
+HashImpl.prototype._flush = function _flush(this: HashInstance, callback: TransformCallback): void {
   try {
     this.push(this.digest());
     callback();
@@ -246,14 +337,14 @@ export interface HmacConstructor {
   readonly prototype: HmacInstance;
 }
 
-export const Hmac: HmacConstructor = function (
+const HmacImpl: HmacConstructor = function (
   this: HmacInstance | undefined,
   algorithm: string,
   key: BinaryLike,
   options?: TransformOptions,
 ): HmacInstance {
-  if (!(this instanceof Hmac)) {
-    return new Hmac(algorithm, key, options);
+  if (!(this instanceof HmacImpl)) {
+    return new HmacImpl(algorithm, key, options);
   }
   if (typeof algorithm !== 'string') {
     throw new ERR_INVALID_ARG_TYPE('hmac', 'string', algorithm);
@@ -271,10 +362,10 @@ export const Hmac: HmacConstructor = function (
   return this;
 } as HmacConstructor;
 
-ObjectSetPrototypeOf(Hmac.prototype, Transform.prototype);
-ObjectSetPrototypeOf(Hmac, Transform);
+ObjectSetPrototypeOf(HmacImpl.prototype, Transform.prototype);
+ObjectSetPrototypeOf(HmacImpl, Transform);
 
-Hmac.prototype.update = function update(
+HmacImpl.prototype.update = function update(
   this: HmacInstance,
   data: BinaryLike,
   inputEncoding?: string,
@@ -287,7 +378,7 @@ Hmac.prototype.update = function update(
   return this;
 };
 
-Hmac.prototype.digest = function digest(
+HmacImpl.prototype.digest = function digest(
   this: HmacInstance,
   encoding?: string,
 ): Buffer | string {
@@ -308,7 +399,7 @@ Hmac.prototype.digest = function digest(
   return encodeDigest(bytesToBuffer(outBytes), encoding);
 } as HmacInstance['digest'];
 
-Hmac.prototype._transform = function _transform(
+HmacImpl.prototype._transform = function _transform(
   this: HmacInstance,
   chunk: unknown,
   encoding: string,
@@ -322,7 +413,7 @@ Hmac.prototype._transform = function _transform(
   }
 };
 
-Hmac.prototype._flush = function _flush(this: HmacInstance, callback: TransformCallback): void {
+HmacImpl.prototype._flush = function _flush(this: HmacInstance, callback: TransformCallback): void {
   try {
     this.push(this.digest());
     callback();
@@ -331,8 +422,15 @@ Hmac.prototype._flush = function _flush(this: HmacInstance, callback: TransformC
   }
 };
 
+const hashCallable: (...args: never[]) => unknown = HashImpl as (...args: never[]) => unknown;
+export const Hash: HashConstructor = deprecate(
+  hashCallable,
+  'crypto.Hash constructor is deprecated.',
+  'DEP0179',
+) as HashConstructor;
+
 export function createHash(algorithm: string, options?: HashOptions): HashInstance {
-  return new Hash(algorithm, options);
+  return new HashImpl(algorithm, options);
 }
 
 export function hash(
@@ -371,8 +469,15 @@ export function hash(
   return encodeDigest(result, outputEncoding);
 }
 
+const hmacCallable: (...args: never[]) => unknown = HmacImpl as (...args: never[]) => unknown;
+export const Hmac: HmacConstructor = deprecate(
+  hmacCallable,
+  'crypto.Hmac constructor is deprecated.',
+  'DEP0181',
+) as HmacConstructor;
+
 export function createHmac(algorithm: string, key: BinaryLike, options?: TransformOptions): HmacInstance {
-  return new Hmac(algorithm, key, options);
+  return new HmacImpl(algorithm, key, options);
 }
 
 export function getHashes(): string[] {
@@ -711,57 +816,131 @@ export function randomBytes(
 
 export const pseudoRandomBytes = randomBytes;
 
-function resolveFillRange(
-  buf: ArrayBufferView,
-  offset?: number,
-  size?: number,
+const kMaxInt32 = 2 ** 31 - 1;
+const kMaxPossibleLength = MathMin(kMaxLength, kMaxInt32);
+
+type RandomBuffer = ArrayBufferView | ArrayBuffer | SharedArrayBuffer;
+
+function getByteLength(buf: RandomBuffer): number {
+  if (isDataView(buf)) {
+    return DataViewPrototypeGetByteLength(buf);
+  }
+  if (isTypedArray(buf)) {
+    return TypedArrayPrototypeGetByteLength(buf);
+  }
+  if (isArrayBufferView(buf)) {
+    throw new ERR_INVALID_ARG_TYPE('buf', ['ArrayBuffer', 'ArrayBufferView'], buf);
+  }
+  if (isSharedArrayBuffer(buf)) {
+    return TypedArrayPrototypeGetByteLength(new Uint8Array(buf));
+  }
+  return ArrayBufferPrototypeGetByteLength(buf);
+}
+
+function getElementSize(buf: RandomBuffer): number {
+  switch (TypedArrayPrototypeGetSymbolToStringTag(buf)) {
+    case 'Int16Array':
+    case 'Uint16Array':
+    case 'Float16Array':
+      return 2;
+    case 'Int32Array':
+    case 'Uint32Array':
+    case 'Float32Array':
+      return 4;
+    case 'Float64Array':
+    case 'BigInt64Array':
+    case 'BigUint64Array':
+      return 8;
+    default:
+      return 1;
+  }
+}
+
+function assertOffset(offset: number, elementSize: number, length: number): number {
+  validateNumber(offset, 'offset');
+  offset *= elementSize;
+  const maxLength = MathMin(length, kMaxPossibleLength);
+  if (NumberIsNaN(offset) || offset > maxLength || offset < 0) {
+    throw new ERR_OUT_OF_RANGE('offset', `>= 0 && <= ${maxLength}`, offset);
+  }
+  return offset >>> 0;
+}
+
+function assertSize(size: number, elementSize: number, offset: number, length: number): number {
+  validateNumber(size, 'size');
+  size *= elementSize;
+  if (NumberIsNaN(size) || size > kMaxPossibleLength || size < 0) {
+    throw new ERR_OUT_OF_RANGE('size', `>= 0 && <= ${kMaxPossibleLength}`, size);
+  }
+  if (size + offset > length) {
+    throw new ERR_OUT_OF_RANGE('size + offset', `<= ${length}`, size + offset);
+  }
+  return size >>> 0;
+}
+
+function fillRandom(buf: RandomBuffer, offset: number, size: number): void {
+  const [ok, errMsg, bytes] = hostRandomBytes(size);
+  if (!ok) {
+    throw new Error(errMsg);
+  }
+  let backing: ArrayBufferLike;
+  let byteOffset: number;
+  if (isDataView(buf)) {
+    backing = DataViewPrototypeGetBuffer(buf);
+    byteOffset = DataViewPrototypeGetByteOffset(buf);
+  } else if (isTypedArray(buf)) {
+    backing = TypedArrayPrototypeGetBuffer(buf);
+    byteOffset = TypedArrayPrototypeGetByteOffset(buf);
+  } else if (isArrayBufferView(buf)) {
+    throw new ERR_INVALID_ARG_TYPE('buf', ['ArrayBuffer', 'ArrayBufferView'], buf);
+  } else {
+    backing = buf;
+    byteOffset = 0;
+  }
+  const view = new Uint8Array(backing, byteOffset + offset, size);
+  for (let i = 0; i < size; i++) {
+    view[i] = bytes[i];
+  }
+}
+
+function resolveRandomFill(
+  buf: RandomBuffer,
+  offset: number | undefined,
+  size: number | undefined,
 ): [number, number] {
-  const byteLength = buf.byteLength;
-  const off = offset === undefined ? 0 : offset;
-  if (typeof off !== 'number') {
-    throw new ERR_INVALID_ARG_TYPE('offset', 'number', off);
+  if (!isAnyArrayBuffer(buf) && !isArrayBufferView(buf)) {
+    throw new ERR_INVALID_ARG_TYPE('buf', ['ArrayBuffer', 'ArrayBufferView'], buf);
   }
-  if (!NumberIsSafeInteger(off) || off < 0 || off > byteLength) {
-    throw new ERR_OUT_OF_RANGE('offset', `>= 0 and <= ${byteLength}`, off);
-  }
-  const len = size === undefined ? byteLength - off : size;
-  if (typeof len !== 'number') {
-    throw new ERR_INVALID_ARG_TYPE('size', 'number', len);
-  }
-  if (!NumberIsSafeInteger(len) || len < 0 || off + len > byteLength) {
-    throw new ERR_OUT_OF_RANGE('size', `>= 0 and <= ${byteLength - off}`, len);
-  }
+  const elementSize = getElementSize(buf);
+  const byteLength = getByteLength(buf);
+  const off = assertOffset(offset === undefined ? 0 : offset, elementSize, byteLength);
+  const len = size === undefined ?
+    byteLength - off :
+    assertSize(size, elementSize, off, byteLength);
   return [off, len];
 }
 
-export function randomFillSync<T extends ArrayBufferView>(
+export function randomFillSync<T extends RandomBuffer>(
   buffer: T,
   offset?: number,
   size?: number,
 ): T {
-  if (!isArrayBufferView(buffer)) {
-    throw new ERR_INVALID_ARG_TYPE('buffer', ['Buffer', 'TypedArray', 'DataView'], buffer);
+  const [off, len] = resolveRandomFill(buffer, offset, size);
+  if (len === 0) {
+    return buffer;
   }
-  const [off, len] = resolveFillRange(buffer, offset, size);
-  const [ok, errMsg, bytes] = hostRandomBytes(len);
-  if (!ok) {
-    throw new Error(errMsg);
-  }
-  const view = new Uint8Array(buffer.buffer, buffer.byteOffset + off, len);
-  for (let i = 0; i < len; i++) {
-    view[i] = bytes[i];
-  }
+  fillRandom(buffer, off, len);
   return buffer;
 }
 
-export function randomFill<T extends ArrayBufferView>(
+export function randomFill<T extends RandomBuffer>(
   buffer: T,
   offsetOrCb: number | ((err: Error | null, buf: T) => void),
   sizeOrCb?: number | ((err: Error | null, buf: T) => void),
   maybeCb?: (err: Error | null, buf: T) => void,
 ): void {
-  if (!isArrayBufferView(buffer)) {
-    throw new ERR_INVALID_ARG_TYPE('buffer', ['Buffer', 'TypedArray', 'DataView'], buffer);
+  if (!isAnyArrayBuffer(buffer) && !isArrayBufferView(buffer)) {
+    throw new ERR_INVALID_ARG_TYPE('buf', ['ArrayBuffer', 'ArrayBufferView'], buffer);
   }
   let offset: number | undefined;
   let size: number | undefined;
@@ -769,8 +948,11 @@ export function randomFill<T extends ArrayBufferView>(
 
   if (typeof offsetOrCb === 'function') {
     callback = offsetOrCb;
+    offset = 0;
+    size = isTypedArray(buffer) ? TypedArrayPrototypeGetLength(buffer) : undefined;
   } else if (typeof sizeOrCb === 'function') {
     offset = offsetOrCb;
+    size = (isTypedArray(buffer) ? TypedArrayPrototypeGetLength(buffer) : getByteLength(buffer)) - offsetOrCb;
     callback = sizeOrCb;
   } else if (typeof maybeCb === 'function') {
     offset = offsetOrCb;
@@ -780,15 +962,14 @@ export function randomFill<T extends ArrayBufferView>(
     throw new ERR_INVALID_ARG_TYPE('callback', 'Function', maybeCb);
   }
 
-  const [off, len] = resolveFillRange(buffer, offset, size);
-  const [ok, errMsg, bytes] = hostRandomBytes(len);
-  if (!ok) {
-    process.nextTick(callback, new Error(errMsg), buffer);
-    return;
-  }
-  const view = new Uint8Array(buffer.buffer, buffer.byteOffset + off, len);
-  for (let i = 0; i < len; i++) {
-    view[i] = bytes[i];
+  const [off, len] = resolveRandomFill(buffer, offset, size);
+  if (len !== 0) {
+    try {
+      fillRandom(buffer, off, len);
+    } catch (err) {
+      process.nextTick(callback, err as Error, buffer);
+      return;
+    }
   }
   process.nextTick(callback, null, buffer);
 }
@@ -901,11 +1082,48 @@ export function randomInt(
 }
 
 export function getRandomValues<T extends ArrayBufferView>(typedArray: T): T {
-  if (!isArrayBufferView(typedArray)) {
-    throw new ERR_INVALID_ARG_TYPE('typedArray', 'TypedArray', typedArray);
+  // Web IDL ArrayBufferView: a Proxy is not a view, and a SharedArrayBuffer or
+  // resizable ArrayBuffer backing store is rejected.
+  if (!ArrayBufferIsView(typedArray)) {
+    throw new TypeError('The data argument must be an integer-type TypedArray');
   }
-  if (typedArray.byteLength > 65536) {
-    throw new ERR_OUT_OF_RANGE('typedArray.byteLength', '<= 65536', typedArray.byteLength);
+  let backing: ArrayBufferLike;
+  if (isDataView(typedArray)) {
+    backing = DataViewPrototypeGetBuffer(typedArray);
+  } else if (isTypedArray(typedArray)) {
+    backing = TypedArrayPrototypeGetBuffer(typedArray);
+  } else {
+    throw new TypeError('The data argument must be an integer-type TypedArray');
+  }
+  let resizable = false;
+  try {
+    resizable = ArrayBufferPrototypeGetResizable(backing);
+  } catch {
+    if (isSharedArrayBuffer(backing)) {
+      throw new TypeError('The provided ArrayBufferView value must not be shared');
+    }
+    throw new TypeError('The data argument must be an integer-type TypedArray');
+  }
+  if (resizable) {
+    throw new TypeError('The provided ArrayBufferView value must not be resizable');
+  }
+  if (!isTypedArray(typedArray) ||
+      isFloat16Array(typedArray) ||
+      isFloat32Array(typedArray) ||
+      isFloat64Array(typedArray)) {
+    throw lazyDOMException(
+      'The data argument must be an integer-type TypedArray',
+      'TypeMismatchError');
+  }
+  if (!isTypedArray(typedArray)) {
+    throw lazyDOMException(
+      'The data argument must be an integer-type TypedArray',
+      'TypeMismatchError');
+  }
+  const byteLength = TypedArrayPrototypeGetByteLength(typedArray);
+  if (byteLength > 65536) {
+    throw new QuotaExceededError(
+      'The requested length exceeds 65,536 bytes');
   }
   return randomFillSync(typedArray);
 }
@@ -1070,12 +1288,79 @@ import {
   verify,
   createPublicKey,
   createSecretKey,
+  publicEncrypt,
+  privateDecrypt,
+  createSign,
+  createVerify,
+  Sign,
+  Verify,
 } from 'node:internal/crypto/keys';
 import { X509Certificate } from 'node:internal/crypto/x509';
 
-export const constants = ObjectFreeze({});
+// Node's `internalBinding('constants').crypto` (node_constants.cc), plus the
+// `defaultCipherList` getter `lib/crypto.js` installs on that object.
+const defaultCipherList =
+  'TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-AES256-GCM-SHA384:DHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-SHA256:DHE-RSA-AES128-SHA256:ECDHE-RSA-AES256-SHA384:DHE-RSA-AES256-SHA384:ECDHE-RSA-AES256-SHA256:DHE-RSA-AES256-SHA256:HIGH:!aNULL:!eNULL:!EXPORT:!DES:!RC4:!MD5:!PSK:!SRP:!CAMELLIA';
+export const constants: Record<string, number | string> = {
+  OPENSSL_VERSION_NUMBER: 810549360,
+  SSL_OP_ALL: 2147485776,
+  SSL_OP_ALLOW_NO_DHE_KEX: 1024,
+  SSL_OP_ALLOW_UNSAFE_LEGACY_RENEGOTIATION: 262144,
+  SSL_OP_CIPHER_SERVER_PREFERENCE: 4194304,
+  SSL_OP_CISCO_ANYCONNECT: 32768,
+  SSL_OP_COOKIE_EXCHANGE: 8192,
+  SSL_OP_CRYPTOPRO_TLSEXT_BUG: 2147483648,
+  SSL_OP_DONT_INSERT_EMPTY_FRAGMENTS: 2048,
+  SSL_OP_LEGACY_SERVER_CONNECT: 4,
+  SSL_OP_NO_COMPRESSION: 131072,
+  SSL_OP_NO_ENCRYPT_THEN_MAC: 524288,
+  SSL_OP_NO_QUERY_MTU: 4096,
+  SSL_OP_NO_RENEGOTIATION: 1073741824,
+  SSL_OP_NO_SESSION_RESUMPTION_ON_RENEGOTIATION: 65536,
+  SSL_OP_NO_SSLv2: 0,
+  SSL_OP_NO_SSLv3: 33554432,
+  SSL_OP_NO_TICKET: 16384,
+  SSL_OP_NO_TLSv1: 67108864,
+  SSL_OP_NO_TLSv1_1: 268435456,
+  SSL_OP_NO_TLSv1_2: 134217728,
+  SSL_OP_NO_TLSv1_3: 536870912,
+  SSL_OP_PRIORITIZE_CHACHA: 2097152,
+  SSL_OP_TLS_ROLLBACK_BUG: 8388608,
+  ENGINE_METHOD_RSA: 1,
+  ENGINE_METHOD_DSA: 2,
+  ENGINE_METHOD_DH: 4,
+  ENGINE_METHOD_RAND: 8,
+  ENGINE_METHOD_EC: 2048,
+  ENGINE_METHOD_CIPHERS: 64,
+  ENGINE_METHOD_DIGESTS: 128,
+  ENGINE_METHOD_PKEY_METHS: 512,
+  ENGINE_METHOD_PKEY_ASN1_METHS: 1024,
+  ENGINE_METHOD_ALL: 65535,
+  ENGINE_METHOD_NONE: 0,
+  DH_CHECK_P_NOT_SAFE_PRIME: 2,
+  DH_CHECK_P_NOT_PRIME: 1,
+  DH_UNABLE_TO_CHECK_GENERATOR: 4,
+  DH_NOT_SUITABLE_GENERATOR: 8,
+  RSA_PKCS1_PADDING: 1,
+  RSA_NO_PADDING: 3,
+  RSA_PKCS1_OAEP_PADDING: 4,
+  RSA_X931_PADDING: 5,
+  RSA_PKCS1_PSS_PADDING: 6,
+  RSA_PSS_SALTLEN_DIGEST: -1,
+  RSA_PSS_SALTLEN_MAX_SIGN: -2,
+  RSA_PSS_SALTLEN_AUTO: -2,
+  defaultCoreCipherList: defaultCipherList,
+  TLS1_VERSION: 769,
+  TLS1_1_VERSION: 770,
+  TLS1_2_VERSION: 771,
+  TLS1_3_VERSION: 772,
+  POINT_CONVERSION_COMPRESSED: 2,
+  POINT_CONVERSION_UNCOMPRESSED: 4,
+  POINT_CONVERSION_HYBRID: 6,
+  defaultCipherList,
+};
 
-import { CryptoKey, SubtleCrypto, subtle } from 'node:internal/crypto/webcrypto';
+import { Crypto, CryptoKey, SubtleCrypto, subtle } from 'node:internal/crypto/webcrypto';
 import {
   DiffieHellman,
   DiffieHellmanGroup,
@@ -1084,13 +1369,18 @@ import {
   getDiffieHellman,
 } from 'node:internal/crypto/diffiehellman';
 
-export const webcrypto = {
-  getRandomValues,
-  randomUUID,
-  subtle,
-  CryptoKey,
-  SubtleCrypto,
+const webcryptoObject = Object.create(Crypto.prototype) as Crypto & {
+  getRandomValues: typeof getRandomValues;
+  randomUUID: typeof randomUUID;
+  CryptoKey: typeof CryptoKey;
+  SubtleCrypto: typeof SubtleCrypto;
 };
+webcryptoObject.getRandomValues = getRandomValues;
+webcryptoObject.randomUUID = randomUUID;
+webcryptoObject.CryptoKey = CryptoKey;
+webcryptoObject.SubtleCrypto = SubtleCrypto;
+
+export const webcrypto = webcryptoObject;
 
 export const crypto = webcrypto;
 export {
@@ -1105,7 +1395,14 @@ export {
   generateKeyPairSync,
   sign,
   verify,
+  publicEncrypt,
+  privateDecrypt,
+  createSign,
+  createVerify,
+  Sign,
+  Verify,
   X509Certificate,
+  Crypto,
   CryptoKey,
   SubtleCrypto,
   subtle,
@@ -1137,6 +1434,12 @@ const cryptoExports = {
   generateKeyPairSync,
   sign,
   verify,
+  publicEncrypt,
+  privateDecrypt,
+  createSign,
+  createVerify,
+  Sign,
+  Verify,
   X509Certificate,
   createHash,
   hash,
@@ -1163,6 +1466,7 @@ const cryptoExports = {
   crypto,
   webcrypto,
   subtle,
+  Crypto,
   CryptoKey,
   SubtleCrypto,
   constants,

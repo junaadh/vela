@@ -1726,8 +1726,8 @@ pub(crate) fn parse_private_key_and_spki(input: &[u8]) -> Result<(Vec<u8>, Vec<u
     }
 
     if label == "EC PRIVATE KEY" {
-        let spki = ec_sec1_priv_to_spki(&der, None)?;
-        return Ok((der, spki, "{\"asymmetricKeyType\":\"ec\"}".to_string()));
+        let (pkcs8, spki) = parse_ec_sec1(&der)?;
+        return Ok((pkcs8, spki, "{\"asymmetricKeyType\":\"ec\"}".to_string()));
     }
 
     // Try PKCS#8 PrivateKeyInfo ::= SEQUENCE { version INTEGER, alg AlgorithmIdentifier, privateKey OCTET STRING }
@@ -1746,11 +1746,133 @@ pub(crate) fn parse_private_key_and_spki(input: &[u8]) -> Result<(Vec<u8>, Vec<u
     }
 
     // Try bare SEC1 EC private key DER
-    if let Ok(spki) = ec_sec1_priv_to_spki(&der, None) {
-        return Ok((der, spki, "{\"asymmetricKeyType\":\"ec\"}".to_string()));
+    if let Ok((pkcs8, spki)) = parse_ec_sec1(&der) {
+        return Ok((pkcs8, spki, "{\"asymmetricKeyType\":\"ec\"}".to_string()));
     }
 
     Err("Unsupported or invalid private key".to_string())
+}
+
+fn wrap_pkcs8_ec(sec1: &[u8], spki: &[u8]) -> Result<Vec<u8>, String> {
+    let info = parse_spki(spki).ok_or("Invalid EC public key")?;
+    let curve = info.param_oid.ok_or("Missing EC curve OID")?;
+    let curve_tlv = encode_oid(&curve).ok_or("Invalid EC curve OID")?;
+    let ver = wrap_der_tlv(0x02, &[0x00]);
+    let mut alg_body = encode_oid("1.2.840.10045.2.1").ok_or("Invalid EC OID")?;
+    alg_body.extend_from_slice(&curve_tlv);
+    let alg = wrap_der_tlv(0x30, &alg_body);
+    let oct = wrap_der_tlv(0x04, sec1);
+    let mut body = Vec::new();
+    body.extend_from_slice(&ver);
+    body.extend_from_slice(&alg);
+    body.extend_from_slice(&oct);
+    Ok(wrap_der_tlv(0x30, &body))
+}
+
+/// Curve OID of a PKCS#8 EC private key.
+pub(crate) fn ec_pkcs8_curve(pkcs8: &[u8]) -> Option<String> {
+    let (0x30, _, seq, _) = parse_tlv(pkcs8)? else { return None };
+    let (0x02, _, _, rest) = parse_tlv(seq)? else { return None };
+    let (0x30, _, alg_content, _) = parse_tlv(rest)? else { return None };
+    let (0x06, _, oid_bytes, alg_params) = parse_tlv(alg_content)? else { return None };
+    if decode_oid(oid_bytes)?.as_str() != "1.2.840.10045.2.1" {
+        return None;
+    }
+    let (0x06, _, curve_bytes, _) = parse_tlv(alg_params)? else { return None };
+    decode_oid(curve_bytes)
+}
+
+/// Named curve of an EC SPKI, using the SEC/X9 name Node reports (`prime256v1`).
+pub(crate) fn ec_curve_name(spki: &[u8]) -> Option<&'static str> {
+    let info = parse_spki(spki)?;
+    if info.alg_oid != "1.2.840.10045.2.1" {
+        return None;
+    }
+    info.ec_curve_asn1
+}
+
+fn parse_ec_sec1(sec1: &[u8]) -> Result<(Vec<u8>, Vec<u8>), String> {
+    if let Ok(spki) = ec_sec1_priv_to_spki(sec1, None) {
+        let pkcs8 = wrap_pkcs8_ec(sec1, &spki)?;
+        return Ok((pkcs8, spki));
+    }
+    // Ring's SEC1 omits the curve. Accept the key when it loads on a curve we support.
+    for (curve, alg) in [
+        ("1.2.840.10045.3.1.7", &ring::signature::ECDSA_P256_SHA256_ASN1_SIGNING),
+        ("1.3.132.0.34", &ring::signature::ECDSA_P384_SHA384_ASN1_SIGNING),
+    ] {
+        let Some(curve_tlv) = encode_oid(curve) else { continue };
+        let Ok(spki) = ec_sec1_priv_to_spki(sec1, Some(&curve_tlv)) else { continue };
+        let Ok(pkcs8) = wrap_pkcs8_ec(sec1, &spki) else { continue };
+        let rng = ring::rand::SystemRandom::new();
+        if ring::signature::EcdsaKeyPair::from_pkcs8(alg, &pkcs8, &rng).is_ok() {
+            return Ok((pkcs8, spki));
+        }
+    }
+    Err("Invalid EC private key".to_string())
+}
+
+/// SEC1 `EC PRIVATE KEY` DER stored inside a PKCS#8 EC private key.
+/// Ring omits the curve, so it is copied from the PKCS#8 algorithm identifier.
+pub(crate) fn ec_pkcs8_to_sec1(pkcs8: &[u8]) -> Option<Vec<u8>> {
+    let (0x30, _, seq, _) = parse_tlv(pkcs8)? else { return None };
+    let (0x02, _, _, rest) = parse_tlv(seq)? else { return None };
+    let (0x30, _, alg_content, rest) = parse_tlv(rest)? else { return None };
+    let (0x06, _, oid_bytes, alg_params) = parse_tlv(alg_content)? else { return None };
+    if decode_oid(oid_bytes)?.as_str() != "1.2.840.10045.2.1" {
+        return None;
+    }
+    let (0x04, _, key_octets, _) = parse_tlv(rest)? else { return None };
+    let (0x06, curve_tlv, _, _) = parse_tlv(alg_params)? else { return None };
+    sec1_with_curve(key_octets, curve_tlv)
+}
+
+fn sec1_with_curve(sec1: &[u8], curve_tlv: &[u8]) -> Option<Vec<u8>> {
+    let (0x30, _, seq, _) = parse_tlv(sec1)? else { return None };
+    let (0x02, ver_tlv, _, rest) = parse_tlv(seq)? else { return None };
+    let (0x04, priv_tlv, _, mut rest) = parse_tlv(rest)? else { return None };
+    let mut curve = None;
+    let mut public = None;
+    while !rest.is_empty() {
+        let (tag, tlv, _, next) = parse_tlv(rest)?;
+        rest = next;
+        if tag == 0xA0 {
+            curve = Some(tlv);
+        } else if tag == 0xA1 {
+            public = Some(tlv);
+        }
+    }
+    if curve.is_some() {
+        return Some(sec1.to_vec());
+    }
+    let mut body = Vec::new();
+    body.extend_from_slice(ver_tlv);
+    body.extend_from_slice(priv_tlv);
+    body.extend_from_slice(&wrap_der_tlv(0xA0, curve_tlv));
+    if let Some(public) = public {
+        body.extend_from_slice(public);
+    }
+    Some(wrap_der_tlv(0x30, &body))
+}
+
+fn encode_oid(oid: &str) -> Option<Vec<u8>> {
+    let mut parts = oid.split('.').map(|part| part.parse::<u64>().ok());
+    let first = parts.next()??;
+    let second = parts.next()??;
+    let mut body = vec![(first * 40 + second) as u8];
+    for part in parts {
+        let mut value = part?;
+        let mut stack = vec![(value & 0x7f) as u8];
+        value >>= 7;
+        while value > 0 {
+            stack.push(((value & 0x7f) as u8) | 0x80);
+            value >>= 7;
+        }
+        while let Some(byte) = stack.pop() {
+            body.push(byte);
+        }
+    }
+    Some(wrap_der_tlv(0x06, &body))
 }
 
 fn wrap_pkcs8_rsa(pkcs1: &[u8]) -> Vec<u8> {
