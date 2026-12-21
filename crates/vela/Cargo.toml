@@ -14,6 +14,11 @@ required-features = ["cli"]
 name = "node_suite"
 required-features = ["cli", "node"]
 
+# Runs TC39's test262 with the `vela` binary (tests/test262/fetch.sh).
+[[test]]
+name = "test262"
+required-features = ["cli", "node"]
+
 [features]
 default = ["threaded", "cli", "napi", "node"]
 threaded = ["vela-vm/threaded"]

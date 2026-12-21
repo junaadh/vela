@@ -1,0 +1,21 @@
+# test262 features Node 26.12.1 does not have (checked 2026-12-21), so Vela's target lacks
+# them too. Tests that need one of these are skipped. Remove a line once Node ships it.
+ShadowRealm
+decorators
+import-defer
+source-phase-imports
+source-phase-imports-module-source
+import-text
+import-bytes
+joint-iteration
+iterator-chunking
+iterator-includes
+Iterator.prototype.join
+immutable-arraybuffer
+await-dictionary
+error-stack-accessor
+Math.sumPrecise
+legacy-regexp
+# Host hooks only browsers (IsHTMLDDA) or no engine (proper tail calls) provide.
+IsHTMLDDA
+tail-call-optimization
