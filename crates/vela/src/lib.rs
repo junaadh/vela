@@ -367,7 +367,7 @@ impl Rt {
 
     /// A module given as TypeScript source (see [`Registry::add_source`]): it sees the
     /// prelude's internals, `primordials` among them, as Node's own library does.
-    pub fn add_source(&mut self, name: impl Into<String>, text: impl Into<String>) {
+    pub fn add_source(&mut self, name: impl Into<String>, text: impl Into<std::borrow::Cow<'static, str>>) {
         self.host.add_source(name, text);
     }
 

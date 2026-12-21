@@ -8,6 +8,7 @@
 //! value across turns with [Persistent].
 
 use std::cell::RefCell;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write;
 use std::marker::PhantomData;
@@ -1211,7 +1212,7 @@ pub struct Registry {
     /// The bodies of functions made with `Cx::new_function`, by id.
     natives: RefCell<Vec<vela_vm::NativeFn>>,
     /// Modules given as source text ([Registry::add_source]), by name.
-    texts: BTreeMap<String, String>,
+    texts: BTreeMap<String, Cow<'static, str>>,
     /// Those of `texts` that name `ArrayBuffer` or a typed array (see
     /// [Registry::prelude_modules]): found when they are added, not on every compile.
     buffer_texts: BTreeSet<String>,
@@ -1664,11 +1665,12 @@ impl Registry {
 
     /// The modules that are TypeScript source over their host functions, by name: those
     /// with classes, whose source declares them.
-    pub fn sources(&self) -> BTreeMap<String, String> {
+    /// Built-in sources are borrowed (`&'static str`), so this copies no text.
+    pub fn sources(&self) -> BTreeMap<String, Cow<'static, str>> {
         let mut sources = self.texts.clone();
         for (name, classes) in &self.classes {
             if !classes.is_empty() {
-                sources.insert(name.clone(), self.class_source(name, classes));
+                sources.insert(name.clone(), Cow::Owned(self.class_source(name, classes)));
             }
         }
         sources
@@ -1702,7 +1704,7 @@ impl Registry {
     /// Module `name` as TypeScript (or JavaScript) source: compiled with the program that
     /// imports or requires it. It may import host modules, and other source modules by
     /// name. Node's built-in modules (`node:path`, ...) are given this way.
-    pub fn add_source(&mut self, name: impl Into<String>, text: impl Into<String>) {
+    pub fn add_source(&mut self, name: impl Into<String>, text: impl Into<Cow<'static, str>>) {
         let (name, text) = (name.into(), text.into());
         if mentions_buffers(&text) {
             self.buffer_texts.insert(name.clone());

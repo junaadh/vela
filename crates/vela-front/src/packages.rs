@@ -40,7 +40,7 @@ pub struct LoaderConfig {
     /// Host modules that are TypeScript source over the host's functions, by name
     /// (classes are): an import of the name loads the source, in which an import of the
     /// same name is the host's functions.
-    pub host_sources: std::collections::BTreeMap<String, String>,
+    pub host_sources: std::collections::BTreeMap<String, std::borrow::Cow<'static, str>>,
     /// The host modules that need the prelude, when known: those with async functions,
     /// whose promises are the prelude's, or with `ArrayBuffer`s or typed arrays in their
     /// types. Importing one brings it in. Unknown (`None`): every host module does.
