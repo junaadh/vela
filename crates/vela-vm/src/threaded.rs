@@ -1854,12 +1854,12 @@ handlers! {
     LessEqNum { dst, a, b } => fn op_less_eq_num(code, pc, cx) {
         num_binary!(pc, dst, a, b, |x, y| Val::bool(x <= y))
     }
-    // `%` on doubles is a call to `fmod`, so both of these keep a stack frame.
+    // Integer operands need no `fmod` call (see `js_rem`).
     RemNum { dst, a, b } => fn op_rem_num(code, pc, cx) {
-        num_binary!(pc, dst, a, b, |x, y| Val::num(x % y))
+        num_binary!(pc, dst, a, b, |x, y| Val::num(crate::value::js_rem(x, y)))
     }
     Rem { dst, a, b } => fn op_rem(code, pc, cx) {
-        arith!(dst, a, b, |x, y| x % y)
+        arith!(dst, a, b, |x, y| crate::value::js_rem(x, y))
     }
     LessEq { dst, a, b } => fn op_less_eq(code, pc, cx) {
         check!(dst, a, b);

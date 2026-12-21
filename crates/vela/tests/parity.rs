@@ -164,6 +164,11 @@ fn function_prototype_is_a_function() {
 }
 
 #[test]
+fn remainder_of_integers_and_doubles() {
+    agree_with_file("remainder.cjs");
+}
+
+#[test]
 fn object_literals_define_their_properties() {
     agree_with_file("object_literal_define.cjs");
 }

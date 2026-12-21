@@ -4029,7 +4029,7 @@ impl Vm {
                 Insn::RemNum { dst, a, b } => {
                     count!(typed_ops);
                     let (a, b) = nums!(a, b);
-                    r!(dst) = Val::num(a % b);
+                    r!(dst) = Val::num(crate::value::js_rem(a, b));
                 }
                 Insn::BitNot { dst, src } => {
                     count!(generic_ops);

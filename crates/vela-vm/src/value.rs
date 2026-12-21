@@ -471,6 +471,19 @@ impl std::ops::Deref for Wide<'_> {
     }
 }
 
+/// JavaScript's `x % y`. Operands that are both 32-bit integers (nearly every `%` a
+/// program does) take the integer remainder, not a call to `fmod`. The result has the
+/// dividend's sign, so a zero remainder of a negative dividend is `-0`.
+#[inline(always)]
+pub(crate) fn js_rem(x: f64, y: f64) -> f64 {
+    let (a, b) = (x as i32, y as i32);
+    if f64::from(a) == x && f64::from(b) == y && b != 0 && !(a == i32::MIN && b == -1) {
+        let r = a % b;
+        return if r == 0 && x.is_sign_negative() { -0.0 } else { f64::from(r) };
+    }
+    x % y
+}
+
 /// Whether every unit fits in a byte.
 #[inline]
 pub(crate) fn is_narrow(units: &[u16]) -> bool {
