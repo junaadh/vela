@@ -1,4 +1,6 @@
-//! Embeds the ported modules: `lib/<name>.ts` is Node's built-in `node:<name>`.
+//! Embeds the ported modules: `lib/<name>.ts` is Node's built-in `node:<name>`, and
+//! `vela/<name>.ts` is `vela:node/<name>`, Vela's own TypeScript side of the host
+//! (stand-ins for Node's C++ bindings) that only the built-ins import.
 
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
@@ -20,17 +22,22 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
 fn main() {
     let lib = Path::new(env!("CARGO_MANIFEST_DIR")).join("lib");
     println!("cargo:rerun-if-changed={}", lib.display());
+    let host = Path::new(env!("CARGO_MANIFEST_DIR")).join("vela");
+    println!("cargo:rerun-if-changed={}", host.display());
     let mut files = Vec::new();
     walk(&lib, &mut files);
+    walk(&host, &mut files);
     let mut table = String::from("&[\n");
     // The CommonJS loader is the compiler's: every module it links shares it.
     let loader = Path::new(env!("CARGO_MANIFEST_DIR")).join("../vela-front/src/commonjs/loader.ts");
     println!("cargo:rerun-if-changed={}", loader.display());
+    // A module's id: `node:<name>` or `vela:node/<name>`.
     let named = |path: &Path| {
         if *path == loader {
-            return String::from("internal/modules/cjs/loader");
+            return String::from("node:internal/modules/cjs/loader");
         }
-        path.strip_prefix(&lib).unwrap().with_extension("").to_string_lossy().replace('\\', "/")
+        let (prefix, base) = if path.starts_with(&host) { ("vela:node/", &host) } else { ("node:", &lib) };
+        format!("{prefix}{}", path.strip_prefix(base).unwrap().with_extension("").to_string_lossy().replace('\\', "/"))
     };
     files.push(loader.clone());
     files.sort_by_key(|path| named(path));
@@ -38,7 +45,10 @@ fn main() {
     // A table by id, so finding one is one property read.
     let mut lookup = String::from("const builtinLoaders: Record<string, (() => Record<string, unknown>) | undefined> = { __proto__: null,");
     for path in &files {
-        let name = named(path);
+        // Vela's host side is not Node's: no `require` reaches it.
+        let Some(name) = named(path).strip_prefix("node:").map(str::to_string) else {
+            continue;
+        };
         // Public modules and every internal module. Node exposes `internal/*` with
         // `--expose-internals`; the suite asks for that flag and then requires the
         // module by the `internal/` id. Bootstrap itself is not in it: this table
@@ -60,11 +70,11 @@ fn main() {
     for path in files {
         println!("cargo:rerun-if-changed={}", path.display());
         let name = named(&path);
-        if name == "internal/bootstrap/node" {
-            writeln!(table, r#"    ("node:{name}", concat!(include_str!({:?}), "\n", {lookup:?})),"#, path.display().to_string()).unwrap();
+        if name == "node:internal/bootstrap/node" {
+            writeln!(table, r#"    ("{name}", concat!(include_str!({:?}), "\n", {lookup:?})),"#, path.display().to_string()).unwrap();
             continue;
         }
-        writeln!(table, "    (\"node:{name}\", include_str!({:?})),", path.display().to_string()).unwrap();
+        writeln!(table, "    (\"{name}\", include_str!({:?})),", path.display().to_string()).unwrap();
     }
     table.push(']');
     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("sources.rs");

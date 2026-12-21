@@ -2,8 +2,8 @@
 // Vela's changes are types, ES module imports and exports, and host functions for V8's
 // source positions and acorn's tokenizer.
 
-import { tokenize } from 'node:internal/vela/tokenizer';
-import type { SourceToken } from 'node:internal/vela/tokenizer';
+import { tokenize } from 'vela:node/tokenizer';
+import type { SourceToken } from 'vela:node/tokenizer';
 import { sourceLine as readSourceLine } from 'vela:node/errors';
 
 const {
@@ -39,8 +39,8 @@ function getErrorSourcePositions(error: object): ErrorSourcePositions {
     if (frame === null) continue;
     const scriptResourceName = frame[1];
     // Vela: Error.captureStackTrace does not trim up to constructorOpt yet, so skip
-    // built-in `host:` frames to land on the caller's source frame.
-    if (StringPrototypeStartsWith(scriptResourceName, 'host:')) continue;
+    // built-in `node:` frames to land on the caller's source frame.
+    if (StringPrototypeStartsWith(scriptResourceName, 'node:')) continue;
     const lineNumber = +frame[2];
     return {
       sourceLine: readSourceLine(scriptResourceName, lineNumber),

@@ -21,7 +21,7 @@
 
 // Ported from Node.js v26.12.1, lib/buffer.js (MIT: see crates/vela-node/LICENSE).
 // The code is Node's; Vela's changes are types, ES module imports and exports, and
-// `internalBinding('buffer')` as node:internal/vela/buffer_binding gives it (host functions
+// `internalBinding('buffer')` as vela:node/buffer_binding gives it (host functions
 // in `vela:node/buffer` behind node_buffer.cc's checks). `Buffer` is defined before the
 // lines that use it (Node's is a hoisted function declaration). Vela has no ICU, so
 // `transcode` throws ERR_METHOD_NOT_IMPLEMENTED (as Node does without Intl it is
@@ -100,7 +100,7 @@ import {
   base64urlWrite,
   hexWrite,
   ucs2Write,
-} from 'node:internal/vela/buffer_binding';
+} from 'vela:node/buffer_binding';
 
 const {
   Array,

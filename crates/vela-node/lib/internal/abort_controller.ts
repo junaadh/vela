@@ -1,7 +1,7 @@
 // Ported from Node.js v26.12.1, lib/internal/abort_controller.js (MIT: see
 // crates/vela-node/LICENSE). The code is Node's; Vela's changes are types and ES module
 // imports and exports, and two things Vela lacks:
-// - WeakRef and FinalizationRegistry: internal/vela/weak's stand-ins hold signals
+// - WeakRef and FinalizationRegistry: vela:node/weak's stand-ins hold signals
 //   strongly, so a timeout or composite signal is never collected (its timer is still
 //   unref'd, so it does not keep the process alive).
 // - Workers and structured clone: nothing can transfer a signal, so the transfer hooks
@@ -49,8 +49,8 @@ import {
   setTimeout,
 } from 'node:timers';
 import assert from 'node:internal/assert';
-import { SafeFinalizationRegistry, SafeWeakRef } from 'node:internal/vela/weak';
-import type { WeakReference } from 'node:internal/vela/weak';
+import { SafeFinalizationRegistry, SafeWeakRef } from 'vela:node/weak';
+import type { WeakReference } from 'vela:node/weak';
 
 const {
   ArrayPrototypePush,

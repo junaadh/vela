@@ -23,7 +23,7 @@ import {
 } from 'node:internal/validators';
 import { isIP } from 'node:internal/net';
 import { isArrayBufferView } from 'node:internal/util/types';
-import { KeepAlive } from 'node:internal/vela/keepalive';
+import { KeepAlive } from 'vela:node/keepalive';
 import {
   addMembership as hostAddMembership,
   bind as hostBind,

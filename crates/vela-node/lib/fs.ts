@@ -20,7 +20,7 @@
 // USE OR OTHER DEALINGS IN THE SOFTWARE.
 // Ported from Node.js v26.12.1, lib/fs.js (MIT: see crates/vela-node/LICENSE).
 // The code is Node's; Vela's changes are types, ES module imports and exports, and
-// Vela's `internalBinding('fs')` (internal/vela/fs_binding.ts), whose sync calls throw
+// Vela's `internalBinding('fs')` (vela/fs_binding.ts), whose sync calls throw
 // Node's UVException themselves (so `writeSync` passes no `ctx`). Left out: Node 26's
 // VFS hooks (`vfsState.handlers`, set only under `--experimental-vfs`; Vela has no flags,
 // so they are always null) and the permission model's branches (`permission.isEnabled()`
@@ -51,7 +51,7 @@ const {
   SymbolDispose,
 } = primordials;
 
-import * as binding from 'node:internal/vela/fs_binding';
+import * as binding from 'vela:node/fs_binding';
 import pathModule from 'node:path';
 import { isArrayBufferView } from 'node:internal/util/types';
 

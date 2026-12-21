@@ -8,7 +8,7 @@ const {
 } = primordials;
 
 import { ErrnoException } from 'node:internal/errors';
-import { KeepAlive } from 'node:internal/vela/keepalive';
+import { KeepAlive } from 'vela:node/keepalive';
 import { signals as osSignals } from 'vela:node/os';
 import { next as hostNext, start as hostStart, stop as hostStop } from 'vela:node/signal';
 

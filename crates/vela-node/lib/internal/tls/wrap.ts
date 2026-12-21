@@ -8,7 +8,7 @@ import { getOptionValue } from 'node:internal/options';
 import { validateArray, validateFunction, validateObject, validateString } from 'node:internal/validators';
 import { isArrayBufferView } from 'node:internal/util/types';
 import { X509Certificate, normalizeLegacyCert } from 'node:internal/crypto/x509';
-import { KeepAlive } from 'node:internal/vela/keepalive';
+import { KeepAlive } from 'vela:node/keepalive';
 import {
   abortAcceptor as hostTlsAbortAcceptor,
   abortHandshake as hostTlsAbortHandshake,

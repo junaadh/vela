@@ -16,11 +16,15 @@
       ],
       "node:*": [
         "./lib/*"
+      ],
+      "vela:node/*": [
+        "./vela/*"
       ]
     }
   },
   "include": [
     "lib/**/*.ts",
+    "vela/**/*.ts",
     "typings/primordials.d.ts",
     "typings/vela.d.ts",
     "typings/timers.d.ts"

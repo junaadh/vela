@@ -110,7 +110,7 @@ function uvError(errno: number, site: Site): Error {
     dest: site.dest === undefined ? undefined : pathString(site.dest),
   });
   // Node's C++ makes it: no frame of its constructor. This module's own frames are
-  // hidden as C++ ones are (the compiler gives `internal/vela` no file).
+  // hidden as C++ ones are (the compiler gives `vela:node/*` no file).
   ErrorCaptureStackTrace(error, uvError);
   return error;
 }

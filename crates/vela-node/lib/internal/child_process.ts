@@ -16,7 +16,7 @@ import { AbortError, codes, uvErrmapGet } from 'node:internal/errors';
 import { addAbortListener } from 'node:internal/events/abort_listener';
 import { fileURLToPath, isURL } from 'node:internal/url';
 import { kEmptyObject } from 'node:internal/util';
-import { KeepAlive } from 'node:internal/vela/keepalive';
+import { KeepAlive } from 'vela:node/keepalive';
 import { isArrayBufferView } from 'node:internal/util/types';
 import {
   validateAbortSignal,

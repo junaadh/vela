@@ -12,7 +12,7 @@ import { AbortError, codes, uvErrmapGet } from 'node:internal/errors';
 import { addAbortListener } from 'node:internal/events/abort_listener';
 import { BlockList } from 'node:internal/blocklist';
 import type { WriteCallback, WritevChunks } from 'node:internal/streams/writable';
-import { KeepAlive } from 'node:internal/vela/keepalive';
+import { KeepAlive } from 'vela:node/keepalive';
 import {
   Pipe,
   TCP,

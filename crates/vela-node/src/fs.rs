@@ -5,7 +5,7 @@
 //! returns `undefined` with `ctx` filled in as Node's `CollectUVExceptionInfo` fills it;
 //! `nameAsync` runs on the worker pool, as libuv's threadpool runs it, and its promise
 //! settles with `[0, value]` or `[errno]` (libuv's negative number). The port
-//! (`node:internal/vela/fs_binding`) makes Node's errors of these, and Node's binding shape:
+//! (`vela:node/fs_binding`) makes Node's errors of these, and Node's binding shape:
 //! `FSReqCallback`, `kUsePromises`, `statValues`.
 //!
 //! Calls that read into or write from a program's buffer use it in place when they run at

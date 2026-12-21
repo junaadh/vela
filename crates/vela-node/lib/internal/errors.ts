@@ -196,7 +196,7 @@ class CallSite {
   getEvalOrigin() { return undefined; }
   isToplevel() { return this.#fnName === null; }
   isEval() { return false; }
-  isNative() { return this.#fileName !== null && StringPrototypeStartsWith(this.#fileName, 'host:'); }
+  isNative() { return false; }
   isConstructor() { return false; }
   isAsync() { return false; }
   isPromiseAll() { return false; }

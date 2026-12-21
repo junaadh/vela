@@ -9,7 +9,7 @@ import { constants as http2Constants, Http2Session, Http2Stream } from 'node:int
 import { nghttp2ErrorString } from 'node:internal/http2/util';
 import { Pipe, PipeConstants, TCP, TCPConnectWrap, TCPConstants } from 'node:internal/net';
 import { osBinding } from 'node:os';
-import * as bufferBinding from 'node:internal/vela/buffer_binding';
+import * as bufferBinding from 'vela:node/buffer_binding';
 import { jsStreamBinding } from 'node:internal/js_stream';
 import { streamWrap } from 'node:internal/stream_wrap';
 import { errorList } from 'vela:node/uv';

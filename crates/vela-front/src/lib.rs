@@ -2164,7 +2164,8 @@ impl Compiler<'_> {
             } else if let Some(name) = self.builtin_source(index, &specifier) {
                 Dependency::Module(self.host_source(&name)?)
             } else if self.loader.host_sources.contains_key(&specifier)
-                && (!specifier.starts_with("node:internal/") || self.units[index].host.is_some())
+                && (!(specifier.starts_with("node:internal/") || specifier.starts_with("vela:"))
+                    || self.units[index].host.is_some())
             {
                 Dependency::Module(self.host_source(&specifier)?)
             } else if let Some(name) = specifier.strip_prefix("node:")
@@ -4297,13 +4298,16 @@ impl Context<'_> {
             "node:internal/process/task_queues".into()
         } else if self.prelude
             || source.name.starts_with("vela:")
-            || source.name.starts_with("host:node:internal/vela/")
+            || source.name.starts_with("host:vela:node/")
             || (source.commonjs && commonjs_wrapper(name))
         {
             // No frame: the library's code, Vela's stand-ins for Node's C++ bindings
-            // (`internal/vela`), whose frames Node's traces cannot have, and the wrappers
+            // (`vela:node/*`), whose frames Node's traces cannot have, and the wrappers
             // Vela puts around CommonJS.
             String::new()
+        } else if let Some(id) = source.name.strip_prefix("host:") {
+            // A built-in's frames name it as Node does: `node:fs`, not its source file.
+            id.strip_suffix(".ts").unwrap_or(id).to_string()
         } else if !source.commonjs && Path::new(&source.name).is_absolute() {
             // Node names an ES module's frames by its URL, a CommonJS module's by its path.
             modules::file_url(&source.name)

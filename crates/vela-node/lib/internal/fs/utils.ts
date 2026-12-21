@@ -38,7 +38,7 @@ import {
   validateUint32,
 } from 'node:internal/validators';
 import pathModule from 'node:path';
-import * as binding from 'node:internal/vela/fs_binding';
+import * as binding from 'vela:node/fs_binding';
 import { errno as errnoConstants } from 'vela:node/os';
 import type { AbortSignal } from 'node:internal/abort_controller';
 

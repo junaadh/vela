@@ -20,7 +20,7 @@ import {
   validateUint32,
 } from 'node:internal/validators';
 import type { AbortSignal } from 'node:internal/abort_controller';
-import { KeepAlive } from 'node:internal/vela/keepalive';
+import { KeepAlive } from 'vela:node/keepalive';
 import { start as hostWatch, next as hostNext, stop as hostStop } from 'vela:node/fs_watch';
 
 /** libuv's ENOENT. */

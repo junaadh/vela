@@ -1,12 +1,12 @@
 // Ported from Node.js v26.12.1, lib/internal/fs/promises.js (MIT: see crates/vela-node/LICENSE).
 // The code is Node's; Vela's changes are types, ES module imports and exports, and
-// Vela's `internalBinding('fs')` (internal/vela/fs_binding.ts). Left out: Node 26's VFS
+// Vela's `internalBinding('fs')` (vela/fs_binding.ts). Left out: Node 26's VFS
 // hooks (`vfsState.handlers`, always null without `--experimental-vfs`), the permission
 // model branches (`permission.isEnabled()` is always false in Vela), worker transfer
 // hooks (`internal/worker/js_transferable`), and `--experimental-stream-iter` (disabled
 // by default). Recursive readdir walks directory by directory, as in lib/fs.ts.
 
-import * as binding from 'node:internal/vela/fs_binding';
+import * as binding from 'vela:node/fs_binding';
 import { Buffer } from 'node:buffer';
 import EventEmitter from 'node:events';
 import pathModule from 'node:path';

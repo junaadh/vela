@@ -18,7 +18,7 @@ import type { ErrnoException, ReadFileBufferOptions } from 'node:internal/fs/uti
 
 import { Buffer } from 'node:buffer';
 
-import { FSReqCallback, close, read } from 'node:internal/vela/fs_binding';
+import { FSReqCallback, close, read } from 'vela:node/fs_binding';
 
 import {
   AbortError,

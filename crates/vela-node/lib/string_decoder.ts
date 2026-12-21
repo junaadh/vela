@@ -20,7 +20,7 @@
 // USE OR OTHER DEALINGS IN THE SOFTWARE.
 // Ported from Node.js v26.12.1, lib/string_decoder.js (MIT: see crates/vela-node/LICENSE).
 // The code is Node's; Vela's changes are types, ES module imports and exports, and the
-// binding (`internalBinding('string_decoder')`), which is node:internal/vela/string_decoder_binding.
+// binding (`internalBinding('string_decoder')`), which is vela:node/string_decoder_binding.
 
 import { Buffer } from 'node:buffer';
 import { codes } from 'node:internal/errors';
@@ -34,7 +34,7 @@ import {
   kSize,
   decode,
   flush,
-} from 'node:internal/vela/string_decoder_binding';
+} from 'vela:node/string_decoder_binding';
 
 const {
   ArrayBufferIsView,

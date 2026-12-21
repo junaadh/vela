@@ -1,7 +1,7 @@
 // Ported from Node.js v26.12.1, lib/internal/event_target.js (MIT: see
 // crates/vela-node/LICENSE). The code is Node's; Vela's changes are types and ES module
 // imports and exports. Vela has no WeakRef or FinalizationRegistry yet: weak listeners
-// (`kWeakHandler`) use internal/vela/weak's stand-ins, so they are held strongly and
+// (`kWeakHandler`) use vela:node/weak's stand-ins, so they are held strongly and
 // never removed by the collector. `inspect` comes from internal/util/inspect, the
 // function Node's `require('util').inspect` is.
 
@@ -23,8 +23,8 @@ import { inspect } from 'node:internal/util/inspect';
 import type { InspectOptions } from 'node:internal/util/inspect';
 import { converters } from 'node:internal/webidl';
 import { now } from 'node:internal/perf/utils';
-import { SafeFinalizationRegistry, SafeWeakRef } from 'node:internal/vela/weak';
-import type { FinalizationRegistration, WeakReference } from 'node:internal/vela/weak';
+import { SafeFinalizationRegistry, SafeWeakRef } from 'vela:node/weak';
+import type { FinalizationRegistration, WeakReference } from 'vela:node/weak';
 import type { AbortSignal } from 'node:internal/abort_controller';
 
 const {
