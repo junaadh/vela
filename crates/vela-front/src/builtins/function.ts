@@ -68,39 +68,54 @@ function functionBodyEscapes(body: string): boolean {
   return false;
 }
 
-// What every function inherits: `call`, `apply` and `bind`.
-class Function {
-  constructor(...args: unknown[]) {
-    const check = globalObject.__velaCheckStringsCodeGen;
-    if (typeof check === "function") (check as () => void)();
-    const evalFn = globalObject.__velaEvalCode;
-    if (typeof evalFn !== "function") {
-      throw new EvalError("Function constructor is not available");
-    }
-    const body = args.length > 0 ? stringOf(args[args.length - 1]) : "";
-    const params: string[] = [];
-    for (let i = 0; i < args.length - 1; i++) {
-      params.push(stringOf(args[i]));
-    }
-    // The wrapper is evaluated as a script. A body that closes the function early
-    // would run the rest as top-level code, so reject that the way Node does.
-    if (functionBodyEscapes(body)) {
-      throw new SyntaxError("Unexpected token '}'");
-    }
-    return (evalFn as (code: string) => unknown)(
-      "(function anonymous(" + params.join(",") + "\n) {\n" + body + "\n})"
-    ) as unknown as Function;
+// `Function.prototype` is itself a built-in function: it takes any arguments and returns
+// `undefined`, `new` refuses it, and `typeof` calls it "function". Registered first, so
+// every function made after it inherits from it.
+const functionPrototype = (): undefined => undefined;
+__vela_native("setIntrinsic", 9, functionPrototype);
+__vela_native("setPrototype", functionPrototype, Object.prototype);
+__vela_native("defineProperty", functionPrototype, "name", "", 4);
+
+// `Function(...args)`, with or without `new`: a function made from source text.
+function Function(...args: unknown[]): Function {
+  const check = globalObject.__velaCheckStringsCodeGen;
+  if (typeof check === "function") (check as () => void)();
+  const evalFn = globalObject.__velaEvalCode;
+  if (typeof evalFn !== "function") {
+    throw new EvalError("Function constructor is not available");
   }
-  call(thisArg?: unknown, ...args: unknown[]): unknown {
+  const body = args.length > 0 ? stringOf(args[args.length - 1]) : "";
+  const params: string[] = [];
+  for (let i = 0; i < args.length - 1; i++) {
+    params.push(stringOf(args[i]));
+  }
+  // The wrapper is evaluated as a script. A body that closes the function early
+  // would run the rest as top-level code, so reject that the way Node does.
+  if (functionBodyEscapes(body)) {
+    throw new SyntaxError("Unexpected token '}'");
+  }
+  return (evalFn as (code: string) => unknown)(
+    "(function anonymous(" + params.join(",") + "\n) {\n" + body + "\n})"
+  ) as Function;
+}
+// `Function.prototype` for the checker; the line below sets it.
+declare namespace Function {
+  const prototype: Function;
+}
+__vela_native("defineProperty", Function, "prototype", functionPrototype, 0);
+
+// What every function inherits: `call`, `apply`, `bind` and `toString`.
+const functionMethods = {
+  call(this: Function, thisArg?: unknown, ...args: unknown[]): unknown {
     return __vela_call(this, thisArg, ...args);
-  }
-  apply(thisArg?: unknown, args?: ArrayLike<unknown> | null): unknown {
+  },
+  apply(this: Function, thisArg?: unknown, args?: ArrayLike<unknown> | null): unknown {
     if (args === undefined || args === null) {
       return __vela_call(this, thisArg);
     }
     return __vela_call(this, thisArg, ...argumentList(args));
-  }
-  bind(thisArg?: unknown, ...bound: unknown[]): (...args: unknown[]) => unknown {
+  },
+  bind(this: unknown, thisArg?: unknown, ...bound: unknown[]): (...args: unknown[]) => unknown {
     const target = this;
     if (typeof target !== "function") {
       throw new TypeError("Bind must be called on a function");
@@ -126,10 +141,10 @@ class Function {
     const length = target.length - bound.length;
     __vela_native("defineProperty", bound_, "length", length > 0 ? length : 0, 4);
     return bound_;
-  }
+  },
   // The function's source text, as written; a built-in or bound function shows as V8
   // shows one.
-  toString(): string {
+  toString(this: Function): string {
     if (__vela_native("proxyRecord", this) !== undefined) return "function () { [native code] }";
     const source: string | null | undefined = __vela_native("functionSource", this);
     if (source === undefined) {
@@ -142,9 +157,44 @@ class Function {
     const shown = typeof name === "string" && !name.startsWith("bound ") ? name : "";
     return "function " + shown + "() { [native code] }";
   }
+};
+__vela_native("defineProperty", Function, "length", 1, 4);
+__vela_native("defineProperty", functionPrototype, "constructor", Function, 5);
+
+// `caller` and `arguments` (AddRestrictedFunctionProperties): V8 gives `null` for an
+// ordinary sloppy function and ignores a write to it, and throws for any other value:
+// strict functions, arrows, methods, built-ins and `Function.prototype` itself. Vela runs
+// CommonJS files strict, so it gives `null` for every function but `Function.prototype`,
+// where V8 gives it for the sloppy ones that code would have.
+const restrictedMessage = "'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them";
+function restrictedReceiver(receiver: unknown): void {
+  if (typeof receiver !== "function" || receiver === functionPrototype) {
+    throw new TypeError(restrictedMessage);
+  }
 }
-__vela_native("setIntrinsic", 9, Function.prototype);
-__vela_native("classCall", Function, 2);
+const restricted = {
+  get caller(): null {
+    restrictedReceiver(this);
+    return null;
+  },
+  set caller(_value: unknown) {
+    restrictedReceiver(this);
+  },
+  get arguments(): null {
+    restrictedReceiver(this);
+    return null;
+  },
+  set arguments(_value: unknown) {
+    restrictedReceiver(this);
+  },
+};
+for (const key of ["arguments", "caller"] as const) {
+  const [get, set] = __vela_native("accessorPair", restricted, key);
+  __vela_native("defineAccessor", functionPrototype, key, get, set, 3, 4);
+}
+for (const key of ["call", "apply", "bind", "toString"] as const) {
+  __vela_native("defineProperty", functionPrototype, key, functionMethods[key], 5);
+}
 
 // A function put under a computed key takes the key as its `name` (SetFunctionName): a
 // symbol gives "[description]", or "" with none; accessors add "get " or "set ". Returns
@@ -165,4 +215,4 @@ function nameByKey(f: unknown, key: unknown, prefix: string): string | symbol {
 const nameByKeyGlobal = nameByKey;
 // Made before `Function.prototype` was there.
 __vela_native("classParent", Object, undefined);
-__vela_native("classParent", Function, undefined);
+__vela_native("setPrototype", Function, functionPrototype);

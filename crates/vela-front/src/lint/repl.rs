@@ -580,7 +580,9 @@ fn compile_now(path: &Path, text: &Arc<str>, eval: &EvalLoader, wrapper: bool, s
     } else {
         std::path::absolute(path).unwrap_or_else(|_| path.to_owned())
     };
-    let shown = shown(path);
+    // A classic `vm` script's frames name its `filename` as given (`REPL1`,
+    // `evalmachine.<anonymous>`), as V8's do.
+    let shown = if script { path.display().to_string() } else { shown(path) };
     let entry = compiler.add(None, source, location.parent().map(Path::to_owned))?;
     // `require()` of an ES module: link the facade (`__esModule` beside a default) before
     // the module runs. A plain `import *` would hand back the namespace without it.
@@ -684,7 +686,9 @@ fn script_publish_source(body: &[ast::ModuleItem]) -> String {
             {
                 let mutable = declaration.kind == ast::VarDeclKind::Let;
                 for item in &declaration.decls {
-                    if let ast::Pat::Ident(binding) = &item.name {
+                    if let ast::Pat::Ident(binding) = &item.name
+                        && !binding.id.sym.starts_with('%')
+                    {
                         lexicals.push((binding.id.sym.to_string(), mutable));
                     }
                 }

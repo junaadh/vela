@@ -37,6 +37,7 @@ export {
   shutdownSocket,
   writeSocket,
   writeSocketSync,
+  tryWriteSocket,
 } from 'vela:node/net';
 
 const {

@@ -816,8 +816,11 @@ function getREPLResourceName() {
 }
 
 // Creating a new context is expensive, so only do it on first use.
+// Node runs this in a contextified sandbox, whose `globalThis` is V8's global proxy with
+// the built-ins. Vela's contextified `globalThis` is the sandbox itself, so it asks an
+// uncontextified global, which has the same own names.
 const getGlobalBuiltins = getLazy(() =>
-  new SafeSet(vm.runInNewContext('Object.getOwnPropertyNames(globalThis)')));
+  new SafeSet(vm.runInNewContext('Object.getOwnPropertyNames(globalThis)', vm.constants.DONT_CONTEXTIFY)));
 
 let _builtinLibs = ArrayPrototypeFilter(
   builtinModules,

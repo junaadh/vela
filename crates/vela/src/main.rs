@@ -404,16 +404,34 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
     }
     #[cfg(feature = "node")]
     let expose_internals = direct.runtime.flags.expose_internals;
+    // Node's SelectLoadMode: `-i` without a script starts Node's REPL, after which the
+    // `-e` source, if any, runs. The bootstrap starts it when told `--interactive`.
+    #[cfg(feature = "node")]
+    let node_repl = direct.interactive && entry_file.is_none();
     #[cfg(feature = "node")]
     {
-        vela_node::set_node_flags(direct.runtime.values());
+        let mut flags = direct.runtime.values();
+        if node_repl {
+            flags.extend(["--interactive".into(), "true".into()]);
+        }
+        if let Some(input_type) = &input_type {
+            flags.extend(["--input-type".into(), input_type.clone()]);
+        }
+        vela_node::set_node_flags(flags);
         let opts = &raw[..own];
         let end = own - usize::from(opts.last().is_some_and(|s| s == "--"));
         vela_node::set_exec_argv(raw[..end].to_vec(), eval_code.clone());
     }
     let mut temp_file: Option<PathBuf> = None;
+    #[cfg(feature = "node")]
+    let eval_code = if node_repl { Some(eval_code.unwrap_or_default()) } else { eval_code };
     let file_to_run = if let Some(code) = eval_code {
-        let ext = if input_type.as_deref() == Some("module") { "mjs" } else { "cjs" };
+        // The REPL refuses `--input-type`; its bootstrap runs only beside a CommonJS entry.
+        #[cfg(feature = "node")]
+        let module = input_type.as_deref() == Some("module") && !node_repl;
+        #[cfg(not(feature = "node"))]
+        let module = input_type.as_deref() == Some("module");
+        let ext = if module { "mjs" } else { "cjs" };
         let path = std::env::temp_dir().join(format!(
             "vela-eval-{}-{}.{ext}",
             std::process::id(),

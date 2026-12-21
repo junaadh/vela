@@ -54,6 +54,7 @@ import {
   shutdownSocket as hostShutdownSocket,
   writeSocket as hostWriteSocket,
   writeSocketSync as hostWriteSocketSync,
+  tryWriteSocket as hostTryWriteSocket,
 } from 'node:internal/net';
 
 const {
@@ -420,7 +421,22 @@ class Socket extends Duplex {
       callback(makeNetError(-9, 'write'));
       return;
     }
-    hostWriteSocket(id, data).then(
+    // As libuv, try the kernel first. When it takes everything, the write completes
+    // now, so the next one goes out in this tick too and a `destroy()` right after
+    // the writes does not drop them.
+    const written = hostTryWriteSocket(id, data);
+    if (written < 0) {
+      callback(makeNetError(written, 'write'));
+      return;
+    }
+    if (written === data.byteLength) {
+      this.#bytesDispatched += written;
+      this.#resetTimeout();
+      callback(null);
+      return;
+    }
+    const rest = written === 0 ? data : data.subarray(written);
+    hostWriteSocket(id, rest).then(
       (errno) => {
         if (errno !== 0) {
           const err = makeNetError(errno, 'write');

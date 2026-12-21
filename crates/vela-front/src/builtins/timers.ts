@@ -392,6 +392,17 @@ const exitHooks: {
   fatal: undefined,
 };
 
+/** `error.stack` when it is a string; a getter that throws gives nothing. */
+const uncaughtStack = (error: unknown): string | undefined => {
+  if (typeof error !== "object" || error === null) return undefined;
+  try {
+    const stack: unknown = (error as { stack?: unknown }).stack;
+    return typeof stack === "string" ? stack : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 // One phase of an event loop turn, which the host's loop (`Run::poll` in Rust) calls
 // in Node's order: 0 runs the timers due (on the first turn waiting for a timer due within
 // a millisecond, so that a zero timeout from the main module runs before an immediate),
@@ -417,21 +428,30 @@ const loopTurn = (phase: number, first: boolean, thrown?: unknown): number => {
     const queue = timerState.immediates;
     if (queue.length > 0) {
       timerState.immediates = [];
-      for (let i = 0; i < queue.length; i++) {
-        const immediate = queue[i];
-        if (immediate._destroyed) {
-          continue;
+      let next = 0;
+      try {
+        while (next < queue.length) {
+          const immediate = queue[next++];
+          if (immediate._destroyed) {
+            continue;
+          }
+          retireImmediate(immediate);
+          const callback = immediate._onImmediate as Callable;
+          const args = immediate._argv;
+          try {
+            callTimer(immediate, callback, args);
+          } finally {
+            // After its callback, which may still ask about the resource.
+            destroyTimerResource(immediate[timerAsyncId]);
+          }
+          runJobs(false);
         }
-        retireImmediate(immediate);
-        const callback = immediate._onImmediate as Callable;
-        const args = immediate._argv;
-        try {
-          callTimer(immediate, callback, args);
-        } finally {
-          // After its callback, which may still ask about the resource.
-          destroyTimerResource(immediate[timerAsyncId]);
+      } finally {
+        // As Node's processImmediate: after a throw, the ones not run yet stay at the
+        // head of the queue, ahead of those queued since, for the next check phase.
+        if (next < queue.length) {
+          timerState.immediates = queue.slice(next).concat(timerState.immediates);
         }
-        runJobs(false);
       }
     }
   } else if (phase === 3) {
@@ -450,14 +470,21 @@ const loopTurn = (phase: number, first: boolean, thrown?: unknown): number => {
     }
     // The queues go on after a throw a listener handled; one that throws again is
     // another uncaught exception, as Node delivers each.
-    let code = hook(thrown);
+    let last = thrown;
+    let code = hook(last);
     while (code < 0) {
       try {
         runJobs(false);
         break;
       } catch (error) {
-        code = hook(error);
+        last = error;
+        code = hook(last);
       }
+    }
+    // Node prints the error's `stack` once nothing handled it: read now, so a handler
+    // that changed how it is formatted (the REPL's) had its turn first.
+    if (code >= 0) {
+      __vela_native("uncaughtStack", uncaughtStack(last));
     }
     return code;
   } else {

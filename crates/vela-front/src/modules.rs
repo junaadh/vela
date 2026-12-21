@@ -1260,8 +1260,8 @@ pub(crate) fn synthesize(text: &str) -> Vec<ast::Stmt> {
         None,
         &mut errors,
     )
-    .expect("synthesized code parses");
-    assert!(errors.is_empty(), "synthesized code parses");
+    .unwrap_or_else(|error| panic!("synthesized code parses: {error:?}\n{text}"));
+    assert!(errors.is_empty(), "synthesized code parses: {errors:?}\n{text}");
     script.visit_mut_with(&mut Rename);
     script.body
 }

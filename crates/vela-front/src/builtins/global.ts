@@ -141,6 +141,7 @@ for (const name of [
   "escape", "eval", "globalThis", "isFinite", "isNaN", "parseFloat", "parseInt",
   "undefined", "unescape",
   "__velaPublishScript",
+  "__velaScriptHasVar",
   "__velaScriptVar",
   "__velaScriptFn",
   "__velaSyncScript",
@@ -171,9 +172,29 @@ const currentScriptLexicals = (): Map<string, ScriptLexical> => {
 
 const readScriptLexical = (name: string): ScriptLexical | undefined => currentScriptLexicals().get(name);
 
+// The `var` and function names classic scripts declared in each context. A later
+// script's `let`, `const` or `class` of the same name is a redeclaration; a property
+// the context had for another reason is not.
+const scriptVarNames = new WeakMap<object, Set<string>>();
+const mainScriptVarNames = new Set<string>();
+
+const declareScriptVar = (ctx: object, name: string): void => {
+  if (ctx === globalObject) {
+    mainScriptVarNames.add(name);
+    return;
+  }
+  let names = scriptVarNames.get(ctx);
+  if (names === undefined) {
+    names = new Set();
+    scriptVarNames.set(ctx, names);
+  }
+  names.add(name);
+};
+
 /** A classic script's `var`: the context keeps an existing property, otherwise `undefined`. */
 const scriptVar = (name: string): unknown => {
   const ctx = currentVmContext() ?? globalObject;
+  declareScriptVar(ctx, name);
   if (!(name in ctx)) {
     ctx[name] = undefined;
   }
@@ -183,6 +204,7 @@ const scriptVar = (name: string): unknown => {
 /** A classic script's function declaration becomes a property before the body runs. */
 const scriptFn = (name: string, value: unknown): unknown => {
   const ctx = currentVmContext() ?? globalObject;
+  declareScriptVar(ctx, name);
   ctx[name] = value;
   return value;
 };
@@ -222,6 +244,13 @@ const scriptHasLexical = (ctx: object, name: string): boolean => {
   return map?.has(name) === true;
 };
 __vela_native("defineProperty", globalObject, "__velaScriptHasLexical", scriptHasLexical, 0);
+
+/** Whether an earlier classic script in `ctx` declared `name` with `var` or `function`. */
+const scriptHasVar = (ctx: object, name: string): boolean => {
+  const names = ctx === globalObject ? mainScriptVarNames : scriptVarNames.get(ctx);
+  return names?.has(name) === true;
+};
+__vela_native("defineProperty", globalObject, "__velaScriptHasVar", scriptHasVar, 0);
 
 const currentVmContext = (): Record<string, unknown> | undefined => {
   const realm = __vela_native("currentRealm");

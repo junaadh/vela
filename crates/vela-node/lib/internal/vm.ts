@@ -17,6 +17,29 @@ interface AcornSyntaxError extends SyntaxError {
   loc?: { line: number; column: number };
 }
 
+/**
+ * V8's message for the token acorn calls "Unexpected token" at `pos`: what kind of
+ * token it is (`Unexpected identifier 'y'`, `Unexpected number`, `Unexpected end of
+ * input`), or the token itself.
+ */
+function unexpectedToken(code: string, pos: number): string {
+  let token: { type: { label: string; keyword?: string }; value?: unknown; start: number; end: number };
+  try {
+    token = Parser.tokenizer(code.slice(pos), { ecmaVersion: 'latest' }).getToken();
+  } catch {
+    return 'Invalid or unexpected token';
+  }
+  const { label, keyword } = token.type;
+  if (label === 'eof') return 'Unexpected end of input';
+  if (label === 'name') return `Unexpected identifier '${String(token.value)}'`;
+  if (label === 'num' || label === 'bigint') return 'Unexpected number';
+  if (label === 'string') return 'Unexpected string';
+  if (label === '`' || label === 'template') return 'Unexpected template string';
+  if (label === 'privateId') return `Unexpected identifier '#${String(token.value)}'`;
+  const text = keyword ?? code.slice(pos + token.start, pos + token.end);
+  return `Unexpected token '${text}'`;
+}
+
 /** A compiled REPL script: syntax-checked, then run in this context or a vm context. */
 export class ContextifyScript {
   readonly code: string;
@@ -53,6 +76,11 @@ export class ContextifyScript {
         const at = code.slice(lineStart + column, lineStart + column + 8);
         if (message === 'Unexpected token' && at.startsWith('function')) {
           message = 'In strict mode code, functions can only be declared at top level or inside a block.';
+        } else if (message === 'Unexpected token' && typeof syntax.pos === 'number') {
+          message = unexpectedToken(code, syntax.pos);
+        } else if (message.startsWith('Unexpected character') || message === 'Identifier directly after number') {
+          // What acorn's tokenizer cannot read, V8's scanner calls so.
+          message = 'Invalid or unexpected token';
         }
         // Acorn names its `sourceType` option. Node's script compiler says this instead,
         // and the REPL rewrites that sentence into the dynamic-import hint.

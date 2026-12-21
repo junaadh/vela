@@ -48,6 +48,7 @@ import {
   ppid,
   uptime,
   velaVersion,
+  setAsyncContext,
 } from 'vela:node/process';
 
 const {
@@ -528,6 +529,15 @@ let uncaughtOrigin = 'uncaughtException';
 // uncaught-exception path that runs while that script is still on the stack.
 const runtimeProcess = process;
 function onGlobalUncaughtException(er: unknown): number {
+  // The callback that threw left its async context current for the handlers below
+  // (async_hooks.ts); the loop goes on from the empty one.
+  try {
+    return handleGlobalUncaughtException(er);
+  } finally {
+    setAsyncContext(undefined);
+  }
+}
+function handleGlobalUncaughtException(er: unknown): number {
   // Node's process/execution.js `createOnGlobalUncaughtException`: -1 when a listener
   // handled it, else the code to exit with (C++ prints the error after 'exit').
   const type = uncaughtOrigin;
@@ -1202,6 +1212,9 @@ setLoaderHost({
   evaluate: (filename) => hostEvalCode(`import * as ns from ${JSON.stringify('file://' + filename)}; ns;`, '<require-esm>.mjs'),
   addon: (module, filename) => process.dlopen(module, filename),
   inspect: (value) => require('node:internal/util/inspect').inspect(value),
+  env: (name) => process.env[name],
+  execPath: () => process.execPath,
+  resolvePath: (...segments) => require('node:path').resolve(...segments),
 });
 
 // Node's `internal/main/eval_string.js`: `-e` and `-p` see built-in modules as globals.
@@ -1248,5 +1261,14 @@ if (typeof process._eval === 'string') {
       writable: true,
       value: require('node:crypto'),
     });
+  }
+}
+
+// Node's SelectLoadMode picks `internal/main/repl` for `-i` without a script; the CLI
+// says so with `--interactive`. It runs before the entry (the `-e` source, if any).
+// build.rs calls this last, after the built-in table `getBuiltinModule` reads.
+function startMain(): void {
+  if (getOptionValue('--interactive') === true) {
+    require('node:internal/main/repl');
   }
 }

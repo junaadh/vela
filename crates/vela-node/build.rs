@@ -55,6 +55,8 @@ fn main() {
          const mod = builtinLoaders[key]?.(); \
          return mod?.['module.exports'] ?? mod; });",
     );
+    // The bootstrap's last step, once the table is there: Node's main mode (the REPL).
+    lookup.push_str("\nstartMain();\n");
     for path in files {
         println!("cargo:rerun-if-changed={}", path.display());
         let name = named(&path);

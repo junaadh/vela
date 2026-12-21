@@ -5203,6 +5203,7 @@ built-ins/Function/S15.3.2_A1.js
 built-ins/Function/S15.3.3_A1.js
 built-ins/Function/S15.3.3_A2_T1.js
 built-ins/Function/S15.3.3_A2_T2.js
+built-ins/Function/S15.3.3_A3.js
 built-ins/Function/S15.3.5_A1_T1.js
 built-ins/Function/S15.3.5_A1_T2.js
 built-ins/Function/S15.3.5_A3_T1.js
@@ -5216,6 +5217,7 @@ built-ins/Function/StrictFunction_reservedwords_with.js
 built-ins/Function/instance-name.js
 built-ins/Function/internals/Call/class-ctor.js
 built-ins/Function/is-a-constructor.js
+built-ins/Function/length/15.3.3.2-1.js
 built-ins/Function/length/S15.3.5.1_A1_T1.js
 built-ins/Function/length/S15.3.5.1_A1_T2.js
 built-ins/Function/length/S15.3.5.1_A2_T1.js
@@ -5227,9 +5229,14 @@ built-ins/Function/length/S15.3.5.1_A4_T2.js
 built-ins/Function/private-identifiers-not-empty.js
 built-ins/Function/prop-desc.js
 built-ins/Function/property-order.js
+built-ins/Function/prototype/S15.3.3.1_A1.js
 built-ins/Function/prototype/S15.3.3.1_A2.js
 built-ins/Function/prototype/S15.3.3.1_A3.js
 built-ins/Function/prototype/S15.3.3.1_A4.js
+built-ins/Function/prototype/S15.3.4_A1.js
+built-ins/Function/prototype/S15.3.4_A2_T1.js
+built-ins/Function/prototype/S15.3.4_A2_T2.js
+built-ins/Function/prototype/S15.3.4_A2_T3.js
 built-ins/Function/prototype/S15.3.4_A3_T1.js
 built-ins/Function/prototype/S15.3.4_A3_T2.js
 built-ins/Function/prototype/S15.3.4_A4.js
@@ -5394,6 +5401,9 @@ built-ins/Function/prototype/call/S15.3.4.4_A9.js
 built-ins/Function/prototype/call/name.js
 built-ins/Function/prototype/call/not-a-constructor.js
 built-ins/Function/prototype/constructor/S15.3.4.1_A1_T1.js
+built-ins/Function/prototype/length.js
+built-ins/Function/prototype/name.js
+built-ins/Function/prototype/property-order.js
 built-ins/Function/prototype/toString/AsyncFunction.js
 built-ins/Function/prototype/toString/Function.js
 built-ins/Function/prototype/toString/S15.3.4.2_A10.js

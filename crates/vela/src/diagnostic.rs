@@ -122,7 +122,11 @@ fn run_error(
             summary: Some(summary),
             ..
         } => match summary.split_once(": ") {
-            Some((name, message)) => (Some(name.to_string()), message.to_string(), "thrown here"),
+            // `Error [ERR_X]: message`, as Node's errors name themselves in `stack`.
+            Some((name, message)) => {
+                let name = name.split_once(" [").map_or(name, |(name, _)| name);
+                (Some(name.to_string()), message.to_string(), "thrown here")
+            }
             None => (Some(summary.clone()), "uncaught".to_string(), "thrown here"),
         },
         RunError::Uncaught { .. } => (None, error.to_string(), "thrown here"),

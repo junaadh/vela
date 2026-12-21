@@ -12,11 +12,13 @@ import { UVException, uvErrmapGet } from 'node:internal/errors';
 import { isArrayBufferView, isUint8Array } from 'node:internal/util/types';
 import { validateInt32 } from 'node:internal/validators';
 import * as host from 'vela:node/fs';
+import { queueMicrotask } from 'node:internal/process/task_queues';
 
 const {
   ArrayPrototypePush,
   BigInt,
   BigInt64Array,
+  ErrorCaptureStackTrace,
   Float64Array,
   FunctionPrototypeCall,
   Number,
@@ -100,13 +102,17 @@ function pathString(path: PathArg): string {
 
 function uvError(errno: number, site: Site): Error {
   const name = uvErrmapGet(errno);
-  return new UVException({
+  const error = new UVException({
     errno,
     code: name === undefined ? 'UNKNOWN' : name[0],
     syscall: site.syscall,
     path: site.path === undefined ? undefined : pathString(site.path),
     dest: site.dest === undefined ? undefined : pathString(site.dest),
   });
+  // Node's C++ makes it: no frame of its constructor. This module's own frames are
+  // hidden as C++ ones are (the compiler gives `internal/vela` no file).
+  ErrorCaptureStackTrace(error, uvError);
+  return error;
 }
 
 /** A sync call's failure (`ctx` filled in by the host) as the error Node throws. */
@@ -140,7 +146,7 @@ function call<H, T>(req: Req<T>, site: Site,
       return map(value as H);
     });
   }
-  PromisePrototypeThen(settled, ({ 0: errno, 1: value }) => {
+  PromisePrototypeThen(settled, ({ 0: errno, 1: value }) => callBack(() => {
     if (errno !== 0) {
       FunctionPrototypeCall(req.oncomplete, req, uvError(errno, site));
       return;
@@ -157,7 +163,16 @@ function call<H, T>(req: Req<T>, site: Site,
     } else {
       FunctionPrototypeCall(req.oncomplete, req, null, result);
     }
-  });
+  }));
+}
+
+/**
+ * Calls back as Node's FSReqCallback does, from the loop: a throw from the callback is
+ * an uncaught exception, in the async context the request was made in. Inside the
+ * promise reaction it would only reject a promise nobody holds.
+ */
+function callBack(fn: () => void): void {
+  queueMicrotask(fn);
 }
 
 function same<T>(value: T): T {
@@ -823,9 +838,9 @@ export class WriteFileJob {
     void path;
     const site: Site = { syscall: 'open', path: this.#path };
     PromisePrototypeThen(host.writeFileAsync(pathString(this.#path), this.#data, this.#flags, this.#mode),
-                         ({ 0: errno }) => {
+                         ({ 0: errno }) => callBack(() => {
                            this.ondone(errno === 0 ? null : uvError(errno, site));
-                         });
+                         }));
     return undefined;
   }
 }

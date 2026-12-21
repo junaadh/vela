@@ -159,6 +159,11 @@ fn functions_keep_their_vm_context() {
 }
 
 #[test]
+fn function_prototype_is_a_function() {
+    agree_with_file("function_prototype.cjs");
+}
+
+#[test]
 fn sloppy_code() {
     agree_with_file("sloppy_code.cjs");
 }

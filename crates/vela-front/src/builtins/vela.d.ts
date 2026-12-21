@@ -230,6 +230,8 @@ declare const __vela_node_version: number;
 declare function __vela_resume(generator: unknown, value: unknown, mode: number): unknown;
 /** The JavaScript stack at the call. */
 declare function __vela_native(name: "captureFrames", constructorOpt?: unknown): string | undefined;
+/** The `stack` of the error a turn could not handle, read after its handlers ran. */
+declare function __vela_native(name: "uncaughtStack", stack: string | undefined): void;
 declare function __vela_stack(): string;
 
 // What the VM itself answers on arrays and strings, beside the methods the builtins'
@@ -256,6 +258,10 @@ interface String {
 interface Function {
   readonly name: string;
   readonly length: number;
+  call(this: Function, thisArg?: unknown, ...args: unknown[]): unknown;
+  apply(this: Function, thisArg?: unknown, args?: ArrayLike<unknown> | null): unknown;
+  bind(this: Function, thisArg?: unknown, ...bound: unknown[]): (...args: unknown[]) => unknown;
+  toString(): string;
 }
 
 interface ArrayLike<T> {

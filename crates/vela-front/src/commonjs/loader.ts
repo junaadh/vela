@@ -32,6 +32,12 @@ export interface Host {
   addon(module: Module, filename: string): void;
   /** `util.inspect`. */
   inspect(value: unknown): string;
+  /** An environment variable, as Node's `safeGetenv` reads it. */
+  env(name: string): string | undefined;
+  /** `process.execPath`. */
+  execPath(): string;
+  /** `path.resolve`. */
+  resolvePath(...segments: string[]): string;
 }
 
 interface CodedError extends Error {
@@ -42,7 +48,11 @@ interface CodedError extends Error {
 let host: Host | undefined;
 export function setHost(given: Host): void {
   host = given;
+  Module._initPaths();
 }
+
+/** Node's `modulePaths`: the global lookup directories `Module._initPaths` found. */
+let modulePaths: string[] = [];
 
 const hasOwnProperty = Object.prototype.hasOwnProperty;
 export const cache: Record<string, Module> = Object.create(null);
@@ -117,23 +127,43 @@ export class Module {
   static _cache = cache;
   static _extensions = extensions;
   static _nodeModulePaths = nodeModulePaths;
-  // Node's `Module.globalPaths`: extra lookup directories. Vela has no `NODE_PATH`
-  // search list yet, so the REPL completer sees an empty list.
+  // Node's `Module.globalPaths`: a copy of the global lookup directories, for introspection.
   static globalPaths: string[] = [];
+  // Node's `Module._initPaths`: `NODE_PATH`, then ~/.node_modules, ~/.node_libraries and
+  // $PREFIX/lib/node, where `process.execPath` is $PREFIX/bin/node.
+  static _initPaths(): void {
+    if (host === undefined) return;
+    const homeDir = host.env("HOME");
+    const nodePath = host.env("NODE_PATH");
+    const prefixDir = host.resolvePath(host.execPath(), "..", "..");
+    const paths = [host.resolvePath(prefixDir, "lib", "node")];
+    if (homeDir) {
+      paths.unshift(host.resolvePath(homeDir, ".node_libraries"));
+      paths.unshift(host.resolvePath(homeDir, ".node_modules"));
+    }
+    if (nodePath) {
+      paths.unshift(...nodePath.split(":").filter(Boolean));
+    }
+    modulePaths = paths;
+    Module.globalPaths = modulePaths.slice();
+  }
   static _resolveLookupPaths(request: string, parent?: Module | null): string[] | null {
     if (host?.builtin(request) !== undefined) return null;
-    const relative = request.charCodeAt(0) === 46 && (
-      request.length === 1 ||
-      request.charCodeAt(1) === 46 ||
-      request.charCodeAt(1) === 47
-    );
-    if (!relative) {
-      const paths = parent?.paths?.length ? parent.paths.slice() : [];
-      for (const entry of nodeModulePaths(parent?.path || host?.cwd() || ".")) {
-        if (!paths.includes(entry)) paths.push(entry);
+    // Check for node modules paths.
+    if (
+      request.charAt(0) !== "." ||
+      (request.length > 1 && request.charAt(1) !== "." && request.charAt(1) !== "/")
+    ) {
+      let paths: string[];
+      if (parent?.paths?.length) {
+        paths = modulePaths.slice();
+        paths.unshift(...parent.paths);
+      } else {
+        paths = modulePaths;
       }
       return paths.length > 0 ? paths : null;
     }
+    // In REPL, parent.filename is null.
     if (!parent || !parent.id || !parent.filename) return ["."];
     return [directoryOf(parent.filename)];
   }
@@ -343,11 +373,7 @@ function makeRequire(module: Module, resolveLinked?: Resolve): Require {
   };
   const paths = function paths(request: string): string[] | null {
     validateString(request, "request");
-    if (host !== undefined && host.builtin(request) !== undefined) return null;
-    if (request === "." || request === ".." || request.startsWith("./") || request.startsWith("../")) {
-      return [module.path];
-    }
-    return module.paths.slice();
+    return Module._resolveLookupPaths(request, module);
   };
   const require = function require(path: string): unknown {
     return module.require(path);

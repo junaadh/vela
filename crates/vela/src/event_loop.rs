@@ -123,6 +123,12 @@ impl<'rt> Run<'rt> {
                 Ok(())
             }
             code => {
+                let mut error = error;
+                if let Some(stack) = self.rt.vm()?.take_uncaught_stack()
+                    && let Some(run) = error.downcast_mut::<RunError>()
+                {
+                    run.use_stack(&stack);
+                }
                 self.exited = true;
                 self.rt.exit_code.set(Some(match code {
                     Value::Number(code) => code as i32,

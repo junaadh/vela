@@ -257,6 +257,20 @@ pub enum RunError {
 }
 
 impl RunError {
+    /// Takes the summary line from the uncaught error's `stack`, read once nothing handled
+    /// it, as Node prints it: `Error [ERR_X]: message` where the summary is `Error: message`.
+    pub fn use_stack(&mut self, stack: &str) {
+        match self {
+            RunError::Uncaught { summary: Some(summary), .. } => {
+                if let Some(header) = stack_header(stack, summary) {
+                    *summary = header;
+                }
+            }
+            RunError::Traced { error, .. } => error.use_stack(stack),
+            _ => {}
+        }
+    }
+
     /// The code a program ended itself with ([RunError::Exit]), through a trace.
     pub fn exit_code(&self) -> Option<i32> {
         match self {
@@ -1172,6 +1186,11 @@ impl Vm {
         vals.push(self.heap.take_uncaught());
         let result = self.invoke(program, name, Params::Vals(&vals), host, limits, false)?;
         self.export(program, result, 0)
+    }
+
+    /// The `stack` the loop read from an uncaught throw no listener handled, once.
+    pub fn take_uncaught_stack(&mut self) -> Option<String> {
+        self.heap.take_uncaught_stack()
     }
 
     /// The result [Vm::start] kept. With a top-level `await` (`vela_ir::ASYNC_ENTRY`) it
@@ -4465,7 +4484,7 @@ impl Vm {
                     let at = args as usize;
                     let len = (ops[at] as usize).min(self.heap.intrinsics.len());
                     for i in 0..len {
-                        self.heap.intrinsics[i] = r!(ops[at + 1 + i]);
+                        self.heap.set_intrinsic(pool, i, r!(ops[at + 1 + i]))?;
                     }
                     r!(dst) = Val::UNDEFINED;
                 }
@@ -4669,4 +4688,14 @@ impl Vm {
             }
         }
     }
+}
+
+/// The lines of an error's `stack` before its frames, which Node prints for an uncaught
+/// error: `Error [ERR_X]: message` where `summary` is `Error: message`. `None` when the
+/// stack does not carry the summary's message, as a replaced `stack` may not.
+fn stack_header(stack: &str, summary: &str) -> Option<String> {
+    let end = stack.find("\n    at ").unwrap_or(stack.len());
+    let header = stack[..end].trim_end();
+    let message = summary.split_once(": ").map_or(summary, |(_, message)| message);
+    (header != summary && !message.is_empty() && header.ends_with(message)).then(|| header.to_string())
 }

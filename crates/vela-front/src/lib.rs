@@ -4295,8 +4295,14 @@ impl Context<'_> {
             // Node's tick checkpoint is this frame (`at process.processTicksAndRejections`),
             // which `util.callbackify` checks for. The rest of the prelude stays frameless.
             "node:internal/process/task_queues".into()
-        } else if self.prelude || source.name.starts_with("vela:") || (source.commonjs && commonjs_wrapper(name)) {
-            // No frame: the library's code and the wrappers Vela puts around CommonJS.
+        } else if self.prelude
+            || source.name.starts_with("vela:")
+            || source.name.starts_with("host:node:internal/vela/")
+            || (source.commonjs && commonjs_wrapper(name))
+        {
+            // No frame: the library's code, Vela's stand-ins for Node's C++ bindings
+            // (`internal/vela`), whose frames Node's traces cannot have, and the wrappers
+            // Vela puts around CommonJS.
             String::new()
         } else if !source.commonjs && Path::new(&source.name).is_absolute() {
             // Node names an ES module's frames by its URL, a CommonJS module's by its path.

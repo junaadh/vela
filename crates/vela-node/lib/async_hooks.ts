@@ -206,7 +206,8 @@ function syncTimerAsyncHooks(): void {
         const domain = activeProcessDomain();
         return [trigger, ctx, domain];
       },
-      (captured: unknown, asyncId: number, triggerAsyncId: number, fn: () => void) => {
+      // Named, as Node's `processImmediate` and `listOnTimeout` are (see vm.ts).
+      function runInAsyncContext(captured: unknown, asyncId: number, triggerAsyncId: number, fn: () => void): void {
         const snapshot = Array.isArray(captured) ? captured as [number, unknown, DomainLike | null] : undefined;
         const ctx = snapshot?.[1];
         const domain = snapshot?.[2] ?? null;
@@ -218,17 +219,20 @@ function syncTimerAsyncHooks(): void {
           ArrayPrototypePush(triggerIdStack, triggerAsyncId);
           emitBefore(asyncId);
         }
+        // As Node's InternalCallbackScope: an error that escapes the callback reaches the
+        // uncaught-exception handlers while the callback's context is still current (the
+        // REPL finds its owner through it). Those handlers reset the context afterwards.
+        let escaped = false;
         try {
           fn();
           if (domain !== null) domain.exit();
         } catch (err) {
-          if (domain !== null) {
-            if (!domain._errorHandler(err)) throw err;
-          } else {
+          if (domain === null || !domain._errorHandler(err)) {
+            escaped = true;
             throw err;
           }
         } finally {
-          setAsyncContext(prevCtx);
+          if (!escaped) setAsyncContext(prevCtx);
           if (hasHooks) {
             emitAfter(asyncId);
             ArrayPrototypePop(asyncIdStack);

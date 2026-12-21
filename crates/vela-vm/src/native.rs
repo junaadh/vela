@@ -205,6 +205,7 @@ natives! {
     TIMERS_REFED = "timersRefed",
     TIMER_DUE = "timerDue",
     LOOP_NOW = "loopNow",
+    UNCAUGHT_STACK = "uncaughtStack",
     // ArrayBuffer, typed arrays and DataView
     BUFFER_NEW = "bufferNew",
     BUFFER_LENGTH = "bufferLength",
@@ -578,6 +579,14 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
         id::TIMERS_REFED => Ok(Val::num(f64::from(heap.timers_refed()))),
         id::TIMER_DUE => Ok(heap.timer_due(num(heap, 0)?)),
         id::LOOP_NOW => Ok(Val::num(heap.loop_now(arg(0).truthy()))),
+        // The `stack` of a throw no listener handled, which the host prints.
+        id::UNCAUGHT_STACK => {
+            if let V::Str(text) = arg(0).unpack() {
+                let text = crate::value::units(pool, heap, text).lossy();
+                heap.note_uncaught_stack(text);
+            }
+            Ok(Val::UNDEFINED)
+        }
         id::NEXT_UNHANDLED => heap.next_unhandled(arg(0)).map(Val::bool),
         id::CLASS_CALL => {
             let how = match arg(1).as_num() {
@@ -743,7 +752,7 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
         }
         // `setIntrinsic(index, value)`: a prototype the prelude registers early.
         id::SET_INTRINSIC => {
-            heap.set_intrinsic(arg(0).as_num().unwrap_or(-1.0) as usize, arg(1));
+            heap.set_intrinsic(pool, arg(0).as_num().unwrap_or(-1.0) as usize, arg(1))?;
             Ok(Val::UNDEFINED)
         }
         // `setDirect(which, f)`: a function the VM can do itself (see heap/direct.rs).

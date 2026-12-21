@@ -6,9 +6,9 @@ TC39's test262 at the commit in `tests/test262/fetch.sh`, run by
 | | tests |
 |---|---|
 | total | 52505 |
-| pass | 36345 |
+| pass | 36355 |
 | skip | 1125 |
-| fail or not run | 15035 |
+| fail or not run | 15025 |
 
 ## Commonest failures under test/ (last report)
 

@@ -310,6 +310,9 @@ function processTopLevelAwait(src: string): string | null {
   );
 }
 
+// Node's `module.exports = { processTopLevelAwait }`.
+const awaitExports = { processTopLevelAwait };
+
 export { processTopLevelAwait };
-export default { processTopLevelAwait };
-export { processTopLevelAwait as 'module.exports' };
+export default awaitExports;
+export { awaitExports as 'module.exports' };

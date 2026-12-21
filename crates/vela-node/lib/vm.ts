@@ -20,8 +20,8 @@ const {
   ObjectCreate,
   ObjectDefineProperty,
   ObjectFreeze,
+  ObjectGetOwnPropertyDescriptor,
   ObjectKeys,
-  ObjectSetPrototypeOf,
   PromiseResolve,
   SafeWeakMap,
   SafeWeakSet,
@@ -36,6 +36,8 @@ const {
 const contexts = new SafeWeakSet<object>();
 // Contexts made with `microtaskMode: 'afterEvaluate'`.
 const ownQueues = new SafeWeakSet<object>();
+/** Contexts made with `DONT_CONTEXTIFY`: ordinary globals, with no interceptor. */
+const uncontextified = new SafeWeakSet<object>();
 const { asyncDepth, leaveAsync, runMicrotasks } = internalBinding('vela_loop');
 
 export const constants = ObjectFreeze({
@@ -188,47 +190,38 @@ function rewriteCompiledStack(
 }
 
 const VANILLA_BUILTINS = [
-  'AggregateError', 'Array', 'ArrayBuffer', 'Atomics', 'BigInt', 'BigInt64Array',
-  'BigUint64Array', 'Boolean', 'DataView', 'Date', 'Error', 'EvalError',
-  'Float16Array', 'Float32Array', 'Float64Array', 'Function', 'Infinity',
-  'Int16Array', 'Int32Array', 'Int8Array', 'JSON', 'Map', 'Math', 'NaN',
-  'Number', 'Object', 'Promise', 'Proxy', 'RangeError', 'ReferenceError',
-  'Reflect', 'RegExp', 'Set', 'SharedArrayBuffer', 'String', 'Symbol',
-  'SyntaxError', 'TypeError', 'URIError', 'Uint16Array', 'Uint32Array',
-  'Uint8Array', 'Uint8ClampedArray', 'WeakMap', 'WeakSet', 'decodeURI',
-  'decodeURIComponent', 'encodeURI', 'encodeURIComponent', 'eval', 'globalThis',
-  'isFinite', 'isNaN', 'parseFloat', 'parseInt', 'undefined',
+  'Object', 'Function', 'Array', 'Number', 'parseFloat', 'parseInt', 'Infinity',
+  'NaN', 'undefined', 'Boolean', 'String', 'Symbol', 'Date', 'Promise', 'RegExp',
+  'Error', 'AggregateError', 'EvalError', 'RangeError', 'ReferenceError',
+  'SyntaxError', 'TypeError', 'URIError', 'globalThis', 'JSON', 'Math', 'Intl',
+  'ArrayBuffer', 'Atomics', 'Uint8Array', 'Int8Array', 'Uint16Array', 'Int16Array',
+  'Uint32Array', 'Int32Array', 'BigUint64Array', 'BigInt64Array',
+  'Uint8ClampedArray', 'Float32Array', 'Float64Array', 'Float16Array', 'DataView',
+  'Map', 'BigInt', 'Set', 'Iterator', 'WeakMap', 'WeakSet', 'Proxy', 'Reflect',
+  'FinalizationRegistry', 'WeakRef', 'decodeURI', 'decodeURIComponent', 'encodeURI',
+  'encodeURIComponent', 'escape', 'unescape', 'eval', 'isFinite', 'isNaN', 'console',
+  'Temporal', 'SuppressedError', 'DisposableStack', 'AsyncDisposableStack',
+  'SharedArrayBuffer', 'WebAssembly',
 ];
 
-let vanillaBuiltins: object | undefined;
-
-function vanillaContextBuiltins(): object {
-  if (vanillaBuiltins !== undefined) return vanillaBuiltins;
-  const proto: Record<string, unknown> = {};
+/**
+ * Gives a new uncontextified global the built-ins as own, non-enumerable properties, in
+ * V8's order: `Object.getOwnPropertyNames` lists them and `Object.keys` does not.
+ * `globalThis` is the global itself. Names Vela does not have yet are left out.
+ */
+function defineVanillaBuiltins(global: Record<string, unknown>): void {
   for (const name of VANILLA_BUILTINS) {
-    if (name === 'globalThis') {
-      ObjectDefineProperty(proto, name, {
-        __proto__: null,
-        configurable: true,
-        enumerable: false,
-        get(this: unknown): unknown {
-          return this;
-        },
-      });
-      continue;
-    }
-    const value = (globalThis as Record<string, unknown>)[name];
+    const value = name === 'globalThis' ? global : (globalThis as Record<string, unknown>)[name];
     if (value === undefined && name !== 'undefined') continue;
-    ObjectDefineProperty(proto, name, {
+    const fixed = name === 'undefined' || name === 'NaN' || name === 'Infinity';
+    ObjectDefineProperty(global, name, {
       __proto__: null,
-      configurable: true,
+      configurable: !fixed,
       enumerable: false,
-      writable: true,
+      writable: !fixed,
       value,
     });
   }
-  vanillaBuiltins = proto;
-  return proto;
 }
 
 export function isContext(sandbox: unknown): boolean {
@@ -254,8 +247,9 @@ export function createContext(
     const fresh: Record<string, unknown> = {};
     // Node's uncontextified global still has the built-ins, as non-enumerable
     // properties, so `context.Array` is a function and `Object.keys(context)` is empty.
-    ObjectSetPrototypeOf(fresh, vanillaContextBuiltins());
+    defineVanillaBuiltins(fresh);
     contexts.add(fresh);
+    uncontextified.add(fresh);
     if (options?.microtaskMode === 'afterEvaluate') ownQueues.add(fresh);
     applyCodeGeneration(fresh, options);
     return fresh;
@@ -334,9 +328,11 @@ function vmLeave(): void {
 // A callback scheduled while a context is active must run in that context.
 // The test passes the outer `setTimeout` into the sandbox, so the timer itself
 // is what has to re-enter.
+// Named, as Node's `processImmediate` and `listOnTimeout` are: the REPL cuts a stack
+// at the last frame without a name, which must be the user's callback.
 internalBinding('vela_loop').setVmContextHooks(
   () => currentRealm(),
-  (ctx: unknown, fn: () => void) => {
+  function runInScheduledContext(ctx: unknown, fn: () => void): void {
     vmEnter(ctx as Record<string, unknown>);
     try {
       fn();
@@ -350,6 +346,9 @@ const evalScriptHook = (globalThis as Record<string, unknown>).__velaEvalScript 
   | typeof import('vela:eval').evalScript
   | undefined;
 const scriptHasLexical = (globalThis as Record<string, unknown>).__velaScriptHasLexical as
+  | ((ctx: object, name: string) => boolean)
+  | undefined;
+const scriptHasVar = (globalThis as Record<string, unknown>).__velaScriptHasVar as
   | ((ctx: object, name: string) => boolean)
   | undefined;
 const setScriptStrict = (globalThis as Record<string, unknown>).__velaSetScriptStrict as
@@ -537,11 +536,38 @@ function scriptBindings(code: string): { vars: string[]; lexicals: string[] } {
   return { vars, lexicals };
 }
 
+/** The global's own names that are not configurable: `undefined`, `NaN`, `Infinity`. */
+function isFixedBuiltin(name: string): boolean {
+  return name === 'undefined' || name === 'NaN' || name === 'Infinity';
+}
+
+/** Whether `ctx` is an ordinary global: the main one or a `DONT_CONTEXTIFY` one. */
+function isOrdinaryGlobal(ctx: Record<string, unknown>): boolean {
+  return ctx === globalThis || uncontextified.has(ctx);
+}
+
+/**
+ * A restricted global property: a non-configurable own property of the global. A
+ * contextified sandbox stands behind V8's global, whose fixed built-ins count too.
+ */
+function isRestrictedGlobal(ctx: Record<string, unknown>, name: string): boolean {
+  if (!isOrdinaryGlobal(ctx) && isFixedBuiltin(name)) return true;
+  const descriptor = ObjectGetOwnPropertyDescriptor(ctx, name);
+  return descriptor !== undefined && descriptor.configurable === false;
+}
+
 function checkScriptRedeclaration(code: string, ctx: Record<string, unknown>): void {
-  if (typeof scriptHasLexical !== 'function') return;
+  if (typeof scriptHasLexical !== 'function' || typeof scriptHasVar !== 'function') return;
   const { vars, lexicals } = scriptBindings(code);
   for (const name of lexicals) {
-    if (scriptHasLexical(ctx, name) || Object.prototype.hasOwnProperty.call(ctx, name)) {
+    // As GlobalDeclarationInstantiation: an earlier script's declaration of the name,
+    // or a restricted global property. V8 records var names only on an ordinary
+    // global; a contextified sandbox's vars sit behind its interceptor and never conflict.
+    if (
+      scriptHasLexical(ctx, name) ||
+      (isOrdinaryGlobal(ctx) && scriptHasVar(ctx, name)) ||
+      isRestrictedGlobal(ctx, name)
+    ) {
       throw new SyntaxError(`Identifier '${name}' has already been declared`);
     }
   }

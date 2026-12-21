@@ -221,6 +221,8 @@ pub(crate) struct Promises {
     /// The last value a throw left uncaught, for the host's loop to hand to Node's
     /// 'uncaughtException' (see `Vm::call_with_uncaught`).
     uncaught: Val,
+    /// The `stack` of an uncaught throw nothing handled, read for the host to print.
+    uncaught_stack: Option<String>,
     /// The host's rooted values (`api::Root`), by slot (`UNDEFINED` when free).
     handles: Vec<Val>,
     handle_free: Vec<u32>,
@@ -253,6 +255,7 @@ impl Default for Promises {
             host_free: Vec::new(),
             held: Val::UNDEFINED,
             uncaught: Val::UNDEFINED,
+            uncaught_stack: None,
             handles: Vec::new(),
             handle_free: Vec::new(),
             async_ctx: Val::UNDEFINED,
@@ -551,6 +554,14 @@ impl Heap {
 
     pub(crate) fn set_uncaught(&mut self, value: Val) {
         self.promises.uncaught = value;
+    }
+
+    pub(crate) fn note_uncaught_stack(&mut self, stack: String) {
+        self.promises.uncaught_stack = Some(stack);
+    }
+
+    pub(crate) fn take_uncaught_stack(&mut self) -> Option<String> {
+        self.promises.uncaught_stack.take()
     }
 
     /// The value the last uncaught throw left, once.

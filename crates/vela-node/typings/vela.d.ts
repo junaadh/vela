@@ -727,6 +727,8 @@ declare module 'vela:node/net' {
   export function writeSocket(id: number, data: Uint8Array): Promise<number>;
   /** `writeSocket` on this thread. Returns an errno, `0` when the bytes are written. */
   export function writeSocketSync(id: number, data: Uint8Array): number;
+  /** Writes what the kernel takes now: the byte count, or a negative errno. */
+  export function tryWriteSocket(id: number, data: Uint8Array): number;
   export function shutdownSocket(id: number): Promise<number>;
   export function closeSocket(id: number): void;
   /** Wake a blocked read so destroy can deliver bytes already received. */

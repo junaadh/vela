@@ -1797,10 +1797,12 @@ impl Heap {
     }
 
     /// Registers intrinsic `which` ahead of the prelude's `__vela_intrinsics`: the
-    /// prototypes every object made after it must inherit from.
-    pub(crate) fn set_intrinsic(&mut self, which: usize, value: Val) {
+    /// prototypes every object made after it must inherit from. `Function.prototype` is
+    /// a function, kept as the object behind it, as any function prototype is.
+    pub(crate) fn set_intrinsic(&mut self, pool: Pool<'_>, which: usize, value: Val) -> Result<(), RunError> {
+        let value = if which == FUNCTION_PROTO { self.prototype_object(pool, value)? } else { value };
         let Some(slot) = self.intrinsics.get_mut(which) else {
-            return;
+            return Ok(());
         };
         *slot = value;
         if which == OBJECT_PROTO
@@ -1808,6 +1810,7 @@ impl Heap {
         {
             self.object_root = self.shapes.root(proto);
         }
+        Ok(())
     }
 
     /// `new_object(0)` without growing anything (for the threaded fast path).
@@ -2631,10 +2634,12 @@ impl Heap {
         let V::Object(index) = target.unpack() else {
             return Ok(());
         };
+        // A function parent is kept as its own prototype value, so
+        // `Object.getPrototypeOf(target)` gives back that function.
         let parent = if parent == Val::UNDEFINED {
             self.intrinsics[FUNCTION_PROTO]
         } else {
-            self.as_object(pool, parent)?
+            self.prototype_object(pool, parent)?
         };
         let proto = match parent.unpack() {
             V::Object(proto) => proto,
@@ -2698,7 +2703,7 @@ impl Heap {
                 return self.proxy_set(pool, target, atom, value);
             }
             let object = self.as_object(pool, target)?;
-            return self.set(pool, object, atom, value).map(|_| Ic::EMPTY);
+            return self.set_receiver(pool, object, target, atom, value).map(|_| Ic::EMPTY);
         }
         if let V::Array(index) = target.unpack() {
             if atom == LENGTH {
@@ -2716,10 +2721,16 @@ impl Heap {
                 self.set_element(index, i, value)?;
             } else {
                 let props = self.array_props(pool, index)?;
-                self.set(pool, Val::object(props), atom, value)?;
+                self.set_receiver(pool, Val::object(props), target, atom, value)?;
             }
             return Ok(Ic::EMPTY);
         }
+        self.set_receiver(pool, target, target, atom, value)
+    }
+
+    /// `set` on object `target`, where a setter runs with `receiver` as `this`: the
+    /// function or array whose properties `target` holds, or `target` itself.
+    fn set_receiver(&mut self, pool: Pool<'_>, target: Val, receiver: Val, atom: u32, value: Val) -> Result<Ic, RunError> {
         let V::Object(index) = target.unpack() else {
             return Err(match target.unpack() {
                 V::Undefined | V::Null => {
@@ -2742,7 +2753,7 @@ impl Heap {
         if let Some((slot, flags)) = self.shapes.property(rec.shape, atom) {
             if flags & shape::ACCESSOR != 0 {
                 let pair = self.slots.data[(rec.start + slot) as usize];
-                return self.setter(pair, target, value);
+                return self.setter(pair, receiver, value);
             }
             if flags & shape::WRITABLE == 0 {
                 return Err(RunError::Fault(Fault::ReadOnly));
@@ -2760,7 +2771,7 @@ impl Heap {
         while holder != NO_PROTO {
             let proto = self.object(holder)?;
             if let Some(array) = self.array_of_proto(holder) {
-                match self.array_proto_set(pool, array, atom, target, value)? {
+                match self.array_proto_set(pool, array, atom, receiver, value)? {
                     ArrayProtoSet::Continue => {}
                     ArrayProtoSet::AddOwn => break,
                     ArrayProtoSet::Done(ic) => return Ok(ic),
@@ -2769,7 +2780,7 @@ impl Heap {
             if let Some((slot, flags)) = self.shapes.property(proto.shape, atom) {
                 if flags & shape::ACCESSOR != 0 {
                     let pair = self.slots.data[(proto.start + slot) as usize];
-                    return self.setter(pair, target, value);
+                    return self.setter(pair, receiver, value);
                 }
                 if flags & shape::WRITABLE == 0 {
                     return Err(RunError::Fault(Fault::ReadOnly));
@@ -3951,7 +3962,8 @@ impl Heap {
             }
             closer.push(current);
             current = self.prototype_of(pool, current)?;
-            if !matches!(current.unpack(), V::Object(_) | V::Array(_)) {
+            // A prototype may be a function: `Function.prototype` is one.
+            if !matches!(current.unpack(), V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_)) {
                 break;
             }
         }

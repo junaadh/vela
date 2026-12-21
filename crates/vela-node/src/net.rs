@@ -514,6 +514,34 @@ pub(crate) fn install(registry: &mut Registry) {
             )
         })
         .and_then(|module| {
+            // libuv's `uv_try_write`: what the kernel takes now, without waiting. Returns the
+            // bytes written, or a negative errno. A full write completes the stream's write
+            // request synchronously, as Node's `req.async === false`.
+            module.function(
+                "tryWriteSocket",
+                |cx: &mut Cx, id: f64, data: TypedArray<u8>| -> Result<f64, Throw> {
+                    SOCKETS.with_borrow_mut(|m| {
+                        let Some(entry) = m.get(id as u32) else {
+                            return Ok(f64::from(uv_error(EINVAL).0));
+                        };
+                        let slice = cx.slice(data)?;
+                        let mut offset = 0usize;
+                        while offset < slice.len() {
+                            match entry.kind.write(&slice[offset..]) {
+                                Ok(0) => break,
+                                Ok(n) => offset += n,
+                                Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+                                Err(err) if err.kind() == ErrorKind::WouldBlock => break,
+                                Err(err) if offset == 0 => return Ok(uv_errno(&err)),
+                                Err(_) => break,
+                            }
+                        }
+                        Ok(offset as f64)
+                    })
+                },
+            )
+        })
+        .and_then(|module| {
             module.async_function("shutdownSocket", |id: f64, resolver: Resolver<f64>| {
                 let errno = SOCKETS.with_borrow_mut(|m| {
                     m.get(id as u32)

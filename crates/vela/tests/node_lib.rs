@@ -103,3 +103,30 @@ fn stopped_vm_scripts() {
 fn memory_timers_and_workers() {
     prints_as_node("memory");
 }
+
+#[cfg(feature = "cli")]
+#[test]
+fn repl_contexts_syntax_errors_and_writes() {
+    prints_as_node("repl");
+}
+
+/// `-i` with no script runs Node's REPL on stdin, banner included.
+#[cfg(feature = "cli")]
+#[test]
+fn interactive_flag_runs_nodes_repl() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let mut child = Command::new(env!("CARGO_BIN_EXE_vela"))
+        .arg("-i")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("vela runs");
+    child.stdin.take().unwrap().write_all(b"1 + 1\nlet x y;\nmodule.id\n.exit\n").unwrap();
+    let out = child.wait_with_output().unwrap();
+    // What `node -i` (Node 26.12.1) prints for the same input.
+    let expected = "Welcome to Node.js v26.12.1.\nType \".help\" for more information.\n> 2\n> let x y;\n      ^\n\nUncaught SyntaxError: Unexpected identifier 'y'\n> '<repl>'\n> ";
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+}

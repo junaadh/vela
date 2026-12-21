@@ -1,0 +1,16 @@
+plain SyntaxError ok ok ok SyntaxError ok SyntaxError
+uncontextified SyntaxError ok ok SyntaxError SyntaxError ok SyntaxError
+builtins 0 true true true false false true
+immediates 1 caught boom 2 3
+pending 0
+socket "a\nb\n"
+context 0 1 1 undefined undefined "0\n1\nundefined\ntrue\n"
+Uncaught SyntaxError: Unexpected identifier 'y'
+Uncaught SyntaxError: Unexpected number
+Uncaught SyntaxError: Unexpected string
+Uncaught SyntaxError: Unexpected token '}'
+Uncaught SyntaxError: Invalid or unexpected token
+Uncaught SyntaxError: Invalid or unexpected token
+Uncaught SyntaxError: Unexpected token 'else'
+complete null [[],null] 0
+await "1\n21\n"
