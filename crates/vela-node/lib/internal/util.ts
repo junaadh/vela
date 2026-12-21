@@ -9,6 +9,7 @@ import { signals as osSignals } from 'vela:node/os';
 import {
   getErrorMessage as uvGetErrorMessage,
 } from 'vela:node/uv';
+import { sleep as hostSleep } from 'vela:node/process';
 
 const {
   ArrayPrototypePush,
@@ -31,6 +32,7 @@ const {
   ReflectGet,
   RegExpPrototypeExec,
   RegExpPrototypeSymbolReplace,
+  RegExpPrototypeSymbolSplit,
   SafeSet,
   SafeWeakRef,
   StringPrototypeIncludes,
@@ -153,6 +155,23 @@ function SideEffectFreeRegExpPrototypeSymbolReplace(regex: RegExp, string: strin
 
 function SideEffectFreeRegExpPrototypeExec(regex: RegExp, string: string): RegExpExecArray | null {
   return RegExpPrototypeExec(regex, string);
+}
+
+function SideEffectFreeRegExpPrototypeSymbolSplit(regex: RegExp, string: string, limit?: number): string[] {
+  return RegExpPrototypeSymbolSplit(regex, string, limit);
+}
+
+/** Node's `decorateErrorStack`: put a syntax error's source and caret above its stack, once. */
+function decorateErrorStack(err: unknown): void {
+  if (!isError(err) || !err.stack) return;
+  const symbols = internalBinding('util').privateSymbols;
+  const marked = err as Error & { [key: symbol]: unknown };
+  if (marked[symbols.decorated_private_symbol]) return;
+  const arrow = marked[symbols.arrow_message_private_symbol];
+  if (typeof arrow === 'string' && arrow.length > 0) {
+    err.stack = arrow + err.stack;
+    marked[symbols.decorated_private_symbol] = true;
+  }
 }
 
 /** Node's `DOMException` (internal/per_context/domexception). */
@@ -689,6 +708,13 @@ function emitExperimentalWarning(feature: string): void {
   process.emitWarning(msg, 'ExperimentalWarning');
 }
 
+function sleep(msec: number): void {
+  const validators: InternalValidators = lazyValidators();
+  const validateUint32: typeof validators.validateUint32 = validators.validateUint32;
+  validateUint32(msec, 'msec');
+  hostSleep(msec);
+}
+
 export {
   assignFunctionName,
   emitExperimentalWarning,
@@ -707,6 +733,7 @@ export {
   getSystemErrorMap,
   getSystemErrorMessage,
   getSystemErrorName,
+  decorateErrorStack,
   isError,
   join,
   kCustomPromisifyArgsSymbol as customPromisifyArgs,
@@ -721,7 +748,9 @@ export {
   kEnumerableProperty,
   getConstructorOf,
   SideEffectFreeRegExpPrototypeSymbolReplace,
+  SideEffectFreeRegExpPrototypeSymbolSplit,
   normalizeEncoding,
   setOwnProperty,
   spliceOne,
+  sleep,
 };

@@ -4,6 +4,8 @@ import { Buffer } from 'node:buffer';
 import { AbortController, type AbortSignal } from 'node:internal/abort_controller';
 import { TextDecoder, TextEncoder } from 'node:internal/encoding';
 import { codes } from 'node:internal/errors';
+import { isSharedArrayBuffer } from 'node:internal/util/types';
+import { kState } from 'node:internal/webstreams/util';
 import {
   createBrotliCompress,
   createBrotliDecompress,
@@ -229,6 +231,9 @@ export class ReadableByteStreamController {
     if (!ArrayBuffer.isView(chunk)) {
       throw new TypeError('chunk must be an ArrayBufferView');
     }
+    if (isSharedArrayBuffer(chunk.buffer)) {
+      throw new ERR_INVALID_ARG_VALUE('chunk', chunk, 'must not be backed by a SharedArrayBuffer');
+    }
     const bytes = new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
     this.#stream._enqueue(bytes);
   }
@@ -314,6 +319,9 @@ export class ReadableStreamBYOBReader {
     if (!ArrayBuffer.isView(view)) {
       return PromiseReject(new TypeError('view must be an ArrayBufferView'));
     }
+    if (isSharedArrayBuffer(view.buffer)) {
+      return PromiseReject(new ERR_INVALID_ARG_VALUE('view', view, 'must not be backed by a SharedArrayBuffer'));
+    }
     if (view.byteLength === 0) {
       return PromiseReject(new TypeError('view must have non-zero byteLength'));
     }
@@ -367,6 +375,7 @@ export class ReadableStream<R = unknown> {
   #sizeFn: ((chunk: R) => number) | undefined;
   #source: UnderlyingSource<R>;
   #controller: ReadableStreamDefaultController<R> | ReadableByteStreamController;
+  [kState]: { controller: ReadableStreamDefaultController<R> | ReadableByteStreamController };
 
   constructor(underlyingSource: UnderlyingSource<R> = {}, strategy?: QueuingStrategy<R>) {
     if (underlyingSource !== null && typeof underlyingSource !== 'object') {
@@ -386,6 +395,7 @@ export class ReadableStream<R = unknown> {
       this.#sizeFn = strategy?.size;
       this.#controller = new ReadableStreamDefaultController<R>(this);
     }
+    this[kState] = { controller: this.#controller };
 
     if (typeof source.start === 'function') {
       try {
@@ -940,6 +950,7 @@ export class WritableStream<W = unknown> {
   #writerClosed: Deferred<undefined> | null = null;
   #sink: UnderlyingSink<W>;
   #controller: WritableStreamDefaultController;
+  [kState]: { controller: WritableStreamDefaultController };
   #highWaterMark: number;
   #startPromise: Promise<unknown>;
   #writeChain: Promise<unknown> = PromiseResolve(undefined);
@@ -951,6 +962,7 @@ export class WritableStream<W = unknown> {
     this.#sink = underlyingSink ?? {};
     this.#highWaterMark = extractHighWaterMark(strategy, 1);
     this.#controller = new WritableStreamDefaultController(this as unknown as WritableStream<unknown>);
+    this[kState] = { controller: this.#controller };
     if (typeof this.#sink.start === 'function') {
       try {
         this.#startPromise = PromiseResolve(this.#sink.start(this.#controller));

@@ -587,9 +587,19 @@ export interface ZlibSubConstructor {
   readonly prototype: ZlibBase;
 }
 
-function makeZlibConstructor(mode: number): ZlibSubConstructor {
+let instantiationWarned = false;
+
+function makeZlibConstructor(mode: number, name: string): ZlibSubConstructor {
   const Ctor: ZlibSubConstructor = function (this: ZlibBase | undefined, opts?: ZlibOptions): ZlibBase {
     if (!(this instanceof Ctor)) {
+      if (!instantiationWarned) {
+        instantiationWarned = true;
+        process.emitWarning(
+          `Instantiating ${name} without the 'new' keyword has been deprecated.`,
+          'DeprecationWarning',
+          'DEP0184',
+        );
+      }
       return new Ctor(opts);
     }
     const validated = validateOptions(opts, mode);
@@ -607,20 +617,21 @@ function makeZlibConstructor(mode: number): ZlibSubConstructor {
   } as ZlibSubConstructor;
   ObjectSetPrototypeOf(Ctor.prototype, ZlibBase.prototype);
   ObjectSetPrototypeOf(Ctor, ZlibBase);
+  ObjectDefineProperty(Ctor, 'name', { __proto__: null, value: name, configurable: true });
   return Ctor;
 }
 
-export const Deflate: ZlibSubConstructor = makeZlibConstructor(constants.DEFLATE);
-export const Inflate: ZlibSubConstructor = makeZlibConstructor(constants.INFLATE);
-export const Gzip: ZlibSubConstructor = makeZlibConstructor(constants.GZIP);
-export const Gunzip: ZlibSubConstructor = makeZlibConstructor(constants.GUNZIP);
-export const DeflateRaw: ZlibSubConstructor = makeZlibConstructor(constants.DEFLATERAW);
-export const InflateRaw: ZlibSubConstructor = makeZlibConstructor(constants.INFLATERAW);
-export const Unzip: ZlibSubConstructor = makeZlibConstructor(constants.UNZIP);
-export const BrotliCompress: ZlibSubConstructor = makeZlibConstructor(constants.BROTLI_ENCODE);
-export const BrotliDecompress: ZlibSubConstructor = makeZlibConstructor(constants.BROTLI_DECODE);
-export const ZstdCompress: ZlibSubConstructor = makeZlibConstructor(constants.ZSTD_COMPRESS);
-export const ZstdDecompress: ZlibSubConstructor = makeZlibConstructor(constants.ZSTD_DECOMPRESS);
+export const Deflate: ZlibSubConstructor = makeZlibConstructor(constants.DEFLATE, 'Deflate');
+export const Inflate: ZlibSubConstructor = makeZlibConstructor(constants.INFLATE, 'Inflate');
+export const Gzip: ZlibSubConstructor = makeZlibConstructor(constants.GZIP, 'Gzip');
+export const Gunzip: ZlibSubConstructor = makeZlibConstructor(constants.GUNZIP, 'Gunzip');
+export const DeflateRaw: ZlibSubConstructor = makeZlibConstructor(constants.DEFLATERAW, 'DeflateRaw');
+export const InflateRaw: ZlibSubConstructor = makeZlibConstructor(constants.INFLATERAW, 'InflateRaw');
+export const Unzip: ZlibSubConstructor = makeZlibConstructor(constants.UNZIP, 'Unzip');
+export const BrotliCompress: ZlibSubConstructor = makeZlibConstructor(constants.BROTLI_ENCODE, 'BrotliCompress');
+export const BrotliDecompress: ZlibSubConstructor = makeZlibConstructor(constants.BROTLI_DECODE, 'BrotliDecompress');
+export const ZstdCompress: ZlibSubConstructor = makeZlibConstructor(constants.ZSTD_COMPRESS, 'ZstdCompress');
+export const ZstdDecompress: ZlibSubConstructor = makeZlibConstructor(constants.ZSTD_DECOMPRESS, 'ZstdDecompress');
 
 export function createDeflate(opts?: ZlibOptions): ZlibBase {
   return new Deflate(opts);

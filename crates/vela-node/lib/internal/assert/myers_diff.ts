@@ -41,7 +41,7 @@ function areLinesEqual(actual: string, expected: string, checkCommaDisparity: bo
   return false;
 }
 
-function myersDiff(actual: readonly string[], expected: readonly string[], checkCommaDisparity = false): Diff {
+function myersDiff(actual: string | readonly string[], expected: string | readonly string[], checkCommaDisparity = false): Diff {
   const actualLength = actual.length;
   const expectedLength = expected.length;
   const max = actualLength + expectedLength;
@@ -90,7 +90,7 @@ function myersDiff(actual: readonly string[], expected: readonly string[], check
   assert.fail('myersDiff: no path through the edit graph');
 }
 
-function backtrack(trace: readonly Int32Array[], actual: readonly string[], expected: readonly string[],
+function backtrack(trace: readonly Int32Array[], actual: string | readonly string[], expected: string | readonly string[],
                    checkCommaDisparity: boolean): Diff {
   const actualLength = actual.length;
   const expectedLength = expected.length;

@@ -6,10 +6,11 @@
 // for some, an ArrayBuffer); the host reads a Uint8Array, so others are viewed as one.
 
 import { encodingsMap, normalizeEncoding } from 'node:internal/util';
-import { isArrayBufferView, isUint8Array } from 'node:internal/util/types';
+import { isArrayBuffer, isArrayBufferView, isUint8Array } from 'node:internal/util/types';
 import * as host from 'vela:node/buffer';
 
 const {
+  ArrayBufferPrototypeGetDetached,
   MathTrunc,
   NumberIsNaN,
   ObjectAssign,
@@ -201,12 +202,18 @@ function fill(buf: unknown, value: unknown, start: unknown, end: unknown, encodi
   return host.fillString(bytes, value, from, to, number);
 }
 
+/** Whether the memory of `input` went to another owner: Node reads it as empty then. */
+function isDetached(input: ArrayBufferView | ArrayBufferLike): boolean {
+  const buffer = isArrayBufferView(input) ? input.buffer : input;
+  return isArrayBuffer(buffer) && ArrayBufferPrototypeGetDetached(buffer);
+}
+
 function isAscii(input: ArrayBufferView | ArrayBufferLike): boolean {
-  return host.isAscii(bytesOf(input));
+  return isDetached(input) || host.isAscii(bytesOf(input));
 }
 
 function isUtf8(input: ArrayBufferView | ArrayBufferLike): boolean {
-  return host.isUtf8(bytesOf(input));
+  return isDetached(input) || host.isUtf8(bytesOf(input));
 }
 
 function isLatin1(input: string): boolean {

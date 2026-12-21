@@ -5,7 +5,7 @@
 
 import { cares } from 'node:internal/dns/cares';
 import { UDP } from 'node:internal/dgram';
-import { constants as http2Constants, Http2Session } from 'node:internal/http2/core';
+import { constants as http2Constants, Http2Session, Http2Stream } from 'node:internal/http2/core';
 import { nghttp2ErrorString } from 'node:internal/http2/util';
 import { Pipe, PipeConstants, TCP, TCPConnectWrap, TCPConstants } from 'node:internal/net';
 import { osBinding } from 'node:os';
@@ -31,7 +31,7 @@ process.emitWarning(
 const udpWrap = { UDP };
 const tcpWrap = { TCP, TCPConnectWrap, constants: TCPConstants };
 const pipeWrap = { Pipe, constants: PipeConstants };
-const http2Binding = { Http2Session, constants: http2Constants, nghttp2ErrorString };
+const http2Binding = { Http2Session, Http2Stream, constants: http2Constants, nghttp2ErrorString };
 
 let uv: object | undefined;
 

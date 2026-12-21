@@ -1534,6 +1534,10 @@ function formatRaw(
         braces[0] = `${getPrefix(constructor, tag, 'Object')}{`;
       }
       if (keys.length === 0 && protoProps === undefined) {
+        if (isExternal(value)) {
+          const address = getExternalValue(value).toString(16);
+          return ctx.stylize(`[External: ${address}]`, 'special');
+        }
         return `${braces[0]}}`;
       }
     } else if (isRegExp(value)) {
@@ -2721,13 +2725,12 @@ function formatTypedArray(value: TypedArray, length: number, ctx: InspectContext
   const maxLength = MathMin(MathMax(0, ctx.maxArrayLength), length);
   const remaining = value.length - maxLength;
   const output = new Array<string>(maxLength);
-  // Vela: Node picks one formatter by the type of `value[0]` (and `value.length`);
-  // every element of a typed array has that type, so each picks by its own here.
+  const numeric = value.length > 0 && typeof value[0] === 'number';
   for (let i = 0; i < maxLength; ++i) {
     const element = value[i];
-    output[i] = typeof element === 'number' ?
-      formatNumber(ctx.stylize, element, ctx.numericSeparator) :
-      formatBigInt(ctx.stylize, element, ctx.numericSeparator);
+    output[i] = numeric ?
+      formatNumber(ctx.stylize, element as number, ctx.numericSeparator) :
+      formatBigInt(ctx.stylize, element as bigint, ctx.numericSeparator);
   }
   if (remaining > 0) {
     output[maxLength] = remainingText(remaining);

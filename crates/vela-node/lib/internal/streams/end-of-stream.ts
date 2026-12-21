@@ -51,6 +51,9 @@ import {
   type WebStreamLike,
 } from 'node:internal/streams/utils';
 import type { AbortSignal } from 'node:internal/abort_controller';
+import { AsyncResource } from 'node:async_hooks';
+import { enabledHooksExist } from 'node:internal/async_hooks';
+import AsyncContextFrame from 'node:internal/async_context_frame';
 
 type AbortListenerModule = typeof import('node:internal/events/abort_listener');
 
@@ -83,6 +86,13 @@ function isRequest(stream: NodeStream): boolean {
 }
 
 const nop = (): void => {};
+
+function bindAsyncResource(fn: EosCallback, type: string): EosCallback {
+  const resource = new AsyncResource(type);
+  return function(this: NodeStream | WebStreamLike, err?: StreamError | null): void {
+    resource.runInAsyncScope(fn, this, err);
+  };
+}
 
 /**
  * Returns the current stream error tracked by eos(), if any.
@@ -219,7 +229,9 @@ function eos(
     return cleanup;
   }
 
-  // Vela has no async_hooks / AsyncContextFrame yet, so cb is called directly.
+  if (AsyncContextFrame.current() || enabledHooksExist() || AsyncContextFrame.enabled) {
+    cb = bindAsyncResource(cb, 'STREAM_END_OF_STREAM');
+  }
 
   if (immediateResult !== undefined) {
     process.nextTick(() => ReflectApply(cb, stream, immediateResult === null ? [] : [immediateResult]));

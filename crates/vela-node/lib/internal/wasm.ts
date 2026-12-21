@@ -258,6 +258,12 @@ class WasmModule {
   _id: number;
 
   constructor(bytes: BufferSource) {
+    // Look the hook up on each construction. The module may first load while a
+    // `vm` sandbox is active, and that sandbox's `globalThis` does not carry it.
+    const allowed = wasmCodeGenerationAllowed();
+    if (allowed === false) {
+      throw new CompileError('Wasm code generation disallowed by embedder');
+    }
     const u8 = toUint8Array(bytes);
     const [ok, errMsg, id] = hostCompile(u8);
     if (!ok) {
@@ -419,5 +425,15 @@ ObjectDefineProperty(WebAssembly, Symbol.toStringTag, {
 });
 
 void hostMemorySyncFromJs;
+
+function wasmCodeGenerationAllowed(): boolean {
+  const hook = (globalThis as Record<string, unknown>).__velaWasmCodeGenAllowed;
+  if (typeof hook === 'function') return (hook as () => boolean)();
+  // A vm sandbox hides the hook on `globalThis`. The prelude still exposes the
+  // same function as a free name, and that lookup reaches the real global.
+  const freeHook = typeof __velaWasmCodeGenAllowed === 'function' ? __velaWasmCodeGenAllowed : undefined;
+  if (typeof freeHook === 'function') return freeHook();
+  return true;
+}
 
 export default { WebAssembly };
