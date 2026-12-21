@@ -375,6 +375,9 @@ pub enum Op {
     NewPrototype(Reg),
     /// `object.name = value`. The result is `value`. Fails on primitives.
     SetProp(Reg, Vec<u16>, Reg),
+    /// `object.name` defined as a writable, enumerable, configurable data property, as a
+    /// literal's `{ name: value }` does: no setter on the prototypes sees it.
+    DefineProp(Reg, Vec<u16>, Reg),
     /// `object[key]`: the key is converted to a property name.
     GetIndex(Reg, Reg),
     /// `object[key] = value`. The result is `value`.
@@ -794,7 +797,7 @@ fn verify_function(function: &Function, names: &HashMap<&str, u32>, errors: &mut
                     Op::HostCall { args, .. } => (args.clone(), Some(Type::Value), Type::Value),
                     Op::NewObject => (vec![], None, Type::Value),
                     Op::GetProp(object, _) | Op::NewPrototype(object) => (vec![*object], Some(Type::Value), Type::Value),
-                    Op::SetProp(object, _, value) => {
+                    Op::SetProp(object, _, value) | Op::DefineProp(object, _, value) => {
                         (vec![*object, *value], Some(Type::Value), Type::Value)
                     }
                     Op::GetIndex(object, key) => (vec![*object, *key], Some(Type::Value), Type::Value),

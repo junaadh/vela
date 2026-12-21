@@ -1243,6 +1243,26 @@ handler! {
 }
 
 handler! {
+    /// `define.prop` on an inline cache miss: defines it, and caches an add.
+    #[inline(never)]
+    fn op_define_prop_slow(code, pc, cx) {
+        decode!(Insn::DefineProp { src, site });
+        let Some(&s) = cx.vm.sites.get(site as usize) else {
+            fail!(RunError::Fault(Fault::SiteRange))
+        };
+        let (target, value) = (r!(s.obj), r!(src));
+        match cx.vm.heap.define_data(cx.program.pool(), target, s.atom, value) {
+            Ok(Some(ic)) => cx.vm.cache(site as usize, ic),
+            Ok(None) => {}
+            Err(error) => fail!(error),
+        }
+        // Growing the object's storage allocated.
+        safepoint!();
+        next!(pc + 1)
+    }
+}
+
+handler! {
     /// `get.index`: the key is converted and interned, a hash lookup, so always here.
     #[inline(never)]
     fn op_get_index_slow(code, pc, cx) {
@@ -1558,6 +1578,17 @@ handlers! {
         let (target, value) = (r!(s.obj), r!(src));
         if cx.vm.heap.set_cached(target, s.ic, value).is_none() {
             slow!(op_set_prop_slow)
+        }
+        next!(pc + 1)
+    }
+
+    /// Through the site's inline cache: adding the property with room left is a store
+    /// and a structure update.
+    DefineProp { src, site } => fn op_define_prop(code, pc, cx) {
+        let Some(&s) = cx.vm.sites.get(site as usize) else { slow!(op_define_prop_slow) };
+        let (target, value) = (r!(s.obj), r!(src));
+        if cx.vm.heap.set_cached(target, s.ic, value).is_none() {
+            slow!(op_define_prop_slow)
         }
         next!(pc + 1)
     }

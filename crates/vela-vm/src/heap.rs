@@ -2816,6 +2816,23 @@ impl Heap {
         self.add_property(index, atom, value, flags)
     }
 
+    /// `define` of a writable, enumerable, configurable data property, as an object
+    /// literal makes one; with the cache for the next time when it added the property.
+    /// Such an add never looks at the prototypes, so the cache assumes nothing of them.
+    pub(crate) fn define_data(&mut self, pool: Pool<'_>, target: Val, atom: u32, value: Val) -> Result<Option<Ic>, RunError> {
+        if let V::Object(index) = target.unpack()
+            && target != self.intrinsics[ARRAY_PROTO]
+            && let Ok(rec) = self.object(index)
+            && rec.proxy == NO_PROXY
+            && self.shapes.property(rec.shape, atom).is_none()
+        {
+            let ic = self.add_property(index, atom, value, shape::DATA)?;
+            return Ok(Some(Ic { chain: Chain::ALWAYS, ..ic }));
+        }
+        self.define(pool, target, atom, value, shape::DATA)?;
+        Ok(None)
+    }
+
     fn prototype_length(&mut self, pool: Pool<'_>, index: u32, slot: u32, value: Val) -> Result<Val, RunError> {
         let n = to_number(pool, self, value)?;
         if n != f64::from(n as u32) {

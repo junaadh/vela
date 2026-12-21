@@ -3607,6 +3607,9 @@ impl Vm {
                 };
                 format!("Cannot redefine property: {}", self.property_name(program, reg(op(key_at))))
             }
+            (Fault::NotConfigurable, Insn::DefineProp { site: at, .. }) => {
+                format!("Cannot redefine property: {}", name(site(at)?))
+            }
             _ => return None,
         };
         Some(message)
@@ -4309,6 +4312,15 @@ impl Vm {
                     let (target, value) = (r!(site.obj), r!(src));
                     if self.heap.set_cached(target, site.ic, value).is_none() {
                         let ic = self.heap.set(pool, target, site.atom, value)?;
+                        self.cache(index as usize, ic);
+                    }
+                }
+                Insn::DefineProp { src, site: index } => {
+                    let site = self.sites[index as usize];
+                    let (target, value) = (r!(site.obj), r!(src));
+                    if self.heap.set_cached(target, site.ic, value).is_none()
+                        && let Some(ic) = self.heap.define_data(pool, target, site.atom, value)?
+                    {
                         self.cache(index as usize, ic);
                     }
                 }

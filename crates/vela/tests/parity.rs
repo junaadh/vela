@@ -164,6 +164,11 @@ fn function_prototype_is_a_function() {
 }
 
 #[test]
+fn object_literals_define_their_properties() {
+    agree_with_file("object_literal_define.cjs");
+}
+
+#[test]
 fn sloppy_code() {
     agree_with_file("sloppy_code.cjs");
 }

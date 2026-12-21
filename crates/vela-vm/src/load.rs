@@ -157,6 +157,9 @@ pub(crate) enum Insn {
     GetProp { dst: u16, site: u32 },
     /// Sets `sites[site].obj`'s property `sites[site].atom` to `src`.
     SetProp { src: u16, site: u32 },
+    /// Defines `sites[site].obj`'s property `sites[site].atom` as `src`, a data property
+    /// with every attribute (an object literal's).
+    DefineProp { src: u16, site: u32 },
     GetIndex { dst: u16, obj: u16, key: u16 },
     SetIndex { obj: u16, key: u16, src: u16 },
     /// `key in obj`.
@@ -344,6 +347,7 @@ impl Insn {
             | TryExit { .. }
             | Throw { .. }
             | SetProp { .. }
+            | DefineProp { .. }
             | SetIndex { .. }
             | Undecoded { .. } => None,
         }
@@ -1177,7 +1181,8 @@ impl Shift {
                 | SetGlobal { cell: _, .. }
                 | GetGlobal { cell: _, .. }
                 | GetProp { site: _, .. }
-                | SetProp { site: _, .. } => {}
+                | SetProp { site: _, .. }
+                | DefineProp { site: _, .. } => {}
                 Undef { .. } | Null { .. } | Bool { .. } | ShortStr { .. } | Move { .. } | Add { .. } | AddNum { .. } | AddStr { .. }
                 | SubNum { .. } | MulNum { .. } | DivNum { .. } | LessNum { .. } | NegNum { .. } | Sub { .. }
                 | Mul { .. } | Div { .. } | Less { .. } | Greater { .. } | Neg { .. } | Truthy { .. }
@@ -1987,6 +1992,15 @@ impl<'a> FunctionLowering<'a> {
                 let site = self.out.site(obj, name);
                 Insn::GetProp { dst, site }
             }
+            Op::DefineProp(object, name, value) => {
+                let (obj, src) = (r(object), r(value));
+                let site = self.out.site(obj, name);
+                self.emit(Insn::DefineProp { src, site });
+                if used {
+                    self.emit(Insn::Move { dst, src });
+                }
+                return Ok(());
+            }
             Op::SetProp(object, name, value) => {
                 let (obj, src) = (r(object), r(value));
                 let site = self.out.site(obj, name);
@@ -2275,7 +2289,8 @@ fn operands(op: &Op, mut each: impl FnMut(Reg)) {
         | Op::JsNumeric(_, a, b)
         | Op::GetIndex(a, b)
         | Op::HasProp(a, b)
-        | Op::SetProp(a, _, b) => [*a, *b].into_iter().for_each(each),
+        | Op::SetProp(a, _, b)
+        | Op::DefineProp(a, _, b) => [*a, *b].into_iter().for_each(each),
         Op::GetProp(a, _)
         | Op::NewPrototype(a)
         | Op::IterLen(a)

@@ -165,7 +165,7 @@ impl Vm {
         }
         for insn in &mut lowered.code {
             match insn {
-                Insn::GetProp { site, .. } | Insn::SetProp { site, .. } => {
+                Insn::GetProp { site, .. } | Insn::SetProp { site, .. } | Insn::DefineProp { site, .. } => {
                     *site += site_base;
                 }
                 Insn::CallMethod { args, .. } | Insn::CallMethodSpread { args, .. } => {

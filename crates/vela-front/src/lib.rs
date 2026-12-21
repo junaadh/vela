@@ -7654,6 +7654,12 @@ impl<'a> Builder<'a> {
     /// `object[key]` defined as a data property with attributes `flags` (writable 1,
     /// enumerable 2, configurable 4), as `Object.defineProperty` does.
     fn define_with(&mut self, object: Reg, key: Key, value: Reg, flags: u8) {
+        if flags == 7
+            && let Key::Name(name) = key
+        {
+            self.emit(Op::DefineProp(object, name, value));
+            return;
+        }
         let key = match key {
             Key::Name(name) => self.emit(Op::ConstString(name)),
             Key::Value(key) => key,

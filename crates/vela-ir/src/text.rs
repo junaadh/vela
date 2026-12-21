@@ -387,6 +387,11 @@ fn parse_op(mut parts: Parts<'_>) -> Result<Op, String> {
             string(required(&mut parts)?)?,
             reg(required(&mut parts)?)?,
         ),
+        "define_prop" => Op::DefineProp(
+            reg(required(&mut parts)?)?,
+            string(required(&mut parts)?)?,
+            reg(required(&mut parts)?)?,
+        ),
         "get_index" => Op::GetIndex(reg(required(&mut parts)?)?, reg(required(&mut parts)?)?),
         "set_index" => Op::SetIndex(
             reg(required(&mut parts)?)?,
@@ -690,6 +695,14 @@ fn write_op(out: &mut String, op: &Op) {
                 Op::SetProp(object, name, value) => write!(
                     out,
                     "set_prop %{} {} %{}",
+                    object.0,
+                    quote(name.iter().copied()),
+                    value.0
+                )
+                .unwrap(),
+                Op::DefineProp(object, name, value) => write!(
+                    out,
+                    "define_prop %{} {} %{}",
                     object.0,
                     quote(name.iter().copied()),
                     value.0

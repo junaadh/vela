@@ -191,6 +191,10 @@ impl Line<'_> {
                 let site = p.sites[site as usize];
                 op("set.prop", format!("r{}.{}, {}", site.obj, p.atom(site.atom), self.r(u32::from(src))))
             }
+            DefineProp { src, site } => {
+                let site = p.sites[site as usize];
+                op("define.prop", format!("r{}.{}, {}", site.obj, p.atom(site.atom), self.r(u32::from(src))))
+            }
             GetIndex { dst, obj, key } => op("get.index", format!("r{dst}, r{obj}[r{key}]")),
             SetIndex { obj, key, src } => op("set.index", format!("r{obj}[r{key}], r{src}")),
             HasProp { dst, key, obj } => op("in", format!("r{dst}, r{key}, r{obj}")),

@@ -1,0 +1,14 @@
+{"trap":{"value":0,"writable":true,"enumerable":true,"configurable":true},"fixed":{"value":1,"writable":true,"enumerable":true,"configurable":true},"plain":{"value":2,"writable":true,"enumerable":true,"configurable":true}}
+{"trap":{"value":1,"writable":true,"enumerable":true,"configurable":true},"fixed":{"value":2,"writable":true,"enumerable":true,"configurable":true},"plain":{"value":3,"writable":true,"enumerable":true,"configurable":true}}
+{"trap":{"value":2,"writable":true,"enumerable":true,"configurable":true},"fixed":{"value":3,"writable":true,"enumerable":true,"configurable":true},"plain":{"value":4,"writable":true,"enumerable":true,"configurable":true}}
+{"trap":{"value":3,"writable":true,"enumerable":true,"configurable":true},"fixed":{"value":4,"writable":true,"enumerable":true,"configurable":true},"plain":{"value":5,"writable":true,"enumerable":true,"configurable":true}}
+{"trap":{"value":4,"writable":true,"enumerable":true,"configurable":true},"fixed":{"value":5,"writable":true,"enumerable":true,"configurable":true},"plain":{"value":6,"writable":true,"enumerable":true,"configurable":true}}
+["x","y"] 3 {"value":0,"writable":true,"enumerable":true,"configurable":true} g0 true
+["x","y"] 3 {"value":1,"writable":true,"enumerable":true,"configurable":true} g1 true
+["x","y"] 3 {"value":2,"writable":true,"enumerable":true,"configurable":true} g2 true
+0,1,b,a,-1,01 0 own __proto__ short true __proto__
+0,1,b,a,-1,01 1 own __proto__ short true __proto__
+0,1,b,a,-1,01 2 own __proto__ short true __proto__
+[{"k":1,"m":2},{"k":1,"m":2},{"z":9,"k":1,"m":2},{"m":2,"k":1}]
+a,b,c 6
+3 true
