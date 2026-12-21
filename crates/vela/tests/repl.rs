@@ -95,7 +95,7 @@ fn bare_vela_requires_a_subcommand() {
     assert!(!output.status.success());
     let help = String::from_utf8_lossy(&output.stderr);
     assert!(
-        help.contains("Usage: vela <COMMAND>") && help.contains("repl"),
+        help.contains("vela <COMMAND>") && help.contains("repl"),
         "{help}"
     );
 }

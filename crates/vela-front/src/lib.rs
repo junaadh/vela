@@ -41,6 +41,11 @@ pub fn resolve_import_url(loader: &LoaderConfig, files: &Files, specifier: &str,
 
 /// Resolve a CommonJS `require()` / `require.resolve()` specifier from `parent_dir`
 /// using Node's full resolution rules (`exports`, `imports`, `main`, extensions, symlinks).
+/// The file Node runs for a main script path: `path`, `path.js`, or a directory index.
+pub fn resolve_main(path: &Path) -> PathBuf {
+    packages::resolve_main(path)
+}
+
 pub fn resolve_require(loader: &LoaderConfig, files: &Files, specifier: &str, parent_dir: &str) -> Option<String> {
     if packages::is_builtin(specifier) || specifier.starts_with("node:") {
         return None;
@@ -74,7 +79,7 @@ pub const ENTRY: &str = "@entry";
 /// the linker, not a label.
 pub const REQUIRE_ESM_EVAL: &str = "<require-esm>.mjs";
 /// What the host module `vela:eval` has.
-pub const EVAL_EXPORTS: [&str; 4] = ["compileWrapper", "evalCode", "resolveImport", "resolveRequire"];
+pub const EVAL_EXPORTS: [&str; 5] = ["compileWrapper", "evalCode", "evalScript", "resolveImport", "resolveRequire"];
 /// `APPLY(f, this, args)`: calls `f` with `this` and the array `args`, for the host.
 pub const APPLY: &str = "@apply";
 /// The function whose closures are functions with native bodies (`Cx::new_function`): it
@@ -150,6 +155,8 @@ enum Shape {
     Host,
     /// JavaScript evaluated at runtime, as a module.
     Eval,
+    /// A classic script (`vm` and `runInThisContext`): parsed sloppily, not as a module.
+    Script,
     /// The body of the function Node runs a CommonJS module in, which is the module's one
     /// statement.
     Wrapper,
@@ -190,6 +197,15 @@ struct Source {
     new_target: bool,
     /// There may be something for [`modules::dynamic_imports`] to rewrite.
     dynamic: bool,
+    /// A CommonJS module or classic script without `"use strict"`. Node runs those
+    /// sloppily, so `delete name` is allowed and returns whether the binding went away.
+    sloppy: bool,
+    /// A classic `vm` script. Its assignments fail silently when the script is sloppy.
+    script: bool,
+    /// Text compiled as the program runs, perhaps inside a `vm` context.
+    evaluated: bool,
+    /// A built-in module: whoever calls it, its globals are the program's own.
+    host: bool,
 }
 
 /// Parse a single file without resolving imports or executing the program.
@@ -260,7 +276,7 @@ impl Sources {
             ..Default::default()
         };
         let syntax = match path.extension().and_then(|ext| ext.to_str()) {
-            _ if matches!(shape, Shape::Eval | Shape::Wrapper) => Syntax::Es(es),
+            _ if matches!(shape, Shape::Eval | Shape::Script | Shape::Wrapper) => Syntax::Es(es),
             Some("ts" | "mts" | "cts") => Syntax::Typescript(ts),
             Some("tsx") => Syntax::Typescript(swc_ecma_parser::TsSyntax { tsx: true, ..ts }),
             Some("json") => Syntax::Es(Default::default()),
@@ -284,7 +300,7 @@ impl Sources {
             lines: Default::default(),
             typescript,
             // Code compiled as the program runs is linked with the prelude anyway.
-            wants_prelude: matches!(shape, Shape::Eval | Shape::Wrapper) || mentions_prelude(&text),
+            wants_prelude: matches!(shape, Shape::Eval | Shape::Script | Shape::Wrapper) || mentions_prelude(&text),
             text,
             json,
             body: Vec::new(),
@@ -296,6 +312,10 @@ impl Sources {
             assigned: HashSet::new(),
             new_target: false,
             dynamic: true,
+            sloppy: false,
+            script: false,
+            evaluated: matches!(shape, Shape::Eval | Shape::Script),
+            host: shape == Shape::Host,
         };
         let config = self.config(source.file);
         let kind = if json || addon {
@@ -357,12 +377,31 @@ impl Sources {
         let parse_error = |error: swc_ecma_parser::error::Error| {
             source.error(Some(error.span()), format!("SyntaxError: {}", error.kind().msg()))
         };
+        let as_script = || {
+            let mut errors = Vec::new();
+            let script = swc_ecma_parser::parse_file_as_script(
+                &file,
+                syntax,
+                ast::EsVersion::latest(),
+                Some(&comments),
+                &mut errors,
+            )?;
+            match errors.into_iter().next() {
+                Some(error) => Err(error),
+                None => Ok(ast::Module {
+                    span: script.span,
+                    body: script.body.into_iter().map(ast::ModuleItem::Stmt).collect(),
+                    shebang: script.shebang,
+                }),
+            }
+        };
         let parsed = match kind {
             _ if shape == Shape::Wrapper => modules::wrapped(as_commonjs().map_err(|error| {
                 let mut error = parse_error(error);
                 error.module_syntax = as_module().is_ok();
                 error
             })?),
+            _ if shape == Shape::Script => as_script().map_err(parse_error)?,
             modules::Kind::CommonJs if !typescript => as_commonjs().map_err(parse_error)?,
             modules::Kind::Detect if !typescript => match as_module() {
                 Ok(module) => module,
@@ -395,9 +434,14 @@ impl Sources {
             source.top_level_await = true;
             source.wants_prelude = true;
         }
+        if shape == Shape::Wrapper {
+            source.sloppy = !has_use_strict_directive(&source.text);
+        }
         if source.commonjs {
             // Its `require` throws an `Error` for an unknown specifier.
             source.wants_prelude = true;
+            // Node's CommonJS wrapper is sloppy unless the module opts into strict mode.
+            source.sloppy = !has_use_strict_directive(&source.text);
         }
         source.wants_prelude = source.wants_prelude || modules::has_computed_function_key(&parsed.body);
         // What each name means is for the lints, the passes that rewrite syntax, and for
@@ -1051,8 +1095,12 @@ const HIDDEN_ALIASES: &[(&str, &str)] = &[
     ("%template_string", "templateString"),
     ("%direct_eval", "directEvalBinding"),
     ("%global_get", "globalGet"),
+    ("%global_object", "globalObject"),
     ("%global_typeof", "globalTypeof"),
+    ("%main_global_get", "mainGlobalGet"),
+    ("%main_global_typeof", "mainGlobalTypeof"),
     ("%global_set", "globalSet"),
+    ("%sloppy_global_set", "sloppyGlobalSet"),
     ("%dynamic_import", "dynamicImport"),
     ("%dynamic_import_failed", "dynamicImportFailed"),
     ("%dynamic_import_graph", "dynamicImportGraph"),
@@ -1061,6 +1109,9 @@ const HIDDEN_ALIASES: &[(&str, &str)] = &[
     ("%make_import_meta", "makeImportMeta"),
     ("%name_by_key", "nameByKeyGlobal"),
     ("%delete_strict", "deleteStrict"),
+    ("%delete_name", "deleteName"),
+    ("%sloppy_this", "sloppyThis"),
+    ("%sync_script", "syncScript"),
     ("%to_property_key", "toPropertyKeyGlobal"),
     ("%template_object", "templateObjectGlobal"),
 ];
@@ -1209,6 +1260,19 @@ fn has_for_of(body: &[ast::ModuleItem]) -> bool {
 
 /// The prelude's module name, in place of a number.
 const PRELUDE: &str = "prelude";
+
+/// Names `global.ts` installs on `globalThis`. User code reads these live.
+const GLOBAL_OBJECT_NAMES: &[&str] = &[
+    "global", "clearImmediate", "setImmediate", "clearInterval", "clearTimeout", "setInterval", "setTimeout",
+    "queueMicrotask", "AggregateError", "Array", "ArrayBuffer", "BigInt", "BigInt64Array", "BigUint64Array",
+    "Boolean", "DataView", "Date", "Error", "EvalError", "Float16Array", "Float32Array", "Float64Array",
+    "Function", "Int16Array", "Int32Array", "Int8Array", "Map", "Number", "Object", "Promise", "RangeError",
+    "ReferenceError", "RegExp", "Set", "String", "Symbol", "SyntaxError", "TypeError", "Uint16Array",
+    "Uint32Array", "Uint8Array", "Uint8ClampedArray", "URIError", "WeakMap", "WeakSet", "isFinite", "isNaN",
+    "decodeURI", "decodeURIComponent", "encodeURI", "encodeURIComponent", "escape", "unescape", "JSON",
+    "Proxy", "Reflect", "SuppressedError", "DisposableStack", "AsyncDisposableStack", "Math", "parseFloat",
+    "parseInt", "process", "globalThis",
+];
 /// The standard library: classes and objects compiled into every program that mentions
 /// one of its names, ahead of its own code, as JavaScriptCore's `builtins/*.js` and
 /// SpiderMonkey's self-hosted `builtin/*.js` are. Its classes and constants are globals
@@ -1964,6 +2028,10 @@ impl Compiler<'_> {
     /// The entry. A large CommonJS file is run by Node's loader, as `require` of it is, so
     /// its functions compile when they are called; here it is checked.
     fn load_entry(&mut self, path: &Path) -> Result<usize> {
+        // Node's main script: an extensionless path loads `path.js`, and a directory
+        // loads its `index`. `process.argv[1]` stays the path the caller gave.
+        let resolved = packages::resolve_main(path);
+        let path = resolved.as_path();
         let index_or_source = self.parse_file(path, self.loader.preserve_symlinks_main)?;
         let (path, mut source) = match index_or_source {
             Found::Loaded(index) => return Ok(index),
@@ -2632,6 +2700,13 @@ impl Compiler<'_> {
                 ast::ModuleItem::ModuleDecl(_) => None,
             })
             .collect();
+        // The wrapper's own, which the functions inside it do not see.
+        let statements = if desugar::uses_arguments(&statements) {
+            let made = "var arguments = $$vela_arguments_object([exports, require, module, __filename, __dirname]);";
+            modules::synthesize(made).into_iter().chain(statements).collect()
+        } else {
+            statements
+        };
         let mut wrapper = modules::synthesize("function $$vela_cjs_body(exports, require, module, __filename, __dirname) {}");
         if let Some(ast::Stmt::Decl(ast::Decl::Fn(function))) = wrapper.first_mut()
             && let Some(body) = &mut function.function.body
@@ -3053,6 +3128,15 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         }
     }
 
+    /// The file URL a later `import()` uses to find this module's namespace again.
+    fn dependency_url(&self, dependency: usize) -> String {
+        self.units[dependency]
+            .path
+            .as_ref()
+            .map(|path| modules::file_url(&path.display().to_string()))
+            .unwrap_or_default()
+    }
+
     /// What `import(specifier)` in module `index` does, for a specifier the loader saw:
     /// its bindings are named after `at`.
     fn dynamic_callee(&mut self, index: usize, at: &str, specifier: &str, parent_name: &str) -> String {
@@ -3092,7 +3176,8 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 }
                 self.bind(index, format!("%dimp_{at}"), Binds::Namespace(dependency));
                 format!(
-                    "(specifier) => $$vela_dynamic_import_graph(() => $$vela_dimp_{at}, [{}], [{}], [{}], [{}])",
+                    "(specifier) => $$vela_dynamic_import_graph({}, () => $$vela_dimp_{at}, [{}], [{}], [{}], [{}])",
+                    modules::quote(&self.dependency_url(dependency)),
                     ids.join(", "),
                     inits.join(", "),
                     awaits.join(", "),
@@ -3105,13 +3190,20 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 self.bind(index, format!("%dimp_{at}"), Binds::Namespace(dependency));
                 self.bind(index, format!("%dimp_init_{at}"), Binds::Function(init));
                 self.required_modules.insert(dependency);
-                format!("(specifier) => $$vela_dynamic_import(() => {{ $$vela_dimp_init_{at}(); return $$vela_dimp_{at}; }})")
+                format!(
+                    "(specifier) => $$vela_dynamic_import({}, () => {{ $$vela_dimp_init_{at}(); return $$vela_dimp_{at}; }})",
+                    modules::quote(&self.dependency_url(dependency)),
+                )
             }
             Some(Dependency::Failed { code, message, type_error }) => failed(code, message.clone(), *type_error),
             Some(Dependency::Host(module)) => {
                 let module = module.clone();
                 match self.host_namespace(index, &module) {
-                    Some(global) => format!("(specifier) => $$vela_dynamic_import(() => $$vela_{})", &global[1..]),
+                    Some(global) => format!(
+                        "(specifier) => $$vela_dynamic_import({}, () => $$vela_{})",
+                        modules::quote(&module),
+                        &global[1..],
+                    ),
                     None => failed(
                         "ERR_VELA_UNSUPPORTED",
                         format!("import('{module}'): the host did not say what this module exports"),
@@ -3731,6 +3823,10 @@ const $$vela_cjs_default = $$vela_cjs_exports;
         // has run (`evaluateModules` waits for it).
         let meta = Meta {
             is_async: source.top_level_await,
+            // The initializer is entered by the VM, not as a function value, so it
+            // has no closure to remember a realm. It inherits the realm already set.
+            realm_bound: false,
+            sloppy: source.sloppy,
             ..Meta::default()
         };
         self.module.functions.extend(compile_function(
@@ -3786,6 +3882,8 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             is_async: function.is_async,
             source: Some(function.span),
             new_target: source.new_target && uses_new_target(&body.stmts),
+            realm_bound: context.realm_bound(),
+            sloppy: source.sloppy && !opens_strict(source, body.span),
         };
         // A CommonJS module's code, as Node's traces call it.
         let display = if declaration.ident.sym == "%cjs_body" {
@@ -3932,6 +4030,8 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             generator: false,
             is_async: false,
             source: None,
+            realm_bound: false,
+            sloppy: false,
             blocks: vec![Block {
                 id: BlockId(0),
                 params: vec![],
@@ -3991,6 +4091,8 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 generator: false,
                 is_async: false,
                 source: None,
+                realm_bound: false,
+                sloppy: false,
                 blocks: vec![Block {
                     id: BlockId(0),
                     params: vec![],
@@ -4023,6 +4125,8 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 generator: false,
                 is_async: false,
                 source: None,
+                realm_bound: false,
+                sloppy: false,
                 blocks: vec![Block {
                     id: BlockId(0),
                     params: vec![(callee, Type::Value), (this, Type::Value), (args, Type::Value)],
@@ -4059,6 +4163,8 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 generator: false,
                 is_async: false,
                 source: None,
+                realm_bound: false,
+                sloppy: false,
                 blocks: vec![Block {
                     id: BlockId(0),
                     params: vec![(args, Type::Value)],
@@ -4116,6 +4222,8 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 generator: false,
                 is_async: false,
                 source: None,
+                realm_bound: false,
+                sloppy: false,
                 blocks: vec![Block {
                     id: BlockId(0),
                     params: vec![(phase, Type::Value), (first, Type::Value), (thrown, Type::Value)],
@@ -4166,6 +4274,13 @@ struct Context<'a> {
 }
 
 impl Context<'_> {
+    /// User code, which remembers the `vm` realm that created each function.
+    fn realm_bound(&self) -> bool {
+        !self.prelude && !self.source.name.starts_with("host:")
+    }
+}
+
+impl Context<'_> {
     /// The global the module's code means by `name`.
     fn global(&self, name: &str) -> Option<Global> {
         let Visible { own, prelude } = self.globals;
@@ -4213,8 +4328,88 @@ fn stub(name: String, display: String, meta: &Meta, captures: u32, context: &Con
         generator: meta.generator,
         is_async: meta.is_async,
         source: context.text_of(meta),
+        realm_bound: meta.realm_bound,
+        sloppy: meta.sloppy,
         blocks: Vec::new(),
         type_slots: Vec::new(),
+    }
+}
+
+/// Whether a function's body starts with a directive prologue that includes `"use strict"`.
+/// Read from the text: earlier passes drop the directive.
+fn opens_strict(source: &Source, body: Span) -> bool {
+    source
+        .text_of(body)
+        .is_some_and(|text| text.get().strip_prefix('{').is_some_and(has_use_strict_directive))
+}
+
+/// Whether `text` starts with a directive prologue that includes `"use strict"`.
+pub(crate) fn has_use_strict_directive(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut index = 0;
+    let skip = |index: &mut usize| {
+        while *index < bytes.len() {
+            match bytes[*index] {
+                b' ' | b'\t' | b'\n' | b'\r' | 0x0c | 0x0b => *index += 1,
+                b'/' if bytes.get(*index + 1) == Some(&b'/') => {
+                    *index += 2;
+                    while *index < bytes.len() && bytes[*index] != b'\n' {
+                        *index += 1;
+                    }
+                }
+                b'/' if bytes.get(*index + 1) == Some(&b'*') => {
+                    *index += 2;
+                    while *index + 1 < bytes.len() && !(bytes[*index] == b'*' && bytes[*index + 1] == b'/') {
+                        *index += 1;
+                    }
+                    *index = (*index + 2).min(bytes.len());
+                }
+                _ => break,
+            }
+        }
+    };
+    loop {
+        skip(&mut index);
+        let Some(&quote) = bytes.get(index) else { return false };
+        if quote != b'"' && quote != b'\'' {
+            return false;
+        }
+        let start = index + 1;
+        index += 1;
+        while index < bytes.len() && bytes[index] != quote {
+            if bytes[index] == b'\\' {
+                return false;
+            }
+            index += 1;
+        }
+        if index >= bytes.len() {
+            return false;
+        }
+        let directive = &text[start..index];
+        index += 1;
+        let end = index;
+        skip(&mut index);
+        match bytes.get(index) {
+            Some(b';') => index += 1,
+            None | Some(b'}') => {}
+            // A new line ends it, unless the next one carries the expression on.
+            Some(next) => {
+                let rest = &text[index..];
+                let goes_on = b".,([`+-*/%<>=&|^?".contains(next)
+                    || rest.starts_with("!=")
+                    || ["in", "instanceof"].iter().any(|word| {
+                        rest.strip_prefix(word).is_some_and(|after| {
+                            !after.starts_with(|c: char| c.is_alphanumeric() || c == '_' || c == '$')
+                        })
+                    });
+                if goes_on || !text[end..index].contains('\n') {
+                    return false;
+                }
+            }
+        }
+        if directive == "use strict" {
+            return true;
+        }
     }
 }
 
@@ -4529,6 +4724,10 @@ struct Builder<'a> {
     source_next: Option<Span>,
     /// The next closure reads `new.target` (see `Meta::new_target`).
     new_target_next: bool,
+    /// The next closure is a class method or constructor, which is always strict.
+    strict_method_next: bool,
+    /// The slot of a sloppy function's own `this` (see `fill_sloppy_this`).
+    sloppy_this: Option<u32>,
     context: &'a Context<'a>,
     mode: Mode,
     blocks: Vec<Block>,
@@ -4553,6 +4752,9 @@ struct Builder<'a> {
     completion_ty: Type,
     /// An async module initializer's completion value, in a local.
     completion_slot: Option<u32>,
+    /// A local with the completion value of code compiled at runtime, when statements
+    /// inside others may decide it (`if`, `try`, loops).
+    nested_completion: Option<u32>,
     /// Local writes lowered so far; numbers the resume points.
     sites: usize,
     /// Generic copy: resume points by write site.
@@ -4663,6 +4865,10 @@ struct Meta {
     source: Option<Span>,
     /// Its body reads `new.target` (outside nested non-arrow functions).
     new_target: bool,
+    /// User code remembers the `vm` realm that created it.
+    realm_bound: bool,
+    /// A sloppy function's missing receiver is the realm global.
+    sloppy: bool,
 }
 
 /// A function's `name` property from the name traces show: `Point.norm` is `norm`,
@@ -4806,6 +5012,8 @@ impl<'a> Builder<'a> {
             derived_ctor: false,
             source_next: None,
             new_target_next: false,
+            strict_method_next: false,
+            sloppy_this: None,
             context,
             mode,
             blocks: vec![],
@@ -4825,6 +5033,7 @@ impl<'a> Builder<'a> {
             completion: None,
             completion_ty: Type::Value,
             completion_slot: None,
+            nested_completion: None,
             locals: 0,
             captures: 0,
             children: vec![],
@@ -4928,9 +5137,10 @@ impl<'a> Builder<'a> {
                 self.emit(Op::TryExit(1));
                 if let Some(slot) = self.completion_slot {
                     // The module's completion value, for the program's result.
-                    let value = match self.completion {
-                        Some(_) => self.emit(Op::LocalGet(slot)),
-                        None => self.emit(Op::Undefined),
+                    let value = match (self.nested_completion, self.completion) {
+                        (Some(nested), _) => self.emit(Op::LocalGet(nested)),
+                        (None, Some(_)) => self.emit(Op::LocalGet(slot)),
+                        (None, None) => self.emit(Op::Undefined),
                     };
                     let helper = self.read_hidden("%module_done");
                     self.emit(Op::CallValue {
@@ -4950,6 +5160,7 @@ impl<'a> Builder<'a> {
         }
         if self.reachable {
             let reg = match self.completion {
+                _ if let Some(slot) = self.nested_completion => self.emit(Op::LocalGet(slot)),
                 Some(reg) => reg,
                 None if self.derived_ctor => self.this_value(),
                 None => self.emit(Op::Undefined),
@@ -4979,6 +5190,8 @@ impl<'a> Builder<'a> {
             generator: self.meta.generator,
             is_async: self.meta.is_async,
             source,
+            realm_bound: self.meta.realm_bound,
+            sloppy: self.meta.sloppy,
             blocks: fast,
             type_slots,
         });
@@ -5145,6 +5358,7 @@ impl<'a> Builder<'a> {
                 self.binding_mut(binding.id.sym.as_str()).typed = Some(ty);
             }
         }
+        self.fill_sloppy_this()?;
         self.start_async();
         for (i, (binding, default)) in bindings.iter().zip(&defaults).enumerate() {
             if let Some(default) = default {
@@ -5293,11 +5507,30 @@ impl<'a> Builder<'a> {
             .unwrap_or_else(|| panic!("caller resolved the binding `{symbol}`"));
         let slot = binding.slot;
         if binding.global {
+            if !init && self.live_global(symbol) {
+                let helper = self.read_hidden(if self.meta.sloppy { "%sloppy_global_set" } else { "%global_set" });
+                let key = self.emit(Op::ConstString(symbol.encode_utf16().collect()));
+                self.emit(Op::CallValue {
+                    callee: helper,
+                    args: vec![key, value.reg],
+                });
+                return value;
+            }
             self.emit(if init {
                 Op::GlobalInit(slot, value.reg)
             } else {
                 Op::GlobalSet(slot, value.reg)
             });
+            // A classic script's `var` and function are properties of the context while
+            // the script runs, not only after it publishes.
+            if !init && self.script_binding(symbol) {
+                let helper = self.read_hidden("%sync_script");
+                let key = self.emit(Op::ConstString(symbol.encode_utf16().collect()));
+                self.emit(Op::CallValue {
+                    callee: helper,
+                    args: vec![key, value.reg],
+                });
+            }
             return value;
         }
         let generic = if init {
@@ -5376,6 +5609,13 @@ impl<'a> Builder<'a> {
         statements: impl IntoIterator<Item = &'b ast::Stmt>,
     ) -> Result<()> {
         let statements: Vec<_> = statements.into_iter().collect();
+        if self.nested_completion.is_none() && self.module_scope() && self.context.source.evaluated {
+            let last = statements.iter().rev().find(|last| !matches!(last, ast::Stmt::Empty(_) | ast::Stmt::Decl(_)));
+            if last.is_some_and(|last| !matches!(last, ast::Stmt::Expr(_))) {
+                let undefined = self.emit(Op::Undefined);
+                self.nested_completion = Some(self.hidden_local(undefined));
+            }
+        }
         if self.scopes.len() == self.function_scope + 1 && !self.vars_hoisted {
             self.vars_hoisted = true;
             self.hoist_vars(&statements)?;
@@ -5565,6 +5805,7 @@ impl<'a> Builder<'a> {
         self.length_hint(function.span);
         self.source_next.get_or_insert(function.span);
         self.new_target_next = self.context.source.new_target && uses_new_target(&body.stmts);
+        self.strict_method_next = opens_strict(&self.context.source, body.span);
         self.closure_of(Some(function.into()), &params, mentions, binds_this, &|child| {
             child.statements(&body.stmts)
         })
@@ -5673,6 +5914,8 @@ impl<'a> Builder<'a> {
                 is_async,
                 source,
                 new_target,
+                realm_bound: self.context.realm_bound(),
+                sloppy: !std::mem::take(&mut self.strict_method_next) && self.meta.sloppy,
             };
             if let (Some(late), Some(node)) = (self.context.late, node)
                 && late.can_wait(node, self.context.names, &inherited.bindings)
@@ -5712,6 +5955,24 @@ impl<'a> Builder<'a> {
         let outer = self.loc;
         if let Some(loc) = self.context.source.locate(statement.span()) {
             self.loc = loc;
+        }
+        // These complete with `undefined` unless something in them has a value.
+        if let Some(slot) = self.nested_completion
+            && matches!(
+                statement,
+                ast::Stmt::If(_)
+                    | ast::Stmt::Try(_)
+                    | ast::Stmt::Switch(_)
+                    | ast::Stmt::With(_)
+                    | ast::Stmt::While(_)
+                    | ast::Stmt::DoWhile(_)
+                    | ast::Stmt::For(_)
+                    | ast::Stmt::ForIn(_)
+                    | ast::Stmt::ForOf(_)
+            )
+        {
+            let undefined = self.emit(Op::Undefined);
+            self.emit(Op::LocalSet(slot, undefined));
         }
         let result = self.statement_at(statement);
         self.loc = outer;
@@ -5783,7 +6044,10 @@ impl<'a> Builder<'a> {
             }
             ast::Stmt::Expr(expression) => {
                 // Only top-level, straight-line expression statements define the CLI result.
-                if !(self.name.ends_with(":@init") && self.scopes.len() == 1) {
+                if let Some(slot) = self.nested_completion {
+                    let value = self.expr(&expression.expr)?;
+                    self.emit(Op::LocalSet(slot, value.reg));
+                } else if !(self.name.ends_with(":@init") && self.scopes.len() == 1) {
                     self.effect(&expression.expr)?;
                 } else {
                     let value = self.expr(&expression.expr)?;
@@ -6042,6 +6306,21 @@ impl<'a> Builder<'a> {
         result
     }
 
+    /// A `finally`, whose own completion value does not count.
+    fn finally_statements(&mut self, finally: &ast::BlockStmt) -> Result<()> {
+        let Some(slot) = self.nested_completion else {
+            return self.block_statements(finally);
+        };
+        let value = self.emit(Op::LocalGet(slot));
+        let kept = self.hidden_local(value);
+        self.block_statements(finally)?;
+        if self.reachable {
+            let value = self.emit(Op::LocalGet(kept));
+            self.emit(Op::LocalSet(slot, value));
+        }
+        Ok(())
+    }
+
     fn try_catch(&mut self, block: &ast::BlockStmt, catch: &ast::CatchClause) -> Result<()> {
         let handler = self.block();
         let after = self.block();
@@ -6106,14 +6385,14 @@ impl<'a> Builder<'a> {
         result?;
         if self.reachable {
             self.emit(Op::TryExit(1));
-            self.block_statements(finally)?;
+            self.finally_statements(finally)?;
             self.jump_if_reachable(after);
         }
         let thrown = self.reg();
         self.open_with(handler, vec![(thrown, Type::Value)]);
         self.live.clear();
         let slot = self.hidden_local(thrown);
-        self.block_statements(finally)?;
+        self.finally_statements(finally)?;
         if self.reachable {
             let value = self.emit(Op::LocalGet(slot));
             self.seal(Terminator::Throw(value));
@@ -6144,7 +6423,7 @@ impl<'a> Builder<'a> {
                 self.live.clear();
                 // Not the bindings of the code that leaves.
                 let inner = self.scopes.split_off(*scopes);
-                result = self.block_statements(finally);
+                result = self.finally_statements(finally);
                 self.scopes.extend(inner);
             }
             left.push(region);
@@ -6802,10 +7081,71 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// `typeof name` should ask the global object: the name is undeclared, or it is a
+    /// live global that a local does not shadow.
+    fn typeof_reads_global(&self, name: &str) -> bool {
+        match self.binding(name) {
+            Some(binding) => binding.global && self.live_global(name),
+            None => self.undeclared(name),
+        }
+    }
+
+    /// A classic script's own `var` or function declaration, which is also a context property.
+    fn script_binding(&self, name: &str) -> bool {
+        if !self.context.source.script {
+            return false;
+        }
+        self.context.source.body.iter().any(|item| match item {
+            ast::ModuleItem::Stmt(ast::Stmt::Decl(ast::Decl::Fn(declaration))) => {
+                declaration.ident.sym == name
+            }
+            ast::ModuleItem::Stmt(ast::Stmt::Decl(ast::Decl::Var(declaration)))
+                if declaration.kind == ast::VarDeclKind::Var && !declaration.declare =>
+            {
+                declaration.decls.iter().any(|item| {
+                    matches!(&item.name, ast::Pat::Ident(binding) if binding.id.sym == name)
+                })
+            }
+            _ => false,
+        })
+    }
+
+    /// Whether `name` is a property of `globalThis` that user code should read live.
+    fn live_global(&self, name: &str) -> bool {
+        !self.context.prelude
+            && !self.context.globals.own.contains_key(name)
+            && !self.context.symbols.contains_key(name)
+            && self.context.global("%global_get").is_some()
+            && GLOBAL_OBJECT_NAMES.contains(&name)
+    }
+
+    /// `globalThis[name]`, for a global whose property user code may replace.
+    fn read_live_global(&mut self, name: &str) -> Result<(Op, Type)> {
+        // A file's code always runs in the main realm: a cached property read.
+        if !self.context.source.evaluated && self.context.global("%global_object").is_some() {
+            let object = self.read_hidden("%global_object");
+            return Ok((Op::GetProp(object, name.encode_utf16().collect()), Type::Value));
+        }
+        let helper = self.read_hidden("%global_get");
+        let key = self.emit(Op::ConstString(name.encode_utf16().collect()));
+        Ok((
+            Op::CallValue {
+                callee: helper,
+                args: vec![key],
+            },
+            Type::Value,
+        ))
+    }
+
     /// The value of a name: a local, a module function, or `undefined`.
     fn read(&mut self, ident: &ast::Ident) -> Result<(Op, Type)> {
         Ok(if let Some(binding) = self.binding(ident.sym.as_str()) {
             match binding.typed {
+                // A name on `globalThis` is read from there, so replacing
+                // `globalThis.Date` (mock timers) replaces `Date`.
+                _ if binding.global && self.live_global(ident.sym.as_str()) => {
+                    return self.read_live_global(ident.sym.as_str());
+                }
                 _ if binding.global => (Op::GlobalGet(binding.slot), Type::Value),
                 Some(ty) => (Op::TypedGet(binding.slot, ty), ty),
                 None => (Op::LocalGet(binding.slot), Type::Value),
@@ -6833,7 +7173,7 @@ impl<'a> Builder<'a> {
             // then `x`), else a `ReferenceError` if this runs, as in JavaScript.
             let name = self.emit(Op::ConstString(ident.sym.encode_utf16().collect()));
             if self.context.global("%global_get").is_some() {
-                let helper = self.read_hidden("%global_get");
+                let helper = self.read_hidden(if self.context.source.host { "%main_global_get" } else { "%global_get" });
                 return Ok((
                     Op::CallValue {
                         callee: helper,
@@ -7902,6 +8242,7 @@ impl<'a> Builder<'a> {
         if binds {
             let slot = self.hidden_binding("this");
             self.emit(Op::LocalInit(slot, value));
+            self.sloppy_this = self.meta.sloppy.then_some(slot);
         }
         // `new.target`, read first: the constructor `new` called, when it made `this`
         // (also through `super()`, which passes the same object); else `undefined`.
@@ -7913,6 +8254,29 @@ impl<'a> Builder<'a> {
             let slot = self.hidden_binding("%new_target");
             self.emit(Op::LocalInit(slot, target));
         }
+    }
+
+    /// A sloppy call with no receiver gets the realm's global object. The stored `this` is
+    /// that value, so arrows inside the function see it too. After the parameters, which
+    /// belong to the entry block: this branches.
+    fn fill_sloppy_this(&mut self) -> Result<()> {
+        let Some(slot) = self.sloppy_this else {
+            return Ok(());
+        };
+        let given = ExprValue { reg: self.emit(Op::LocalGet(slot)), ty: Type::Value };
+        let depth = self.live.len();
+        let filled = self.short_circuit(ast::BinaryOp::NullishCoalescing, given, |this| {
+            let helper = this.read_hidden("%sloppy_this");
+            let missing = this.emit(Op::Undefined);
+            let op = Op::CallValue {
+                callee: helper,
+                args: vec![missing],
+            };
+            Ok(this.value(op, Type::Value))
+        })?;
+        self.emit(Op::LocalSet(slot, filled.reg));
+        self.live.truncate(depth);
+        Ok(())
     }
 
     /// A binding user code cannot name (`this`, `%parent`), in the innermost scope. It may
@@ -7935,10 +8299,20 @@ impl<'a> Builder<'a> {
         slot
     }
 
-    /// `this`: the enclosing function's, through arrows; `undefined` at the top level.
+    /// `this`: the enclosing function's, through arrows. A classic script's top-level
+    /// `this` is the realm global, including inside a block or an object literal.
+    /// Other top-level code, such as a module, has `undefined`.
     fn this_value(&mut self) -> Reg {
         match self.binding("this") {
             Some(binding) => self.emit(Op::LocalGet(binding.slot)),
+            None if self.context.source.script => {
+                let helper = self.read_hidden("%sloppy_this");
+                let undef = self.emit(Op::Undefined);
+                self.emit(Op::CallValue {
+                    callee: helper,
+                    args: vec![undef],
+                })
+            }
             None => self.emit(Op::Undefined),
         }
     }
@@ -8490,6 +8864,7 @@ impl<'a> Builder<'a> {
         self.source_next.get_or_insert(function.span);
         self.new_target_next = self.context.source.new_target && uses_new_target(&body.stmts);
         let node = late::Node::Function(function, form);
+        self.strict_method_next = matches!(form, late::Form::Member) || opens_strict(&self.context.source, body.span);
         self.closure_of(Some(node), &params, mentions, true, &|child| child.statements(&body.stmts))
     }
 
@@ -8617,6 +8992,7 @@ impl<'a> Builder<'a> {
         self.new_target_next =
             (self.context.source.new_target && uses_new_target(&body.stmts)) || (derived && calls_anything(&body.stmts));
         self.length_hint(ctor.span);
+        self.strict_method_next = true;
         self.closure(&params, mentions.map(Into::into), true, &|child| {
             child.class_fields = fields.to_vec();
             child.derived_ctor = derived;
@@ -8961,7 +9337,21 @@ impl<'a> Builder<'a> {
         let target = unary.arg.unwrap_parens();
         let ast::Expr::Member(member) = target else {
             if let ast::Expr::Ident(name) = target {
-                return Err(self.error(name, "deleting a variable is not allowed in strict mode"));
+                if !self.context.source.sloppy {
+                    return Err(self.error(name, "deleting a variable is not allowed in strict mode"));
+                }
+                // A local `var`, `let`, `const` or parameter is not configurable, so
+                // sloppy `delete` returns false and leaves the binding.
+                if self.binding(name.sym.as_str()).is_some_and(|binding| !binding.global) {
+                    return Ok(self.value(Op::ConstBoolean(false), Type::Boolean));
+                }
+                let helper = self.read_hidden("%delete_name");
+                let key = self.emit(Op::ConstString(name.sym.encode_utf16().collect()));
+                let op = Op::CallValue {
+                    callee: helper,
+                    args: vec![key],
+                };
+                return Ok(self.value(op, Type::Boolean));
             }
             self.expr(target)?;
             return Ok(self.value(Op::ConstBoolean(true), Type::Boolean));
@@ -9106,7 +9496,7 @@ impl<'a> Builder<'a> {
             Place::Local(name) => match self.binding(name.sym.as_str()) {
                 // The global object's property, when it has one.
                 None if self.context.global("%global_set").is_some() => {
-                    let helper = self.read_hidden("%global_set");
+                    let helper = self.read_hidden(if self.meta.sloppy { "%sloppy_global_set" } else { "%global_set" });
                     let key = self.emit(Op::ConstString(name.sym.encode_utf16().collect()));
                     self.emit(Op::CallValue {
                         callee: helper,
@@ -9125,6 +9515,7 @@ impl<'a> Builder<'a> {
                 Some(_) => self.store(name.sym.as_str(), value, false),
             },
             Place::Prop(object, name) => {
+                // In sloppy code the VM passes over a write that fails (`Vm::skip_sloppy_write`).
                 self.emit(Op::SetProp(*object, name.clone(), value.reg));
                 value
             }
@@ -9169,7 +9560,8 @@ impl<'a> Builder<'a> {
                     let (op, ty) = self.read(name)?;
                     let value = self.value(op, ty);
                     let name = name.sym.encode_utf16().collect();
-                    self.emit(Op::SetProp(object.reg, name, value.reg));
+                    // Defined, so a getter on the prototype does not intercept it.
+                    self.define_with(object.reg, Key::Name(name), value.reg, 7);
                 }
                 ast::Prop::KeyValue(property) => {
                     let name: Option<Vec<u16>> = match &property.key {
@@ -9187,7 +9579,13 @@ impl<'a> Builder<'a> {
                                 self.name_next(Some(String::from_utf16_lossy(&name)));
                             }
                             let value = self.expr(&property.value)?;
-                            self.emit(Op::SetProp(object.reg, name, value.reg));
+                            // `__proto__: value` invokes the prototype setter. Any other
+                            // name is an own data property, even if the prototype has a getter.
+                            if name == "__proto__".encode_utf16().collect::<Vec<_>>() {
+                                self.emit(Op::SetProp(object.reg, name, value.reg));
+                            } else {
+                                self.define_with(object.reg, Key::Name(name), value.reg, 7);
+                            }
                         }
                         None => {
                             let key = match &property.key {
@@ -9285,14 +9683,16 @@ impl<'a> Builder<'a> {
             ast::Expr::Unary(unary) if unary.op == ast::UnaryOp::Delete => {
                 return self.delete(unary);
             }
-            // `typeof x` for a name nothing declares is "undefined", not an error.
+            // `typeof x` for a name nothing declares, or a live global, is "undefined"
+            // when that global is absent, not an error. A vm sandbox hides Node globals
+            // such as `process`, and `typeof process` there must not throw.
             ast::Expr::Unary(unary)
                 if unary.op == ast::UnaryOp::TypeOf
-                    && matches!(unary.arg.unwrap_parens(), ast::Expr::Ident(name) if self.undeclared(&name.sym)) =>
+                    && matches!(unary.arg.unwrap_parens(), ast::Expr::Ident(name) if self.typeof_reads_global(&name.sym)) =>
             {
                 match unary.arg.unwrap_parens() {
                     ast::Expr::Ident(name) if self.context.global("%global_typeof").is_some() => {
-                        let helper = self.read_hidden("%global_typeof");
+                        let helper = self.read_hidden(if self.context.source.host { "%main_global_typeof" } else { "%global_typeof" });
                         let key = self.emit(Op::ConstString(name.sym.encode_utf16().collect()));
                         (
                             Op::CallValue {
@@ -9356,6 +9756,8 @@ impl<'a> Builder<'a> {
                 self.length_hint(arrow.span);
                 self.source_next = Some(arrow.span);
                 self.async_next = arrow.is_async;
+                self.strict_method_next =
+                    matches!(&*arrow.body, ast::ArrowFunctionBody::FunctionBody(body) if opens_strict(&self.context.source, body.span));
                 return self.closure_of(Some(arrow.into()), &params, mentions, false, &|child| child.arrow_body(arrow));
             }
             ast::Expr::Fn(function) => match &function.ident {

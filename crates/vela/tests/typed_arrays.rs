@@ -89,6 +89,43 @@ false"#,
 }
 
 #[test]
+fn resizing() {
+    agree(
+        r#"const kind = (f) => { try { return String(f()); } catch (e) { return e.constructor.name; } };
+  const b = new ArrayBuffer(8, { maxByteLength: 16 });
+  const all = new Uint8Array(b); const fixed = new Uint8Array(b, 4, 4); const wide = new Uint32Array(b, 4); const d = new DataView(b, 6); const df = new DataView(b, 4, 4);
+  all.set([1, 2, 3, 4, 5, 6, 7, 8]);
+  const show = () => out.push([b.byteLength, all.join(), fixed.length, fixed.byteOffset, kind(() => fixed.join()), wide.length, wide.byteOffset, kind(() => d.byteLength), kind(() => d.byteOffset), kind(() => df.byteLength), kind(() => df.getInt8(0)), kind(() => df.setInt8(0, 5))].join(" "));
+  show();
+  for (const n of [5, 3, 8, 13, 16, 0]) { b.resize(n); show(); }
+  out.push(b.maxByteLength, b.resizable, all[0], kind(() => b.resize(17)), kind(() => b.resize(-1)), kind(() => new ArrayBuffer(4).resize(2)), kind(() => ArrayBuffer.prototype.resize.call({}, 1)), ArrayBuffer.prototype.resize.length);
+  const s = new SharedArrayBuffer(2, { maxByteLength: 6 }); const sv = new Uint8Array(s); sv[1] = 9; s.grow(5);
+  out.push(sv.join(), s.byteLength, s.growable, kind(() => s.grow(4)), kind(() => s.grow(7)), kind(() => new SharedArrayBuffer(1).grow(1)));"#,
+        r#"8 1,2,3,4,5,6,7,8 4 4 5,6,7,8 1 4 2 6 4 5 undefined
+5 1,2,3,4,5 0 0 TypeError 0 4 TypeError TypeError TypeError TypeError TypeError
+3 1,2,3 0 0 TypeError 0 0 TypeError TypeError TypeError TypeError TypeError
+8 1,2,3,0,0,0,0,0 4 4 0,0,0,0 1 4 2 6 4 0 undefined
+13 1,2,3,0,5,0,0,0,0,0,0,0,0 4 4 5,0,0,0 2 4 7 6 4 5 undefined
+16 1,2,3,0,5,0,0,0,0,0,0,0,0,0,0,0 4 4 5,0,0,0 3 4 10 6 4 5 undefined
+0  0 0 TypeError 0 0 TypeError TypeError TypeError TypeError TypeError
+16
+true
+
+RangeError
+RangeError
+TypeError
+TypeError
+1
+0,9,0,0,0
+5
+true
+RangeError
+RangeError
+TypeError"#,
+    );
+}
+
+#[test]
 fn data_view() {
     agree(
         r#"const d = new DataView(new ArrayBuffer(16), 2);

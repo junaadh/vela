@@ -195,6 +195,21 @@ function regexpBuiltinExec(R: RegExpSlots, S: string, search = false): MatchArra
     (indices as MatchArray).groups = indexGroups;
     A.indices = indices;
   }
+  // Legacy `RegExp.$1` .. `RegExp.$9`. A missing capture is the empty string.
+  // A failed match leaves the previous values, as V8 does. The VM keeps the
+  // same values, because a plain `exec`/`test`/`match` never enters this function.
+  __vela_native(
+    "regexpLegacySet",
+    typeof A[1] === "string" ? A[1] : "",
+    typeof A[2] === "string" ? A[2] : "",
+    typeof A[3] === "string" ? A[3] : "",
+    typeof A[4] === "string" ? A[4] : "",
+    typeof A[5] === "string" ? A[5] : "",
+    typeof A[6] === "string" ? A[6] : "",
+    typeof A[7] === "string" ? A[7] : "",
+    typeof A[8] === "string" ? A[8] : "",
+    typeof A[9] === "string" ? A[9] : "",
+  );
   return A;
 }
 
@@ -301,8 +316,72 @@ function getSubstitution(
   return result;
 }
 
+// WhiteSpace and LineTerminator code points, from the grammar.
+function isRegExpEscapeSpace(cp: number): boolean {
+  return cp === 0x09 || cp === 0x0b || cp === 0x0c || cp === 0x20 || cp === 0xa0 || cp === 0xfeff ||
+    cp === 0x0a || cp === 0x0d || cp === 0x2028 || cp === 0x2029 ||
+    cp === 0x1680 || (cp >= 0x2000 && cp <= 0x200a) || cp === 0x202f || cp === 0x205f || cp === 0x3000;
+}
+
+function hex2(n: number): string {
+  const hex = n.toString(16);
+  return hex.length < 2 ? "0" + hex : hex;
+}
+
+function hex4(n: number): string {
+  let hex = n.toString(16);
+  while (hex.length < 4) hex = "0" + hex;
+  return hex;
+}
+
+// EncodeForRegExpEscape: one code point as pattern text that matches only itself.
+function encodeForRegExpEscape(cp: number): string {
+  const syntax = "^$\\.*+?()[]{}|/";
+  if (cp <= 0x7e && syntax.indexOf(String.fromCharCode(cp)) >= 0) {
+    return "\\" + String.fromCharCode(cp);
+  }
+  if (cp === 0x09) return "\\t";
+  if (cp === 0x0a) return "\\n";
+  if (cp === 0x0b) return "\\v";
+  if (cp === 0x0c) return "\\f";
+  if (cp === 0x0d) return "\\r";
+  const punctuators = ",-=<>#&!%:;@~'`\"";
+  const punctuator = cp <= 0x7e && punctuators.indexOf(String.fromCharCode(cp)) >= 0;
+  const surrogate = cp >= 0xd800 && cp <= 0xdfff;
+  if (punctuator || isRegExpEscapeSpace(cp) || surrogate) {
+    if (cp <= 0xff) return "\\x" + hex2(cp);
+    if (cp <= 0xffff) return "\\u" + hex4(cp);
+  }
+  if (cp <= 0xffff) return String.fromCharCode(cp);
+  const rest = cp - 0x10000;
+  return String.fromCharCode(0xd800 + (rest >> 10), 0xdc00 + (rest & 0x3ff));
+}
+
 class RegExp {
   declare lastIndex: number;
+  // RegExp.escape: a string that matches itself when used as a pattern.
+  static escape(string: unknown): string {
+    if (typeof string !== "string") {
+      throw new TypeError("RegExp.escape requires a string argument");
+    }
+    let escaped = "";
+    for (let i = 0; i < string.length; i++) {
+      let cp = string.charCodeAt(i);
+      if (cp >= 0xd800 && cp <= 0xdbff && i + 1 < string.length) {
+        const low = string.charCodeAt(i + 1);
+        if (low >= 0xdc00 && low <= 0xdfff) {
+          cp = 0x10000 + ((cp - 0xd800) << 10) + (low - 0xdc00);
+          i += 1;
+        }
+      }
+      if (escaped === "" && ((cp >= 0x30 && cp <= 0x39) || (cp >= 0x41 && cp <= 0x5a) || (cp >= 0x61 && cp <= 0x7a))) {
+        escaped = "\\x" + hex2(cp);
+      } else {
+        escaped += encodeForRegExpEscape(cp);
+      }
+    }
+    return escaped;
+  }
   constructor(pattern?: unknown, flags?: unknown) {
     const patternIsRegExp = typeof pattern !== "string" && isRegExp(pattern);
     // Called without `new` (`classCall` below): `this` is undefined.
@@ -821,6 +900,12 @@ for (const [name, method] of [
 }
 
 // What `isPlainRegExp` compares with.
+for (let i = 1; i <= 9; i++) {
+  const index = i;
+  __vela_native("defineAccessor", RegExp, "$" + index, function (): string {
+    return __vela_native("regexpLegacy", index);
+  }, function (): void {}, 3, 4);
+}
 const plainRegExp = new RegExp("");
 const regexpGuard = __vela_native("protoGuard", RegExp.prototype);
 

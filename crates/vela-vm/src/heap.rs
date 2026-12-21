@@ -82,6 +82,19 @@ fn the_next_collection_is_due_by_bytes_or_by_strings() {
     assert!(!heap.due());
 }
 
+/// What the heap holds, in bytes ([crate::Cx::heap_statistics]).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct HeapStatistics {
+    /// Memory in use for the heap, its free parts included, and what of it holds values.
+    pub total: usize,
+    pub used: usize,
+    /// Outside the heap: `ArrayBuffer`s' bytes and the views on them, and the bytes alone.
+    pub external: usize,
+    pub buffers: usize,
+    /// All that was ever allocated.
+    pub allocated: usize,
+}
+
 const FREE: u8 = 0;
 const LIVE: u8 = 1;
 const MARKED: u8 = 2;
@@ -155,6 +168,11 @@ impl<T: AnyBitPattern> Slab<T> {
     #[inline]
     pub(crate) fn get_mut(&mut self, index: u32) -> Option<&mut T> {
         self.items.get_mut(index as usize)
+    }
+
+    /// Bytes of the slots used so far, free ones among them included.
+    fn bytes(&self) -> usize {
+        self.len * (size_of::<T>() + 1)
     }
 
     /// Marks a live slot; true if it was not marked yet. A stale index (out of range, or a
@@ -420,6 +438,10 @@ pub(crate) struct FnMeta {
     pub is_async: bool,
     /// Its source text (`None`: built in, shown as `[native code]`).
     pub source: Option<vela_ir::SourceText>,
+    /// User code runs in the realm that created the function.
+    pub realm_bound: bool,
+    /// A sloppy function's missing receiver is the realm global.
+    pub sloppy: bool,
 }
 
 /// What a built-in class does when called without `new`. Every other class throws.
@@ -572,6 +594,16 @@ fn index_name(name: &[u16]) -> Option<u32> {
 }
 
 pub(crate) use crate::cache::Ic;
+
+/// What an inherited array property does to a write on the receiver.
+enum ArrayProtoSet {
+    /// Not an own index or length: keep walking.
+    Continue,
+    /// A writable inherited data property: the receiver gets its own.
+    AddOwn,
+    /// A setter ran.
+    Done(Ic),
+}
 use crate::cache::{self, Chain, Chains, Shared};
 
 /// Property names made at run time (computed keys), numbered after the program's.
@@ -634,6 +666,8 @@ pub(crate) struct ClosureRec {
     pub caps_start: u32,
     pub caps_len: u32,
     pub caps_capacity: u32,
+    /// The `vm` context active when this closure was made, or `undefined` for the main realm.
+    pub realm: crate::value::Val,
 }
 
 /// Everything an execution allocates. Reset at the start of each top-level call, keeping
@@ -648,6 +682,8 @@ pub(crate) struct Heap {
     bigints: bigint::Bigints,
     /// The regular expressions compiled so far.
     regexps: regexp::Regexps,
+    /// Legacy `RegExp.$1` .. `RegExp.$9` from the last successful match.
+    legacy_captures: [Vec<u16>; 9],
     /// The local time zone `Date` uses, read from the system the first time it needs it.
     zone: Option<jiff::tz::TimeZone>,
     /// What the prelude registered (see [`ARRAY_PROTO`]); `undefined` before. Roots.
@@ -702,8 +738,11 @@ pub(crate) struct Heap {
     object_root: u32,
     /// The property objects of functions without a closure record, by function id.
     fn_objects: Vec<u32>,
-    /// Shapes store property object ids. Preserve the original callable for
-    /// functions installed as prototypes, including captured closures.
+    /// One closure per non-fresh function and `vm` realm, so reading a declaration twice
+    /// returns the same function. Keyed by function id and the realm value's bits.
+    pub(crate) realm_fns: HashMap<(u32, u64), Val>,
+    /// Shapes store property object ids. Preserve the original callable or array
+    /// installed as a prototype, including captured closures.
     callable_protos: HashMap<u32, Val>,
     /// The built-in classes callable without `new`, by object index. The prelude's
     /// classes are globals, so their indices are never reused.
@@ -742,6 +781,9 @@ pub(crate) struct Heap {
     pub(crate) dyn_fn_base: u32,
     /// Bytes allocated since the last collection, and the amount that makes one due.
     allocated: usize,
+    /// Bytes the last collection left, and all those allocated before it.
+    live: usize,
+    allocated_before: usize,
     trigger: usize,
     /// The block that makes one due.
     block_limit: usize,
@@ -763,6 +805,7 @@ impl Heap {
         self.class_calls.clear();
         self.arguments_shapes.clear();
         self.fn_objects.clear();
+        self.realm_fns.clear();
         self.callable_protos.clear();
         self.object_root = ROOT;
         self.symbols.clear();
@@ -782,6 +825,7 @@ impl Heap {
         self.units.clear();
         self.bytes.clear();
         self.regexp_text = (0, Vec::new());
+        self.legacy_captures = Default::default();
         self.blocks.clear();
         self.cells.clear();
         self.closures.clear();
@@ -802,9 +846,26 @@ impl Heap {
         self.literals.clear();
         self.dyn_fn_meta.clear();
         self.allocated = 0;
+        self.live = 0;
+        self.allocated_before = 0;
         self.trigger = MIN_TRIGGER;
         self.block_limit = block_budget(0);
         self.collections = 0;
+    }
+
+    /// What the heap holds now: as in V8, what died since the last collection included.
+    pub(crate) fn statistics(&self) -> HeapStatistics {
+        let external = self.buffers.bytes();
+        let used = (self.live + self.allocated).saturating_sub(external);
+        let pages = self.units.page_bytes() + self.bytes.page_bytes() + self.captured.page_bytes() + self.slots.page_bytes();
+        let records = self.blocks.bytes() + self.closures.bytes() + self.cells.bytes() + self.objects.bytes() + self.arrays.bytes();
+        HeapStatistics {
+            total: used.max(pages + records),
+            used,
+            external,
+            buffers: self.buffers.held(),
+            allocated: self.allocated_before + self.allocated,
+        }
     }
 
     pub(crate) fn request_collection(&mut self) {
@@ -848,6 +909,10 @@ impl Heap {
     }
 
     pub(crate) fn new_closure(&mut self, func: u32, cells: &[u32]) -> Result<Val, RunError> {
+        self.new_closure_in(func, cells, crate::value::Val::UNDEFINED)
+    }
+
+    pub(crate) fn new_closure_in(&mut self, func: u32, cells: &[u32], realm: crate::value::Val) -> Result<Val, RunError> {
         let (start, capacity) = self.captured.alloc(cells.len())?;
         self.captured.data[start as usize..start as usize + cells.len()].copy_from_slice(cells);
         self.allocated += size_of::<ClosureRec>() + size_of_val(cells);
@@ -859,6 +924,7 @@ impl Heap {
             caps_start: start,
             caps_len: cells.len() as u32,
             caps_capacity: capacity,
+            realm,
         };
         Ok(Val::closure(self.closures.alloc(rec)))
     }
@@ -892,6 +958,7 @@ impl Heap {
         start: u32,
         len: u32,
         capacity: u32,
+        realm: crate::value::Val,
     ) -> Option<Val> {
         self.last_closure += 1;
         let rec = ClosureRec {
@@ -901,6 +968,7 @@ impl Heap {
             caps_start: start,
             caps_len: len,
             caps_capacity: capacity,
+            realm,
         };
         // Never fails after `try_reserve_closure`, which checked for room. Not giving the
         // chunk back if it did: `release` may grow a free list, a call. At worst the chunk
@@ -1290,6 +1358,7 @@ impl Heap {
         work.extend(self.constructing.iter().flat_map(|&(object, callee)| [object, callee]));
         work.extend(self.symbols.iter().map(|&(description, _)| description));
         work.extend(self.fn_objects.iter().filter(|&&index| index != NO_OBJECT).map(|&index| Val::object(index)));
+        work.extend(self.realm_fns.values().copied());
         // A running generator's object may be reachable only from the stack it swapped out.
         work.extend(self.tasks.running.iter().map(|&task| Val::object(self.tasks.items[task as usize].owner)));
         self.promises.roots(&mut work);
@@ -1319,7 +1388,8 @@ impl Heap {
             .sweep(|rec| captured.release(rec.caps_start, rec.caps_capacity));
         live += closures * size_of::<ClosureRec>();
         let closure_state = &self.closures.state;
-        // A rejected prototype change may never have created a shape.
+        // A rejected prototype change may never have created a shape. Arrays are
+        // still marked here and swept below.
         self.callable_protos.retain(|_, value| match value.unpack() {
             V::Closure(id) => closure_state.get(id as usize) == Some(&LIVE),
             _ => true,
@@ -1358,6 +1428,16 @@ impl Heap {
         let slots = &mut self.slots;
         let arrays = self.arrays.sweep(|rec| slots.release(rec.start, rec.capacity));
         live += arrays * size_of::<ArrayRec>();
+        self.callable_protos.retain(|&props, value| {
+            if self.objects.state.get(props as usize) != Some(&LIVE) {
+                return false;
+            }
+            match value.unpack() {
+                V::Array(id) => self.arrays.state.get(id as usize) == Some(&LIVE),
+                V::Closure(id) => self.closures.state.get(id as usize) == Some(&LIVE),
+                _ => true,
+            }
+        });
         self.sweep_collections();
         self.units.swept();
         self.bytes.swept();
@@ -1371,7 +1451,9 @@ impl Heap {
         if live > limit {
             return Err(RunError::HeapLimit);
         }
+        self.allocated_before += self.allocated;
         self.allocated = 0;
+        self.live = live;
         self.trigger = allocation_budget(live, limit);
         self.block_limit = block_budget(blocks);
         Ok(())
@@ -2047,6 +2129,9 @@ impl Heap {
     /// Property `atom` of object `index`, own or inherited, with a getter run on `receiver`.
     fn look_up(&mut self, pool: Pool<'_>, index: u32, atom: u32, receiver: Val) -> Result<Val, RunError> {
         let rec = self.object(index)?;
+        if self.chain_has_array(rec.shape) {
+            return self.look_up_arrays(pool, index, atom, receiver);
+        }
         let ic = self.find(rec.shape, atom)?;
         if ic.chain == Chain::NEVER
             && let Some(proxy) = self.proxy_above(rec.shape, ic.holder)?
@@ -2077,6 +2162,18 @@ impl Heap {
 
     /// Where objects with structure `shape` have property `atom`.
     fn find(&mut self, shape: u32, atom: u32) -> Result<Ic, RunError> {
+        // Array indices change without a shape change, so a chain that includes an
+        // array cannot keep an inherited or absent cache entry.
+        if self.chain_has_array(shape) {
+            if let Some((slot, flags)) = self.shapes.property(shape, atom) {
+                let mut ic = Ic::existing(shape, slot);
+                if flags & shape::ACCESSOR != 0 {
+                    ic.shape |= cache::GETTER;
+                }
+                return Ok(ic);
+            }
+            return Ok(Ic { shape, slot: 0, next: shape, holder: cache::ABSENT, chain: Chain::NEVER });
+        }
         if let Some(ic) = self.shared.get(shape, atom)
             && (ic.holder == NO_PROTO || self.chains.holds(ic.chain))
         {
@@ -2310,7 +2407,120 @@ impl Heap {
             self.callable_protos.insert(index, proto);
             return Ok(Val::object(index));
         }
+        if let V::Array(index) = proto.unpack() {
+            return self.array_as_prototype(pool, index, proto);
+        }
         Ok(proto)
+    }
+
+    /// The property object that stands for array `index` in a prototype chain.
+    /// Named lookups continue to the array's prototype; indices are read from the array.
+    fn array_as_prototype(&mut self, pool: Pool<'_>, index: u32, array: Val) -> Result<Val, RunError> {
+        let props = self.array_props(pool, index)?;
+        if self.array(index)?.flags & CUSTOM_PROTO == 0
+            && self.shapes.proto(self.object(props)?.shape) == NO_PROTO
+            && let V::Object(array_proto) = self.intrinsics[ARRAY_PROTO].unpack()
+        {
+            let extensible = self.shapes.extensible(self.object(props)?.shape);
+            self.reshape_onto(props, array_proto, extensible, |_, flags| Some(flags))?;
+        }
+        self.callable_protos.insert(props, array);
+        Ok(Val::object(props))
+    }
+
+    /// The array whose property object is `props`, when that array is a prototype.
+    fn array_of_proto(&self, props: u32) -> Option<u32> {
+        match self.callable_protos.get(&props).copied()?.unpack() {
+            V::Array(index) => Some(index),
+            _ => None,
+        }
+    }
+
+    /// Whether a prototype of objects with structure `shape` is an array.
+    fn chain_has_array(&self, shape: u32) -> bool {
+        let mut holder = self.shapes.proto(shape);
+        while holder != NO_PROTO {
+            if self.array_of_proto(holder).is_some() {
+                return true;
+            }
+            let Some(rec) = self.objects.get(holder) else {
+                return false;
+            };
+            holder = self.shapes.proto(rec.shape);
+        }
+        false
+    }
+
+    /// [`look_up`](Self::look_up) when an array is on the prototype chain.
+    fn look_up_arrays(&mut self, pool: Pool<'_>, index: u32, atom: u32, receiver: Val) -> Result<Val, RunError> {
+        let rec = self.object(index)?;
+        if let Some((slot, flags)) = self.shapes.property(rec.shape, atom) {
+            let value = self.slots.data[(rec.start + slot) as usize];
+            if flags & shape::ACCESSOR != 0 {
+                return self.getter(value, receiver);
+            }
+            return Ok(value);
+        }
+        let mut holder = self.shapes.proto(rec.shape);
+        while holder != NO_PROTO {
+            let proto = self.object(holder)?;
+            if proto.proxy != NO_PROXY {
+                return self.proxy_get(pool, self.prototype_value(holder), atom, receiver);
+            }
+            if let Some(array) = self.array_of_proto(holder) {
+                if let Some(value) = self.array_proto_property(pool, array, atom, receiver)? {
+                    return Ok(value);
+                }
+            } else if let Some((slot, flags)) = self.shapes.property(proto.shape, atom) {
+                let value = self.slots.data[(proto.start + slot) as usize];
+                if flags & shape::ACCESSOR != 0 {
+                    return self.getter(value, receiver);
+                }
+                return Ok(value);
+            }
+            holder = self.shapes.proto(proto.shape);
+        }
+        Ok(Val::UNDEFINED)
+    }
+
+    /// Own `atom` of array `index` when that array is a prototype: length, an element,
+    /// an index accessor, or a named property. `None` when the lookup continues.
+    fn array_proto_property(
+        &mut self,
+        pool: Pool<'_>,
+        index: u32,
+        atom: u32,
+        receiver: Val,
+    ) -> Result<Option<Val>, RunError> {
+        let rec = self.array(index)?;
+        if atom == LENGTH {
+            return Ok(Some(Val::num(f64::from(rec.len))));
+        }
+        if let Some(i) = index_name(self.atoms.name(pool, atom)) {
+            if rec.flags & INDEX_ACCESSOR != 0
+                && let Some(pair) = self.index_accessor(index, atom)
+            {
+                return self.getter(pair, receiver).map(Some);
+            }
+            if i < rec.len {
+                let value = self.slots.data[(rec.start + i) as usize];
+                if value != Val::HOLE {
+                    return Ok(Some(value));
+                }
+            }
+            return Ok(None);
+        }
+        if rec.props != NO_OBJECT {
+            let props = self.object(rec.props)?;
+            if let Some((slot, flags)) = self.shapes.property(props.shape, atom) {
+                let value = self.slots.data[(props.start + slot) as usize];
+                if flags & shape::ACCESSOR != 0 {
+                    return self.getter(value, receiver).map(Some);
+                }
+                return Ok(Some(value));
+            }
+        }
+        Ok(None)
     }
 
     fn prototype_value(&self, index: u32) -> Val {
@@ -2385,6 +2595,13 @@ impl Heap {
             return Err(RunError::Fault(Fault::NotExtensible));
         }
         let props = self.array_props(pool, array)?;
+        let mut at = proto;
+        while at != NO_PROTO {
+            if at == props {
+                return Err(RunError::Fault(Fault::CyclicPrototype));
+            }
+            at = self.shapes.proto(self.object(at)?.shape);
+        }
         let extensible = self.shapes.extensible(self.object(props)?.shape);
         self.reshape_onto(props, proto, extensible, |_, flags| Some(flags))?;
         self.arrays.items[array as usize].flags |= CUSTOM_PROTO;
@@ -2542,6 +2759,13 @@ impl Heap {
         let mut holder = self.shapes.proto(rec.shape);
         while holder != NO_PROTO {
             let proto = self.object(holder)?;
+            if let Some(array) = self.array_of_proto(holder) {
+                match self.array_proto_set(pool, array, atom, target, value)? {
+                    ArrayProtoSet::Continue => {}
+                    ArrayProtoSet::AddOwn => break,
+                    ArrayProtoSet::Done(ic) => return Ok(ic),
+                }
+            }
             if let Some((slot, flags)) = self.shapes.property(proto.shape, atom) {
                 if flags & shape::ACCESSOR != 0 {
                     let pair = self.slots.data[(proto.start + slot) as usize];
@@ -2695,6 +2919,9 @@ impl Heap {
             return Ok(self.typed_has(target, n));
         }
         let mut shape = self.object(index)?.shape;
+        if self.chain_has_array(shape) {
+            return self.has_arrays(pool, index, atom);
+        }
         loop {
             if self.shapes.slot(shape, atom).is_some() {
                 return Ok(true);
@@ -2704,6 +2931,75 @@ impl Heap {
                 proto => shape = self.object(proto)?.shape,
             }
         }
+    }
+
+    /// [`has`](Self::has) when an array is on the prototype chain.
+    fn has_arrays(&mut self, pool: Pool<'_>, index: u32, atom: u32) -> Result<bool, RunError> {
+        if self.shapes.slot(self.object(index)?.shape, atom).is_some() {
+            return Ok(true);
+        }
+        let mut holder = self.shapes.proto(self.object(index)?.shape);
+        while holder != NO_PROTO {
+            let proto = self.object(holder)?;
+            if let Some(array) = self.array_of_proto(holder) {
+                if self.array_proto_has(pool, array, atom)? {
+                    return Ok(true);
+                }
+            } else if self.shapes.slot(proto.shape, atom).is_some() {
+                return Ok(true);
+            }
+            holder = self.shapes.proto(proto.shape);
+        }
+        Ok(false)
+    }
+
+    /// Whether array `index`, used as a prototype, has own `atom`.
+    fn array_proto_has(&mut self, pool: Pool<'_>, index: u32, atom: u32) -> Result<bool, RunError> {
+        let rec = self.array(index)?;
+        if atom == LENGTH {
+            return Ok(true);
+        }
+        if let Some(i) = index_name(self.atoms.name(pool, atom)) {
+            if i < rec.len && self.slots.data[(rec.start + i) as usize] != Val::HOLE {
+                return Ok(true);
+            }
+            return Ok(rec.flags & INDEX_ACCESSOR != 0 && self.index_accessor(index, atom).is_some());
+        }
+        Ok(rec.props != NO_OBJECT && self.shapes.slot(self.object(rec.props)?.shape, atom).is_some())
+    }
+
+    /// An inherited array element or length while setting `atom` on `target`.
+    fn array_proto_set(
+        &mut self,
+        pool: Pool<'_>,
+        array: u32,
+        atom: u32,
+        target: Val,
+        value: Val,
+    ) -> Result<ArrayProtoSet, RunError> {
+        let rec = self.array(array)?;
+        if atom == LENGTH {
+            if rec.flags & FROZEN != 0 {
+                return Err(RunError::Fault(Fault::ReadOnly));
+            }
+            return Ok(ArrayProtoSet::AddOwn);
+        }
+        let Some(i) = index_name(self.atoms.name(pool, atom)) else {
+            return Ok(ArrayProtoSet::Continue);
+        };
+        if rec.flags & INDEX_ACCESSOR != 0
+            && let Some(pair) = self.index_accessor(array, atom)
+        {
+            return Ok(ArrayProtoSet::Done(self.setter(pair, target, value)?));
+        }
+        if i < rec.len && self.slots.data[(rec.start + i) as usize] != Val::HOLE {
+            if rec.flags & FROZEN != 0 {
+                return Err(RunError::Fault(Fault::ReadOnly));
+            }
+            // A writable inherited data property: the receiver gets its own.
+            return Ok(ArrayProtoSet::AddOwn);
+        }
+        Ok(ArrayProtoSet::Continue)
     }
 
     /// Non-index names for the editor. Avoid allocating a JS string for
@@ -3357,9 +3653,10 @@ impl Heap {
     /// An object whose prototype is `proto`: an object, or `null` for none.
     /// What `new F()` makes its object from: `F.prototype` when that is an object, else
     /// `Object.prototype` (a bound function has none; `F.prototype = null` or `5` too).
+    /// Arrays and functions are objects, so they stay.
     pub(crate) fn instance_proto(&self, proto: Val) -> Val {
         match proto.unpack() {
-            V::Object(_) => proto,
+            V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_) => proto,
             _ => match self.intrinsics[OBJECT_PROTO].unpack() {
                 V::Object(_) => self.intrinsics[OBJECT_PROTO],
                 _ => proto,
@@ -3654,7 +3951,7 @@ impl Heap {
             }
             closer.push(current);
             current = self.prototype_of(pool, current)?;
-            if !matches!(current.unpack(), V::Object(_)) {
+            if !matches!(current.unpack(), V::Object(_) | V::Array(_)) {
                 break;
             }
         }
@@ -4448,13 +4745,17 @@ impl Heap {
             let prototype = self.get(pool, class, PROTOTYPE)?;
             let object = self.new_object_proto(prototype)?;
             self.install_stack(pool, object, &[])?;
+            let key = self.alloc_str(&"message".encode_utf16().collect::<Vec<_>>())?;
+            let atom = self.key(pool, key)?;
+            let message = self.alloc_str(&message.encode_utf16().collect::<Vec<_>>())?;
+            self.define(pool, object, atom, message, shape::WRITABLE | shape::CONFIGURABLE)?;
             object
         } else {
             let object = self.new_object(2)?;
             self.set_named(pool, object, "name", kind.name())?;
+            self.set_named(pool, object, "message", message)?;
             object
         };
-        self.set_named(pool, object, "message", message)?;
         Ok(object)
     }
 
@@ -4519,31 +4820,6 @@ impl Heap {
                 Ok(None)
             }
         }
-    }
-
-    /// "Name: message" for an instance of `Error`, as its `toString` gives; `None` for
-    /// other values, or before the prelude registered the classes.
-    pub(crate) fn error_summary(
-        &mut self,
-        pool: Pool<'_>,
-        value: Val,
-    ) -> Result<Option<String>, RunError> {
-        let class = self.intrinsics[ErrorKind::Error as usize];
-        if !matches!(value.unpack(), V::Object(_))
-            || self.constructor(class).is_none()
-            || !self.ordinary_has_instance(pool, value, class)?
-        {
-            return Ok(None);
-        }
-        let name = self.named_text(pool, value, "name")?;
-        let message = self.named_text(pool, value, "message")?;
-        let name = name.unwrap_or_else(|| "Error".into());
-        let message = message.unwrap_or_default();
-        Ok(Some(match (name.is_empty(), message.is_empty()) {
-            (true, _) => message,
-            (_, true) => name,
-            _ => format!("{name}: {message}"),
-        }))
     }
 
     /// `object[name]`, through the prototype chain, when it is a string.
@@ -4726,6 +5002,38 @@ impl Heap {
         self.ordinary_has_instance(pool, value, class)
     }
 
+    /// V8's function kind: 0 not callable, 1 ordinary, 2 generator, 3 async, 4 async
+    /// generator. A bound function reports the kind of its target. Prototype changes
+    /// do not change the kind.
+    pub(crate) fn function_kind(&mut self, pool: Pool<'_>, value: Val) -> f64 {
+        if !matches!(value.unpack(), V::Fn(_) | V::Closure(_)) {
+            return 0.0;
+        }
+        let mut current = value;
+        for _ in 0..32 {
+            let Some(parts) = self.bound_parts(pool, current) else { break };
+            let Some(&target) = self.elements(parts).first() else { break };
+            if !matches!(target.unpack(), V::Fn(_) | V::Closure(_)) {
+                break;
+            }
+            current = target;
+        }
+        let func = match current.unpack() {
+            V::Fn(func) => func,
+            V::Closure(index) => match self.closure(index) {
+                Some(rec) => rec.func,
+                None => return 0.0,
+            },
+            _ => return 0.0,
+        };
+        match self.fn_meta(pool, func) {
+            Some(meta) if meta.generator && meta.is_async => 4.0,
+            Some(meta) if meta.generator => 2.0,
+            Some(meta) if meta.is_async => 3.0,
+            _ => 1.0,
+        }
+    }
+
     /// The array bound function `value` keeps under `BOUND_TARGET`.
     pub(crate) fn bound_parts(&mut self, pool: Pool<'_>, value: Val) -> Option<u32> {
         match self.private_get(pool, value, self.intrinsics[BOUND_TARGET]).ok()?.unpack() {
@@ -4755,14 +5063,17 @@ impl Heap {
         if !callable {
             return Ok(false);
         }
-        let V::Object(target) = self.get(pool, class, PROTOTYPE)?.unpack() else {
-            return Err(RunError::Fault(Fault::InstanceofNoPrototype));
+        let prototype = self.get(pool, class, PROTOTYPE)?;
+        let target = match self.prototype_object(pool, prototype)?.unpack() {
+            V::Object(index) => index,
+            V::Null => return Err(RunError::Fault(Fault::InstanceofNoPrototype)),
+            _ => return Err(RunError::Fault(Fault::InstanceofNoPrototype)),
         };
         // Where the left side's prototype chain starts: arrays at `Array.prototype`,
         // functions at their property object's prototype.
         let mut current = match value.unpack() {
             V::Object(index) => index,
-            V::Array(index) => match self.array_proto(index)?.unpack() {
+            V::Array(index) => match self.prototype_object(pool, self.array_proto(index)?)?.unpack() {
                 V::Object(proto) if proto == target => return Ok(true),
                 V::Object(proto) => proto,
                 _ => return Ok(false),

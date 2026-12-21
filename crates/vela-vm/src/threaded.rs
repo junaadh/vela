@@ -150,11 +150,12 @@ fn enter_fast(
     args: u32,
     ret_pc: usize,
     dst: u32,
+    own: bool,
 ) -> Option<usize> {
     let operands = &cx.program.operands;
     let argc = *operands.get(args as usize)? as usize;
     let argv = operands.get(args as usize + 1..)?.get(..argc)?;
-    enter_with(cx, func, captures, argv, ret_pc, dst)
+    enter_with(cx, func, captures, argv, ret_pc, dst, own)
 }
 
 /// [`enter_fast`] with the arguments in the caller's slots `argv`.
@@ -166,6 +167,7 @@ fn enter_with(
     argv: &[u32],
     ret_pc: usize,
     dst: u32,
+    own: bool,
 ) -> Option<usize> {
     let program = cx.program;
     let vm = &mut *cx.vm;
@@ -193,15 +195,6 @@ fn enter_with(
         return None;
     }
     // Room for the frame is the last thing checked: from here on nothing can fail.
-    vm.frames
-        .push_within_capacity(Frame {
-            closure: captures.map_or(0, |rec| rec.identity),
-            ret_pc: ret_pc as u32,
-            base: base as u32,
-            top: top as u32,
-            dst,
-        })
-        .ok()?;
     // Not `fill`: with an 8-byte `Val`, LLVM makes that a `memset_pattern16` call, and
     // the call gives this handler a stack frame. A conditional store is no memset.
     for reg in callee_locals.iter_mut() {
@@ -220,6 +213,17 @@ fn enter_with(
             None => *reg = Val::UNDEFINED,
         }
     }
+    vm.enter_realm(program, func, captures, own);
+    vm.frames
+        .push_within_capacity(Frame {
+            closure: captures.map_or(0, |rec| rec.identity),
+            ret_pc: ret_pc as u32,
+            base: base as u32,
+            top: top as u32,
+            dst,
+            realm: vm.current_realm,
+        })
+        .ok()?;
     // A plain call's receiver. Method and constructor calls set theirs after entering.
     vm.this_arg = Val::UNDEFINED;
     cx.base = top;
@@ -451,7 +455,7 @@ macro_rules! handler {
                     if $cx.vm.heap.due() {
                         let top = $cx.top;
                         let limit = $cx.limits.heap_bytes;
-                        if let Err(error) = $cx.vm.heap.collect(&$cx.vm.regs[..top], limit) {
+                        if let Err(error) = $cx.vm.collect_heap(top, limit) {
                             fail!(error)
                         }
                     }
@@ -894,6 +898,7 @@ handler! {
             pc + 1,
             dst.into(),
             &cx.limits,
+            true,
         );
         let (base, top, entry) = match entered {
             Ok(callee) => callee,
@@ -1081,6 +1086,21 @@ handler! {
 }
 
 handler! {
+    /// `fn` while a `vm` realm is active: the function has to remember that realm.
+    #[inline(never)]
+    fn op_fn_slow(code, pc, cx) {
+        decode!(Insn::Fn { dst, func });
+        let value = match cx.vm.materialize_public(cx.program, func) {
+            Ok(value) => value,
+            Err(error) => fail!(error),
+        };
+        w!(dst, value);
+        safepoint!();
+        next!(pc + 1)
+    }
+}
+
+handler! {
     /// `closure` when its operands are out of range or a `Vec` it pushes to is full.
     // Never inlined: inlined, its calls would put the stack frame back in the fast handler.
     #[inline(never)]
@@ -1096,7 +1116,8 @@ handler! {
         for &slot in &ops[caps as usize + 1..][..len as usize] {
             cells.push(cell!(slot));
         }
-        let closure = cx.vm.heap.new_closure(func, &cells);
+        let realm = cx.vm.realm_for_new(cx.program, func);
+        let closure = cx.vm.closure_in(cx.program, func, &cells, realm);
         cx.vm.scratch = cells;
         let closure = match closure {
             Ok(closure) => closure,
@@ -1142,7 +1163,7 @@ handler! {
         if cx.vm.heap.direct(func).is_some() {
             slow!(op_get_prop_slow)
         }
-        let Some(entry) = enter_with(cx, func, captures, &[], pc + 1, dst.into()) else { slow!(op_get_prop_slow) };
+        let Some(entry) = enter_with(cx, func, captures, &[], pc + 1, dst.into(), false) else { slow!(op_get_prop_slow) };
         cx.vm.this_arg = target;
         refresh!();
         next!(entry)
@@ -1437,7 +1458,7 @@ handler! {
             }
         }
         let entered = cx.vm.enter_passed(
-            cx.program, func, callee, captures, this, argc, base, top, pc + 1, dst.into(), &cx.limits,
+            cx.program, func, callee, captures, this, argc, base, top, pc + 1, dst.into(), &cx.limits, false,
         );
         let (base, top, entry) = match entered {
             Ok(callee) => callee,
@@ -1462,6 +1483,10 @@ handler! {
             }
         }
         let proto = if callee != crate::load::NO_CALLEE { cx.vm.heap.instance_proto(r!(proto)) } else { r!(proto) };
+        let proto = match cx.vm.heap.prototype_object(cx.program.pool(), proto) {
+            Ok(proto) => proto,
+            Err(error) => fail!(error),
+        };
         match cx.vm.heap.new_object_proto(proto) {
             Ok(object) => {
                 w!(dst, object);
@@ -1600,6 +1625,10 @@ handlers! {
         next!(pc + 1)
     }
     Fn { dst, func } => fn op_fn(code, pc, cx) {
+        let realm = cx.vm.realm_for_new(cx.program, func);
+        if realm != Val::UNDEFINED {
+            slow!(op_fn_slow)
+        }
         w!(dst, Val::function(func));
         next!(pc + 1)
     }
@@ -1985,7 +2014,12 @@ handlers! {
                 slow!(op_closure_slow)
             }
         }
-        let Some(closure) = heap!().finish_closure(func, start, len, capacity) else {
+        let realm = cx.vm.realm_for_new(program, func);
+        // A realm-bound declaration has to reuse one closure. The slow path interns it.
+        if realm != Val::UNDEFINED {
+            slow!(op_closure_slow)
+        }
+        let Some(closure) = heap!().finish_closure(func, start, len, capacity, realm) else {
             slow!(op_closure_slow)
         };
         w!(dst, closure);
@@ -2003,7 +2037,7 @@ handlers! {
             slow!(op_call_slow)
         };
         // Push the callee's frame. `pc + 1` is where its `return` comes back to.
-        let Some(entry) = enter_fast(cx, func, None, args + 1, pc + 1, dst.into()) else {
+        let Some(entry) = enter_fast(cx, func, None, args + 1, pc + 1, dst.into(), true) else {
             slow!(op_call_slow)
         };
         // Switch to the callee's frame.
@@ -2027,7 +2061,7 @@ handlers! {
         };
         spend!();
         let entered = match cx.vm.heap.direct(func) {
-            None => enter_fast(cx, func, captures, args + 1, pc + 1, dst.into()),
+            None => enter_fast(cx, func, captures, args + 1, pc + 1, dst.into(), false),
             Some(Entry { leaf: Some(leaf), .. }) => {
                 cx.call = Call { callee: r!(callee), this: Val::UNDEFINED, args: args + 1, dst, left: false };
                 cx.leaf = leaf;
@@ -2290,6 +2324,7 @@ handlers! {
         // Back to the caller's frame. `w!` checks `dst` against the caller's registers.
         cx.base = caller.base as usize;
         cx.top = caller.top as usize;
+        cx.vm.restore_realm();
         refresh!();
         w!(caller.dst, value);
         next!(caller.ret_pc as usize)
@@ -2343,7 +2378,7 @@ handlers! {
             slow!(op_call_this_slow)
         }
         spend!();
-        let Some(entry) = enter_fast(cx, func, captures, args + 2, pc + 1, dst.into()) else {
+        let Some(entry) = enter_fast(cx, func, captures, args + 2, pc + 1, dst.into(), false) else {
             slow!(op_call_this_slow)
         };
         cx.vm.this_arg = this;
@@ -2433,7 +2468,7 @@ handlers! {
         };
         spend!();
         let entered = match cx.vm.heap.direct(func) {
-            None => enter_fast(cx, func, captures, args + 1, pc + 1, dst.into()),
+            None => enter_fast(cx, func, captures, args + 1, pc + 1, dst.into(), false),
             Some(Entry { leaf: Some(leaf), .. }) => {
                 cx.call = Call { callee, this: target, args: args + 1, dst, left: false };
                 cx.leaf = leaf;

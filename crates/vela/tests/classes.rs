@@ -197,7 +197,7 @@ fn static_fields_are_defined_not_set() {
         "const log = []; class A { static name = null; static length = 5; static set s(v) { log.push(v); } } class B extends A { static name = \"b\"; static s = 1; static [\"na\" + \"me2\"] = 2; } function run() { const d = Object.getOwnPropertyDescriptor(A, \"name\"); return [A.name, A.length, B.name, B.s, B.name2, log.length, d.writable, d.enumerable, d.configurable].map(String).join(); }",
         "null,5,b,1,2,0,true,true,true",
     );
-    fails("class C { static prototype = 1; }", "cannot redefine");
+    fails("class C { static prototype = 1; }", "Cannot redefine property: prototype");
 }
 
 #[test]

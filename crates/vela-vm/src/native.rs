@@ -161,6 +161,8 @@ natives! {
     REGEXP_COMPILE = "regexpCompile",
     REGEXP_EXEC = "regexpExec",
     REGEXP_PLAIN = "regexpPlain",
+    REGEXP_LEGACY = "regexpLegacy",
+    REGEXP_LEGACY_SET = "regexpLegacySet",
     REGEXP_LITERAL = "regexpLiteral",
     PROTO_GUARD = "protoGuard",
     DATE_NOW = "dateNow",
@@ -177,7 +179,9 @@ natives! {
     PROMISE_INIT = "promiseInit",
     NEW_PROMISE = "newPromise",
     IS_PROMISE = "isPromise",
+    FUNCTION_KIND = "functionKind",
     PROMISE_STATE = "promiseState",
+    PROMISE_HANDLED = "promiseHandled",
     PROMISE_RESULT = "promiseResult",
     PROMISE_MARK_HANDLED = "promiseMarkHandled",
     PROMISE_THEN = "promiseThen",
@@ -186,6 +190,8 @@ natives! {
     PROMISE_REJECT = "promiseReject",
     PROMISE_RESOLVE_FAST = "promiseResolveFast",
     PROMISE_RESOLVE_WITH = "promiseResolveWith",
+    NOTE_SETTLED = "noteSettled",
+    TAKE_SETTLED = "takeSettled",
     ENQUEUE_THENABLE = "enqueueThenable",
     ENQUEUE_CALLBACK = "enqueueCallback",
     NEXT_JOB = "nextJob",
@@ -196,15 +202,19 @@ natives! {
     TIMER_START = "timerStart",
     TIMER_CLEAR = "timerClear",
     TIMER_REF = "timerRef",
+    TIMERS_REFED = "timersRefed",
     TIMER_DUE = "timerDue",
     LOOP_NOW = "loopNow",
     // ArrayBuffer, typed arrays and DataView
     BUFFER_NEW = "bufferNew",
     BUFFER_LENGTH = "bufferLength",
     BUFFER_DETACH = "bufferDetach",
+    BUFFER_DETACHED = "bufferDetached",
+    BUFFER_RESIZE = "bufferResize",
     BUFFER_COPY = "bufferCopy",
     VIEW_NEW = "viewNew",
     VIEW_KIND = "viewKind",
+    VIEW_OUT_OF_BOUNDS = "viewOutOfBounds",
     VIEW_BUFFER = "viewBuffer",
     VIEW_OFFSET = "viewOffset",
     VIEW_LENGTH = "viewLength",
@@ -221,6 +231,8 @@ natives! {
     BIGINT_AS_N = "bigintAsN",
     CAPTURE_FRAMES = "captureFrames",
     JSON_PLAIN = "jsonPlain",
+    CURRENT_REALM = "currentRealm",
+    SET_REALM = "setRealm",
 }
 
 /// The index of native `name`.
@@ -256,6 +268,11 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
     };
     match id {
         id::CAPTURE_FRAMES => vm.capture_frames(program, arg(0)),
+        id::CURRENT_REALM => Ok(vm.current_realm),
+        id::SET_REALM => {
+            vm.set_realm(arg(0));
+            Ok(Val::UNDEFINED)
+        }
         id::ABS => math1(heap, f64::abs),
         id::ACOS => math1(heap, f64::acos),
         id::ACOSH => math1(heap, f64::acosh),
@@ -499,12 +516,16 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
         id::PROMISE_INIT => heap.promise_init(arg(0)).map(|()| Val::UNDEFINED),
         id::NEW_PROMISE => heap.new_promise(),
         id::IS_PROMISE => Ok(Val::bool(heap.is_promise(arg(0)))),
+        // 0 not a function, 1 function, 2 generator, 3 async, 4 async generator.
+        // Bound functions report their target's kind, as V8 does.
+        id::FUNCTION_KIND => Ok(Val::num(heap.function_kind(pool, arg(0)))),
         // V8's Promise::State: 0 pending, 1 fulfilled, 2 rejected.
         id::PROMISE_STATE => Ok(Val::num(match heap.settled(arg(0)) {
             None => 0.0,
             Some(Ok(_)) => 1.0,
             Some(Err(_)) => 2.0,
         })),
+        id::PROMISE_HANDLED => Ok(Val::bool(heap.promise_handled(arg(0)))),
         id::PROMISE_MARK_HANDLED => {
             heap.mark_handled(arg(0));
             Ok(Val::UNDEFINED)
@@ -528,6 +549,11 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
         }
         id::PROMISE_RESOLVE_FAST => Ok(Val::bool(heap.promise_resolve(arg(0), arg(1)))),
         id::PROMISE_RESOLVE_WITH => heap.promise_resolve_with(arg(0)),
+        id::NOTE_SETTLED => {
+            heap.note_settled(arg(0) == Val::bool(true));
+            Ok(Val::UNDEFINED)
+        }
+        id::TAKE_SETTLED => Ok(heap.take_settled()),
         id::ENQUEUE_THENABLE => {
             heap.enqueue_thenable(arg(0), arg(1), arg(2));
             Ok(Val::UNDEFINED)
@@ -548,6 +574,8 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
             heap.timer_ref(num(heap, 0)?, arg(1).truthy());
             Ok(Val::UNDEFINED)
         }
+        // How many scheduled timers keep the loop running.
+        id::TIMERS_REFED => Ok(Val::num(f64::from(heap.timers_refed()))),
         id::TIMER_DUE => Ok(heap.timer_due(num(heap, 0)?)),
         id::LOOP_NOW => Ok(Val::num(heap.loop_now(arg(0).truthy()))),
         id::NEXT_UNHANDLED => heap.next_unhandled(arg(0)).map(Val::bool),
@@ -604,6 +632,8 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
         id::REGEXP_EXEC => heap.regexp_exec(pool, arg(0), arg(1), arg(2)),
         id::REGEXP_LITERAL => heap.regexp_literal(pool, arg(0), arg(1), arg(2)),
         id::REGEXP_PLAIN => Ok(Val::bool(heap.regexp_plain(arg(0), arg(1), arg(2)))),
+        id::REGEXP_LEGACY => heap.regexp_legacy(arg(0)),
+        id::REGEXP_LEGACY_SET => heap.regexp_legacy_set(pool, args).map(|()| Val::UNDEFINED),
         id::PROTO_GUARD => heap.proto_guard(arg(0)),
         id::DATE_NOW => Ok(heap.date_now()),
         id::DATE_OFFSET => heap.date_offset(arg(0), arg(1)),
@@ -623,6 +653,12 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
             heap.buffer_detach(arg(0));
             Ok(Val::UNDEFINED)
         }
+        id::BUFFER_DETACHED => Ok(Val::num(match heap.buffer_detached(arg(0)) {
+            Some(true) => 1.0,
+            Some(false) => 0.0,
+            None => -1.0,
+        })),
+        id::BUFFER_RESIZE => heap.buffer_resize(arg(0), num(heap, 1)?).map(|()| Val::UNDEFINED),
         id::BUFFER_COPY => {
             let [from, to, count] = [num(heap, 1)?, num(heap, 3)?, num(heap, 4)?].map(|n| n as usize);
             heap.buffer_copy(arg(0), from, arg(2), to, count).map(|()| Val::UNDEFINED)
@@ -630,9 +666,13 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
         id::VIEW_NEW => {
             let kind = num(heap, 1)? as u8;
             let (offset, length) = (num(heap, 3)?, num(heap, 4)?);
-            heap.view_new(arg(0), kind, arg(2), offset, length).map(|()| arg(0))
+            let track = matches!(arg(5).unpack(), V::Bool(true));
+            heap.view_make(arg(0), kind, arg(2), offset, length, track).map(|()| arg(0))
         }
         id::VIEW_KIND => Ok(Val::num(heap.view(arg(0)).map_or(-1.0, |view| f64::from(view.kind)))),
+        id::VIEW_OUT_OF_BOUNDS => {
+            Ok(Val::bool(heap.view(arg(0)).is_some_and(|view| heap.view_out_of_bounds(&view))))
+        }
         id::VIEW_BUFFER => Ok(heap.view(arg(0)).map_or(Val::UNDEFINED, |view| view.buffer)),
         id::VIEW_OFFSET => Ok(Val::num(heap.view(arg(0)).map_or(0.0, |view| f64::from(view.offset)))),
         id::VIEW_LENGTH => Ok(Val::num(heap.view(arg(0)).map_or(0.0, |view| f64::from(view.length)))),

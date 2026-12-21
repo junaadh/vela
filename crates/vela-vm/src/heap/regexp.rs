@@ -708,7 +708,49 @@ impl Heap {
         if matcher.global {
             self.slots.data[matcher.start] = Val::num(0.0);
         }
+        if let Some(found) = all.last() {
+            self.remember_legacy(pool, text, found);
+        }
         Ok(Some(all))
+    }
+
+    /// Records `found`'s groups as `RegExp.$1` .. `RegExp.$9`. A missing group is empty.
+    fn remember_legacy(&mut self, pool: Pool<'_>, text: S, found: &Found) {
+        let mut copied: [Vec<u16>; 9] = Default::default();
+        {
+            let units = super::units(pool, self, text);
+            for (slot, capture) in copied.iter_mut().zip(found.captures()) {
+                if let Some(range) = capture {
+                    units.append_part(range.clone(), slot);
+                }
+            }
+        }
+        self.legacy_captures = copied;
+    }
+
+    /// `RegExp.$n` for `n` in 1..=9.
+    pub(crate) fn regexp_legacy(&mut self, index: Val) -> Result<Val, RunError> {
+        let index = index.as_num().unwrap_or(0.0) as usize;
+        let Some(units) = index.checked_sub(1).and_then(|at| self.legacy_captures.get(at)) else {
+            return Ok(Val::str(crate::value::EMPTY));
+        };
+        if units.is_empty() {
+            return Ok(Val::str(crate::value::EMPTY));
+        }
+        let units = units.clone();
+        self.alloc_str(&units)
+    }
+
+    /// Sets `RegExp.$1` .. `RegExp.$9` from nine strings. Anything else becomes empty.
+    pub(crate) fn regexp_legacy_set(&mut self, pool: Pool<'_>, captures: &[Val]) -> Result<(), RunError> {
+        let mut copied: [Vec<u16>; 9] = Default::default();
+        for (slot, value) in copied.iter_mut().zip(captures) {
+            if matches!(value.unpack(), V::Str(_)) {
+                *slot = self.to_units(pool, *value)?;
+            }
+        }
+        self.legacy_captures = copied;
+        Ok(())
     }
 
     /// Passes `each` the matches in string `subject` at or after `from` until it returns false.
@@ -816,13 +858,18 @@ impl Heap {
         };
         if global && direct == Direct::StringMatch {
             let mut all = Vec::new();
+            let mut last_found = None;
             self.regexp_search(pool, pattern, subject, 0, |found| {
-                all.push(found.range);
+                all.push(found.range.clone());
+                last_found = Some(found);
                 true
             })?;
             self.slots.data[start] = Val::num(0.0);
             if all.is_empty() {
                 return Ok(Some(Val::NULL));
+            }
+            if let Some(found) = &last_found {
+                self.remember_legacy(pool, text, found);
             }
             let mut items = Vec::with_capacity(all.len());
             for range in all {
@@ -846,6 +893,7 @@ impl Heap {
         if !test && found.named_groups().next().is_some() {
             return Ok(None);
         }
+        self.remember_legacy(pool, text, &found);
         let matched = if test { Val::bool(true) } else { self.regexp_match(pool, subject, text, &found)? };
         if global {
             self.slots.data[start] = Val::num(found.range.end as f64);

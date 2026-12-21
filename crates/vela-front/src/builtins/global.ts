@@ -25,6 +25,7 @@ installGlobals({
   AggregateError,
   Array,
   ArrayBuffer,
+  Atomics,
   BigInt,
   BigInt64Array,
   BigUint64Array,
@@ -48,6 +49,7 @@ installGlobals({
   ReferenceError,
   RegExp,
   Set,
+  SharedArrayBuffer,
   String,
   Symbol,
   SyntaxError,
@@ -86,12 +88,257 @@ __vela_native("defineProperty", globalObject, "Infinity", Infinity, 0);
 // Node bootstrap records the realm's initial eval. A local replacement is
 // still an ordinary function and must receive only the original argument.
 const evalIntrinsic = { value: undefined as unknown };
-const directEvalBinding = (fn: (code: string) => unknown, code: string, read: () => unknown): unknown =>
-  fn === evalIntrinsic.value ? read() : fn(code);
+
+// `vm.createContext({ codeGeneration })` stores the flags here. `eval`, the
+// `Function` constructor, and `WebAssembly.Module` consult the active context.
+const contextCodeGeneration = new WeakMap<object, { strings: boolean; wasm: boolean }>();
+
+const setContextCodeGeneration = (ctx: object, strings: boolean, wasm: boolean): void => {
+  contextCodeGeneration.set(ctx, { strings: strings, wasm: wasm });
+};
+
+const currentCodeGeneration = (): { strings: boolean; wasm: boolean } | undefined => {
+  const ctx = currentVmContext();
+  if (ctx === undefined) return undefined;
+  return contextCodeGeneration.get(ctx);
+};
+
+const checkStringsCodeGen = (): void => {
+  const flags = currentCodeGeneration();
+  if (flags !== undefined && flags.strings === false) {
+    throw new EvalError("Code generation from strings disallowed for this context");
+  }
+};
+
+const wasmCodeGenAllowed = (): boolean => {
+  const flags = currentCodeGeneration();
+  return flags === undefined || flags.wasm !== false;
+};
+
+const directEvalBinding = (fn: (code: string) => unknown, code: string, read: () => unknown): unknown => {
+  if (fn === evalIntrinsic.value) {
+    checkStringsCodeGen();
+    return read();
+  }
+  return fn(code);
+};
+
+// `vm` runs a script against a sandbox. While one is active, a free name is
+// looked up on that sandbox, then on the built-ins a fresh Node context has.
+// Node-only globals such as `process` stay hidden unless the sandbox defines them.
+const vmContexts: Record<string, unknown>[] = [];
+const vmBuiltins = new Set<string>();
+for (const name of [
+  "AggregateError", "Array", "ArrayBuffer", "Atomics", "BigInt", "BigInt64Array",
+  "BigUint64Array", "Boolean", "DataView", "Date", "Error", "EvalError",
+  "FinalizationRegistry", "Float16Array", "Float32Array", "Float64Array", "Function",
+  "Infinity", "Int16Array", "Int32Array", "Int8Array", "Intl", "Iterator", "JSON",
+  "Map", "Math", "NaN", "Number", "Object", "Promise", "Proxy", "RangeError",
+  "ReferenceError", "Reflect", "RegExp", "Set", "SharedArrayBuffer", "String",
+  "Symbol", "SyntaxError", "TypeError", "URIError", "Uint16Array", "Uint32Array",
+  "Uint8Array", "Uint8ClampedArray", "WeakMap", "WeakRef", "WeakSet", "WebAssembly",
+  "console", "decodeURI", "decodeURIComponent", "encodeURI", "encodeURIComponent",
+  "escape", "eval", "globalThis", "isFinite", "isNaN", "parseFloat", "parseInt",
+  "undefined", "unescape",
+  "__velaPublishScript",
+  "__velaScriptVar",
+  "__velaScriptFn",
+  "__velaSyncScript",
+  "__velaCheckStringsCodeGen",
+  "__velaWasmCodeGenAllowed",
+]) {
+  vmBuiltins.add(name);
+}
+
+// Classic scripts share one lexical environment per context. `let`, `const` and
+// `class` live here. They are not properties of the context object.
+type ScriptLexical = { value: unknown; ready: boolean; mutable: boolean };
+const scriptLexicals = new WeakMap<object, Map<string, ScriptLexical>>();
+const mainScriptLexicals = new Map<string, ScriptLexical>();
+
+const currentScriptLexicals = (): Map<string, ScriptLexical> => {
+  const ctx = currentVmContext();
+  // `runInThisContext` uses the real global object. Reads after it returns are
+  // outside any vm context, and they have to see the same lexical bindings.
+  if (ctx === undefined || ctx === globalObject) return mainScriptLexicals;
+  let map = scriptLexicals.get(ctx);
+  if (map === undefined) {
+    map = new Map();
+    scriptLexicals.set(ctx, map);
+  }
+  return map;
+};
+
+const readScriptLexical = (name: string): ScriptLexical | undefined => currentScriptLexicals().get(name);
+
+/** A classic script's `var`: the context keeps an existing property, otherwise `undefined`. */
+const scriptVar = (name: string): unknown => {
+  const ctx = currentVmContext() ?? globalObject;
+  if (!(name in ctx)) {
+    ctx[name] = undefined;
+  }
+  return ctx[name];
+};
+
+/** A classic script's function declaration becomes a property before the body runs. */
+const scriptFn = (name: string, value: unknown): unknown => {
+  const ctx = currentVmContext() ?? globalObject;
+  ctx[name] = value;
+  return value;
+};
+
+/** A write to a classic script's `var` or function is also a write to the context. */
+const syncScript = (name: string, value: unknown): unknown => {
+  const ctx = currentVmContext() ?? globalObject;
+  ctx[name] = value;
+  return value;
+};
+
+__vela_native("defineProperty", globalObject, "__velaScriptVar", scriptVar, 0);
+__vela_native("defineProperty", globalObject, "__velaScriptFn", scriptFn, 0);
+__vela_native("defineProperty", globalObject, "__velaSyncScript", syncScript, 0);
+
+/** Copies a finished classic script's bindings into the context and its lexical environment. */
+const publishScript = (
+  vars: Record<string, unknown>,
+  lexicals: Record<string, unknown>,
+  mutable: Record<string, boolean>,
+): void => {
+  const ctx = currentVmContext() ?? globalObject;
+  for (const name of Object.keys(vars)) {
+    ctx[name] = vars[name];
+  }
+  const map = currentScriptLexicals();
+  for (const name of Object.keys(lexicals)) {
+    map.set(name, { value: lexicals[name], ready: true, mutable: mutable[name] === true });
+  }
+};
+
+__vela_native("defineProperty", globalObject, "__velaPublishScript", publishScript, 0);
+
+/** Whether `name` is a `let`, `const` or `class` from an earlier script in `ctx`. */
+const scriptHasLexical = (ctx: object, name: string): boolean => {
+  const map = ctx === globalObject ? mainScriptLexicals : scriptLexicals.get(ctx);
+  return map?.has(name) === true;
+};
+__vela_native("defineProperty", globalObject, "__velaScriptHasLexical", scriptHasLexical, 0);
+
+const currentVmContext = (): Record<string, unknown> | undefined => {
+  const realm = __vela_native("currentRealm");
+  if (realm === undefined || realm === null || typeof realm !== "object") return undefined;
+  return realm as Record<string, unknown>;
+};
+
+const vmEnter = (ctx: Record<string, unknown>): void => {
+  vmContexts.push(ctx);
+  __vela_native("setRealm", ctx);
+};
+
+const vmLeave = (): void => {
+  vmContexts.pop();
+  const ctx = vmContexts.length === 0 ? undefined : vmContexts[vmContexts.length - 1];
+  __vela_native("setRealm", ctx);
+};
+
+// A required module runs against the real global, not the REPL or `vm` sandbox that
+// happened to call `require`. The caller puts the sandbox back afterwards.
+const vmSuspend = (): unknown => {
+  const saved = __vela_native("currentRealm");
+  vmContexts.splice(0, vmContexts.length);
+  __vela_native("setRealm", undefined);
+  return saved;
+};
+const vmResume = (saved: unknown): void => {
+  __vela_native("setRealm", saved);
+};
+
+// Contextified sandboxes expose a global proxy. `createContext` still returns the
+// sandbox; `this` and `globalThis` inside the context are the proxy.
+const contextified = new WeakSet<object>();
+const contextProxies = new WeakMap<object, object>();
+
+const contextify = (ctx: object): void => {
+  contextified.add(ctx);
+};
+
+const contextGlobal = (ctx: Record<string, unknown>): unknown => {
+  if (!contextified.has(ctx)) return ctx;
+  const cached = contextProxies.get(ctx);
+  if (cached !== undefined) return cached;
+  const proxy = new Proxy(ctx, {
+    get(target: Record<string, unknown>, key: PropertyKey, receiver: unknown): unknown {
+      const value = Reflect.get(target, key, receiver);
+      // A property that stores the sandbox is observed as the global proxy.
+      return value === target ? proxy : value;
+    },
+    set(target: Record<string, unknown>, key: PropertyKey, value: unknown): boolean {
+      if (Reflect.set(target, key, value)) return true;
+      // Node's contextified global reports a rejected write this way. The trap
+      // cannot see sloppy mode, so a sloppy write to the proxy throws too.
+      throw new TypeError("Cannot redefine property: " + shownText(key));
+    },
+    defineProperty(target: Record<string, unknown>, key: PropertyKey, descriptor: PropertyDescriptor): boolean {
+      Object.defineProperty(target, key, descriptor);
+      return true;
+    },
+  });
+  contextProxies.set(ctx, proxy);
+  return proxy;
+};
+
+__vela_native("defineProperty", globalObject, "__velaContextify", contextify, 0);
+
+// Sloppy `this`: `undefined` or `null` becomes the realm global. Any other receiver stays.
+const sloppyThis = (value: unknown): unknown => {
+  if (value !== undefined && value !== null) return value;
+  const ctx = currentVmContext();
+  return ctx === undefined ? globalObject : contextGlobal(ctx);
+};
+
+__vela_native("defineProperty", globalObject, "__velaVmEnter", vmEnter, 0);
+__vela_native("defineProperty", globalObject, "__velaVmLeave", vmLeave, 0);
+__vela_native("defineProperty", globalObject, "__velaVmSuspend", vmSuspend, 0);
+__vela_native("defineProperty", globalObject, "__velaVmResume", vmResume, 0);
+__vela_native("defineProperty", globalObject, "__velaCurrentRealm", currentVmContext, 0);
+__vela_native("defineProperty", globalObject, "__velaSetContextCodeGeneration", setContextCodeGeneration, 0);
+__vela_native("defineProperty", globalObject, "__velaCheckStringsCodeGen", checkStringsCodeGen, 0);
+__vela_native("defineProperty", globalObject, "__velaWasmCodeGenAllowed", wasmCodeGenAllowed, 0);
+
+// A vm script whose directive prologue has `"use strict"`. Node then rejects an
+// assignment to a name the context does not already have.
+let scriptStrict = false;
+const setScriptStrict = (on: boolean): void => {
+  scriptStrict = on;
+};
+__vela_native("defineProperty", globalObject, "__velaSetScriptStrict", setScriptStrict, 0);
 
 // A read of a name nothing declares: the global object's property, else a
 // ReferenceError.
 const globalGet = (name: string): unknown => {
+  const ctx = currentVmContext();
+  if (ctx !== undefined) {
+    if (name === "globalThis") {
+      return name in ctx ? ctx[name] : contextGlobal(ctx);
+    }
+    const lexical = readScriptLexical(name);
+    if (lexical !== undefined) {
+      if (!lexical.ready) throw new ReferenceError(name + " is not defined");
+      return lexical.value;
+    }
+    if (name in ctx) {
+      const value = ctx[name];
+      return value === ctx ? contextGlobal(ctx) : value;
+    }
+    if (vmBuiltins.has(name) && name in globalObject) {
+      return globalObject[name];
+    }
+    throw new ReferenceError(name + " is not defined");
+  }
+  const lexical = readScriptLexical(name);
+  if (lexical !== undefined) {
+    if (!lexical.ready) throw new ReferenceError(name + " is not defined");
+    return lexical.value;
+  }
   if (!(name in globalObject)) {
     throw new ReferenceError(name + " is not defined");
   }
@@ -99,14 +346,164 @@ const globalGet = (name: string): unknown => {
 };
 
 // `typeof` such a name: "undefined" when the global object has none.
-const globalTypeof = (name: string): string => (name in globalObject ? typeof globalObject[name] : "undefined");
+const globalTypeof = (name: string): string => {
+  const ctx = currentVmContext();
+  if (ctx !== undefined) {
+    if (name === "globalThis") {
+      return "object";
+    }
+    const lexical = readScriptLexical(name);
+    if (lexical !== undefined) {
+      if (!lexical.ready) throw new ReferenceError(name + " is not defined");
+      return typeof lexical.value;
+    }
+    if (name in ctx) {
+      return typeof ctx[name];
+    }
+    if (vmBuiltins.has(name) && name in globalObject) {
+      return typeof globalObject[name];
+    }
+    return "undefined";
+  }
+  const lexical = readScriptLexical(name);
+  if (lexical !== undefined) {
+    if (!lexical.ready) throw new ReferenceError(name + " is not defined");
+    return typeof lexical.value;
+  }
+  return name in globalObject ? typeof globalObject[name] : "undefined";
+};
+
+// The same for the built-in modules, which a `vm` context may call: the names are the
+// program's own, not the context's or a script's.
+const mainGlobalGet = (name: string): unknown => {
+  if (!(name in globalObject)) {
+    throw new ReferenceError(name + " is not defined");
+  }
+  return globalObject[name];
+};
+
+const mainGlobalTypeof = (name: string): string =>
+  name in globalObject ? typeof globalObject[name] : "undefined";
 
 // An assignment to such a name: the global object's property when it has one; else a
-// ReferenceError, as in strict code.
+// ReferenceError, as in strict code. A vm script may create a sandbox property.
 const globalSet = (name: string, value: unknown): unknown => {
+  const ctx = currentVmContext();
+  if (ctx !== undefined) {
+    if (name === "globalThis" || name === "__velaVmEnter" || name === "__velaVmLeave") {
+      throw new ReferenceError(name + " is not defined");
+    }
+    const lexical = readScriptLexical(name);
+    if (lexical !== undefined) {
+      if (!lexical.ready) throw new ReferenceError(name + " is not defined");
+      if (!lexical.mutable) throw new TypeError("Assignment to constant variable.");
+      lexical.value = value;
+      return value;
+    }
+    // Node runs vm scripts sloppily, so an undeclared assignment creates the binding.
+    // A `"use strict"` script throws instead, which is how the REPL's strict mode works.
+    if (scriptStrict && !(name in ctx)) {
+      throw new ReferenceError(name + " is not defined");
+    }
+    // A sloppy script ignores a failed write, such as assigning to a getter-only
+    // or read-only global. A setter that throws still throws.
+    if (!scriptStrict) {
+      sloppyAssign(ctx, name, value);
+      return value;
+    }
+    ctx[name] = value;
+    return value;
+  }
+  const lexical = readScriptLexical(name);
+  if (lexical !== undefined) {
+    if (!lexical.ready) throw new ReferenceError(name + " is not defined");
+    if (!lexical.mutable) throw new TypeError("Assignment to constant variable.");
+    lexical.value = value;
+    return value;
+  }
   if (!(name in globalObject)) {
     throw new ReferenceError(name + " is not defined");
   }
   globalObject[name] = value;
   return value;
+};
+
+// Sloppy assignment to a free name: a missing global is created, and a failed
+// write is silent. A vm script still goes through `globalSet`, which knows
+// whether that script is strict.
+const sloppyGlobalSet = (name: string, value: unknown): unknown => {
+  if (currentVmContext() !== undefined) return globalSet(name, value);
+  const lexical = readScriptLexical(name);
+  if (lexical !== undefined) {
+    if (!lexical.ready) throw new ReferenceError(name + " is not defined");
+    if (!lexical.mutable) throw new TypeError("Assignment to constant variable.");
+    lexical.value = value;
+    return value;
+  }
+  if (!(name in globalObject)) {
+    globalObject[name] = value;
+    return value;
+  }
+  sloppyAssign(globalObject, name, value);
+  return value;
+};
+
+// Sloppy `delete name`: a classic script or CommonJS module. A lexical binding
+// stays, and the result is whether the global or sandbox property was removed.
+const deleteName = (name: string): boolean => {
+  const ctx = currentVmContext();
+  if (ctx !== undefined) {
+    const lexical = readScriptLexical(name);
+    if (lexical !== undefined) {
+      return false;
+    }
+    if (name in ctx) {
+      return __vela_native("deleteProperty", ctx, name);
+    }
+    if (vmBuiltins.has(name)) {
+      return false;
+    }
+    return true;
+  }
+  const lexical = mainScriptLexicals.get(name);
+  if (lexical !== undefined) {
+    return false;
+  }
+  if (name in globalObject) {
+    return __vela_native("deleteProperty", globalObject, name);
+  }
+  return true;
+};
+
+// Captured here: a vm sandbox may hide `Object` from a free lookup.
+const getOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+const getPrototypeOf = Object.getPrototypeOf;
+const objectIsExtensible = Object.isExtensible;
+
+// Whether a sloppy write should be attempted. A missing own property is still
+// a write when an inherited setter or writable data property would receive it,
+// and when the object can take a new property. A getter-only or read-only
+// property is a silent failure. The prelude is strict, so the write itself
+// would throw; the caller skips it instead. A setter that throws is not silent.
+const sloppyWriteAllowed = (object: object, key: PropertyKey): boolean => {
+  let current: object | null = object;
+  while (current !== null) {
+    const desc = getOwnPropertyDescriptor(current, key);
+    if (desc !== undefined) {
+      if (desc.set !== undefined) return true;
+      if (desc.get !== undefined) return false;
+      return desc.writable === true;
+    }
+    current = getPrototypeOf(current);
+  }
+  return objectIsExtensible(object);
+};
+
+const sloppyAssign = (object: unknown, key: unknown, value: unknown): void => {
+  if (object === null || object === undefined || (typeof object !== "object" && typeof object !== "function")) {
+    (object as Record<string, unknown>)[key as string] = value;
+    return;
+  }
+  if (!sloppyWriteAllowed(object, key as PropertyKey)) return;
+  (object as Record<string, unknown>)[key as string] = value;
 };

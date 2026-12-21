@@ -21,9 +21,58 @@ function argumentList(list: unknown): unknown[] {
   return out;
 }
 
+// True when `body` closes the Function constructor's wrapper before the body ends.
+// Strings, comments, and template literals are skipped so a `}` inside them is not a close.
+function functionBodyEscapes(body: string): boolean {
+  let depth = 1;
+  let i = 0;
+  while (i < body.length) {
+    const ch = body[i];
+    const next = i + 1 < body.length ? body[i + 1] : "";
+    if (ch === "/" && next === "/") {
+      const end = body.indexOf("\n", i);
+      i = end < 0 ? body.length : end;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      const end = body.indexOf("*/", i + 2);
+      i = end < 0 ? body.length : end + 2;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") {
+      i += 1;
+      while (i < body.length) {
+        if (body[i] === "\\") {
+          i += 2;
+          continue;
+        }
+        if (body[i] === ch) {
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === "{") depth += 1;
+    if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        let j = i + 1;
+        while (j < body.length && (body[j] === " " || body[j] === "\n" || body[j] === "\t" || body[j] === "\r")) j += 1;
+        return j < body.length;
+      }
+    }
+    i += 1;
+  }
+  return false;
+}
+
 // What every function inherits: `call`, `apply` and `bind`.
 class Function {
   constructor(...args: unknown[]) {
+    const check = globalObject.__velaCheckStringsCodeGen;
+    if (typeof check === "function") (check as () => void)();
     const evalFn = globalObject.__velaEvalCode;
     if (typeof evalFn !== "function") {
       throw new EvalError("Function constructor is not available");
@@ -32,6 +81,11 @@ class Function {
     const params: string[] = [];
     for (let i = 0; i < args.length - 1; i++) {
       params.push(stringOf(args[i]));
+    }
+    // The wrapper is evaluated as a script. A body that closes the function early
+    // would run the rest as top-level code, so reject that the way Node does.
+    if (functionBodyEscapes(body)) {
+      throw new SyntaxError("Unexpected token '}'");
     }
     return (evalFn as (code: string) => unknown)(
       "(function anonymous(" + params.join(",") + "\n) {\n" + body + "\n})"

@@ -839,7 +839,7 @@ impl Lowered {
         for meta in &self.meta {
             out.units(&meta.name);
             out.u32(meta.length);
-            for flag in [meta.constructible, meta.fresh, meta.generator, meta.is_async] {
+            for flag in [meta.constructible, meta.fresh, meta.generator, meta.is_async, meta.realm_bound, meta.sloppy] {
                 out.bool(flag);
             }
             match &meta.source {
@@ -915,7 +915,8 @@ impl Lowered {
         let meta = input.list(|input| {
             let name = input.units()?;
             let length = input.u32()?;
-            let [constructible, fresh, generator, is_async] = [input.bool()?, input.bool()?, input.bool()?, input.bool()?];
+            let [constructible, fresh, generator, is_async, realm_bound, sloppy] =
+                [input.bool()?, input.bool()?, input.bool()?, input.bool()?, input.bool()?, input.bool()?];
             let source = match input.bool()? {
                 false => None,
                 true => Some(vela_ir::SourceText {
@@ -924,7 +925,7 @@ impl Lowered {
                     end: input.u32()?,
                 }),
             };
-            Some(crate::heap::FnMeta { name, length, constructible, fresh, generator, is_async, source })
+            Some(crate::heap::FnMeta { name, length, constructible, fresh, generator, is_async, source, realm_bound, sloppy })
         })?;
         let mut names = crate::FastMap::with_capacity_and_hasher(funcs.len(), Default::default());
         for index in 0..funcs.len() {
@@ -1069,6 +1070,8 @@ pub(crate) fn lower_onto(mut out: Lowered, module: &Module) -> Result<Lowered, R
         generator: function.generator,
         is_async: function.is_async,
         source: function.source.clone(),
+        realm_bound: function.realm_bound,
+        sloppy: function.sloppy,
     }));
     let mut import_ids: HashMap<(String, String), u32> =
         out.imports.iter().enumerate().map(|(i, import)| (import.clone(), i as u32)).collect();
@@ -1102,6 +1105,8 @@ pub(crate) fn lower_dynamic(
         generator: function.generator,
         is_async: function.is_async,
         source: function.source.clone(),
+        realm_bound: function.realm_bound,
+        sloppy: function.sloppy,
     }));
     let mut import_ids: HashMap<(String, String), u32> = HashMap::new();
     for function in functions {

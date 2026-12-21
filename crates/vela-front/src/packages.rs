@@ -1033,6 +1033,21 @@ fn as_file(target: &Path) -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
+/// Node's `Module._findPath` for the main script: the file, then `.js`, `.json`,
+/// `.node`, then a directory's `index`. The path as given when nothing matches, so
+/// the missing-file error still names what the caller wrote.
+pub(crate) fn resolve_main(path: &Path) -> PathBuf {
+    if let Some(found) = as_file(path) {
+        return found;
+    }
+    if path.is_dir()
+        && let Some(found) = as_index(path)
+    {
+        return found;
+    }
+    path.to_path_buf()
+}
+
 fn as_index(target: &Path) -> Option<PathBuf> {
     ["index.js", "index.json", "index.node"]
         .into_iter()

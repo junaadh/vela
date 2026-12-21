@@ -34,21 +34,60 @@ function toIndex(value: unknown, message: string): number {
   return n;
 }
 
+// Buffers made by `SharedArrayBuffer`. ArrayBuffer methods reject them, and
+// `util.types.isSharedArrayBuffer` reads this set.
+const sharedBuffers = new WeakSet<object>();
+// `maxByteLength` of a resizable ArrayBuffer or growable SharedArrayBuffer.
+// A buffer that is not in this map has a fixed length.
+const bufferMaxBytes = new WeakMap<object, number>();
+
+// The `maxByteLength` option of an ArrayBuffer or SharedArrayBuffer constructor.
+function maxByteLengthOption(options: unknown, byteLength: number): number | undefined {
+  if (options === undefined || options === null || typeof options !== "object") {
+    return undefined;
+  }
+  const max = (options as { maxByteLength?: unknown }).maxByteLength;
+  if (max === undefined) {
+    return undefined;
+  }
+  const n = toIndex(max, "Invalid array buffer max length");
+  if (n < byteLength) {
+    throw new RangeError("ArrayBuffer length exceeds maxByteLength");
+  }
+  return n;
+}
+
+function isSharedBuffer(value: unknown): boolean {
+  return value !== null && typeof value === "object" && sharedBuffers.has(value as object);
+}
+
 // The byte length of ArrayBuffer `value`, for `method`'s receiver check.
 function bufferLengthOf(value: unknown, method: string): number {
   const len: number = __vela_native("bufferLength", value);
-  if (len < 0) {
+  if (len < 0 || isSharedBuffer(value)) {
     throw new TypeError("Method " + method + " called on incompatible receiver " + describeReceiver(value));
   }
   return len;
 }
 
+function sharedLengthOf(value: unknown, method: string): number {
+  if (!isSharedBuffer(value)) {
+    throw new TypeError("Method " + method + " called on incompatible receiver " + describeReceiver(value));
+  }
+  return __vela_native("bufferLength", value);
+}
+
 class ArrayBuffer {
-  constructor(byteLength?: unknown) {
+  constructor(byteLength?: unknown, options?: unknown) {
     if (this === undefined) {
       throw new TypeError("Constructor ArrayBuffer requires 'new'");
     }
-    __vela_native("bufferNew", this, toIndex(byteLength, "Invalid array buffer length"));
+    const len = toIndex(byteLength, "Invalid array buffer length");
+    __vela_native("bufferNew", this, len);
+    const max = maxByteLengthOption(options, len);
+    if (max !== undefined) {
+      bufferMaxBytes.set(this, max);
+    }
   }
   static get [Symbol.species](): unknown {
     return this;
@@ -77,19 +116,97 @@ class ArrayBuffer {
     return out;
   }
   get maxByteLength(): number {
-    return bufferLengthOf(this, "ArrayBuffer.prototype.maxByteLength");
+    const len = bufferLengthOf(this, "ArrayBuffer.prototype.maxByteLength");
+    return bufferMaxBytes.get(this) ?? len;
   }
   get resizable(): boolean {
     bufferLengthOf(this, "ArrayBuffer.prototype.resizable");
-    return false;
+    return bufferMaxBytes.has(this);
+  }
+  resize(newLength: unknown): void {
+    bufferLengthOf(this, "ArrayBuffer.prototype.resize");
+    const max = bufferMaxBytes.get(this);
+    if (max === undefined) {
+      throw new TypeError("Method ArrayBuffer.prototype.resize called on incompatible receiver " + describeReceiver(this));
+    }
+    const len = toIndex(newLength, "ArrayBuffer.prototype.resize: Invalid length parameter");
+    if (__vela_native("bufferDetached", this) === 1) {
+      throw new TypeError("Cannot perform ArrayBuffer.prototype.resize on a detached ArrayBuffer");
+    }
+    if (len > max) {
+      throw new RangeError("ArrayBuffer.prototype.resize: Invalid length parameter");
+    }
+    __vela_native("bufferResize", this, len);
   }
   get detached(): boolean {
     bufferLengthOf(this, "ArrayBuffer.prototype.detached");
-    return false;
+    return __vela_native("bufferDetached", this) === 1;
   }
 }
 __vela_native("defineProperty", ArrayBuffer.prototype, Symbol.toStringTag, "ArrayBuffer", 4);
 __vela_native("classCall", ArrayBuffer, 1);
+
+// SharedArrayBuffer uses the same byte storage as ArrayBuffer. The brand is the
+// WeakSet above, so views and `Buffer` can read the bytes through `bufferLength`.
+class SharedArrayBuffer {
+  constructor(byteLength?: unknown, options?: unknown) {
+    if (this === undefined) {
+      throw new TypeError("Constructor SharedArrayBuffer requires 'new'");
+    }
+    const len = toIndex(byteLength, "Invalid array buffer length");
+    __vela_native("bufferNew", this, len);
+    sharedBuffers.add(this);
+    const max = maxByteLengthOption(options, len);
+    if (max !== undefined) {
+      bufferMaxBytes.set(this, max);
+    }
+  }
+  static get [Symbol.species](): unknown {
+    return this;
+  }
+  get byteLength(): number {
+    return sharedLengthOf(this, "SharedArrayBuffer.prototype.byteLength");
+  }
+  get maxByteLength(): number {
+    const len = sharedLengthOf(this, "SharedArrayBuffer.prototype.maxByteLength");
+    return bufferMaxBytes.get(this) ?? len;
+  }
+  get growable(): boolean {
+    sharedLengthOf(this, "SharedArrayBuffer.prototype.growable");
+    return bufferMaxBytes.has(this);
+  }
+  grow(newLength: unknown): void {
+    const old = sharedLengthOf(this, "SharedArrayBuffer.prototype.grow");
+    const max = bufferMaxBytes.get(this);
+    if (max === undefined) {
+      throw new TypeError("Method SharedArrayBuffer.prototype.grow called on incompatible receiver " + describeReceiver(this));
+    }
+    const len = toIndex(newLength, "SharedArrayBuffer.prototype.grow: Invalid length parameter");
+    if (len > max || len < old) {
+      throw new RangeError("SharedArrayBuffer.prototype.grow: Invalid length parameter");
+    }
+    __vela_native("bufferResize", this, len);
+  }
+  slice(start: unknown, end: unknown): SharedArrayBuffer {
+    const len = sharedLengthOf(this, "SharedArrayBuffer.prototype.slice");
+    const first = relative(start, len, 0);
+    const last = relative(end, len, len);
+    const count = last > first ? last - first : 0;
+    const C = speciesOf((this as Properties).constructor, SharedArrayBuffer) as new (length: number) => SharedArrayBuffer;
+    const out = new C(count);
+    const made = sharedLengthOf(out, "SharedArrayBuffer.prototype.slice");
+    if (out === this) {
+      throw new TypeError("SharedArrayBuffer subclass returned this from species constructor");
+    }
+    if (made < count) {
+      throw new TypeError("Derived SharedArrayBuffer constructor created a buffer which was too small");
+    }
+    __vela_native("bufferCopy", this, first, out, 0, count);
+    return out;
+  }
+}
+__vela_native("defineProperty", SharedArrayBuffer.prototype, Symbol.toStringTag, "SharedArrayBuffer", 4);
+__vela_native("classCall", SharedArrayBuffer, 1);
 
 // `value` converted for an element of `kind`: ToBigInt for the BigInt kinds, else ToNumber.
 function elementOf(kind: number, value: unknown): number {
@@ -101,6 +218,10 @@ function typedLength(value: unknown): number {
   const kind: number = __vela_native("viewKind", value);
   if (kind < 0 || kind === DATA_VIEW_KIND) {
     throw new TypeError("this is not a typed array.");
+  }
+  // A detached buffer leaves its views out of bounds too.
+  if (__vela_native("viewOutOfBounds", value)) {
+    throw new TypeError("Cannot perform a TypedArray method on a detached or out-of-bounds ArrayBuffer");
   }
   return __vela_native("viewLength", value);
 }
@@ -141,6 +262,24 @@ function typedCreate(like: unknown, count: number): TypedArray {
   return made;
 }
 
+// V8 leaves a small typed array's buffer unmaterialized until `.buffer` is read.
+// Views over an existing buffer, and allocations larger than 64 bytes, already have one.
+// `globalThis` is not initialized until global.ts, which loads after this file, so the
+// symbol is kept on this prelude function. bindings.ts reads it through the same function.
+function bufferMaterializedSymbol(): symbol {
+  const holder = bufferMaterializedSymbol as unknown as Properties;
+  let slot = holder.slot as symbol | undefined;
+  if (slot === undefined) {
+    slot = __vela_native("newPrivateSymbol", "bufferMaterialized") as symbol;
+    holder.slot = slot;
+  }
+  return slot;
+}
+
+function markBufferMaterialized(view: object): void {
+  __vela_native("defineProperty", view, bufferMaterializedSymbol(), 1, 0);
+}
+
 // Makes `target` a typed array of `kind` over a new buffer of `count` elements.
 function typedAllocate(target: object, kind: number, count: number): void {
   const bytes = count * typedSizes[kind];
@@ -160,26 +299,32 @@ function typedInit(target: object, kind: number, source: unknown, byteOffset: un
   const size = typedSizes[kind];
   const total: number = __vela_native("bufferLength", source);
   if (total >= 0) {
+    if (__vela_native("bufferDetached", source) === 1) {
+      throw new TypeError("Cannot perform Construct on a detached ArrayBuffer");
+    }
     const offset = toIndex(byteOffset, "Start offset " + shownText(byteOffset) + " is outside the bounds of the buffer");
     if (offset % size !== 0) {
       throw new RangeError("start offset of " + typedNames[kind] + " should be a multiple of " + size);
     }
     let elements = 0;
+    // Without a length, a view of a resizable buffer follows the buffer's.
+    const track = count === undefined && bufferMaxBytes.has(source);
     if (count === undefined) {
-      if (total % size !== 0) {
+      if (!track && total % size !== 0) {
         throw new RangeError("byte length of " + typedNames[kind] + " should be a multiple of " + size);
       }
       if (offset > total) {
         throw new RangeError("Start offset " + offset + " is outside the bounds of the buffer");
       }
-      elements = (total - offset) / size;
+      elements = Math.floor((total - offset) / size);
     } else {
       elements = toIndex(count, "Invalid typed array length: " + shownText(count));
       if (offset + elements * size > total) {
         throw new RangeError("Invalid typed array length: " + elements);
       }
     }
-    __vela_native("viewNew", target, kind, source, offset, elements);
+    __vela_native("viewNew", target, kind, source, offset, elements, track);
+    markBufferMaterialized(target);
     return;
   }
   const sourceKind: number = __vela_native("viewKind", source);
@@ -291,6 +436,7 @@ class TypedArray {
   }
   get buffer(): ArrayBuffer {
     typedKindFor(this, "buffer");
+    markBufferMaterialized(this);
     return __vela_native("viewBuffer", this);
   }
   get byteLength(): number {
@@ -299,7 +445,10 @@ class TypedArray {
   }
   get byteOffset(): number {
     typedKindFor(this, "byteOffset");
-    return __vela_native("viewOffset", this);
+    if (__vela_native("bufferDetached", __vela_native("viewBuffer", this)) === 1) {
+      throw new TypeError("Cannot perform TypedArray.prototype.byteOffset getter on a detached ArrayBuffer");
+    }
+    return __vela_native("viewOutOfBounds", this) ? 0 : __vela_native("viewOffset", this);
   }
   get length(): number {
     typedKindFor(this, "length");
@@ -731,12 +880,14 @@ function dataViewIndex(view: unknown, byteOffset: unknown, method: string): numb
 
 function dataViewGet(view: unknown, kind: number, byteOffset: unknown, littleEndian: unknown, method: string): any {
   const at = dataViewIndex(view, byteOffset, method);
+  dataViewInBounds(view, method);
   return __vela_native("dataGet", view, kind, at, !!littleEndian);
 }
 
 function dataViewSet(view: unknown, kind: number, byteOffset: unknown, value: unknown, littleEndian: unknown, method: string): void {
   const at = dataViewIndex(view, byteOffset, method);
   const n = elementOf(kind, value);
+  dataViewInBounds(view, method);
   __vela_native("dataSet", view, kind, at, n, !!littleEndian);
 }
 
@@ -744,6 +895,13 @@ function dataViewSet(view: unknown, kind: number, byteOffset: unknown, value: un
 function dataViewFor(view: unknown, getter: string): void {
   if (__vela_native("viewKind", view) !== DATA_VIEW_KIND) {
     throw new TypeError("Method get DataView.prototype." + getter + " called on incompatible receiver " + describeReceiver(view));
+  }
+}
+
+// A resize can leave a `DataView` outside its buffer; using it then is a `TypeError`.
+function dataViewInBounds(view: unknown, method: string): void {
+  if (__vela_native("viewOutOfBounds", view)) {
+    throw new TypeError("Invalid DataView accessor " + method + ": DataView is out of bounds");
   }
 }
 
@@ -756,6 +914,9 @@ class DataView {
     if (total < 0) {
       throw new TypeError("First argument to DataView constructor must be an ArrayBuffer");
     }
+    if (__vela_native("bufferDetached", buffer) === 1) {
+      throw new TypeError("Cannot perform Construct on a detached ArrayBuffer");
+    }
     const offset = toIndex(byteOffset, "Start offset " + shownText(byteOffset) + " is outside the bounds of the buffer");
     if (offset > total) {
       throw new RangeError("Start offset " + offset + " is outside the bounds of the buffer");
@@ -764,18 +925,26 @@ class DataView {
     if (offset + count > total) {
       throw new RangeError("Invalid DataView length " + count);
     }
-    __vela_native("viewNew", this, DATA_VIEW_KIND, buffer, offset, count);
+    const track = byteLength === undefined && bufferMaxBytes.has(buffer as object);
+    __vela_native("viewNew", this, DATA_VIEW_KIND, buffer, offset, count, track);
+    markBufferMaterialized(this);
   }
   get buffer(): ArrayBuffer {
     dataViewFor(this, "buffer");
+    markBufferMaterialized(this);
     return __vela_native("viewBuffer", this);
   }
   get byteLength(): number {
     dataViewFor(this, "byteLength");
+    dataViewInBounds(this, "byteLength");
     return __vela_native("viewLength", this);
   }
   get byteOffset(): number {
     dataViewFor(this, "byteOffset");
+    if (__vela_native("bufferDetached", __vela_native("viewBuffer", this)) === 1) {
+      throw new TypeError("Cannot perform DataView.prototype.byteOffset getter on a detached ArrayBuffer");
+    }
+    dataViewInBounds(this, "byteOffset");
     return __vela_native("viewOffset", this);
   }
   getInt8(byteOffset: unknown, littleEndian: unknown = false): number {
@@ -847,3 +1016,138 @@ class DataView {
 }
 __vela_native("defineProperty", DataView.prototype, Symbol.toStringTag, "DataView", 4);
 __vela_native("classCall", DataView, 1);
+
+// Atomics. Single-threaded: `wait` can only time out, and `notify` wakes nobody.
+// `wake` is absent; it was renamed to `notify`.
+const ATOMICS_INT_KINDS = [0, 1, 3, 4, 5, 6, 10, 11];
+
+function atomicsView(typedArray: unknown, method: string): { kind: number; length: number } {
+  const kind: number = __vela_native("viewKind", typedArray);
+  if (kind < 0 || ATOMICS_INT_KINDS.indexOf(kind) < 0) {
+    throw new TypeError("Atomics." + method + " called on a non-integer typed array");
+  }
+  return { kind: kind, length: __vela_native("viewLength", typedArray) };
+}
+
+function atomicsIndex(index: unknown, length: number): number {
+  const i = toIndex(index, "Atomics index is out of range");
+  if (i >= length) {
+    throw new RangeError("Atomics index is out of range");
+  }
+  return i;
+}
+
+function atomicsRead(typedArray: Elements, kind: number, index: number): number {
+  return typedArray[index];
+}
+
+function atomicsWrite(typedArray: Elements, index: number, value: number): void {
+  typedArray[index] = value;
+}
+
+function atomicsValue(kind: number, value: unknown): number {
+  if (kind >= BIGINT_KIND) {
+    return toBigInt(value) as unknown as number;
+  }
+  return toInteger(value);
+}
+
+function atomicsOp(method: string, typedArray: unknown, index: unknown, value: unknown, op: (current: number, next: number) => number): number {
+  const view = atomicsView(typedArray, method);
+  const i = atomicsIndex(index, view.length);
+  const next = atomicsValue(view.kind, value);
+  const current = atomicsRead(typedArray as Elements, view.kind, i);
+  atomicsWrite(typedArray as Elements, i, op(current, next));
+  return current;
+}
+
+const Atomics = {
+  add(typedArray: unknown, index: unknown, value: unknown): number {
+    return atomicsOp("add", typedArray, index, value, (current, next) => (current as number) + (next as number));
+  },
+  and(typedArray: unknown, index: unknown, value: unknown): number {
+    return atomicsOp("and", typedArray, index, value, (current, next) => (current as number) & (next as number));
+  },
+  compareExchange(typedArray: unknown, index: unknown, expected: unknown, replacement: unknown): number {
+    const view = atomicsView(typedArray, "compareExchange");
+    const i = atomicsIndex(index, view.length);
+    const want = atomicsValue(view.kind, expected);
+    const next = atomicsValue(view.kind, replacement);
+    const current = atomicsRead(typedArray as Elements, view.kind, i);
+    if (current === want) {
+      atomicsWrite(typedArray as Elements, i, next);
+    }
+    return current;
+  },
+  exchange(typedArray: unknown, index: unknown, value: unknown): number {
+    return atomicsOp("exchange", typedArray, index, value, (_current, next) => next);
+  },
+  isLockFree(size: unknown): boolean {
+    const n = toInteger(size);
+    return n === 1 || n === 2 || n === 4 || n === 8;
+  },
+  load(typedArray: unknown, index: unknown): number {
+    const view = atomicsView(typedArray, "load");
+    const i = atomicsIndex(index, view.length);
+    return atomicsRead(typedArray as Elements, view.kind, i);
+  },
+  notify(typedArray: unknown, index: unknown, count: unknown = Infinity): number {
+    const view = atomicsView(typedArray, "notify");
+    if (view.kind !== 5 && view.kind !== 10) {
+      throw new TypeError("Atomics.notify expects an Int32Array or BigInt64Array");
+    }
+    if (!isSharedBuffer(__vela_native("viewBuffer", typedArray))) {
+      throw new TypeError("Atomics.notify expects a SharedArrayBuffer");
+    }
+    atomicsIndex(index, view.length);
+    if (count !== undefined) {
+      toInteger(count);
+    }
+    return 0;
+  },
+  or(typedArray: unknown, index: unknown, value: unknown): number {
+    return atomicsOp("or", typedArray, index, value, (current, next) => (current as number) | (next as number));
+  },
+  store(typedArray: unknown, index: unknown, value: unknown): number {
+    const view = atomicsView(typedArray, "store");
+    const i = atomicsIndex(index, view.length);
+    const next = atomicsValue(view.kind, value);
+    atomicsWrite(typedArray as Elements, i, next);
+    return next;
+  },
+  sub(typedArray: unknown, index: unknown, value: unknown): number {
+    return atomicsOp("sub", typedArray, index, value, (current, next) => (current as number) - (next as number));
+  },
+  wait(typedArray: unknown, index: unknown, value: unknown, timeout: unknown = Infinity): string {
+    const view = atomicsView(typedArray, "wait");
+    if (view.kind !== 5 && view.kind !== 10) {
+      throw new TypeError("Atomics.wait expects an Int32Array or BigInt64Array");
+    }
+    if (!isSharedBuffer(__vela_native("viewBuffer", typedArray))) {
+      throw new TypeError("Atomics.wait expects a SharedArrayBuffer");
+    }
+    const i = atomicsIndex(index, view.length);
+    const want = atomicsValue(view.kind, value);
+    if (atomicsRead(typedArray as Elements, view.kind, i) !== want) {
+      return "not-equal";
+    }
+    let ms = timeout === undefined ? Infinity : toNumber(timeout);
+    if (ms !== ms || ms === Infinity) {
+      ms = Infinity;
+    } else if (ms < 0) {
+      ms = 0;
+    }
+    if (ms === 0) {
+      return "timed-out";
+    }
+    const start = Date.now();
+    while (Date.now() - start < ms) {
+      // No other agent can notify this thread, so a finite wait ends in timeout.
+    }
+    return "timed-out";
+  },
+  xor(typedArray: unknown, index: unknown, value: unknown): number {
+    return atomicsOp("xor", typedArray, index, value, (current, next) => (current as number) ^ (next as number));
+  },
+};
+__vela_native("defineProperty", Atomics, Symbol.toStringTag, "Atomics", 4);

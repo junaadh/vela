@@ -409,7 +409,7 @@ impl FunctionSource for Stored {
             return Ok(functions);
         }
         if self.live.is_none() {
-            let (made, _) = compile_now(&self.path, &self.text, &self.eval, true).map_err(|error| error.to_string())?;
+            let (made, _) = compile_now(&self.path, &self.text, &self.eval, true, false).map_err(|error| error.to_string())?;
             self.live = made.late;
         }
         let live = self.live.as_mut().ok_or_else(|| format!("no function `{name}` is left to compile"))?;

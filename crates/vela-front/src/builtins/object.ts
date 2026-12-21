@@ -101,13 +101,18 @@ function readDescriptor(input: unknown): PropertyDescriptor {
 // Both descriptor traps must respect fixed properties on the target. Even a
 // writable, non-configurable property cannot be reported read-only until the
 // trap has actually made that change.
-function checkDescriptor(old: PropertyDescriptor | undefined, desc: PropertyDescriptor, open: boolean): void {
+function checkDescriptor(old: PropertyDescriptor | undefined, desc: PropertyDescriptor, open: boolean, key?: PropertyKey): void {
+  const name = key === undefined ? "" : shownText(key);
   if (!old) {
-    if (!open || desc.configurable === false) throw new TypeError("Invalid new proxy property");
+    if (!open || desc.configurable === false) {
+      throw new TypeError("'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property '" + name + "' which is either non-existent or configurable in the proxy target");
+    }
     return;
   }
   if (old.configurable) {
-    if (desc.configurable === false) throw new TypeError("Proxy property is still configurable");
+    if (desc.configurable === false) {
+      throw new TypeError("'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property '" + name + "' which is either non-existent or configurable in the proxy target");
+    }
     return;
   }
   if (desc.configurable || ("enumerable" in desc && desc.enumerable !== old.enumerable)) {
@@ -144,7 +149,7 @@ function ownDescriptor(value: unknown, key: PropertyKey): PropertyDescriptor | u
   const desc = "get" in d || "set" in d
     ? { get: d.get, set: d.set, enumerable: !!d.enumerable, configurable: !!d.configurable }
     : { value: d.value, writable: !!d.writable, enumerable: !!d.enumerable, configurable: !!d.configurable };
-  checkDescriptor(old, desc, open);
+  checkDescriptor(old, desc, open, key);
   return desc;
 }
 
@@ -180,7 +185,7 @@ function defineOwn(value: object, key: PropertyKey, desc: PropertyDescriptor): b
   if ("enumerable" in desc) copy.enumerable = desc.enumerable;
   if ("configurable" in desc) copy.configurable = desc.configurable;
   if (!__vela_call(trap, handler, target, key, copy)) return false;
-  checkDescriptor(ownDescriptor(target, key), desc, extensible(target));
+  checkDescriptor(ownDescriptor(target, key), desc, extensible(target), key);
   return true;
 }
 

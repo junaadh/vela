@@ -150,16 +150,31 @@ const evaluateModules = (inits: unknown[], awaits: boolean[], dependencies: numb
   return top;
 };
 
+// Namespaces already handed out by `import()`, keyed by the module's file URL.
+// Each runtime compilation makes its own namespace object, so a second `import()`
+// of the same file has to return the first one.
+const importedModules: Record<string, Promise<unknown>> = {};
+
+const rememberImport = (url: string, load: () => unknown): Promise<unknown> => {
+  if (url !== "" && importedModules[url] !== undefined) {
+    return importedModules[url];
+  }
+  const pending = (
+    new Promise<void>((resolve: () => void): void => {
+      setImmediate(resolve);
+    }) as Promise<void>
+  ).then(load) as Promise<unknown>;
+  if (url !== "") {
+    importedModules[url] = pending;
+  }
+  return pending;
+};
+
 // `import(x)` of a module the loader found: it runs (once) in the event loop's next
 // turn, after the jobs already queued, as in Node, where loading it waits on the file;
 // the promise resolves to its namespace. Resolving checks for `then`, as JavaScript's
 // does, so a module exporting `then` is awaited through it.
-const dynamicImport = (load: () => unknown): unknown =>
-  (
-    new Promise<void>((resolve: () => void): void => {
-      setImmediate(resolve);
-    }) as Promise<void>
-  ).then(load);
+const dynamicImport = (url: string, load: () => unknown): unknown => rememberImport(url, load);
 
 // `import(x)` of a module whose graph awaits at its top level: in the next turn, as
 // `dynamicImport`, the graph (`ids`, `inits`, `awaits`, `dependencies`, in evaluation
@@ -168,12 +183,16 @@ const dynamicImport = (load: () => unknown): unknown =>
 // already running (asked for by another `import()`) is waited for, not run again.
 const runningModules: Record<number, unknown> = {};
 const dynamicImportGraph = (
+  url: string,
   namespace: () => unknown,
   ids: number[],
   inits: unknown[],
   awaits: boolean[],
   dependencies: number[][],
 ): unknown => {
+  if (url !== "" && importedModules[url] !== undefined) {
+    return importedModules[url];
+  }
   const runs = inits.map((init: unknown, at: number): unknown => {
     if (!awaits[at]) {
       return init;
@@ -191,7 +210,11 @@ const dynamicImportGraph = (
       setImmediate(resolve);
     }) as Promise<void>
   ).then((): unknown => evaluateModules(runs, awaits, dependencies, false)) as Promise<unknown>;
-  return turn.then(namespace);
+  const pending = turn.then(namespace) as Promise<unknown>;
+  if (url !== "") {
+    importedModules[url] = pending;
+  }
+  return pending;
 };
 
 // `import(x)` of what the loader could not load: a promise rejected with Node's
@@ -226,18 +249,21 @@ const dynamicImportUnknown = (specifier: unknown): unknown =>
   (Promise.resolve() as Promise<void>).then((): unknown => {
     const name = stringOf(specifier);
     const evaluate = globalObject.__velaEvalCode;
-    if (name.startsWith("file:") && typeof evaluate === "function") {
-      return evaluate("import * as ns from " + JSON.stringify(name) + "; ns;", "<import>.mjs");
-    }
-    // A computed specifier (`import(id)` in a bundler's runtime): resolved as `import`
-    // resolves it, from the working directory, then loaded as a `file:` URL (or builtin).
     const resolve = globalObject.__velaResolveImport;
     const process = globalObject.process as { cwd?: () => string } | undefined;
+    let url = name.startsWith("file:") || name.startsWith("node:") ? name : "";
+    if (url === "" && typeof resolve === "function" && process !== undefined && typeof process.cwd === "function") {
+      url = resolve(name, process.cwd() + "/<import>.mjs") as string;
+    }
+    if (url !== "" && importedModules[url] !== undefined) {
+      return importedModules[url];
+    }
+    if (url !== "" && typeof evaluate === "function") {
+      const pending = Promise.resolve(evaluate("import * as ns from " + JSON.stringify(url) + "; ns;", "<import>.mjs")) as Promise<unknown>;
+      importedModules[url] = pending;
+      return pending;
+    }
     if (typeof resolve === "function" && typeof evaluate === "function" && process !== undefined && typeof process.cwd === "function") {
-      const url = resolve(name, process.cwd() + "/<import>.mjs") as string;
-      if (url !== "") {
-        return evaluate("import * as ns from " + JSON.stringify(url) + "; ns;", "<import>.mjs");
-      }
       return dynamicImportFailed("ERR_MODULE_NOT_FOUND", "Cannot find package '" + name + "' imported from " + process.cwd() + "/", false);
     }
     throw new Error("import('" + name + "'): Vela loads modules before the program runs, so import() needs a string literal it can see");

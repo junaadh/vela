@@ -228,6 +228,75 @@ class Array<T> {
     out.length = i;
     return out;
   }
+  // Array.fromAsync: a promise for the array of awaited values. Errors reject it.
+  static fromAsync(source: unknown, mapper: unknown = undefined, thisArg: unknown = undefined): Promise<unknown[]> {
+    return new Promise((resolve: (value: unknown) => void, reject: (reason: unknown) => void) => {
+      const run = async (): Promise<unknown[]> => {
+        if (mapper !== undefined && typeof mapper !== "function") {
+          throw new TypeError("Array.fromAsync mapper is not a function");
+        }
+        if (source === undefined || source === null) {
+          throw new TypeError("Array.fromAsync needs an iterable or array-like");
+        }
+        const C = this as unknown;
+        const construct = C !== Array && isConstructor(C);
+        const out: unknown[] = construct ? new (C as new () => unknown[])() : [];
+        const mapValue = async (item: unknown, index: number): Promise<unknown> => {
+          const mapped = mapper === undefined ? item : __vela_call(mapper, thisArg, item, index);
+          return await mapped;
+        };
+        const asyncMethod = (source as Properties)[Symbol.asyncIterator];
+        if (asyncMethod !== undefined && asyncMethod !== null) {
+          if (typeof asyncMethod !== "function") throw new TypeError("Symbol.asyncIterator is not a function");
+          const iterator = __vela_call(asyncMethod, source) as { next: () => unknown };
+          if (!isObject(iterator)) throw new TypeError("Iterator is not an object");
+          let index = 0;
+          for (;;) {
+            const step = await iterator.next() as { done?: unknown; value?: unknown };
+            if (!isObject(step)) throw new TypeError("Iterator result is not an object");
+            if (step.done) break;
+            const value = await mapValue(step.value, index);
+            __vela_native("defineProperty", out, index, value, 7);
+            index++;
+          }
+          out.length = index;
+          return out;
+        }
+        const syncMethod = (source as Properties)[Symbol.iterator];
+        if (syncMethod !== undefined && syncMethod !== null) {
+          if (typeof syncMethod !== "function") throw new TypeError("Iterator is not callable");
+          const iterator = __vela_call(syncMethod, source) as Iterator<unknown>;
+          if (!isObject(iterator)) throw new TypeError("Iterator is not an object");
+          const next = iterator.next;
+          let index = 0;
+          for (;;) {
+            const step = __vela_call(next, iterator) as IteratorResult<unknown>;
+            if (!isObject(step)) throw new TypeError("Iterator result is not an object");
+            if (step.done) break;
+            try {
+              const value = await mapValue(step.value, index);
+              __vela_native("defineProperty", out, index, value, 7);
+            } catch (error) {
+              closeIteratorThrowing(iterator);
+              throw error;
+            }
+            index++;
+          }
+          out.length = index;
+          return out;
+        }
+        const like = source as ArrayLike<unknown>;
+        const len = toLength(like.length);
+        for (let i = 0; i < len; i++) {
+          const value = await mapValue(await like[i], i);
+          __vela_native("defineProperty", out, i, value, 7);
+        }
+        out.length = len;
+        return out;
+      };
+      run().then(resolve, reject);
+    });
+  }
   values(): IterableIterator<T> {
     return new ArrayIterator(this, 0) as IterableIterator<T>;
   }

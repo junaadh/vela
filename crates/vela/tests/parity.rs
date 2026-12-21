@@ -154,6 +154,16 @@ fn for_in_visits_names_once() {
 }
 
 #[test]
+fn functions_keep_their_vm_context() {
+    agree_with_file("vm_realms.cjs");
+}
+
+#[test]
+fn sloppy_code() {
+    agree_with_file("sloppy_code.cjs");
+}
+
+#[test]
 fn a_modules_own_names_hide_built_ins() {
     agree_with_file("own_names.mjs");
 }

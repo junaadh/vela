@@ -1,3 +1,14 @@
+// V8 Externals: objects the embedder marks, with an address `getExternalValue` returns.
+const externalValues = new WeakMap<object, bigint>();
+let nextExternal = 1n;
+
+function createExternal(): object {
+  const external = {};
+  externalValues.set(external, nextExternal);
+  nextExternal += 1n;
+  return external;
+}
+
 // `internalBinding(name)`: what Node's library asks of the engine underneath it, for the
 // bindings whose work is the engine's here (the types of values, error stacks). Node's
 // C++ and V8 give them there; here the prelude does, from what it knows of its own
@@ -36,22 +47,21 @@ function hasSlot(value: unknown, slot: symbol): boolean {
   return value !== null && (typeof value === "object" || typeof value === "function") && (value as Properties)[slot] !== undefined;
 }
 
+let reportUncaught: ((error: unknown, fromPromise: boolean) => boolean) | undefined;
+
 const internalBinding = (function makeInternalBinding(): (name: string) => object {
-  const AsyncFunction = Reflect.getPrototypeOf(async function () {});
-  const AsyncGeneratorFunction = Reflect.getPrototypeOf(async function* () {});
-  const GeneratorFunction = Reflect.getPrototypeOf(function* () {});
-  // V8 tells a function's kind from the function itself; Vela, so far, from the
-  // prototype each kind is made with (`Object.setPrototypeOf` on one can fool it).
-  const kindOf = (value: unknown): unknown => (typeof value === "function" ? Reflect.getPrototypeOf(value) : undefined);
+  const arrowMessagePrivateSymbol = __vela_native("newPrivateSymbol", "node:arrowMessage");
+  const decoratedPrivateSymbol = __vela_native("newPrivateSymbol", "node:decorated");
   const bindings: Record<string, object> = {
     types: {
+      // Node's binding: true for async functions and async generators.
       isAsyncFunction: (value: unknown): boolean => {
-        const kind = kindOf(value);
-        return kind === AsyncFunction || kind === AsyncGeneratorFunction;
+        const kind = __vela_native("functionKind", value);
+        return kind === 3 || kind === 4;
       },
       isGeneratorFunction: (value: unknown): boolean => {
-        const kind = kindOf(value);
-        return kind === GeneratorFunction || kind === AsyncGeneratorFunction;
+        const kind = __vela_native("functionKind", value);
+        return kind === 2 || kind === 4;
       },
       isRegExp: (value: unknown): boolean => isRegExpObject(value),
       isDate: (value: unknown): boolean => isDateObject(value),
@@ -70,12 +80,13 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
       // A collection iterator's `kindSlot` holds `kind * 2 + stride - 1`: stride 2 for a Map's.
       isMapIterator: (value: unknown): boolean => hasSlot(value, kindSlot) && ((value as Properties)[kindSlot] as number) % 2 === 1,
       isSetIterator: (value: unknown): boolean => hasSlot(value, kindSlot) && ((value as Properties)[kindSlot] as number) % 2 === 0,
-      isArrayBuffer: (value: unknown): boolean => __vela_native("bufferLength", value) >= 0,
+      isArrayBuffer: (value: unknown): boolean =>
+        __vela_native("bufferLength", value) >= 0 && !isSharedBuffer(value),
       isAnyArrayBuffer: (value: unknown): boolean => __vela_native("bufferLength", value) >= 0,
-      // Vela has no SharedArrayBuffer or External yet.
-      isSharedArrayBuffer: (_value: unknown): boolean => false,
+      isSharedArrayBuffer: (value: unknown): boolean => isSharedBuffer(value),
       isProxy: (value: unknown): boolean => __vela_native("proxyRecord", value) !== undefined,
-      isExternal: (_value: unknown): boolean => false,
+      isExternal: (value: unknown): boolean =>
+        value !== null && typeof value === "object" && externalValues.has(value as object),
       // A generator object, sync or async: one the VM runs as a task.
       isGeneratorObject: (value: unknown): boolean =>
         __vela_native("taskState", value) !== undefined || __vela_native("asyncGeneratorRecord", value) !== undefined,
@@ -101,7 +112,14 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
       setPrepareStackTraceCallback,
       // Node's C++ TriggerUncaughtException: `error` goes uncaught, as a throw nothing
       // catches does ('uncaughtException' listeners, else the process exits).
-      triggerUncaughtException: (error: unknown, _fromPromise: boolean): never => {
+      // Bootstrap installs the reporter; until then a throw is the report.
+      setTriggerUncaughtException: (
+        report: (error: unknown, fromPromise: boolean) => boolean,
+      ): void => {
+        reportUncaught = report;
+      },
+      triggerUncaughtException: (error: unknown, fromPromise: boolean): void => {
+        if (reportUncaught !== undefined && reportUncaught(error, fromPromise)) return;
         throw error;
       },
     },
@@ -176,6 +194,30 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
       },
       markPromiseAsHandled: (promise: unknown): void => {
         __vela_native("promiseMarkHandled", promise);
+      },
+      // V8's ArrayBufferView::HasBuffer. A view of at most 64 bytes that allocated
+      // its own storage has no buffer until `.buffer` is read.
+      arrayBufferViewHasBuffer: (view: unknown): boolean => {
+        if (!ArrayBuffer.isView(view)) {
+          throw new TypeError("arrayBufferViewHasBuffer expects an ArrayBufferView");
+        }
+        const marked = bufferMaterializedSymbol();
+        if ((view as Properties)[marked] !== undefined) {
+          return true;
+        }
+        const bytes = (view as { byteLength?: number }).byteLength;
+        return typeof bytes === "number" && bytes > 64;
+      },
+      privateSymbols: {
+        arrow_message_private_symbol: arrowMessagePrivateSymbol,
+        decorated_private_symbol: decoratedPrivateSymbol,
+      },
+      // Node's `uv_sleep`: blocks the thread for `msec` milliseconds.
+      sleep: (msec: number): void => {
+        const end = Date.now() + msec;
+        while (Date.now() < end) {
+          // Busy wait: the prelude has no host sleep of its own.
+        }
       },
       // Node's `getProxyDetails`: undefined unless `value` is a proxy. `full` is the
       // `[target, handler]` pair (both null once revoked); otherwise only the target.
@@ -363,8 +405,11 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
         }
         return "Object";
       },
-      // Vela has no External values.
-      getExternalValue: (_value: unknown): bigint => 0n,
+      getExternalValue: (value: unknown): bigint => {
+        if (value === null || typeof value !== "object") return 0n;
+        return externalValues.get(value as object) ?? 0n;
+      },
+      createExternal,
       // V8's PreviewEntries: what a Map, Set, WeakMap or WeakSet, or an iterator over a
       // Map or Set, holds from where it is, without advancing it. Pairs come flat
       // (`[k0, v0, k1, v1]`); with `isIterator`, `[entries, isKeyValue]`.
@@ -433,9 +478,14 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
         exitHooks.fatal = fatal;
       },
       // How a rejection nothing handled is reported before it ends the program.
-      setRejectionHook: (emit: (reason: unknown, promise: unknown) => boolean): void => {
+      setRejectionHook: (
+        emit: (reason: unknown, promise: unknown) => boolean,
+        handled?: () => void,
+      ): void => {
         rejectionHook.emit = emit;
+        rejectionHook.handled = handled;
       },
+      promiseHandled: (promise: unknown): boolean => __vela_native("promiseHandled", promise),
       // How a timer reports a delay it could not use (Node's Timeout*Warning).
       setTimerWarning: (emit: (message: string, type: string) => void): void => {
         timerWarnings.emit = emit;
@@ -443,14 +493,82 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
       // Optional async_hooks context capture/restore for timers and immediates.
       setAsyncContextHooks: (
         capture: (() => unknown) | undefined,
-        run: ((ctx: unknown, fn: () => void) => void) | undefined,
+        run: ((ctx: unknown, asyncId: number, triggerAsyncId: number, fn: () => void) => void) | undefined,
       ): void => {
         timerAsyncHooks.capture = capture;
         timerAsyncHooks.run = run;
       },
+      // `vm` restores the context a timer or immediate was scheduled in.
+      setVmContextHooks: (
+        capture: (() => unknown) | undefined,
+        run: ((ctx: unknown, fn: () => void) => void) | undefined,
+      ): void => {
+        timerVmHooks.capture = capture;
+        timerVmHooks.run = run;
+      },
+      setPromiseHooks: (
+        init: ((promise: object, parent?: object) => void) | undefined,
+        resolve: ((promise: object) => void) | undefined,
+        before: ((promise: object) => void) | undefined,
+        after: ((promise: object) => void) | undefined,
+      ): void => {
+        promiseAsyncHooks.init = init;
+        promiseAsyncHooks.resolve = resolve;
+        promiseAsyncHooks.before = before;
+        promiseAsyncHooks.after = after;
+        __vela_native("noteSettled", resolve !== undefined);
+      },
+      activeTimers,
+      runMicrotasks,
+      asyncDepth: (): number => asyncEnterStack.length,
+      leaveAsync: (depth: number): void => {
+        while (asyncEnterStack.length > depth) leaveAsyncPromise(asyncEnterStack[asyncEnterStack.length - 1]);
+      },
+      setResourceInitHook: (init: ((resource: object, type: string) => number) | undefined): void => {
+        timerResourceInit.hook = init;
+      },
+      setResourceDestroyHook: (destroy: ((asyncId: number) => void) | undefined): void => {
+        timerResourceInit.destroy = destroy;
+      },
+    },
+    // Node's timers binding. Tests replace `getLibuvNow`, so the object stays mutable.
+    timers: {
+      // The clock timers are scheduled by, in whole milliseconds as libuv's.
+      getLibuvNow: (): number => {
+        const now = __vela_native("loopNow", false);
+        return now - (now % 1);
+      },
+    },
+    // Node's contextify binding. The REPL asks for the SIGINT watchdog around eval.
+    // Vela does not interrupt a running script, so the watchdog reports no pending signal.
+    contextify: {
+      startSigintWatchdog: (): boolean => true,
+      stopSigintWatchdog: (): boolean => false,
+    },
+    // Node's llhttp binding. Bootstrap installs `HTTPParser`. The object stays
+    // mutable because tests replace the constructor before `_http_common` loads.
+    http_parser: {
+      HTTPParser: undefined as object | undefined,
+      methods: [
+        "DELETE", "GET", "HEAD", "POST", "PUT", "CONNECT", "OPTIONS", "TRACE",
+        "COPY", "LOCK", "MKCOL", "MOVE", "PROPFIND", "PROPPATCH", "SEARCH", "UNLOCK",
+        "BIND", "REBIND", "UNBIND", "ACL", "REPORT", "MKACTIVITY", "CHECKOUT", "MERGE",
+        "M-SEARCH", "NOTIFY", "SUBSCRIBE", "UNSUBSCRIBE", "PATCH", "PURGE",
+        "MKCALENDAR", "LINK", "UNLINK", "SOURCE", "QUERY",
+      ],
+      allMethods: [
+        "DELETE", "GET", "HEAD", "POST", "PUT", "CONNECT", "OPTIONS", "TRACE",
+        "COPY", "LOCK", "MKCOL", "MOVE", "PROPFIND", "PROPPATCH", "SEARCH", "UNLOCK",
+        "BIND", "REBIND", "UNBIND", "ACL", "REPORT", "MKACTIVITY", "CHECKOUT", "MERGE",
+        "M-SEARCH", "NOTIFY", "SUBSCRIBE", "UNSUBSCRIBE", "PATCH", "PURGE",
+        "MKCALENDAR", "LINK", "UNLINK", "SOURCE", "PRI", "DESCRIBE", "ANNOUNCE",
+        "SETUP", "PLAY", "PAUSE", "TEARDOWN", "GET_PARAMETER", "SET_PARAMETER",
+        "REDIRECT", "RECORD", "FLUSH", "QUERY",
+      ],
     },
   };
   for (const name of Reflect.ownKeys(bindings)) {
+    if (name === "timers" || name === "http_parser") continue;
     Object.freeze(bindings[name as string]);
   }
   return function internalBinding(name: string): object {

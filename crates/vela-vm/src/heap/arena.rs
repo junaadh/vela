@@ -169,6 +169,11 @@ impl<T: Pod> Chunks<T> {
         pages.start * Self::PAGE..pages.end * Self::PAGE
     }
 
+    /// Bytes in pages that are in use, free chunks included.
+    pub(crate) fn page_bytes(&self) -> usize {
+        self.used * Self::PAGE * size_of::<T>()
+    }
+
     /// Bytes in chunks that are not free.
     pub(crate) fn live_bytes(&self) -> usize {
         let free: usize = self.free.iter().enumerate().map(|(class, list)| list.len() * (MIN_CHUNK << class)).sum();

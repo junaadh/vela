@@ -242,6 +242,8 @@ impl Vm {
                 generator: false,
                 is_async: false,
                 source: None,
+                realm_bound: false,
+                sloppy: false,
             });
         }
         self.heap.dyn_fn_meta.extend(meta);

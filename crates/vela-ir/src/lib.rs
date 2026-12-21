@@ -159,6 +159,11 @@ pub struct Function {
     /// Each evaluation makes a new function object, as for nested functions; a module's
     /// own functions are one value each.
     pub fresh: bool,
+    /// User code: the function runs in the `vm` realm that created it. Prelude and
+    /// Node library functions inherit the caller's realm instead.
+    pub realm_bound: bool,
+    /// A sloppy function: a missing receiver is the realm's global object.
+    pub sloppy: bool,
     /// Its source text; `None` for built-in (prelude) and generated functions, which
     /// show as `function name() { [native code] }`.
     pub source: Option<SourceText>,

@@ -61,6 +61,23 @@ function hosted(): Host {
   return host;
 }
 
+/** Node's `AppendExceptionLine`: a compile error carries the source line tests read. */
+function decorateSyntaxError(err: unknown, filename: string): void {
+  if (err === null || (typeof err !== "object" && typeof err !== "function")) return;
+  const symbol = internalBinding("util").privateSymbols.arrow_message_private_symbol;
+  const error = err as { message?: unknown; [arrow: symbol]: unknown };
+  if (typeof error[symbol] === "string") return;
+  const message = typeof error.message === "string" ? error.message : "";
+  let line = 1;
+  const marker = filename + ":";
+  const at = message.lastIndexOf(marker);
+  if (at >= 0) {
+    const parsed = parseInt(message.slice(at + marker.length), 10);
+    if (parsed > 0) line = parsed;
+  }
+  error[symbol] = filename + ":" + line;
+}
+
 const extensions: Record<string, Extension> = Object.create(null);
 extensions[".js"] = (module, filename) => {
   module._compile(hosted().read(filename), filename);
@@ -100,6 +117,26 @@ export class Module {
   static _cache = cache;
   static _extensions = extensions;
   static _nodeModulePaths = nodeModulePaths;
+  // Node's `Module.globalPaths`: extra lookup directories. Vela has no `NODE_PATH`
+  // search list yet, so the REPL completer sees an empty list.
+  static globalPaths: string[] = [];
+  static _resolveLookupPaths(request: string, parent?: Module | null): string[] | null {
+    if (host?.builtin(request) !== undefined) return null;
+    const relative = request.charCodeAt(0) === 46 && (
+      request.length === 1 ||
+      request.charCodeAt(1) === 46 ||
+      request.charCodeAt(1) === 47
+    );
+    if (!relative) {
+      const paths = parent?.paths?.length ? parent.paths.slice() : [];
+      for (const entry of nodeModulePaths(parent?.path || host?.cwd() || ".")) {
+        if (!paths.includes(entry)) paths.push(entry);
+      }
+      return paths.length > 0 ? paths : null;
+    }
+    if (!parent || !parent.id || !parent.filename) return ["."];
+    return [directoryOf(parent.filename)];
+  }
   static wrapper = ["(function (exports, require, module, __filename, __dirname) { ", "\n});"];
   static wrap(script: string): string {
     return Module.wrapper[0] + script + Module.wrapper[1];
@@ -150,7 +187,7 @@ export class Module {
     this.filename = filename;
     this.paths = nodeModulePaths(directoryOf(filename));
     if (filename.endsWith(".mjs") && !extensions[".mjs"]) {
-      this.exports = hosted().evaluate(filename);
+      this.exports = outsideVmContext(() => hosted().evaluate(filename));
     } else {
       extensions[extensionOf(filename)](this, filename);
     }
@@ -161,12 +198,19 @@ export class Module {
     const directory = directoryOf(filename);
     if (this.filename === null) this.filename = filename;
     if (this.paths === undefined) this.paths = nodeModulePaths(directory);
-    const wrapper = hosted().compile(content, filename);
+    let wrapper: Wrapper | undefined;
+    try {
+      // Outside it too: the function belongs to the context it is made in.
+      wrapper = outsideVmContext(() => hosted().compile(content, filename));
+    } catch (err) {
+      decorateSyntaxError(err, filename);
+      throw err;
+    }
     if (wrapper === undefined) {
-      this.exports = hosted().evaluate(filename);
+      this.exports = outsideVmContext(() => hosted().evaluate(filename));
       return undefined;
     }
-    return wrapper.call(this.exports, this.exports, makeRequire(this), this, filename, directory);
+    return outsideVmContext(() => wrapper.call(this.exports, this.exports, makeRequire(this), this, filename, directory));
   }
 }
 const resolveFilename = Module._resolveFilename;
@@ -225,6 +269,20 @@ function loadOnce(filename: string, parent: Module | null | undefined, isMain: b
     }
   }
   return module.exports;
+}
+
+/** Runs a module body outside any active `vm` sandbox, then restores that sandbox. */
+function outsideVmContext<T>(run: () => T): T {
+  const root = globalThis as Record<string, unknown>;
+  const suspend = root.__velaVmSuspend;
+  const resume = root.__velaVmResume;
+  if (typeof suspend !== "function" || typeof resume !== "function") return run();
+  const saved = (suspend as () => unknown)();
+  try {
+    return run();
+  } finally {
+    (resume as (saved: unknown) => void)(saved);
+  }
 }
 
 function quoted(text: string): string {
@@ -423,7 +481,7 @@ export function load(
     module.filename = filename;
     module.paths = paths;
     dispatchers.set(module, dispatch);
-    run(module, makeRequire(module, resolveLinked));
+    outsideVmContext(() => run(module, makeRequire(module, resolveLinked)));
     module.loaded = true;
   });
 }
@@ -439,7 +497,7 @@ export function loadModule(
   return loadOnce(filename, parent, false, (module) => {
     module.filename = filename;
     module.paths = paths;
-    module.exports = evaluate();
+    module.exports = outsideVmContext(() => evaluate());
     module.loaded = true;
   });
 }

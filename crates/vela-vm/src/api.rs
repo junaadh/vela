@@ -274,6 +274,27 @@ fn no_prelude() -> Throw {
 const SHORT: usize = 64;
 
 impl<'a> Cx<'a> {
+    /// What the heap holds, and the most it may keep.
+    pub fn heap_statistics(&self) -> (crate::HeapStatistics, usize) {
+        let limit = self.inside.map_or(usize::MAX, |inside| inside.limits.heap_bytes);
+        (self.vm.heap.statistics(), limit)
+    }
+
+    /// Runs `f`, which calls JavaScript that the host may interrupt ([Host::interrupted])
+    /// without ending the run: then what was running is dropped, and the caller can go on.
+    /// With `own_jobs`, `f` has a microtask queue of its own.
+    pub fn isolated<R>(&mut self, own_jobs: bool, f: impl FnOnce(&mut Self) -> Result<R, Throw>) -> Result<R, Throw> {
+        let floor = self.vm.heap.tasks.running.len();
+        self.vm.heap.promises.enter(own_jobs);
+        let result = f(self);
+        let stopped = matches!(&result, Err(Throw::Vm(error)) if matches!(error.inner(), RunError::Interrupted));
+        if stopped {
+            self.vm.abandon_tasks(floor);
+        }
+        self.vm.heap.promises.leave(stopped);
+        result
+    }
+
     /// Collect at the safe point immediately after returning from the host.
     pub fn request_collection(&mut self) {
         self.vm.heap.request_collection();

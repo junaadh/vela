@@ -1,0 +1,24 @@
+frozen => {"a":1,"list":[1,2]}
+frozen list => [1,2]
+getter only => 1
+inherited read only => [1,[]]
+not extensible => {"a":2}
+primitive => [null,"text"]
+value of a failed write => 7
+setter throws => throws RangeError
+nullish => throws TypeError
+loop => 50
+strict function => throws TypeError
+inside a strict function => throws TypeError
+class method => throws TypeError
+object method => "kept"
+this => [true,true,true,false,[1,true,[],true,true],[1,2,[3],true,true]]
+generator this => [1,true]
+method this => [true,false,true]
+callback this => [true]
+construct => {"x":3}
+own names => ["const","function","changed","function",1]
+replaced global => 5
+module arguments => null
+object,5,true,true,1
+true,true

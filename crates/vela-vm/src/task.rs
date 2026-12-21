@@ -34,6 +34,8 @@ pub(crate) struct Task {
     pub program_base: u32,
     /// Closure whose frame became the root at first suspension.
     pub closure: u64,
+    /// Suspended: the `vm` realm its frame runs in. Running: that of the stack below.
+    pub realm: Val,
     /// The slot that gets the value a resumption sends.
     pub dst: u16,
     pub state: TaskState,
@@ -85,6 +87,7 @@ impl Tasks {
             pc: 0,
             program_base: 0,
             closure: 0,
+            realm: Val::UNDEFINED,
             dst: 0,
             state: TaskState::Start,
             owner,
@@ -94,6 +97,7 @@ impl Tasks {
                 base: 0,
                 top: 0,
                 dst: 0,
+                realm: Val::UNDEFINED,
             },
             depth: 0,
             asynchronous: false,
@@ -116,6 +120,7 @@ impl Tasks {
         let task = &mut self.items[index as usize];
         task.state = TaskState::Done;
         task.top = 0;
+        task.realm = Val::UNDEFINED;
         task.frames.clear();
         task.handlers.clear();
         let mut regs = std::mem::take(&mut task.regs);

@@ -75,6 +75,7 @@ impl Heap {
                 for at in rec.caps_start..rec.caps_start + rec.caps_len {
                     self.shade(Val::cell(self.captured.data[at as usize]), work);
                 }
+                self.shade(rec.realm, work);
                 return;
             }
             V::Cell(index) => return self.shade(self.cells.items[index as usize], work),
@@ -97,6 +98,7 @@ impl Heap {
         {
             values.extend_from_slice(task.live());
             values.push(task.data);
+            values.push(task.realm);
         }
         if rec.promise != NO_PROMISE {
             self.promises.trace(rec.promise, &mut values);

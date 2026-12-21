@@ -20,6 +20,7 @@ mod cache;
 mod dis;
 mod fault;
 pub use fault::Fault;
+pub use heap::HeapStatistics;
 mod immediate;
 mod interactive;
 pub use interactive::{Inspection, Interactive};
@@ -503,7 +504,7 @@ impl Base {
 }
 
 /// What a [Base::to_bytes] snapshot starts with.
-const SNAPSHOT_MAGIC: &[u8] = b"vela-base\x02";
+const SNAPSHOT_MAGIC: &[u8] = b"vela-base\x03";
 
 impl Program {
     /// Whether the program has a function named `name` to call.
@@ -716,6 +717,17 @@ impl Program {
         self.funcs.push_all(added.funcs.into_iter().map(Cell::new).collect());
     }
 
+    /// The function holding `pc`, by its place in `funcs`. Functions compiled late are out of
+    /// order there, so this looks at each: for paths that rarely run.
+    fn func_at(&self, pc: usize) -> Option<u32> {
+        (0u32..)
+            .zip(self.funcs.iter())
+            .map(|(at, info)| (info.get().entry, at))
+            .filter(|&(entry, _)| entry != FuncInfo::LATER && entry as usize <= pc)
+            .max()
+            .map(|(_, at)| at)
+    }
+
     /// The frame size of the function holding `pc`.
     fn frame_at(&self, pc: usize) -> Option<u32> {
         if self.pool_owner.is_none() {
@@ -815,6 +827,8 @@ pub(crate) struct Frame {
     pub(crate) top: u32,
     /// Caller-relative slot receiving the return value.
     pub(crate) dst: u32,
+    /// The realm this frame is running in. `undefined` is the main realm.
+    pub(crate) realm: Val,
 }
 
 /// Pair each call site with the closure running there. The return PC belongs
@@ -881,6 +895,10 @@ pub struct Vm {
     native_args: Vec<Val>,
     /// The receiver of the call being entered, for the callee's `this` instruction.
     this_arg: Val,
+    /// The `vm` context lookups use now. `undefined` is the main realm.
+    pub(crate) current_realm: Val,
+    /// The realm of the running entry function, restored when a return leaves no frame.
+    run_realm: Val,
     /// The function being entered, for the callee's `callee` instruction. Set only for
     /// functions that read it (`FuncInfo::callee`).
     callee: Val,
@@ -977,6 +995,8 @@ struct Interrupted {
     outer_depth: usize,
     task_floor: usize,
     this_arg: Val,
+    current_realm: Val,
+    run_realm: Val,
     callee: Val,
     resume_mode: Val,
     fault_pc: usize,
@@ -1059,6 +1079,8 @@ impl Vm {
         static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
         Self {
             id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            current_realm: Val::UNDEFINED,
+            run_realm: Val::UNDEFINED,
             ..Self::default()
         }
     }
@@ -1291,8 +1313,22 @@ impl Vm {
         self.heap.dyn_fn_base = self.next_dynamic_func;
     }
 
+    /// Collects, keeping realm objects named by the running frames and by closures.
+    pub(crate) fn collect_heap(&mut self, top: usize, limit: usize) -> Result<(), RunError> {
+        let mut roots = self.regs[..top].to_vec();
+        roots.push(self.current_realm);
+        roots.push(self.run_realm);
+        roots.extend(self.frames.iter().map(|frame| frame.realm));
+        for stack in &self.saved_call_stacks {
+            roots.extend(stack.frames.iter().map(|frame| frame.realm));
+        }
+        self.heap.collect(&roots, limit)
+    }
+
     fn run_any_inner<H: Host>(&mut self, program: &Program, func: u32, host: &H, limits: Limits, base: usize) -> Result<Val, RunError> {
         let prev_base = std::mem::replace(&mut self.entry_base, base);
+        let prev_run_realm = self.run_realm;
+        self.run_realm = self.current_realm;
         let prev_main = self.main_program;
         if program.func_base == 0 {
             self.main_program = Some(program as *const Program);
@@ -1318,6 +1354,7 @@ impl Vm {
         };
         self.entry_base = prev_base;
         self.main_program = prev_main;
+        self.run_realm = prev_run_realm;
         result
     }
 
@@ -1463,6 +1500,8 @@ impl Vm {
             outer_depth: self.outer_depth,
             task_floor: self.task_floor,
             this_arg: self.this_arg,
+            current_realm: self.current_realm,
+            run_realm: self.run_realm,
             callee: self.callee,
             resume_mode: self.resume_mode,
             fault_pc: self.fault_pc,
@@ -1486,6 +1525,8 @@ impl Vm {
         self.outer_depth = saved.outer_depth;
         self.task_floor = saved.task_floor;
         self.this_arg = saved.this_arg;
+        self.current_realm = saved.current_realm;
+        self.run_realm = saved.run_realm;
         self.callee = saved.callee;
         self.resume_mode = saved.resume_mode;
         self.fault_pc = saved.fault_pc;
@@ -1534,6 +1575,8 @@ impl Vm {
         if info.callee {
             self.callee = callee;
         }
+        self.enter_realm(target, func + target.func_base, captures, false);
+        self.run_realm = self.current_realm;
         match self.run_any_dyn(target, func, host, limits, base) {
             Err(error) if matches!(error.inner(), RunError::Fault(Fault::NestedThrow)) => {
                 let thrown = self.nested_thrown.take().unwrap_or(Val::UNDEFINED);
@@ -1754,6 +1797,113 @@ impl Vm {
             return given;
         };
         self.call_foreign_values(current, host, limits, base, func, call.function, captures, call.this, call.args())
+    }
+
+    /// Sets the realm lookups use. Every live frame records it, so returning from the
+    /// function that called this keeps the new realm instead of restoring the caller's old one.
+    pub(crate) fn set_realm(&mut self, realm: Val) {
+        self.current_realm = realm;
+        self.run_realm = realm;
+        for frame in &mut self.frames {
+            frame.realm = realm;
+        }
+    }
+
+    /// The realm a return or a caught throw continues in.
+    pub(crate) fn restore_realm(&mut self) {
+        self.current_realm = self.frames.last().map_or(self.run_realm, |frame| frame.realm);
+    }
+
+    /// What JavaScript sees of function `func`, which may belong to another program.
+    /// Runtime functions keep this on the heap: a dynamic `Program` has an empty `fn_meta`.
+    fn meta_of<'a>(&'a self, program: &'a Program, func: u32) -> Option<&'a heap::FnMeta> {
+        let global = if program.func_base != 0
+            && program.is_local_func(func).is_none()
+            && (func as usize) < program.funcs.len()
+        {
+            func + program.func_base
+        } else {
+            func
+        };
+        self.heap.fn_meta(program.pool(), global)
+    }
+
+    /// The realm a call of `callee` runs in. `None` inherits the caller's realm: the library's
+    /// functions do, and so does a function its own program calls by name (`own`), which has
+    /// no closure to say where it was made.
+    fn realm_for_call(&self, program: &Program, func: u32, captures: Option<ClosureRec>, own: bool) -> Option<Val> {
+        let meta = self.meta_of(program, func)?;
+        if !meta.realm_bound {
+            return None;
+        }
+        match captures {
+            Some(rec) => Some(rec.realm),
+            None => (!own).then_some(Val::UNDEFINED),
+        }
+    }
+
+    /// Switches to `callee`'s realm when it has one. The frame pushed next records it.
+    #[inline(always)]
+    pub(crate) fn enter_realm(&mut self, program: &Program, func: u32, captures: Option<ClosureRec>, own: bool) {
+        // Both sides in the main realm, as in every program without `vm`: nothing to switch.
+        if self.current_realm == Val::UNDEFINED && captures.is_none_or(|rec| rec.realm == Val::UNDEFINED) {
+            return;
+        }
+        if let Some(realm) = self.realm_for_call(program, func, captures, own) {
+            self.current_realm = realm;
+        }
+    }
+
+    /// The realm a newly made function of `func` should remember.
+    #[inline(always)]
+    pub(crate) fn realm_for_new(&self, program: &Program, func: u32) -> Val {
+        if self.current_realm == Val::UNDEFINED {
+            Val::UNDEFINED
+        } else if self.meta_of(program, func).is_some_and(|meta| meta.realm_bound) {
+            self.current_realm
+        } else {
+            Val::UNDEFINED
+        }
+    }
+
+    /// A function value for `func`, carrying the current realm when the function is realm-bound.
+    pub(crate) fn materialize_public(&mut self, program: &Program, func: u32) -> Result<Val, RunError> {
+        self.materialize(program, func)
+    }
+
+    fn materialize(&mut self, program: &Program, func: u32) -> Result<Val, RunError> {
+        let realm = self.realm_for_new(program, func);
+        if realm != Val::UNDEFINED {
+            return self.closure_in(program, func, &[], realm);
+        }
+        Ok(Val::function(func))
+    }
+
+    /// A closure in `realm`. A function declaration is one value per realm, so reading
+    /// its name twice returns the same function.
+    pub(crate) fn closure_in(
+        &mut self,
+        program: &Program,
+        func: u32,
+        cells: &[u32],
+        realm: Val,
+    ) -> Result<Val, RunError> {
+        let intern = realm != Val::UNDEFINED
+            && self.meta_of(program, func).is_some_and(|meta| !meta.fresh);
+        if intern {
+            let realm_key = match realm.unpack() {
+                V::Object(index) => u64::from(index),
+                _ => 0,
+            };
+            let key = (func, realm_key);
+            if let Some(&cached) = self.heap.realm_fns.get(&key) {
+                return Ok(cached);
+            }
+            let made = self.heap.new_closure_in(func, cells, realm)?;
+            self.heap.realm_fns.insert(key, made);
+            return Ok(made);
+        }
+        self.heap.new_closure_in(func, cells, realm)
     }
 
     /// What calling `callee`, a function and not a class, runs.
@@ -2037,6 +2187,8 @@ impl Vm {
             outer_depth: self.outer_depth,
             task_floor: self.task_floor,
             this_arg: self.this_arg,
+            current_realm: self.current_realm,
+            run_realm: self.run_realm,
             callee: self.callee,
             resume_mode: self.resume_mode,
             fault_pc: self.fault_pc,
@@ -2058,6 +2210,8 @@ impl Vm {
         self.outer_depth = saved.outer_depth;
         self.task_floor = saved.task_floor;
         self.this_arg = saved.this_arg;
+        self.current_realm = saved.current_realm;
+        self.run_realm = saved.run_realm;
         self.callee = saved.callee;
         self.resume_mode = saved.resume_mode;
         self.fault_pc = saved.fault_pc;
@@ -2307,12 +2461,14 @@ impl Vm {
         ret_pc: usize,
         dst: u32,
         limits: &Limits,
+        own: bool,
     ) -> Result<(usize, usize, usize), RunError> {
         let argc = self.pass_args(program, args, base, top);
-        self.enter_passed(program, callee, function, captures, this, argc, base, top, ret_pc, dst, limits)
+        self.enter_passed(program, callee, function, captures, this, argc, base, top, ret_pc, dst, limits, own)
     }
 
-    /// [`enter`](Self::enter) once the `argc` arguments are at `top`.
+    /// [`enter`](Self::enter) once the `argc` arguments are at `top`. `own`: a call by name, of
+    /// a function the calling code declares.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn enter_passed(
         &mut self,
@@ -2327,6 +2483,7 @@ impl Vm {
         ret_pc: usize,
         dst: u32,
         limits: &Limits,
+        own: bool,
     ) -> Result<(usize, usize, usize), RunError> {
         if self.frames.len() >= limits.call_depth {
             return Err(RunError::CallLimit);
@@ -2351,12 +2508,14 @@ impl Vm {
             self.callee = function;
         }
         let new_top = self.open_frame(info, captures, top, argc)?;
+        self.enter_realm(program, callee, captures, own);
         self.frames.push(Frame {
             closure: captures.map_or(0, |rec| rec.identity),
             ret_pc: ret_pc as u32,
             base: base as u32,
             top: top as u32,
             dst,
+            realm: self.current_realm,
         });
         Ok((top, new_top, info.entry as usize))
     }
@@ -2379,7 +2538,7 @@ impl Vm {
         let callee = self.heap.constructor(callee).unwrap_or(callee);
         let (func, captures) = self.function(callee).ok_or(Fault::NotFunction)?;
         let argc = self.pass_values(values, top);
-        self.enter_passed(program, func, callee, captures, this, argc, base, top, ret_pc, dst, limits)
+        self.enter_passed(program, func, callee, captures, this, argc, base, top, ret_pc, dst, limits, false)
     }
 
     /// The function a call of `direct` (`callee`, with `this` and `argc` arguments at `top`)
@@ -2467,7 +2626,7 @@ impl Vm {
             }
         };
         let (base, top, pc) =
-            self.enter_passed(program, func, callee, captures, this, argc, base, top, ret_pc, dst.into(), &limits)?;
+            self.enter_passed(program, func, callee, captures, this, argc, base, top, ret_pc, dst.into(), &limits, false)?;
         Ok(Made::Entered { pc, base, top })
     }
 
@@ -2628,6 +2787,20 @@ impl Vm {
         result
     }
 
+    /// Where to go on after a property write that failed in sloppy code, which ignores it.
+    fn skip_sloppy_write(&self, program: &Program) -> Option<(usize, usize, usize)> {
+        let pc = self.fault_pc;
+        if !matches!(program.code.get(pc)?.get(), Insn::SetProp { .. } | Insn::SetIndex { .. }) {
+            return None;
+        }
+        let local = program.func_at(pc)?;
+        if !self.heap.fn_meta(program.pool(), local + program.func_base)?.sloppy {
+            return None;
+        }
+        let base = self.frames.last().map_or(self.entry_base, |frame| frame.top as usize);
+        Some((pc + 1, base, base + program.frame_at(pc)? as usize))
+    }
+
     /// Resumes at the innermost `catch` after an error the VM raised itself, which
     /// receives an Error object for it: the pc, base and top to continue from. Errors
     /// JavaScript cannot catch (limits, broken invariants) and errors outside any `try`
@@ -2647,9 +2820,16 @@ impl Vm {
         if matches!(&error, RunError::Fault(Fault::SpreadGetters)) {
             return self.spread_with_getters(program, limits);
         }
+        if matches!(
+            &error,
+            RunError::Fault(Fault::ReadOnly | Fault::NotExtensible | Fault::GetterOnly | Fault::SetOnPrimitive)
+        ) && let Some(next) = self.skip_sloppy_write(program)
+        {
+            return Ok(next);
+        }
         if matches!(&error, RunError::Fault(Fault::HostThrow)) {
             let value = self.thrown.take().unwrap_or(Val::UNDEFINED);
-            return self.throw_value(program, value);
+            return self.throw_value(program, value, *limits);
         }
         self.operator_result = None;
         self.getter_result = None;
@@ -2710,18 +2890,96 @@ impl Vm {
             return Err(RunError::Fault(Fault::NestedThrow));
         };
         self.frames.truncate(handler.frames as usize);
+        self.restore_realm();
         let (base, top) = (handler.base as usize, handler.top as usize);
         self.regs[base + handler.slot as usize] = value;
         Ok((handler.pc as usize, base, top))
     }
 
+    /// "Name: message" for an uncaught `Error`. `name` and `message` may be getters
+    /// (`DOMException`); those run here, and a getter that throws leaves the summary out.
+    fn error_summary(
+        &mut self,
+        program: &Program,
+        value: Val,
+        limits: Limits,
+    ) -> Result<Option<String>, RunError> {
+        let class = self.heap.intrinsics[ErrorKind::Error as usize];
+        if !matches!(value.unpack(), value::V::Object(_)) || self.heap.constructor(class).is_none() {
+            return Ok(None);
+        }
+        match self.heap.ordinary_has_instance(program.pool(), value, class) {
+            Ok(true) => {}
+            Ok(false) => return Ok(None),
+            Err(RunError::Fault(Fault::AccessorCall)) => {
+                self.heap.pending = None;
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        }
+        let name = self.property_text(program, value, "name", limits)?;
+        let message = self.property_text(program, value, "message", limits)?;
+        let name = name.unwrap_or_else(|| "Error".into());
+        let message = message.unwrap_or_default();
+        Ok(Some(match (name.is_empty(), message.is_empty()) {
+            (true, _) => message,
+            (_, true) => name,
+            _ => format!("{name}: {message}"),
+        }))
+    }
+
+    /// `object[name]` as text. A getter or proxy trap is called; a throw from it, or a
+    /// missing host, gives `None` so the uncaught error itself is still reported.
+    fn property_text(
+        &mut self,
+        program: &Program,
+        object: Val,
+        name: &str,
+        limits: Limits,
+    ) -> Result<Option<String>, RunError> {
+        let pool = program.pool();
+        let key = self.heap.alloc_str(&name.encode_utf16().collect::<Vec<_>>())?;
+        let atom = self.heap.key(pool, key)?;
+        let value = match self.heap.get(pool, object, atom) {
+            Ok(value) => value,
+            Err(RunError::Fault(Fault::AccessorCall)) => {
+                let Some(call) = self.heap.pending.take() else {
+                    return Ok(None);
+                };
+                let Some(host) = self.active_host else {
+                    return Ok(None);
+                };
+                // SAFETY: `active_host` is set for the duration of the enclosing `run_any`.
+                let host: &dyn Host = unsafe { &*host };
+                let base = self.frames.last().map_or(self.entry_base, |frame| frame.top as usize);
+                let frame = program.frame_at(self.fault_pc).unwrap_or(0) as usize;
+                let top = base + frame;
+                match self.call_nested(program, &host, limits, top, call.function, call.this, call.args())? {
+                    Ok(value) => value,
+                    Err(_) => return Ok(None),
+                }
+            }
+            Err(error) => return Err(error),
+        };
+        Ok(match value.unpack() {
+            value::V::Str(text) => Some(value::units(pool, &self.heap, text).lossy()),
+            _ => None,
+        })
+    }
+
     /// Throws `value`: continues at the innermost `catch`. A generator it leaves ends,
     /// and the throw goes on where it was resumed.
-    fn throw_value(&mut self, program: &Program, value: Val) -> Result<(usize, usize, usize), RunError> {
+    fn throw_value(
+        &mut self,
+        program: &Program,
+        value: Val,
+        limits: Limits,
+    ) -> Result<(usize, usize, usize), RunError> {
         loop {
             if let Some(handler) = self.handlers.pop() {
                 // Unwind to the frame that entered the `try`.
                 self.frames.truncate(handler.frames as usize);
+                self.restore_realm();
                 let (base, top) = (handler.base as usize, handler.top as usize);
                 self.regs[base + handler.slot as usize] = value;
                 return Ok((handler.pc as usize, base, top));
@@ -2733,7 +2991,7 @@ impl Vm {
                     return Err(RunError::Fault(Fault::NestedThrow));
                 }
                 self.heap.set_uncaught(value);
-                let summary = self.heap.error_summary(program.pool(), value)?;
+                let summary = self.error_summary(program, value, limits)?;
                 // Where nothing on the stack says where it came from (a rejection), the
                 // error's own `stack`, which Node prints.
                 if summary.is_some() {
@@ -2752,6 +3010,18 @@ impl Vm {
         }
     }
 
+    /// Ends the generators and async functions running inside the first `floor`, after an
+    /// error JavaScript cannot catch went through them. Their callers' frames are back
+    /// already ([`restore`](Self::restore)); this puts back the registers.
+    fn abandon_tasks(&mut self, floor: usize) {
+        while self.heap.tasks.running.len() > floor
+            && let Some(index) = self.heap.tasks.running.pop()
+        {
+            std::mem::swap(&mut self.regs, &mut self.heap.tasks.items[index as usize].regs);
+            self.heap.tasks.finish(index);
+        }
+    }
+
     /// Ends the running generator, whose frame returned or threw: back on the stack that
     /// resumed it. The resumption, as the frame a return goes back to; `None` when no
     /// generator is running.
@@ -2765,9 +3035,11 @@ impl Vm {
         std::mem::swap(&mut self.regs, &mut task.regs);
         std::mem::swap(&mut self.frames, &mut task.frames);
         std::mem::swap(&mut self.handlers, &mut task.handlers);
+        std::mem::swap(&mut self.run_realm, &mut task.realm);
         self.outer_depth -= task.depth as usize;
         let resumer = task.resumer;
         self.heap.tasks.finish(index);
+        self.restore_realm();
         (resumer.ret_pc != u32::MAX).then_some(resumer)
     }
 
@@ -2791,12 +3063,14 @@ impl Vm {
             std::mem::swap(&mut self.regs, &mut task.regs);
             std::mem::swap(&mut self.frames, &mut task.frames);
             std::mem::swap(&mut self.handlers, &mut task.handlers);
+            std::mem::swap(&mut self.run_realm, &mut task.realm);
             self.outer_depth -= task.depth as usize;
             task.pc = pc as u32;
             task.dst = dst;
             task.top = top as u32;
             task.state = task::TaskState::Suspended;
             let resumer = task.resumer;
+            self.restore_realm();
             if resumer.ret_pc == u32::MAX {
                 return Ok(None);
             }
@@ -2816,6 +3090,7 @@ impl Vm {
         let task = &mut self.heap.tasks.items[index as usize];
         task.program_base = program_base;
         task.closure = closure;
+        task.realm = self.current_realm;
         task.regs.extend_from_slice(&self.regs[base..top]);
         // Its `try` regions go with it, to the bottom of the new stack.
         let depth = self.frames.len();
@@ -2835,6 +3110,7 @@ impl Vm {
         task.dst = dst;
         // A cross-program call has its caller on the outer interpreter stack.
         let Some(frame) = frame else { return Ok(None) };
+        self.restore_realm();
         let (base, top) = (frame.base as usize, frame.top as usize);
         self.regs[base + frame.dst as usize] = value;
         Ok(Some((frame.ret_pc as usize, base, top)))
@@ -2963,16 +3239,19 @@ impl Vm {
             base: base as u32,
             top: top as u32,
             dst: dst.into(),
+            realm: self.current_realm,
         };
         std::mem::swap(&mut self.regs, &mut task.regs);
         std::mem::swap(&mut self.frames, &mut task.frames);
         std::mem::swap(&mut self.handlers, &mut task.handlers);
+        std::mem::swap(&mut self.run_realm, &mut task.realm);
         let own_top = task.top as usize;
         task.top = top as u32;
         task.depth = (task.frames.len() + 1) as u32;
         self.outer_depth += task.depth as usize;
         task.state = task::TaskState::Running;
         let (resume_pc, slot) = (task.pc as usize, task.dst as usize);
+        self.restore_realm();
         self.heap.tasks.running.push(index);
         self.regs[slot] = value;
         self.resume_mode = mode;
@@ -3244,6 +3523,21 @@ impl Vm {
                 let (object, key) = (show(reg(obj.into())), show(reg(key.into())));
                 format!("cannot set properties of {object} (setting {key})")
             }
+            (Fault::ReadOnly, Insn::SetProp { site: at, .. }) => {
+                let site = site(at)?;
+                format!(
+                    "Cannot assign to read only property '{}' of object '{}'",
+                    name(site),
+                    self.assign_target(reg(site.obj.into())),
+                )
+            }
+            (Fault::ReadOnly, Insn::SetIndex { obj, key, .. }) => {
+                format!(
+                    "Cannot assign to read only property '{}' of object '{}'",
+                    self.property_name(program, reg(key.into())),
+                    self.assign_target(reg(obj.into())),
+                )
+            }
             (
                 Fault::NotFunction,
                 Insn::CallValue { args, .. }
@@ -3284,11 +3578,42 @@ impl Vm {
             (Fault::NotIterable, Insn::CallMethodSpread { args, .. }) => {
                 format!("{} is not iterable", show(reg(op(args + 1))))
             }
+            (Fault::NotConfigurable, Insn::Native { args, .. }) => {
+                let native = crate::native::NATIVES.get(op(args) as usize).copied();
+                // Native operands are `[native, len, slots...]`. The key is the second slot.
+                let key_at = if native == Some("defineProperty") || native == Some("defineAccessor") {
+                    args + 3
+                } else {
+                    return None;
+                };
+                format!("Cannot redefine property: {}", self.property_name(program, reg(op(key_at))))
+            }
             _ => return None,
         };
         Some(message)
     }
 
+
+    /// The receiver text V8 puts after `of object` in a read-only assignment.
+    fn assign_target(&self, value: Val) -> &'static str {
+        match value.unpack() {
+            V::Array(_) => "[object Array]",
+            _ => "#<Object>",
+        }
+    }
+
+    /// A property key as it appears in `Cannot assign to read only property '…'`.
+    fn property_name(&self, program: &Program, value: Val) -> String {
+        match value.unpack() {
+            V::Str(s) => units(program.pool(), &self.heap, s).lossy(),
+            V::Num(n) => {
+                let mut text = Vec::new();
+                number_units(n, &mut text);
+                String::from_utf16_lossy(&text)
+            }
+            _ => self.describe(program, value),
+        }
+    }
 
     /// `value` in an error message: `undefined`, `5`, `"text"`, `an object`.
     fn describe(&self, program: &Program, value: Val) -> String {
@@ -3524,7 +3849,7 @@ impl Vm {
         loop {
             // Between instructions every value is in a register: a safe point.
             if self.heap.due() {
-                self.heap.collect(&self.regs[..top], limits.heap_bytes)?;
+                self.collect_heap(top, limits.heap_bytes)?;
             }
             #[cfg(feature = "threaded")]
             if HANDBACK && threaded::THREADED[code[pc].get().tag() as usize] {
@@ -3553,7 +3878,7 @@ impl Vm {
                     r!(dst) = program.string_constant(value);
                 }
                 Insn::ShortStr { units, dst } => r!(dst) = Val::short(value::Short::from_padded(units)),
-                Insn::Fn { dst, func } => r!(dst) = Val::function(func),
+                Insn::Fn { dst, func } => r!(dst) = self.materialize(program, func)?,
                 Insn::Move { dst, src } => r!(dst) = r!(src),
                 Insn::Add { dst, a, b } => {
                     count!(generic_ops);
@@ -3827,7 +4152,8 @@ impl Vm {
                         };
                         cells.push(cell);
                     }
-                    let closure = self.heap.new_closure(func, &cells);
+                    let realm = self.realm_for_new(program, func);
+                    let closure = self.closure_in(program, func, &cells, realm);
                     self.scratch = cells;
                     r!(dst) = closure?;
                 }
@@ -3848,6 +4174,7 @@ impl Vm {
                         pc,
                         dst.into(),
                         &limits,
+                        true,
                     )?;
                 }
                 Insn::CallValue { dst, args } => {
@@ -3923,6 +4250,7 @@ impl Vm {
                         pc,
                         dst.into(),
                         &limits,
+                        false,
                     )?;
                 }
                 Insn::HostCall { dst, args } => {
@@ -4041,6 +4369,7 @@ impl Vm {
                             pc,
                             dst.into(),
                             &limits,
+                            false,
                         )?;
                     }
                 }
@@ -4097,6 +4426,7 @@ impl Vm {
                         pc,
                         dst.into(),
                         &limits,
+                        false,
                     )?;
                 }
                 Insn::This { dst } => r!(dst) = self.this_arg,
@@ -4178,6 +4508,7 @@ impl Vm {
                         return Err(RunError::Fault(Fault::NotConstructor));
                     }
                     let prototype = if callee != load::NO_CALLEE { self.heap.instance_proto(r!(proto)) } else { r!(proto) };
+                    let prototype = self.heap.prototype_object(pool, prototype)?;
                     r!(dst) = self.heap.new_object_proto(prototype)?;
                     if callee != load::NO_CALLEE {
                         self.heap.constructing = Some((r!(dst), r!(callee)));
@@ -4319,7 +4650,7 @@ impl Vm {
                 }
                 Insn::Throw { src } => {
                     let value = r!(src);
-                    (pc, base, top) = self.throw_value(program, value)?;
+                    (pc, base, top) = self.throw_value(program, value, limits)?;
                 }
                 Insn::Return { src } => {
                     let value = r!(src);
@@ -4331,6 +4662,7 @@ impl Vm {
                             base = frame.base as usize;
                             top = frame.top as usize;
                             r!(frame.dst) = value;
+                            self.restore_realm();
                         }
                     }
                 }

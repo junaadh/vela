@@ -90,6 +90,14 @@ pub fn parse(source: &str) -> Result<Module, ParseError> {
             if is_async {
                 parts.next();
             }
+            let realm_bound = parts.as_slice().first().is_some_and(|part| *part == "realm");
+            if realm_bound {
+                parts.next();
+            }
+            let sloppy = parts.as_slice().first().is_some_and(|part| *part == "sloppy");
+            if sloppy {
+                parts.next();
+            }
             let mut source = None;
             if parts.as_slice().first().is_some_and(|part| *part == "source") {
                 parts.next();
@@ -118,6 +126,8 @@ pub fn parse(source: &str) -> Result<Module, ParseError> {
                 generator,
                 is_async,
                 source,
+                realm_bound,
+                sloppy,
                 blocks: vec![],
                 type_slots: vec![],
             };
@@ -842,6 +852,12 @@ pub fn print(module: &Module) -> String {
         }
         if function.is_async {
             out.push_str(" async");
+        }
+        if function.realm_bound {
+            out.push_str(" realm");
+        }
+        if function.sloppy {
+            out.push_str(" sloppy");
         }
         if let Some(source) = &function.source {
             write!(out, " source {}", quote(source.get().encode_utf16())).unwrap();

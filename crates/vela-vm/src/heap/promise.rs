@@ -170,6 +170,15 @@ impl Job {
     }
 }
 
+/// What [Promises::enter] set aside.
+struct Outer {
+    /// The microtask queue, when what runs inside has its own.
+    jobs: Option<VecDeque<Job>>,
+    current: Option<Reaction>,
+    resumed: Val,
+    async_ctx: Val,
+}
+
 /// Every promise record, the microtask queue, and what the prelude registered.
 pub(crate) struct Promises {
     items: Vec<PromiseRec>,
@@ -177,6 +186,11 @@ pub(crate) struct Promises {
     jobs: VecDeque<Job>,
     /// Promises rejected while nothing handled them, checked once the queues are empty.
     rejected: Vec<Val>,
+    /// Promises settled since the prelude last asked, in order, while its `resolve` hook
+    /// is on (`noteSettled`); `None` while it is off.
+    settled: Option<VecDeque<Val>>,
+    /// What scripts run inside others ([Promises::enter]) set aside, innermost last.
+    outer: Vec<Outer>,
     /// The reaction whose handler the prelude is running.
     current: Option<Reaction>,
     /// The owner of the task the job running now resumed (an async function's promise or
@@ -221,6 +235,8 @@ impl Default for Promises {
             free: Vec::new(),
             jobs: VecDeque::new(),
             rejected: Vec::new(),
+            settled: None,
+            outer: Vec::new(),
             current: None,
             resumed: Val::UNDEFINED,
             combinations: HashMap::new(),
@@ -267,6 +283,35 @@ impl Promises {
         self.host_free.clear();
     }
 
+    /// A script starts that may be stopped midway, with a microtask queue of its own if
+    /// `own_jobs`: [Promises::leave] follows.
+    pub(crate) fn enter(&mut self, own_jobs: bool) {
+        self.outer.push(Outer {
+            jobs: own_jobs.then(|| std::mem::take(&mut self.jobs)),
+            current: self.current,
+            resumed: self.resumed,
+            async_ctx: self.async_ctx,
+        });
+        if own_jobs {
+            self.current = None;
+        }
+    }
+
+    /// It ended, or was `stopped`. What is left in a queue of its own never runs.
+    pub(crate) fn leave(&mut self, stopped: bool) {
+        let Some(outer) = self.outer.pop() else {
+            return;
+        };
+        if let Some(jobs) = outer.jobs {
+            self.jobs = jobs;
+        }
+        self.current = outer.current;
+        self.resumed = outer.resumed;
+        if stopped {
+            self.async_ctx = outer.async_ctx;
+        }
+    }
+
     /// Forgets the element functions the collector freed (`live` says which survive).
     pub(crate) fn combinations_retain(&mut self, live: impl Fn(u32) -> bool) {
         self.combinations.retain(|&closure, _| live(closure));
@@ -284,6 +329,16 @@ impl Promises {
         out.push(self.resumed);
         out.extend(self.combinations.values().map(|&(promise, _, _)| promise));
         out.extend_from_slice(&self.rejected);
+        out.extend(self.settled.iter().flatten());
+        for outer in &self.outer {
+            for job in outer.jobs.iter().flatten() {
+                job.values(out);
+            }
+            if let Some(reaction) = outer.current {
+                out.extend(reaction.values());
+            }
+            out.extend([outer.resumed, outer.async_ctx]);
+        }
         out.extend([self.class, self.proto, self.then, self.species_getter, self.array_class, self.array_species_getter, self.held, self.uncaught, self.async_ctx]);
         out.extend(self.host.iter().copied().filter(|value| *value != Val::UNDEFINED));
         out.extend(self.handles.iter().copied().filter(|value| *value != Val::UNDEFINED));
@@ -602,6 +657,12 @@ impl Heap {
         }
     }
 
+    /// Whether a reaction or `markPromiseAsHandled` has taken promise `value`.
+    pub(crate) fn promise_handled(&self, value: Val) -> bool {
+        self.promise_index(value)
+            .is_some_and(|index| self.promises.items[index as usize].handled)
+    }
+
     /// `value[atom]` when reading it runs nothing: through data properties only. `None`
     /// for accessors, proxy traps, functions and arrays with named properties.
     fn data_get(&mut self, value: Val, atom: u32) -> Option<Val> {
@@ -765,6 +826,18 @@ impl Heap {
         Ok(())
     }
 
+    /// `noteSettled(on)`: whether to keep which promises settle, for `takeSettled`.
+    pub(crate) fn note_settled(&mut self, on: bool) {
+        if on != self.promises.settled.is_some() {
+            self.promises.settled = on.then(VecDeque::new);
+        }
+    }
+
+    /// `takeSettled()`: the next promise that settled, or `undefined`.
+    pub(crate) fn take_settled(&mut self) -> Val {
+        self.promises.settled.as_mut().and_then(VecDeque::pop_front).unwrap_or(Val::UNDEFINED)
+    }
+
     /// FulfillPromise or RejectPromise, and TriggerPromiseReactions. A promise already
     /// settled stays as it is.
     fn settle(&mut self, promise: Val, value: Val, state: u8) {
@@ -781,6 +854,9 @@ impl Heap {
         let rest = std::mem::take(&mut rec.rest);
         if state == REJECTED && !rec.handled {
             self.promises.rejected.push(promise);
+        }
+        if let Some(settled) = &mut self.promises.settled {
+            settled.push_back(promise);
         }
         let rejected = state == REJECTED;
         let jobs = &mut self.promises.jobs;

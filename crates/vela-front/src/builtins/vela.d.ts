@@ -111,8 +111,11 @@ declare function __vela_native(name: "promiseSetup", cls: unknown, then: unknown
 declare function __vela_native(name: "promiseInit", promise: unknown): void;
 declare function __vela_native(name: "newPromise"): object;
 declare function __vela_native(name: "isPromise", value: unknown): boolean;
+/** 0 not a function, 1 ordinary, 2 generator, 3 async, 4 async generator. */
+declare function __vela_native(name: "functionKind", value: unknown): number;
 // V8's Promise::State: 0 pending, 1 fulfilled, 2 rejected; and what a settled one holds.
 declare function __vela_native(name: "promiseState", promise: unknown): number;
+declare function __vela_native(name: "promiseHandled", promise: unknown): boolean;
 declare function __vela_native(name: "promiseResult", promise: unknown): unknown;
 declare function __vela_native(name: "promiseMarkHandled", promise: unknown): void;
 declare function __vela_native(name: "promiseThen", promise: unknown, onFulfilled: unknown, onRejected: unknown): unknown;
@@ -121,6 +124,8 @@ declare function __vela_native(name: "promiseFulfill", promise: unknown, value: 
 declare function __vela_native(name: "promiseReject", promise: unknown, reason: unknown): void;
 declare function __vela_native(name: "promiseResolveFast", promise: unknown, resolution: unknown): boolean;
 declare function __vela_native(name: "promiseResolveWith", value: unknown): unknown;
+declare function __vela_native(name: "noteSettled", on: boolean): void;
+declare function __vela_native(name: "takeSettled"): object | undefined;
 declare function __vela_native(name: "enqueueThenable", promise: unknown, thenable: unknown, then: unknown): void;
 declare function __vela_native(name: "enqueueCallback", callback: unknown): void;
 declare function __vela_native(name: "jsonParse", text: string, sources: boolean): unknown[] | string;
@@ -136,6 +141,19 @@ declare function __vela_native(name: "regexpLiteral", made: RegExp, source: stri
 declare function __vela_native(name: "regexpPlain", regexp: unknown, guard: unknown[], made: unknown): boolean;
 declare function __vela_native(name: "regexpCompile", source: string, flags: string): number | string;
 declare function __vela_native(name: "regexpExec", matcher: number, subject: string, from: number): unknown[] | null;
+declare function __vela_native(name: "regexpLegacy", index: number): string;
+declare function __vela_native(
+  name: "regexpLegacySet",
+  one: string,
+  two: string,
+  three: string,
+  four: string,
+  five: string,
+  six: string,
+  seven: string,
+  eight: string,
+  nine: string,
+): void;
 declare function __vela_native(name: "traceCombination", element: unknown, promise: unknown, which: number, index: number): void;
 declare function __vela_native(name: "nextJob", slots: unknown[], threw: boolean, result: unknown): number;
 declare function __vela_native(name: "nextUnhandled", slots: unknown[]): boolean;
@@ -178,10 +196,17 @@ declare function __vela_native(name: "collectionPin", store: unknown[], delta: n
 
 // ArrayBuffer bytes and views (vela-vm src/heap/buffers.rs). A view's kind is its element
 // kind (0 Int8 … 9 Float64), or 255 for a DataView; -1 off a view.
+// The active `vm` context, or `undefined` in the main realm.
+declare function __vela_native(name: "currentRealm"): unknown;
+declare function __vela_native(name: "timersRefed"): number;
+declare function __vela_native(name: "setRealm", context: unknown): void;
 declare function __vela_native(name: "bufferNew", target: object, byteLength: number): object;
 declare function __vela_native(name: "bufferLength", value: unknown): number;
+declare function __vela_native(name: "bufferDetached", value: unknown): number;
+declare function __vela_native(name: "bufferResize", buffer: unknown, byteLength: number): void;
 declare function __vela_native(name: "bufferCopy", source: unknown, from: number, target: unknown, to: number, count: number): void;
-declare function __vela_native(name: "viewNew", target: object, kind: number, buffer: unknown, byteOffset: number, length: number): object;
+declare function __vela_native(name: "viewNew", target: object, kind: number, buffer: unknown, byteOffset: number, length: number, track?: boolean): object;
+declare function __vela_native(name: "viewOutOfBounds", value: unknown): boolean;
 declare function __vela_native(name: "viewKind", value: unknown): number;
 declare function __vela_native(name: "viewBuffer", value: unknown): any;
 declare function __vela_native(name: "viewOffset", value: unknown): number;

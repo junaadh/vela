@@ -297,6 +297,8 @@ pub(crate) fn f16_to_f64(half: u16) -> f64 {
 struct Buffer {
     words: Vec<u64>,
     len: usize,
+    /// Set by `buffer_detach`. A zero-length buffer that was never detached is not detached.
+    detached: bool,
 }
 
 impl Buffer {
@@ -318,8 +320,11 @@ pub(crate) struct View {
     pub kind: u8,
     /// Where it starts in the buffer, in bytes.
     pub offset: u32,
-    /// Its elements (a `DataView`'s bytes).
+    /// Its elements (a `DataView`'s bytes). A length-tracking view recomputes this
+    /// when its buffer is resized.
     pub length: u32,
+    /// The length it was made with, or `None` when it follows a resizable buffer's length.
+    pub fixed: Option<u32>,
 }
 
 #[derive(Default)]
@@ -370,6 +375,11 @@ impl Buffers {
         {
             work.push(view.buffer);
         }
+    }
+
+    /// Bytes of the buffers themselves.
+    pub(crate) fn held(&self) -> usize {
+        self.bytes
     }
 
     pub(crate) fn bytes(&self) -> usize {
@@ -451,7 +461,7 @@ impl Heap {
         words.resize(len.div_ceil(8), 0);
         self.buffers.bytes += words.len() * 8;
         self.allocated += words.len() * 8;
-        let buffer = Buffer { words, len };
+        let buffer = Buffer { words, len, detached: false };
         let index = match self.buffers.free_buffers.pop() {
             Some(index) => {
                 self.buffers.buffers[index as usize] = Some(buffer);
@@ -465,6 +475,71 @@ impl Heap {
         self.attach_host(target, BUFFER_TAG | index)
     }
 
+    /// Resize a resizable `ArrayBuffer`. Length-tracking views follow the new length.
+    /// A fixed view that no longer fits is empty until the buffer is large enough again.
+    pub(crate) fn buffer_resize(&mut self, value: Val, len: f64) -> Result<(), RunError> {
+        if !(0.0..=MAX_BYTES as f64).contains(&len) {
+            return Err(RunError::Thrown {
+                kind: crate::api::ErrorKind::RangeError,
+                message: "Array buffer allocation failed".into(),
+            });
+        }
+        let Some(index) = self.buffer_index(value) else {
+            return Err(RunError::Fault(Fault::NotArrayBuffer));
+        };
+        let len = len as usize;
+        let words_len = len.div_ceil(8);
+        {
+            let Some(Some(buffer)) = self.buffers.buffers.get_mut(index as usize) else {
+                return Err(RunError::Fault(Fault::NotArrayBuffer));
+            };
+            if buffer.detached {
+                return Err(RunError::Thrown {
+                    kind: crate::api::ErrorKind::TypeError,
+                    message: "Cannot resize a detached ArrayBuffer".into(),
+                });
+            }
+            let old_words = buffer.words.len();
+            if words_len > old_words {
+                if buffer.words.try_reserve_exact(words_len - old_words).is_err() {
+                    return Err(RunError::Thrown {
+                        kind: crate::api::ErrorKind::RangeError,
+                        message: "Array buffer allocation failed".into(),
+                    });
+                }
+                buffer.words.resize(words_len, 0);
+                let added = (words_len - old_words) * 8;
+                self.buffers.bytes += added;
+                self.allocated += added;
+            } else if words_len < old_words {
+                buffer.words.truncate(words_len);
+                buffer.words.shrink_to_fit();
+                let freed = (old_words - words_len) * 8;
+                self.buffers.bytes = self.buffers.bytes.saturating_sub(freed);
+            }
+            // The last word may still hold bytes that an earlier shrink cut off.
+            let old = buffer.len;
+            buffer.len = len;
+            if len > old {
+                buffer.bytes_mut()[old..].fill(0);
+            }
+        }
+        for slot in &mut self.buffers.views {
+            let Some(view) = slot else { continue };
+            if view.buffer != value {
+                continue;
+            }
+            let size = ElementKind::from_code(view.kind).map_or(1, ElementKind::size);
+            let room = len.checked_sub(view.offset as usize).map(|bytes| bytes / size);
+            view.length = match (view.fixed, room) {
+                (Some(fixed), Some(room)) if fixed as usize <= room => fixed,
+                (None, Some(room)) => room as u32,
+                _ => 0,
+            };
+        }
+        Ok(())
+    }
+
     /// Detach `ArrayBuffer` `value`: its length becomes 0 and every view of it is empty.
     /// `structuredClone`'s transfer list does this after the copy is made. Not a buffer: nothing.
     pub(crate) fn buffer_detach(&mut self, value: Val) {
@@ -476,6 +551,7 @@ impl Heap {
                 let words = buffer.words.len() * 8;
                 buffer.words.clear();
                 buffer.len = 0;
+                buffer.detached = true;
                 words
             }
             _ => 0,
@@ -494,6 +570,12 @@ impl Heap {
     pub(crate) fn buffer_len(&self, value: Val) -> Option<usize> {
         let index = self.buffer_index(value)?;
         Some(self.buffers.buffers.get(index as usize)?.as_ref()?.len)
+    }
+
+    /// Whether `ArrayBuffer` `value` has been detached.
+    pub(crate) fn buffer_detached(&self, value: Val) -> Option<bool> {
+        let index = self.buffer_index(value)?;
+        Some(self.buffers.buffers.get(index as usize)?.as_ref()?.detached)
     }
 
     /// The bytes of `ArrayBuffer` `value`.
@@ -547,6 +629,14 @@ impl Heap {
         Ok(())
     }
 
+    /// Whether a resize left `view` outside its buffer.
+    pub(crate) fn view_out_of_bounds(&self, view: &View) -> bool {
+        match view.fixed {
+            Some(fixed) => view.length != fixed,
+            None => self.buffer_len(view.buffer).is_none_or(|len| view.offset as usize > len),
+        }
+    }
+
     /// Makes `target` a view of `kind` over `buffer`, checked by the prelude.
     pub(crate) fn view_new(
         &mut self,
@@ -556,10 +646,29 @@ impl Heap {
         offset: f64,
         length: f64,
     ) -> Result<(), RunError> {
+        self.view_make(target, kind, buffer, offset, length, false)
+    }
+
+    /// [Self::view_new]; with `track`, the view follows its buffer's length.
+    pub(crate) fn view_make(
+        &mut self,
+        target: Val,
+        kind: u8,
+        buffer: Val,
+        offset: f64,
+        length: f64,
+        track: bool,
+    ) -> Result<(), RunError> {
         let size = ElementKind::from_code(kind).map_or(1, ElementKind::size);
         let total = self
             .buffer_len(buffer)
             .ok_or(Fault::NotArrayBuffer)?;
+        if self.buffer_detached(buffer) == Some(true) {
+            return Err(RunError::Thrown {
+                kind: crate::api::ErrorKind::TypeError,
+                message: "Cannot perform Construct on a detached ArrayBuffer".into(),
+            });
+        }
         if offset < 0.0 || length < 0.0 || offset as usize + length as usize * size > total {
             return Err(RunError::Fault(Fault::ViewRange));
         }
@@ -568,6 +677,7 @@ impl Heap {
             kind,
             offset: offset as u32,
             length: length as u32,
+            fixed: (!track).then_some(length as u32),
         };
         let index = match self.buffers.free_views.pop() {
             Some(index) => {

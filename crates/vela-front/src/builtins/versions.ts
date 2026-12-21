@@ -17,7 +17,7 @@ function withdraw(since: number, owner: object, names: string[]): void {
 
 withdraw(200000, Array.prototype, ["toReversed", "toSorted", "toSpliced", "with"]);
 withdraw(200000, TypedArray.prototype, ["toReversed", "toSorted", "with"]);
-withdraw(200000, ArrayBuffer.prototype, ["maxByteLength", "resizable"]);
+withdraw(200000, ArrayBuffer.prototype, ["maxByteLength", "resizable", "resize"]);
 withdraw(210000, ArrayBuffer.prototype, ["detached"]);
 withdraw(210000, JSON, ["rawJSON", "isRawJSON"]);
 withdraw(210000, Object, ["groupBy"]);

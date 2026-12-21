@@ -17,11 +17,43 @@ const timerRefed: unique symbol = __vela_native("newPrivateSymbol", "refed");
 const timerAsyncId: unique symbol = __vela_native("newPrivateSymbol", "asyncId");
 const timerKnown: unique symbol = __vela_native("newPrivateSymbol", "hasPrimitive");
 const timerAsyncCtx: unique symbol = __vela_native("newPrivateSymbol", "asyncCtx");
+const timerTriggerId: unique symbol = __vela_native("newPrivateSymbol", "triggerId");
+const timerVmCtx: unique symbol = __vela_native("newPrivateSymbol", "vmCtx");
 
 const timerAsyncHooks: {
   capture: (() => unknown) | undefined;
+  run: ((ctx: unknown, asyncId: number, triggerAsyncId: number, fn: () => void) => void) | undefined;
+} = { capture: undefined, run: undefined };
+
+// A timer scheduled inside a `vm` context runs its callback in that context.
+// `vm` installs the hooks; they stay off until then.
+const timerVmHooks: {
+  capture: (() => unknown) | undefined;
   run: ((ctx: unknown, fn: () => void) => void) | undefined;
 } = { capture: undefined, run: undefined };
+
+function runInTimerVm(ctx: unknown, fn: () => void): void {
+  if (ctx !== undefined && timerVmHooks.run !== undefined) {
+    timerVmHooks.run(ctx, fn);
+  } else {
+    fn();
+  }
+}
+
+const timerResourceInit: {
+  hook: ((resource: object, type: string) => number) | undefined;
+  destroy: ((asyncId: number) => void) | undefined;
+} = { hook: undefined, destroy: undefined };
+
+function capturedTrigger(captured: unknown): number {
+  return Array.isArray(captured) && typeof captured[0] === "number" ? captured[0] : 1;
+}
+
+function destroyTimerResource(asyncId: number): void {
+  if (asyncId !== 0 && timerResourceInit.destroy !== undefined) {
+    timerResourceInit.destroy(asyncId);
+  }
+}
 
 const timerState = {
   // Node's async ids number every resource; here only timers, from 1.
@@ -31,7 +63,16 @@ const timerState = {
   // Immediates not run yet, in order, and how many of them keep the loop running.
   immediates: [] as Immediate[],
   refedImmediates: 0,
+  // The timeout whose callback runs: it is off the schedule, but still active.
+  running: undefined as Timeout | undefined,
 };
+
+// How many timeouts and immediates keep the loop running (Node's `getTimerCounts`).
+function activeTimers(): [number, number] {
+  const running = timerState.running;
+  const own = running !== undefined && running[timerRefed] && running[timerRecord] === -1 && running._idleTimeout !== -1;
+  return [__vela_native("timersRefed") + (own ? 1 : 0), timerState.refedImmediates];
+}
 
 // How a delay outside 1 to TIMEOUT_MAX is reported: Node's bootstrap sets it
 // (`internalBinding('vela_loop').setTimerWarning`) to `process.emitWarning`. Node warns
@@ -82,6 +123,8 @@ class Timeout {
   declare [timerAsyncId]: number;
   declare [timerKnown]: boolean;
   declare [timerAsyncCtx]: unknown;
+  declare [timerTriggerId]: number;
+  declare [timerVmCtx]: unknown;
   constructor(callback: unknown, after: number, args: unknown[] | undefined, repeat: boolean) {
     this._idleTimeout = after;
     this._idlePrev = null;
@@ -92,10 +135,14 @@ class Timeout {
     this._repeat = repeat ? after : null;
     this._destroyed = false;
     this[timerRefed] = true;
-    this[timerAsyncId] = timerState.asyncId++;
+    this[timerAsyncId] = timerResourceInit.hook !== undefined
+      ? timerResourceInit.hook(this, "Timeout")
+      : timerState.asyncId++;
     this[timerKnown] = false;
     this[timerRecord] = -1;
     this[timerAsyncCtx] = timerAsyncHooks.capture !== undefined ? timerAsyncHooks.capture() : undefined;
+    this[timerTriggerId] = capturedTrigger(this[timerAsyncCtx]);
+    this[timerVmCtx] = timerVmHooks.capture !== undefined ? timerVmHooks.capture() : undefined;
     scheduleTimer(this, -1);
   }
   ref(): this {
@@ -159,6 +206,26 @@ function unenrollTimer(timer: Timeout): void {
   if (timer[timerKnown]) {
     timerState.known[timer[timerAsyncId]] = undefined;
   }
+  destroyTimerResource(timer[timerAsyncId]);
+}
+
+// Calls the callback of `timer`, in the async and `vm` contexts it was made in if any.
+function callTimer(timer: Timeout | Immediate, callback: Callable, args: unknown[] | undefined): void {
+  const context = timer[timerVmCtx];
+  const hooked = timerAsyncHooks.run;
+  if (hooked !== undefined || context !== undefined) {
+    const run = () => runInTimerVm(context, () => {
+      if (args === undefined) __vela_call(callback, timer);
+      else __vela_call(callback, timer, ...args);
+    });
+    if (hooked !== undefined) hooked(timer[timerAsyncCtx], timer[timerAsyncId], timer[timerTriggerId], run);
+    else run();
+  } else if (args === undefined) {
+    __vela_call(callback, timer);
+  } else {
+    // Not `callback.apply`: a program may have replaced it.
+    __vela_call(callback, timer, ...args);
+  }
 }
 
 // A timer the VM found due (its record already freed), with `this` the timer. An
@@ -174,28 +241,18 @@ function runTimer(timer: Timeout): void {
       if (timer[timerKnown]) {
         timerState.known[timer[timerAsyncId]] = undefined;
       }
+      destroyTimerResource(timer[timerAsyncId]);
     }
     return;
   }
   const start = __vela_native("loopNow", false);
   const callback = timer._onTimeout as Callable;
   const args = timer._timerArgs;
-  const asyncCtx = timer[timerAsyncCtx];
-  const invoke = () => {
-    if (args === undefined) {
-      __vela_call(callback, timer);
-    } else {
-      // Not `callback.apply`: a program may have replaced it.
-      __vela_call(callback, timer, ...args);
-    }
-  };
+  timerState.running = timer;
   try {
-    if (asyncCtx !== undefined && timerAsyncHooks.run !== undefined) {
-      timerAsyncHooks.run(asyncCtx, invoke);
-    } else {
-      invoke();
-    }
+    callTimer(timer, callback, args);
   } finally {
+    timerState.running = undefined;
     const repeat = timer._repeat;
     if (repeat && timer._idleTimeout !== -1) {
       timer._idleTimeout = repeat;
@@ -207,6 +264,7 @@ function runTimer(timer: Timeout): void {
       if (timer[timerKnown]) {
         timerState.known[timer[timerAsyncId]] = undefined;
       }
+      destroyTimerResource(timer[timerAsyncId]);
     }
   }
 }
@@ -251,6 +309,9 @@ class Immediate {
   _destroyed: boolean;
   declare [timerRefed]: boolean | null;
   declare [timerAsyncCtx]: unknown;
+  declare [timerAsyncId]: number;
+  declare [timerTriggerId]: number;
+  declare [timerVmCtx]: unknown;
   constructor(callback: unknown, args: unknown[] | undefined) {
     this._idleNext = null;
     this._idlePrev = null;
@@ -259,6 +320,11 @@ class Immediate {
     this._destroyed = false;
     this[timerRefed] = true;
     this[timerAsyncCtx] = timerAsyncHooks.capture !== undefined ? timerAsyncHooks.capture() : undefined;
+    this[timerTriggerId] = capturedTrigger(this[timerAsyncCtx]);
+    this[timerVmCtx] = timerVmHooks.capture !== undefined ? timerVmHooks.capture() : undefined;
+    this[timerAsyncId] = timerResourceInit.hook !== undefined
+      ? timerResourceInit.hook(this, "Immediate")
+      : 0;
     timerState.immediates.push(this);
     timerState.refedImmediates++;
   }
@@ -307,6 +373,7 @@ const clearImmediate = function clearImmediate(immediate: unknown): void {
     return;
   }
   retireImmediate(immediate);
+  destroyTimerResource(immediate[timerAsyncId]);
   immediate._onImmediate = null;
 };
 
@@ -358,18 +425,11 @@ const loopTurn = (phase: number, first: boolean, thrown?: unknown): number => {
         retireImmediate(immediate);
         const callback = immediate._onImmediate as Callable;
         const args = immediate._argv;
-        const asyncCtx = immediate[timerAsyncCtx];
-        const invoke = () => {
-          if (args === undefined) {
-            __vela_call(callback, immediate);
-          } else {
-            __vela_call(callback, immediate, ...args);
-          }
-        };
-        if (asyncCtx !== undefined && timerAsyncHooks.run !== undefined) {
-          timerAsyncHooks.run(asyncCtx, invoke);
-        } else {
-          invoke();
+        try {
+          callTimer(immediate, callback, args);
+        } finally {
+          // After its callback, which may still ask about the resource.
+          destroyTimerResource(immediate[timerAsyncId]);
         }
         runJobs(false);
       }

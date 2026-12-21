@@ -1,0 +1,16 @@
+arrow => "hi"
+by name => "hi"
+nested by name => "hi"
+log hi
+log hi
+async => 1
+generator => "hi,hi"
+suspended => "hi"
+resumed outside hi undefined
+generator throws => "hix"
+after => "hi"
+from outside => "undefined"
+outside function => "objectundefined"
+outside bare => ["object","object","object","undefined"]
+outside capturing => ["object","object","object","undefined"]
+outside declared => ["object","object","object","undefined"]

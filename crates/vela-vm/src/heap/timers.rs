@@ -170,6 +170,10 @@ impl Heap {
         }
     }
 
+    pub(crate) fn timers_refed(&self) -> u32 {
+        self.timers.refed
+    }
+
     /// `timerRef(id, refed)`: whether the scheduled timer keeps the loop running.
     pub(crate) fn timer_ref(&mut self, id: f64, refed: bool) {
         let timers = &mut self.timers;

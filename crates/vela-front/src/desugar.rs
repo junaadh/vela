@@ -899,7 +899,7 @@ fn bind_from_rest(params: Vec<ast::Pat>, name: &str, span: Span) -> (ast::Pat, a
 
 /// Whether `body` reads `arguments` itself or through an arrow function; other functions
 /// have their own.
-fn uses_arguments(body: &impl VisitWith<ArgumentsFinder>) -> bool {
+pub(crate) fn uses_arguments(body: &impl VisitWith<ArgumentsFinder>) -> bool {
     let mut finder = ArgumentsFinder(false);
     body.visit_with(&mut finder);
     finder.0
@@ -966,7 +966,7 @@ impl VisitMut for CountFrom<'_> {
     fn visit_mut_constructor(&mut self, _: &mut ast::Constructor) {}
 }
 
-struct ArgumentsFinder(bool);
+pub(crate) struct ArgumentsFinder(bool);
 
 impl Visit for ArgumentsFinder {
     fn visit_ident(&mut self, ident: &ast::Ident) {

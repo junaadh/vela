@@ -35,18 +35,129 @@ pub struct LoopMetrics {
     pub events: u64,
     /// ...and those of them already there when it came to look.
     pub waiting: u64,
+    /// When its first iteration began and when it ran out of work, if they did.
+    pub started: Option<std::time::Instant>,
+    pub ended: Option<std::time::Instant>,
+    /// How long it slept (`uv_metrics_idle_time`).
+    pub idle: std::time::Duration,
 }
 
 thread_local! {
-    static LOOP_METRICS: std::cell::Cell<LoopMetrics> = const { std::cell::Cell::new(LoopMetrics { loops: 0, events: 0, waiting: 0 }) };
+    static LOOP_METRICS: std::cell::Cell<LoopMetrics> = const { std::cell::Cell::new(LoopMetrics { loops: 0, events: 0, waiting: 0, started: None, ended: None, idle: std::time::Duration::ZERO }) };
 }
 
 pub fn loop_metrics() -> LoopMetrics {
     LOOP_METRICS.get()
 }
 
-pub fn set_loop_metrics(metrics: LoopMetrics) {
+pub fn count_loop(update: impl FnOnce(&mut LoopMetrics)) {
+    let mut metrics = LOOP_METRICS.get();
+    update(&mut metrics);
     LOOP_METRICS.set(metrics);
+}
+
+/// What [on_loop]'s function hears of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoopEvent {
+    Started,
+    Sleeping,
+    Woke,
+}
+
+thread_local! {
+    static ON_LOOP: std::cell::Cell<Option<fn(LoopEvent)>> = const { std::cell::Cell::new(None) };
+    static WATCH: std::cell::Cell<Watch> = const { std::cell::Cell::new(Watch { deadline: None, signal: None }) };
+}
+
+/// Has `f` hear when this thread's loop starts, sleeps and wakes.
+pub fn on_loop(f: fn(LoopEvent)) {
+    ON_LOOP.set(Some(f));
+}
+
+fn tell_loop(event: LoopEvent) {
+    if let Some(f) = ON_LOOP.get() {
+        f(event);
+    }
+}
+
+/// One more iteration of the loop.
+pub fn loop_turned() {
+    let mut started = false;
+    count_loop(|metrics| {
+        metrics.loops += 1;
+        started = metrics.started.is_none();
+        metrics.started.get_or_insert_with(std::time::Instant::now);
+    });
+    if started {
+        tell_loop(LoopEvent::Started);
+    }
+}
+
+/// What stops the script running on this thread, besides an [Interrupter].
+#[derive(Clone, Copy)]
+struct Watch {
+    deadline: Option<std::time::Instant>,
+    signal: Option<fn() -> bool>,
+}
+
+impl Watch {
+    fn stops(self) -> bool {
+        self.deadline.is_some_and(|at| at <= std::time::Instant::now()) || self.signal.is_some_and(|came| came())
+    }
+}
+
+/// Why [watched] stopped a script.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stop {
+    Timeout,
+    Signal,
+}
+
+/// Runs `f`, interrupting the JavaScript it runs after `timeout` or once `signal` says so.
+/// The second value says that this call's own limit ended it; a limit around it ends the
+/// caller too, which sees the interrupt as the error.
+pub fn watched<R>(
+    timeout: Option<std::time::Duration>,
+    signal: Option<fn() -> bool>,
+    f: impl FnOnce() -> Result<R, Throw>,
+) -> (Result<R, Throw>, Option<Stop>) {
+    let outer = WATCH.get();
+    let own = timeout.map(|timeout| std::time::Instant::now() + timeout);
+    let deadline = match (own, outer.deadline) {
+        (Some(own), Some(outer)) => Some(own.min(outer)),
+        (own, outer) => own.or(outer),
+    };
+    WATCH.set(Watch { deadline, signal: signal.or(outer.signal) });
+    let result = f();
+    WATCH.set(outer);
+    let interrupted =
+        matches!(&result, Err(Throw::Vm(error)) if matches!(error.inner(), vela_vm::RunError::Interrupted));
+    let stop = if !interrupted {
+        None
+    } else if signal.is_some_and(|came| came()) {
+        Some(Stop::Signal)
+    } else if own.is_some_and(|own| own <= std::time::Instant::now() && outer.deadline.is_none_or(|outer| own < outer)) {
+        Some(Stop::Timeout)
+    } else {
+        None
+    };
+    (result, stop)
+}
+
+/// Sleeps until `deadline` (`None`: for as long as it takes) or until something unparks
+/// this thread, and counts the time as the loop's idle time.
+pub fn sleep_until(deadline: Option<std::time::Instant>) {
+    let from = std::time::Instant::now();
+    if deadline.is_some_and(|at| at <= from) {
+        return;
+    }
+    tell_loop(LoopEvent::Sleeping);
+    match deadline {
+        Some(at) => std::thread::park_timeout(at - from),
+        None => std::thread::park(),
+    }
+    count_loop(|metrics| metrics.idle += from.elapsed());
+    tell_loop(LoopEvent::Woke);
 }
 
 /// Named TypeScript declarations a module's types need (interfaces, from
@@ -2146,7 +2257,7 @@ impl Host for Registry {
     }
 
     fn interrupted(&self) -> bool {
-        self.interrupt_requested() || self.interrupt_check.as_ref().is_some_and(|check| check())
+        self.interrupt_requested() || WATCH.get().stops() || self.interrupt_check.as_ref().is_some_and(|check| check())
     }
 
     fn add_native(&self, body: vela_vm::NativeFn) -> Option<u32> {
