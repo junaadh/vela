@@ -67,3 +67,39 @@ fn empty_context_does_not_inspect_the_sandbox() {
     };
     assert_eq!(String::from_utf16_lossy(&units), "undefined|42");
 }
+
+#[cfg(feature = "cli")]
+fn prints_as_node(name: &str) {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_vela")).arg(fixture(&format!("{name}.cjs"))).output().expect("vela runs");
+    let expected = std::fs::read_to_string(fixture(&format!("{name}.txt"))).expect("what Node prints");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), expected, "{}", String::from_utf8_lossy(&out.stderr));
+}
+
+#[cfg(feature = "cli")]
+#[test]
+fn resources_and_clones() {
+    prints_as_node("resources");
+}
+
+#[cfg(feature = "cli")]
+#[test]
+fn idle_and_cpu_time() {
+    prints_as_node("idle");
+}
+
+#[cfg(feature = "cli")]
+#[test]
+fn http_connections_close_when_idle() {
+    prints_as_node("http_keep_alive");
+}
+
+#[test]
+fn stopped_vm_scripts() {
+    prints_as_node("vm_limits");
+}
+
+#[cfg(feature = "cli")]
+#[test]
+fn memory_timers_and_workers() {
+    prints_as_node("memory");
+}

@@ -1,0 +1,8 @@
+resolved 20000
+too deep RangeError
+serialize Error Error nothing
+workerData DataCloneError
+copies fb8e20fc f45de51c
+attached false false false
+detached true true true true
+init,callback,init,destroy

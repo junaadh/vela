@@ -1,0 +1,24 @@
+[ 'rss', 'heapTotal', 'heapUsed', 'external', 'arrayBuffers' ] true
+true true true
+true true
+true true true
+true 300000
+true true true
+true true 13
+true
+[]
+[ 'Immediate' ]
+immediate []
+[ 'Timeout' ]
+running [ 'Timeout' ]
+cleared []
+not yet { idle: 0, active: 0, utilization: 0 }
+asleep true true
+true
+busy true true
+true
+TypeError ERR_INVALID_ARG_TYPE The "prev.user" property must be of type number. Received undefined
+RangeError ERR_OUT_OF_RANGE The value of "prev.user" is out of range. It must be >= 0 && <= 9007199254740991. Received -1
+TypeError ERR_INVALID_ARG_TYPE The "prev" argument must be of type object. Received type number (1)
+gone { idle: 0, active: 0, utilization: 0 }
+Error ERR_WORKER_NOT_RUNNING Worker instance not running

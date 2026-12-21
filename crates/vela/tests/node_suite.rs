@@ -23,7 +23,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
-const MARK: &str = "// vela: patched by crates/vela/tests/node_suite.rs\n";
+const MARK: &str = "// vela: patched by crates/vela/tests/node_suite.rs, 2\n";
+/// What an earlier version of the patch wrote.
+const OLD_MARK: &str = "// vela: patched by crates/vela/tests/node_suite.rs\n";
 
 fn workspace() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().expect("the workspace")
@@ -39,6 +41,11 @@ enum Outcome {
 /// Gives each of test/common's files the shim's `require`, once.
 fn patch_common(suite: &Path, shim: &str) {
     let common = suite.join("test/common");
+    let index = std::fs::read_to_string(common.join("index.js")).expect("test/common/index.js");
+    if index.starts_with(OLD_MARK) {
+        let restored = Command::new("git").arg("-C").arg(suite).args(["checkout", "--", "test/common"]).status();
+        assert!(restored.is_ok_and(|status| status.success()), "restoring test/common");
+    }
     let mut dirs = vec![common];
     while let Some(dir) = dirs.pop() {
         for entry in std::fs::read_dir(&dir).expect("test/common").flatten() {
@@ -56,14 +63,28 @@ fn patch_common(suite: &Path, shim: &str) {
             }
             let body = guard_builtin_requires(&text);
             // Keep 'use strict' first, so it still applies.
-            let (head, rest) = match body.strip_prefix("'use strict';\n") {
-                Some(rest) => ("'use strict';\n", rest),
-                None => ("", body.as_str()),
-            };
+            let (head, rest) = body.split_at(directive_end(&body));
             let patched = format!("{MARK}{head}{shim}\n{rest}");
             std::fs::write(&path, patched).expect("patching test/common");
         }
     }
+}
+
+/// Where the `'use strict'` line of `text` ends; 0 when code comes before it or it has none.
+fn directive_end(text: &str) -> usize {
+    let (mut at, mut in_comment) = (0, false);
+    for line in text.split_inclusive('\n') {
+        at += line.len();
+        let code = line.trim();
+        if in_comment || code.starts_with("/*") {
+            in_comment = !code.ends_with("*/");
+        } else if code == "'use strict';" {
+            return at;
+        } else if !code.is_empty() && !code.starts_with("//") {
+            return 0;
+        }
+    }
+    0
 }
 
 /// `require('fs')` as `__velaRequire('fs', () => require('fs'))`: the literal `require`

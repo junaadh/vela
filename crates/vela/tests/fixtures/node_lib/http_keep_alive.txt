@@ -1,0 +1,10 @@
+empty line HTTP/1.1 200 OK|Content-Length: 2|Connection: keep-alive|Keep-Alive: timeout=0||/a true
+pipelined HTTP/1.1 200 OK|Content-Length: 2|Connection: keep-alive|Keep-Alive: timeout=2||/aHTTP/1.1 200 OK|Content-Length: 2|Connection: close||/b
+dropped /3
+limited HTTP/1.1 200 OK|Content-Length: 2|Connection: keep-alive|Keep-Alive: timeout=0, max=2||/1HTTP/1.1 200 OK|Content-Length: 2|Connection: close||/2HTTP/1.1 503 Service Unavailable|Connection: close|Transfer-Encoding: chunked||0||
+own header HTTP/1.1 200 OK|Keep-Alive: timeout=9|Content-Length: 4|Connection: keep-alive||/own
+no keep-alive timeout HTTP/1.1 200 OK|Content-Length: 5|Connection: keep-alive||/none true
+response timeout
+slow HTTP/1.1 200 OK|Connection: keep-alive|Keep-Alive: timeout=0|Content-Length: 4||late
+server timeout false
+heard nothing

@@ -1,0 +1,39 @@
+loop Error ERR_SCRIPT_EXECUTION_TIMEOUT Script execution timed out after 20ms [ 'code' ]
+context Error ERR_SCRIPT_EXECUTION_TIMEOUT Script execution timed out after 20ms [ 'code' ]
+function Error ERR_SCRIPT_EXECUTION_TIMEOUT Script execution timed out after 20ms [ 'code' ]
+in time returned 2
+throws RangeError undefined own []
+uncatchable Error ERR_SCRIPT_EXECUTION_TIMEOUT Script execution timed out after 20ms [ 'code' ]
+seen []
+inner Error ERR_SCRIPT_EXECUTION_TIMEOUT Script execution timed out after 20ms [ 'code' ]
+outer Error ERR_SCRIPT_EXECUTION_TIMEOUT Script execution timed out after 20ms [ 'code' ]
+inner caught returned ERR_SCRIPT_EXECUTION_TIMEOUT
+generator Error ERR_SCRIPT_EXECUTION_TIMEOUT Script execution timed out after 20ms [ 'code' ]
+inside generator Error ERR_SCRIPT_EXECUTION_TIMEOUT Script execution timed out after 20ms [ 'code' ]
+inside async Error ERR_SCRIPT_EXECUTION_TIMEOUT Script execution timed out after 20ms [ 'code' ]
+still counting 1 2
+after returned undefined,main,undefined
+job Error ERR_SCRIPT_EXECUTION_TIMEOUT Script execution timed out after 20ms [ 'code' ]
+try { throw 1 } catch (e) { 5 } => 5 5
+try { 4 } finally { 6 } => 4 4
+if (1) { 7 } => 7 7
+1; if (0) 2 => undefined undefined
+1; {} => 1 1
+1; var v = 3 => 1 1
+for (var i = 0; i < 3; i++) i => 2 2
+for (const x of [1, 2]) x * 10 => 20 20
+do { 3; continue } while (0) => 3 3
+while (true) { 8; break } => 8 8
+switch (1) { case 1: 9 } => 9 9
+l: { 5; break l } => 5 5
+for (;;) { try { 1; break } finally { 2 } } => 1 1
+var f = function () { 1 }; { f() } => undefined undefined
+'/b'undefined
+hi
+TypeError [] false
+RangeError [] false
+SyntaxError [] false
+sigint Error ERR_SCRIPT_EXECUTION_INTERRUPTED Script execution was interrupted by `SIGINT` [ 'code' ]
+sigint again returned 1
+awaited [ 'inner job', 'returned', 'outer job' ] heard 0
+heard 1

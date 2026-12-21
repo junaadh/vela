@@ -1,0 +1,8 @@
+before -1 -1 0 { idle: 0, active: 0, utilization: 0 }
+cpuUsage TypeError ERR_INVALID_ARG_TYPE RangeError ERR_INVALID_ARG_VALUE TypeError ERR_INVALID_ARG_TYPE
+threadCpuUsage TypeError ERR_INVALID_ARG_TYPE RangeError ERR_INVALID_ARG_VALUE TypeError ERR_INVALID_ARG_TYPE
+asleep true true true true
+cpu true true
+busy 0 true 1 true true
+usage true true
+exit true
