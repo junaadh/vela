@@ -4719,7 +4719,7 @@ impl Vm {
                         false,
                     )?;
                 }
-                Insn::This { dst } => r!(dst) = self.this_arg,
+                Insn::This { dst, .. } => r!(dst) = self.this_arg,
                 Insn::Callee { dst } => r!(dst) = self.callee,
                 Insn::ResumeMode { dst } => r!(dst) = self.resume_mode,
                 Insn::Suspend { dst, src } => {
@@ -4793,7 +4793,7 @@ impl Vm {
                         Made::Entered { pc: entry, base: entered, top: end } => (pc, base, top) = (entry, entered, end),
                     }
                 }
-                Insn::NewObjectProto { dst, proto, callee } => {
+                Insn::NewObjectProto { dst, proto, callee, .. } => {
                     if callee != load::NO_CALLEE && !self.heap.constructible(pool, r!(callee)) {
                         return Err(RunError::Fault(Fault::NotConstructor));
                     }

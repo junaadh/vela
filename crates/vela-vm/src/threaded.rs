@@ -237,6 +237,61 @@ fn enter_with(
 /// entered for that element, like a call by [enter_with]. Where `f` starts. `None`, with
 /// nothing changed, for anything else, which [Vm::each_next] does.
 #[inline(always)]
+/// The `CallThis` after a fused `new` at `pc` (see `load::fused_news`), done without a
+/// frame when its constructor is `this.a = p; this.b = q; ...` and nothing more: each store
+/// adds a property through the constructor's own cache, as running it would. Gives the
+/// call's result register; `None` to run the call. A store that misses (a setter on the
+/// chain, say) leaves the ones before it done: the call then stores the same values again,
+/// over properties that are the object's own data, which no one can tell.
+fn frameless_init(cx: &mut Cx<'_>, pc: usize, object: Val, callee: Val) -> Option<u16> {
+    let program = cx.program;
+    let vm = &mut *cx.vm;
+    let Insn::CallThis { dst, args } = program.code.get(pc + 1)?.get() else {
+        return None;
+    };
+    if vm.current_realm != Val::UNDEFINED || vm.heap.class_call(callee) == Some(crate::heap::ClassCall::Construct) {
+        return None;
+    }
+    let func = match vm.heap.constructor(callee).unwrap_or(callee).unpack() {
+        V::Fn(func) => func,
+        V::Closure(index) => {
+            let rec = vm.heap.closure(index)?;
+            if rec.realm != Val::UNDEFINED {
+                return None;
+            }
+            rec.func
+        }
+        _ => return None,
+    };
+    if vm.heap.direct(func).is_some() {
+        return None;
+    }
+    let info = program.funcs.get(program.is_local_func(func)? as usize)?.get();
+    if info.rest || info.callee || info.entry == crate::load::FuncInfo::LATER {
+        return None;
+    }
+    let entry = info.entry as usize;
+    // `this`, the stores, then `return undefined` (see `load::initializer`).
+    let Insn::This { stores, .. } = program.code.get(entry)?.get() else {
+        return None;
+    };
+    let end = entry + 1 + usize::try_from(stores).ok().filter(|&n| n > 0)?;
+    // `[callee, this, count, slots...]`
+    let ops = &program.operands;
+    let count = *ops.get(args as usize + 2)? as usize;
+    let slots = ops.get(args as usize + 3..args as usize + 3 + count)?;
+    for at in entry + 1..end {
+        let Insn::SetProp { src, site } = program.code[at].get() else { return None };
+        let value = match slots.get(src as usize) {
+            Some(&slot) => *vm.regs.get(cx.base + slot as usize)?,
+            None => Val::UNDEFINED,
+        };
+        let ic = vm.sites.get(site as usize)?.ic;
+        vm.heap.set_cached(object, ic, value)?;
+    }
+    Some(dst)
+}
+
 fn each_fast(cx: &mut Cx<'_>, each: Each, ret_pc: usize) -> Option<usize> {
     use crate::each_reg::*;
     let program = cx.program;
@@ -1766,7 +1821,7 @@ handler! {
 handler! {
     #[inline(never)]
     fn op_new_object_proto_slow(code, pc, cx) {
-        decode!(Insn::NewObjectProto { dst, proto, callee });
+        decode!(Insn::NewObjectProto { dst, proto, callee, .. });
         check!(dst, proto);
         if callee != crate::load::NO_CALLEE {
             check!(callee);
@@ -2757,7 +2812,8 @@ handlers! {
         slow!(op_new_array_slow)
     }
 
-    This { dst } => fn op_this(code, pc, cx) {
+    This { stores, dst } => fn op_this(code, pc, cx) {
+        let _ = stores;
         check!(dst);
         w!(dst, cx.vm.this_arg);
         next!(pc + 1)
@@ -2801,7 +2857,7 @@ handlers! {
 
     /// An instance of a prototype `new` has used before, with room for the properties
     /// its constructor added last time.
-    NewObjectProto { dst, proto, callee } => fn op_new_object_proto(code, pc, cx) {
+    NewObjectProto { fused, dst, proto, callee } => fn op_new_object_proto(code, pc, cx) {
         check!(dst, proto);
         // Not a constructor (a generator, say): the slow path fails.
         if callee != crate::load::NO_CALLEE {
@@ -2818,9 +2874,20 @@ handlers! {
         };
         w!(dst, object);
         if callee != crate::load::NO_CALLEE {
+            cx.vm.heap.note_ctor(object, r!(callee));
+            // `new`, its call and its result at once, for a constructor that only stores
+            // its parameters: no frame. The other two instructions are on `fused`'s word.
+            if fused
+                && !cx.vm.heap.due()
+                && let Some(result) = frameless_init(cx, pc, object, r!(callee))
+                && let Insn::ConstructResult { dst: made, .. } = cx.program.code[pc + 2].get()
+            {
+                w!(result, Val::UNDEFINED);
+                w!(made, object);
+                next!(pc + 3)
+            }
             cx.vm.heap.constructing = Some((object, r!(callee)));
             cx.vm.heap.construct_call = true;
-            cx.vm.heap.note_ctor(object, r!(callee));
         }
         if cx.vm.heap.due() {
             slow!(op_collect_slow)

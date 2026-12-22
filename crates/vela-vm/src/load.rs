@@ -192,7 +192,10 @@ pub(crate) enum Insn {
     /// `args`: `[site, len, slots...]`; the site names the object and the method.
     CallMethod { dst: u16, args: u32 },
     IterLen { dst: u16, src: u16 },
-    This { dst: u16 },
+    /// `stores`: at a function's entry, how many `SetProp`s of a parameter to `dst` follow
+    /// before `return undefined`, when that is all the function does (see `initializer`);
+    /// 0 otherwise. A fused `new` runs such a constructor without a frame.
+    This { stores: i8, dst: u16 },
     /// The function being called (see `Op::Callee`).
     Callee { dst: u16 },
     /// Suspends the running generator, handing over `src`; `dst` gets the value sent
@@ -206,7 +209,10 @@ pub(crate) enum Insn {
     /// `args`: `[native, len, slots...]`, `native` indexing `native::NATIVES`.
     Native { dst: u16, args: u32 },
     /// `callee`: the function `new` calls, checked first; `NO_CALLEE` for none.
-    NewObjectProto { dst: u16, proto: u16, callee: u16 },
+    /// `fused`: `callee` given, and the next two instructions are its `CallThis` on `dst`
+    /// and the `ConstructResult` of that call (see `fused_news`): a constructor that only
+    /// stores its parameters may then run without a frame.
+    NewObjectProto { fused: bool, dst: u16, proto: u16, callee: u16 },
     MakeClass { dst: u16, ctor: u16 },
     /// `args`: `[callee slot, this slot, len, slots...]`.
     CallThis { dst: u16, args: u32 },
@@ -338,7 +344,7 @@ impl Insn {
             | NewArray { dst, .. }
             | CallMethod { dst, .. }
             | IterLen { dst, .. }
-            | This { dst }
+            | This { dst, .. }
             | Callee { dst }
             | Suspend { dst, .. }
             | ResumeMode { dst }
@@ -1531,6 +1537,8 @@ impl<'a> FunctionLowering<'a> {
             patch(self.out, pc, field, target)?;
         }
         latches(&mut self.out.code, entry as usize);
+        fused_news(&mut self.out.code, &self.out.operands, entry as usize);
+        initializer(&mut self.out.code, &self.out.sites, entry as usize, self.function.blocks[0].params.len());
         Ok(FuncInfo {
             entry,
             locals: self.function.locals,
@@ -2161,7 +2169,7 @@ impl<'a> FunctionLowering<'a> {
                 dst,
                 src: r(iterable),
             },
-            Op::This => Insn::This { dst },
+            Op::This => Insn::This { stores: 0, dst },
             Op::Callee => Insn::Callee { dst },
             Op::ResumeMode => Insn::ResumeMode { dst },
             Op::Suspend(value) => Insn::Suspend { dst, src: r(value) },
@@ -2181,11 +2189,13 @@ impl<'a> FunctionLowering<'a> {
                 Insn::Native { dst, args: start }
             }
             Op::NewInstance(callee, proto) => Insn::NewObjectProto {
+                fused: false,
                 dst,
                 proto: r(proto),
                 callee: r(callee),
             },
             Op::NewObjectProto(proto) => Insn::NewObjectProto {
+                fused: false,
                 dst,
                 callee: NO_CALLEE,
                 proto: r(proto),
@@ -2349,6 +2359,50 @@ fn latches(code: &mut [Insn], entry: usize) {
             true => Insn::AddLoop { reg: a, limit: b, step, body },
             false => Insn::IncLoop { reg: a, limit: b, step, body },
         };
+    }
+}
+
+/// Marks each `new` whose object goes straight to its constructor's `CallThis` and whose
+/// result straight to `ConstructResult`, as the front end lowers `new F(...)`: the
+/// threaded interpreter may then do the three at once.
+fn fused_news(code: &mut [Insn], operands: &[u32], entry: usize) {
+    for at in entry..code.len().saturating_sub(2) {
+        let Insn::NewObjectProto { dst: object, proto, callee, .. } = code[at] else { continue };
+        if callee == NO_CALLEE {
+            continue;
+        }
+        let Insn::CallThis { dst: result, args } = code[at + 1] else { continue };
+        let Insn::ConstructResult { value, obj, .. } = code[at + 2] else { continue };
+        let call = operands.get(args as usize..args as usize + 2);
+        if call == Some(&[u32::from(callee), u32::from(object)]) && value == result && obj == object {
+            code[at] = Insn::NewObjectProto { fused: true, dst: object, proto, callee };
+        }
+    }
+}
+
+/// Counts, in `This::stores`, the stores of a function that is `this.a = p; this.b = q;
+/// ...; return undefined` for parameters `p`, `q`: a constructor a fused `new` may run
+/// without a frame.
+fn initializer(code: &mut [Insn], sites: &[Site], entry: usize, params: usize) {
+    let Some(&Insn::This { dst: this, .. }) = code.get(entry) else { return };
+    let mut end = entry + 1;
+    loop {
+        match code.get(end) {
+            Some(&Insn::SetProp { src, site })
+                if usize::from(src) < params && sites.get(site as usize).is_some_and(|s| s.obj == this) =>
+            {
+                end += 1
+            }
+            Some(&Insn::Undef { dst: undef }) if matches!(code.get(end + 1), Some(&Insn::Return { src }) if src == undef) => {
+                break;
+            }
+            _ => return,
+        }
+    }
+    if let Ok(stores) = i8::try_from(end - entry - 1)
+        && stores > 0
+    {
+        code[entry] = Insn::This { stores, dst: this };
     }
 }
 

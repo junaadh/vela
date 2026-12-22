@@ -199,6 +199,11 @@ fn writes_reach_proxies_on_the_chain() {
 }
 
 #[test]
+fn constructors_without_frames() {
+    agree_with_file("frameless_constructors.cjs");
+}
+
+#[test]
 fn operator_error_positions() {
     agree_with_file("operator_positions.cjs");
 }

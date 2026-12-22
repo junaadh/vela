@@ -208,7 +208,7 @@ impl Line<'_> {
             HasProp { dst, key, obj } => op("in", format!("r{dst}, r{key}, r{obj}")),
             NewArray { dst, items } => op("new.array", format!("r{dst}, {}", self.list(items, "r"))),
             IterLen { dst, src } => op("iter.len", format!("r{dst}, r{src}")),
-            This { dst } => op("this", format!("r{dst}")),
+            This { dst, .. } => op("this", format!("r{dst}")),
             Callee { dst } => op("callee", format!("r{dst}")),
             Suspend { dst, src } => op("suspend", format!("r{dst}, r{src}")),
             ResumeMode { dst } => op("resume.mode", format!("r{dst}")),
@@ -246,10 +246,10 @@ impl Line<'_> {
                 let array = self.r(p.operands[args as usize + 2]);
                 op("call.spread", format!("r{dst}, {callee} this {this} (...{array})"))
             }
-            NewObjectProto { dst, proto, callee } if callee == crate::load::NO_CALLEE => {
+            NewObjectProto { dst, proto, callee, .. } if callee == crate::load::NO_CALLEE => {
                 op("new.object", format!("r{dst}, proto r{proto}"))
             }
-            NewObjectProto { dst, proto, callee } => {
+            NewObjectProto { dst, proto, callee, .. } => {
                 op("new.instance", format!("r{dst}, r{callee}, proto r{proto}"))
             }
             MakeClass { dst, ctor } => op("class", format!("r{dst}, r{ctor}")),

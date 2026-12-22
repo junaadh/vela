@@ -1,0 +1,31 @@
+P { x: 49, y: 98 } [ 'x', 'y' ] P true
+P { x: 1, y: undefined } P { x: 1, y: 2 } [ 'x', 'y' ]
+Q { b: -19, a: 19, c: 19 } [ 'b', 'a', 'c' ]
+set b 2
+set b 4
+S { a: 1 } S { a: 3 }
+late set b 8
+L { a: 7 }
+L { a: 9, b: 10 }
+TypeError true
+R { a: 2 }
+trap a 5
+trap a 6
+X {} []
+{ v: 1 } second true
+D { x: 19, y: 19 } true D
+G { z: 3, x: 19 } [ 'z', 'x' ]
+[
+  C { q: 0 },
+  C { q: 10 },
+  C { q: 1 },
+  C { q: 11 },
+  C { q: 2 },
+  C { q: 12 }
+]
+N { a: 1, t: true }
+TypeError
+construct trap [ 1, 2 ]
+P { x: 1, y: 2 }
+chain trap w 1 true
+[]
