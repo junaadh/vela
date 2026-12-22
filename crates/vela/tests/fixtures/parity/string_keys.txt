@@ -1,0 +1,25 @@
+1 1
+1 2 1 2
+42 2
+w w2
+inherited inherited
+changed
+own changed
+changed
+got
+got
+got
+0,1,2
+2
+TypeError
+7
+a 2
+ta 5 undefined undefined
+11 12 12
+2 0
+undefined
+from proto
+mine
+0 1000 3 3
+1 1000 3 3
+2 1000 3 3

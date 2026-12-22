@@ -219,6 +219,11 @@ fn get_or_insert_methods() {
 }
 
 #[test]
+fn strings_as_computed_keys() {
+    agree_with_file("string_keys.cjs");
+}
+
+#[test]
 fn math_converts_objects_and_agrees_to_the_last_digit() {
     agree_with_file("math.mjs");
 }

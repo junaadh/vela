@@ -226,9 +226,12 @@ pub(crate) struct Block {
     /// as long as this one does. `NO_PARENT` for a block with units of its own. A view
     /// itself if a longer string took its units over (`Heap::prepend`). A view's capacity is its length, so it never grows in place.
     pub parent: u32,
+    /// The atom of the string that ends at `used`, once it was a key.
+    pub atom: u32,
 }
 
 const NO_PARENT: u32 = u32::MAX;
+const NO_ATOM: u32 = u32::MAX;
 /// From this many units on, a string leaves room before it: text is often put in front of a
 /// long one (`"<script>" + json`), and then need not be copied.
 const LONG: usize = 1 << 16;
@@ -1096,6 +1099,7 @@ impl Heap {
             size: if wide { capacity | WIDE } else { capacity },
             used: n as u32,
             parent: NO_PARENT,
+            atom: NO_ATOM,
         });
         // Room to grow costs nothing until it is written.
         self.allocated += size_of::<Block>() + (n << u32::from(wide));
@@ -1200,6 +1204,7 @@ impl Heap {
             size: len | source.size & WIDE,
             used: len,
             parent: if source.parent == NO_PARENT { from } else { source.parent },
+            atom: NO_ATOM,
         });
         self.allocated += size_of::<Block>();
         Ok(Val::heap_str(self.count_block(view)?, len))
@@ -1436,7 +1441,9 @@ impl Heap {
             _ => return None,
         };
         let total = len + tail as u32;
-        self.blocks.items[block as usize].used = total;
+        let rec = &mut self.blocks.items[block as usize];
+        rec.used = total;
+        rec.atom = NO_ATOM;
         self.allocated += tail << u32::from(head.wide());
         Some(Val::heap_str(block, total))
     }
@@ -1483,7 +1490,9 @@ impl Heap {
             if source.start == b_.start && b_.used == len && fits && (b_.wide() || tail.narrow(self, pool)) {
                 let at = (b_.start + len) as usize;
                 tail.copy_to(self, pool, b_.wide(), at);
-                self.blocks.items[block as usize].used = total as u32;
+                let rec = &mut self.blocks.items[block as usize];
+                rec.used = total as u32;
+                rec.atom = NO_ATOM;
                 self.allocated += tail_len << u32::from(b_.wide());
                 return self.string_prefix(block, total);
             }
@@ -1536,7 +1545,13 @@ impl Heap {
             return Ok(None);
         }
         let start = old.start - head_len as u32;
-        let new = self.blocks.alloc(Block { start, size: old.size + head_len as u32, used: total as u32, parent: NO_PARENT });
+        let new = self.blocks.alloc(Block {
+            start,
+            size: old.size + head_len as u32,
+            used: total as u32,
+            parent: NO_PARENT,
+            atom: NO_ATOM,
+        });
         let view = &mut self.blocks.items[block as usize];
         view.parent = new;
         view.size = old.used | (old.size & WIDE);
@@ -2064,11 +2079,19 @@ impl Heap {
                 let symbol = self.symbols.get(id as usize).ok_or(Fault::SymbolRange)?;
                 Ok(symbol.1)
             }
-            V::Str(_) => {
+            V::Str(s) => {
                 if let Some(atom) = self.known_key(key) {
                     return Ok(atom);
                 }
                 let atom = self.name_key(pool, key)?;
+                if let S::Heap { block, len } = s
+                    && len != LONG_STR
+                    && let Some(rec) = self.blocks.get_mut(block)
+                    && rec.used == len
+                {
+                    rec.atom = atom;
+                    return Ok(atom);
+                }
                 if self.key_atoms.is_empty() {
                     // No key is `UNINIT`.
                     self.key_atoms.resize(1 << KEY_BITS, (Val::UNINIT.raw_bits(), 0));
@@ -2090,10 +2113,17 @@ impl Heap {
         }
     }
 
-    /// The atom of `key`, if it is a string `key` met lately. Equal values are the same text,
-    /// until a collection frees one.
+    /// The atom of `key`, if it is a string `key` met before: on its block when whole,
+    /// else in `key_atoms` since the last collection.
     #[inline(always)]
     fn known_key(&self, key: Val) -> Option<u32> {
+        if let V::Str(S::Heap { block, len }) = key.unpack()
+            && len != LONG_STR
+            && let Some(rec) = self.blocks.get(block)
+            && rec.used == len
+        {
+            return (rec.atom != NO_ATOM).then_some(rec.atom);
+        }
         let &(seen, atom) = self.key_atoms.get(key_place(key))?;
         (seen == key.raw_bits()).then_some(atom)
     }
@@ -3681,10 +3711,7 @@ impl Heap {
     /// through the key's name.
     #[inline(never)]
     pub(crate) fn get_index(&mut self, pool: Pool<'_>, target: Val, key: Val) -> Result<Val, RunError> {
-        if let Some(atom) = self.cheap_key(key)
-            && let Some((value, _)) = self.get_shared(target, atom)
-            && self.hostless(target)
-        {
+        if let Some(value) = self.get_computed_cached(target, key) {
             return Ok(value);
         }
         if let Some(i) = array_index(key) {
@@ -3723,12 +3750,7 @@ impl Heap {
         key: Val,
         value: Val,
     ) -> Result<(), RunError> {
-        let known = self.cheap_key(key);
-        if let (Some(atom), V::Object(index)) = (known, target.unpack())
-            && let Some(ic) = self.objects.get(index).and_then(|rec| self.written.get(rec.shape, atom))
-            && self.hostless(target)
-            && self.set_cached(target, ic, value).is_some()
-        {
+        if self.set_computed_cached(target, key, value).is_some() {
             return Ok(());
         }
         match (target.unpack(), array_index(key)) {
@@ -5742,16 +5764,35 @@ impl Heap {
         (value != Val::HOLE).then_some(value)
     }
 
+    /// Cached read of `target[key]` for a plain object with a known symbol or string key.
+    #[inline(always)]
+    fn get_computed_cached(&self, target: Val, key: Val) -> Option<Val> {
+        let atom = self.cheap_key(key)?;
+        let (value, _) = self.get_shared(target, atom)?;
+        self.hostless(target).then_some(value)
+    }
+
+    /// Cached write of `target[key] = value` for a plain object with a known symbol or string key.
+    #[inline(always)]
+    fn set_computed_cached(&mut self, target: Val, key: Val, value: Val) -> Option<()> {
+        let atom = self.cheap_key(key)?;
+        let index = target.as_object()?;
+        let rec = self.objects.get(index)?;
+        if rec.host != NO_HOST {
+            return None;
+        }
+        let ic = self.written.get(rec.shape, atom)?;
+        self.set_cached(target, ic, value)
+    }
+
     /// [`array_element`](Self::array_element), or a typed array's element, or what an
-    /// object keeps under a symbol when the cache all sites share has it.
+    /// object keeps under a known symbol or string key in the shared cache.
     #[inline(always)]
     pub(crate) fn element(&self, target: Val, key: Val) -> Option<Val> {
         match target.unpack() {
             V::Array(_) => self.array_element(target, key),
-            // A symbol key (the prelude's hidden slots): the cache all sites share.
-            V::Object(_) if let V::Symbol(_) = key.unpack() => {
-                let atom = self.cheap_key(key)?;
-                self.get_shared(target, atom).filter(|_| self.hostless(target)).map(|(value, _)| value)
+            V::Object(_) if matches!(key.unpack(), V::Str(_) | V::Symbol(_)) => {
+                self.get_computed_cached(target, key)
             }
             V::Object(_) => self.typed_get(target, array_index(key)?).flatten(),
             _ => None,
@@ -5777,12 +5818,16 @@ impl Heap {
         Some(())
     }
 
-    /// [`set_array_element`](Self::set_array_element), or a typed array's element.
+    /// [`set_array_element`](Self::set_array_element), a cached object write under a known
+    /// symbol or string key, or a typed array's element.
     #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
     #[inline(always)]
     pub(crate) fn set_element_fast(&mut self, target: Val, key: Val, value: Val) -> Option<()> {
         match target.unpack() {
             V::Array(_) => self.set_array_element(target, key, value),
+            V::Object(_) if matches!(key.unpack(), V::Str(_) | V::Symbol(_)) => {
+                self.set_computed_cached(target, key, value)
+            }
             // A typed array element from a number (a small BigInt for the 64-bit kinds): no
             // conversion that could call.
             V::Object(_) => {
