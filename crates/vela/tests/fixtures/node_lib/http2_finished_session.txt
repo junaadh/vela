@@ -1,0 +1,4 @@
+destroyed true
+session closed
+status 400
+stream closed

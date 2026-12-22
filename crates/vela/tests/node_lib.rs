@@ -93,6 +93,12 @@ fn http_connections_close_when_idle() {
     prints_as_node("http_keep_alive");
 }
 
+#[cfg(feature = "cli")]
+#[test]
+fn http2_streams_outlive_their_session_quietly() {
+    prints_as_node("http2_finished_session");
+}
+
 #[test]
 fn stopped_vm_scripts() {
     prints_as_node("vm_limits");

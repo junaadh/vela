@@ -699,6 +699,7 @@ class Http2Session extends EventEmitter {
     this.#remoteSettings = getDefaultSettings();
     this.#id = http2Open(server);
     socket.on('data', (chunk: unknown) => {
+      if (this.#closed) return;
       const buf = chunkToBuffer(chunk, 'utf8');
       this.#apply(http2Feed(this.#id, buf));
     });
@@ -741,12 +742,15 @@ class Http2Session extends EventEmitter {
     this.#effectiveLocal = windowSize;
   }
 
+  // A stream outlives its finished session until the socket closes: what it still sends
+  // goes nowhere.
   rst(stream: number, code: number): void {
+    if (this.#closed) return;
     this.#apply(http2Rst(this.#id, stream, code));
   }
 
   pending(stream: number): boolean {
-    return http2Pending(this.#id, stream);
+    return !this.#closed && http2Pending(this.#id, stream);
   }
 
   start(): void {
@@ -934,6 +938,7 @@ class Http2Session extends EventEmitter {
   }
 
   sendHeaders(stream: number, names: string[], values: string[], end: boolean): void {
+    if (this.#closed) return;
     this.#apply(http2Respond(this.#id, stream, names, values, end));
     if (end) this.#streams.get(stream)?.markEndStream();
   }
@@ -957,6 +962,7 @@ class Http2Session extends EventEmitter {
   }
 
   sendData(stream: number, data: Buffer, end: boolean): void {
+    if (this.#closed) return;
     this.#apply(http2Data(this.#id, stream, data, end));
     if (end) this.#streams.get(stream)?.markEndStream();
   }
