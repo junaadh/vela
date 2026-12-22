@@ -2497,8 +2497,23 @@ impl Compiler<'_> {
             }
         };
         let functions = |item: &ast::ModuleItem| matches!(item, ast::ModuleItem::Stmt(ast::Stmt::Decl(ast::Decl::Fn(_))));
-        let reassigned_fns =
+        let mut reassigned_fns =
             if source.body.iter().any(functions) { assigned_idents(&source.body) } else { HashSet::new() };
+        // A script's `var` may repeat a function's name: one binding, which it may set.
+        // A module's top-level functions are lexical, so there that is a redeclaration.
+        let mut var_fns = HashSet::new();
+        if source.script && source.body.iter().any(functions) {
+            let mut vars = Vec::new();
+            var_names(source.body.iter().filter_map(|item| item.as_stmt()), &mut vars);
+            for item in &source.body {
+                if let ast::ModuleItem::Stmt(ast::Stmt::Decl(ast::Decl::Fn(declaration))) = item
+                    && vars.iter().any(|var| var.sym == declaration.ident.sym)
+                {
+                    var_fns.insert(declaration.ident.sym.to_string());
+                }
+            }
+            reassigned_fns.extend(var_fns.iter().cloned());
+        }
         for item in &source.body {
             match item {
                 ast::ModuleItem::Stmt(ast::Stmt::Decl(ast::Decl::Fn(declaration))) => {
@@ -2663,7 +2678,7 @@ impl Compiler<'_> {
         var_names(statements.iter().copied(), &mut vars);
         let mut seen = HashSet::new();
         for ident in vars {
-            if seen.insert(&ident.sym) {
+            if seen.insert(&ident.sym) && !var_fns.contains(ident.sym.as_str()) {
                 declare(&mut unit, ident, true, true)?;
             }
         }
@@ -7132,24 +7147,19 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// A classic script's own `var` or function declaration, which is also a context property.
+    /// A classic script's own `var` (in a block too) or function declaration, which is
+    /// also a context property.
     fn script_binding(&self, name: &str) -> bool {
         if !self.context.source.script {
             return false;
         }
-        self.context.source.body.iter().any(|item| match item {
-            ast::ModuleItem::Stmt(ast::Stmt::Decl(ast::Decl::Fn(declaration))) => {
-                declaration.ident.sym == name
-            }
-            ast::ModuleItem::Stmt(ast::Stmt::Decl(ast::Decl::Var(declaration)))
-                if declaration.kind == ast::VarDeclKind::Var && !declaration.declare =>
-            {
-                declaration.decls.iter().any(|item| {
-                    matches!(&item.name, ast::Pat::Ident(binding) if binding.id.sym == name)
-                })
-            }
-            _ => false,
-        })
+        let statements = self.context.source.body.iter().filter_map(|item| item.as_stmt());
+        if statements.clone().any(|statement| matches!(statement, ast::Stmt::Decl(ast::Decl::Fn(declaration)) if declaration.ident.sym == name)) {
+            return true;
+        }
+        let mut vars = Vec::new();
+        var_names(statements, &mut vars);
+        vars.iter().any(|var| var.sym == name)
     }
 
     /// Whether `name` is a property of `globalThis` that user code should read live.

@@ -203,21 +203,36 @@ const declareScriptVar = (ctx: object, name: string): void => {
   names.add(name);
 };
 
-/** A classic script's `var`: the context keeps an existing property, otherwise `undefined`. */
-const scriptVar = (name: string): unknown => {
+// Property flags: writable, enumerable, and with `deletable` configurable.
+const globalBindingFlags = (deletable: boolean): number => (deletable ? 7 : 3);
+
+/**
+ * A classic script's `var`: the context keeps an existing property, otherwise
+ * `undefined`, which only eval code's may delete (CreateGlobalVarBinding).
+ */
+const scriptVar = (name: string, deletable: boolean): unknown => {
   const ctx = currentVmContext() ?? globalObject;
   declareScriptVar(ctx, name);
   if (!(name in ctx)) {
-    ctx[name] = undefined;
+    __vela_native("defineProperty", ctx, name, undefined, globalBindingFlags(deletable));
   }
   return ctx[name];
 };
 
-/** A classic script's function declaration becomes a property before the body runs. */
-const scriptFn = (name: string, value: unknown): unknown => {
+/**
+ * A classic script's function declaration becomes a property before the body runs: a
+ * new one when there is none or it may be redefined, else the value is written
+ * (CreateGlobalFunctionBinding).
+ */
+const scriptFn = (name: string, value: unknown, deletable: boolean): unknown => {
   const ctx = currentVmContext() ?? globalObject;
   declareScriptVar(ctx, name);
-  ctx[name] = value;
+  const flags: number = __vela_native("propertyFlags", ctx, name);
+  if (flags < 0 || (flags & 4) !== 0) {
+    __vela_native("defineProperty", ctx, name, value, globalBindingFlags(deletable));
+  } else {
+    ctx[name] = value;
+  }
   return value;
 };
 

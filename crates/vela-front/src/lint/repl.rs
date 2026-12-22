@@ -559,7 +559,7 @@ fn compile_now(path: &Path, text: &Arc<str>, eval: &EvalLoader, wrapper: bool, k
         // Hoist before the body so `this.b` sees a function declaration, and so a
         // `var` reads the context property that was already there. `void` keeps this
         // from becoming the completion value.
-        let hoist = script_hoist_source(&source.body);
+        let hoist = script_hoist_source(&source.body, kind == Some(ScriptKind::IndirectEval));
         if !hoist.is_empty() {
             let mut hoisted: Vec<ast::ModuleItem> = modules::synthesize(&hoist)
                 .into_iter()
@@ -639,7 +639,8 @@ fn compile_now(path: &Path, text: &Arc<str>, eval: &EvalLoader, wrapper: bool, k
 /// and `class` stay lexical, visible to the next script and not as properties.
 /// Binds a classic script's `var` and function names on the context before the body.
 /// Functions are already initialized when this statement runs.
-fn script_hoist_source(body: &[ast::ModuleItem]) -> String {
+/// `deletable`: they may be deleted, as eval code's may.
+fn script_hoist_source(body: &[ast::ModuleItem], deletable: bool) -> String {
     let statements: Vec<&ast::Stmt> = body
         .iter()
         .filter_map(|item| match item {
@@ -667,10 +668,10 @@ fn script_hoist_source(body: &[ast::ModuleItem]) -> String {
     // be defined (`function NaN() {}`) throws before any `var` exists.
     let mut parts = Vec::new();
     for name in &functions {
-        parts.push(format!("__velaScriptFn({}, {name})", serde_json_string(name)));
+        parts.push(format!("__velaScriptFn({}, {name}, {deletable})", serde_json_string(name)));
     }
     for name in &var_names {
-        parts.push(format!("{name} = __velaScriptVar({})", serde_json_string(name)));
+        parts.push(format!("{name} = __velaScriptVar({}, {deletable})", serde_json_string(name)));
     }
     format!("void ({});\n", parts.join(", "))
 }
