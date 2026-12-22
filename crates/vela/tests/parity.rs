@@ -219,6 +219,11 @@ fn get_or_insert_methods() {
 }
 
 #[test]
+fn conversions_called_as_functions() {
+    agree_with_file("conversion_calls.cjs");
+}
+
+#[test]
 fn date_strings() {
     agree_with_file("date_strings.cjs");
 }

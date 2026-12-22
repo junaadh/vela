@@ -4,7 +4,8 @@
 class Boolean {
   // `new Boolean(x)` is a wrapper holding that boolean.
   constructor(value?: unknown) {
-    if (this === undefined) {
+    const target = new.target;
+    if (target === undefined) {
       return !!value;
     }
     hide(this, primitiveSlot, !!value);

@@ -208,5 +208,9 @@ const directFunctions: unknown[] = [
   Object.entries,
   Object.values,
   Array.prototype.toString,
+  String,
+  Number,
+  Boolean,
+  Object,
 ];
 for (let i = 0; i < directFunctions.length; i++) __vela_native("setDirect", i, directFunctions[i]);

@@ -16,13 +16,14 @@ class Number {
   // `Number()` is 0, `Number(undefined)` is NaN.
   // `new Number(x)` is a wrapper holding that number.
   constructor(...values: unknown[]) {
+    const target = new.target;
     let value = 0;
     if (values.length > 0) {
       // A BigInt converts here, though nowhere implicitly.
       const primitive = toPrimitive(values[0], false);
       value = typeof primitive === "bigint" ? __vela_native("bigintToNumber", primitive) : __vela_native("toNumber", primitive);
     }
-    if (this === undefined) {
+    if (target === undefined) {
       return value;
     }
     hide(this, primitiveSlot, value);

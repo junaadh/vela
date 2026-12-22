@@ -7,9 +7,10 @@ class String {
   // `String()` is "", `String(undefined)` is "undefined".
   // `new String(x)` is a wrapper holding that string, its characters own properties.
   constructor(...values: unknown[]) {
+    const target = new.target;
     // Called as a function, `String` shows a symbol; everything else refuses one.
-    const value = values.length === 0 ? "" : this === undefined ? shownText(values[0]) : stringOf(values[0]);
-    if (this === undefined) {
+    const value = values.length === 0 ? "" : target === undefined ? shownText(values[0]) : stringOf(values[0]);
+    if (target === undefined) {
       return value;
     }
     hide(this, primitiveSlot, value);

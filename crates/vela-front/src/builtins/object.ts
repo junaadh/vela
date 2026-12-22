@@ -449,10 +449,14 @@ function toObject(value: unknown): object {
 class Object {
   // `Object(value)` and `new Object(value)`: ToObject, or a new object for nothing.
   constructor(value?: unknown) {
+    const target = new.target;
+    if (target !== undefined && target !== Object) {
+      return;
+    }
     if (value !== undefined && value !== null) {
       return toObject(value);
     }
-    if (this === undefined) {
+    if (target === undefined) {
       return __vela_native("createObject", Object.prototype) as Object;
     }
   }

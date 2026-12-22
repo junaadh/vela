@@ -128,6 +128,11 @@ pub(crate) enum Direct {
     PromiseRejectFn,
     /// `Array.prototype.toString` on a plain array.
     ArrayToString,
+    /// `String(x)`, `Number(x)`, `Boolean(x)` and `Object(x)` called without `new`.
+    StringCall,
+    NumberCall,
+    BooleanCall,
+    ObjectCall,
     /// Every function with a native body: see `Vm::call_body`.
     Body,
 }
@@ -192,7 +197,7 @@ impl Each {
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 137] = [
+const ALL: [Direct; 141] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -330,6 +335,10 @@ const ALL: [Direct; 137] = [
     Direct::ObjectItems(true),
     Direct::ObjectItems(false),
     Direct::ArrayToString,
+    Direct::StringCall,
+    Direct::NumberCall,
+    Direct::BooleanCall,
+    Direct::ObjectCall,
 ];
 
 /// A built-in function's own entry: its receiver and its arguments, where every call leaves
@@ -368,7 +377,7 @@ const LEAVES: [Leaf; ALL.len()] = leaves!(
     34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 66 67 68 69 70 71 72 73 74 75
     76 77 78 79 80 81 82 83 84 85 86 87 88 89 90 91
     92 93 94 95 96 97 98 99 100 101 102 103 104 105 106 107 108 109 110 111 112 113 114 115 116 117 118 119 120 121 122 123 124 125
-    126 127 128 129 130 131 132 133 134 135 136
+    126 127 128 129 130 131 132 133 134 135 136 137 138 139 140
 );
 
 impl Heap {
@@ -476,21 +485,52 @@ impl Heap {
                 }
                 Some(made)
             }
-            Direct::StringOf => match arg(0).unpack() {
-                V::Str(_) => Some(arg(0)),
-                V::Num(n) => Some(self.number_text(n)?),
-                V::Bool(b) => Some(self.alloc_bytes(if b { b"true" } else { b"false" })?),
-                V::Undefined => Some(self.alloc_bytes(b"undefined")?),
-                V::Null => Some(self.alloc_bytes(b"null")?),
-                V::Array(_) => self.array_text(pool, arg(0)),
-                _ => None,
-            },
+            Direct::StringOf => self.primitive_text(pool, arg(0))?,
             Direct::TemplatePart => match arg(0).unpack() {
                 V::Str(_) | V::Num(_) | V::Bool(_) | V::Undefined | V::Null => Some(arg(0)),
                 V::Array(_) => self.array_text(pool, arg(0)),
                 _ => None,
             },
             Direct::ArrayToString => self.array_text(pool, target),
+            Direct::StringCall if self.construct_call => None,
+            Direct::StringCall if args.is_empty() => Some(Val::str(crate::value::EMPTY)),
+            Direct::StringCall => match args[0].unpack() {
+                V::BigInt(_) => {
+                    let text = self.bigint_units(args[0], 10).unwrap_or_default();
+                    Some(self.alloc_str(&text)?)
+                }
+                V::Symbol(_) => {
+                    let desc = self.symbol_description(args[0]);
+                    let mut out: Vec<u16> = "Symbol(".encode_utf16().collect();
+                    if let V::Str(s) = desc.unpack() {
+                        units(pool, self, s).append_to(&mut out);
+                    }
+                    out.push(u16::from(b')'));
+                    Some(self.alloc_str(&out)?)
+                }
+                _ => self.primitive_text(pool, args[0])?,
+            },
+            Direct::NumberCall if self.construct_call => None,
+            Direct::NumberCall if args.is_empty() => Some(Val::int(0)),
+            Direct::NumberCall => match args[0].unpack() {
+                V::Num(_) => Some(args[0]),
+                V::Str(_) | V::Bool(_) | V::Null | V::Undefined => {
+                    Some(Val::num_canonical(to_number(pool, self, args[0])?))
+                }
+                V::BigInt(_) => Some(Val::num_canonical(self.bigint_number(args[0]).unwrap_or(f64::NAN))),
+                V::Array(_) => match self.array_text(pool, args[0]) {
+                    Some(text) => Some(Val::num_canonical(to_number(pool, self, text)?)),
+                    None => None,
+                },
+                _ => None,
+            },
+            Direct::BooleanCall if self.construct_call => None,
+            Direct::BooleanCall => Some(Val::bool(arg(0).truthy())),
+            Direct::ObjectCall if self.construct_call => None,
+            Direct::ObjectCall => match arg(0).unpack() {
+                V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_) => Some(args[0]),
+                _ => None,
+            },
             Direct::PromiseThen
             | Direct::PromiseCatch
             | Direct::PromiseResolve
@@ -653,6 +693,20 @@ impl Heap {
                     None => None,
                 }
             }
+        })
+    }
+
+    /// `ToString` of primitives (except symbols/BigInts) and plain arrays, shared by
+    /// `Direct::StringOf` and `Direct::StringCall`.
+    fn primitive_text(&mut self, pool: Pool<'_>, value: Val) -> Result<Option<Val>, RunError> {
+        Ok(match value.unpack() {
+            V::Str(_) => Some(value),
+            V::Num(n) => Some(self.number_text(n)?),
+            V::Bool(b) => Some(self.alloc_bytes(if b { b"true" } else { b"false" })?),
+            V::Undefined => Some(self.alloc_bytes(b"undefined")?),
+            V::Null => Some(self.alloc_bytes(b"null")?),
+            V::Array(_) => self.array_text(pool, value),
+            _ => None,
         })
     }
 

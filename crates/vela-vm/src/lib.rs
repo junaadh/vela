@@ -1949,9 +1949,22 @@ impl Vm {
     ) -> Result<Option<Made>, RunError> {
         use each_reg::*;
         let arg = |i: usize| if i < argc { self.regs[top + i] } else { Val::UNDEFINED };
-        let (callee, second) = (arg(0), arg(1));
+        let (mut callee, second) = (arg(0), arg(1));
+        let mut this = if each == Each::Reduce { Val::UNDEFINED } else { second };
         if self.function(callee).is_none() {
-            return Ok(None);
+            let Some(ctor) = self.heap.constructor(callee).filter(|_| {
+                self.heap.class_call(callee) == Some(ClassCall::Constructor)
+            }) else {
+                return Ok(None);
+            };
+            let Some((func, _)) = self.function(ctor) else {
+                return Ok(None);
+            };
+            if self.heap.direct(func).and_then(|entry| entry.leaf).is_none() {
+                return Ok(None);
+            }
+            callee = ctor;
+            this = Val::UNDEFINED;
         }
         let V::Array(array) = target.unpack() else {
             return Ok(None);
@@ -1982,7 +1995,7 @@ impl Vm {
         regs[ITEM] = Val::UNDEFINED;
         regs[ARRAY] = target;
         regs[CALLEE] = callee;
-        regs[THIS] = if reduces { Val::UNDEFINED } else { second };
+        regs[THIS] = this;
         regs[INDEX] = Val::num(-1.0);
         regs[LEN] = Val::count(len);
         self.frames.push(Frame {
@@ -2022,6 +2035,17 @@ impl Vm {
         use each_reg::*;
         let (callee, this) = (self.regs[at + CALLEE], self.regs[at + THIS]);
         let ret_pc = program.each_pc(each);
+        if let Some(leaf) = self.heap.direct(func).and_then(|entry| entry.leaf) {
+            let args = at + FRAME;
+            let value = leaf(&mut self.heap, program.pool(), this, &self.regs[args..args + argc]);
+            if value != Val::UNINIT {
+                self.regs[at + GIVEN] = value;
+                return Ok((at, at + FRAME, ret_pc));
+            }
+            if let Some(error) = self.heap.failed.take() {
+                return Err(error);
+            }
+        }
         self.enter_passed(program, func, callee, captures, this, argc, at, at + FRAME, ret_pc, GIVEN as u32, limits, false)
     }
 

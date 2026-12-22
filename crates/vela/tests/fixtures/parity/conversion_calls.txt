@@ -1,0 +1,192 @@
+""
+0
+false
+"object"
+" 12 "
+12
+true
+"object"
+"\t\n"
+0
+true
+"object"
+"0x1f"
+31
+true
+"object"
+"0b11"
+3
+true
+"object"
+"0o7"
+7
+true
+"object"
+"1_000"
+NaN
+true
+"object"
+"Infinity"
+Infinity
+true
+"object"
+"-Infinity"
+-Infinity
+true
+"object"
+"-0"
+-0
+true
+"object"
+"+5"
+5
+true
+"object"
+"1e3"
+1000
+true
+"object"
+"12px"
+NaN
+true
+"object"
+"é"
+NaN
+true
+"object"
+"long enough to be a heap string"
+NaN
+true
+"object"
+"0"
+0
+false
+"object"
+"0"
+-0
+false
+"object"
+"1.5"
+1.5
+true
+"object"
+"NaN"
+NaN
+false
+"object"
+"1e+21"
+1e+21
+true
+"object"
+"-1e-7"
+-1e-7
+true
+"object"
+"9007199254740992"
+9007199254740992
+true
+"object"
+"true"
+1
+true
+"object"
+"false"
+0
+false
+"object"
+"undefined"
+NaN
+false
+"object"
+"null"
+0
+false
+"object"
+"0"
+0
+false
+"object"
+"-5"
+-5
+true
+"object"
+"123456789012345678901234567890"
+1.2345678901234568e+29
+true
+"object"
+""
+0
+true
+"object"
+"5"
+5
+true
+"object"
+"1,2"
+NaN
+true
+"object"
+""
+0
+true
+"object"
+""
+0
+true
+"object"
+"0x10"
+16
+true
+"object"
+"[object Object]"
+NaN
+true
+"object"
+"7"
+7
+true
+"object"
+"[object Object]"
+8
+true
+"object"
+"() => 1"
+NaN
+true
+"function"
+"" | "undefined" | 0 | NaN | false | "object" | false | "a" | 1 | false
+"Symbol()"
+"Symbol()"
+"Symbol(d)"
+"Symbol(Symbol.iterator)"
+"threw TypeError"
+true
+"object"
+"Symbol(p)"
+true | true | true
+"object" | 2 | "b" | true | "object" | 4 | "object" | true | true | true
+true | 2 | "object" | "object"
+true | 2 | true | 4 | true | false | true | undefined
+"q1" | true
+"42" | 8 | "object" | true
+"bound" | "object"
+"5" | 5 | false | "object" | true
+"6" | 6 | "7" | 0
+"obj" | 9 | true
+"1" | 2
+"1,2,3,,x, 4 " | "1,2,3,0,NaN,4" | "true,true,true,false,true,true" | "1,2,3,x, 4 " | "1,NaN,NaN,NaN,NaN,4"
+"false,true,true,true,true,true,true,true,true,true,true,true,true,true,true,false,false,true,false,true,true,true,true,false,false,false,false,true,true,true,true,true,true,true,true,true,true,true,true"
+"string,string,string,string,string,string,string,string,string,string,string,string,string,string,number,number,number,number,boolean,bigint,bigint,object,object,object,object,object,object,object,object,object,function"
+"1;2;null;undefined;3,4;z;Symbol(m)"
+"1;T;3"
+"1;2;3"
+"threw TypeError"
+"threw RangeError"
+"1,2" | "string" | "number" | "[object Object],5" | "1"
+true | false | 7 | 2 | undefined | 0 | false | false
+"1" | false | 1
+3 | false | "1,,3"
+2 | false | true | 2 | 1
+"object,object" | true | "1,2"
+200000 | "199999" | 19999900000 | 199999
+"1,2,3" | 3

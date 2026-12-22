@@ -364,6 +364,9 @@ fn each_fast(cx: &mut Cx<'_>, each: Each, ret_pc: usize) -> Option<usize> {
         }
         _ => return None,
     };
+    if vm.heap.direct(func).is_some() {
+        return None;
+    }
     let local = program.is_local_func(func)?;
     let info = program.funcs.get(local as usize)?.get();
     // A rest parameter allocates, and a callee read needs the function: `enter` does those.
