@@ -3,7 +3,7 @@
 
 use super::{
     ARRAY, ARRAY_ITERATOR_NEXT, ARRAY_ITERATOR_PROTO, ARRAY_PROTO, ARRAY_VALUES, ArrayIteration, CUSTOM_PROTO, HOLEY, ITERATOR_PROTO, ITERATOR_SELF, ITERATOR_SYMBOL, Heap, INDEX_ACCESSOR, MAP_ENTRIES, MAP_ITERATOR_NEXT, MAP_ITERATOR_PROTO, MAP_PROTO, MAP_SET, MAP_STORE, MAX_ARRAY, NO_HOST, NO_OBJECT, NO_PROXY, NO_SHAPE, OBJECT_PROTO, PLAIN_DATE, PLAIN_ARGUMENTS, MAPPED_ARGUMENTS, PLAIN_MAP, PLAIN_REGEXP, PLAIN_SET, PLAIN_WEAK_MAP, PLAIN_WEAK_SET, SET_ADD, SET_ITERATOR_NEXT, SET_ITERATOR_PROTO, SET_PROTO, SET_STORE, SET_VALUES, CollectionIteration, WEAK_MAP_STORE, WEAK_SET_STORE,
-    SPLIT_SYMBOL, SPREADABLE_SYMBOL, STRING_ITERATOR, STRING_ITERATOR_NEXT, STRING_ITERATOR_PROTO, STRING_PROTO,
+    SPREADABLE_SYMBOL, STRING_ITERATOR, STRING_ITERATOR_NEXT, STRING_ITERATOR_PROTO, STRING_PROTO,
 };
 use crate::shape;
 use crate::value::{
@@ -140,6 +140,9 @@ pub(crate) enum Direct {
     NumberToFixed,
     /// `JSON.stringify` without a replacer.
     JsonStringify,
+    /// `String.prototype.padStart` and `padEnd`.
+    PadStart,
+    PadEnd,
     /// Every function with a native body: see `Vm::call_body`.
     Body,
 }
@@ -219,7 +222,7 @@ impl Each {
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 146] = [
+const ALL: [Direct; 148] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -366,6 +369,8 @@ const ALL: [Direct; 146] = [
     Direct::NumberToString,
     Direct::NumberToFixed,
     Direct::JsonStringify,
+    Direct::PadStart,
+    Direct::PadEnd,
 ];
 
 /// A built-in function's own entry: its receiver and its arguments, where every call leaves
@@ -405,7 +410,7 @@ const LEAVES: [Leaf; ALL.len()] = leaves!(
     76 77 78 79 80 81 82 83 84 85 86 87 88 89 90 91
     92 93 94 95 96 97 98 99 100 101 102 103 104 105 106 107 108 109 110 111 112 113 114 115 116 117 118 119 120 121 122 123 124 125
     126 127 128 129 130 131 132 133 134 135 136 137 138 139 140
-    141 142 143 144 145
+    141 142 143 144 145 146 147
 );
 
 impl Heap {
@@ -480,12 +485,21 @@ impl Heap {
                     _ => return Ok(None),
                 };
                 match (target.unpack(), arg(0).unpack()) {
-                    (V::Str(text), V::Str(separator)) if self.strings_lack(pool, SPLIT_SYMBOL) => {
+                    (V::Str(_), V::Undefined) => {
+                        if limit == 0 {
+                            Some(self.new_array(std::iter::empty())?)
+                        } else {
+                            Some(self.new_array(std::iter::once(target))?)
+                        }
+                    }
+                    (V::Str(text), V::Str(separator)) => {
                         Some(self.split(pool, text, Some(separator), limit as usize)?)
                     }
                     _ => None,
                 }
             }
+            Direct::PadStart => return self.pad_string(pool, target, arg(0), arg(1), true),
+            Direct::PadEnd => return self.pad_string(pool, target, arg(0), arg(1), false),
             Direct::DateNow => Some(self.date_now()),
             Direct::DateGetTime => self.date_value(target),
             Direct::DateToISOString => match self.date_value(target).and_then(Val::as_num) {
@@ -1427,12 +1441,6 @@ impl Heap {
         }
     }
 
-    /// Whether a string has no property `which`, one of the symbols by which a separator or
-    /// a pattern takes over.
-    pub(super) fn strings_lack(&mut self, pool: Pool<'_>, which: usize) -> bool {
-        self.lacks(pool, self.intrinsics[STRING_PROTO], which)
-    }
-
     /// Whether object `value` neither has nor inherits the property of symbol `which`. False
     /// when a proxy would have to tell.
     fn lacks(&mut self, pool: Pool<'_>, value: Val, which: usize) -> bool {
@@ -1473,13 +1481,51 @@ impl Heap {
 
     /// `text.split(separator, limit)`.
     pub(crate) fn split(&mut self, pool: Pool<'_>, s: S, separator: Option<S>, limit: usize) -> Result<Val, RunError> {
-        // Each part's range in the text.
-        let mut parts: Vec<(usize, usize)> = Vec::new();
+        if limit == 0 {
+            return self.new_array(std::iter::empty());
+        }
+        let mut parts = std::mem::take(&mut self.split_parts);
+        parts.clear();
         let text = units(pool, self, s);
         let len = text.len();
         match separator.map(|separator| units(pool, self, separator)) {
             None => parts.push((0, len)),
-            Some(separator) if separator.len() == 0 => parts.extend((0..len.min(limit)).map(|i| (i, i + 1))),
+            Some(separator) if separator.len() == 0 => {
+                parts.extend((0..len.min(limit)).map(|i| (i, i + 1)));
+            }
+            Some(separator) if separator.len() == 1 => {
+                let sep = separator.get(0).unwrap_or(0);
+                let mut start = 0;
+                match text.view() {
+                    View::One(bytes) => {
+                        if let Ok(sep_b) = u8::try_from(sep) {
+                            for (i, &b) in bytes.iter().enumerate() {
+                                if b == sep_b {
+                                    parts.push((start, i));
+                                    start = i + 1;
+                                    if parts.len() == limit {
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    View::Two(words) => {
+                        for (i, &w) in words.iter().enumerate() {
+                            if w == sep {
+                                parts.push((start, i));
+                                start = i + 1;
+                                if parts.len() == limit {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                if parts.len() < limit {
+                    parts.push((start, len));
+                }
+            }
             Some(separator) => {
                 let mut start = 0;
                 while parts.len() < limit
@@ -1488,15 +1534,176 @@ impl Heap {
                     parts.push((start, at));
                     start = at + separator.len();
                 }
-                parts.push((start, len));
+                if parts.len() < limit {
+                    parts.push((start, len));
+                }
             }
         }
-        parts.truncate(limit);
-        let mut values = Vec::with_capacity(parts.len());
-        for (start, end) in parts {
-            values.push(self.substring(pool, s, start, end)?);
+        let out = self.array_of_ranges(pool, s, &parts);
+        // A very long text's buffer is not kept.
+        if parts.capacity() <= 4096 {
+            self.split_parts = parts;
         }
-        self.new_array(values.into_iter())
+        out
+    }
+
+    /// An array of the pieces of `s` at `ranges`. Nothing is collected before an instruction
+    /// ends, so the pieces need no root meanwhile.
+    fn array_of_ranges(&mut self, pool: Pool<'_>, s: S, ranges: &[(usize, usize)]) -> Result<Val, RunError> {
+        let out = self.new_array((0..ranges.len()).map(|_| Val::UNDEFINED))?;
+        for (i, &(start, end)) in ranges.iter().enumerate() {
+            let piece = self.substring(pool, s, start, end)?;
+            self.put_item(out, i as u32, piece);
+        }
+        Ok(out)
+    }
+
+    /// `String.prototype.padStart` (`start` true) and `padEnd` on a primitive string with
+    /// number/undefined `max_len` and string/undefined `fill`.
+    fn pad_string(
+        &mut self,
+        pool: Pool<'_>,
+        target: Val,
+        max_len: Val,
+        fill: Val,
+        start: bool,
+    ) -> Result<Option<Val>, RunError> {
+        let V::Str(text) = target.unpack() else {
+            return Ok(None);
+        };
+        let limit = match max_len.unpack() {
+            V::Undefined => 0.0,
+            V::Num(n) if n.is_nan() || n <= 0.0 => 0.0,
+            V::Num(n) => n.trunc(),
+            _ => return Ok(None),
+        };
+        let filler = match fill.unpack() {
+            V::Undefined => None,
+            V::Str(s) => Some(s),
+            _ => return Ok(None),
+        };
+        let text_u = units(pool, self, text);
+        let text_len = text_u.len();
+        if limit <= text_len as f64 {
+            return Ok(Some(target));
+        }
+        let fill_len = match filler {
+            None => 1,
+            Some(s) => units(pool, self, s).len(),
+        };
+        if fill_len == 0 {
+            return Ok(Some(target));
+        }
+        if limit > super::MAX_STR_LEN as f64 {
+            return Ok(None);
+        }
+        let total = limit as usize;
+        let pad = total - text_len;
+        let text_wide = match text_u.view() {
+            View::One(_) => false,
+            View::Two(w) => !crate::value::is_narrow(w),
+        };
+        let fill_wide = match filler {
+            None => false,
+            Some(s) => match units(pool, self, s).view() {
+                View::One(_) => false,
+                View::Two(w) => !crate::value::is_narrow(&w[..pad.min(w.len())]),
+            },
+        };
+        let wide = text_wide || fill_wide;
+        let (pad_at, text_at) = if start { (0, pad) } else { (text_len, 0) };
+        if !wide && total <= crate::value::MAX_SHORT {
+            let mut buf = [0u8; crate::value::MAX_SHORT];
+            Self::write_narrow_units(text_u, &mut buf[text_at..text_at + text_len]);
+            match filler {
+                None => buf[pad_at..pad_at + pad].fill(b' '),
+                Some(s) => {
+                    let chunk = pad.min(fill_len);
+                    Self::write_narrow_units(units(pool, self, s), &mut buf[pad_at..pad_at + chunk]);
+                    Self::tile(&mut buf[pad_at..pad_at + pad], chunk);
+                }
+            }
+            if let Some(short) = crate::value::Short::new(&buf[..total]) {
+                return Ok(Some(Val::short(short)));
+            }
+        }
+        let block = self.new_block(total, wide)?;
+        let base = self.blocks.items[block as usize].start as usize;
+        if wide {
+            self.copy_str_into_units(pool, text, text_len, base + text_at);
+            match filler {
+                None => self.units.data[base + pad_at..base + pad_at + pad].fill(u16::from(b' ')),
+                Some(s) => {
+                    let chunk = pad.min(fill_len);
+                    self.copy_str_into_units(pool, s, chunk, base + pad_at);
+                    Self::tile(&mut self.units.data[base + pad_at..base + pad_at + pad], chunk);
+                }
+            }
+        } else {
+            self.copy_str_into_bytes(pool, text, text_len, base + text_at);
+            match filler {
+                None => self.bytes.data[base + pad_at..base + pad_at + pad].fill(b' '),
+                Some(s) => {
+                    let chunk = pad.min(fill_len);
+                    self.copy_str_into_bytes(pool, s, chunk, base + pad_at);
+                    Self::tile(&mut self.bytes.data[base + pad_at..base + pad_at + pad], chunk);
+                }
+            }
+        }
+        self.string_prefix(block, total).map(Some)
+    }
+
+    fn write_narrow_units(u: Units<'_>, dst: &mut [u8]) {
+        match u.view() {
+            View::One(b) => dst.copy_from_slice(&b[..dst.len()]),
+            View::Two(w) => crate::value::narrow(&w[..dst.len()], dst),
+        }
+    }
+
+    fn tile<T: Copy>(dst: &mut [T], chunk: usize) {
+        if chunk == 1 {
+            let unit = dst[0];
+            dst.fill(unit);
+            return;
+        }
+        let mut filled = chunk;
+        while filled < dst.len() {
+            let n = filled.min(dst.len() - filled);
+            dst.copy_within(0..n, filled);
+            filled += n;
+        }
+    }
+
+    fn copy_str_into_bytes(&mut self, pool: Pool<'_>, s: S, len: usize, at: usize) {
+        match s {
+            S::Const(id) => crate::value::narrow(&pool.get(id)[..len], &mut self.bytes.data[at..at + len]),
+            S::Short(short) => self.bytes.data[at..at + len].copy_from_slice(&short.bytes()[..len]),
+            S::Heap { block, .. } => {
+                let rec = self.blocks.items[block as usize];
+                let from = rec.start as usize;
+                if rec.wide() {
+                    crate::value::narrow(&self.units.data[from..from + len], &mut self.bytes.data[at..at + len]);
+                } else {
+                    self.bytes.data.copy_within(from..from + len, at);
+                }
+            }
+        }
+    }
+
+    fn copy_str_into_units(&mut self, pool: Pool<'_>, s: S, len: usize, at: usize) {
+        match s {
+            S::Const(id) => self.units.data[at..at + len].copy_from_slice(&pool.get(id)[..len]),
+            S::Short(short) => crate::value::widen(&short.bytes()[..len], &mut self.units.data[at..at + len]),
+            S::Heap { block, .. } => {
+                let rec = self.blocks.items[block as usize];
+                let from = rec.start as usize;
+                if rec.wide() {
+                    self.units.data.copy_within(from..from + len, at);
+                } else {
+                    crate::value::widen(&self.bytes.data[from..from + len], &mut self.units.data[at..at + len]);
+                }
+            }
+        }
     }
 
     pub(crate) fn array_len(&self, array: u32) -> u32 {

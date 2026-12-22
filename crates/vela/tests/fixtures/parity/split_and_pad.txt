@@ -1,0 +1,531 @@
+pad undefined ["ab","ab","ab","ab"]
+pad NaN ["ab","ab","ab","ab"]
+pad -1 ["ab","ab","ab","ab"]
+pad -Infinity ["ab","ab","ab","ab"]
+pad 0 ["ab","ab","ab","ab"]
+pad 1 ["ab","ab","ab","ab"]
+pad 2 ["ab","ab","ab","ab"]
+pad 2.9 ["ab","ab","ab","ab"]
+pad 3 [" ab","ab ","xab","abx"]
+pad 5 ["   ab","ab   ","xyzab","abxyz"]
+pad 5.7 ["   ab","ab   ","xyzab","abxyz"]
+pad 6 ["    ab","ab    ","xyzxab","abxyzx"]
+pad 7 ["     ab","ab     ","xyzxyab","abxyzxy"]
+pad 12 ["          ab","ab          ","xyzxyzxyzxab","abxyzxyzxyzx"]
+pad 40 ["                                      ab","ab                                      ","xyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyab","abxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxy"]
+empty ["   ","qqq","ab","ab       ",""]
+long filler ["abcab","abab","0123456789abcdef012x"]
+wide 1 1 3   a a   3 3
+wide 1 1 5     a a     5 5
+wide 1 1 6      a a      6 6
+wide 1 1 13             a a             13 13
+wide 1 1 50                                                  a a                                                  50 50
+wide 1 1 3 --a a-- 3 3
+wide 1 1 5 ----a a---- 5 5
+wide 1 1 6 -----a a----- 6 6
+wide 1 1 13 ------------a a------------ 13 13
+wide 1 1 50 -------------------------------------------------a a------------------------------------------------- 50 50
+wide 1 2 3 aba aab 3 3
+wide 1 2 5 ababa aabab 5 5
+wide 1 2 6 ababaa aababa 6 6
+wide 1 2 13 ababababababa aabababababab 13 13
+wide 1 2 50 ababababababababababababababababababababababababaa aababababababababababababababababababababababababa 50 50
+wide 1 2 3 éÿa aéÿ 3 3
+wide 1 2 5 éÿéÿa aéÿéÿ 5 5
+wide 1 2 6 éÿéÿéa aéÿéÿé 6 6
+wide 1 2 13 éÿéÿéÿéÿéÿéÿa aéÿéÿéÿéÿéÿéÿ 13 13
+wide 1 2 50 éÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéa aéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿé 50 50
+wide 1 3 3 αβa aαβ 3 3
+wide 1 3 5 αβγαa aαβγα 5 5
+wide 1 3 6 αβγαβa aαβγαβ 6 6
+wide 1 3 13 αβγαβγαβγαβγa aαβγαβγαβγαβγ 13 13
+wide 1 3 50 αβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαa aαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγα 50 50
+wide 1 2 3 😀a a😀 3 3
+wide 1 2 5 😀😀a a😀😀 5 5
+wide 1 2 6 😀😀<d83d>a a😀😀<d83d> 6 6
+wide 1 2 13 😀😀😀😀😀😀a a😀😀😀😀😀😀 13 13
+wide 1 2 50 😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀<d83d>a a😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀<d83d> 50 50
+wide 1 11 3 aaa aaa 3 3
+wide 1 11 5 aaaaa aaaaa 5 5
+wide 1 11 6 aaaaaa aaaaaa 6 6
+wide 1 11 13 aaaaaaaaαβγaa aaaaaaaaaαβγa 13 13
+wide 1 11 50 aaaaaaaaαβγaaaaaaaaαβγaaaaaaaaαβγaaaaaaaaαβγaaaaaa aaaaaaaaaαβγaaaaaaaaαβγaaaaaaaaαβγaaaaaaaaαβγaaaaa 50 50
+wide 5 1 3 abcde abcde 5 5
+wide 5 1 5 abcde abcde 5 5
+wide 5 1 6  abcde abcde  6 6
+wide 5 1 13         abcde abcde         13 13
+wide 5 1 50                                              abcde abcde                                              50 50
+wide 5 1 3 abcde abcde 5 5
+wide 5 1 5 abcde abcde 5 5
+wide 5 1 6 -abcde abcde- 6 6
+wide 5 1 13 --------abcde abcde-------- 13 13
+wide 5 1 50 ---------------------------------------------abcde abcde--------------------------------------------- 50 50
+wide 5 2 3 abcde abcde 5 5
+wide 5 2 5 abcde abcde 5 5
+wide 5 2 6 aabcde abcdea 6 6
+wide 5 2 13 abababababcde abcdeabababab 13 13
+wide 5 2 50 ababababababababababababababababababababababaabcde abcdeababababababababababababababababababababababa 50 50
+wide 5 2 3 abcde abcde 5 5
+wide 5 2 5 abcde abcde 5 5
+wide 5 2 6 éabcde abcdeé 6 6
+wide 5 2 13 éÿéÿéÿéÿabcde abcdeéÿéÿéÿéÿ 13 13
+wide 5 2 50 éÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéabcde abcdeéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿé 50 50
+wide 5 3 3 abcde abcde 5 5
+wide 5 3 5 abcde abcde 5 5
+wide 5 3 6 αabcde abcdeα 6 6
+wide 5 3 13 αβγαβγαβabcde abcdeαβγαβγαβ 13 13
+wide 5 3 50 αβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγabcde abcdeαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγ 50 50
+wide 5 2 3 abcde abcde 5 5
+wide 5 2 5 abcde abcde 5 5
+wide 5 2 6 <d83d>abcde abcde<d83d> 6 6
+wide 5 2 13 😀😀😀😀abcde abcde😀😀😀😀 13 13
+wide 5 2 50 😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀<d83d>abcde abcde😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀<d83d> 50 50
+wide 5 11 3 abcde abcde 5 5
+wide 5 11 5 abcde abcde 5 5
+wide 5 11 6 aabcde abcdea 6 6
+wide 5 11 13 aaaaaaaaabcde abcdeaaaaaaaa 13 13
+wide 5 11 50 aaaaaaaaαβγaaaaaaaaαβγaaaaaaaaαβγaaaaaaaaαβγaabcde abcdeaaaaaaaaαβγaaaaaaaaαβγaaaaaaaaαβγaaaaaaaaαβγa 50 50
+wide 6 1 3 abcdef abcdef 6 6
+wide 6 1 5 abcdef abcdef 6 6
+wide 6 1 6 abcdef abcdef 6 6
+wide 6 1 13        abcdef abcdef        13 13
+wide 6 1 50                                             abcdef abcdef                                             50 50
+wide 6 1 3 abcdef abcdef 6 6
+wide 6 1 5 abcdef abcdef 6 6
+wide 6 1 6 abcdef abcdef 6 6
+wide 6 1 13 -------abcdef abcdef------- 13 13
+wide 6 1 50 --------------------------------------------abcdef abcdef-------------------------------------------- 50 50
+wide 6 2 3 abcdef abcdef 6 6
+wide 6 2 5 abcdef abcdef 6 6
+wide 6 2 6 abcdef abcdef 6 6
+wide 6 2 13 abababaabcdef abcdefabababa 13 13
+wide 6 2 50 abababababababababababababababababababababababcdef abcdefabababababababababababababababababababababab 50 50
+wide 6 2 3 abcdef abcdef 6 6
+wide 6 2 5 abcdef abcdef 6 6
+wide 6 2 6 abcdef abcdef 6 6
+wide 6 2 13 éÿéÿéÿéabcdef abcdeféÿéÿéÿé 13 13
+wide 6 2 50 éÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿabcdef abcdeféÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿ 50 50
+wide 6 3 3 abcdef abcdef 6 6
+wide 6 3 5 abcdef abcdef 6 6
+wide 6 3 6 abcdef abcdef 6 6
+wide 6 3 13 αβγαβγαabcdef abcdefαβγαβγα 13 13
+wide 6 3 50 αβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβabcdef abcdefαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβ 50 50
+wide 6 2 3 abcdef abcdef 6 6
+wide 6 2 5 abcdef abcdef 6 6
+wide 6 2 6 abcdef abcdef 6 6
+wide 6 2 13 😀😀😀<d83d>abcdef abcdef😀😀😀<d83d> 13 13
+wide 6 2 50 😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀abcdef abcdef😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀 50 50
+wide 6 11 3 abcdef abcdef 6 6
+wide 6 11 5 abcdef abcdef 6 6
+wide 6 11 6 abcdef abcdef 6 6
+wide 6 11 13 aaaaaaaabcdef abcdefaaaaaaa 13 13
+wide 6 11 50 aaaaaaaaαβγaaaaaaaaαβγaaaaaaaaαβγaaaaaaaaαβγabcdef abcdefaaaaaaaaαβγaaaaaaaaαβγaaaaaaaaαβγaaaaaaaaαβγ 50 50
+wide 2 1 3  éÿ éÿ  3 3
+wide 2 1 5    éÿ éÿ    5 5
+wide 2 1 6     éÿ éÿ     6 6
+wide 2 1 13            éÿ éÿ            13 13
+wide 2 1 50                                                 éÿ éÿ                                                 50 50
+wide 2 1 3 -éÿ éÿ- 3 3
+wide 2 1 5 ---éÿ éÿ--- 5 5
+wide 2 1 6 ----éÿ éÿ---- 6 6
+wide 2 1 13 -----------éÿ éÿ----------- 13 13
+wide 2 1 50 ------------------------------------------------éÿ éÿ------------------------------------------------ 50 50
+wide 2 2 3 aéÿ éÿa 3 3
+wide 2 2 5 abaéÿ éÿaba 5 5
+wide 2 2 6 ababéÿ éÿabab 6 6
+wide 2 2 13 abababababaéÿ éÿabababababa 13 13
+wide 2 2 50 ababababababababababababababababababababababababéÿ éÿabababababababababababababababababababababababab 50 50
+wide 2 2 3 ééÿ éÿé 3 3
+wide 2 2 5 éÿééÿ éÿéÿé 5 5
+wide 2 2 6 éÿéÿéÿ éÿéÿéÿ 6 6
+wide 2 2 13 éÿéÿéÿéÿéÿééÿ éÿéÿéÿéÿéÿéÿé 13 13
+wide 2 2 50 éÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿ éÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿ 50 50
+wide 2 3 3 αéÿ éÿα 3 3
+wide 2 3 5 αβγéÿ éÿαβγ 5 5
+wide 2 3 6 αβγαéÿ éÿαβγα 6 6
+wide 2 3 13 αβγαβγαβγαβéÿ éÿαβγαβγαβγαβ 13 13
+wide 2 3 50 αβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγéÿ éÿαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγ 50 50
+wide 2 2 3 <d83d>éÿ éÿ<d83d> 3 3
+wide 2 2 5 😀<d83d>éÿ éÿ😀<d83d> 5 5
+wide 2 2 6 😀😀éÿ éÿ😀😀 6 6
+wide 2 2 13 😀😀😀😀😀<d83d>éÿ éÿ😀😀😀😀😀<d83d> 13 13
+wide 2 2 50 😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀éÿ éÿ😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀 50 50
+wide 2 11 3 aéÿ éÿa 3 3
+wide 2 11 5 aaaéÿ éÿaaa 5 5
+wide 2 11 6 aaaaéÿ éÿaaaa 6 6
+wide 2 11 13 aaaaaaaaαβγéÿ éÿaaaaaaaaαβγ 13 13
+wide 2 11 50 aaaaaaaaαβγaaaaaaaaαβγaaaaaaaaαβγaaaaaaaaαβγaaaaéÿ éÿaaaaaaaaαβγaaaaaaaaαβγaaaaaaaaαβγaaaaaaaaαβγaaaa 50 50
+wide 3 1 3 αβγ αβγ 3 3
+wide 3 1 5   αβγ αβγ   5 5
+wide 3 1 6    αβγ αβγ    6 6
+wide 3 1 13           αβγ αβγ           13 13
+wide 3 1 50                                                αβγ αβγ                                                50 50
+wide 3 1 3 αβγ αβγ 3 3
+wide 3 1 5 --αβγ αβγ-- 5 5
+wide 3 1 6 ---αβγ αβγ--- 6 6
+wide 3 1 13 ----------αβγ αβγ---------- 13 13
+wide 3 1 50 -----------------------------------------------αβγ αβγ----------------------------------------------- 50 50
+wide 3 2 3 αβγ αβγ 3 3
+wide 3 2 5 abαβγ αβγab 5 5
+wide 3 2 6 abaαβγ αβγaba 6 6
+wide 3 2 13 abababababαβγ αβγababababab 13 13
+wide 3 2 50 abababababababababababababababababababababababaαβγ αβγabababababababababababababababababababababababa 50 50
+wide 3 2 3 αβγ αβγ 3 3
+wide 3 2 5 éÿαβγ αβγéÿ 5 5
+wide 3 2 6 éÿéαβγ αβγéÿé 6 6
+wide 3 2 13 éÿéÿéÿéÿéÿαβγ αβγéÿéÿéÿéÿéÿ 13 13
+wide 3 2 50 éÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéαβγ αβγéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿé 50 50
+wide 3 3 3 αβγ αβγ 3 3
+wide 3 3 5 αβαβγ αβγαβ 5 5
+wide 3 3 6 αβγαβγ αβγαβγ 6 6
+wide 3 3 13 αβγαβγαβγααβγ αβγαβγαβγαβγα 13 13
+wide 3 3 50 αβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβαβγ αβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβ 50 50
+wide 3 2 3 αβγ αβγ 3 3
+wide 3 2 5 😀αβγ αβγ😀 5 5
+wide 3 2 6 😀<d83d>αβγ αβγ😀<d83d> 6 6
+wide 3 2 13 😀😀😀😀😀αβγ αβγ😀😀😀😀😀 13 13
+wide 3 2 50 😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀<d83d>αβγ αβγ😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀<d83d> 50 50
+wide 3 11 3 αβγ αβγ 3 3
+wide 3 11 5 aaαβγ αβγaa 5 5
+wide 3 11 6 aaaαβγ αβγaaa 6 6
+wide 3 11 13 aaaaaaaaαβαβγ αβγaaaaaaaaαβ 13 13
+wide 3 11 50 aaaaaaaaαβγaaaaaaaaαβγaaaaaaaaαβγaaaaaaaaαβγaaaαβγ αβγaaaaaaaaαβγaaaaaaaaαβγaaaaaaaaαβγaaaaaaaaαβγaaa 50 50
+wide 2 1 3  😀 😀  3 3
+wide 2 1 5    😀 😀    5 5
+wide 2 1 6     😀 😀     6 6
+wide 2 1 13            😀 😀            13 13
+wide 2 1 50                                                 😀 😀                                                 50 50
+wide 2 1 3 -😀 😀- 3 3
+wide 2 1 5 ---😀 😀--- 5 5
+wide 2 1 6 ----😀 😀---- 6 6
+wide 2 1 13 -----------😀 😀----------- 13 13
+wide 2 1 50 ------------------------------------------------😀 😀------------------------------------------------ 50 50
+wide 2 2 3 a😀 😀a 3 3
+wide 2 2 5 aba😀 😀aba 5 5
+wide 2 2 6 abab😀 😀abab 6 6
+wide 2 2 13 abababababa😀 😀abababababa 13 13
+wide 2 2 50 abababababababababababababababababababababababab😀 😀abababababababababababababababababababababababab 50 50
+wide 2 2 3 é😀 😀é 3 3
+wide 2 2 5 éÿé😀 😀éÿé 5 5
+wide 2 2 6 éÿéÿ😀 😀éÿéÿ 6 6
+wide 2 2 13 éÿéÿéÿéÿéÿé😀 😀éÿéÿéÿéÿéÿé 13 13
+wide 2 2 50 éÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿ😀 😀éÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿ 50 50
+wide 2 3 3 α😀 😀α 3 3
+wide 2 3 5 αβγ😀 😀αβγ 5 5
+wide 2 3 6 αβγα😀 😀αβγα 6 6
+wide 2 3 13 αβγαβγαβγαβ😀 😀αβγαβγαβγαβ 13 13
+wide 2 3 50 αβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγ😀 😀αβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγ 50 50
+wide 2 2 3 <d83d>😀 😀<d83d> 3 3
+wide 2 2 5 😀<d83d>😀 😀😀<d83d> 5 5
+wide 2 2 6 😀😀😀 😀😀😀 6 6
+wide 2 2 13 😀😀😀😀😀<d83d>😀 😀😀😀😀😀😀<d83d> 13 13
+wide 2 2 50 😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀 😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀 50 50
+wide 2 11 3 a😀 😀a 3 3
+wide 2 11 5 aaa😀 😀aaa 5 5
+wide 2 11 6 aaaa😀 😀aaaa 6 6
+wide 2 11 13 aaaaaaaaαβγ😀 😀aaaaaaaaαβγ 13 13
+wide 2 11 50 aaaaaaaaαβγaaaaaaaaαβγaaaaaaaaαβγaaaaaaaaαβγaaaa😀 😀aaaaaaaaαβγaaaaaaaaαβγaaaaaaaaαβγaaaaaaaaαβγaaaa 50 50
+wide 1 1 3   <d800> <d800>   3 3
+wide 1 1 5     <d800> <d800>     5 5
+wide 1 1 6      <d800> <d800>      6 6
+wide 1 1 13             <d800> <d800>             13 13
+wide 1 1 50                                                  <d800> <d800>                                                  50 50
+wide 1 1 3 --<d800> <d800>-- 3 3
+wide 1 1 5 ----<d800> <d800>---- 5 5
+wide 1 1 6 -----<d800> <d800>----- 6 6
+wide 1 1 13 ------------<d800> <d800>------------ 13 13
+wide 1 1 50 -------------------------------------------------<d800> <d800>------------------------------------------------- 50 50
+wide 1 2 3 ab<d800> <d800>ab 3 3
+wide 1 2 5 abab<d800> <d800>abab 5 5
+wide 1 2 6 ababa<d800> <d800>ababa 6 6
+wide 1 2 13 abababababab<d800> <d800>abababababab 13 13
+wide 1 2 50 ababababababababababababababababababababababababa<d800> <d800>ababababababababababababababababababababababababa 50 50
+wide 1 2 3 éÿ<d800> <d800>éÿ 3 3
+wide 1 2 5 éÿéÿ<d800> <d800>éÿéÿ 5 5
+wide 1 2 6 éÿéÿé<d800> <d800>éÿéÿé 6 6
+wide 1 2 13 éÿéÿéÿéÿéÿéÿ<d800> <d800>éÿéÿéÿéÿéÿéÿ 13 13
+wide 1 2 50 éÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿé<d800> <d800>éÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿéÿé 50 50
+wide 1 3 3 αβ<d800> <d800>αβ 3 3
+wide 1 3 5 αβγα<d800> <d800>αβγα 5 5
+wide 1 3 6 αβγαβ<d800> <d800>αβγαβ 6 6
+wide 1 3 13 αβγαβγαβγαβγ<d800> <d800>αβγαβγαβγαβγ 13 13
+wide 1 3 50 αβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγα<d800> <d800>αβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγαβγα 50 50
+wide 1 2 3 😀<d800> <d800>😀 3 3
+wide 1 2 5 😀😀<d800> <d800>😀😀 5 5
+wide 1 2 6 😀😀<d83d><d800> <d800>😀😀<d83d> 6 6
+wide 1 2 13 😀😀😀😀😀😀<d800> <d800>😀😀😀😀😀😀 13 13
+wide 1 2 50 😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀<d83d><d800> <d800>😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀<d83d> 50 50
+wide 1 11 3 aa<d800> <d800>aa 3 3
+wide 1 11 5 aaaa<d800> <d800>aaaa 5 5
+wide 1 11 6 aaaaa<d800> <d800>aaaaa 6 6
+wide 1 11 13 aaaaaaaaαβγa<d800> <d800>aaaaaaaaαβγa 13 13
+wide 1 11 50 aaaaaaaaαβγaaaaaaaaαβγaaaaaaaaαβγaaaaaaaaαβγaaaaa<d800> <d800>aaaaaaaaαβγaaaaaaaaαβγaaaaaaaaαβγaaaaaaaaαβγaaaaa 50 50
+wide 42 1 3 a long enough sentence to be a heap string a long enough sentence to be a heap string 42 42
+wide 42 1 5 a long enough sentence to be a heap string a long enough sentence to be a heap string 42 42
+wide 42 1 6 a long enough sentence to be a heap string a long enough sentence to be a heap string 42 42
+wide 42 1 13 a long enough sentence to be a heap string a long enough sentence to be a heap string 42 42
+wide 42 1 50         a long enough sentence to be a heap string a long enough sentence to be a heap string         50 50
+wide 42 1 3 a long enough sentence to be a heap string a long enough sentence to be a heap string 42 42
+wide 42 1 5 a long enough sentence to be a heap string a long enough sentence to be a heap string 42 42
+wide 42 1 6 a long enough sentence to be a heap string a long enough sentence to be a heap string 42 42
+wide 42 1 13 a long enough sentence to be a heap string a long enough sentence to be a heap string 42 42
+wide 42 1 50 --------a long enough sentence to be a heap string a long enough sentence to be a heap string-------- 50 50
+wide 42 2 3 a long enough sentence to be a heap string a long enough sentence to be a heap string 42 42
+wide 42 2 5 a long enough sentence to be a heap string a long enough sentence to be a heap string 42 42
+wide 42 2 6 a long enough sentence to be a heap string a long enough sentence to be a heap string 42 42
+wide 42 2 13 a long enough sentence to be a heap string a long enough sentence to be a heap string 42 42
+wide 42 2 50 ababababa long enough sentence to be a heap string a long enough sentence to be a heap stringabababab 50 50
+wide 42 2 3 a long enough sentence to be a heap string a long enough sentence to be a heap string 42 42
+wide 42 2 5 a long enough sentence to be a heap string a long enough sentence to be a heap string 42 42
+wide 42 2 6 a long enough sentence to be a heap string a long enough sentence to be a heap string 42 42
+wide 42 2 13 a long enough sentence to be a heap string a long enough sentence to be a heap string 42 42
+wide 42 2 50 éÿéÿéÿéÿa long enough sentence to be a heap string a long enough sentence to be a heap stringéÿéÿéÿéÿ 50 50
+wide 42 3 3 a long enough sentence to be a heap string a long enough sentence to be a heap string 42 42
+wide 42 3 5 a long enough sentence to be a heap string a long enough sentence to be a heap string 42 42
+wide 42 3 6 a long enough sentence to be a heap string a long enough sentence to be a heap string 42 42
+wide 42 3 13 a long enough sentence to be a heap string a long enough sentence to be a heap string 42 42
+wide 42 3 50 αβγαβγαβa long enough sentence to be a heap string a long enough sentence to be a heap stringαβγαβγαβ 50 50
+wide 42 2 3 a long enough sentence to be a heap string a long enough sentence to be a heap string 42 42
+wide 42 2 5 a long enough sentence to be a heap string a long enough sentence to be a heap string 42 42
+wide 42 2 6 a long enough sentence to be a heap string a long enough sentence to be a heap string 42 42
+wide 42 2 13 a long enough sentence to be a heap string a long enough sentence to be a heap string 42 42
+wide 42 2 50 😀😀😀😀a long enough sentence to be a heap string a long enough sentence to be a heap string😀😀😀😀 50 50
+wide 42 11 3 a long enough sentence to be a heap string a long enough sentence to be a heap string 42 42
+wide 42 11 5 a long enough sentence to be a heap string a long enough sentence to be a heap string 42 42
+wide 42 11 6 a long enough sentence to be a heap string a long enough sentence to be a heap string 42 42
+wide 42 11 13 a long enough sentence to be a heap string a long enough sentence to be a heap string 42 42
+wide 42 11 50 aaaaaaaaa long enough sentence to be a heap string a long enough sentence to be a heap stringaaaaaaaa 50 50
+cut pair [[55357,56832,55357,97],[97,55357,56832,55357],[55357,97]]
+cut wide part ["abcdz",false,false]
+built ["abcdeabcdefghcdefghcdefgh","abcdefghcdefghcdefghabcdefghcdefghcdefghabcde","bcdefghccdefghcdefgh"]
+keys [1,true,true]
+big [100000,"abcabcab","cabcabcx"]
+many "done"
+huge threw RangeError Invalid string length
+huge end threw RangeError Invalid string length
+huge 2^53 threw RangeError Invalid string length
+huge empty ["ab","ab"]
+just over threw RangeError Invalid string length
+order ["**ab",["this","len","fill"]]
+no convert ["abcdef","abcdef",["len"]]
+object args ["  ab","ab***","777ab","nulab","ab",["len","fill"]]
+receivers ["0012","ab!","true  "]
+symbol fill threw TypeError Cannot convert a Symbol value to a string
+symbol len threw TypeError Cannot convert a Symbol value to a number
+bigint len threw TypeError Cannot convert a BigInt value to a number
+null this threw TypeError String.prototype.padStart called on null or undefined
+undefined this threw TypeError String.prototype.split called on null or undefined
+split "" undefined [""]
+split "" "" []
+split "" " " [""]
+split "" "a" [""]
+split "" "aa" [""]
+split "" "aba" [""]
+split "" "ab" [""]
+split "" "," [""]
+split "" "β" [""]
+split "" "αβγ" [""]
+split "" "😀" [""]
+split "" "the quick brown fox jumps over the lazy dog" [""]
+split "" "much longer than the text itself, surely" [""]
+split "a" undefined ["a"]
+split "a" "" ["a"]
+split "a" " " ["a"]
+split "a" "a" ["",""]
+split "a" "aa" ["a"]
+split "a" "aba" ["a"]
+split "a" "ab" ["a"]
+split "a" "," ["a"]
+split "a" "β" ["a"]
+split "a" "αβγ" ["a"]
+split "a" "😀" ["a"]
+split "a" "the quick brown fox jumps over the lazy dog" ["a"]
+split "a" "much longer than the text itself, surely" ["a"]
+split " " undefined [" "]
+split " " "" [" "]
+split " " " " ["",""]
+split " " "a" [" "]
+split " " "aa" [" "]
+split " " "aba" [" "]
+split " " "ab" [" "]
+split " " "," [" "]
+split " " "β" [" "]
+split " " "αβγ" [" "]
+split " " "😀" [" "]
+split " " "the quick brown fox jumps over the lazy dog" [" "]
+split " " "much longer than the text itself, surely" [" "]
+split "  " undefined ["  "]
+split "  " "" [" "," "]
+split "  " " " ["","",""]
+split "  " "a" ["  "]
+split "  " "aa" ["  "]
+split "  " "aba" ["  "]
+split "  " "ab" ["  "]
+split "  " "," ["  "]
+split "  " "β" ["  "]
+split "  " "αβγ" ["  "]
+split "  " "😀" ["  "]
+split "  " "the quick brown fox jumps over the lazy dog" ["  "]
+split "  " "much longer than the text itself, surely" ["  "]
+split " a " undefined [" a "]
+split " a " "" [" ","a"," "]
+split " a " " " ["","a",""]
+split " a " "a" [" "," "]
+split " a " "aa" [" a "]
+split " a " "aba" [" a "]
+split " a " "ab" [" a "]
+split " a " "," [" a "]
+split " a " "β" [" a "]
+split " a " "αβγ" [" a "]
+split " a " "😀" [" a "]
+split " a " "the quick brown fox jumps over the lazy dog" [" a "]
+split " a " "much longer than the text itself, surely" [" a "]
+split "a b c" undefined ["a b c"]
+split "a b c" "" ["a"," ","b"," ","c"]
+split "a b c" " " ["a","b","c"]
+split "a b c" "a" [""," b c"]
+split "a b c" "aa" ["a b c"]
+split "a b c" "aba" ["a b c"]
+split "a b c" "ab" ["a b c"]
+split "a b c" "," ["a b c"]
+split "a b c" "β" ["a b c"]
+split "a b c" "αβγ" ["a b c"]
+split "a b c" "😀" ["a b c"]
+split "a b c" "the quick brown fox jumps over the lazy dog" ["a b c"]
+split "a b c" "much longer than the text itself, surely" ["a b c"]
+split "the quick brown fox jumps over the lazy dog" undefined ["the quick brown fox jumps over the lazy dog"]
+split "the quick brown fox jumps over the lazy dog" "" ["t","h","e"," ","q","u","i","c","k"," ","b","r","o","w","n"," ","f","o","x"," ","j","u","m","p","s"," ","o","v","e","r"," ","t","h","e"," ","l","a","z","y"," ","d","o","g"]
+split "the quick brown fox jumps over the lazy dog" " " ["the","quick","brown","fox","jumps","over","the","lazy","dog"]
+split "the quick brown fox jumps over the lazy dog" "a" ["the quick brown fox jumps over the l","zy dog"]
+split "the quick brown fox jumps over the lazy dog" "aa" ["the quick brown fox jumps over the lazy dog"]
+split "the quick brown fox jumps over the lazy dog" "aba" ["the quick brown fox jumps over the lazy dog"]
+split "the quick brown fox jumps over the lazy dog" "ab" ["the quick brown fox jumps over the lazy dog"]
+split "the quick brown fox jumps over the lazy dog" "," ["the quick brown fox jumps over the lazy dog"]
+split "the quick brown fox jumps over the lazy dog" "β" ["the quick brown fox jumps over the lazy dog"]
+split "the quick brown fox jumps over the lazy dog" "αβγ" ["the quick brown fox jumps over the lazy dog"]
+split "the quick brown fox jumps over the lazy dog" "😀" ["the quick brown fox jumps over the lazy dog"]
+split "the quick brown fox jumps over the lazy dog" "the quick brown fox jumps over the lazy dog" ["",""]
+split "the quick brown fox jumps over the lazy dog" "much longer than the text itself, surely" ["the quick brown fox jumps over the lazy dog"]
+split 87 undefined ["the quick brown fox jumps over the lazy dog THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG"]
+split 87 "" ["t","h","e"," ","q","u","i","c","k"," ","b","r","o","w","n"," ","f","o","x"," ","j","u","m","p","s"," ","o","v","e","r"," ","t","h","e"," ","l","a","z","y"," ","d","o","g"," ","T","H","E"," ","Q","U","I","C","K"," ","B","R","O","W","N"," ","F","O","X"," ","J","U","M","P","S"," ","O","V","E","R"," ","T","H","E"," ","L","A","Z","Y"," ","D","O","G"]
+split 87 " " ["the","quick","brown","fox","jumps","over","the","lazy","dog","THE","QUICK","BROWN","FOX","JUMPS","OVER","THE","LAZY","DOG"]
+split 87 "a" ["the quick brown fox jumps over the l","zy dog THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG"]
+split 87 "aa" ["the quick brown fox jumps over the lazy dog THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG"]
+split 87 "aba" ["the quick brown fox jumps over the lazy dog THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG"]
+split 87 "ab" ["the quick brown fox jumps over the lazy dog THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG"]
+split 87 "," ["the quick brown fox jumps over the lazy dog THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG"]
+split 87 "β" ["the quick brown fox jumps over the lazy dog THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG"]
+split 87 "αβγ" ["the quick brown fox jumps over the lazy dog THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG"]
+split 87 "😀" ["the quick brown fox jumps over the lazy dog THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG"]
+split 87 "the quick brown fox jumps over the lazy dog" [""," THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG"]
+split 87 "much longer than the text itself, surely" ["the quick brown fox jumps over the lazy dog THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG"]
+split "aaaa" undefined ["aaaa"]
+split "aaaa" "" ["a","a","a","a"]
+split "aaaa" " " ["aaaa"]
+split "aaaa" "a" ["","","","",""]
+split "aaaa" "aa" ["","",""]
+split "aaaa" "aba" ["aaaa"]
+split "aaaa" "ab" ["aaaa"]
+split "aaaa" "," ["aaaa"]
+split "aaaa" "β" ["aaaa"]
+split "aaaa" "αβγ" ["aaaa"]
+split "aaaa" "😀" ["aaaa"]
+split "aaaa" "the quick brown fox jumps over the lazy dog" ["aaaa"]
+split "aaaa" "much longer than the text itself, surely" ["aaaa"]
+split "ababab" undefined ["ababab"]
+split "ababab" "" ["a","b","a","b","a","b"]
+split "ababab" " " ["ababab"]
+split "ababab" "a" ["","b","b","b"]
+split "ababab" "aa" ["ababab"]
+split "ababab" "aba" ["","bab"]
+split "ababab" "ab" ["","","",""]
+split "ababab" "," ["ababab"]
+split "ababab" "β" ["ababab"]
+split "ababab" "αβγ" ["ababab"]
+split "ababab" "😀" ["ababab"]
+split "ababab" "the quick brown fox jumps over the lazy dog" ["ababab"]
+split "ababab" "much longer than the text itself, surely" ["ababab"]
+split "éÿ éÿ" undefined ["éÿ éÿ"]
+split "éÿ éÿ" "" ["é","ÿ"," ","é","ÿ"]
+split "éÿ éÿ" " " ["éÿ","éÿ"]
+split "éÿ éÿ" "a" ["éÿ éÿ"]
+split "éÿ éÿ" "aa" ["éÿ éÿ"]
+split "éÿ éÿ" "aba" ["éÿ éÿ"]
+split "éÿ éÿ" "ab" ["éÿ éÿ"]
+split "éÿ éÿ" "," ["éÿ éÿ"]
+split "éÿ éÿ" "β" ["éÿ éÿ"]
+split "éÿ éÿ" "αβγ" ["éÿ éÿ"]
+split "éÿ éÿ" "😀" ["éÿ éÿ"]
+split "éÿ éÿ" "the quick brown fox jumps over the lazy dog" ["éÿ éÿ"]
+split "éÿ éÿ" "much longer than the text itself, surely" ["éÿ éÿ"]
+split "αβγ αβγ" undefined ["αβγ αβγ"]
+split "αβγ αβγ" "" ["α","β","γ"," ","α","β","γ"]
+split "αβγ αβγ" " " ["αβγ","αβγ"]
+split "αβγ αβγ" "a" ["αβγ αβγ"]
+split "αβγ αβγ" "aa" ["αβγ αβγ"]
+split "αβγ αβγ" "aba" ["αβγ αβγ"]
+split "αβγ αβγ" "ab" ["αβγ αβγ"]
+split "αβγ αβγ" "," ["αβγ αβγ"]
+split "αβγ αβγ" "β" ["α","γ α","γ"]
+split "αβγ αβγ" "αβγ" [""," ",""]
+split "αβγ αβγ" "😀" ["αβγ αβγ"]
+split "αβγ αβγ" "the quick brown fox jumps over the lazy dog" ["αβγ αβγ"]
+split "αβγ αβγ" "much longer than the text itself, surely" ["αβγ αβγ"]
+split "😀 x 😀" undefined ["😀 x 😀"]
+split "😀 x 😀" "" ["\ud83d","\ude00"," ","x"," ","\ud83d","\ude00"]
+split "😀 x 😀" " " ["😀","x","😀"]
+split "😀 x 😀" "a" ["😀 x 😀"]
+split "😀 x 😀" "aa" ["😀 x 😀"]
+split "😀 x 😀" "aba" ["😀 x 😀"]
+split "😀 x 😀" "ab" ["😀 x 😀"]
+split "😀 x 😀" "," ["😀 x 😀"]
+split "😀 x 😀" "β" ["😀 x 😀"]
+split "😀 x 😀" "αβγ" ["😀 x 😀"]
+split "😀 x 😀" "😀" [""," x ",""]
+split "😀 x 😀" "the quick brown fox jumps over the lazy dog" ["😀 x 😀"]
+split "😀 x 😀" "much longer than the text itself, surely" ["😀 x 😀"]
+split "abcαβγ,αβγ,abc" undefined ["abcαβγ,αβγ,abc"]
+split "abcαβγ,αβγ,abc" "" ["a","b","c","α","β","γ",",","α","β","γ",",","a","b","c"]
+split "abcαβγ,αβγ,abc" " " ["abcαβγ,αβγ,abc"]
+split "abcαβγ,αβγ,abc" "a" ["","bcαβγ,αβγ,","bc"]
+split "abcαβγ,αβγ,abc" "aa" ["abcαβγ,αβγ,abc"]
+split "abcαβγ,αβγ,abc" "aba" ["abcαβγ,αβγ,abc"]
+split "abcαβγ,αβγ,abc" "ab" ["","cαβγ,αβγ,","c"]
+split "abcαβγ,αβγ,abc" "," ["abcαβγ","αβγ","abc"]
+split "abcαβγ,αβγ,abc" "β" ["abcα","γ,α","γ,abc"]
+split "abcαβγ,αβγ,abc" "αβγ" ["abc",",",",abc"]
+split "abcαβγ,αβγ,abc" "😀" ["abcαβγ,αβγ,abc"]
+split "abcαβγ,αβγ,abc" "the quick brown fox jumps over the lazy dog" ["abcαβγ,αβγ,abc"]
+split "abcαβγ,αβγ,abc" "much longer than the text itself, surely" ["abcαβγ,αβγ,abc"]
+limit undefined [["the","quick","brown","fox","jumps","over","the","lazy","dog"],["a","b","c"],["a,b"],["",""]]
+limit 0 [[],[],[],[]]
+limit 1 [["the"],["a"],["a,b"],[""]]
+limit 2 [["the","quick"],["a","b"],["a,b"],["",""]]
+limit 3 [["the","quick","brown"],["a","b","c"],["a,b"],["",""]]
+limit 100 [["the","quick","brown","fox","jumps","over","the","lazy","dog"],["a","b","c"],["a,b"],["",""]]
+limit -1 [["the","quick","brown","fox","jumps","over","the","lazy","dog"],["a","b","c"],["a,b"],["",""]]
+limit -4294967295 [["the"],["a"],["a,b"],[""]]
+limit 4294967296 [[],[],[],[]]
+limit 4294967297 [["the"],["a"],["a,b"],[""]]
+limit 1.9 [["the"],["a"],["a,b"],[""]]
+limit NaN [[],[],[],[]]
+limit Infinity [[],[],[],[]]
+units [[55357],[56832],[[55357],[55357],[]]]
+changed [["z","<u>","c","d"],4,["a","b","c"]]
+fresh [["abc",1],["abc"],true,true]
+many [100001,"ab","ab",""]
+many views [100001,"abcdefghij","abcdefghij"]
+churn 280000
+object limit [["a","b"],["lim"]]
+number sep [["a","b","c"],["a","b"]]
+object sep [["a","b"],["sep"]]
+regexp ["a","b","c"]
+before ["a","b"]
+patched String [["a","b"],["a"," ","b"],["a b"],true]
+restored String ["a","b"]
+patched Object [["a","b"],["a"," ","b"],["a b"],true]
+restored Object ["a","b"]
+getter [["a","b"],["a","b"],true]
+sep symbol ["a b",3,false]
+patched pad "mine"
+call ["  ab","..ab",["001","002"],["","a","b",""]]

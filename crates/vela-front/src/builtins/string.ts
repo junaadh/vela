@@ -141,11 +141,13 @@ class String {
   }
   padEnd(maxLength: number, fillString?: string): string {
     const source: string = typeof this === "string" ? this : searchReceiver(this, "padEnd");
-    return source + padding(source, maxLength, fillString);
+    const pad = padding(source, maxLength, fillString);
+    return pad === "" ? source : source + pad;
   }
   padStart(maxLength: number, fillString?: string): string {
     const source: string = typeof this === "string" ? this : searchReceiver(this, "padStart");
-    return padding(source, maxLength, fillString) + source;
+    const pad = padding(source, maxLength, fillString);
+    return pad === "" ? source : pad + source;
   }
   repeat(count: number): string {
     const source: string = typeof this === "string" ? this : searchReceiver(this, "repeat");
@@ -342,13 +344,22 @@ const repeatText = String.prototype.repeat;
 
 function padding(text: string, maxLength: number, fillString: string | undefined): string {
   const target = toInteger(maxLength);
-  const filler = fillString === undefined ? " " : typeof fillString === "string" ? fillString : stringOf(fillString);
-  if (target <= text.length || filler === "") {
+  if (target <= text.length) {
     return "";
   }
+  const filler = fillString === undefined ? " " : typeof fillString === "string" ? fillString : stringOf(fillString);
+  if (filler === "") {
+    return "";
+  }
+  const max = (1 << 29) - 24;
+  if (target > max) {
+    throw new RangeError("Invalid string length");
+  }
   const missing = target - text.length;
-  const filled = __vela_call(repeatText, filler, Math.ceil(missing / filler.length)) as string;
-  return filled.slice(0, missing);
+  const count = Math.floor(missing / filler.length);
+  const rem = missing - count * filler.length;
+  const filled = count > 0 ? (__vela_call(repeatText, filler, count) as string) : "";
+  return rem > 0 ? filled + filler.slice(0, rem) : filled;
 }
 
 // A tagged template's first argument: the cooked strings (`undefined` for one with an

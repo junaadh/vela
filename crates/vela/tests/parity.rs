@@ -283,6 +283,12 @@ fn generators_are_made_and_spread_in_the_vm() {
 }
 
 #[test]
+fn strings_split_and_pad() {
+    agree_with_file("split_and_pad.cjs");
+    agree_with_file("text_patterns.cjs");
+}
+
+#[test]
 fn json_text_of_values() {
     agree_with_file("json_layout.cjs");
     agree_with_file("json_plain.cjs");

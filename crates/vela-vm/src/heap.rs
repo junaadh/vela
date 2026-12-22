@@ -404,9 +404,6 @@ const PROXY_HAS: usize = 39;
 const PLAIN_DATE: usize = 45;
 /// The prelude's ToString, for an object.
 pub(crate) const STRING_OF: usize = 46;
-/// `Symbol.split` and `Symbol.replace`.
-const SPLIT_SYMBOL: usize = 47;
-const REPLACE_SYMBOL: usize = 48;
 /// `Symbol.isConcatSpreadable`.
 const SPREADABLE_SYMBOL: usize = 49;
 /// The `arguments` object of a call without any.
@@ -835,6 +832,8 @@ pub(crate) struct Heap {
     map_iteration: Option<CollectionIteration>,
     /// See [Heap::plain_iterable].
     string_iteration: Option<CollectionIteration>,
+    /// Reusable piece ranges for `Heap::split`.
+    split_parts: Vec<(usize, usize)>,
     /// The built-in functions the VM can do itself, by function id.
     direct: Vec<Option<direct::Entry>>,
     /// The structure of the `Map` or `Set` iterator stepped last, and where it has its
@@ -960,6 +959,7 @@ impl Heap {
         self.set_iteration = None;
         self.map_iteration = None;
         self.string_iteration = None;
+        self.split_parts.clear();
         self.direct.clear();
         self.stepped = (NO_SHAPE, [0; 3]);
         self.failed = None;

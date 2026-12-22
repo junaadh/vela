@@ -679,9 +679,6 @@ impl Heap {
         };
         let mut all = Vec::new();
         if let V::Str(part) = pattern.unpack() {
-            if !self.strings_lack(pool, super::REPLACE_SYMBOL) {
-                return Ok(None);
-            }
             let (text, part) = (super::units(pool, self, text), super::units(pool, self, part));
             let mut from = 0;
             while from + part.len() <= text.len()

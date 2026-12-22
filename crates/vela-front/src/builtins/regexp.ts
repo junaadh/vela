@@ -53,8 +53,10 @@ function stringReceiver(value: unknown, method: string): unknown {
   return value;
 }
 
-// GetMethod: `value[key]`, `undefined` when that is `undefined` or `null`.
+// How `value` takes over a string's method: `value[key]`, `undefined` when that is
+// `undefined` or `null`. Only an object's is looked up: a primitive is just text.
 function getMethod(value: unknown, key: symbol): Callable | undefined {
+  if (!isObject(value)) return undefined;
   const method = (value as Properties)[key];
   if (method === undefined || method === null) {
     return undefined;
