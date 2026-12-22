@@ -21,6 +21,7 @@ mod dis;
 mod fault;
 pub use fault::Fault;
 pub use heap::HeapStatistics;
+mod ieee754;
 mod immediate;
 mod interactive;
 pub use interactive::{Inspection, Interactive};

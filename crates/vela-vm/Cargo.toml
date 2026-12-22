@@ -18,9 +18,6 @@ foldhash = "0.2"
 jiff = { version = "1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 # `String.prototype.normalize` (already built for `url`'s IDNA).
 icu_normalizer = "2"
-# The functions of `Math`, by the algorithms V8 has (fdlibm): the system's differ in the
-# last digit (already built for `num-traits`).
-libm = "0.2"
 num-bigint = "0.4"
 num-traits = "0.2"
 regress = { version = "0.12", default-features = false, features = ["backend-pikevm", "std", "utf16", "prohibit-unsafe"] }

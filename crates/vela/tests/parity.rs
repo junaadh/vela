@@ -223,6 +223,12 @@ fn strings_as_computed_keys() {
     agree_with_file("string_keys.cjs");
 }
 
+#[cfg(target_arch = "aarch64")]
+#[test]
+fn math_has_the_digits_of_node() {
+    agree_with_file("math_digits.mjs");
+}
+
 #[test]
 fn math_converts_objects_and_agrees_to_the_last_digit() {
     agree_with_file("math.mjs");

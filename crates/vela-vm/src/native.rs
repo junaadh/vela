@@ -3,7 +3,7 @@
 //! `native` instruction, by name; JavaScript code reaches them through the prelude's
 //! objects (`Math.floor`, `Number.parseInt`, `"s".toUpperCase()`, ...).
 
-use crate::{Fault, RunError};
+use crate::{Fault, RunError, ieee754};
 use crate::heap::{Heap, number_units};
 use crate::value::{Pool, S, Units, V, Val, parse_number, to_number};
 
@@ -298,28 +298,28 @@ pub(crate) fn math_of_numbers(id: u32, args: &[Val]) -> Option<f64> {
 pub(crate) fn math(id: u32, x: f64, y: f64) -> f64 {
     match id {
         id::ABS => x.abs(),
-        id::ACOS => libm::acos(x),
-        id::ACOSH => libm::acosh(x),
-        id::ASIN => libm::asin(x),
-        id::ASINH => libm::asinh(x),
-        id::ATAN => libm::atan(x),
-        id::ATANH => libm::atanh(x),
-        id::ATAN2 => libm::atan2(x, y),
-        id::CBRT => libm::cbrt(x),
+        id::ACOS => ieee754::acos(x),
+        id::ACOSH => ieee754::acosh(x),
+        id::ASIN => ieee754::asin(x),
+        id::ASINH => ieee754::asinh(x),
+        id::ATAN => ieee754::atan(x),
+        id::ATANH => ieee754::atanh(x),
+        id::ATAN2 => ieee754::atan2(x, y),
+        id::CBRT => ieee754::cbrt(x),
         id::CEIL => x.ceil(),
         id::CLZ32 => f64::from(to_uint32(x).leading_zeros()),
-        id::COS => libm::cos(x),
-        id::COSH => libm::cosh(x),
-        id::EXP => libm::exp(x),
-        id::EXPM1 => libm::expm1(x),
+        id::COS => ieee754::cos(x),
+        id::COSH => ieee754::cosh(x),
+        id::EXP => ieee754::exp(x),
+        id::EXPM1 => ieee754::expm1(x),
         id::F16ROUND => f16round(x),
         id::FLOOR => x.floor(),
         id::FROUND => f64::from(x as f32),
         id::IMUL => f64::from((to_uint32(x) as i32).wrapping_mul(to_uint32(y) as i32)),
-        id::LOG => libm::log(x),
-        id::LOG1P => libm::log1p(x),
-        id::LOG10 => libm::log10(x),
-        id::LOG2 => libm::log2(x),
+        id::LOG => ieee754::log(x),
+        id::LOG1P => ieee754::log1p(x),
+        id::LOG10 => ieee754::log10(x),
+        id::LOG2 => ieee754::log2(x),
         id::POW => crate::value::pow(x, y),
         // Halves round up, toward +Infinity; the sign of zero is kept.
         id::ROUND => {
@@ -331,11 +331,11 @@ pub(crate) fn math(id: u32, x: f64, y: f64) -> f64 {
             if r == 0.0 && x < 0.0 { -0.0 } else { r }
         }
         id::SIGN => if x.is_nan() || x == 0.0 { x } else { x.signum() },
-        id::SIN => libm::sin(x),
-        id::SINH => libm::sinh(x),
+        id::SIN => ieee754::sin(x),
+        id::SINH => ieee754::sinh(x),
         id::SQRT => x.sqrt(),
-        id::TAN => libm::tan(x),
-        id::TANH => libm::tanh(x),
+        id::TAN => ieee754::tan(x),
+        id::TANH => ieee754::tanh(x),
         id::TRUNC => x.trunc(),
         _ => unreachable!("no function of Math"),
     }
