@@ -1,0 +1,27 @@
+// `o.m(args)` reads `o.m` before its arguments run, and calls what it read.
+const lines = [];
+const log = (...parts) => lines.push(parts.join(' '));
+const arg = (x) => { log('arg', x); return x; };
+const attempt = (name, f) => { try { log(name, f()); } catch (e) { log(name, e.name, e.stack.split('\n').find((l) => l.includes('method_read_order')).match(/:(\d+:\d+)\)?$/)[1]); } };
+const getter = { get m() { log('get m'); return function (...a) { return a.join() + (this === getter); }; }, get n() { log('get n'); return 5; } };
+attempt('getter', () => getter.m(arg(1), arg(2)));
+attempt('spread', () => getter.m(...[arg(3)], arg(4)));
+attempt('optional', () => getter?.m(arg(5)));
+attempt('optional call', () => getter.m?.(arg(6)));
+attempt('indexed', () => getter['m'](arg(7)));
+attempt('not a function', () => getter.n(arg(8)));
+attempt('replaced', () => { const o = { m: (x) => 'old' + x }; return o.m((o.m = (x) => 'new' + x, 1)); });
+attempt('replaced spread', () => { const o = { m: (x) => 'old' + x }; return o.m(...(o.m = (x) => 'new' + x, [1])); });
+attempt('object replaced', () => { let o = { m: () => 'first' }; return o.m((o = { m: () => 'second' }, 1)); });
+attempt('valueOf', () => { const o = { m: () => 'old' }; const v = { valueOf() { o.m = () => 'new'; return 1; } }; return o.m(v + 1) + o.m(-v); });
+attempt('nested literal', () => { const o = { m: (x) => 'old' + x.a }; return o.m({ a: (o.m = () => 'new', 1) }) + o.m([(o.m = () => 'newer', 1)]); });
+attempt('nullish', () => { let u; return u.m(arg(9)); });
+attempt('nullish bigint', () => { let u; return u.m(1n + 1); });
+attempt('missing', () => ({}).m(arg(10)));
+attempt('array', () => { const a = [1]; a.push(a.push(a.push(2))); return a; });
+attempt('own push', () => { const a = [1]; return a.push((a.push = () => 'own', 2)) + '|' + a.push(arg(3)); });
+attempt('string', () => 'abc'.slice(arg(1), arg(2)));
+attempt('branch', () => { const o = { m: (a, b) => a + b }; return o.m(arg(1) ? arg(2) : arg(3), arg(0) || arg(4)); });
+attempt('generator', () => { const o = { m: (a, b) => a + b }; const g = (function* () { return o.m(yield 1, yield 2); })(); g.next(); o.m = () => 'late'; g.next(5); return g.next(6).value; });
+attempt('proxy', () => { const p = new Proxy({ m: (x) => x }, { get(t, k) { log('trap', String(k)); return t[k]; } }); return p.m(arg(11)); });
+module.exports = lines.join('\n');

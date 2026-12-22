@@ -8145,6 +8145,68 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// Whether evaluating `args` runs no code that could tell when a method was read:
+    /// JavaScript reads `o.m` before the arguments, and a method call reads it after them.
+    /// The prelude calls no method that could change.
+    fn calm(&self, args: &[ast::ExprOrSpread]) -> bool {
+        self.context.prelude || args.iter().all(|arg| arg.spread.is_none() && self.quiet(&arg.expr))
+    }
+
+    /// Whether `expression` calls nothing, not even a getter or a `valueOf`.
+    fn quiet(&self, expression: &ast::Expr) -> bool {
+        use ast::{BinaryOp, UnaryOp};
+        match expression {
+            ast::Expr::Lit(_) | ast::Expr::This(_) | ast::Expr::Arrow(_) | ast::Expr::Fn(_) => true,
+            // A name nothing declares may be a getter of the global object.
+            ast::Expr::Ident(name) => {
+                name.sym == "undefined"
+                    || self.binding(name.sym.as_str()).is_some()
+                    || self.context.symbols.contains_key(name.sym.as_str())
+            }
+            ast::Expr::Paren(inner) => self.quiet(&inner.expr),
+            ast::Expr::Array(array) => array.elems.iter().flatten().all(|item| item.spread.is_none() && self.quiet(&item.expr)),
+            ast::Expr::Object(object) => object.props.iter().all(|property| match property {
+                ast::PropOrSpread::Prop(property) => match &**property {
+                    ast::Prop::Shorthand(name) => self.quiet(&ast::Expr::Ident(name.clone())),
+                    ast::Prop::KeyValue(pair) => !pair.key.is_computed() && self.quiet(&pair.value),
+                    _ => false,
+                },
+                ast::PropOrSpread::Spread(_) => false,
+            }),
+            ast::Expr::Unary(unary) => match unary.op {
+                UnaryOp::Bang | UnaryOp::TypeOf | UnaryOp::Void => self.quiet(&unary.arg),
+                UnaryOp::Minus | UnaryOp::Plus | UnaryOp::Tilde => self.primitive(&unary.arg),
+                _ => false,
+            },
+            ast::Expr::Bin(binary) => match binary.op {
+                BinaryOp::EqEqEq | BinaryOp::NotEqEq | BinaryOp::LogicalAnd | BinaryOp::LogicalOr | BinaryOp::NullishCoalescing => {
+                    self.quiet(&binary.left) && self.quiet(&binary.right)
+                }
+                BinaryOp::In | BinaryOp::InstanceOf => false,
+                _ => self.primitive(&binary.left) && self.primitive(&binary.right),
+            },
+            _ => false,
+        }
+    }
+
+    /// Whether `expression` is quiet and proven to be a primitive, which converts by itself.
+    fn primitive(&self, expression: &ast::Expr) -> bool {
+        match expression {
+            // Not a BigInt: mixed with a number it throws.
+            ast::Expr::Lit(literal) => !matches!(literal, ast::Lit::Regex(_) | ast::Lit::BigInt(_)),
+            ast::Expr::Ident(name) => self
+                .binding(name.sym.as_str())
+                .is_some_and(|binding| matches!(binding.typed, Some(Type::Number | Type::String | Type::Boolean))),
+            ast::Expr::Paren(inner) => self.primitive(&inner.expr),
+            ast::Expr::Bin(binary) => {
+                !matches!(binary.op, ast::BinaryOp::LogicalAnd | ast::BinaryOp::LogicalOr | ast::BinaryOp::NullishCoalescing)
+                    && self.quiet(expression)
+            }
+            ast::Expr::Unary(unary) => unary.op != ast::UnaryOp::Void && self.quiet(expression),
+            _ => false,
+        }
+    }
+
     fn arguments(&mut self, args: &[ast::ExprOrSpread]) -> Result<Vec<Reg>> {
         let mut regs = Vec::with_capacity(args.len());
         for arg in args {
@@ -10177,7 +10239,14 @@ impl<'a> Builder<'a> {
                     (&place, rest.split_first())
                 {
                     let (object, name) = (*object, name.clone());
-                    self.loc = self.context.source.locate(prop.span()).unwrap_or(self.loc);
+                    let at = self.context.source.locate(prop.span()).unwrap_or(self.loc);
+                    if !self.calm(args) {
+                        let method = self.load(&place)?.reg;
+                        self.loc = at;
+                        let result = self.call_with_this(method, object, args)?;
+                        return self.chain_links(result, None, after);
+                    }
+                    self.loc = at;
                     let op = if has_spread(args) {
                         let args = self.call_array(args)?;
                         Op::CallMethodSpread { object, name, args }
@@ -10629,6 +10698,15 @@ impl<'a> Builder<'a> {
                 {
                     let object = self.expr(&member.obj)?.reg;
                     let at = self.context.source.call_position(callee);
+                    if !self.calm(&call.args) {
+                        let outer = self.loc;
+                        self.loc = self.context.source.position(callee).unwrap_or(outer);
+                        let method = self.value(Op::GetProp(object, name), Type::Value).reg;
+                        self.loc = at.unwrap_or(outer);
+                        let value = self.call_with_this(method, object, &call.args);
+                        self.loc = outer;
+                        return value;
+                    }
                     if has_spread(&call.args) {
                         let args = self.call_array(&call.args)?;
                         let outer = self.loc;

@@ -231,6 +231,11 @@ fn objects_as_operands() {
 }
 
 #[test]
+fn methods_are_read_before_their_arguments() {
+    agree_with_file("method_read_order.cjs");
+}
+
+#[test]
 fn date_strings() {
     agree_with_file("date_strings.cjs");
 }

@@ -1,0 +1,44 @@
+get m
+arg 1
+arg 2
+getter 1,2true
+get m
+arg 3
+arg 4
+spread 3,4true
+get m
+arg 5
+optional 5true
+get m
+arg 6
+optional call 6true
+get m
+arg 7
+indexed 7true
+get n
+arg 8
+not a function TypeError 12:40
+replaced old1
+replaced spread old1
+object replaced first
+valueOf oldnew
+nested literal old1new
+nullish TypeError 18:44
+nullish bigint TypeError 19:51
+arg 10
+missing TypeError 20:31
+array 1,2,2,3
+arg 3
+own push 2|own
+arg 1
+arg 2
+string b
+arg 1
+arg 2
+arg 0
+arg 4
+branch 6
+generator 11
+trap m
+arg 11
+proxy 11

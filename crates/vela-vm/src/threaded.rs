@@ -3317,8 +3317,24 @@ handlers! {
             },
             _ => slow!(op_call_this_slow),
         };
-        if cx.vm.heap.direct(func).is_some() {
-            slow!(op_call_this_slow)
+        if let Some(entry) = cx.vm.heap.direct(func) {
+            // A built-in method whose arguments ran code: as in `call.method`.
+            if arms || class.is_some() {
+                slow!(op_call_this_slow)
+            }
+            if ops.get(at + 2) == Some(&1)
+                && cx.vm.heap.is_push(callee)
+                && let Some(&slot) = ops.get(at + 3)
+                && let Some(len) = cx.vm.heap.push_fast(this, r!(slot))
+            {
+                w!(dst, Val::num(f64::from(len)));
+                next!(pc + 1)
+            }
+            spend!();
+            cx.call = Call { callee, this, args: args + 2, dst, left: false };
+            let Some(leaf) = entry.leaf else { slow!(op_make_call) };
+            cx.leaf = leaf;
+            slow!(op_call_leaf)
         }
         spend!();
         // `super(a, b)` of a parent that only stores its parameters: no frame.
