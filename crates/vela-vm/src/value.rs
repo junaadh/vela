@@ -138,11 +138,13 @@ const TAG_HEAP_STR: u64 = 0xFFFE;
 const TAG_OBJECT: u64 = 0xFFFF;
 const ARRAY_BIT: u64 = 1 << 47;
 
-/// Held as an `f64` so numbers load straight into floating-point registers: a typed
-/// `x + 1` chain stays in that domain, and the tag check is the side branch.
+/// Held as a `u64`, so a value loads, stores and moves in integer registers: an `i32`
+/// written by one handler and copied or read by the next never crosses to the float
+/// registers and back, which costs forwarding cycles. Float arithmetic loads its operands
+/// as floats itself (`rf!` in the threaded interpreter).
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(transparent)]
-pub(crate) struct Val(f64);
+pub(crate) struct Val(u64);
 
 /// Bit equality: the same value, not JavaScript equality (`NaN` equals itself here).
 impl PartialEq for Val {
@@ -290,12 +292,12 @@ impl Val {
     }
 
     const fn tagged(tag: u64, payload: u64) -> Val {
-        Val(f64::from_bits(tag << TAG_SHIFT | payload))
+        Val(tag << TAG_SHIFT | payload)
     }
 
     #[inline(always)]
     const fn bits(self) -> u64 {
-        self.0.to_bits()
+        self.0
     }
 
     /// A number computed by the VM. A NaN must be canonical: one made by arithmetic on
@@ -303,13 +305,13 @@ impl Val {
     #[inline(always)]
     pub(crate) fn num(n: f64) -> Val {
         debug_assert!(n.to_bits() <= NUM_MAX, "non-canonical NaN");
-        Val(n)
+        Val(n.to_bits())
     }
 
     /// A number from outside the VM, whose NaN could have any bits.
     #[inline]
     pub(crate) fn num_canonical(n: f64) -> Val {
-        Val(if n.is_nan() { f64::NAN } else { n })
+        Val(if n.is_nan() { f64::NAN } else { n }.to_bits())
     }
 
     #[inline(always)]
@@ -380,7 +382,7 @@ impl Val {
     /// Whether this is an array.
     #[inline(always)]
     pub(crate) fn is_array(self) -> bool {
-        self.0.to_bits() >> 48 == TAG_OBJECT && self.0.to_bits() & ARRAY_BIT != 0
+        self.0 >> 48 == TAG_OBJECT && self.0 & ARRAY_BIT != 0
     }
 
     #[inline(always)]
@@ -411,7 +413,7 @@ impl Val {
     #[inline(always)]
     pub(crate) fn as_num(self) -> Option<f64> {
         if self.is_float() {
-            Some(self.0)
+            Some(f64::from_bits(self.0))
         } else {
             self.as_int().map(f64::from)
         }
@@ -434,7 +436,7 @@ impl Val {
     #[inline(always)]
     pub(crate) fn unpack(self) -> V {
         if self.is_float() {
-            return V::Num(self.0);
+            return V::Num(f64::from_bits(self.0));
         }
         if let Some(i) = self.as_int() {
             return V::Num(f64::from(i));
