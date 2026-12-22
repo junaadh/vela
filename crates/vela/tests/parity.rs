@@ -367,6 +367,12 @@ fn super_uses_a_home_object() {
 }
 
 #[test]
+fn super_call_uses_the_active_parent() {
+    agree_with_file("super_call_parent.mjs");
+    agree_with_file("super_parents.cjs");
+}
+
+#[test]
 fn classes_called_without_new() {
     agree_with_file("class_calls.cjs");
 }

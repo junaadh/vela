@@ -1,0 +1,43 @@
+null arg ! TypeError
+null none ! TypeError
+null default ! TypeError
+written arrow ! TypeError
+spread arrow ! TypeError
+written method ! TypeError
+spread method ! TypeError
+written async ! TypeError
+spread async ! TypeError
+written gen ! TypeError
+spread gen ! TypeError
+written builtin ! TypeError
+spread builtin ! TypeError
+written bound ! TypeError
+spread bound ! TypeError
+written object ! TypeError
+spread object ! TypeError
+written fproto ! TypeError
+spread fproto ! TypeError
+good written fn {"f":1}true
+good default fn {"f":1}true
+good written cls {"c":1}true
+good default cls {"c":1}true
+good written map {}true
+good default map {}true
+good written arr []true
+good default arr []true
+good written boundOk {"b":1}true
+good default boundOk {"b":1}true
+good written proxy {"p":1}true
+good default proxy {"p":1}true
+good written err {}true
+good default err {}true
+good written promise {}true
+good default promise {}true
+while loop a,z,c
+expression loop z,b,c
+__proto__ proto
+field new1
+base class {"v":1}
+through proxy viaproxy
+refused false,1
+construct 2,2

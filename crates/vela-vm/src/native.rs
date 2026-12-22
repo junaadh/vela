@@ -819,6 +819,7 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
         }
         id::SET_PROTOTYPE => {
             heap.set_prototype(pool, arg(0), arg(1))?;
+            vm.sync_class_parent(program, arg(0), arg(1));
             Ok(arg(0))
         }
         // `Object.create(proto)`: `proto` an object or `null`.

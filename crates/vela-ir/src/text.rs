@@ -106,7 +106,7 @@ pub fn parse(source: &str) -> Result<Module, ParseError> {
             let mut names = Vec::new();
             if parts.as_slice().first().is_some_and(|part| *part == "names") {
                 parts.next();
-                while let Some(part) = parts.as_slice().first().filter(|part| !matches!(**part, "globals" | "derived" | "forwards")) {
+                while let Some(part) = parts.as_slice().first().filter(|part| !matches!(**part, "globals" | "derived" | "parent_cell" | "forwarding")) {
                     names.push(self::name(part)?);
                     parts.next();
                 }
@@ -116,10 +116,14 @@ pub fn parse(source: &str) -> Result<Module, ParseError> {
                 parts.next();
                 derived_this = Some(number(required(&mut parts)?)?);
             }
-            let mut forwards = None;
-            if parts.as_slice().first().is_some_and(|part| *part == "forwards") {
+            let mut parent_cell = None;
+            if parts.as_slice().first().is_some_and(|part| *part == "parent_cell") {
                 parts.next();
-                forwards = Some(number(required(&mut parts)?)?);
+                parent_cell = Some(number(required(&mut parts)?)?);
+            }
+            let forwarding = parts.as_slice().first().is_some_and(|part| *part == "forwarding");
+            if forwarding {
+                parts.next();
             }
             let mut global_names = Vec::new();
             if parts.as_slice().first().is_some_and(|part| *part == "globals") {
@@ -139,7 +143,8 @@ pub fn parse(source: &str) -> Result<Module, ParseError> {
                 names,
                 global_names,
                 derived_this,
-                forwards,
+                parent_cell,
+                forwarding,
                 js_name,
                 length,
                 constructible,
@@ -933,8 +938,11 @@ pub fn print(module: &Module) -> String {
         if let Some(slot) = function.derived_this {
             write!(out, " derived {slot}").unwrap();
         }
-        if let Some(slot) = function.forwards {
-            write!(out, " forwards {slot}").unwrap();
+        if let Some(slot) = function.parent_cell {
+            write!(out, " parent_cell {slot}").unwrap();
+        }
+        if function.forwarding {
+            out.push_str(" forwarding");
         }
         if !function.global_names.is_empty() {
             out.push_str(" globals");

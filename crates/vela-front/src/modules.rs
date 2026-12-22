@@ -1832,16 +1832,26 @@ fn eval_expression(code: &str, span: Span, map: &swc_common::SourceMap) -> Optio
             ast::Expr::Ident(_) | ast::Expr::Lit(ast::Lit::Str(_) | ast::Lit::Bool(_) | ast::Lit::Num(_) | ast::Lit::Null(_)) => true,
             ast::Expr::Paren(inner) => supported(&inner.expr),
             ast::Expr::Member(member) => matches!(member.prop, ast::MemberProp::Ident(_)) && supported(&member.obj),
+            ast::Expr::SuperProp(member) => matches!(member.prop, ast::SuperProp::Ident(_)),
             ast::Expr::Bin(bin) => supported(&bin.left) && supported(&bin.right),
-            ast::Expr::Call(call) => matches!(&call.callee, ast::Callee::Expr(callee) if supported(callee))
-                && call.args.iter().all(|arg| arg.spread.is_none() && supported(&arg.expr)),
+            ast::Expr::Call(call) => {
+                let callee = match &call.callee {
+                    ast::Callee::Super(_) => true,
+                    ast::Callee::Expr(callee) => supported(callee),
+                    ast::Callee::Import(_) => false,
+                };
+                callee && call.args.iter().all(|arg| arg.spread.is_none() && supported(&arg.expr))
+            }
             _ => false,
         }
     }
     let file = map.new_source_file(swc_common::FileName::Anon.into(), code.to_owned());
     let mut errors = Vec::new();
     let mut script = swc_ecma_parser::parse_file_as_script(
-        &file, swc_ecma_parser::Syntax::Es(Default::default()), ast::EsVersion::latest(), None, &mut errors,
+        &file,
+        // Where the call stands decides whether `super` is legal (`super_legal`).
+        swc_ecma_parser::Syntax::Es(swc_ecma_parser::EsSyntax { allow_super_outside_method: true, ..Default::default() }),
+        ast::EsVersion::latest(), None, &mut errors,
     ).ok()?;
     if !errors.is_empty() || script.body.len() != 1 {
         return None;
@@ -1902,13 +1912,95 @@ pub(crate) fn host_requires(body: &mut [ast::ModuleItem]) -> Vec<(String, Span)>
     rewrite.0
 }
 
+/// Where a direct `eval` is written: whether `super.x` and `super()` are legal there.
+#[derive(Clone, Copy, Default)]
+struct SuperAt {
+    property: bool,
+    call: bool,
+    derived: bool,
+    method_like: bool,
+}
+
 /// Rewrites `import(x)` into `%dyn:i(x)` (the loader makes each what its specifier
 /// resolved to) and `import.meta` into `%import_meta`.
 /// Literal direct eval expressions also need their enclosing lexical bindings.
 pub(crate) fn dynamic_imports(body: &mut [ast::ModuleItem], map: &swc_common::SourceMap) -> Dynamic {
     use swc_ecma_visit::{VisitMut, VisitMutWith};
-    struct Rewrite<'a>(Dynamic, &'a swc_common::SourceMap);
+    struct Rewrite<'a>(Dynamic, &'a swc_common::SourceMap, SuperAt);
+    impl Rewrite<'_> {
+        fn with_super<T>(&mut self, at: SuperAt, f: impl FnOnce(&mut Self) -> T) -> T {
+            let saved = self.2;
+            self.2 = at;
+            let result = f(self);
+            self.2 = saved;
+            result
+        }
+    }
     impl VisitMut for Rewrite<'_> {
+        fn visit_mut_function(&mut self, function: &mut ast::Function) {
+            if self.2.method_like {
+                self.2.method_like = false;
+                function.visit_mut_children_with(self);
+            } else {
+                self.with_super(SuperAt::default(), |this| function.visit_mut_children_with(this));
+            }
+        }
+        fn visit_mut_class(&mut self, class: &mut ast::Class) {
+            let derived = class.super_class.is_some();
+            let saved = self.2.derived;
+            self.2.derived = derived;
+            class.visit_mut_children_with(self);
+            self.2.derived = saved;
+        }
+        fn visit_mut_constructor(&mut self, constructor: &mut ast::Constructor) {
+            let at = SuperAt { property: true, call: self.2.derived, derived: self.2.derived, method_like: false };
+            self.with_super(at, |this| constructor.visit_mut_children_with(this));
+        }
+        fn visit_mut_class_method(&mut self, method: &mut ast::ClassMethod) {
+            method.key.visit_mut_with(self);
+            let at = SuperAt { property: true, call: false, derived: self.2.derived, method_like: true };
+            self.with_super(at, |this| method.function.visit_mut_with(this));
+        }
+        fn visit_mut_private_method(&mut self, method: &mut ast::PrivateMethod) {
+            let at = SuperAt { property: true, call: false, derived: self.2.derived, method_like: true };
+            self.with_super(at, |this| method.function.visit_mut_with(this));
+        }
+        fn visit_mut_static_block(&mut self, block: &mut ast::StaticBlock) {
+            let at = SuperAt { property: true, call: false, derived: self.2.derived, method_like: false };
+            self.with_super(at, |this| block.visit_mut_children_with(this));
+        }
+        fn visit_mut_class_prop(&mut self, prop: &mut ast::ClassProp) {
+            prop.key.visit_mut_with(self);
+            let at = SuperAt { property: true, call: false, derived: self.2.derived, method_like: false };
+            self.with_super(at, |this| {
+                prop.value.visit_mut_with(this);
+                prop.decorators.visit_mut_with(this);
+            });
+        }
+        fn visit_mut_private_prop(&mut self, prop: &mut ast::PrivateProp) {
+            let at = SuperAt { property: true, call: false, derived: self.2.derived, method_like: false };
+            self.with_super(at, |this| prop.value.visit_mut_with(this));
+        }
+        fn visit_mut_prop(&mut self, prop: &mut ast::Prop) {
+            match prop {
+                ast::Prop::Method(method) => {
+                    method.key.visit_mut_with(self);
+                    let at = SuperAt { property: true, call: false, derived: self.2.derived, method_like: true };
+                    self.with_super(at, |this| method.function.visit_mut_with(this));
+                }
+                ast::Prop::Getter(getter) => {
+                    getter.key.visit_mut_with(self);
+                    let at = SuperAt { property: true, call: false, derived: self.2.derived, method_like: true };
+                    self.with_super(at, |this| getter.function.visit_mut_with(this));
+                }
+                ast::Prop::Setter(setter) => {
+                    setter.key.visit_mut_with(self);
+                    let at = SuperAt { property: true, call: false, derived: self.2.derived, method_like: true };
+                    self.with_super(at, |this| setter.function.visit_mut_with(this));
+                }
+                _ => prop.visit_mut_children_with(self),
+            }
+        }
         fn visit_mut_expr(&mut self, expr: &mut ast::Expr) {
             expr.visit_mut_children_with(self);
             match expr {
@@ -1933,6 +2025,7 @@ pub(crate) fn dynamic_imports(body: &mut [ast::ModuleItem], map: &swc_common::So
                         && arg.spread.is_none()
                         && let Some(code) = literal(&arg.expr)
                         && let Some(expression) = eval_expression(&code, call.span, self.1)
+                        && super_legal(&expression, self.2)
                     {
                         let function = std::mem::replace(callee, Box::new(ast::Expr::Ident(ident("%direct_eval"))));
                         call.args.insert(0, ast::ExprOrSpread { spread: None, expr: function });
@@ -2015,11 +2108,35 @@ pub(crate) fn dynamic_imports(body: &mut [ast::ModuleItem], map: &swc_common::So
         };
         (parts.len() > 1 && (parts[0].starts_with("./") || parts[0].starts_with("../"))).then_some(parts)
     }
-    let mut rewrite = Rewrite(Dynamic::default(), map);
+    let mut rewrite = Rewrite(Dynamic::default(), map, SuperAt::default());
     for item in body {
         item.visit_mut_with(&mut rewrite);
     }
     rewrite.0
+}
+
+/// Whether every `super` in `expr` is legal at this `eval` call: a property in a method
+/// (through arrows), `super()` in a derived constructor (through arrows).
+fn super_legal(expr: &ast::Expr, at: SuperAt) -> bool {
+    use swc_ecma_visit::{Visit, VisitWith};
+    struct Uses {
+        property: bool,
+        call: bool,
+    }
+    impl Visit for Uses {
+        fn visit_super_prop_expr(&mut self, _: &ast::SuperPropExpr) {
+            self.property = true;
+        }
+        fn visit_call_expr(&mut self, call: &ast::CallExpr) {
+            if matches!(call.callee, ast::Callee::Super(_)) {
+                self.call = true;
+            }
+            call.visit_children_with(self);
+        }
+    }
+    let mut uses = Uses { property: false, call: false };
+    expr.visit_with(&mut uses);
+    (!uses.property || at.property) && (!uses.call || at.call)
 }
 
 /// Whether `text` is `parts` with anything between each two (a dynamic import pattern).

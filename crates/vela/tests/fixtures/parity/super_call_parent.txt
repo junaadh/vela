@@ -1,0 +1,27 @@
+arg proto {"r":1}
+after set {"r":2}
+reflect back {"p":3}
+proto set {"r":4}
+arg object ! TypeError Super constructor #<Object> of Q is not a constructor
+args first ! TypeError Super constructor #<Object> of Q is not a constructor
+args ran 1
+extends null ! TypeError Super constructor null of Q is not a constructor
+null then R {"r":5}
+reflect construct {"p":6}
+default {"r":7}
+default fields {"r":8,"f":1}
+subclass {"r":9}
+loop {"r":10} {"r":11}
+proxy parent {"r":12}
+eval super.m A
+eval super.n A1
+eval getter A
+eval arrow A
+eval nested fn ! SyntaxError
+eval super() {"x":13}
+eval object home
+eval field A
+eval static field S
+eval static block S
+eval super() in method ! SyntaxError
+indirect 2

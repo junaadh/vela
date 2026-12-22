@@ -235,7 +235,7 @@ pub(crate) enum Insn {
     /// The next call is `super(...)`'s.
     ArmSuper {},
     /// `[callee, this, given]`: passes on the arguments the function was called with (see
-    /// `FuncInfo::forwards`).
+    /// `FuncInfo::forwarding`).
     CallForward { dst: u16, args: u32 },
     /// `args`: `[site, array slot, 0]`.
     CallMethodSpread { dst: u16, args: u32 },
@@ -440,10 +440,12 @@ pub(crate) struct FuncInfo {
     pub frame: u32,
     /// It reads its callee (`Insn::Callee`): calls set `Vm::callee` for it.
     pub callee: bool,
-    /// A default constructor that only calls its parent, which its captured cell of this
-    /// number has. The arguments wait where its frame ends, which is where the parent's go,
-    /// and its parameter says how many: no array of them is made.
-    pub forwards: Option<u32>,
+    /// The captured cell that holds a derived constructor's parent, when it captured one.
+    pub parent_cell: Option<u32>,
+    /// A default constructor that only calls its parent. The arguments wait where its frame
+    /// ends, which is where the parent's go, and its parameter says how many: no array of
+    /// them is made.
+    pub forwarding: bool,
 }
 
 impl FuncInfo {
@@ -453,7 +455,7 @@ impl FuncInfo {
 
     /// One left for later. Its `callee` has calls take the path that looks for that.
     fn later(function: &Function) -> Self {
-        Self { entry: Self::LATER, locals: 0, captures: function.captures, params: 0, rest: false, frame: 0, callee: true, forwards: None }
+        Self { entry: Self::LATER, locals: 0, captures: function.captures, params: 0, rest: false, frame: 0, callee: true, parent_cell: function.parent_cell, forwarding: function.forwarding }
     }
 }
 
@@ -934,7 +936,8 @@ impl Lowered {
             }
             out.bool(f.rest);
             out.bool(f.callee);
-            out.u32(f.forwards.unwrap_or(u32::MAX));
+            out.u32(f.parent_cell.unwrap_or(u32::MAX));
+            out.bool(f.forwarding);
         }
         // Sources: each distinct text once.
         let mut texts: Vec<&vela_ir::FileText> = Vec::new();
@@ -1025,8 +1028,9 @@ impl Lowered {
             let [entry, locals, captures, params, frame] =
                 [input.u32()?, input.u32()?, input.u32()?, input.u32()?, input.u32()?];
             let (rest, callee) = (input.bool()?, input.bool()?);
-            let forwards = Some(input.u32()?).filter(|&cell| cell != u32::MAX);
-            Some(FuncInfo { entry, locals, captures, params, frame, rest, callee, forwards })
+            let parent_cell = Some(input.u32()?).filter(|&cell| cell != u32::MAX);
+            let forwarding = input.bool()?;
+            Some(FuncInfo { entry, locals, captures, params, frame, rest, callee, parent_cell, forwarding })
         })?;
         // Borrowed: read as text only where a function's source is asked for.
         let texts: Vec<&'static [u8]> = input.list(|input| {
@@ -1617,7 +1621,8 @@ impl<'a> FunctionLowering<'a> {
             captures: self.function.captures,
             params: self.function.blocks[0].params.len() as u32,
             rest: self.function.rest,
-            forwards: self.function.forwards,
+            parent_cell: self.function.parent_cell,
+            forwarding: self.function.forwarding,
             frame: self.temp + 1,
             callee: self
                 .function

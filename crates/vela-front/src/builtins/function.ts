@@ -71,7 +71,8 @@ function functionBodyEscapes(body: string): boolean {
 // `Function.prototype` is itself a built-in function: it takes any arguments and returns
 // `undefined`, `new` refuses it, and `typeof` calls it "function". Registered first, so
 // every function made after it inherits from it.
-const functionPrototype = (): undefined => undefined;
+// Made in a literal, so that it has no name of its own.
+const functionPrototype = { "": (): undefined => undefined }[""];
 __vela_native("setIntrinsic", 9, functionPrototype);
 __vela_native("setPrototype", functionPrototype, Object.prototype);
 __vela_native("defineProperty", functionPrototype, "name", "", 4);

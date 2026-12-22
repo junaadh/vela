@@ -3022,7 +3022,7 @@ impl Vm {
         if argc < fixed {
             self.regs[base + argc..base + fixed].fill(Val::UNDEFINED);
         }
-        if info.forwards.is_some() {
+        if info.forwarding {
             // Nothing the function runs before `CallForward` allocates or uses what is there.
             self.reserve(top + argc);
             self.regs.copy_within(base..base + argc, top);
@@ -3258,7 +3258,13 @@ impl Vm {
         if self.heap.needs_new(callee) {
             return Err(RunError::Fault(Fault::NeedsNew));
         }
+        // `super()`, not the `new` itself: that one's frame shows in traces.
+        let inner = self.heap.constructing.is_some_and(|(object, class)| object == this && class != callee);
         let armed = self.heap.take_construct_receiver(this);
+        let callee = if inner { self.runs_for(program, callee) } else { callee };
+        if armed && !self.heap.constructible(program.pool(), callee) {
+            return Err(RunError::Fault(Fault::NotConstructor));
+        }
         let constructs = !armed && self.heap.class_call(callee) == Some(ClassCall::Construct);
         if !armed && !constructs {
             let argc = self.pass_spread(program, array, top)?;
@@ -3298,6 +3304,13 @@ impl Vm {
         let (callee, this, given) = (operand(0), operand(1), operand(2));
         let argc = given.as_int().and_then(|count| usize::try_from(count).ok()).ok_or(Fault::NotFunction)?;
         let callee = self.runs_for(program, callee);
+        if !self.heap.constructible(program.pool(), callee) {
+            return Err(RunError::Fault(if self.function(self.heap.constructor(callee).unwrap_or(callee)).is_some() {
+                Fault::NotConstructor
+            } else {
+                Fault::NotFunction
+            }));
+        }
         let armed = self.heap.constructing.is_some_and(|(object, _)| object == this);
         self.heap.construct_call = false;
         if !armed && self.heap.class_call(callee) == Some(ClassCall::Construct) {
@@ -3340,10 +3353,38 @@ impl Vm {
     fn forwarded(&self, program: &Program, class: Val) -> Option<Val> {
         let V::Closure(index) = self.heap.constructor(class)?.unpack() else { return None };
         let rec = self.heap.closure(index)?;
-        let info = program.funcs.get(program.is_local_func(rec.func)? as usize)?.get();
-        let cell = *self.heap.captures(rec)?.get(info.forwards? as usize)?;
+        let info = self.func_info(program, rec.func)?;
+        if !info.forwarding {
+            return None;
+        }
+        let cell = *self.heap.captures(rec)?.get(info.parent_cell? as usize)?;
         let parent = *self.heap.cells.get(cell)?;
         self.function(self.heap.constructor(parent).unwrap_or(parent)).map(|_| parent)
+    }
+
+    /// `FuncInfo` of `func`, in this program or another loaded one.
+    #[inline(always)]
+    fn func_info(&self, current: &Program, func: u32) -> Option<load::FuncInfo> {
+        if let Some(local) = current.is_local_func(func) {
+            return Some(current.funcs.get(local as usize)?.get());
+        }
+        let (program, local) = self.resolve_foreign(current, func).ok()?;
+        Some(program.funcs.get(local as usize)?.get())
+    }
+
+    /// After a successful `[[SetPrototypeOf]]` of a class, keep that class's `%parent` cell
+    /// equal to its new `[[Prototype]]`. A constructor that never captured `%parent` has
+    /// nothing to write.
+    pub(crate) fn sync_class_parent(&mut self, program: &Program, class: Val, parent: Val) {
+        let Some(ctor) = self.heap.constructor(class) else { return };
+        let V::Closure(index) = ctor.unpack() else { return };
+        let Some(rec) = self.heap.closure(index) else { return };
+        let Some(info) = self.func_info(program, rec.func) else { return };
+        let Some(capture) = info.parent_cell else { return };
+        let Some(&cell) = self.heap.captures(rec).and_then(|cells| cells.get(capture as usize)) else { return };
+        if let Some(slot) = self.heap.cell_mut(cell) {
+            *slot = parent;
+        }
     }
 
     /// `call.method.spread` at `here`, whose operands at `args` are `[site, array, 0]`.
@@ -4845,6 +4886,15 @@ impl Vm {
                 )
             }
             (Fault::NotFunction | Fault::NotConstructor, Insn::CallThis { args, .. } | Insn::CallSpread { args, .. })
+                if self.super_armed_call(program, at) =>
+            {
+                format!(
+                    "Super constructor {} of {} is not a constructor",
+                    self.super_constructor_text(program, reg(op(args))),
+                    self.super_class_name(program),
+                )
+            }
+            (Fault::NotFunction | Fault::NotConstructor, Insn::CallThis { args, .. } | Insn::CallSpread { args, .. })
                 if constructs(op(args) as u16) =>
             {
                 format!("{} is not a constructor", written(op(args)))
@@ -4862,13 +4912,12 @@ impl Vm {
                 Fault::NotFunction,
                 Insn::CallMethod { args, .. } | Insn::CallMethodSpread { args, .. },
             ) => format!("{} is not a function", self.written_method(program, at, args)?),
-            (Fault::NotFunction, Insn::CallForward { args, .. }) => {
-                let frame = program.frame(self.fault_pc)?;
-                let class = match frame.function.strip_prefix("new ") {
-                    Some("<anonymous>") | None => "anonymous class".into(),
-                    Some(class) => class.to_string(),
-                };
-                format!("Super constructor {} of {class} is not a constructor", show(reg(op(args))))
+            (Fault::NotFunction | Fault::NotConstructor, Insn::CallForward { args, .. }) => {
+                format!(
+                    "Super constructor {} of {} is not a constructor",
+                    self.super_constructor_text(program, reg(op(args))),
+                    self.super_class_name(program),
+                )
             }
             (Fault::NeedsNew, Insn::CallValue { args, .. } | Insn::CallThis { args, .. } | Insn::CallSpread { args, .. }) => {
                 self.needs_new_message(program, reg(op(args)))
@@ -5053,6 +5102,45 @@ impl Vm {
     /// A function in an error message: `function f`.
     fn function_shown(&self, program: &Program, value: Val, kind: &str) -> String {
         format!("{kind} {}", self.function_name(program, value)).trim_end().into()
+    }
+
+    /// Whether the failing `CallThis`/`CallSpread` is `super(...)`.
+    fn super_armed_call(&self, program: &Program, at: usize) -> bool {
+        match program.code.get(at.wrapping_sub(1)).map(|insn| insn.get()) {
+            Some(load::Insn::ArmSuper {}) => true,
+            Some(load::Insn::Native { args, .. }) => {
+                program.operands.get(args as usize).copied() == Some(crate::native::id::ARM_NEW_TARGET)
+            }
+            _ => false,
+        }
+    }
+
+    /// `X` in `Super constructor X of Q is not a constructor`: `#<Object>`, `null` for
+    /// `null` and for an anonymous function.
+    fn super_constructor_text(&self, program: &Program, value: Val) -> String {
+        match value.unpack() {
+            V::Null | V::Undefined => "null".into(),
+            V::Fn(_) | V::Closure(_) => {
+                let name = self.function_name(program, value);
+                if name.is_empty() { "null".into() } else { name }
+            }
+            V::Object(_) if self.heap.constructor(value).is_some() => {
+                let name = self.function_name(program, value);
+                if name.is_empty() { "null".into() } else { name }
+            }
+            V::Object(_) | V::Array(_) => self.object_text(program, value),
+            _ => self.describe(program, value),
+        }
+    }
+
+    /// `Q` in that message.
+    fn super_class_name(&self, program: &Program) -> String {
+        let Some(frame) = program.frame(self.fault_pc) else { return "anonymous class".into() };
+        // V8 names the function that ran `super`: the constructor, or an arrow in it.
+        match frame.function.strip_prefix("new ").unwrap_or(&frame.function) {
+            "<anonymous>" => "anonymous class".into(),
+            name => name.to_string(),
+        }
     }
 
     /// `value` in an error message: `undefined`, `5`, `"text"`, `#<Point>`.
@@ -6003,6 +6091,9 @@ impl Vm {
                     // `super()`, not the `new` itself: that one's frame shows in traces.
                     let inner = self.heap.constructing.is_some_and(|(object, class)| object == this && class != callee);
                     let callee = if inner { self.runs_for(program, callee) } else { callee };
+                    if inner && !self.heap.constructible(pool, callee) {
+                        return Err(RunError::Fault(Fault::NotConstructor));
+                    }
                     if !armed && self.heap.class_call(callee) == Some(ClassCall::Construct) {
                         (base, top, pc) = self.enter_new(program, callee, args + 2, base, top, pc, dst.into(), &limits)?;
                         continue;

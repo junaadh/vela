@@ -4280,7 +4280,8 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             names: Vec::new(),
             global_names: Vec::new(),
             derived_this: None,
-            forwards: None,
+            parent_cell: None,
+            forwarding: false,
             js_name: String::new(),
             length: 0,
             constructible: false,
@@ -4344,7 +4345,8 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 names: Vec::new(),
                 global_names: Vec::new(),
                 derived_this: None,
-                forwards: None,
+                parent_cell: None,
+                forwarding: false,
                 js_name: String::new(),
                 length: 0,
                 constructible: false,
@@ -4381,7 +4383,8 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 names: Vec::new(),
                 global_names: Vec::new(),
                 derived_this: None,
-                forwards: None,
+                parent_cell: None,
+                forwarding: false,
                 js_name: String::new(),
                 length: 3,
                 constructible: false,
@@ -4422,7 +4425,8 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 names: Vec::new(),
                 global_names: Vec::new(),
                 derived_this: None,
-                forwards: None,
+                parent_cell: None,
+                forwarding: false,
                 js_name: String::new(),
                 length: 0,
                 constructible: true,
@@ -4484,7 +4488,8 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 names: Vec::new(),
                 global_names: Vec::new(),
                 derived_this: None,
-                forwards: None,
+                parent_cell: None,
+                forwarding: false,
                 js_name: String::new(),
                 length: 3,
                 constructible: false,
@@ -4614,7 +4619,8 @@ fn stub(name: String, display: String, meta: &Meta, captures: u32, context: &Con
         names: Vec::new(),
         global_names: Vec::new(),
         derived_this: None,
-        forwards: None,
+        parent_cell: None,
+        forwarding: false,
         js_name: meta.js_name.clone(),
         length: meta.length,
         constructible: meta.constructible,
@@ -5016,8 +5022,10 @@ struct Builder<'a> {
     js_name_next: Option<String>,
     /// The local whose `this` only `super()` sets (see `Function::derived_this`).
     derived_this: Option<u32>,
-    /// See `Function::forwards`.
-    forwards: Option<u32>,
+    /// See `Function::parent_cell`.
+    parent_cell: Option<u32>,
+    /// See `Function::forwarding`.
+    forwarding: bool,
     /// The next closure is a derived class's written constructor.
     derived_next: bool,
     /// A derived class's constructor: `super()` may replace `this`, which it returns.
@@ -5336,7 +5344,8 @@ impl<'a> Builder<'a> {
             name_hint: None,
             js_name_next: None,
             derived_this: None,
-            forwards: None,
+            parent_cell: None,
+            forwarding: false,
             derived_next: false,
             derived_ctor: false,
             source_next: None,
@@ -5515,7 +5524,8 @@ impl<'a> Builder<'a> {
             names: self.local_names,
             global_names: self.global_names,
             derived_this: self.derived_this,
-            forwards: self.forwards,
+            parent_cell: self.parent_cell,
+            forwarding: self.forwarding,
             js_name: self.meta.js_name,
             length: self.meta.length,
             constructible: self.meta.constructible,
@@ -8980,14 +8990,6 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// The parent class, in a derived class's constructor and methods.
-    fn parent_class(&mut self, node: &impl Spanned) -> Result<Reg> {
-        match self.binding("%parent") {
-            Some(binding) => Ok(self.emit(Op::LocalGet(binding.slot))),
-            None => Err(self.error(node, "super outside a derived class")),
-        }
-    }
-
     /// The home object of the enclosing method, constructor or field initializer.
     fn home_object(&mut self, node: &impl Spanned) -> Result<Reg> {
         match self.binding("%home") {
@@ -9068,12 +9070,15 @@ impl<'a> Builder<'a> {
     }
 
     /// `super(args)`: runs the parent constructor on this object, then this class's
-    /// fields. Its value is `this`.
+    /// fields. Its value is `this`. The parent cell is read after the arguments, so a
+    /// `setPrototypeOf` in an argument is the constructor `super()` runs.
     fn super_call(&mut self, call: &ast::CallExpr) -> Result<ExprValue> {
-        let parent = self.parent_class(call)?;
+        if self.binding("%parent").is_none() {
+            return Err(self.error(call, "super outside a derived class"));
+        }
         let receiver = self.binding("%receiver").ok_or_else(|| self.error(call, "super outside a derived class"))?;
         let receiver = self.emit(Op::LocalGet(receiver.slot));
-        let result = self.call_with_this_armed(parent, receiver, &call.args, true)?.reg;
+        let result = self.super_construct(receiver, &call.args)?.reg;
         let this = self.super_result(receiver, result);
         if let Some(binding) = self.binding("this") {
             // Fails when an earlier `super()` set it.
@@ -9236,6 +9241,8 @@ impl<'a> Builder<'a> {
                 let parent = self.expr(parent)?.reg;
                 parent_class = Some(parent);
                 let slot = self.hidden_binding("%parent");
+                // Filled with the class's `[[Prototype]]` once `classParent` has set it
+                // (`extends null` is `Function.prototype`).
                 self.emit(Op::LocalInit(slot, parent));
                 // A constructor or `null`, with an object or `null` as its `prototype`.
                 let outer = self.loc;
@@ -9355,6 +9362,14 @@ impl<'a> Builder<'a> {
             name: "classParent".into(),
             args: vec![cls, parent],
         });
+        if derived {
+            let actual = self.emit(Op::Native {
+                name: "prototypeOf".into(),
+                args: vec![cls],
+            });
+            let slot = self.binding("%parent").expect("a derived class binds its parent").slot;
+            self.emit(Op::LocalSet(slot, actual));
+        }
         self.define_with(prototype, Key::Name(units("constructor")), cls, METHOD);
         // The elements in order: methods defined, field keys evaluated. Static fields and
         // blocks run after, in order, each as a method of the class.
@@ -9668,12 +9683,13 @@ impl<'a> Builder<'a> {
                     .binding("%parent")
                     .expect("a derived class binds its parent")
                     .slot;
+                child.parent_cell = Some(slot);
                 let parent = child.emit(Op::LocalGet(slot));
                 let this = child.this_value();
                 let args = child.binding("%args").expect("rest parameter").slot;
                 let args = child.emit(Op::LocalGet(args));
                 if fields.is_empty() {
-                    child.forwards = Some(slot);
+                    child.forwarding = true;
                     let result = child.emit(Op::CallForward { callee: parent, this, given: args });
                     let result = child.emit(Op::ConstructResult(result, this));
                     child.seal(Terminator::Return(result));
@@ -9727,6 +9743,9 @@ impl<'a> Builder<'a> {
         self.closure(&params, mentions.map(Into::into), true, &|child| {
             child.class_fields = fields.to_vec();
             child.derived_ctor = derived;
+            if derived {
+                child.parent_cell = child.binding("%parent").map(|binding| binding.slot);
+            }
             if !derived && !assigned {
                 child.init_fields(fields)?;
             }
@@ -9750,24 +9769,38 @@ impl<'a> Builder<'a> {
         this: Reg,
         args: &[ast::ExprOrSpread],
     ) -> Result<ExprValue> {
-        self.call_with_this_armed(callee, this, args, false)
+        // The arguments may branch (a spread's `%is_array(x) ? x : %iterable(x)`, a
+        // conditional): keep both across.
+        for reg in [callee, this] {
+            if !self.live.iter().any(|&(live, _)| live == reg) {
+                self.live.push((reg, Type::Value));
+            }
+        }
+        let op = if has_spread(args) {
+            let array = self.call_array(args)?;
+            Op::CallSpread {
+                callee,
+                this,
+                args: array,
+            }
+        } else {
+            let args = self.arguments(args)?;
+            Op::CallThis { callee, this, args }
+        };
+        Ok(self.value(op, Type::Value))
     }
 
-    /// `call_with_this`; with `arm` (`super(...)`), once the arguments have run (and
-    /// perhaps used `new`), the parent initializes this object instead of making another.
-    /// `new.target` is passed on when this constructor saved it; otherwise the `new`
-    /// that entered here is still the one recorded, and only needs re-arming.
-    fn call_with_this_armed(
-        &mut self,
-        callee: Reg,
-        this: Reg,
-        args: &[ast::ExprOrSpread],
-        arm: bool,
-    ) -> Result<ExprValue> {
+    /// `super(...)`: the arguments run first, then the parent cell is read, then the call
+    /// is armed: once they have run (and perhaps used `new`), the parent initializes this
+    /// object instead of making another. `new.target` is passed on when this constructor
+    /// saved it; otherwise the `new` that entered here is still the one recorded.
+    fn super_construct(&mut self, this: Reg, args: &[ast::ExprOrSpread]) -> Result<ExprValue> {
+        // `super(c ? a : b)` reads `this` before the arguments branch: keep it across.
+        if !self.live.iter().any(|&(live, _)| live == this) {
+            self.live.push((this, Type::Value));
+        }
+        let parent = self.binding("%parent").expect("checked by super_call").slot;
         let arm = |builder: &mut Self| {
-            if !arm {
-                return;
-            }
             if let Some(binding) = builder.binding("%new_target") {
                 let target = builder.emit(Op::LocalGet(binding.slot));
                 builder.emit(Op::Native {
@@ -9778,15 +9811,9 @@ impl<'a> Builder<'a> {
                 builder.emit(Op::ArmSuper);
             }
         };
-        // The arguments may branch (a spread's `%is_array(x) ? x : %iterable(x)`, a
-        // conditional): keep both across. `super(c ? a : b)` reads `this` before them.
-        for reg in [callee, this] {
-            if !self.live.iter().any(|&(live, _)| live == reg) {
-                self.live.push((reg, Type::Value));
-            }
-        }
         let op = if has_spread(args) {
             let array = self.call_array(args)?;
+            let callee = self.emit(Op::LocalGet(parent));
             arm(self);
             Op::CallSpread {
                 callee,
@@ -9795,6 +9822,7 @@ impl<'a> Builder<'a> {
             }
         } else {
             let args = self.arguments(args)?;
+            let callee = self.emit(Op::LocalGet(parent));
             arm(self);
             Op::CallThis { callee, this, args }
         };

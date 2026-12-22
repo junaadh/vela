@@ -2142,6 +2142,9 @@ handler! {
         // `super()`, not the `new` itself: that one's frame shows in traces.
         let inner = cx.vm.heap.constructing.is_some_and(|(object, class)| object == this && class != callee);
         let callee = if inner { cx.vm.runs_for(cx.program, callee) } else { callee };
+        if inner && !cx.vm.heap.constructible(cx.program.pool(), callee) {
+            fail!(RunError::Fault(Fault::NotConstructor))
+        }
         if !armed && cx.vm.heap.class_call(callee) == Some(crate::heap::ClassCall::Construct) {
             cx.vm.fault_pc = pc;
             let entered = cx.vm.enter_new(cx.program, callee, args + 2, cx.base, cx.top, pc + 1, dst.into(), &cx.limits);
@@ -2253,7 +2256,7 @@ handler! {
 #[inline(always)]
 fn forwards(program: &Program, func: u32) -> bool {
     let info = program.is_local_func(func).and_then(|local| program.funcs.get(local as usize));
-    info.is_some_and(|info| info.get().forwards.is_some())
+    info.is_some_and(|info| info.get().forwarding)
 }
 
 handler! {
@@ -3306,6 +3309,14 @@ handlers! {
         let arms = cx.vm.heap.construct_call;
         let class = cx.vm.heap.constructor(callee);
         if class.is_some() && !arms {
+            slow!(op_call_this_slow)
+        }
+        // `super()` of a parent that is no class: the slow path checks it is a constructor.
+        if arms
+            && class.is_none()
+            && cx.vm.heap.constructing.is_none_or(|(_, class)| class != callee)
+            && !cx.vm.heap.constructible(cx.program.pool(), callee)
+        {
             slow!(op_call_this_slow)
         }
         let callee = class.unwrap_or(callee);

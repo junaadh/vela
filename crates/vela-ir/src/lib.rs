@@ -192,10 +192,12 @@ pub struct Function {
     /// The local that holds a derived constructor's `this`, unset until `super()` returns,
     /// in the constructor and its arrows. For error messages.
     pub derived_this: Option<u32>,
-    /// A derived class's default constructor with no fields, which only passes its arguments
-    /// on: the captured local with its parent. Its rest parameter then holds how many there
-    /// are, for `Op::CallForward`.
-    pub forwards: Option<u32>,
+    /// The captured local that holds a derived constructor's parent (`%parent`), when this
+    /// constructor captured it. `Object.setPrototypeOf` of the class writes that cell.
+    pub parent_cell: Option<u32>,
+    /// A derived class's default constructor with no fields: it only passes its arguments
+    /// on. Its rest parameter then holds how many there are, for `Op::CallForward`.
+    pub forwarding: bool,
     /// As JavaScript sees the function: its `name` property (`""` when anonymous)...
     pub js_name: String,
     /// ...its `length` (parameters before the first default or rest)...
@@ -530,7 +532,7 @@ pub enum Op {
     /// Before the call `super(...)` makes, its arguments read: the call initializes this
     /// object. Without it `Error`, callable without `new`, would make another.
     ArmSuper,
-    /// `super(...args)` in a function that `forwards`: calls `callee` with the `given`
+    /// `super(...args)` in a `forwarding` function: calls `callee` with the `given`
     /// arguments the function was called with, which wait where its frame ends.
     CallForward { callee: Reg, this: Reg, given: Reg },
     /// Registers what the VM itself uses, in order: the classes it instantiates for its
