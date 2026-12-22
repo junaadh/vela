@@ -50,6 +50,15 @@ function runMicrotasks(): void {
     } else if (kind === 0) {
       slots[0] = slots[1] = slots[2] = undefined;
       return;
+    } else if (kind === 8) {
+      const onFinally = slots[0] as Callable;
+      try {
+        result = onFinally();
+      } catch (error) {
+        result = error;
+        threw = true;
+      }
+      if (promiseAsyncHooks.resolve !== undefined) flushPromiseResolves();
     } else if (kind === 2) {
       (slots[0] as Callable)();
     } else if (kind === 3) {
@@ -67,6 +76,14 @@ function runMicrotasks(): void {
       asyncGeneratorRun(slots[0] as object, slots[1], slots[2] as number);
     } else if (kind === 4) {
       resolvePromise(slots[0], slots[1]);
+    } else if (kind === 9) {
+      try {
+        result = finallyRest(Promise, slots[0], slots[1], slots[2] as boolean);
+      } catch (error) {
+        result = error;
+        threw = true;
+      }
+      if (promiseAsyncHooks.resolve !== undefined) flushPromiseResolves();
     } else {
       (slots[0] as Callable)(slots[1]);
     }
@@ -585,25 +602,25 @@ function promiseResolve(C: unknown, value: unknown): unknown {
   return capability.promise;
 }
 
+// What `finally`'s handlers do once `onFinally()` has returned `result`: wait for
+// `result` through `C` and pass the original outcome on.
+function finallyRest(C: unknown, result: unknown, value: unknown, rejected: boolean): unknown {
+  const promise = promiseResolve(C, result);
+  const thunk = rejected
+    ? (): unknown => {
+        throw value;
+      }
+    : (): unknown => value;
+  return invokeThen(promise, thunk, undefined);
+}
+
 // `finally`'s two handlers, which wait for `onFinally`'s result and then pass the
 // outcome on.
 function thenFinally(C: unknown, onFinally: Callable): (value: unknown) => unknown {
-  return (value: unknown): unknown => {
-    const promise = promiseResolve(C, onFinally());
-    return invokeThen(promise, (): unknown => value, undefined);
-  };
+  return (value: unknown): unknown => finallyRest(C, onFinally(), value, false);
 }
 function catchFinally(C: unknown, onFinally: Callable): (reason: unknown) => unknown {
-  return (reason: unknown): unknown => {
-    const promise = promiseResolve(C, onFinally());
-    return invokeThen(
-      promise,
-      (): unknown => {
-        throw reason;
-      },
-      undefined,
-    );
-  };
+  return (reason: unknown): unknown => finallyRest(C, onFinally(), reason, true);
 }
 
 // What the combinators share: C's `resolve`, the iterator, and a rejection of the result

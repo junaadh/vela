@@ -114,5 +114,6 @@ const directFunctions: unknown[] = [
   Promise.all,
   Promise.allSettled,
   Promise.race,
+  Promise.prototype.finally,
 ];
 for (let i = 0; i < directFunctions.length; i++) __vela_native("setDirect", i, directFunctions[i]);

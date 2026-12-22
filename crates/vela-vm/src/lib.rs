@@ -4313,6 +4313,15 @@ impl Vm {
     fn async_frames(&mut self, program: &Program, limit: usize) -> Vec<StackFrame> {
         let pool = program.pool();
         let mut frames = Vec::new();
+        if self.heap.in_finally() {
+            frames.push(StackFrame {
+                function: "<anonymous>".into(),
+                file: String::new(),
+                line: 0,
+                column: 0,
+                len: 0,
+            });
+        }
         let Some(mut promise) = self.heap.async_trace_start(pool) else {
             return frames;
         };

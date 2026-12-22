@@ -41,6 +41,10 @@ const JOB_RESUME: f64 = 6.0;
 /// Resume the async generator `slots[0]` the same way: through the prelude's
 /// `asyncGeneratorRun`, which serves its queue after.
 const JOB_RESUME_GENERATOR: f64 = 7.0;
+/// Call `finally` handler `slots[0]()` with no arguments; pass the outcome to `nextJob`.
+const JOB_FINALLY: f64 = 8.0;
+/// Finish a `finally` reaction whose result needs JavaScript (`slots`: `[result, value, rejected]`).
+const JOB_FINALLY_REST: f64 = 9.0;
 
 /// The resume modes of an async function's task (`__vela_resume`): a generator's are 0
 /// to 2, so neither can resume the other's.
@@ -60,6 +64,12 @@ enum ReactionKind {
     All,
     AllSettled,
     Race,
+    /// `Promise.prototype.finally`: `on_fulfilled` is `onFinally`; while it runs, `resolve`
+    /// holds the settled argument and `reject` whether the promise rejected.
+    Finally,
+    /// `finally`'s internal thunk settling `derived` (`p3`), with the original argument in
+    /// `resolve` and rejected flag in `reject`.
+    FinallyThunk,
 }
 
 /// A PromiseReaction: what settles once its promise does. `derived` is the promise
@@ -631,6 +641,13 @@ impl Heap {
         self.is_promise(derived).then_some(derived)
     }
 
+    /// Whether the running reaction calls a `finally` handler, which V8 does from a function
+    /// of its own.
+    pub(crate) fn in_finally(&self) -> bool {
+        self.promises.resumed == Val::UNDEFINED
+            && self.promises.current.is_some_and(|reaction| reaction.kind == ReactionKind::Finally)
+    }
+
     /// The promise of the request at the head of async generator task `task`'s queue.
     fn async_generator_request_promise(&mut self, pool: Pool<'_>, task: u32) -> Option<Val> {
         let record = self.tasks.items.get(task as usize)?.data;
@@ -829,6 +846,7 @@ impl Heap {
             Direct::PromiseAll => return self.combine(pool, ReactionKind::All, target, args[0]),
             Direct::PromiseAllSettled => return self.combine(pool, ReactionKind::AllSettled, target, args[0]),
             Direct::PromiseRace => return self.combine(pool, ReactionKind::Race, target, args[0]),
+            Direct::PromiseFinally => self.promise_finally(target, args[0])?,
             _ => return Ok(None),
         };
         Ok((made != Val::UNDEFINED).then_some(made))
@@ -990,6 +1008,34 @@ impl Heap {
             },
             async_ctx: Val::UNDEFINED,
             kind: ReactionKind::Handlers,
+        };
+        self.perform_then(index, reaction);
+        Ok(derived)
+    }
+
+    /// `finally` when nothing in it runs JavaScript: the derived promise; `undefined` for
+    /// the prelude's function.
+    fn promise_finally(&mut self, promise: Val, on_finally: Val) -> Result<Val, RunError> {
+        let Some(index) = self.promise_index(promise) else {
+            return Ok(Val::UNDEFINED);
+        };
+        if self.data_get(promise, self.promises.then_atom) != Some(self.promises.then)
+            || !self.plain_species(promise, self.promises.class, self.promises.species_getter)
+        {
+            return Ok(Val::UNDEFINED);
+        }
+        if !self.callable(on_finally) {
+            return self.promise_then(promise, on_finally, on_finally);
+        }
+        let derived = self.new_promise()?;
+        let reaction = Reaction {
+            derived,
+            resolve: Val::UNDEFINED,
+            reject: Val::UNDEFINED,
+            on_fulfilled: on_finally,
+            on_rejected: Val::UNDEFINED,
+            async_ctx: Val::UNDEFINED,
+            kind: ReactionKind::Finally,
         };
         self.perform_then(index, reaction);
         Ok(derived)
@@ -1239,6 +1285,13 @@ impl Heap {
         threw: bool,
         result: Val,
     ) -> Result<Option<f64>, RunError> {
+        if reaction.kind == ReactionKind::Finally {
+            if threw {
+                self.promise_reject(reaction.derived, result);
+                return Ok(None);
+            }
+            return self.settle_finally(slots, reaction, result);
+        }
         if reaction.derived != Val::UNDEFINED {
             if threw {
                 self.promise_reject(reaction.derived, result);
@@ -1258,6 +1311,63 @@ impl Heap {
         }
         self.write_slots(slots, &[function, result])?;
         Ok(Some(JOB_CAPABILITY))
+    }
+
+    /// Continues a `finally` reaction after `onFinally()` returned `result`: queues the
+    /// internal thunk and thenable resolution directly when no JavaScript is needed, else
+    /// hands `[result, value, rejected]` to the prelude's `finallyRest`.
+    fn settle_finally(
+        &mut self,
+        slots: u32,
+        reaction: Reaction,
+        result: Val,
+    ) -> Result<Option<f64>, RunError> {
+        let Promises { class, proto, then, then_atom, species_getter, hooked, .. } = self.promises;
+        let fast_proto = !hooked
+            && self.data_get(proto, then_atom) == Some(then)
+            && self.plain_species(proto, class, species_getter);
+        let awaited = if !fast_proto {
+            None
+        } else if let Some(index) = self.promise_index(result) {
+            if self.data_get(result, then_atom) == Some(then)
+                && self.plain_species(result, class, species_getter)
+            {
+                Some(Some(index))
+            } else {
+                None
+            }
+        } else if self.resolves_plainly(result)
+            || self.data_get(result, then_atom).is_some_and(|t| !self.callable(t))
+        {
+            Some(None)
+        } else {
+            None
+        };
+        let Some(awaited) = awaited else {
+            self.promises.current = Some(Reaction::forward(reaction.derived));
+            self.write_slots(slots, &[result, reaction.resolve, reaction.reject])?;
+            return Ok(Some(JOB_FINALLY_REST));
+        };
+        let p3 = self.new_promise()?;
+        let thunk = Reaction {
+            derived: p3,
+            resolve: reaction.resolve,
+            reject: reaction.reject,
+            on_fulfilled: Val::UNDEFINED,
+            on_rejected: Val::UNDEFINED,
+            async_ctx: self.promises.async_ctx,
+            kind: ReactionKind::FinallyThunk,
+        };
+        match awaited {
+            Some(index) => self.perform_then(index, thunk),
+            None => self.promises.jobs.push_back(Job::Reaction {
+                reaction: thunk,
+                argument: Val::UNDEFINED,
+                rejected: false,
+            }),
+        }
+        self.promise_resolve(reaction.derived, p3);
+        Ok(None)
     }
 
     /// `nextJob(slots, threw, result)`: settles the reaction whose handler just ran (its
@@ -1300,6 +1410,30 @@ impl Heap {
                         self.promises.resumed = reaction.derived;
                         let kind = if self.is_promise(reaction.derived) { JOB_RESUME } else { JOB_RESUME_GENERATOR };
                         return Ok(Val::num(kind));
+                    }
+                    if reaction.kind == ReactionKind::Finally {
+                        self.promises.async_ctx = reaction.async_ctx;
+                        let on_finally = reaction.on_fulfilled;
+                        self.promises.current = Some(Reaction {
+                            resolve: argument,
+                            reject: Val::bool(rejected),
+                            ..reaction
+                        });
+                        self.write_slots(slots, &[on_finally])?;
+                        return Ok(Val::num(JOB_FINALLY));
+                    }
+                    if reaction.kind == ReactionKind::FinallyThunk {
+                        self.promises.async_ctx = reaction.async_ctx;
+                        let p3 = reaction.derived;
+                        if rejected {
+                            self.promise_reject(p3, argument);
+                        } else if reaction.reject.truthy() {
+                            self.promise_reject(p3, reaction.resolve);
+                        } else if !self.promise_resolve(p3, reaction.resolve) {
+                            self.write_slots(slots, &[p3, reaction.resolve])?;
+                            return Ok(Val::num(JOB_RESOLVE));
+                        }
+                        continue;
                     }
                     let handler = if rejected {
                         reaction.on_rejected

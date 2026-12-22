@@ -1,0 +1,195 @@
+value 1
+value 2
+value 3
+value ok 1
+value 4
+value 5
+value 6
+value 7
+value 8
+value 9
+value 10
+value 11
+value 12
+undefined 1
+undefined 2
+undefined 3
+undefined ok 1
+undefined 4
+undefined 5
+undefined 6
+undefined 7
+undefined 8
+undefined 9
+undefined 10
+undefined 11
+undefined 12
+rejected 1
+rejected 2
+rejected 3
+rejected no r
+rejected 4
+rejected 5
+rejected 6
+rejected 7
+rejected 8
+rejected 9
+rejected 10
+rejected 11
+rejected 12
+throws 1
+throws no x
+throws 2
+throws 3
+throws 4
+throws 5
+throws 6
+throws 7
+throws 8
+throws 9
+throws 10
+throws 11
+throws 12
+promise 1
+promise 2
+promise 3
+promise ok 1
+promise 4
+promise 5
+promise 6
+promise 7
+promise 8
+promise 9
+promise 10
+promise 11
+promise 12
+rej promise 1
+rej promise 2
+rej promise 3
+rej promise no q
+rej promise 4
+rej promise 5
+rej promise 6
+rej promise 7
+rej promise 8
+rej promise 9
+rej promise 10
+rej promise 11
+rej promise 12
+pending 1
+pending 2
+pending 3
+pending 4
+pending 5
+pending 6
+pending 7
+pending 8
+pending 9
+pending 10
+pending 11
+pending 12
+thenable 1
+then called
+thenable 2
+thenable 3
+thenable 4
+thenable ok 1
+thenable 5
+thenable 6
+thenable 7
+thenable 8
+thenable 9
+thenable 10
+thenable 11
+thenable 12
+sub result 1
+sub result 2
+sub result 3
+sub result 4
+sub result 5
+sub result ok 1
+sub result 6
+sub result 7
+sub result 8
+sub result 9
+sub result 10
+sub result 11
+sub result 12
+sub 1
+sub 2
+sub 3
+sub ok 1
+sub 4
+sub 5
+sub 6
+sub 7
+sub 8
+sub 9
+sub 10
+sub 11
+sub 12
+object 1
+object 2
+object 3
+object ok obj
+object 4
+object 5
+object 6
+object 7
+object 8
+object 9
+object 10
+object 11
+object 12
+not callable 1
+not callable ok 1
+not callable 2
+not callable 3
+not callable 4
+not callable 5
+not callable 6
+not callable 7
+not callable 8
+not callable 9
+not callable 10
+not callable 11
+not callable 12
+late 1
+late 2
+late 3
+late 4
+late 5
+late 6
+late 7
+late 8
+late 9
+late 10
+late 11
+late 12
+true 1 finally
+this undefined 0 0
+unhandled u3
+unhandled u1
+unhandled u2
+pending ok 1
+late ok l
+Error: deep
+    at promise_finally.cjs:19:56
+    at <anonymous>
+    at async promise_finally.cjs:19:9
+orig
+TypeError Promise.prototype.finally called on non-object
+TypeError Promise.prototype.finally called on non-object
+TypeError undefined is not a function
+TypeError Promise.prototype.finally called on non-object
+als ctx
+als then ctx
+patched 1
+after 1
+patched inside 3
+own then 2 function
+ctor read
+ctor read
+ctor read 2
+ctor read 2
+1

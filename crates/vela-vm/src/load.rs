@@ -703,6 +703,9 @@ impl StackFrame {
     /// frame without a position as `async Promise.all (index 0)`.
     pub fn describe(&self, file: &str) -> String {
         if self.line == 0 {
+            if self.file.is_empty() {
+                return self.function.clone();
+            }
             return format!("{} ({file})", self.function);
         }
         let anonymous = match self.function.strip_prefix("async ") {
