@@ -291,7 +291,8 @@ fn each_fast(cx: &mut Cx<'_>, each: Each, ret_pc: usize) -> Option<usize> {
         _ => {}
     }
     let acc = if each == Each::Reduce { given } else { result };
-    let at_next = Val::num(f64::from(next));
+    // An index, so an `i32` like any the program counts itself.
+    let at_next = i32::try_from(next).map_or(Val::num(f64::from(next)), Val::int);
     let caps = captures.and_then(|rec| vm.heap.captures(rec)).unwrap_or(&[]);
     let (held, frame) = vm.regs[at..new_top].split_at_mut(FRAME);
     held[RESULT] = acc;
