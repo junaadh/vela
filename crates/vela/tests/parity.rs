@@ -219,6 +219,21 @@ fn get_or_insert_methods() {
 }
 
 #[test]
+fn objects_as_keys() {
+    agree_with_file("object_keys.cjs");
+}
+
+#[test]
+fn throws_of_library_functions_in_a_module() {
+    agree_with_file("caught_in_module.cjs");
+}
+
+#[test]
+fn calls_within_calls_an_instruction_makes() {
+    agree_with_file("nested_calls.cjs");
+}
+
+#[test]
 fn arrays_as_text() {
     agree_with_file("array_text.cjs");
     agree_with_file("array_to_string.cjs");

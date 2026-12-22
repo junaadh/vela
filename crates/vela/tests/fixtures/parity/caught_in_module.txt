@@ -1,0 +1,14 @@
+get caught 1
+set caught 1
+in caught 1
+literal caught 1
+choice {"7":2,"k":"many"}
+has caught 2
+proxy get caught 3
+proxy call caught 3
+proxy set caught 4
+proxy index caught 3
+spread caught 5
+spread getter caught 6
+rest caught 7
+inherited caught 3

@@ -1216,7 +1216,6 @@ const HIDDEN_ALIASES: &[(&str, &str)] = &[
     ("%delete_name", "deleteName"),
     ("%sloppy_this", "sloppyThis"),
     ("%sync_script", "syncScript"),
-    ("%to_property_key", "toPropertyKeyGlobal"),
     ("%template_object", "templateObjectGlobal"),
 ];
 
@@ -8006,8 +8005,20 @@ impl<'a> Builder<'a> {
                 Key::Name(name.value.as_wtf8().to_ill_formed_utf16().collect())
             }
             ast::PropName::Num(n) => Key::Value(self.emit(Op::ConstNumber(n.value))),
-            ast::PropName::Computed(computed) => Key::Value(self.expr(&computed.expr)?.reg),
+            ast::PropName::Computed(computed) => Key::Value(self.property_key(&computed.expr)?),
             key => return Err(self.error(key, "unsupported property name")),
+        })
+    }
+
+    /// A computed key, converted if it is an object: before what the property holds is
+    /// evaluated, and once.
+    fn property_key(&mut self, key: &ast::Expr) -> Result<Reg> {
+        let ExprValue { reg, ty } = self.expr(key)?;
+        // The prelude knows its keys.
+        Ok(if self.context.prelude || matches!(ty, Type::String | Type::Number) {
+            reg
+        } else {
+            self.value(Op::Native { name: "propertyKey".into(), args: vec![reg] }, Type::Value).reg
         })
     }
 
@@ -8767,7 +8778,7 @@ impl<'a> Builder<'a> {
         };
         let key = match &member.prop {
             ast::SuperProp::Ident(name) => self.emit(Op::ConstString(name.sym.encode_utf16().collect())),
-            ast::SuperProp::Computed(computed) => self.expr(&computed.expr)?.reg,
+            ast::SuperProp::Computed(computed) => self.property_key(&computed.expr)?,
         };
         // Read on the parent's prototype, but a getter there runs with this `this`.
         let this = self.this_value();
@@ -9125,12 +9136,7 @@ impl<'a> Builder<'a> {
                 ast::ClassMember::ClassProp(field) if !field.declare && !field.is_abstract => {
                     let computed = match &field.key {
                         ast::PropName::Computed(key) if static_key(&field.key).is_none() => {
-                            let key = self.expr(&key.expr)?.reg;
-                            let convert = self.read_hidden("%to_property_key");
-                            Some(self.emit(Op::CallValue {
-                                callee: convert,
-                                args: vec![key],
-                            }))
+                            Some(self.property_key(&key.expr)?)
                         }
                         _ => None,
                     };
@@ -9652,6 +9658,10 @@ impl<'a> Builder<'a> {
                 };
                 Ok(self.value(op, Type::Value))
             }
+            "%property_key" => {
+                let key = self.property_key(&args[0].expr)?;
+                Ok(ExprValue { reg: key, ty: Type::Value })
+            }
             "%destructured" => {
                 let value = self.expr(&args[0].expr)?.reg;
                 let op = Op::Native {
@@ -10063,10 +10073,8 @@ impl<'a> Builder<'a> {
                         None => {
                             let key = match &property.key {
                                 // The VM converts the number to its name.
-                                ast::PropName::Num(n) => {
-                                    self.value(Op::ConstNumber(n.value), Type::Number)
-                                }
-                                ast::PropName::Computed(computed) => self.expr(&computed.expr)?,
+                                ast::PropName::Num(n) => self.value(Op::ConstNumber(n.value), Type::Number).reg,
+                                ast::PropName::Computed(computed) => self.property_key(&computed.expr)?,
                                 key => return Err(self.error(key, "unsupported property name")),
                             };
                             let named = anonymous_function(&property.value);
@@ -10076,9 +10084,9 @@ impl<'a> Builder<'a> {
                             let value = self.expr(&property.value)?;
                             let key = match &property.key {
                                 ast::PropName::Computed(_) if named && static_key(&property.key).is_none() => {
-                                    self.name_by_key(value.reg, key.reg, "")
+                                    self.name_by_key(value.reg, key, "")
                                 }
-                                _ => key.reg,
+                                _ => key,
                             };
                             // Defined, so a computed `"__proto__"` is an own property.
                             self.define_with(object.reg, Key::Value(key), value.reg, 7);

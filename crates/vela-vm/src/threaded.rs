@@ -1170,13 +1170,13 @@ handler! {
     fn op_jng_slow(code, pc, cx) {
         decode!(Insn::JumpIfNotGreater { a, b, target });
         check!(a, b);
-        let greater = match cx.vm.take_operator_result(pc, cx.top) {
+        let greater = match cx.vm.awaited(pc, cx.base, cx.top) {
             Some(result) => result.truthy(),
             None => {
                 // SAFETY: as in `decode!`.
                 let insn = unsafe { code.get_unchecked(pc) }.get();
                 if cx.vm.object_operation(insn, cx.base, cx.top).is_some() {
-                    cx.vm.operator_result = Some(pc);
+                    cx.vm.await_result(pc, cx.base);
                 }
                 object_operator!(pc);
                 match less_slow(cx, r!(b), r!(a)) {
@@ -1200,7 +1200,7 @@ handler! {
     fn op_jnl_slow(code, pc, cx) {
         decode!(Insn::JumpIfNotLess { a, b, target });
         check!(a, b);
-        let less = match cx.vm.take_operator_result(pc, cx.top) {
+        let less = match cx.vm.awaited(pc, cx.base, cx.top) {
             Some(result) => result.truthy(),
             None => {
                 // A call on an object operand comes back to this instruction, which then
@@ -1208,7 +1208,7 @@ handler! {
                 // SAFETY: as in `decode!`.
                 let insn = unsafe { code.get_unchecked(pc) }.get();
                 if cx.vm.object_operation(insn, cx.base, cx.top).is_some() {
-                    cx.vm.operator_result = Some(pc);
+                    cx.vm.await_result(pc, cx.base);
                 }
                 object_operator!(pc);
                 match less_slow(cx, r!(a), r!(b)) {
@@ -1889,7 +1889,14 @@ handler! {
         decode!(Insn::GetIndex { dst, obj, key });
         check!(dst, obj, key);
         let pool = cx.program.pool();
-        let found = cx.vm.heap.get_index(pool, r!(obj), r!(key));
+        let (target, mut key) = (r!(obj), r!(key));
+        if key.converts() && !target.is_nullish() {
+            key = match cx.vm.index_key(pc, cx.base, cx.top, key) {
+                Ok(key) => key,
+                Err(error) => fail!(error),
+            };
+        }
+        let found = cx.vm.heap.get_index(pool, target, key);
         match found {
             Ok(value) => w!(dst, value),
             Err(error) => accessor_or_fail!(error, u32::from(dst)),
@@ -1906,8 +1913,14 @@ handler! {
         decode!(Insn::SetIndex { obj, key, src });
         check!(obj, key, src);
         let pool = cx.program.pool();
-        let (target, value) = (r!(obj), r!(src));
-        let set = cx.vm.heap.set_index(pool, target, r!(key), value);
+        let (target, value, mut key) = (r!(obj), r!(src), r!(key));
+        if key.converts() && !target.is_nullish() {
+            key = match cx.vm.index_key(pc, cx.base, cx.top, key) {
+                Ok(key) => key,
+                Err(error) => fail!(error),
+            };
+        }
+        let set = cx.vm.heap.set_index(pool, target, key, value);
         if let Err(error) = set {
             accessor_or_fail!(error, (cx.top - cx.base) as u32 - 1)
         }
@@ -1922,11 +1935,17 @@ handler! {
         decode!(Insn::HasProp { dst, key, obj });
         check!(dst, key, obj);
         let pool = cx.program.pool();
-        let target = r!(obj);
+        let (target, mut key) = (r!(obj), r!(key));
+        if key.converts() && target.converts() {
+            key = match cx.vm.index_key(pc, cx.base, cx.top, key) {
+                Ok(key) => key,
+                Err(error) => fail!(error),
+            };
+        }
         let found = cx
             .vm
             .heap
-            .key(pool, r!(key))
+            .key(pool, key)
             .and_then(|atom| cx.vm.heap.has(pool, target, atom));
         match found {
             Ok(found) => w!(dst, Val::bool(found)),
@@ -2007,7 +2026,7 @@ handler! {
             }
         }
         // Back after a getter gave the method (see `Vm::catch`), or looked up.
-        let callee = match cx.vm.take_getter_result(pc, cx.top) {
+        let callee = match cx.vm.awaited(pc, cx.base, cx.top) {
             Some(callee) => callee,
             None => {
                 if let Some(ic) = cx.vm.heap.site_ic(pool, target, s.atom) {

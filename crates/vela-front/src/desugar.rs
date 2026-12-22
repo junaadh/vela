@@ -332,7 +332,7 @@ impl Desugar {
                                         let key_temp = self.fresh("k");
                                         steps.push((
                                             Target::Temp(key_temp.clone()),
-                                            key.expr.clone(),
+                                            call("%property_key", vec![key.expr.clone()]),
                                         ));
                                         taken.push(ident(&key_temp));
                                         computed_key(*ident(&key_temp))

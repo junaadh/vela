@@ -1109,13 +1109,9 @@ pub struct Vm {
     /// The frames of an uncaught error's `stack` (`throw_value`), for when nothing on
     /// the stack says where it came from.
     uncaught_frames: Vec<StackFrame>,
-    /// A fused compare-and-branch whose operator call (on an object operand) returned:
-    /// its pc. The result is in the frame's last register, the loader's move temporary,
-    /// which nothing uses between the return and the branch.
-    pub(crate) operator_result: Option<usize>,
-    /// A method call whose callee came from a getter: its pc, the callee in the frame's
-    /// last register (as for `operator_result`).
-    pub(crate) getter_result: Option<usize>,
+    /// The instructions that called JavaScript for something they need, the innermost
+    /// last (see `Awaiting`).
+    awaiting: Vec<Awaiting>,
     /// Steps left of the run's budget, beyond those the running interpreter took.
     budget: u64,
     /// The host's handles are good while this stays the same: it moves on whenever
@@ -1198,10 +1194,21 @@ struct Interrupted {
     callee: Val,
     resume_mode: Val,
     fault_pc: usize,
-    operator_result: Option<usize>,
-    getter_result: Option<usize>,
+    awaiting: Vec<Awaiting>,
     pending: Option<heap::Pending>,
     uncaught_frames: Vec<StackFrame>,
+}
+
+/// An instruction that called JavaScript for something it needs (a method a getter gives, a
+/// comparison of objects, the name an object makes as a key), and runs again when the
+/// result is in its frame's last register, which nothing else uses meanwhile. The call may
+/// meet the same instruction in a frame of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Awaiting {
+    /// How many generators were running: each has registers of its own.
+    task: usize,
+    base: usize,
+    pc: usize,
 }
 
 /// Host, base and main-program state saved across a dynamic-host run (`enter_dyn` / `leave_dyn`).
@@ -1816,8 +1823,7 @@ impl Vm {
             callee: self.callee,
             resume_mode: self.resume_mode,
             fault_pc: self.fault_pc,
-            operator_result: self.operator_result.take(),
-            getter_result: self.getter_result.take(),
+            awaiting: std::mem::take(&mut self.awaiting),
             pending: self.heap.pending.take(),
             uncaught_frames: std::mem::take(&mut self.uncaught_frames),
         };
@@ -1841,8 +1847,7 @@ impl Vm {
         self.callee = saved.callee;
         self.resume_mode = saved.resume_mode;
         self.fault_pc = saved.fault_pc;
-        self.operator_result = saved.operator_result;
-        self.getter_result = saved.getter_result;
+        self.awaiting = saved.awaiting;
         self.heap.pending = saved.pending;
         self.uncaught_frames = saved.uncaught_frames;
     }
@@ -2698,8 +2703,7 @@ impl Vm {
             callee: self.callee,
             resume_mode: self.resume_mode,
             fault_pc: self.fault_pc,
-            operator_result: self.operator_result.take(),
-            getter_result: self.getter_result.take(),
+            awaiting: std::mem::take(&mut self.awaiting),
             pending: self.heap.pending.take(),
             uncaught_frames: std::mem::take(&mut self.uncaught_frames),
         };
@@ -2721,8 +2725,7 @@ impl Vm {
         self.callee = saved.callee;
         self.resume_mode = saved.resume_mode;
         self.fault_pc = saved.fault_pc;
-        self.operator_result = saved.operator_result;
-        self.getter_result = saved.getter_result;
+        self.awaiting = saved.awaiting;
         self.heap.pending = saved.pending;
         self.uncaught_frames = saved.uncaught_frames;
         match result {
@@ -3279,7 +3282,7 @@ impl Vm {
         }
         let callee = match self.heap.value_cached(target, site.ic) {
             Some(callee) => callee,
-            None => self.method_callee(pool, index, target, here, top)?,
+            None => self.method_callee(pool, index, target, here, base, top)?,
         };
         if self.heap.needs_new(callee) {
             return Err(RunError::Fault(Fault::NeedsNew));
@@ -3544,10 +3547,19 @@ impl Vm {
             return Err(error);
         }
         if let Some(call) = self.accessor_call(&error) {
-            return self.resume_accessor(program, call, limits);
+            // A library function called from a module's program has run by now, and may
+            // have thrown.
+            return match self.resume_accessor(program, call, limits) {
+                Err(error) => self.catch(program, error, limits),
+                resumed => resumed,
+            };
         }
         if matches!(&error, RunError::Fault(Fault::SpreadGetters)) {
-            return self.spread_with_getters(program, limits);
+            return match self.spread_with_getters(program, limits) {
+                Err(RunError::Fault(Fault::SpreadGetters)) => Err(RunError::Fault(Fault::SpreadGetters)),
+                Err(error) => self.catch(program, error, limits),
+                resumed => resumed,
+            };
         }
         if matches!(
             &error,
@@ -3560,8 +3572,6 @@ impl Vm {
             let value = self.thrown.take().unwrap_or(Val::UNDEFINED);
             return self.throw_value(program, value, *limits);
         }
-        self.operator_result = None;
-        self.getter_result = None;
         self.heap.pending = None;
         let error = self.detail(program, error);
         // An error's own stack says where it was made; a `finally` or a rethrow it passed on
@@ -3586,6 +3596,7 @@ impl Vm {
             }
         };
         let Some(kind) = catchable(&error) else {
+            self.awaiting.clear();
             return Err(traced(error, frames));
         };
         // Uncaught in a generator: it ends, and the error goes on where it was resumed.
@@ -3599,6 +3610,7 @@ impl Vm {
                 if self.nesting > 0 {
                     break None;
                 }
+                self.awaiting.clear();
                 return Err(traced(error, frames));
             }
         };
@@ -3624,6 +3636,7 @@ impl Vm {
         self.frames.truncate(handler.frames as usize);
         self.restore_realm();
         let (base, top) = (handler.base as usize, handler.top as usize);
+        self.stop_awaiting(base);
         self.regs[base + handler.slot as usize] = value;
         Ok((handler.pc as usize, base, top))
     }
@@ -3722,6 +3735,7 @@ impl Vm {
                 self.frames.truncate(handler.frames as usize);
                 self.restore_realm();
                 let (base, top) = (handler.base as usize, handler.top as usize);
+                self.stop_awaiting(base);
                 self.regs[base + handler.slot as usize] = value;
                 return Ok((handler.pc as usize, base, top));
             }
@@ -3731,6 +3745,7 @@ impl Vm {
                     self.nested_thrown = Some(value);
                     return Err(RunError::Fault(Fault::NestedThrow));
                 }
+                self.awaiting.clear();
                 self.heap.set_uncaught(value);
                 let summary = self.error_summary(program, value, limits)?;
                 // Where nothing on the stack says where it came from (a rejection), the
@@ -4112,8 +4127,8 @@ impl Vm {
     /// `match` loop stays small.
     #[cold]
     #[inline(never)]
-    fn method_callee(&mut self, pool: Pool<'_>, site: usize, target: Val, here: usize, top: usize) -> Result<Val, RunError> {
-        if let Some(callee) = self.take_getter_result(here, top) {
+    fn method_callee(&mut self, pool: Pool<'_>, site: usize, target: Val, here: usize, base: usize, top: usize) -> Result<Val, RunError> {
+        if let Some(callee) = self.awaited(here, base, top) {
             return Ok(callee);
         }
         let atom = self.sites[site].atom;
@@ -4126,8 +4141,8 @@ impl Vm {
     /// When a property access (the instruction at `fault_pc`) failed because it met a
     /// getter or setter: enters it, as if the instruction had made the call, and gives
     /// where to continue. A read or native's result lands in its register, a setter's in
-    /// the frame's last one (unused), and a method call comes back to itself to make the
-    /// call with the getter's result. The interpreters' fast paths never see accessors:
+    /// the frame's last one (unused). A method call comes back to itself to make the call
+    /// with the getter's result, and an index instruction with its key converted. The interpreters' fast paths never see accessors:
     /// they fail into `catch`, which comes here.
     fn resume_accessor(
         &mut self,
@@ -4141,6 +4156,10 @@ impl Vm {
         let top = base + frame;
         let scratch = (frame as u32).saturating_sub(1);
         let (dst, ret) = match program.code.get(here).map(Cell::get) {
+            Some(_) if call.again => {
+                self.await_result(here, base);
+                (scratch, here)
+            }
             Some(
                 Insn::GetProp { dst, .. }
                 | Insn::GetIndex { dst, .. }
@@ -4151,7 +4170,7 @@ impl Vm {
             ) => (u32::from(dst), here + 1),
             Some(Insn::SetProp { .. } | Insn::SetIndex { .. } | Insn::PrivateSet { .. }) => (scratch, here + 1),
             Some(Insn::CallMethod { .. } | Insn::CallMethodSpread { .. }) => {
-                self.getter_result = Some(here);
+                self.await_result(here, base);
                 (scratch, here)
             }
             _ => return Err(RunError::Fault(Fault::AccessorCall)),
@@ -4246,22 +4265,36 @@ impl Vm {
         }
     }
 
-    /// The callee a getter gave the method call at `pc`, once.
-    pub(crate) fn take_getter_result(&mut self, pc: usize, top: usize) -> Option<Val> {
-        if self.getter_result != Some(pc) {
-            return None;
-        }
-        self.getter_result = None;
+    /// Notes that the instruction at `pc` of the frame at `base` runs again once the call it
+    /// makes returns, whose result goes to the frame's last register.
+    pub(crate) fn await_result(&mut self, pc: usize, base: usize) {
+        self.awaiting.push(Awaiting { task: self.heap.tasks.running.len(), base, pc });
+    }
+
+    /// What the call the instruction at `pc` made returned, once.
+    pub(crate) fn awaited(&mut self, pc: usize, base: usize, top: usize) -> Option<Val> {
+        let here = Awaiting { task: self.heap.tasks.running.len(), base, pc };
+        self.awaiting.pop_if(|last| *last == here)?;
         self.regs.get(top - 1).copied()
     }
 
-    /// The result of the operator call a fused compare-and-branch at `pc` made, once.
-    pub(crate) fn take_operator_result(&mut self, pc: usize, top: usize) -> Option<Val> {
-        if self.operator_result != Some(pc) {
-            return None;
+    /// Forgets the instructions that a throw caught in the frame at `base` left.
+    fn stop_awaiting(&mut self, base: usize) {
+        let task = self.heap.tasks.running.len();
+        while self.awaiting.pop_if(|last| (last.task, last.base) >= (task, base)).is_some() {}
+    }
+
+    /// The key an index instruction uses. An object is converted first: the error is the
+    /// call that does it (`Fault::AccessorCall`), after which the instruction runs again.
+    #[inline]
+    pub(crate) fn index_key(&mut self, pc: usize, base: usize, top: usize, key: Val) -> Result<Val, RunError> {
+        if !key.converts() {
+            return Ok(key);
         }
-        self.operator_result = None;
-        self.regs.get(top - 1).copied()
+        match self.awaited(pc, base, top) {
+            Some(key) => Ok(key),
+            None => Err(self.heap.convert_key(key, true)),
+        }
     }
 
     /// `error` told with what it was about, from the instruction that raised it and its
@@ -5396,17 +5429,23 @@ impl Vm {
                     }
                 }
                 Insn::GetIndex { dst, obj, key } => {
-                    r!(dst) = self.heap.get_index(pool, r!(obj), r!(key))?;
+                    let (target, key) = (r!(obj), r!(key));
+                    let key = if target.is_nullish() { key } else { self.index_key(here, base, top, key)? };
+                    r!(dst) = self.heap.get_index(pool, target, key)?;
                 }
                 Insn::SetIndex { obj, key, src } => {
-                    self.heap.set_index(pool, r!(obj), r!(key), r!(src))?;
+                    let (target, key) = (r!(obj), r!(key));
+                    let key = if target.is_nullish() { key } else { self.index_key(here, base, top, key)? };
+                    self.heap.set_index(pool, target, key, r!(src))?;
                 }
                 Insn::PrivateGet { dst, obj, key } => r!(dst) = self.heap.private_get(pool, r!(obj), r!(key))?,
                 Insn::PrivateSet { obj, key, src } => self.heap.private_set(pool, r!(obj), r!(key), r!(src))?,
                 Insn::PrivateAdd { obj, key, src } => self.heap.private_add(pool, r!(obj), r!(key), r!(src), false)?,
                 Insn::HasProp { dst, key, obj } => {
-                    let atom = self.heap.key(pool, r!(key))?;
-                    r!(dst) = Val::bool(self.heap.has(pool, r!(obj), atom)?);
+                    let (target, key) = (r!(obj), r!(key));
+                    let key = if target.converts() { self.index_key(here, base, top, key)? } else { key };
+                    let atom = self.heap.key(pool, key)?;
+                    r!(dst) = Val::bool(self.heap.has(pool, target, atom)?);
                 }
                 Insn::NewArray { dst, items } => {
                     // `[len, slots...]`
@@ -5441,7 +5480,7 @@ impl Vm {
                     } else {
                         let callee = match self.heap.value_cached(target, site.ic) {
                             Some(value) => value,
-                            None => self.method_callee(pool, index, target, here, top)?,
+                            None => self.method_callee(pool, index, target, here, base, top)?,
                         };
                         tick!();
                         count!(calls);
@@ -5647,13 +5686,13 @@ impl Vm {
                     count!(generic_ops);
                     let less = match (r!(a).as_num(), r!(b).as_num()) {
                         (Some(x), Some(y)) => x < y,
-                        _ => match self.take_operator_result(here, top) {
+                        _ => match self.awaited(here, base, top) {
                             Some(result) => result.truthy(),
                             None => {
                                 // A call on an object operand comes back to this instruction,
                                 // which then takes its result.
                                 if self.object_operation(insn, base, top).is_some() {
-                                    self.operator_result = Some(here);
+                                    self.await_result(here, base);
                                     pc = here;
                                     objects!();
                                 }
@@ -5669,11 +5708,11 @@ impl Vm {
                     count!(generic_ops);
                     let greater = match (r!(a).as_num(), r!(b).as_num()) {
                         (Some(x), Some(y)) => x > y,
-                        _ => match self.take_operator_result(here, top) {
+                        _ => match self.awaited(here, base, top) {
                             Some(result) => result.truthy(),
                             None => {
                                 if self.object_operation(insn, base, top).is_some() {
-                                    self.operator_result = Some(here);
+                                    self.await_result(here, base);
                                     pc = here;
                                     objects!();
                                 }

@@ -1,0 +1,36 @@
+order {"a":1,"b":2} a,v1,b,v2
+getter lit [["g","m"],"m"] g,g,m
+class [["s"],{"f":2},"n","m"] s,f,m,n,q,v1,v2
+rest [1,{"b":2}] a
+rest assign [1,{"b":2}] a
+nested 3 a,b
+default 5 z,v5
+param 7 a
+null destr ! TypeError
+fn name ["fn","cl"] fn,cl
+update {"a":9} a,a,a,a,a,a,a,a
+array key [[1,9,3],9,3,1] i,i
+string key 3 length
+typed [4,true] 1,1,1
+proxy [1,true] a,get:string,a,has:string,b,set:string
+getter 6 a,G
+setter {} a,S3
+frozen sloppy {"a":1} a
+frozen strict ! TypeError a
+undefined set ! TypeError v1
+in num ! TypeError
+optional [null,1] a
+super "P" a
+call this 4 a
+call spread [1,2] a
+recursive 1 t0,t1,t2
+generator [5,5] g0,g1,g2,g3
+throw then ["c","c",8,8] k,k,k,k
+delete [true,{}] a
+not primitive ! TypeError
+null proto ! TypeError
+valueOf 1
+json 1
+fn key ["function F() {}"]
+date true
+eval {"x,y":1}

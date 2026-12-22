@@ -458,6 +458,11 @@ impl Val {
         }
     }
 
+    #[inline(always)]
+    pub(crate) fn is_nullish(self) -> bool {
+        self == Self::UNDEFINED || self == Self::NULL
+    }
+
     /// Whether an operator calls its `valueOf` or `toString`. Functions and arrays convert
     /// as objects do (`f + ""` is their source text).
     #[inline(always)]
@@ -996,9 +1001,8 @@ impl Prim<'_> {
 /// `a == b` (IsLooselyEqual) for the supported primitives. Comparing a function with a
 /// number or string would convert the function, which the prototype doesn't do.
 pub(crate) fn loose_eq(pool: Pool<'_>, heap: &Heap, a: Val, b: Val) -> Result<bool, RunError> {
-    let nullish = |v: Val| v == Val::UNDEFINED || v == Val::NULL;
     Ok(match (a.unpack(), b.unpack()) {
-        _ if nullish(a) || nullish(b) => nullish(a) && nullish(b),
+        _ if a.is_nullish() || b.is_nullish() => a.is_nullish() && b.is_nullish(),
         (V::BigInt(_), V::BigInt(_) | V::Num(_) | V::Str(_)) => heap.bigint_loose_eq(pool, a, b)?,
         (V::Num(_) | V::Str(_), V::BigInt(_)) => heap.bigint_loose_eq(pool, b, a)?,
         (V::Object(_) | V::Array(_), V::BigInt(_)) | (V::BigInt(_), V::Object(_) | V::Array(_)) => {

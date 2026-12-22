@@ -479,6 +479,8 @@ const ITERATED_SLOT: usize = 92;
 /// `Array.prototype.join` and `Array.prototype.toString`, for nested arrays in `join`.
 const ARRAY_JOIN: usize = 93;
 const ARRAY_TO_STRING: usize = 94;
+/// The prelude's `toPropertyKey`.
+const TO_PROPERTY_KEY: usize = 95;
 
 /// What iterating an array does, while it is what the prelude defined.
 struct ArrayIteration {
@@ -500,7 +502,7 @@ struct CollectionIteration {
     next: u32,
 }
 
-const INTRINSICS: usize = 95;
+const INTRINSICS: usize = 96;
 
 /// Fixed-size table of prelude-registered intrinsics (`[Val; INTRINSICS]` exceeds std's
 /// 32-element `Default` impl).
@@ -628,6 +630,8 @@ pub(crate) struct Pending {
     pub this: Val,
     pub args: [Val; 4],
     pub argc: u8,
+    /// Whether the instruction runs again with the result, which is not its own (a key).
+    pub again: bool,
 }
 
 impl Pending {
@@ -637,6 +641,7 @@ impl Pending {
             this,
             args: [Val::UNDEFINED; 4],
             argc: 0,
+            again: false,
         }
     }
 
@@ -646,6 +651,7 @@ impl Pending {
             this,
             args: [value, Val::UNDEFINED, Val::UNDEFINED, Val::UNDEFINED],
             argc: 1,
+            again: false,
         }
     }
 
@@ -658,6 +664,7 @@ impl Pending {
             this,
             args,
             argc: n as u8,
+            again: false,
         }
     }
 
@@ -2127,6 +2134,15 @@ impl Heap {
             }
             _ => self.name_key(pool, key),
         }
+    }
+
+    /// The call that converts `key`, an object: the result of the instruction that asks, or
+    /// what it runs `again` with.
+    #[cold]
+    pub(crate) fn convert_key(&mut self, key: Val, again: bool) -> RunError {
+        let call = Pending::call(self.intrinsics[TO_PROPERTY_KEY], Val::UNDEFINED, &[key]);
+        self.pending = Some(Pending { again, ..call });
+        RunError::Fault(Fault::AccessorCall)
     }
 
     /// The atom of `key` when finding it costs nothing: a symbol's own, or a string's met
