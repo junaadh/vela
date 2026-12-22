@@ -140,7 +140,6 @@ declare function __vela_native(name: "takeSettled"): object | undefined;
 declare function __vela_native(name: "enqueueThenable", promise: unknown, thenable: unknown, then: unknown): void;
 declare function __vela_native(name: "enqueueCallback", callback: unknown): void;
 declare function __vela_native(name: "jsonParse", text: string, sources: boolean): unknown[] | string;
-declare function __vela_native(name: "jsonPlain", value: unknown, dates: unknown[], time: symbol): string | undefined;
 declare function __vela_native(name: "jsonQuote", text: string): string;
 declare function __vela_native(name: "dateNow"): number;
 declare function __vela_native(name: "dateOffset", time: number, local: boolean): number;

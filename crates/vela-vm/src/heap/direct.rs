@@ -138,6 +138,8 @@ pub(crate) enum Direct {
     /// `Number.prototype.toString` and `toFixed` on a number.
     NumberToString,
     NumberToFixed,
+    /// `JSON.stringify` without a replacer.
+    JsonStringify,
     /// Every function with a native body: see `Vm::call_body`.
     Body,
 }
@@ -205,7 +207,7 @@ impl Each {
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 145] = [
+const ALL: [Direct; 146] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -351,6 +353,7 @@ const ALL: [Direct; 145] = [
     Direct::ParseFloat,
     Direct::NumberToString,
     Direct::NumberToFixed,
+    Direct::JsonStringify,
 ];
 
 /// A built-in function's own entry: its receiver and its arguments, where every call leaves
@@ -390,7 +393,7 @@ const LEAVES: [Leaf; ALL.len()] = leaves!(
     76 77 78 79 80 81 82 83 84 85 86 87 88 89 90 91
     92 93 94 95 96 97 98 99 100 101 102 103 104 105 106 107 108 109 110 111 112 113 114 115 116 117 118 119 120 121 122 123 124 125
     126 127 128 129 130 131 132 133 134 135 136 137 138 139 140
-    141 142 143 144
+    141 142 143 144 145
 );
 
 impl Heap {
@@ -584,6 +587,24 @@ impl Heap {
                 }
                 _ => None,
             },
+            Direct::JsonStringify => {
+                let (value, space) = (arg(0), arg(2));
+                if !matches!(arg(1).unpack(), V::Undefined | V::Null)
+                    || matches!(space.unpack(), V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_))
+                {
+                    return Ok(None);
+                }
+                match value.unpack() {
+                    V::Undefined | V::Symbol(_) => Some(Val::UNDEFINED),
+                    V::Null => Some(self.alloc_bytes(b"null")?),
+                    V::Bool(b) => Some(self.alloc_bytes(if b { b"true" } else { b"false" })?),
+                    V::Num(n) if n.is_finite() => Some(self.number_text(n)?),
+                    V::Num(_) => Some(self.alloc_bytes(b"null")?),
+                    V::Str(_) => Some(self.json_quote(pool, value)?),
+                    V::Object(_) | V::Array(_) => self.json_plain(pool, value, space)?,
+                    _ => None,
+                }
+            }
             Direct::PromiseThen
             | Direct::PromiseCatch
             | Direct::PromiseResolve

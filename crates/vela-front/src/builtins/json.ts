@@ -17,6 +17,8 @@ interface JsonState {
   path: string[];
   indent: string;
   gap: string;
+  // Whether members get lines of their own.
+  lines: boolean;
   replacer: Replacer | undefined;
   keys: string[] | undefined;
 }
@@ -146,7 +148,7 @@ function wrap(state: JsonState, open: string, close: string, partial: string[], 
   if (partial.length === 0) {
     return open + close;
   }
-  if (state.gap === "") {
+  if (!state.lines) {
     return open + partial.join(",") + close;
   }
   const separator = ",\n" + state.indent;
@@ -163,7 +165,7 @@ function serializeObject(state: JsonState, value: Properties, name: string): str
   for (const key of keys) {
     const text = serializeProperty(state, key, value);
     if (text !== undefined) {
-      partial.push(__vela_native("jsonQuote", key) + ":" + (state.gap === "" ? "" : " ") + text);
+      partial.push(__vela_native("jsonQuote", key) + ":" + (state.lines ? " " : "") + text);
     }
   }
   const out = wrap(state, "{", "}", partial, stepback);
@@ -209,30 +211,40 @@ const JSON = {
     return internalize(root, "", reviver as Reviver, result[1]);
   },
   stringify(value: unknown, replacer?: unknown, space?: unknown): string | undefined {
-    if ((replacer === undefined || replacer === null) && (space === undefined || space === null) && isObject(value)) {
-      const text = __vela_native("jsonPlain", value, dateGuard, dateValue);
-      if (text !== undefined) return text;
-    }
-    const state: JsonState = { stack: [], path: [], indent: "", gap: "", replacer: undefined, keys: undefined };
+    const state: JsonState = { stack: [], path: [], indent: "", gap: "", lines: false, replacer: undefined, keys: undefined };
     if (typeof replacer === "function") {
       state.replacer = replacer as Replacer;
     } else if (__vela_native("isArray", replacer)) {
       const keys: string[] = [];
-      for (const item of replacer as unknown[]) {
-        const key = typeof item === "string" ? item : typeof item === "number" ? "" + item : undefined;
+      const list = replacer as unknown[];
+      const len = toLength(list.length);
+      for (let i = 0; i < len; i++) {
+        const item = list[i];
+        const boxed = primitiveOf(item);
+        const named = typeof item === "string" || typeof item === "number" || typeof boxed === "string" || typeof boxed === "number";
+        const key = named ? stringOf(item) : undefined;
         if (key !== undefined && keys.indexOf(key) < 0) {
           keys.push(key);
         }
       }
       state.keys = keys;
     }
+    const boxedSpace = primitiveOf(space);
+    if (typeof boxedSpace === "number") {
+      space = toNumber(space);
+    } else if (typeof boxedSpace === "string") {
+      space = stringOf(space);
+    }
     if (typeof space === "number") {
       const count = integerPart(space) > 10 ? 10 : integerPart(space);
       for (let i = 0; i < count; i++) {
         state.gap += " ";
       }
+      // V8 starts lines for a part of a space, which indents them by nothing.
+      state.lines = space > 0;
     } else if (typeof space === "string") {
       state.gap = space.slice(0, 10);
+      state.lines = space !== "";
     }
     const wrapper = __vela_native("createObject", Object.prototype) as Properties;
     __vela_native("defineProperty", wrapper, "", value, 7);

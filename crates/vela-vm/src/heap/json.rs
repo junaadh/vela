@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use super::Heap;
 use crate::shape;
-use crate::value::{Pool, Units, V, Val, is_narrow, run_while, units};
+use crate::value::{Pool, TO_JSON, Units, V, Val, View, is_narrow, run_while, units};
 use crate::{FastMap, RunError};
 
 /// Nesting deeper than this is a `RangeError` rather than a native stack overflow.
@@ -469,43 +469,61 @@ impl Heap {
         self.alloc_str(&message)
     }
 
-    /// Compact JSON without calling user code. On a miss the prelude starts
+    /// JSON without calling user code, indented by `space` as `stringify` has it. On a miss the prelude starts
     /// from the original value, so no getter, proxy or toJSON may run here, but a
-    /// `Date`'s own: `dates` guards `Date.prototype` (see `Heap::untouched`), and
-    /// `time` is the private symbol a `Date` has its time value under.
-    pub(crate) fn json_plain(&mut self, pool: Pool<'_>, value: Val, dates: Val, time: Val) -> Result<Val, RunError> {
-        let hook = self.atom(pool, &(*b"toJSON").map(u16::from));
+    /// `Date`'s own (guarded by `DATE_GUARD` / `DATE_VALUE`).
+    pub(crate) fn json_plain(&mut self, pool: Pool<'_>, value: Val, space: Val) -> Result<Option<Val>, RunError> {
+        let dates = self.intrinsics[super::DATE_GUARD];
+        let time = self.intrinsics[super::DATE_VALUE];
+        if dates == Val::UNDEFINED || time == Val::UNDEFINED {
+            return Ok(None);
+        }
         let (dates, time) = (self.untouched(dates), self.key(pool, time)?);
         let (V::Object(object), V::Object(array)) = (
             self.intrinsics[super::OBJECT_PROTO].unpack(),
             self.intrinsics[super::ARRAY_PROTO].unpack(),
         ) else {
-            return Ok(Val::UNDEFINED);
+            return Ok(None);
         };
         for (index, parent) in [(object, shape::NO_PROTO), (array, object)] {
             let shape = self.object(index)?.shape;
-            if self.shapes.proto(shape) != parent || self.shapes.slot(shape, hook).is_some() {
-                return Ok(Val::UNDEFINED);
+            if self.shapes.proto(shape) != parent || self.shapes.slot(shape, TO_JSON).is_some() {
+                return Ok(None);
             }
+        }
+        let mut bufs = std::mem::take(&mut self.json_buffers);
+        match space.unpack() {
+            V::Num(count) => {
+                bufs.gap.bytes(&b"          "[..count.clamp(0.0, 10.0) as usize]);
+                // V8 starts lines for a part of a space, which indents them by nothing.
+                bufs.lines = count > 0.0;
+            }
+            V::Str(text) => {
+                let text = units(pool, self, text);
+                bufs.lines = text.len() != 0;
+                match text.view() {
+                    View::One(text) => bufs.gap.add(Units::One(&text[..text.len().min(10)])),
+                    View::Two(text) => bufs.gap.add(Units::Two(&text[..text.len().min(10)])),
+                }
+            }
+            _ => {}
         }
         let mut writer = Writer {
             heap: self,
             pool,
-            hook,
             dates,
             time,
-            stack: Vec::new(),
-            // Room for a small object: growing step by step costs more than writing it.
-            layouts: FastMap::with_capacity_and_hasher(4, Default::default()),
-            keys: Vec::with_capacity(16),
-            names: Out::Narrow(Vec::with_capacity(256)),
-            out: Out::Narrow(Vec::with_capacity(512)),
+            bufs: &mut bufs,
         };
-        if writer.value(value).is_none() {
-            return Ok(Val::UNDEFINED);
-        }
-        let out = writer.out;
-        self.alloc_units(out.units(0..out.len()))
+        let ok = writer.value(value).is_some();
+        let result = if ok {
+            self.alloc_units(bufs.out.units(0..bufs.out.len())).map(Some)
+        } else {
+            Ok(None)
+        };
+        bufs.reset();
+        self.json_buffers = bufs;
+        result
     }
 
     /// `jsonQuote(text)`: QuoteJSONString, `text` in double quotes with the escapes
@@ -535,7 +553,71 @@ enum Out {
     Wide(Vec<u16>),
 }
 
+impl Default for Out {
+    fn default() -> Self {
+        Out::Narrow(Vec::new())
+    }
+}
+
+/// Drop retained JSON buffers that grew larger than this (in bytes).
+const MAX_RETAINED: usize = 64 * 1024;
+
+/// Reusable scratch buffers for [`Heap::json_plain`], kept on [`Heap`] between calls.
+#[derive(Default)]
+pub(super) struct JsonBuffers {
+    /// The objects and arrays `Writer` is inside.
+    stack: Vec<Val>,
+    /// By structure, which of `keys` are its, in order. Kept between calls, as a
+    /// structure's properties never change.
+    layouts: FastMap<u32, Range<usize>>,
+    keys: Vec<Key>,
+    names: Out,
+    out: Out,
+    /// Whether members get lines of their own, and what a level indents those by.
+    lines: bool,
+    gap: Out,
+}
+
+impl JsonBuffers {
+    pub(super) fn clear(&mut self) {
+        self.stack.clear();
+        self.layouts.clear();
+        self.keys.clear();
+        self.names = Out::Narrow(Vec::new());
+        self.out = Out::Narrow(Vec::new());
+        self.gap = Out::Narrow(Vec::new());
+    }
+
+    /// Ends a call.
+    fn reset(&mut self) {
+        self.stack.clear();
+        if self.stack.capacity() > 64 {
+            self.stack = Vec::new();
+        }
+        if self.keys.len() > 1024 || self.layouts.len() > 256 || self.names.len() > MAX_RETAINED {
+            self.layouts = FastMap::default();
+            self.keys = Vec::new();
+            self.names = Out::default();
+        }
+        self.out.clear_or_drop();
+        self.gap.clear_or_drop();
+        self.lines = false;
+    }
+}
+
 impl Out {
+    fn clear_or_drop(&mut self) {
+        let bytes = match self {
+            Out::Narrow(text) => text.capacity(),
+            Out::Wide(text) => text.capacity() * size_of::<u16>(),
+        };
+        if bytes > MAX_RETAINED || matches!(self, Out::Wide(_)) {
+            *self = Out::Narrow(Vec::new());
+        } else if let Out::Narrow(text) = self {
+            text.clear();
+        }
+    }
+
     fn len(&self) -> usize {
         match self {
             Out::Narrow(text) => text.len(),
@@ -658,68 +740,76 @@ struct Key {
 struct Writer<'a> {
     heap: &'a Heap,
     pool: Pool<'a>,
-    /// The atom of `toJSON`.
-    hook: u32,
     /// `Date.prototype`, if its methods are the original ones.
     dates: Option<u32>,
     /// The atom a `Date` has its time value under.
     time: u32,
-    /// The objects and arrays it is inside.
-    stack: Vec<Val>,
-    /// By structure, which of `keys` are its, in order: lists have many objects of one.
-    layouts: FastMap<u32, Range<usize>>,
-    keys: Vec<Key>,
-    names: Out,
-    out: Out,
+    bufs: &'a mut JsonBuffers,
 }
 
 impl Writer<'_> {
+    /// Starts a line, indented for what it is inside.
+    #[inline]
+    fn line(&mut self) {
+        if self.bufs.lines {
+            let len = self.bufs.gap.len();
+            self.bufs.out.byte(b'\n');
+            for _ in 0..self.bufs.stack.len() {
+                self.bufs.out.add(self.bufs.gap.units(0..len));
+            }
+        }
+    }
+
     /// Writes `value`. `None` when only the prelude can.
     fn value(&mut self, value: Val) -> Option<()> {
         // Bound speculative work and native stack use. The prelude handles
         // deep trees and reports cycles with the usual JavaScript error.
         const MAX_UNITS: usize = 8 * 1024 * 1024;
-        if self.stack.len() >= 64 || self.out.len() >= MAX_UNITS {
+        if self.bufs.stack.len() >= 64 || self.bufs.out.len() >= MAX_UNITS {
             return None;
         }
         let heap = self.heap;
         match value.unpack() {
-            V::Null => self.out.bytes(b"null"),
-            V::Bool(b) => self.out.bytes(if b { b"true" } else { b"false" }),
-            V::Num(n) if n.is_finite() => super::number_bytes(n, |digits| self.out.bytes(digits)),
-            V::Num(_) => self.out.bytes(b"null"),
+            V::Null => self.bufs.out.bytes(b"null"),
+            V::Bool(b) => self.bufs.out.bytes(if b { b"true" } else { b"false" }),
+            V::Num(n) if n.is_finite() => super::number_bytes(n, |digits| self.bufs.out.bytes(digits)),
+            V::Num(_) => self.bufs.out.bytes(b"null"),
             V::Str(s) => {
                 let text = units(self.pool, heap, s);
-                if text.len() > MAX_UNITS - self.out.len() {
+                if text.len() > MAX_UNITS - self.bufs.out.len() {
                     return None;
                 }
-                self.out.quote(text);
+                self.bufs.out.quote(text);
             }
             V::Array(index) => {
                 let rec = heap.arrays.get(index)?;
                 if rec.props != super::NO_OBJECT
                     || rec.flags & !(super::INTEGRITY | super::HOLEY) != 0
-                    || self.stack.contains(&value)
+                    || self.bufs.stack.contains(&value)
                 {
                     return None;
                 }
-                self.stack.push(value);
-                self.out.byte(b'[');
+                self.bufs.stack.push(value);
+                self.bufs.out.byte(b'[');
                 for (i, &item) in heap.elements(index).iter().enumerate() {
-                    if item == Val::HOLE || self.out.len() >= MAX_UNITS {
+                    if item == Val::HOLE || self.bufs.out.len() >= MAX_UNITS {
                         return None;
                     }
                     if i != 0 {
-                        self.out.byte(b',');
+                        self.bufs.out.byte(b',');
                     }
+                    self.line();
                     if item == Val::UNDEFINED {
-                        self.out.bytes(b"null");
+                        self.bufs.out.bytes(b"null");
                     } else {
                         self.value(item)?;
                     }
                 }
-                self.out.byte(b']');
-                self.stack.pop();
+                self.bufs.stack.pop();
+                if !heap.elements(index).is_empty() {
+                    self.line();
+                }
+                self.bufs.out.byte(b']');
             }
             V::Object(index) => {
                 let rec = heap.objects.get(index)?;
@@ -731,11 +821,11 @@ impl Writer<'_> {
                     };
                     let time = heap.slots.data[start].as_num().filter(|_| atom == self.time)?;
                     if time.is_finite() {
-                        self.out.byte(b'"');
-                        self.out.bytes(super::date::iso_text(time).as_bytes());
-                        self.out.byte(b'"');
+                        self.bufs.out.byte(b'"');
+                        self.bufs.out.bytes(super::date::iso_text(time).as_bytes());
+                        self.bufs.out.byte(b'"');
                     } else {
-                        self.out.bytes(b"null");
+                        self.bufs.out.bytes(b"null");
                     }
                     return Some(());
                 }
@@ -743,35 +833,43 @@ impl Writer<'_> {
                     || rec.host != super::NO_HOST
                     || rec.call != Val::UNDEFINED
                     || (proto != shape::NO_PROTO && Val::object(proto) != heap.intrinsics[super::OBJECT_PROTO])
-                    || self.stack.contains(&value)
+                    || self.bufs.stack.contains(&value)
                 {
                     return None;
                 }
-                let layout = match self.layouts.get(&rec.shape) {
+                let layout = match self.bufs.layouts.get(&rec.shape) {
                     Some(layout) => layout.clone(),
                     None => self.layout(rec.shape)?,
                 };
-                self.stack.push(value);
-                self.out.byte(b'{');
+                self.bufs.stack.push(value);
+                self.bufs.out.byte(b'{');
                 let mut comma = false;
                 for at in layout {
-                    let Key { slot, ref name } = self.keys[at];
+                    let slot = self.bufs.keys[at].slot;
+                    let name = self.bufs.keys[at].name.clone();
                     let item = heap.slots.data[start + slot];
                     if item == Val::UNDEFINED {
                         continue;
                     }
-                    if self.out.len() + name.len() >= MAX_UNITS {
+                    if self.bufs.out.len() + name.len() >= MAX_UNITS {
                         return None;
                     }
                     if comma {
-                        self.out.byte(b',');
+                        self.bufs.out.byte(b',');
                     }
                     comma = true;
-                    self.out.add(self.names.units(name.clone()));
+                    self.line();
+                    self.bufs.out.add(self.bufs.names.units(name));
+                    if self.bufs.lines {
+                        self.bufs.out.byte(b' ');
+                    }
                     self.value(item)?;
                 }
-                self.out.byte(b'}');
-                self.stack.pop();
+                self.bufs.stack.pop();
+                if comma {
+                    self.line();
+                }
+                self.bufs.out.byte(b'}');
             }
             _ => return None,
         }
@@ -783,7 +881,7 @@ impl Writer<'_> {
     fn layout(&mut self, shape: u32) -> Option<Range<usize>> {
         let (heap, pool) = (self.heap, self.pool);
         let properties = heap.shapes.properties(shape);
-        if properties.iter().any(|&(atom, flags)| flags != shape::DATA || atom == self.hook || heap.is_symbol_atom(atom)) {
+        if properties.iter().any(|&(atom, flags)| flags != shape::DATA || atom == TO_JSON || heap.is_symbol_atom(atom)) {
             return None;
         }
         let atoms = properties.iter().map(|&(atom, _)| atom);
@@ -793,15 +891,15 @@ impl Writer<'_> {
         } else {
             atoms.zip(0..).collect()
         };
-        let first = self.keys.len();
+        let first = self.bufs.keys.len();
         for (atom, slot) in order {
-            let start = self.names.len();
-            self.names.quote(Units::Two(heap.atoms.name(pool, atom)));
-            self.names.byte(b':');
-            self.keys.push(Key { slot, name: start..self.names.len() });
+            let start = self.bufs.names.len();
+            self.bufs.names.quote(Units::Two(heap.atoms.name(pool, atom)));
+            self.bufs.names.byte(b':');
+            self.bufs.keys.push(Key { slot, name: start..self.bufs.names.len() });
         }
-        let layout = first..self.keys.len();
-        self.layouts.insert(shape, layout.clone());
+        let layout = first..self.bufs.keys.len();
+        self.bufs.layouts.insert(shape, layout.clone());
         Some(layout)
     }
 }

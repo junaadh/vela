@@ -488,6 +488,9 @@ const TO_PRIMITIVE_SYMBOL: usize = 97;
 /// `Object.prototype.toString` and `toPrimitiveRest`, for direct object-operator conversion.
 const OBJECT_TO_STRING: usize = 98;
 pub(crate) const TO_PRIMITIVE_REST: usize = 99;
+/// `Date.prototype`'s guard and private time slot, for `Heap::json_plain`.
+const DATE_GUARD: usize = 100;
+const DATE_VALUE: usize = 101;
 
 /// What turning a plain array to text does, while `Array.prototype` and `Object.prototype`
 /// keep their shapes and original `join`, `toString` and `valueOf`.
@@ -520,7 +523,7 @@ struct CollectionIteration {
     next: u32,
 }
 
-const INTRINSICS: usize = 100;
+const INTRINSICS: usize = 102;
 
 /// Fixed-size table of prelude-registered intrinsics (`[Val; INTRINSICS]` exceeds std's
 /// 32-element `Default` impl).
@@ -915,6 +918,8 @@ pub(crate) struct Heap {
     pub(crate) atoms: Atoms,
     /// A computed key's units, kept for its capacity.
     key: Vec<u16>,
+    /// Reusable scratch buffers for `Heap::json_plain`.
+    json_buffers: json::JsonBuffers,
     /// The last one-byte string a pattern ran on, as bits, and its units widened for the
     /// pattern engine: a loop over one string's matches widens it once. Until the next
     /// collection, which may give its block to another string.
@@ -958,6 +963,7 @@ impl Heap {
         self.failed = None;
         self.proto_indices = false;
         self.key_atoms.clear();
+        self.json_buffers.clear();
         self.handles.clear();
         self.arguments_shapes.clear();
         self.fn_objects.clear();
@@ -2260,6 +2266,10 @@ impl Heap {
     }
 
     fn proxy_get(&mut self, pool: Pool<'_>, proxy: Val, atom: u32, receiver: Val) -> Result<Val, RunError> {
+        // The prelude's slots are not properties: no proxy has one, and no trap sees them.
+        if self.private_atoms.contains(&atom) {
+            return Ok(Val::UNDEFINED);
+        }
         let prop = self.atom_to_val(pool, atom)?;
         self.pending = Some(Pending::call(self.intrinsics[PROXY_GET], proxy, &[prop, receiver]));
         Err(RunError::Fault(Fault::AccessorCall))

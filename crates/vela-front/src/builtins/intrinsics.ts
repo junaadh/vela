@@ -68,6 +68,8 @@ __vela_native("setIntrinsic", 96, Object.prototype.valueOf);
 __vela_native("setIntrinsic", 97, Symbol.toPrimitive);
 __vela_native("setIntrinsic", 98, Object.prototype.toString);
 __vela_native("setIntrinsic", 99, toPrimitiveRest);
+__vela_native("setIntrinsic", 100, dateGuard);
+__vela_native("setIntrinsic", 101, dateValue);
 
 // The functions the VM can do itself, in the order of `ALL` in heap/direct.rs.
 const sampleResolving = resolvingFunctions(undefined);
@@ -218,5 +220,6 @@ const directFunctions: unknown[] = [
   parseFloat,
   Number.prototype.toString,
   Number.prototype.toFixed,
+  JSON.stringify,
 ];
 for (let i = 0; i < directFunctions.length; i++) __vela_native("setDirect", i, directFunctions[i]);

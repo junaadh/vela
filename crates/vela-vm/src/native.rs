@@ -236,7 +236,6 @@ natives! {
     BIGINT_TO_STRING = "bigintToString",
     BIGINT_AS_N = "bigintAsN",
     CAPTURE_FRAMES = "captureFrames",
-    JSON_PLAIN = "jsonPlain",
     CURRENT_REALM = "currentRealm",
     SET_REALM = "setRealm",
     PLAIN_SET_STORE = "plainSetStore",
@@ -707,7 +706,6 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
         id::DATE_PARSE => heap.date_parse(pool, arg(0)),
         id::DATE_ISO => heap.alloc_bytes(crate::heap::date::iso_text(num(heap, 0)?).as_bytes()),
         id::JSON_PARSE => heap.json_parse(pool, arg(0), arg(1)),
-        id::JSON_PLAIN => heap.json_plain(pool, arg(0), arg(1), arg(2)),
         id::JSON_QUOTE => heap.json_quote(pool, arg(0)),
         id::TASK_END => {
             heap.end_task(arg(0));
