@@ -97,6 +97,24 @@ pub(crate) enum Direct {
     /// `Math.max`, `Math.min` or `Math.hypot`, the same.
     MathOfNumbers(u32),
     ArrayFrom,
+    /// `Map.prototype.values`.
+    MapValues,
+    /// `Map.prototype.keys`.
+    MapKeys,
+    /// `Map.prototype.entries`.
+    MapEntries,
+    /// `Set.prototype.values` (`keys` and `[Symbol.iterator]` are the same function).
+    SetValues,
+    /// `Set.prototype.entries`.
+    SetEntries,
+    /// `Array.prototype.values` (`[Symbol.iterator]` is the same function).
+    ArrayValues,
+    /// `Array.prototype.keys`.
+    ArrayKeys,
+    /// `Array.prototype.entries`.
+    ArrayEntries,
+    /// `Object.entries` (true) or `Object.values`.
+    ObjectItems(bool),
     /// See `Heap::promise_call`.
     PromiseThen,
     PromiseCatch,
@@ -172,7 +190,7 @@ impl Each {
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 126] = [
+const ALL: [Direct; 136] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -299,6 +317,16 @@ const ALL: [Direct; 126] = [
     Direct::Math(native::id::TANH),
     Direct::Math(native::id::TRUNC),
     Direct::ArrayFrom,
+    Direct::MapValues,
+    Direct::MapKeys,
+    Direct::MapEntries,
+    Direct::SetValues,
+    Direct::SetEntries,
+    Direct::ArrayValues,
+    Direct::ArrayKeys,
+    Direct::ArrayEntries,
+    Direct::ObjectItems(true),
+    Direct::ObjectItems(false),
 ];
 
 /// A built-in function's own entry: its receiver and its arguments, where every call leaves
@@ -337,6 +365,7 @@ const LEAVES: [Leaf; ALL.len()] = leaves!(
     34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 66 67 68 69 70 71 72 73 74 75
     76 77 78 79 80 81 82 83 84 85 86 87 88 89 90 91
     92 93 94 95 96 97 98 99 100 101 102 103 104 105 106 107 108 109 110 111 112 113 114 115 116 117 118 119 120 121 122 123 124 125
+    126 127 128 129 130 131 132 133 134 135
 );
 
 impl Heap {
@@ -498,6 +527,15 @@ impl Heap {
                 None => self.plain_iterable(pool, arg(0), Val::UNDEFINED)?,
             },
             Direct::ArrayFrom => None,
+            Direct::MapValues => return self.builtin_collection_iterator(pool, target, false, 1),
+            Direct::MapKeys => return self.builtin_collection_iterator(pool, target, false, 0),
+            Direct::MapEntries => return self.builtin_collection_iterator(pool, target, false, 2),
+            Direct::SetValues => return self.builtin_collection_iterator(pool, target, true, 1),
+            Direct::SetEntries => return self.builtin_collection_iterator(pool, target, true, 2),
+            Direct::ArrayValues => return self.builtin_array_iterator(pool, target, 0),
+            Direct::ArrayKeys => return self.builtin_array_iterator(pool, target, 1),
+            Direct::ArrayEntries => return self.builtin_array_iterator(pool, target, 2),
+            Direct::ObjectItems(entries) => self.object_items(pool, arg(0), entries)?,
             Direct::ObjectAssign => self.assign(pool, args)?,
             Direct::DefineProperty => self.define_new(pool, arg(0), arg(1), arg(2))?,
             Direct::ObjectFreeze => match arg(0).unpack() {
@@ -1308,7 +1346,7 @@ impl Heap {
     }
 
     /// The entries of the `Map` or `Set` `target`: its own private property `kind`.
-    fn store_of(&mut self, pool: Pool<'_>, target: Val, kind: usize) -> Result<Option<Val>, RunError> {
+    pub(crate) fn store_of(&mut self, pool: Pool<'_>, target: Val, kind: usize) -> Result<Option<Val>, RunError> {
         let V::Object(index) = target.unpack() else {
             return Ok(None);
         };

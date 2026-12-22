@@ -468,6 +468,14 @@ const ITERATOR_PROTO: usize = 86;
 const ITERATOR_SELF: usize = 87;
 /// `Array`.
 const ARRAY: usize = 88;
+/// An iterator `[].values()` made, for its structure.
+const PLAIN_ARRAY_ITERATOR: usize = 89;
+/// An iterator `new Map().values()` made, for its structure.
+const PLAIN_MAP_ITERATOR: usize = 90;
+/// An iterator `new Set().values()` made, for its structure.
+const PLAIN_SET_ITERATOR: usize = 91;
+/// The private symbol an `ArrayIterator` keeps the array under.
+const ITERATED_SLOT: usize = 92;
 
 /// What iterating an array does, while it is what the prelude defined.
 struct ArrayIteration {
@@ -489,7 +497,7 @@ struct CollectionIteration {
     next: u32,
 }
 
-const INTRINSICS: usize = 89;
+const INTRINSICS: usize = 93;
 
 /// Fixed-size table of prelude-registered intrinsics (`[Val; INTRINSICS]` exceeds std's
 /// 32-element `Default` impl).
@@ -4334,6 +4342,47 @@ impl Heap {
         let array = self.new_array(listing.as_ref().map_or(&[][..], |listing| &listing.keys).iter().copied());
         *self.shapes.listing(rec.shape) = listing;
         array
+    }
+
+    /// `Object.entries(value)` (`entries`) or `Object.values(value)` of an array of elements
+    /// alone, or of an object whose properties are all enumerable data, in order. `None` for the library to do the rest.
+    pub(crate) fn object_items(&mut self, pool: Pool<'_>, value: Val, entries: bool) -> Result<Option<Val>, RunError> {
+        if let V::Array(index) = value.unpack() {
+            let rec = self.array(index)?;
+            if rec.props != NO_OBJECT || rec.flags & (HOLEY | INDEX_ACCESSOR) != 0 {
+                return Ok(None);
+            }
+            let mut items = self.elements(index).to_vec();
+            if entries {
+                let mut name = Vec::new();
+                for (i, item) in items.iter_mut().enumerate() {
+                    name.clear();
+                    number_units(i as f64, &mut name);
+                    let key = self.alloc_str(&name)?;
+                    *item = self.new_array([key, *item].into_iter())?;
+                }
+            }
+            return self.new_array(items.into_iter()).map(Some);
+        }
+        let Some((rec, listing)) = self.listed(pool, value)? else {
+            return Ok(None);
+        };
+        let count = listing.keys.len();
+        let (plain, start) = (listing.plain, rec.start as usize);
+        if !plain || count != self.shapes.len(rec.shape) as usize || self.slots.data[start..start + count].contains(&Val::UNINIT) {
+            return Ok(None);
+        }
+        // Copied out first: a new array may move the slots.
+        let mut items = self.slots.data[start..start + count].to_vec();
+        if entries {
+            for (i, item) in items.iter_mut().enumerate() {
+                let Some(&key) = self.shapes.listing(rec.shape).as_ref().and_then(|listing| listing.keys.get(i)) else {
+                    return Ok(None);
+                };
+                *item = self.new_array([key, *item].into_iter())?;
+            }
+        }
+        self.new_array(items.into_iter()).map(Some)
     }
 
     /// `Object.getOwnPropertyNames(value)` (`all`), or its enumerable ones

@@ -11,7 +11,8 @@
 //! truncates the store the same way, or turns every entry into a hole while an iterator
 //! runs.
 
-use super::{ArrayRec, COLLECTION, Heap, LIVE};
+use super::{ArrayRec, COLLECTION, Heap, ITERATED_SLOT, KIND_SLOT, LIVE, MAP_STORE, NEXT_INDEX_SLOT, NO_PROXY, PLAIN_ARRAY_ITERATOR, PLAIN_MAP_ITERATOR, PLAIN_SET_ITERATOR, SET_STORE, STORE_SLOT};
+use crate::shape;
 use crate::{Fault, RunError};
 use crate::value::{Pool, V, Val, Wide, units};
 use crate::FastMap;
@@ -500,6 +501,88 @@ impl Heap {
             self.slots.data[next_index] = Val::count(next as u32);
         }
         Ok(Some(self.new_array(items.into_iter())?))
+    }
+
+    /// `Map.prototype.values` (`set` false) or `Set.prototype.values` (`set` true), and
+    /// the other kinds: an iterator like the sample, with this collection's store pinned.
+    /// `None` when the receiver is not one, or the sample is not what `new` would make.
+    pub(crate) fn builtin_collection_iterator(
+        &mut self,
+        pool: Pool<'_>,
+        target: Val,
+        set: bool,
+        kind: u32,
+    ) -> Result<Option<Val>, RunError> {
+        let (store_kind, sample, stride) = if set {
+            (SET_STORE, PLAIN_SET_ITERATOR, 1)
+        } else {
+            (MAP_STORE, PLAIN_MAP_ITERATOR, 2)
+        };
+        let Some(store) = self.store_of(pool, target, store_kind)? else {
+            return Ok(None);
+        };
+        // `kind * 2 + stride - 1`: see `CollectionIterator`.
+        let encoded = f64::from(kind * 2 + stride - 1);
+        let Some(made) = self.made_iterator(pool, sample, STORE_SLOT, store, encoded)? else {
+            return Ok(None);
+        };
+        self.collection_pin(store, Val::num(1.0))?;
+        Ok(Some(made))
+    }
+
+    /// `Array.prototype.values` and the other kinds, for a real array only.
+    /// `None` for a proxy, a typed array, a primitive or an array-like.
+    pub(crate) fn builtin_array_iterator(&mut self, pool: Pool<'_>, target: Val, kind: u32) -> Result<Option<Val>, RunError> {
+        if !matches!(target.unpack(), V::Array(_)) {
+            return Ok(None);
+        }
+        self.made_iterator(pool, PLAIN_ARRAY_ITERATOR, ITERATED_SLOT, target, f64::from(kind))
+    }
+
+    /// An object with `sample`'s structure: `held` under `held_slot`, position 0, `kind`.
+    /// `None` without a sample or without room.
+    fn made_iterator(
+        &mut self,
+        pool: Pool<'_>,
+        sample_at: usize,
+        held_slot: usize,
+        held: Val,
+        kind: f64,
+    ) -> Result<Option<Val>, RunError> {
+        let Some(index) = self.intrinsics[sample_at].as_object() else {
+            return Ok(None);
+        };
+        let Some(sample) = self.objects.get(index).copied() else {
+            return Ok(None);
+        };
+        if sample.proxy != NO_PROXY || self.shapes.len(sample.shape) != 3 {
+            return Ok(None);
+        }
+        let Some(held_at) = self.hidden_slot(pool, sample.shape, held_slot)? else {
+            return Ok(None);
+        };
+        let Some(next_at) = self.hidden_slot(pool, sample.shape, NEXT_INDEX_SLOT)? else {
+            return Ok(None);
+        };
+        let Some(kind_at) = self.hidden_slot(pool, sample.shape, KIND_SLOT)? else {
+            return Ok(None);
+        };
+        let Some(made) = self.try_new_object_with(sample.shape, 3, sample.made_func) else {
+            return Ok(None);
+        };
+        let Some(start) = made.as_object().and_then(|index| self.objects.get(index)).map(|rec| rec.start as usize) else {
+            return Ok(None);
+        };
+        self.slots.data[start + held_at as usize] = held;
+        self.slots.data[start + next_at as usize] = Val::count(0);
+        self.slots.data[start + kind_at as usize] = Val::num(kind);
+        Ok(Some(made))
+    }
+
+    /// The slot of private symbol `which` in `shape`, when `hide` defined it.
+    fn hidden_slot(&mut self, pool: Pool<'_>, shape: u32, which: usize) -> Result<Option<u32>, RunError> {
+        let atom = self.key(pool, self.intrinsics[which])?;
+        Ok(self.shapes.property(shape, atom).and_then(|(slot, flags)| (flags == shape::WRITABLE).then_some(slot)))
     }
 
     /// `{ value, done }`; `None` without room, for the prelude to make it.

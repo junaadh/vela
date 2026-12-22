@@ -1,0 +1,40 @@
+map values 1,2
+map keys a,b
+map entries a:1,b:2
+set values p,q
+set keys p,q
+set entries p:p
+set keys same true
+set iterator same true
+array values x,y
+array keys 0,1
+array entries 0:x,1:y
+array iterator same true
+map iterator proto true [object Map Iterator] /0 true
+set iterator proto true [object Set Iterator] /0
+array iterator proto true [object Array Iterator] /0 true
+map next 1:2 false true
+array next 9 false true
+map wrong ! TypeError
+set wrong ! TypeError
+map null ! TypeError
+set primitive ! TypeError
+array null ! TypeError
+array undefined ! TypeError
+map subclass 3 [object Map Iterator]
+set subclass 4,5 [object Set Iterator]
+array subclass 0:6,1:7 [object Array Iterator]
+map proxy ! TypeError
+set proxy ! TypeError
+array proxy a,b
+typed values 8,9
+typed as array 8,9
+typed keys 0,1
+string receiver a,b
+array like 0:z
+arguments 3,4
+map clear live a d
+set shrink live 1 4,5
+two iterators 2 1,2
+squeeze after 18,19 | 0,18,19,20
+array kept 2,3,4

@@ -60,6 +60,10 @@ __vela_native("setIntrinsic", 85, StringIterator.prototype.next);
 __vela_native("setIntrinsic", 86, IteratorBase.prototype);
 __vela_native("setIntrinsic", 87, IteratorBase.prototype[Symbol.iterator]);
 __vela_native("setIntrinsic", 88, Array);
+__vela_native("setIntrinsic", 89, [].values());
+__vela_native("setIntrinsic", 90, new Map().values());
+__vela_native("setIntrinsic", 91, new Set().values());
+__vela_native("setIntrinsic", 92, iteratedSlot);
 
 // The functions the VM can do itself, in the order of `ALL` in heap/direct.rs.
 const sampleResolving = resolvingFunctions(undefined);
@@ -191,5 +195,15 @@ const directFunctions: unknown[] = [
   Math.tanh,
   Math.trunc,
   Array.from,
+  Map.prototype.values,
+  Map.prototype.keys,
+  Map.prototype.entries,
+  Set.prototype.values,
+  Set.prototype.entries,
+  Array.prototype.values,
+  Array.prototype.keys,
+  Array.prototype.entries,
+  Object.entries,
+  Object.values,
 ];
 for (let i = 0; i < directFunctions.length; i++) __vela_native("setDirect", i, directFunctions[i]);

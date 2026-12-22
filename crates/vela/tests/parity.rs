@@ -219,6 +219,16 @@ fn get_or_insert_methods() {
 }
 
 #[test]
+fn object_entries_and_values() {
+    agree_with_file("object_items.cjs");
+}
+
+#[test]
+fn collecting_built_ins_define_their_elements() {
+    agree_with_file("readonly_index.cjs");
+}
+
+#[test]
 fn operators_on_arrays() {
     agree_with_file("array_operands.cjs");
 }
@@ -262,6 +272,11 @@ fn spread_reads_iterators_and_copies_plain_arrays() {
 #[test]
 fn iterables_spread_or_fall_back() {
     agree_with_file("iterables.mjs");
+}
+
+#[test]
+fn builtin_iterators_match_node() {
+    agree_with_file("builtin_iterators.mjs");
 }
 
 #[test]

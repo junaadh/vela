@@ -339,13 +339,13 @@ class Array<T> {
     });
   }
   values(): IterableIterator<T> {
-    return new ArrayIterator(this, 0) as IterableIterator<T>;
+    return new ArrayIterator(toObject(this) as T[], 0) as IterableIterator<T>;
   }
   keys(): IterableIterator<number> {
-    return new ArrayIterator(this, 1) as IterableIterator<number>;
+    return new ArrayIterator(toObject(this) as T[], 1) as IterableIterator<number>;
   }
   entries(): IterableIterator<[number, T]> {
-    return new ArrayIterator(this, 2) as IterableIterator<[number, T]>;
+    return new ArrayIterator(toObject(this) as T[], 2) as IterableIterator<[number, T]>;
   }
   at(index: number): T | undefined {
     const len = this.length;

@@ -236,7 +236,7 @@ const iterableOf = (value: unknown, count?: number): unknown[] => {
     if (step.done) {
       return out;
     }
-    out.push(step.value);
+    __vela_native("appendElement", out, step.value);
   }
 };
 

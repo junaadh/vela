@@ -1,0 +1,40 @@
+Number: 5
+Number(): 0
+new Number: object
+String: 5
+rest: 2
+args: 2
+spread: 3
+spread arr: 3
+push: TypeError Cannot assign to read only property '0' of object '[object Array]'
+Math.max: 2
+map: 1
+template: 1
+Array.of: 1
+Array(): 2
+split: 2
+bind: 5
+concat: 2
+Date: 1
+regexp: 2
+BigInt: 5
+Set: 1
+Map: 1
+keys: 1
+entries: 2
+slice: 1
+filter: 2
+splice: 1
+from: 1
+fromset: 1
+[...set]: 1
+sort: 1,2
+toSorted: 1,2
+flat: 1
+json: 1
+matchAll: 2
+getOwnPropertyNames: 1
+Reflect.ownKeys: 1
+new Array: 2
+Promise.all: function
+replace: azb

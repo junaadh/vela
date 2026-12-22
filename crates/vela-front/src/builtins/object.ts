@@ -382,6 +382,22 @@ function enumerableKeys(value: unknown): string[] {
   return keys;
 }
 
+// `Object.entries` (`pairs`) and `Object.values` of what the VM leaves to the library
+// (`Heap::object_items`): each property is looked at just before it is read, as a getter or
+// a proxy may have changed the next.
+function enumerableItems(value: unknown, pairs: boolean): unknown[] {
+  const object = toObject(value);
+  const out: unknown[] = [];
+  for (const key of allOwnKeys(object)) {
+    if (typeof key !== "string") continue;
+    const flags = ownFlags(object, key);
+    if (flags < 0 || (flags & 2) === 0) continue;
+    const item = (object as Properties)[key];
+    __vela_native("appendElement", out, pairs ? [key, item] : item);
+  }
+  return out;
+}
+
 // Whether `value` is a typed array with elements, which stay writable and configurable.
 function hasElementViews(value: unknown): boolean {
   const kind: number = __vela_native("viewKind", value);
@@ -538,11 +554,7 @@ class Object {
     return target;
   }
   static entries(value: unknown): [string, unknown][] {
-    const out: [string, unknown][] = [];
-    for (const key of enumerableKeys(value) as string[]) {
-      out.push([key, (value as Properties)[key]]);
-    }
-    return out;
+    return enumerableItems(value, true) as [string, unknown][];
   }
   static freeze<T>(value: T): T {
     return setIntegrity(value, true);
@@ -677,11 +689,7 @@ class Object {
     return enumerableKeys(value);
   }
   static values(value: unknown): unknown[] {
-    const out: unknown[] = [];
-    for (const key of enumerableKeys(value) as string[]) {
-      out.push((value as Properties)[key]);
-    }
-    return out;
+    return enumerableItems(value, false);
   }
 }
 __vela_native("setIntrinsic", 10, Object.prototype);

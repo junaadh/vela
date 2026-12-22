@@ -4,7 +4,7 @@
 
 function numbersOf(values: unknown[]): number[] {
   const numbers: number[] = [];
-  for (let i = 0; i < values.length; i++) numbers.push(toNumber(values[i]));
+  for (let i = 0; i < values.length; i++) __vela_native("appendElement", numbers, toNumber(values[i]));
   return numbers;
 }
 

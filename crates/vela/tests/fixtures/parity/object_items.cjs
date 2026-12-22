@@ -1,0 +1,28 @@
+// `Object.entries` and `Object.values` of every kind of object, and in which order they read.
+const lines = [];
+const t = (name, f) => { let r; try { r = JSON.stringify(f()); } catch (e) { r = "! " + e.name; } lines.push(name + " " + r); };
+const both = (o) => [Object.entries(o), Object.values(o)];
+t("plain", () => both({ b: 1, a: "x", c: null, d: undefined }));
+t("empty", () => both({}));
+t("indexes first", () => both({ b: 1, 2: "two", a: 3, 1: "one" }));
+t("symbols", () => both({ a: 1, [Symbol("s")]: 2, b: 3 }));
+t("hidden", () => { const o = { a: 1, b: 2, c: 3 }; Object.defineProperty(o, "b", { enumerable: false }); return both(o); });
+t("read-only", () => both(Object.freeze({ a: 1, b: 2 })));
+t("deleted", () => { const o = { a: 1, b: 2, c: 3 }; delete o.a; o.a = 4; return both(o); });
+t("getter", () => { const l = []; const o = { a: 1, get b() { l.push("b"); delete this.c; this.d = 9; return 2; }, c: 3 }; return [Object.entries(o), l, Object.values({ get x() { return 5; } })]; });
+t("inherited", () => both(Object.create({ up: 1 }, { own: { value: 2, enumerable: true } })));
+t("class", () => { class A { x = 1; #p = 2; y = 3; static s = 4; get g() { return this.#p; } } return [both(new A()), both(A)]; });
+t("half made", () => { class B { constructor() { this.seen = Object.entries(this).length; } } class C extends B { z = 1; } return both(new C()); });
+t("array", () => both(["p", , "q"]));
+t("named array", () => both(Object.assign([1], { k: 2 })));
+t("string", () => both("ab"));
+t("typed", () => both(new Uint8Array([7, 8])));
+t("function", () => both(Object.assign(() => 0, { f: 1 })));
+t("proxy", () => { const l = []; const p = new Proxy({ a: 1, b: 2 }, { ownKeys: (o) => (l.push("ownKeys"), Reflect.ownKeys(o)), getOwnPropertyDescriptor: (o, k) => (l.push("desc " + k), Reflect.getOwnPropertyDescriptor(o, k)), get: (o, k) => (l.push("get " + k), o[k]) }); return [Object.entries(p), l]; });
+t("arguments", () => (function () { return both(arguments); })(1, 2));
+t("numbers", () => [both(1), both(true)]);
+t("null", () => Object.entries(null));
+t("undefined", () => Object.values(undefined));
+t("many", () => { const o = {}; for (let i = 0; i < 300; i++) o["k" + i] = i; const e = Object.entries(o); return [e.length, e[299], Object.values(o)[150]]; });
+t("fresh", () => { const o = { a: 1 }; const e = Object.entries(o); e[0][0] = "z"; e[0][1] = 2; return [Object.entries(o), Object.keys(o)]; });
+module.exports = lines.join("\n");
