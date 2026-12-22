@@ -240,6 +240,25 @@ class SetIterator<T> extends CollectionIterator<T> {
 }
 installCollectionIterator(SetIterator.prototype, "Set Iterator");
 
+// A plain `Set` `for...of` that leaves early. If the iterator chain is unchanged, no
+// `return` was added: unpin and stop. Otherwise a real iterator, positioned after the
+// element the loop last gave, is closed; it keeps its own pin, as the iterator path's
+// iterator does, so a `return` that saved `this` can still call `next()`.
+const closePlainSet = (store: Store, at: number, throwing: boolean): void => {
+  if (__vela_native("setIterationHolds")) {
+    __vela_native("collectionPin", store, -1);
+    return;
+  }
+  const iterator = new SetIterator<unknown>(store, 1);
+  __vela_native("collectionPin", store, -1);
+  iterator[nextIndexSlot] = at;
+  if (throwing) {
+    closeIteratorThrowing(iterator);
+  } else {
+    closeIterator(iterator);
+  }
+};
+
 const weakSetStore: unique symbol = __vela_native("newPrivateSymbol", "WeakSet");
 
 // `WeakSet`: held strongly, as `WeakMap` is.

@@ -237,6 +237,8 @@ natives! {
     JSON_PLAIN = "jsonPlain",
     CURRENT_REALM = "currentRealm",
     SET_REALM = "setRealm",
+    PLAIN_SET_STORE = "plainSetStore",
+    SET_ITERATION_HOLDS = "setIterationHolds",
 }
 
 /// The index of native `name`.
@@ -798,6 +800,10 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
         // `arrayIterates(value)`: whether `value` is an array, which iterating reads by index:
         // the program's check. `arrayItself` is the library's (see `array_check` in vela-front).
         id::ARRAY_ITERATES => Ok(Val::bool(heap.iterates_plainly(pool, arg(0))?)),
+        // `plainSetStore(value)`: the store of a `Set` whose iterator is the prelude's, or `undefined`.
+        id::PLAIN_SET_STORE => Ok(heap.plain_set_store(pool, arg(0))?.unwrap_or(Val::UNDEFINED)),
+        // `setIterationHolds()`: whether the shapes `plainSetStore` checked are unchanged, so no `return` was added.
+        id::SET_ITERATION_HOLDS => Ok(Val::bool(heap.set_iteration_holds())),
         // `arrayDirect(value)`: whether the VM's own array methods may run on `value`: an
         // array, while no prototype has indices whose accessors they would pass over.
         id::ARRAY_DIRECT => Ok(Val::bool(arg(0).is_array() && !heap.proto_indices())),

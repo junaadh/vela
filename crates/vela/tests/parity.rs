@@ -194,6 +194,11 @@ fn loop_latches() {
 }
 
 #[test]
+fn set_for_of_walks_or_falls_back() {
+    agree_with_file("set_for_of.mjs");
+}
+
+#[test]
 fn writes_reach_proxies_on_the_chain() {
     agree_with_file("proxy_chain_set.cjs");
 }

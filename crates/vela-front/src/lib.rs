@@ -1174,6 +1174,7 @@ const HIDDEN_ALIASES: &[(&str, &str)] = &[
     ("%yield_iterator", "yieldIterator"),
     ("%close_iterator", "closeIterator"),
     ("%close_iterator_throwing", "closeIteratorThrowing"),
+    ("%close_plain_set", "closePlainSet"),
     ("%pattern_iterator", "patternIterator"),
     ("%pattern_step", "patternStep"),
     ("%pattern_rest", "patternRest"),
@@ -4972,12 +4973,28 @@ struct Builder<'a> {
     rest: bool,
 }
 
+/// Locals a `for...of` keeps for the array, plain-`Set` and iterator paths.
+#[derive(Clone, Copy)]
+struct ForOfHeads {
+    /// Typed boolean: the array path.
+    is_array: u32,
+    /// Typed boolean: the plain-`Set` path, which walks the store.
+    is_set: u32,
+    /// The iterator, when the loop takes the iterator path.
+    iterator: u32,
+    /// The `Set`'s store, when the loop takes the plain-`Set` path.
+    store: u32,
+    /// The next store position to visit, on the plain-`Set` path.
+    at: u32,
+}
+
 /// How leaving a loop's region closes its iterator.
 #[derive(Clone, Copy)]
 enum Close {
-    /// `for...of`: the iterator in the second local, unless the first (typed) says the
-    /// loop runs over an array. No VM handler.
-    Sync(u32, u32),
+    /// `for...of`: close the iterator, unless the loop runs over an array. A plain
+    /// `Set` rebuilds an iterator so a `return` added during the body still runs.
+    /// No VM handler.
+    Sync(ForOfHeads),
     /// `for await`: the iterator in this local, through `AsyncIteratorClose`, which awaits.
     /// The region is also a VM handler, whose throws close the iterator too.
     Async(u32),
@@ -6591,7 +6608,7 @@ impl<'a> Builder<'a> {
         while self.tries.len() > keep && self.reachable {
             let region = self.tries.pop().expect("a region above keep");
             match region.close {
-                Some(Close::Sync(is_array, iterator)) => self.close_iterator(is_array, iterator),
+                Some(Close::Sync(heads)) => self.close_iterator(heads),
                 Some(Close::Async(iterator)) => {
                     self.emit(Op::TryExit(1));
                     self.async_close(iterator)?;
@@ -6617,24 +6634,56 @@ impl<'a> Builder<'a> {
         result
     }
 
-    /// Closes a `for...of` loop's iterator, unless it loops over an array.
-    fn close_iterator(&mut self, is_array: u32, iterator: u32) {
+    /// Closes a `for...of` loop's iterator, unless it loops over an array. A plain `Set`
+    /// rebuilds an iterator so a `return` added during the body still runs.
+    fn close_iterator(&mut self, heads: ForOfHeads) {
         self.live.clear();
         let close = self.block();
         let after = self.block();
-        let array = self.emit(Op::TypedGet(is_array, Type::Boolean));
+        let array = self.emit(Op::TypedGet(heads.is_array, Type::Boolean));
         self.branch(array, after, close);
         self.open(close);
         // The iterator path's `try` region (see `for_of_statement`) ends first.
         self.emit(Op::TryExit(1));
+        let set_close = self.block();
+        let iterator_close = self.block();
+        let set = self.emit(Op::TypedGet(heads.is_set, Type::Boolean));
+        self.branch(set, set_close, iterator_close);
+        self.open(set_close);
+        self.close_plain_set(heads, false);
+        self.jump_if_reachable(after);
+        self.open(iterator_close);
         let helper = self.read_hidden("%close_iterator");
-        let target = self.emit(Op::LocalGet(iterator));
+        let target = self.emit(Op::LocalGet(heads.iterator));
         self.emit(Op::CallValue {
             callee: helper,
             args: vec![target],
         });
         self.jump_if_reachable(after);
         self.open(after);
+    }
+
+    /// Hands a real `SetIterator`, positioned after the current element, to
+    /// `closeIterator` or `closeIteratorThrowing`.
+    fn close_plain_set(&mut self, heads: ForOfHeads, throwing: bool) {
+        let helper = self.read_hidden("%close_plain_set");
+        let store = self.emit(Op::LocalGet(heads.store));
+        let at = self.emit(Op::TypedGet(heads.at, Type::Number));
+        let flag = self.emit(Op::ConstBoolean(throwing));
+        self.emit(Op::CallValue {
+            callee: helper,
+            args: vec![store, at, flag],
+        });
+    }
+
+    /// Releases the pin a plain-`Set` `for...of` took on `store`.
+    fn unpin_set(&mut self, store: u32) {
+        let target = self.emit(Op::LocalGet(store));
+        let delta = self.emit(Op::ConstNumber(-1.0));
+        self.emit(Op::Native {
+            name: "collectionPin".into(),
+            args: vec![target, delta],
+        });
     }
 
     /// A local no source name refers to, holding `value`.
@@ -7015,9 +7064,9 @@ impl<'a> Builder<'a> {
         self.live.clear();
         let iterable = self.expr(&statement.right)?.reg;
         let iterable = self.hidden_local(iterable);
-        // Outside the prelude, anything but an array goes through the iterator protocol
-        // (`getIterator`, then `next()` until `done`), with one copy of the body:
-        // the header picks the array path or the iterator path each time.
+        // Outside the prelude, anything but an array or a plain `Set` goes through the
+        // iterator protocol (`getIterator`, then `next()` until `done`), with one copy of
+        // the body: the header picks the array, plain-`Set` or iterator path each time.
         let outer = self.loc;
         self.loc = self.context.source.position(&statement.right).unwrap_or(outer);
         // The keys of a `for...in` are an array no program sees.
@@ -7036,18 +7085,23 @@ impl<'a> Builder<'a> {
         let body = self.block();
         let next = self.block();
         let exit = self.block();
-        // A throw out of the body on the iterator path closes the iterator: that path
-        // enters a `try` region before each pass (arrays need none, and skip it).
+        // A throw out of the body on the iterator or plain-`Set` path closes the iterator:
+        // those paths enter a `try` region before each pass (arrays need none, and skip it).
         let handler = protocol.map(|_| self.block());
         self.jump_if_reachable(header);
         self.open(header);
         let element = match protocol {
             None => None,
-            Some((is_array, iterator)) => {
+            Some(heads) => {
                 let array_head = self.block();
+                let other_head = self.block();
                 let iterator_head = self.block();
-                let flag = self.emit(Op::TypedGet(is_array, Type::Boolean));
-                self.branch(flag, array_head, iterator_head);
+                let set_head = self.block();
+                let flag = self.emit(Op::TypedGet(heads.is_array, Type::Boolean));
+                self.branch(flag, array_head, other_head);
+                self.open(other_head);
+                let set = self.emit(Op::TypedGet(heads.is_set, Type::Boolean));
+                self.branch(set, set_head, iterator_head);
                 // `const r = iterator.next(); if (r.done) break; element = r.value`
                 self.open(iterator_head);
                 let outer = self.loc;
@@ -7058,7 +7112,7 @@ impl<'a> Builder<'a> {
                     ast::ForHead::UsingDecl(_) => None,
                 };
                 self.loc = variable.and_then(|span| self.context.source.locate(span)).unwrap_or(outer);
-                let target = self.emit(Op::LocalGet(iterator));
+                let target = self.emit(Op::LocalGet(heads.iterator));
                 let result = self.emit(Op::CallMethod {
                     object: target,
                     name: "next".encode_utf16().collect(),
@@ -7075,6 +7129,39 @@ impl<'a> Builder<'a> {
                 let value = self.emit(Op::GetProp(step, "value".encode_utf16().collect()));
                 self.loc = outer;
                 self.emit(Op::TryEnter(handler.expect("the iterator path has a handler"), true));
+                self.seal(Terminator::Jump(Target {
+                    block: body,
+                    args: vec![value],
+                }));
+                // Walk the store: the next live entry, without an iterator result.
+                self.open(set_head);
+                let store = self.emit(Op::LocalGet(heads.store));
+                let from = self.emit(Op::TypedGet(heads.at, Type::Number));
+                let at = self.emit(Op::Native {
+                    name: "collectionNext".into(),
+                    args: vec![store, from],
+                });
+                let zero = self.emit(Op::ConstNumber(0.0));
+                let more = self.emit(Op::JsGreaterEq(at, zero));
+                let set_read = self.block();
+                let set_done = self.block();
+                self.seal(Terminator::Branch {
+                    condition: more,
+                    on_true: Target { block: set_read, args: vec![at] },
+                    on_false: Target { block: set_done, args: Vec::new() },
+                });
+                self.open(set_done);
+                self.unpin_set(heads.store);
+                self.jump_if_reachable(exit);
+                self.open_with(set_read, vec![(at, Type::Value)]);
+                self.live.clear();
+                let at_num = self.emit(Op::JsUnary(UnaryOp::ToNumber, at));
+                let one = self.emit(Op::ConstNumber(1.0));
+                let next_at = self.emit(Op::NumberAdd(at_num, one));
+                self.emit(Op::TypedSet(heads.at, next_at));
+                let store = self.emit(Op::LocalGet(heads.store));
+                let value = self.emit(Op::GetIndex(store, at));
+                self.emit(Op::TryEnter(handler.expect("the set path has a handler"), true));
                 self.seal(Terminator::Jump(Target {
                     block: body,
                     args: vec![value],
@@ -7106,10 +7193,10 @@ impl<'a> Builder<'a> {
         }
         self.scopes.push(Scope::default());
         // Leaving the body by `break` or `return` closes the iterator.
-        if let Some((is_array, iterator)) = protocol {
+        if let Some(heads) = protocol {
             self.tries.push(TryRegion {
                 finally: None,
-                close: Some(Close::Sync(is_array, iterator)),
+                close: Some(Close::Sync(heads)),
             });
             self.closes_on_exit = true;
         }
@@ -7121,11 +7208,12 @@ impl<'a> Builder<'a> {
         result?;
         self.jump_if_reachable(next);
         self.open(next);
-        // The end of a pass, and `continue`: the iterator path's region ends here.
-        if let Some((is_array, _)) = protocol {
+        // The end of a pass, and `continue`: the iterator and plain-`Set` paths' region
+        // ends here.
+        if let Some(heads) = protocol {
             let leave = self.block();
             let step = self.block();
-            let array = self.emit(Op::TypedGet(is_array, Type::Boolean));
+            let array = self.emit(Op::TypedGet(heads.is_array, Type::Boolean));
             self.branch(array, step, leave);
             self.open(leave);
             self.emit(Op::TryExit(1));
@@ -7138,14 +7226,24 @@ impl<'a> Builder<'a> {
         self.emit(Op::TypedSet(index, i));
         self.jump_if_reachable(header);
         // A throw out of the body (or its binding): the iterator closes, whatever its
-        // `return` does ignored, and the throw goes on (IteratorClose).
-        if let (Some(handler), Some((_, iterator))) = (handler, protocol) {
+        // `return` does ignored, and the throw goes on (IteratorClose). A plain `Set`
+        // rebuilds an iterator for that close.
+        if let (Some(handler), Some(heads)) = (handler, protocol) {
             let thrown = self.reg();
             self.open_with(handler, vec![(thrown, Type::Value)]);
             self.live.clear();
             let thrown = self.hidden_local(thrown);
+            let set_close = self.block();
+            let iterator_close = self.block();
+            let set = self.emit(Op::TypedGet(heads.is_set, Type::Boolean));
+            self.branch(set, set_close, iterator_close);
+            self.open(set_close);
+            self.close_plain_set(heads, true);
+            let thrown_set = self.emit(Op::LocalGet(thrown));
+            self.seal(Terminator::Throw(thrown_set));
+            self.open(iterator_close);
             let close = self.read_hidden("%close_iterator_throwing");
-            let target = self.emit(Op::LocalGet(iterator));
+            let target = self.emit(Op::LocalGet(heads.iterator));
             self.emit(Op::CallValue {
                 callee: close,
                 args: vec![target],
@@ -7159,9 +7257,10 @@ impl<'a> Builder<'a> {
         Ok(())
     }
 
-    /// Before a `for...of` over the value in local `iterable`: whether it is an array
-    /// (a typed local), and its iterator when it is not (else `undefined`).
-    fn iterator_setup(&mut self, iterable: u32) -> (u32, u32) {
+    /// Before a `for...of` over the value in local `iterable`: whether it is an array or
+    /// a plain `Set`, and its iterator when it is neither (else `undefined`). A plain
+    /// `Set` pins its store here.
+    fn iterator_setup(&mut self, iterable: u32) -> ForOfHeads {
         let target = self.emit(Op::LocalGet(iterable));
         let array = self.emit(Op::Native {
             name: self.context.array_check().into(),
@@ -7172,11 +7271,49 @@ impl<'a> Builder<'a> {
         self.locals += 1;
         self.emit(Op::LocalDeclare(is_array));
         self.emit(Op::TypedSet(is_array, array));
+        let no = self.emit(Op::ConstBoolean(false));
+        let is_set = self.locals;
+        self.locals += 1;
+        self.emit(Op::LocalDeclare(is_set));
+        self.emit(Op::TypedSet(is_set, no));
         let undefined = self.emit(Op::Undefined);
         let iterator = self.hidden_local(undefined);
+        let undefined = self.emit(Op::Undefined);
+        let store = self.hidden_local(undefined);
+        let zero = self.emit(Op::ConstNumber(0.0));
+        let at = self.locals;
+        self.locals += 1;
+        self.emit(Op::LocalDeclare(at));
+        self.emit(Op::TypedSet(at, zero));
+        let set_check = self.block();
+        let set_start = self.block();
         let make = self.block();
         let start = self.block();
-        self.branch(array, start, make);
+        self.branch(array, start, set_check);
+        self.open(set_check);
+        let target = self.emit(Op::LocalGet(iterable));
+        let walked = self.emit(Op::Native {
+            name: "plainSetStore".into(),
+            args: vec![target],
+        });
+        let undefined = self.emit(Op::Undefined);
+        let missing = self.emit(Op::StrictEq(walked, undefined));
+        self.seal(Terminator::Branch {
+            condition: missing,
+            on_true: Target { block: make, args: Vec::new() },
+            on_false: Target { block: set_start, args: vec![walked] },
+        });
+        self.open_with(set_start, vec![(walked, Type::Value)]);
+        self.live.clear();
+        let yes = self.emit(Op::ConstBoolean(true));
+        self.emit(Op::TypedSet(is_set, yes));
+        self.emit(Op::LocalSet(store, walked));
+        let pin = self.emit(Op::ConstNumber(1.0));
+        self.emit(Op::Native {
+            name: "collectionPin".into(),
+            args: vec![walked, pin],
+        });
+        self.jump_if_reachable(start);
         self.open(make);
         let helper = ast::Ident::new_no_ctxt("%get_iterator".into(), swc_common::DUMMY_SP);
         let (op, _) = self.read(&helper).expect("reading a name does not fail");
@@ -7189,7 +7326,13 @@ impl<'a> Builder<'a> {
         self.emit(Op::LocalSet(iterator, made));
         self.jump_if_reachable(start);
         self.open(start);
-        (is_array, iterator)
+        ForOfHeads {
+            is_array,
+            is_set,
+            iterator,
+            store,
+            at,
+        }
     }
 
     fn branch(&mut self, condition: Reg, on_true: BlockId, on_false: BlockId) {

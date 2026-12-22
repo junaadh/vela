@@ -2,7 +2,7 @@
 //! prelude's function, which does the same and the rest, is not entered.
 
 use super::{
-    ARRAY_ITERATOR_NEXT, ARRAY_ITERATOR_PROTO, ARRAY_PROTO, ARRAY_VALUES, ArrayIteration, CUSTOM_PROTO, HOLEY, ITERATOR_SYMBOL, Heap, INDEX_ACCESSOR, MAP_STORE, MAX_ARRAY, NO_OBJECT, NO_PROXY, NO_SHAPE, OBJECT_PROTO, PLAIN_DATE, PLAIN_ARGUMENTS, MAPPED_ARGUMENTS, PLAIN_REGEXP, SET_STORE,
+    ARRAY_ITERATOR_NEXT, ARRAY_ITERATOR_PROTO, ARRAY_PROTO, ARRAY_VALUES, ArrayIteration, CUSTOM_PROTO, HOLEY, ITERATOR_SYMBOL, Heap, INDEX_ACCESSOR, MAP_STORE, MAX_ARRAY, NO_OBJECT, NO_PROXY, NO_SHAPE, OBJECT_PROTO, PLAIN_DATE, PLAIN_ARGUMENTS, MAPPED_ARGUMENTS, PLAIN_REGEXP, SET_ITERATOR_NEXT, SET_ITERATOR_PROTO, SET_PROTO, SET_STORE, SET_VALUES, SetIteration,
     SPLIT_SYMBOL, SPREADABLE_SYMBOL, STRING_PROTO,
 };
 use crate::shape;
@@ -520,6 +520,75 @@ impl Heap {
         };
         self.array_iteration = Some(ArrayIteration { objects, values, next });
         Ok(self.array_iteration_holds())
+    }
+
+    /// The store of `value` when it is a `Set` whose iterator is the one the prelude
+    /// defines, with its `next` and no `return`: iterating it is walking that store.
+    pub(crate) fn plain_set_store(&mut self, pool: Pool<'_>, value: Val) -> Result<Option<Val>, RunError> {
+        if !self.set_iterates_plainly(pool, value)? {
+            return Ok(None);
+        }
+        self.store_of(pool, value, SET_STORE)
+    }
+
+    /// Whether `value` is a `Set` whose iterator is the one the prelude defines, with its
+    /// `next` and no `return`.
+    fn set_iterates_plainly(&mut self, pool: Pool<'_>, value: Val) -> Result<bool, RunError> {
+        if self.store_of(pool, value, SET_STORE)?.is_none() {
+            return Ok(false);
+        }
+        // Without the prelude, or before its end: nothing to walk as a `Set`.
+        if self.intrinsics[SET_VALUES] == Val::UNDEFINED {
+            return Ok(false);
+        }
+        if !self.set_iteration_holds() && !self.check_set_iteration(pool)? {
+            return Ok(false);
+        }
+        let iterator = self.key(pool, self.intrinsics[ITERATOR_SYMBOL])?;
+        Ok(self.data_get(value, iterator) == Some(self.intrinsics[SET_VALUES]))
+    }
+
+    /// Whether what [Heap::check_set_iteration] found is still so.
+    #[inline]
+    pub(crate) fn set_iteration_holds(&self) -> bool {
+        let Some(known) = &self.set_iteration else {
+            return false;
+        };
+        let same = known.objects.iter().all(|&(index, shape)| self.objects.items[index as usize].shape == shape);
+        let slot = |object: usize, slot: u32| self.slots.data[(self.objects.items[known.objects[object].0 as usize].start + slot) as usize];
+        same && slot(0, known.values) == self.intrinsics[SET_VALUES] && slot(1, known.next) == self.intrinsics[SET_ITERATOR_NEXT]
+    }
+
+    /// Whether sets iterate as the prelude defines it, remembered by the structures of the
+    /// objects that say so.
+    #[cold]
+    fn check_set_iteration(&mut self, pool: Pool<'_>) -> Result<bool, RunError> {
+        self.set_iteration = None;
+        let iterator = self.key(pool, self.intrinsics[ITERATOR_SYMBOL])?;
+        let (V::Object(set), V::Object(made)) = (self.intrinsics[SET_PROTO].unpack(), self.intrinsics[SET_ITERATOR_PROTO].unpack()) else {
+            return Ok(false);
+        };
+        // `%SetIteratorPrototype%`, `%IteratorPrototype%` and `Object.prototype`.
+        let mut objects = [(set, self.object(set)?.shape); 4];
+        let mut at = made;
+        for object in &mut objects[1..] {
+            if at == shape::NO_PROTO {
+                return Ok(false);
+            }
+            let rec = self.object(at)?;
+            if rec.proxy != NO_PROXY || self.shapes.property(rec.shape, RETURN).is_some() {
+                return Ok(false);
+            }
+            *object = (at, rec.shape);
+            at = self.shapes.proto(rec.shape);
+        }
+        let values = self.shapes.property(objects[0].1, iterator);
+        let next = self.shapes.property(objects[1].1, NEXT);
+        let (Some((values, 0..=7)), Some((next, 0..=7)), shape::NO_PROTO) = (values, next, at) else {
+            return Ok(false);
+        };
+        self.set_iteration = Some(SetIteration { objects, values, next });
+        Ok(self.set_iteration_holds())
     }
 
     /// `new callee(...args)` for the constructor `direct` stands for, `this` being the new

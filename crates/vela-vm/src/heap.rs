@@ -430,6 +430,12 @@ const ARRAY_VALUES: usize = 63;
 const ARRAY_ITERATOR_PROTO: usize = 64;
 const ARRAY_ITERATOR_NEXT: usize = 65;
 const ITERATOR_SYMBOL: usize = 66;
+/// Sets' iteration as the prelude defines it: `Set.prototype`, `Set.prototype.values`,
+/// the prototype of the iterators it makes, and their `next`.
+const SET_PROTO: usize = 67;
+const SET_VALUES: usize = 68;
+const SET_ITERATOR_PROTO: usize = 69;
+const SET_ITERATOR_NEXT: usize = 70;
 
 /// What iterating an array does, while it is what the prelude defined.
 struct ArrayIteration {
@@ -441,7 +447,17 @@ struct ArrayIteration {
     next: u32,
 }
 
-const INTRINSICS: usize = 67;
+/// What iterating a `Set` does, while it is what the prelude defined.
+struct SetIteration {
+    /// `Set.prototype`, then the prototype of its iterators and the two above that: each
+    /// with the structure it had.
+    objects: [(u32, u32); 4],
+    /// The slots of `Set.prototype[Symbol.iterator]` and the iterators' `next`.
+    values: u32,
+    next: u32,
+}
+
+const INTRINSICS: usize = 71;
 
 /// Fixed-size table of prelude-registered intrinsics (`[Val; INTRINSICS]` exceeds std's
 /// 32-element `Default` impl).
@@ -738,6 +754,8 @@ pub(crate) struct Heap {
     pub(crate) intrinsics: Intrinsics,
     /// See [Heap::iterates_plainly].
     array_iteration: Option<ArrayIteration>,
+    /// See [Heap::set_iterates_plainly].
+    set_iteration: Option<SetIteration>,
     /// The built-in functions the VM can do itself, by function id.
     direct: Vec<Option<direct::Entry>>,
     /// The structure of the `Map` or `Set` iterator stepped last, and where it has its
@@ -857,6 +875,7 @@ impl Heap {
     pub(crate) fn reset(&mut self, globals: u32) {
         *self.intrinsics = [Val::UNDEFINED; INTRINSICS];
         self.array_iteration = None;
+        self.set_iteration = None;
         self.direct.clear();
         self.stepped = (NO_SHAPE, [0; 3]);
         self.failed = None;

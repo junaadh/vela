@@ -68,6 +68,8 @@ declare function __vela_native(name: "plainSpecies", value: unknown): boolean;
 // Whether `value` is an array, and not a proxy for one.
 declare function __vela_native(name: "arrayItself", value: unknown): value is unknown[];
 declare function __vela_native(name: "arrayIterates", value: unknown): value is unknown[];
+declare function __vela_native(name: "plainSetStore", value: unknown): unknown[] | undefined;
+declare function __vela_native(name: "setIterationHolds"): boolean;
 declare function __vela_native(name: "arrayDirect", value: unknown): value is unknown[];
 declare function __vela_native(name: "arraySetup", cls: unknown, speciesGetter: unknown, species: symbol): void;
 declare function __vela_native(name: "armNewTarget", object: unknown, target: unknown): void;
