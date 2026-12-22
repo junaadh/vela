@@ -240,6 +240,10 @@ impl Line<'_> {
                 let array = self.r(p.operands[args as usize + 1]);
                 op("call.method", format!("r{dst}, r{}.{} (...{array})", site.obj, p.atom(site.atom)))
             }
+            CallForward { dst, args } => {
+                let [callee, this, given] = [0, 1, 2].map(|at| self.r(p.operands[args as usize + at]));
+                op("call.forward", format!("r{dst}, {callee} this {this} (its {given} arguments)"))
+            }
             CallSpread { dst, args } => {
                 let callee = self.r(p.operands[args as usize]);
                 let this = self.r(p.operands[args as usize + 1]);
@@ -318,6 +322,7 @@ impl Line<'_> {
                 let target = self.at_pc(target as usize);
                 op("try", format!("r{slot}, {target}"))
             }
+            ArmSuper {} => op("arm.super", String::new()),
             TryExit { count } => op("try.exit", format!("{count}")),
             Throw { src } => op("throw", self.r(u32::from(src))),
             Jump { target } => {

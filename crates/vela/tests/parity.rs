@@ -226,6 +226,11 @@ fn super_runs_once_and_before_this() {
 }
 
 #[test]
+fn default_constructors_pass_their_arguments_on() {
+    agree_with_file("default_constructors.cjs");
+}
+
+#[test]
 fn iterators_and_texts_the_vm_makes_itself() {
     agree_with_file("direct_iterators.cjs");
 }

@@ -70,7 +70,6 @@ declare function __vela_native(name: "arrayItself", value: unknown): value is un
 declare function __vela_native(name: "arrayDirect", value: unknown): value is unknown[];
 declare function __vela_native(name: "arraySetup", cls: unknown, speciesGetter: unknown, species: symbol): void;
 declare function __vela_native(name: "armNewTarget", object: unknown, target: unknown): void;
-declare function __vela_native(name: "armConstruct"): void;
 declare function __vela_native(name: "privateHas", target: unknown, key: symbol): boolean;
 declare function __vela_native(name: "privateGet", target: unknown, key: symbol): unknown;
 declare function __vela_native(name: "privateSet", target: unknown, key: symbol, value: unknown): unknown;

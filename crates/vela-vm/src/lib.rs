@@ -2658,7 +2658,12 @@ impl Vm {
         if argc < fixed {
             self.regs[base + argc..base + fixed].fill(Val::UNDEFINED);
         }
-        if info.rest {
+        if info.forwards.is_some() {
+            // Nothing the function runs before `CallForward` allocates or uses what is there.
+            self.reserve(top + argc);
+            self.regs.copy_within(base..base + argc, top);
+            self.regs[base] = Val::num_compact(argc as f64);
+        } else if info.rest {
             let rest = self.regs[base + fixed..base + argc.max(fixed)].iter().copied();
             self.regs[base + fixed] = self.heap.new_array(rest)?;
         }
@@ -2897,6 +2902,66 @@ impl Vm {
             spread.and_then(|()| self.enter_spread(program, callee, this, &values, base, top, ret_pc, dst.into(), &limits));
         self.native_args = values;
         entered.map(|(base, top, pc)| Made::Entered { pc, base, top })
+    }
+
+    /// `call.forward`, whose operands at `args` are `[callee, this, given]`: the arguments are
+    /// at `top` already.
+    #[allow(clippy::too_many_arguments)]
+    fn call_forward(
+        &mut self,
+        program: &Program,
+        limits: Limits,
+        args: u32,
+        dst: u16,
+        base: usize,
+        top: usize,
+        ret_pc: usize,
+    ) -> Result<Made, RunError> {
+        let operand = |at: usize| self.regs[base + program.operands[args as usize + at] as usize];
+        let (callee, this, given) = (operand(0), operand(1), operand(2));
+        let argc = given.as_int().and_then(|count| usize::try_from(count).ok()).ok_or(Fault::NotFunction)?;
+        let callee = self.runs_for(program, callee);
+        let armed = self.heap.constructing.is_some_and(|(object, _)| object == this);
+        self.heap.construct_call = false;
+        if !armed && self.heap.class_call(callee) == Some(ClassCall::Construct) {
+            // `construct(class, ...args)`.
+            let mut values = vec![callee];
+            values.extend_from_slice(&self.regs[top..top + argc]);
+            let helper = self.heap.intrinsics[heap::CONSTRUCT];
+            let (base, top, pc) =
+                self.enter_spread(program, helper, Val::UNDEFINED, &values, base, top, ret_pc, dst.into(), &limits)?;
+            return Ok(Made::Entered { pc, base, top });
+        }
+        let callee = self.heap.constructor(callee).unwrap_or(callee);
+        let (func, _) = self.function(callee).ok_or(Fault::NotFunction)?;
+        if let Some(entry) = self.heap.direct(func)
+            && self.heap.direct_construct(program.pool(), entry.direct, this, &self.regs[top..top + argc])?
+        {
+            return Ok(Made::Value(Val::UNDEFINED));
+        }
+        let (func, captures) = self.function(callee).ok_or(Fault::NotFunction)?;
+        let (base, top, pc) =
+            self.enter_passed(program, func, callee, captures, this, argc, base, top, ret_pc, dst.into(), &limits, false)?;
+        Ok(Made::Entered { pc, base, top })
+    }
+
+    /// The class whose constructor `super()` runs for parent `class`: past those whose
+    /// default constructors only pass the call on, as V8 skips them.
+    pub(crate) fn runs_for(&self, program: &Program, mut class: Val) -> Val {
+        while let Some(parent) = self.forwarded(program, class) {
+            class = parent;
+        }
+        class
+    }
+
+    /// The parent `class` only passes its call on to, when that is something to call.
+    fn forwarded(&self, program: &Program, class: Val) -> Option<Val> {
+        let V::Closure(index) = self.heap.constructor(class)?.unpack() else { return None };
+        let rec = self.heap.closure(index)?;
+        let info = program.funcs.get(program.is_local_func(rec.func)? as usize)?.get();
+        let cell = *self.heap.captures(rec)?.get(info.forwards? as usize)?;
+        let parent = *self.heap.cells.get(cell)?;
+        self.function(self.heap.constructor(parent).unwrap_or(parent)).map(|_| parent)
     }
 
     /// `call.method.spread` at `here`, whose operands at `args` are `[site, array, 0]`.
@@ -3825,6 +3890,14 @@ impl Vm {
                 Fault::NotFunction,
                 Insn::CallMethod { args, .. } | Insn::CallMethodSpread { args, .. },
             ) => format!("{} is not a function", self.written_method(program, at, args)?),
+            (Fault::NotFunction, Insn::CallForward { args, .. }) => {
+                let frame = program.frame(self.fault_pc)?;
+                let class = match frame.function.strip_prefix("new ") {
+                    Some("<anonymous>") | None => "anonymous class".into(),
+                    Some(class) => class.to_string(),
+                };
+                format!("Super constructor {} of {class} is not a constructor", show(reg(op(args))))
+            }
             (Fault::NeedsNew, Insn::CallValue { args, .. } | Insn::CallThis { args, .. } | Insn::CallSpread { args, .. }) => {
                 let callee = reg(op(args));
                 format!("Class constructor {} cannot be invoked without 'new'", self.function_name(program, callee))
@@ -4896,6 +4969,9 @@ impl Vm {
                     // `new` and `super()` armed this receiver. `Error.call(this)` did not:
                     // `Error()` makes a new error and leaves `this` alone.
                     let armed = self.heap.take_construct_receiver(this);
+                    // `super()`, not the `new` itself: that one's frame shows in traces.
+                    let inner = self.heap.constructing.is_some_and(|(object, class)| object == this && class != callee);
+                    let callee = if inner { self.runs_for(program, callee) } else { callee };
                     if !armed && self.heap.class_call(callee) == Some(ClassCall::Construct) {
                         let at = args as usize + 2;
                         let mut values = vec![callee];
@@ -5000,6 +5076,14 @@ impl Vm {
                     let target = r!(array);
                     self.extend_array(pool, target, r!(src))?;
                     r!(dst) = target;
+                }
+                Insn::CallForward { dst, args } => {
+                    tick!();
+                    count!(calls);
+                    match self.call_forward(program, limits, args, dst, base, top, pc)? {
+                        Made::Value(value) => r!(dst) = value,
+                        Made::Entered { pc: entry, base: entered, top: end } => (pc, base, top) = (entry, entered, end),
+                    }
                 }
                 Insn::CallSpread { dst, args } => {
                     tick!();
@@ -5159,6 +5243,7 @@ impl Vm {
                     slot,
                     passes,
                 }),
+                Insn::ArmSuper {} => self.heap.construct_call = true,
                 Insn::TryExit { count } => {
                     let keep = self.handlers.len().saturating_sub(usize::from(count));
                     self.handlers.truncate(keep);

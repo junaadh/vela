@@ -106,7 +106,7 @@ pub fn parse(source: &str) -> Result<Module, ParseError> {
             let mut names = Vec::new();
             if parts.as_slice().first().is_some_and(|part| *part == "names") {
                 parts.next();
-                while let Some(part) = parts.as_slice().first().filter(|part| !matches!(**part, "globals" | "derived")) {
+                while let Some(part) = parts.as_slice().first().filter(|part| !matches!(**part, "globals" | "derived" | "forwards")) {
                     names.push(self::name(part)?);
                     parts.next();
                 }
@@ -115,6 +115,11 @@ pub fn parse(source: &str) -> Result<Module, ParseError> {
             if parts.as_slice().first().is_some_and(|part| *part == "derived") {
                 parts.next();
                 derived_this = Some(number(required(&mut parts)?)?);
+            }
+            let mut forwards = None;
+            if parts.as_slice().first().is_some_and(|part| *part == "forwards") {
+                parts.next();
+                forwards = Some(number(required(&mut parts)?)?);
             }
             let mut global_names = Vec::new();
             if parts.as_slice().first().is_some_and(|part| *part == "globals") {
@@ -134,6 +139,7 @@ pub fn parse(source: &str) -> Result<Module, ParseError> {
                 names,
                 global_names,
                 derived_this,
+                forwards,
                 js_name,
                 length,
                 constructible,
@@ -451,6 +457,12 @@ fn parse_op(mut parts: Parts<'_>) -> Result<Op, String> {
             name: string(required(&mut parts)?)?,
             args: reg(required(&mut parts)?)?,
         },
+        "arm_super" => Op::ArmSuper,
+        "call_forward" => Op::CallForward {
+            callee: reg(required(&mut parts)?)?,
+            this: reg(required(&mut parts)?)?,
+            given: reg(required(&mut parts)?)?,
+        },
         "call_spread" => Op::CallSpread {
             callee: reg(required(&mut parts)?)?,
             this: reg(required(&mut parts)?)?,
@@ -767,6 +779,10 @@ fn write_op(out: &mut String, op: &Op) {
                     args.0
                 )
                 .unwrap(),
+                Op::ArmSuper => out.push_str("arm_super"),
+                Op::CallForward { callee, this, given } => {
+                    write!(out, "call_forward %{} %{} %{}", callee.0, this.0, given.0).unwrap()
+                }
                 Op::CallSpread { callee, this, args } => {
                     write!(out, "call_spread %{} %{} %{}", callee.0, this.0, args.0).unwrap()
                 }
@@ -900,6 +916,9 @@ pub fn print(module: &Module) -> String {
         }
         if let Some(slot) = function.derived_this {
             write!(out, " derived {slot}").unwrap();
+        }
+        if let Some(slot) = function.forwards {
+            write!(out, " forwards {slot}").unwrap();
         }
         if !function.global_names.is_empty() {
             out.push_str(" globals");

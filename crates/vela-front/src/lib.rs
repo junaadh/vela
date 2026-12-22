@@ -4150,6 +4150,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             names: Vec::new(),
             global_names: Vec::new(),
             derived_this: None,
+            forwards: None,
             js_name: String::new(),
             length: 0,
             constructible: false,
@@ -4213,6 +4214,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 names: Vec::new(),
                 global_names: Vec::new(),
                 derived_this: None,
+                forwards: None,
                 js_name: String::new(),
                 length: 0,
                 constructible: false,
@@ -4249,6 +4251,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 names: Vec::new(),
                 global_names: Vec::new(),
                 derived_this: None,
+                forwards: None,
                 js_name: String::new(),
                 length: 3,
                 constructible: false,
@@ -4289,6 +4292,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 names: Vec::new(),
                 global_names: Vec::new(),
                 derived_this: None,
+                forwards: None,
                 js_name: String::new(),
                 length: 0,
                 constructible: true,
@@ -4350,6 +4354,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 names: Vec::new(),
                 global_names: Vec::new(),
                 derived_this: None,
+                forwards: None,
                 js_name: String::new(),
                 length: 3,
                 constructible: false,
@@ -4467,6 +4472,7 @@ fn stub(name: String, display: String, meta: &Meta, captures: u32, context: &Con
         names: Vec::new(),
         global_names: Vec::new(),
         derived_this: None,
+        forwards: None,
         js_name: meta.js_name.clone(),
         length: meta.length,
         constructible: meta.constructible,
@@ -4866,6 +4872,8 @@ struct Builder<'a> {
     js_name_next: Option<String>,
     /// The local whose `this` only `super()` sets (see `Function::derived_this`).
     derived_this: Option<u32>,
+    /// See `Function::forwards`.
+    forwards: Option<u32>,
     /// The next closure is a derived class's written constructor.
     derived_next: bool,
     /// A derived class's constructor: `super()` may replace `this`, which it returns.
@@ -5168,6 +5176,7 @@ impl<'a> Builder<'a> {
             name_hint: None,
             js_name_next: None,
             derived_this: None,
+            forwards: None,
             derived_next: false,
             derived_ctor: false,
             source_next: None,
@@ -5347,6 +5356,7 @@ impl<'a> Builder<'a> {
             names: self.local_names,
             global_names: self.global_names,
             derived_this: self.derived_this,
+            forwards: self.forwards,
             js_name: self.meta.js_name,
             length: self.meta.length,
             constructible: self.meta.constructible,
@@ -8628,10 +8638,7 @@ impl<'a> Builder<'a> {
     /// After `super(...)`: the object the parent constructor returned, when it returned
     /// one, is `this` from then on (`Array`'s array, a function's own object).
     fn super_result(&mut self, this: Reg, result: Reg) -> Reg {
-        self.emit(Op::Native {
-            name: "superResult".into(),
-            args: vec![this, result],
-        })
+        self.emit(Op::ConstructResult(result, this))
     }
 
     fn after_super(&mut self) -> Result<()> {
@@ -8853,7 +8860,7 @@ impl<'a> Builder<'a> {
         let fields = inits;
         self.name_hint = Some(format!("new {class_name}"));
         self.source_next = Some(class.span);
-        let ctor = self.class_constructor(constructor, &fields, derived)?;
+        let ctor = self.class_constructor(constructor, &fields, derived, class.span)?;
         let class_value = self.value(Op::MakeClass(ctor.reg), Type::Value);
         let cls = class_value.reg;
         // As JavaScript has them, in V8's order: `length` and `name`, then `prototype`
@@ -9174,6 +9181,7 @@ impl<'a> Builder<'a> {
         ctor: Option<&ast::Constructor>,
         fields: &[FieldInit],
         derived: bool,
+        class: Span,
     ) -> Result<ExprValue> {
         let Some(ctor) = ctor else {
             // `constructor(...args) { super(...args); }`.
@@ -9201,18 +9209,24 @@ impl<'a> Builder<'a> {
                 if !derived {
                     return child.init_fields(fields);
                 }
-                let parent = child
+                // Where V8 places what a constructor without code does: at the class.
+                child.loc = child.context.source.locate(class).unwrap_or(child.loc);
+                let slot = child
                     .binding("%parent")
-                    .expect("a derived class binds its parent");
-                let parent = child.emit(Op::LocalGet(parent.slot));
+                    .expect("a derived class binds its parent")
+                    .slot;
+                let parent = child.emit(Op::LocalGet(slot));
                 let this = child.this_value();
                 let args = child.binding("%args").expect("rest parameter").slot;
                 let args = child.emit(Op::LocalGet(args));
-                // `super(...args)`: the parent initializes `this`, it does not make a new object.
-                child.emit(Op::Native {
-                    name: "armConstruct".into(),
-                    args: vec![],
-                });
+                if fields.is_empty() {
+                    child.forwards = Some(slot);
+                    let result = child.emit(Op::CallForward { callee: parent, this, given: args });
+                    let result = child.emit(Op::ConstructResult(result, this));
+                    child.seal(Terminator::Return(result));
+                    return Ok(());
+                }
+                child.emit(Op::ArmSuper);
                 let result = child.emit(Op::CallSpread {
                     callee: parent,
                     this,
@@ -9249,9 +9263,9 @@ impl<'a> Builder<'a> {
         });
         let assigned = !derived && assigned_first(self.context.names, fields, &body.stmts);
         // A derived constructor that may construct something before `super()` passes its
-        // `new.target` on to the parent itself. A bare `super(...)` still arms the
-        // receiver (`armConstruct`); without that, `Error` and `TypeError` (callable
-        // without `new`) would allocate a fresh instance and drop this class's prototype.
+        // `new.target` on to the parent itself: the `new` that entered here is no longer
+        // the last one recorded, and `Error` (callable without `new`) would make another
+        // object and drop this class's prototype.
         self.new_target_next =
             (self.context.source.new_target && uses_new_target(&body.stmts)) || (derived && calls_anything(&body.stmts));
         self.length_hint(ctor.span);
@@ -9289,7 +9303,7 @@ impl<'a> Builder<'a> {
     /// `call_with_this`; with `arm` (`super(...)`), once the arguments have run (and
     /// perhaps used `new`), the parent initializes this object instead of making another.
     /// `new.target` is passed on when this constructor saved it; otherwise the `new`
-    /// that entered here is still recorded and only needs re-arming.
+    /// that entered here is still the one recorded, and only needs re-arming.
     fn call_with_this_armed(
         &mut self,
         callee: Reg,
@@ -9308,10 +9322,7 @@ impl<'a> Builder<'a> {
                     args: vec![this, target],
                 });
             } else {
-                builder.emit(Op::Native {
-                    name: "armConstruct".into(),
-                    args: vec![],
-                });
+                builder.emit(Op::ArmSuper);
             }
         };
         // The arguments may branch (a spread's `%is_array(x) ? x : %iterable(x)`, a

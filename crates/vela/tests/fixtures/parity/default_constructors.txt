@@ -1,0 +1,28 @@
+e E {"x":1,"n":3,"t":"E"}
+f F {"n":0,"t":"F"}
+g G {"x":1,"n":2,"t":"G","g":1}
+trace TypeError: Cannot read properties of null (reading 'x')|    at new Bad default_constructors.cjs:11:34)|    at new B2 default_constructors.cjs:12:26)|    at default_constructors.cjs:13:21|    at show default_constructors.cjs:5:47)
+tracefield Error: w|    at new W default_constructors.cjs:14:43)|    at new W1 default_constructors.cjs:14:63)|    at default_constructors.cjs:15:26|    at show default_constructors.cjs:5:47)
+null TypeError: Super constructor null of N is not a constructor|    at new N default_constructors.cjs:16:1)|    at default_constructors.cjs:16:45|    at show default_constructors.cjs:5:47)|    at Object.<anonymous> default_constructors.cjs:16:26)
+er Array ["TypeError","m",1,true,"    at default_constructors.cjs:17:61"]
+ar Array [3,2,true]
+mp Array [2,true]
+pr true
+dt 5
+old O1 {"x":4}
+ret Array [true,true]
+bound E {"x":7,"n":2,"t":"E"}
+p Array [{"a":1,"b":5,"c":[]},{"a":1,"b":2,"c":[3,4]}]
+nested S1 {"me":{}}
+mix M {"x":1,"n":1,"t":"M"}
+prox 1
+et 0
+acc 3
+deep {"c":{"c":{"c":{}}}}
+loop 0
+loop 1
+loop 2
+arrow 4
+many 198
+ctor 3
+inner Inner2 {"n":0,"t":"Inner2"}

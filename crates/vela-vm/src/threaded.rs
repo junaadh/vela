@@ -248,16 +248,26 @@ fn frameless_init(cx: &mut Cx<'_>, pc: usize, object: Val, ctor: crate::heap::Ct
     if info.rest {
         return None;
     }
+    let Insn::CallThis { dst, args } = program.code.get(pc + 1)?.get() else {
+        return None;
+    };
+    only_stores(cx, info.entry, object, args)?;
+    Some(dst)
+}
+
+/// The call of a `CallThis` whose operands are at `args`, when the function at `entry` is
+/// `this.a = p; this.b = q; ...`: its stores into `object`. See [frameless_init].
+#[inline(always)]
+fn only_stores(cx: &mut Cx<'_>, entry: u32, object: Val, args: u32) -> Option<()> {
+    let program = cx.program;
+    let vm = &mut *cx.vm;
     // `this`, the stores, then `return undefined` (see `load::initializer`). A function
     // left for later has no code there.
-    let entry = info.entry as usize;
+    let entry = entry as usize;
     let Insn::This { stores, .. } = program.code.get(entry)?.get() else {
         return None;
     };
     let stores = usize::try_from(stores).ok().filter(|&n| n > 0)?;
-    let Insn::CallThis { dst, args } = program.code.get(pc + 1)?.get() else {
-        return None;
-    };
     // `[callee, this, count, slots...]`
     let ops = program.operands.get(args as usize + 2..)?;
     let (&count, slots) = ops.split_first()?;
@@ -274,7 +284,7 @@ fn frameless_init(cx: &mut Cx<'_>, pc: usize, object: Val, ctor: crate::heap::Ct
         };
         vm.heap.set_cached(object, sites.get(site as usize)?.ic, value)?;
     }
-    Some(dst)
+    Some(())
 }
 
 /// [Insn::EachNext]'s usual step, for an array with the next element there and an `f` of
@@ -1333,8 +1343,8 @@ handler! {
     #[inline(never)]
     fn op_call_spread_slow(code, pc, cx) {
         let insn = code[pc].get();
-        let (Insn::CallSpread { dst, .. } | Insn::CallMethodSpread { dst, .. }) = insn else {
-            unreachable!("only these two come here")
+        let (Insn::CallSpread { dst, .. } | Insn::CallForward { dst, .. } | Insn::CallMethodSpread { dst, .. }) = insn else {
+            unreachable!("only these three come here")
         };
         check!(dst);
         spend_here!();
@@ -1346,6 +1356,7 @@ handler! {
                 cx.vm.call_method_spread(cx.program, cx.host, cx.limits, args, dst, base, top, pc, pc + 1)
             }
             Insn::CallSpread { args, .. } => cx.vm.call_spread(cx.program, cx.host, cx.limits, args, dst, base, top, pc + 1),
+            Insn::CallForward { args, .. } => cx.vm.call_forward(cx.program, cx.limits, args, dst, base, top, pc + 1),
             _ => unreachable!("matched above"),
         };
         match made {
@@ -1919,6 +1930,9 @@ handler! {
         let callee = r!(ops[args as usize]);
         let this = r!(ops[args as usize + 1]);
         let armed = cx.vm.heap.take_construct_receiver(this);
+        // `super()`, not the `new` itself: that one's frame shows in traces.
+        let inner = cx.vm.heap.constructing.is_some_and(|(object, class)| object == this && class != callee);
+        let callee = if inner { cx.vm.runs_for(cx.program, callee) } else { callee };
         if !armed && cx.vm.heap.class_call(callee) == Some(crate::heap::ClassCall::Construct) {
             let at = args as usize + 2;
             let mut values = vec![callee];
@@ -2014,6 +2028,38 @@ handler! {
             }
             Err(error) => fail!(error),
         }
+        safepoint!();
+        next!(pc + 1)
+    }
+}
+
+/// Whether function `func` only passes its arguments on to its parent class.
+#[inline(always)]
+fn forwards(program: &Program, func: u32) -> bool {
+    let info = program.is_local_func(func).and_then(|local| program.funcs.get(local as usize));
+    info.is_some_and(|info| info.get().forwards.is_some())
+}
+
+handler! {
+    /// The rest of a fused `new` of a class that only passes its arguments on, its object
+    /// made: no frame when the constructor they reach only stores its parameters.
+    #[inline(never)]
+    fn op_new_forwarded(code, pc, cx) {
+        decode!(Insn::NewObjectProto { dst, callee, .. });
+        check!(dst, callee);
+        let (object, class) = (r!(dst), r!(callee));
+        let runs = cx.vm.runs_for(cx.program, class);
+        if !cx.vm.heap.due()
+            && let Some(ctor) = cx.vm.heap.ctor(cx.program.pool(), runs)
+            && let Some(result) = frameless_init(cx, pc, object, ctor)
+            && let Some(Insn::ConstructResult { dst: made, .. }) = cx.program.code.get(pc + 2).map(|insn| insn.get())
+        {
+            w!(result, Val::UNDEFINED);
+            w!(made, object);
+            next!(pc + 3)
+        }
+        cx.vm.heap.constructing = Some((object, class));
+        cx.vm.heap.construct_call = true;
         safepoint!();
         next!(pc + 1)
     }
@@ -2645,6 +2691,10 @@ handlers! {
         slow!(op_call_spread_slow)
     }
 
+    CallForward { dst, args } => fn op_call_forward(code, pc, cx) {
+        slow!(op_call_spread_slow)
+    }
+
     CallMethodSpread { dst, args } => fn op_call_method_spread(code, pc, cx) {
         slow!(op_call_spread_slow)
     }
@@ -2822,6 +2872,11 @@ handlers! {
         next!(pc + 1)
     }
 
+    ArmSuper {} => fn op_arm_super(code, pc, cx) {
+        cx.vm.heap.construct_call = true;
+        next!(pc + 1)
+    }
+
     TryExit { count } => fn op_try_exit(code, pc, cx) {
         let keep = cx.vm.handlers.len().saturating_sub(usize::from(count));
         cx.vm.handlers.truncate(keep);
@@ -2965,6 +3020,17 @@ handlers! {
             slow!(op_call_this_slow)
         }
         spend!();
+        // `super(a, b)` of a parent that only stores its parameters: no frame.
+        if cx.vm.current_realm == Val::UNDEFINED
+            && !cx.vm.heap.due()
+            && captures.is_none_or(|rec| rec.realm == Val::UNDEFINED)
+            && let Some(info) = cx.program.is_local_func(func).and_then(|local| cx.program.funcs.get(local as usize))
+            && !info.get().rest
+            && only_stores(cx, info.get().entry, this, args).is_some()
+        {
+            w!(dst, Val::UNDEFINED);
+            next!(pc + 1)
+        }
         let Some(entry) = enter_fast(cx, func, captures, args + 2, pc + 1, dst.into()) else {
             slow!(op_call_this_slow)
         };
@@ -3004,6 +3070,9 @@ handlers! {
                 w!(result, Val::UNDEFINED);
                 w!(made, object);
                 next!(pc + 3)
+            }
+            if fused && forwards(cx.program, ctor.func) {
+                slow!(op_new_forwarded)
             }
             cx.vm.heap.constructing = Some((object, r!(callee)));
             cx.vm.heap.construct_call = true;

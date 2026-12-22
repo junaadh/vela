@@ -110,7 +110,6 @@ natives! {
     SUPER_GET = "superGet",
     CLASS_PARENT = "classParent",
     CLASS_HERITAGE = "classHeritage",
-    SUPER_RESULT = "superResult",
     DERIVED_RETURN = "derivedReturn",
     DESTRUCTURED = "destructured",
     PLAIN_SPECIES = "plainSpecies",
@@ -121,7 +120,6 @@ natives! {
     FUNCTION_SOURCE = "functionSource",
     NEW_TARGET = "newTarget",
     ARM_NEW_TARGET = "armNewTarget",
-    ARM_CONSTRUCT = "armConstruct",
     NO_PROTOTYPE = "noPrototype",
     ORDINARY_HAS_INSTANCE = "ordinaryHasInstance",
     PROTOTYPE_OF = "prototypeOf",
@@ -792,8 +790,6 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
         // `classHeritage(parent)`: what a class `extends`, checked: the prototype its
         // instances' prototype inherits from (an object, or `null` for `extends null`).
         id::CLASS_HERITAGE => heap.class_heritage(pool, arg(0)),
-        // `superResult(this, result)`: what a parent constructor returned when it is an
-        // object, else `this`.
         // `plainSpecies(value)`: whether ArraySpeciesCreate makes a plain array for
         // `value` and runs nothing: not an array, or one whose constructor is `Array`.
         id::PLAIN_SPECIES => Ok(Val::bool(match arg(0).unpack() {
@@ -830,13 +826,6 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
             }
             Ok(Val::UNDEFINED)
         }
-        // The default `constructor(...args) { super(...args); }` does not go through
-        // `super()`, which arms the next call. Without this, `new TypeError()` would
-        // make a plain `Error`.
-        id::ARM_CONSTRUCT => {
-            heap.construct_call = true;
-            Ok(Val::UNDEFINED)
-        }
         // `functionSource(f)`: `f`'s source text (`Function.prototype.toString`), `null`
         // for a built-in, `undefined` when `f` is not a function.
         id::FUNCTION_SOURCE => match heap.function_source(pool, arg(0)) {
@@ -854,10 +843,6 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
             };
             Ok(heap.call_builtin_direct(pool, arg(0), atom, &values)?.unwrap_or(Val::UNDEFINED))
         }
-        id::SUPER_RESULT => Ok(match arg(1).unpack() {
-            V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_) => arg(1),
-            _ => arg(0),
-        }),
         // `derivedReturn(value)`: what a derived constructor's `return value` may give: an
         // object, or `undefined` for its `this`.
         id::DERIVED_RETURN => match arg(0).unpack() {

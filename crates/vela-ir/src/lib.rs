@@ -192,6 +192,10 @@ pub struct Function {
     /// The local that holds a derived constructor's `this`, unset until `super()` returns,
     /// in the constructor and its arrows. For error messages.
     pub derived_this: Option<u32>,
+    /// A derived class's default constructor with no fields, which only passes its arguments
+    /// on: the captured local with its parent. Its rest parameter then holds how many there
+    /// are, for `Op::CallForward`.
+    pub forwards: Option<u32>,
     /// As JavaScript sees the function: its `name` property (`""` when anonymous)...
     pub js_name: String,
     /// ...its `length` (parameters before the first default or rest)...
@@ -494,6 +498,12 @@ pub enum Op {
     /// Calls `callee` (a function, or a class's constructor) with receiver `this` and the
     /// elements of array `args` as arguments: `f(...xs)`.
     CallSpread { callee: Reg, this: Reg, args: Reg },
+    /// Before the call `super(...)` makes, its arguments read: the call initializes this
+    /// object. Without it `Error`, callable without `new`, would make another.
+    ArmSuper,
+    /// `super(...args)` in a function that `forwards`: calls `callee` with the `given`
+    /// arguments the function was called with, which wait where its frame ends.
+    CallForward { callee: Reg, this: Reg, given: Reg },
     /// Registers what the VM itself uses, in order: the classes it instantiates for its
     /// own errors (`Error`, `TypeError`, `RangeError`, `ReferenceError`), the
     /// prototypes of arrays, strings and numbers, and the function `+` calls when an
@@ -767,7 +777,7 @@ fn verify_function(function: &Function, names: &HashMap<&str, u32>, errors: &mut
                         }
                         (vec![], None, Type::Value)
                     }
-                    Op::TryExit(_) => (vec![], None, Type::Value),
+                    Op::TryExit(_) | Op::ArmSuper => (vec![], None, Type::Value),
                     Op::JsNumeric(_, a, b) => (vec![*a, *b], Some(Type::Value), arithmetic(ty_of(a), ty_of(b))),
                     Op::JsLessEq(a, b) | Op::JsGreaterEq(a, b) | Op::StrictEq(a, b) | Op::LooseEq(a, b) => {
                         (vec![*a, *b], Some(Type::Value), Type::Boolean)
@@ -884,8 +894,8 @@ fn verify_function(function: &Function, names: &HashMap<&str, u32>, errors: &mut
                     Op::ArrayPush(a, b) | Op::ArrayExtend(a, b) => {
                         (vec![*a, *b], Some(Type::Value), Type::Value)
                     }
-                    Op::CallSpread { callee, this, args } => {
-                        (vec![*callee, *this, *args], Some(Type::Value), Type::Value)
+                    Op::CallSpread { callee, this, args: last } | Op::CallForward { callee, this, given: last } => {
+                        (vec![*callee, *this, *last], Some(Type::Value), Type::Value)
                     }
                     Op::Intrinsics(classes) => (classes.clone(), Some(Type::Value), Type::Value),
                     Op::CallMethodSpread { object, args, .. } => {

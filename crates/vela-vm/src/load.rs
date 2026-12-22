@@ -225,6 +225,11 @@ pub(crate) enum Insn {
     /// `args`: `[callee slot, this slot, array slot, 0]`: the trailing empty argument
     /// list is what `enter` binds before the array's elements are copied in.
     CallSpread { dst: u16, args: u32 },
+    /// The next call is `super(...)`'s.
+    ArmSuper {},
+    /// `[callee, this, given]`: passes on the arguments the function was called with (see
+    /// `FuncInfo::forwards`).
+    CallForward { dst: u16, args: u32 },
     /// `args`: `[site, array slot, 0]`.
     CallMethodSpread { dst: u16, args: u32 },
     /// `args`: `[len, slots...]`.
@@ -360,6 +365,7 @@ impl Insn {
             | ArrayPush { dst, .. }
             | ArrayExtend { dst, .. }
             | CallSpread { dst, .. }
+            | CallForward { dst, .. }
             | CallMethodSpread { dst, .. }
             | Intrinsics { dst, .. } => Some(dst),
             Clear { slot } | NewCell { slot } | InitLocal { slot, .. } | SetLocal { slot, .. } => {
@@ -383,6 +389,7 @@ impl Insn {
             | Return { .. }
             | TryEnter { .. }
             | TryExit { .. }
+            | ArmSuper {}
             | Throw { .. }
             | SetProp { .. }
             | DefineProp { .. }
@@ -418,6 +425,10 @@ pub(crate) struct FuncInfo {
     pub frame: u32,
     /// It reads its callee (`Insn::Callee`): calls set `Vm::callee` for it.
     pub callee: bool,
+    /// A default constructor that only calls its parent, which its captured cell of this
+    /// number has. The arguments wait where its frame ends, which is where the parent's go,
+    /// and its parameter says how many: no array of them is made.
+    pub forwards: Option<u32>,
 }
 
 impl FuncInfo {
@@ -427,7 +438,7 @@ impl FuncInfo {
 
     /// One left for later. Its `callee` has calls take the path that looks for that.
     fn later(function: &Function) -> Self {
-        Self { entry: Self::LATER, locals: 0, captures: function.captures, params: 0, rest: false, frame: 0, callee: true }
+        Self { entry: Self::LATER, locals: 0, captures: function.captures, params: 0, rest: false, frame: 0, callee: true, forwards: None }
     }
 }
 
@@ -905,6 +916,7 @@ impl Lowered {
             }
             out.bool(f.rest);
             out.bool(f.callee);
+            out.u32(f.forwards.unwrap_or(u32::MAX));
         }
         // Sources: each distinct text once.
         let mut texts: Vec<&vela_ir::FileText> = Vec::new();
@@ -994,7 +1006,9 @@ impl Lowered {
         let funcs = input.list(|input| {
             let [entry, locals, captures, params, frame] =
                 [input.u32()?, input.u32()?, input.u32()?, input.u32()?, input.u32()?];
-            Some(FuncInfo { entry, locals, captures, params, frame, rest: input.bool()?, callee: input.bool()? })
+            let (rest, callee) = (input.bool()?, input.bool()?);
+            let forwards = Some(input.u32()?).filter(|&cell| cell != u32::MAX);
+            Some(FuncInfo { entry, locals, captures, params, frame, rest, callee, forwards })
         })?;
         // Borrowed: read as text only where a function's source is asked for.
         let texts: Vec<&'static [u8]> = input.list(|input| {
@@ -1260,6 +1274,7 @@ impl Shift {
                 | CallThis { args: at, .. }
                 | CopyProps { args: at, .. }
                 | CallSpread { args: at, .. }
+                | CallForward { args: at, .. }
                 | CallMethodSpread { args: at, .. }
                 | Intrinsics { args: at, .. } => *at += self.operands,
                 // Named, so that a new instruction with a `u32` is a choice made here.
@@ -1283,7 +1298,7 @@ impl Shift {
                 | SetCell { .. } | GetCell { .. } | Branch { .. } | JumpIfNotLess { .. }
                 | JumpIfNotGreater { .. } | JumpIfNotLessNum { .. } | JumpIfNotStrictEq { .. }
                 | JumpIfStrictEq { .. } | JumpIfNotIs { .. } | JumpIfIs { .. } | GuardOne { .. } | Return { .. }
-                | TryExit { .. } | Throw { .. } | NewObject { .. } | GetIndex { .. } | SetIndex { .. }
+                | TryExit { .. } | ArmSuper {} | Throw { .. } | NewObject { .. } | GetIndex { .. } | SetIndex { .. }
                 | HasProp { .. } | IterLen { .. } | This { .. } | Callee { .. } | Suspend { .. }
                 | ResumeMode { .. } | Stack { .. } | NewObjectProto { .. } | MakeClass { .. }
                 | ConstructResult { .. } | InstanceOf { .. } | ArrayPush { .. } | ArrayExtend { .. } | Int { .. }
@@ -1582,6 +1597,7 @@ impl<'a> FunctionLowering<'a> {
             captures: self.function.captures,
             params: self.function.blocks[0].params.len() as u32,
             rest: self.function.rest,
+            forwards: self.function.forwards,
             frame: self.temp + 1,
             callee: self
                 .function
@@ -2037,6 +2053,7 @@ impl<'a> FunctionLowering<'a> {
                 self.fixups.push((pc, Field::Catch, index));
                 return Ok(());
             }
+            Op::ArmSuper => Insn::ArmSuper {},
             Op::TryExit(count) => Insn::TryExit {
                 count: u16::try_from(*count)
                     .map_err(|_| RunError::Fault(Fault::TooManyTries))?,
@@ -2280,6 +2297,11 @@ impl<'a> FunctionLowering<'a> {
                     0,
                 ]);
                 Insn::CallSpread { dst, args: start }
+            }
+            Op::CallForward { callee, this, given } => {
+                let start = self.out.operands.len() as u32;
+                self.out.operands.extend([callee, this, given].map(|reg| u32::from(r(reg))));
+                Insn::CallForward { dst, args: start }
             }
             Op::Intrinsics(classes) => {
                 let slots = classes.iter().map(|class| u32::from(r(class))).collect::<Vec<_>>();
@@ -2551,7 +2573,9 @@ fn operands(op: &Op, mut each: impl FnMut(Reg)) {
         | Op::CopyProps {
             target: a, src: b, ..
         } => [*a, *b].into_iter().for_each(each),
-        Op::CallSpread { callee, this, args } => [*callee, *this, *args].into_iter().for_each(each),
+        Op::CallSpread { callee, this, args: last } | Op::CallForward { callee, this, given: last } => {
+            [*callee, *this, *last].into_iter().for_each(each)
+        }
         Op::CallMethodSpread { object, args, .. } => [*object, *args].into_iter().for_each(each),
         Op::Intrinsics(regs) | Op::NewArray(regs) => regs.iter().copied().for_each(each),
         Op::Native { args, .. } | Op::Call { args, .. } | Op::HostCall { args, .. } => args.iter().copied().for_each(each),
@@ -2572,6 +2596,7 @@ fn operands(op: &Op, mut each: impl FnMut(Reg)) {
         | Op::Closure { .. }
         | Op::TryEnter(..)
         | Op::TryExit(_)
+        | Op::ArmSuper
         | Op::This
         | Op::Callee
         | Op::ResumeMode
@@ -3167,6 +3192,7 @@ fn foldable(op: &Op) -> Option<Fold> {
         | Op::CallThis { .. }
         | Op::CallMethod { .. }
         | Op::CallSpread { .. }
+        | Op::CallForward { .. }
         | Op::CallMethodSpread { .. }
         | Op::HostCall { .. }
         | Op::Native { .. }
