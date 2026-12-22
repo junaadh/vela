@@ -1240,8 +1240,9 @@ struct FunctionLowering<'a> {
     names: &'a [&'a crate::FastMap<String, u32>],
     /// Per register: its slot.
     slots: Vec<u32>,
-    /// The slot of local 0.
-    first_local: u32,
+    /// Per local: its slot. A local that only a parameter initializes lives in the
+    /// parameter's slot (see `param_locals`); the others from `first_local` on.
+    local_slots: Vec<u32>,
     temp: u32,
     captured: Vec<bool>,
     /// Per register: how often it is read.
@@ -1315,9 +1316,10 @@ impl<'a> FunctionLowering<'a> {
         // Dense slots: entry params first, where every call leaves its arguments whatever
         // it calls, then the locals.
         let first_local = function.blocks[0].params.len() as u32;
+        let local_slots = param_locals(function, &uses, &captured, &plan.fates, &starts, first_local);
         let mut slots = plan.alias;
         for slot in slots.iter_mut().filter(|slot| **slot != NONE) {
-            *slot += first_local;
+            *slot = local_slots[*slot as usize];
         }
         for (i, &(reg, _)) in function.blocks[0].params.iter().enumerate() {
             slots[reg.0 as usize] = i as u32;
@@ -1452,7 +1454,7 @@ impl<'a> FunctionLowering<'a> {
             import_ids,
             names,
             slots,
-            first_local,
+            local_slots,
             temp,
             captured,
             uses,
@@ -1525,7 +1527,7 @@ impl<'a> FunctionLowering<'a> {
 
     /// Local `local`'s slot: in range as `slot`'s are.
     fn local(&self, local: u32) -> u16 {
-        (self.first_local + local) as u16
+        self.local_slots[local as usize] as u16
     }
 
     fn emit(&mut self, insn: Insn) -> usize {
@@ -1943,8 +1945,8 @@ impl<'a> FunctionLowering<'a> {
                 }
             }
             // An aliased read has its register mapped onto the local: nothing to emit.
-            Op::TypedGet(_, _)
-                if !used || (self.first_local..self.first_local + self.function.locals).contains(&u32::from(dst)) =>
+            Op::TypedGet(slot, _)
+                if !used || dst == self.local(*slot) =>
             {
                 return Ok(());
             }
@@ -2476,6 +2478,49 @@ impl Test {
     }
 }
 
+/// Each local's slot. A parameter whose value only initializes a local, as every
+/// function's `function f(x)` does, lends the local its slot: the copy at entry goes.
+/// Only where nothing can tell: the local is not captured, is declared once, its
+/// declaration emits nothing, and either the parameter is read nowhere else or the
+/// local is never written again. No edge may lead back to the entry, whose arguments
+/// would land in the parameters' slots.
+fn param_locals(function: &Function, uses: &[u32], captured: &[bool], fates: &[Fate], starts: &[usize], first_local: u32) -> Vec<u32> {
+    let mut slots: Vec<u32> = (0..function.locals).map(|local| first_local + local).collect();
+    let entry = &function.blocks[0];
+    let reentered = function.blocks.iter().any(|block| block.terminator.targets().any(|target| target.block == entry.id));
+    if reentered || entry.params.is_empty() {
+        return slots;
+    }
+    let (mut writes, mut declares) = (vec![0u32; slots.len()], vec![0u32; slots.len()]);
+    for instruction in function.blocks.iter().flat_map(|block| &block.instructions) {
+        match instruction.op {
+            Op::LocalInit(local, _) | Op::LocalSet(local, _) | Op::TypedSet(local, _) => writes[local as usize] += 1,
+            Op::LocalDeclare(local) => declares[local as usize] += 1,
+            _ => {}
+        }
+    }
+    let mut lent = vec![false; entry.params.len()];
+    let mut silent = vec![false; slots.len()];
+    for (i, instruction) in entry.instructions.iter().enumerate() {
+        match instruction.op {
+            Op::LocalDeclare(local) => silent[local as usize] = fates[starts[0] + i] == Fate::Skip,
+            Op::LocalInit(local, src) | Op::TypedSet(local, src) => {
+                let local = local as usize;
+                let Some(param) = entry.params.iter().position(|&(reg, _)| reg == src) else { continue };
+                if captured[local] || declares[local] != 1 || !silent[local] || lent[param] {
+                    continue;
+                }
+                if uses[src.0 as usize] == 1 || writes[local] == 1 {
+                    slots[local] = param as u32;
+                    lent[param] = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    slots
+}
+
 struct Plan {
     /// Per register: the slot of the local it lives in, instead of its own, or [NONE].
     alias: Vec<u32>,
@@ -2574,16 +2619,16 @@ fn plan(
             match instruction.op {
                 Op::TypedSet(slot, src) | Op::LocalInit(slot, src) | Op::LocalSet(slot, src)
                     if (unchecked || matches!(instruction.op, Op::TypedSet(..)))
-                        && i > 0
-                        && instructions[i - 1].dst == src
+                        && let Some(at) = producer(instructions, &plan.fates[starts[index]..], i, slot)
+                        && instructions[at].dst == src
                         && once(src)
                         && !used(instruction.dst)
-                        && let Some(fold) = foldable(&instructions[i - 1].op) =>
+                        && let Some(fold) = foldable(&instructions[at].op) =>
                 {
-                    // The producer writes the local itself, one instruction earlier.
+                    // The producer writes the local itself, an instruction or two earlier.
                     plan.alias[src.0 as usize] = slot;
                     plan.fates[starts[index] + i] = Fate::Skip;
-                    writes.push((i - 1, slot, if fold == Fold::Shared { i } else { i - 1 }));
+                    writes.push((at, slot, if fold == Fold::Shared { i } else { at }));
                 }
                 Op::TypedSet(slot, _)
                 | Op::LocalDeclare(slot)
@@ -2783,6 +2828,16 @@ enum Fold {
 }
 
 /// For single-instruction producers that do not write if they throw.
+/// The instruction before `i`, past the declaration of `slot` when that emits nothing:
+/// what may write `slot`'s initial value in place.
+fn producer(instructions: &[Instruction], fates: &[Fate], i: usize, slot: u32) -> Option<usize> {
+    let before = i.checked_sub(1)?;
+    match instructions[before].op {
+        Op::LocalDeclare(declared) if declared == slot && fates[before] == Fate::Skip => before.checked_sub(1),
+        _ => Some(before),
+    }
+}
+
 fn foldable(op: &Op) -> Option<Fold> {
     Some(match op {
         Op::NumberAdd(..)
