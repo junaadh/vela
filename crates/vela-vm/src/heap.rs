@@ -759,6 +759,9 @@ pub(crate) struct Heap {
     /// Shapes store property object ids. Preserve the original callable or array
     /// installed as a prototype, including captured closures.
     callable_protos: HashMap<u32, Val>,
+    /// The keys of `callable_protos` that stand for arrays: few, usually none, so
+    /// `chain_has_array` answers without hashing.
+    array_protos: Vec<u32>,
     /// The built-in classes callable without `new`, by object index. The prelude's
     /// classes are globals, so their indices are never reused.
     /// The structure of an `arguments` object, by how many arguments; `NO_SHAPE` before one was made.
@@ -821,6 +824,7 @@ impl Heap {
         self.fn_objects.clear();
         self.realm_fns.clear();
         self.callable_protos.clear();
+        self.array_protos.clear();
         self.object_root = ROOT;
         self.symbols.clear();
         self.symbol_atoms.clear();
@@ -1452,6 +1456,8 @@ impl Heap {
                 _ => true,
             }
         });
+        let protos = &self.callable_protos;
+        self.array_protos.retain(|props| protos.contains_key(props));
         self.sweep_collections();
         self.units.swept();
         self.bytes.swept();
@@ -1886,6 +1892,16 @@ impl Heap {
                 Ok(atom)
             }
             _ => self.name_key(pool, key),
+        }
+    }
+
+    /// The atom of `key` when finding it costs nothing: a symbol's own, or a string's met
+    /// lately (`known_key`). For the caches all sites share.
+    #[inline(always)]
+    fn cheap_key(&self, key: Val) -> Option<u32> {
+        match key.unpack() {
+            V::Symbol(id) => self.symbols.get(id as usize).map(|symbol| symbol.1),
+            _ => self.known_key(key),
         }
     }
 
@@ -2447,6 +2463,9 @@ impl Heap {
             self.reshape_onto(props, array_proto, extensible, |_, flags| Some(flags))?;
         }
         self.callable_protos.insert(props, array);
+        if !self.array_protos.contains(&props) {
+            self.array_protos.push(props);
+        }
         Ok(Val::object(props))
     }
 
@@ -2460,9 +2479,12 @@ impl Heap {
 
     /// Whether a prototype of objects with structure `shape` is an array.
     fn chain_has_array(&self, shape: u32) -> bool {
+        if self.array_protos.is_empty() {
+            return false;
+        }
         let mut holder = self.shapes.proto(shape);
         while holder != NO_PROTO {
-            if self.array_of_proto(holder).is_some() {
+            if self.array_protos.contains(&holder) {
                 return true;
             }
             let Some(rec) = self.objects.get(holder) else {
@@ -3398,7 +3420,7 @@ impl Heap {
     /// through the key's name.
     #[inline(never)]
     pub(crate) fn get_index(&mut self, pool: Pool<'_>, target: Val, key: Val) -> Result<Val, RunError> {
-        if let Some(atom) = self.known_key(key)
+        if let Some(atom) = self.cheap_key(key)
             && let Some((value, _)) = self.get_shared(target, atom)
             && self.hostless(target)
         {
@@ -3440,7 +3462,7 @@ impl Heap {
         key: Val,
         value: Val,
     ) -> Result<(), RunError> {
-        let known = self.known_key(key);
+        let known = self.cheap_key(key);
         if let (Some(atom), V::Object(index)) = (known, target.unpack())
             && let Some(ic) = self.objects.get(index).and_then(|rec| self.written.get(rec.shape, atom))
             && self.hostless(target)
@@ -5340,6 +5362,11 @@ impl Heap {
     pub(crate) fn element(&self, target: Val, key: Val) -> Option<Val> {
         let index = match target.unpack() {
             V::Array(index) => index,
+            // A symbol key (the prelude's hidden slots): the cache all sites share.
+            V::Object(_) if let V::Symbol(_) = key.unpack() => {
+                let atom = self.cheap_key(key)?;
+                return self.get_shared(target, atom).filter(|_| self.hostless(target)).map(|(value, _)| value);
+            }
             V::Object(_) => return self.typed_get(target, array_index(key)?).flatten(),
             _ => return None,
         };
