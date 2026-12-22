@@ -49,6 +49,13 @@ fn new_promise_gives_functions_that_act_once() {
 
 /// The expected output is Node's.
 #[test]
+fn patched_promises_are_noticed() {
+    let output = vela().arg("tests/fixtures/promise_patches.cjs").output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/promise_patches.txt"), "{output:?}");
+}
+
+/// The expected output is Node's.
+#[test]
 fn finally_waits_and_passes_on_as_in_node() {
     let output = vela().arg("tests/fixtures/promise_finally.cjs").output().unwrap();
     assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/promise_finally.txt"), "{output:?}");

@@ -1,0 +1,545 @@
+-- plain
+then Promise true
+catch Promise true
+finally Promise true
+resolve Promise true
+same true
+all Promise true
+race Promise true
+allSettled Promise true
+await plain
+adopt plain
+finally value 1
+-- plain again
+then Promise true
+catch Promise true
+finally Promise true
+resolve Promise true
+same true
+all Promise true
+race Promise true
+allSettled Promise true
+await plain again
+adopt plain again
+finally value 1
+-- then assigned
+patched then
+then Promise true
+patched then
+catch Promise true
+patched then
+finally Promise true
+resolve Promise true
+same true
+patched then
+all Promise true
+patched then
+race Promise true
+patched then
+allSettled Promise true
+patched then
+await then assigned
+patched then
+patched then
+adopt then assigned
+patched then
+patched then
+patched then
+finally value 1
+-- then restored
+then Promise true
+catch Promise true
+finally Promise true
+resolve Promise true
+same true
+all Promise true
+race Promise true
+allSettled Promise true
+await then restored
+adopt then restored
+finally value 1
+-- constructor assigned
+then Other true
+catch Other true
+finally Other true
+resolve Other true
+same false
+all Other true
+race Other true
+allSettled Other true
+await constructor assigned
+adopt constructor assigned
+finally value 1
+-- constructor restored
+then Promise true
+catch Promise true
+finally Promise true
+resolve Promise true
+same true
+all Promise true
+race Promise true
+allSettled Promise true
+await constructor restored
+adopt constructor restored
+finally value 1
+-- constructor undefined
+then object true
+catch object true
+finally object true
+resolve object true
+same false
+all object true
+race object true
+allSettled object true
+await constructor undefined
+adopt constructor undefined
+finally value 1
+-- resolve assigned
+then Promise true
+catch Promise true
+finally Promise true
+patched resolve
+resolve Promise true
+patched resolve
+same true
+patched resolve
+all Promise true
+patched resolve
+race Promise true
+patched resolve
+allSettled Promise true
+await resolve assigned
+adopt resolve assigned
+finally value 1
+-- resolve restored
+then Promise true
+catch Promise true
+finally Promise true
+resolve Promise true
+same true
+all Promise true
+race Promise true
+allSettled Promise true
+await resolve restored
+adopt resolve restored
+finally value 1
+-- species redefined
+species getter
+then Promise true
+species getter
+catch Promise true
+species getter
+species getter
+finally Promise true
+resolve Promise true
+same true
+species getter
+all Promise true
+species getter
+race Promise true
+species getter
+allSettled Promise true
+species getter
+await species redefined
+species getter
+species getter
+adopt species redefined
+species getter
+species getter
+species getter
+species getter
+finally value 1
+-- species restored
+then Promise true
+catch Promise true
+finally Promise true
+resolve Promise true
+same true
+all Promise true
+race Promise true
+allSettled Promise true
+await species restored
+adopt species restored
+finally value 1
+-- species data
+Other constructed
+then Promise true
+Other constructed
+catch Promise true
+Other constructed
+finally Promise true
+resolve Promise true
+same true
+Other constructed
+all Promise true
+Other constructed
+race Promise true
+Other constructed
+allSettled Promise true
+Other constructed
+Other constructed
+await species data
+Other constructed
+Other constructed
+adopt species data
+Other constructed
+Other constructed
+Other constructed
+Other constructed
+Other constructed
+finally value 1
+-- then accessor
+then getter
+then Promise true
+then getter
+catch Promise true
+then getter
+finally Promise true
+resolve Promise true
+same true
+then getter
+all Promise true
+then getter
+race Promise true
+then getter
+allSettled Promise true
+then getter
+then getter
+await then accessor
+then getter
+adopt then accessor
+then getter
+then getter
+then getter
+finally value 1
+-- then data again
+then Promise true
+catch Promise true
+finally Promise true
+resolve Promise true
+same true
+all Promise true
+race Promise true
+allSettled Promise true
+await then data again
+adopt then data again
+finally value 1
+-- ctor accessor
+ctor getter
+ctor getter
+ctor getter
+then Promise true
+ctor getter
+ctor getter
+ctor getter
+catch Promise true
+ctor getter
+ctor getter
+ctor getter
+ctor getter
+finally Promise true
+ctor getter
+ctor getter
+ctor getter
+resolve Promise true
+ctor getter
+same true
+ctor getter
+ctor getter
+ctor getter
+ctor getter
+all Promise true
+ctor getter
+ctor getter
+ctor getter
+ctor getter
+race Promise true
+ctor getter
+ctor getter
+ctor getter
+ctor getter
+allSettled Promise true
+ctor getter
+ctor getter
+ctor getter
+await ctor accessor
+ctor getter
+ctor getter
+ctor getter
+adopt ctor accessor
+ctor getter
+ctor getter
+ctor getter
+ctor getter
+ctor getter
+ctor getter
+finally value 1
+-- ctor data again
+then Promise true
+catch Promise true
+finally Promise true
+resolve Promise true
+same true
+all Promise true
+race Promise true
+allSettled Promise true
+await ctor data again
+adopt ctor data again
+finally value 1
+-- ctor deleted
+then Object true
+catch Object true
+finally Object true
+resolve Object true
+same false
+all Object true
+race Object true
+allSettled Object true
+await ctor deleted
+adopt ctor deleted
+finally value 1
+-- ctor re-added
+then Promise true
+catch Promise true
+finally Promise true
+resolve Promise true
+same true
+all Promise true
+race Promise true
+allSettled Promise true
+await ctor re-added
+adopt ctor re-added
+finally value 1
+-- then deleted and re-added
+then Promise true
+catch Promise true
+finally Promise true
+resolve Promise true
+same true
+all Promise true
+race Promise true
+allSettled Promise true
+await then deleted and re-added
+adopt then deleted and re-added
+finally value 1
+-- resolve re-added
+then Promise true
+catch Promise true
+finally Promise true
+resolve Promise true
+same true
+all Promise true
+race Promise true
+allSettled Promise true
+await resolve re-added
+adopt resolve re-added
+finally value 1
+-- own before
+then Promise true
+catch Promise true
+finally Promise true
+resolve Promise true
+same true
+all Promise true
+race Promise true
+allSettled Promise true
+await own
+adopt own
+finally value 1
+-- own then
+patched then
+then Promise true
+patched then
+catch Promise true
+patched then
+finally Promise true
+resolve Promise true
+same true
+patched then
+all Promise true
+patched then
+race Promise true
+patched then
+allSettled Promise true
+await own
+patched then
+adopt own
+patched then
+finally value 1
+-- own deleted
+then Promise true
+catch Promise true
+finally Promise true
+resolve Promise true
+same true
+all Promise true
+race Promise true
+allSettled Promise true
+await own
+adopt own
+finally value 1
+-- own constructor
+then Promise true
+catch Promise true
+finally Promise true
+resolve Promise true
+same false
+all Promise true
+race Promise true
+allSettled Promise true
+await own
+adopt own
+finally value 1
+-- own unrelated
+then Promise true
+catch Promise true
+finally Promise true
+resolve Promise true
+same true
+all Promise true
+race Promise true
+allSettled Promise true
+await own
+adopt own
+finally value 1
+-- setPrototypeOf promise
+patched then
+then Promise true
+patched then
+catch Promise true
+patched then
+finally Promise true
+resolve Promise true
+same true
+patched then
+all Promise true
+patched then
+race Promise true
+patched then
+allSettled Promise true
+await moved
+patched then
+adopt moved
+patched then
+finally value 1
+-- prototype back
+then Promise true
+catch Promise true
+finally Promise true
+resolve Promise true
+same true
+all Promise true
+race Promise true
+allSettled Promise true
+await moved
+adopt moved
+finally value 1
+-- proto of prototype
+then Promise true
+catch Promise true
+finally Promise true
+resolve Promise true
+same true
+all Promise true
+race Promise true
+allSettled Promise true
+await proto of prototype
+adopt proto of prototype
+finally value 1
+-- frozen promise
+then Promise true
+catch Promise true
+finally Promise true
+resolve Promise true
+same true
+all Promise true
+race Promise true
+allSettled Promise true
+await frozen
+adopt frozen
+finally value 1
+-- subclass
+then Sub true
+catch Sub true
+finally Sub true
+resolve Promise true
+same false
+all Promise true
+race Promise true
+allSettled Promise true
+await sub
+adopt sub
+finally value 1
+-- subclass then
+patched then
+then Sub true
+patched then
+catch Sub true
+patched then
+finally Sub true
+resolve Promise true
+same false
+all Promise true
+race Promise true
+allSettled Promise true
+patched then
+patched then
+patched then
+patched then
+patched then
+patched then
+patched then
+patched then
+await sub2
+patched then
+adopt sub2
+patched then
+finally value 1
+-- after garbage
+then Promise true
+catch Promise true
+finally Promise true
+resolve Promise true
+same true
+all Promise true
+race Promise true
+allSettled Promise true
+await after garbage
+adopt after garbage
+finally value 1
+-- patched after garbage
+patched then
+then Promise true
+patched then
+catch Promise true
+patched then
+finally Promise true
+resolve Promise true
+same true
+patched then
+all Promise true
+patched then
+race Promise true
+patched then
+allSettled Promise true
+patched then
+await patched after garbage
+patched then
+patched then
+adopt patched after garbage
+patched then
+patched then
+patched then
+finally value 1
+-- frozen intrinsics
+then Promise true
+catch Promise true
+finally Promise true
+resolve Promise true
+same true
+all Promise true
+race Promise true
+allSettled Promise true
+await frozen intrinsics
+adopt frozen intrinsics
+finally value 1

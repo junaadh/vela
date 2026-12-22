@@ -8,7 +8,7 @@
 //! prelude does it.
 
 use super::direct::Direct;
-use super::{ARRAY_PROTO, ClosureRec, Heap, NO_OBJECT, NO_PROXY, NO_TASK, SETTLED_ENTRIES};
+use super::{ARRAY_PROTO, ClosureRec, Heap, NO_OBJECT, NO_PROXY, NO_SHAPE, NO_TASK, SETTLED_ENTRIES};
 use crate::task::TaskState;
 use crate::{Fault, Report, RunError};
 use crate::shape::{self, NO_PROTO};
@@ -208,6 +208,20 @@ struct Outer {
     async_ctx: Val,
 }
 
+/// Cached shapes and slot offsets of `Promise.prototype` and `Promise` (see
+/// `Heap::promise_guard_holds`).
+#[derive(Clone, Copy)]
+struct PromiseGuard {
+    proto: u32,
+    proto_shape: u32,
+    ctor_slot: u32,
+    then_slot: u32,
+    class: u32,
+    class_shape: u32,
+    resolve_slot: u32,
+    species_slot: u32,
+}
+
 /// Every promise record, the microtask queue, and what the prelude registered.
 pub(crate) struct Promises {
     items: Vec<PromiseRec>,
@@ -249,6 +263,8 @@ pub(crate) struct Promises {
     then_atom: u32,
     constructor_atom: u32,
     species_atom: u32,
+    /// Remembered shapes and slots of `Promise.prototype` and `Promise`.
+    guard: Option<PromiseGuard>,
     /// The promises a host's async functions returned and has not settled, by slot
     /// (`UNDEFINED` when free), and the free slots.
     host: Vec<Val>,
@@ -293,6 +309,7 @@ impl Default for Promises {
             then_atom: u32::MAX,
             constructor_atom: u32::MAX,
             species_atom: u32::MAX,
+            guard: None,
             host: Vec::new(),
             host_free: Vec::new(),
             held: Val::UNDEFINED,
@@ -493,6 +510,7 @@ impl Heap {
         p.proto = proto;
         p.then = then;
         p.species_getter = getter;
+        p.guard = None;
         p.resolve = resolve;
         p.resolve_atom = resolve_atom;
         p.then_atom = self.atoms.intern(pool, &then_name);
@@ -747,6 +765,30 @@ impl Heap {
     /// `value[atom]` when reading it runs nothing: through data properties only. `None`
     /// for accessors, proxy traps, functions and arrays with named properties.
     pub(super) fn data_get(&mut self, value: Val, atom: u32) -> Option<Val> {
+        if let V::Object(index) = value.unpack() {
+            if (atom == self.promises.then_atom || atom == self.promises.constructor_atom)
+                && let V::Object(proto) = self.promises.proto.unpack()
+                && let Some(rec) = self.objects.get(index).copied()
+                && rec.proxy == NO_PROXY
+                && (index == proto || {
+                    let instances = self.objects.items[proto as usize].instances;
+                    instances != NO_SHAPE && rec.shape == instances
+                })
+                && self.promise_guard_holds()
+            {
+                return Some(if atom == self.promises.then_atom {
+                    self.promises.then
+                } else {
+                    self.promises.class
+                });
+            }
+            if atom == self.promises.resolve_atom
+                && value == self.promises.class
+                && self.promise_guard_holds()
+            {
+                return Some(self.promises.resolve);
+            }
+        }
         let mut holder = match value.unpack() {
             V::Object(index) => index,
             V::Array(i) if self.array(i).ok()?.props == NO_OBJECT => match self.intrinsics[ARRAY_PROTO].unpack() {
@@ -778,12 +820,88 @@ impl Heap {
         matches!(value.unpack(), V::Fn(_) | V::Closure(_)) || self.constructor(value).is_some()
     }
 
+    /// Whether `Promise.prototype` and `Promise` keep their remembered shapes and original
+    /// `constructor`, `then`, `resolve` and `get [Symbol.species]`. Re-checks only when
+    /// there is no guard or a shape changed.
+    #[inline]
+    fn promise_guard_holds(&mut self) -> bool {
+        let guard = match self.promises.guard {
+            Some(guard)
+                if self.objects.items[guard.proto as usize].shape == guard.proto_shape
+                    && self.objects.items[guard.class as usize].shape == guard.class_shape =>
+            {
+                guard
+            }
+            _ => match self.check_promise_guard() {
+                Some(guard) => guard,
+                None => return false,
+            },
+        };
+        let proto_start = self.objects.items[guard.proto as usize].start;
+        let class_start = self.objects.items[guard.class as usize].start;
+        if self.slots.data[(proto_start + guard.ctor_slot) as usize] != self.promises.class
+            || self.slots.data[(proto_start + guard.then_slot) as usize] != self.promises.then
+            || self.slots.data[(class_start + guard.resolve_slot) as usize] != self.promises.resolve
+        {
+            return false;
+        }
+        match self.slots.data[(class_start + guard.species_slot) as usize].unpack() {
+            V::Array(pair) => self.elements(pair).first() == Some(&self.promises.species_getter),
+            _ => false,
+        }
+    }
+
+    /// Records the shapes and slot offsets of `Promise.prototype` and `Promise` when both
+    /// are plain objects with own data `constructor`/`then`/`resolve` and own accessor
+    /// `Symbol.species`.
+    #[cold]
+    fn check_promise_guard(&mut self) -> Option<PromiseGuard> {
+        self.promises.guard = None;
+        let (V::Object(proto), V::Object(class)) =
+            (self.promises.proto.unpack(), self.promises.class.unpack())
+        else {
+            return None;
+        };
+        let proto_rec = self.objects.get(proto).copied()?;
+        let class_rec = self.objects.get(class).copied()?;
+        if proto_rec.proxy != NO_PROXY || class_rec.proxy != NO_PROXY {
+            return None;
+        }
+        let (ctor_slot, ctor_flags) = self.shapes.property(proto_rec.shape, self.promises.constructor_atom)?;
+        let (then_slot, then_flags) = self.shapes.property(proto_rec.shape, self.promises.then_atom)?;
+        let (resolve_slot, resolve_flags) = self.shapes.property(class_rec.shape, self.promises.resolve_atom)?;
+        let (species_slot, species_flags) = self.shapes.property(class_rec.shape, self.promises.species_atom)?;
+        if (ctor_flags | then_flags | resolve_flags) & shape::ACCESSOR != 0
+            || species_flags & shape::ACCESSOR == 0
+        {
+            return None;
+        }
+        let guard = PromiseGuard {
+            proto,
+            proto_shape: proto_rec.shape,
+            ctor_slot,
+            then_slot,
+            class,
+            class_shape: class_rec.shape,
+            resolve_slot,
+            species_slot,
+        };
+        self.promises.guard = Some(guard);
+        Some(guard)
+    }
+
     /// Whether SpeciesConstructor(`value`, `class`) is `class` without running
     /// anything: `value`'s `constructor` is `class` through data properties, and
     /// `class[Symbol.species]` is still `getter`, the original.
     fn plain_species(&mut self, value: Val, class: Val, getter: Val) -> bool {
         if self.data_get(value, self.promises.constructor_atom) != Some(class) {
             return false;
+        }
+        if class == self.promises.class
+            && getter == self.promises.species_getter
+            && self.promise_guard_holds()
+        {
+            return true;
         }
         let V::Object(index) = class.unpack() else {
             return false;
