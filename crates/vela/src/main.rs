@@ -297,6 +297,13 @@ fn code_cache_dir() -> Option<std::path::PathBuf> {
 }
 
 fn main() -> std::process::ExitCode {
+    let code = run_main();
+    #[cfg(feature = "pairs")]
+    eprint!("{}", vela_vm::pairs::report(40));
+    code
+}
+
+fn run_main() -> std::process::ExitCode {
     use std::io::IsTerminal;
     #[cfg(all(unix, feature = "node"))]
     vela_sys::signal::reset();

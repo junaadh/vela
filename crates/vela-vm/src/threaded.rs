@@ -491,6 +491,8 @@ macro_rules! handler {
                     next!(target)
                 }};
             }
+                    #[cfg(feature = "pairs")]
+                    crate::pairs::note($code.get($pc).map_or(0, |insn| insn.get().tag()), tag);
             // An operator meeting an object operand: calls the prelude's `objectOperator`,
             // whose result lands where the instruction's would, returning to `$ret`.
             macro_rules! object_operator {
@@ -730,6 +732,13 @@ handler! {
             match unsafe { code.get_unchecked(pc) }.get() {
                 Insn::Sub { dst, a, b } => (dst, a, b, Arith::Sub),
                 Insn::Mul { dst, a, b } => (dst, a, b, Arith::Mul),
+        #[cfg(feature = "pairs")]
+        pub(crate) static NAMES: [&str; 256] = {
+            let mut names = [""; 256];
+            $( names[Insn::$variant { $($field: zero()),* }.tag() as usize] = stringify!($variant); )*
+            names
+        };
+
                 Insn::Div { dst, a, b } => (dst, a, b, Arith::Div),
                 Insn::Rem { dst, a, b } => (dst, a, b, Arith::Rem),
                 // Only `arith!` in those three handlers jumps here. Checked, not assumed:

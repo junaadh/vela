@@ -33,6 +33,8 @@ mod table;
 mod native;
 #[cfg(feature = "threaded")]
 mod threaded;
+#[cfg(all(feature = "pairs", feature = "threaded"))]
+pub mod pairs;
 mod heap;
 mod shape;
 mod task;

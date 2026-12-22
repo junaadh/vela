@@ -22,6 +22,8 @@ required-features = ["cli", "node"]
 [features]
 default = ["threaded", "cli", "napi", "node"]
 threaded = ["vela-vm/threaded"]
+# Prints the commonest instruction pairs when the command line exits.
+pairs = ["vela-vm/pairs"]
 # The `vela` command line.
 cli = ["dep:serde_json", "dep:tempfile", "dep:clap", "dep:clap_complete", "vela-front/clap"]
 # Native addons (`.node` files) through Node-API.

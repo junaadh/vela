@@ -8,6 +8,8 @@ edition.workspace = true
 # runs the `match` loop, the reference every test must also pass on (ledger §12).
 default = ["threaded"]
 threaded = []
+# Counts which instruction follows which, for choosing fused instructions (`pairs::report`).
+pairs = []
 
 [dependencies]
 bytemuck = { version = "1", features = ["derive"] }
