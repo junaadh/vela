@@ -1,0 +1,73 @@
+iter
+next 0
+add 0
+next 1
+add 1
+return
+set order Error stop
+iter
+next 0
+next 1
+return
+map bad entry TypeError Iterator value 5 is not an entry object
+iter
+next 0
+next 1
+return
+weak bad TypeError Invalid value used in weak set
+iter
+next 0
+return
+weakmap bad TypeError Invalid value used as weak map key
+iter
+next 0
+next 1
+next 2
+entries {"k0":0,"k1":1}
+iter
+next 0
+return
+entries bad TypeError Iterator value 5 is not an entry object
+iter
+next 0
+key 0
+next 1
+key 1
+return
+groupBy Error g
+iter
+next 0
+key 0
+next 1
+key 1
+return
+Map.groupBy Error g
+Set of TypeError number 5 is not iterable (cannot read property Symbol(Symbol.iterator))
+Map of TypeError number 5 is not iterable (cannot read property Symbol(Symbol.iterator))
+fromEntries of TypeError number 5 is not iterable (cannot read property Symbol(Symbol.iterator))
+groupBy of TypeError number 5 is not iterable (cannot read property Symbol(Symbol.iterator))
+Set of TypeError boolean true is not iterable (cannot read property Symbol(Symbol.iterator))
+Map of TypeError boolean true is not iterable (cannot read property Symbol(Symbol.iterator))
+fromEntries of TypeError boolean true is not iterable (cannot read property Symbol(Symbol.iterator))
+groupBy of TypeError boolean true is not iterable (cannot read property Symbol(Symbol.iterator))
+Set of TypeError object is not iterable (cannot read property Symbol(Symbol.iterator))
+Map of TypeError object is not iterable (cannot read property Symbol(Symbol.iterator))
+fromEntries of TypeError object is not iterable (cannot read property Symbol(Symbol.iterator))
+groupBy of TypeError object is not iterable (cannot read property Symbol(Symbol.iterator))
+Set of TypeError symbol is not iterable (cannot read property Symbol(Symbol.iterator))
+Map of TypeError symbol is not iterable (cannot read property Symbol(Symbol.iterator))
+fromEntries of TypeError symbol is not iterable (cannot read property Symbol(Symbol.iterator))
+groupBy of TypeError symbol is not iterable (cannot read property Symbol(Symbol.iterator))
+Set of TypeError function is not iterable (cannot read property Symbol(Symbol.iterator))
+Map of TypeError function is not iterable (cannot read property Symbol(Symbol.iterator))
+fromEntries of TypeError function is not iterable (cannot read property Symbol(Symbol.iterator))
+groupBy of TypeError function is not iterable (cannot read property Symbol(Symbol.iterator))
+grows 1,2,3,11,12
+true 2 2 true true
+pairs [[1,4],["a",{"b":1}]]
+short [[1,null],[null,2]]
+object pairs [["k","v"]]
+no pair TypeError Iterator value 3 is not an entry object
+set 1 2
+M 1
+sub 1

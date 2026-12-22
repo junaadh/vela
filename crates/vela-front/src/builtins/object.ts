@@ -650,29 +650,27 @@ class Object {
   }
   static fromEntries(entries: unknown): Properties {
     const out: Properties = {};
-    const list = __vela_native("isArray", entries) ? (entries as unknown[]) : iterableOf(entries);
-    for (const entry of list) {
+    eachOf(entries, (entry) => {
       if (entry === null || (typeof entry !== "object" && typeof entry !== "function")) {
         throw new TypeError("Iterator value " + shownText(entry) + " is not an entry object");
       }
       const pair = entry as Properties;
       out[toPropertyKey(pair[0])] = pair[1];
-    }
+    });
     return out;
   }
   // `Object.groupBy`: groups by the key `keyOf` gives, in a prototype-less object.
   static groupBy(items: unknown, keyOf: unknown): Record<PropertyKey, unknown[]> {
     callback(keyOf);
     const groups = __vela_native("createObject", null) as Record<PropertyKey, unknown[]>;
-    const list = __vela_native("isArray", items) ? (items as unknown[]) : iterableOf(items);
-    for (let i = 0; i < list.length; i++) {
-      const key = toPropertyKey(keyOf(list[i], i));
+    eachOf(items, (item, i) => {
+      const key = toPropertyKey(keyOf(item, i));
       if (key in groups) {
-        groups[key].push(list[i]);
+        groups[key].push(item);
       } else {
-        groups[key] = [list[i]];
+        groups[key] = [item];
       }
-    }
+    });
     return groups;
   }
   static keys(value: unknown): string[] {

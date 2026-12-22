@@ -46,19 +46,17 @@ function addEntries(target: object, iterable: unknown, adderName: string, pairs:
   if (typeof adder !== "function") {
     throw new TypeError("'" + shownText(adder) + "' returned for property '" + adderName + "' of object '" + describeReceiver(target) + "' is not a function");
   }
-  const items = __vela_native("isArray", iterable) ? (iterable as unknown[]) : iterableOf(iterable);
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i];
+  eachOf(iterable, (item) => {
     if (!pairs) {
       __vela_call(adder, target, item);
-      continue;
+      return;
     }
     if (item === null || (typeof item !== "object" && typeof item !== "function")) {
       throw new TypeError("Iterator value " + shownText(item) + " is not an entry object");
     }
     const entry = item as Properties;
     __vela_call(adder, target, entry[0], entry[1]);
-  }
+  });
 }
 
 // Iterates a store's live entries, calling `visit(position)`; positions stay put meanwhile.
@@ -87,9 +85,8 @@ class Map<K, V> {
   static groupBy<T, G>(items: Iterable<T>, keyOf: (item: T, index: number) => G): Map<G, T[]> {
     callback(keyOf);
     const groups = new Map<G, T[]>();
-    const list = (__vela_native("isArray", items) ? items : iterableOf(items)) as T[];
-    for (let i = 0; i < list.length; i++) {
-      const item = list[i];
+    eachOf(items, (value, i) => {
+      const item = value as T;
       const key = keyOf(item, i);
       const group = groups.get(key);
       if (group === undefined) {
@@ -97,7 +94,7 @@ class Map<K, V> {
       } else {
         group.push(item);
       }
-    }
+    });
     return groups;
   }
   get(key: K): V | undefined {

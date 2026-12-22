@@ -105,7 +105,7 @@ const getIterator = (value: unknown): Iterator<unknown> => {
   if (typeof method !== "function") {
     const written = __vela_native("iterated", value);
     if (written !== undefined) throw new TypeError(written + " is not iterable");
-    const shown = value === null ? "object null" : typeof value === "undefined" ? "undefined" : typeof value + " " + shownText(value);
+    const shown = value === null ? "object null" : typeof value === "undefined" ? "undefined" : typeof value === "object" || typeof value === "function" || typeof value === "symbol" ? typeof value : typeof value + " " + shownText(value);
     throw new TypeError(shown + " is not iterable (cannot read property Symbol(Symbol.iterator))");
   }
   const iterator = __vela_call(method, value);
@@ -188,6 +188,31 @@ const closeIteratorThrowing = (iterator: unknown): void => {
     // The loop's own throw wins.
   }
 };
+
+// `visit(item, index)` for each item of `iterable` as it is read. What `visit` throws closes
+// the iterator. A `for...of` in the prelude itself reads arrays only.
+function eachOf(iterable: unknown, visit: (item: unknown, index: number) => void): void {
+  if (__vela_native("arrayIterates", iterable)) {
+    for (let i = 0; i < iterable.length; i++) visit(iterable[i], i);
+    return;
+  }
+  const iterator = getIterator(iterable);
+  const next: unknown = iterator.next;
+  for (let i = 0; ; i++) {
+    const step = __vela_call(next, iterator) as IteratorResult<unknown>;
+    if (typeof step !== "function" && (typeof step !== "object" || step === null)) {
+      throw new TypeError("Iterator result " + shownText(step) + " is not an object");
+    }
+    if (step.done) return;
+    const item = step.value;
+    try {
+      visit(item, i);
+    } catch (error) {
+      closeIteratorThrowing(iterator);
+      throw error;
+    }
+  }
+}
 
 // What `value`'s iterator gives, in an array: everything for spread and an array pattern
 // with a rest element, else the first `count` (an array pattern's length), the iterator

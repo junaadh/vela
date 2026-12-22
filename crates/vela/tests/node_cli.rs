@@ -56,6 +56,13 @@ fn patched_promises_are_noticed() {
 
 /// The expected output is Node's.
 #[test]
+fn collections_read_an_iterable_as_they_go() {
+    let output = vela().arg("tests/fixtures/collection_iteration.cjs").output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/collection_iteration.txt"), "{output:?}");
+}
+
+/// The expected output is Node's.
+#[test]
 fn finally_waits_and_passes_on_as_in_node() {
     let output = vela().arg("tests/fixtures/promise_finally.cjs").output().unwrap();
     assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/promise_finally.txt"), "{output:?}");
