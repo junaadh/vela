@@ -1217,6 +1217,14 @@ fn declaration(kind: ast::VarDeclKind, decls: Vec<ast::VarDeclarator>) -> ast::S
     })))
 }
 
+/// Whether `name` is one [Desugar::fresh] made: `%params0`, `%block3:f`.
+pub(crate) fn is_made(name: &str) -> bool {
+    let Some(name) = name.strip_prefix('%') else { return false };
+    let count = name.trim_start_matches(|c: char| c.is_ascii_alphabetic());
+    let rest = count.trim_start_matches(|c: char| c.is_ascii_digit());
+    count.len() < name.len() && rest.len() < count.len() && (rest.is_empty() || rest.starts_with(':'))
+}
+
 /// `%start_generator`: the generator object is made here, after the parameter prologue.
 fn generator_start() -> ast::Stmt {
     ast::Stmt::Expr(ast::ExprStmt {

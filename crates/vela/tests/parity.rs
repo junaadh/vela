@@ -241,6 +241,11 @@ fn instanceof_calls_what_a_getter_gives() {
 }
 
 #[test]
+fn functions_compiled_late_find_renamed_names() {
+    agree_with_file("late_names.cjs");
+}
+
+#[test]
 fn arguments_objects_are_bound_as_declared() {
     agree_with_file("arguments_binding.cjs");
 }

@@ -516,6 +516,9 @@ struct Place {
     breakable: u32,
     /// The labels around, and whether each is a loop's.
     labels: Vec<(String, bool)>,
+    /// The names `desugar` made that it declares, and those read in it.
+    made: FxHashSet<String>,
+    reads: FxHashSet<String>,
 }
 
 impl Risks {
@@ -541,13 +544,24 @@ impl Risks {
         };
     }
 
-    /// `read` in a function of its own; whether that found a risk.
+    /// A name declared in the function being read.
+    fn declares(&mut self, name: &str) {
+        if crate::desugar::is_made(name) {
+            self.here.made.insert(name.to_string());
+        }
+    }
+
+    /// `read` in a function of its own; whether that found a risk, or a name `desugar` made
+    /// in a function around it, which its own text does not have.
     fn inside(&mut self, is_async: bool, read: impl FnOnce(&mut Self)) -> bool {
         let outer = std::mem::replace(&mut self.here, Place { is_async, ..Place::default() });
         read(self);
-        let risky = std::mem::replace(&mut self.here, outer).risky;
-        self.risk(risky);
-        risky
+        let mut inner = std::mem::replace(&mut self.here, outer);
+        self.risk(inner.risky);
+        inner.reads.retain(|name| !inner.made.contains(name));
+        let alone = !inner.risky && inner.reads.is_empty();
+        self.here.reads.extend(inner.reads);
+        !alone
     }
 
     fn in_loop(&mut self, read: impl FnOnce(&mut Self)) {
@@ -594,6 +608,7 @@ impl Risks {
             }
         }
         for name in functions {
+            self.declares(name);
             let repeats = if own { once.contains(name) } else { !once.insert(name) };
             self.risk(repeats);
         }
@@ -610,6 +625,7 @@ impl Risks {
             let ast::Pat::Ident(binding) = param else {
                 return self.risk(true);
             };
+            self.declares(&binding.id.sym);
             self.risk(binding.id.sym == "this" || names.contains(&binding.id.sym.as_str()));
             names.push(binding.id.sym.as_str());
         }
@@ -622,8 +638,11 @@ impl Risks {
     fn head(&mut self, head: &ast::ForHead) {
         match head {
             ast::ForHead::VarDecl(declaration) => {
-                let simple = matches!(&declaration.decls[..], [item] if item.name.is_ident());
-                self.risk(!simple);
+                if let [ast::VarDeclarator { name: ast::Pat::Ident(binding), .. }] = &declaration.decls[..] {
+                    self.declares(&binding.id.sym);
+                } else {
+                    self.risk(true);
+                }
             }
             ast::ForHead::Pat(pattern) => self.risk(!pattern.is_ident()),
             ast::ForHead::UsingDecl(_) => self.risk(true),
@@ -657,6 +676,12 @@ impl Visit for Risks {
         });
         if risky {
             self.found.insert(std::ptr::from_ref(arrow).addr());
+        }
+    }
+
+    fn visit_ident(&mut self, ident: &ast::Ident) {
+        if crate::desugar::is_made(&ident.sym) {
+            self.here.reads.insert(ident.sym.to_string());
         }
     }
 
@@ -712,6 +737,7 @@ impl Visit for Risks {
         match &clause.param {
             None => {}
             Some(ast::Pat::Ident(param)) => {
+                self.declares(&param.id.sym);
                 self.scope(clause.body.stmts.iter(), std::iter::once(param.id.sym.as_str()), false);
             }
             Some(_) => self.risk(true),
@@ -813,6 +839,9 @@ impl Visit for Risks {
         for item in &declaration.decls {
             let unset = declaration.kind == ast::VarDeclKind::Const && !declaration.declare && item.init.is_none();
             self.risk(unset || !item.name.is_ident());
+            if let ast::Pat::Ident(binding) = &item.name {
+                self.declares(&binding.id.sym);
+            }
         }
         declaration.visit_children_with(self);
     }
@@ -975,6 +1004,19 @@ exports.labels = async function* (xs) { out: for (const x of xs) { try { if (awa
         let (count, differ) = compare(Path::new("/alone/corpus.cjs"), text).expect("it compiles");
         assert_eq!(differ, Vec::<String>::new());
         assert!(count > 50, "{count} functions");
+
+        // Names `desugar` makes in one function and uses in those inside.
+        let text = r#"
+{ function inBlock() { return 1; } exports.block = () => () => inBlock(); }
+exports.mapped = function (a) { arguments[0] = 7; return () => () => a; };
+exports.counts = function () { return () => () => arguments.length; };
+exports.caught = function () { try { exports.x(); } catch (e) { { function e() {} } return () => () => e; } };
+exports.own = function (a = () => () => arguments.length) { let arguments = 2; return a; };
+exports.loop = function (xs) { for (const [k, v] of xs) { exports.x(() => () => k + v); } };
+"#;
+        let (count, differ) = compare(Path::new("/alone/made.cjs"), text).expect("it compiles");
+        assert_eq!(differ, Vec::<String>::new());
+        assert!(count > 15, "{count} functions");
     }
 
     /// `import()` links modules of Vela's own in, which are not CommonJS.
