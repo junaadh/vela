@@ -413,7 +413,13 @@ const PLAIN_ARGUMENTS: usize = 50;
 const ARGUMENTS_MAP: usize = 51;
 /// The `arguments` object of a sloppy function with plain parameters and no arguments.
 const MAPPED_ARGUMENTS: usize = 52;
-const INTRINSICS: usize = 53;
+/// `{ value, done }` as an iterator gives it, for its structure.
+const PLAIN_RESULT: usize = 53;
+/// The private symbols the prelude's `CollectionIterator` keeps its state under.
+const STORE_SLOT: usize = 54;
+const NEXT_INDEX_SLOT: usize = 55;
+const KIND_SLOT: usize = 56;
+const INTRINSICS: usize = 57;
 
 /// Fixed-size table of prelude-registered intrinsics (`[Val; INTRINSICS]` exceeds std's
 /// 32-element `Default` impl).
@@ -710,6 +716,9 @@ pub(crate) struct Heap {
     pub(crate) intrinsics: Intrinsics,
     /// The built-in functions the VM can do itself, by function id.
     direct: Vec<Option<direct::Entry>>,
+    /// The structure of the `Map` or `Set` iterator stepped last, and where it has its
+    /// store, position and kind (structures are never freed).
+    stepped: (u32, [u32; 3]),
     /// Why the last of them failed (see [`direct::Leaf`]).
     pub(crate) failed: Option<RunError>,
     /// The atoms of strings `key` met since the last collection, by the string's value: a
@@ -824,6 +833,7 @@ impl Heap {
     pub(crate) fn reset(&mut self, globals: u32) {
         *self.intrinsics = [Val::UNDEFINED; INTRINSICS];
         self.direct.clear();
+        self.stepped = (NO_SHAPE, [0; 3]);
         self.failed = None;
         self.proto_indices = false;
         self.key_atoms.clear();
@@ -1086,6 +1096,13 @@ impl Heap {
         self.string_prefix(block, units.len())
     }
 
+    /// ToString of a number.
+    pub(crate) fn number_text(&mut self, n: f64) -> Result<Val, RunError> {
+        let mut text = Ok(Val::UNDEFINED);
+        number_bytes(n, |digits| text = self.alloc_bytes(digits));
+        text
+    }
+
     /// `text` as a string, a byte each when its units fit.
     pub(crate) fn alloc_utf8(&mut self, text: &str) -> Result<Val, RunError> {
         if text.is_ascii() {
@@ -1185,6 +1202,101 @@ impl Heap {
             Some(value) => Ok(value),
             None => self.concat_slow(pool, a, b),
         }
+    }
+
+    /// All of `parts`, primitives, as one string: made once, not once for each part.
+    pub(crate) fn concat_all(&mut self, pool: Pool<'_>, parts: &[Val]) -> Result<Val, RunError> {
+        const MOST: usize = 16;
+        let empty = Val::str(crate::value::EMPTY);
+        if parts.len() > MOST {
+            let mut text = empty;
+            for some in parts.chunks(MOST) {
+                let some = self.concat_all(pool, some)?;
+                text = self.concat(pool, text, some)?;
+            }
+            return Ok(text);
+        }
+        if let Some(text) = self.concat_few(pool, parts) {
+            return text;
+        }
+        let mut texts = [empty; MOST];
+        let texts = &mut texts[..parts.len()];
+        let mut total = 0;
+        let mut wide = false;
+        let mut first_len = 0;
+        for (at, (text, &part)) in texts.iter_mut().zip(parts).enumerate() {
+            *text = if matches!(part.unpack(), V::Str(_)) { part } else { self.concat(pool, empty, part)? };
+            let (mut digits, mut scratch) = (ryu_js::Buffer::new(), [0; 32]);
+            let piece = Piece::of(self, *text, &mut digits, &mut scratch);
+            total += piece.len(pool);
+            wide |= !piece.narrow(self, pool);
+            if at == 0 {
+                first_len = total;
+            }
+        }
+        // A long text with a little after it may have room for that in place. A short one,
+        // and one that is too long, are `concat`'s too.
+        if first_len * 2 > total && first_len >= 32 || total <= MAX_SHORT || total > MAX_STR_LEN {
+            let mut text = empty;
+            for &part in &*texts {
+                text = self.concat(pool, text, part)?;
+            }
+            return Ok(text);
+        }
+        let block = self.new_block(total, wide)?;
+        self.blocks.items[block as usize].used = total as u32;
+        let mut at = self.blocks.items[block as usize].start as usize;
+        for &text in &*texts {
+            let (mut digits, mut scratch) = (ryu_js::Buffer::new(), [0; 32]);
+            let piece = Piece::of(self, text, &mut digits, &mut scratch);
+            piece.copy_to(self, pool, wide, at);
+            at += piece.len(pool);
+        }
+        self.string_prefix(block, total)
+    }
+
+    /// `concat_all` of a few units of a byte each.
+    /// `None`, with nothing done, for others.
+    #[inline(always)]
+    fn concat_few(&mut self, pool: Pool<'_>, parts: &[Val]) -> Option<Result<Val, RunError>> {
+        let mut out = [0; 96];
+        let mut len = 0;
+        for &part in parts {
+            let room = &mut out[len..];
+            len += match part.unpack() {
+                V::Str(S::Short(text)) => {
+                    let text = text.bytes();
+                    room.get_mut(..text.len())?.iter_mut().zip(text).for_each(|(to, &from)| *to = from);
+                    text.len()
+                }
+                V::Str(S::Const(id)) => {
+                    let text = pool.get(id);
+                    let room = room.get_mut(..text.len())?;
+                    for (to, &from) in room.iter_mut().zip(text) {
+                        *to = u8::try_from(from).ok()?;
+                    }
+                    text.len()
+                }
+                // A longer one may have room for the others after it.
+                V::Str(S::Heap { block, len }) if len < 32 => {
+                    let block = self.blocks.items.get(block as usize)?;
+                    if block.wide() {
+                        return None;
+                    }
+                    let (start, len) = (block.start as usize, len as usize);
+                    room.get_mut(..len)?.copy_from_slice(self.bytes.data.get(start..start + len)?);
+                    len
+                }
+                V::Num(n) if n.trunc() == n && n.abs() < 9_007_199_254_740_992.0 => {
+                    let mut scratch = [0; 32];
+                    let digits = integer(n as i64, &mut scratch);
+                    room.get_mut(..digits.len())?.iter_mut().zip(digits).for_each(|(to, &from)| *to = from);
+                    digits.len()
+                }
+                _ => return None,
+            };
+        }
+        Some(self.alloc_bytes(&out[..len]))
     }
 
     /// `concat` in the common case of building a string: `a` can grow in place and `b`

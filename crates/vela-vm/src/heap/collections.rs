@@ -229,6 +229,71 @@ impl Heap {
         Ok(-1.0)
     }
 
+    /// `next()` of `iterator`, a `Map`'s (`stride` 2) or a `Set`'s (1), as the prelude's
+    /// `stepCollection` has it. `None`, with nothing done, when it is not one.
+    pub(crate) fn collection_step(&mut self, pool: Pool<'_>, iterator: Val, stride: u32) -> Result<Option<Val>, RunError> {
+        let Some(rec) = iterator.as_object().and_then(|index| self.objects.get(index)) else {
+            return Ok(None);
+        };
+        if rec.proxy != super::NO_PROXY {
+            return Ok(None);
+        }
+        let (shape, start) = (rec.shape, rec.start);
+        if self.stepped.0 != shape {
+            let mut slots = [0; 3];
+            for (slot, symbol) in slots.iter_mut().zip([super::STORE_SLOT, super::NEXT_INDEX_SLOT, super::KIND_SLOT]) {
+                let atom = self.key(pool, self.intrinsics[symbol])?;
+                let Some((at, _)) = self.shapes.property(shape, atom) else {
+                    return Ok(None);
+                };
+                *slot = at;
+            }
+            self.stepped = (shape, slots);
+        }
+        let [iterated, next_index, kind] = self.stepped.1.map(|slot| (start + slot) as usize);
+        // `kind * 2 + stride - 1`: see `CollectionIterator`.
+        let kind = self.slots.data[kind].as_num().unwrap_or(0.0) as u32;
+        if kind % 2 + 1 != stride {
+            return Ok(None);
+        }
+        let store = self.slots.data[iterated];
+        if store == Val::UNDEFINED {
+            return Ok(self.iterator_result(Val::UNDEFINED, true));
+        }
+        let at = self.collection_next(store, self.slots.data[next_index])?;
+        if at < 0.0 {
+            let result = self.iterator_result(Val::UNDEFINED, true);
+            if result.is_some() {
+                self.slots.data[iterated] = Val::UNDEFINED;
+                self.collection_pin(store, Val::num(-1.0))?;
+            }
+            return Ok(result);
+        }
+        let at = at as u32;
+        let first = self.array(self.store(store)?)?.start + at * stride;
+        let (key, value) = (self.slots.data[first as usize], self.slots.data[(first + stride - 1) as usize]);
+        let item = match kind / 2 {
+            0 => key,
+            1 => value,
+            _ => self.new_array([key, value].into_iter())?,
+        };
+        let result = self.iterator_result(item, false);
+        if result.is_some() {
+            self.slots.data[next_index] = Val::count(at + 1);
+        }
+        Ok(result)
+    }
+
+    /// `{ value, done }`; `None` without room, for the prelude to make it.
+    fn iterator_result(&mut self, value: Val, done: bool) -> Option<Val> {
+        let shape = self.objects.get(self.intrinsics[super::PLAIN_RESULT].as_object()?)?.shape;
+        let made = self.try_new_object_with(shape, 2, super::NO_MADE_FUNC)?;
+        let start = self.objects.get(made.as_object()?)?.start as usize;
+        self.slots.data[start] = value;
+        self.slots.data[start + 1] = Val::bool(done);
+        Some(made)
+    }
+
     /// An iterator starts (`delta` 1) or ends (`-1`) on `store`.
     pub(crate) fn collection_pin(&mut self, store: Val, delta: Val) -> Result<(), RunError> {
         let index = self.store(store)?;

@@ -137,52 +137,67 @@ class Map<K, V> {
 __vela_native("defineProperty", Map.prototype, Symbol.iterator, Map.prototype.entries, 5);
 __vela_native("defineProperty", Map.prototype, Symbol.toStringTag, "Map", 4);
 
+// What a `Map`'s and a `Set`'s iterators, and no others, keep their store under.
+const storeSlot: unique symbol = __vela_native("newPrivateSymbol", "store");
+
 // A `Map`'s or `Set`'s iterator: a position in the store, kept from moving (pinned)
 // until the iterator is done. `stride` is the store's elements per entry; `kind` 0 gives
 // keys, 1 values, 2 `[key, value]` entries.
 class CollectionIterator<T> extends IteratorBase<T> {
-  declare [iteratedSlot]: Store | undefined;
+  declare [storeSlot]: Store | undefined;
   declare [nextIndexSlot]: number;
   declare [kindSlot]: number;
   constructor(store: Store, kind: number, stride: number) {
     super();
-    hide(this, iteratedSlot, store);
+    hide(this, storeSlot, store);
     hide(this, nextIndexSlot, 0);
     hide(this, kindSlot, kind * 2 + stride - 1);
     __vela_native("collectionPin", store, 1);
   }
-  next(): IteratorResult<T> {
-    const store = this[iteratedSlot];
-    if (store === undefined) {
-      return { value: undefined, done: true };
-    }
-    const at: number = __vela_native("collectionNext", store, this[nextIndexSlot]);
-    if (at < 0) {
-      this[iteratedSlot] = undefined;
-      __vela_native("collectionPin", store, -1);
-      return { value: undefined, done: true };
-    }
-    this[nextIndexSlot] = at + 1;
-    const mode = this[kindSlot];
-    const stride = (mode % 2) + 1;
-    const kind = (mode - stride + 1) / 2;
-    const key = store[at * stride];
-    const value = store[at * stride + stride - 1];
-    const result = kind === 0 ? key : kind === 1 ? value : [key, value];
-    return { value: result as T, done: false };
+}
+
+// `next` of a `Map`'s iterators (`stride` 2) and of a `Set`'s (1). What is one of them,
+// the VM does itself (`Heap::collection_step`).
+function stepCollection<T>(iterator: CollectionIterator<T>, stride: number, tag: string): IteratorResult<T> {
+  if (
+    iterator === null ||
+    typeof iterator !== "object" ||
+    __vela_native("proxyRecord", iterator) !== undefined ||
+    __vela_native("propertyFlags", iterator, storeSlot) < 0 ||
+    (iterator[kindSlot] % 2) + 1 !== stride
+  ) {
+    throw new TypeError("Method " + tag + ".prototype.next called on incompatible receiver " + describeReceiver(iterator));
   }
+  const store = iterator[storeSlot];
+  if (store === undefined) {
+    return { value: undefined, done: true };
+  }
+  const at: number = __vela_native("collectionNext", store, iterator[nextIndexSlot]);
+  if (at < 0) {
+    iterator[storeSlot] = undefined;
+    __vela_native("collectionPin", store, -1);
+    return { value: undefined, done: true };
+  }
+  iterator[nextIndexSlot] = at + 1;
+  const kind = (iterator[kindSlot] - stride + 1) / 2;
+  const key = store[at * stride];
+  const value = store[at * stride + stride - 1];
+  const result = kind === 0 ? key : kind === 1 ? value : [key, value];
+  return { value: result as T, done: false };
 }
 
 class MapIterator<T> extends CollectionIterator<T> {
   constructor(store: Store, kind: number) {
     super(store, kind, 2);
   }
+  next(): IteratorResult<T> {
+    return stepCollection(this, 2, "Map Iterator");
+  }
 }
 
 // The shared implementation must not add an observable prototype layer.
 // Polyfills may reparent these prototypes to %IteratorPrototype%.
 function installCollectionIterator(proto: object, tag: string): void {
-  __vela_native("defineProperty", proto, "next", CollectionIterator.prototype.next, 5);
   __vela_native("setPrototype", proto, IteratorBase.prototype);
   __vela_native("defineProperty", proto, Symbol.toStringTag, tag, 4);
 }

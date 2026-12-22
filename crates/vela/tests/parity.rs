@@ -204,6 +204,11 @@ fn what_fast_handlers_leave_to_others() {
 }
 
 #[test]
+fn iterators_and_texts_the_vm_makes_itself() {
+    agree_with_file("direct_iterators.cjs");
+}
+
+#[test]
 fn constructors_without_frames() {
     agree_with_file("frameless_constructors.cjs");
 }

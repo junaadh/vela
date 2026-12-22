@@ -28,6 +28,10 @@ __vela_native("setIntrinsic", 48, Symbol.replace);
 __vela_native("setIntrinsic", 49, Symbol.isConcatSpreadable);
 __vela_native("setIntrinsic", 50, noArguments);
 __vela_native("setIntrinsic", 52, mappedNoArguments);
+__vela_native("setIntrinsic", 53, { value: undefined, done: false });
+__vela_native("setIntrinsic", 54, storeSlot);
+__vela_native("setIntrinsic", 55, nextIndexSlot);
+__vela_native("setIntrinsic", 56, kindSlot);
 
 // The functions the VM can do itself, in the order of `ALL` in heap/direct.rs.
 const directFunctions: unknown[] = [
@@ -93,5 +97,10 @@ const directFunctions: unknown[] = [
   argumentsObject,
   sortItems,
   mappedArgumentsObject,
+  stringOf,
+  templateString,
+  templatePart,
+  MapIterator.prototype.next,
+  SetIterator.prototype.next,
 ];
 for (let i = 0; i < directFunctions.length; i++) __vela_native("setDirect", i, directFunctions[i]);

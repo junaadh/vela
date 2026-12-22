@@ -69,6 +69,14 @@ pub(crate) enum Direct {
     SortItems,
     /// The prelude's `mappedArgumentsObject`.
     MappedArgumentsObject,
+    /// The prelude's `stringOf` and `templateString`.
+    StringOf,
+    /// The prelude's `templatePart`, which every `${x}` calls.
+    TemplatePart,
+    /// `next` of a `Map`'s iterators.
+    MapNext,
+    /// `next` of a `Set`'s iterators.
+    SetNext,
     /// Every function with a native body: see `Vm::call_body`.
     Body,
 }
@@ -122,7 +130,7 @@ impl Each {
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 61] = [
+const ALL: [Direct; 66] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -184,6 +192,11 @@ const ALL: [Direct; 61] = [
     Direct::ArgumentsObject,
     Direct::SortItems,
     Direct::MappedArgumentsObject,
+    Direct::StringOf,
+    Direct::StringOf,
+    Direct::TemplatePart,
+    Direct::MapNext,
+    Direct::SetNext,
 ];
 
 /// A built-in function's own entry: its receiver and its arguments, where every call leaves
@@ -219,7 +232,7 @@ macro_rules! leaves {
 
 const LEAVES: [Leaf; ALL.len()] = leaves!(
     0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33
-    34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60
+    34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65
 );
 
 impl Heap {
@@ -305,6 +318,20 @@ impl Heap {
                 }
                 Some(made)
             }
+            Direct::StringOf => match arg(0).unpack() {
+                V::Str(_) => Some(arg(0)),
+                V::Num(n) => Some(self.number_text(n)?),
+                V::Bool(b) => Some(self.alloc_bytes(if b { b"true" } else { b"false" })?),
+                V::Undefined => Some(self.alloc_bytes(b"undefined")?),
+                V::Null => Some(self.alloc_bytes(b"null")?),
+                _ => None,
+            },
+            Direct::TemplatePart => match arg(0).unpack() {
+                V::Str(_) | V::Num(_) | V::Bool(_) | V::Undefined | V::Null => Some(arg(0)),
+                _ => None,
+            },
+            Direct::MapNext => self.collection_step(pool, target, 2)?,
+            Direct::SetNext => self.collection_step(pool, target, 1)?,
             Direct::OfArray(atom) if matches!(target.unpack(), V::Array(_)) => return self.call_builtin(pool, target, atom, args),
             Direct::OfString(atom) if matches!(target.unpack(), V::Str(_)) => return self.call_builtin(pool, target, atom, args),
             Direct::OfArray(_) | Direct::OfString(_) => None,

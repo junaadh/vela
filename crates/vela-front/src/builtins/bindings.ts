@@ -78,8 +78,8 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
       isWeakMap: (value: unknown): boolean => hasSlot(value, weakMapStore),
       isWeakSet: (value: unknown): boolean => hasSlot(value, weakSetStore),
       // A collection iterator's `kindSlot` holds `kind * 2 + stride - 1`: stride 2 for a Map's.
-      isMapIterator: (value: unknown): boolean => hasSlot(value, kindSlot) && ((value as Properties)[kindSlot] as number) % 2 === 1,
-      isSetIterator: (value: unknown): boolean => hasSlot(value, kindSlot) && ((value as Properties)[kindSlot] as number) % 2 === 0,
+      isMapIterator: (value: unknown): boolean => hasSlot(value, storeSlot) && ((value as Properties)[kindSlot] as number) % 2 === 1,
+      isSetIterator: (value: unknown): boolean => hasSlot(value, storeSlot) && ((value as Properties)[kindSlot] as number) % 2 === 0,
       isArrayBuffer: (value: unknown): boolean =>
         __vela_native("bufferLength", value) >= 0 && !isSharedBuffer(value),
       isAnyArrayBuffer: (value: unknown): boolean => __vela_native("bufferLength", value) >= 0,
@@ -434,8 +434,8 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
         };
         if (value !== null && typeof value === "object") {
           const object = value as Properties;
-          const iterated = object[iteratedSlot] as Store | undefined;
-          if (iterated !== undefined || nextIndexSlot in object) {
+          const iterated = object[storeSlot] as Store | undefined;
+          if (iterated !== undefined || storeSlot in object) {
             if (iterated !== undefined) {
               const mode = object[kindSlot] as number;
               const stride = (mode % 2) + 1;

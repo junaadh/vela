@@ -71,6 +71,7 @@ natives! {
     TO_PRECISION = "toPrecision",
     NUMBER_TO_STRING = "numberToString",
     // Strings
+    CONCAT = "concat",
     FROM_CHAR_CODE = "fromCharCode",
     CHAR_CODE_AT = "charCodeAt",
     TO_UPPER_CASE = "toUpperCase",
@@ -474,6 +475,8 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
             }
             heap.substring(pool, s, start, end)
         }
+        // What a template literal is, its values converted (see `template` in vela-front).
+        id::CONCAT => heap.concat_all(pool, args),
         id::SPLIT => {
             let s = string(heap, pool, arg(0))?;
             let limit = match arg(2).unpack() {

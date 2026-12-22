@@ -1162,7 +1162,7 @@ const HIDDEN_ALIASES: &[(&str, &str)] = &[
     ("%async_close_none", "asyncCloseNone"),
     ("%module_done", "moduleDone"),
     ("%regexp_literal", "regexpLiteral"),
-    ("%template_string", "templateString"),
+    ("%template_part", "templatePart"),
     ("%direct_eval", "directEvalBinding"),
     ("%direct_eval_call", "directEvalCall"),
     ("%global_get", "globalGet"),
@@ -7556,27 +7556,50 @@ impl<'a> Builder<'a> {
             Ok(cooked.to_ill_formed_utf16().collect())
         };
         let first = text(self, &template.quasis[0])?;
-        let mut result = self.value(Op::ConstString(first), Type::String);
+        let mut parts = Vec::with_capacity(template.exprs.len() * 2 + 1);
+        if !first.is_empty() {
+            parts.push(self.value(Op::ConstString(first), Type::String));
+        }
         for (expression, element) in template.exprs.iter().zip(&template.quasis[1..]) {
             let mut value = self.expr(expression)?;
             // ToString, not an addition's ToPrimitive: an object gets the hint "string".
             // (Without the prelude, nothing in the file can change an object's hint.)
-            if value.ty == Type::Value && self.context.global("%template_string").is_some() {
-                let helper = self.read_hidden("%template_string");
+            if value.ty == Type::Value && self.context.global("%template_part").is_some() {
+                let helper = self.read_hidden("%template_part");
                 let op = Op::CallValue {
                     callee: helper,
                     args: vec![value.reg],
                 };
                 value = self.value(op, Type::Value);
             }
-            let (op, ty) = self.binary(ast::BinaryOp::Add, result, value, template)?;
-            result = self.value(op, ty);
+            parts.push(value);
             let units = text(self, element)?;
             if !units.is_empty() {
-                let part = self.value(Op::ConstString(units), Type::String);
-                let (op, ty) = self.binary(ast::BinaryOp::Add, result, part, template)?;
-                result = self.value(op, ty);
+                parts.push(self.value(Op::ConstString(units), Type::String));
             }
+        }
+        // All primitives by now, so joining them at once shows nothing.
+        if parts.len() > 2 && self.context.global("%template_part").is_some() {
+            let args = parts.iter().map(|part| part.reg).collect();
+            return Ok(self.value(Op::Native { name: "concat".into(), args }, Type::String));
+        }
+        let mut parts = parts.into_iter();
+        let mut result = match parts.next() {
+            Some(first) if first.ty == Type::String => first,
+            first => {
+                let empty = self.value(Op::ConstString(vec![]), Type::String);
+                let Some(first) = first else {
+                    return Ok(empty);
+                };
+                let first = self.refreshed(first);
+                let (op, ty) = self.binary(ast::BinaryOp::Add, empty, first, template)?;
+                self.value(op, ty)
+            }
+        };
+        for part in parts {
+            let part = self.refreshed(part);
+            let (op, ty) = self.binary(ast::BinaryOp::Add, result, part, template)?;
+            result = self.value(op, ty);
         }
         Ok(result)
     }

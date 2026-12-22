@@ -1,0 +1,55 @@
+[ [ 'a', 1 ], [ 'b', 2 ], [ 'c', 3 ] ] [ 'a', 'b', 'c' ] [ 1, 2, 3 ] [ [ 'a', 1 ], [ 'b', 2 ], [ 'c', 3 ] ] [ 1, 'x', null, NaN, 0 ] [ [ 1, 1 ], [ 'x', 'x' ], [ null, null ], [ NaN, NaN ], [ 0, 0 ] ]
+{ value: [ 'a', 1 ], done: false } [ 'value', 'done' ] {
+  value: {
+    value: [ 'a', 1 ],
+    writable: true,
+    enumerable: true,
+    configurable: true
+  },
+  done: {
+    value: false,
+    writable: true,
+    enumerable: true,
+    configurable: true
+  }
+} true
+{ value: 'changed', extra: 1 } { value: [ 'b', 2 ], done: false } { value: [ 'c', 3 ], done: false } { value: undefined, done: true } { value: undefined, done: true }
+a1,c3,d4,e5
+300 0
+{ value: 9, done: false } { value: undefined, done: true }
+{ value: undefined, done: true }
+false,false false,false false,false true,false false,true
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+{ value: [ 7, 8 ], done: false }
+[ [ 'wrapped', 1 ], [ 'wrapped', 2 ] ]
+[ 1, 2 ]
+[
+  { value: 1, done: false },
+  { value: 2, done: false },
+  { value: 3, done: false }
+]
+<0> <0> <1> <-1> <1.5> <1e+21> <1e-7> <123456789012> <NaN> <Infinity> <-Infinity> <2147483648> <true> <false> <null> <undefined> <str> <> <10> <1,2,3> <[object Object]> <T> <string> <() => 1>
+0 0 1 -1 1.5 1e+21 1e-7 123456789012 NaN Infinity -Infinity 2147483648 true false null undefined str  10 1,2,3 [object Object] T string () => 1
+TypeError
+TypeError
+360004
+o1-o2-o3 e1,s1,e2,s2,e3,s3
+TypeError [ 'x' ]
+ 1 12 0 é日本😀1.5null true0undefined10
+1234567891011121314151617ü日|20
+start-of-a-text-that-is-long-enough-to-grow 16933 ,ж2997,z2998,z2999,z row0,ж1,z2,z3,z4,z5,z6,z7,ж8,z
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx<xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx> xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx[xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+a/b/c
+1:2:3 p:q:pq 1.25:null:1.25

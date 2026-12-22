@@ -234,6 +234,9 @@ class SetIterator<T> extends CollectionIterator<T> {
   constructor(store: Store, kind: number) {
     super(store, kind, 1);
   }
+  next(): IteratorResult<T> {
+    return stepCollection(this, 1, "Set Iterator");
+  }
 }
 installCollectionIterator(SetIterator.prototype, "Set Iterator");
 

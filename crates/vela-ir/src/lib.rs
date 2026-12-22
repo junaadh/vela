@@ -857,7 +857,10 @@ fn verify_function(function: &Function, names: &HashMap<&str, u32>, errors: &mut
                     Op::Suspend(value) => (vec![*value], Some(Type::Value), Type::Value),
                     Op::Resume(generator, value, mode) => (vec![*generator, *value, *mode], Some(Type::Value), Type::Value),
                     Op::Stack => (vec![], None, Type::String),
-                    Op::Native { args, .. } => (args.clone(), Some(Type::Value), Type::Value),
+                    Op::Native { name, args } => {
+                        let result = if name == "concat" { Type::String } else { Type::Value };
+                        (args.clone(), Some(Type::Value), result)
+                    }
                     Op::NewObjectProto(a) | Op::MakeClass(a) => {
                         (vec![*a], Some(Type::Value), Type::Value)
                     }
