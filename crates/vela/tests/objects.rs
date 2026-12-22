@@ -190,14 +190,14 @@ fn cyclic_objects_fail_to_cross() {
 fn property_errors() {
     fails(
         "function f(o) { return o.x; } f(undefined);",
-        "cannot read properties of undefined (reading 'x')",
+        "Cannot read properties of undefined (reading 'x')",
     );
-    fails("const n = null; n.x;", "cannot read properties of null (reading 'x')");
+    fails("const n = null; n.x;", "Cannot read properties of null (reading 'x')");
     fails(
         "function f(o) { o.x = 1; } f(5);",
-        "cannot create a property on a primitive",
+        "Cannot create property 'x' on number '5'",
     );
-    fails("1 in 2;", "'in' needs an object");
+    fails("1 in 2;", "Cannot use 'in' operator to search for '1' in 2");
 }
 
 /// Attributes: non-enumerable class methods and error properties, `Object.freeze`, `seal`,

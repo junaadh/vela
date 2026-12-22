@@ -74,9 +74,9 @@ fn limits_and_uncaught_errors_still_end_the_call() {
     fails("try { for (;;) {} } catch (e) {}", "step limit");
     fails(
         "const o = undefined; o.x;",
-        "cannot read properties of undefined",
+        "Cannot read properties of undefined",
     );
-    fails("new (() => 1)();", "a function is not a constructor");
+    fails("new (() => 1)();", "(intermediate value) is not a constructor");
 }
 
 #[test]

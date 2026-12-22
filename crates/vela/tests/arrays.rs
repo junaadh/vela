@@ -306,11 +306,11 @@ fn index_accessors() {
 
 #[test]
 fn array_errors() {
-    fails("[1].frobnicate();", "an array has no method 'frobnicate'");
-    fails("\"abc\".frobnicate();", "\"abc\" has no method 'frobnicate'");
-    fails("for (const x of {}) {}", "an object is not iterable");
+    fails("[1].frobnicate();", "[1].frobnicate is not a function");
+    fails("\"abc\".frobnicate();", "\"abc\".frobnicate is not a function");
+    fails("for (const x of {}) {}", "{} is not iterable");
     fails("const a = []; a[1e9] = 1;", "array too long");
-    fails("const a = []; a.length = -1;", "invalid array length");
+    fails("const a = []; a.length = -1;", "Invalid array length");
 }
 
 #[test]

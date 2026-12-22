@@ -1,0 +1,19 @@
+math Math.nope is not a function
+math2 Math.max is not a constructor
+gt globalThis.nope is not a function
+mod late is not a function
+mod2 conf.db.query is not a function
+mod3 conf.db is not a constructor
+imp path.nope is not a function
+ns ns.nope is not a function
+this this.go is not a function
+this2 this.go is not a function
+this3 this.go is not a function
+arrow (intermediate value) is not a constructor
+iter conf is not iterable
+date Date.nope is not a constructor
+json JSON.nope is not a function
+cb cb is not a function
+dflt cb is not a function
+await Cannot read properties of undefined (reading 'then')
+tdz Cannot access 'soon' before initialization

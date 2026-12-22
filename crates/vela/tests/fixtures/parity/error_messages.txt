@@ -1,0 +1,106 @@
+map str string "x" is not a function
+map obj object is not a function
+map arr object is not a function
+map null object null is not a function
+map bool boolean true is not a function
+map sym symbol is not a function
+map big bigint is not a function
+map num number 5 is not a function
+map und undefined is not a function
+filter number 5 is not a function
+reduce number 5 is not a function
+find object is not a function
+some string "s" is not a function
+flatMap number 3 is not a function
+from number 5 is not a function
+sort The comparison function must be either a function or undefined: #<Object>
+map each number 5 is not a function
+set each object is not a function
+toprim obj object is not a function
+toprim num number 5 is not a function
+rc num 1 is not a constructor
+rc obj #<Object> is not a constructor
+rc nt 5 is not a constructor
+rc arrow () => {} is not a constructor
+ra Function.prototype.apply was called on 5, which is a number and not a function
+bind Bind must be called on a function
+promise Promise resolver 5 is not a function
+promise2 Promise resolver #<Object> is not a function
+inst number 5 is not a function
+spo Object prototype may only be an Object or null: x
+spo und Object prototype may only be an Object or null: undefined
+create Object prototype may only be an Object or null: 5
+create und Object prototype may only be an Object or null: undefined
+frozen push Cannot add property 1, object is not extensible
+frozen sort Cannot assign to read only property '0' of object '[object Array]'
+sealed push Cannot add property 1, object is not extensible
+getter only Cannot set property a of #<Object> which has only a getter
+define Property description must be an object: 5
+define acc Getter must be a function: 5
+define both Invalid property descriptor. Cannot both specify accessors and a value or writable attribute, #<Object>
+define frozen Cannot define property x, object is not extensible
+redefine Cannot redefine property: x
+assign null Cannot convert undefined or null to object
+keys null Cannot convert undefined or null to object
+entries und Cannot convert undefined or null to object
+json cyc Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    |     property 'b' -> object with constructor 'Object'
+    --- property 'c' closes the circle
+json cyc arr Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    --- index 0 closes the circle
+json big Do not know how to serialize a BigInt
+json parse Expected property name or '}' in JSON at position 1 (line 1 column 2)
+json parse2 Unexpected end of JSON input
+json parse3 "undefined" is not valid JSON
+weak Invalid value used as weak map key
+weakset Invalid value used in weak set
+weakref WeakRef: invalid target
+proxy Cannot create proxy with a non-object as target or handler
+sym new Symbol is not a constructor
+big Cannot convert x to a BigInt
+big und Cannot convert undefined to a BigInt
+regex Invalid regular expression: /(/: Unterminated group
+flags Invalid flags supplied to RegExp constructor 'zz'
+date Invalid time value
+prec toPrecision() argument must be between 1 and 100
+len Invalid array length
+ab Invalid array buffer length
+ta byte length of Uint32Array should be a multiple of 4
+concat Invalid string length
+norm The normalization form should be one of NFC, NFD, NFKC, NFKD.
+cp Invalid code point -1
+raw Cannot convert undefined or null to object
+includes First argument to String.prototype.includes must not be a regular expression
+call null String.prototype.trim called on null or undefined
+valueOf Number.prototype.valueOf requires that 'this' be a Number
+map get Method Map.prototype.get called on incompatible receiver #<Object>
+date m this is not a Date object.
+gen Method [Generator].prototype.next called on incompatible receiver #<Object>
+at String.prototype.at called on null or undefined
+at number 2
+codePointAt String.prototype.codePointAt called on null or undefined
+codePointAt number 50
+concat String.prototype.concat called on null or undefined
+concat number 123412
+localeCompare String.prototype.localeCompare called on null or undefined
+localeCompare number 1
+repeat String.prototype.repeat called on null or undefined
+repeat number 1234
+padEnd String.prototype.padEnd called on null or undefined
+padEnd number 1234
+padStart String.prototype.padStart called on null or undefined
+padStart number 1234
+substring String.prototype.substring called on null or undefined
+substring number 2
+substr String.prototype.substr called on null or undefined
+substr number 23
+lastIndexOf String.prototype.lastIndexOf called on null or undefined
+lastIndexOf number 0
+trim String.prototype.trim called on null or undefined
+trim number 1234
+trimEnd String.prototype.trimRight called on null or undefined
+trimEnd number 1234
+trimStart String.prototype.trimLeft called on null or undefined
+trimStart number 1234

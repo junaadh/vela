@@ -3465,6 +3465,9 @@ impl Heap {
         if i < rec.len && rec.flags & FROZEN != 0 {
             return Err(RunError::Fault(Fault::ReadOnly));
         }
+        if i >= rec.len && rec.flags & (FROZEN | NOT_EXTENSIBLE) != 0 {
+            return Err(RunError::Fault(Fault::NotExtensible));
+        }
         // Filling a hole adds a property: not on a non-extensible array.
         if i < rec.len
             && rec.flags & NOT_EXTENSIBLE != 0

@@ -70,6 +70,8 @@ natives! {
     TO_EXPONENTIAL = "toExponential",
     TO_PRECISION = "toPrecision",
     NUMBER_TO_STRING = "numberToString",
+    // What the source wrote for the value being iterated, for `getIterator`'s error.
+    ITERATED = "iterated",
     // Strings
     CONCAT = "concat",
     FROM_CHAR_CODE = "fromCharCode",
@@ -271,6 +273,10 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
     };
     match id {
         id::CAPTURE_FRAMES => vm.capture_frames(program, arg(0)),
+        id::ITERATED => match vm.iterated(program, arg(0)) {
+            Some(text) => vm.heap.alloc_utf8(&text),
+            None => Ok(Val::UNDEFINED),
+        },
         id::CURRENT_REALM => Ok(vm.current_realm),
         id::SET_REALM => {
             vm.set_realm(arg(0));
@@ -503,10 +509,9 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
             })
         }
         id::ASSIGN_CONST => {
-            let name = String::from_utf16_lossy(&heap.to_units(pool, arg(0))?);
             Err(RunError::Detailed {
                 fault: Fault::AssignConst,
-                message: format!("cannot assign to '{name}': it is a constant"),
+                message: "Assignment to constant variable.".into(),
             })
         }
         // `classCall(class, how)`: a built-in class callable without `new`; `how` is 1 to

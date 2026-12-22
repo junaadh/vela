@@ -316,7 +316,7 @@ fn unsupported_forms_report_errors() {
     rejects("function f() { break; } f();", "'break' statement");
     rejects("function f() { continue; } f();", "'continue' statement");
     rejects("class A { m() { return this.#q; } }", "must be declared in an enclosing class");
-    rejects("function f() { const x = 1; x++; return x; } f();", "it is a constant");
+    rejects("function f() { const x = 1; x++; return x; } f();", "Assignment to constant variable.");
     rejects("function f() { let x = 1; return delete x; } f();", "deleting a variable");
 }
 
@@ -483,7 +483,7 @@ fn switch_bindings_keep_their_dead_zone() {
     "#;
     for typed in [false, true] {
         let error = run(source, typed).unwrap_err();
-        assert!(error.contains("cannot access 'x' before initialization"), "{error}");
+        assert!(error.contains("Cannot access 'x' before initialization"), "{error}");
     }
 }
 
@@ -766,11 +766,11 @@ fn functions_see_module_bindings() {
 fn module_bindings_keep_tdz_and_const() {
     for typed in [false, true] {
         let error = run("function f() { return x; } f(); const x = 1;", typed).unwrap_err();
-        assert!(error.contains("global read before initialization"), "{error}");
+        assert!(error.contains("Cannot access 'x' before initialization"), "{error}");
     }
     rejects(
         "const x = 1; function f() { x = 2; } f();",
-        "it is a constant",
+        "Assignment to constant variable.",
     );
 }
 

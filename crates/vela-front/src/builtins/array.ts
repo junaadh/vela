@@ -741,7 +741,7 @@ class Array<T> {
   }
   sort(compare?: Comparator<T>): this {
     if (compare !== undefined && typeof compare !== "function") {
-      throw new TypeError("The comparison function must be either a function or undefined");
+      throw new TypeError("The comparison function must be either a function or undefined: " + shownReceiver(compare));
     }
     const len = this.length;
     if (len < 2) {

@@ -187,6 +187,8 @@ pub struct Function {
     /// The source name of each local slot, for error messages; empty for slots the
     /// program cannot name. May be shorter than `locals`.
     pub names: Vec<String>,
+    /// The source name of each global the function reads, for error messages.
+    pub global_names: Vec<(u32, String)>,
     /// As JavaScript sees the function: its `name` property (`""` when anonymous)...
     pub js_name: String,
     /// ...its `length` (parameters before the first default or rest)...

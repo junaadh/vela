@@ -204,6 +204,23 @@ fn what_fast_handlers_leave_to_others() {
 }
 
 #[test]
+fn stack_lines_seen_before() {
+    agree_with_file("stack_lines.cjs");
+}
+
+#[test]
+fn error_messages_are_v8s() {
+    agree_with_file("error_messages.cjs");
+    agree_with_file("error_names.mjs");
+}
+
+#[test]
+fn error_positions() {
+    agree_with_file("error_positions.cjs");
+    agree_with_file("error_positions2.cjs");
+}
+
+#[test]
 fn iterators_and_texts_the_vm_makes_itself() {
     agree_with_file("direct_iterators.cjs");
 }

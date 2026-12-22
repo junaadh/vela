@@ -1,0 +1,48 @@
+compound store | Cannot assign to read only property 'q' of object '#<Object>' | at @9:48 < at T @7:29 < at Object.<anonymous> @9:1
+compound op | Cannot mix BigInt and other types, use explicit conversions | at @10:45 < at T @7:29 < at Object.<anonymous> @10:1
+update store | Cannot assign to read only property 'q' of object '#<Object>' | at @13:45 < at T @7:29 < at Object.<anonymous> @13:1
+update sym | Cannot convert a Symbol value to a number | at @14:43 < at T @7:29 < at Object.<anonymous> @14:1
+computed call | o.nope is not a function | at @17:35 < at T @7:29 < at Object.<anonymous> @17:1
+computed call var | o[k] is not a function | at @18:52 < at T @7:29 < at Object.<anonymous> @18:1
+call result | f(...) is not a function | at @19:27 < at T @7:29 < at Object.<anonymous> @19:1
+call result member | Cannot read properties of undefined (reading 'x') | at @20:34 < at T @7:29 < at Object.<anonymous> @20:1
+paren call | o.nope is not a function | at @21:31 < at T @7:29 < at Object.<anonymous> @21:1
+iife | Cannot read properties of null (reading 'k') | at @22:31 < at @22:36 < at T @7:29
+fn iife | Cannot read properties of null (reading 'k') | at q @23:41 < at @23:46 < at T @7:29
+spread call | o.nope is not a function | at @24:26 < at T @7:29 < at Object.<anonymous> @24:1
+spread nonfn | u is not a function | at @25:25 < at T @7:29 < at Object.<anonymous> @25:1
+opt | Cannot read properties of undefined (reading 'b') | at @27:30 < at T @7:29 < at Object.<anonymous> @27:1
+priv read | Cannot read private member #p from an object whose class did not declare it | at P.r @4:46 < at @30:24 < at T @7:29
+priv call | Cannot read private member #p from an object whose class did not declare it | at P.c @4:75 < at @31:24 < at T @7:29
+priv write | Cannot write private member #p to an object whose class did not declare it | at P.w @4:102 < at @32:25 < at T @7:29
+getter | Cannot read properties of undefined (reading 'y') | at get x @5:96 < at @34:21 < at T @7:29
+setter | Cannot read properties of undefined (reading 'r') | at set x @5:117 < at @35:25 < at T @7:29
+cls getter | Cannot read properties of null (reading 'k') | at get a @6:33 < at @38:31 < at T @7:29
+cls setter | Cannot read properties of null (reading 'k') | at set a @6:54 < at @39:35 < at T @7:29
+static getter | Cannot read properties of null (reading 'k') | at get b @6:88 < at @40:28 < at T @7:29
+static method | Cannot read properties of null (reading 'k') | at H.s @6:111 < at @41:28 < at T @7:29
+method | Cannot read properties of null (reading 'k') | at H.i @6:127 < at @42:27 < at T @7:29
+private method | Cannot read properties of null (reading 'k') | at #pm @6:165 < at H.pp @6:185 < at @44:35
+neg sym | Cannot convert a Symbol value to a number | at @45:20 < at T @7:29 < at Object.<anonymous> @45:1
+plus sym | Cannot convert a Symbol value to a number | at @46:21 < at T @7:29 < at Object.<anonymous> @46:1
+binary sym | Cannot convert a Symbol value to a number | at @47:25 < at T @7:29 < at Object.<anonymous> @47:1
+less sym | Cannot convert a Symbol value to a number | at @48:23 < at T @7:29 < at Object.<anonymous> @48:1
+undeclared call | missing is not defined | at @51:28 < at T @7:29 < at Object.<anonymous> @51:1
+undeclared assign | missing2 is not defined | at @52:55 < at T @7:29 < at Object.<anonymous> @52:1
+undeclared only | missing is not defined | at @53:28 < at T @7:29 < at Object.<anonymous> @53:1
+for of undefined | u is not iterable | at @56:47 < at T @7:29 < at Object.<anonymous> @56:1
+nested destr | Cannot read properties of undefined (reading 'b') | at @57:40 < at T @7:29 < at Object.<anonymous> @57:1
+destr call | Cannot destructure property 'x' of 'f(...)' as it is undefined. | at @59:33 < at T @7:29 < at Object.<anonymous> @59:1
+destr assign | Cannot destructure property 'x' of 'o.a' as it is undefined. | at @60:37 < at T @7:29 < at Object.<anonymous> @60:1
+arr undef | u is not iterable | at @61:36 < at T @7:29 < at Object.<anonymous> @61:1
+obj param | Cannot destructure property 'x' of 'undefined' as it is undefined. | at w @63:36 < at @63:58 < at T @7:29
+default param | Cannot read properties of undefined (reading 'b') | at @64:36 < at @64:44 < at T @7:29
+multi line | Cannot read properties of undefined (reading 'b') | at @67:4 < at T @7:29 < at Object.<anonymous> @65:1
+throw new line | made here | at @69:13 < at T @7:29 < at Object.<anonymous> @68:1
+new class ctor throws | Cannot read properties of null (reading 'k') | at new K @72:67 < at @72:74 < at T @7:29
+new extends | Cannot read properties of null (reading 'k') | at new K @73:76 < at @73:83 < at T @7:29
+extends undefined | Class extends value undefined is not a constructor or null | at @74:48 < at T @7:29 < at Object.<anonymous> @74:1
+extends num | Class extends value 1 is not a constructor or null | at @75:44 < at T @7:29 < at Object.<anonymous> @75:1
+cb | Cannot read properties of undefined (reading 'z') | at @76:34 < at @76:19 < at T @7:29
+cb sort | Cannot read properties of undefined (reading 'w') | at @77:46 < at @77:27 < at T @7:29
+cb replace | Cannot read properties of null (reading 'k') | at @78:51 < at @78:27 < at T @7:29

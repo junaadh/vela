@@ -72,13 +72,13 @@ fn runtime_errors_show_the_code_and_the_stack() {
         rendered(
             "function area(w: number) {\n  const o = undefined;\n  return o.size * w;\n}\nfunction main() {\n  return area(2);\n}\nmain();\n"
         ),
-        r#"error[TypeError]: cannot read properties of undefined (reading 'size')
- --> case.ts:3:10
+        r#"error[TypeError]: Cannot read properties of undefined (reading 'size')
+ --> case.ts:3:12
   |
 3 |   return o.size * w;
-  |          ^^^^^^
+  |            ^^^^
   |
-  = stack: at area (case.ts:3:10)
+  = stack: at area (case.ts:3:12)
            at main (case.ts:6:10)
            at case.ts:8:1"#,
     );
@@ -138,7 +138,7 @@ fn frames_are_named_after_their_functions() {
             "class Point {\n  constructor(x) { this.x = x; }\n  norm() { return helper(this.x); }\n  static make(x) { return new Point(x).norm(); }\n}\nconst helper = (x) => inner(x);\nfunction inner(x) {\n  const f = function () { return x.y.z; };\n  return f();\n}\nPoint.make(undefined);\n"
         ),
         [
-            "f 8:34",
+            "f 8:36",
             "inner 9:10",
             "helper 6:23",
             "Point.norm 3:19",
@@ -148,11 +148,11 @@ fn frames_are_named_after_their_functions() {
     );
     assert_eq!(
         stack("const run = () => (function () {\n  return null.x;\n})();\nrun();\n"),
-        ["<anonymous> 2:10", "run 1:19", "<module> 4:1"],
+        ["<anonymous> 2:15", "run 3:3", "<module> 4:1"],
     );
     assert_eq!(
         stack("class A {\n  constructor(o) { this.v = o.v; }\n}\nnew A(undefined);\n"),
-        ["new A 2:29", "<module> 4:1"],
+        ["new A 2:31", "<module> 4:1"],
     );
 }
 
@@ -165,8 +165,8 @@ fn errors_carry_their_stack() {
         r#"TypeError: bad
     at make (case.ts:2:10)
     at run (case.ts:5:13)
-    at case.ts:13:1|TypeError: cannot read properties of null (reading 'x')
-    at run (case.ts:7:5)
+    at case.ts:13:1|TypeError: Cannot read properties of null (reading 'x')
+    at run (case.ts:7:10)
     at case.ts:13:1"#,
     );
 }
@@ -198,37 +198,37 @@ fn messages_say_what_the_operation_was_about() {
     let cases = [
         (
             "const o = undefined; o.size;",
-            "cannot read properties of undefined (reading 'size')",
+            "Cannot read properties of undefined (reading 'size')",
         ),
         (
             "const o = null; o.size = 1;",
-            "cannot set properties of null (setting 'size')",
+            "Cannot set properties of null (setting 'size')",
         ),
         (
             "const a = undefined; a[3];",
-            "cannot read properties of undefined (reading 3)",
+            "Cannot read properties of undefined (reading '3')",
         ),
         (
             "const o = null; o[\"k\"] = 1;",
-            "cannot set properties of null (setting 'k')",
+            "Cannot set properties of null (setting 'k')",
         ),
-        ("const f = 5; f();", "5 is not a function"),
-        ("const f = \"go\"; f();", "\"go\" is not a function"),
-        ("const o = {}; o.go();", "an object has no method 'go'"),
+        ("const f = 5; f();", "f is not a function"),
+        ("const f = \"go\"; f();", "f is not a function"),
+        ("const o = {}; o.go();", "o.go is not a function"),
         (
             "const u = undefined; u.go();",
-            "cannot read properties of undefined (reading 'go')",
+            "Cannot read properties of undefined (reading 'go')",
         ),
         (
             "[1, 2].frobnicate(1);",
-            "an array has no method 'frobnicate'",
+            "[1,2].frobnicate is not a function",
         ),
         (
             "\"abc\".frobnicate(5);",
-            "\"abc\" has no method 'frobnicate'",
+            "\"abc\".frobnicate is not a function",
         ),
         // Thrown by the iterator protocol in the prelude: a `TypeError` the program can catch.
-        ("const [x] = 7;", "uncaught TypeError: 7 is not iterable"),
+        ("const [x] = 7;", "uncaught TypeError: number 7 is not iterable (cannot read property Symbol(Symbol.iterator))"),
         ("for (const v of null) {}", "uncaught TypeError: null is not iterable"),
     ];
     for (source, expected) in cases {
@@ -242,7 +242,7 @@ fn caught_errors_have_the_detailed_message() {
         value(
             "function run() { try { const o = undefined; o.size; } catch (e) { return e.message; } }\nrun();"
         ),
-        "cannot read properties of undefined (reading 'size')",
+        "Cannot read properties of undefined (reading 'size')",
     );
 }
 
@@ -260,7 +260,7 @@ fn tdz_errors_name_the_variable() {
         value(
             "function f(a = b, b = 1) { return a; } function g() { const h = () => x; h(); let x = 1; } function run() { let out = \"\"; try { f(); } catch (e) { out += e.message; } try { g(); } catch (e) { out += \" / \" + e.message; } return out; } run();"
         ),
-        "cannot access 'b' before initialization / cannot access 'x' before initialization",
+        "Cannot access 'b' before initialization / Cannot access 'x' before initialization",
     );
 }
 

@@ -57,8 +57,14 @@ type Callable = (...args: any[]) => unknown;
 
 function callback(fn: unknown): asserts fn is Callable {
   if (typeof fn !== "function") {
-    const shown = typeof fn === "object" && fn !== null ? "an object" : shownText(fn);
-    throw new TypeError(shown + " is not a function");
+    throw new TypeError(shownValue(fn) + " is not a function");
+  }
+}
+
+// As `callback`, in V8's words for a typed array's methods.
+function typedCallback(fn: unknown): asserts fn is Callable {
+  if (typeof fn !== "function") {
+    throw new TypeError(shownReceiver(fn) + " is not a function");
   }
 }
 
@@ -68,7 +74,7 @@ function toNumber(value: unknown): number {
   return __vela_native("toNumber", toPrimitive(value, false));
 }
 
-// How V8 names a value that is not a function: "number 1", "object null", "symbol".
+// How V8 names a value that is not a function: "number 1", "object null", "object".
 function shownValue(value: unknown): string {
   const kind = typeof value;
   if (value === null) {
@@ -80,10 +86,12 @@ function shownValue(value: unknown): string {
   if (kind === "string") {
     return 'string "' + value + '"';
   }
-  if (kind === "object") {
-    return "#<Object>";
-  }
   return kind;
+}
+
+// How V8 shows a value it names nothing of: `5`, `#<Point>`, a function's source.
+function shownReceiver(value: unknown): string {
+  return typeof value === "function" ? shownText(value) : describeReceiver(value);
 }
 
 // Whether `value` is a primitive: what a conversion method must return.

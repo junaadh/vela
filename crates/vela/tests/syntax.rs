@@ -107,7 +107,7 @@ fn delete_errors() {
     );
     fails(
         "\"abc\".length; delete \"abc\"[0];",
-        "cannot delete this property",
+        "Cannot delete property '0' of abc",
     );
 }
 

@@ -68,12 +68,13 @@ class String {
     return new StringIterator(stringOf(this));
   }
   at(index: number): string | undefined {
-    const len = this.length;
+    const source: string = typeof this === "string" ? this : searchReceiver(this, "at");
+    const len = source.length;
     let i = toInteger(index);
     if (i < 0) {
       i += len;
     }
-    return i < 0 || i >= len ? undefined : this[i];
+    return i < 0 || i >= len ? undefined : source[i];
   }
   charAt(pos: number): string {
     const text = searchReceiver(this, "charAt");
@@ -85,19 +86,21 @@ class String {
     return __vela_native("charCodeAt", text, toInteger(index));
   }
   codePointAt(pos: number): number | undefined {
+    const source: string = typeof this === "string" ? this : searchReceiver(this, "codePointAt");
     const i = toInteger(pos);
-    const first: number = __vela_native("charCodeAt", this, i);
-    if (first !== first || first < 0xd800 || first > 0xdbff || i + 1 >= this.length) {
+    const first: number = __vela_native("charCodeAt", source, i);
+    if (first !== first || first < 0xd800 || first > 0xdbff || i + 1 >= source.length) {
       return first !== first ? undefined : first;
     }
-    const second: number = __vela_native("charCodeAt", this, i + 1);
+    const second: number = __vela_native("charCodeAt", source, i + 1);
     if (second < 0xdc00 || second > 0xdfff) {
       return first;
     }
     return (first - 0xd800) * 0x400 + (second - 0xdc00) + 0x10000;
   }
   concat(...strings: string[]): string {
-    let out = "" + this;
+    const source: string = typeof this === "string" ? this : searchReceiver(this, "concat");
+    let out = source;
     for (const part of strings) {
       out += part;
     }
@@ -112,48 +115,53 @@ class String {
     return start >= 0 && text.slice(start, end) === part;
   }
   lastIndexOf(searchString: string, position?: number): number {
+    const source: string = typeof this === "string" ? this : searchReceiver(this, "lastIndexOf");
     const text = "" + searchString;
     // A position that is NaN (undefined among them) is +Infinity: the whole string.
     const at = toNumber(position);
-    let i = at !== at ? this.length - text.length : toInteger(at);
-    if (i > this.length - text.length) {
-      i = this.length - text.length;
+    let i = at !== at ? source.length - text.length : toInteger(at);
+    if (i > source.length - text.length) {
+      i = source.length - text.length;
     }
     for (; i >= 0; i--) {
-      if (this.slice(i, i + text.length) === text) {
+      if (source.slice(i, i + text.length) === text) {
         return i;
       }
     }
     return -1;
   }
-  localeCompare(this: string, that: string): number {
+  localeCompare(that: string): number {
+    const source: string = typeof this === "string" ? this : searchReceiver(this, "localeCompare");
     const text = "" + that;
-    if (this < text) {
+    if (source < text) {
       return -1;
     }
-    return this > text ? 1 : 0;
+    return source > text ? 1 : 0;
   }
-  padEnd(this: string, maxLength: number, fillString?: string): string {
-    return this + padding(this, maxLength, fillString);
+  padEnd(maxLength: number, fillString?: string): string {
+    const source: string = typeof this === "string" ? this : searchReceiver(this, "padEnd");
+    return source + padding(source, maxLength, fillString);
   }
-  padStart(this: string, maxLength: number, fillString?: string): string {
-    return padding(this, maxLength, fillString) + this;
+  padStart(maxLength: number, fillString?: string): string {
+    const source: string = typeof this === "string" ? this : searchReceiver(this, "padStart");
+    return padding(source, maxLength, fillString) + source;
   }
   repeat(count: number): string {
+    const source: string = typeof this === "string" ? this : searchReceiver(this, "repeat");
     const n = toInteger(count);
     if (n < 0 || n === Infinity) {
       throw new RangeError("Invalid count value: " + count);
     }
-    if (n === 0 || this.length === 0) {
+    if (n === 0 || source.length === 0) {
       return "";
     }
     // The VM holds at most (1 << 29) - 24 units. V8's message for going past it.
     const max = (1 << 29) - 24;
-    if (n > max || this.length > max / n) {
+    if (n > max || source.length > max / n) {
       throw new RangeError("Invalid string length");
     }
     let result = "";
-    let chunk = "" + this;
+    let chunk = source;
     let left = n;
     while (left > 0) {
       if (left % 2 === 1) {
@@ -200,17 +208,19 @@ class String {
     return end === undefined ? text.slice(from) : text.slice(from, toInteger(end));
   }
   substring(start: number, end?: number): string {
-    const len = this.length;
+    const source: string = typeof this === "string" ? this : searchReceiver(this, "substring");
+    const len = source.length;
     let a = toInteger(start);
     let b = end === undefined ? len : toInteger(end);
     a = a < 0 ? 0 : a > len ? len : a;
     b = b < 0 ? 0 : b > len ? len : b;
-    return a < b ? this.slice(a, b) : this.slice(b, a);
+    return a < b ? source.slice(a, b) : source.slice(b, a);
   }
   substr(from: number, length?: number): string {
-    const a = relative(from, this.length, 0);
-    const n = length === undefined ? this.length - a : toInteger(length);
-    return n <= 0 ? "" : this.slice(a, a + n);
+    const source: string = typeof this === "string" ? this : searchReceiver(this, "substr");
+    const a = relative(from, source.length, 0);
+    const n = length === undefined ? source.length - a : toInteger(length);
+    return n <= 0 ? "" : source.slice(a, a + n);
   }
   isWellFormed(): boolean {
     if (this === undefined || this === null) {
@@ -285,13 +295,13 @@ class String {
     return thisStringValue(this, "toString");
   }
   trim(): string {
-    return __vela_native("trim", this);
+    return __vela_native("trim", typeof this === "string" ? this : searchReceiver(this, "trim"));
   }
   trimEnd(): string {
-    return __vela_native("trimEnd", this);
+    return __vela_native("trimEnd", typeof this === "string" ? this : searchReceiver(this, "trimRight"));
   }
   trimStart(): string {
-    return __vela_native("trimStart", this);
+    return __vela_native("trimStart", typeof this === "string" ? this : searchReceiver(this, "trimLeft"));
   }
   valueOf(): string {
     return thisStringValue(this, "valueOf");
@@ -326,17 +336,18 @@ function thisStringValue(value: unknown, method: string): string {
 }
 
 // What `padStart` and `padEnd` add to `text`.
+// `String.prototype.repeat`, whatever a program puts there.
+const repeatText = String.prototype.repeat;
+
 function padding(text: string, maxLength: number, fillString: string | undefined): string {
   const target = toInteger(maxLength);
   const filler = fillString === undefined ? " " : "" + fillString;
   if (target <= text.length || filler === "") {
     return "";
   }
-  let out = "";
-  while (out.length < target - text.length) {
-    out += filler;
-  }
-  return out.slice(0, target - text.length);
+  const missing = target - text.length;
+  const filled = __vela_call(repeatText, filler, Math.ceil(missing / filler.length)) as string;
+  return filled.slice(0, missing);
 }
 
 // A tagged template's first argument: the cooked strings (`undefined` for one with an

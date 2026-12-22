@@ -56,7 +56,7 @@ fn cells_respect_the_temporal_dead_zone() {
     let read = "function f() { const g = () => x; const r = g(); let x = 1; return r; } f();";
     assert!(run(read).unwrap_err().contains("before initialization"));
     let write = "function f() { const g = () => { x = 2; }; g(); let x = 1; return x; } f();";
-    assert!(run(write).unwrap_err().contains("cannot access 'x' before initialization"));
+    assert!(run(write).unwrap_err().contains("Cannot access 'x' before initialization"));
 }
 
 fn number(source: &str) -> f64 {

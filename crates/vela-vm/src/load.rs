@@ -525,6 +525,7 @@ impl Lazy {
             starts: funcs.iter().take(functions).map(|info| info.get().entry).collect(),
             labels: vec![(Box::from(""), Arc::from("")); functions],
             names: vec![Box::default(); functions],
+            globals: Vec::new(),
         }
     }
 }
@@ -539,6 +540,9 @@ pub(crate) struct DebugInfo {
     pub labels: Vec<(Box<str>, Arc<str>)>,
     /// Per function: its local slots' source names (empty when unnamed), a `NUL` after each.
     pub names: Vec<Box<str>>,
+    /// The globals functions read: where the function starts, the global, its name there.
+    /// In code order.
+    pub globals: Vec<(u32, u32, Box<str>)>,
 }
 
 /// The source location of each instruction. Neighbours mostly share one: a run. One run
@@ -731,6 +735,7 @@ impl DebugInfo {
         self.starts.extend_from_slice(&after.starts);
         self.labels.extend(after.labels.iter().cloned());
         self.names.extend(after.names.iter().cloned());
+        self.globals.extend(after.globals.iter().cloned());
     }
 
     /// The next function's label and file. Neighbours share the file's name.
@@ -745,10 +750,20 @@ impl DebugInfo {
     /// Adds what traces need of `function`, whose code starts at `entry`.
     fn function(&mut self, function: &Function, entry: u32) {
         self.starts.push(entry);
+        self.globals.extend(function.global_names.iter().map(|(slot, name)| (entry, *slot, name.as_str().into())));
         self.label(label(function), &function.file);
         // By frame slot: the parameters, which no instruction names, are first.
-        let unnamed = function.blocks[0].params.iter().map(|_| "\0");
-        self.names.push(unnamed.chain(function.names.iter().flat_map(|name| [name.as_str(), "\0"])).collect::<String>().into());
+        // Each is the variable it starts, if it has one.
+        let entry = &function.blocks[0];
+        let named = |param: Reg| {
+            let slot = entry.instructions.iter().find_map(|instruction| match instruction.op {
+                Op::LocalInit(slot, value) if value == param => Some(slot),
+                _ => None,
+            });
+            slot.and_then(|slot| function.names.get(slot as usize)).map_or("", String::as_str)
+        };
+        let params = entry.params.iter().flat_map(|&(param, _)| [named(param), "\0"]);
+        self.names.push(params.chain(function.names.iter().flat_map(|name| [name.as_str(), "\0"])).collect::<String>().into());
     }
 
     /// Gives back what growing the tables left over: they are whole.
@@ -765,6 +780,15 @@ impl DebugInfo {
         let func = self.starts.partition_point(|&start| start as usize <= pc);
         let name = self.names.get(func.checked_sub(1)?)?.split('\0').nth(slot as usize)?;
         (!name.is_empty()).then_some(name)
+    }
+
+    /// The name of global `cell` in the function at `pc`.
+    pub(crate) fn global_name(&self, pc: usize, cell: u32) -> Option<&str> {
+        let func = self.starts.partition_point(|&start| start as usize <= pc);
+        let start = *self.starts.get(func.checked_sub(1)?)?;
+        let first = self.globals.partition_point(|&(entry, ..)| entry < start);
+        let read = self.globals[first..].iter().take_while(|&&(entry, ..)| entry == start);
+        read.into_iter().find(|&&(_, global, _)| global == cell).map(|(.., name)| &**name)
     }
 
     /// The frame for code at `pc`; `None` for the prelude and generated code.

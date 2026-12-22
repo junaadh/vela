@@ -230,6 +230,7 @@ declare const __vela_node_version: number;
 // 2 return): what it yields, or returns.
 declare function __vela_resume(generator: unknown, value: unknown, mode: number): unknown;
 /** The JavaScript stack at the call. */
+declare function __vela_native(name: "iterated", value: unknown): string | undefined;
 declare function __vela_native(name: "captureFrames", constructorOpt?: unknown): string | undefined;
 /** The `stack` of the error a turn could not handle, read after its handlers ran. */
 declare function __vela_native(name: "uncaughtStack", stack: string | undefined): void;

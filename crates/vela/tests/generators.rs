@@ -51,11 +51,9 @@ fn return_throw_finally_and_delegation() {
 
 #[test]
 fn errors_and_built_ins_match_node() {
-    // As Vela's other call errors, `new g()` describes the value where Node quotes the
-    // source: "a function is not a constructor" for Node's "g is not a constructor".
     agree(
         "errors.js",
-        "TypeError: Method [Generator].prototype.next called on incompatible receiver #<Object>\nTypeError: Method [Generator].prototype.return called on incompatible receiver 1\nTypeError: Generator is already running\nTypeError: Iterator result 1 is not an object\nTypeError: The iterator does not provide a 'throw' method.\nTypeError: a function is not a constructor\nTypeError: number 5 is not iterable (cannot read property Symbol(Symbol.iterator))\nlength,name,prototype\n0\nprototype,constructor\nconstructor,next,return,throw\n[object Generator]\n[object GeneratorFunction]\nGenerator\nGeneratorFunction\ntrue,false,true,true,false,false,next,1,return,g,0",
+        "TypeError: Method [Generator].prototype.next called on incompatible receiver #<Object>\nTypeError: Method [Generator].prototype.return called on incompatible receiver 1\nTypeError: Generator is already running\nTypeError: Iterator result 1 is not an object\nTypeError: The iterator does not provide a 'throw' method.\nTypeError: g is not a constructor\nTypeError: number 5 is not iterable (cannot read property Symbol(Symbol.iterator))\nlength,name,prototype\n0\nprototype,constructor\nconstructor,next,return,throw\n[object Generator]\n[object GeneratorFunction]\nGenerator\nGeneratorFunction\ntrue,false,true,true,false,false,next,1,return,g,0",
     );
 }
 

@@ -42,6 +42,7 @@ pub(crate) fn patterns(
         strict,
         next: 0,
         temps: vec![Vec::new()],
+        places: Vec::new(),
         error: None,
         lengths: std::collections::HashMap::new(),
         iteration,
@@ -92,6 +93,8 @@ struct Desugar {
     next: u32,
     /// Per enclosing function (the module first): temporaries assignment patterns need.
     temps: Vec<Vec<String>>,
+    /// Where the source has what each temporary of a pattern holds.
+    places: Vec<(String, Span)>,
     error: Option<(Span, &'static str)>,
     /// The `length` of functions whose parameters were rewritten, by their start.
     lengths: std::collections::HashMap<swc_common::BytePos, u32>,
@@ -136,6 +139,13 @@ impl Desugar {
             _ => {}
         }
         self.iterates = true;
+        // Where V8 places the iteration: at the name a property is read by.
+        let span = match &*src {
+            ast::Expr::Ident(name) if name.sym.starts_with('%') => {
+                self.places.iter().rev().find(|(temp, _)| *temp == *name.sym).map_or(DUMMY_SP, |&(_, span)| span)
+            }
+            src => read_at(src),
+        };
         let (name, assign) = match *src {
             ast::Expr::Ident(name) if name.sym.starts_with('%') => (name.sym.to_string(), None),
             src => {
@@ -162,8 +172,8 @@ impl Desugar {
             test: call("%is_array", [ident(&name)]),
             cons: ident(&name),
             alt: match count {
-                Some(count) => call("%iterable", vec![ident(&name), number(count as f64)]),
-                None => call("%iterable", vec![ident(&name)]),
+                Some(count) => call_at(span, "%iterable", vec![ident(&name), number(count as f64)]),
+                None => call_at(span, "%iterable", vec![ident(&name)]),
             },
         }));
         match assign {
@@ -192,6 +202,7 @@ impl Desugar {
             return ident.sym.to_string();
         }
         let name = self.fresh("d");
+        self.places.push((name.clone(), src.span()));
         steps.push((Target::Temp(name.clone()), src));
         name
     }
@@ -328,7 +339,7 @@ impl Desugar {
                                 ident(&name),
                                 ast::MemberProp::Ident(ast::IdentName::new(
                                     prop.key.id.sym.clone(),
-                                    DUMMY_SP,
+                                    prop.key.id.span,
                                 )),
                             ));
                             let value = match &prop.value {
@@ -1114,9 +1125,21 @@ fn arg(expr: Box<ast::Expr>) -> ast::ExprOrSpread {
     ast::ExprOrSpread { spread: None, expr }
 }
 
+/// Where V8 places what goes wrong with `value`: a property at its name.
+fn read_at(value: &ast::Expr) -> Span {
+    match value {
+        ast::Expr::Member(member) => member.prop.span(),
+        value => value.span(),
+    }
+}
+
 fn call(callee: &str, args: impl IntoIterator<Item = Box<ast::Expr>>) -> Box<ast::Expr> {
+    call_at(DUMMY_SP, callee, args)
+}
+
+fn call_at(span: Span, callee: &str, args: impl IntoIterator<Item = Box<ast::Expr>>) -> Box<ast::Expr> {
     Box::new(ast::Expr::Call(ast::CallExpr {
-        span: DUMMY_SP,
+        span,
         ctxt: SyntaxContext::empty(),
         callee: ast::Callee::Expr(ident(callee)),
         args: args.into_iter().map(arg).collect(),

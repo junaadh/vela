@@ -99,7 +99,7 @@ fn library_errors_are_javascript_errors() {
         "[].reduce((a, b) => a + b);",
         "TypeError: Reduce of empty array with no initial value",
     );
-    fails("(1).toFixed(101);", "toFixed() digits out of range");
+    fails("(1).toFixed(101);", "toFixed() digits argument must be between 0 and 100");
     agree(
         "function run() { try { (1).toString(1); } catch (e) { return e.name; } }",
         "RangeError",

@@ -12,7 +12,9 @@ type Replacer = (this: unknown, key: string, value: unknown) => unknown;
 // What `stringify` keeps while it works: the objects it is inside (to find cycles),
 // the indentation, the replacer and the property list.
 interface JsonState {
+  // The objects being written, and the property that led to each.
   stack: unknown[];
+  path: string[];
   indent: string;
   gap: string;
   replacer: Replacer | undefined;
@@ -103,19 +105,40 @@ function serializeProperty(state: JsonState, key: string, holder: Properties): s
       return (value as Properties).rawJSON as string;
     }
     return __vela_native("isArray", value)
-      ? serializeArray(state, value as unknown[])
-      : serializeObject(state, value as Properties);
+      ? serializeArray(state, value as unknown[], key)
+      : serializeObject(state, value as Properties, key);
   }
   return undefined;
 }
 
-function enter(state: JsonState, value: unknown): void {
-  for (const outer of state.stack) {
-    if (outer === value) {
-      throw new TypeError("Converting circular structure to JSON");
-    }
+function enter(state: JsonState, value: unknown, key: string): void {
+  const start = state.stack.indexOf(value);
+  if (start >= 0) {
+    throw new TypeError(circleText(state, start, key));
   }
   state.stack.push(value);
+  state.path.push(key);
+}
+
+// The way round a circle, as V8 draws it: from the object at `start` of the stack, by
+// its properties (all but the first and the last are left out when there are many), back
+// to it by `key`.
+function circleText(state: JsonState, start: number, key: string): string {
+  const made = (at: number): string => {
+    const maker = (state.stack[at] as Properties).constructor as { name?: unknown } | undefined;
+    return typeof maker === "function" && maker.name !== "" ? "object with constructor '" + shownText(maker.name) + "'" : "object";
+  };
+  const by = (at: number, name: string): string => (__vela_native("isArray", state.stack[at]) ? "index " + name : "property '" + name + "'");
+  let text = "Converting circular structure to JSON\n    --> starting at " + made(start);
+  const last = state.stack.length - 1;
+  for (let at = start + 1; at <= last; at++) {
+    if (at === start + 2 && at < last) {
+      text += "\n    |     ...";
+      at = last;
+    }
+    text += "\n    |     " + by(at - 1, state.path[at]) + " -> " + made(at);
+  }
+  return text + "\n    --- " + by(last, key) + " closes the circle";
 }
 
 // The members of an object or array, laid out with the indentation.
@@ -131,8 +154,8 @@ function wrap(state: JsonState, open: string, close: string, partial: string[], 
 }
 
 // SerializeJSONObject.
-function serializeObject(state: JsonState, value: Properties): string {
-  enter(state, value);
+function serializeObject(state: JsonState, value: Properties, name: string): string {
+  enter(state, value, name);
   const stepback = state.indent;
   state.indent += state.gap;
   const keys = state.keys !== undefined ? state.keys : Object.keys(value);
@@ -145,13 +168,14 @@ function serializeObject(state: JsonState, value: Properties): string {
   }
   const out = wrap(state, "{", "}", partial, stepback);
   state.stack.pop();
+  state.path.pop();
   state.indent = stepback;
   return out;
 }
 
 // SerializeJSONArray.
-function serializeArray(state: JsonState, value: unknown[]): string {
-  enter(state, value);
+function serializeArray(state: JsonState, value: unknown[], name: string): string {
+  enter(state, value, name);
   const stepback = state.indent;
   state.indent += state.gap;
   const len = toLength(value.length);
@@ -162,6 +186,7 @@ function serializeArray(state: JsonState, value: unknown[]): string {
   }
   const out = wrap(state, "[", "]", partial, stepback);
   state.stack.pop();
+  state.path.pop();
   state.indent = stepback;
   return out;
 }
@@ -188,7 +213,7 @@ const JSON = {
       const text = __vela_native("jsonPlain", value, dateGuard, dateValue);
       if (text !== undefined) return text;
     }
-    const state: JsonState = { stack: [], indent: "", gap: "", replacer: undefined, keys: undefined };
+    const state: JsonState = { stack: [], path: [], indent: "", gap: "", replacer: undefined, keys: undefined };
     if (typeof replacer === "function") {
       state.replacer = replacer as Replacer;
     } else if (__vela_native("isArray", replacer)) {

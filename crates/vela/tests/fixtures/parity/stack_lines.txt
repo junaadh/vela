@@ -1,0 +1,34 @@
+Error: a0|    at make FILE:7:21|    at Object.<anonymous> FILE:9:36
+Error: deep|    at make FILE:7:21|    at deep FILE:8:37|    at Object.<anonymous> FILE:9:57
+TypeError: Cannot read properties of null (reading 'x'|    at Object.<anonymous> FILE:9:78
+Error: a1|    at make FILE:7:21|    at Object.<anonymous> FILE:9:36
+Error: deep|    at make FILE:7:21|    at deep FILE:8:37|    at deep FILE:8:52|    at Object.<anonymous> FILE:9:57
+TypeError: Cannot read properties of null (reading 'x'|    at Object.<anonymous> FILE:9:78
+Error: a2|    at make FILE:7:21|    at Object.<anonymous> FILE:9:36
+Error: deep|    at make FILE:7:21|    at deep FILE:8:37|    at deep FILE:8:52|    at deep FILE:8:52|    at Object.<anonymous> FILE:9:57
+TypeError: Cannot read properties of null (reading 'x'|    at Object.<anonymous> FILE:9:78
+Error: other place|    at make FILE:7:21|    at Object.<anonymous> FILE:10:6
+TypeError: here|    at Object.<anonymous> FILE:10:33
+RangeError: arrow|    at FILE:10:69|    at Object.<anonymous> FILE:10:93
+Q: x|    at Object.<anonymous> FILE:12:6
+Q: static|    at Q.of FILE:11:92|    at Object.<anonymous> FILE:12:26
+Q: getter|    at get g FILE:11:128|    at Object.<anonymous> FILE:12:49
+Q: in map|    at mapped FILE:12:93|    at Object.<anonymous> FILE:12:62
+Error: deep
+Error: deep
+Error: deep|    at make FILE:7:21
+Error: deep|    at make FILE:7:21
+Error: deep|    at make FILE:7:21|    at deep FILE:8:37
+Error: deep|    at make FILE:7:21|    at deep FILE:8:37
+Error: deep|    at make FILE:7:21|    at deep FILE:8:37|    at deep FILE:8:52|    at deep FILE:8:52|    at deep FILE:8:52|    at deep FILE:8:52|    at Object.<anonymous> FILE:14:69
+Error: deep|    at make FILE:7:21|    at deep FILE:8:37|    at deep FILE:8:52|    at deep FILE:8:52|    at deep FILE:8:52|    at deep FILE:8:52|    at Object.<anonymous> FILE:14:84
+Error|    at outer FILE:15:39|    at Object.<anonymous> FILE:15:111
+Error|    at outer FILE:15:39|    at Object.<anonymous> FILE:15:134
+made1
+made2
+made1
+made2
+5000 2
+Error: é|    at make FILE:7:21|    at Object.<anonymous> FILE:18:12
+Error: later|    at make FILE:7:21|    at Object.<anonymous> FILE:18:28
+false

@@ -33,6 +33,7 @@ mod table;
 mod native;
 #[cfg(feature = "threaded")]
 mod threaded;
+mod written;
 #[cfg(all(feature = "pairs", feature = "threaded"))]
 pub mod pairs;
 mod heap;
@@ -388,6 +389,33 @@ fn stack_text(header: &str, frames: &[StackFrame]) -> String {
     text
 }
 
+/// The lines of `stack` errors were made with since the host called in: a program throws
+/// from few places, often. Code loaded meanwhile is added after what there is, so a
+/// program (by where its functions' ids start) and a pc in it always mean the same line.
+#[derive(Default)]
+struct StackLines {
+    /// By program and pc: the place in `texts`, or `None` for code no trace shows.
+    known: FastMap<(u32, usize), Option<u32>>,
+    texts: Vec<Box<str>>,
+}
+
+impl StackLines {
+    fn line(&mut self, program: &Program, pc: usize) -> Option<StackLine> {
+        let texts = &mut self.texts;
+        let at = *self.known.entry((program.func_base, pc)).or_insert_with(|| {
+            texts.push(stack_text("", &[program.frame(pc)?]).into());
+            Some(texts.len() as u32 - 1)
+        });
+        at.map(StackLine::Known)
+    }
+}
+
+/// A line of a stack being written.
+enum StackLine {
+    Known(u32),
+    Other(String),
+}
+
 /// A typed instruction found a value of another type. Verified front-end IR never does this;
 /// hand-written IR can, by reading a local with `typed_get` that holds something else.
 #[cold]
@@ -704,6 +732,11 @@ impl Program {
     /// The source name of local `slot` in the function holding `pc`.
     fn local_name(&self, pc: usize, slot: u16) -> Option<String> {
         self.with_debug(pc, |debug, pc| debug.local_name(pc, slot).map(str::to_owned))
+    }
+
+    /// The name the function holding `pc` has for global `cell`.
+    fn global_name(&self, pc: usize, cell: u32) -> Option<String> {
+        self.with_debug(pc, |debug, pc| debug.global_name(pc, cell).map(str::to_owned))
     }
 
     /// `read` with the debug tables for the code at `pc`, and `pc` as they count it.
@@ -1068,6 +1101,7 @@ pub struct Vm {
     active_host: Option<*const (dyn Host + 'static)>,
     /// Outer program call stacks saved across nested/foreign calls, for complete stack traces.
     saved_call_stacks: Vec<SavedStack>,
+    stack_lines: StackLines,
     /// The room the last call across programs had for its frames, for the next one.
     spare_frames: Vec<Frame>,
 }
@@ -1398,6 +1432,7 @@ impl Vm {
         }
         // JavaScript runs: the host's handles are spent.
         self.epoch = self.epoch.wrapping_add(1);
+        self.stack_lines = StackLines::default();
         self.handlers.clear();
         self.frames.clear();
         self.outer_depth = 0;
@@ -3016,7 +3051,7 @@ impl Vm {
         // An error's own stack says where it was made; a `finally` or a rethrow it passed on
         // the way out does not. Thrown right there, the trace says it with the code's extent.
         let limit = self.heap.stack_limit(program.pool()).unwrap_or(0);
-        let mut frames = self.trace(program, Some(self.fault_pc), limit, None);
+        let mut frames = self.stack_frames(program, Some(self.fault_pc), limit);
         let made = std::mem::take(&mut self.uncaught_frames);
         if matches!(error, RunError::Uncaught { .. })
             && let Some(top) = made.first()
@@ -3681,63 +3716,135 @@ impl Vm {
         };
         let name = |site: load::Site| String::from_utf16_lossy(self.heap.atoms.name(program.pool(), site.atom));
         let show = |value: Val| self.describe(program, value);
+        let at = self.fault_pc;
+        let written = |slot: u32| self.written(program, at, slot as u16).unwrap_or_else(|| show(reg(slot)));
+        // `new f()`: the read of its `prototype`, the object, the call, in that order.
+        let constructs = |callee: u16| {
+            let near = |at: usize| program.code.get(at).map(Cell::get);
+            [at.wrapping_sub(1), at, at + 1].into_iter().any(|at| {
+                matches!(near(at), Some(Insn::NewObjectProto { callee: made, .. }) if made == callee)
+            })
+        };
         let message = match (fault, insn) {
+            (Fault::ReadNullish, Insn::GetProp { site: at, .. }) if site(at)?.new_prototype || constructs(site(at)?.obj) => {
+                format!("{} is not a constructor", written(site(at)?.obj.into()))
+            }
+            (Fault::ReadNullish, Insn::GetProp { site: at, .. })
+                if let Some(taken) = self.taken_apart(program, self.fault_pc, site(at)?.obj) =>
+            {
+                let site = site(at)?;
+                let value = reg(site.obj.into());
+                let taken = if taken.is_empty() { self.kind_and_value(program, value) } else { taken };
+                format!("Cannot destructure property '{}' of '{taken}' as it is {}.", name(site), show(value))
+            }
             (Fault::ReadNullish, Insn::GetProp { site: at, .. }) => {
                 let site = site(at)?;
                 let object = show(reg(site.obj.into()));
-                format!("cannot read properties of {object} (reading '{}')", name(site))
+                format!("Cannot read properties of {object} (reading '{}')", name(site))
             }
             (Fault::ReadNullish, Insn::CallMethod { args, .. }) => {
                 let site = site(op(args))?;
                 let object = show(reg(site.obj.into()));
-                format!("cannot read properties of {object} (reading '{}')", name(site))
+                format!("Cannot read properties of {object} (reading '{}')", name(site))
             }
             (Fault::ReadNullish, Insn::GetIndex { obj, key, .. }) => {
-                let (object, key) = (show(reg(obj.into())), show(reg(key.into())));
-                format!("cannot read properties of {object} (reading {key})")
+                let (object, key) = (show(reg(obj.into())), self.property_name(program, reg(key.into())));
+                format!("Cannot read properties of {object} (reading '{key}')")
             }
             (Fault::SetNullish, Insn::SetProp { site: at, .. }) => {
                 let site = site(at)?;
                 let object = show(reg(site.obj.into()));
-                format!("cannot set properties of {object} (setting '{}')", name(site))
+                format!("Cannot set properties of {object} (setting '{}')", name(site))
             }
             (Fault::SetNullish, Insn::SetIndex { obj, key, .. }) => {
-                let (object, key) = (show(reg(obj.into())), show(reg(key.into())));
-                format!("cannot set properties of {object} (setting {key})")
+                let (object, key) = (show(reg(obj.into())), self.property_name(program, reg(key.into())));
+                format!("Cannot set properties of {object} (setting '{key}')")
             }
             (Fault::ReadOnly, Insn::SetProp { site: at, .. }) => {
                 let site = site(at)?;
                 format!(
                     "Cannot assign to read only property '{}' of object '{}'",
                     name(site),
-                    self.assign_target(reg(site.obj.into())),
+                    self.assign_target(program, reg(site.obj.into())),
                 )
             }
             (Fault::ReadOnly, Insn::SetIndex { obj, key, .. }) => {
                 format!(
                     "Cannot assign to read only property '{}' of object '{}'",
                     self.property_name(program, reg(key.into())),
-                    self.assign_target(reg(obj.into())),
+                    self.assign_target(program, reg(obj.into())),
                 )
+            }
+            (Fault::NotFunction | Fault::NotConstructor, Insn::CallThis { args, .. } | Insn::CallSpread { args, .. })
+                if constructs(op(args) as u16) =>
+            {
+                format!("{} is not a constructor", written(op(args)))
+            }
+            (Fault::NotFunction | Fault::NotConstructor, Insn::NewObjectProto { callee, .. }) if callee != load::NO_CALLEE => {
+                format!("{} is not a constructor", written(callee.into()))
             }
             (
                 Fault::NotFunction,
                 Insn::CallValue { args, .. }
                 | Insn::CallThis { args, .. }
                 | Insn::CallSpread { args, .. },
-            ) => format!("{} is not a function", show(reg(op(args)))),
-            (Fault::NotFunction, Insn::CallMethod { args, .. }) => {
-                let found = site(op(args))?;
-                let object = show(reg(found.obj.into()));
-                format!("{object} has no method '{}'", name(found))
+            ) => format!("{} is not a function", written(op(args))),
+            (
+                Fault::NotFunction,
+                Insn::CallMethod { args, .. } | Insn::CallMethodSpread { args, .. },
+            ) => format!("{} is not a function", self.written_method(program, at, args)?),
+            (Fault::NeedsNew, Insn::CallValue { args, .. } | Insn::CallThis { args, .. } | Insn::CallSpread { args, .. }) => {
+                let callee = reg(op(args));
+                format!("Class constructor {} cannot be invoked without 'new'", self.function_name(program, callee))
+            }
+            (Fault::NotExtensible | Fault::ReadOnly, Insn::CallMethod { args, .. }) if site(op(args))?.atom == value::PUSH => {
+                let length = self.heap.array_length(reg(site(op(args))?.obj.into()), value::LENGTH)?;
+                format!("Cannot add property {}, object is not extensible", show(length))
+            }
+            (Fault::NotExtensible, Insn::SetProp { site: at, .. }) => {
+                format!("Cannot add property {}, object is not extensible", name(site(at)?))
+            }
+            (Fault::NotExtensible, Insn::SetIndex { key, .. }) => {
+                format!("Cannot add property {}, object is not extensible", self.property_name(program, reg(key.into())))
+            }
+            (Fault::GetterOnly, Insn::SetProp { site: at, .. }) => {
+                let site = site(at)?;
+                let object = self.object_text(program, reg(site.obj.into()));
+                format!("Cannot set property {} of {object} which has only a getter", name(site))
+            }
+            (Fault::SetOnPrimitive, Insn::SetProp { site: at, .. }) => {
+                let site = site(at)?;
+                let value = reg(site.obj.into());
+                let kind = match value.unpack() {
+                    V::Str(_) => "string",
+                    V::Num(_) => "number",
+                    V::Bool(_) => "boolean",
+                    V::Symbol(_) => "symbol",
+                    _ => "bigint",
+                };
+                let (name, value) = (name(site), self.property_name(program, value));
+                if kind == "string" && name == "length" {
+                    return Some(format!("Cannot assign to read only property 'length' of string '{value}'"));
+                }
+                format!("Cannot create property '{name}' on {kind} '{value}'")
+            }
+            (Fault::InNeedsObject, Insn::HasProp { key, obj, .. }) => {
+                let (key, value) = (reg(key.into()), reg(obj.into()));
+                let (key, value) = (self.property_name(program, key), self.property_name(program, value));
+                format!("Cannot use 'in' operator to search for '{key}' in {value}")
+            }
+            (Fault::InstanceofNotCallable, Insn::InstanceOf { class, .. }) => {
+                let callable = matches!(reg(class.into()).unpack(), V::Object(_) | V::Array(_));
+                format!("Right-hand side of 'instanceof' is not {}", if callable { "callable" } else { "an object" })
             }
             (
                 Fault::NoArrayMethod | Fault::NoStringMethod,
                 Insn::CallMethod { args, .. },
             ) => {
                 let site = site(op(args))?;
-                let object = show(reg(site.obj.into()));
-                format!("{object} has no method '{}'", name(site))
+                let object = self.written(program, self.fault_pc, site.obj);
+                let object = object.unwrap_or_else(|| "(intermediate value)".into());
+                format!("{object}.{} is not a function", name(site))
             }
             (
                 Fault::LocalUnset,
@@ -3748,17 +3855,21 @@ impl Vm {
                 Insn::SetLocal { slot, .. } | Insn::SetCell { slot, .. },
             ) => {
                 let name = program.local_name(self.fault_pc, slot)?;
-                format!("cannot access '{name}' before initialization")
+                format!("Cannot access '{name}' before initialization")
             }
-            (Fault::NotConstructor, Insn::NewObjectProto { callee, .. }) if callee != load::NO_CALLEE => {
-                format!("{} is not a constructor", show(reg(callee.into())))
+            (Fault::GlobalUnset, Insn::GetGlobal { cell, .. }) => {
+                format!("Cannot access '{}' before initialization", program.global_name(at, cell)?)
             }
             (Fault::NotIterable, Insn::IterLen { src, .. } | Insn::ArrayExtend { src, .. }) => {
-                format!("{} is not iterable", show(reg(src.into())))
+                format!("{} is not iterable", written(src.into()))
             }
-            (Fault::NotIterable, Insn::CallSpread { args, .. }) => format!("{} is not iterable", show(reg(op(args + 2)))),
-            (Fault::NotIterable, Insn::CallMethodSpread { args, .. }) => {
-                format!("{} is not iterable", show(reg(op(args + 1))))
+            (Fault::NotIterable, Insn::CallSpread { .. } | Insn::CallMethodSpread { .. }) => {
+                "Spread syntax requires ...iterable[Symbol.iterator] to be a function".into()
+            }
+            (Fault::NotExtensible, Insn::Native { args, .. })
+                if matches!(crate::native::NATIVES.get(op(args) as usize), Some(&("defineProperty" | "defineAccessor"))) =>
+            {
+                format!("Cannot define property {}, object is not extensible", self.property_name(program, reg(op(args + 3))))
             }
             (Fault::NotConfigurable, Insn::Native { args, .. }) => {
                 let native = crate::native::NATIVES.get(op(args) as usize).copied();
@@ -3780,11 +3891,29 @@ impl Vm {
 
 
     /// The receiver text V8 puts after `of object` in a read-only assignment.
-    fn assign_target(&self, value: Val) -> &'static str {
+    fn assign_target(&self, program: &Program, value: Val) -> String {
         match value.unpack() {
-            V::Array(_) => "[object Array]",
-            _ => "#<Object>",
+            V::Array(_) => "[object Array]".into(),
+            _ => self.object_text(program, value),
         }
+    }
+
+    /// An object as V8 shows it: `#<Point>`, by the constructor that made it.
+    fn object_text(&self, program: &Program, value: Val) -> String {
+        let made = value.as_object().and_then(|index| self.heap.objects.get(index)).map(|rec| rec.made_func);
+        let made = made.filter(|&func| func != heap::NO_MADE_FUNC);
+        let name = made.and_then(|func| self.heap.fn_meta(program.pool(), func)).map(|meta| String::from_utf16_lossy(&meta.name));
+        format!("#<{}>", name.filter(|name| !name.is_empty() && name != "<anonymous>").as_deref().unwrap_or("Object"))
+    }
+
+    fn function_name(&self, program: &Program, callee: Val) -> String {
+        let func = match self.heap.constructor(callee).unwrap_or(callee).unpack() {
+            V::Closure(index) => self.heap.closure(index).map(|rec| rec.func),
+            V::Fn(func) => Some(func),
+            _ => None,
+        };
+        let meta = func.and_then(|func| self.heap.fn_meta(program.pool(), func));
+        meta.map(|meta| String::from_utf16_lossy(&meta.name)).unwrap_or_default()
     }
 
     /// A property key as it appears in `Cannot assign to read only property '…'`.
@@ -3800,7 +3929,12 @@ impl Vm {
         }
     }
 
-    /// `value` in an error message: `undefined`, `5`, `"text"`, `an object`.
+    /// A function in an error message: `function f`.
+    fn function_shown(&self, program: &Program, value: Val, kind: &str) -> String {
+        format!("{kind} {}", self.function_name(program, value)).trim_end().into()
+    }
+
+    /// `value` in an error message: `undefined`, `5`, `"text"`, `#<Point>`.
     fn describe(&self, program: &Program, value: Val) -> String {
         match value.unpack() {
             V::Undefined | V::Uninit => "undefined".into(),
@@ -3817,11 +3951,14 @@ impl Vm {
                 let more = if short.len() < text.len() { "..." } else { "" };
                 format!("{short:?}{more}")
             }
-            V::Fn(_) | V::Closure(_) => "a function".into(),
-            V::Object(_) if self.heap.constructor(value).is_some() => "a class".into(),
-            V::Object(_) | V::Cell(_) => "an object".into(),
-            V::Array(_) => "an array".into(),
-            V::Symbol(_) => "a symbol".into(),
+            V::Fn(_) | V::Closure(_) => self.function_shown(program, value, "function"),
+            V::Object(_) if self.heap.constructor(value).is_some() => self.function_shown(program, value, "class"),
+            V::Object(_) | V::Cell(_) => self.object_text(program, value),
+            V::Array(_) => "[object Array]".into(),
+            V::Symbol(_) => match self.heap.symbol_description(value).unpack() {
+                V::Str(text) => format!("Symbol({})", units(program.pool(), &self.heap, text).lossy()),
+                _ => "Symbol()".into(),
+            },
             V::BigInt(_) => "a BigInt".into(),
         }
     }
@@ -3846,13 +3983,56 @@ impl Vm {
             V::Fn(func) => Some((func, 0)),
             _ => None,
         };
-        let frames = self.trace(program, None, limit, skip);
-        let text = stack_text("", &frames);
-        self.heap.alloc_str(&text.encode_utf16().collect::<Vec<_>>())
+        let mut memo = std::mem::take(&mut self.stack_lines);
+        let lines = self.trace(program, None, limit, skip, |program, pc| memo.line(program, pc), |frame| {
+            StackLine::Other(stack_text("", &[frame]))
+        });
+        let mut text = String::new();
+        for line in &lines {
+            text.push_str(match line {
+                StackLine::Known(at) => &memo.texts[*at as usize],
+                StackLine::Other(line) => line,
+            });
+        }
+        self.stack_lines = memo;
+        self.heap.alloc_utf8(&text)
     }
 
-    /// Drop frames through the requested function before counting visible frames.
-    fn trace(&mut self, program: &Program, pc: Option<usize>, limit: usize, mut skip: Option<(u32, u64)>) -> Vec<StackFrame> {
+    /// Every call running, from `pc` outward: its program, where it is and its closure.
+    /// Through the calls that resumed a generator, and those between programs.
+    pub(crate) fn call_sites<'a>(&'a self, program: &'a Program, pc: u32) -> impl Iterator<Item = (&'a Program, (u32, u64))> + 'a {
+        let tasks = &self.heap.tasks;
+        let running = tasks.running.get(self.task_floor..).unwrap_or_default();
+        let callee = self.saved_call_stacks.last().map_or(0, |stack| stack.callee);
+        let resumers = (0..running.len()).rev().flat_map(move |at| {
+            let task = &tasks.items[running[at] as usize];
+            let root = at.checked_sub(1).map_or(callee, |below| tasks.items[running[below] as usize].closure);
+            stack_sites(&task.frames, task.resumer.ret_pc.saturating_sub(1), root)
+        });
+        let outer = self.saved_call_stacks.iter().rev().flat_map(|stack| {
+            // SAFETY: call_foreign_values keeps the program alive until it pops this stack.
+            let program = unsafe { &*stack.program };
+            stack_sites(&stack.frames, stack.pc, stack.root).map(move |site| (program, site))
+        });
+        stack_sites(&self.frames, pc, self.stack_root()).chain(resumers).map(move |site| (program, site)).chain(outer)
+    }
+
+    /// The frames of the stack, for a program to be told of.
+    fn stack_frames(&mut self, program: &Program, pc: Option<usize>, limit: usize) -> Vec<StackFrame> {
+        self.trace(program, pc, limit, None, Program::frame, |frame| frame)
+    }
+
+    /// Drop frames through the requested function before counting visible frames. What
+    /// `frame` makes of a program's pc, and `other` of an async part, is what is given.
+    fn trace<T>(
+        &mut self,
+        program: &Program,
+        pc: Option<usize>,
+        limit: usize,
+        mut skip: Option<(u32, u64)>,
+        mut frame: impl FnMut(&Program, usize) -> Option<T>,
+        other: impl FnMut(StackFrame) -> T,
+    ) -> Vec<T> {
         let mut frames = Vec::new();
         let mut visit = |program: &Program, (pc, closure): (u32, u64)| {
             let pc = pc as usize;
@@ -3871,30 +4051,13 @@ impl Vm {
                 }
                 return None;
             }
-            program.frame(pc)
+            frame(program, pc)
         };
-        let root = self.stack_root();
-        let sites = stack_sites(&self.frames, pc.unwrap_or_default() as u32, root);
-        frames.extend(sites.skip(usize::from(pc.is_none())).filter_map(|site| visit(program, site)).take(limit));
-        if frames.len() < limit {
-            for stack in self.saved_call_stacks.iter().rev() {
-                // SAFETY: call_foreign_values keeps the program alive until it pops this stack.
-                let outer = unsafe { &*stack.program };
-                for site in stack_sites(&stack.frames, stack.pc, stack.root) {
-                    if frames.len() >= limit {
-                        break;
-                    }
-                    if let Some(frame) = visit(outer, site) {
-                        frames.push(frame);
-                    }
-                }
-                if frames.len() >= limit {
-                    break;
-                }
-            }
-        }
+        let sites = self.call_sites(program, pc.unwrap_or_default() as u32);
+        let sites = sites.skip(usize::from(pc.is_none()));
+        frames.extend(sites.filter_map(|(program, site)| visit(program, site)).take(limit));
         if skip.is_none() && frames.len() < limit {
-            self.async_frames(program, &mut frames, limit);
+            frames.extend(self.async_frames(program, limit - frames.len()).into_iter().map(other));
         }
         frames
     }
@@ -3904,19 +4067,20 @@ impl Vm {
     /// promise's one reaction, while it leads on: an `await` (`at async f`, where it
     /// waits), `Promise.all` and its kin (`at async Promise.all (index 0)`), or a
     /// reaction that passes the outcome on.
-    fn async_frames(&mut self, program: &Program, frames: &mut Vec<StackFrame>, limit: usize) {
+    fn async_frames(&mut self, program: &Program, limit: usize) -> Vec<StackFrame> {
         let pool = program.pool();
+        let mut frames = Vec::new();
         let Some(mut promise) = self.heap.async_trace_start(pool) else {
-            return;
+            return frames;
         };
         // A chain cannot loop (a promise resolved with itself rejects), but a bound keeps
         // a bug from hanging the trace.
         for _ in 0..10_000 {
             if frames.len() >= limit {
-                return;
+                break;
             }
             let Some(step) = self.heap.async_trace_step(pool, promise) else {
-                return;
+                break;
             };
             promise = match step {
                 heap::AsyncStep::Await { pc, next } => {
@@ -3926,7 +4090,7 @@ impl Vm {
                     }
                     match next {
                         Some(next) => next,
-                        None => return,
+                        None => break,
                     }
                 }
                 heap::AsyncStep::Executing { next } | heap::AsyncStep::Forward { next } => next,
@@ -3943,6 +4107,7 @@ impl Vm {
                 }
             };
         }
+        frames
     }
 
     #[inline(always)]
@@ -4754,7 +4919,7 @@ impl Vm {
                     r!(dst) = value?;
                 }
                 Insn::Stack { dst } => {
-                    let text = stack_text("", &self.trace(program, Some(here), TRACE_FRAMES, None));
+                    let text = stack_text("", &self.stack_frames(program, Some(here), TRACE_FRAMES));
                     let units: Vec<u16> = text.encode_utf16().collect();
                     r!(dst) = self.heap.alloc_str(&units)?;
                 }

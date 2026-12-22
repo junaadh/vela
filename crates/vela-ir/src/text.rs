@@ -106,8 +106,16 @@ pub fn parse(source: &str) -> Result<Module, ParseError> {
             let mut names = Vec::new();
             if parts.as_slice().first().is_some_and(|part| *part == "names") {
                 parts.next();
-                for part in parts.by_ref() {
+                while let Some(part) = parts.as_slice().first().filter(|part| **part != "globals") {
                     names.push(self::name(part)?);
+                    parts.next();
+                }
+            }
+            let mut global_names = Vec::new();
+            if parts.as_slice().first().is_some_and(|part| *part == "globals") {
+                parts.next();
+                while let Some(slot) = parts.next() {
+                    global_names.push((number(slot)?, self::name(required(&mut parts)?)?));
                 }
             }
             end(parts)?;
@@ -119,6 +127,7 @@ pub fn parse(source: &str) -> Result<Module, ParseError> {
                 captures,
                 rest,
                 names,
+                global_names,
                 js_name,
                 length,
                 constructible,
@@ -879,6 +888,12 @@ pub fn print(module: &Module) -> String {
             out.push_str(" names");
             for name in &function.names {
                 write!(out, " {}", quote(name.encode_utf16())).unwrap();
+            }
+        }
+        if !function.global_names.is_empty() {
+            out.push_str(" globals");
+            for (slot, name) in &function.global_names {
+                write!(out, " {slot} {}", quote(name.encode_utf16())).unwrap();
             }
         }
         out.push('\n');

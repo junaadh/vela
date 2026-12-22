@@ -59,7 +59,7 @@ function preventExtensions(value: unknown): boolean {
 }
 
 function changePrototype(value: object, proto: object | null): boolean {
-  if (proto !== null && !isObject(proto)) throw new TypeError("Invalid prototype");
+  if (proto !== null && !isObject(proto)) throw new TypeError("Object prototype may only be an Object or null: " + shownText(proto));
   const pair = proxyPair(value);
   if (pair === undefined) {
     if (objectPrototype(value) === proto) return true;
@@ -83,7 +83,7 @@ function changePrototype(value: object, proto: object | null): boolean {
 // Read each supplied field once, in ToPropertyDescriptor order. Missing
 // fields must stay absent for defineProperty, even when their default is false.
 function readDescriptor(input: unknown): PropertyDescriptor {
-  if (!isObject(input)) throw new TypeError("a property descriptor must be an object");
+  if (!isObject(input)) throw new TypeError("Property description must be an object: " + shownText(input));
   const source = input as PropertyDescriptor;
   const desc: PropertyDescriptor = __vela_native("createObject", null);
   if ("enumerable" in source) desc.enumerable = !!source.enumerable;
@@ -92,14 +92,14 @@ function readDescriptor(input: unknown): PropertyDescriptor {
   if ("writable" in source) desc.writable = !!source.writable;
   if ("get" in source) {
     desc.get = source.get;
-    if (desc.get !== undefined && typeof desc.get !== "function") throw new TypeError("Getter must be a function");
+    if (desc.get !== undefined && typeof desc.get !== "function") throw new TypeError("Getter must be a function: " + shownReceiver(desc.get));
   }
   if ("set" in source) {
     desc.set = source.set;
-    if (desc.set !== undefined && typeof desc.set !== "function") throw new TypeError("Setter must be a function");
+    if (desc.set !== undefined && typeof desc.set !== "function") throw new TypeError("Setter must be a function: " + shownReceiver(desc.set));
   }
   if (("get" in desc || "set" in desc) && ("value" in desc || "writable" in desc)) {
-    throw new TypeError("Invalid property descriptor. Cannot both specify accessors and a value or writable attribute");
+    throw new TypeError("Invalid property descriptor. Cannot both specify accessors and a value or writable attribute, " + shownReceiver(input));
   }
   return desc;
 }
@@ -329,7 +329,7 @@ function deleteKey(value: unknown, key: PropertyKey): boolean {
 }
 
 const deleteStrict = (value: unknown, key: unknown): boolean => {
-  if (!deleteKey(value, toPropertyKey(key))) throw new TypeError("cannot delete this property");
+  if (!deleteKey(value, toPropertyKey(key))) throw new TypeError("Cannot delete property '" + shownText(key) + "' of " + describeReceiver(value));
   return true;
 };
 
@@ -565,7 +565,7 @@ class Object {
   }
   static defineProperty<T>(target: T, key: PropertyKey, descriptor: PropertyDescriptor): T {
     if ((typeof target !== "object" && typeof target !== "function") || target === null) {
-      throw new TypeError("Object.defineProperty called on a non-object");
+      throw new TypeError("Object.defineProperty called on non-object");
     }
     const name = toPropertyKey(key);
     const desc = readDescriptor(descriptor);
@@ -621,7 +621,7 @@ class Object {
     return keys;
   }
   static getOwnPropertySymbols(target: unknown): symbol[] {
-    if (__vela_native("proxyRecord", target) === undefined) return __vela_native("ownSymbols", target);
+    if (__vela_native("proxyRecord", target) === undefined) return __vela_native("ownSymbols", toObject(target));
     const keys: symbol[] = [];
     for (const key of allOwnKeys(target)) if (typeof key === "symbol") keys.push(key);
     return keys;
@@ -633,7 +633,7 @@ class Object {
     if (target === undefined || target === null) {
       throw new TypeError("Object.setPrototypeOf called on null or undefined");
     }
-    if (proto !== null && !isObject(proto)) throw new TypeError("Invalid prototype");
+    if (proto !== null && !isObject(proto)) throw new TypeError("Object prototype may only be an Object or null: " + shownText(proto));
     if (isObject(target)) {
       if (__vela_native("proxyRecord", target) === undefined) return __vela_native("setPrototype", target, proto);
       if (!changePrototype(target, proto)) throw new TypeError("Cannot set prototype");
@@ -641,6 +641,7 @@ class Object {
     return target;
   }
   static create(proto: object | null, descriptors?: Record<string, PropertyDescriptor>): object {
+    if (proto !== null && !isObject(proto)) throw new TypeError("Object prototype may only be an Object or null: " + shownText(proto));
     const object = __vela_native("createObject", proto);
     if (descriptors !== undefined) {
       Object.defineProperties(object, descriptors);

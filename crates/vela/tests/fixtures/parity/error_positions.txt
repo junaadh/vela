@@ -1,0 +1,39 @@
+member | Cannot read properties of undefined (reading 'name') | 3:23
+chain | Cannot read properties of undefined (reading 'b') | 4:22
+index | Cannot read properties of undefined (reading 'x') | 5:21
+indexvar | Cannot read properties of null (reading 'q') | 6:48
+call undefined | o.a is not a function | 7:29
+method missing | o.nope is not a function | 8:29
+call number | o.f is not a function | 9:26
+local call | u is not a function | 10:23
+set | Cannot set properties of undefined (setting 'z') | 11:24
+set index | Cannot set properties of null (setting 'z') | 12:33
+new | o.f is not a constructor | 13:16
+new local | u is not a constructor | 14:24
+destructure | Cannot destructure property 'x' of 'o.a' as it is undefined. | 15:34
+destructure param | Cannot destructure property 'x' of 'object null' as it is null. | 16:34
+iterate | o.f is not iterable | 17:40
+spread | o.f is not iterable | 18:25
+spread undef | o.a is not iterable | 19:31
+array destructure | number 1 is not iterable (cannot read property Symbol(Symbol.iterator)) | 20:44
+tdz | Cannot access 'q1' before initialization | 22:18
+const assign | Assignment to constant variable. | 23:29
+in | Cannot use 'in' operator to search for 'x' in 1 | 24:19
+instanceof | Right-hand side of 'instanceof' is not an object | 25:25
+symbol | Cannot convert a Symbol value to a string | 26:22
+bigint mix | Cannot mix BigInt and other types, use explicit conversions | 27:26
+private | Cannot read private member #p from an object whose class did not declare it | 28:59)
+frozen | Cannot assign to read only property 'q' of object '#<Object>' | 30:68
+class call | Class constructor K cannot be invoked without 'new' | 31:36
+optional | Cannot read properties of undefined (reading 'b') | 34:36
+json | Expected property name or '}' in JSON at position 1 (line 1 column 2) | 35:22
+toFixed | toFixed() digits argument must be between 0 and 100 | 36:24
+arr len | Invalid array length | 37:20
+reduce | Reduce of empty array with no initial value | 38:22
+getter | Cannot read properties of undefined (reading 'y') | 39:54)
+E1 | m | 41:23
+E2 | m | 41:62
+E3 | m | 41:101
+old | m | 42:34)
+reflect | m | 
+end

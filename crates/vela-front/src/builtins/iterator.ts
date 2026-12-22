@@ -99,21 +99,14 @@ class StringIterator extends IteratorBase<string> {
   }
 }
 
-function describeIterable(value: unknown): string {
-  if (typeof value === "function") {
-    return "a function";
-  }
-  if (typeof value === "object" && value !== null) {
-    return "an object";
-  }
-  return shownText(value);
-}
-
 // GetIterator: what `for...of`, spread and array patterns call on what is not an array.
 const getIterator = (value: unknown): Iterator<unknown> => {
   const method = value === undefined || value === null ? undefined : (value as Properties)[Symbol.iterator];
   if (typeof method !== "function") {
-    throw new TypeError(describeIterable(value) + " is not iterable");
+    const written = __vela_native("iterated", value);
+    if (written !== undefined) throw new TypeError(written + " is not iterable");
+    const shown = value === null ? "object null" : typeof value === "undefined" ? "undefined" : typeof value + " " + shownText(value);
+    throw new TypeError(shown + " is not iterable (cannot read property Symbol(Symbol.iterator))");
   }
   const iterator = __vela_call(method, value);
   if (typeof iterator !== "function" && (typeof iterator !== "object" || iterator === null)) {

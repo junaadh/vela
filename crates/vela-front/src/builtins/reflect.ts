@@ -129,7 +129,7 @@ __vela_native("setIntrinsic", 39, proxyHas);
 const Reflect = {
   apply(target: unknown, thisArgument: unknown, args: ArrayLike<unknown>): unknown {
     if (typeof target !== "function") {
-      throw new TypeError("Function.prototype.apply was called on " + shownValue(target) + ", which is " + typeof target + " and not a function");
+      throw new TypeError("Function.prototype.apply was called on " + shownReceiver(target) + ", which is " + (typeof target === "object" ? "an " : "a ") + typeof target + " and not a function");
     }
     if ((typeof args !== "object" && typeof args !== "function") || args === null) {
       throw new TypeError("CreateListFromArrayLike called on non-object");
@@ -141,10 +141,10 @@ const Reflect = {
   construct(target: unknown, args: ArrayLike<unknown>, newTarget?: unknown): object {
     const made = newTarget === undefined ? target : newTarget;
     if (!__vela_native("isConstructor", target)) {
-      throw new TypeError(shownValue(target) + " is not a constructor");
+      throw new TypeError(shownReceiver(target) + " is not a constructor");
     }
     if (!__vela_native("isConstructor", made)) {
-      throw new TypeError(shownValue(made) + " is not a constructor");
+      throw new TypeError(shownReceiver(made) + " is not a constructor");
     }
     if ((typeof args !== "object" && typeof args !== "function") || args === null) {
       throw new TypeError("CreateListFromArrayLike called on non-object");

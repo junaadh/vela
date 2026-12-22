@@ -373,7 +373,7 @@ function sameValueZero(a: unknown, b: unknown): boolean {
 // The `comparefn` of `sort` and `toSorted`: undefined or a function.
 function typedComparator(compare: unknown): void {
   if (compare !== undefined && typeof compare !== "function") {
-    throw new TypeError("The comparison function must be either a function or undefined: " + shownText(compare));
+    throw new TypeError("The comparison function must be either a function or undefined: " + shownReceiver(compare));
   }
 }
 
@@ -418,7 +418,7 @@ class TypedArray {
   }
   static from(source: unknown, mapper: unknown = undefined, thisArg: unknown = undefined): TypedArray {
     if (mapper !== undefined) {
-      callback(mapper);
+      typedCallback(mapper);
     }
     const C = this as unknown as new (count: number) => TypedArray;
     if (!__vela_native("isConstructor", C)) {
@@ -485,7 +485,7 @@ class TypedArray {
   }
   every(predicate: unknown, thisArg: unknown = undefined): boolean {
     const len = typedLength(this);
-    callback(predicate);
+    typedCallback(predicate);
     for (let i = 0; i < len; i++) {
       if (!__vela_call(predicate, thisArg, (this as unknown as Elements)[i], i, this)) {
         return false;
@@ -503,7 +503,7 @@ class TypedArray {
   }
   filter(predicate: unknown, thisArg: unknown = undefined): TypedArray {
     const len = typedLength(this);
-    callback(predicate);
+    typedCallback(predicate);
     const kept: number[] = [];
     for (let i = 0; i < len; i++) {
       const value = (this as unknown as Elements)[i];
@@ -519,7 +519,7 @@ class TypedArray {
   }
   find(predicate: unknown, thisArg: unknown = undefined): number | undefined {
     const len = typedLength(this);
-    callback(predicate);
+    typedCallback(predicate);
     for (let i = 0; i < len; i++) {
       const value = (this as unknown as Elements)[i];
       if (__vela_call(predicate, thisArg, value, i, this)) {
@@ -530,7 +530,7 @@ class TypedArray {
   }
   findIndex(predicate: unknown, thisArg: unknown = undefined): number {
     const len = typedLength(this);
-    callback(predicate);
+    typedCallback(predicate);
     for (let i = 0; i < len; i++) {
       if (__vela_call(predicate, thisArg, (this as unknown as Elements)[i], i, this)) {
         return i;
@@ -540,7 +540,7 @@ class TypedArray {
   }
   findLast(predicate: unknown, thisArg: unknown = undefined): number | undefined {
     const len = typedLength(this);
-    callback(predicate);
+    typedCallback(predicate);
     for (let i = len - 1; i >= 0; i--) {
       const value = (this as unknown as Elements)[i];
       if (__vela_call(predicate, thisArg, value, i, this)) {
@@ -551,7 +551,7 @@ class TypedArray {
   }
   findLastIndex(predicate: unknown, thisArg: unknown = undefined): number {
     const len = typedLength(this);
-    callback(predicate);
+    typedCallback(predicate);
     for (let i = len - 1; i >= 0; i--) {
       if (__vela_call(predicate, thisArg, (this as unknown as Elements)[i], i, this)) {
         return i;
@@ -561,7 +561,7 @@ class TypedArray {
   }
   forEach(visit: unknown, thisArg: unknown = undefined): void {
     const len = typedLength(this);
-    callback(visit);
+    typedCallback(visit);
     for (let i = 0; i < len; i++) {
       __vela_call(visit, thisArg, (this as unknown as Elements)[i], i, this);
     }
@@ -612,7 +612,7 @@ class TypedArray {
   }
   map(mapper: unknown, thisArg: unknown = undefined): TypedArray {
     const len = typedLength(this);
-    callback(mapper);
+    typedCallback(mapper);
     const out = typedCreate(this, len);
     for (let i = 0; i < len; i++) {
       (out as unknown as Elements)[i] = __vela_call(mapper, thisArg, (this as unknown as Elements)[i], i, this) as number;
@@ -631,7 +631,7 @@ class TypedArray {
   }
   reduce(reducer: unknown, ...initial: unknown[]): unknown {
     const len = typedLength(this);
-    callback(reducer);
+    typedCallback(reducer);
     let i = 0;
     let acc: unknown = initial[0];
     if (initial.length === 0) {
@@ -648,7 +648,7 @@ class TypedArray {
   }
   reduceRight(reducer: unknown, ...initial: unknown[]): unknown {
     const len = typedLength(this);
-    callback(reducer);
+    typedCallback(reducer);
     let i = len - 1;
     let acc: unknown = initial[0];
     if (initial.length === 0) {
@@ -700,7 +700,7 @@ class TypedArray {
   }
   some(predicate: unknown, thisArg: unknown = undefined): boolean {
     const len = typedLength(this);
-    callback(predicate);
+    typedCallback(predicate);
     for (let i = 0; i < len; i++) {
       if (__vela_call(predicate, thisArg, (this as unknown as Elements)[i], i, this)) {
         return true;

@@ -702,12 +702,38 @@ impl Source {
     }
 
     /// Where V8 places an operation on `expression`'s value, such as a compound
-    /// assignment's: a binary expression at its operator, anything else at its start.
+    /// assignment's: a binary expression at its operator, a property at its name, a call
+    /// where the call is, anything else at its start.
     fn position(&self, expression: &ast::Expr) -> Option<Loc> {
         match expression {
             ast::Expr::Bin(binary) => self.operator_after(binary.left.span()),
             ast::Expr::Paren(inner) => self.position(&inner.expr),
+            ast::Expr::Member(member) if after_call(&member.obj) => self.dot_before(member.prop.span()),
+            ast::Expr::Member(member) => self.locate(member.prop.span()),
+            ast::Expr::Assign(assignment) => self.operator_after(assignment.left.span()),
+            ast::Expr::Call(ast::CallExpr { callee: ast::Callee::Expr(callee), .. }) => self.call_position(callee),
             _ => self.locate(expression.span()),
+        }
+    }
+
+    /// The `.` before a property's name, where V8 places a read that follows a call
+    /// (`f().x`); a `[` is its own place.
+    fn dot_before(&self, name: Span) -> Option<Loc> {
+        let here = self.locate(name)?;
+        let before = self.text.get(..(name.lo - self.file.start).0 as usize)?.trim_end();
+        if !before.ends_with('.') {
+            return Some(here);
+        }
+        let lines = self.lines.get_or_init(|| sources::Lines::of(&self.text));
+        Some(lines.locate(before.len() as u32 - 1, (name.hi - self.file.start).0))
+    }
+
+    /// Where V8 places a call of `callee`: at the name it ends with, else at the `(`.
+    fn call_position(&self, callee: &ast::Expr) -> Option<Loc> {
+        match callee {
+            ast::Expr::Ident(_) => self.locate(callee.span()),
+            ast::Expr::Member(ast::MemberExpr { prop: ast::MemberProp::Ident(name), .. }) => self.locate(name.span),
+            _ => self.operator_after(callee.span()),
         }
     }
 
@@ -735,6 +761,15 @@ impl Source {
             text: Some(self.text.clone()),
             module_syntax: false,
         })
+    }
+}
+
+/// Whether `object` is, or is read from, what a call gave.
+fn after_call(object: &ast::Expr) -> bool {
+    match object {
+        ast::Expr::Call(_) | ast::Expr::OptChain(_) => true,
+        ast::Expr::Member(member) => after_call(&member.obj),
+        _ => false,
     }
 }
 
@@ -4112,6 +4147,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             captures: 0,
             rest: false,
             names: Vec::new(),
+            global_names: Vec::new(),
             js_name: String::new(),
             length: 0,
             constructible: false,
@@ -4173,6 +4209,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 captures: 0,
                 rest: false,
                 names: Vec::new(),
+                global_names: Vec::new(),
                 js_name: String::new(),
                 length: 0,
                 constructible: false,
@@ -4207,6 +4244,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 captures: 0,
                 rest: false,
                 names: Vec::new(),
+                global_names: Vec::new(),
                 js_name: String::new(),
                 length: 3,
                 constructible: false,
@@ -4245,6 +4283,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 captures: 1,
                 rest: true,
                 names: Vec::new(),
+                global_names: Vec::new(),
                 js_name: String::new(),
                 length: 0,
                 constructible: true,
@@ -4304,6 +4343,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 captures: 0,
                 rest: false,
                 names: Vec::new(),
+                global_names: Vec::new(),
                 js_name: String::new(),
                 length: 3,
                 constructible: false,
@@ -4419,6 +4459,7 @@ fn stub(name: String, display: String, meta: &Meta, captures: u32, context: &Con
         captures,
         rest: false,
         names: Vec::new(),
+        global_names: Vec::new(),
         js_name: meta.js_name.clone(),
         length: meta.length,
         constructible: meta.constructible,
@@ -4880,6 +4921,8 @@ struct Builder<'a> {
     vars_hoisted: bool,
     /// Each local slot's source name, for error messages.
     local_names: Vec<String>,
+    /// The globals it reads, by the names the source has for them (not a built-in's).
+    global_names: Vec<(u32, String)>,
     /// What JavaScript sees of the function.
     meta: Meta,
     /// The next `closure` is an ordinary function (`new` can call it), or has this
@@ -5154,6 +5197,7 @@ impl<'a> Builder<'a> {
             generic_slots: HashSet::new(),
             vars_hoisted: false,
             local_names: Vec::new(),
+            global_names: Vec::new(),
             meta: Meta::default(),
             constructible_next: false,
             generator_next: false,
@@ -5286,6 +5330,7 @@ impl<'a> Builder<'a> {
             captures: self.captures,
             rest: self.rest,
             names: self.local_names,
+            global_names: self.global_names,
             js_name: self.meta.js_name,
             length: self.meta.length,
             constructible: self.meta.constructible,
@@ -5356,7 +5401,7 @@ impl<'a> Builder<'a> {
 
     /// Records local `slot`'s source name, unless the program cannot write it.
     fn name_slot(&mut self, slot: u32, name: &str) {
-        if name.starts_with('%') || name == "this" {
+        if name.starts_with('%') {
             return;
         }
         let slot = slot as usize;
@@ -5364,6 +5409,14 @@ impl<'a> Builder<'a> {
             self.local_names.resize(slot + 1, String::new());
         }
         self.local_names[slot] = name.to_string();
+    }
+
+    fn name_global(&mut self, slot: u32, name: &str) {
+        let source = &self.context.source.name;
+        let library = self.context.prelude || ["node:", "vela:", "host:"].iter().any(|scheme| source.starts_with(scheme));
+        if !library && !name.starts_with('%') && !self.global_names.iter().any(|&(known, _)| known == slot) {
+            self.global_names.push((slot, name.to_string()));
+        }
     }
 
     fn binding(&self, name: &str) -> Option<Binding> {
@@ -6943,7 +6996,10 @@ impl<'a> Builder<'a> {
         // Outside the prelude, anything but an array goes through the iterator protocol
         // (`getIterator`, then `next()` until `done`), with one copy of the body:
         // the header picks the array path or the iterator path each time.
+        let outer = self.loc;
+        self.loc = self.context.source.position(&statement.right).unwrap_or(outer);
         let protocol = (!self.context.prelude).then(|| self.iterator_setup(iterable));
+        self.loc = outer;
         // The index is always a number: a typed local, so the loop test and increment
         // are numeric instructions in both copies.
         let zero = self.emit(Op::ConstNumber(0.0));
@@ -6969,6 +7025,14 @@ impl<'a> Builder<'a> {
                 self.branch(flag, array_head, iterator_head);
                 // `const r = iterator.next(); if (r.done) break; element = r.value`
                 self.open(iterator_head);
+                let outer = self.loc;
+                // Where V8 places it: at the variable.
+                let variable = match &statement.left {
+                    ast::ForHead::VarDecl(declaration) => declaration.decls.first().map(|declarator| declarator.name.span()),
+                    ast::ForHead::Pat(pattern) => Some(pattern.span()),
+                    ast::ForHead::UsingDecl(_) => None,
+                };
+                self.loc = variable.and_then(|span| self.context.source.locate(span)).unwrap_or(outer);
                 let target = self.emit(Op::LocalGet(iterator));
                 let result = self.emit(Op::CallMethod {
                     object: target,
@@ -6984,6 +7048,7 @@ impl<'a> Builder<'a> {
                 self.open(read);
                 let step = self.emit(Op::LocalGet(result));
                 let value = self.emit(Op::GetProp(step, "value".encode_utf16().collect()));
+                self.loc = outer;
                 self.emit(Op::TryEnter(handler.expect("the iterator path has a handler")));
                 self.seal(Terminator::Jump(Target {
                     block: body,
@@ -7225,6 +7290,10 @@ impl<'a> Builder<'a> {
         // A file's code always runs in the main realm: a cached property read.
         if !self.context.source.evaluated && self.context.global("%global_object").is_some() {
             let object = self.read_hidden("%global_object");
+            // Read there, but written without it.
+            if let Some(global) = self.context.global("%global_object") {
+                self.name_global(global.slot, "");
+            }
             return Ok((Op::GetProp(object, name.encode_utf16().collect()), Type::Value));
         }
         let helper = self.read_hidden("%global_get");
@@ -7247,7 +7316,10 @@ impl<'a> Builder<'a> {
                 _ if binding.global && self.live_global(ident.sym.as_str()) => {
                     return self.read_live_global(ident.sym.as_str());
                 }
-                _ if binding.global => (Op::GlobalGet(binding.slot), Type::Value),
+                _ if binding.global => {
+                    self.name_global(binding.slot, ident.sym.as_str());
+                    (Op::GlobalGet(binding.slot), Type::Value)
+                }
                 Some(ty) => (Op::TypedGet(binding.slot, ty), ty),
                 None => (Op::LocalGet(binding.slot), Type::Value),
             }
@@ -7570,7 +7642,10 @@ impl<'a> Builder<'a> {
                     callee: helper,
                     args: vec![value.reg],
                 };
+                let outer = self.loc;
+                self.loc = self.context.source.position(expression).unwrap_or(outer);
                 value = self.value(op, Type::Value);
+                self.loc = outer;
             }
             parts.push(value);
             let units = text(self, element)?;
@@ -7626,14 +7701,18 @@ impl<'a> Builder<'a> {
             Assign => unreachable!("plain assignment is lowered by `expr`"),
         };
         let place = self.place(&assignment.left, assignment)?;
+        let outer = self.loc;
+        if let ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(member)) = &assignment.left {
+            self.loc = self.context.source.locate(member.prop.span()).unwrap_or(outer);
+        }
         let current = self.load(&place)?;
+        self.loc = outer;
         let right = self.expr(&assignment.right)?;
         // Where V8 places it: at the right operand's position.
-        let outer = self.loc;
         self.loc = self.context.source.position(&assignment.right).unwrap_or(outer);
         let (op, ty) = self.binary(op, current, right, assignment)?;
         let value = self.value(op, ty);
-        self.loc = outer;
+        self.loc = self.context.source.operator_after(assignment.left.span()).unwrap_or(outer);
         Ok(self.assign(&place, value))
     }
 
@@ -7645,6 +7724,8 @@ impl<'a> Builder<'a> {
             ast::Expr::Member(member) => self.member_place(member)?,
             _ => return Err(self.error(update, "unsupported increment target")),
         };
+        let outer = self.loc;
+        self.loc = self.context.source.position(&update.arg).unwrap_or(outer);
         // Read without a live value, so a typed number costs no conversion: each copy
         // then pushes exactly one value for the old number, whatever its type.
         let (read, ty) = match &place {
@@ -7660,6 +7741,7 @@ impl<'a> Builder<'a> {
             ),
         };
         let old = self.emit(read);
+        self.loc = outer;
         // A number steps by 1; anything else by 1 of its numeric type (`1n` for a BigInt).
         let (old, new) = if ty == Type::Number {
             self.live.push((old, Type::Number));
@@ -7678,6 +7760,9 @@ impl<'a> Builder<'a> {
             };
             (ExprValue { reg: old, ty: Type::Value }, self.value(Op::JsUnary(op, old), Type::Value))
         };
+        if !update.prefix {
+            self.loc = self.context.source.operator_after(update.arg.span()).unwrap_or(outer);
+        }
         let stored = self.assign(&place, new);
         Ok(if update.prefix { stored } else { old })
     }
@@ -8661,10 +8746,15 @@ impl<'a> Builder<'a> {
                 let slot = self.hidden_binding("%parent");
                 self.emit(Op::LocalInit(slot, parent));
                 // A constructor or `null`, with an object or `null` as its `prototype`.
+                let outer = self.loc;
+                if let Some(written) = &class.super_class {
+                    self.loc = self.context.source.position(written).unwrap_or(outer);
+                }
                 let inherited = self.emit(Op::Native {
                     name: "classHeritage".into(),
                     args: vec![parent],
                 });
+                self.loc = outer;
                 self.emit(Op::Native {
                     name: "createObject".into(),
                     args: vec![inherited],
@@ -8778,12 +8868,14 @@ impl<'a> Builder<'a> {
                     let function = &method.function;
                     let key = self.key(&method.key)?;
                     if let Some(name) = static_key(&method.key) {
-                        self.name_hint = Some(format!("{class_name}.{name}"));
-                        self.js_name_next = Some(match method.kind {
-                            ast::MethodKind::Method => name,
-                            ast::MethodKind::Getter => format!("get {name}"),
-                            ast::MethodKind::Setter => format!("set {name}"),
-                        });
+                        // As V8 shows them in a stack: `Point.norm`, but `get x`.
+                        let (hint, js_name) = match method.kind {
+                            ast::MethodKind::Method => (format!("{class_name}.{name}"), name),
+                            ast::MethodKind::Getter => (format!("get {name}"), format!("get {name}")),
+                            ast::MethodKind::Setter => (format!("set {name}"), format!("set {name}")),
+                        };
+                        self.name_hint = Some(hint);
+                        self.js_name_next = Some(js_name);
                     }
                     self.method_source(method.key.span(), function.span.hi);
                     let closure = if method.is_static {
@@ -8812,7 +8904,7 @@ impl<'a> Builder<'a> {
                         ast::MethodKind::Getter => format!("get #{name}"),
                         ast::MethodKind::Setter => format!("set #{name}"),
                     };
-                    self.name_hint = Some(format!("{class_name}.#{name}"));
+                    self.name_hint = Some(shown.clone());
                     self.js_name_next = Some(shown);
                     self.method_source(method.key.span, method.function.span.hi);
                     let closure = if method.is_static {
@@ -9241,13 +9333,16 @@ impl<'a> Builder<'a> {
                     array = Some(created);
                 }
                 (None, false) => leading.push(value),
-                (None, true) => {
-                    let created = self.value(Op::NewArray(std::mem::take(&mut leading)), Type::Value).reg;
-                    self.emit(Op::ArrayExtend(created, value));
-                    array = Some(created);
-                }
-                (Some(array), true) => {
-                    self.emit(Op::ArrayExtend(array, value));
+                (made, true) => {
+                    let array_ = match made {
+                        Some(array) => array,
+                        None => self.value(Op::NewArray(std::mem::take(&mut leading)), Type::Value).reg,
+                    };
+                    let outer = self.loc;
+                    self.loc = self.context.source.position(&item.expr).unwrap_or(outer);
+                    self.emit(Op::ArrayExtend(array_, value));
+                    self.loc = outer;
+                    array = Some(array_);
                 }
                 (Some(array), false) => {
                     self.emit(Op::ArrayPush(array, value));
@@ -9499,6 +9594,7 @@ impl<'a> Builder<'a> {
             Place::Local(_) => unreachable!("a member is never a local"),
             Place::Private(..) => return Err(self.error(member, "SyntaxError: Private fields can not be deleted")),
         };
+        self.loc = self.context.source.position(target).unwrap_or(self.loc);
         let op = Op::CallValue {
             callee: self.read_hidden(if self.meta.sloppy { "%delete_sloppy" } else { "%delete_strict" }),
             args: vec![object, key],
@@ -9521,7 +9617,12 @@ impl<'a> Builder<'a> {
                     &*member.obj
                 }
                 ast::OptChainBase::Call(call) => {
-                    links.push((node.optional, Link::Call(&call.args)));
+                    let at = if node.optional {
+                        self.context.source.operator_after(call.callee.span())
+                    } else {
+                        self.context.source.call_position(&call.callee)
+                    };
+                    links.push((node.optional, Link::Call(&call.args, at)));
                     &*call.callee
                 }
             };
@@ -9532,7 +9633,7 @@ impl<'a> Builder<'a> {
         };
         // `o.m?.()` calls with `this` = `o`: start the chain at `o`.
         let base = match (base, links.last()) {
-            (ast::Expr::Member(member), Some((_, Link::Call(_)))) => {
+            (ast::Expr::Member(member), Some((_, Link::Call(..)))) => {
                 links.push((false, Link::Member(&member.prop)));
                 &*member.obj
             }
@@ -9596,11 +9697,13 @@ impl<'a> Builder<'a> {
         match *link {
             Link::Member(prop) => {
                 let place = self.place_on(value.reg, prop)?;
+                self.loc = self.context.source.dot_before(prop.span()).unwrap_or(self.loc);
                 // `.name(...)` without `?.` between: a method call, as outside chains.
-                if let (Place::Prop(object, name), Some(((false, Link::Call(args)), after))) =
+                if let (Place::Prop(object, name), Some(((false, Link::Call(args, _)), after))) =
                     (&place, rest.split_first())
                 {
                     let (object, name) = (*object, name.clone());
+                    self.loc = self.context.source.locate(prop.span()).unwrap_or(self.loc);
                     let op = if has_spread(args) {
                         let args = self.call_array(args)?;
                         Op::CallMethodSpread { object, name, args }
@@ -9614,7 +9717,8 @@ impl<'a> Builder<'a> {
                 let read = self.load(&place)?;
                 self.chain_links(read, Some(value.reg), rest)
             }
-            Link::Call(args) => {
+            Link::Call(args, at) => {
+                self.loc = at.unwrap_or(self.loc);
                 let this = match this {
                     Some(this) => this,
                     None => self.emit(Op::Undefined),
@@ -9939,6 +10043,7 @@ impl<'a> Builder<'a> {
             ast::Expr::Assign(assignment) if assignment.op == ast::AssignOp::Assign => {
                 let place = self.place(&assignment.left, assignment)?;
                 let value = self.expr(&assignment.right)?;
+                self.loc = self.context.source.position(expression).unwrap_or(self.loc);
                 return Ok(self.assign(&place, value));
             }
             ast::Expr::Object(literal) => return self.object_literal(literal),
@@ -9994,6 +10099,7 @@ impl<'a> Builder<'a> {
             }
             ast::Expr::Member(member) => {
                 let place = self.member_place(member)?;
+                self.loc = self.context.source.position(expression).unwrap_or(self.loc);
                 return self.load(&place);
             }
             ast::Expr::OptChain(chain) => return self.opt_chain(chain),
@@ -10028,8 +10134,7 @@ impl<'a> Builder<'a> {
                     && let Some(name) = Self::property_name(member)
                 {
                     let object = self.expr(&member.obj)?.reg;
-                    // At the property, as V8 places a method call in stack traces.
-                    let at = self.context.source.locate(member.prop.span());
+                    let at = self.context.source.call_position(callee);
                     if has_spread(&call.args) {
                         let args = self.call_array(&call.args)?;
                         let outer = self.loc;
@@ -10052,6 +10157,7 @@ impl<'a> Builder<'a> {
                 {
                     let object = self.expr(&member.obj)?.reg;
                     let key = self.private_key(name)?;
+                    self.loc = self.context.source.position(callee).unwrap_or(self.loc);
                     let method = self
                         .value(
                             Op::Native {
@@ -10061,6 +10167,7 @@ impl<'a> Builder<'a> {
                             Type::Value,
                         )
                         .reg;
+                    self.loc = self.context.source.call_position(callee).unwrap_or(self.loc);
                     return self.call_with_this(method, object, &call.args);
                 }
                 // `object[key](...)`: the method is called with `object` as `this`.
@@ -10069,7 +10176,9 @@ impl<'a> Builder<'a> {
                 {
                     let object = self.expr(&member.obj)?.reg;
                     let key = self.expr(&key.expr)?.reg;
+                    self.loc = self.context.source.position(callee).unwrap_or(self.loc);
                     let method = self.value(Op::GetIndex(object, key), Type::Value).reg;
+                    self.loc = self.context.source.call_position(callee).unwrap_or(self.loc);
                     return self.call_with_this(method, object, &call.args);
                 }
                 if has_spread(&call.args) {
@@ -10081,6 +10190,7 @@ impl<'a> Builder<'a> {
                     }
                     let function = self.expr(callee)?.reg;
                     let this = self.value(Op::Undefined, Type::Value).reg;
+                    self.loc = self.context.source.call_position(callee).unwrap_or(self.loc);
                     return self.call_with_this(function, this, &call.args);
                 }
                 // A module function, unless a local binding shadows its name.
@@ -10096,6 +10206,7 @@ impl<'a> Builder<'a> {
                     None
                 };
                 let args = self.arguments(&call.args)?;
+                self.loc = self.context.source.call_position(callee).unwrap_or(self.loc);
                 let op = match direct {
                     Some(Callee::Local(function)) => Op::Call {
                         function: function.clone(),
@@ -10123,8 +10234,8 @@ impl<'a> Builder<'a> {
 enum Link<'a> {
     /// `.name` or `[key]`.
     Member(&'a ast::MemberProp),
-    /// `(args)`.
-    Call(&'a [ast::ExprOrSpread]),
+    /// `(args)`, and where V8 places the call.
+    Call(&'a [ast::ExprOrSpread], Option<Loc>),
 }
 
 /// The names code uses and does not declare: what a closure captures, of those around it.

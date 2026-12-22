@@ -69,8 +69,8 @@ class Error {
     // Own, but not enumerable, and `stack` before `message`, as V8 makes them.
     __vela_native("defineAccessor", this, "stack", stackGetter, stackSetter, 3, 4);
     __vela_native("privateAdd", this, stackValue, undefined, false);
-    // Where the error was made: the frames below the constructors.
-    __vela_native("privateAdd", this, stackFrames, __vela_native("captureFrames"), false);
+    // Where the error was made: the frames below the constructors, up to the one `new` named.
+    __vela_native("privateAdd", this, stackFrames, __vela_native("captureFrames", new.target === Error ? undefined : new.target), false);
     __vela_native("privateAdd", this, errorData, true, false);
     if (message !== undefined) {
       __vela_native("defineProperty", this, "message", "" + message, 5);
