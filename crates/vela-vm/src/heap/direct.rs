@@ -614,11 +614,23 @@ impl Heap {
                 _ => None,
             },
             Direct::JsonStringify => {
-                let (value, space) = (arg(0), arg(2));
-                if !matches!(arg(1).unpack(), V::Undefined | V::Null)
-                    || matches!(space.unpack(), V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_))
-                {
+                let (value, replacer, space) = (arg(0), arg(1), arg(2));
+                if matches!(space.unpack(), V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_)) {
                     return Ok(None);
+                }
+                match replacer.unpack() {
+                    V::Undefined | V::Null => {}
+                    V::Array(index) => {
+                        let rec = self.array(index)?;
+                        if rec.props != NO_OBJECT
+                            || rec.flags & !(super::INTEGRITY | HOLEY) != 0
+                            || rec.len > 64
+                            || !self.elements(index).iter().all(|item| matches!(item.unpack(), V::Str(_) | V::Num(_)))
+                        {
+                            return Ok(None);
+                        }
+                    }
+                    _ => return Ok(None),
                 }
                 match value.unpack() {
                     V::Undefined | V::Symbol(_) => Some(Val::UNDEFINED),
@@ -627,7 +639,7 @@ impl Heap {
                     V::Num(n) if n.is_finite() => Some(self.number_text(n)?),
                     V::Num(_) => Some(self.alloc_bytes(b"null")?),
                     V::Str(_) => Some(self.json_quote(pool, value)?),
-                    V::Object(_) | V::Array(_) => self.json_plain(pool, value, space)?,
+                    V::Object(_) | V::Array(_) => self.json_plain(pool, value, replacer, space)?,
                     _ => None,
                 }
             }

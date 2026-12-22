@@ -63,27 +63,19 @@ function internalize(holder: Properties, name: string, reviver: Reviver, record:
   return __vela_call(reviver, holder, name, val, context);
 }
 
-// SerializeJSONProperty: the text for `holder[key]`, or `undefined` for none.
-function serializeProperty(state: JsonState, key: string, holder: Properties): string | undefined {
-  let value = holder[key];
+// Calls `value.toJSON(key)` when `value` is an object or BigInt with a callable `toJSON`.
+function applyToJSON(value: unknown, key: string): unknown {
   if (isObject(value) || typeof value === "bigint") {
     const toJSON = (value as Properties).toJSON;
     if (typeof toJSON === "function") {
-      value = __vela_call(toJSON, value, key);
+      return __vela_call(toJSON, value, key);
     }
   }
-  if (state.replacer !== undefined) {
-    value = __vela_call(state.replacer, holder, key, value);
-  }
-  // Wrappers: `new Number(1)` is 1, `new String("a")` is "a".
-  const boxed = primitiveOf(value);
-  if (typeof boxed === "number") {
-    value = toNumber(value);
-  } else if (typeof boxed === "string") {
-    value = stringOf(value);
-  } else if (typeof boxed === "boolean" || typeof boxed === "bigint") {
-    value = boxed;
-  }
+  return value;
+}
+
+// JSON text for a primitive (or function, which gives `undefined`).
+function serializePrimitive(value: unknown): string | undefined {
   if (value === null) {
     return "null";
   }
@@ -102,6 +94,20 @@ function serializeProperty(state: JsonState, key: string, holder: Properties): s
   if (typeof value === "bigint") {
     throw new TypeError("Do not know how to serialize a BigInt");
   }
+  return undefined;
+}
+
+// SerializeJSONProperty after `toJSON` and `replacer`.
+function serializeValue(state: JsonState, key: string, value: unknown): string | undefined {
+  // Wrappers: `new Number(1)` is 1, `new String("a")` is "a".
+  const boxed = primitiveOf(value);
+  if (typeof boxed === "number") {
+    value = toNumber(value);
+  } else if (typeof boxed === "string") {
+    value = stringOf(value);
+  } else if (typeof boxed === "boolean" || typeof boxed === "bigint") {
+    value = boxed;
+  }
   if (isObject(value) && typeof value !== "function") {
     if ((value as Properties)[isRawJSONSlot] === true) {
       return (value as Properties).rawJSON as string;
@@ -110,7 +116,16 @@ function serializeProperty(state: JsonState, key: string, holder: Properties): s
       ? serializeArray(state, value as unknown[], key)
       : serializeObject(state, value as Properties, key);
   }
-  return undefined;
+  return serializePrimitive(value);
+}
+
+// SerializeJSONProperty: the text for `holder[key]`, or `undefined` for none.
+function serializeProperty(state: JsonState, key: string, holder: Properties): string | undefined {
+  let value = applyToJSON(holder[key], key);
+  if (state.replacer !== undefined) {
+    value = __vela_call(state.replacer, holder, key, value);
+  }
+  return serializeValue(state, key, value);
 }
 
 function enter(state: JsonState, value: unknown, key: string): void {
@@ -211,6 +226,14 @@ const JSON = {
     return internalize(root, "", reviver as Reviver, result[1]);
   },
   stringify(value: unknown, replacer?: unknown, space?: unknown): string | undefined {
+    if (replacer === undefined && space === undefined) {
+      const converted = applyToJSON(value, "");
+      if (!isObject(converted) || typeof converted === "function") {
+        return serializePrimitive(converted);
+      }
+      const state: JsonState = { stack: [], path: [], indent: "", gap: "", lines: false, replacer: undefined, keys: undefined };
+      return serializeValue(state, "", converted);
+    }
     const state: JsonState = { stack: [], path: [], indent: "", gap: "", lines: false, replacer: undefined, keys: undefined };
     if (typeof replacer === "function") {
       state.replacer = replacer as Replacer;
@@ -246,9 +269,12 @@ const JSON = {
       state.gap = space.slice(0, 10);
       state.lines = space !== "";
     }
-    const wrapper = __vela_native("createObject", Object.prototype) as Properties;
-    __vela_native("defineProperty", wrapper, "", value, 7);
-    return serializeProperty(state, "", wrapper);
+    if (state.replacer !== undefined) {
+      const wrapper = __vela_native("createObject", Object.prototype) as Properties;
+      __vela_native("defineProperty", wrapper, "", value, 7);
+      return serializeProperty(state, "", wrapper);
+    }
+    return serializeValue(state, "", applyToJSON(value, ""));
   },
   // A primitive's JSON text that `stringify` writes as it is.
   rawJSON(text: unknown): object {

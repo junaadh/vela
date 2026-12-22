@@ -289,6 +289,12 @@ fn strings_split_and_pad() {
 }
 
 #[test]
+fn json_text_with_a_property_list() {
+    agree_with_file("json_lists.cjs");
+    agree_with_file("json_lists_kinds.cjs");
+}
+
+#[test]
 fn json_text_of_values() {
     agree_with_file("json_layout.cjs");
     agree_with_file("json_plain.cjs");

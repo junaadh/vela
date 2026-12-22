@@ -1,0 +1,184 @@
+1 {"a":1}
+1 {
+  "a": 1
+}
+1 {
+--"a": 1
+}
+1 {
+ "a": 1
+}
+3 {"b":{"a":2},"a":1}
+3 {
+  "b": {
+    "a": 2
+  },
+  "a": 1
+}
+3 {
+--"b": {
+----"a": 2
+--},
+--"a": 1
+}
+3 {
+ "b": {
+  "a": 2
+ },
+ "a": 1
+}
+2 {"1":"x","b":{}}
+2 {
+  "1": "x",
+  "b": {}
+}
+2 {
+--"1": "x",
+--"b": {}
+}
+2 {
+ "1": "x",
+ "b": {}
+}
+4 {"1":"x","b":{"c":[{"b":4}]}}
+4 {
+  "1": "x",
+  "b": {
+    "c": [
+      {
+        "b": 4
+      }
+    ]
+  }
+}
+4 {
+--"1": "x",
+--"b": {
+----"c": [
+------{
+--------"b": 4
+------}
+----]
+--}
+}
+4 {
+ "1": "x",
+ "b": {
+  "c": [
+   {
+    "b": 4
+   }
+  ]
+ }
+}
+0 {}
+0 {}
+0 {}
+0 {}
+2 {"a":1}
+2 {
+  "a": 1
+}
+2 {
+--"a": 1
+}
+2 {
+ "a": 1
+}
+2 {"__proto__":{"__proto__":null},"a":1}
+2 {
+  "__proto__": {
+    "__proto__": null
+  },
+  "a": 1
+}
+2 {
+--"__proto__": {
+----"__proto__": null
+--},
+--"a": 1
+}
+2 {
+ "__proto__": {
+  "__proto__": null
+ },
+ "a": 1
+}
+3 {}
+3 {}
+3 {}
+3 {}
+1 {"a":1}
+1 {
+  "a": 1
+}
+1 {
+--"a": 1
+}
+1 {
+ "a": 1
+}
+3 {"a":1}
+3 {
+  "a": 1
+}
+3 {
+--"a": 1
+}
+3 {
+ "a": 1
+}
+2 {"a":1}
+2 {
+  "a": 1
+}
+2 {
+--"a": 1
+}
+2 {
+ "a": 1
+}
+2 {"a":1}
+2 {
+  "a": 1
+}
+2 {
+--"a": 1
+}
+2 {
+ "a": 1
+}
+2 {"a":1}
+2 {
+  "a": 1
+}
+2 {
+--"a": 1
+}
+2 {
+ "a": 1
+}
+cycle TypeError Converting circular structure to JSON/    --> starting at object with constructor 'Object'/    --- property 'b' closes the circle
+cycle out {"a":1}
+getter {"a":7,"b":1}
+hidden {"a":6,"b":1}
+inherited {"zz":5,"b":1}
+null proto {"a":1}
+class {"b":2,"a":1}
+map {"size":1}
+arr [1,{"a":1}]
+date {"a":"1970-01-01T00:00:00.000Z"}
+undefined {}
+toJSON {"x":true}{"q":{"x":true}}[{"x":true}]true,string,,true,string,q,true,string,0
+toJSON undef undefined
+toJSON fn undefined
+toJSON big TypeError Do not know how to serialize a BigInt
+toJSON box "s"
+toJSON twice {"v":2}
+fn toJSON "f"
+big proto "5object"{"a":"5object"}
+bad {"toJSON":5,"a":1}
+throws RangeError no
+raw 1e1000
+repl {"a":2}true,string,,true,string,q,true,string,0,,{"":{"a":2}},a,{"a":2}
+self {"k":1}

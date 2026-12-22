@@ -1,0 +1,215 @@
+list ["a"] {"a":1}
+indent {
+  "a": 1
+}
+tab {
+	"a": 1
+}
+list [] {}
+indent {}
+tab {}
+list ["b","a"] {"b":2,"a":1}
+indent {
+  "b": 2,
+  "a": 1
+}
+tab {
+	"b": 2,
+	"a": 1
+}
+list ["c","b","a"] {"c":{"b":[{"a":5},7,"x",null,null,[{"c":9,"b":8}]],"a":3},"b":2,"a":1}
+indent {
+  "c": {
+    "b": [
+      {
+        "a": 5
+      },
+      7,
+      "x",
+      null,
+      null,
+      [
+        {
+          "c": 9,
+          "b": 8
+        }
+      ]
+    ],
+    "a": 3
+  },
+  "b": 2,
+  "a": 1
+}
+tab {
+	"c": {
+		"b": [
+			{
+				"a": 5
+			},
+			7,
+			"x",
+			null,
+			null,
+			[
+				{
+					"c": 9,
+					"b": 8
+				}
+			]
+		],
+		"a": 3
+	},
+	"b": 2,
+	"a": 1
+}
+list ["a","a","b","a"] {"a":1,"b":2}
+indent {
+  "a": 1,
+  "b": 2
+}
+tab {
+	"a": 1,
+	"b": 2
+}
+list [1,"1",0,0,"0"] {"1":"one","0":"zero"}
+indent {
+  "1": "one",
+  "0": "zero"
+}
+tab {
+	"1": "one",
+	"0": "zero"
+}
+list ["c","a","z","q","d","missing"] {"c":{"a":3,"z":4},"a":1}
+indent {
+  "c": {
+    "a": 3,
+    "z": 4
+  },
+  "a": 1
+}
+tab {
+	"c": {
+		"a": 3,
+		"z": 4
+	},
+	"a": 1
+}
+list [1.5,null,null,-1,1e+21,"length"] {}
+indent {}
+tab {}
+list ["b","c","a","z","q",1,0] {"b":2,"c":{"b":[{"a":5,"q":6},7,"x",null,null,[{"b":8,"c":9}]],"a":3,"z":4},"a":1,"1":"one","0":"zero"}
+indent {
+  "b": 2,
+  "c": {
+    "b": [
+      {
+        "a": 5,
+        "q": 6
+      },
+      7,
+      "x",
+      null,
+      null,
+      [
+        {
+          "b": 8,
+          "c": 9
+        }
+      ]
+    ],
+    "a": 3,
+    "z": 4
+  },
+  "a": 1,
+  "1": "one",
+  "0": "zero"
+}
+tab {
+	"b": 2,
+	"c": {
+		"b": [
+			{
+				"a": 5,
+				"q": 6
+			},
+			7,
+			"x",
+			null,
+			null,
+			[
+				{
+					"b": 8,
+					"c": 9
+				}
+			]
+		],
+		"a": 3,
+		"z": 4
+	},
+	"a": 1,
+	"1": "one",
+	"0": "zero"
+}
+array top [{"a":1},[{"a":1}],1]
+array own keys {"x":[1,2,3]}
+primitives 1 "s" null true    null
+bigint threw TypeError Do not know how to serialize a BigInt
+bigint inside threw TypeError Do not know how to serialize a BigInt
+unlisted bigint {"a":1}
+unlisted fn {"a":1}
+keys {"a\"b\n":"a\"b\n","α":"α","\ud800":"\ud800","":0}
+built key {"abc":1}
+proto names {"__proto__":{"__proto__":null},"a":1}
+own proto name {"__proto__":5,"constructor":6}
+inherited [{"inherited":"yes","a":1},{"inherited":"own"},{}]
+inherited getter {"got":"getter","a":1}
+null proto {"a":1}
+custom proto {"a":"from parent","b":2}
+class {"a":1,"g":"g"}
+non enumerable {"hidden":1,"seen":2}
+getter {"a":1,"b":1} 1
+getter unlisted {"b":1} 1
+frozen {"b":2}
+symbol key {"a":1}
+dates {"a":"1970-01-01T00:00:00.000Z","b":[null]}
+raw {"a":1e1000}
+boxed values {"a":1,"b":"s","c":false}
+boxed other proto {"a":null}
+map proxy {"a":{},"b":{"a":1,"c":2},"c":[1]}
+holes {"a":1,"b":2}
+holes proto {"a":1,"c":3,"b":2}
+boxed list {"a":1,"2":3}
+mixed list {"a":1}
+proxy list {"b":2}
+getter list {"b":2} item
+list extra {"a":1}
+long list {"k0":2,"k99":1}
+object replacer {"a":1}
+number replacer {"a":1}
+cycle unlisted {"a":1}
+cycle threw TypeError Converting circular structure to JSON
+deep 607
+tojson 1
+tojson results "s" undefined null null undefined undefined true
+tojson object {"a":[1,2]}
+tojson self {"a":1} 1 [["",true,1]]
+tojson boxed 3
+tojson result not again {"a":1}
+tojson in list {"a":"a!","b":{"a":2}}
+tojson top list {"b":2}
+tojson array "arr"
+tojson getter 5 get,call
+tojson throws threw RangeError no
+tojson bigint threw TypeError Do not know how to serialize a BigInt
+bigint plain threw TypeError Do not know how to serialize a BigInt
+bigint toJSON "5"{"a":"6"} object,object
+bigint toJSON returns bigint threw TypeError Do not know how to serialize a BigInt
+own wrapper key 1[["",[""],true]]
+order {
+  "a": 1
+} list,space,get,call
+order2 1 space,call
+object toJSON "all""all"1
+array toJSON {"a":"arr"}
+churn 526670

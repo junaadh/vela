@@ -469,10 +469,23 @@ impl Heap {
         self.alloc_str(&message)
     }
 
-    /// JSON without calling user code, indented by `space` as `stringify` has it. On a miss the prelude starts
-    /// from the original value, so no getter, proxy or toJSON may run here, but a
-    /// `Date`'s own (guarded by `DATE_GUARD` / `DATE_VALUE`).
-    pub(crate) fn json_plain(&mut self, pool: Pool<'_>, value: Val, space: Val) -> Result<Option<Val>, RunError> {
+    /// JSON without calling user code, indented by `space` as `stringify` has it, with an
+    /// optional plain property list `replacer`. On a miss the prelude starts from the
+    /// original value, so no getter, proxy or toJSON may run here, except a `Date`'s own
+    /// (guarded by `DATE_GUARD` / `DATE_VALUE`).
+    pub(crate) fn json_plain(
+        &mut self,
+        pool: Pool<'_>,
+        value: Val,
+        replacer: Val,
+        space: Val,
+    ) -> Result<Option<Val>, RunError> {
+        if let V::Object(index) = value.unpack()
+            && let Some(rec) = self.objects.get(index)
+            && self.shapes.property(rec.shape, TO_JSON).is_some()
+        {
+            return Ok(None);
+        }
         let dates = self.intrinsics[super::DATE_GUARD];
         let time = self.intrinsics[super::DATE_VALUE];
         if dates == Val::UNDEFINED || time == Val::UNDEFINED {
@@ -485,6 +498,7 @@ impl Heap {
         ) else {
             return Ok(None);
         };
+        let prototype = self.object(object)?.shape;
         for (index, parent) in [(object, shape::NO_PROTO), (array, object)] {
             let shape = self.object(index)?.shape;
             if self.shapes.proto(shape) != parent || self.shapes.slot(shape, TO_JSON).is_some() {
@@ -492,6 +506,29 @@ impl Heap {
             }
         }
         let mut bufs = std::mem::take(&mut self.json_buffers);
+        if let V::Array(index) = replacer.unpack() {
+            bufs.has_list = true;
+            let len = self.elements(index).len();
+            for i in 0..len {
+                let item = self.elements(index)[i];
+                let atom = match self.key(pool, item) {
+                    Ok(atom) => atom,
+                    Err(error) => {
+                        bufs.reset();
+                        self.json_buffers = bufs;
+                        return Err(error);
+                    }
+                };
+                if bufs.list_keys.iter().any(|listed| listed.atom == atom) {
+                    continue;
+                }
+                let start = bufs.list_names.len();
+                bufs.list_names.quote(Units::Two(self.atoms.name(pool, atom)));
+                bufs.list_names.byte(b':');
+                let inherited = self.shapes.slot(prototype, atom).is_some();
+                bufs.list_keys.push(Listed { atom, name: start..bufs.list_names.len(), inherited });
+            }
+        }
         match space.unpack() {
             V::Num(count) => {
                 bufs.gap.bytes(&b"          "[..count.clamp(0.0, 10.0) as usize]);
@@ -576,6 +613,10 @@ pub(super) struct JsonBuffers {
     /// Whether members get lines of their own, and what a level indents those by.
     lines: bool,
     gap: Out,
+    /// The property list of the current call, if it has one.
+    has_list: bool,
+    list_keys: Vec<Listed>,
+    list_names: Out,
 }
 
 impl JsonBuffers {
@@ -586,6 +627,9 @@ impl JsonBuffers {
         self.names = Out::Narrow(Vec::new());
         self.out = Out::Narrow(Vec::new());
         self.gap = Out::Narrow(Vec::new());
+        self.list_keys.clear();
+        self.list_names = Out::Narrow(Vec::new());
+        self.has_list = false;
     }
 
     /// Ends a call.
@@ -602,6 +646,12 @@ impl JsonBuffers {
         self.out.clear_or_drop();
         self.gap.clear_or_drop();
         self.lines = false;
+        self.list_keys.clear();
+        if self.list_keys.capacity() > 64 {
+            self.list_keys = Vec::new();
+        }
+        self.list_names.clear_or_drop();
+        self.has_list = false;
     }
 }
 
@@ -731,9 +781,19 @@ impl Out {
 
 /// A property of every object with some structure.
 struct Key {
+    atom: u32,
     slot: usize,
     /// Its name, quoted and with its colon, in `Writer::names`.
     name: Range<usize>,
+}
+
+/// A name of the property list a call was given.
+struct Listed {
+    atom: u32,
+    /// The name, quoted and with its colon, in `JsonBuffers::list_names`.
+    name: Range<usize>,
+    /// Whether `Object.prototype` has it: an object without its own gives that one.
+    inherited: bool,
 }
 
 /// Writes values as JSON (`Heap::json_plain`).
@@ -844,9 +904,19 @@ impl Writer<'_> {
                 self.bufs.stack.push(value);
                 self.bufs.out.byte(b'{');
                 let mut comma = false;
-                for at in layout {
-                    let slot = self.bufs.keys[at].slot;
-                    let name = self.bufs.keys[at].name.clone();
+                let listed = self.bufs.has_list;
+                for i in 0..if listed { self.bufs.list_keys.len() } else { layout.len() } {
+                    let (slot, name) = if listed {
+                        let key = &self.bufs.list_keys[i];
+                        match self.bufs.keys[layout.clone()].iter().find(|own| own.atom == key.atom) {
+                            Some(own) => (own.slot, key.name.clone()),
+                            None if key.inherited && proto != shape::NO_PROTO => return None,
+                            None => continue,
+                        }
+                    } else {
+                        let key = &self.bufs.keys[layout.start + i];
+                        (key.slot, key.name.clone())
+                    };
                     let item = heap.slots.data[start + slot];
                     if item == Val::UNDEFINED {
                         continue;
@@ -859,7 +929,8 @@ impl Writer<'_> {
                     }
                     comma = true;
                     self.line();
-                    self.bufs.out.add(self.bufs.names.units(name));
+                    let names = if listed { &self.bufs.list_names } else { &self.bufs.names };
+                    self.bufs.out.add(names.units(name));
                     if self.bufs.lines {
                         self.bufs.out.byte(b' ');
                     }
@@ -896,7 +967,7 @@ impl Writer<'_> {
             let start = self.bufs.names.len();
             self.bufs.names.quote(Units::Two(heap.atoms.name(pool, atom)));
             self.bufs.names.byte(b':');
-            self.bufs.keys.push(Key { slot, name: start..self.bufs.names.len() });
+            self.bufs.keys.push(Key { atom, slot, name: start..self.bufs.names.len() });
         }
         let layout = first..self.bufs.keys.len();
         self.bufs.layouts.insert(shape, layout.clone());
