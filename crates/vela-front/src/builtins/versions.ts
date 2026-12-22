@@ -35,4 +35,7 @@ withdraw(220000, Set.prototype, [
 withdraw(230000, Promise, ["try"]);
 withdraw(240000, DataView.prototype, ["getFloat16", "setFloat16"]);
 withdraw(240000, Error, ["isError"]);
+withdraw(240000, Math, ["f16round"]);
+withdraw(260000, Map.prototype, ["getOrInsert", "getOrInsertComputed"]);
+withdraw(260000, WeakMap.prototype, ["getOrInsert", "getOrInsertComputed"]);
 withdraw(240000, globalObject, ["Float16Array", "SuppressedError", "DisposableStack", "AsyncDisposableStack"]);

@@ -1,0 +1,83 @@
+abs 1 abs false
+acos 1 acos false
+acosh 1 acosh false
+asin 1 asin false
+asinh 1 asinh false
+atan 1 atan false
+atanh 1 atanh false
+atan2 2 atan2 false
+ceil 1 ceil false
+cbrt 1 cbrt false
+expm1 1 expm1 false
+clz32 1 clz32 false
+cos 1 cos false
+cosh 1 cosh false
+exp 1 exp false
+floor 1 floor false
+f16round 1 f16round false
+fround 1 fround false
+hypot 2 hypot false
+imul 2 imul false
+log 1 log false
+log1p 1 log1p false
+log2 1 log2 false
+log10 1 log10 false
+max 2 max false
+min 2 min false
+pow 2 pow false
+random 0 random false
+round 1 round false
+sign 1 sign false
+sin 1 sin false
+sinh 1 sinh false
+sqrt 1 sqrt false
+tan 1 tan false
+tanh 1 tanh false
+trunc 1 trunc false
+max NaN NaN -Infinity true false false 3 0 NaN 2,3,NaN,1
+TypeError 2,3,NaN,1
+TypeError Cannot convert a Symbol value to a number
+min NaN NaN Infinity true true true 2 -1 NaN 2,3,NaN,1
+TypeError 2,3,NaN,1
+TypeError Cannot convert a Symbol value to a number
+hypot NaN Infinity 0 false false false 3.6055512754639896 1 NaN 2,3,NaN,1
+TypeError 2,3,NaN,1
+TypeError Cannot convert a Symbol value to a number
+abs 5000 | 0.5 | 0.5 | 2 | 2 | TypeError: Cannot convert a BigInt value to a number | TypeError: Cannot convert a Symbol value to a number | NaN | 0 | 0
+acos NaN | 1.0471975511965979 | 0.5 | NaN | NaN | TypeError: Cannot convert a BigInt value to a number | TypeError: Cannot convert a Symbol value to a number | NaN | 1.5707963267948966 | 1.5707963267948966
+acosh 9.210340361976183 | NaN | 0.5 | 1.3169578969248166 | 1.3169578969248166 | TypeError: Cannot convert a BigInt value to a number | TypeError: Cannot convert a Symbol value to a number | NaN | NaN | NaN
+asin NaN | 0.5235987755982989 | 0.5 | NaN | NaN | TypeError: Cannot convert a BigInt value to a number | TypeError: Cannot convert a Symbol value to a number | NaN | 0 | -0
+asinh 9.210340381976183 | 0.48121182505960347 | 0.5 | 1.4436354751788103 | 1.4436354751788103 | TypeError: Cannot convert a BigInt value to a number | TypeError: Cannot convert a Symbol value to a number | NaN | 0 | -0
+atan 1.5705963267975633 | 0.4636476090008061 | 0.5 | 1.1071487177940904 | 1.1071487177940904 | TypeError: Cannot convert a BigInt value to a number | TypeError: Cannot convert a Symbol value to a number | NaN | 0 | -0
+atan2 0.7853981633974483 | 0.24497866312686414 | 0.5+2 | 0.5880026035475675 | 0.5880026035475675 | TypeError: Cannot convert a BigInt value to a number | TypeError: Cannot convert a Symbol value to a number | NaN | NaN | NaN
+atanh NaN | 0.5493061443340548 | 0.5 | NaN | NaN | TypeError: Cannot convert a BigInt value to a number | TypeError: Cannot convert a Symbol value to a number | NaN | 0 | -0
+cbrt 17.09975946676697 | 0.7937005259840998 | 0.5 | 1.2599210498948732 | 1.2599210498948732 | TypeError: Cannot convert a BigInt value to a number | TypeError: Cannot convert a Symbol value to a number | NaN | 0 | -0
+ceil 5000 | 1 | 0.5 | 2 | 2 | TypeError: Cannot convert a BigInt value to a number | TypeError: Cannot convert a Symbol value to a number | NaN | 0 | -0
+clz32 19 | 32 | 0.5 | 30 | 30 | TypeError: Cannot convert a BigInt value to a number | TypeError: Cannot convert a Symbol value to a number | 32 | 32 | 32
+cos 0.15466840618074712 | 0.8775825618903728 | 0.5 | -0.4161468365471424 | -0.4161468365471424 | TypeError: Cannot convert a BigInt value to a number | TypeError: Cannot convert a Symbol value to a number | NaN | 1 | 1
+cosh Infinity | 1.1276259652063807 | 0.5 | 3.7621956910836314 | 3.7621956910836314 | TypeError: Cannot convert a BigInt value to a number | TypeError: Cannot convert a Symbol value to a number | NaN | 1 | 1
+exp Infinity | 1.6487212707001282 | 0.5 | 7.38905609893065 | 7.38905609893065 | TypeError: Cannot convert a BigInt value to a number | TypeError: Cannot convert a Symbol value to a number | NaN | 1 | 1
+expm1 Infinity | 0.6487212707001282 | 0.5 | 6.38905609893065 | 6.38905609893065 | TypeError: Cannot convert a BigInt value to a number | TypeError: Cannot convert a Symbol value to a number | NaN | 0 | -0
+f16round 5000 | 0.5 | 0.5 | 2 | 2 | TypeError: Cannot convert a BigInt value to a number | TypeError: Cannot convert a Symbol value to a number | NaN | 0 | -0
+floor 5000 | 0 | 0.5 | 2 | 2 | TypeError: Cannot convert a BigInt value to a number | TypeError: Cannot convert a Symbol value to a number | NaN | 0 | -0
+fround 5000 | 0.5 | 0.5 | 2 | 2 | TypeError: Cannot convert a BigInt value to a number | TypeError: Cannot convert a Symbol value to a number | NaN | 0 | -0
+hypot 7071.067811865476 | 2.0615528128088303 | 0.5+2 | 3.6055512754639896 | 3.6055512754639896 | TypeError: Cannot convert a BigInt value to a number | TypeError: Cannot convert a Symbol value to a number | 0 | 0 | 0
+imul 25000000 | 0 | 0.5+2 | 6 | 6 | TypeError: Cannot convert a BigInt value to a number | TypeError: Cannot convert a Symbol value to a number | 0 | 0 | 0
+log 8.517193191416238 | -0.6931471805599453 | 0.5 | 0.6931471805599453 | 0.6931471805599453 | TypeError: Cannot convert a BigInt value to a number | TypeError: Cannot convert a Symbol value to a number | NaN | -Infinity | -Infinity
+log10 3.6989700043360187 | -0.3010299956639812 | 0.5 | 0.3010299956639812 | 0.3010299956639812 | TypeError: Cannot convert a BigInt value to a number | TypeError: Cannot convert a Symbol value to a number | NaN | -Infinity | -Infinity
+log1p 8.517393171418904 | 0.4054651081081644 | 0.5 | 1.0986122886681096 | 1.0986122886681096 | TypeError: Cannot convert a BigInt value to a number | TypeError: Cannot convert a Symbol value to a number | NaN | 0 | -0
+log2 12.287712379549449 | -1 | 0.5 | 1 | 1 | TypeError: Cannot convert a BigInt value to a number | TypeError: Cannot convert a Symbol value to a number | NaN | -Infinity | -Infinity
+max 5000 | 2 | 0.5+2 | 3 | 3 | TypeError: Cannot convert a BigInt value to a number | TypeError: Cannot convert a Symbol value to a number | -Infinity | 0 | -0
+min 5000 | 0.5 | 0.5+2 | 2 | 2 | TypeError: Cannot convert a BigInt value to a number | TypeError: Cannot convert a Symbol value to a number | Infinity | 0 | -0
+pow Infinity | 0.25 | 0.5+2 | 8 | 8 | TypeError: Cannot convert a BigInt value to a number | TypeError: Cannot convert a Symbol value to a number | NaN | NaN | NaN
+round 5000 | 1 | 0.5 | 2 | 2 | TypeError: Cannot convert a BigInt value to a number | TypeError: Cannot convert a Symbol value to a number | NaN | 0 | -0
+sign 1 | 1 | 0.5 | 1 | 1 | TypeError: Cannot convert a BigInt value to a number | TypeError: Cannot convert a Symbol value to a number | NaN | 0 | -0
+sin -0.9879664387667768 | 0.479425538604203 | 0.5 | 0.9092974268256817 | 0.9092974268256817 | TypeError: Cannot convert a BigInt value to a number | TypeError: Cannot convert a Symbol value to a number | NaN | 0 | -0
+sinh Infinity | 0.5210953054937474 | 0.5 | 3.626860407847019 | 3.626860407847019 | TypeError: Cannot convert a BigInt value to a number | TypeError: Cannot convert a Symbol value to a number | NaN | 0 | -0
+sqrt 70.71067811865476 | 0.7071067811865476 | 0.5 | 1.4142135623730951 | 1.4142135623730951 | TypeError: Cannot convert a BigInt value to a number | TypeError: Cannot convert a Symbol value to a number | NaN | 0 | -0
+tan -6.3876422028441215 | 0.5463024898437905 | 0.5 | -2.185039863261519 | -2.185039863261519 | TypeError: Cannot convert a BigInt value to a number | TypeError: Cannot convert a Symbol value to a number | NaN | 0 | -0
+tanh 1 | 0.46211715726000974 | 0.5 | 0.9640275800758169 | 0.9640275800758169 | TypeError: Cannot convert a BigInt value to a number | TypeError: Cannot convert a Symbol value to a number | NaN | 0 | -0
+trunc 5000 | 0 | 0.5 | 2 | 2 | TypeError: Cannot convert a BigInt value to a number | TypeError: Cannot convert a Symbol value to a number | NaN | 0 | -0
+abs,acos,acosh,asin,asinh,atan,atanh,atan2,ceil,cbrt,expm1,clz32,cos,cosh,exp,floor,f16round,fround,hypot,imul,log,log1p,log2,log10,max,min,pow,random,round,sign,sin,sinh,sqrt,tan,tanh,trunc,E,LN10,LN2,LOG10E,LOG2E,PI,SQRT1_2,SQRT2
+0,1,1.5,65504,Infinity,65504,5.960464477539063e-8,0,0,5.960464477539063e-8,1.099609375,-1.099609375,NaN,Infinity,-Infinity,1.1920928955078125e-7,0.0999755859375,0.333251953125,2048,2052
+5,1.4142135623730951,1.414213562373095e+200,1.414213562373095e-200,13,0.37416573867739417,11.832159566199232,3,Infinity,1.4142135623730951e+308

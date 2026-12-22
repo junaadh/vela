@@ -8,7 +8,7 @@ use super::{
 use crate::shape;
 use crate::value::{
     CONFIGURABLE, ENUMERABLE, GET, INCLUDES, INDEX_OF, JOIN, LENGTH, POP, NEXT, PUSH, Pool, RETURN, S, SET, SLICE, Units, V, VALUE, Val,
-    WRITABLE, strict_eq, units,
+    WRITABLE, strict_eq, to_number, units,
 };
 use crate::{Fault, RunError, native};
 
@@ -92,8 +92,10 @@ pub(crate) enum Direct {
     MapDelete,
     SetDelete,
     ObjectFromEntries,
-    MathMax,
-    MathMin,
+    /// A function of `Math` of one number or two, by its native's id.
+    Math(u32),
+    /// `Math.max`, `Math.min` or `Math.hypot`, the same.
+    MathOfNumbers(u32),
     /// See `Heap::promise_call`.
     PromiseThen,
     PromiseCatch,
@@ -169,7 +171,7 @@ impl Each {
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 92] = [
+const ALL: [Direct; 125] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -260,8 +262,41 @@ const ALL: [Direct; 92] = [
     Direct::MapDelete,
     Direct::SetDelete,
     Direct::ObjectFromEntries,
-    Direct::MathMax,
-    Direct::MathMin,
+    Direct::MathOfNumbers(native::id::MAX),
+    Direct::MathOfNumbers(native::id::MIN),
+    Direct::MathOfNumbers(native::id::HYPOT),
+    Direct::Math(native::id::ABS),
+    Direct::Math(native::id::ACOS),
+    Direct::Math(native::id::ACOSH),
+    Direct::Math(native::id::ASIN),
+    Direct::Math(native::id::ASINH),
+    Direct::Math(native::id::ATAN),
+    Direct::Math(native::id::ATANH),
+    Direct::Math(native::id::ATAN2),
+    Direct::Math(native::id::CEIL),
+    Direct::Math(native::id::CBRT),
+    Direct::Math(native::id::EXPM1),
+    Direct::Math(native::id::CLZ32),
+    Direct::Math(native::id::COS),
+    Direct::Math(native::id::COSH),
+    Direct::Math(native::id::EXP),
+    Direct::Math(native::id::FLOOR),
+    Direct::Math(native::id::F16ROUND),
+    Direct::Math(native::id::FROUND),
+    Direct::Math(native::id::IMUL),
+    Direct::Math(native::id::LOG),
+    Direct::Math(native::id::LOG1P),
+    Direct::Math(native::id::LOG2),
+    Direct::Math(native::id::LOG10),
+    Direct::Math(native::id::POW),
+    Direct::Math(native::id::ROUND),
+    Direct::Math(native::id::SIGN),
+    Direct::Math(native::id::SIN),
+    Direct::Math(native::id::SINH),
+    Direct::Math(native::id::SQRT),
+    Direct::Math(native::id::TAN),
+    Direct::Math(native::id::TANH),
+    Direct::Math(native::id::TRUNC),
 ];
 
 /// A built-in function's own entry: its receiver and its arguments, where every call leaves
@@ -299,6 +334,7 @@ const LEAVES: [Leaf; ALL.len()] = leaves!(
     0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33
     34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 66 67 68 69 70 71 72 73 74 75
     76 77 78 79 80 81 82 83 84 85 86 87 88 89 90 91
+    92 93 94 95 96 97 98 99 100 101 102 103 104 105 106 107 108 109 110 111 112 113 114 115 116 117 118 119 120 121 122 123 124
 );
 
 impl Heap {
@@ -440,7 +476,20 @@ impl Heap {
                 _ => None,
             },
             Direct::ObjectFromEntries => self.from_entries(pool, arg(0))?,
-            Direct::MathMax | Direct::MathMin => native::extreme_of_numbers(args, direct == Direct::MathMax).map(Val::num),
+            Direct::MathOfNumbers(id) => native::math_of_numbers(id, args).map(Val::num),
+            Direct::Math(id) => {
+                let two = matches!(id, native::id::ATAN2 | native::id::IMUL | native::id::POW);
+                // A primitive that has a number; objects may run code, and the rest throw.
+                let number = |value: Val| match value.unpack() {
+                    V::Num(number) => Ok(Some(number)),
+                    V::Str(_) | V::Bool(_) | V::Null | V::Undefined => to_number(pool, self, value).map(Some),
+                    _ => Ok(None),
+                };
+                match (number(arg(0))?, if two { number(arg(1))? } else { Some(f64::NAN) }) {
+                    (Some(x), Some(y)) => Some(Val::num(native::math(id, x, y))),
+                    _ => None,
+                }
+            }
             Direct::ObjectAssign => self.assign(pool, args)?,
             Direct::DefineProperty => self.define_new(pool, arg(0), arg(1), arg(2))?,
             Direct::ObjectFreeze => match arg(0).unpack() {
@@ -603,6 +652,17 @@ impl Heap {
         }
         let shape = self.object(rec.props)?.shape;
         Ok(self.shapes.property(shape, iterator).is_none())
+    }
+
+    /// Whether `value` is surely an array that [Heap::spreads_plainly]: one with nothing of
+    /// its own but its elements, while the last check of the iterators holds.
+    #[inline]
+    pub(crate) fn surely_spreads_plainly(&self, value: Val) -> bool {
+        let V::Array(index) = value.unpack() else {
+            return false;
+        };
+        let rec = &self.arrays.items[index as usize];
+        rec.props == NO_OBJECT && rec.flags & (HOLEY | INDEX_ACCESSOR | CUSTOM_PROTO) == 0 && self.array_iteration_holds()
     }
 
     /// Whether what [Heap::check_array_iteration] found is still so.

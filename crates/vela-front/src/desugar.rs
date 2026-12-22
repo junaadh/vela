@@ -117,21 +117,16 @@ enum Target {
 }
 
 impl Desugar {
-    /// What spread and array patterns read: `src` when it is an array, else what its
-    /// iterator gives, collected: `(%t = src, %is_array(%t) ? %t : %iterable(%t))`.
-    /// Only with `iteration`. Parameter lists are arrays already.
-    fn iterable(&mut self, src: Box<ast::Expr>) -> Box<ast::Expr> {
-        self.iterable_taking(src, None)
-    }
-
-    /// What a spread in an array literal, a call or `new` reads: the same choice as
-    /// `iterable`, but an array literal is checked too, and the check is `%spread_array`.
+    /// What a spread in an array literal, a call or `new` reads: as `iterable_taking`, but
+    /// an array literal is checked too, and the check is `%spread_array`.
     fn spread_value(&mut self, src: Box<ast::Expr>) -> Box<ast::Expr> {
         self.chosen(src, None, false, "%spread_array")
     }
 
-    /// `iterable`, reading only the first `count` values from an iterator (then closing
-    /// it), when given: an array pattern without a rest element.
+    /// What an array pattern reads: `src` when it is an array, else what its iterator gives,
+    /// collected: `(%t = src, %is_array(%t) ? %t : %iterable(%t))`; only the first `count`
+    /// values (then closing it), when given: a pattern without a rest element. Only with
+    /// `iteration`. Parameter lists are arrays already.
     fn iterable_taking(&mut self, src: Box<ast::Expr>, count: Option<usize>) -> Box<ast::Expr> {
         self.chosen(src, count, true, "%is_array")
     }

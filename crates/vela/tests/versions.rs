@@ -132,6 +132,18 @@ fn flags_outside_what_vela_follows_are_errors() {
 }
 
 #[test]
+fn built_ins_newer_than_the_target_are_missing() {
+    for (node, expected) in [
+        ("22", "undefined,undefined,undefined"),
+        ("24", "function,undefined,undefined"),
+        ("26", "function,function,function"),
+    ] {
+        let (value, _) = run("newer_built_ins.mjs", Some(node), None);
+        assert_eq!(value, Ok(Value::from(expected)), "Node {node}");
+    }
+}
+
+#[test]
 fn import_meta_has_the_target_nodes_properties() {
     for (node, expected) in [
         ("18.0", "url"),

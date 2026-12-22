@@ -219,6 +219,11 @@ fn get_or_insert_methods() {
 }
 
 #[test]
+fn math_converts_objects_and_agrees_to_the_last_digit() {
+    agree_with_file("math.mjs");
+}
+
+#[test]
 fn spread_reads_iterators_and_copies_plain_arrays() {
     agree_with_file("spread.mjs");
 }

@@ -1,73 +1,58 @@
-// `Math`.
+// `Math`, in V8's order. The VM does the calls of numbers itself (`Direct::Math`): these
+// convert what is not one.
 // Part of the prelude: see `builtins` in vela-front/src/lib.rs for the order.
 
+function numbersOf(values: unknown[]): number[] {
+  const numbers: number[] = [];
+  for (let i = 0; i < values.length; i++) numbers.push(toNumber(values[i]));
+  return numbers;
+}
+
 const Math = {
-  PI: 3.141592653589793,
-  E: 2.718281828459045,
-  LN2: 0.6931471805599453,
-  LN10: 2.302585092994046,
-  LOG2E: 1.4426950408889634,
-  LOG10E: 0.4342944819032518,
-  SQRT2: 1.4142135623730951,
-  SQRT1_2: 0.7071067811865476,
-  abs(x: number): number { return __vela_native("abs", x); },
-  acos(x: number): number { return __vela_native("acos", x); },
-  acosh(x: number): number { return __vela_native("acosh", x); },
-  asin(x: number): number { return __vela_native("asin", x); },
-  asinh(x: number): number { return __vela_native("asinh", x); },
-  atan(x: number): number { return __vela_native("atan", x); },
-  atanh(x: number): number { return __vela_native("atanh", x); },
-  atan2(y: number, x: number): number { return __vela_native("atan2", y, x); },
-  cbrt(x: number): number { return __vela_native("cbrt", x); },
-  ceil(x: number): number { return __vela_native("ceil", x); },
-  clz32(x: number): number { return __vela_native("clz32", x); },
-  cos(x: number): number { return __vela_native("cos", x); },
-  cosh(x: number): number { return __vela_native("cosh", x); },
-  exp(x: number): number { return __vela_native("exp", x); },
-  expm1(x: number): number { return __vela_native("expm1", x); },
-  floor(x: number): number { return __vela_native("floor", x); },
-  fround(x: number): number { return __vela_native("fround", x); },
-  imul(a: number, b: number): number { return __vela_native("imul", a, b); },
-  log(x: number): number { return __vela_native("log", x); },
-  log1p(x: number): number { return __vela_native("log1p", x); },
-  log10(x: number): number { return __vela_native("log10", x); },
-  log2(x: number): number { return __vela_native("log2", x); },
-  pow(x: number, y: number): number { return __vela_native("pow", x, y); },
+  abs(x: unknown): number { return __vela_native("abs", toNumber(x)); },
+  acos(x: unknown): number { return __vela_native("acos", toNumber(x)); },
+  acosh(x: unknown): number { return __vela_native("acosh", toNumber(x)); },
+  asin(x: unknown): number { return __vela_native("asin", toNumber(x)); },
+  asinh(x: unknown): number { return __vela_native("asinh", toNumber(x)); },
+  atan(x: unknown): number { return __vela_native("atan", toNumber(x)); },
+  atanh(x: unknown): number { return __vela_native("atanh", toNumber(x)); },
+  atan2(y: unknown, x: unknown): number { return __vela_native("atan2", toNumber(y), toNumber(x)); },
+  ceil(x: unknown): number { return __vela_native("ceil", toNumber(x)); },
+  cbrt(x: unknown): number { return __vela_native("cbrt", toNumber(x)); },
+  expm1(x: unknown): number { return __vela_native("expm1", toNumber(x)); },
+  clz32(x: unknown): number { return __vela_native("clz32", toNumber(x)); },
+  cos(x: unknown): number { return __vela_native("cos", toNumber(x)); },
+  cosh(x: unknown): number { return __vela_native("cosh", toNumber(x)); },
+  exp(x: unknown): number { return __vela_native("exp", toNumber(x)); },
+  floor(x: unknown): number { return __vela_native("floor", toNumber(x)); },
+  f16round(x: unknown): number { return __vela_native("f16round", toNumber(x)); },
+  fround(x: unknown): number { return __vela_native("fround", toNumber(x)); },
+  hypot(...values: unknown[]): number { return __vela_native("hypot", numbersOf(values)); },
+  imul(a: unknown, b: unknown): number { return __vela_native("imul", toNumber(a), toNumber(b)); },
+  log(x: unknown): number { return __vela_native("log", toNumber(x)); },
+  log1p(x: unknown): number { return __vela_native("log1p", toNumber(x)); },
+  log2(x: unknown): number { return __vela_native("log2", toNumber(x)); },
+  log10(x: unknown): number { return __vela_native("log10", toNumber(x)); },
+  max(...values: unknown[]): number { return __vela_native("max", numbersOf(values)); },
+  min(...values: unknown[]): number { return __vela_native("min", numbersOf(values)); },
+  pow(x: unknown, y: unknown): number { return __vela_native("pow", toNumber(x), toNumber(y)); },
   random(): number { return __vela_native("random"); },
-  round(x: number): number { return __vela_native("round", x); },
-  sign(x: number): number { return __vela_native("sign", x); },
-  sin(x: number): number { return __vela_native("sin", x); },
-  sinh(x: number): number { return __vela_native("sinh", x); },
-  sqrt(x: number): number { return __vela_native("sqrt", x); },
-  tan(x: number): number { return __vela_native("tan", x); },
-  tanh(x: number): number { return __vela_native("tanh", x); },
-  trunc(x: number): number { return __vela_native("trunc", x); },
-  max(...values: number[]): number {
-    let best: number = -Infinity;
-    for (const value of values) {
-      best = __vela_native("max", best, value);
-    }
-    return best;
-  },
-  min(...values: number[]): number {
-    let best: number = Infinity;
-    for (const value of values) {
-      best = __vela_native("min", best, value);
-    }
-    return best;
-  },
-  hypot(...values: number[]): number {
-    let sum = 0;
-    let infinite = false;
-    for (const value of values) {
-      const n = toNumber(value);
-      if (n === Infinity || n === -Infinity) {
-        infinite = true;
-      }
-      sum += n * n;
-    }
-    return infinite ? Infinity : __vela_native("sqrt", sum);
-  },
+  round(x: unknown): number { return __vela_native("round", toNumber(x)); },
+  sign(x: unknown): number { return __vela_native("sign", toNumber(x)); },
+  sin(x: unknown): number { return __vela_native("sin", toNumber(x)); },
+  sinh(x: unknown): number { return __vela_native("sinh", toNumber(x)); },
+  sqrt(x: unknown): number { return __vela_native("sqrt", toNumber(x)); },
+  tan(x: unknown): number { return __vela_native("tan", toNumber(x)); },
+  tanh(x: unknown): number { return __vela_native("tanh", toNumber(x)); },
+  trunc(x: unknown): number { return __vela_native("trunc", toNumber(x)); },
+  E: 2.718281828459045,
+  LN10: 2.302585092994046,
+  LN2: 0.6931471805599453,
+  LOG10E: 0.4342944819032518,
+  LOG2E: 1.4426950408889634,
+  PI: 3.141592653589793,
+  SQRT1_2: 0.7071067811865476,
+  SQRT2: 1.4142135623730951,
 };
 
 // As in JavaScript: the constants read-only, nothing enumerable.
@@ -76,3 +61,4 @@ for (const key of __vela_native("ownNames", Math) as string[]) {
   __vela_native("defineProperty", Math, key, (Math as Record<string, unknown>)[key], constant ? 0 : 5);
 }
 __vela_native("defineProperty", Math, Symbol.toStringTag, "Math", 4);
+for (const variadic of [Math.max, Math.min, Math.hypot]) __vela_native("defineProperty", variadic, "length", 2, 4);

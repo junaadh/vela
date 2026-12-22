@@ -41,6 +41,7 @@ natives! {
     COSH = "cosh",
     EXP = "exp",
     EXPM1 = "expm1",
+    F16ROUND = "f16round",
     FLOOR = "floor",
     FROUND = "fround",
     HYPOT = "hypot",
@@ -255,14 +256,104 @@ pub(crate) fn better_extreme(best: f64, v: f64, max: bool) -> f64 {
     if better { v } else { best }
 }
 
-/// `Math.max` or `Math.min` of arguments that are already numbers. `None` when any
-/// argument is not a number, so the prelude converts them in order.
-pub(crate) fn extreme_of_numbers(args: &[Val], max: bool) -> Option<f64> {
-    let mut best = if max { f64::NEG_INFINITY } else { f64::INFINITY };
-    for &arg in args {
-        best = better_extreme(best, arg.as_num()?, max);
+/// `Math.max`, `Math.min` or `Math.hypot`, native `id`, of `args`. `None` when any is not a
+/// number: the prelude converts them, in order.
+pub(crate) fn math_of_numbers(id: u32, args: &[Val]) -> Option<f64> {
+    if id != id::HYPOT {
+        let max = id == id::MAX;
+        let mut best = if max { f64::NEG_INFINITY } else { f64::INFINITY };
+        for arg in args {
+            best = better_extreme(best, arg.as_num()?, max);
+        }
+        return Some(best);
     }
-    Some(best)
+    let (mut most, mut nan) = (0.0, false);
+    for arg in args {
+        let size = arg.as_num()?.abs();
+        nan |= size.is_nan();
+        if size > most {
+            most = size;
+        }
+    }
+    if most == f64::INFINITY || most == 0.0 && !nan {
+        return Some(most);
+    }
+    if nan {
+        return Some(f64::NAN);
+    }
+    // As V8: scaled by the largest, so that no square overflows, and Kahan's sum.
+    let (mut sum, mut lost) = (0.0, 0.0);
+    for arg in args {
+        let part = arg.as_num()?.abs() / most;
+        let term = part * part - lost;
+        let next = sum + term;
+        lost = (next - sum) - term;
+        sum = next;
+    }
+    Some(sum.sqrt() * most)
+}
+
+/// The function of `Math` native `id` is, of `x`, and of `y` when it takes two.
+#[inline(always)]
+pub(crate) fn math(id: u32, x: f64, y: f64) -> f64 {
+    match id {
+        id::ABS => x.abs(),
+        id::ACOS => libm::acos(x),
+        id::ACOSH => libm::acosh(x),
+        id::ASIN => libm::asin(x),
+        id::ASINH => libm::asinh(x),
+        id::ATAN => libm::atan(x),
+        id::ATANH => libm::atanh(x),
+        id::ATAN2 => libm::atan2(x, y),
+        id::CBRT => libm::cbrt(x),
+        id::CEIL => x.ceil(),
+        id::CLZ32 => f64::from(to_uint32(x).leading_zeros()),
+        id::COS => libm::cos(x),
+        id::COSH => libm::cosh(x),
+        id::EXP => libm::exp(x),
+        id::EXPM1 => libm::expm1(x),
+        id::F16ROUND => f16round(x),
+        id::FLOOR => x.floor(),
+        id::FROUND => f64::from(x as f32),
+        id::IMUL => f64::from((to_uint32(x) as i32).wrapping_mul(to_uint32(y) as i32)),
+        id::LOG => libm::log(x),
+        id::LOG1P => libm::log1p(x),
+        id::LOG10 => libm::log10(x),
+        id::LOG2 => libm::log2(x),
+        id::POW => crate::value::pow(x, y),
+        // Halves round up, toward +Infinity; the sign of zero is kept.
+        id::ROUND => {
+            if !x.is_finite() || x == 0.0 {
+                return x;
+            }
+            let floor = x.floor();
+            let r = if x - floor >= 0.5 { floor + 1.0 } else { floor };
+            if r == 0.0 && x < 0.0 { -0.0 } else { r }
+        }
+        id::SIGN => if x.is_nan() || x == 0.0 { x } else { x.signum() },
+        id::SIN => libm::sin(x),
+        id::SINH => libm::sinh(x),
+        id::SQRT => x.sqrt(),
+        id::TAN => libm::tan(x),
+        id::TANH => libm::tanh(x),
+        id::TRUNC => x.trunc(),
+        _ => unreachable!("no function of Math"),
+    }
+}
+
+/// `x` as the nearest half-precision number, ties to even.
+fn f16round(x: f64) -> f64 {
+    let size = x.abs();
+    if !x.is_finite() || size == 0.0 {
+        return x;
+    }
+    if size >= 65520.0 {
+        return f64::INFINITY.copysign(x);
+    }
+    // One unit in the last place: ten bits below the first, and never under 2^-24.
+    let first = (size.to_bits() >> 52) as i32 - 1023;
+    let unit = 2f64.powi((first - 10).max(-24));
+    ((size / unit).round_ties_even() * unit).copysign(x)
 }
 
 /// The index of native `name`.
@@ -293,9 +384,6 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
     let heap = &mut vm.heap;
     let arg = |i: usize| args.get(i).copied().unwrap_or(Val::UNDEFINED);
     let num = |heap: &Heap, i: usize| to_number(pool, heap, arg(i));
-    let math1 = |heap: &Heap, f: fn(f64) -> f64| -> Result<Val, RunError> {
-        Ok(Val::num(f(num(heap, 0)?)))
-    };
     match id {
         id::CAPTURE_FRAMES => vm.capture_frames(program, arg(0)),
         id::ITERATED => match vm.iterated(program, arg(0)) {
@@ -307,68 +395,14 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
             vm.set_realm(arg(0));
             Ok(Val::UNDEFINED)
         }
-        id::ABS => math1(heap, f64::abs),
-        id::ACOS => math1(heap, f64::acos),
-        id::ACOSH => math1(heap, f64::acosh),
-        id::ASIN => math1(heap, f64::asin),
-        id::ASINH => math1(heap, f64::asinh),
-        id::ATAN => math1(heap, f64::atan),
-        id::ATANH => math1(heap, f64::atanh),
-        id::ATAN2 => Ok(Val::num(num(heap, 0)?.atan2(num(heap, 1)?))),
-        id::CBRT => math1(heap, f64::cbrt),
-        id::CEIL => math1(heap, f64::ceil),
-        id::CLZ32 => Ok(Val::num(f64::from(to_uint32(num(heap, 0)?).leading_zeros()))),
-        id::COS => math1(heap, f64::cos),
-        id::COSH => math1(heap, f64::cosh),
-        id::EXP => math1(heap, f64::exp),
-        id::EXPM1 => math1(heap, f64::exp_m1),
-        id::FLOOR => math1(heap, f64::floor),
-        id::FROUND => math1(heap, |x| f64::from(x as f32)),
-        id::HYPOT => {
-            let mut values = Vec::with_capacity(args.len());
-            for i in 0..args.len() {
-                values.push(num(heap, i)?);
-            }
-            Ok(Val::num(if values.iter().any(|v| v.is_infinite()) {
-                f64::INFINITY
-            } else {
-                values.iter().map(|v| v * v).sum::<f64>().sqrt()
-            }))
-        }
-        id::IMUL => {
-            let (a, b) = (to_uint32(num(heap, 0)?) as i32, to_uint32(num(heap, 1)?) as i32);
-            Ok(Val::num(f64::from(a.wrapping_mul(b))))
-        }
-        id::LOG => math1(heap, f64::ln),
-        id::LOG1P => math1(heap, f64::ln_1p),
-        id::LOG10 => math1(heap, f64::log10),
-        id::LOG2 => math1(heap, f64::log2),
-        id::MAX | id::MIN => {
-            let max = id == id::MAX;
-            let mut best = if max { f64::NEG_INFINITY } else { f64::INFINITY };
-            for i in 0..args.len() {
-                best = better_extreme(best, num(heap, i)?, max);
-            }
-            Ok(Val::num(best))
-        }
-        id::POW => Ok(Val::num(crate::value::pow(num(heap, 0)?, num(heap, 1)?))),
         id::RANDOM => Ok(Val::num(heap.random())),
-        id::ROUND => math1(heap, |x| {
-            // Halves round up, toward +Infinity; the sign of zero is kept.
-            if !x.is_finite() || x == 0.0 {
-                return x;
-            }
-            let floor = x.floor();
-            let r = if x - floor >= 0.5 { floor + 1.0 } else { floor };
-            if r == 0.0 && x < 0.0 { -0.0 } else { r }
-        }),
-        id::SIGN => math1(heap, |x| if x.is_nan() || x == 0.0 { x } else { x.signum() }),
-        id::SIN => math1(heap, f64::sin),
-        id::SINH => math1(heap, f64::sinh),
-        id::SQRT => math1(heap, f64::sqrt),
-        id::TAN => math1(heap, f64::tan),
-        id::TANH => math1(heap, f64::tanh),
-        id::TRUNC => math1(heap, f64::trunc),
+        // Of an array of numbers.
+        id::MAX | id::MIN | id::HYPOT => match arg(0).unpack() {
+            V::Array(index) => Ok(math_of_numbers(id, heap.elements(index)).map_or(Val::UNDEFINED, Val::num)),
+            _ => Err(RunError::Fault(Fault::NotArray)),
+        },
+        id::ATAN2 | id::IMUL | id::POW => Ok(Val::num(math(id, num(heap, 0)?, num(heap, 1)?))),
+        id::ABS..=id::TRUNC => Ok(Val::num(math(id, num(heap, 0)?, f64::NAN))),
 
         id::TO_NUMBER => Ok(Val::num(num(heap, 0)?)),
         id::TO_STRING => {

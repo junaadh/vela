@@ -3,7 +3,7 @@
 
 // The VM's native functions (vela-vm src/native.rs), one overload each: a name not
 // listed here does not type-check.
-// Math: each converts its arguments to numbers.
+// Math: primitives are converted to numbers; an object must have been.
 declare function __vela_native(name: "abs", x: unknown): number;
 declare function __vela_native(name: "acos", x: unknown): number;
 declare function __vela_native(name: "acosh", x: unknown): number;
@@ -18,6 +18,7 @@ declare function __vela_native(name: "cos", x: unknown): number;
 declare function __vela_native(name: "cosh", x: unknown): number;
 declare function __vela_native(name: "exp", x: unknown): number;
 declare function __vela_native(name: "expm1", x: unknown): number;
+declare function __vela_native(name: "f16round", x: unknown): number;
 declare function __vela_native(name: "floor", x: unknown): number;
 declare function __vela_native(name: "fround", x: unknown): number;
 declare function __vela_native(name: "log", x: unknown): number;
@@ -35,8 +36,9 @@ declare function __vela_native(name: "trunc", x: unknown): number;
 declare function __vela_native(name: "atan2", a: unknown, b: unknown): number;
 declare function __vela_native(name: "imul", a: unknown, b: unknown): number;
 declare function __vela_native(name: "pow", a: unknown, b: unknown): number;
-declare function __vela_native(name: "max", a: unknown, b: unknown): number;
-declare function __vela_native(name: "min", a: unknown, b: unknown): number;
+declare function __vela_native(name: "max", numbers: number[]): number;
+declare function __vela_native(name: "min", numbers: number[]): number;
+declare function __vela_native(name: "hypot", numbers: number[]): number;
 declare function __vela_native(name: "random"): number;
 
 // Conversions and strings.

@@ -3078,6 +3078,11 @@ handlers! {
         let ops = &cx.program.operands[..];
         let at = args as usize;
         let len = ops[at + 1] as usize;
+        // What every spread, array pattern and `for...of` asks, of an ordinary array.
+        if matches!(ops[at], crate::native::id::ARRAY_SPREADS | crate::native::id::ARRAY_ITERATES) && cx.vm.heap.surely_spreads_plainly(r!(ops[at + 2])) {
+            w!(dst, Val::TRUE);
+            next!(pc + 1)
+        }
         let mut values = core::mem::take(&mut cx.vm.native_args);
         values.clear();
         for &slot in &ops[at + 2..at + 2 + len] {
