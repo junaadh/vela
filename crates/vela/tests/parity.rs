@@ -219,6 +219,12 @@ fn get_or_insert_methods() {
 }
 
 #[test]
+fn arrays_as_text() {
+    agree_with_file("array_text.cjs");
+    agree_with_file("array_to_string.cjs");
+}
+
+#[test]
 fn object_entries_and_values() {
     agree_with_file("object_items.cjs");
 }

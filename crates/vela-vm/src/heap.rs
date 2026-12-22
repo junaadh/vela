@@ -476,6 +476,9 @@ const PLAIN_MAP_ITERATOR: usize = 90;
 const PLAIN_SET_ITERATOR: usize = 91;
 /// The private symbol an `ArrayIterator` keeps the array under.
 const ITERATED_SLOT: usize = 92;
+/// `Array.prototype.join` and `Array.prototype.toString`, for nested arrays in `join`.
+const ARRAY_JOIN: usize = 93;
+const ARRAY_TO_STRING: usize = 94;
 
 /// What iterating an array does, while it is what the prelude defined.
 struct ArrayIteration {
@@ -497,7 +500,7 @@ struct CollectionIteration {
     next: u32,
 }
 
-const INTRINSICS: usize = 93;
+const INTRINSICS: usize = 95;
 
 /// Fixed-size table of prelude-registered intrinsics (`[Val; INTRINSICS]` exceeds std's
 /// 32-element `Default` impl).
@@ -3913,7 +3916,7 @@ impl Heap {
     /// ToString of an array: its elements joined with commas.
     pub(crate) fn joined(&self, pool: Pool<'_>, index: u32) -> Result<Vec<u16>, RunError> {
         let mut out = Vec::new();
-        self.join_into(pool, index, &[u16::from(b',')], &mut out, &mut Vec::new())?;
+        self.join_into(pool, index, &[u16::from(b',')], &mut out, &mut Vec::new(), false)?;
         Ok(out)
     }
 
@@ -3925,7 +3928,8 @@ impl Heap {
     }
 
     /// `Array.prototype.join`: `undefined` and `null` elements are empty, and an array
-    /// already being joined (a cycle) is too.
+    /// already being joined (a cycle) is too. With `plain`, false when an element converts
+    /// through a method of its own, at any depth: the library's `join` calls it.
     fn join_into(
         &self,
         pool: Pool<'_>,
@@ -3933,21 +3937,31 @@ impl Heap {
         separator: &[u16],
         out: &mut Vec<u16>,
         seen: &mut Vec<u32>,
-    ) -> Result<(), RunError> {
+        plain: bool,
+    ) -> Result<bool, RunError> {
         if seen.contains(&index) {
-            return Ok(());
+            return Ok(true);
         }
         seen.push(index);
         for (i, &value) in self.elements(index).iter().enumerate() {
             if i > 0 {
                 out.extend_from_slice(separator);
             }
-            if !matches!(value.unpack(), V::Undefined | V::Null) && value != Val::HOLE {
-                self.string_into(pool, value, out, seen)?;
+            match value.unpack() {
+                V::Undefined | V::Null => {}
+                _ if value == Val::HOLE => {}
+                V::Object(_) | V::Fn(_) | V::Closure(_) if plain => return Ok(false),
+                V::Array(inner) if plain => {
+                    let rec = self.array(inner)?;
+                    if rec.flags & CUSTOM_PROTO != 0 || rec.props != NO_OBJECT || !self.join_into(pool, inner, &[u16::from(b',')], out, seen, true)? {
+                        return Ok(false);
+                    }
+                }
+                _ => self.string_into(pool, value, out, seen)?,
             }
         }
         seen.pop();
-        Ok(())
+        Ok(true)
     }
 
     fn string_into(
@@ -3965,7 +3979,9 @@ impl Heap {
             V::Null => ascii(out, "null"),
             V::Undefined => ascii(out, "undefined"),
             V::Object(_) => out.extend_from_slice(pool.get(OBJECT_STRING)),
-            V::Array(index) => self.join_into(pool, index, &[u16::from(b',')], out, seen)?,
+            V::Array(index) => {
+                self.join_into(pool, index, &[u16::from(b',')], out, seen, false)?;
+            }
             V::BigInt(_) => out.extend(self.bigint_units(value, 10).unwrap_or_default()),
             V::Fn(_) | V::Closure(_) => out.extend(self.function_text(pool, value)),
             V::Symbol(_) => return Err(RunError::Fault(Fault::SymbolToString)),
@@ -3986,6 +4002,27 @@ impl Heap {
         } else {
             n.min(len as f64) as usize
         })
+    }
+
+    /// Whether `Array.prototype.join` and `Array.prototype.toString` are still the
+    /// prelude's own data properties and no prototype has indexed properties.
+    fn plain_array_join(&mut self, pool: Pool<'_>) -> bool {
+        if self.proto_indices {
+            return false;
+        }
+        let proto = self.intrinsics[ARRAY_PROTO];
+        let join = self.intrinsics[ARRAY_JOIN];
+        let to_string = self.intrinsics[ARRAY_TO_STRING];
+        if join == Val::UNDEFINED || to_string == Val::UNDEFINED {
+            return false;
+        }
+        const TO_STRING: [u16; 8] = [
+            b't' as u16, b'o' as u16, b'S' as u16, b't' as u16,
+            b'r' as u16, b'i' as u16, b'n' as u16, b'g' as u16,
+        ];
+        let to_string_atom = self.atom(pool, &TO_STRING);
+        self.data_get(proto, JOIN) == Some(join)
+            && self.data_get(proto, to_string_atom) == Some(to_string)
     }
 
     /// `target.atom(args)` when `target` is an array or a string, whose methods are
@@ -4057,22 +4094,33 @@ impl Heap {
                         self.arrays.items[index as usize].len -= 1;
                         value.unhole()
                     }
-                    // Objects convert through their own `toString`: the prelude's `join`.
-                    JOIN if self.registered(ARRAY_PROTO)
-                        && self
-                            .elements(index)
-                            .iter()
-                            .any(|value| matches!(value.unpack(), V::Object(_) | V::Fn(_) | V::Closure(_))) =>
-                    {
-                        return Ok(None);
-                    }
+                    // Objects/functions and patched nested arrays convert in the prelude's `join`.
                     JOIN => {
+                        if self.registered(ARRAY_PROTO) {
+                            // A hole reads the prototype's element.
+                            if self.proto_indices && self.elements(index).contains(&Val::HOLE) {
+                                return Ok(None);
+                            }
+                            let mut nested = false;
+                            for &value in self.elements(index) {
+                                match value.unpack() {
+                                    V::Object(_) | V::Fn(_) | V::Closure(_) => return Ok(None),
+                                    V::Array(_) => nested = true,
+                                    _ => {}
+                                }
+                            }
+                            if nested && !self.plain_array_join(pool) {
+                                return Ok(None);
+                            }
+                        }
                         let separator = match arg(0) {
                             value if value == Val::UNDEFINED => vec![u16::from(b',')],
                             value => self.to_units(pool, value)?,
                         };
                         let mut out = Vec::new();
-                        self.join_into(pool, index, &separator, &mut out, &mut Vec::new())?;
+                        if !self.join_into(pool, index, &separator, &mut out, &mut Vec::new(), self.registered(ARRAY_PROTO))? {
+                            return Ok(None);
+                        }
                         self.alloc_str(&out)?
                     }
                     INDEX_OF | INCLUDES => {
@@ -4112,8 +4160,8 @@ impl Heap {
                 // Borrowed, never copied: a call must not cost the string's length.
                 let len = units(pool, self, s).len();
                 Ok(Some(match atom {
-                    // An object needle converts in the prelude (`includes` rejects a RegExp).
-                    INDEX_OF | INCLUDES if matches!(arg(0).unpack(), V::Object(_)) && self.registered(STRING_PROTO) => {
+                    // A needle that can run code converts in the prelude (`includes` rejects a RegExp).
+                    INDEX_OF | INCLUDES if runs_code(arg(0)) && self.registered(STRING_PROTO) => {
                         return Ok(None);
                     }
                     INDEX_OF | INCLUDES => {

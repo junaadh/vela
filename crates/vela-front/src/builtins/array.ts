@@ -31,6 +31,8 @@ const sortItems = <T>(items: T[], compare: Comparator<T>, byText: boolean, kind:
 const ARRAY_SORT = 0;
 const COPY_SORT = 1;
 const TYPED_SORT = 2;
+// Arrays currently being joined, to break cycles without calling patchable methods.
+const joiningArrays: unknown[] = [];
 
 function checkComparator(compare: unknown): void {
   if (compare !== undefined && typeof compare !== "function") {
@@ -601,18 +603,30 @@ class Array<T> {
     return false;
   }
   join(separator?: string): string {
+    const source = toObject(this) as ArrayLike<T>;
+    const len = toLength(source.length);
     const glue = separator === undefined ? "," : stringOf(separator);
-    let out = "";
-    for (let i = 0; i < this.length; i++) {
-      if (i > 0) {
-        out += glue;
-      }
-      const item = this[i];
-      if (item !== undefined && item !== null) {
-        out += stringOf(item);
+    for (let i = 0; i < joiningArrays.length; i++) {
+      if (joiningArrays[i] === source) {
+        return "";
       }
     }
-    return out;
+    __vela_native("appendElement", joiningArrays, source);
+    try {
+      let out = "";
+      for (let i = 0; i < len; i++) {
+        if (i > 0) {
+          out += glue;
+        }
+        const item = source[i];
+        if (item !== undefined && item !== null) {
+          out += stringOf(item);
+        }
+      }
+      return out;
+    } finally {
+      joiningArrays.pop();
+    }
   }
   lastIndexOf(searchElement: T, ...fromIndex: number[]): number {
     const source = toObject(this) as T[];
@@ -822,7 +836,9 @@ class Array<T> {
     return copy;
   }
   toString(): string {
-    return this.join(",");
+    const source = toObject(this) as Properties;
+    const join = source.join;
+    return (typeof join === "function" ? __vela_call(join, source) : __vela_call(objectToString, source)) as string;
   }
   unshift(...items: T[]): number {
     if (__vela_native("spliceElements", this, 0, 0, items)) {
@@ -860,6 +876,8 @@ for (const [name, length] of [["concat", 1], ["push", 1], ["unshift", 1], ["spli
 }
 // What the VM compares to know that `slice` and the like make plain arrays.
 __vela_native("arraySetup", Array, __vela_native("getterOf", Array, Symbol.species), Symbol.species);
+__vela_native("setIntrinsic", 93, Array.prototype.join);
+__vela_native("setIntrinsic", 94, Array.prototype.toString);
 const arrayValues = Array.prototype.values;
 __vela_native("defineProperty", Array.prototype, Symbol.iterator, arrayValues, 5);
 

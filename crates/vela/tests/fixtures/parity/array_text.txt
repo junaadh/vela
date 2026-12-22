@@ -1,0 +1,31 @@
+1 | 1,o | 1,2,3,o | 1-2,3,,-
+1,2;3 |  | 1 | 1,1,2
+own-join | own-join
+9 | 1,2
+asepb,csepd | sepabcd
+threw TypeError 
+threw TypeError 
+1,o, | 1+o+
+1,2, | 1,2,,1,2,
+o,,3 | o,,3
+o, | o,
+1,2,
+threw Error bomb
+ok, | ok,
+1,[] | 1,[]
+1,patched | 1
+1,J | J
+1,2
+got
+4
+0,proto,2
+0,,2
+o-o
+1 | true | 3 | x/y/ | xRy1 | xRyR
+true | true | 111x | x111 | true | 0 | x1y11o2
+1 | 1 | aS | aSS | 0
+0 | true | 3
+threw TypeError 
+threw TypeError 
+threw TypeError 
+1.5,0,1e+21,NaN,true,2,é,ё,, |  |

@@ -692,6 +692,8 @@ class Object {
     return enumerableItems(value, false);
   }
 }
+// What `Array.prototype.toString` falls back to, whatever a program puts in its place.
+const objectToString = Object.prototype.toString;
 __vela_native("setIntrinsic", 10, Object.prototype);
 __vela_native("setIntrinsic", 34, Object.prototype.isPrototypeOf);
 

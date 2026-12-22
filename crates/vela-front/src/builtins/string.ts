@@ -102,7 +102,7 @@ class String {
     const source: string = typeof this === "string" ? this : searchReceiver(this, "concat");
     let out = source;
     for (const part of strings) {
-      out += part;
+      out += typeof part === "string" ? part : stringOf(part);
     }
     return out;
   }
@@ -116,7 +116,7 @@ class String {
   }
   lastIndexOf(searchString: string, position?: number): number {
     const source: string = typeof this === "string" ? this : searchReceiver(this, "lastIndexOf");
-    const text = "" + searchString;
+    const text = typeof searchString === "string" ? searchString : stringOf(searchString);
     // A position that is NaN (undefined among them) is +Infinity: the whole string.
     const at = toNumber(position);
     let i = at !== at ? source.length - text.length : toInteger(at);
@@ -132,7 +132,7 @@ class String {
   }
   localeCompare(that: string): number {
     const source: string = typeof this === "string" ? this : searchReceiver(this, "localeCompare");
-    const text = "" + that;
+    const text = typeof that === "string" ? that : stringOf(that);
     if (source < text) {
       return -1;
     }
@@ -341,7 +341,7 @@ const repeatText = String.prototype.repeat;
 
 function padding(text: string, maxLength: number, fillString: string | undefined): string {
   const target = toInteger(maxLength);
-  const filler = fillString === undefined ? " " : "" + fillString;
+  const filler = fillString === undefined ? " " : typeof fillString === "string" ? fillString : stringOf(fillString);
   if (target <= text.length || filler === "") {
     return "";
   }

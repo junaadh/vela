@@ -1,0 +1,11 @@
+own J|J|J|J,2
+no join [object Array]
+like L
+plain [object Object]
+null ! TypeError
+args 0
+str [object String]
+result number
+typed 1,2
+sub Sundefined1-2!
+getter x
