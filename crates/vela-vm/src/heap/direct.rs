@@ -85,6 +85,9 @@ pub(crate) enum Direct {
     PromiseAllSettled,
     PromiseRace,
     PromiseFinally,
+    NewPromise,
+    PromiseResolveFn,
+    PromiseRejectFn,
     /// Every function with a native body: see `Vm::call_body`.
     Body,
 }
@@ -92,7 +95,18 @@ pub(crate) enum Direct {
 impl Direct {
     /// Whether it may call a function it is given, which its `Leaf` leaves to `Vm::make_call`.
     pub(crate) fn calls(self) -> bool {
-        self.redirects() || matches!(self, Direct::Each(_) | Direct::SortItems | Direct::Body | Direct::StringReplace | Direct::StringReplaceAll)
+        self.redirects()
+            || matches!(
+                self,
+                Direct::Each(_)
+                    | Direct::SortItems
+                    | Direct::Body
+                    | Direct::StringReplace
+                    | Direct::StringReplaceAll
+                    | Direct::NewPromise
+                    | Direct::PromiseResolveFn
+                    | Direct::PromiseRejectFn
+            )
     }
 
     /// Whether a call of it is one of another function.
@@ -138,7 +152,7 @@ impl Each {
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 73] = [
+const ALL: [Direct; 76] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -212,6 +226,9 @@ const ALL: [Direct; 73] = [
     Direct::PromiseAllSettled,
     Direct::PromiseRace,
     Direct::PromiseFinally,
+    Direct::NewPromise,
+    Direct::PromiseResolveFn,
+    Direct::PromiseRejectFn,
 ];
 
 /// A built-in function's own entry: its receiver and its arguments, where every call leaves
@@ -247,20 +264,34 @@ macro_rules! leaves {
 
 const LEAVES: [Leaf; ALL.len()] = leaves!(
     0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33
-    34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 66 67 68 69 70 71 72
+    34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 66 67 68 69 70 71 72 73 74 75
 );
 
 impl Heap {
     /// Registers prelude function `callee` as `ALL[which]`.
     pub(crate) fn set_direct(&mut self, which: usize, callee: Val) {
-        let func = match self.constructor(callee).unwrap_or(callee).unpack() {
-            V::Fn(func) => Some(func),
-            V::Closure(index) => self.closure(index).map(|rec| rec.func),
-            _ => None,
+        let (func, caps_len) = match self.constructor(callee).unwrap_or(callee).unpack() {
+            V::Fn(func) => (Some(func), 0),
+            V::Closure(index) => match self.closure(index) {
+                Some(rec) => (Some(rec.func), rec.caps_len),
+                None => (None, 0),
+            },
+            _ => (None, 0),
         };
         if let (Some(func), Some(&direct)) = (func, ALL.get(which)) {
-            let calls = direct.redirects() || matches!(direct, Direct::Each(_) | Direct::SortItems);
+            let calls = direct.redirects()
+                || matches!(
+                    direct,
+                    Direct::Each(_) | Direct::SortItems | Direct::NewPromise | Direct::PromiseResolveFn | Direct::PromiseRejectFn
+                );
             self.make_direct(func, Entry { direct, leaf: LEAVES.get(which).copied().filter(|_| !calls) });
+            if caps_len == 1 {
+                match direct {
+                    Direct::PromiseResolveFn => self.promises.note_resolving(func, false),
+                    Direct::PromiseRejectFn => self.promises.note_resolving(func, true),
+                    _ => {}
+                }
+            }
         }
     }
 
@@ -320,9 +351,17 @@ impl Heap {
                 Some(time) if time.is_finite() => Some(self.alloc_bytes(super::date::iso_text(time).as_bytes())?),
                 _ => None,
             },
-            Direct::NewRegExp | Direct::NewDate => None,
+            Direct::NewRegExp | Direct::NewDate | Direct::NewPromise => None,
             // `Vm::make_call` does these.
-            Direct::Call | Direct::Apply | Direct::ReflectApply | Direct::Bound | Direct::Each(_) | Direct::SortItems | Direct::Body => None,
+            Direct::Call
+            | Direct::Apply
+            | Direct::ReflectApply
+            | Direct::Bound
+            | Direct::Each(_)
+            | Direct::SortItems
+            | Direct::Body
+            | Direct::PromiseResolveFn
+            | Direct::PromiseRejectFn => None,
             Direct::ArgumentsObject => Some(self.arguments_object(pool, self.intrinsics[PLAIN_ARGUMENTS], arg(0))?),
             Direct::MappedArgumentsObject => {
                 let made = self.arguments_object(pool, self.intrinsics[MAPPED_ARGUMENTS], arg(0))?;

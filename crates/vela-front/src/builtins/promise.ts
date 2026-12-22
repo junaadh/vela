@@ -489,24 +489,25 @@ __vela_native("setIntrinsic", 17, AsyncFunctionPrototype);
 // CreateResolvingFunctions: a resolve and a reject that act once between them. In an
 // array literal, so that they stay anonymous.
 function resolvingFunctions(promise: unknown): [Callable, Callable] {
-  let done = false;
   return [
     (resolution: unknown): void => {
-      if (done) {
+      if (promise === undefined) {
         return;
       }
-      done = true;
-      if (!__vela_native("promiseSettle", promise, resolution, false)) {
-        resolvePromise(promise, resolution);
+      const target = promise;
+      promise = undefined;
+      if (!__vela_native("promiseSettle", target, resolution, false)) {
+        resolvePromise(target, resolution);
       }
     },
     (reason: unknown): void => {
-      if (done) {
+      if (promise === undefined) {
         return;
       }
-      done = true;
-      if (!__vela_native("promiseSettle", promise, reason, true)) {
-        rejectPromise(promise, reason);
+      const target = promise;
+      promise = undefined;
+      if (!__vela_native("promiseSettle", target, reason, true)) {
+        rejectPromise(target, reason);
       }
     },
   ];

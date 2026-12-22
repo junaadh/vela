@@ -245,6 +245,9 @@ pub(crate) enum Insn {
     /// when `f` returns: its result taken, `f` entered for the next element, or the loop's
     /// frame returns. Only in a program's trampoline (see `Program::each_pc`).
     EachNext { kind: u16 },
+    /// Finishes `new Promise(executor)`: pops its catch handler on normal return, or
+    /// rejects the promise with the caught error if still unsettled.
+    PromiseDone { caught: bool },
 }
 }
 
@@ -406,7 +409,8 @@ impl Insn {
             | PrivateSet { .. }
             | PrivateAdd { .. }
             | Undecoded {}
-            | EachNext { .. } => None,
+            | EachNext { .. }
+            | PromiseDone { .. } => None,
         }
     }
 }
@@ -1296,6 +1300,7 @@ impl Shift {
                 Fn { func: _, .. }
                 | Undecoded {}
                 | EachNext { kind: _ }
+                | PromiseDone { caught: _ }
                 | InitGlobal { cell: _, .. }
                 | SetGlobal { cell: _, .. }
                 | GetGlobal { cell: _, .. }

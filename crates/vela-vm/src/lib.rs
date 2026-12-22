@@ -510,6 +510,19 @@ pub struct Program {
 /// Two cells per [Each], both [Insn::EachNext]: a call from the first returns to the second,
 /// so a trace finds the call's site in the first, as at any call.
 const EACH_CODE: usize = Each::ALL.len() * 2;
+/// Three cells for `new Promise(executor)`: two normal-return cells (call site + return),
+/// then the catch cell a throwing executor unwinds to.
+const PROMISE_CODE: usize = 3;
+const TRAMPOLINE_CODE: usize = EACH_CODE + PROMISE_CODE;
+
+/// The registers of the synthetic frame for `new Promise(executor)`.
+mod promise_reg {
+    /// The shared cell holding the promise (cleared once settled).
+    pub(crate) const CELL: usize = 0;
+    /// Return value (ignored) or caught throw from the executor.
+    pub(crate) const ERR: usize = 1;
+    pub(crate) const FRAME: usize = 2;
+}
 
 /// The registers of the loop behind `array.forEach(f)` and its kin, at the frame's base.
 mod each_reg {
@@ -537,11 +550,14 @@ pub(crate) enum EachStep {
     Done(Val),
 }
 
-/// Puts the [EACH_CODE] cells at `at`.
-fn put_each_code(code: &[Cell<Insn>], at: usize) {
+/// Puts the [TRAMPOLINE_CODE] cells at `at`.
+fn put_trampoline_code(code: &[Cell<Insn>], at: usize) {
     for (i, cell) in code[at..at + EACH_CODE].iter().enumerate() {
         cell.set(Insn::EachNext { kind: (i / 2) as u16 });
     }
+    code[at + EACH_CODE].set(Insn::PromiseDone { caught: false });
+    code[at + EACH_CODE + 1].set(Insn::PromiseDone { caught: false });
+    code[at + EACH_CODE + 2].set(Insn::PromiseDone { caught: true });
 }
 
 /// Functions lowered once and shared by programs lowered after them ([Program::link]):
@@ -724,6 +740,15 @@ impl Program {
                 len: 0,
             });
         }
+        if self.is_promise_pc(pc) {
+            return Some(StackFrame {
+                function: "new Promise".into(),
+                file: "<anonymous>".into(),
+                line: 0,
+                column: 0,
+                len: 0,
+            });
+        }
         self.with_debug(pc, |debug, pc| debug.frame(pc))
     }
 
@@ -736,6 +761,20 @@ impl Program {
     fn each_at_pc(&self, pc: usize) -> Option<Each> {
         let i = pc.checked_sub(self.each_at as usize)?;
         Each::ALL.get(i / 2).copied().filter(|_| i < EACH_CODE)
+    }
+
+    /// Where `new Promise(executor)` returns on normal completion, and where throws land.
+    pub(crate) fn promise_pc(&self) -> usize {
+        self.each_at as usize + EACH_CODE + 1
+    }
+
+    pub(crate) fn promise_catch_pc(&self) -> usize {
+        self.each_at as usize + EACH_CODE + 2
+    }
+
+    pub(crate) fn is_promise_pc(&self, pc: usize) -> bool {
+        let start = self.each_at as usize + EACH_CODE;
+        pc >= start && pc < start + PROMISE_CODE
     }
 
     /// The source name of local `slot` in the function holding `pc`.
@@ -772,7 +811,7 @@ impl Program {
         let sized = |roomy: bool| {
             let room = |usual: usize, needed: usize| if roomy { usual.max(needed) } else { needed };
             Some(Self {
-                code: table::blank_code(room(1 << 24, first.code.len() + EACH_CODE))?,
+                code: table::blank_code(room(1 << 24, first.code.len() + TRAMPOLINE_CODE))?,
                 operands: Table::with_room(room(1 << 24, first.operands.len()))?,
                 nums: Table::with_room(room(1 << 20, first.nums.len()))?,
                 bigints: Table::with_room(room(1 << 16, first.bigints.len()))?,
@@ -793,7 +832,7 @@ impl Program {
                 lazy: None,
                 func_base,
                 dyn_strs: Table::with_room(room(1 << 22, first.strs.len()))?,
-                filled: Cell::new(EACH_CODE),
+                filled: Cell::new(TRAMPOLINE_CODE),
                 files: Default::default(),
                 frames: Default::default(),
                 pool_owner: Some(main),
@@ -801,7 +840,7 @@ impl Program {
             })
         };
         let program = sized(true).or_else(|| sized(false)).ok_or(Fault::NoCodeMemory).map_err(RunError::Fault)?;
-        put_each_code(&program.code, 0);
+        put_trampoline_code(&program.code, 0);
         Ok(program)
     }
 
@@ -853,7 +892,7 @@ impl Program {
     /// The function holding `pc`, by its place in `funcs`. Functions compiled late are out of
     /// order there, so this looks at each: for paths that rarely run.
     fn func_at(&self, pc: usize) -> Option<u32> {
-        if self.each_at_pc(pc).is_some() {
+        if self.each_at_pc(pc).is_some() || self.is_promise_pc(pc) {
             return None;
         }
         (0u32..)
@@ -868,6 +907,9 @@ impl Program {
     fn frame_at(&self, pc: usize) -> Option<u32> {
         if self.each_at_pc(pc).is_some() {
             return Some(each_reg::FRAME as u32);
+        }
+        if self.is_promise_pc(pc) {
+            return Some(promise_reg::FRAME as u32);
         }
         if self.pool_owner.is_none() {
             let func = self.funcs.partition_point(|info| info.get().entry as usize <= pc);
@@ -888,11 +930,11 @@ impl Program {
         // onto it is copied.
         let read = lowered.lazy.as_ref().map_or(0, |lazy| lazy.code_len as usize);
         let each_at = lowered.code.len();
-        let code = table::blank_code(each_at + EACH_CODE).expect("memory for the program's code");
+        let code = table::blank_code(each_at + TRAMPOLINE_CODE).expect("memory for the program's code");
         for (cell, &insn) in code[read..].iter().zip(&lowered.code[read..]) {
             cell.set(insn);
         }
-        put_each_code(&code, each_at);
+        put_trampoline_code(&code, each_at);
         drop(lowered.code);
         Self {
             code,
@@ -2939,10 +2981,15 @@ impl Vm {
         }
         let callee = self.heap.constructor(callee).unwrap_or(callee);
         let (func, _) = self.function(callee).ok_or(Fault::NotFunction)?;
-        if let Some(entry) = self.heap.direct(func)
-            && self.heap.direct_construct(program.pool(), entry.direct, this, &self.regs[top..top + argc])?
-        {
-            return Ok(Made::Value(Val::UNDEFINED));
+        if let Some(entry) = self.heap.direct(func) {
+            if armed && entry.direct == Direct::NewPromise
+                && let Some((pc, base, top)) = self.promise_construct(program, this, argc, base, top, ret_pc, dst, &limits)?
+            {
+                return Ok(Made::Entered { pc, base, top });
+            }
+            if self.heap.direct_construct(program.pool(), entry.direct, this, &self.regs[top..top + argc])? {
+                return Ok(Made::Value(Val::UNDEFINED));
+            }
         }
         let (func, captures) = self.function(callee).ok_or(Fault::NotFunction)?;
         let (base, top, pc) =
@@ -3074,6 +3121,10 @@ impl Vm {
         match entry.direct {
             Direct::Body => return self.call_body(program, host, limits, callee, captures, this, argc, top),
             Direct::SortItems => return self.sort_items(program, host, limits, top, argc),
+            Direct::PromiseResolveFn | Direct::PromiseRejectFn => {
+                let arg = if argc > 0 { self.regs[top] } else { Val::UNDEFINED };
+                return Ok(self.heap.promise_call_resolving(captures, arg, entry.direct == Direct::PromiseRejectFn));
+            }
             _ => {}
         }
         if let Some(leaf) = entry.leaf {
@@ -3090,6 +3141,98 @@ impl Vm {
             Direct::StringReplaceAll => self.replace_each(program, host, limits, top, true, this, argc),
             _ => Ok(None),
         }
+    }
+
+    /// `new Promise(executor)` when no hook is on and `executor` is a plain function or
+    /// closure: initializes `this`, makes the resolving pair, pushes a synthetic frame and
+    /// catch handler, and enters `executor(resolve, reject)`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn promise_construct(
+        &mut self,
+        program: &Program,
+        this: Val,
+        argc: usize,
+        base: usize,
+        top: usize,
+        ret_pc: usize,
+        dst: u16,
+        limits: &Limits,
+    ) -> Result<Option<(usize, usize, usize)>, RunError> {
+        if self.heap.is_promise(this) || argc == 0 {
+            return Ok(None);
+        }
+        let executor = self.regs[top];
+        if self.heap.needs_new(executor) || self.heap.class_call(executor).is_some() {
+            return Ok(None);
+        }
+        let Some((func, captures)) = self.function(executor) else {
+            return Ok(None);
+        };
+        if self.heap.direct(func).is_some() {
+            return Ok(None);
+        }
+        if self.frames.len() >= limits.call_depth {
+            return Err(RunError::CallLimit);
+        }
+        let Some((cell_val, resolve, reject)) = self.heap.promise_resolving(this, self.current_realm)? else {
+            return Ok(None);
+        };
+        self.heap.promise_init(this)?;
+        self.reserve(top + promise_reg::FRAME + 2);
+        self.regs[top + promise_reg::CELL] = cell_val;
+        self.regs[top + promise_reg::ERR] = Val::UNDEFINED;
+        self.frames.push(Frame {
+            closure: 0,
+            ret_pc: ret_pc as u32,
+            base: base as u32,
+            top: top as u32,
+            dst: dst.into(),
+            realm: self.current_realm,
+        });
+        self.handlers.push(Catch {
+            frames: self.frames.len() as u32,
+            base: top as u32,
+            top: (top + promise_reg::FRAME) as u32,
+            pc: program.promise_catch_pc() as u32,
+            slot: promise_reg::ERR as u16,
+            passes: false,
+        });
+        let args_at = top + promise_reg::FRAME;
+        self.regs[args_at] = resolve;
+        self.regs[args_at + 1] = reject;
+        let ret = program.promise_pc();
+        let (base, top, pc) = self.enter_passed(
+            program,
+            func,
+            executor,
+            captures,
+            Val::UNDEFINED,
+            2,
+            top,
+            args_at,
+            ret,
+            promise_reg::ERR as u32,
+            limits,
+            false,
+        )?;
+        Ok(Some((pc, base, top)))
+    }
+
+    /// Finishes a `new Promise(executor)` synthetic frame: pops the catch handler on normal
+    /// return, or rejects the promise with the caught throw if unsettled.
+    pub(crate) fn promise_done(&mut self, base: usize, caught: bool) -> Option<(usize, usize, usize)> {
+        if caught {
+            let cell = self.regs[base + promise_reg::CELL];
+            let err = self.regs[base + promise_reg::ERR];
+            self.heap.promise_reject_cell(cell, err);
+        } else {
+            self.handlers.pop();
+        }
+        let caller = self.frames.pop().or_else(|| self.leave_task())?;
+        let (base, top) = (caller.base as usize, caller.top as usize);
+        self.regs[base + caller.dst as usize] = Val::UNDEFINED;
+        self.restore_realm();
+        Some((caller.ret_pc as usize, base, top))
     }
 
     fn run<H: Host, const COUNT: bool>(
@@ -4276,11 +4419,16 @@ impl Vm {
         mut frame: impl FnMut(&Program, usize) -> Option<T>,
         other: impl FnMut(StackFrame) -> T,
     ) -> Vec<T> {
+        let skip_promise = skip.is_some_and(|(func, _)| {
+            self.heap.direct(func).is_some_and(|entry| entry.direct == Direct::NewPromise)
+        });
         let mut frames = Vec::new();
         let mut visit = |program: &Program, (pc, closure): (u32, u64)| {
             let pc = pc as usize;
             if let Some((func, identity)) = skip {
-                if identity != 0 {
+                if skip_promise && program.is_promise_pc(pc) {
+                    skip = None;
+                } else if identity != 0 {
                     if closure == identity {
                         skip = None;
                     }
@@ -4487,6 +4635,10 @@ impl Vm {
                 }
                 // Only the threaded handlers make calls that return here.
                 Insn::EachNext { .. } => return Err(RunError::Fault(Fault::JumpRange)),
+                Insn::PromiseDone { caught } => match self.promise_done(base, caught) {
+                    Some((ret_pc, new_base, new_top)) => (pc, base, top) = (ret_pc, new_base, new_top),
+                    None => return Ok(Exit::Return(Val::UNDEFINED)),
+                },
                 Insn::Undef { dst } => r!(dst) = Val::UNDEFINED,
                 Insn::Null { dst } => r!(dst) = Val::NULL,
                 Insn::Bool { dst, value } => r!(dst) = Val::bool(value),

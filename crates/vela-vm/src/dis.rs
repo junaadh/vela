@@ -126,6 +126,7 @@ impl Line<'_> {
         match insn {
             Undecoded {} => op("undecoded", String::new()),
             EachNext { kind } => op("each.next", format!("{kind}")),
+            PromiseDone { caught } => op("promise.done", format!("{caught}")),
             // dst only
             Undef { dst } => op("undef", format!("r{dst}")),
             Null { dst } => op("null", format!("r{dst}")),

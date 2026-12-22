@@ -2039,6 +2039,18 @@ handler! {
         let argc = cx.vm.pass_args(cx.program, args + 2, base, top);
         refresh!();
         if let Some(entry) = cx.vm.heap.direct(func) {
+            if armed && entry.direct == crate::heap::direct::Direct::NewPromise {
+                match cx.vm.promise_construct(cx.program, this, argc, base, top, pc + 1, dst, &cx.limits) {
+                    Ok(Some((pc, base, top))) => {
+                        cx.base = base;
+                        cx.top = top;
+                        refresh!();
+                        next!(pc)
+                    }
+                    Ok(None) => {}
+                    Err(error) => fail!(error),
+                }
+            }
             let vm = &mut *cx.vm;
             match vm.heap.direct_construct(cx.program.pool(), entry.direct, this, &vm.regs[top..top + argc]) {
                 Err(error) => fail!(error),
@@ -3087,6 +3099,19 @@ handlers! {
             next!(entry)
         }
         slow!(op_each_next_slow)
+    }
+
+    /// `new Promise(executor)` returned or threw into its synthetic frame.
+    PromiseDone { caught } => fn op_promise_done(code, pc, cx) {
+        let Some((ret_pc, base, top)) = cx.vm.promise_done(cx.base, caught) else {
+            core::mem::forget(cx.outcome.replace(Ok(Val::UNDEFINED)));
+            return;
+        };
+        cx.base = base;
+        cx.top = top;
+        refresh!();
+        safepoint!();
+        next!(ret_pc)
     }
 
     IterLen { dst, src } => fn op_iter_len(code, pc, cx) {

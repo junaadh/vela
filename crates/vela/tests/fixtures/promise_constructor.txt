@@ -1,0 +1,48 @@
+1 1 "" false false length,name function () { [native code] }
+TypeError r1 is not a constructor
+undefined undefined undefined
+TypeError Promise resolver undefined is not a function
+TypeError Promise resolver 1 is not a function
+TypeError Promise resolver #<Object> is not a function
+TypeError Promise resolver x is not a function
+TypeError Promise resolver null is not a function
+TypeError Promise constructor cannot be invoked without 'new'
+this undefined 2 2 undefined
+then read
+true 1 true
+1 false
+Error
+    at named promise_constructor.cjs:24:97)
+    at new Promise (<anonymous>)
+    at Object.<anonymous> promise_constructor.cjs:24:60)
+Error
+    at Object.<anonymous> promise_constructor.cjs:24:148)
+self TypeError Chaining cycle detected for promise #<Promise>
+Error: ex
+    at promise_constructor.cjs:10:27
+    at new Promise (<anonymous>)
+    at Object.<anonymous> promise_constructor.cjs:10:1)
+kept 1
+rejected no
+then called
+getter
+sub 5
+rc 6
+bound
+proxy
+spread
+class TypeError Class constructors cannot be invoked without 'new'
+gen gen
+Error: in async
+    at promise_constructor.cjs:25:58
+    at new Promise (<anonymous>)
+    at promise_constructor.cjs:25:28
+    at Object.<anonymous> promise_constructor.cjs:25:264)
+th
+async
+inner
+deep
+unhandled Class constructors cannot be invoked without 'new'
+unhandled lost
+timer
+4498500

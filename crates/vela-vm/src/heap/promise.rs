@@ -8,7 +8,7 @@
 //! prelude does it.
 
 use super::direct::Direct;
-use super::{ARRAY_PROTO, Heap, NO_OBJECT, NO_PROXY, NO_TASK, SETTLED_ENTRIES};
+use super::{ARRAY_PROTO, ClosureRec, Heap, NO_OBJECT, NO_PROXY, NO_TASK, SETTLED_ENTRIES};
 use crate::task::TaskState;
 use crate::{Fault, Report, RunError};
 use crate::shape::{self, NO_PROTO};
@@ -242,6 +242,9 @@ pub(crate) struct Promises {
     /// `Promise.resolve` as the prelude defines it, and its atom.
     resolve: Val,
     resolve_atom: u32,
+    /// `resolvingFunctions`'s two arrows, registered via `setDirect`.
+    resolve_fn: u32,
+    reject_fn: u32,
     /// The atoms of `then`, `constructor` and `Symbol.species`.
     then_atom: u32,
     constructor_atom: u32,
@@ -285,6 +288,8 @@ impl Default for Promises {
             array_species_getter: Val::UNDEFINED,
             resolve: Val::UNDEFINED,
             resolve_atom: u32::MAX,
+            resolve_fn: u32::MAX,
+            reject_fn: u32::MAX,
             then_atom: u32::MAX,
             constructor_atom: u32::MAX,
             species_atom: u32::MAX,
@@ -301,6 +306,14 @@ impl Default for Promises {
 }
 
 impl Promises {
+    pub(super) fn note_resolving(&mut self, func: u32, rejected: bool) {
+        if rejected {
+            self.reject_fn = func;
+        } else {
+            self.resolve_fn = func;
+        }
+    }
+
     pub(crate) fn clear(&mut self) {
         *self = Promises {
             items: std::mem::take(&mut self.items),
@@ -975,6 +988,67 @@ impl Heap {
             return true;
         }
         self.promise_resolve(promise, value)
+    }
+
+    /// Makes the shared cell and `(resolve, reject)` closures of `resolvingFunctions` for
+    /// `promise`. `None` when hooks are on, in a `vm` realm, or before registration.
+    pub(crate) fn promise_resolving(&mut self, promise: Val, realm: Val) -> Result<Option<(Val, Val, Val)>, RunError> {
+        if self.promises.hooked || realm != Val::UNDEFINED {
+            return Ok(None);
+        }
+        let (resolve_fn, reject_fn) = (self.promises.resolve_fn, self.promises.reject_fn);
+        if resolve_fn == u32::MAX || reject_fn == u32::MAX {
+            return Ok(None);
+        }
+        let cell_val = self.new_cell();
+        let V::Cell(cell) = cell_val.unpack() else {
+            return Ok(None);
+        };
+        if let Some(slot) = self.cell_mut(cell) {
+            *slot = promise;
+        }
+        let resolve = self.new_closure_in(resolve_fn, &[cell], Val::UNDEFINED)?;
+        let reject = self.new_closure_in(reject_fn, &[cell], Val::UNDEFINED)?;
+        Ok(Some((cell_val, resolve, reject)))
+    }
+
+    /// Direct call of a `resolvingFunctions` arrow: returns `Some(undefined)` when handled
+    /// without JavaScript, else `None` so the arrow's JS body runs.
+    pub(crate) fn promise_call_resolving(&mut self, captures: Option<ClosureRec>, arg: Val, rejected: bool) -> Option<Val> {
+        let cell = *self.captures(captures?)?.first()?;
+        let promise = *self.cell_mut(cell)?;
+        if promise == Val::UNDEFINED {
+            return Some(Val::UNDEFINED);
+        }
+        if self.promises.hooked {
+            return None;
+        }
+        if rejected {
+            *self.cell_mut(cell)? = Val::UNDEFINED;
+            self.promise_reject(promise, arg);
+            return Some(Val::UNDEFINED);
+        }
+        if self.promise_resolve(promise, arg) {
+            *self.cell_mut(cell)? = Val::UNDEFINED;
+            return Some(Val::UNDEFINED);
+        }
+        None
+    }
+
+    /// Rejects the promise in `cell_val` if its resolving pair has not yet acted.
+    pub(crate) fn promise_reject_cell(&mut self, cell_val: Val, reason: Val) {
+        let V::Cell(cell) = cell_val.unpack() else {
+            return;
+        };
+        let Some(slot) = self.cell_mut(cell) else {
+            return;
+        };
+        let promise = *slot;
+        if promise == Val::UNDEFINED {
+            return;
+        }
+        *slot = Val::UNDEFINED;
+        self.promise_reject(promise, reason);
     }
 
     /// `then` when nothing in it runs JavaScript: the derived promise; `undefined` for the

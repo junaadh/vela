@@ -44,6 +44,7 @@ __vela_native("setIntrinsic", 55, nextIndexSlot);
 __vela_native("setIntrinsic", 56, kindSlot);
 
 // The functions the VM can do itself, in the order of `ALL` in heap/direct.rs.
+const sampleResolving = resolvingFunctions(undefined);
 const directFunctions: unknown[] = [
   RegExp.prototype.exec,
   RegExp.prototype.test,
@@ -119,5 +120,8 @@ const directFunctions: unknown[] = [
   Promise.allSettled,
   Promise.race,
   Promise.prototype.finally,
+  Promise,
+  sampleResolving[0],
+  sampleResolving[1],
 ];
 for (let i = 0; i < directFunctions.length; i++) __vela_native("setDirect", i, directFunctions[i]);
