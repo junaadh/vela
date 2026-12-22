@@ -241,6 +241,7 @@ natives! {
     PLAIN_SET_STORE = "plainSetStore",
     SET_ITERATION_HOLDS = "setIterationHolds",
     ARRAY_SPREADS = "arraySpreads",
+    PLAIN_ITERABLE = "plainIterable",
 }
 
 /// The next of `best` and `v` for `Math.max` (`max`) or `Math.min`. NaN wins; of two
@@ -853,6 +854,8 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
         id::PLAIN_SET_STORE => Ok(heap.plain_set_store(pool, arg(0))?.unwrap_or(Val::UNDEFINED)),
         // `setIterationHolds()`: whether the shapes `plainSetStore` checked are unchanged, so no `return` was added.
         id::SET_ITERATION_HOLDS => Ok(Val::bool(heap.set_iteration_holds())),
+        // `plainIterable(value, count)`: a fresh array of what the built-in iterator gives, or `undefined`.
+        id::PLAIN_ITERABLE => Ok(heap.plain_iterable(pool, arg(0), arg(1))?.unwrap_or(Val::UNDEFINED)),
         // `arrayDirect(value)`: whether the VM's own array methods may run on `value`: an
         // array, while no prototype has indices whose accessors they would pass over.
         id::ARRAY_DIRECT => Ok(Val::bool(arg(0).is_array() && !heap.proto_indices())),

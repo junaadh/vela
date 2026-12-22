@@ -372,9 +372,9 @@ impl Heap {
         -1.0
     }
 
-    /// `next()` of `iterator`, a `Map`'s (`stride` 2) or a `Set`'s (1), as the prelude's
-    /// `stepCollection` has it. `None`, with nothing done, when it is not one.
-    pub(crate) fn collection_step(&mut self, pool: Pool<'_>, iterator: Val, stride: u32) -> Result<Option<Val>, RunError> {
+    /// The store, position and kind slots of `iterator`, a `Map`'s or a `Set`'s.
+    /// `None` when it is not one.
+    fn stepped_slots(&mut self, pool: Pool<'_>, iterator: Val) -> Result<Option<(usize, usize, usize)>, RunError> {
         let Some(rec) = iterator.as_object().and_then(|index| self.objects.get(index)) else {
             return Ok(None);
         };
@@ -394,6 +394,26 @@ impl Heap {
             self.stepped = (shape, slots);
         }
         let [iterated, next_index, kind] = self.stepped.1.map(|slot| (start + slot) as usize);
+        Ok(Some((iterated, next_index, kind)))
+    }
+
+    /// The item at live entry `at` of store `index`, as an iterator of `kind` gives it.
+    fn collection_item(&mut self, index: u32, stride: u32, at: u32, kind: u32) -> Result<Val, RunError> {
+        let first = self.array(index)?.start + at * stride;
+        let (key, value) = (self.slots.data[first as usize], self.slots.data[(first + stride - 1) as usize]);
+        match kind / 2 {
+            0 => Ok(key),
+            1 => Ok(value),
+            _ => self.new_array([key, value].into_iter()),
+        }
+    }
+
+    /// `next()` of `iterator`, a `Map`'s (`stride` 2) or a `Set`'s (1), as the prelude's
+    /// `stepCollection` has it. `None`, with nothing done, when it is not one.
+    pub(crate) fn collection_step(&mut self, pool: Pool<'_>, iterator: Val, stride: u32) -> Result<Option<Val>, RunError> {
+        let Some((iterated, next_index, kind)) = self.stepped_slots(pool, iterator)? else {
+            return Ok(None);
+        };
         // `kind * 2 + stride - 1`: see `CollectionIterator`.
         let kind = self.slots.data[kind].as_num().unwrap_or(0.0) as u32;
         if kind % 2 + 1 != stride {
@@ -414,18 +434,72 @@ impl Heap {
             return Ok(result);
         }
         let at = at as u32;
-        let first = self.array(index)?.start + at * stride;
-        let (key, value) = (self.slots.data[first as usize], self.slots.data[(first + stride - 1) as usize]);
-        let item = match kind / 2 {
-            0 => key,
-            1 => value,
-            _ => self.new_array([key, value].into_iter())?,
-        };
+        let item = self.collection_item(index, stride, at, kind)?;
         let result = self.iterator_result(item, false);
         if result.is_some() {
             self.slots.data[next_index] = Val::count(at + 1);
         }
         Ok(result)
+    }
+
+    /// Live items of `store` from position `from`, as an iterator of `kind` gives them,
+    /// at most `limit` of them. The position after the last item given, or `-1` when the
+    /// store ended.
+    pub(crate) fn collection_take(
+        &mut self,
+        store: Val,
+        kind: u32,
+        stride: u32,
+        from: Val,
+        limit: Option<usize>,
+    ) -> Result<(Vec<Val>, f64), RunError> {
+        let (index, _) = self.store(store)?;
+        let mut out = Vec::new();
+        let mut at_from = from;
+        loop {
+            if limit == Some(out.len()) {
+                return Ok((out, at_from.as_num().unwrap_or(0.0)));
+            }
+            let at = self.next_live(index, stride, at_from);
+            if at < 0.0 {
+                return Ok((out, -1.0));
+            }
+            out.push(self.collection_item(index, stride, at as u32, kind)?);
+            at_from = Val::count(at as u32 + 1);
+        }
+    }
+
+    /// What spreading `iterator` gives, advancing it as `next` would: finished when the
+    /// store ends, else left at the position after the last item. `None` when it is not
+    /// a collection iterator of `stride`.
+    pub(crate) fn collection_drain(
+        &mut self,
+        pool: Pool<'_>,
+        iterator: Val,
+        stride: u32,
+        limit: Option<usize>,
+    ) -> Result<Option<Val>, RunError> {
+        let Some((iterated, next_index, kind_slot)) = self.stepped_slots(pool, iterator)? else {
+            return Ok(None);
+        };
+        let kind = self.slots.data[kind_slot].as_num().unwrap_or(0.0) as u32;
+        if kind % 2 + 1 != stride {
+            return Ok(None);
+        }
+        let store = self.slots.data[iterated];
+        if store == Val::UNDEFINED || limit == Some(0) {
+            return Ok(Some(self.new_array(std::iter::empty())?));
+        }
+        let from = self.slots.data[next_index];
+        let (items, next) = self.collection_take(store, kind, stride, from, limit)?;
+        if next < 0.0 {
+            self.slots.data[iterated] = Val::UNDEFINED;
+            let (_, record) = self.store(store)?;
+            self.unpin(record);
+        } else {
+            self.slots.data[next_index] = Val::count(next as u32);
+        }
+        Ok(Some(self.new_array(items.into_iter())?))
     }
 
     /// `{ value, done }`; `None` without room, for the prelude to make it.

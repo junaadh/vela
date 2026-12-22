@@ -1,0 +1,30 @@
+arr [1,2]
+holes [3,true,[1,null,3]]
+set [1,2,3]
+map [[1,"a"],[2,"b"]]
+str ["a","😀","b"]
+lone 2
+like ["x",null]
+fn [0,2,6]
+undef fn [1,2,3]
+null fn ! TypeError
+null ! TypeError
+num []
+nothing ! TypeError
+sub [true,[1,2,3]]
+detached [1,2]
+call obj [false,{"0":1,"1":2,"length":2}]
+call A true
+not same true
+iter [["b"],{"done":true}]
+own iterator [9]
+set own iterator [9]
+getter [7]
+proxy [1,2]
+typed [4,5]
+args [1,2]
+gen [1,2]
+patched Set ["p"]
+patched String [["p"],["p"]]
+patched next [11,12]
+after [["a","b"],[1,2,3],[1]]

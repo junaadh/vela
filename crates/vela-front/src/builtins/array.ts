@@ -235,9 +235,6 @@ class Array<T> {
     const C = this as new (length?: number) => unknown[];
     const construct = C !== Array && isConstructor(C);
     const method = (source as Properties)[Symbol.iterator];
-    if (!construct && mapper === undefined && method === arrayValues && __vela_native("isArray", source)) {
-      return dense(source as unknown[]);
-    }
     if (method === undefined || method === null) {
       const like = source as ArrayLike<unknown>;
       const len = toLength(like.length);

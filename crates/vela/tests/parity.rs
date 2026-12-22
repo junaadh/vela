@@ -219,6 +219,11 @@ fn get_or_insert_methods() {
 }
 
 #[test]
+fn array_from_copies_or_iterates() {
+    agree_with_file("array_from.cjs");
+}
+
+#[test]
 fn collections_find_string_keys_again() {
     agree_with_file("map_string_keys.cjs");
 }
@@ -242,6 +247,11 @@ fn math_converts_objects_and_agrees_to_the_last_digit() {
 #[test]
 fn spread_reads_iterators_and_copies_plain_arrays() {
     agree_with_file("spread.mjs");
+}
+
+#[test]
+fn iterables_spread_or_fall_back() {
+    agree_with_file("iterables.mjs");
 }
 
 #[test]

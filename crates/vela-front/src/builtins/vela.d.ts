@@ -73,6 +73,9 @@ declare function __vela_native(name: "arrayIterates", value: unknown): value is 
 declare function __vela_native(name: "arraySpreads", value: unknown): value is unknown[];
 declare function __vela_native(name: "plainSetStore", value: unknown): unknown[] | undefined;
 declare function __vela_native(name: "setIterationHolds"): boolean;
+// What `value`'s built-in iterator gives, in a fresh array, or `undefined` when only the
+// iterator protocol can tell. `count` is how many to take, or omitted for the rest.
+declare function __vela_native(name: "plainIterable", value: unknown, count?: number): unknown[] | undefined;
 declare function __vela_native(name: "arrayDirect", value: unknown): value is unknown[];
 declare function __vela_native(name: "arraySetup", cls: unknown, speciesGetter: unknown, species: symbol): void;
 declare function __vela_native(name: "armNewTarget", object: unknown, target: unknown): void;

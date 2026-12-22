@@ -1,0 +1,50 @@
+set spread 3,1,2
+set call a,b
+set empty |
+map spread a:1,b:2
+map keys a,b
+map values 1,2
+map entries a:1
+set values p,q
+set keys p,q
+set entries p:p
+string a,b
+string pair 😀,x
+string lone high 55296
+string lone low 56320
+pattern set 7,8
+pattern empty ok
+pattern string xy
+pattern rest 1|2,3
+fresh pairs 1|9
+partly set 2,3|true
+partly map b:2,c:3
+deleted c
+pattern iterator 1,2|3
+pattern iterator empty 1
+finished |
+array still 4,5
+generator 1,2
+not iterable ! TypeError
+subclass set 4,5
+subclass map k:1
+proxy set ! TypeError
+own iterator set |
+patched set iterator patched
+patched map iterator p:0
+patched set next |
+patched map next |
+set return pattern 1|return
+map return pattern a:1|return
+iterator return pattern 1|return|2
+iterator return on chain 8
+own next iterator |
+own prop iterator 1,2
+patched iterator symbol |
+patched iterator base |
+proxy iterator ! TypeError
+patched string iterator |
+patched string next |
+string return pattern x|return
+string object a,b
+holes deleted set 1,3

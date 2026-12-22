@@ -457,6 +457,17 @@ const MAP_PROTO: usize = 79;
 const MAP_ENTRIES: usize = 80;
 const MAP_ITERATOR_PROTO: usize = 81;
 const MAP_ITERATOR_NEXT: usize = 82;
+/// Strings' iteration as the prelude defines it: `String.prototype[Symbol.iterator]`,
+/// the prototype of the iterators it makes, and their `next`.
+const STRING_ITERATOR: usize = 83;
+const STRING_ITERATOR_PROTO: usize = 84;
+const STRING_ITERATOR_NEXT: usize = 85;
+/// `%IteratorPrototype%` and its `[Symbol.iterator]`, which a built-in iterator returns
+/// itself through.
+const ITERATOR_PROTO: usize = 86;
+const ITERATOR_SELF: usize = 87;
+/// `Array`.
+const ARRAY: usize = 88;
 
 /// What iterating an array does, while it is what the prelude defined.
 struct ArrayIteration {
@@ -468,17 +479,17 @@ struct ArrayIteration {
     next: u32,
 }
 
-/// What iterating a `Set` or a `Map` does, while it is what the prelude defined.
+/// What iterating a `Set`, a `Map` or a string does, while it is what the prelude defined.
 struct CollectionIteration {
-    /// The collection's prototype, then the prototype of its iterators and the two above
-    /// that: each with the structure it had.
+    /// The collection's (or string's) prototype, then the prototype of its iterators and
+    /// the two above that: each with the structure it had.
     objects: [(u32, u32); 4],
     /// The slots of the prototype's `Symbol.iterator` and the iterators' `next`.
     values: u32,
     next: u32,
 }
 
-const INTRINSICS: usize = 83;
+const INTRINSICS: usize = 89;
 
 /// Fixed-size table of prelude-registered intrinsics (`[Val; INTRINSICS]` exceeds std's
 /// 32-element `Default` impl).
@@ -779,6 +790,8 @@ pub(crate) struct Heap {
     set_iteration: Option<CollectionIteration>,
     /// See [Heap::map_iterates_plainly].
     map_iteration: Option<CollectionIteration>,
+    /// See [Heap::plain_iterable].
+    string_iteration: Option<CollectionIteration>,
     /// The built-in functions the VM can do itself, by function id.
     direct: Vec<Option<direct::Entry>>,
     /// The structure of the `Map` or `Set` iterator stepped last, and where it has its
@@ -900,6 +913,7 @@ impl Heap {
         self.array_iteration = None;
         self.set_iteration = None;
         self.map_iteration = None;
+        self.string_iteration = None;
         self.direct.clear();
         self.stepped = (NO_SHAPE, [0; 3]);
         self.failed = None;

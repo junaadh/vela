@@ -218,6 +218,10 @@ function eachOf(iterable: unknown, visit: (item: unknown, index: number) => void
 // with a rest element, else the first `count` (an array pattern's length), the iterator
 // then closed through its `return` if it is not done.
 const iterableOf = (value: unknown, count?: number): unknown[] => {
+  const plain = __vela_native("plainIterable", value, count);
+  if (plain !== undefined) {
+    return plain as unknown[];
+  }
   const iterator = getIterator(value);
   const out: unknown[] = [];
   for (;;) {
