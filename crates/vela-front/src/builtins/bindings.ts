@@ -1,5 +1,13 @@
 // V8 Externals: objects the embedder marks, with an address `getExternalValue` returns.
 const externalValues = new WeakMap<object, bigint>();
+
+// Node's objects with property interceptors, such as `process.env`: made as proxies
+// here, which no program should see.
+const interceptedObjects = new WeakSet<object>();
+const proxyParts = (value: unknown): [object | null, object | null] | undefined => {
+  const pair = __vela_native("proxyRecord", value);
+  return pair === undefined || interceptedObjects.has(value as object) ? undefined : pair;
+};
 let nextExternal = 1n;
 
 function createExternal(): object {
@@ -79,7 +87,7 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
         __vela_native("bufferLength", value) >= 0 && !isSharedBuffer(value),
       isAnyArrayBuffer: (value: unknown): boolean => __vela_native("bufferLength", value) >= 0,
       isSharedArrayBuffer: (value: unknown): boolean => isSharedBuffer(value),
-      isProxy: (value: unknown): boolean => __vela_native("proxyRecord", value) !== undefined,
+      isProxy: (value: unknown): boolean => proxyParts(value) !== undefined,
       isExternal: (value: unknown): boolean =>
         value !== null && typeof value === "object" && externalValues.has(value as object),
       // A generator object, sync or async: one the VM runs as a task.
@@ -214,10 +222,14 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
           // Busy wait: the prelude has no host sleep of its own.
         }
       },
+      // Proxy `value` is an object with interceptors from here on.
+      markIntercepted: (value: object): void => {
+        interceptedObjects.add(value);
+      },
       // Node's `getProxyDetails`: undefined unless `value` is a proxy. `full` is the
       // `[target, handler]` pair (both null once revoked); otherwise only the target.
       getProxyDetails: (value: unknown, full: boolean): [object | null, object | null] | object | null | undefined => {
-        const pair = __vela_native("proxyRecord", value);
+        const pair = proxyParts(value);
         if (pair === undefined) {
           return undefined;
         }

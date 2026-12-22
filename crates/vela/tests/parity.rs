@@ -267,6 +267,11 @@ fn methods_run_while_their_object_is_constructed() {
 }
 
 #[test]
+fn process_env_is_no_proxy() {
+    agree_with_file("env_object.cjs");
+}
+
+#[test]
 fn json_text_of_values() {
     agree_with_file("json_layout.cjs");
     agree_with_file("json_plain.cjs");

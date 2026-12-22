@@ -1,0 +1,8 @@
+isProxy false
+showProxy {
+a proxy trueProxy [ {}, {} ]
+proxy of env true
+clone true
+inside 5
+clone proxy threw DataCloneError #<Object> could not be cloned.
+tag [object Object]

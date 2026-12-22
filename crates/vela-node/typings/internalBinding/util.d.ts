@@ -43,6 +43,8 @@ export interface UtilBinding {
     readonly kFulfilled: 1;
     readonly kRejected: 2;
   };
+  /** Vela's own: Proxy `value` stands for an object with interceptors, and is no Proxy to a program. */
+  markIntercepted(value: object): void;
   /**
    * Node's `internalBinding('util').getProxyDetails`: undefined unless `value` is a Proxy.
    * For a Proxy, with `fullProxy` true, `[target, handler]`; with `fullProxy` false, the

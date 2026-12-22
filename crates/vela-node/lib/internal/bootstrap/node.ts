@@ -173,6 +173,7 @@ process.env = new Proxy(env, {
     return String(key) in target;
   },
 });
+internalBinding('util').markIntercepted(process.env);
 
 // What the process is: Node's node.cc sets these before any JavaScript runs.
 const args = argv();
