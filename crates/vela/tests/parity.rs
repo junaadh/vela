@@ -219,6 +219,11 @@ fn get_or_insert_methods() {
 }
 
 #[test]
+fn operators_on_arrays() {
+    agree_with_file("array_operands.cjs");
+}
+
+#[test]
 fn operators_on_bigints() {
     agree_with_file("bigint_operators.cjs");
 }

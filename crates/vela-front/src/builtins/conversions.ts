@@ -121,22 +121,17 @@ function toPrimitive(value: unknown, preferString: boolean, hint?: string): Prim
     }
     throw new TypeError("Cannot convert object to primitive value");
   }
-  const hasValueOf = typeof value.valueOf === "function";
-  const hasToString = typeof value.toString === "function";
-  if (!preferString && hasValueOf) {
-    const result = value.valueOf();
+  // Each is read once, just before its call.
+  const first: unknown = preferString ? value.toString : value.valueOf;
+  if (typeof first === "function") {
+    const result = __vela_call(first, value);
     if (isPrimitive(result)) {
       return result;
     }
   }
-  if (hasToString) {
-    const result = value.toString();
-    if (isPrimitive(result)) {
-      return result;
-    }
-  }
-  if (preferString && hasValueOf) {
-    const result = value.valueOf();
+  const second: unknown = preferString ? value.valueOf : value.toString;
+  if (typeof second === "function") {
+    const result = __vela_call(second, value);
     if (isPrimitive(result)) {
       return result;
     }

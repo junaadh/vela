@@ -458,11 +458,11 @@ impl Val {
         }
     }
 
-    /// Whether an operator calls its `valueOf` or `toString`. Functions convert as objects
-    /// do (`f + ""` is their source text).
+    /// Whether an operator calls its `valueOf` or `toString`. Functions and arrays convert
+    /// as objects do (`f + ""` is their source text).
     #[inline(always)]
     pub(crate) fn converts(self) -> bool {
-        matches!(self.unpack(), V::Object(_) | V::Fn(_) | V::Closure(_))
+        matches!(self.unpack(), V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_))
     }
 
     /// Whether it refers to something the collector may free. Also small BigInts.

@@ -2961,7 +2961,7 @@ impl Heap {
     pub(crate) fn object_operator(&self, a: Val, b: Val, equality: bool) -> Option<Val> {
         let applies = if equality {
             let primitive = |v: Val| {
-                matches!(v.unpack(), V::Num(_) | V::Str(_) | V::Bool(_) | V::Symbol(_))
+                matches!(v.unpack(), V::Num(_) | V::Str(_) | V::Bool(_) | V::Symbol(_) | V::BigInt(_))
             };
             (a.converts() && primitive(b)) || (b.converts() && primitive(a))
         } else {

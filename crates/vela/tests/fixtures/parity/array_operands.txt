@@ -1,0 +1,16 @@
+plain 4
+own valueOf 8
+own toString 6,71,14,true,true,7,7,-7,3
+toPrimitive 2,pdefault1,3,pstring,true,true
+patched toString 3|41|4
+subclass 41,43,true,-42
+bigint ! TypeError
+sym ! TypeError
+uses 1 1 1 false x1 1 1 0 1 -2 4 1 true true false true false 1
+bigint == true,true,true,true,true,true,false
+null == false,true,true,true,true,true,true,true
+order get valueOf 1,valueOf 1,get toString 1,toString 1,get valueOf 2,valueOf 2,get toString 2,toString 2,get valueOf 3,valueOf 3,get toString 3,toString 3,get valueOf 4,valueOf 4,get toString 4,toString 4,get valueOf 5,valueOf 5,get toString 5,toString 5,get valueOf 6,valueOf 6,get toString 6,toString 6,get toString 7,toString 7,get valueOf 8,valueOf 8,get toString 8,toString 8,9,get valueOf 9,valueOf 9,get toString 9,toString 9,lt,get valueOf 0,valueOf 0,get toString 0,toString 0,0,get valueOf 0,valueOf 0,get toString 0,toString 0,1
+throws ! TypeError
+null proto ! TypeError
+concat assign x1,2,3
+frames ! RangeError
