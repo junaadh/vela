@@ -400,6 +400,29 @@ macro_rules! handler {
                     unsafe { *regs.add(i) }
                 }};
             }
+            // `r!` as raw bits: an integer load, for handlers whose fast path is on `i32`s.
+            macro_rules! rb {
+                ($d i:expr) => {{
+                    let i = $d i as usize;
+                    if i >= len {
+                        fail!(RunError::Fault(Fault::RegisterRange));
+                    }
+                    // SAFETY: as in `r!`; a `Val` is a `u64`'s size and any bits are a `u64`.
+                    unsafe { *regs.add(i).cast::<u64>() }
+                }};
+            }
+            // `r!` as an `f64`, read apart from any `rb!` of the same register: volatile, so
+            // LLVM keeps it a float load instead of moving the bits over from an integer one.
+            macro_rules! rf {
+                ($d i:expr) => {{
+                    let i = $d i as usize;
+                    if i >= len {
+                        fail!(RunError::Fault(Fault::RegisterRange));
+                    }
+                    // SAFETY: as in `r!`; any bits are an `f64`.
+                    unsafe { regs.add(i).cast::<f64>().read_volatile() }
+                }};
+            }
             macro_rules! w {
                 ($d i:expr, $d value:expr) => {{
                     let i = $d i as usize;
@@ -468,6 +491,8 @@ macro_rules! handler {
                     }
                     // SAFETY: just checked.
                     let tag = unsafe { $code.get_unchecked(to) }.get().tag();
+                    #[cfg(feature = "pairs")]
+                    crate::pairs::note($code.get($pc).map_or(0, |insn| insn.get().tag()), tag);
                     become TABLE[tag as usize]($code, to, regs, len, $cx)
                 }};
             }
@@ -491,8 +516,6 @@ macro_rules! handler {
                     next!(target)
                 }};
             }
-                    #[cfg(feature = "pairs")]
-                    crate::pairs::note($code.get($pc).map_or(0, |insn| insn.get().tag()), tag);
             // An operator meeting an object operand: calls the prelude's `objectOperator`,
             // whose result lands where the instruction's would, returning to `$ret`.
             macro_rules! object_operator {
@@ -526,6 +549,11 @@ macro_rules! handler {
                 };
             }
             macro_rules! arith {
+                // With an `i32` result for two `i32`s, when `$d int` gives one.
+                ($d dst:ident, $d a:ident, $d b:ident, int |$d i:ident, $d j:ident| $d int:expr, |$d x:ident, $d y:ident| $d op:expr) => {{
+                    check!($d dst, $d a, $d b);
+                    split_binary!($d dst, $d a, $d b, int |$d i, $d j| $d int, |$d x, $d y| Val::num($d op), slow!(op_arith_slow))
+                }};
                 ($d dst:ident, $d a:ident, $d b:ident, |$d x:ident, $d y:ident| $d op:expr) => {{
                     check!($d dst, $d a, $d b);
                     let result = match (r!($d a).as_num(), r!($d b).as_num()) {
@@ -533,6 +561,100 @@ macro_rules! handler {
                         _ => slow!(op_arith_slow),
                     };
                     w!($d dst, result);
+                    next!($pc + 1)
+                }};
+            }
+            // `dst = a op b` on numbers, read as bits (`rb!`) so the `i32` path never waits on a
+            // float register. Each pair of forms gets a path of its own: merged, LLVM picks
+            // between them with selects, which lengthen a float chain. Anything else: `$d other`.
+            macro_rules! split_binary {
+                ($d dst:ident, $d a:expr, $d b:expr, int |$d i:ident, $d j:ident| $d int:expr, |$d x:ident, $d y:ident| $d op:expr, $d other:expr) => {{
+                    use crate::value::Split;
+                    // A float's value comes from a float load (`rf!`), not from these bits.
+                    match (Split::of(rb!($d a)), Split::of(rb!($d b))) {
+                        (Split::Int($d i), Split::Int($d j)) => {
+                            if let Some(value) = $d int {
+                                w!($d dst, Val::int(value));
+                                next!($pc + 1)
+                            }
+                            let ($d x, $d y) = (f64::from($d i), f64::from($d j));
+                            w!($d dst, $d op);
+                            next!($pc + 1)
+                        }
+                        (Split::Float, Split::Float) => {
+                            let ($d x, $d y) = (rf!($d a), rf!($d b));
+                            w!($d dst, $d op);
+                            next!($pc + 1)
+                        }
+                        (Split::Float, Split::Int($d j)) => {
+                            let ($d x, $d y) = (rf!($d a), f64::from($d j));
+                            w!($d dst, $d op);
+                            next!($pc + 1)
+                        }
+                        (Split::Int($d i), Split::Float) => {
+                            let ($d x, $d y) = (f64::from($d i), rf!($d b));
+                            w!($d dst, $d op);
+                            next!($pc + 1)
+                        }
+                        _ => $d other,
+                    }
+                }};
+            }
+            // A loop latch (`AddLoop`, `IncLoop`): `reg += step`, then back to `body` while
+            // `reg < limit`, else past the `Jump` after it. A `reg` not a number: `$d slow`, which
+            // does the `add` or `inc` alone and goes on to that `Jump`.
+            macro_rules! latch {
+                ($d reg:ident, $d limit:ident, $d step:ident, $d body:ident, $d slow:ident) => {{
+                    use crate::value::Split;
+                    check!($d reg, $d limit);
+                    let (from, to) = (Split::of(rb!($d reg)), Split::of(rb!($d limit)));
+                    if let (Split::Int(i), Split::Int(n)) = (from, to)
+                        && let Some(value) = i.checked_add(i32::from($d step))
+                    {
+                        w!($d reg, Val::int(value));
+                        if value < n {
+                            jump!(crate::load::target($pc, $d body.into()))
+                        }
+                        next!($pc + 2)
+                    }
+                    let x = match from {
+                        Split::Int(i) => f64::from(i),
+                        Split::Float => rf!($d reg),
+                        Split::Other => slow!($d slow),
+                    };
+                    let sum = x + f64::from($d step);
+                    w!($d reg, Val::num(sum));
+                    let y = match to {
+                        Split::Int(n) => f64::from(n),
+                        Split::Float => rf!($d limit),
+                        // Not a number: the `Jump` after this goes to the test, which knows what to do.
+                        Split::Other => next!($pc + 1),
+                    };
+                    // Not less, NaN included, leaves the loop.
+                    if sum < y {
+                        jump!(crate::load::target($pc, $d body.into()))
+                    }
+                    next!($pc + 2)
+                }};
+            }
+            // `dst = a op imm`: `i32` and float forms here; anything else takes `$d slow`.
+            macro_rules! with_imm {
+                ($d pc2:ident, $d dst:ident, $d a:ident, $d imm:ident, int |$d i:ident, $d j:ident| $d int:expr, |$d x:ident, $d y:ident| $d op:expr, $d slow:ident) => {{
+                    check!($d dst, $d a);
+                    let $d j = i32::from($d imm);
+                    let $d x = match crate::value::Split::of(rb!($d a)) {
+                        crate::value::Split::Int($d i) => {
+                            if let Some(result) = $d int {
+                                w!($d dst, Val::int(result));
+                                next!($pc + 1)
+                            }
+                            f64::from($d i)
+                        }
+                        crate::value::Split::Float => rf!($d a),
+                        crate::value::Split::Other => slow!($d slow),
+                    };
+                    let $d y = f64::from($d j);
+                    w!($d dst, Val::num($d op));
                     next!($pc + 1)
                 }};
             }
@@ -610,6 +732,13 @@ macro_rules! handlers {
             table
         };
 
+        #[cfg(feature = "pairs")]
+        pub(crate) static NAMES: [&str; 256] = {
+            let mut names = [""; 256];
+            $( names[Insn::$variant { $($field: zero()),* }.tag() as usize] = stringify!($variant); )*
+            names
+        };
+
         pub(crate) static THREADED: [bool; 256] = {
             let mut threaded = [false; 256];
             $( threaded[Insn::$variant { $($field: zero()),* }.tag() as usize] = true; )*
@@ -632,6 +761,12 @@ impl Zero for i16 {
 impl Zero for u32 {
     const ZERO: Self = 0;
 }
+impl Zero for i32 {
+    const ZERO: Self = 0;
+}
+impl Zero for i8 {
+    const ZERO: Self = 0;
+}
 impl Zero for [u8; crate::value::MAX_SHORT] {
     const ZERO: Self = [0; crate::value::MAX_SHORT];
 }
@@ -647,6 +782,11 @@ const fn zero<T: Zero>() -> T {
 
 /// The body of a `dst = f(a, b)` handler on two numbers.
 macro_rules! num_binary {
+    // With an `i32` result for two `i32`s, when `$int` gives one.
+    ($pc:ident, $dst:ident, $a:ident, $b:ident, int |$i:ident, $j:ident| $int:expr, |$x:ident, $y:ident| $result:expr) => {{
+        check!($dst, $a, $b);
+        split_binary!($dst, $a, $b, int |$i, $j| $int, |$x, $y| $result, fail!(crate::type_violation()))
+    }};
     ($pc:ident, $dst:ident, $a:ident, $b:ident, |$x:ident, $y:ident| $result:expr) => {{
         check!($dst, $a, $b);
         let (Some($x), Some($y)) = (r!($a).as_num(), r!($b).as_num()) else {
@@ -661,17 +801,20 @@ macro_rules! num_binary {
 /// closure gets them as `i32`; anything else takes `op_numeric_slow`.
 macro_rules! int_binary {
     ($pc:ident, $dst:ident, $a:ident, $b:ident, |$x:ident, $y:ident| $result:expr) => {{
+        use crate::value::{IntResult, Split};
         check!($dst, $a, $b);
-        let value = match (r!($a).as_num(), r!($b).as_num()) {
-            (Some(x), Some(y))
-                if crate::value::int_fast(x) && crate::value::int_fast(y) =>
-            {
-                let ($x, $y) = (x as i64 as i32, y as i64 as i32);
-                f64::from($result)
-            }
-            _ => slow!(op_numeric_slow),
-        };
-        w!($dst, Val::num(value));
+        // An operand's ToInt32: an `i32` as it is, a float whose ToInt32 is a truncating cast.
+        macro_rules! int32 {
+            ($reg:ident) => {
+                match Split::of(rb!($reg)) {
+                    Split::Int(i) => i,
+                    Split::Float if crate::value::int_fast(rf!($reg)) => rf!($reg) as i64 as i32,
+                    _ => slow!(op_numeric_slow),
+                }
+            };
+        }
+        let ($x, $y) = (int32!($a), int32!($b));
+        w!($dst, ($result).into_val());
         next!($pc + 1)
     }};
 }
@@ -706,12 +849,27 @@ handler! {
     // Never inlined: inlined, its calls would put the stack frame back in the fast handler.
     #[inline(never)]
     fn op_add_slow(code, pc, cx) {
-        decode!(Insn::Add { dst, a, b });
-        check!(dst, a, b);
-        if r!(a).converts() || r!(b).converts() {
+        // SAFETY: as in `decode!`: `pc` was checked before the fast handler ran.
+        let (dst, a, b) = match unsafe { code.get_unchecked(pc) }.get() {
+            Insn::Add { dst, a, b } => {
+                check!(dst, a, b);
+                (dst, r!(a), r!(b))
+            }
+            Insn::AddImm { dst, a, imm, .. } => {
+                check!(dst, a);
+                (dst, r!(a), Val::int(i32::from(imm)))
+            }
+            // Its `add` alone; the `Jump` after it runs the loop's test.
+            Insn::AddLoop { reg, step, .. } => {
+                check!(reg);
+                (reg, r!(reg), Val::int(i32::from(step)))
+            }
+            _ => unreachable!("op_add_slow reached from a non-add instruction"),
+        };
+        if a.converts() || b.converts() {
             object_operator!(pc + 1);
         }
-        let value = match add_slow(cx, r!(a), r!(b)) {
+        let value = match add_slow(cx, a, b) {
             Ok(value) => value,
             Err(error) => fail!(error),
         };
@@ -730,24 +888,28 @@ handler! {
         // SAFETY: as in `decode!`: `pc` was checked before the fast handler ran.
         let (dst, a, b, op) =
             match unsafe { code.get_unchecked(pc) }.get() {
-                Insn::Sub { dst, a, b } => (dst, a, b, Arith::Sub),
-                Insn::Mul { dst, a, b } => (dst, a, b, Arith::Mul),
-        #[cfg(feature = "pairs")]
-        pub(crate) static NAMES: [&str; 256] = {
-            let mut names = [""; 256];
-            $( names[Insn::$variant { $($field: zero()),* }.tag() as usize] = stringify!($variant); )*
-            names
-        };
-
-                Insn::Div { dst, a, b } => (dst, a, b, Arith::Div),
-                Insn::Rem { dst, a, b } => (dst, a, b, Arith::Rem),
-                // Only `arith!` in those three handlers jumps here. Checked, not assumed:
+                Insn::Sub { dst, a, b } => (dst, a, Ok(b), Arith::Sub),
+                Insn::Mul { dst, a, b } => (dst, a, Ok(b), Arith::Mul),
+                Insn::Div { dst, a, b } => (dst, a, Ok(b), Arith::Div),
+                Insn::Rem { dst, a, b } => (dst, a, Ok(b), Arith::Rem),
+                Insn::SubImm { dst, a, imm, .. } => (dst, a, Err(imm), Arith::Sub),
+                Insn::MulImm { dst, a, imm, .. } => (dst, a, Err(imm), Arith::Mul),
+                Insn::RemImm { dst, a, imm, .. } => (dst, a, Err(imm), Arith::Rem),
+                // Only `arith!` in those handlers jumps here. Checked, not assumed:
                 // this handler has a frame anyway, so the panic path costs nothing.
                 _ => unreachable!("op_arith_slow reached from a non-arith instruction"),
             };
-        check!(dst, a, b);
+        check!(dst, a);
+        // The right operand: a register, or (`Err`) the instruction's constant.
+        let b = match b {
+            Ok(b) => {
+                check!(b);
+                r!(b)
+            }
+            Err(imm) => Val::int(i32::from(imm)),
+        };
         object_operator!(pc + 1);
-        let value = match arith_slow(cx, r!(a), r!(b), op) {
+        let value = match arith_slow(cx, r!(a), b, op) {
             Ok(value) => value,
             Err(error) => fail!(error),
         };
@@ -951,6 +1113,8 @@ handler! {
             Insn::ToNumber { dst, src } => (dst, src, Arith::ToNumber),
             Insn::ToNumeric { dst, src } => (dst, src, Arith::ToNumeric),
             Insn::Inc { dst, src } => (dst, src, Arith::Inc),
+            // Its `inc` alone; the `Jump` after it runs the loop's test.
+            Insn::IncLoop { reg, .. } => (reg, reg, Arith::Inc),
             Insn::Dec { dst, src } => (dst, src, Arith::Dec),
             _ => unreachable!("op_numeric_unary_slow reached from another instruction"),
         };
@@ -1744,6 +1908,48 @@ handlers! {
         w!(dst, Val::num(n));
         next!(pc + 1)
     }
+    Int { dst, value } => fn op_int(code, pc, cx) {
+        check!(dst);
+        w!(dst, Val::int(value));
+        next!(pc + 1)
+    }
+    AddImm { typed, dst, a, imm } => fn op_add_imm(code, pc, cx) {
+        // Only the counters, in the `match` loop, tell typed from generic.
+        let _ = typed;
+        with_imm!(pc, dst, a, imm, int |i, j| i.checked_add(j), |x, y| x + y, op_add_slow)
+    }
+    AddLoop { reg, limit, step, body } => fn op_add_loop(code, pc, cx) {
+        latch!(reg, limit, step, body, op_add_slow)
+    }
+    IncLoop { reg, limit, step, body } => fn op_inc_loop(code, pc, cx) {
+        latch!(reg, limit, step, body, op_numeric_unary_slow)
+    }
+    StrictEqImm { dst, a, imm } => fn op_strict_eq_imm(code, pc, cx) {
+        check!(dst, a);
+        // A number equals it by value; anything else never does, as `===` never converts.
+        let equal = match crate::value::Split::of(rb!(a)) {
+            crate::value::Split::Int(i) => i == i32::from(imm),
+            crate::value::Split::Float => rf!(a) == f64::from(imm),
+            crate::value::Split::Other => false,
+        };
+        w!(dst, Val::bool(equal));
+        next!(pc + 1)
+    }
+    SubImm { typed, dst, a, imm } => fn op_sub_imm(code, pc, cx) {
+        // Only the counters, in the `match` loop, tell typed from generic.
+        let _ = typed;
+        with_imm!(pc, dst, a, imm, int |i, j| i.checked_sub(j), |x, y| x - y, op_arith_slow)
+    }
+    MulImm { typed, dst, a, imm } => fn op_mul_imm(code, pc, cx) {
+        // Only the counters, in the `match` loop, tell typed from generic.
+        let _ = typed;
+        with_imm!(pc, dst, a, imm, int |i, j| crate::value::int_mul(i, j), |x, y| x * y, op_arith_slow)
+    }
+    RemImm { typed, dst, a, imm } => fn op_rem_imm(code, pc, cx) {
+        // Only the counters, in the `match` loop, tell typed from generic.
+        let _ = typed;
+        with_imm!(pc, dst, a, imm, int |i, j| crate::value::int_rem(i, j), |x, y| crate::value::js_rem(x, y), op_arith_slow)
+    }
     /// `value` indexes `program.strs`.
     Str { dst, value } => fn op_str(code, pc, cx) {
         if !cx.program.dyn_strs.is_empty() {
@@ -1782,15 +1988,10 @@ handlers! {
     /// goes to `add_slow`.
     Add { dst, a, b } => fn op_add(code, pc, cx) {
         check!(dst, a, b);
-        let result = match (r!(a).unpack(), r!(b).unpack()) {
-            (V::Num(x), V::Num(y)) => Val::num(x + y),
-            _ => slow!(op_add_slow),
-        };
-        w!(dst, result);
-        next!(pc + 1)
+        split_binary!(dst, a, b, int |i, j| i.checked_add(j), |x, y| Val::num(x + y), slow!(op_add_slow))
     }
     AddNum { dst, a, b } => fn op_add_num(code, pc, cx) {
-        num_binary!(pc, dst, a, b, |x, y| Val::num(x + y))
+        num_binary!(pc, dst, a, b, int |i, j| i.checked_add(j), |x, y| Val::num(x + y))
     }
     AddStr { dst, a, b } => fn op_add_str(code, pc, cx) {
         check!(dst, a, b);
@@ -1805,10 +2006,10 @@ handlers! {
     }
 
     SubNum { dst, a, b } => fn op_sub_num(code, pc, cx) {
-        num_binary!(pc, dst, a, b, |x, y| Val::num(x - y))
+        num_binary!(pc, dst, a, b, int |i, j| i.checked_sub(j), |x, y| Val::num(x - y))
     }
     MulNum { dst, a, b } => fn op_mul_num(code, pc, cx) {
-        num_binary!(pc, dst, a, b, |x, y| Val::num(x * y))
+        num_binary!(pc, dst, a, b, int |i, j| crate::value::int_mul(i, j), |x, y| Val::num(x * y))
     }
     DivNum { dst, a, b } => fn op_div_num(code, pc, cx) {
         num_binary!(pc, dst, a, b, |x, y| Val::num(x / y))
@@ -1825,10 +2026,10 @@ handlers! {
         next!(pc + 1)
     }
     Sub { dst, a, b } => fn op_sub(code, pc, cx) {
-        arith!(dst, a, b, |x, y| x - y)
+        arith!(dst, a, b, int |i, j| i.checked_sub(j), |x, y| x - y)
     }
     Mul { dst, a, b } => fn op_mul(code, pc, cx) {
-        arith!(dst, a, b, |x, y| x * y)
+        arith!(dst, a, b, int |i, j| crate::value::int_mul(i, j), |x, y| x * y)
     }
     Div { dst, a, b } => fn op_div(code, pc, cx) {
         arith!(dst, a, b, |x, y| x / y)
@@ -1889,18 +2090,26 @@ handlers! {
     }
     Inc { dst, src } => fn op_inc(code, pc, cx) {
         check!(dst, src);
-        let value = match r!(src).as_num() {
-            Some(n) => Val::num(n + 1.0),
-            None => slow!(op_numeric_unary_slow),
+        let value = match crate::value::Split::of(rb!(src)) {
+            crate::value::Split::Int(i) => match i.checked_add(1) {
+                Some(n) => Val::int(n),
+                None => Val::num(f64::from(i) + 1.0),
+            },
+            crate::value::Split::Float => Val::num(rf!(src) + 1.0),
+            crate::value::Split::Other => slow!(op_numeric_unary_slow),
         };
         w!(dst, value);
         next!(pc + 1)
     }
     Dec { dst, src } => fn op_dec(code, pc, cx) {
         check!(dst, src);
-        let value = match r!(src).as_num() {
-            Some(n) => Val::num(n - 1.0),
-            None => slow!(op_numeric_unary_slow),
+        let value = match crate::value::Split::of(rb!(src)) {
+            crate::value::Split::Int(i) => match i.checked_sub(1) {
+                Some(n) => Val::int(n),
+                None => Val::num(f64::from(i) - 1.0),
+            },
+            crate::value::Split::Float => Val::num(rf!(src) - 1.0),
+            crate::value::Split::Other => slow!(op_numeric_unary_slow),
         };
         w!(dst, value);
         next!(pc + 1)
@@ -1948,7 +2157,7 @@ handlers! {
         int_binary!(pc, dst, a, b, |x, y| x >> (y as u32 & 31))
     }
     UShr { dst, a, b } => fn op_ushr(code, pc, cx) {
-        int_binary!(pc, dst, a, b, |x, y| (x as u32 >> (y as u32 & 31)) as f64)
+        int_binary!(pc, dst, a, b, |x, y| x as u32 >> (y as u32 & 31))
     }
     BitNot { dst, src } => fn op_bit_not(code, pc, cx) {
         check!(dst, src);
@@ -1964,10 +2173,10 @@ handlers! {
     }
     // Integer operands need no `fmod` call (see `js_rem`).
     RemNum { dst, a, b } => fn op_rem_num(code, pc, cx) {
-        num_binary!(pc, dst, a, b, |x, y| Val::num(crate::value::js_rem(x, y)))
+        num_binary!(pc, dst, a, b, int |i, j| crate::value::int_rem(i, j), |x, y| Val::num(crate::value::js_rem(x, y)))
     }
     Rem { dst, a, b } => fn op_rem(code, pc, cx) {
-        arith!(dst, a, b, |x, y| crate::value::js_rem(x, y))
+        arith!(dst, a, b, int |i, j| crate::value::int_rem(i, j), |x, y| crate::value::js_rem(x, y))
     }
     LessEq { dst, a, b } => fn op_less_eq(code, pc, cx) {
         check!(dst, a, b);
@@ -1980,6 +2189,11 @@ handlers! {
     }
     StrictEq { dst, a, b } => fn op_strict_eq(code, pc, cx) {
         check!(dst, a, b);
+        // Two `i32`s, read as bits (`rb!`) so this never waits on a float register.
+        if let (crate::value::Split::Int(i), crate::value::Split::Int(j)) = (crate::value::Split::of(rb!(a)), crate::value::Split::of(rb!(b))) {
+            w!(dst, Val::bool(i == j));
+            next!(pc + 1)
+        }
         // `===` never converts, so an object needs no call to the prelude.
         let Some(result) = crate::value::quick_eq(r!(a), r!(b)) else {
             slow!(op_strict_eq_slow)
@@ -2242,6 +2456,12 @@ handlers! {
 
     JumpIfNotLess { a, b, target } => fn op_jnl(code, pc, cx) {
         check!(a, b);
+        if let (crate::value::Split::Int(i), crate::value::Split::Int(j)) = (crate::value::Split::of(rb!(a)), crate::value::Split::of(rb!(b))) {
+            if i < j {
+                next!(pc + 1)
+            }
+            jump!(crate::load::target(pc, target.into()))
+        }
         let less = match (r!(a).unpack(), r!(b).unpack()) {
             (V::Num(x), V::Num(y)) => x < y,
             _ => slow!(op_jnl_slow),
@@ -2310,8 +2530,21 @@ handlers! {
     }
 
     JumpIfNotLessNum { a, b, target } => fn op_jnl_num(code, pc, cx) {
+        use crate::value::Split;
         check!(a, b);
-        let (Some(x), Some(y)) = (r!(a).as_num(), r!(b).as_num()) else {
+        let (left, right) = (Split::of(rb!(a)), Split::of(rb!(b)));
+        if let (Split::Int(i), Split::Int(j)) = (left, right) {
+            if i < j {
+                next!(pc + 1)
+            }
+            jump!(crate::load::target(pc, target.into()))
+        }
+        let num = |split: Split, float: f64| match split {
+            Split::Int(i) => Some(f64::from(i)),
+            Split::Float => Some(float),
+            Split::Other => None,
+        };
+        let (Some(x), Some(y)) = (num(left, rf!(a)), num(right, rf!(b))) else {
             fail!(crate::type_violation())
         };
         // NaN is never less, so it takes the jump, like the match loop.

@@ -54,6 +54,25 @@ pub(crate) enum Insn {
     Bool { dst: u16, value: bool },
     /// `value` indexes `Program::nums`.
     Num { dst: u16, value: u32 },
+    /// A number that is an `i32`, in its integer form.
+    Int { dst: u16, value: i32 },
+    /// `dst = a + imm`, `-`, `*` and `%` as their generic forms: the right operand is a
+    /// constant that only they read, so it takes no instruction and no register. `typed`:
+    /// folded from the number-only form, whose operands are numbers (for the counters).
+    AddImm { typed: bool, dst: u16, a: u16, imm: i16 },
+    SubImm { typed: bool, dst: u16, a: u16, imm: i16 },
+    MulImm { typed: bool, dst: u16, a: u16, imm: i16 },
+    RemImm { typed: bool, dst: u16, a: u16, imm: i16 },
+    /// A loop's latch, as Lua's `FORLOOP`: `reg += step`, then back to `body` (an offset)
+    /// while `reg < limit`; else past the `Jump` after it, to the loop's exit. It stands
+    /// where the latch's `add` was, before that `Jump` to the loop's `jnl` test: anything
+    /// but numbers does the `add` alone and goes on to the `Jump`, and the test as it was.
+    AddLoop { step: i8, reg: u16, limit: u16, body: i16 },
+    /// `AddLoop` for a latch `inc reg, reg` (`i++`): `step` is 1, and anything but
+    /// numbers increments as `inc` does (`ToNumeric`, so BigInts and `"5"` too).
+    IncLoop { step: i8, reg: u16, limit: u16, body: i16 },
+    /// `dst = a === imm`: no slow path, as `===` never converts.
+    StrictEqImm { dst: u16, a: u16, imm: i16 },
     /// `value` indexes `Program::strs`.
     Str { dst: u16, value: u32 },
     /// A string that fits here, zeros after it.
@@ -256,6 +275,14 @@ impl Insn {
             | Null { dst }
             | Bool { dst, .. }
             | Num { dst, .. }
+            | Int { dst, .. }
+            | AddImm { dst, .. }
+            | SubImm { dst, .. }
+            | MulImm { dst, .. }
+            | RemImm { dst, .. }
+            | StrictEqImm { dst, .. }
+            | AddLoop { reg: dst, .. }
+            | IncLoop { reg: dst, .. }
             | Str { dst, .. }
             | ShortStr { dst, .. }
             | Fn { dst, .. }
@@ -1216,7 +1243,8 @@ impl Shift {
                 | TryExit { .. } | Throw { .. } | NewObject { .. } | GetIndex { .. } | SetIndex { .. }
                 | HasProp { .. } | IterLen { .. } | This { .. } | Callee { .. } | Suspend { .. }
                 | ResumeMode { .. } | Stack { .. } | NewObjectProto { .. } | MakeClass { .. }
-                | ConstructResult { .. } | InstanceOf { .. } | ArrayPush { .. } | ArrayExtend { .. } => {}
+                | ConstructResult { .. } | InstanceOf { .. } | ArrayPush { .. } | ArrayExtend { .. } | Int { .. }
+                | AddImm { .. } | SubImm { .. } | MulImm { .. } | RemImm { .. } | StrictEqImm { .. } | AddLoop { .. } | IncLoop { .. } => {}
             }
         }
     }
@@ -1258,6 +1286,12 @@ struct FunctionLowering<'a> {
     /// Per block id: its place in the function.
     block_index: Vec<u32>,
     block_pc: Vec<u32>,
+    /// A constant `block` did not emit, its register and value: the next instruction, an
+    /// operator, holds it as an immediate operand.
+    imm: Option<(Reg, i16)>,
+    /// A `to.numeric` `block` did not emit, its register and operand: the next instruction,
+    /// an `inc` or `dec`, converts that operand itself.
+    numeric: Option<(Reg, Reg)>,
     fixups: Vec<(usize, Field, usize)>,
     /// The location instructions emitted now came from.
     loc: Loc,
@@ -1472,6 +1506,8 @@ impl<'a> FunctionLowering<'a> {
             tests: plan.tests,
             block_index,
             block_pc: vec![0; function.blocks.len()],
+            imm: None,
+            numeric: None,
             fixups: Vec::new(),
             loc: Loc::default(),
         })
@@ -1494,6 +1530,7 @@ impl<'a> FunctionLowering<'a> {
             let target = self.block_pc[self.through(block)] as usize;
             patch(self.out, pc, field, target)?;
         }
+        latches(&mut self.out.code, entry as usize);
         Ok(FuncInfo {
             entry,
             locals: self.function.locals,
@@ -1569,11 +1606,44 @@ impl<'a> FunctionLowering<'a> {
             .ok_or_else(|| RunError::UnknownFunction(name.into()))
     }
 
+    /// A small integer constant that only `next`, a `+ - * % ===`, reads, as its right
+    /// operand: that operator holds it, so it needs no instruction of its own.
+    fn immediate(&self, instruction: &Instruction, next: Option<&Instruction>, fate: Option<&Fate>) -> Option<i16> {
+        let Op::ConstNumber(value) = instruction.op else { return None };
+        let imm = crate::value::Val::num_compact(value).as_int().and_then(|int| i16::try_from(int).ok())?;
+        let next = next.filter(|_| fate == Some(&Fate::Emit) && self.uses[instruction.dst.0 as usize] == 1)?;
+        let (Op::JsAdd(_, b) | Op::NumberAdd(_, b) | Op::JsSub(_, b) | Op::NumberSub(_, b) | Op::JsMul(_, b)
+        | Op::NumberMul(_, b) | Op::JsRem(_, b) | Op::NumberRem(_, b) | Op::StrictEq(_, b)) = next.op
+        else {
+            return None;
+        };
+        (b == instruction.dst).then_some(imm)
+    }
+
     fn block(&mut self, index: usize, block: &Block) -> Result<(), RunError> {
         let test = self.tests[index];
         let emitted = test.map_or(block.instructions.len(), |test| test.from);
         for (i, instruction) in block.instructions[..emitted].iter().enumerate() {
-            match (self.fates[self.starts[index] + i], &instruction.op) {
+            let fate = self.fates[self.starts[index] + i];
+            if fate != Fate::Skip
+                && let Some(imm) = self.immediate(instruction, block.instructions[..emitted].get(i + 1), self.fates.get(self.starts[index] + i + 1))
+            {
+                self.imm = Some((instruction.dst, imm));
+                continue;
+            }
+            // `i++` as a statement: `inc` converts as `to.numeric` does, so the `to.numeric`
+            // only `inc` reads is not needed.
+            if fate != Fate::Skip
+                && let Op::JsUnary(UnaryOp::ToNumeric, src) = instruction.op
+                && self.uses[instruction.dst.0 as usize] == 1
+                && self.fates.get(self.starts[index] + i + 1) == Some(&Fate::Emit)
+                && let Some(Op::JsUnary(UnaryOp::Inc | UnaryOp::Dec, operand)) = block.instructions[..emitted].get(i + 1).map(|next| &next.op)
+                && *operand == instruction.dst
+            {
+                self.numeric = Some((instruction.dst, src));
+                continue;
+            }
+            match (fate, &instruction.op) {
                 (Fate::Skip, _) => {}
                 (Fate::Unchecked, Op::LocalInit(slot, src) | Op::LocalSet(slot, src)) => {
                     self.instruction(&Instruction { op: Op::TypedSet(*slot, *src), ..instruction.clone() })?;
@@ -1747,8 +1817,24 @@ impl<'a> FunctionLowering<'a> {
         }
         let dst = self.slot(instruction.dst);
         let used = self.uses[instruction.dst.0 as usize] > 0;
+        if let Op::JsAdd(a, b) | Op::NumberAdd(a, b) | Op::JsSub(a, b) | Op::NumberSub(a, b) | Op::JsMul(a, b)
+        | Op::NumberMul(a, b) | Op::JsRem(a, b) | Op::NumberRem(a, b) | Op::StrictEq(a, b) = instruction.op
+            && let Some((_, imm)) = self.imm.take().filter(|&(reg, _)| reg == b)
+        {
+            let a = self.slots[a.0 as usize] as u16;
+            let typed = matches!(instruction.op, Op::NumberAdd(..) | Op::NumberSub(..) | Op::NumberMul(..) | Op::NumberRem(..));
+            self.emit(match instruction.op {
+                Op::JsAdd(..) | Op::NumberAdd(..) => Insn::AddImm { typed, dst, a, imm },
+                Op::JsSub(..) | Op::NumberSub(..) => Insn::SubImm { typed, dst, a, imm },
+                Op::JsMul(..) | Op::NumberMul(..) => Insn::MulImm { typed, dst, a, imm },
+                Op::StrictEq(..) => Insn::StrictEqImm { dst, a, imm },
+                _ => Insn::RemImm { typed, dst, a, imm },
+            });
+            return Ok(());
+        }
         let r = |reg: &Reg| self.slots[reg.0 as usize] as u16;
         let insn = match &instruction.op {
+            Op::ConstNumber(value) if let Some(int) = crate::value::Val::num_compact(*value).as_int() => Insn::Int { dst, value: int },
             Op::ConstNumber(value) => {
                 // The VM's values need canonical NaNs; IR can carry any.
                 self.out.nums.push(if value.is_nan() { f64::NAN } else { *value });
@@ -1831,7 +1917,10 @@ impl<'a> FunctionLowering<'a> {
             Op::TypeOf(src) => Insn::TypeOf { dst, src: r(src) },
             Op::JsBitNot(src) => Insn::BitNot { dst, src: r(src) },
             Op::JsUnary(op, src) => {
-                let src = r(src);
+                let src = match self.numeric.take() {
+                    Some((converted, operand)) if converted == *src => r(&operand),
+                    _ => r(src),
+                };
                 match op {
                     UnaryOp::ToNumber => Insn::ToNumber { dst, src },
                     UnaryOp::ToNumeric => Insn::ToNumeric { dst, src },
@@ -2232,6 +2321,41 @@ impl<'a> FunctionLowering<'a> {
     }
 }
 
+/// Turns each loop latch `add.imm i, i, k` (or `inc i, i`) + `jump` to the loop's `jnl i, n` into
+/// `Insn::AddLoop`, when the loop's exit is the instruction after the `jump`. The `jump`
+/// stays, for `AddLoop` to fall back on and for whatever else jumps there.
+fn latches(code: &mut [Insn], entry: usize) {
+    for at in entry + 1..code.len() {
+        let Insn::Jump { target } = code[at] else { continue };
+        let test = target as usize;
+        if test < entry || test >= at - 1 {
+            continue;
+        }
+        let (Insn::JumpIfNotLessNum { a, b, target: exit } | Insn::JumpIfNotLess { a, b, target: exit }) = code[test] else {
+            continue;
+        };
+        let (add, dst, from, imm) = match code[at - 1] {
+            Insn::AddImm { dst, a, imm, .. } => (true, dst, a, imm),
+            Insn::Inc { dst, src } => (false, dst, src, 1),
+            _ => continue,
+        };
+        if target_of(test, exit) != at + 1 || dst != a || from != a || a == b {
+            continue;
+        }
+        let (Ok(step), Ok(body)) = (i8::try_from(imm), i16::try_from(test as isize + 1 - (at - 1) as isize)) else {
+            continue;
+        };
+        code[at - 1] = match add {
+            true => Insn::AddLoop { reg: a, limit: b, step, body },
+            false => Insn::IncLoop { reg: a, limit: b, step, body },
+        };
+    }
+}
+
+fn target_of(pc: usize, offset: i16) -> usize {
+    target(pc, offset.into())
+}
+
 /// `units` as `Insn::ShortStr` has them, if it can.
 fn short_units(units: &[u16]) -> Option<[u8; MAX_SHORT]> {
     let mut short = [0; MAX_SHORT];
@@ -2608,6 +2732,16 @@ fn plan(
     let used = |reg: Reg| uses[reg.0 as usize] > 0;
     let param = |reg: Reg| params[reg.0 as usize] > 0;
     let once = |reg: Reg| uses[reg.0 as usize] == 1 && !param(reg);
+    // A constant the next instruction will hold as an immediate (see `immediate`): it costs
+    // nothing in the loop, so it stays there.
+    let held = |constant: &Instruction, next: Option<&Instruction>| {
+        let Op::ConstNumber(value) = constant.op else { return false };
+        let small = crate::value::Val::num_compact(value).as_int().is_some_and(|int| i16::try_from(int).is_ok());
+        small
+            && once(constant.dst)
+            && matches!(next.map(|next| &next.op), Some(Op::JsAdd(_, b) | Op::NumberAdd(_, b) | Op::JsSub(_, b) | Op::NumberSub(_, b)
+                | Op::JsMul(_, b) | Op::NumberMul(_, b) | Op::JsRem(_, b) | Op::NumberRem(_, b) | Op::StrictEq(_, b)) if *b == constant.dst)
+    };
     let index_of = |target: &Target| index[target.block.0 as usize] as usize;
     let mut initialized = Initialized::new(function, captured, index_of);
     // Blocks are laid out in source order, so a backward edge spans a loop body.
@@ -2720,7 +2854,8 @@ fn plan(
                         && plan.fates[starts[index] + i] == Fate::Emit
                         && !param(reg)
                         && used(reg)
-                        && plan.alias[reg.0 as usize] == NONE =>
+                        && plan.alias[reg.0 as usize] == NONE
+                        && !held(instruction, instructions.get(i + 1)) =>
                 {
                     plan.hoist.push((index, i));
                     plan.fates[starts[index] + i] = Fate::Skip;

@@ -74,6 +74,7 @@ impl Program {
                 Insn::Null { dst } => (dst, "null".to_owned()),
                 Insn::Bool { dst, value } => (dst, value.to_string()),
                 Insn::Num { dst, value } => (dst, self.nums[value as usize].to_string()),
+                Insn::Int { dst, value } => (dst, value.to_string()),
                 Insn::Str { dst, value } => (dst, self.string(self.strs[value as usize])),
                 Insn::ShortStr { units, dst } => (dst, short(units)),
                 Insn::Fn { dst, func } => (dst, format!("fn {:?}", self.func_name(func))),
@@ -132,6 +133,12 @@ impl Line<'_> {
             // dst and a constant
             Bool { dst, value } => op("bool", format!("r{dst}, {value}")),
             Num { dst, value } => op("num", format!("r{dst}, {}", p.nums[value as usize])),
+            Int { dst, value } => op("int", format!("r{dst}, {value}")),
+            AddImm { dst, a, imm, .. } => op("add.imm", format!("r{dst}, r{a}, {imm}")),
+            SubImm { dst, a, imm, .. } => op("sub.imm", format!("r{dst}, r{a}, {imm}")),
+            MulImm { dst, a, imm, .. } => op("mul.imm", format!("r{dst}, r{a}, {imm}")),
+            RemImm { dst, a, imm, .. } => op("rem.imm", format!("r{dst}, r{a}, {imm}")),
+            StrictEqImm { dst, a, imm } => op("eq.imm", format!("r{dst}, r{a}, {imm}")),
             Str { dst, value } => op(
                 "str",
                 format!("r{dst}, {}", p.string(p.strs[value as usize])),
@@ -329,6 +336,14 @@ impl Line<'_> {
             JumpIfNotLess { a, b, target } => self.jnl("jnl", a, b, target),
             JumpIfNotGreater { a, b, target } => self.jnl("jng", a, b, target),
             JumpIfNotLessNum { a, b, target } => self.jnl("jnl.num", a, b, target),
+            AddLoop { reg, limit, step, body } => {
+                let line = self.jnl("loop", reg, limit, body);
+                line.replacen(", ", &format!(" += {step}, < "), 1)
+            }
+            IncLoop { reg, limit, body, .. } => {
+                let line = self.jnl("loop.inc", reg, limit, body);
+                line.replacen(", ", " ++, < ", 1)
+            }
             JumpIfNotStrictEq { a, b, target } => self.jnl("jne", a, b, target),
             JumpIfStrictEq { a, b, target } => self.jnl("jeq", a, b, target),
             JumpIfNotIs { value, test, target } => self.jump_is("jisnt", value, test, target),

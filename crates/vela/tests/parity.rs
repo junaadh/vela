@@ -179,6 +179,21 @@ fn script_bindings_on_vm_contexts() {
 }
 
 #[test]
+fn integers_are_numbers() {
+    agree_with_file("int_numbers.cjs");
+}
+
+#[test]
+fn constants_held_by_operators() {
+    agree_with_file("int_immediates.cjs");
+}
+
+#[test]
+fn loop_latches() {
+    agree_with_file("loop_latches.cjs");
+}
+
+#[test]
 fn sloppy_arguments_are_the_parameters() {
     agree_with_file("mapped_arguments.cjs");
 }

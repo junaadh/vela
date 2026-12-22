@@ -174,6 +174,24 @@ impl Field for u32 {
     }
 }
 
+impl Field for i32 {
+    fn put(self, out: &mut Writer) {
+        out.u32(self as u32);
+    }
+    fn get(input: &mut Reader<'_>) -> Option<Self> {
+        Some(input.u32()? as i32)
+    }
+}
+
+impl Field for i8 {
+    fn put(self, out: &mut Writer) {
+        out.u32(self as u8 as u32);
+    }
+    fn get(input: &mut Reader<'_>) -> Option<Self> {
+        Some(input.u32()? as u8 as i8)
+    }
+}
+
 impl Field for i16 {
     fn put(self, out: &mut Writer) {
         out.u16(self as u16);

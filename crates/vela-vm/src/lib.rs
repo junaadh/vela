@@ -1113,35 +1113,49 @@ struct Interrupted {
 /// The code the prelude's `objectOperator` knows an operator by.
 const LOOSE_EQ: f64 = 8.0;
 
+/// An operator's right operand: a register, or the constant the instruction holds.
+#[derive(Clone, Copy)]
+enum Operand {
+    Reg(u16),
+    Imm(i16),
+}
+
 /// For an operator instruction: its code for `objectOperator`, its operands (a unary
 /// operator's twice) and where its result goes (`None` for a fused compare-and-branch).
-fn operator_operands(insn: Insn) -> Option<(f64, u16, u16, Option<u16>)> {
+fn operator_operands(insn: Insn) -> Option<(f64, u16, Operand, Option<u16>)> {
+    let imm = |code: f64, dst: u16, a: u16, imm: i16| (code, a, Operand::Imm(imm), Some(dst));
     Some(match insn {
-        Insn::Add { dst, a, b } => (0.0, a, b, Some(dst)),
-        Insn::Sub { dst, a, b } => (1.0, a, b, Some(dst)),
-        Insn::Mul { dst, a, b } => (2.0, a, b, Some(dst)),
-        Insn::Div { dst, a, b } => (3.0, a, b, Some(dst)),
-        Insn::Rem { dst, a, b } => (4.0, a, b, Some(dst)),
-        Insn::Pow { dst, a, b } => (5.0, a, b, Some(dst)),
-        Insn::Less { dst, a, b } => (6.0, a, b, Some(dst)),
-        Insn::JumpIfNotLess { a, b, .. } => (6.0, a, b, None),
-        Insn::LessEq { dst, a, b } => (7.0, a, b, Some(dst)),
-        Insn::Greater { dst, a, b } => (21.0, a, b, Some(dst)),
-        Insn::JumpIfNotGreater { a, b, .. } => (21.0, a, b, None),
-        Insn::GreaterEq { dst, a, b } => (22.0, a, b, Some(dst)),
-        Insn::LooseEq { dst, a, b } => (LOOSE_EQ, a, b, Some(dst)),
-        Insn::Neg { dst, src } => (9.0, src, src, Some(dst)),
-        Insn::BitNot { dst, src } => (10.0, src, src, Some(dst)),
-        Insn::ToNumber { dst, src } => (17.0, src, src, Some(dst)),
-        Insn::ToNumeric { dst, src } => (18.0, src, src, Some(dst)),
-        Insn::Inc { dst, src } => (19.0, src, src, Some(dst)),
-        Insn::Dec { dst, src } => (20.0, src, src, Some(dst)),
-        Insn::BitAnd { dst, a, b } => (11.0, a, b, Some(dst)),
-        Insn::BitOr { dst, a, b } => (12.0, a, b, Some(dst)),
-        Insn::BitXor { dst, a, b } => (13.0, a, b, Some(dst)),
-        Insn::Shl { dst, a, b } => (14.0, a, b, Some(dst)),
-        Insn::Shr { dst, a, b } => (15.0, a, b, Some(dst)),
-        Insn::UShr { dst, a, b } => (16.0, a, b, Some(dst)),
+        Insn::AddImm { dst, a, imm: k, .. } => imm(0.0, dst, a, k),
+        Insn::SubImm { dst, a, imm: k, .. } => imm(1.0, dst, a, k),
+        Insn::MulImm { dst, a, imm: k, .. } => imm(2.0, dst, a, k),
+        Insn::RemImm { dst, a, imm: k, .. } => imm(4.0, dst, a, k),
+        Insn::AddLoop { reg, step, .. } => imm(0.0, reg, reg, i16::from(step)),
+        Insn::Add { dst, a, b } => (0.0, a, Operand::Reg(b), Some(dst)),
+        Insn::Sub { dst, a, b } => (1.0, a, Operand::Reg(b), Some(dst)),
+        Insn::Mul { dst, a, b } => (2.0, a, Operand::Reg(b), Some(dst)),
+        Insn::Div { dst, a, b } => (3.0, a, Operand::Reg(b), Some(dst)),
+        Insn::Rem { dst, a, b } => (4.0, a, Operand::Reg(b), Some(dst)),
+        Insn::Pow { dst, a, b } => (5.0, a, Operand::Reg(b), Some(dst)),
+        Insn::Less { dst, a, b } => (6.0, a, Operand::Reg(b), Some(dst)),
+        Insn::JumpIfNotLess { a, b, .. } => (6.0, a, Operand::Reg(b), None),
+        Insn::LessEq { dst, a, b } => (7.0, a, Operand::Reg(b), Some(dst)),
+        Insn::Greater { dst, a, b } => (21.0, a, Operand::Reg(b), Some(dst)),
+        Insn::JumpIfNotGreater { a, b, .. } => (21.0, a, Operand::Reg(b), None),
+        Insn::GreaterEq { dst, a, b } => (22.0, a, Operand::Reg(b), Some(dst)),
+        Insn::LooseEq { dst, a, b } => (LOOSE_EQ, a, Operand::Reg(b), Some(dst)),
+        Insn::Neg { dst, src } => (9.0, src, Operand::Reg(src), Some(dst)),
+        Insn::BitNot { dst, src } => (10.0, src, Operand::Reg(src), Some(dst)),
+        Insn::ToNumber { dst, src } => (17.0, src, Operand::Reg(src), Some(dst)),
+        Insn::ToNumeric { dst, src } => (18.0, src, Operand::Reg(src), Some(dst)),
+        Insn::Inc { dst, src } => (19.0, src, Operand::Reg(src), Some(dst)),
+        Insn::IncLoop { reg, .. } => (19.0, reg, Operand::Reg(reg), Some(reg)),
+        Insn::Dec { dst, src } => (20.0, src, Operand::Reg(src), Some(dst)),
+        Insn::BitAnd { dst, a, b } => (11.0, a, Operand::Reg(b), Some(dst)),
+        Insn::BitOr { dst, a, b } => (12.0, a, Operand::Reg(b), Some(dst)),
+        Insn::BitXor { dst, a, b } => (13.0, a, Operand::Reg(b), Some(dst)),
+        Insn::Shl { dst, a, b } => (14.0, a, Operand::Reg(b), Some(dst)),
+        Insn::Shr { dst, a, b } => (15.0, a, Operand::Reg(b), Some(dst)),
+        Insn::UShr { dst, a, b } => (16.0, a, Operand::Reg(b), Some(dst)),
         _ => return None,
     })
 }
@@ -3425,7 +3439,11 @@ impl Vm {
     ) -> Option<(Val, [Val; 3], u32)> {
         let (code, a, b, dst) = operator_operands(insn)?;
         let reg = |slot: u16| self.regs.get(base + slot as usize).copied().unwrap_or(Val::UNDEFINED);
-        let (a, b) = (reg(a), reg(b));
+        let b = match b {
+            Operand::Reg(b) => reg(b),
+            Operand::Imm(imm) => Val::int(i32::from(imm)),
+        };
+        let a = reg(a);
         let helper = self.heap.object_operator(a, b, code == LOOSE_EQ)?;
         let dst = dst.map_or((top - base - 1) as u32, u32::from);
         Some((helper, [Val::num(code), a, b], dst))
@@ -3959,6 +3977,19 @@ impl Vm {
                 };
             }};
         }
+        // `arith!` with a constant right operand.
+        macro_rules! arith_imm {
+            ($dst:expr, $a:expr, $imm:expr, $op:tt, $arith:expr) => {{
+                let (a, b) = (r!($a), Val::int(i32::from($imm)));
+                r!($dst) = match a.as_num() {
+                    Some(x) => Val::num(x $op f64::from($imm)),
+                    None => {
+                        objects!();
+                        self.heap.operate(pool, $arith, a, b)?
+                    }
+                };
+            }};
+        }
         // An operator meeting an object operand: the prelude converts it and applies the
         // operator, in a call whose result lands where the instruction's would.
         macro_rules! objects {
@@ -4035,6 +4066,7 @@ impl Vm {
                 Insn::Null { dst } => r!(dst) = Val::NULL,
                 Insn::Bool { dst, value } => r!(dst) = Val::bool(value),
                 Insn::Num { dst, value } => r!(dst) = Val::num(program.nums[value as usize]),
+                Insn::Int { dst, value } => r!(dst) = Val::int(value),
                 Insn::Str { dst, value } => {
                     r!(dst) = program.string_constant(value);
                 }
@@ -4056,6 +4088,94 @@ impl Vm {
                         }
                         _ => self.heap.operate(pool, Arith::Add, a, b)?,
                     }
+                }
+                Insn::AddImm { typed, dst, a, imm } => {
+                    if typed {
+                        count!(typed_ops);
+                    } else {
+                        count!(generic_ops);
+                    }
+                    let (a, b) = (r!(a), Val::int(i32::from(imm)));
+                    if !a.is_num() {
+                        objects!();
+                    }
+                    r!(dst) = match a.unpack() {
+                        V::Num(x) => Val::num(x + f64::from(imm)),
+                        V::Str(_) | V::Object(_) | V::Array(_) => self.heap.concat(pool, a, b)?,
+                        _ => self.heap.operate(pool, Arith::Add, a, b)?,
+                    }
+                }
+                // The latch's `inc` alone: the `Jump` after it runs the loop's test.
+                Insn::IncLoop { reg, .. } => {
+                    count!(generic_ops);
+                    let value = r!(reg);
+                    if !value.is_num() {
+                        objects!();
+                    }
+                    r!(reg) = match value.as_num() {
+                        Some(n) => Val::num(n + 1.0),
+                        None => self.heap.operate(pool, Arith::Inc, value, value)?,
+                    };
+                }
+                // The latch's `add` alone: the `Jump` after it runs the loop's test.
+                Insn::AddLoop { reg, step, .. } => {
+                    // Typed when its loop is: the `Jump` after it goes to a number-only test.
+                    // (`pc` is already past this instruction: at that `Jump`.)
+                    let typed = match program.code.get(pc).map(|insn| insn.get()) {
+                        Some(Insn::Jump { target }) => {
+                            matches!(program.code.get(target as usize).map(|insn| insn.get()), Some(Insn::JumpIfNotLessNum { .. }))
+                        }
+                        _ => false,
+                    };
+                    if typed {
+                        count!(typed_ops);
+                    } else {
+                        count!(generic_ops);
+                    }
+                    let (a, b) = (r!(reg), Val::int(i32::from(step)));
+                    if !a.is_num() {
+                        objects!();
+                    }
+                    r!(reg) = match a.unpack() {
+                        V::Num(x) => Val::num(x + f64::from(step)),
+                        V::Str(_) | V::Object(_) | V::Array(_) => self.heap.concat(pool, a, b)?,
+                        _ => self.heap.operate(pool, Arith::Add, a, b)?,
+                    }
+                }
+                Insn::StrictEqImm { dst, a, imm } => {
+                    count!(generic_ops);
+                    r!(dst) = Val::bool(r!(a).as_num() == Some(f64::from(imm)));
+                }
+                Insn::SubImm { typed, dst, a, imm } => {
+                    if typed {
+                        count!(typed_ops);
+                    } else {
+                        count!(generic_ops);
+                    }
+                    arith_imm!(dst, a, imm, -, Arith::Sub)
+                }
+                Insn::MulImm { typed, dst, a, imm } => {
+                    if typed {
+                        count!(typed_ops);
+                    } else {
+                        count!(generic_ops);
+                    }
+                    arith_imm!(dst, a, imm, *, Arith::Mul)
+                }
+                Insn::RemImm { typed, dst, a, imm } => {
+                    if typed {
+                        count!(typed_ops);
+                    } else {
+                        count!(generic_ops);
+                    }
+                    let (a, b) = (r!(a), Val::int(i32::from(imm)));
+                    r!(dst) = match a.as_num() {
+                        Some(x) => Val::num(crate::value::js_rem(x, f64::from(imm))),
+                        None => {
+                            objects!();
+                            self.heap.operate(pool, Arith::Rem, a, b)?
+                        }
+                    };
                 }
                 Insn::AddNum { dst, a, b } => {
                     count!(typed_ops);

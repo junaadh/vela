@@ -39,7 +39,7 @@ fn only_reads_that_can_fail_are_checked() {
 
 #[test]
 fn disassembly_shows_typed_ops_constants_and_loops() {
-    let source = "function run(n: number) { let s: number = 0; let i: number = 0; while (i < n) { s = s + i * 2; i = i + 1; } return s; }";
+    let source = "function run(n: number) { let s: number = 0; let i: number = 0; while (i < n) { s = s + i * 2 + 70000; i = i + 1; } return s; }";
     let module = vela_front::compile_source(
         Path::new("loop.ts"),
         source,
@@ -51,11 +51,12 @@ fn disassembly_shows_typed_ops_constants_and_loops() {
     let text = vela::Program::new(module).unwrap().disassemble();
     assert!(text.contains("fn \"0:run\""), "{text}");
     assert!(text.contains("guard      Number"), "{text}");
-    assert!(text.contains("mul.num"), "{text}");
+    assert!(text.contains("mul.imm"), "a small constant is the instruction's own:\n{text}");
     assert!(
-        text.contains("= 2"),
+        text.contains("= 70000"),
         "constant operands are annotated:\n{text}"
     );
+    assert!(text.contains("loop       r"), "the latch is one instruction:\n{text}");
     assert!(
         text.contains("back to @"),
         "the loop's back-edge is marked:\n{text}"

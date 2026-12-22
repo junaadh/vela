@@ -1,0 +1,20 @@
+[4,2,6,0,true,false,0,false,0,32770,-98304]
+[-2,-4,-6,0,false,false,0,true,0,32764,98304]
+[1,-1,0,0,false,true,0,false,0,32767,0]
+[1,-1,0,0,false,true,0,true,0,32767,0]
+[3.5,1.5,5,2.5,false,false,0,false,2.5,32769.5,-81920]
+["31",2,6,0,false,false,0,false,0,"332767",-98304]
+["a1",null,null,null,false,false,null,false,null,"a32767",null]
+[1,-1,0,0,false,false,0,false,0,32767,0]
+[null,null,null,null,false,false,null,false,null,null,null]
+[2,0,2,1,false,false,0,false,1,32768,-32768]
+[5,3,8,1,false,false,0,false,1,32771,-131072]
+["51",4,10,2,false,false,0,false,2,"532767",-163840]
+[-2147483647,-2147483649,-4294967296,-2,false,false,0,true,-2,-2147450881,70368744177664]
+[2147483648,2147483646,4294967294,1,false,false,0,false,1,2147516414,-70368744144896]
+[null,null,null,null,false,false,null,false,null,null,null]
+[null,null,null,null,false,false,null,false,null,null,null]
+TypeError
+310
+3,6,9
+RangeError: from valueOf

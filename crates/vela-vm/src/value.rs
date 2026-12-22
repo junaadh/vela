@@ -59,6 +59,49 @@ pub(crate) const ATOM_NAMES: [&str; 14] = [
 /// x86-64 `0xFFF8…`, on AArch64 `0x7FF8…`), so every number is at most this; values from
 /// outside go through [`Val::num_canonical`].
 const NUM_MAX: u64 = 0xFFF8_0000_0000_0000;
+
+/// Which form of number a value's bits hold, and the `i32` itself. Read through `rb!`,
+/// the value loads into an integer register: a float's value is loaded apart (`rf!`).
+#[derive(Clone, Copy)]
+pub(crate) enum Split {
+    Int(i32),
+    Float,
+    Other,
+}
+
+/// A bitwise operator's result as a value: its `i32` form when it has one.
+pub(crate) trait IntResult {
+    fn into_val(self) -> Val;
+}
+
+impl IntResult for i32 {
+    #[inline(always)]
+    fn into_val(self) -> Val {
+        Val::int(self)
+    }
+}
+
+impl IntResult for u32 {
+    #[inline(always)]
+    fn into_val(self) -> Val {
+        i32::try_from(self).map_or(Val::num(f64::from(self)), Val::int)
+    }
+}
+
+impl Split {
+
+    /// A value's bits, split.
+    #[inline(always)]
+    pub(crate) fn of(bits: u64) -> Split {
+        if bits >> 47 == INT_TOP {
+            Split::Int(bits as u32 as i32)
+        } else if bits <= NUM_MAX {
+            Split::Float
+        } else {
+            Split::Other
+        }
+    }
+}
 /// A BigInt: with `SMALL_BIGINT`, the value itself in the low 47 payload bits (two's
 /// complement); otherwise one more than its index in the heap's BigInt table, so the
 /// payload is never 0 (`NUM_MAX` itself is a number). Every BigInt that fits is small and
@@ -74,6 +117,13 @@ const PAYLOAD: u64 = (1 << TAG_SHIFT) - 1;
 /// symbol by its index in the heap's symbol table.
 const TAG_SPECIAL: u64 = 0xFFF9;
 const SYMBOL_BASE: u64 = 16;
+/// A number that is an `i32` (not `-0`): with this bit in a special's payload, the value
+/// in the low 32 bits. Integer arithmetic makes these, without going through `f64`; every
+/// reader that asks for a number gets it as one (`as_num`, `unpack`), so the two forms
+/// of one number are the same value everywhere but in their bits.
+const INT_BIT: u64 = 1 << 47;
+/// The top 17 bits of an `i32` number: `TAG_SPECIAL` and `INT_BIT`.
+const INT_TOP: u64 = TAG_SPECIAL << 1 | 1;
 /// A string constant's id, or, with `SHORT_BIT`, a short string itself: its length from bit
 /// 40, its units in the low 40 bits (Swift's small strings).
 const TAG_STR: u64 = 0xFFFA;
@@ -203,6 +253,25 @@ impl Val {
     /// Only ever stored in an array; reads see `undefined` (or what the prototype has).
     pub(crate) const HOLE: Val = Val::tagged(TAG_SPECIAL, 5);
 
+    /// The number `i`, in its integer form.
+    #[inline(always)]
+    pub(crate) const fn int(i: i32) -> Val {
+        Val::tagged(TAG_SPECIAL, INT_BIT | i as u32 as u64)
+    }
+
+    /// The number, if this is one in its integer form.
+    #[inline(always)]
+    pub(crate) const fn as_int(self) -> Option<i32> {
+        if self.bits() >> 47 == INT_TOP { Some(self.bits() as u32 as i32) } else { None }
+    }
+
+    /// The number `n` in its integer form when it is an `i32` other than `-0`, else as
+    /// it is: for constants, which are made once.
+    pub(crate) fn num_compact(n: f64) -> Val {
+        let i = n as i32;
+        if f64::from(i) == n && (i != 0 || n.to_bits() == 0) { Val::int(i) } else { Val::num(n) }
+    }
+
     /// Symbol `id` of the heap's table.
     pub(crate) const fn symbol(id: u32) -> Val {
         Val::tagged(TAG_SPECIAL, SYMBOL_BASE + id as u64)
@@ -325,13 +394,27 @@ impl Val {
     #[inline(always)]
     #[allow(clippy::eq_op)]
     pub(crate) fn is_num(self) -> bool {
-        self.0 == self.0 || self.bits() <= NUM_MAX
+        self.is_float() || self.bits() >> 47 == INT_TOP
+    }
+
+    /// Whether this is a number in its `f64` form.
+    #[inline(always)]
+    #[allow(clippy::eq_op)]
+    fn is_float(self) -> bool {
+        // Every pattern above `NUM_MAX` is a NaN. An integer compare only: a float one
+        // makes LLVM load the value into a float register, and an integer path then pays
+        // a move back on its chain.
+        self.bits() <= NUM_MAX
     }
 
     /// The number, if this is one.
     #[inline(always)]
     pub(crate) fn as_num(self) -> Option<f64> {
-        self.is_num().then_some(self.0)
+        if self.is_float() {
+            Some(self.0)
+        } else {
+            self.as_int().map(f64::from)
+        }
     }
 
     /// Whether an operator calls its `valueOf` or `toString`. Functions convert as objects
@@ -350,8 +433,11 @@ impl Val {
 
     #[inline(always)]
     pub(crate) fn unpack(self) -> V {
-        if self.is_num() {
+        if self.is_float() {
             return V::Num(self.0);
+        }
+        if let Some(i) = self.as_int() {
+            return V::Num(f64::from(i));
         }
         let payload = self.bits() & PAYLOAD;
         match self.bits() >> TAG_SHIFT {
@@ -482,6 +568,18 @@ pub(crate) fn js_rem(x: f64, y: f64) -> f64 {
         return if r == 0 && x.is_sign_negative() { -0.0 } else { f64::from(r) };
     }
     x % y
+}
+
+/// `x * y` when it is an `i32`: not on overflow, nor for `-0` (`0 * -5`).
+#[inline(always)]
+pub(crate) fn int_mul(x: i32, y: i32) -> Option<i32> {
+    x.checked_mul(y).filter(|&r| r != 0 || (x | y) >= 0)
+}
+
+/// `x % y` when it is an `i32`: not for a zero divisor, nor for `-0` (`-4 % 2`).
+#[inline(always)]
+pub(crate) fn int_rem(x: i32, y: i32) -> Option<i32> {
+    x.checked_rem(y).filter(|&r| r != 0 || x >= 0)
 }
 
 /// Whether every unit fits in a byte.
