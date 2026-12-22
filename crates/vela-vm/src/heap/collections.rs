@@ -15,6 +15,8 @@ use crate::{Fault, RunError};
 use crate::value::{Pool, V, Val, Wide, units};
 use crate::FastMap;
 
+/// No collection record for this array id.
+const NO_RECORD: u32 = u32::MAX;
 
 /// The index beside one store.
 #[derive(Default)]
@@ -29,6 +31,55 @@ pub(crate) struct Collection {
     live: u32,
     /// Iterators running over the store; positions must not move while there are any.
     pins: u32,
+}
+
+/// Collection records, and the record of each array id.
+#[derive(Default)]
+pub(crate) struct Stores {
+    records: Vec<Collection>,
+    /// Free record ids: a stack, `alloc` pops and sweep pushes.
+    free: Vec<u32>,
+    /// Record id of each array, or [`NO_RECORD`].
+    index: Vec<u32>,
+}
+
+impl Stores {
+    pub(super) fn clear(&mut self) {
+        self.records.clear();
+        self.free.clear();
+        self.index.clear();
+    }
+
+    fn alloc(&mut self, value: Collection) -> u32 {
+        if let Some(id) = self.free.pop() {
+            self.records[id as usize] = value;
+            id
+        } else {
+            let id = self.records.len() as u32;
+            self.records.push(value);
+            id
+        }
+    }
+
+    fn bind(&mut self, array: u32, record: u32) {
+        let at = array as usize;
+        if self.index.len() <= at {
+            self.index.resize(at + 1, NO_RECORD);
+        }
+        self.index[at] = record;
+    }
+
+    fn record_of(&self, array: u32) -> Option<u32> {
+        self.index.get(array as usize).copied().filter(|&record| record != NO_RECORD)
+    }
+
+    fn get(&self, record: u32) -> &Collection {
+        &self.records[record as usize]
+    }
+
+    fn get_mut(&mut self, record: u32) -> &mut Collection {
+        &mut self.records[record as usize]
+    }
 }
 
 /// A key as the index looks it up.
@@ -54,20 +105,21 @@ impl Heap {
             unreachable!("new_array makes an array")
         };
         self.arrays.items[index as usize].flags |= COLLECTION;
-        self.stores.insert(
-            index,
-            Collection {
-                stride: stride.clamp(1, 2),
-                ..Collection::default()
-            },
-        );
+        let record = self.stores.alloc(Collection {
+            stride: stride.clamp(1, 2),
+            ..Collection::default()
+        });
+        self.stores.bind(index, record);
         Ok(store)
     }
 
-    /// The array index of `store`, which must be a collection's.
-    fn store(&self, store: Val) -> Result<u32, RunError> {
+    /// The array index and record of `store`, which must be a collection's.
+    fn store(&self, store: Val) -> Result<(u32, u32), RunError> {
         match store.unpack() {
-            V::Array(index) if self.stores.contains_key(&index) => Ok(index),
+            V::Array(index) => match self.stores.record_of(index) {
+                Some(record) => Ok((index, record)),
+                None => Err(RunError::Fault(Fault::Incompatible)),
+            },
             _ => Err(RunError::Fault(Fault::Incompatible)),
         }
     }
@@ -83,9 +135,9 @@ impl Heap {
         }
     }
 
-    /// The position of `key` in `store`, if it is there.
-    fn position(&self, pool: Pool<'_>, index: u32, key: Val) -> Option<u32> {
-        let collection = self.stores.get(&index)?;
+    /// The position of `key` in record `record`, if it is there.
+    fn position(&self, pool: Pool<'_>, record: u32, key: Val) -> Option<u32> {
+        let collection = self.stores.get(record);
         match self.lookup_key(pool, key) {
             Key::Bits(bits) => collection.bits.get(&bits).copied(),
             Key::Units(text) => collection.strings.get(&*text).copied(),
@@ -104,9 +156,9 @@ impl Heap {
         store: Val,
         key: Val,
     ) -> Result<Val, RunError> {
-        let index = self.store(store)?;
-        let stride = self.stores[&index].stride;
-        Ok(match self.position(pool, index, key) {
+        let (index, record) = self.store(store)?;
+        let stride = self.stores.get(record).stride;
+        Ok(match self.position(pool, record, key) {
             Some(at) => self.element_at(index, at * stride + stride - 1),
             None => Val::UNDEFINED,
         })
@@ -119,8 +171,8 @@ impl Heap {
         store: Val,
         key: Val,
     ) -> Result<bool, RunError> {
-        let index = self.store(store)?;
-        Ok(self.position(pool, index, key).is_some())
+        let (_, record) = self.store(store)?;
+        Ok(self.position(pool, record, key).is_some())
     }
 
     /// `map.set(key, value)` or `set.add(key)`: replaces the value of a key that is
@@ -132,15 +184,15 @@ impl Heap {
         key: Val,
         value: Val,
     ) -> Result<(), RunError> {
-        let index = self.store(store)?;
-        let stride = self.stores[&index].stride;
-        if let Some(at) = self.position(pool, index, key) {
+        let (index, record) = self.store(store)?;
+        let stride = self.stores.get(record).stride;
+        if let Some(at) = self.position(pool, record, key) {
             if stride == 2 {
                 self.set_element(index, at * 2 + 1, value)?;
             }
             return Ok(());
         }
-        self.squeeze(index);
+        self.squeeze(index, record);
         let len = self.arrays.items[index as usize].len;
         let at = len / stride;
         let key = normalized(key);
@@ -152,7 +204,7 @@ impl Heap {
             Key::Bits(bits) => Ok(bits),
             Key::Units(text) => Err(Box::<[u16]>::from(&*text)),
         };
-        let collection = self.stores.get_mut(&index).expect("checked above");
+        let collection = self.stores.get_mut(record);
         match owned {
             Ok(bits) => collection.bits.insert(bits, at),
             Err(text) => collection.strings.insert(text, at),
@@ -168,15 +220,15 @@ impl Heap {
         store: Val,
         key: Val,
     ) -> Result<bool, RunError> {
-        let index = self.store(store)?;
-        let Some(at) = self.position(pool, index, key) else {
+        let (index, record) = self.store(store)?;
+        let Some(at) = self.position(pool, record, key) else {
             return Ok(false);
         };
         let owned = match self.lookup_key(pool, key) {
             Key::Bits(bits) => Ok(bits),
             Key::Units(text) => Err(text.to_vec()),
         };
-        let collection = self.stores.get_mut(&index).expect("checked above");
+        let collection = self.stores.get_mut(record);
         match owned {
             Ok(bits) => collection.bits.remove(&bits),
             Err(text) => collection.strings.remove(text.as_slice()),
@@ -191,13 +243,14 @@ impl Heap {
 
     /// `clear()`.
     pub(crate) fn collection_clear(&mut self, store: Val) -> Result<(), RunError> {
-        let index = self.store(store)?;
-        let collection = self.stores.get_mut(&index).expect("checked above");
+        let (index, record) = self.store(store)?;
+        let collection = self.stores.get_mut(record);
         collection.bits.clear();
         collection.strings.clear();
         collection.live = 0;
+        let pins = collection.pins;
         let rec = self.arrays.items[index as usize];
-        if collection.pins == 0 {
+        if pins == 0 {
             self.arrays.items[index as usize].len = 0;
         } else {
             let start = rec.start as usize;
@@ -208,25 +261,29 @@ impl Heap {
 
     /// `size`.
     pub(crate) fn collection_size(&self, store: Val) -> Result<u32, RunError> {
-        let index = self.store(store)?;
-        Ok(self.stores[&index].live)
+        let (_, record) = self.store(store)?;
+        Ok(self.stores.get(record).live)
     }
 
     /// The first entry at or after position `from` that is not a hole, or `-1` past
     /// the end.
     pub(crate) fn collection_next(&self, store: Val, from: Val) -> Result<f64, RunError> {
-        let index = self.store(store)?;
-        let stride = self.stores[&index].stride;
+        let (index, record) = self.store(store)?;
+        Ok(self.next_live(index, self.stores.get(record).stride, from))
+    }
+
+    /// The first live entry of store `index` at or after `from`, or `-1`.
+    fn next_live(&self, index: u32, stride: u32, from: Val) -> f64 {
         let rec = self.arrays.items[index as usize];
         let entries = rec.len / stride;
         let mut at = from.as_num().unwrap_or(0.0).max(0.0) as u32;
         while at < entries {
             if self.slots.data[(rec.start + at * stride) as usize] != Val::HOLE {
-                return Ok(f64::from(at));
+                return f64::from(at);
             }
             at += 1;
         }
-        Ok(-1.0)
+        -1.0
     }
 
     /// `next()` of `iterator`, a `Map`'s (`stride` 2) or a `Set`'s (1), as the prelude's
@@ -260,17 +317,18 @@ impl Heap {
         if store == Val::UNDEFINED {
             return Ok(self.iterator_result(Val::UNDEFINED, true));
         }
-        let at = self.collection_next(store, self.slots.data[next_index])?;
+        let (index, record) = self.store(store)?;
+        let at = self.next_live(index, stride, self.slots.data[next_index]);
         if at < 0.0 {
             let result = self.iterator_result(Val::UNDEFINED, true);
             if result.is_some() {
                 self.slots.data[iterated] = Val::UNDEFINED;
-                self.collection_pin(store, Val::num(-1.0))?;
+                self.unpin(record);
             }
             return Ok(result);
         }
         let at = at as u32;
-        let first = self.array(self.store(store)?)?.start + at * stride;
+        let first = self.array(index)?.start + at * stride;
         let (key, value) = (self.slots.data[first as usize], self.slots.data[(first + stride - 1) as usize]);
         let item = match kind / 2 {
             0 => key,
@@ -296,20 +354,24 @@ impl Heap {
 
     /// An iterator starts (`delta` 1) or ends (`-1`) on `store`.
     pub(crate) fn collection_pin(&mut self, store: Val, delta: Val) -> Result<(), RunError> {
-        let index = self.store(store)?;
-        let collection = self.stores.get_mut(&index).expect("checked above");
+        let (_, record) = self.store(store)?;
         if delta.as_num().is_some_and(|d| d > 0.0) {
-            collection.pins += 1;
+            self.stores.get_mut(record).pins += 1;
         } else {
-            collection.pins = collection.pins.saturating_sub(1);
+            self.unpin(record);
         }
         Ok(())
     }
 
+    fn unpin(&mut self, record: u32) {
+        let collection = self.stores.get_mut(record);
+        collection.pins = collection.pins.saturating_sub(1);
+    }
+
     /// Squeezes the holes out of store `index` when they outnumber the entries and no
     /// iterator runs. Positions change, so the index is rebuilt from the moved keys.
-    fn squeeze(&mut self, index: u32) {
-        let collection = &self.stores[&index];
+    fn squeeze(&mut self, index: u32, record: u32) {
+        let collection = self.stores.get(record);
         let stride = collection.stride;
         let rec = self.arrays.items[index as usize];
         let entries = rec.len / stride;
@@ -334,7 +396,7 @@ impl Heap {
             kept += 1;
         }
         self.arrays.items[index as usize].len = kept * stride;
-        let collection = self.stores.get_mut(&index).expect("checked above");
+        let collection = self.stores.get_mut(record);
         let moved: FastMap<u32, u32> = moves.into_iter().collect();
         for position in collection
             .bits
@@ -350,7 +412,18 @@ impl Heap {
     /// After a collection: forgets the index of every store that was freed.
     pub(crate) fn sweep_collections(&mut self) {
         let arrays = &self.arrays;
-        self.stores
-            .retain(|&index, _| arrays.state.get(index as usize) == Some(&LIVE));
+        let Stores { records, free, index } = &mut self.stores;
+        for (array, slot) in index.iter_mut().enumerate() {
+            let record = *slot;
+            if record == NO_RECORD {
+                continue;
+            }
+            if arrays.state.get(array) == Some(&LIVE) {
+                continue;
+            }
+            *slot = NO_RECORD;
+            records[record as usize] = Collection::default();
+            free.push(record);
+        }
     }
 }

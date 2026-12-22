@@ -194,6 +194,11 @@ fn loop_latches() {
 }
 
 #[test]
+fn collection_records_are_freed_and_reused() {
+    agree_with_file("collection_records.mjs");
+}
+
+#[test]
 fn set_for_of_walks_or_falls_back() {
     agree_with_file("set_for_of.mjs");
 }

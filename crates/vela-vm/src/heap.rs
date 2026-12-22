@@ -795,8 +795,8 @@ pub(crate) struct Heap {
     symbol_atoms: HashMap<u32, u32>,
     /// Symbols only the prelude holds (its private slots): no listing shows them.
     private_atoms: HashSet<u32>,
-    /// The index beside each `Map` and `Set` store, by the store's array index.
-    stores: crate::FastMap<u32, collections::Collection>,
+    /// Collection records, and the record of each `Map` and `Set` store's array id.
+    stores: collections::Stores,
     /// Generators' stacks (see `task`).
     pub(crate) tasks: crate::task::Tasks,
     /// Promises' records and the microtask queue (see `promise`).
