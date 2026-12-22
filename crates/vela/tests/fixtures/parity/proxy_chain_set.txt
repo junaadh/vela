@@ -1,0 +1,8 @@
+trap w 1 true
+trap w 2 true
+[]
+trap a 3 false
+[]
+["v"]
+4
+TypeError

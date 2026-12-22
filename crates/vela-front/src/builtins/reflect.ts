@@ -101,8 +101,9 @@ function reflectSet(target: object, key: PropertyKey, value: unknown, receiver: 
 
 // Strict assignment turns a rejected write into an exception. Reflect.set
 // returns the boolean directly and propagates exceptions from the handler.
-function proxySet(this: object, key: PropertyKey, value: unknown): void {
-  if (!reflectSet(this, key, value, this)) throw new TypeError("Proxy rejected assignment");
+// `receiver`: the object written to, when the proxy is on its prototype chain.
+function proxySet(this: object, key: PropertyKey, value: unknown, receiver: unknown = this): void {
+  if (!reflectSet(this, key, value, receiver)) throw new TypeError("Proxy rejected assignment");
 }
 __vela_native("setIntrinsic", 37, proxySet);
 

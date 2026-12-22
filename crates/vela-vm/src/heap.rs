@@ -1970,8 +1970,14 @@ impl Heap {
 
     fn proxy_set(&mut self, pool: Pool<'_>, target: Val, atom: u32, value: Val) -> Result<Ic, RunError> {
         // OrdinarySet must retain the proxy as receiver even without a set trap.
+        self.proxy_set_for(pool, target, atom, value, target)
+    }
+
+    /// The proxy's [[Set]], with `receiver` the object written to: the proxy itself, or one
+    /// that has it on its prototype chain.
+    fn proxy_set_for(&mut self, pool: Pool<'_>, proxy: Val, atom: u32, value: Val, receiver: Val) -> Result<Ic, RunError> {
         let prop = self.atom_to_val(pool, atom)?;
-        self.pending = Some(Pending::call(self.intrinsics[PROXY_SET], target, &[prop, value]));
+        self.pending = Some(Pending::call(self.intrinsics[PROXY_SET], proxy, &[prop, value, receiver]));
         Err(RunError::Fault(Fault::AccessorCall))
     }
 
@@ -2838,6 +2844,10 @@ impl Heap {
     fn inherited_set(&mut self, pool: Pool<'_>, mut holder: u32, atom: u32, receiver: Val, value: Val) -> Result<Option<Ic>, RunError> {
         while holder != NO_PROTO {
             let proto = self.object(holder)?;
+            // A proxy decides the rest of the write, the receiver staying the object written to.
+            if proto.proxy != NO_PROXY {
+                return self.proxy_set_for(pool, self.prototype_value(holder), atom, value, receiver).map(Some);
+            }
             if let Some(array) = self.array_of_proto(holder) {
                 match self.array_proto_set(pool, array, atom, receiver, value)? {
                     ArrayProtoSet::Continue => {}

@@ -194,6 +194,11 @@ fn loop_latches() {
 }
 
 #[test]
+fn writes_reach_proxies_on_the_chain() {
+    agree_with_file("proxy_chain_set.cjs");
+}
+
+#[test]
 fn operator_error_positions() {
     agree_with_file("operator_positions.cjs");
 }
