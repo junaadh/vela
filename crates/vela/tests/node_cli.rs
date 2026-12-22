@@ -18,6 +18,17 @@ fn signals_reach_their_listeners() {
     assert_eq!(output.status.code(), Some(0));
 }
 
+/// The expected output is Node's. A signal is heard only on a turn that polls.
+#[test]
+fn signals_are_heard_on_the_turns_node_hears_them() {
+    let expected = include_str!("fixtures/signal_turns.txt");
+    for _ in 0..20 {
+        let output = vela().arg("tests/fixtures/signal_turns.cjs").output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&output.stdout), expected, "{output:?}");
+        assert_eq!(output.status.code(), Some(0));
+    }
+}
+
 /// The order of async functions' steps among other jobs, with and without promise hooks.
 /// The expected output is Node's.
 #[test]

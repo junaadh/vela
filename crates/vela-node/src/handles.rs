@@ -24,6 +24,15 @@ impl<T> Handles<T> {
         Self { slots: Vec::new(), free: Vec::new() }
     }
 
+    /// Each kept value.
+    pub(crate) fn for_each_mut(&mut self, mut each: impl FnMut(&mut T)) {
+        for slot in &mut self.slots {
+            if let Some(value) = slot.value.as_mut() {
+                each(value);
+            }
+        }
+    }
+
     /// Keeps `value`: its id, which is never 0.
     pub(crate) fn insert(&mut self, value: T) -> u32 {
         let id = self.reserve();

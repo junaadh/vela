@@ -217,6 +217,16 @@ pub fn arch() -> &'static str {
     }
 }
 
+/// Whether this thread listens for a signal.
+pub fn has_signals() -> bool {
+    signal::has_listeners()
+}
+
+/// Takes the signals that came, for the loop's poll phase.
+pub fn take_signals() {
+    signal::take_ready();
+}
+
 /// Node's `os.constants.signals` for the platform this runs on, in Node's order.
 pub fn signals() -> &'static [(&'static str, u8)] {
     if cfg!(target_os = "linux") {

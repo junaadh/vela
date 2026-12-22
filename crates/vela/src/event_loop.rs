@@ -265,6 +265,13 @@ impl<'rt> Run<'rt> {
                         self.phase = Phase::Check;
                         continue;
                     }
+                    // Node reads the signal pipe in the poll phase, and only while the
+                    // loop would poll: a signal with nothing else pending waits. The
+                    // prompt is still a live process, so the REPL hears them too.
+                    #[cfg(feature = "node")]
+                    if vela_node::has_signals() && (self.interactive || self.alive()?) {
+                        vela_node::take_signals();
+                    }
                     let settled = self.drain()?;
                     if settled {
                         self.turn(2)?;

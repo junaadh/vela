@@ -3,7 +3,7 @@
 
 use std::io::{self, PipeReader, PipeWriter, Read};
 use std::os::fd::{AsRawFd, IntoRawFd};
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 /// How many signals can be listened for at once, in the whole process.
@@ -13,10 +13,27 @@ const SLOTS: usize = 64;
 struct Slot {
     signal: AtomicI32,
     writer: AtomicI32,
+    /// When the oldest signal not yet taken came, by the count of those before it, from 1.
+    /// 0 for none.
+    first: AtomicU32,
 }
 
 static LISTENING: [Slot; SLOTS] =
-    [const { Slot { signal: AtomicI32::new(0), writer: AtomicI32::new(-1) } }; SLOTS];
+    [const { Slot { signal: AtomicI32::new(0), writer: AtomicI32::new(-1), first: AtomicU32::new(0) } }; SLOTS];
+
+/// How many times a handler wrote a signal, so the loop can see that one came.
+static CAME: AtomicU32 = AtomicU32::new(0);
+
+/// The handler's count of signals written.
+pub fn came() -> u32 {
+    CAME.load(Ordering::Acquire)
+}
+
+/// Notes that a pipe is readable. The reactor calls this before waking the loop: the
+/// handler writes the byte and only then counts it, and may be preempted in between.
+pub fn note() {
+    CAME.fetch_add(1, Ordering::Release);
+}
 
 /// The pipes' reading ends. A pipe stays open for the slot's next signal: the handler may
 /// be about to write to it on another thread. Held only to start and stop listening.
@@ -38,14 +55,17 @@ fn errno() -> *mut libc::c_int {
 extern "C" fn on_signal(signal: libc::c_int) {
     // SAFETY: errno is this thread's; the code interrupted must not see it change.
     let saved = unsafe { *errno() };
+    let order = CAME.load(Ordering::Acquire).wrapping_add(1).max(1);
     for slot in &LISTENING {
         if slot.signal.load(Ordering::Acquire) == signal {
+            let _ = slot.first.compare_exchange(0, order, Ordering::AcqRel, Ordering::Relaxed);
             let fd = slot.writer.load(Ordering::Acquire);
             // SAFETY: `write` may be called here, and a slot's pipe is never closed. A
             // full pipe already says that the signal came.
             unsafe { libc::write(fd, [1u8].as_ptr().cast(), 1) };
         }
     }
+    CAME.fetch_add(1, Ordering::Release);
     // SAFETY: as above.
     unsafe { *errno() = saved };
 }
@@ -151,6 +171,7 @@ impl Listener {
         };
         // What was still being written when the slot was last used.
         let _ = taken(&mut reader);
+        LISTENING[slot].first.store(0, Ordering::Release);
         let fd = reader.as_raw_fd();
         pipes[slot] = Some(reader);
         LISTENING[slot].signal.store(signal, Ordering::Release);
@@ -166,9 +187,11 @@ impl Listener {
         self.fd
     }
 
-    /// How often the signal came since this was last asked.
-    pub fn take(&self) -> usize {
-        pipes()[self.slot].as_mut().map_or(0, taken)
+    /// How often the signal came since this was last asked, and its place among the
+    /// signals that came.
+    pub fn take(&self) -> (usize, u32) {
+        let order = LISTENING[self.slot].first.swap(0, Ordering::AcqRel);
+        (pipes()[self.slot].as_mut().map_or(0, taken), order)
     }
 }
 

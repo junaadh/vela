@@ -1,0 +1,8 @@
+term
+int
+imm
+int2
+imm2
+term2
+imm3
+exit 2
