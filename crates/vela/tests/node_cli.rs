@@ -63,6 +63,13 @@ fn collections_read_an_iterable_as_they_go() {
 
 /// The expected output is Node's.
 #[test]
+fn sorting_compares_the_same_pairs() {
+    let output = vela().arg("tests/fixtures/sort_orders.cjs").output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/sort_orders.txt"), "{output:?}");
+}
+
+/// The expected output is Node's.
+#[test]
 fn finally_waits_and_passes_on_as_in_node() {
     let output = vela().arg("tests/fixtures/promise_finally.cjs").output().unwrap();
     assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/promise_finally.txt"), "{output:?}");

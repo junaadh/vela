@@ -23,11 +23,55 @@ function defaultCompare(a: unknown, b: unknown): number {
 }
 
 // Sorts `items`, an array no program sees, in place: by what `compare` gives, or with
-// `byText` by their text when no conversion runs code. The VM does it (`Vm::sort_items`):
+// `byText` by their text when no conversion runs code; `kind` is `sort::Kind`. The VM does it (`Vm::sort_items`):
 // this only runs for a `compare` that is a class or a proxy.
-const sortItems = <T>(items: T[], compare: Comparator<T>, byText: boolean): void => {
-  sortItems(items, (a: T, b: T): number => compare(a, b), byText);
+const sortItems = <T>(items: T[], compare: Comparator<T>, byText: boolean, kind: number): void => {
+  sortItems(items, (a: T, b: T): number => compare(a, b), byText, kind);
 };
+const ARRAY_SORT = 0;
+const COPY_SORT = 1;
+const TYPED_SORT = 2;
+
+function checkComparator(compare: unknown): void {
+  if (compare !== undefined && typeof compare !== "function") {
+    throw new TypeError("The comparison function must be either a function or undefined: " + shownReceiver(compare));
+  }
+}
+
+// `sort` of `target`, its comparison function checked.
+function sortArray<T>(target: T[], compare: Comparator<T> | undefined, kind: number): T[] {
+  const len = target.length;
+  if (len < 2) {
+    return target;
+  }
+  // A copy is sorted, so what `compare` does to the array is overwritten. `undefined`s are
+  // not compared: they go after the rest, and holes go last and stay holes.
+  const holey: boolean = __vela_native("holey", target);
+  const present = copyRange(target, 0, len);
+  let count = 0;
+  let absent = 0;
+  for (let i = 0; i < len; i++) {
+    const item = present[i];
+    if (item !== undefined) {
+      present[count] = item;
+      count++;
+    } else if (holey && !(i in present)) {
+      absent++;
+    }
+  }
+  present.length = count;
+  sortItems(present, compare === undefined ? defaultCompare : compare, compare === undefined, kind);
+  for (let i = 0; i < count; i++) {
+    target[i] = present[i];
+  }
+  for (let i = count; i < len - absent; i++) {
+    target[i] = undefined as T;
+  }
+  for (let i = len - absent; i < len; i++) {
+    delete target[i];
+  }
+  return target;
+}
 
 // ArraySpeciesCreate, when it makes anything but a plain array: what
 // `source.constructor[Symbol.species]` constructs from `length` (a subclass of
@@ -740,40 +784,8 @@ class Array<T> {
     return false;
   }
   sort(compare?: Comparator<T>): this {
-    if (compare !== undefined && typeof compare !== "function") {
-      throw new TypeError("The comparison function must be either a function or undefined: " + shownReceiver(compare));
-    }
-    const len = this.length;
-    if (len < 2) {
-      return this;
-    }
-    // A copy is sorted, so what `compare` does to the array is overwritten. `undefined`s are
-    // not compared: they go after the rest, and holes go last and stay holes.
-    const holey: boolean = __vela_native("holey", this);
-    const present = copyRange(this, 0, len);
-    let count = 0;
-    let absent = 0;
-    for (let i = 0; i < len; i++) {
-      const item = present[i];
-      if (item !== undefined) {
-        present[count] = item;
-        count++;
-      } else if (holey && !(i in present)) {
-        absent++;
-      }
-    }
-    present.length = count;
-    const order: Comparator<T> = compare === undefined ? defaultCompare : compare;
-    sortItems(present, order, compare === undefined);
-    for (let i = 0; i < count; i++) {
-      this[i] = present[i];
-    }
-    for (let i = count; i < len - absent; i++) {
-      this[i] = undefined as T;
-    }
-    for (let i = len - absent; i < len; i++) {
-      delete this[i];
-    }
+    checkComparator(compare);
+    sortArray(this, compare, ARRAY_SORT);
     return this;
   }
   splice(...args: unknown[]): T[] {
@@ -804,7 +816,8 @@ class Array<T> {
     return dense(this).reverse();
   }
   toSorted(compare?: Comparator<T>): T[] {
-    return dense(this).sort(compare);
+    checkComparator(compare);
+    return sortArray(dense(this), compare, COPY_SORT);
   }
   toSpliced(...args: unknown[]): T[] {
     const copy = dense(this);

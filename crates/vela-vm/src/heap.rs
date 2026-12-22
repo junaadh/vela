@@ -17,7 +17,7 @@ use vela_sys::pages::Pages;
 use crate::shape::{self, Listing, NO_PROTO, ROOT, Shapes};
 use crate::value::{
     INCLUDES, INDEX_OF, JOIN, LENGTH, OBJECT_STRING, POP, PROTOTYPE, PUSH, Pool, S, SLICE, V, Val,
-    MAX_SHORT, Short, Units, is_narrow, narrow, strict_eq, to_number, units, widen,
+    View, MAX_SHORT, Short, Units, is_narrow, narrow, strict_eq, to_number, units, widen,
 };
 use crate::{FastMap as HashMap, FastSet as HashSet};
 
@@ -3473,10 +3473,58 @@ impl Heap {
             return Ok(false);
         }
         if items.iter().all(|item| matches!(item.unpack(), V::Str(_))) {
-            items.sort_by(|a, b| match (a.unpack(), b.unpack()) {
-                (V::Str(a), V::Str(b)) => units(pool, self, a).order(units(pool, self, b)),
-                _ => std::cmp::Ordering::Equal,
+            // Prefix key per string: 8 one-byte units when all are narrow, else 4 UTF-16 units.
+            let key_of = |u: Units<'_>, narrow: bool| -> u64 {
+                match u.view() {
+                    View::One(bytes) if narrow => {
+                        let mut b = [0u8; 8];
+                        let n = bytes.len().min(8);
+                        b[..n].copy_from_slice(&bytes[..n]);
+                        u64::from_be_bytes(b)
+                    }
+                    View::One(bytes) => {
+                        let mut w = [0u16; 4];
+                        for (dst, &b) in w.iter_mut().zip(bytes) {
+                            *dst = u16::from(b);
+                        }
+                        (u64::from(w[0]) << 48)
+                            | (u64::from(w[1]) << 32)
+                            | (u64::from(w[2]) << 16)
+                            | u64::from(w[3])
+                    }
+                    View::Two(words) => {
+                        let mut w = [0u16; 4];
+                        let n = words.len().min(4);
+                        w[..n].copy_from_slice(&words[..n]);
+                        (u64::from(w[0]) << 48)
+                            | (u64::from(w[1]) << 32)
+                            | (u64::from(w[2]) << 16)
+                            | u64::from(w[3])
+                    }
+                }
+            };
+            let narrow = items.iter().all(|item| match item.unpack() {
+                V::Str(s) => units(pool, self, s).latin1().is_some(),
+                _ => false,
             });
+            let mut pairs: Vec<(u64, S, Val)> = Vec::with_capacity(items.len());
+            for &item in &items {
+                if let V::Str(s) = item.unpack() {
+                    pairs.push((key_of(units(pool, self, s), narrow), s, item));
+                }
+            }
+            pairs.sort_by(|&(ka, sa, a), &(kb, sb, b)| {
+                ka.cmp(&kb).then_with(|| {
+                    if a == b {
+                        std::cmp::Ordering::Equal
+                    } else {
+                        units(pool, self, sa).order(units(pool, self, sb))
+                    }
+                })
+            });
+            for (dst, (_, _, item)) in items.iter_mut().zip(pairs) {
+                *dst = item;
+            }
         } else {
             let texts: Result<Vec<_>, RunError> = items.iter().map(|&item| Ok((self.to_units(pool, item)?, item))).collect();
             let mut texts = texts?;

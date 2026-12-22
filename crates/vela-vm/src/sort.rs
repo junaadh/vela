@@ -1,8 +1,28 @@
-//! The sort of `Array.prototype.sort`: TimSort as V8 has it (`array-sort.tq`), so that a
-//! program's comparison function gets the same pairs in the same order.
+//! The sorts of arrays and typed arrays as V8 has them, so that a program's comparison
+//! function gets the same pairs in the same order.
+
+/// Which built-in sorts, by the number the prelude's `sortItems` gets.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// `Array.prototype.sort`: TimSort, short arrays by insertion alone.
+    Array,
+    /// `Array.prototype.toSorted`: TimSort (`array-sort.tq`).
+    Copy,
+    /// `sort` and `toSorted` of a typed array: a merge sort (`typed-array-sort.tq`).
+    Typed,
+}
+
+impl Kind {
+    pub(crate) fn from_number(kind: f64) -> Option<Self> {
+        [Self::Array, Self::Copy, Self::Typed].get(kind as usize).copied()
+    }
+}
 
 /// A merge switches to galloping once one side won this many times in a row.
 const MIN_GALLOP: usize = 7;
+
+/// Fewer items than this are inserted one by one, without looking for runs.
+const MIN_RUNS: usize = 8;
 
 struct Sort<'a, T, F> {
     items: &'a mut [T],
@@ -15,13 +35,22 @@ struct Sort<'a, T, F> {
     side: Vec<T>,
 }
 
-/// Sorts `items`, stably. When `less` fails, they are left in no particular state.
-pub(crate) fn sort<T: Copy, E>(items: &mut [T], less: impl FnMut(T, T) -> Result<bool, E>) -> Result<(), E> {
+/// Sorts `items`, stably, by the number `compare` gives. When it fails, they are left in no
+/// particular state.
+pub(crate) fn sort<T: Copy, E>(items: &mut [T], kind: Kind, mut compare: impl FnMut(T, T) -> Result<f64, E>) -> Result<(), E> {
     let len = items.len();
     if len < 2 {
         return Ok(());
     }
+    if kind == Kind::Typed {
+        let mut from = items.to_vec();
+        return merge_sort(&mut from, items, &mut compare);
+    }
+    let less = |a, b| Ok(compare(a, b)? < 0.0);
     let mut sort = Sort { items, less, runs: Vec::new(), min_gallop: MIN_GALLOP, side: Vec::new() };
+    if kind == Kind::Array && len < MIN_RUNS {
+        return sort.insert(0, 1, len);
+    }
     let min_run = min_run(len);
     let mut low = 0;
     while low < len {
@@ -41,6 +70,29 @@ pub(crate) fn sort<T: Copy, E>(items: &mut [T], less: impl FnMut(T, T) -> Result
             at -= 1;
         }
         sort.merge_at(at)?;
+    }
+    Ok(())
+}
+
+/// Sorts what `from` and `to` both hold into `to`.
+fn merge_sort<T: Copy, E>(from: &mut [T], to: &mut [T], compare: &mut impl FnMut(T, T) -> Result<f64, E>) -> Result<(), E> {
+    let (len, middle) = (from.len(), from.len() / 2);
+    if middle > 1 {
+        merge_sort(&mut to[..middle], &mut from[..middle], compare)?;
+    }
+    if len - middle > 1 {
+        merge_sort(&mut to[middle..], &mut from[middle..], compare)?;
+    }
+    let (mut left, mut right) = (0, middle);
+    for slot in to {
+        // The left one unless the right one comes before it: `NaN` counts as equal.
+        if left < middle && (right == len || !(compare(from[left], from[right])? > 0.0)) {
+            *slot = from[left];
+            left += 1;
+        } else {
+            *slot = from[right];
+            right += 1;
+        }
     }
     Ok(())
 }
@@ -340,12 +392,14 @@ mod tests {
     fn sorts_as_the_standard_library_does() {
         for len in [0, 1, 2, 3, 31, 63, 64, 65, 127, 500, 1000, 5000] {
             for kinds in [1, 2, 10, 1000, 100_000] {
-                let mut items = mixed(len, kinds, len as u32 + kinds);
-                let mut expected = items.clone();
-                expected.sort_by_key(|item| item.0);
-                let done = sort(&mut items, |a, b| Ok::<_, Infallible>(a.0 < b.0));
-                assert!(done.is_ok());
-                assert_eq!(items, expected, "{len} of {kinds}");
+                for kind in [Kind::Array, Kind::Copy, Kind::Typed] {
+                    let mut items = mixed(len, kinds, len as u32 + kinds);
+                    let mut expected = items.clone();
+                    expected.sort_by_key(|item| item.0);
+                    let done = sort(&mut items, kind, |a: (u32, usize), b: (u32, usize)| Ok::<_, Infallible>(f64::from(a.0) - f64::from(b.0)));
+                    assert!(done.is_ok());
+                    assert_eq!(items, expected, "{len} of {kinds}");
+                }
             }
         }
     }
@@ -354,17 +408,18 @@ mod tests {
     fn survives_comparisons_that_make_no_sense() {
         let mut seed = 1u32;
         for len in [2, 64, 100, 1000, 3000] {
-            for _ in 0..50 {
+            for round in 0..60 {
+                let kind = [Kind::Array, Kind::Copy, Kind::Typed][round % 3];
                 let mut items: Vec<usize> = (0..len).collect();
-                let done = sort(&mut items, |_, _| {
+                let done = sort(&mut items, kind, |_, _| {
                     seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                    Ok::<_, Infallible>(seed >> 30 == 0)
+                    Ok::<_, Infallible>(if seed >> 30 == 0 { -1.0 } else { 1.0 })
                 });
                 assert!(done.is_ok());
                 items.sort_unstable();
                 assert!(items.into_iter().eq(0..len), "every item is still there once");
             }
         }
-        assert_eq!(sort(&mut [3, 2, 1], |_, _| Err(5)), Err(5));
+        assert_eq!(sort(&mut [3, 2, 1], Kind::Array, |_, _| Err(5)), Err(5));
     }
 }

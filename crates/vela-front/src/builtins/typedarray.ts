@@ -370,13 +370,6 @@ function sameValueZero(a: unknown, b: unknown): boolean {
   return a === b || (a !== a && b !== b);
 }
 
-// The `comparefn` of `sort` and `toSorted`: undefined or a function.
-function typedComparator(compare: unknown): void {
-  if (compare !== undefined && typeof compare !== "function") {
-    throw new TypeError("The comparison function must be either a function or undefined: " + shownReceiver(compare));
-  }
-}
-
 // Sorts `target` (of `len` elements) by `compare`, or numerically.
 function typedSortBy(target: TypedArray, len: number, compare: unknown): void {
   if (compare === undefined) {
@@ -388,7 +381,7 @@ function typedSortBy(target: TypedArray, len: number, compare: unknown): void {
   for (let i = 0; i < len; i++) {
     values.push(elements[i]);
   }
-  sortItems(values, compare as Comparator<number>, false);
+  sortItems(values, compare as Comparator<number>, false, TYPED_SORT);
   for (let i = 0; i < len; i++) {
     elements[i] = values[i];
   }
@@ -709,7 +702,7 @@ class TypedArray {
     return false;
   }
   sort(compare: unknown): this {
-    typedComparator(compare);
+    checkComparator(compare);
     typedSortBy(this, typedLength(this), compare);
     return this;
   }
@@ -748,7 +741,7 @@ class TypedArray {
     return out;
   }
   toSorted(compare: unknown): TypedArray {
-    typedComparator(compare);
+    checkComparator(compare);
     const len = typedLength(this);
     const out = typedCreate(this, len);
     __vela_native("typedCopy", this, 0, out, 0, len);

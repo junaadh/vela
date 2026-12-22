@@ -1964,7 +1964,7 @@ impl Vm {
         Ok(EachStep::Call { func, captures, argc })
     }
 
-    /// The prelude's `sortItems(items, compare, byText)`: sorts array `items`, which no
+    /// The prelude's `sortItems(items, compare, byText, kind)`: sorts array `items`, which no
     /// program sees, by what `compare` gives, or with `byText`, when no code can tell, by
     /// their text. `None`, with nothing done, when `compare` is no plain function.
     fn sort_items(
@@ -1975,7 +1975,10 @@ impl Vm {
         top: usize,
         argc: usize,
     ) -> Result<Option<Val>, RunError> {
-        let &[array, compare, by_text] = &self.regs[top..top + argc] else {
+        let &[array, compare, by_text, kind] = &self.regs[top..top + argc] else {
+            return Ok(None);
+        };
+        let Some(kind) = kind.as_num().and_then(sort::Kind::from_number) else {
             return Ok(None);
         };
         let V::Array(index) = array.unpack() else {
@@ -1993,12 +1996,16 @@ impl Vm {
         let (program, func) = self.foreign(current, func)?;
         // The array stays as it is until the end, so a collection sees all the items there.
         let mut items = self.heap.elements(index).to_vec();
+        if self.sort_numeric(program, func, compare, host, kind, &mut items)? {
+            self.heap.put_elements(index, &items);
+            return Ok(Some(Val::UNDEFINED));
+        }
         let base = top + argc;
         let saved = self.interrupt(current, captures);
-        let sorted: Result<(), RunError> = sort::sort(&mut items, |a, b| {
+        let sorted: Result<(), RunError> = sort::sort(&mut items, kind, |a, b| {
             let order = self.run_call(program, func, host, limits, base, compare, captures, Val::UNDEFINED, &[a, b])?;
             if let V::Num(order) = order.unpack() {
-                return Ok(order < 0.0);
+                return Ok(order);
             }
             let order = if matches!(order.unpack(), V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_)) {
                 // `+order`.
@@ -2009,12 +2016,101 @@ impl Vm {
             } else {
                 order
             };
-            Ok(value::to_number(current.pool(), &self.heap, order)? < 0.0)
+            value::to_number(current.pool(), &self.heap, order)
         });
         self.restore(saved);
         sorted?;
         self.heap.put_elements(index, &items);
         Ok(Some(Val::UNDEFINED))
+    }
+
+    /// Sorts `items` without calling `compare` when it is `(a, b) => a - b` or `b - a`
+    /// (including `function` and TypeScript-annotated forms) and every item is a number.
+    fn sort_numeric(
+        &mut self,
+        program: &Program,
+        func: u32,
+        compare: Val,
+        host: &dyn Host,
+        kind: sort::Kind,
+        items: &mut [Val],
+    ) -> Result<bool, RunError> {
+        if self.counting
+            || self.preview_functions.is_some()
+            || self.heap.needs_new(compare)
+            || self.heap.class_call(compare).is_some()
+        {
+            return Ok(false);
+        }
+        let global = func + program.func_base;
+        if self.heap.direct(global).is_some()
+            || self.heap.fn_meta(program.pool(), global).is_none_or(|m| m.generator || m.is_async)
+        {
+            return Ok(false);
+        }
+        let info = program.funcs[func as usize].get();
+        if info.rest || info.params < 2 {
+            return Ok(false);
+        }
+        let entry = info.entry as usize;
+        if matches!(program.code.get(entry).map(Cell::get), Some(Insn::Undecoded {})) {
+            program.read_function_at(entry)?;
+        }
+        let code = &program.code;
+        let mut pc = entry;
+        // TypeScript-annotated params emit `GuardOne(Number)` then `Move` into param locals.
+        for _ in 0..2 {
+            match code.get(pc).map(Cell::get) {
+                Some(Insn::GuardOne { ty: Type::Number, val: 0 | 1, on_match: 1, .. }) => pc += 1,
+                _ => break,
+            }
+        }
+        let (mut p0, mut p1) = (0u16, 1u16);
+        for _ in 0..2 {
+            match code.get(pc).map(Cell::get) {
+                Some(Insn::Move { dst, src: 0 }) if dst >= 2 && p0 == 0 && dst != p1 => {
+                    p0 = dst;
+                    pc += 1;
+                }
+                Some(Insn::Move { dst, src: 1 }) if dst >= 2 && p1 == 1 && dst != p0 => {
+                    p1 = dst;
+                    pc += 1;
+                }
+                _ => break,
+            }
+        }
+        let (dst, desc) = match code.get(pc).map(Cell::get) {
+            Some(Insn::Sub { dst, a, b } | Insn::SubNum { dst, a, b }) => {
+                if (a == p0 || a == 0) && (b == p1 || b == 1) {
+                    (dst, false)
+                } else if (a == p1 || a == 1) && (b == p0 || b == 0) {
+                    (dst, true)
+                } else {
+                    return Ok(false);
+                }
+            }
+            _ => return Ok(false),
+        };
+        if !matches!(code.get(pc + 1).map(Cell::get), Some(Insn::Return { src }) if src == dst) {
+            return Ok(false);
+        }
+        if !items.iter().all(|v| v.as_num().is_some()) {
+            return Ok(false);
+        }
+        let mut steps = 0u64;
+        let sorted: Result<(), RunError> = sort::sort(items, kind, |a, b| {
+            steps = match steps.checked_sub(1) {
+                Some(left) => left,
+                None => self.refuel(&host)?,
+            };
+            let (Some(x), Some(y)) = (a.as_num(), b.as_num()) else {
+                unreachable!("all items are numbers");
+            };
+            Ok(if desc { y - x } else { x - y })
+        });
+        self.budget += steps;
+        sorted?;
+        Ok(true)
     }
 
     /// The element `at` an array lacks itself: what its prototypes have by that name, if
