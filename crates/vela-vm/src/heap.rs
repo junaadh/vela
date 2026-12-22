@@ -393,7 +393,13 @@ const REPLACE_SYMBOL: usize = 48;
 const SPREADABLE_SYMBOL: usize = 49;
 /// The `arguments` object of a call without any.
 const PLAIN_ARGUMENTS: usize = 50;
-const INTRINSICS: usize = 51;
+/// The private name a mapped `arguments` object keeps its parameter map under: per
+/// parameter, a hole while the property and the parameter are one, else the parameter's
+/// value since (see `Heap::unmap_argument`).
+const ARGUMENTS_MAP: usize = 51;
+/// The `arguments` object of a sloppy function with plain parameters and no arguments.
+const MAPPED_ARGUMENTS: usize = 52;
+const INTRINSICS: usize = 53;
 
 /// Fixed-size table of prelude-registered intrinsics (`[Val; INTRINSICS]` exceeds std's
 /// 32-element `Default` impl).
@@ -751,7 +757,7 @@ pub(crate) struct Heap {
     /// classes are globals, so their indices are never reused.
     class_calls: HashMap<u32, ClassCall>,
     /// The structure of an `arguments` object, by how many arguments; `NO_SHAPE` before one was made.
-    arguments_shapes: Vec<u32>,
+    arguments_shapes: Vec<(u32, u32)>,
     pub(crate) units: Chunks<u16>,
     /// The same for strings whose units all fit in a byte.
     bytes: Chunks<u8>,
@@ -2836,6 +2842,60 @@ impl Heap {
             && (i >= rec.len || self.slots.data[(rec.start + i) as usize] == Val::HOLE))
     }
 
+    /// Object `index`'s parameter map, if it is a mapped `arguments` object (see
+    /// [`ARGUMENTS_MAP`]).
+    fn arguments_map(&mut self, index: u32) -> Result<Option<u32>, RunError> {
+        let V::Symbol(id) = self.intrinsics[ARGUMENTS_MAP].unpack() else {
+            return Ok(None);
+        };
+        let Some(&(_, map_atom)) = self.symbols.get(id as usize) else {
+            return Ok(None);
+        };
+        let rec = self.object(index)?;
+        let Some((slot, _)) = self.shapes.property(rec.shape, map_atom) else {
+            return Ok(None);
+        };
+        Ok(match self.slots.data[(rec.start + slot) as usize].unpack() {
+            V::Array(map) => Some(map),
+            _ => None,
+        })
+    }
+
+    /// When object `index` is a mapped `arguments` whose property `atom` is still its
+    /// parameter: unmaps it, leaving the value the property has in the map, the
+    /// parameter's from now on. Before `delete` or a redefinition as an accessor, and
+    /// after one as read-only.
+    fn unmap_argument(&mut self, pool: Pool<'_>, index: u32, atom: u32) -> Result<(), RunError> {
+        let Some(map) = self.arguments_map(index)? else {
+            return Ok(());
+        };
+        let Some(i) = index_name(self.atoms.name(pool, atom)) else {
+            return Ok(());
+        };
+        let entry = self.array(map)?;
+        if i >= entry.len || self.slots.data[(entry.start + i) as usize] != Val::HOLE {
+            return Ok(());
+        }
+        let rec = self.object(index)?;
+        let value = match self.shapes.property(rec.shape, atom) {
+            Some((slot, flags)) if flags & shape::ACCESSOR == 0 => self.slots.data[(rec.start + slot) as usize],
+            _ => Val::UNDEFINED,
+        };
+        self.set_element(map, i, value)
+    }
+
+    /// [`unmap_argument`](Self::unmap_argument) for every parameter: `Object.freeze`.
+    fn unmap_arguments(&mut self, pool: Pool<'_>, index: u32) -> Result<(), RunError> {
+        let Some(map) = self.arguments_map(index)? else {
+            return Ok(());
+        };
+        for i in 0..self.array(map)?.len {
+            let atom = self.key(pool, Val::num(f64::from(i)))?;
+            self.unmap_argument(pool, index, atom)?;
+        }
+        Ok(())
+    }
+
     /// See [`proto_indices`](Self::proto_indices).
     pub(crate) fn proto_indices(&self) -> bool {
         self.proto_indices
@@ -3426,6 +3486,8 @@ impl Heap {
                     None => Ok(()),
                     Some((_, flags)) if flags & shape::CONFIGURABLE == 0 => Err(undeletable()),
                     Some((0, _)) if self.shapes.len(rec.shape) > shape::WALK => {
+                        self.unmap_argument(pool, index, atom)?;
+                        let rec = self.object(index)?;
                         let start = rec.start as usize;
                         let end = start + self.shapes.len(rec.shape) as usize;
                         self.slots.data.copy_within(start + 1..end, start);
@@ -3435,6 +3497,7 @@ impl Heap {
                         Ok(())
                     }
                     Some(_) => {
+                        self.unmap_argument(pool, index, atom)?;
                         let extensible = self.shapes.extensible(rec.shape);
                         self.reshape(index, extensible, |name, flags| (name != atom).then_some(flags))
                     }
@@ -4313,6 +4376,11 @@ impl Heap {
                     let extensible = self.shapes.extensible(rec.shape);
                     self.reshape(index, extensible, |name, now| Some(if name == atom { flags } else { now }))?;
                 }
+                // A mapped argument made read-only keeps its value but is no longer the
+                // parameter.
+                if flags & shape::WRITABLE == 0 {
+                    self.unmap_argument(pool, index, atom)?;
+                }
                 Ok(())
             }
             V::Array(index) if atom != LENGTH && index_name(self.atoms.name(pool, atom)).is_none() => {
@@ -4374,6 +4442,8 @@ impl Heap {
             if old & shape::CONFIGURABLE == 0 {
                 return Err(RunError::Fault(Fault::NotConfigurable));
             }
+            // A mapped argument that becomes an accessor is no longer the parameter.
+            self.unmap_argument(pool, index, atom)?;
             if old & shape::ACCESSOR != 0
                 && let V::Array(pair) = self.slots.data[(rec.start + slot) as usize].unpack()
             {
@@ -4636,6 +4706,9 @@ impl Heap {
         let target = self.as_object(pool, target)?;
         match target.unpack() {
             V::Object(index) => {
+                if level == 3 {
+                    self.unmap_arguments(pool, index)?;
+                }
                 // Freezing leaves accessors as they are, but not configurable; private
                 // members as they are.
                 let private = std::mem::take(&mut self.private_atoms);

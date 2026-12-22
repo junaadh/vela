@@ -164,6 +164,11 @@ fn function_prototype_is_a_function() {
 }
 
 #[test]
+fn sloppy_arguments_are_the_parameters() {
+    agree_with_file("mapped_arguments.cjs");
+}
+
+#[test]
 fn array_writes_ask_the_prototype_chain() {
     agree_with_file("array_prototype_setters.cjs");
 }

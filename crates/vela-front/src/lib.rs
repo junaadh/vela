@@ -450,7 +450,9 @@ impl Sources {
             source.top_level_await = true;
             source.wants_prelude = true;
         }
-        if shape == Shape::Wrapper {
+        // A function wrapper's and a classic script's code is sloppy unless it says
+        // otherwise.
+        if matches!(shape, Shape::Wrapper | Shape::Script) {
             source.sloppy = !has_use_strict_directive(&source.text);
         }
         if source.commonjs {
@@ -591,7 +593,7 @@ impl Sources {
         if source.name.starts_with("host:") {
             desugar::lazy_primordials(&mut body);
         }
-        let desugared = desugar::patterns(&mut body, iteration)
+        let desugared = desugar::patterns(&mut body, iteration, !source.sloppy)
             .map_err(|(span, message)| source.error(Some(span), message))?;
         source.lengths = desugared.lengths;
         // `for...of`, generators and async functions need the prelude's helpers too.
@@ -628,7 +630,7 @@ impl Source {
         let mut module = ast::Module { span: script.span, body, shebang: None };
         jsdoc::apply(&mut module, &comments);
         let mut body = module.body;
-        desugar::patterns(&mut body, true).map_err(|(span, message)| self.error(Some(span), message))?;
+        desugar::patterns(&mut body, true, !self.sloppy).map_err(|(span, message)| self.error(Some(span), message))?;
         // What linking rewrites in a file read this way: direct `eval` of a literal.
         if self.dynamic {
             modules::dynamic_imports(&mut body, &self.map);
@@ -1079,6 +1081,9 @@ struct Compiler<'a> {
 const HIDDEN_ALIASES: &[(&str, &str)] = &[
     ("%iterable", "iterableOf"),
     ("%arguments_object", "argumentsObject"),
+    ("%mapped_arguments", "mappedArgumentsObject"),
+    ("%arguments_view", "argumentsView"),
+    ("%sync_parameter", "syncParameter"),
     ("%get_iterator", "getIterator"),
     ("%new_generator", "newGenerator"),
     ("%delegate_yield", "delegateYield"),
@@ -3901,6 +3906,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             is_async: function.is_async,
             source: Some(function.span),
             new_target: source.new_target && uses_new_target(&body.stmts),
+            callee: desugar::reads_callee(&body.stmts),
             realm_bound: context.realm_bound(),
             sloppy: source.sloppy && !opens_strict(source, body.span),
         };
@@ -4752,6 +4758,8 @@ struct Builder<'a> {
     source_next: Option<Span>,
     /// The next closure reads `new.target` (see `Meta::new_target`).
     new_target_next: bool,
+    /// The next function's body reads `%callee` (see [`Meta::callee`]).
+    callee_next: bool,
     /// The next closure is a class method or constructor, which is always strict.
     strict_method_next: bool,
     /// The slot of a sloppy function's own `this` (see `fill_sloppy_this`).
@@ -4897,6 +4905,8 @@ struct Meta {
     realm_bound: bool,
     /// A sloppy function's missing receiver is the realm global.
     sloppy: bool,
+    /// Its body reads `%callee`, the function itself (a mapped `arguments`'s `callee`).
+    callee: bool,
 }
 
 /// A function's `name` property from the name traces show: `Point.norm` is `norm`,
@@ -5040,6 +5050,7 @@ impl<'a> Builder<'a> {
             derived_ctor: false,
             source_next: None,
             new_target_next: false,
+            callee_next: false,
             strict_method_next: false,
             sloppy_this: None,
             context,
@@ -5833,6 +5844,7 @@ impl<'a> Builder<'a> {
         self.length_hint(function.span);
         self.source_next.get_or_insert(function.span);
         self.new_target_next = self.context.source.new_target && uses_new_target(&body.stmts);
+        self.callee_next = desugar::reads_callee(&body.stmts);
         self.strict_method_next = opens_strict(&self.context.source, body.span);
         self.closure_of(Some(function.into()), &params, mentions, binds_this, &|child| {
             child.statements(&body.stmts)
@@ -5891,6 +5903,7 @@ impl<'a> Builder<'a> {
         let length = self.length_next.take();
         let source = self.source_next.take();
         let new_target = std::mem::take(&mut self.new_target_next);
+        let callee = std::mem::take(&mut self.callee_next);
         // Innermost first: where a name is shadowed, the closure sees the inner binding.
         let mut found: Vec<(usize, NameId, Binding)> = Vec::new();
         // A function with its own `this` never sees the enclosing one.
@@ -5942,6 +5955,7 @@ impl<'a> Builder<'a> {
                 is_async,
                 source,
                 new_target,
+                callee,
                 realm_bound: self.context.realm_bound(),
                 sloppy: !std::mem::take(&mut self.strict_method_next) && self.meta.sloppy,
             };
@@ -7761,7 +7775,7 @@ impl<'a> Builder<'a> {
 
     /// A generator function's callee, read first, for its generators' prototype.
     fn bind_callee(&mut self) {
-        if !self.meta.generator {
+        if !self.meta.generator && !self.meta.callee {
             return;
         }
         let value = self.emit(Op::Callee);
@@ -8897,6 +8911,7 @@ impl<'a> Builder<'a> {
         self.length_hint(function.span);
         self.source_next.get_or_insert(function.span);
         self.new_target_next = self.context.source.new_target && uses_new_target(&body.stmts);
+        self.callee_next = desugar::reads_callee(&body.stmts);
         let node = late::Node::Function(function, form);
         self.strict_method_next = matches!(form, late::Form::Member) || opens_strict(&self.context.source, body.span);
         self.closure_of(Some(node), &params, mentions, true, &|child| child.statements(&body.stmts))
@@ -9217,7 +9232,7 @@ impl<'a> Builder<'a> {
                 Ok(self.value(op, Type::Value))
             }
             // The prelude's iterator helpers, called with `this` undefined.
-            "%iterable" | "%get_iterator" | "%arguments_object" => {
+            "%iterable" | "%get_iterator" | "%arguments_object" | "%mapped_arguments" | "%arguments_view" | "%sync_parameter" => {
                 let (op, _) = self.read(name)?;
                 let callee = self.value(op, Type::Value).reg;
                 let this = self.value(Op::Undefined, Type::Value).reg;

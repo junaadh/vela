@@ -948,7 +948,7 @@ pub(crate) struct Special {
 }
 
 /// Whether a body's directive prologue, `statements`, has `"use strict"`.
-fn opens_strict(statements: &[ast::Stmt]) -> bool {
+pub(crate) fn opens_strict(statements: &[ast::Stmt]) -> bool {
     for statement in statements {
         let ast::Stmt::Expr(expression) = statement else { return false };
         let ast::Expr::Lit(ast::Lit::Str(text)) = &*expression.expr else { return false };

@@ -855,12 +855,80 @@ __vela_native("defineProperty", Array.prototype, Symbol.iterator, arrayValues, 5
 
 // The `arguments` object: indexed and `length` like the parameter list, not an array.
 // The tag is what `Object.prototype.toString` reports (`[object Arguments]`).
-// The VM copies the one for no arguments.
+// The VM copies the one for no arguments: an unmapped one's `callee` throws, a mapped
+// one's is the function.
 const noArguments = {};
 __vela_native("defineProperty", noArguments, "length", 0, 5);
+__vela_native("defineAccessor", noArguments, "callee", throwTypeError, throwTypeError, 3, 0);
 __vela_native("defineProperty", noArguments, Symbol.toStringTag, "Arguments", 4);
 __vela_native("defineProperty", noArguments, Symbol.iterator, arrayValues, 5);
+const mappedNoArguments = {};
+__vela_native("defineProperty", mappedNoArguments, "length", 0, 5);
+__vela_native("defineProperty", mappedNoArguments, "callee", undefined, 5);
+__vela_native("defineProperty", mappedNoArguments, Symbol.toStringTag, "Arguments", 4);
+__vela_native("defineProperty", mappedNoArguments, Symbol.iterator, arrayValues, 5);
 const argumentsObject = (values: unknown[]): object => __vela_native("argumentsObject", noArguments, values);
+// A sloppy function with plain parameters: `callee` is the function.
+// A plain write to parameter `i` of a function whose `arguments` is only read: the
+// argument it was passed, if any, follows (`Aliasing::Forward` in desugar.rs).
+const syncParameter = (result: unknown, args: Properties, i: number, value: unknown): unknown => {
+  if (i < (args.length as number)) {
+    args[i] = value;
+  }
+  return result;
+};
+
+// The VM runs it itself (`Direct::MappedArgumentsObject`).
+const mappedArgumentsObject = (values: unknown[], callee: unknown): object => {
+  const made = __vela_native("argumentsObject", mappedNoArguments, values) as Properties;
+  made.callee = callee;
+  return made;
+};
+
+// Its parameters are its `arguments` (a mapped arguments object): the compiler reads and
+// writes parameter `i` as `view[i]` (see `desugar.rs`), which is property `i` of
+// `arguments` while that is mapped. `delete`, or redefining it as an accessor or
+// read-only, unmaps it: the VM leaves the value it had in the map, which is the
+// parameter's from then on (`Heap::unmap_argument`). A parameter past the arguments
+// given is never mapped.
+const argumentsMap: symbol = __vela_native("newPrivateSymbol", "argumentsMap");
+__vela_native("setIntrinsic", 51, argumentsMap);
+type ArgumentsView = { args: Properties; map: unknown[] };
+// Per parameter count, the prototype whose accessors are the views' elements.
+const viewPrototypes: object[] = [];
+const viewPrototype = (params: number): object => {
+  let proto = viewPrototypes[params];
+  if (proto === undefined) {
+    proto = __vela_native("createObject", null);
+    for (let i = 0; i < params; i++) {
+      const get = function (this: ArgumentsView): unknown {
+        return __vela_native("propertyFlags", this.map, i) < 0 ? this.args[i] : this.map[i];
+      };
+      const set = function (this: ArgumentsView, value: unknown): void {
+        if (__vela_native("propertyFlags", this.map, i) < 0) {
+          this.args[i] = value;
+        } else {
+          createDataProperty(this.map, i, value);
+        }
+      };
+      __vela_native("defineAccessor", proto, i, get, set, 3, 0);
+    }
+    createDataProperty(viewPrototypes, params, proto);
+  }
+  return proto;
+};
+const argumentsView = (args: Properties, params: number): object => {
+  const map: unknown[] = [];
+  map.length = params;
+  for (let i = args.length as number; i < params; i++) {
+    createDataProperty(map, i, undefined);
+  }
+  __vela_native("defineProperty", args, argumentsMap, map, 0);
+  const view = __vela_native("createObject", viewPrototype(params)) as ArgumentsView;
+  view.args = args;
+  view.map = map;
+  return view;
+};
 
 // The names `with` would not bind from an array (ES2015 on), on a null-prototype object.
 const arrayUnscopables = __vela_native("createObject", null) as Properties;

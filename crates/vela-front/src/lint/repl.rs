@@ -547,11 +547,8 @@ fn compile_now(path: &Path, text: &Arc<str>, eval: &EvalLoader, wrapper: bool, k
     let script = kind.is_some();
     let shape = if wrapper { Shape::Wrapper } else if script { Shape::Script } else { Shape::Eval };
     let mut source = compiler.sources.parse_as(shape, path, text.clone(), None, true)?;
-    // A classic `vm` script is sloppy unless its directive prologue says otherwise.
-    if script {
-        source.script = true;
-        source.sloppy = !crate::has_use_strict_directive(&source.text);
-    }
+    // Parsing made a classic script sloppy unless its directive prologue says otherwise.
+    source.script = script;
     // Strict eval code has a variable environment of its own: nothing to publish.
     let publishes = script && (kind == Some(ScriptKind::Vm) || source.sloppy);
     let text = source.text.clone();

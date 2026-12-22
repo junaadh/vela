@@ -2,7 +2,7 @@
 //! prelude's function, which does the same and the rest, is not entered.
 
 use super::{
-    ARRAY_PROTO, HOLEY, Heap, INDEX_ACCESSOR, MAP_STORE, MAX_ARRAY, NO_PROXY, NO_SHAPE, OBJECT_PROTO, PLAIN_DATE, PLAIN_ARGUMENTS, PLAIN_REGEXP, SET_STORE,
+    ARRAY_PROTO, HOLEY, Heap, INDEX_ACCESSOR, MAP_STORE, MAX_ARRAY, NO_PROXY, NO_SHAPE, OBJECT_PROTO, PLAIN_DATE, PLAIN_ARGUMENTS, MAPPED_ARGUMENTS, PLAIN_REGEXP, SET_STORE,
     SPLIT_SYMBOL, SPREADABLE_SYMBOL, STRING_PROTO,
 };
 use crate::shape;
@@ -67,6 +67,8 @@ pub(crate) enum Direct {
     /// The prelude's `argumentsObject` and `sortItems`.
     ArgumentsObject,
     SortItems,
+    /// The prelude's `mappedArgumentsObject`.
+    MappedArgumentsObject,
     /// Every function with a native body: see `Vm::call_body`.
     Body,
 }
@@ -96,7 +98,7 @@ pub(crate) enum Each {
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 60] = [
+const ALL: [Direct; 61] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -157,6 +159,7 @@ const ALL: [Direct; 60] = [
     Direct::SetSize,
     Direct::ArgumentsObject,
     Direct::SortItems,
+    Direct::MappedArgumentsObject,
 ];
 
 /// A built-in function's own entry: its receiver and its arguments, where every call leaves
@@ -192,7 +195,7 @@ macro_rules! leaves {
 
 const LEAVES: [Leaf; ALL.len()] = leaves!(
     0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33
-    34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59
+    34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60
 );
 
 impl Heap {
@@ -269,6 +272,15 @@ impl Heap {
             // `Vm::make_call` does these.
             Direct::Call | Direct::Apply | Direct::ReflectApply | Direct::Bound | Direct::Each(_) | Direct::SortItems | Direct::Body => None,
             Direct::ArgumentsObject => Some(self.arguments_object(pool, self.intrinsics[PLAIN_ARGUMENTS], arg(0))?),
+            Direct::MappedArgumentsObject => {
+                let made = self.arguments_object(pool, self.intrinsics[MAPPED_ARGUMENTS], arg(0))?;
+                // `callee`: the template's second property, after `length`.
+                if let V::Object(index) = made.unpack() {
+                    let start = self.object(index)?.start;
+                    self.slots.data[start as usize + 1] = arg(1);
+                }
+                Some(made)
+            }
             Direct::OfArray(atom) if matches!(target.unpack(), V::Array(_)) => return self.call_builtin(pool, target, atom, args),
             Direct::OfString(atom) if matches!(target.unpack(), V::Str(_)) => return self.call_builtin(pool, target, atom, args),
             Direct::OfArray(_) | Direct::OfString(_) => None,
@@ -635,7 +647,13 @@ impl Heap {
         };
         let start = self.object(index)?.start as usize;
         self.slots.data.copy_within(made.start as usize..made.start as usize + own, start);
-        let known = self.arguments_shapes.get(count as usize).copied().filter(|&shape| shape != NO_SHAPE);
+        // By count, two places each: one for each template (mapped or not).
+        let places = [count as usize, ARGUMENT_SHAPES + count as usize];
+        let known = places
+            .iter()
+            .filter_map(|&place| self.arguments_shapes.get(place).copied())
+            .find(|&(template, shape)| template == made.shape && shape != NO_SHAPE)
+            .map(|(_, shape)| shape);
         self.objects.items[index as usize].shape = made.shape;
         if let Some(slot) = self.shapes.slot(made.shape, LENGTH) {
             self.slots.data[start + slot as usize] = Val::num(f64::from(count));
@@ -651,9 +669,13 @@ impl Heap {
             let value = self.elements(values)[i as usize];
             self.add_property(index, atom, value, shape::DATA)?;
         }
-        if count < 16 {
-            self.arguments_shapes.resize(16, NO_SHAPE);
-            self.arguments_shapes[count as usize] = self.objects.items[index as usize].shape;
+        if (count as usize) < ARGUMENT_SHAPES {
+            self.arguments_shapes.resize(2 * ARGUMENT_SHAPES, (NO_SHAPE, NO_SHAPE));
+            let free = places
+                .into_iter()
+                .find(|&place| self.arguments_shapes[place].0 == NO_SHAPE)
+                .unwrap_or(places[0]);
+            self.arguments_shapes[free] = (made.shape, self.objects.items[index as usize].shape);
         }
         Ok(object)
     }
@@ -751,3 +773,6 @@ impl Heap {
         Ok(Some(target))
     }
 }
+
+/// How many argument counts [`Heap::arguments_object`] remembers the structure of.
+const ARGUMENT_SHAPES: usize = 16;

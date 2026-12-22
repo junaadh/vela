@@ -189,6 +189,14 @@ const restricted = {
     restrictedReceiver(this);
   },
 };
+// %ThrowTypeError%: the getter and setter of `callee` on an `arguments` object that
+// maps nothing (strict code, or parameters that are not plain names).
+const throwTypeError = function (): never {
+  throw new TypeError(restrictedMessage);
+};
+__vela_native("defineProperty", throwTypeError, "name", "", 0);
+__vela_native("defineProperty", throwTypeError, "length", 0, 0);
+__vela_native("restrict", throwTypeError, 1);
 for (const key of ["arguments", "caller"] as const) {
   const [get, set] = __vela_native("accessorPair", restricted, key);
   __vela_native("defineAccessor", functionPrototype, key, get, set, 3, 4);

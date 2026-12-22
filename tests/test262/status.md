@@ -6,17 +6,18 @@ TC39's test262 at the commit in `tests/test262/fetch.sh`, run by
 | | tests |
 |---|---|
 | total | 52505 |
-| pass | 36457 |
+| pass | 36490 |
 | skip | 1125 |
-| fail or not run | 14923 |
+| fail or not run | 14890 |
 
-## Commonest failures under test/language/directive-prologue (last report)
+## Commonest failures under test/language/arguments-object (last report)
 
 | tests | reason | e.g. |
 |---|---|---|
-| 11 | runtime TestNError: Expected a ReferenceError to be thrown but no exception was thrown at all | language/directive-prologue/func-decl-inside-func-decl-runtime.js |
-| 3 | runtime SyntaxError: Expression expected (<eval>.js:N:N) | language/directive-prologue/10.1.1-29-s.js |
-| 2 | runtime SyntaxError: `` cannot be used as an identifier in strict mode (<eval>.js:N:N) | language/directive-prologue/10.1.1-12-s.js |
+| 2 | runtime SyntaxError: `` is already declared in this scope | language/arguments-object/10.6-6-3.js |
+| 1 | runtime TestNError: #N: arguments object doesn' | language/arguments-object/S10.6_A4.js |
+| 1 | runtime TypeError: a function has no method '' | language/arguments-object/10.6-13-a-2.js |
+| 1 | runtime TypeError: null is not a function | language/arguments-object/10.6-13-a-3.js |
 
 ## By area
 
@@ -129,7 +130,7 @@ TC39's test262 at the commit in `tests/test262/fetch.sh`, run by
 | intl402/supportedLocalesOf-test-option-localeMatcher.js | 0 | 0 | 1 |
 | intl402/supportedLocalesOf-throws-if-element-not-string-or-object.js | 1 | 0 | 1 |
 | intl402/supportedLocalesOf-unicode-extensions-ignored.js | 0 | 0 | 1 |
-| language/arguments-object | 225 | 0 | 263 |
+| language/arguments-object | 258 | 0 | 263 |
 | language/asi | 98 | 0 | 102 |
 | language/block-scope | 100 | 0 | 145 |
 | language/comments | 49 | 0 | 52 |
