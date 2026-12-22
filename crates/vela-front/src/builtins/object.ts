@@ -327,6 +327,9 @@ const deleteStrict = (value: unknown, key: unknown): boolean => {
   return true;
 };
 
+/** Sloppy code's `delete`: `false` for what cannot be deleted. */
+const deleteSloppy = (value: unknown, key: unknown): boolean => deleteKey(value, toPropertyKey(key));
+
 function allOwnKeys(value: unknown): (string | symbol)[] {
   const pair = proxyPair(value);
   if (pair === undefined) {

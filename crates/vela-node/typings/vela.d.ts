@@ -975,6 +975,8 @@ declare module 'vela:eval' {
   export function resolveImport(specifier: string, filename: string): string;
   export function resolveRequire(specifier: string, parentDir: string): string;
   export function evalCode(code: string, filename?: string): unknown;
+  /** Indirect `eval`: global code, a classic script whose `let` and `const` are its own. */
+  export function evalGlobal(code: string): unknown;
   /** A classic script: `var` and `function` become global properties, and `let` stays lexical. */
   /**
    * It is stopped after `timeout` ms, or by SIGINT if `breakOnSigint`: an error whose

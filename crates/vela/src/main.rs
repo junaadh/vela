@@ -422,7 +422,7 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
         let end = own - usize::from(opts.last().is_some_and(|s| s == "--"));
         vela_node::set_exec_argv(raw[..end].to_vec(), eval_code.clone());
     }
-    let mut temp_file: Option<PathBuf> = None;
+    let mut eval_source: Option<String> = None;
     #[cfg(feature = "node")]
     let eval_code = if node_repl { Some(eval_code.unwrap_or_default()) } else { eval_code };
     let file_to_run = if let Some(code) = eval_code {
@@ -432,13 +432,10 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
         #[cfg(not(feature = "node"))]
         let module = input_type.as_deref() == Some("module");
         let ext = if module { "mjs" } else { "cjs" };
-        let path = std::env::temp_dir().join(format!(
-            "vela-eval-{}-{}.{ext}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_nanos())
-        ));
+        // Node runs `-e` code as `[eval]` in the working directory: `require('./x')`
+        // and `node_modules` are found from there.
+        // A deleted working directory leaves the temporary one, as before.
+        let path = std::env::current_dir().unwrap_or_else(|_| std::env::temp_dir()).join(format!("[eval].{ext}"));
         let mut full_code = String::new();
         if print_eval {
             if let Some(expr) = vela_front::print_expression(&path, &code)? {
@@ -454,8 +451,7 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
         } else {
             full_code.push_str(&code);
         }
-        std::fs::write(&path, full_code)?;
-        temp_file = Some(path.clone());
+        eval_source = Some(full_code);
         path
     } else if let Some(file) = entry_file {
         file
@@ -482,12 +478,15 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
         preserve_symlinks_main,
         ..Default::default()
     });
-    if temp_file.is_none()
+    if eval_source.is_none()
         && let Some(dir) = code_cache_dir()
     {
         rt.cache_code(&dir, &file_to_run);
     }
-    let compiled = rt.compile(&file_to_run);
+    let compiled = match &eval_source {
+        Some(source) => rt.compile_source(&file_to_run, source),
+        None => rt.compile(&file_to_run),
+    };
     for diagnostic in rt.take_diagnostics() {
         eprintln!("{}\n", vela::diagnostic::render_lint(&diagnostic, style));
     }
@@ -498,7 +497,7 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
                 let mut argv = vec![
                     std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default(),
                 ];
-                if temp_file.is_none() {
+                if eval_source.is_none() {
                     argv.push(
                         std::path::absolute(&file_to_run)
                             .unwrap_or_else(|_| file_to_run.clone())
@@ -524,9 +523,6 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
         }
         Err(err) => Err(err),
     };
-    if let Some(tmp) = temp_file {
-        let _ = std::fs::remove_file(tmp);
-    }
     result
 }
 

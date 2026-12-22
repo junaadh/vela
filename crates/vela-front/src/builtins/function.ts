@@ -80,7 +80,8 @@ __vela_native("defineProperty", functionPrototype, "name", "", 4);
 function Function(...args: unknown[]): Function {
   const check = globalObject.__velaCheckStringsCodeGen;
   if (typeof check === "function") (check as () => void)();
-  const evalFn = globalObject.__velaEvalCode;
+  // A classic script, so the function is sloppy unless its body says "use strict".
+  const evalFn = globalObject.__velaEvalGlobal;
   if (typeof evalFn !== "function") {
     throw new EvalError("Function constructor is not available");
   }

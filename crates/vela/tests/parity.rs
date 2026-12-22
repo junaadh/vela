@@ -164,6 +164,11 @@ fn function_prototype_is_a_function() {
 }
 
 #[test]
+fn files_that_say_nothing_are_sloppy_commonjs() {
+    agree_with_file("sloppy_commonjs.cjs");
+}
+
+#[test]
 fn remainder_of_integers_and_doubles() {
     agree_with_file("remainder.cjs");
 }

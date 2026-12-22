@@ -476,7 +476,17 @@ pub fn compile_eval(
     eval: &EvalLoader,
     wrapper: bool,
 ) -> Result<Evaluated> {
-    compile_eval_script(path, text, eval, wrapper, false)
+    compile_eval_script(path, text, eval, wrapper, None)
+}
+
+/// What a classic script is, for what its declarations do to the global scope.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ScriptKind {
+    /// A `vm` script: its `let`, `const` and `class` stay visible to the next script.
+    Vm,
+    /// Indirect `eval` code (and `Function`'s source): its lexical bindings are its own,
+    /// and strict code keeps its `var`s and functions as well.
+    IndirectEval,
 }
 
 /// Like [compile_eval], and with `script` a classic script: its `var` and function
@@ -487,13 +497,13 @@ pub fn compile_eval_script(
     text: &str,
     eval: &EvalLoader,
     wrapper: bool,
-    script: bool,
+    script: Option<ScriptKind>,
 ) -> Result<Evaluated> {
     if wrapper && let Some(on_load) = eval.loader.on_load {
         on_load(path);
     }
     let text = sources::unmarked(text.into());
-    let Some(cache) = eval.cache.as_ref().filter(|_| wrapper && !script) else {
+    let Some(cache) = eval.cache.as_ref().filter(|_| wrapper && script.is_none()) else {
         return compile_now(path, &text, eval, wrapper, script).map(|(made, _)| made);
     };
     if let Some(found) = cache.find(path, &text, eval) {
@@ -513,7 +523,7 @@ fn shown(path: &Path) -> String {
 
 /// [compile_eval] without the cache, and whether what it made depends on nothing but the
 /// file's path and text, the options and this build: no other module was linked in.
-fn compile_now(path: &Path, text: &Arc<str>, eval: &EvalLoader, wrapper: bool, script: bool) -> Result<(Evaluated, bool)> {
+fn compile_now(path: &Path, text: &Arc<str>, eval: &EvalLoader, wrapper: bool, kind: Option<ScriptKind>) -> Result<(Evaluated, bool)> {
     let target = target::Target::default();
     let prelude = Prelude::shared()?;
     // A runtime import shares the initialized library with its caller. Only
@@ -532,6 +542,9 @@ fn compile_now(path: &Path, text: &Arc<str>, eval: &EvalLoader, wrapper: bool, s
         ..Default::default()
     };
     compiler.linked_prelude = Some(prelude);
+    // Strict indirect eval code keeps every declaration to itself, as module code does.
+    let kind = kind.filter(|kind| *kind == ScriptKind::Vm || !crate::has_use_strict_directive(text));
+    let script = kind.is_some();
     let shape = if wrapper { Shape::Wrapper } else if script { Shape::Script } else { Shape::Eval };
     let mut source = compiler.sources.parse_as(shape, path, text.clone(), None, true)?;
     // A classic `vm` script is sloppy unless its directive prologue says otherwise.
@@ -539,11 +552,13 @@ fn compile_now(path: &Path, text: &Arc<str>, eval: &EvalLoader, wrapper: bool, s
         source.script = true;
         source.sloppy = !crate::has_use_strict_directive(&source.text);
     }
+    // Strict eval code has a variable environment of its own: nothing to publish.
+    let publishes = script && (kind == Some(ScriptKind::Vm) || source.sloppy);
     let text = source.text.clone();
     // A classic script publishes its bindings after the body. The publish is a `var`
     // declaration, so it does not replace the completion value. `void 0` is decided
     // from the script's own last statement, before that declaration is added.
-    if script {
+    if publishes {
         // Hoist before the body so `this.b` sees a function declaration, and so a
         // `var` reads the context property that was already there. `void` keeps this
         // from becoming the completion value.
@@ -556,7 +571,7 @@ fn compile_now(path: &Path, text: &Arc<str>, eval: &EvalLoader, wrapper: bool, s
             hoisted.append(&mut source.body);
             source.body = hoisted;
         }
-        let publish = script_publish_source(&source.body);
+        let publish = script_publish_source(&source.body, kind == Some(ScriptKind::Vm));
         if !publish.is_empty() {
             source.body.extend(
                 modules::synthesize(&publish)
@@ -651,12 +666,14 @@ fn script_hoist_source(body: &[ast::ModuleItem]) -> String {
     if var_names.is_empty() && functions.is_empty() {
         return String::new();
     }
+    // Functions first, as GlobalDeclarationInstantiation creates them: one that cannot
+    // be defined (`function NaN() {}`) throws before any `var` exists.
     let mut parts = Vec::new();
-    for name in &var_names {
-        parts.push(format!("{name} = __velaScriptVar({})", serde_json_string(name)));
-    }
     for name in &functions {
         parts.push(format!("__velaScriptFn({}, {name})", serde_json_string(name)));
+    }
+    for name in &var_names {
+        parts.push(format!("{name} = __velaScriptVar({})", serde_json_string(name)));
     }
     format!("void ({});\n", parts.join(", "))
 }
@@ -666,7 +683,8 @@ fn written_names(vars: &[&ast::Ident]) -> Vec<String> {
     vars.iter().filter(|name| !name.sym.starts_with('%')).map(|name| name.sym.to_string()).collect()
 }
 
-fn script_publish_source(body: &[ast::ModuleItem]) -> String {
+/// With `lexical`, the script's `let`, `const` and `class` too.
+fn script_publish_source(body: &[ast::ModuleItem], lexical: bool) -> String {
     let statements: Vec<&ast::Stmt> = body
         .iter()
         .filter_map(|item| match item {
@@ -703,6 +721,9 @@ fn script_publish_source(body: &[ast::ModuleItem]) -> String {
     var_names.extend(functions);
     var_names.sort();
     var_names.dedup();
+    if !lexical {
+        lexicals.clear();
+    }
     lexicals.sort();
     lexicals.dedup();
     if var_names.is_empty() && lexicals.is_empty() {

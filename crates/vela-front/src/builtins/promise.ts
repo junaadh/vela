@@ -449,7 +449,7 @@ const asyncReject = (promise: object, reason: unknown): void => {
 // which uses the same host evaluator as `Function` when available.
 const AsyncFunctionPrototype: object = __vela_native("createObject", Function.prototype);
 const AsyncFunction = function AsyncFunction(_source: unknown): unknown {
-  const evalFn = globalObject.__velaEvalCode;
+  const evalFn = globalObject.__velaEvalGlobal;
   if (typeof evalFn !== "function") {
     throw new EvalError("Code generation from strings disallowed for this context");
   }

@@ -79,7 +79,7 @@ pub const ENTRY: &str = "@entry";
 /// the linker, not a label.
 pub const REQUIRE_ESM_EVAL: &str = "<require-esm>.mjs";
 /// What the host module `vela:eval` has.
-pub const EVAL_EXPORTS: [&str; 5] = ["compileWrapper", "evalCode", "evalScript", "resolveImport", "resolveRequire"];
+pub const EVAL_EXPORTS: [&str; 6] = ["compileWrapper", "evalCode", "evalGlobal", "evalScript", "resolveImport", "resolveRequire"];
 /// `APPLY(f, this, args)`: calls `f` with `this` and the array `args`, for the host.
 pub const APPLY: &str = "@apply";
 /// The function whose closures are functions with native bodies (`Cx::new_function`): it
@@ -395,6 +395,13 @@ impl Sources {
                 }),
             }
         };
+        // Node's detection for a file that says neither: CommonJS, unless only a module
+        // parses (`import`, `export`, `import.meta`, a top-level `await`).
+        let mut detected_commonjs = false;
+        // Parsed by swc as a script, whose strict mode it does not check.
+        let parsed_script = shape == Shape::Wrapper
+            || shape == Shape::Script
+            || (!typescript && matches!(kind, modules::Kind::CommonJs | modules::Kind::Detect));
         let parsed = match kind {
             _ if shape == Shape::Wrapper => modules::wrapped(as_commonjs().map_err(|error| {
                 let mut error = parse_error(error);
@@ -403,17 +410,21 @@ impl Sources {
             })?),
             _ if shape == Shape::Script => as_script().map_err(parse_error)?,
             modules::Kind::CommonJs if !typescript => as_commonjs().map_err(parse_error)?,
-            modules::Kind::Detect if !typescript => match as_module() {
-                Ok(module) => module,
-                // A top-level `return`: CommonJS.
-                Err(error) => as_commonjs().map_err(|_| parse_error(error))?,
+            modules::Kind::Detect if !typescript => match as_commonjs() {
+                Ok(script) => {
+                    detected_commonjs = true;
+                    script
+                }
+                Err(error) => as_module().map_err(|_| parse_error(error))?,
             },
             _ => as_module().map_err(parse_error)?,
         };
         source.commonjs = match kind {
             modules::Kind::CommonJs => true,
             modules::Kind::Module => false,
-            // Node's detection: a top-level `await` is module syntax too.
+            modules::Kind::Detect if !typescript => detected_commonjs,
+            // A TypeScript file is a module unless it uses CommonJS and has no module
+            // syntax; a top-level `await` is module syntax too.
             modules::Kind::Detect => {
                 !modules::has_module_syntax(&parsed.body)
                     && !modules::has_top_level_await(&parsed.body)
@@ -429,6 +440,11 @@ impl Sources {
         source.dynamic = special.dynamic;
         if let Some((span, reason)) = special.invalid_regex {
             return Err(source.error(Some(span), format!("SyntaxError: {reason}")));
+        }
+        if parsed_script
+            && let Some((span, message)) = modules::early_error(&parsed.body, has_use_strict_directive(&source.text))
+        {
+            return Err(source.error(Some(span), format!("SyntaxError: {message}")));
         }
         if !source.commonjs && modules::has_top_level_await(&parsed.body) {
             source.top_level_await = true;
@@ -1094,6 +1110,7 @@ const HIDDEN_ALIASES: &[(&str, &str)] = &[
     ("%regexp_literal", "regexpLiteral"),
     ("%template_string", "templateString"),
     ("%direct_eval", "directEvalBinding"),
+    ("%direct_eval_call", "directEvalCall"),
     ("%global_get", "globalGet"),
     ("%global_object", "globalObject"),
     ("%global_typeof", "globalTypeof"),
@@ -1109,6 +1126,7 @@ const HIDDEN_ALIASES: &[(&str, &str)] = &[
     ("%make_import_meta", "makeImportMeta"),
     ("%name_by_key", "nameByKeyGlobal"),
     ("%delete_strict", "deleteStrict"),
+    ("%delete_sloppy", "deleteSloppy"),
     ("%delete_name", "deleteName"),
     ("%sloppy_this", "sloppyThis"),
     ("%sync_script", "syncScript"),
@@ -9347,7 +9365,8 @@ impl<'a> Builder<'a> {
         })
     }
 
-    /// `delete o.x`, `delete o[k]`: `true`, or a `TypeError` for what cannot be deleted.
+    /// `delete o.x`, `delete o[k]`: `true`, or for what cannot be deleted a `TypeError`
+    /// (`false` in sloppy code).
     /// Deleting anything but a property is `true` and does nothing but evaluate it.
     fn delete(&mut self, unary: &ast::UnaryExpr) -> Result<ExprValue> {
         let target = unary.arg.unwrap_parens();
@@ -9380,7 +9399,7 @@ impl<'a> Builder<'a> {
             Place::Private(..) => return Err(self.error(member, "SyntaxError: Private fields can not be deleted")),
         };
         let op = Op::CallValue {
-            callee: self.read_hidden("%delete_strict"),
+            callee: self.read_hidden(if self.meta.sloppy { "%delete_sloppy" } else { "%delete_strict" }),
             args: vec![object, key],
         };
         Ok(self.value(op, Type::Value))

@@ -1,0 +1,11 @@
+this true
+implicit number
+delete false false
+frozen 1
+octal 8
+indirect this true
+indirect var number function undefined
+strict indirect undefined
+Function this true
+Function strict undefined
+strict param SyntaxError

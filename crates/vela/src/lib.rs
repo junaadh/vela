@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::Path;
+use vela_front::lint::repl::ScriptKind;
 use vela_host::{Completion, Module, Registry};
 pub use vela_host::{
     Array, ArrayBuffer, ArrayExt, Cx, Element, ElementKind, Declarations, ErrorKind, Export, FromJs, Function, HostClass, HostError, HostFn, Interrupter,
@@ -110,19 +111,22 @@ fn evaluate(
     evaluate_script(cx, loader, code, file, wrapper, None)
 }
 
+/// With `script`, a classic script of that kind, run within those bounds.
+
 fn evaluate_script(
     cx: &mut Cx,
     loader: &vela_front::lint::repl::EvalLoader,
     code: &str,
     file: &str,
     wrapper: bool,
-    script: Option<Bounds>,
+    script: Option<(ScriptKind, Bounds)>,
 ) -> Result<Result<JsValue, Throw>, Box<vela_front::CompileError>> {
-    let compiled = vela_front::lint::repl::compile_eval_script(Path::new(file), code, loader, wrapper, script.is_some())?;
+    let kind = script.as_ref().map(|(kind, _)| *kind);
+    let compiled = vela_front::lint::repl::compile_eval_script(Path::new(file), code, loader, wrapper, kind)?;
     vela_vm::note_eval_source(compiled.file, compiled.text);
     let run = |cx: &mut Cx| cx.eval_ir_module(compiled.module, compiled.prelude_globals, compiled.late);
     Ok(match script {
-        Some(bounds) if bounds.any() => bounded(cx, bounds, run),
+        Some((_, bounds)) if bounds.any() => bounded(cx, bounds, run),
         _ => run(cx),
     })
 }
@@ -249,7 +253,7 @@ impl Rt {
             _ => loader,
         };
         *self.runtime_loader.borrow_mut() = loader;
-        let [imports, requires, loader, scripts, wrappers] = std::array::from_fn(|_| self.runtime_loader.clone());
+        let [imports, requires, loader, scripts, globals, wrappers] = std::array::from_fn(|_| self.runtime_loader.clone());
         self.host
             .module("vela:eval")
             .function("resolveImport", move |specifier: String, filename: String| {
@@ -278,10 +282,17 @@ impl Rt {
                       -> Result<JsValue, Throw> {
                     let file = filename.as_deref().unwrap_or("<eval>.js");
                     let bounds = Bounds { timeout, sigint: sigint.unwrap_or(false), checkpoint };
-                    evaluate_script(cx, &scripts.borrow(), &code, file, false, Some(bounds)).map_err(syntax_error)?
+                    evaluate_script(cx, &scripts.borrow(), &code, file, false, Some((ScriptKind::Vm, bounds))).map_err(syntax_error)?
                 },
             )
             .expect("evalScript registers once")
+            // Indirect `eval` and `Function`: global code, as a classic script whose
+            // lexical bindings are its own.
+            .function("evalGlobal", move |cx: &mut Cx, code: String| -> Result<JsValue, Throw> {
+                let script = Some((ScriptKind::IndirectEval, Bounds::default()));
+                evaluate_script(cx, &globals.borrow(), &code, "<eval>.js", false, script).map_err(syntax_error)?
+            })
+            .expect("evalGlobal registers once")
             .function("compileWrapper", move |cx: &mut Cx, code: String, filename: String| -> Result<Option<JsValue>, Throw> {
                 match evaluate(cx, &wrappers.borrow(), &code, &filename, true) {
                     Ok(function) => function.map(Some),
@@ -415,7 +426,9 @@ impl Rt {
         self.link(self.compile_source(path.as_ref(), source)?)
     }
 
-    fn compile_source(&self, path: &Path, source: &str) -> Result<vela_front::Compiled, Error> {
+    /// Compiles `source`, shown as `path` (which need not exist): `-e` code, as Node runs
+    /// it beside the working directory.
+    pub fn compile_source(&self, path: &Path, source: &str) -> Result<vela_front::Compiled, Error> {
         self.sources
             .borrow_mut()
             .insert(path.display().to_string(), source.to_string());

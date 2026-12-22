@@ -1747,7 +1747,7 @@ fn void_return(annotation: Option<&ast::TsTypeAnn>) -> bool {
 }
 
 /// The names a binding pattern declares.
-fn pattern_names(pattern: &ast::Pat) -> Vec<&ast::Ident> {
+pub(crate) fn pattern_names(pattern: &ast::Pat) -> Vec<&ast::Ident> {
     let mut out = Vec::new();
     collect_names(pattern, &mut out);
     out

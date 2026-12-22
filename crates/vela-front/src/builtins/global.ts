@@ -115,6 +115,18 @@ const wasmCodeGenAllowed = (): boolean => {
   return flags === undefined || flags.wasm !== false;
 };
 
+/**
+ * A direct `eval(...)` the compiler could not see through. It does not see the caller's
+ * scope: Vela runs it as module code, strict, as before indirect `eval` became a sloppy
+ * global script. Anything but the real `eval` is an ordinary call.
+ */
+const directEvalCall = (fn: (...args: unknown[]) => unknown, ...args: unknown[]): unknown => {
+  const code = args[0];
+  if (fn !== evalIntrinsic.value || typeof code !== "string" || code.trim() === "require") return fn(...args);
+  checkStringsCodeGen();
+  return (globalObject.__velaEvalCode as (code: string) => unknown)(code);
+};
+
 const directEvalBinding = (fn: (code: string) => unknown, code: string, read: () => unknown): unknown => {
   if (fn === evalIntrinsic.value) {
     checkStringsCodeGen();

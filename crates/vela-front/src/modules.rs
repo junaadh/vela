@@ -947,6 +947,19 @@ pub(crate) struct Special {
     pub invalid_regex: Option<(swc_common::Span, String)>,
 }
 
+/// Whether a body's directive prologue, `statements`, has `"use strict"`.
+fn opens_strict(statements: &[ast::Stmt]) -> bool {
+    for statement in statements {
+        let ast::Stmt::Expr(expression) = statement else { return false };
+        let ast::Expr::Lit(ast::Lit::Str(text)) = &*expression.expr else { return false };
+        // A directive is the literal as written: an escaped `"use\x20strict"` is not one.
+        if text.raw.as_deref().is_some_and(|raw| raw.len() == 12 && &raw[1..11] == "use strict") {
+            return true;
+        }
+    }
+    false
+}
+
 impl Special {
     pub(crate) fn of(body: &[ast::ModuleItem]) -> Self {
         use swc_ecma_visit::VisitWith;
@@ -990,6 +1003,289 @@ impl swc_ecma_visit::Visit for Special {
         if self.invalid_regex.is_none() {
             self.invalid_regex = regex_error(&regex.exp, &regex.flags).map(|reason| (regex.span, reason));
         }
+    }
+}
+
+/// The early errors swc's script parser leaves out, in code parsed as a script or as
+/// CommonJS: those of strict code (a `"use strict"` directive does not make swc check
+/// them) and a few of sloppy code. The first, as its place and message.
+pub(crate) fn early_error(body: &[ast::ModuleItem], strict: bool) -> Option<(swc_common::Span, &'static str)> {
+    use swc_ecma_visit::VisitWith;
+    let mut check = EarlyErrors { strict, error: None };
+    body.visit_with(&mut check);
+    check.error
+}
+
+struct EarlyErrors {
+    strict: bool,
+    error: Option<(swc_common::Span, &'static str)>,
+}
+
+/// Names strict code may not bind or assign.
+fn restricted(name: &str) -> bool {
+    matches!(name, "eval" | "arguments")
+}
+
+/// Words reserved in strict code only.
+fn strict_reserved(name: &str) -> bool {
+    matches!(
+        name,
+        "implements" | "interface" | "let" | "package" | "private" | "protected" | "public" | "static" | "yield"
+    )
+}
+
+/// Whether string literal source `raw` has a legacy octal escape (`\\1`, `\\01`) or
+/// `\\8`/`\\9`.
+fn legacy_escape(raw: &str) -> bool {
+    let bytes = raw.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' {
+            match bytes.get(i + 1) {
+                Some(b'1'..=b'9') => return true,
+                Some(b'0') if bytes.get(i + 2).is_some_and(u8::is_ascii_digit) => return true,
+                _ => {}
+            }
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+    false
+}
+
+/// The statement inside any labels on `statement`.
+fn unlabelled(mut statement: &ast::Stmt) -> (&ast::Stmt, bool) {
+    let mut labelled = false;
+    while let ast::Stmt::Labeled(label) = statement {
+        statement = &label.body;
+        labelled = true;
+    }
+    (statement, labelled)
+}
+
+/// Whether expression statement `expression` starts with `let [`, which a statement may not.
+fn starts_with_let_bracket(mut expression: &ast::Expr) -> bool {
+    loop {
+        expression = match expression {
+            ast::Expr::Member(member) => {
+                if let ast::Expr::Ident(object) = &*member.obj
+                    && &*object.sym == "let"
+                    && member.prop.is_computed()
+                {
+                    return true;
+                }
+                &member.obj
+            }
+            ast::Expr::Assign(assign) => match &assign.left {
+                ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(member)) => {
+                    if let ast::Expr::Ident(object) = &*member.obj
+                        && &*object.sym == "let"
+                        && member.prop.is_computed()
+                    {
+                        return true;
+                    }
+                    &member.obj
+                }
+                _ => return false,
+            },
+            ast::Expr::Call(call) => match &call.callee {
+                ast::Callee::Expr(callee) => callee,
+                _ => return false,
+            },
+            ast::Expr::Bin(binary) => &binary.left,
+            ast::Expr::Seq(sequence) => match sequence.exprs.first() {
+                Some(first) => first,
+                None => return false,
+            },
+            ast::Expr::Cond(condition) => &condition.test,
+            ast::Expr::Update(update) if !update.prefix => &update.arg,
+            ast::Expr::TaggedTpl(tagged) => &tagged.tag,
+            _ => return false,
+        };
+    }
+}
+
+impl EarlyErrors {
+    fn fail(&mut self, span: swc_common::Span, message: &'static str) {
+        self.error.get_or_insert((span, message));
+    }
+
+    /// A function's `name` and `params`, under its own strictness.
+    fn names(&mut self, name: Option<&ast::Ident>, params: &[&ast::Pat]) {
+        if !self.strict {
+            return;
+        }
+        if let Some(name) = name
+            && restricted(&name.sym)
+        {
+            self.fail(name.span, "Unexpected eval or arguments in strict mode");
+        }
+        let mut seen = Vec::new();
+        for param in params {
+            for ident in crate::lint::pattern_names(param) {
+                if seen.contains(&ident.sym) {
+                    self.fail(ident.span, "Duplicate parameter name not allowed in this context");
+                }
+                seen.push(ident.sym.clone());
+            }
+        }
+    }
+
+    /// A loop or `if` body: not a labelled function declaration.
+    fn body(&mut self, statement: &ast::Stmt) {
+        if let (ast::Stmt::Decl(ast::Decl::Fn(function)), true) = unlabelled(statement) {
+            self.fail(function.ident.span, "Labelled function declarations are not allowed here");
+        }
+    }
+}
+
+impl swc_ecma_visit::Visit for EarlyErrors {
+    fn visit_fn_decl(&mut self, declaration: &ast::FnDecl) {
+        self.visit_named_function(Some(&declaration.ident), &declaration.function);
+    }
+    fn visit_fn_expr(&mut self, expression: &ast::FnExpr) {
+        self.visit_named_function(expression.ident.as_ref(), &expression.function);
+    }
+    fn visit_function(&mut self, function: &ast::Function) {
+        self.visit_named_function(None, function);
+    }
+    fn visit_arrow_expr(&mut self, arrow: &ast::ArrowExpr) {
+        use swc_ecma_visit::VisitWith;
+        let outer = self.strict;
+        if let ast::ArrowFunctionBody::FunctionBody(block) = &*arrow.body {
+            self.strict |= opens_strict(&block.stmts);
+        }
+        let params: Vec<_> = arrow.params.iter().collect();
+        self.names(None, &params);
+        arrow.visit_children_with(self);
+        self.strict = outer;
+    }
+    fn visit_class(&mut self, class: &ast::Class) {
+        use swc_ecma_visit::VisitWith;
+        let outer = std::mem::replace(&mut self.strict, true);
+        class.visit_children_with(self);
+        self.strict = outer;
+    }
+    fn visit_class_decl(&mut self, declaration: &ast::ClassDecl) {
+        use swc_ecma_visit::VisitWith;
+        let outer = std::mem::replace(&mut self.strict, true);
+        declaration.visit_children_with(self);
+        self.strict = outer;
+    }
+    fn visit_class_expr(&mut self, expression: &ast::ClassExpr) {
+        use swc_ecma_visit::VisitWith;
+        let outer = std::mem::replace(&mut self.strict, true);
+        expression.visit_children_with(self);
+        self.strict = outer;
+    }
+    fn visit_str(&mut self, text: &ast::Str) {
+        if self.strict && text.raw.as_deref().is_some_and(legacy_escape) {
+            self.fail(text.span, "Octal escape sequences are not allowed in strict mode.");
+        }
+    }
+    fn visit_number(&mut self, number: &ast::Number) {
+        let raw = number.raw.as_deref().unwrap_or_default().as_bytes();
+        if self.strict && raw.len() > 1 && raw[0] == b'0' && raw[1].is_ascii_digit() {
+            self.fail(number.span, "Octal literals are not allowed in strict mode.");
+        }
+    }
+    fn visit_unary_expr(&mut self, unary: &ast::UnaryExpr) {
+        use swc_ecma_visit::VisitWith;
+        if self.strict && unary.op == ast::UnaryOp::Delete {
+            let mut operand = &*unary.arg;
+            while let ast::Expr::Paren(inner) = operand {
+                operand = &inner.expr;
+            }
+            if let ast::Expr::Ident(ident) = operand {
+                self.fail(ident.span, "Delete of an unqualified identifier in strict mode.");
+            }
+        }
+        unary.visit_children_with(self);
+    }
+    fn visit_update_expr(&mut self, update: &ast::UpdateExpr) {
+        use swc_ecma_visit::VisitWith;
+        if self.strict
+            && let ast::Expr::Ident(ident) = &*update.arg
+            && restricted(&ident.sym)
+        {
+            self.fail(ident.span, "Unexpected eval or arguments in strict mode");
+        }
+        update.visit_children_with(self);
+    }
+    fn visit_binding_ident(&mut self, binding: &ast::BindingIdent) {
+        use swc_ecma_visit::VisitWith;
+        if self.strict && restricted(&binding.id.sym) {
+            self.fail(binding.id.span, "Unexpected eval or arguments in strict mode");
+        }
+        binding.visit_children_with(self);
+    }
+    fn visit_ident(&mut self, ident: &ast::Ident) {
+        if self.strict && strict_reserved(&ident.sym) {
+            self.fail(ident.span, "Unexpected strict mode reserved word");
+        }
+    }
+    fn visit_if_stmt(&mut self, statement: &ast::IfStmt) {
+        use swc_ecma_visit::VisitWith;
+        self.body(&statement.cons);
+        if let Some(alt) = &statement.alt {
+            self.body(alt);
+        }
+        statement.visit_children_with(self);
+    }
+    fn visit_while_stmt(&mut self, statement: &ast::WhileStmt) {
+        use swc_ecma_visit::VisitWith;
+        self.body(&statement.body);
+        statement.visit_children_with(self);
+    }
+    fn visit_do_while_stmt(&mut self, statement: &ast::DoWhileStmt) {
+        use swc_ecma_visit::VisitWith;
+        self.body(&statement.body);
+        statement.visit_children_with(self);
+    }
+    fn visit_for_stmt(&mut self, statement: &ast::ForStmt) {
+        use swc_ecma_visit::VisitWith;
+        self.body(&statement.body);
+        statement.visit_children_with(self);
+    }
+    fn visit_for_in_stmt(&mut self, statement: &ast::ForInStmt) {
+        use swc_ecma_visit::VisitWith;
+        self.body(&statement.body);
+        statement.visit_children_with(self);
+    }
+    fn visit_for_of_stmt(&mut self, statement: &ast::ForOfStmt) {
+        use swc_ecma_visit::VisitWith;
+        self.body(&statement.body);
+        if let ast::ForHead::UsingDecl(using) = &statement.left {
+            for declarator in &using.decls {
+                if let ast::Pat::Ident(binding) = &declarator.name
+                    && &*binding.id.sym == "let"
+                {
+                    self.fail(binding.id.span, "let is disallowed as a lexically bound name");
+                }
+            }
+        }
+        statement.visit_children_with(self);
+    }
+    fn visit_expr_stmt(&mut self, statement: &ast::ExprStmt) {
+        use swc_ecma_visit::VisitWith;
+        if starts_with_let_bracket(&statement.expr) {
+            self.fail(statement.span, "Lexical declaration cannot appear in a single-statement context");
+        }
+        statement.visit_children_with(self);
+    }
+}
+
+impl EarlyErrors {
+    fn visit_named_function(&mut self, name: Option<&ast::Ident>, function: &ast::Function) {
+        use swc_ecma_visit::VisitWith;
+        let outer = self.strict;
+        self.strict |= function.body.as_ref().is_some_and(|body| opens_strict(&body.stmts));
+        let params: Vec<_> = function.params.iter().map(|param| &param.pat).collect();
+        self.names(name, &params);
+        // The name is checked above, under the function's strictness, not as a reference.
+        function.visit_children_with(self);
+        self.strict = outer;
     }
 }
 
@@ -1573,6 +1869,13 @@ pub(crate) fn dynamic_imports(body: &mut [ast::ModuleItem], map: &swc_common::So
                         let function = std::mem::replace(callee, Box::new(ast::Expr::Ident(ident("%direct_eval"))));
                         call.args.insert(0, ast::ExprOrSpread { spread: None, expr: function });
                         call.args.push(ast::ExprOrSpread { spread: None, expr: expression_getter(expression) });
+                    } else if let ast::Callee::Expr(callee) = &mut call.callee
+                        && matches!(&**callee, ast::Expr::Ident(id) if id.sym == "eval")
+                    {
+                        // Any other direct eval: the global `eval` is indirect (global script
+                        // code), so a direct one is told apart here, where it is written.
+                        let function = std::mem::replace(callee, Box::new(ast::Expr::Ident(ident("%direct_eval_call"))));
+                        call.args.insert(0, ast::ExprOrSpread { spread: None, expr: function });
                     }
                     if let ast::Callee::Expr(callee) = &call.callee
                         && let ast::Expr::Member(member) = &**callee

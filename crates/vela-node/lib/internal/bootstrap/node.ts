@@ -21,7 +21,7 @@ import { setHost as setLoaderHost } from 'node:internal/modules/cjs/loader';
 import { emitWarning, onWarning } from 'node:internal/process/warning';
 import { parseFileMode, validateInteger, validateString } from 'node:internal/validators';
 import { load as hostLoadAddon, version as napiVersion } from 'vela:addons';
-import { compileWrapper, evalCode as hostEvalCode, evalScript as hostEvalScript, resolveImport, resolveRequire as hostResolveRequire } from 'vela:eval';
+import { compileWrapper, evalCode as hostEvalCode, evalGlobal as hostEvalGlobal, evalScript as hostEvalScript, resolveImport, resolveRequire as hostResolveRequire } from 'vela:eval';
 import {
   abort as hostAbort,
   arch,
@@ -1166,6 +1166,13 @@ ObjectDefineProperty(globalThis, '__velaEvalScript', {
   enumerable: false,
   configurable: true,
 });
+ObjectDefineProperty(globalThis, '__velaEvalGlobal', {
+  __proto__: null,
+  value: hostEvalGlobal,
+  writable: true,
+  enumerable: false,
+  configurable: true,
+});
 ObjectDefineProperty(globalThis, 'eval', {
   __proto__: null,
   value: function globalEval(code: unknown): unknown {
@@ -1182,7 +1189,9 @@ ObjectDefineProperty(globalThis, 'eval', {
       return createRequire(process.cwd() + '/');
     }
     if (typeof checkStringsCodeGen === 'function') checkStringsCodeGen();
-    return hostEvalCode(code);
+    // Global code, as a classic script: sloppy unless it says "use strict", its `var`s
+    // and functions are the global object's, and the result is its completion value.
+    return hostEvalGlobal(code);
   },
   writable: true,
   enumerable: false,
