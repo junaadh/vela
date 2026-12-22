@@ -3308,8 +3308,8 @@ impl Vm {
             return Err(RunError::Fault(Fault::NeedsNew));
         }
         // `super()`, not the `new` itself: that one's frame shows in traces.
-        let inner = self.heap.constructing.is_some_and(|(object, class)| object == this && class != callee);
         let armed = self.heap.take_construct_receiver(this);
+        let inner = armed && self.heap.constructing.is_some_and(|(_, class)| class != callee);
         let callee = if inner { self.runs_for(program, callee) } else { callee };
         if armed && !self.heap.constructible(program.pool(), callee) {
             return Err(RunError::Fault(Fault::NotConstructor));
@@ -6138,7 +6138,7 @@ impl Vm {
                     }
                     let armed = self.heap.take_construct_receiver(this);
                     // `super()`, not the `new` itself: that one's frame shows in traces.
-                    let inner = self.heap.constructing.is_some_and(|(object, class)| object == this && class != callee);
+                    let inner = armed && self.heap.constructing.is_some_and(|(_, class)| class != callee);
                     let callee = if inner { self.runs_for(program, callee) } else { callee };
                     if inner && !self.heap.constructible(pool, callee) {
                         return Err(RunError::Fault(Fault::NotConstructor));

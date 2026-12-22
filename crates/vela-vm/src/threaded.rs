@@ -2153,7 +2153,7 @@ handler! {
         }
         let armed = cx.vm.heap.take_construct_receiver(this);
         // `super()`, not the `new` itself: that one's frame shows in traces.
-        let inner = cx.vm.heap.constructing.is_some_and(|(object, class)| object == this && class != callee);
+        let inner = armed && cx.vm.heap.constructing.is_some_and(|(_, class)| class != callee);
         let callee = if inner { cx.vm.runs_for(cx.program, callee) } else { callee };
         if inner && !cx.vm.heap.constructible(cx.program.pool(), callee) {
             fail!(RunError::Fault(Fault::NotConstructor))

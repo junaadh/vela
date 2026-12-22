@@ -1,0 +1,15 @@
+map a!,1
+set 2,4
+weak 2
+virtual ABC
+own AB
+init 3
+function [object Object]1x
+new function [object Object]1x
+error Error: m
+promise true
+inside threw TypeError Class constructor A cannot be invoked without 'new'
+arrow A
+class call A
+arrow parent threw TypeError Super constructor null of D is not a constructor
+null parent threw TypeError Super constructor null of D is not a constructor

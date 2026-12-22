@@ -1,0 +1,120 @@
+Map empty Map0[]
+Map strings Map2[["a",3],["b",2]]
+Map numbers Map3[[1,"x"],[0,"y"],[null,2]]
+Map mixed Map7[["1","s"],[1,"n"],[{},"o"],[null,0],[null,1],[true,2],["10n",3]]
+Map short Map3[["only",null],[null,null],["k","v"]]
+Map bad-num threw TypeError Iterator value 2 is not an entry object
+Map bad-str threw TypeError Iterator value ab is not an entry object
+Map bad-null threw TypeError Iterator value null is not an entry object
+Map holes threw TypeError Iterator value undefined is not an entry object
+Map object-entry Map1[["k","v"]]
+ get0
+Map pair-with-getter Map1[["g",2]]
+Set empty Set0[]
+Set dups Set4[1,2,0,null]
+Set strings Set3["b","a","xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"]
+Set string-first Set3["s",1,{}]
+Set number-first Set2[1,"s"]
+Set undef Set2[null,null]
+Set holes Set3[1,null,2]
+Map big Array4[6000,5999,0,["k4095","k4096","k4097"]] keys4
+Set big-dups Set3[7,8,"n"]
+Set grow-after Array2[38,true] keys2
+source-unchanged Array2[[["a",1]],2] keys2
+loop-gc Array2[[19999],2] keys2
+Map array-iterator Map1[["a",1]]
+Set of string Set4["h","e","l","o"]
+Map two-args Map1[["a",1]]
+ patched set 2 1
+patched set Map1[[1,2]]
+nonfunction set threw TypeError '1' returned for property 'set' of object '#<Map>' is not a function
+nonfunction-empty set threw TypeError '1' returned for property 'set' of object '#<Map>' is not a function
+ get set
+getter set Map2[[1,2],[3,4]]
+ patched add 1 1
+patched add Set1[1]
+nonfunction add threw TypeError '1' returned for property 'add' of object '#<Set>' is not a function
+nonfunction-empty add threw TypeError '1' returned for property 'add' of object '#<Set>' is not a function
+ get add
+getter add Set2[1,2]
+ custom iterator
+Map patched-iterator Map1[["it","er"]]
+ custom iterator
+Set patched-iterator Set1[["it","er"]]
+ sub set a
+subclass Map Map1[["a",1]]
+subclass Set Set1[1]
+len number 0 Array0[] keys0
+len number 1 Array1[null] keys1
+len number 3 Array3[null,null,null] keys3
+len number -1 Array0[] keys0
+len number 2.7 Array2[null,null] keys2
+len number NaN Array0[] keys0
+len string 3 Array3[null,null,null] keys3
+len boolean true Array1[null] keys1
+len object null Array0[] keys0
+len undefined undefined Array0[] keys0
+len object [object Object] Array0[] keys0
+len-huge threw RangeError Invalid array length
+len-2^20 Array2[1048576,true] keys2
+len-over Array2[1048577,true] keys2
+dense Array4[true,true,4,0] keys4
+with-index Array2["a",null] keys2
+extra-prop Array2[null,null] keys2
+ get length
+getter-length Array2[null,null] keys2
+ get length
+getter-length-map Array2[0,1] keys2
+inherited Array2[null,null] keys2
+null-proto Array2[null,null] keys2
+iterable Array2[null,null] keys2
+ trap Symbol(Symbol.iterator)
+ trap length
+ trap 0
+proxy Array1[null] keys1
+proto-index Array3[null,"proto1",null] keys3
+proto-index-map Array3["undefined:0","proto1:1","undefined:2"] keys3
+proto-iterator Array1["from-iterator"] keys1
+proto-iterator-map Array1["from-iterator"] keys1
+map-index Array4[0,1,4,9] keys4
+map-args Array2[[2,true,0,"object"],[2,true,1,"object"]] keys2
+map-arguments Array2[2,2] keys2
+map-three-params Array3[["undefined",0,"undefined"],["undefined",1,"undefined"],["undefined",2,"undefined"]] keys3
+map-this Array2["T","T"] keys2
+map-strict-this Array1[5] keys1
+map-empty Array0[] keys0
+map-returns-undefined Array2[null,null] keys2
+map-Number Array3[null,null,null] keys3
+map-String Array3["undefined","undefined","undefined"] keys3
+map-Boolean Array2[false,false] keys2
+map-Math Array2[null,null] keys2
+map-bound Array2["bx0","bx1"] keys2
+map-class threw TypeError Class constructors cannot be invoked without 'new'
+map-nonfunction threw TypeError number 5 is not a function
+map-null threw TypeError object null is not a function
+map-undefined Array2[null,null] keys2
+map-bad-source threw TypeError object null is not iterable (cannot read property Symbol(Symbol.iterator))
+map-array Array2[1,3] keys2
+map-closure Array3[499500,1000,499500] keys3
+map-alloc Array2["v19998","v19999"] keys2
+ get 2
+mutate-source Array4["undefined0","set1","got2","undefined3"] keys4
+mutate-proto Array4["undefined","undefined","late","undefined"] keys4
+nested Array2[[0,1],[0,1]] keys2
+ at 0
+ at 1
+ at 2
+throws-midway threw RangeError stop
+after-throw Array2[0,1] keys2
+deep threw RangeError Maximum call stack size exceeded
+after-deep Array1[0] keys1
+in-generator Array2[[0,1],1] keys2
+subclass A2[null,null] keys2
+subclass-map A2[0,1] keys2
+call-other 2
+call-null Array2[0,1] keys2
+value-call Array2[0,1] keys2
+call-array Array2[0,1] keys2
+apply Array2[0,1] keys2
+spread Array2[0,1] keys2
+as-callback Array1[["cb"]] keys1
