@@ -275,7 +275,13 @@ pub(crate) struct ObjectRec {
     /// Not 0 when caches assume its structure stays as it is: it is in a chain of
     /// `Heap::chains`.
     pub watched: u32,
+    /// What calling this class without `new` does (see [ClassCall]): `NO_CLASS_CALL`
+    /// but for a few built-in classes.
+    pub class_call: u8,
 }
+
+/// A class that throws when called without `new`, as most do.
+const NO_CLASS_CALL: u8 = 0;
 
 /// `new` did not make this object, so it has no recorded constructor.
 pub(crate) const NO_MADE_FUNC: u32 = u32::MAX;
@@ -755,7 +761,6 @@ pub(crate) struct Heap {
     callable_protos: HashMap<u32, Val>,
     /// The built-in classes callable without `new`, by object index. The prelude's
     /// classes are globals, so their indices are never reused.
-    class_calls: HashMap<u32, ClassCall>,
     /// The structure of an `arguments` object, by how many arguments; `NO_SHAPE` before one was made.
     arguments_shapes: Vec<(u32, u32)>,
     pub(crate) units: Chunks<u16>,
@@ -812,7 +817,6 @@ impl Heap {
         self.proto_indices = false;
         self.key_atoms.clear();
         self.handles.clear();
-        self.class_calls.clear();
         self.arguments_shapes.clear();
         self.fn_objects.clear();
         self.realm_fns.clear();
@@ -1571,6 +1575,7 @@ impl Heap {
             proxy: NO_PROXY,
             made_func: NO_MADE_FUNC,
             watched: 0,
+            class_call: NO_CLASS_CALL,
         });
         self.allocated += size_of::<ObjectRec>() + capacity as usize * size_of::<Val>();
         Ok(Val::object(index))
@@ -1601,6 +1606,7 @@ impl Heap {
             proxy: proxy_id,
             made_func: NO_MADE_FUNC,
             watched: 0,
+            class_call: NO_CLASS_CALL,
         });
         self.allocated += size_of::<ObjectRec>() + size_of::<ProxyRec>();
         // Use a fresh forwarding closure for calls, with the proxy itself
@@ -1854,6 +1860,7 @@ impl Heap {
             proxy: NO_PROXY,
             made_func: NO_MADE_FUNC,
             watched: 0,
+            class_call: NO_CLASS_CALL,
         })?;
         self.allocated += size_of::<ObjectRec>() + capacity as usize * size_of::<Val>();
         Some(Val::object(index))
@@ -2664,8 +2671,10 @@ impl Heap {
 
     /// Lets built-in `class` be called without `new`, as `how` says.
     pub(crate) fn set_class_call(&mut self, class: Val, how: ClassCall) {
-        if let V::Object(index) = class.unpack() {
-            self.class_calls.insert(index, how);
+        if let V::Object(index) = class.unpack()
+            && let Some(rec) = self.objects.get_mut(index)
+        {
+            rec.class_call = how as u8 + 1;
         }
     }
 
@@ -2674,7 +2683,11 @@ impl Heap {
         let V::Object(index) = class.unpack() else {
             return None;
         };
-        self.class_calls.get(&index).copied()
+        match self.objects.get(index)?.class_call {
+            NO_CLASS_CALL => None,
+            1 => Some(ClassCall::Constructor),
+            _ => Some(ClassCall::Construct),
+        }
     }
 
     /// Whether the prelude registered intrinsic `intrinsic`.
@@ -5401,15 +5414,6 @@ impl Heap {
             holder => self.objects.get(holder)?.start,
         };
         self.slots.data.get((start + ic.slot) as usize).copied()
-    }
-
-    /// A get through cache `ic`: `None` on a miss. No calls, for the threaded handlers.
-    #[inline(always)]
-    pub(crate) fn get_cached(&self, target: Val, ic: Ic) -> Option<Val> {
-        let V::Object(index) = target.unpack() else {
-            return None;
-        };
-        self.object_cached(index, ic, ic.shape)
     }
 
     /// A get through the cache all sites share, for an object: what it finds and the cache

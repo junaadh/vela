@@ -1647,7 +1647,8 @@ handlers! {
         check!(dst);
         let Some(&s) = cx.vm.sites.get(site as usize) else { slow!(op_get_prop_slow) };
         let target = r!(s.obj);
-        let value = match cx.vm.heap.get_cached(target, s.ic) {
+        // An object's property, or a function's: `F.prototype` at every `new F`.
+        let value = match cx.vm.heap.value_cached(target, s.ic) {
             Some(value) => value,
             // Another structure than last time.
             None => match cx.vm.heap.get_shared(target, s.atom) {
