@@ -174,6 +174,11 @@ fn array_callbacks_run_in_the_callers_loop() {
 }
 
 #[test]
+fn script_bindings_on_vm_contexts() {
+    agree_with_file("vm_script_bindings.cjs");
+}
+
+#[test]
 fn sloppy_arguments_are_the_parameters() {
     agree_with_file("mapped_arguments.cjs");
 }

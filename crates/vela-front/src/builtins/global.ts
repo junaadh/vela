@@ -203,8 +203,11 @@ const declareScriptVar = (ctx: object, name: string): void => {
   names.add(name);
 };
 
-// Property flags: writable, enumerable, and with `deletable` configurable.
-const globalBindingFlags = (deletable: boolean): number => (deletable ? 7 : 3);
+// Property flags: writable, enumerable, and with `deletable` configurable. A contextified
+// sandbox's are always configurable: V8 keeps the fixed binding on its own global, behind
+// the interceptor, and copies only the value onto the sandbox.
+const globalBindingFlags = (ctx: object, deletable: boolean): number =>
+  deletable || contextified.has(ctx) ? 7 : 3;
 
 /**
  * A classic script's `var`: the context keeps an existing property, otherwise
@@ -214,7 +217,7 @@ const scriptVar = (name: string, deletable: boolean): unknown => {
   const ctx = currentVmContext() ?? globalObject;
   declareScriptVar(ctx, name);
   if (!(name in ctx)) {
-    __vela_native("defineProperty", ctx, name, undefined, globalBindingFlags(deletable));
+    __vela_native("defineProperty", ctx, name, undefined, globalBindingFlags(ctx, deletable));
   }
   return ctx[name];
 };
@@ -229,7 +232,7 @@ const scriptFn = (name: string, value: unknown, deletable: boolean): unknown => 
   declareScriptVar(ctx, name);
   const flags: number = __vela_native("propertyFlags", ctx, name);
   if (flags < 0 || (flags & 4) !== 0) {
-    __vela_native("defineProperty", ctx, name, value, globalBindingFlags(deletable));
+    __vela_native("defineProperty", ctx, name, value, globalBindingFlags(ctx, deletable));
   } else {
     ctx[name] = value;
   }
