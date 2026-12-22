@@ -3,4 +3,4 @@
 function make(type, props, ...children) {
   return type + "/" + children.join("");
 }
-<b>{"x"}y</b>;
+module.exports = <b>{"x"}y</b>;

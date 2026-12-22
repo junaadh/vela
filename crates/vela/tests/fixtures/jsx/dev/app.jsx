@@ -1,1 +1,1 @@
-(<p>x</p>).dev;
+module.exports = (<p>x</p>).dev;

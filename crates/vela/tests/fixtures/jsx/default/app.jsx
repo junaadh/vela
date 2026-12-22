@@ -1,1 +1,1 @@
-<p />;
+module.exports = <p />;

@@ -513,6 +513,9 @@ impl Sources {
                     unreachable!("a module stays a module")
                 };
                 module = lowered;
+                if source.commonjs {
+                    modules::jsx_requires(&mut module.body);
+                }
             }
             let lints = lint.map(|target| {
                 let mut lints = lint::check(

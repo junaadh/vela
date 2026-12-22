@@ -105,6 +105,69 @@ pub(crate) fn normalize_exports(
     Ok(())
 }
 
+/// A CommonJS file's imports that the JSX transform added (`import { jsx as _jsx } from
+/// "react/jsx-runtime"`) as `require`s, as tsc writes them for CommonJS:
+/// `const { jsx: _jsx } = require("react/jsx-runtime");`. The names keep their contexts.
+pub(crate) fn jsx_requires(body: &mut [ast::ModuleItem]) {
+    for item in body {
+        let ast::ModuleItem::ModuleDecl(ast::ModuleDecl::Import(import)) = item else { continue };
+        if !import.span.is_dummy() || import.type_only {
+            continue;
+        }
+        let require = Box::new(ast::Expr::Call(ast::CallExpr {
+            span: DUMMY_SP,
+            ctxt: SyntaxContext::empty(),
+            callee: ast::Callee::Expr(Box::new(ast::Expr::Ident(ident("require")))),
+            args: vec![ast::ExprOrSpread {
+                spread: None,
+                expr: Box::new(ast::Expr::Lit(ast::Lit::Str((*import.src).clone()))),
+            }],
+            type_args: None,
+        }));
+        let mut props = Vec::new();
+        let mut whole = None;
+        for specifier in &import.specifiers {
+            match specifier {
+                ast::ImportSpecifier::Named(named) => {
+                    let key = match &named.imported {
+                        Some(ast::ModuleExportName::Ident(name)) => ast::PropName::Ident(name.clone().into()),
+                        Some(ast::ModuleExportName::Str(name)) => ast::PropName::Str(name.clone()),
+                        None => ast::PropName::Ident(named.local.clone().into()),
+                    };
+                    props.push(ast::ObjectPatProp::KeyValue(ast::KeyValuePatProp {
+                        key,
+                        value: Box::new(ast::Pat::Ident(named.local.clone().into())),
+                    }));
+                }
+                ast::ImportSpecifier::Namespace(namespace) => whole = Some(namespace.local.clone()),
+                ast::ImportSpecifier::Default(_) => return,
+            }
+        }
+        let name = match whole {
+            Some(local) if props.is_empty() => ast::Pat::Ident(local.into()),
+            None => ast::Pat::Object(ast::ObjectPat {
+                span: DUMMY_SP,
+                props,
+                optional: false,
+                type_ann: None,
+            }),
+            Some(_) => continue,
+        };
+        *item = ast::ModuleItem::Stmt(ast::Stmt::Decl(ast::Decl::Var(Box::new(ast::VarDecl {
+            span: DUMMY_SP,
+            ctxt: SyntaxContext::empty(),
+            kind: ast::VarDeclKind::Const,
+            declare: false,
+            decls: vec![ast::VarDeclarator {
+                span: DUMMY_SP,
+                name,
+                init: Some(require),
+                definite: false,
+            }],
+        }))));
+    }
+}
+
 /// The global a module's namespace object lives in, inside that module.
 pub(crate) const NAMESPACE: &str = "%namespace";
 
