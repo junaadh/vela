@@ -42,11 +42,6 @@ function compareViews(a: TypedArray | DataView, b: TypedArray | DataView): numbe
   return leftLength === rightLength ? 0 : leftLength < rightLength ? -1 : 1;
 }
 
-// Whether `value` is an object with the hidden slot `slot` (a collection's store, say).
-function hasSlot(value: unknown, slot: symbol): boolean {
-  return value !== null && (typeof value === "object" || typeof value === "function") && (value as Properties)[slot] !== undefined;
-}
-
 let reportUncaught: ((error: unknown, fromPromise: boolean) => boolean) | undefined;
 
 const internalBinding = (function makeInternalBinding(): (name: string) => object {

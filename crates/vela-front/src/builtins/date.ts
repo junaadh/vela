@@ -17,7 +17,7 @@ const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Se
 const DAYS_BEFORE = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
 
 function isDateObject(value: unknown): value is DateSlots {
-  return isObject(value) && (value as Properties)[dateValue] !== undefined;
+  return hasSlot(value, dateValue);
 }
 
 // thisTimeValue.

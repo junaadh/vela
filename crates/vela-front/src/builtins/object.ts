@@ -415,12 +415,15 @@ function refuseElementViews(value: unknown, verb: string): void {
 // [[StringData]], [[BooleanData]], [[BigIntData]] or [[SymbolData]].
 const primitiveSlot: unique symbol = __vela_native("newPrivateSymbol", "PrimitiveValue");
 
+// Whether `value` is an object that itself has private slot `slot`: one it inherits is
+// another object's.
+function hasSlot(value: unknown, slot: symbol): value is object {
+  return value !== null && (typeof value === "object" || typeof value === "function") && __vela_native("privateHas", value, slot);
+}
+
 // The primitive a wrapper object holds, else undefined.
 function primitiveOf(value: unknown): unknown {
-  if ((typeof value !== "object" && typeof value !== "function") || value === null) {
-    return undefined;
-  }
-  return (value as Record<PropertyKey, unknown>)[primitiveSlot];
+  return hasSlot(value, primitiveSlot) ? (value as Record<PropertyKey, unknown>)[primitiveSlot] : undefined;
 }
 
 // ToObject: an object as it is, a primitive in a new wrapper.
@@ -520,7 +523,7 @@ class Object {
     } else if (primitiveOf(this) !== undefined) {
       const boxed = typeof primitiveOf(this);
       builtin = boxed === "string" ? "String" : boxed === "number" ? "Number" : boxed === "boolean" ? "Boolean" : boxed === "bigint" ? "BigInt" : "Symbol";
-    } else if (this instanceof Error) {
+    } else if (hasSlot(this, errorData)) {
       builtin = "Error";
     } else if (isRegExpObject(this)) {
       builtin = "RegExp";

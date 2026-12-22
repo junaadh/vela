@@ -241,6 +241,19 @@ fn instanceof_calls_what_a_getter_gives() {
 }
 
 #[test]
+fn json_text_of_values() {
+    agree_with_file("json_layout.cjs");
+    agree_with_file("json_plain.cjs");
+}
+
+#[test]
+fn built_in_slots_are_an_objects_own() {
+    agree_with_file("private_slots.cjs");
+    agree_with_file("error_to_string.cjs");
+    agree_with_file("regexp_compile.cjs");
+}
+
+#[test]
 fn numbers_from_and_to_text() {
     agree_with_file("number_text.cjs");
 }

@@ -1,0 +1,27 @@
+tags [object Error],[object Object],[object Object],[object Object],[object Object],[object Array],[object Object],[object Object],[object Object],[object Object],[object Object],[object Object],[object Number],[object Object],[object Function],[object Object],[object Object],[object Object],[object Number],[object Array],[object Function],[object String],[object Boolean],[object Symbol]
+sub [object Error][object Object]
+capt [object Object]
+ts "Error"name,message
+ts "m"name,message
+ts "n"name,message
+ts "n: m"name,message
+ts ""name,message
+ts "null: null"name,message
+ts "1: 2"name,message
+ts "a: b"name,str a,message,str b
+ts "c"name,str ,message,str c
+ts "d"name,str d,message,str 
+ts TypeError: Cannot convert a Symbol value to a string
+ts TypeError: Cannot convert a Symbol value to a string
+recv TypeError: Method Error.prototype.toString called on incompatible receiver undefined
+recv TypeError: Method Error.prototype.toString called on incompatible receiver null
+recv TypeError: Method Error.prototype.toString called on incompatible receiver 1
+recv TypeError: Method Error.prototype.toString called on incompatible receiver a
+recv TypeError: Method Error.prototype.toString called on incompatible receiver true
+recv TypeError: Method Error.prototype.toString called on incompatible receiver Symbol(x)
+recv TypeError: Method Error.prototype.toString called on incompatible receiver 1
+recv Error
+recv 
+recv f
+recv Q
+recv Error

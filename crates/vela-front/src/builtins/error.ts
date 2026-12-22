@@ -80,6 +80,9 @@ class Error {
     installCause(this, rest[0]);
   }
   toString(): string {
+    if ((typeof this !== "object" && typeof this !== "function") || this === null) {
+      throw new TypeError("Method Error.prototype.toString called on incompatible receiver " + describeReceiver(this));
+    }
     return describe(this);
   }
   // V8's `Error.captureStackTrace(target)`: a `stack` on `target` as an error made here
@@ -100,7 +103,7 @@ class Error {
   }
   // ES2026 `Error.isError(arg)`: true iff `arg` has the `[[ErrorData]]` brand.
   static isError(arg: unknown): boolean {
-    return (typeof arg === "object" || typeof arg === "function") && arg !== null && __vela_native("privateHas", arg, errorData);
+    return hasSlot(arg, errorData);
   }
   // Read at capture time, before lazy formatting.
   declare static stackTraceLimit: number;

@@ -1,0 +1,16 @@
+// JSON.stringify with indentation, property lists and boxed arguments, and what a proxy sees of it.
+const lines = [];
+{
+const console = { log: (...parts) => lines.push(parts.map(String).join(' ')) };
+const run = (n, f) => { let r; try { r = f(); } catch (e) { r = e.name + ': ' + e.message.split('\n')[0]; } console.log(n, JSON.stringify(r), typeof r); };
+const v = { a: [1, [], {}, [[]], { b: undefined }, undefined, null], 'k"é': '\u{1f600}' + String.fromCharCode(0xd800), 2: 'two', 1: { x: { y: { z: [1, 2] } } }, d: new Date(5), e: '' };
+for (const sp of [0, 1, 2, 10, 11, 1e9, -1, 0.9, 1.9, NaN, Infinity, '', ' ', '\t', '--', 'é', '\u{4e00}x', 'abcdefghijklmnop', true, null, new Number(3), new String('ab'), new Boolean(true), {}, [2], Object(1n), { valueOf() { return 3; } }]) { run('v', () => JSON.stringify(v, null, sp)); run('t', () => JSON.stringify(v, undefined, sp)); }
+run('sym', () => JSON.stringify(v, null, Symbol('x'))); run('order', () => { const log = []; JSON.stringify({}, ['a', new String('b')].map((x) => { if (typeof x === 'object') x.toString = () => { log.push('item'); return 'b'; }; return x; }), Object.assign(new Number(1), { valueOf() { log.push('space'); return 2; } })); return log; });
+run('list', () => JSON.stringify({ a: 1, b: 2, 1: 3, c: { a: 4, z: 5 }, toString: 1 }, ['a', new String('b'), new Number(1), 'a', new Boolean(true), {}, null, 'c'], 1));
+run('list proxy', () => JSON.stringify({ a: 1, b: 2 }, new Proxy(['b'], {}))); run('list iter', () => { const l = ['a']; l[Symbol.iterator] = () => { throw 1; }; return JSON.stringify({ a: 1 }, l); });
+run('cycle', () => { const a = {}; a.b = [a]; return JSON.stringify(a, null, 2); }); run('hole', () => JSON.stringify([, 1, ,], null, 1)); run('getter', () => JSON.stringify({ get a() { return { b: 1 }; } }, null, 1)); run('fn', () => JSON.stringify({ f() {}, s: Symbol(), u: undefined }, null, 2)); run('deep', () => { let x = 1; for (let i = 0; i < 70; i++) x = [x]; return JSON.stringify(x, null, 1).length; });
+run('big', () => JSON.stringify({ a: 1n }, null, 1)); for (const t of [new Number(3), new String('s'), new Boolean(false), Object(Symbol()), new Date(0), new Map([[1, 2]]), new Error('x'), /x/, [1, 2], function f() {}, class A {}]) { const keys = []; const p = new Proxy(t, { get(o, k, r) { keys.push(String(k)); return Reflect.get(o, k, o); }, ownKeys(o) { keys.push('ownKeys'); return Reflect.ownKeys(o); }, has(o, k) { keys.push('has ' + String(k)); return k in o; }, getOwnPropertyDescriptor(o, k) { keys.push('gopd ' + String(k)); return Reflect.getOwnPropertyDescriptor(o, k); } }); run('proxy json', () => JSON.stringify(p)); run('tag', () => Object.prototype.toString.call(p)); run('assign', () => Object.assign({}, p)); run('raw', () => JSON.isRawJSON(p)); run('keys', () => keys); }
+let s = {}; for (let i = 0; i < 300; i++) { const o = {}; for (let j = 0; j < 5; j++) o['p' + i + '_' + j] = j; s['q' + i] = o; } run('many shapes', () => [JSON.stringify(s).length, JSON.stringify(s, null, 3).length, JSON.stringify(s) === JSON.stringify(s)]);
+Object.prototype.toJSON = () => 'patched'; run('patched', () => JSON.stringify({ a: 1 }, null, 1)); delete Object.prototype.toJSON; run('unpatched', () => JSON.stringify({ a: 1 }, null, 1));
+}
+module.exports = lines.join('\n').trimEnd();

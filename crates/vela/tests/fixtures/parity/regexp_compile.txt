@@ -1,0 +1,13 @@
+has function 2
+desc {"writable":true,"enumerable":false,"configurable":true}
+c truea+i0true
+none /(?:)/
+re /z/m
+reflags TypeError Cannot supply flags when constructing one RegExp from another
+bad SyntaxError Invalid regular expression: /(/: Unterminated group
+after /z/m
+badf SyntaxError Invalid flags supplied to RegExp constructor 'qq'
+sub /b/
+recv TypeError Method RegExp.prototype.compile called on incompatible receiver #<Object>
+undef /(?:)/
+frozen TypeError

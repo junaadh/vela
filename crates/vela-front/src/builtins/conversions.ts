@@ -40,8 +40,10 @@ interface ErrorLike {
 }
 
 function describe(error: ErrorLike): string {
-  const label = error.name === undefined ? "Error" : "" + error.name;
-  const text = error.message === undefined ? "" : "" + error.message;
+  const name = error.name;
+  const label = name === undefined ? "Error" : stringOf(name);
+  const message = error.message;
+  const text = message === undefined ? "" : stringOf(message);
   if (label === "") {
     return text;
   }

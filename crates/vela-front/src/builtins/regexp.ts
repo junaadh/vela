@@ -22,7 +22,7 @@ interface RegExpSlots {
 type MatchArray = unknown[] & { index?: unknown; input?: unknown; groups?: unknown; indices?: unknown };
 
 function isRegExpObject(value: unknown): value is RegExpSlots {
-  return typeof value === "object" && value !== null && (value as Properties)[regexpMatcher] !== undefined;
+  return hasSlot(value, regexpMatcher);
 }
 
 // IsRegExp: `[Symbol.match]` says, else whether it is a RegExp.
@@ -416,6 +416,19 @@ class RegExp {
   test(string: unknown): boolean {
     const R = regexpReceiver(this, "test");
     return regexpExec(R, stringOf(string)) !== null;
+  }
+  // Annex B: makes this RegExp another one.
+  compile(pattern: unknown, flags: unknown): RegExpSlots {
+    if (!isRegExpObject(this)) {
+      throw new TypeError("Method RegExp.prototype.compile called on incompatible receiver " + describeReceiver(this));
+    }
+    if (isRegExpObject(pattern)) {
+      if (flags !== undefined) {
+        throw new TypeError("Cannot supply flags when constructing one RegExp from another");
+      }
+      return regexpInitialize(this, pattern[regexpSource], pattern[regexpFlags]);
+    }
+    return regexpInitialize(this, pattern, flags);
   }
   toString(): string {
     const R = regexpReceiver(this, "toString");

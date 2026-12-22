@@ -1,0 +1,148 @@
+undef undefined
+null string null
+true string true
+false string false
+int string 42
+neg string -7
+negzero string 0
+frac string 0.30000000000000004
+big-exp string 1e+21
+small-exp string 1e-7
+nan string null
+inf string null
+ninf string null
+str string "abc"
+empty string ""
+esc string "\"\\\b\t\n\f\r\u0000\u001f\u000b"
+lone-hi string "\ud800"
+lone-lo string "a\udc00b"
+pair string "😀"
+swapped string "\ude00\ud83d"
+wide string "世界 \"x\""
+long string "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\""
+rope string "aaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbb"
+sym undefined
+bigint threw TypeError Do not know how to serialize a BigInt
+fn undefined
+class undefined
+no-args undefined
+plain0 string {"a":1,"b":2,"c":3}
+plain1 string {"a":1,"b":2,"c":3}
+plain2 string {"a":1,"b":2,"c":3}
+nested string {"a":[1,{"b":"c","d":[]},{}],"e":{"f":{"g":null}}}
+int-keys string {"0":5,"2":3,"10":2,"4294967294":9,"b":1,"a":4,"-1":6,"01":7,"4294967295":8}
+odd-keys string {"a\"b":1,"c\n":2,"\ud800":3,"世":4,"":5,"__x":6}
+wide-then string {"k":"世"}
+narrow-after string {"k":"v"}
+left-out string {"k":1}
+all-left-out string {}
+array-null string [null,null,null,null,0,null,null]
+holes string [1,null,3]
+hole-array string [null,null,null]
+null-proto string {"a":1}
+frozen string {"a":[1]}
+non-enumerable string {"a":1}
+deleted string {"a":1,"c":3}
+same-shape string [{"x":1,"y":2},{"x":3,"y":4},{"y":5,"x":6}]
+many-keys string {"k0":0,"k1":1,"k2":2,"k3":3,"k4":4,"k5":5,"k6":6,"k7":7,"k8":8,"k9":9,"k10":10,"k11":11,"k12":12,"k13":13,"k14":14,"k15":15,"k16":16,"k17":17,"k18":18,"k19":19,"k20":20,"k21":21,"k22":22,"k23":23,"k24":24,"k25":25,"k26":26,"k27":27,"k28":28,"k29":29,"k30":30,"k31":31,"k32":32,"k33":33,"k34":34,"k35":35,"k36":36,"k37":37,"k38":38,"k39":39,"k40":40,"k41":41,"k42":42,"k43":43,"k44":44,"k45":45,"k46":46,"k47":47,"k48":48,"k49":49,"k50":50,"k51":51,"k52":52,"k53":53,"k54":54,"k55":55,"k56":56,"k57":57,"k58":58,"k59":59,"k60":60,"k61":61,"k62":62,"k63":63,"k64":64,"k65":65,"k66":66,"k67":67,"k68":68,"k69":69,"k70":70,"k71":71,"k72":72,"k73":73,"k74":74,"k75":75,"k76":76,"k77":77,"k78":78,"k79":79,"k80":80,"k81":81,"k82":82,"k83":83,"k84":84,"k85":85,"k86":86,"k87":87,"k88":88,"k89":89,"k90":90,"k91":91,"k92":92,"k93":93,"k94":94,"k95":95,"k96":96,"k97":97,"k98":98,"k99":99,"k100":100,"k101":101,"k102":102,"k103":103,"k104":104,"k105":105,"k106":106,"k107":107,"k108":108,"k109":109,"k110":110,"k111":111,"k112":112,"k113":113,"k114":114,"k115":115,"k116":116,"k117":117,"k118":118,"k119":119,"k120":120,"k121":121,"k122":122,"k123":123,"k124":124,"k125":125,"k126":126,"k127":127,"k128":128,"k129":129,"k130":130,"k131":131,"k132":132,"k133":133,"k134":134,"k135":135,"k136":136,"k137":137,"k138":138,"k139":139,"k140":140,"k141":141,"k142":142,"k143":143,"k144":144,"k145":145,"k146":146,"k147":147,"k148":148,"k149":149,"k150":150,"k151":151,"k152":152,"k153":153,"k154":154,"k155":155,"k156":156,"k157":157,"k158":158,"k159":159,"k160":160,"k161":161,"k162":162,"k163":163,"k164":164,"k165":165,"k166":166,"k167":167,"k168":168,"k169":169,"k170":170,"k171":171,"k172":172,"k173":173,"k174":174,"k175":175,"k176":176,"k177":177,"k178":178,"k179":179,"k180":180,"k181":181,"k182":182,"k183":183,"k184":184,"k185":185,"k186":186,"k187":187,"k188":188,"k189":189,"k190":190,"k191":191,"k192":192,"k193":193,"k194":194,"k195":195,"k196":196,"k197":197,"k198":198,"k199":199}
+after-many string {"a":1,"b":2,"c":3}
+large string 617781 id":19999,"name":"item19999"}]
+after-large string {"a":1,"b":2,"c":3}
+large-declines-late string 617785 1
+ get b
+getter string {"a":1,"b":2,"c":3}
+ get y
+late-getter string [{"a":1,"b":2,"c":3},{"x":{"y":"y"}}]
+ toJSON "" 1
+toJSON string {"v":1}
+ toJSON 0
+toJSON-nested string {"p":["0"]}
+toJSON-not-fn string {"toJSON":1,"a":2}
+ trap get toJSON
+ trap get a
+proxy string {"a":1}
+proxy-inside string {"p":[1]}
+ Object.toJSON object
+proto-Object string "Object!"
+ Object.toJSON object
+proto-Object-plain string "Object!"
+restored-Object string [1,"a",{}]
+ Array.toJSON object
+proto-Array string {"a":"Array!"}
+proto-Array-plain string {"k":"v","n":1}
+restored-Array string [1,"a",{}]
+proto-String string "str"
+proto-String-plain string {"k":"v","n":1}
+restored-String string [1,"a",{}]
+proto-Number string [5]
+proto-Number-plain string {"k":"v","n":1}
+restored-Number string [1,"a",{}]
+proto-Boolean string true
+proto-Boolean-plain string {"k":"v","n":1}
+restored-Boolean string [1,"a",{}]
+ BigInt.toJSON object
+proto-BigInt string {"n":"BigInt!"}
+proto-BigInt-plain string {"k":"v","n":1}
+restored-BigInt string [1,"a",{}]
+ Function.toJSON function
+proto-Function string ["Function!"]
+proto-Function-plain string {"k":"v","n":1}
+restored-Function string [1,"a",{}]
+proto-Symbol undefined
+proto-Symbol-plain string {"k":"v","n":1}
+restored-Symbol string [1,"a",{}]
+ get proto toJSON
+ get proto toJSON
+ get proto toJSON
+proto-getter string {"a":[{}]}
+inherited-index string [0,"inherited",2]
+class string {"x":1}
+class-toJSON string ["Q"]
+map-set string {"m":{},"s":{},"w":{}}
+boxed string [3,"s",false,{}]
+boxed-bigint threw TypeError Do not know how to serialize a BigInt
+date string {"d":"1970-01-01T00:00:00.000Z","bad":null}
+date-alone string "1970-01-02T00:00:00.000Z"
+regexp-error string [{},{}]
+typed string {"0":1,"1":2}
+args string {"0":1,"1":2}
+raw string {"r":1e1000}
+array-props string [1,2]
+subclass-array string [1,2]
+custom-proto string {}
+patched-date string ["patched"]["1970-01-01T00:00:00.000Z"]
+cycle threw TypeError Converting circular structure to JSON /     --> starting at object with constructor 'Object' /     |     property 'a' -> object with constructor 'Object' /     --- property 'back' closes the circle
+cycle-array threw TypeError Converting circular structure to JSON /     --> starting at object with constructor 'Array' /     |     index 1 -> object with constructor 'Object' /     --- property 'arr' closes the circle
+shared-not-cycle string [{"a":1,"b":2,"c":3},{"a":1,"b":2,"c":3},{"plain":{"a":1,"b":2,"c":3}}]
+bigint-inside threw TypeError Do not know how to serialize a BigInt
+after-errors string {"a":1,"b":2,"c":3}
+deep63 number 127
+deep64 number 129
+deep65 number 131
+deep500 number 1001
+after-deep string {"a":1,"b":2,"c":3}
+replacer-undefined string {"a":1,"b":2,"c":3}
+replacer-null string {"a":1,"b":2,"c":3}
+replacer-0 string {"a":1,"b":2,"c":3}
+replacer-fn string {"a":1,"c":3}
+replacer-list string {"c":3,"a":1}
+space-num string {
+  "a": 1,
+  "b": 2,
+  "c": 3
+}
+space-str string [
+--1
+]
+space-0 string {"a":1,"b":2,"c":3}
+value-call string {"a":1,"b":2,"c":3}"x"1
+call string {"a":1,"b":2,"c":3}
+apply string {"a":1,"b":2,"c":3}
+bind string {"a":1,"b":2,"c":3}
+spread string {"a":1,"b":2,"c":3}
+map string 1|"a"|{"a":1,"b":2,"c":3}|
+forEach string {"a":1,"b":2,"c":3}
+new threw TypeError JSON.stringify is not a constructor
+name string stringify 3 length,name
+parse-roundtrip string {"1":2,"b":[1,{"c":"d"}]}
+loop-gc string {"i":19999,"s":"v19999","k49":[19999]}

@@ -1,0 +1,123 @@
+v "{\"1\":{\"x\":{\"y\":{\"z\":[1,2]}}},\"2\":\"two\",\"a\":[1,[],{},[[]],{},null,null],\"k\\\"é\":\"😀\\ud800\",\"d\":\"1970-01-01T00:00:00.005Z\",\"e\":\"\"}" string
+t "{\"1\":{\"x\":{\"y\":{\"z\":[1,2]}}},\"2\":\"two\",\"a\":[1,[],{},[[]],{},null,null],\"k\\\"é\":\"😀\\ud800\",\"d\":\"1970-01-01T00:00:00.005Z\",\"e\":\"\"}" string
+v "{\n \"1\": {\n  \"x\": {\n   \"y\": {\n    \"z\": [\n     1,\n     2\n    ]\n   }\n  }\n },\n \"2\": \"two\",\n \"a\": [\n  1,\n  [],\n  {},\n  [\n   []\n  ],\n  {},\n  null,\n  null\n ],\n \"k\\\"é\": \"😀\\ud800\",\n \"d\": \"1970-01-01T00:00:00.005Z\",\n \"e\": \"\"\n}" string
+t "{\n \"1\": {\n  \"x\": {\n   \"y\": {\n    \"z\": [\n     1,\n     2\n    ]\n   }\n  }\n },\n \"2\": \"two\",\n \"a\": [\n  1,\n  [],\n  {},\n  [\n   []\n  ],\n  {},\n  null,\n  null\n ],\n \"k\\\"é\": \"😀\\ud800\",\n \"d\": \"1970-01-01T00:00:00.005Z\",\n \"e\": \"\"\n}" string
+v "{\n  \"1\": {\n    \"x\": {\n      \"y\": {\n        \"z\": [\n          1,\n          2\n        ]\n      }\n    }\n  },\n  \"2\": \"two\",\n  \"a\": [\n    1,\n    [],\n    {},\n    [\n      []\n    ],\n    {},\n    null,\n    null\n  ],\n  \"k\\\"é\": \"😀\\ud800\",\n  \"d\": \"1970-01-01T00:00:00.005Z\",\n  \"e\": \"\"\n}" string
+t "{\n  \"1\": {\n    \"x\": {\n      \"y\": {\n        \"z\": [\n          1,\n          2\n        ]\n      }\n    }\n  },\n  \"2\": \"two\",\n  \"a\": [\n    1,\n    [],\n    {},\n    [\n      []\n    ],\n    {},\n    null,\n    null\n  ],\n  \"k\\\"é\": \"😀\\ud800\",\n  \"d\": \"1970-01-01T00:00:00.005Z\",\n  \"e\": \"\"\n}" string
+v "{\n          \"1\": {\n                    \"x\": {\n                              \"y\": {\n                                        \"z\": [\n                                                  1,\n                                                  2\n                                        ]\n                              }\n                    }\n          },\n          \"2\": \"two\",\n          \"a\": [\n                    1,\n                    [],\n                    {},\n                    [\n                              []\n                    ],\n                    {},\n                    null,\n                    null\n          ],\n          \"k\\\"é\": \"😀\\ud800\",\n          \"d\": \"1970-01-01T00:00:00.005Z\",\n          \"e\": \"\"\n}" string
+t "{\n          \"1\": {\n                    \"x\": {\n                              \"y\": {\n                                        \"z\": [\n                                                  1,\n                                                  2\n                                        ]\n                              }\n                    }\n          },\n          \"2\": \"two\",\n          \"a\": [\n                    1,\n                    [],\n                    {},\n                    [\n                              []\n                    ],\n                    {},\n                    null,\n                    null\n          ],\n          \"k\\\"é\": \"😀\\ud800\",\n          \"d\": \"1970-01-01T00:00:00.005Z\",\n          \"e\": \"\"\n}" string
+v "{\n          \"1\": {\n                    \"x\": {\n                              \"y\": {\n                                        \"z\": [\n                                                  1,\n                                                  2\n                                        ]\n                              }\n                    }\n          },\n          \"2\": \"two\",\n          \"a\": [\n                    1,\n                    [],\n                    {},\n                    [\n                              []\n                    ],\n                    {},\n                    null,\n                    null\n          ],\n          \"k\\\"é\": \"😀\\ud800\",\n          \"d\": \"1970-01-01T00:00:00.005Z\",\n          \"e\": \"\"\n}" string
+t "{\n          \"1\": {\n                    \"x\": {\n                              \"y\": {\n                                        \"z\": [\n                                                  1,\n                                                  2\n                                        ]\n                              }\n                    }\n          },\n          \"2\": \"two\",\n          \"a\": [\n                    1,\n                    [],\n                    {},\n                    [\n                              []\n                    ],\n                    {},\n                    null,\n                    null\n          ],\n          \"k\\\"é\": \"😀\\ud800\",\n          \"d\": \"1970-01-01T00:00:00.005Z\",\n          \"e\": \"\"\n}" string
+v "{\n          \"1\": {\n                    \"x\": {\n                              \"y\": {\n                                        \"z\": [\n                                                  1,\n                                                  2\n                                        ]\n                              }\n                    }\n          },\n          \"2\": \"two\",\n          \"a\": [\n                    1,\n                    [],\n                    {},\n                    [\n                              []\n                    ],\n                    {},\n                    null,\n                    null\n          ],\n          \"k\\\"é\": \"😀\\ud800\",\n          \"d\": \"1970-01-01T00:00:00.005Z\",\n          \"e\": \"\"\n}" string
+t "{\n          \"1\": {\n                    \"x\": {\n                              \"y\": {\n                                        \"z\": [\n                                                  1,\n                                                  2\n                                        ]\n                              }\n                    }\n          },\n          \"2\": \"two\",\n          \"a\": [\n                    1,\n                    [],\n                    {},\n                    [\n                              []\n                    ],\n                    {},\n                    null,\n                    null\n          ],\n          \"k\\\"é\": \"😀\\ud800\",\n          \"d\": \"1970-01-01T00:00:00.005Z\",\n          \"e\": \"\"\n}" string
+v "{\"1\":{\"x\":{\"y\":{\"z\":[1,2]}}},\"2\":\"two\",\"a\":[1,[],{},[[]],{},null,null],\"k\\\"é\":\"😀\\ud800\",\"d\":\"1970-01-01T00:00:00.005Z\",\"e\":\"\"}" string
+t "{\"1\":{\"x\":{\"y\":{\"z\":[1,2]}}},\"2\":\"two\",\"a\":[1,[],{},[[]],{},null,null],\"k\\\"é\":\"😀\\ud800\",\"d\":\"1970-01-01T00:00:00.005Z\",\"e\":\"\"}" string
+v "{\n\"1\": {\n\"x\": {\n\"y\": {\n\"z\": [\n1,\n2\n]\n}\n}\n},\n\"2\": \"two\",\n\"a\": [\n1,\n[],\n{},\n[\n[]\n],\n{},\nnull,\nnull\n],\n\"k\\\"é\": \"😀\\ud800\",\n\"d\": \"1970-01-01T00:00:00.005Z\",\n\"e\": \"\"\n}" string
+t "{\n\"1\": {\n\"x\": {\n\"y\": {\n\"z\": [\n1,\n2\n]\n}\n}\n},\n\"2\": \"two\",\n\"a\": [\n1,\n[],\n{},\n[\n[]\n],\n{},\nnull,\nnull\n],\n\"k\\\"é\": \"😀\\ud800\",\n\"d\": \"1970-01-01T00:00:00.005Z\",\n\"e\": \"\"\n}" string
+v "{\n \"1\": {\n  \"x\": {\n   \"y\": {\n    \"z\": [\n     1,\n     2\n    ]\n   }\n  }\n },\n \"2\": \"two\",\n \"a\": [\n  1,\n  [],\n  {},\n  [\n   []\n  ],\n  {},\n  null,\n  null\n ],\n \"k\\\"é\": \"😀\\ud800\",\n \"d\": \"1970-01-01T00:00:00.005Z\",\n \"e\": \"\"\n}" string
+t "{\n \"1\": {\n  \"x\": {\n   \"y\": {\n    \"z\": [\n     1,\n     2\n    ]\n   }\n  }\n },\n \"2\": \"two\",\n \"a\": [\n  1,\n  [],\n  {},\n  [\n   []\n  ],\n  {},\n  null,\n  null\n ],\n \"k\\\"é\": \"😀\\ud800\",\n \"d\": \"1970-01-01T00:00:00.005Z\",\n \"e\": \"\"\n}" string
+v "{\"1\":{\"x\":{\"y\":{\"z\":[1,2]}}},\"2\":\"two\",\"a\":[1,[],{},[[]],{},null,null],\"k\\\"é\":\"😀\\ud800\",\"d\":\"1970-01-01T00:00:00.005Z\",\"e\":\"\"}" string
+t "{\"1\":{\"x\":{\"y\":{\"z\":[1,2]}}},\"2\":\"two\",\"a\":[1,[],{},[[]],{},null,null],\"k\\\"é\":\"😀\\ud800\",\"d\":\"1970-01-01T00:00:00.005Z\",\"e\":\"\"}" string
+v "{\n          \"1\": {\n                    \"x\": {\n                              \"y\": {\n                                        \"z\": [\n                                                  1,\n                                                  2\n                                        ]\n                              }\n                    }\n          },\n          \"2\": \"two\",\n          \"a\": [\n                    1,\n                    [],\n                    {},\n                    [\n                              []\n                    ],\n                    {},\n                    null,\n                    null\n          ],\n          \"k\\\"é\": \"😀\\ud800\",\n          \"d\": \"1970-01-01T00:00:00.005Z\",\n          \"e\": \"\"\n}" string
+t "{\n          \"1\": {\n                    \"x\": {\n                              \"y\": {\n                                        \"z\": [\n                                                  1,\n                                                  2\n                                        ]\n                              }\n                    }\n          },\n          \"2\": \"two\",\n          \"a\": [\n                    1,\n                    [],\n                    {},\n                    [\n                              []\n                    ],\n                    {},\n                    null,\n                    null\n          ],\n          \"k\\\"é\": \"😀\\ud800\",\n          \"d\": \"1970-01-01T00:00:00.005Z\",\n          \"e\": \"\"\n}" string
+v "{\"1\":{\"x\":{\"y\":{\"z\":[1,2]}}},\"2\":\"two\",\"a\":[1,[],{},[[]],{},null,null],\"k\\\"é\":\"😀\\ud800\",\"d\":\"1970-01-01T00:00:00.005Z\",\"e\":\"\"}" string
+t "{\"1\":{\"x\":{\"y\":{\"z\":[1,2]}}},\"2\":\"two\",\"a\":[1,[],{},[[]],{},null,null],\"k\\\"é\":\"😀\\ud800\",\"d\":\"1970-01-01T00:00:00.005Z\",\"e\":\"\"}" string
+v "{\n \"1\": {\n  \"x\": {\n   \"y\": {\n    \"z\": [\n     1,\n     2\n    ]\n   }\n  }\n },\n \"2\": \"two\",\n \"a\": [\n  1,\n  [],\n  {},\n  [\n   []\n  ],\n  {},\n  null,\n  null\n ],\n \"k\\\"é\": \"😀\\ud800\",\n \"d\": \"1970-01-01T00:00:00.005Z\",\n \"e\": \"\"\n}" string
+t "{\n \"1\": {\n  \"x\": {\n   \"y\": {\n    \"z\": [\n     1,\n     2\n    ]\n   }\n  }\n },\n \"2\": \"two\",\n \"a\": [\n  1,\n  [],\n  {},\n  [\n   []\n  ],\n  {},\n  null,\n  null\n ],\n \"k\\\"é\": \"😀\\ud800\",\n \"d\": \"1970-01-01T00:00:00.005Z\",\n \"e\": \"\"\n}" string
+v "{\n\t\"1\": {\n\t\t\"x\": {\n\t\t\t\"y\": {\n\t\t\t\t\"z\": [\n\t\t\t\t\t1,\n\t\t\t\t\t2\n\t\t\t\t]\n\t\t\t}\n\t\t}\n\t},\n\t\"2\": \"two\",\n\t\"a\": [\n\t\t1,\n\t\t[],\n\t\t{},\n\t\t[\n\t\t\t[]\n\t\t],\n\t\t{},\n\t\tnull,\n\t\tnull\n\t],\n\t\"k\\\"é\": \"😀\\ud800\",\n\t\"d\": \"1970-01-01T00:00:00.005Z\",\n\t\"e\": \"\"\n}" string
+t "{\n\t\"1\": {\n\t\t\"x\": {\n\t\t\t\"y\": {\n\t\t\t\t\"z\": [\n\t\t\t\t\t1,\n\t\t\t\t\t2\n\t\t\t\t]\n\t\t\t}\n\t\t}\n\t},\n\t\"2\": \"two\",\n\t\"a\": [\n\t\t1,\n\t\t[],\n\t\t{},\n\t\t[\n\t\t\t[]\n\t\t],\n\t\t{},\n\t\tnull,\n\t\tnull\n\t],\n\t\"k\\\"é\": \"😀\\ud800\",\n\t\"d\": \"1970-01-01T00:00:00.005Z\",\n\t\"e\": \"\"\n}" string
+v "{\n--\"1\": {\n----\"x\": {\n------\"y\": {\n--------\"z\": [\n----------1,\n----------2\n--------]\n------}\n----}\n--},\n--\"2\": \"two\",\n--\"a\": [\n----1,\n----[],\n----{},\n----[\n------[]\n----],\n----{},\n----null,\n----null\n--],\n--\"k\\\"é\": \"😀\\ud800\",\n--\"d\": \"1970-01-01T00:00:00.005Z\",\n--\"e\": \"\"\n}" string
+t "{\n--\"1\": {\n----\"x\": {\n------\"y\": {\n--------\"z\": [\n----------1,\n----------2\n--------]\n------}\n----}\n--},\n--\"2\": \"two\",\n--\"a\": [\n----1,\n----[],\n----{},\n----[\n------[]\n----],\n----{},\n----null,\n----null\n--],\n--\"k\\\"é\": \"😀\\ud800\",\n--\"d\": \"1970-01-01T00:00:00.005Z\",\n--\"e\": \"\"\n}" string
+v "{\né\"1\": {\néé\"x\": {\nééé\"y\": {\néééé\"z\": [\nééééé1,\nééééé2\néééé]\nééé}\néé}\né},\né\"2\": \"two\",\né\"a\": [\néé1,\néé[],\néé{},\néé[\nééé[]\néé],\néé{},\néénull,\néénull\né],\né\"k\\\"é\": \"😀\\ud800\",\né\"d\": \"1970-01-01T00:00:00.005Z\",\né\"e\": \"\"\n}" string
+t "{\né\"1\": {\néé\"x\": {\nééé\"y\": {\néééé\"z\": [\nééééé1,\nééééé2\néééé]\nééé}\néé}\né},\né\"2\": \"two\",\né\"a\": [\néé1,\néé[],\néé{},\néé[\nééé[]\néé],\néé{},\néénull,\néénull\né],\né\"k\\\"é\": \"😀\\ud800\",\né\"d\": \"1970-01-01T00:00:00.005Z\",\né\"e\": \"\"\n}" string
+v "{\n一x\"1\": {\n一x一x\"x\": {\n一x一x一x\"y\": {\n一x一x一x一x\"z\": [\n一x一x一x一x一x1,\n一x一x一x一x一x2\n一x一x一x一x]\n一x一x一x}\n一x一x}\n一x},\n一x\"2\": \"two\",\n一x\"a\": [\n一x一x1,\n一x一x[],\n一x一x{},\n一x一x[\n一x一x一x[]\n一x一x],\n一x一x{},\n一x一xnull,\n一x一xnull\n一x],\n一x\"k\\\"é\": \"😀\\ud800\",\n一x\"d\": \"1970-01-01T00:00:00.005Z\",\n一x\"e\": \"\"\n}" string
+t "{\n一x\"1\": {\n一x一x\"x\": {\n一x一x一x\"y\": {\n一x一x一x一x\"z\": [\n一x一x一x一x一x1,\n一x一x一x一x一x2\n一x一x一x一x]\n一x一x一x}\n一x一x}\n一x},\n一x\"2\": \"two\",\n一x\"a\": [\n一x一x1,\n一x一x[],\n一x一x{},\n一x一x[\n一x一x一x[]\n一x一x],\n一x一x{},\n一x一xnull,\n一x一xnull\n一x],\n一x\"k\\\"é\": \"😀\\ud800\",\n一x\"d\": \"1970-01-01T00:00:00.005Z\",\n一x\"e\": \"\"\n}" string
+v "{\nabcdefghij\"1\": {\nabcdefghijabcdefghij\"x\": {\nabcdefghijabcdefghijabcdefghij\"y\": {\nabcdefghijabcdefghijabcdefghijabcdefghij\"z\": [\nabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij1,\nabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij2\nabcdefghijabcdefghijabcdefghijabcdefghij]\nabcdefghijabcdefghijabcdefghij}\nabcdefghijabcdefghij}\nabcdefghij},\nabcdefghij\"2\": \"two\",\nabcdefghij\"a\": [\nabcdefghijabcdefghij1,\nabcdefghijabcdefghij[],\nabcdefghijabcdefghij{},\nabcdefghijabcdefghij[\nabcdefghijabcdefghijabcdefghij[]\nabcdefghijabcdefghij],\nabcdefghijabcdefghij{},\nabcdefghijabcdefghijnull,\nabcdefghijabcdefghijnull\nabcdefghij],\nabcdefghij\"k\\\"é\": \"😀\\ud800\",\nabcdefghij\"d\": \"1970-01-01T00:00:00.005Z\",\nabcdefghij\"e\": \"\"\n}" string
+t "{\nabcdefghij\"1\": {\nabcdefghijabcdefghij\"x\": {\nabcdefghijabcdefghijabcdefghij\"y\": {\nabcdefghijabcdefghijabcdefghijabcdefghij\"z\": [\nabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij1,\nabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij2\nabcdefghijabcdefghijabcdefghijabcdefghij]\nabcdefghijabcdefghijabcdefghij}\nabcdefghijabcdefghij}\nabcdefghij},\nabcdefghij\"2\": \"two\",\nabcdefghij\"a\": [\nabcdefghijabcdefghij1,\nabcdefghijabcdefghij[],\nabcdefghijabcdefghij{},\nabcdefghijabcdefghij[\nabcdefghijabcdefghijabcdefghij[]\nabcdefghijabcdefghij],\nabcdefghijabcdefghij{},\nabcdefghijabcdefghijnull,\nabcdefghijabcdefghijnull\nabcdefghij],\nabcdefghij\"k\\\"é\": \"😀\\ud800\",\nabcdefghij\"d\": \"1970-01-01T00:00:00.005Z\",\nabcdefghij\"e\": \"\"\n}" string
+v "{\"1\":{\"x\":{\"y\":{\"z\":[1,2]}}},\"2\":\"two\",\"a\":[1,[],{},[[]],{},null,null],\"k\\\"é\":\"😀\\ud800\",\"d\":\"1970-01-01T00:00:00.005Z\",\"e\":\"\"}" string
+t "{\"1\":{\"x\":{\"y\":{\"z\":[1,2]}}},\"2\":\"two\",\"a\":[1,[],{},[[]],{},null,null],\"k\\\"é\":\"😀\\ud800\",\"d\":\"1970-01-01T00:00:00.005Z\",\"e\":\"\"}" string
+v "{\"1\":{\"x\":{\"y\":{\"z\":[1,2]}}},\"2\":\"two\",\"a\":[1,[],{},[[]],{},null,null],\"k\\\"é\":\"😀\\ud800\",\"d\":\"1970-01-01T00:00:00.005Z\",\"e\":\"\"}" string
+t "{\"1\":{\"x\":{\"y\":{\"z\":[1,2]}}},\"2\":\"two\",\"a\":[1,[],{},[[]],{},null,null],\"k\\\"é\":\"😀\\ud800\",\"d\":\"1970-01-01T00:00:00.005Z\",\"e\":\"\"}" string
+v "{\n   \"1\": {\n      \"x\": {\n         \"y\": {\n            \"z\": [\n               1,\n               2\n            ]\n         }\n      }\n   },\n   \"2\": \"two\",\n   \"a\": [\n      1,\n      [],\n      {},\n      [\n         []\n      ],\n      {},\n      null,\n      null\n   ],\n   \"k\\\"é\": \"😀\\ud800\",\n   \"d\": \"1970-01-01T00:00:00.005Z\",\n   \"e\": \"\"\n}" string
+t "{\n   \"1\": {\n      \"x\": {\n         \"y\": {\n            \"z\": [\n               1,\n               2\n            ]\n         }\n      }\n   },\n   \"2\": \"two\",\n   \"a\": [\n      1,\n      [],\n      {},\n      [\n         []\n      ],\n      {},\n      null,\n      null\n   ],\n   \"k\\\"é\": \"😀\\ud800\",\n   \"d\": \"1970-01-01T00:00:00.005Z\",\n   \"e\": \"\"\n}" string
+v "{\nab\"1\": {\nabab\"x\": {\nababab\"y\": {\nabababab\"z\": [\nababababab1,\nababababab2\nabababab]\nababab}\nabab}\nab},\nab\"2\": \"two\",\nab\"a\": [\nabab1,\nabab[],\nabab{},\nabab[\nababab[]\nabab],\nabab{},\nababnull,\nababnull\nab],\nab\"k\\\"é\": \"😀\\ud800\",\nab\"d\": \"1970-01-01T00:00:00.005Z\",\nab\"e\": \"\"\n}" string
+t "{\nab\"1\": {\nabab\"x\": {\nababab\"y\": {\nabababab\"z\": [\nababababab1,\nababababab2\nabababab]\nababab}\nabab}\nab},\nab\"2\": \"two\",\nab\"a\": [\nabab1,\nabab[],\nabab{},\nabab[\nababab[]\nabab],\nabab{},\nababnull,\nababnull\nab],\nab\"k\\\"é\": \"😀\\ud800\",\nab\"d\": \"1970-01-01T00:00:00.005Z\",\nab\"e\": \"\"\n}" string
+v "{\"1\":{\"x\":{\"y\":{\"z\":[1,2]}}},\"2\":\"two\",\"a\":[1,[],{},[[]],{},null,null],\"k\\\"é\":\"😀\\ud800\",\"d\":\"1970-01-01T00:00:00.005Z\",\"e\":\"\"}" string
+t "{\"1\":{\"x\":{\"y\":{\"z\":[1,2]}}},\"2\":\"two\",\"a\":[1,[],{},[[]],{},null,null],\"k\\\"é\":\"😀\\ud800\",\"d\":\"1970-01-01T00:00:00.005Z\",\"e\":\"\"}" string
+v "{\"1\":{\"x\":{\"y\":{\"z\":[1,2]}}},\"2\":\"two\",\"a\":[1,[],{},[[]],{},null,null],\"k\\\"é\":\"😀\\ud800\",\"d\":\"1970-01-01T00:00:00.005Z\",\"e\":\"\"}" string
+t "{\"1\":{\"x\":{\"y\":{\"z\":[1,2]}}},\"2\":\"two\",\"a\":[1,[],{},[[]],{},null,null],\"k\\\"é\":\"😀\\ud800\",\"d\":\"1970-01-01T00:00:00.005Z\",\"e\":\"\"}" string
+v "{\"1\":{\"x\":{\"y\":{\"z\":[1,2]}}},\"2\":\"two\",\"a\":[1,[],{},[[]],{},null,null],\"k\\\"é\":\"😀\\ud800\",\"d\":\"1970-01-01T00:00:00.005Z\",\"e\":\"\"}" string
+t "{\"1\":{\"x\":{\"y\":{\"z\":[1,2]}}},\"2\":\"two\",\"a\":[1,[],{},[[]],{},null,null],\"k\\\"é\":\"😀\\ud800\",\"d\":\"1970-01-01T00:00:00.005Z\",\"e\":\"\"}" string
+v "{\"1\":{\"x\":{\"y\":{\"z\":[1,2]}}},\"2\":\"two\",\"a\":[1,[],{},[[]],{},null,null],\"k\\\"é\":\"😀\\ud800\",\"d\":\"1970-01-01T00:00:00.005Z\",\"e\":\"\"}" string
+t "{\"1\":{\"x\":{\"y\":{\"z\":[1,2]}}},\"2\":\"two\",\"a\":[1,[],{},[[]],{},null,null],\"k\\\"é\":\"😀\\ud800\",\"d\":\"1970-01-01T00:00:00.005Z\",\"e\":\"\"}" string
+v "{\"1\":{\"x\":{\"y\":{\"z\":[1,2]}}},\"2\":\"two\",\"a\":[1,[],{},[[]],{},null,null],\"k\\\"é\":\"😀\\ud800\",\"d\":\"1970-01-01T00:00:00.005Z\",\"e\":\"\"}" string
+t "{\"1\":{\"x\":{\"y\":{\"z\":[1,2]}}},\"2\":\"two\",\"a\":[1,[],{},[[]],{},null,null],\"k\\\"é\":\"😀\\ud800\",\"d\":\"1970-01-01T00:00:00.005Z\",\"e\":\"\"}" string
+sym "{\"1\":{\"x\":{\"y\":{\"z\":[1,2]}}},\"2\":\"two\",\"a\":[1,[],{},[[]],{},null,null],\"k\\\"é\":\"😀\\ud800\",\"d\":\"1970-01-01T00:00:00.005Z\",\"e\":\"\"}" string
+order ["item","space"] object
+list "{\n \"a\": 1,\n \"b\": 2,\n \"1\": 3,\n \"c\": {\n  \"a\": 4\n }\n}" string
+list proxy "{\"b\":2}" string
+list iter "{\"a\":1}" string
+cycle "TypeError: Converting circular structure to JSON" string
+hole "[\n null,\n 1,\n null\n]" string
+getter "{\n \"a\": {\n  \"b\": 1\n }\n}" string
+fn "{}" string
+deep 5181 number
+big "TypeError: Do not know how to serialize a BigInt" string
+proxy json "{}" string
+tag "[object Object]" string
+assign {} object
+raw false boolean
+keys ["toJSON","ownKeys","Symbol(Symbol.toStringTag)","ownKeys"] object
+proxy json "{\"0\":\"s\"}" string
+tag "[object Object]" string
+assign {"0":"s"} object
+raw false boolean
+keys ["toJSON","ownKeys","gopd 0","gopd length","0","Symbol(Symbol.toStringTag)","ownKeys","gopd 0","0","gopd length"] object
+proxy json "{}" string
+tag "[object Object]" string
+assign {} object
+raw false boolean
+keys ["toJSON","ownKeys","Symbol(Symbol.toStringTag)","ownKeys"] object
+proxy json "{}" string
+tag "[object Symbol]" string
+assign {} object
+raw false boolean
+keys ["toJSON","ownKeys","Symbol(Symbol.toStringTag)","ownKeys"] object
+proxy json "TypeError: this is not a Date object." string
+tag "[object Object]" string
+assign {} object
+raw false boolean
+keys ["toJSON","Symbol(Symbol.toPrimitive)","valueOf","Symbol(Symbol.toStringTag)","ownKeys"] object
+proxy json "{}" string
+tag "[object Map]" string
+assign {} object
+raw false boolean
+keys ["toJSON","ownKeys","Symbol(Symbol.toStringTag)","ownKeys"] object
+proxy json "{}" string
+tag "[object Object]" string
+assign {} object
+raw false boolean
+keys ["toJSON","ownKeys","gopd stack","gopd message","Symbol(Symbol.toStringTag)","ownKeys","gopd stack","gopd message"] object
+proxy json "{}" string
+tag "[object Object]" string
+assign {} object
+raw false boolean
+keys ["toJSON","ownKeys","gopd lastIndex","Symbol(Symbol.toStringTag)","ownKeys","gopd lastIndex"] object
+proxy json "[1,2]" string
+tag "[object Array]" string
+assign {"0":1,"1":2} object
+raw false boolean
+keys ["toJSON","length","0","1","Symbol(Symbol.toStringTag)","ownKeys","gopd 0","0","gopd 1","1","gopd length"] object
+proxy json undefined undefined
+tag "[object Function]" string
+assign {} object
+raw false boolean
+keys ["toJSON","Symbol(Symbol.toStringTag)","ownKeys","gopd length","gopd name","gopd prototype"] object
+proxy json undefined undefined
+tag "[object Function]" string
+assign {} object
+raw false boolean
+keys ["toJSON","Symbol(Symbol.toStringTag)","ownKeys","gopd length","gopd name","gopd prototype"] object
+many shapes [18541,33242,true] object
+patched "\"patched\"" string
+unpatched "{\n \"a\": 1\n}" string
