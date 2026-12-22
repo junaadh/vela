@@ -609,11 +609,11 @@ impl VisitMut for Desugar {
                 ast::ParamOrTsParamProp::TsParamProp(_) => None,
             })
             .collect();
-        let mut arguments_from: Option<String> = None;
-        if let (Some(params), Some(body)) = (plain, &mut constructor.body)
-            && (uses_arguments(body) || has_patterns(params.iter()))
+        let mut prologue_arguments: Option<ast::Stmt> = None;
+        if let (Some(mut params), Some(body)) = (plain, &mut constructor.body)
+            && let arguments = self.arguments(params.iter_mut().collect(), body)
+            && (arguments.is_some() || has_patterns(params.iter()))
         {
-            let uses_args = uses_arguments(body);
             let name = self.fresh("params");
             self.lengths.insert(constructor.span.lo, param_length(params.iter()));
             let span = params.first().map_or(DUMMY_SP, |param| param.span());
@@ -624,10 +624,7 @@ impl VisitMut for Desugar {
                 pat: rest,
             })];
             body.stmts.insert(0, prologue);
-            if uses_args && !only_counts_arguments(body, &name) {
-                arguments_from = Some(name);
-                self.arguments = true;
-            }
+            prologue_arguments = self.arguments_from(arguments, body, &name);
         }
         let prologue = self.parameters(constructor.params.iter_mut().filter_map(
             |param| match param {
@@ -639,9 +636,7 @@ impl VisitMut for Desugar {
             // After nothing: a derived constructor's `super()` may come later, but these
             // declarations do not touch `this`.
             body.stmts.splice(0..0, prologue);
-            if let Some(name) = arguments_from {
-                body.stmts.insert(0, arguments_object(&name));
-            }
+            body.stmts.splice(0..0, prologue_arguments);
         }
         self.temps.push(Vec::new());
         constructor.visit_mut_children_with(self);
@@ -913,12 +908,19 @@ fn has_patterns<'p>(mut params: impl Iterator<Item = &'p ast::Pat>) -> bool {
 }
 
 /// `...name` and `let [params...] = name;`: a parameter list bound from one rest array.
-/// `let arguments = %arguments_object(name)`, ahead of the parameter bindings.
-fn arguments_object(name: &str) -> ast::Stmt {
-    declaration(
-        ast::VarDeclKind::Let,
-        vec![declarator(binding("arguments"), Some(call("%arguments_object", [ident(name)])), DUMMY_SP)],
-    )
+/// The variable a function has its `arguments` object in.
+struct Arguments {
+    /// `arguments`, but where the body declares another and only the parameters see this one.
+    name: String,
+    /// `var` where the body has a `var arguments` too: it is the same variable.
+    kind: ast::VarDeclKind,
+}
+
+impl Arguments {
+    /// `let arguments = make(...)`, ahead of the parameter bindings.
+    fn declare<const N: usize>(&self, make: &str, from: [Box<ast::Expr>; N]) -> ast::Stmt {
+        declaration(self.kind, vec![declarator(binding(&self.name), Some(call(make, from)), DUMMY_SP)])
+    }
 }
 
 fn bind_from_rest(params: Vec<ast::Pat>, name: &str, span: Span) -> (ast::Pat, ast::Stmt) {
@@ -949,8 +951,8 @@ fn bind_from_rest(params: Vec<ast::Pat>, name: &str, span: Span) -> (ast::Pat, a
     (rest, prologue)
 }
 
-/// Whether `body` reads `arguments` itself or through an arrow function; other functions
-/// have their own.
+/// Whether `body` reads `arguments` itself or through an arrow function (or may, in
+/// `eval`); other functions have their own.
 pub(crate) fn uses_arguments(body: &impl VisitWith<ArgumentsFinder>) -> bool {
     let mut finder = ArgumentsFinder(false);
     body.visit_with(&mut finder);
@@ -1023,6 +1025,10 @@ pub(crate) struct ArgumentsFinder(bool);
 impl Visit for ArgumentsFinder {
     fn visit_ident(&mut self, ident: &ast::Ident) {
         self.0 |= ident.sym == "arguments";
+    }
+    fn visit_callee(&mut self, callee: &ast::Callee) {
+        self.0 |= matches!(callee, ast::Callee::Expr(callee) if matches!(&**callee, ast::Expr::Ident(ident) if ident.sym == "eval"));
+        callee.visit_children_with(self);
     }
     fn visit_function(&mut self, _: &ast::Function) {}
     fn visit_constructor(&mut self, _: &ast::Constructor) {}
@@ -1260,6 +1266,30 @@ fn block_body(arrow: &mut ast::ArrowExpr) -> &mut Vec<ast::Stmt> {
 }
 
 impl Desugar {
+    /// The `arguments` a function with these parameters and body needs. None when nothing
+    /// reads it, or when what reads it finds a parameter, or a `let`, `const`, `class` or
+    /// function of the body, by that name.
+    fn arguments(&mut self, params: Vec<&mut ast::Pat>, body: &ast::FunctionBody) -> Option<Arguments> {
+        let in_params = params.iter().any(|param| uses_arguments(&**param));
+        if !in_params && !uses_arguments(body) || param_names(params.iter().map(|param| &**param)).iter().any(|name| name == "arguments") {
+            return None;
+        }
+        let names = ["arguments".to_string()];
+        if declared_names(&body.stmts, false).contains(&names[0]) {
+            if !in_params {
+                return None;
+            }
+            let name = self.fresh("args");
+            for param in params {
+                param.visit_mut_with(&mut AliasParams { names: &names, alias: Alias::Rename(&name), shadowed: Vec::new() });
+            }
+            return Some(Arguments { name, kind: ast::VarDeclKind::Let });
+        }
+        let kind = if redeclares(&body.stmts, &names) { ast::VarDeclKind::Var } else { ast::VarDeclKind::Let };
+        let [name] = names;
+        Some(Arguments { name, kind })
+    }
+
     /// A sloppy function with plain parameters that uses `arguments`: its `arguments` is
     /// mapped, `callee` the function, and its parameters are that object's elements,
     /// `%view[i]` (see `argumentsView` in the prelude). `function f(a, b)` becomes
@@ -1283,9 +1313,9 @@ impl Desugar {
             Some(names) => names,
             None => return false,
         };
-        if !uses_arguments(&*body) {
+        let Some(arguments) = self.arguments(function.params.iter_mut().map(|param| &mut param.pat).collect(), body) else {
             return false;
-        }
+        };
         let name = self.fresh("params");
         if only_counts_arguments(body, &name) {
             // Only `arguments.length`: no object, as for any function.
@@ -1301,7 +1331,6 @@ impl Desugar {
         let unique = names.iter().enumerate().all(|(i, name)| !names[..i].contains(name));
         let aliased = !names.is_empty()
             && unique
-            && !names.iter().any(|name| name == "arguments")
             && !mentions_eval(&*body)
             && !redeclares(&body.stmts, &names);
         let aliasing = if aliased { aliasing(&*body, &names) } else { Aliasing::None };
@@ -1315,14 +1344,7 @@ impl Desugar {
             type_ann: None,
         });
         function.params = vec![ast::Param { span, decorators: Vec::new(), pat: rest }];
-        let mut prologue = vec![declaration(
-            ast::VarDeclKind::Let,
-            vec![declarator(
-                binding("arguments"),
-                Some(call("%mapped_arguments", [ident(&name), ident("%callee")])),
-                DUMMY_SP,
-            )],
-        )];
+        let mut prologue = vec![arguments.declare("%mapped_arguments", [ident(&name), ident("%callee")])];
         if aliasing == Aliasing::Forward {
             // A nested function's `arguments` is its own: the writes name this one.
             let args = self.fresh("args");
@@ -1351,6 +1373,17 @@ impl Desugar {
         true
     }
 
+    /// The statement that makes `arguments` from `list`, the array of them. None when
+    /// `body`, which binds the parameters by now, needs no object.
+    fn arguments_from(&mut self, arguments: Option<Arguments>, body: &mut ast::FunctionBody, list: &str) -> Option<ast::Stmt> {
+        let arguments = arguments?;
+        if arguments.name == "arguments" && only_counts_arguments(body, list) {
+            return None;
+        }
+        self.arguments = true;
+        Some(arguments.declare("%arguments_object", [ident(list)]))
+    }
+
     fn unmapped_function(&mut self, function: &mut ast::Function) {
         // A function that reads `arguments`, or has pattern parameters, takes one rest
         // parameter and binds its own from it, in order: `function f([a], b = a)` becomes
@@ -1358,10 +1391,10 @@ impl Desugar {
         // sees the parameters before it and finds the ones after it uninitialized.
         // `arguments` is that list as an object, made before the bindings so a default
         // can read it.
-        let uses_args = function.body.as_ref().is_some_and(uses_arguments);
-        let mut arguments_from: Option<String> = None;
+        let mut prologue_arguments: Option<ast::Stmt> = None;
         if let Some(body) = &mut function.body {
-            let name = if uses_args || has_patterns(function.params.iter().map(|param| &param.pat)) {
+            let arguments = self.arguments(function.params.iter_mut().map(|param| &mut param.pat).collect(), body);
+            let name = if arguments.is_some() || has_patterns(function.params.iter().map(|param| &param.pat)) {
                 Some(self.fresh("params"))
             } else {
                 None
@@ -1381,18 +1414,13 @@ impl Desugar {
                     pat: rest,
                 }];
                 body.stmts.insert(0, prologue);
-                if uses_args && !only_counts_arguments(body, &name) {
-                    arguments_from = Some(name);
-                    self.arguments = true;
-                }
+                prologue_arguments = self.arguments_from(arguments, body, &name);
             }
         }
         let prologue = self.parameters(function.params.iter_mut().map(|param| &mut param.pat));
         if let Some(body) = &mut function.body {
             body.stmts.splice(0..0, prologue);
-            if let Some(name) = arguments_from {
-                body.stmts.insert(0, arguments_object(&name));
-            }
+            body.stmts.splice(0..0, prologue_arguments);
         }
         self.temps.push(Vec::new());
         function.visit_mut_children_with(self);

@@ -241,6 +241,11 @@ fn instanceof_calls_what_a_getter_gives() {
 }
 
 #[test]
+fn arguments_objects_are_bound_as_declared() {
+    agree_with_file("arguments_binding.cjs");
+}
+
+#[test]
 fn json_text_of_values() {
     agree_with_file("json_layout.cjs");
     agree_with_file("json_plain.cjs");

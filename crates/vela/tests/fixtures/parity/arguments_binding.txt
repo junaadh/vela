@@ -1,0 +1,34 @@
+fn 0,2
+arrow in fn 5
+gen 0
+pat 0
+gen pat 0
+method 0,0
+arrow default 0
+ctor 0
+same 2,true
+eval 2
+var arguments object2
+nested own 3,0
+rest 7,7,8
+len 0,0,0
+unmapped 9,2,9
+class key 2,constructor
+callee [object Arguments]function
+module arguments string
+derived 1,3
+setter 1
+var object
+var set 4
+var pattern object1
+let 2
+let and default 2
+function function
+parameter 3
+late parameter 4
+for var 5
+block object
+hoisted 2
+eval body 2
+mapped var 5,2
+constructor 2
