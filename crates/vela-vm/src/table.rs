@@ -64,8 +64,8 @@ pub(crate) fn blank_code(room: usize) -> Option<Box<[Cell<Insn>]>> {
         return Some(Box::new([]));
     }
     let layout = std::alloc::Layout::array::<Cell<Insn>>(room).ok()?;
-    // SAFETY: the layout is not empty. Zero bytes are an `Insn`: tag 0 is `Undef`
-    // (checked below), and its operand may be any number. The pointer is from the global
+    // SAFETY: the layout is not empty. Zero bytes are an `Insn`: tag 0 is `Undecoded`
+    // (checked below), which has no operands. The pointer is from the global
     // allocator with the layout a `Box` of this slice frees it with.
     unsafe {
         let start = std::alloc::alloc_zeroed(layout).cast::<Cell<Insn>>();
@@ -73,7 +73,23 @@ pub(crate) fn blank_code(room: usize) -> Option<Box<[Cell<Insn>]>> {
     }
 }
 
-const _: () = assert!(Insn::Undef { dst: 0 }.tag() == 0);
+/// `len` instructions not read yet ([Insn::Undecoded]) with room for `room` in all, all
+/// zero bytes, or `None` when there is no such memory. The system gives the pages as
+/// they are written, so code that is never read takes none.
+pub(crate) fn blank_code_vec(len: usize, room: usize) -> Option<Vec<Insn>> {
+    let room = room.max(len).max(1);
+    let layout = std::alloc::Layout::array::<Insn>(room).ok()?;
+    // SAFETY: the layout is not empty. Zero bytes are an `Insn`: tag 0 is `Undecoded`,
+    // which has no operands (checked below). The pointer is from the global allocator with
+    // the layout of `room` instructions, as a `Vec` of that capacity frees it, and the
+    // first `len` are initialized.
+    unsafe {
+        let start = std::alloc::alloc_zeroed(layout).cast::<Insn>();
+        (!start.is_null()).then(|| Vec::from_raw_parts(start, len, room))
+    }
+}
+
+const _: () = assert!(Insn::Undecoded {}.tag() == 0);
 
 #[cfg(test)]
 mod tests {
@@ -96,7 +112,9 @@ mod tests {
     #[test]
     fn blank_code_is_instructions() {
         let code = blank_code(100).unwrap();
-        assert!(code.iter().all(|insn| matches!(insn.get(), Insn::Undef { dst: 0 })));
+        assert!(code.iter().all(|insn| matches!(insn.get(), Insn::Undecoded {})));
+        let code = blank_code_vec(10, 100).unwrap();
+        assert!(code.len() == 10 && code.capacity() == 100 && code.iter().all(|insn| matches!(insn, Insn::Undecoded {})));
         assert!(blank_code(0).unwrap().is_empty());
         assert!(blank_code(usize::MAX).is_none());
     }

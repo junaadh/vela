@@ -45,6 +45,10 @@ insns! {
 #[repr(u8)]
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Insn {
+    /// Code not read yet from the embedded bytecode (see [Lazy]): running it reads the
+    /// code of the function holding it over it, and runs that instead. Tag 0, so zeroed
+    /// memory is code not read yet, and a base's code takes pages only as it is read.
+    Undecoded {},
     Undef { dst: u16 },
     Null { dst: u16 },
     Bool { dst: u16, value: bool },
@@ -200,9 +204,6 @@ pub(crate) enum Insn {
     CallMethodSpread { dst: u16, args: u32 },
     /// `args`: `[len, slots...]`.
     Intrinsics { dst: u16, args: u32 },
-    /// Code not read yet from the embedded bytecode (see [Lazy]): running it reads
-    /// function `func`'s code over it, and runs that instead.
-    Undecoded { func: u32 },
 }
 }
 
@@ -349,7 +350,7 @@ impl Insn {
             | SetProp { .. }
             | DefineProp { .. }
             | SetIndex { .. }
-            | Undecoded { .. } => None,
+            | Undecoded {} => None,
         }
     }
 }
@@ -427,6 +428,10 @@ pub(crate) struct Lowered {
     pub lazy: Option<Lazy>,
 }
 
+/// Instructions a program lowered onto a base read from bytes has room for without moving
+/// the base's code (which would make all its pages used).
+const CODE_ROOM: usize = 1 << 22;
+
 /// What a base read from bytes ([crate::Base::from_bytes]) reads only when it is needed:
 /// a function's code when the function first runs, the debug tables when a trace or an
 /// error's position needs them. Most of the prelude never runs in a given program.
@@ -451,7 +456,7 @@ impl Lazy {
         for _ in 0..count {
             match Insn::get(&mut input)? {
                 // Never written: only a read base makes them.
-                Insn::Undecoded { .. } => return None,
+                Insn::Undecoded {} => return None,
                 insn => put(insn),
             }
         }
@@ -827,17 +832,18 @@ impl Lowered {
             out.bool(f.callee);
         }
         // Sources: each distinct text once.
-        let mut texts: Vec<&std::sync::Arc<str>> = Vec::new();
+        let mut texts: Vec<&vela_ir::FileText> = Vec::new();
         for meta in &self.meta {
             if let Some(source) = &meta.source
-                && !texts.iter().any(|text| std::sync::Arc::ptr_eq(text, &source.text))
+                && !texts.iter().any(|text| text.same(&source.text))
             {
                 texts.push(&source.text);
             }
         }
         out.len(texts.len());
         for text in &texts {
-            out.str(text);
+            out.len(text.as_bytes().len());
+            out.out.extend_from_slice(text.as_bytes());
         }
         out.len(self.meta.len());
         for meta in &self.meta {
@@ -850,7 +856,7 @@ impl Lowered {
                 None => out.bool(false),
                 Some(source) => {
                     out.bool(true);
-                    let text = texts.iter().position(|text| std::sync::Arc::ptr_eq(text, &source.text));
+                    let text = texts.iter().position(|text| text.same(&source.text));
                     out.len(text.expect("every source text is written"));
                     out.u32(source.start);
                     out.u32(source.end);
@@ -915,7 +921,11 @@ impl Lowered {
                 [input.u32()?, input.u32()?, input.u32()?, input.u32()?, input.u32()?];
             Some(FuncInfo { entry, locals, captures, params, frame, rest: input.bool()?, callee: input.bool()? })
         })?;
-        let texts: Vec<std::sync::Arc<str>> = input.list(|input| Some(input.string()?.into()))?;
+        // Borrowed: read as text only where a function's source is asked for.
+        let texts: Vec<&'static [u8]> = input.list(|input| {
+            let len = input.len()?;
+            input.bytes(len)
+        })?;
         let meta = input.list(|input| {
             let name = input.units()?;
             let length = input.u32()?;
@@ -924,7 +934,7 @@ impl Lowered {
             let source = match input.bool()? {
                 false => None,
                 true => Some(vela_ir::SourceText {
-                    text: texts.get(input.len()?)?.clone(),
+                    text: vela_ir::FileText::Built(texts.get(input.len()?)?),
                     start: input.u32()?,
                     end: input.u32()?,
                 }),
@@ -955,11 +965,9 @@ impl Lowered {
         if !in_order || code_at.len() != funcs.len() || (funcs.is_empty() && code_len > 0) {
             return None;
         }
-        let mut code = vec![Insn::Undecoded { func: 0 }; code_len];
-        for (func, info) in funcs.iter().enumerate() {
-            let end = funcs.get(func + 1).map_or(code_len, |next| next.entry as usize);
-            code[info.entry as usize..end].fill(Insn::Undecoded { func: func as u32 });
-        }
+        // Zeroed, with room for the program lowered onto it: pages it never writes stay
+        // unused.
+        let code = crate::table::blank_code_vec(code_len, code_len + CODE_ROOM)?;
         let lazy = Lazy {
             code: code_bytes,
             code_at: code_at.into(),
@@ -967,23 +975,28 @@ impl Lowered {
             functions: u32::try_from(funcs.len()).ok()?,
             debug: debug_bytes,
         };
+        // Room for the program lowered onto it, so that adding it does not double them.
+        fn roomy<T>(mut items: Vec<T>) -> Vec<T> {
+            items.reserve_exact(items.len() / 8 + 256);
+            items
+        }
         Some(Lowered {
             code,
-            operands,
-            nums,
+            operands: roomy(operands),
+            nums: roomy(nums),
             bigints,
-            strs,
+            strs: roomy(strs),
             str_ids: Default::default(),
-            funcs,
-            meta,
+            funcs: roomy(funcs),
+            meta: roomy(meta),
             names,
-            pool,
-            imports,
+            pool: roomy(pool),
+            imports: roomy(imports),
             globals,
-            atoms,
+            atoms: roomy(atoms),
             atom_ids,
             prelude_sites: sites.len(),
-            sites,
+            sites: roomy(sites),
             debug: DebugInfo::default(),
             lazy: Some(lazy),
         })
@@ -1176,7 +1189,7 @@ impl Shift {
                 | Intrinsics { args: at, .. } => *at += self.operands,
                 // Named, so that a new instruction with a `u32` is a choice made here.
                 Fn { func: _, .. }
-                | Undecoded { func: _ }
+                | Undecoded {}
                 | InitGlobal { cell: _, .. }
                 | SetGlobal { cell: _, .. }
                 | GetGlobal { cell: _, .. }

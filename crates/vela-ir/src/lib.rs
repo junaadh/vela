@@ -13,22 +13,63 @@ use std::sync::Arc;
 /// file's text, which every function of the file shares.
 #[derive(Clone)]
 pub struct SourceText {
-    pub text: Arc<str>,
+    pub text: FileText,
     /// Byte offsets into `text`.
     pub start: u32,
     pub end: u32,
+}
+
+/// A file's text, which its functions' [SourceText]s share.
+#[derive(Clone)]
+pub enum FileText {
+    Shared(Arc<str>),
+    /// Bytes built into Vela (its library's sources), read as text only where asked: a
+    /// program that never prints the library's functions never reads them.
+    Built(&'static [u8]),
+}
+
+impl FileText {
+    /// The text in `range`; `None` when that is not text.
+    pub fn get(&self, range: std::ops::Range<usize>) -> Option<&str> {
+        match self {
+            FileText::Shared(text) => text.get(range),
+            FileText::Built(bytes) => std::str::from_utf8(bytes.get(range)?).ok(),
+        }
+    }
+
+    pub fn as_bytes(&self) -> &[u8] {
+        match self {
+            FileText::Shared(text) => text.as_bytes(),
+            FileText::Built(bytes) => bytes,
+        }
+    }
+
+    /// Whether the two are the same file's text, not only equal texts.
+    pub fn same(&self, other: &FileText) -> bool {
+        std::ptr::eq(self.as_bytes(), other.as_bytes())
+    }
+}
+
+impl Default for FileText {
+    fn default() -> Self {
+        FileText::Built(b"")
+    }
+}
+
+impl From<Arc<str>> for FileText {
+    fn from(text: Arc<str>) -> Self {
+        FileText::Shared(text)
+    }
 }
 
 impl SourceText {
     pub fn get(&self) -> &str {
         self.text.get(self.start as usize..self.end as usize).unwrap_or_default()
     }
-}
 
-impl SourceText {
     /// Text of its own (the IR text form's `source "..."`).
     pub fn new(text: &str) -> Self {
-        SourceText { text: Arc::from(text), start: 0, end: text.len() as u32 }
+        SourceText { text: FileText::Shared(Arc::from(text)), start: 0, end: text.len() as u32 }
     }
 }
 
@@ -42,7 +83,7 @@ impl serde::Serialize for SourceText {
 impl<'de> serde::Deserialize<'de> for SourceText {
     fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
         let (start, end) = serde::Deserialize::deserialize(from)?;
-        Ok(SourceText { text: Arc::default(), start, end })
+        Ok(SourceText { text: FileText::default(), start, end })
     }
 }
 

@@ -123,7 +123,7 @@ impl Line<'_> {
         use Insn::*;
         let p = self.program;
         match insn {
-            Undecoded { func } => op("undecoded", format!("f{func}")),
+            Undecoded {} => op("undecoded", String::new()),
             // dst only
             Undef { dst } => op("undef", format!("r{dst}")),
             Null { dst } => op("null", format!("r{dst}")),

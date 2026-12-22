@@ -660,7 +660,7 @@ impl Source {
         }
         let (start, end) = (span.lo.0 - self.file.start.0, span.hi.0 - self.file.start.0);
         (end as usize <= self.text.len()).then(|| SourceText {
-            text: self.text.clone(),
+            text: vela_ir::FileText::Shared(self.text.clone()),
             start,
             end,
         })

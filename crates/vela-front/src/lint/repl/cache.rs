@@ -152,7 +152,7 @@ impl Cache {
     /// Adds what `path` compiled to, and sees to it that its functions are added as they
     /// are compiled.
     pub(super) fn keep(self: &Rc<Self>, path: &Path, made: &mut Evaluated, eval: &EvalLoader) {
-        let of_file = |function: &Function| function.source.as_ref().is_none_or(|source| Arc::ptr_eq(&source.text, &made.text));
+        let of_file = |function: &Function| function.source.as_ref().is_none_or(|source| std::ptr::eq(source.text.as_bytes(), made.text.as_bytes()));
         // Code under a made-up name may have another one in each run.
         if !made.module.functions.iter().all(of_file) || !path.is_file() {
             return;
@@ -217,7 +217,7 @@ fn functions(blob: &Blob, text: &Arc<str>, file: &str) -> Option<Vec<Function>> 
     let mut functions: Vec<Function> = postcard::from_bytes(blob.get()).ok()?;
     for function in &mut functions {
         if let Some(source) = &mut function.source {
-            source.text = text.clone();
+            source.text = vela_ir::FileText::Shared(text.clone());
         }
         if !function.file.is_empty() {
             file.clone_into(&mut function.file);

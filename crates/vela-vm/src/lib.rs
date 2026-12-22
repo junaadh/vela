@@ -518,7 +518,7 @@ impl Base {
 }
 
 /// What a [Base::to_bytes] snapshot starts with.
-const SNAPSHOT_MAGIC: &[u8] = b"vela-base\x03";
+const SNAPSHOT_MAGIC: &[u8] = b"vela-base\x04";
 
 impl Program {
     /// Whether the program has a function named `name` to call.
@@ -580,11 +580,20 @@ impl Program {
         Ok(Self::from_lowered(load::lower_onto(base.lowered, &module)?))
     }
 
-    /// Reads function `func`'s code from the bytes the base came from: its
-    /// [Insn::Undecoded] ran.
+    /// Reads the code of the base's function holding `pc` from the bytes the base came
+    /// from: an [Insn::Undecoded] there ran.
     #[cold]
     #[inline(never)]
-    pub(crate) fn read_function(&self, func: u32) -> Result<(), RunError> {
+    pub(crate) fn read_function_at(&self, pc: usize) -> Result<(), RunError> {
+        let lazy = self.lazy.as_ref().ok_or(UNREADABLE)?;
+        // The base's functions are in code order.
+        let base = &self.funcs[..(lazy.functions as usize).min(self.funcs.len())];
+        let func = base.partition_point(|info| info.get().entry as usize <= pc).checked_sub(1).ok_or(UNREADABLE)?;
+        self.read_function(func as u32)
+    }
+
+    /// Reads function `func`'s code from the bytes the base came from.
+    fn read_function(&self, func: u32) -> Result<(), RunError> {
         let lazy = self.lazy.as_ref().ok_or(UNREADABLE)?;
         let func = func as usize;
         if func >= lazy.functions as usize {
@@ -609,7 +618,7 @@ impl Program {
         let Some(lazy) = &self.lazy else { return };
         for func in 0..lazy.functions {
             let entry = self.funcs[func as usize].get().entry as usize;
-            if matches!(self.code.get(entry).map(Cell::get), Some(Insn::Undecoded { .. })) {
+            if matches!(self.code.get(entry).map(Cell::get), Some(Insn::Undecoded {})) {
                 let _ = self.read_function(func);
             }
         }
@@ -759,8 +768,16 @@ impl Program {
             Some(_) => (std::sync::OnceLock::new(), lowered.debug),
             None => (std::sync::OnceLock::from(lowered.debug), load::DebugInfo::default()),
         };
+        // The base's code not read yet stays untouched zero pages: only what was lowered
+        // onto it is copied.
+        let read = lowered.lazy.as_ref().map_or(0, |lazy| lazy.code_len as usize);
+        let code = table::blank_code(lowered.code.len()).expect("memory for the program's code");
+        for (cell, &insn) in code[read..].iter().zip(&lowered.code[read..]) {
+            cell.set(insn);
+        }
+        drop(lowered.code);
         Self {
-            code: lowered.code.into_iter().map(Cell::new).collect(),
+            code,
             operands: lowered.operands.into(),
             nums: lowered.nums.into(),
             bigints: lowered.bigints.into(),
@@ -3888,8 +3905,8 @@ impl Vm {
             count!(instructions);
             match insn {
                 // First run of a function read lazily: its code, then it.
-                Insn::Undecoded { func } => {
-                    program.read_function(func)?;
+                Insn::Undecoded {} => {
+                    program.read_function_at(here)?;
                     pc = here;
                 }
                 Insn::Undef { dst } => r!(dst) = Val::UNDEFINED,
