@@ -1172,7 +1172,6 @@ const HIDDEN_ALIASES: &[(&str, &str)] = &[
     ("%arguments_view", "argumentsView"),
     ("%sync_parameter", "syncParameter"),
     ("%get_iterator", "getIterator"),
-    ("%new_generator", "newGenerator"),
     ("%delegate_yield", "delegateYield"),
     ("%yield_iterator", "yieldIterator"),
     ("%close_iterator", "closeIterator"),
@@ -8426,16 +8425,20 @@ impl<'a> Builder<'a> {
             return Ok(());
         }
         let callee = self.read_hidden("%callee");
+        if !self.meta.is_async {
+            let generator = self.emit(Op::Native {
+                name: "newGenerator".into(),
+                args: vec![callee],
+            });
+            self.emit(Op::Suspend(generator));
+            return Ok(());
+        }
         let proto = self.emit(Op::GetProp(callee, "prototype".encode_utf16().collect()));
-        let helper = self.read_hidden(if self.meta.is_async { "%new_async_generator" } else { "%new_generator" });
+        let helper = self.read_hidden("%new_async_generator");
         let generator = self.emit(Op::CallValue {
             callee: helper,
             args: vec![proto],
         });
-        if !self.meta.is_async {
-            self.emit(Op::Suspend(generator));
-            return Ok(());
-        }
         // An async generator: its object owns the task its `await`s resume, and its
         // body runs inside a `try` whose throws complete it (`asyncGeneratorFail`).
         // Its parameter prologue ran before, so those throws reach the caller.
@@ -8566,12 +8569,11 @@ impl<'a> Builder<'a> {
         self.emit(op)
     }
 
-    /// Suspends at a `yield`, handing over iterator result `result`. Resumed by `next`,
-    /// the value is what it sent; by `throw`, it throws that here; by `return`, it
-    /// returns that from here, through every `finally`.
-    fn suspend_point(&mut self, result: Reg) -> Result<ExprValue> {
+    /// Yields `value` from a sync generator. Resumed by `next`, the value is what it sent;
+    /// by `throw`, it throws that here; by `return`, it returns that through every `finally`.
+    fn yield_point(&mut self, value: Reg) -> Result<ExprValue> {
         let start = self.live.clone();
-        let sent = self.emit(Op::Suspend(result));
+        let sent = self.emit(Op::Yield(value));
         let mode = self.emit(Op::ResumeMode);
         self.resumption(start, sent, mode)
     }
@@ -8652,8 +8654,7 @@ impl<'a> Builder<'a> {
             let mode = self.emit(Op::LocalGet(mode));
             return self.resumption(start, sent, mode);
         }
-        let result = self.iterator_result(value, false);
-        self.suspend_point(result)
+        self.yield_point(value)
     }
 
     /// AsyncGeneratorYield(value): settles the request at the head of the queue with

@@ -3253,6 +3253,29 @@ handlers! {
         next!(pc)
     }
 
+    Yield { dst, src } => fn op_yield(code, pc, cx) {
+        check!(dst, src);
+        let value = r!(src);
+        match cx.vm.yield_step(cx.program, value, dst, pc + 1, cx.base, cx.top) {
+            Ok(crate::YieldStep::Drained) => {
+                safepoint!();
+                next!(pc + 1)
+            }
+            Ok(crate::YieldStep::Suspended(pc, base, top)) => {
+                cx.base = base;
+                cx.top = top;
+                refresh!();
+                safepoint!();
+                next!(pc)
+            }
+            Ok(crate::YieldStep::Return(result)) => {
+                cx.outcome = Some(Ok(result));
+                return;
+            }
+            Err(error) => fail!(error),
+        }
+    }
+
     ResumeMode { dst } => fn op_resume_mode(code, pc, cx) {
         check!(dst);
         w!(dst, cx.vm.resume_mode);

@@ -1,0 +1,18 @@
+spread [1,2,3]
+reads 1
+pattern [1,2,1]
+rest [1,[2,3],1]
+call 3
+g [1,null,5,6,"f"]
+part [null,5,6,"f"]
+twice [[1,null,5,6,"f"],[]]
+re TypeError Generator is already running
+after re []
+th ["x",[]]
+patch [1,2,3]
+patched []
+gc [50000,1250463890]
+inner [[1,null,5,6,"f"],1,null,5,6,"f"]
+none TypeError
+null TypeError
+5 TypeError

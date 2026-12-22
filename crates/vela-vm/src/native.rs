@@ -162,6 +162,8 @@ natives! {
     // Generators
     TASK_STATE = "taskState",
     TASK_END = "taskEnd",
+    NEW_GENERATOR = "newGenerator",
+    DRAIN_INTO = "drainInto",
     NEW_ASYNC_GENERATOR = "newAsyncGenerator",
     ASYNC_GENERATOR_RECORD = "asyncGeneratorRecord",
     TRACE_COMBINATION = "traceCombination",
@@ -692,6 +694,8 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
         id::PRIVATE_HAS => heap.private_has(pool, arg(0), arg(1)).map(Val::bool),
         id::SEAL_NAMESPACE => heap.seal_namespace(pool, arg(0)),
         id::TASK_STATE => Ok(heap.task_state(arg(0))),
+        id::NEW_GENERATOR => heap.new_generator(pool, arg(0)),
+        id::DRAIN_INTO => heap.drain_into(pool, arg(0), arg(1)).map(Val::bool),
         id::NEW_ASYNC_GENERATOR => heap.new_async_generator(arg(0), arg(1)),
         id::ASYNC_GENERATOR_RECORD => Ok(heap.async_generator_record(arg(0))),
         id::TRACE_COMBINATION => Ok(heap.trace_combination(arg(0), arg(1), arg(2), arg(3))),

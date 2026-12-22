@@ -11,14 +11,6 @@ const GeneratorPrototype: object = __vela_native("createObject", IteratorBase.pr
 // %GeneratorFunction.prototype%: what generator functions inherit from.
 const GeneratorFunctionPrototype: object = __vela_native("createObject", Function.prototype);
 
-// A generator function's generator, inheriting from its `prototype` (or, when that is not
-// an object, %GeneratorPrototype%). Its frame suspends right after. A constant, as the
-// compiler's helpers are: generator functions anywhere call it.
-const newGenerator = (proto: unknown): object => {
-  const isObject = proto !== null && (typeof proto === "object" || typeof proto === "function");
-  return __vela_native("createObject", isObject ? (proto as object) : GeneratorPrototype);
-};
-
 // Resumes `generator` with `value`: mode 0 `next`, 1 `throw`, 2 `return`
 // (GeneratorResume and GeneratorResumeAbrupt). The VM's `resume` runs a suspended
 // generator itself and calls this for everything else.
@@ -79,6 +71,7 @@ __vela_native("defineProperty", GeneratorPrototype, Symbol.toStringTag, "Generat
 __vela_native("setIntrinsic", 14, GeneratorPrototype);
 __vela_native("setIntrinsic", 15, GeneratorFunctionPrototype);
 __vela_native("setIntrinsic", 16, resumeGenerator);
+__vela_native("setIntrinsic", 102, generatorMethods.next);
 
 // `yield*`'s iterator: as `getIterator`, but failing as V8 does there
 // (`number 5 is not iterable (cannot read property Symbol(Symbol.iterator))`).

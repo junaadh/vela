@@ -431,6 +431,7 @@ fn parse_op(mut parts: Parts<'_>) -> Result<Op, String> {
         "callee" => Op::Callee,
         "resume_mode" => Op::ResumeMode,
         "suspend" => Op::Suspend(reg(required(&mut parts)?)?),
+        "yield" => Op::Yield(reg(required(&mut parts)?)?),
         "resume" => Op::Resume(
             reg(required(&mut parts)?)?,
             reg(required(&mut parts)?)?,
@@ -764,6 +765,7 @@ fn write_op(out: &mut String, op: &Op) {
                 Op::Callee => out.push_str("callee"),
                 Op::ResumeMode => out.push_str("resume_mode"),
                 Op::Suspend(value) => write!(out, "suspend %{}", value.0).unwrap(),
+                Op::Yield(value) => write!(out, "yield %{}", value.0).unwrap(),
                 Op::Resume(generator, value, mode) => {
                     write!(out, "resume %{} %{} %{}", generator.0, value.0, mode.0).unwrap()
                 }

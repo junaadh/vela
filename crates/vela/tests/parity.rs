@@ -277,6 +277,12 @@ fn instanceof_with_every_kind_of_class() {
 }
 
 #[test]
+fn generators_are_made_and_spread_in_the_vm() {
+    agree_with_file("generator_spread.cjs");
+    agree_with_file("generator_drain.cjs");
+}
+
+#[test]
 fn json_text_of_values() {
     agree_with_file("json_layout.cjs");
     agree_with_file("json_plain.cjs");

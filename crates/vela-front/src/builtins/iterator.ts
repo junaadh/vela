@@ -222,14 +222,26 @@ const iterableOf = (value: unknown, count?: number): unknown[] => {
   if (plain !== undefined) {
     return plain as unknown[];
   }
-  const iterator = getIterator(value);
   const out: unknown[] = [];
+  // A generator nothing about which was changed is its own iterator. What it yields goes
+  // to `out` without a stop, but for `yield*`, whose results it hands on.
+  if (count === undefined && __vela_native("drainInto", value, out)) {
+    for (;;) {
+      const step = __vela_resume(value, undefined, 0) as IteratorResult<unknown>;
+      if (step.done) return out;
+      __vela_native("appendElement", out, step.value);
+      __vela_native("drainInto", value, out);
+    }
+  }
+  const iterator = getIterator(value);
+  const next: unknown = iterator.next;
+  if (typeof next !== "function" && count !== 0) throw new TypeError(shownText(next) + " is not a function");
   for (;;) {
     if (count !== undefined && out.length >= count) {
       closeIterator(iterator);
       return out;
     }
-    const step = iterator.next();
+    const step = __vela_call(next, iterator) as IteratorResult<unknown>;
     if (typeof step !== "function" && (typeof step !== "object" || step === null)) {
       throw new TypeError("Iterator result " + shownText(step) + " is not an object");
     }

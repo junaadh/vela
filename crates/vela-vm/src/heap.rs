@@ -16,7 +16,7 @@ use bytemuck::AnyBitPattern;
 use vela_sys::pages::Pages;
 use crate::shape::{self, Listing, NO_PROTO, ROOT, Shapes};
 use crate::value::{
-    INCLUDES, INDEX_OF, JOIN, LENGTH, OBJECT_STRING, POP, PROTOTYPE, PUSH, Pool, S, SLICE,
+    INCLUDES, INDEX_OF, JOIN, LENGTH, NEXT, OBJECT_STRING, POP, PROTOTYPE, PUSH, Pool, S, SLICE,
     TO_STRING, V, VALUE_OF, Val, View, MAX_SHORT, Short, Units, is_narrow, narrow, strict_eq,
     to_number, units, widen,
 };
@@ -491,6 +491,8 @@ pub(crate) const TO_PRIMITIVE_REST: usize = 99;
 /// `Date.prototype`'s guard and private time slot, for `Heap::json_plain`.
 const DATE_GUARD: usize = 100;
 const DATE_VALUE: usize = 101;
+/// Original `%GeneratorPrototype%.next`, for draining sync generators in `iterableOf`.
+const GENERATOR_NEXT: usize = 102;
 
 /// What turning a plain array to text does, while `Array.prototype` and `Object.prototype`
 /// keep their shapes and original `join`, `toString` and `valueOf`.
@@ -523,7 +525,7 @@ struct CollectionIteration {
     next: u32,
 }
 
-const INTRINSICS: usize = 102;
+const INTRINSICS: usize = 103;
 
 /// Fixed-size table of prelude-registered intrinsics (`[Val; INTRINSICS]` exceeds std's
 /// 32-element `Default` impl).
@@ -1775,6 +1777,53 @@ impl Heap {
         if self.tasks.items.get(index as usize).is_some_and(|task| task.state == crate::task::TaskState::Start) {
             self.tasks.finish(index);
         }
+    }
+
+    /// `newGenerator(callee)`: a sync generator object inheriting from `callee.prototype`
+    /// (or `%GeneratorPrototype%` when that is not an object).
+    pub(crate) fn new_generator(&mut self, pool: Pool<'_>, callee: Val) -> Result<Val, RunError> {
+        let proto = self.get(pool, callee, PROTOTYPE)?;
+        let proto = if matches!(proto.unpack(), V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_)) {
+            self.prototype_object(pool, proto)?
+        } else {
+            self.intrinsics[GENERATOR_PROTO]
+        };
+        self.new_object_proto(proto)
+    }
+
+    /// `drainInto(value, out)`: arms `out` as the yield sink of sync generator `value`
+    /// when it is ready to run and its `[Symbol.iterator]` and `next` are unpatched data
+    /// properties. Whether it did.
+    pub(crate) fn drain_into(&mut self, pool: Pool<'_>, value: Val, out: Val) -> Result<bool, RunError> {
+        if !out.is_array() || self.is_promise(value) {
+            return Ok(false);
+        }
+        let index = self.task_of(value);
+        if index == NO_TASK {
+            return Ok(false);
+        }
+        let Some(task) = self.tasks.items.get(index as usize) else {
+            return Ok(false);
+        };
+        if task.asynchronous
+            || !matches!(task.state, crate::task::TaskState::Start | crate::task::TaskState::Suspended)
+        {
+            return Ok(false);
+        }
+        let iter_sym = self.intrinsics[ITERATOR_SYMBOL];
+        let iter_self = self.intrinsics[ITERATOR_SELF];
+        let gen_next = self.intrinsics[GENERATOR_NEXT];
+        if iter_sym == Val::UNDEFINED || iter_self == Val::UNDEFINED || gen_next == Val::UNDEFINED {
+            return Ok(false);
+        }
+        let iterator_atom = self.key(pool, iter_sym)?;
+        if self.data_get(value, iterator_atom) != Some(iter_self)
+            || self.data_get(value, NEXT) != Some(gen_next)
+        {
+            return Ok(false);
+        }
+        self.tasks.items[index as usize].data = out;
+        Ok(true)
     }
 
     /// `newAsyncGenerator(proto, record)`: an async generator object, its task made

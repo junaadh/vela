@@ -206,6 +206,9 @@ pub(crate) enum Insn {
     /// Suspends the running generator, handing over `src`; `dst` gets the value sent
     /// when it resumes.
     Suspend { dst: u16, src: u16 },
+    /// Plain `yield src` in a sync generator: drains into the active sink array if armed,
+    /// else wraps `src` in `{ value, done: false }` and suspends.
+    Yield { dst: u16, src: u16 },
     /// How the last `Suspend` was resumed (`Op::ResumeMode`).
     ResumeMode { dst: u16 },
     /// `args`: `[generator, value, mode]` slots.
@@ -363,6 +366,7 @@ impl Insn {
             | This { dst, .. }
             | Callee { dst }
             | Suspend { dst, .. }
+            | Yield { dst, .. }
             | ResumeMode { dst }
             | Resume { dst, .. }
             | Stack { dst }
@@ -1323,7 +1327,7 @@ impl Shift {
                 | JumpIfNotGreater { .. } | JumpIfNotLessNum { .. } | JumpIfNotStrictEq { .. }
                 | JumpIfStrictEq { .. } | JumpIfNotIs { .. } | JumpIfIs { .. } | GuardOne { .. } | Return { .. }
                 | TryExit { .. } | ArmSuper {} | Throw { .. } | NewObject { .. } | GetIndex { .. } | SetIndex { .. }
-                | PrivateGet { .. } | PrivateSet { .. } | PrivateAdd { .. } | HasProp { .. } | IterLen { .. } | This { .. } | Callee { .. } | Suspend { .. }
+                | PrivateGet { .. } | PrivateSet { .. } | PrivateAdd { .. } | HasProp { .. } | IterLen { .. } | This { .. } | Callee { .. } | Suspend { .. } | Yield { .. }
                 | ResumeMode { .. } | Stack { .. } | NewObjectProto { .. } | MakeClass { .. }
                 | ConstructResult { .. } | InstanceOf { .. } | ArrayPush { .. } | ArrayExtend { .. } | Int { .. }
                 | AddImm { .. } | SubImm { .. } | MulImm { .. } | RemImm { .. } | StrictEqImm { .. } | AddLoop { .. } | IncLoop { .. } => {}
@@ -2263,6 +2267,7 @@ impl<'a> FunctionLowering<'a> {
             Op::Callee => Insn::Callee { dst },
             Op::ResumeMode => Insn::ResumeMode { dst },
             Op::Suspend(value) => Insn::Suspend { dst, src: r(value) },
+            Op::Yield(value) => Insn::Yield { dst, src: r(value) },
             Op::Resume(generator, value, mode) => {
                 let start = self.out.operands.len() as u32;
                 self.out.operands.extend([generator, value, mode].map(|reg| u32::from(r(reg))));
@@ -2631,7 +2636,8 @@ fn operands(op: &Op, mut each: impl FnMut(Reg)) {
         | Op::IterLen(a)
         | Op::NewObjectProto(a)
         | Op::MakeClass(a)
-        | Op::Suspend(a) => each(*a),
+        | Op::Suspend(a)
+        | Op::Yield(a) => each(*a),
         Op::Resume(a, b, c) => [*a, *b, *c].into_iter().for_each(each),
         Op::ConstructResult(a, b)
         | Op::NewInstance(a, b)

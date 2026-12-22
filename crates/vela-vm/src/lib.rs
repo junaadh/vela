@@ -551,6 +551,16 @@ pub(crate) enum EachStep {
     Done(Val),
 }
 
+/// Outcome of `Insn::Yield` in a sync generator.
+pub(crate) enum YieldStep {
+    /// Drained into the active sink array; continue at the next instruction.
+    Drained,
+    /// Suspended; resume the caller at `(pc, base, top)`.
+    Suspended(usize, usize, usize),
+    /// Suspended out of a cross-program resumption; return the iterator result.
+    Return(Val),
+}
+
 /// Puts the [TRAMPOLINE_CODE] cells at `at`.
 fn put_trampoline_code(code: &[Cell<Insn>], at: usize) {
     for (i, cell) in code[at..at + EACH_CODE].iter().enumerate() {
@@ -4060,6 +4070,9 @@ impl Vm {
             task.dst = dst;
             task.top = top as u32;
             task.state = task::TaskState::Suspended;
+            if !task.asynchronous {
+                task.data = Val::UNDEFINED;
+            }
             let resumer = task.resumer;
             self.restore_realm();
             if resumer.ret_pc == u32::MAX {
@@ -4092,12 +4105,14 @@ impl Vm {
             .iter()
             .rposition(|handler| frame.is_some() && handler.frames as usize <= depth)
             .map_or(0, |at| at + 1);
-        task.handlers.extend(self.handlers.drain(first..).map(|handler| Catch {
-            frames: 0,
-            base: handler.base - base as u32,
-            top: handler.top - base as u32,
-            ..handler
-        }));
+        if first < self.handlers.len() {
+            task.handlers.extend(self.handlers.drain(first..).map(|handler| Catch {
+                frames: 0,
+                base: handler.base - base as u32,
+                top: handler.top - base as u32,
+                ..handler
+            }));
+        }
         task.top = (top - base) as u32;
         task.pc = pc as u32;
         task.dst = dst;
@@ -4107,6 +4122,37 @@ impl Vm {
         let (base, top) = (frame.base as usize, frame.top as usize);
         self.regs[base + frame.dst as usize] = value;
         Ok(Some((frame.ret_pc as usize, base, top)))
+    }
+
+    /// Plain `yield value` in a sync generator: drains into the active sink array when
+    /// armed, else builds `{ value, done: false }` and suspends as `suspend()` does.
+    pub(crate) fn yield_step(
+        &mut self,
+        program: &Program,
+        value: Val,
+        dst: u16,
+        pc: usize,
+        base: usize,
+        top: usize,
+    ) -> Result<YieldStep, RunError> {
+        if self.frames.is_empty()
+            && self.heap.tasks.running.len() > self.task_floor
+            && let Some(&index) = self.heap.tasks.running.last()
+        {
+            let task = &self.heap.tasks.items[index as usize];
+            if !task.asynchronous && task.data.is_array() {
+                let sink = task.data;
+                self.heap.append_elements(sink, &[value])?;
+                self.regs[base + dst as usize] = Val::UNDEFINED;
+                self.resume_mode = Val::num(0.0);
+                return Ok(YieldStep::Drained);
+            }
+        }
+        let result = self.heap.new_iterator_result(program.pool(), value, false)?;
+        match self.suspend(program.func_base, result, dst, pc, base, top)? {
+            Some((next_pc, next_base, next_top)) => Ok(YieldStep::Suspended(next_pc, next_base, next_top)),
+            None => Ok(YieldStep::Return(result)),
+        }
     }
 
     /// `resume` with operands `[generator, value, mode]` at `args`: runs the generator's
@@ -6183,6 +6229,16 @@ impl Vm {
                         return Ok(Exit::Return(value));
                     };
                     (pc, base, top) = next;
+                }
+                Insn::Yield { dst, src } => {
+                    let value = r!(src);
+                    match self.yield_step(program, value, dst, pc, base, top)? {
+                        YieldStep::Drained => {}
+                        YieldStep::Suspended(next_pc, next_base, next_top) => {
+                            (pc, base, top) = (next_pc, next_base, next_top);
+                        }
+                        YieldStep::Return(result) => return Ok(Exit::Return(result)),
+                    }
                 }
                 Insn::Resume { dst, args } => {
                     (pc, base, top) = self.resume_step(program, args, dst, pc, base, top, &limits)?;

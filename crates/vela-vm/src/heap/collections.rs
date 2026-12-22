@@ -720,6 +720,19 @@ impl Heap {
         Some(made)
     }
 
+    /// `{ value, done }` as own data properties, so no setter on `Object.prototype` runs;
+    /// for when [Heap::iterator_result] has no room.
+    pub(crate) fn new_iterator_result(&mut self, pool: Pool<'_>, value: Val, done: bool) -> Result<Val, RunError> {
+        if let Some(made) = self.iterator_result(value, done) {
+            return Ok(made);
+        }
+        let made = self.new_object(2)?;
+        let done_atom = self.atom(pool, &['d', 'o', 'n', 'e'].map(|unit| unit as u16));
+        self.define(pool, made, crate::value::VALUE, value, shape::DATA)?;
+        self.define(pool, made, done_atom, Val::bool(done), shape::DATA)?;
+        Ok(made)
+    }
+
     /// An iterator starts (`delta` 1) or ends (`-1`) on `store`.
     pub(crate) fn collection_pin(&mut self, store: Val, delta: Val) -> Result<(), RunError> {
         let (_, record) = self.store(store)?;

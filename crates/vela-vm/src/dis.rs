@@ -215,6 +215,7 @@ impl Line<'_> {
             This { dst, .. } => op("this", format!("r{dst}")),
             Callee { dst } => op("callee", format!("r{dst}")),
             Suspend { dst, src } => op("suspend", format!("r{dst}, r{src}")),
+            Yield { dst, src } => op("yield", format!("r{dst}, r{src}")),
             ResumeMode { dst } => op("resume.mode", format!("r{dst}")),
             Resume { dst, args } => {
                 let ops = &self.program.operands[args as usize..];

@@ -489,6 +489,9 @@ pub enum Op {
     /// (on its first suspension, to its caller, the frame moving to a stack of its own).
     /// The result is the value the next resumption sends.
     Suspend(Reg),
+    /// Plain `yield value` in a sync generator: drains into the active sink array if one
+    /// is armed, else builds `{ value, done: false }` and suspends as `Suspend` does.
+    Yield(Reg),
     /// How the frame was resumed, right after a `Suspend`: 0 `next`, 1 `throw`, 2
     /// `return`.
     ResumeMode,
@@ -903,7 +906,7 @@ fn verify_function(function: &Function, names: &HashMap<&str, u32>, errors: &mut
                     }
                     Op::IterLen(iterable) => (vec![*iterable], Some(Type::Value), Type::Number),
                     Op::This | Op::Callee | Op::ResumeMode => (vec![], None, Type::Value),
-                    Op::Suspend(value) => (vec![*value], Some(Type::Value), Type::Value),
+                    Op::Suspend(value) | Op::Yield(value) => (vec![*value], Some(Type::Value), Type::Value),
                     Op::Resume(generator, value, mode) => (vec![*generator, *value, *mode], Some(Type::Value), Type::Value),
                     Op::Stack => (vec![], None, Type::String),
                     Op::AsyncStep { args, .. } => (args.clone(), Some(Type::Value), Type::Value),

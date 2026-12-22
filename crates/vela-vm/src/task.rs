@@ -50,7 +50,8 @@ pub(crate) struct Task {
     pub asynchronous: bool,
     /// Running: resumed by the microtask loop, for an `await` of an async function.
     pub by_job: bool,
-    /// What the prelude keeps for an async generator (its state and request queue).
+    /// For an async generator, its prelude state/queue record; for a sync generator
+    /// being drained, the sink array (cleared on suspend/finish).
     pub data: Val,
 }
 
@@ -124,6 +125,9 @@ impl Tasks {
         task.state = TaskState::Done;
         task.top = 0;
         task.realm = Val::UNDEFINED;
+        if !task.asynchronous {
+            task.data = Val::UNDEFINED;
+        }
         task.frames.clear();
         task.handlers.clear();
         let mut regs = std::mem::take(&mut task.regs);

@@ -1,0 +1,61 @@
+spread [1,2,["<u>","<u>"]]
+spread twice [0,1,2,["<u>","<u>"],1,2,["<u>","<u>"],9]
+call spread [1,2,["<u>","<u>"]]
+new spread {"a":[1,2,["<u>","<u>"]]}
+set [1,2,["<u>","<u>"]]
+partly used [2,["<u>","<u>"]]
+used up []
+after {"value":"<u>","done":true}
+returned before start []
+proto [true,true,"[object Generator]"]
+custom proto true
+proto null true
+proto 1 true
+proto x true
+proto undefined true
+function proto true
+array proto true
+method [true]
+class [["s"],["i","K"]]
+params [4,5,1]
+params throw threw TypeError Cannot read properties of null (reading 'y')
+result [{"value":1,"done":false},["value","done"],{"value":1,"writable":true,"enumerable":true,"configurable":true},true]
+sent [{"value":2,"done":false},{"value":["A","B"],"done":false},{"value":99,"done":true},{"value":"<u>","done":true}]
+for 1
+for 2
+for ["<u>","<u>"]
+own value [7,false,0]
+own value spread [7,8]
+finally [[1,2,3,4],["inner","outer"]]
+pattern closes [1,["outer"]]
+pattern closes later [1,2,["inner"]]
+pattern rest [1,[2,3,4],["inner","outer"]]
+break ["inner"]
+throw mid spread threw Error boom
+log ["boomed"]
+throw threw Error boom
+dead [{"value":"<u>","done":true},[]]
+throw in ["t",["boomed","outer"]]
+self spread threw TypeError Generator is already running
+self after {"value":"<u>","done":true}
+self next [1,"Generator is already running","Generator is already running",2]
+mixed [["o","after return","<u>","j",[1,2,["<u>","<u>"]],"end"],["closed","closed"]]
+delegate ["a",1,2,["<u>","<u>"],99,1,2,"h","i","z"]
+custom delegate [[0,"c0","c1","tail"],8]
+bad delegate threw Error bad value
+bad after threw Error bad value
+lazy spread threw Error once
+lazy after [{"value":"kept","done":false},{"value":"kept2","done":false},{"value":"<u>","done":true}]
+own next []
+own iterator [1,2]
+patched mid spread [1,2,3]
+patched now {"done":true}
+patched proto mid spread [1,2,3]
+patched proto before []
+wrapped [[1,2,["<u>","<u>"]],4]
+getter next [[1,2,["<u>","<u>"]],["get"]]
+large [40000,100000,{"i":99999,"s":"v99999"}]
+tree [7,5,3,1,0,1,2,3,4]
+plain object threw TypeError {} is not iterable
+proto only threw TypeError Method [Generator].prototype.next called on incompatible receiver [object Generator]
+vm "1,2,Object"
