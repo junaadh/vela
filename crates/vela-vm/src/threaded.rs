@@ -41,6 +41,74 @@ pub(crate) struct Cx<'a> {
     pub outcome: Option<Result<Val, RunError>>,
 }
 
+impl<'a> Cx<'a> {
+    #[inline(always)]
+    pub(crate) fn new(
+        vm: &'a mut Vm,
+        program: &'a Program,
+        host: &'a dyn Host,
+        limits: Limits,
+    ) -> Self {
+        Self {
+            vm,
+            program,
+            host,
+            limits,
+            base: 0,
+            top: 0,
+            // Taken from the budget as they are needed: see `Vm::refuel`.
+            steps: 0,
+            call: Call { callee: Val::UNDEFINED, this: Val::UNDEFINED, args: 0, dst: 0, left: false },
+            leaf: |_, _, _, _| Val::UNINIT,
+            outcome: None,
+        }
+    }
+
+    /// Spends one step from this run's fuel, refuelling from the VM's budget when empty.
+    #[inline(always)]
+    pub(crate) fn spend(&mut self) -> Result<(), RunError> {
+        self.steps = match self.steps.checked_sub(1) {
+            Some(left) => left,
+            None => self.vm.refuel(&self.host)?,
+        };
+        Ok(())
+    }
+
+    /// Runs from `pc` with frame `base..top` until it returns or raises an uncaught error.
+    #[inline(always)]
+    pub(crate) fn run(&mut self, pc: usize, base: usize, top: usize) -> Result<Val, RunError> {
+        self.base = base;
+        self.top = top;
+        let program = self.program;
+        let code = &program.code[..];
+        let (regs, len) = frame(self);
+        TABLE[code[pc].get().tag() as usize](code, pc, regs, len, self);
+        loop {
+            match self.outcome.take().expect("every run ends by setting an outcome") {
+                Err(error) => {
+                    // A `catch` for an error the VM raised: dispatch again from there.
+                    let (pc, base, top) = match self.vm.catch(program, error, &self.limits) {
+                        Ok(resume) => resume,
+                        Err(error) => return Err(error),
+                    };
+                    self.base = base;
+                    self.top = top;
+                    let (regs, len) = frame(self);
+                    TABLE[code[pc].get().tag() as usize](code, pc, regs, len, self);
+                }
+                done => return done,
+            }
+        }
+    }
+}
+
+impl Drop for Cx<'_> {
+    fn drop(&mut self) {
+        // What the run took from the budget and did not spend goes back.
+        self.vm.budget += self.steps;
+    }
+}
+
 #[inline(always)]
 pub(crate) fn run_threaded(
     vm: &mut Vm,
@@ -52,42 +120,8 @@ pub(crate) fn run_threaded(
 ) -> Result<Val, RunError> {
     let info = program.funcs[func as usize].get();
     let (pc, top) = vm.resume_at.take().unwrap_or((info.entry as usize, base + info.frame as usize));
-    let code = &program.code[..];
-    let mut cx = Cx {
-        vm,
-        program,
-        host,
-        limits,
-        base,
-        top,
-        // Taken from the budget as they are needed: see `Vm::refuel`.
-        steps: 0,
-        call: Call { callee: Val::UNDEFINED, this: Val::UNDEFINED, args: 0, dst: 0, left: false },
-        leaf: |_, _, _, _| Val::UNINIT,
-        outcome: None,
-    };
-    // Taken after `cx` exists, from the `Vm` that `cx` now holds.
-    let (regs, len) = frame(&mut cx);
-    TABLE[code[pc].get().tag() as usize](code, pc, regs, len, &mut cx);
-    let done = loop {
-        match cx.outcome.take().expect("every run ends by setting an outcome") {
-            Err(error) => {
-                // A `catch` for an error the VM raised: dispatch again from there.
-                let (pc, base, top) = match cx.vm.catch(program, error, &cx.limits) {
-                    Ok(resume) => resume,
-                    Err(error) => break Err(error),
-                };
-                cx.base = base;
-                cx.top = top;
-                let (regs, len) = frame(&mut cx);
-                TABLE[code[pc].get().tag() as usize](code, pc, regs, len, &mut cx);
-            }
-            done => break done,
-        }
-    };
-    // What the run took from the budget and did not spend goes back.
-    cx.vm.budget += cx.steps;
-    done
+    let mut cx = Cx::new(vm, program, host, limits);
+    cx.run(pc, base, top)
 }
 
 /// `a + b` when they are not both numbers: string concatenation if either is a

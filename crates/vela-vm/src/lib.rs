@@ -1203,6 +1203,85 @@ struct Interrupted {
     uncaught_frames: Vec<StackFrame>,
 }
 
+/// Host, base and main-program state saved across a dynamic-host run (`enter_dyn` / `leave_dyn`).
+#[derive(Clone, Copy)]
+struct DynRun {
+    host: Option<*const (dyn Host + 'static)>,
+    base: usize,
+    main: Option<*const Program>,
+}
+
+/// Reusable session for calling one function repeatedly from Rust (such as `sort_items`).
+/// Restores `DynRun` and returns unused fuel on drop, on both normal and error exits.
+#[cfg(feature = "threaded")]
+struct CallSession<'a> {
+    cx: threaded::Cx<'a>,
+    saved: DynRun,
+    info: FuncInfo,
+    callee: Val,
+    captures: Option<ClosureRec>,
+    this: Val,
+    realm: Val,
+    base: usize,
+}
+
+#[cfg(feature = "threaded")]
+impl<'a> CallSession<'a> {
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        vm: &'a mut Vm,
+        program: &'a Program,
+        func: u32,
+        host: &'a dyn Host,
+        limits: Limits,
+        base: usize,
+        callee: Val,
+        captures: Option<ClosureRec>,
+        this: Val,
+    ) -> Self {
+        let saved = vm.enter_dyn(program, host, base);
+        let info = program.funcs[func as usize].get();
+        vm.enter_realm(program, func + program.func_base, captures, false);
+        let realm = vm.current_realm;
+        let cx = threaded::Cx::new(vm, program, host, limits);
+        Self { cx, saved, info, callee, captures, this, realm, base }
+    }
+
+    #[inline(always)]
+    fn call(&mut self, values: &[Val]) -> Result<Val, RunError> {
+        self.cx.spend()?;
+        let argc = self.cx.vm.pass_values(values, self.base);
+        let top = self.cx.vm.prepare_call(
+            self.info,
+            self.captures,
+            self.base,
+            argc,
+            self.callee,
+            self.this,
+            self.realm,
+        )?;
+        let result = self.cx.run(self.info.entry as usize, self.base, top);
+        self.cx.vm.nested_result(result)
+    }
+
+    /// Returns buffered fuel to `vm.budget` before a nested call outside this session.
+    #[cold]
+    fn flush_steps(&mut self) {
+        self.cx.vm.budget += std::mem::take(&mut self.cx.steps);
+    }
+
+    fn vm(&mut self) -> &mut Vm {
+        self.cx.vm
+    }
+}
+
+#[cfg(feature = "threaded")]
+impl Drop for CallSession<'_> {
+    fn drop(&mut self) {
+        self.cx.vm.leave_dyn(self.saved);
+    }
+}
+
 
 /// The code the prelude's `objectOperator` knows an operator by.
 const LOOSE_EQ: f64 = 8.0;
@@ -1576,20 +1655,35 @@ impl Vm {
         result
     }
 
-    fn run_any_dyn(&mut self, program: &Program, func: u32, host: &dyn Host, limits: Limits, base: usize) -> Result<Val, RunError> {
-        let prev_host = self.active_host;
-        // SAFETY: as in `run_any`.
+    /// Sets `active_host`, `entry_base` and `main_program` for a run in `program` at `base`;
+    /// `leave_dyn` must run before `host` or `program` is dropped.
+    fn enter_dyn(&mut self, program: &Program, host: &dyn Host, base: usize) -> DynRun {
+        let saved = DynRun {
+            host: self.active_host,
+            base: std::mem::replace(&mut self.entry_base, base),
+            main: self.main_program,
+        };
+        // SAFETY: as in `run_any`; caller restores `saved` via `leave_dyn` before `host` drops.
         self.active_host = Some(unsafe {
             std::mem::transmute::<*const (dyn Host + '_), *const (dyn Host + 'static)>(host as *const dyn Host)
         });
-        let prev_base = std::mem::replace(&mut self.entry_base, base);
-        let prev_main = self.main_program;
         if program.func_base == 0 {
             self.main_program = Some(program as *const Program);
             if self.next_dynamic_func == 0 {
                 self.number_dynamic_functions(program);
             }
         }
+        saved
+    }
+
+    fn leave_dyn(&mut self, saved: DynRun) {
+        self.entry_base = saved.base;
+        self.main_program = saved.main;
+        self.active_host = saved.host;
+    }
+
+    fn run_any_dyn(&mut self, program: &Program, func: u32, host: &dyn Host, limits: Limits, base: usize) -> Result<Val, RunError> {
+        let saved = self.enter_dyn(program, host, base);
         let result = {
             #[cfg(feature = "threaded")]
             {
@@ -1610,9 +1704,7 @@ impl Vm {
                 self.run::<_, false>(program, func, &DynHost(host), limits, base)
             }
         };
-        self.entry_base = prev_base;
-        self.main_program = prev_main;
-        self.active_host = prev_host;
+        self.leave_dyn(saved);
         result
     }
 
@@ -1773,6 +1865,42 @@ impl Vm {
         self.run_passed(target, func, host, limits, base, callee, captures, this, argc)
     }
 
+    /// Opens a frame at `base` and sets per-call receiver, callee and realm.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn prepare_call(
+        &mut self,
+        info: FuncInfo,
+        captures: Option<ClosureRec>,
+        base: usize,
+        argc: usize,
+        callee: Val,
+        this: Val,
+        realm: Val,
+    ) -> Result<usize, RunError> {
+        let top = self.open_frame(info, captures, base, argc)?;
+        self.this_arg = this;
+        if info.callee {
+            self.callee = callee;
+        }
+        self.current_realm = realm;
+        self.run_realm = realm;
+        Ok(top)
+    }
+
+    /// Maps a nested JS throw back to `Fault::HostThrow` for the enclosing interpreter.
+    #[inline(always)]
+    fn nested_result(&mut self, result: Result<Val, RunError>) -> Result<Val, RunError> {
+        match result {
+            Err(error) if matches!(error.inner(), RunError::Fault(Fault::NestedThrow)) => {
+                let thrown = self.nested_thrown.take().unwrap_or(Val::UNDEFINED);
+                self.thrown = Some(thrown);
+                Err(RunError::Fault(Fault::HostThrow))
+            }
+            result => result,
+        }
+    }
+
     /// [`run_call`](Self::run_call) once the `argc` arguments are at `base`.
     #[allow(clippy::too_many_arguments)]
     fn run_passed(
@@ -1788,21 +1916,11 @@ impl Vm {
         argc: usize,
     ) -> Result<Val, RunError> {
         let info = target.funcs[func as usize].get();
-        self.open_frame(info, captures, base, argc)?;
-        self.this_arg = this;
-        if info.callee {
-            self.callee = callee;
-        }
         self.enter_realm(target, func + target.func_base, captures, false);
-        self.run_realm = self.current_realm;
-        match self.run_any_dyn(target, func, host, limits, base) {
-            Err(error) if matches!(error.inner(), RunError::Fault(Fault::NestedThrow)) => {
-                let thrown = self.nested_thrown.take().unwrap_or(Val::UNDEFINED);
-                self.thrown = Some(thrown);
-                Err(RunError::Fault(Fault::HostThrow))
-            }
-            result => result,
-        }
+        let realm = self.current_realm;
+        self.prepare_call(info, captures, base, argc, callee, this, realm)?;
+        let result = self.run_any_dyn(target, func, host, limits, base);
+        self.nested_result(result)
     }
 
     /// `array.map(f)` and its kin, the `argc` arguments at `top`: the loop's frame pushed
@@ -2002,21 +2120,42 @@ impl Vm {
         }
         let base = top + argc;
         let saved = self.interrupt(current, captures);
-        let sorted: Result<(), RunError> = sort::sort(&mut items, kind, |a, b| {
-            let order = self.run_call(program, func, host, limits, base, compare, captures, Val::UNDEFINED, &[a, b])?;
+        let to_num = |vm: &mut Vm, order: Val| -> Result<f64, RunError> {
             if let V::Num(order) = order.unpack() {
                 return Ok(order);
             }
             let order = if matches!(order.unpack(), V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_)) {
                 // `+order`.
-                let helper = self.heap.intrinsics[heap::OBJECT_OPERATOR];
-                let (func, captures) = self.function(helper).ok_or(Fault::NotFunction)?;
+                let helper = vm.heap.intrinsics[heap::OBJECT_OPERATOR];
+                let (func, captures) = vm.function(helper).ok_or(Fault::NotFunction)?;
                 let args = [Val::num(17.0), order, Val::UNDEFINED];
-                self.call_foreign_values(current, host, limits, base, func, helper, captures, Val::UNDEFINED, &args)?
+                vm.call_foreign_values(current, host, limits, base, func, helper, captures, Val::UNDEFINED, &args)?
             } else {
                 order
             };
-            value::to_number(current.pool(), &self.heap, order)
+            value::to_number(current.pool(), &vm.heap, order)
+        };
+        #[cfg(feature = "threaded")]
+        let sorted: Result<(), RunError> = if !self.counting && self.preview_functions.is_none() {
+            let mut session = CallSession::new(self, program, func, host, limits, base, compare, captures, Val::UNDEFINED);
+            sort::sort(&mut items, kind, |a, b| {
+                let order = session.call(&[a, b])?;
+                if let V::Num(order) = order.unpack() {
+                    return Ok(order);
+                }
+                session.flush_steps();
+                to_num(session.vm(), order)
+            })
+        } else {
+            sort::sort(&mut items, kind, |a, b| {
+                let order = self.run_call(program, func, host, limits, base, compare, captures, Val::UNDEFINED, &[a, b])?;
+                to_num(self, order)
+            })
+        };
+        #[cfg(not(feature = "threaded"))]
+        let sorted: Result<(), RunError> = sort::sort(&mut items, kind, |a, b| {
+            let order = self.run_call(program, func, host, limits, base, compare, captures, Val::UNDEFINED, &[a, b])?;
+            to_num(self, order)
         });
         self.restore(saved);
         sorted?;
