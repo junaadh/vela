@@ -477,6 +477,10 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
         exitHooks.exit = exit;
         exitHooks.fatal = fatal;
       },
+      setReportHooks: (field: (value: unknown) => string, whole: (thrown: unknown) => string | undefined): void => {
+        reportHooks.field = field;
+        reportHooks.whole = whole;
+      },
       // How a rejection nothing handled is reported before it ends the program.
       setRejectionHook: (
         emit: (reason: unknown, promise: unknown) => boolean,

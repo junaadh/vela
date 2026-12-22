@@ -5,13 +5,36 @@
 use annotate_snippets::{AnnotationKind, Group, Level, Renderer, Snippet};
 use std::path::Path;
 use vela_front::CompileError;
-use vela_vm::{Fault, RunError, StackFrame};
+use vela_vm::{Fault, Report, RunError, StackFrame};
 
 /// How to render.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Style {
     /// ANSI colors, for a terminal.
     pub color: bool,
+    pub errors: Errors,
+}
+
+/// How an uncaught error is reported. What a program sees of it is the same.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Errors {
+    /// Where the program's own code failed, the error's properties and its causes.
+    #[default]
+    Detailed,
+    /// Exactly as Node prints it.
+    Node,
+}
+
+impl std::str::FromStr for Errors {
+    type Err = String;
+
+    fn from_str(name: &str) -> Result<Self, String> {
+        match name {
+            "detailed" => Ok(Errors::Detailed),
+            "node" => Ok(Errors::Node),
+            _ => Err(format!("`{name}` must be `detailed` or `node`")),
+        }
+    }
 }
 
 /// `error` as a multi-line report, reading the code it points at from disk. Errors Vela
@@ -38,7 +61,7 @@ pub fn render_with(
         return compile_error(error, &renderer);
     }
     if let Some(error) = error.downcast_ref::<RunError>() {
-        return run_error(error, &renderer, source);
+        return run_error(error, &renderer, style, source);
     }
     renderer.render(&[Group::with_title(Level::ERROR.primary_title(error.to_string()))])
 }
@@ -99,7 +122,7 @@ fn compile_error(error: &CompileError, renderer: &Renderer) -> String {
             };
             title.element(
                 Snippet::source(text.as_ref())
-                    .path(error.source.as_str())
+                    .path(shown(&error.source))
                     .annotation(AnnotationKind::Primary.span(span.start..end)),
             )
         }
@@ -111,59 +134,251 @@ fn compile_error(error: &CompileError, renderer: &Renderer) -> String {
     renderer.render(&[group])
 }
 
-fn run_error(
-    error: &RunError,
-    renderer: &Renderer,
-    source: &dyn Fn(&str) -> Option<String>,
-) -> String {
-    // `error[TypeError]: message`, or the thrown error's own name and message.
-    let (kind, message, label) = match error.inner() {
-        RunError::Uncaught {
-            summary: Some(summary),
-            ..
-        } => match summary.split_once(": ") {
-            // `Error [ERR_X]: message`, as Node's errors name themselves in `stack`.
-            Some((name, message)) => {
-                let name = name.split_once(" [").map_or(name, |(name, _)| name);
-                (Some(name.to_string()), message.to_string(), "thrown here")
+/// One error as the report shows it.
+struct Shown {
+    /// How it is related to the one before: `caused by`.
+    relation: String,
+    name: Option<String>,
+    message: String,
+    frames: Vec<StackFrame>,
+    /// Where it was thrown, when that is not where it was made.
+    thrown: Option<StackFrame>,
+    fields: Vec<(String, String)>,
+    help: Option<&'static str>,
+}
+
+fn run_error(error: &RunError, renderer: &Renderer, style: Style, source: &dyn Fn(&str) -> Option<String>) -> String {
+    let thrown = error.frames();
+    let errors = match error.inner() {
+        RunError::Uncaught { report: Some(report), .. } if !report.errors.is_empty() => {
+            if let (Errors::Node, Some(text)) = (style.errors, &report.node) {
+                return as_node(text, report.thrown.as_ref().or(thrown.first()), source);
             }
-            None => (Some(summary.clone()), "uncaught".to_string(), "thrown here"),
-        },
-        RunError::Uncaught { .. } => (None, error.to_string(), "thrown here"),
-        inner => (error.kind().map(str::to_string), inner.to_string(), ""),
-    };
-    let mut title = Level::ERROR.primary_title(message);
-    if let Some(kind) = &kind {
-        title = title.id(kind.as_str());
-    }
-    let frames = error.frames();
-    let text = frames.first().and_then(|frame| Some((frame, source(&path_of(&frame.file))?)));
-    let mut group = match &text {
-        Some((frame, text)) if frame.line != 0 => {
-            let span = span_of(text, frame);
-            let mut annotation = AnnotationKind::Primary.span(span);
-            if !label.is_empty() {
-                annotation = annotation.label(label);
-            }
-            title.element(
-                Snippet::source(text.as_str())
-                    .path(shown(&frame.file))
-                    .annotation(annotation),
-            )
+            reported(report, thrown)
         }
-        _ => Group::with_title(title),
+        inner => {
+            let (name, message) = match inner {
+                RunError::Uncaught { summary: Some(summary), .. } => match summary.split_once(": ") {
+                    Some((name, message)) => (Some(name.to_string()), message.to_string()),
+                    None => (Some(summary.clone()), String::new()),
+                },
+                RunError::Uncaught { .. } => (None, error.to_string()),
+                inner => (error.kind().map(str::to_string), inner.to_string()),
+            };
+            let help = runtime_help(inner);
+            vec![Shown { relation: String::new(), name, message, frames: thrown.to_vec(), thrown: None, fields: Vec::new(), help }]
+        }
     };
-    if !frames.is_empty() {
-        let stack: Vec<String> = frames
-            .iter()
-            .map(|frame| format!("at {}", frame.describe(&shown(&frame.file))))
-            .collect();
-        group = group.element(Level::NOTE.with_name(Some("stack")).message(stack.join("\n")));
+    let mut out = String::new();
+    for (at, shown) in errors.iter().enumerate() {
+        if at > 0 {
+            out.push_str("\n\n");
+        }
+        out.push_str(&shown.render(renderer, style, source));
     }
-    if let Some(help) = runtime_help(error.inner()) {
-        group = group.element(Level::HELP.message(help));
+    out
+}
+
+/// What `report` says, with the frames of the throw itself, which know more: how much
+/// code each covers, and where an error made elsewhere was thrown.
+fn reported(report: &Report, thrown: &[StackFrame]) -> Vec<Shown> {
+    let same = |a: &StackFrame, b: &StackFrame| a.line == b.line && a.file == b.file;
+    let mut outer: Vec<StackFrame> = Vec::new();
+    let shown = report.errors.iter().enumerate().map(|(at, error)| {
+        let mut frames = StackFrame::parse_stack(&error.stack);
+        let mut place = None;
+        if at == 0 {
+            place = report.thrown.as_ref().filter(|place| Origin::of(place) == Origin::Program);
+            if frames.is_empty() {
+                frames = place.cloned().map_or_else(|| thrown.to_vec(), |place| vec![place]);
+            }
+            for frame in &mut frames {
+                if let Some(known) = thrown.iter().chain(place).find(|known| same(known, frame) && known.column == frame.column) {
+                    frame.len = known.len;
+                }
+            }
+            place = place.filter(|place| !frames.iter().any(|frame| same(frame, place)));
+            outer.clone_from(&frames);
+        } else {
+            // What led to both is shown once, with the first.
+            let shared = frames.iter().rev().zip(outer.iter().rev()).take_while(|(a, b)| same(a, b) && a.column == b.column).count();
+            frames.truncate((frames.len() - shared).max(1));
+        }
+        // A value that is no error, thrown.
+        let none = error.name.is_empty();
+        // `TypeError [ERR_X]`, as its `stack` has it.
+        let header = error.stack.split("\n    at ").next().and_then(|header| header.strip_suffix(error.message.as_str()));
+        let header = header.and_then(|header| header.strip_suffix(": ")).filter(|header| header.starts_with(&error.name));
+        Shown {
+            relation: error.relation.clone(),
+            name: Some(if none && at == 0 { "Uncaught".into() } else { header.unwrap_or(&error.name).to_string() }).filter(|name| !name.is_empty()),
+            message: error.message.clone(),
+            frames,
+            thrown: place.cloned(),
+            fields: error.fields.clone(),
+            help: None,
+        }
+    });
+    shown.collect()
+}
+
+/// Whose code a frame is in.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    Program,
+    /// `node_modules`.
+    Package,
+    /// Node's library, or a built-in function.
+    Internal,
+}
+
+impl Origin {
+    fn of(frame: &StackFrame) -> Self {
+        if frame.line == 0 || frame.file.starts_with("node:") {
+            Origin::Internal
+        } else if package_of(&frame.file).is_some() {
+            Origin::Package
+        } else {
+            Origin::Program
+        }
     }
-    renderer.render(&[group])
+}
+
+/// The package of a file in `node_modules`: `zod`, `@scope/name`.
+fn package_of(file: &str) -> Option<&str> {
+    let (_, rest) = file.rsplit_once("/node_modules/")?;
+    let mut ends = rest.match_indices('/').map(|(at, _)| at);
+    let first = ends.next()?;
+    Some(&rest[..if rest.starts_with('@') { ends.next()? } else { first }])
+}
+
+impl Shown {
+    fn render(&self, renderer: &Renderer, style: Style, source: &dyn Fn(&str) -> Option<String>) -> String {
+        let mut out = self.header(style);
+        // The program's own code first: where it called what failed, when that was not its.
+        let origins: Vec<Origin> = self.frames.iter().map(Origin::of).collect();
+        let nearest = [Origin::Program, Origin::Package].into_iter().find(|origin| origins.contains(origin));
+        let at = nearest.and_then(|nearest| origins.iter().position(|&origin| origin == nearest));
+        let spot = at.map(|at| &self.frames[at]);
+        let mut group = Group::with_level(Level::ERROR);
+        let mut empty = true;
+        if let Some(spot) = spot
+            && let Some(text) = source(&path_of(&spot.file))
+        {
+            empty = false;
+            let label = match at {
+                Some(at) if at > 0 => Some(format!("thrown in {}", within(&self.frames[..at]))),
+                _ => None,
+            };
+            let mut main = AnnotationKind::Primary.span(span_of(&text, spot));
+            if let Some(label) = label {
+                main = main.label(label);
+            }
+            let mut snippet = Snippet::source(text.clone()).path(shown(&spot.file)).annotation(main);
+            for line in [spot.line.saturating_sub(2), spot.line.saturating_sub(1), spot.line + 1] {
+                if let Some(span) = line_span(&text, line) {
+                    snippet = snippet.annotation(AnnotationKind::Visible.span(span));
+                }
+            }
+            if let Some(thrown) = self.thrown.as_ref().filter(|thrown| thrown.file == spot.file) {
+                snippet = snippet.annotation(AnnotationKind::Context.span(span_of(&text, thrown)).label("thrown here"));
+            }
+            group = group.element(snippet);
+        }
+        for (key, value) in &self.fields {
+            empty = false;
+            group = group.element(Level::NOTE.with_name(Some(key.as_str())).message(value.as_str()));
+        }
+        if let Some(stack) = self.stack(&origins, nearest) {
+            empty = false;
+            group = group.element(Level::NOTE.with_name(Some("stack")).message(stack));
+        }
+        if let Some(help) = self.help {
+            empty = false;
+            group = group.element(Level::HELP.message(help));
+        }
+        if !empty {
+            out.push('\n');
+            out.push_str(&renderer.render(&[group]));
+        }
+        out
+    }
+
+    /// `TypeError: message`, as the first line of its `stack` has it.
+    fn header(&self, style: Style) -> String {
+        let (bold, red, reset) = if style.color { ("\u{1b}[1m", "\u{1b}[1;31m", "\u{1b}[0m") } else { ("", "", "") };
+        let relation = if self.relation.is_empty() { String::new() } else { format!("{bold}{}: {reset}", self.relation) };
+        let name = match &self.name {
+            Some(name) if self.message.is_empty() => return format!("{relation}{red}{name}{reset}"),
+            Some(name) => name.as_str(),
+            None if self.relation.is_empty() => "error",
+            None => return format!("{relation}{}", self.message),
+        };
+        format!("{relation}{red}{name}{reset}{bold}: {}{reset}", self.message)
+    }
+
+    /// The program's frames, and what else was on the stack.
+    fn stack(&self, origins: &[Origin], nearest: Option<Origin>) -> Option<String> {
+        let nearest = nearest?;
+        let mut lines: Vec<String> = Vec::new();
+        let mut hidden: Vec<(&str, usize)> = Vec::new();
+        for (frame, &origin) in self.frames.iter().zip(origins) {
+            if origin == nearest {
+                // Node's name for a CommonJS module's own code.
+                let frame = match frame.function.as_str() {
+                    "Object.<anonymous>" => &StackFrame { function: "<module>".into(), ..frame.clone() },
+                    _ => frame,
+                };
+                lines.push(format!("at {}", frame.describe(&shown(&frame.file))));
+                continue;
+            }
+            let Some(owner) = package_of(&frame.file) else { continue };
+            match hidden.iter_mut().find(|(known, _)| *known == owner) {
+                Some((_, count)) => *count += 1,
+                None => hidden.push((owner, 1)),
+            }
+        }
+        if !hidden.is_empty() {
+            let counts: Vec<String> = hidden.iter().map(|(owner, count)| format!("{count} in {owner}")).collect();
+            lines.push(format!("({} not shown)", counts.join(", ")));
+        }
+        // Only where the snippet is: nothing to add.
+        (lines.len() > 1).then(|| lines.join("\n"))
+    }
+}
+
+/// Where the innermost of `frames`, none of them the program's, is: `node:fs (openSync)`.
+fn within(frames: &[StackFrame]) -> String {
+    let Some(frame) = frames.first() else { return String::new() };
+    let owner = match package_of(&frame.file) {
+        Some(package) => package,
+        None if frame.line == 0 => return frame.function.clone(),
+        None => frame.file.as_str(),
+    };
+    match frame.function.as_str() {
+        "<anonymous>" | "<module>" => owner.to_string(),
+        function => format!("{owner} ({function})"),
+    }
+}
+
+/// Node's own report: the line that threw, a caret under the spot, and `text`, which has
+/// the rest (see `reportWhole` in the bootstrap).
+fn as_node(text: &str, thrown: Option<&StackFrame>, source: &dyn Fn(&str) -> Option<String>) -> String {
+    let mut out = String::new();
+    // Nothing separates a value that is no error from the caret; a blank line is first.
+    if !text.starts_with('\n') {
+        out.push('\n');
+    }
+    if let Some(frame) = thrown
+        && let Some(code) = source(&path_of(&frame.file))
+        && let Some(line) = code.lines().nth(frame.line.saturating_sub(1) as usize)
+    {
+        let before = line.chars().take(frame.column.saturating_sub(1) as usize);
+        let caret: String = before.map(|c| if c == '\t' { '\t' } else { ' ' }).collect();
+        out.push_str(&format!("{}:{}\n{line}\n{caret}^\n", frame.file, frame.line));
+    }
+    out.push_str(text);
+    out
 }
 
 /// Advice for runtime errors with a usual cause.
@@ -211,9 +426,48 @@ fn span_of(text: &str, frame: &StackFrame) -> std::ops::Range<usize> {
             .nth(chars)
             .map_or(line.len(), |(at, _)| at)
     };
-    let start = byte(frame.column.saturating_sub(1) as usize);
-    let end = byte((frame.column.saturating_sub(1) + frame.len.max(1)) as usize).max(start);
+    let column = frame.column.saturating_sub(1) as usize;
+    let start = byte(column);
+    let end = match frame.len {
+        0 => start + token(&line[start..]),
+        len => byte(column + len as usize).max(start),
+    };
     line_start + start..line_start + end
+}
+
+/// How much of `code` the name, or `new` with what it makes, at its start covers.
+fn token(code: &str) -> usize {
+    let name = |code: &str| code.find(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '$' | '#'))).unwrap_or(code.len());
+    let Some(made) = code.strip_prefix("new ") else {
+        let first = code.chars().next().map_or(0, char::len_utf8);
+        return name(code).max(first);
+    };
+    let mut end = code.len() - made.len();
+    end += made.find(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '$' | '.'))).unwrap_or(made.len());
+    let mut depth = 0_u32;
+    let mut quote = None;
+    for (at, c) in code[end..].char_indices() {
+        match (quote, c) {
+            (Some(open), c) if c == open => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'' | '`') => quote = Some(c),
+            (None, '(') => depth += 1,
+            (None, ')') if depth == 1 => return end + at + 1,
+            (None, ')') => depth = depth.saturating_sub(1),
+            (None, _) if depth == 0 => break,
+            _ => {}
+        }
+    }
+    // Its arguments go on after this line.
+    if depth > 0 { code.trim_end().len() } else { end }
+}
+
+/// The bytes of 1-based `line` in `text`; `None` for a blank one.
+fn line_span(text: &str, line: u32) -> Option<std::ops::Range<usize>> {
+    let index = line.checked_sub(1)? as usize;
+    let start: usize = text.split_inclusive('\n').take(index).map(str::len).sum();
+    let found = text.split_inclusive('\n').nth(index)?.trim_end();
+    (!found.is_empty()).then(|| start..start + found.len())
 }
 
 /// `path` relative to the working directory when it is under it.

@@ -373,8 +373,9 @@ pub enum Op {
     JsUnary(UnaryOp, Reg),
     /// Starts a `try` region: until the matching `TryExit`, a `throw` here or in any
     /// function called from here jumps to `handler`, whose one parameter (a `value`)
-    /// receives the thrown value. Handlers nest, innermost first.
-    TryEnter(BlockId),
+    /// receives the thrown value. Handlers nest, innermost first. True for a handler that
+    /// throws the value on when it is done (`finally`): it was thrown where it was first.
+    TryEnter(BlockId, bool),
     /// Ends the innermost `count` `try` regions.
     TryExit(u32),
     LocalDeclare(u32),
@@ -747,7 +748,7 @@ fn verify_function(function: &Function, names: &HashMap<&str, u32>, errors: &mut
                     Op::Not(src) => (vec![*src], Some(Type::Value), Type::Boolean),
                     Op::TypeOf(src) => (vec![*src], Some(Type::Value), Type::String),
                     Op::JsBitNot(src) => (vec![*src], Some(Type::Value), arithmetic(ty_of(src), Type::Value)),
-                    Op::TryEnter(handler) => {
+                    Op::TryEnter(handler, _) => {
                         let takes_one_value = blocks.get(handler).is_some_and(|block| {
                             matches!(block.params.as_slice(), [(_, Type::Value)])
                         });

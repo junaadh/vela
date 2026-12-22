@@ -6483,7 +6483,7 @@ impl<'a> Builder<'a> {
     fn try_catch(&mut self, block: &ast::BlockStmt, catch: &ast::CatchClause) -> Result<()> {
         let handler = self.block();
         let after = self.block();
-        self.emit(Op::TryEnter(handler));
+        self.emit(Op::TryEnter(handler, false));
         self.tries.push(TryRegion {
             finally: None,
             close: None,
@@ -6534,7 +6534,7 @@ impl<'a> Builder<'a> {
     ) -> Result<()> {
         let handler = self.block();
         let after = self.block();
-        self.emit(Op::TryEnter(handler));
+        self.emit(Op::TryEnter(handler, true));
         self.tries.push(TryRegion {
             finally: Some((finally.clone(), self.scopes.len())),
             close: None,
@@ -6908,7 +6908,7 @@ impl<'a> Builder<'a> {
         self.open_with(body, vec![(element, Type::Value)]);
         self.live = vec![(element, Type::Value)];
         self.scopes.push(Scope::default());
-        self.emit(Op::TryEnter(handler));
+        self.emit(Op::TryEnter(handler, true));
         self.tries.push(TryRegion {
             finally: None,
             close: Some(Close::Async(iterator)),
@@ -7049,7 +7049,7 @@ impl<'a> Builder<'a> {
                 let step = self.emit(Op::LocalGet(result));
                 let value = self.emit(Op::GetProp(step, "value".encode_utf16().collect()));
                 self.loc = outer;
-                self.emit(Op::TryEnter(handler.expect("the iterator path has a handler")));
+                self.emit(Op::TryEnter(handler.expect("the iterator path has a handler"), true));
                 self.seal(Terminator::Jump(Target {
                     block: body,
                     args: vec![value],
@@ -8010,7 +8010,7 @@ impl<'a> Builder<'a> {
         }
         let handler = self.block();
         self.async_handler = Some(handler);
-        self.emit(Op::TryEnter(handler));
+        self.emit(Op::TryEnter(handler, false));
         self.tries.push(TryRegion {
             finally: None,
             close: None,

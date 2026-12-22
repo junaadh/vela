@@ -169,8 +169,8 @@ pub(crate) enum Insn {
     GuardOne { ty: Type, val: u16, on_match: i16, on_other: i16 },
     Return { src: u16 },
     /// Pushes a `try` handler: a `throw` until the matching `TryExit` stores the value in
-    /// `slot` of this frame and continues at pc `target`.
-    TryEnter { slot: u16, target: u32 },
+    /// `slot` of this frame and continues at pc `target`. `passes`: which throws it on.
+    TryEnter { passes: bool, slot: u16, target: u32 },
     /// Pops `count` `try` handlers.
     TryExit { count: u16 },
     Throw { src: u16 },
@@ -690,11 +690,11 @@ impl StackFrame {
         }
     }
 
-    /// The frames of a `stack` string as `describe` writes them, after its first line;
+    /// The frames of a `stack` string as `describe` writes them, after its message;
     /// lines that are not frames end them.
     pub fn parse_stack(stack: &str) -> Vec<StackFrame> {
         let mut frames = Vec::new();
-        for line in stack.lines().skip(1) {
+        for line in stack.lines().skip_while(|line| !line.starts_with("    at ")) {
             let Some(text) = line.strip_prefix("    at ") else { break };
             let (function, place) = match text.strip_suffix(')').and_then(|text| text.rsplit_once(" (")) {
                 Some((function, place)) => (function.to_string(), place),
@@ -2016,11 +2016,11 @@ impl<'a> FunctionLowering<'a> {
                 b: r(b),
             },
             Op::JsNeg(src) => Insn::Neg { dst, src: r(src) },
-            Op::TryEnter(handler) => {
+            Op::TryEnter(handler, passes) => {
                 let index = self.index_of(*handler);
                 let (param, _) = self.function.blocks[index].params[0];
                 let slot = self.slot(param);
-                let pc = self.emit(Insn::TryEnter { slot, target: 0 });
+                let pc = self.emit(Insn::TryEnter { passes: *passes, slot, target: 0 });
                 self.fixups.push((pc, Field::Catch, index));
                 return Ok(());
             }
@@ -2557,7 +2557,7 @@ fn operands(op: &Op, mut each: impl FnMut(Reg)) {
         | Op::GlobalGet(_)
         | Op::TypedGet(..)
         | Op::Closure { .. }
-        | Op::TryEnter(_)
+        | Op::TryEnter(..)
         | Op::TryExit(_)
         | Op::This
         | Op::Callee
@@ -3004,7 +3004,7 @@ impl Initialized {
         }
         // A handler is entered from anywhere its region reaches.
         for instruction in function.blocks.iter().flat_map(|block| &block.instructions) {
-            if let Op::TryEnter(handler) = instruction.op {
+            if let Op::TryEnter(handler, _) = instruction.op {
                 let handler = at[handler.0 as usize] as usize;
                 all.starts[handler * words..][..words].fill(0);
             }

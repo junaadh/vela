@@ -392,15 +392,60 @@ const exitHooks: {
   fatal: undefined,
 };
 
-/** `error.stack` when it is a string; a getter that throws gives nothing. */
-const uncaughtStack = (error: unknown): string | undefined => {
-  if (typeof error !== "object" || error === null) return undefined;
-  try {
-    const stack: unknown = (error as { stack?: unknown }).stack;
-    return typeof stack === "string" ? stack : undefined;
-  } catch {
-    return undefined;
-  }
+// What the report of an uncaught throw shows values with, once Node's bootstrap set it
+// (`internalBinding('vela_loop').setReportHooks`): `field` a property of the error,
+// `whole` all Node prints for it, when Node's own report is asked for.
+const reportHooks: {
+  field: ((value: unknown) => string) | undefined;
+  whole: ((thrown: unknown) => string | undefined) | undefined;
+} = { field: undefined, whole: undefined };
+
+const reportedKeys = ["stack", "message", "name", "cause", "errors"];
+
+// The report of `thrown`, which the host prints (`Report` in vela-vm): Node's text or
+// nothing, then for the error, its causes and those it gathers, `[how it is related, name,
+// message, stack, key, value, key, value...]`. A getter that throws gives nothing.
+const uncaughtReport = (thrown: unknown): unknown[] => {
+  const guarded = <T>(f: () => T): T | undefined => {
+    try {
+      return f();
+    } catch {
+      return undefined;
+    }
+  };
+  const field = (value: unknown): string => {
+    const hook = reportHooks.field;
+    const shown = guarded(() => (hook !== undefined ? hook(value) : typeof value === "string" ? "'" + value + "'" : shownReceiver(value)));
+    return typeof shown === "string" ? shown : "...";
+  };
+  const errors: string[][] = [];
+  const seen: unknown[] = [];
+  const add = (error: unknown, relation: string): void => {
+    if (errors.length >= 10 || seen.includes(error)) return;
+    const read = (key: string): unknown => guarded(() => (error as Properties)[key]);
+    const stack = isObject(error) ? read("stack") : undefined;
+    if (typeof stack !== "string") {
+      errors.push([relation, "", field(error), ""]);
+      return;
+    }
+    seen.push(error);
+    const own = guarded(() => (error as { name?: unknown }).name);
+    const maker = guarded(() => (error as { constructor: { name?: unknown } }).constructor.name);
+    // A subclass that sets no name is known by its class.
+    const name = (own === undefined || own === "Error") && typeof maker === "string" && maker !== "" ? maker : own;
+    const message = read("message");
+    const entry = [relation, typeof name === "string" ? name : "Error", typeof message === "string" ? message : "", stack];
+    for (const key of guarded(() => Object.keys(error as object)) ?? []) {
+      if (!reportedKeys.includes(key)) entry.push(key, field(read(key)));
+    }
+    errors.push(entry);
+    if (guarded(() => Object.hasOwn(error as object, "cause"))) add(read("cause"), "caused by");
+    const gathered = read("errors");
+    if (__vela_native("isArray", gathered)) (gathered as unknown[]).forEach((item, at) => add(item, "errors[" + at + "]"));
+  };
+  add(thrown, "");
+  const whole = reportHooks.whole;
+  return [whole === undefined ? undefined : guarded(() => whole(thrown)), ...errors];
 };
 
 // One phase of an event loop turn, which the host's loop (`Run::poll` in Rust) calls
@@ -466,6 +511,7 @@ const loopTurn = (phase: number, first: boolean, thrown?: unknown): number => {
   } else if (phase === 5) {
     const hook = exitHooks.fatal;
     if (hook === undefined) {
+      __vela_native("uncaughtReport", uncaughtReport(thrown));
       return 1;
     }
     // The queues go on after a throw a listener handled; one that throws again is
@@ -481,10 +527,10 @@ const loopTurn = (phase: number, first: boolean, thrown?: unknown): number => {
         code = hook(last);
       }
     }
-    // Node prints the error's `stack` once nothing handled it: read now, so a handler
-    // that changed how it is formatted (the REPL's) had its turn first.
+    // Node prints the error once nothing handled it: read now, so a handler that
+    // changed how its `stack` is formatted (the REPL's) had its turn first.
     if (code >= 0) {
-      __vela_native("uncaughtStack", uncaughtStack(last));
+      __vela_native("uncaughtReport", uncaughtReport(last));
     }
     return code;
   } else {

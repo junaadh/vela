@@ -33,6 +33,8 @@ mod table;
 mod native;
 #[cfg(feature = "threaded")]
 mod threaded;
+mod report;
+pub use report::{Report, Reported};
 mod written;
 #[cfg(all(feature = "pairs", feature = "threaded"))]
 pub mod pairs;
@@ -239,6 +241,9 @@ pub enum RunError {
     Uncaught {
         value: Value,
         summary: Option<String>,
+        /// What a report shows of it: where it was thrown, and the rest once the event
+        /// loop's handlers let it end the program.
+        report: Option<Box<Report>>,
     },
     /// `error`, with the JavaScript stack where it happened, innermost frame first.
     Traced {
@@ -260,16 +265,20 @@ pub enum RunError {
 }
 
 impl RunError {
-    /// Takes the summary line from the uncaught error's `stack`, read once nothing handled
-    /// it, as Node prints it: `Error [ERR_X]: message` where the summary is `Error: message`.
-    pub fn use_stack(&mut self, stack: &str) {
+    /// Keeps `report`, made once nothing handled the uncaught error, and takes the summary
+    /// line from its `stack`.
+    pub fn use_report(&mut self, made: Report) {
         match self {
-            RunError::Uncaught { summary: Some(summary), .. } => {
-                if let Some(header) = stack_header(stack, summary) {
+            RunError::Uncaught { summary, report, .. } => {
+                if let Some(summary) = summary
+                    && let Some(header) = made.errors.first().and_then(|error| stack_header(&error.stack, summary))
+                {
                     *summary = header;
                 }
+                let thrown = report.take().and_then(|report| report.thrown);
+                *report = Some(Box::new(Report { thrown, ..made }));
             }
-            RunError::Traced { error, .. } => error.use_stack(stack),
+            RunError::Traced { error, .. } => error.use_report(made),
             _ => {}
         }
     }
@@ -1008,6 +1017,8 @@ pub(crate) struct Catch {
     pub(crate) pc: u32,
     /// The frame slot that receives the thrown value.
     pub(crate) slot: u16,
+    /// It throws the value on (`finally`).
+    pub(crate) passes: bool,
 }
 
 /// Reusable execution state.
@@ -1070,6 +1081,8 @@ pub struct Vm {
     host_values: Vec<JsValue>,
     /// A value a host function threw, on its way to the `catch` (see `Fault::HostThrow`).
     thrown: Option<Val>,
+    /// A value on its way through `finally` blocks, and where it was thrown first.
+    passing: Option<(Val, Option<StackFrame>)>,
     /// The host's field keys, by id (see `api::Key`).
     keys: Vec<api::KeyCache>,
     /// How many host calls into JavaScript (`Cx::call`) are running, one inside another.
@@ -1325,9 +1338,9 @@ impl Vm {
         self.export(program, result, 0)
     }
 
-    /// The `stack` the loop read from an uncaught throw no listener handled, once.
-    pub fn take_uncaught_stack(&mut self) -> Option<String> {
-        self.heap.take_uncaught_stack()
+    /// What the loop read of an uncaught throw no listener handled, once.
+    pub fn take_uncaught_report(&mut self) -> Option<Report> {
+        self.heap.take_uncaught_report()
     }
 
     /// The result [Vm::start] kept. With a top-level `await` (`vela_ir::ASYNC_ENTRY`) it
@@ -1351,6 +1364,7 @@ impl Vm {
             Some(Err(reason)) => Err(RunError::Uncaught {
                 value: self.export(program, reason, 0)?,
                 summary: None,
+                report: None,
             }),
         }
     }
@@ -3102,6 +3116,9 @@ impl Vm {
             self.nested_thrown = Some(value);
             return Err(RunError::Fault(Fault::NestedThrow));
         };
+        if handler.passes {
+            self.passing = Some((value, frames.into_iter().next()));
+        }
         self.frames.truncate(handler.frames as usize);
         self.restore_realm();
         let (base, top) = (handler.base as usize, handler.top as usize);
@@ -3188,8 +3205,17 @@ impl Vm {
         value: Val,
         limits: Limits,
     ) -> Result<(usize, usize, usize), RunError> {
+        // Where it was thrown, once something may ask.
+        let mut place = self.passing.take_if(|(passed, _)| *passed == value).map(|(_, place)| place);
         loop {
-            if let Some(handler) = self.handlers.pop() {
+            let handler = self.handlers.pop();
+            if place.is_none() && handler.is_none_or(|handler| handler.passes) {
+                place = Some(self.stack_frames(program, Some(self.fault_pc), 1).pop());
+            }
+            if let Some(handler) = handler {
+                if handler.passes {
+                    self.passing = place.map(|place| (value, place));
+                }
                 // Unwind to the frame that entered the `try`.
                 self.frames.truncate(handler.frames as usize);
                 self.restore_realm();
@@ -3211,13 +3237,14 @@ impl Vm {
                     let stack = self.heap.stack_text(program.pool(), value)?;
                     self.uncaught_frames = stack.map(|stack| StackFrame::parse_stack(&stack)).unwrap_or_default();
                 }
+                let thrown = place.flatten();
+                let report = Some(Box::new(Report { thrown, node: None, errors: Vec::new() }));
                 return Err(match self.export(program, value, 0) {
-                    Ok(value) => RunError::Uncaught { value, summary },
-                    // Cyclic or deeply nested own properties (such as AssertionError.actual =
-                    // Object.prototype) must not hide the error itself when we already have
-                    // its summary.
-                    Err(_) if summary.is_some() => RunError::Uncaught { value: Value::Undefined, summary },
-                    Err(error) => error,
+                    Ok(value) => RunError::Uncaught { value, summary, report },
+                    // What cannot cross to the host (a symbol, cyclic or deeply nested own
+                    // properties, such as AssertionError.actual = Object.prototype) must not
+                    // hide the error itself.
+                    Err(_) => RunError::Uncaught { value: Value::Undefined, summary, report },
                 });
             }
         }
@@ -5100,12 +5127,13 @@ impl Vm {
                         if matched { on_match } else { on_other }.into()
                     ));
                 }
-                Insn::TryEnter { slot, target } => self.handlers.push(Catch {
+                Insn::TryEnter { passes, slot, target } => self.handlers.push(Catch {
                     frames: self.frames.len() as u32,
                     base: base as u32,
                     top: top as u32,
                     pc: target,
                     slot,
+                    passes,
                 }),
                 Insn::TryExit { count } => {
                     let keep = self.handlers.len().saturating_sub(usize::from(count));

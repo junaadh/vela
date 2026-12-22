@@ -50,7 +50,7 @@ few pointer moves), so nothing is copied however large the frame or however many
 - `await v` is the spec's Await: PromiseResolve then PerformPromiseThen with native
   reactions that resume the frame, with no closures allocated.
 - Unhandled rejections: Node's default (`throw` mode): the process ends with exit code
-  1; the report is Vela's diagnostic (better text allowed), the code the same.
+  1; the report is Vela's diagnostic, or Node's with `--errors=node`, the code the same.
 
 ## Async functions
 

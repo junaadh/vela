@@ -8,7 +8,7 @@
 //! prelude does it.
 
 use super::{ARRAY_PROTO, Heap, NO_OBJECT, NO_PROXY, NO_TASK};
-use crate::{Fault, RunError};
+use crate::{Fault, Report, RunError};
 use crate::shape::{self, NO_PROTO};
 use crate::value::{PROTOTYPE, Pool, V, Val};
 use std::collections::{HashMap, VecDeque};
@@ -222,7 +222,7 @@ pub(crate) struct Promises {
     /// 'uncaughtException' (see `Vm::call_with_uncaught`).
     uncaught: Val,
     /// The `stack` of an uncaught throw nothing handled, read for the host to print.
-    uncaught_stack: Option<String>,
+    uncaught_report: Option<Report>,
     /// The host's rooted values (`api::Root`), by slot (`UNDEFINED` when free).
     handles: Vec<Val>,
     handle_free: Vec<u32>,
@@ -255,7 +255,7 @@ impl Default for Promises {
             host_free: Vec::new(),
             held: Val::UNDEFINED,
             uncaught: Val::UNDEFINED,
-            uncaught_stack: None,
+            uncaught_report: None,
             handles: Vec::new(),
             handle_free: Vec::new(),
             async_ctx: Val::UNDEFINED,
@@ -556,12 +556,12 @@ impl Heap {
         self.promises.uncaught = value;
     }
 
-    pub(crate) fn note_uncaught_stack(&mut self, stack: String) {
-        self.promises.uncaught_stack = Some(stack);
+    pub(crate) fn note_uncaught_report(&mut self, report: Option<Report>) {
+        self.promises.uncaught_report = report;
     }
 
-    pub(crate) fn take_uncaught_stack(&mut self) -> Option<String> {
-        self.promises.uncaught_stack.take()
+    pub(crate) fn take_uncaught_report(&mut self) -> Option<Report> {
+        self.promises.uncaught_report.take()
     }
 
     /// The value the last uncaught throw left, once.

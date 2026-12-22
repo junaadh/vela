@@ -314,7 +314,7 @@ impl Line<'_> {
             }
 
             // control flow
-            TryEnter { slot, target } => {
+            TryEnter { passes: _, slot, target } => {
                 let target = self.at_pc(target as usize);
                 op("try", format!("r{slot}, {target}"))
             }

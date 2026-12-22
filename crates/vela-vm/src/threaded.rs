@@ -2809,7 +2809,7 @@ handlers! {
     }
 
     /// `try`: a handler the `Vm`'s `catch` unwinds to.
-    TryEnter { slot, target } => fn op_try_enter(code, pc, cx) {
+    TryEnter { passes, slot, target } => fn op_try_enter(code, pc, cx) {
         let frames = cx.vm.frames.len() as u32;
         cx.vm.handlers.push(crate::Catch {
             frames,
@@ -2817,6 +2817,7 @@ handlers! {
             top: cx.top as u32,
             pc: target,
             slot,
+            passes,
         });
         next!(pc + 1)
     }

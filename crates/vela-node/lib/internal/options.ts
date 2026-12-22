@@ -43,6 +43,8 @@ const defaults: [name: string, value: OptionValue][] = [
   ['--enable-source-maps', false],
   ['--entry-url', false],
   ['--env-file', ''],
+  // Vela's: how an uncaught error is reported.
+  ['--errors', ''],
   ['--env-file-if-exists', ''],
   ['--experimental-addon-modules', false],
   ['--experimental-async-context-frame', false],

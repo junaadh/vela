@@ -31,7 +31,7 @@ fn run_with(path: &str, use_type_evidence: bool, loader: LoaderConfig) -> Result
         Ok(value) => Ok(value),
         Err(error) => Err(replace(vela::diagnostic::render(
             error.as_ref(),
-            vela::diagnostic::Style { color: false },
+            vela::diagnostic::Style::default(),
         ))),
     }
 }

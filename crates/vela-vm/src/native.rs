@@ -209,7 +209,7 @@ natives! {
     TIMERS_REFED = "timersRefed",
     TIMER_DUE = "timerDue",
     LOOP_NOW = "loopNow",
-    UNCAUGHT_STACK = "uncaughtStack",
+    UNCAUGHT_REPORT = "uncaughtReport",
     // ArrayBuffer, typed arrays and DataView
     BUFFER_NEW = "bufferNew",
     BUFFER_LENGTH = "bufferLength",
@@ -588,12 +588,10 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
         id::TIMERS_REFED => Ok(Val::num(f64::from(heap.timers_refed()))),
         id::TIMER_DUE => Ok(heap.timer_due(num(heap, 0)?)),
         id::LOOP_NOW => Ok(Val::num(heap.loop_now(arg(0).truthy()))),
-        // The `stack` of a throw no listener handled, which the host prints.
-        id::UNCAUGHT_STACK => {
-            if let V::Str(text) = arg(0).unpack() {
-                let text = crate::value::units(pool, heap, text).lossy();
-                heap.note_uncaught_stack(text);
-            }
+        // What the host prints of a throw no listener handled.
+        id::UNCAUGHT_REPORT => {
+            let report = vm.export(program, arg(0), 0)?;
+            vm.heap.note_uncaught_report(crate::report::Report::read(report));
             Ok(Val::UNDEFINED)
         }
         id::NEXT_UNHANDLED => heap.next_unhandled(arg(0)).map(Val::bool),

@@ -13,7 +13,7 @@ import { initializeGlobalConsole } from 'node:internal/console/constructor';
 import { ownEnvironment, readFrames, told } from 'node:internal/channel';
 import { prepareStackTraceCallback } from 'node:internal/errors';
 import { UVException } from 'node:internal/errors';
-import { defineLazyProperties } from 'node:internal/util';
+import { defineLazyProperties, isError } from 'node:internal/util';
 import { cpuUsage, exit, hrtime, hrtimeBigInt, kill, kNoFailure, memoryUsage, reallyExit, resourceUsage, threadCpuUsage } from 'node:internal/process/per_thread';
 import { startListeningIfSignal, stopListeningIfSignal } from 'node:internal/process/signal';
 import { StdioWriteStream } from 'node:internal/process/stdio';
@@ -577,6 +577,19 @@ internalBinding('vela_loop').setExitHooks(function emitBeforeExit(): void {
   }
   return exitCodeNumber();
 }, onGlobalUncaughtException);
+internalBinding('vela_loop').setReportHooks(function reportField(value: unknown): string {
+  return require('node:internal/util/inspect').inspect(value, { depth: 1, customInspect: false, maxArrayLength: 10, maxStringLength: 200 });
+}, function reportWhole(thrown: unknown): string | undefined {
+  if (getOptionValue('--errors') !== 'node') return undefined;
+  // As node::errors::PrintUncaughtException (src/node_errors.cc).
+  const { inspect } = require('node:internal/util/inspect');
+  const footer = `\nNode.js ${runtimeProcess.version}`;
+  if (typeof thrown === 'function') return `${inspect(thrown)}\n${footer}`;
+  if (typeof thrown === 'object' && thrown !== null) {
+    return `${isError(thrown) ? '\n' : ''}${inspect(thrown)}\n${footer}`;
+  }
+  return `${typeof thrown === 'symbol' ? '' : String(thrown)}\n(Use \`node --trace-uncaught ...\` to show where the exception was thrown)\n${footer}`;
+});
 
 // Node's process/promises.js. A rejection reported as unhandled, kept until a handler
 // is added so `rejectionHandled` can fire.

@@ -475,7 +475,7 @@ fn parse_op(mut parts: Parts<'_>) -> Result<Op, String> {
         "typed_get" => Op::TypedGet(number(required(&mut parts)?)?, ty(required(&mut parts)?)?),
         "typed_set" => Op::TypedSet(number(required(&mut parts)?)?, reg(required(&mut parts)?)?),
         "local_declare" => Op::LocalDeclare(number(required(&mut parts)?)?),
-        "try_enter" => Op::TryEnter(block_id(required(&mut parts)?)?),
+        "try_enter" => Op::TryEnter(block_id(required(&mut parts)?)?, parts.next() == Some("passes")),
         "try_exit" => Op::TryExit(number(required(&mut parts)?)?),
         "local_get" => Op::LocalGet(number(required(&mut parts)?)?),
         "global_get" => Op::GlobalGet(number(required(&mut parts)?)?),
@@ -792,7 +792,9 @@ fn write_op(out: &mut String, op: &Op) {
                 }
                 Op::TypedSet(slot, reg) => write!(out, "typed_set {slot} %{}", reg.0).unwrap(),
                 Op::LocalDeclare(slot) => write!(out, "local_declare {slot}").unwrap(),
-                Op::TryEnter(handler) => write!(out, "try_enter ^{}", handler.0).unwrap(),
+                Op::TryEnter(handler, passes) => {
+                    write!(out, "try_enter ^{}{}", handler.0, if *passes { " passes" } else { "" }).unwrap();
+                }
                 Op::TryExit(count) => write!(out, "try_exit {count}").unwrap(),
                 Op::LocalGet(slot) => write!(out, "local_get {slot}").unwrap(),
                 Op::GlobalGet(slot) => write!(out, "global_get {slot}").unwrap(),

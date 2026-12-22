@@ -192,6 +192,13 @@ impl Target {
     }
 }
 
+/// `vela.errors` of the `package.json` nearest to `file`: how uncaught errors are reported.
+pub fn package_errors(file: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(find_package(file.parent()?)?).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    Some(value.pointer("/vela/errors")?.as_str()?.to_owned())
+}
+
 /// Version ranges that override the project's: the command line's `--node` and
 /// `--typescript`.
 #[derive(Clone, Debug, Default)]

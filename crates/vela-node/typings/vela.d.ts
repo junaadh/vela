@@ -193,6 +193,11 @@ interface VelaInternalBindings {
      */
     setExitHooks(beforeExit: () => void, exit: () => number, fatal: (error: unknown) => number): void;
     /**
+     * What the report of an uncaught throw shows values with: `field` one of the error's
+     * properties, `whole` all that Node prints for it, when its own report is asked for.
+     */
+    setReportHooks(field: (value: unknown) => string, whole: (thrown: unknown) => string | undefined): void;
+    /**
      * How a rejection nothing handled is reported: true when a listener took it, else
      * it ends the program as an uncaught exception (Node's `--unhandled-rejections=throw`).
      */

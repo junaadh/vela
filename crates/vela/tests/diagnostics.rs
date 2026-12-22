@@ -72,11 +72,14 @@ fn runtime_errors_show_the_code_and_the_stack() {
         rendered(
             "function area(w: number) {\n  const o = undefined;\n  return o.size * w;\n}\nfunction main() {\n  return area(2);\n}\nmain();\n"
         ),
-        r#"error[TypeError]: Cannot read properties of undefined (reading 'size')
+        r#"TypeError: Cannot read properties of undefined (reading 'size')
  --> case.ts:3:12
   |
+1 | function area(w: number) {
+2 |   const o = undefined;
 3 |   return o.size * w;
   |            ^^^^
+4 | }
   |
   = stack: at area (case.ts:3:12)
            at main (case.ts:6:10)
@@ -90,13 +93,15 @@ fn uncaught_errors_show_their_class_and_message() {
         rendered(
             "function check(n) {\n  if (n > 2) throw new RangeError(\"too big: \" + n);\n  return n;\n}\ncheck(5);\n"
         ),
-        r#"error[RangeError]: too big: 5
- --> case.ts:2:14
+        r#"RangeError: too big: 5
+ --> case.ts:2:20
   |
+1 | function check(n) {
 2 |   if (n > 2) throw new RangeError("too big: " + n);
-  |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ thrown here
+  |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+3 |   return n;
   |
-  = stack: at check (case.ts:2:14)
+  = stack: at check (case.ts:2:20)
            at case.ts:5:1"#,
     );
 }
@@ -109,9 +114,7 @@ fn uncaught_values_show_where_they_were_thrown() {
  --> case.ts:1:1
   |
 1 | throw "boom";
-  | ^^^^^^^^^^^^^ thrown here
-  |
-  = stack: at case.ts:1:1"#,
+  | ^^^^^^^^^^^^^"#,
     );
 }
 
@@ -122,8 +125,10 @@ fn limits_show_where_the_script_was() {
         r#"error: execution step limit exceeded
  --> case.ts:2:3
   |
+1 | function loop() {
 2 |   for (;;) {}
   |   ^^^^^^^^^^^
+3 | }
   |
   = stack: at loop (case.ts:2:3)
            at case.ts:4:1
@@ -271,11 +276,14 @@ fn uncaught_rejections_show_where_the_error_came_from() {
     let shown = rendered("async function leaf() {\n  await null;\n  throw new TypeError(\"late\");\n}\nasync function mid() {\n  await leaf();\n}\nmid();\n");
     assert_eq!(
         shown,
-        r#"error[TypeError]: late
+        r#"TypeError: late
  --> case.ts:3:9
   |
+1 | async function leaf() {
+2 |   await null;
 3 |   throw new TypeError("late");
-  |         ^ thrown here
+  |         ^^^^^^^^^^^^^^^^^^^^^
+4 | }
   |
   = stack: at leaf (case.ts:3:9)
            at async mid (case.ts:6:3)"#

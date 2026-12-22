@@ -124,10 +124,10 @@ impl<'rt> Run<'rt> {
             }
             code => {
                 let mut error = error;
-                if let Some(stack) = self.rt.vm()?.take_uncaught_stack()
+                if let Some(report) = self.rt.vm()?.take_uncaught_report()
                     && let Some(run) = error.downcast_mut::<RunError>()
                 {
-                    run.use_stack(&stack);
+                    run.use_report(report);
                 }
                 self.exited = true;
                 self.rt.exit_code.set(Some(match code {

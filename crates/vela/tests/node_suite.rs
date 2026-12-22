@@ -186,6 +186,8 @@ fn run_one(vela: &Path, suite: &Path, test: &str, scratch: &Path, worker_id: usi
     cmd.args(flags).arg(&path)
         .current_dir(suite)
         .env("NODE_SKIP_FLAG_CHECK", "1")
+        // Tests read what an uncaught error prints.
+        .env("VELA_ERRORS", "node")
         .env("TEST_SERIAL_ID", worker_id.to_string())
         .env("NODE_TEST_DIR", &test_dir)
         // The agent sandbox sets these. They force every stream colorless, so

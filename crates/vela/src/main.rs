@@ -44,6 +44,10 @@ struct Runtime {
     #[cfg(feature = "node")]
     #[command(flatten)]
     watch: watch::Watch,
+    /// How an uncaught error is reported: `detailed`, or `node` for exactly what Node
+    /// prints; over `VELA_ERRORS`, then `package.json`'s `vela.errors`.
+    #[arg(long, value_name = "STYLE", value_parser = ["detailed", "node"])]
+    errors: Option<String>,
     /// Check syntax without executing the script.
     #[arg(short = 'c', long)]
     check: bool,
@@ -73,6 +77,9 @@ impl Runtime {
             for module in modules {
                 values.extend([name.into(), module.clone()]);
             }
+        }
+        if let Some(errors) = &self.errors {
+            values.extend(["--errors".into(), errors.clone()]);
         }
         for (name, paths) in [("--env-file", &self.env_file), ("--env-file-if-exists", &self.env_file_if_exists)] {
             if let Some(path) = paths.last() {
@@ -245,15 +252,23 @@ struct Compile {
     loader: node_args::Loader,
 }
 
-/// The diagnostic Vela prints, plus Node's `Name: message` line. Tests look for that
-/// line on stderr; `error[Error]: message` does not contain it.
 fn report_error(error: &Error, style: Style) {
     eprintln!("{}", vela::diagnostic::render(error.as_ref(), style));
-    if let Some(run) = error.downcast_ref::<vela::RunError>()
-        && let vela::RunError::Uncaught { summary: Some(summary), .. } = run.inner()
-    {
-        eprintln!("{summary}");
-    }
+}
+
+/// How uncaught errors are reported: `flag`, else `VELA_ERRORS`, else `vela.errors` of
+/// the `package.json` nearest to `file`.
+fn error_style(flag: Option<&str>, file: Option<&std::path::Path>) -> Result<vela::diagnostic::Errors, String> {
+    let (from, name) = if let Some(name) = flag {
+        ("--errors", name.to_owned())
+    } else if let Some(name) = std::env::var("VELA_ERRORS").ok().filter(|name| !name.is_empty()) {
+        ("VELA_ERRORS", name)
+    } else if let Some(name) = file.and_then(vela_front::target::package_errors) {
+        ("package.json: `vela.errors`", name)
+    } else {
+        return Ok(Default::default());
+    };
+    name.parse().map_err(|message| format!("{from}: {message}"))
 }
 
 fn exit_from_result(res: Result<i32, Error>, style: Style) -> std::process::ExitCode {
@@ -307,8 +322,9 @@ fn run_main() -> std::process::ExitCode {
     use std::io::IsTerminal;
     #[cfg(all(unix, feature = "node"))]
     vela_sys::signal::reset();
-    let style = Style {
+    let mut style = Style {
         color: std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none(),
+        ..Style::default()
     };
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
     let command = Cli::command().arg_required_else_help(true);
@@ -332,7 +348,25 @@ fn run_main() -> std::process::ExitCode {
         err.exit()
     });
     let lints = lint_settings(&matches);
-    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|err| err.exit());
+    let mut cli = Cli::from_arg_matches(&matches).unwrap_or_else(|err| err.exit());
+    let reporting = match &mut cli.command {
+        None => Some((&mut cli.direct.runtime.errors, cli.direct.args.first().map(std::path::Path::new))),
+        Some(Command::Run { runtime, compile, .. }) => Some((&mut runtime.errors, Some(compile.file.as_path()))),
+        _ => None,
+    };
+    if let Some((errors, file)) = reporting {
+        match error_style(errors.as_deref(), file) {
+            Ok(vela::diagnostic::Errors::Node) => {
+                style.errors = vela::diagnostic::Errors::Node;
+                *errors = Some("node".into());
+            }
+            Ok(vela::diagnostic::Errors::Detailed) => {}
+            Err(message) => {
+                eprintln!("vela: {message}");
+                return std::process::ExitCode::from(9);
+            }
+        }
+    }
     #[cfg(feature = "node")]
     {
         let startup = match &cli.command {

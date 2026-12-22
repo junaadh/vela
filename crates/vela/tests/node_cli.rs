@@ -48,6 +48,75 @@ fn a_signal_stops_a_server() {
     }
 }
 
+/// What an uncaught error prints, by default and as Node does. A listener sees no difference.
+#[test]
+fn uncaught_errors_show_the_programs_code_or_nodes_report() {
+    let dir = tempfile::tempdir().unwrap();
+    let dep = dir.path().join("node_modules/dep");
+    fs::create_dir_all(&dep).unwrap();
+    fs::write(dep.join("index.js"), "exports.parse = (x) => inner(x);\nfunction inner(x) { throw new TypeError('bad: ' + x); }\n").unwrap();
+    fs::write(
+        dir.path().join("main.js"),
+        "const { parse } = require('dep');\nfunction load(x) {\n  try {\n    return parse(x);\n  } catch (cause) {\n    const e = new Error('cannot load', { cause });\n    e.code = 'E_LOAD';\n    throw e;\n  } finally { console.log('done'); }\n}\nload('q');\n",
+    )
+    .unwrap();
+    let run = |args: &[&str], env: Option<&str>| {
+        let mut command = vela();
+        command.current_dir(dir.path()).args(args).arg("main.js").env_remove("VELA_ERRORS");
+        if let Some(style) = env {
+            command.env("VELA_ERRORS", style);
+        }
+        let output = command.output().unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "done\n");
+        String::from_utf8(output.stderr).unwrap()
+    };
+    let detailed = run(&[], None);
+    for part in [
+        "Error: cannot load\n",
+        "main.js:6:15",
+        "thrown here",
+        "= code: 'E_LOAD'",
+        "caused by: TypeError: bad: q\n",
+        "main.js:4:12",
+        "^^^^^ thrown in dep (inner)",
+        "(2 in dep not shown)",
+    ] {
+        assert!(detailed.contains(part), "{part}: {detailed}");
+    }
+    assert!(!detailed.contains("node:internal"), "{detailed}");
+
+    // Node 26.12's first lines; the frames of its own loader differ.
+    let node = run(&["--errors=node"], None);
+    let (place, rest) = node.split_once('\n').unwrap();
+    assert!(place.ends_with("main.js:8"), "{node}");
+    assert!(rest.starts_with("    throw e;\n    ^\n\nError: cannot load\n    at load ("), "{node}");
+    assert!(rest.contains("  code: 'E_LOAD',\n  [cause]: TypeError: bad: q\n"), "{node}");
+    assert!(rest.contains("\n\nNode.js v"), "{node}");
+
+    assert_eq!(run(&[], Some("node")), node);
+    fs::write(dir.path().join("package.json"), r#"{ "vela": { "errors": "node" } }"#).unwrap();
+    assert_eq!(run(&[], None), node);
+    assert_eq!(run(&["--errors=detailed"], None), detailed);
+}
+
+/// Runtime errors keep where they were thrown through `finally`, and any value has a report.
+#[test]
+fn uncaught_errors_keep_their_place_through_finally() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("case.cjs");
+    for (source, header, place) in [
+        ("const o = {};\ntry { o.a.b; } finally { o.c = 1; }", "TypeError: Cannot read properties of undefined (reading 'b')", "case.cjs:2:11"),
+        ("function* g() { try { yield 1; } finally { } }\nfor (const x of g()) {\n  throw x;\n}", "Uncaught: 1", "case.cjs:3:3"),
+        ("throw Symbol('q');", "Uncaught: Symbol(q)", "case.cjs:1:1"),
+    ] {
+        fs::write(&file, source).unwrap();
+        let output = vela().arg(&file).env_remove("VELA_ERRORS").output().unwrap();
+        let text = String::from_utf8(output.stderr).unwrap();
+        assert!(text.starts_with(header) && text.contains(place), "{source}: {text}");
+    }
+}
+
 #[test]
 fn node_help_keeps_compiler_options_separate() {
     for args in [vec!["--help"], vec!["run", "--help"]] {
