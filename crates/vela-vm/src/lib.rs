@@ -3953,14 +3953,14 @@ impl Vm {
             (Fault::ReadOnly, Insn::SetProp { site: at, .. }) => {
                 let site = site(at)?;
                 format!(
-                    "Cannot assign to read only property '{}' of object '{}'",
+                    "Cannot assign to read only property '{}' of {}",
                     name(site),
                     self.assign_target(program, reg(site.obj.into())),
                 )
             }
             (Fault::ReadOnly, Insn::SetIndex { obj, key, .. }) => {
                 format!(
-                    "Cannot assign to read only property '{}' of object '{}'",
+                    "Cannot assign to read only property '{}' of {}",
                     self.property_name(program, reg(key.into())),
                     self.assign_target(program, reg(obj.into())),
                 )
@@ -4015,19 +4015,11 @@ impl Vm {
             }
             (Fault::SetOnPrimitive, Insn::SetProp { site: at, .. }) => {
                 let site = site(at)?;
-                let value = reg(site.obj.into());
-                let kind = match value.unpack() {
-                    V::Str(_) => "string",
-                    V::Num(_) => "number",
-                    V::Bool(_) => "boolean",
-                    V::Symbol(_) => "symbol",
-                    _ => "bigint",
-                };
-                let (name, value) = (name(site), self.property_name(program, value));
-                if kind == "string" && name == "length" {
-                    return Some(format!("Cannot assign to read only property 'length' of string '{value}'"));
-                }
-                format!("Cannot create property '{name}' on {kind} '{value}'")
+                format!("Cannot create property '{}' on {}", name(site), self.assign_target(program, reg(site.obj.into())))
+            }
+            (Fault::SetOnPrimitive, Insn::SetIndex { obj, key, .. }) => {
+                let key = self.property_name(program, reg(key.into()));
+                format!("Cannot create property '{key}' on {}", self.assign_target(program, reg(obj.into())))
             }
             (Fault::InNeedsObject, Insn::HasProp { key, obj, .. }) => {
                 let (key, value) = (reg(key.into()), reg(obj.into()));
@@ -4110,16 +4102,34 @@ impl Vm {
     }
 
 
-    /// The receiver text V8 puts after `of object` in a read-only assignment.
+    /// What an assignment that failed was to, as V8 says it: `object '#<Point>'`,
+    /// `string 'abc'`.
     fn assign_target(&self, program: &Program, value: Val) -> String {
-        match value.unpack() {
-            V::Array(_) => "[object Array]".into(),
-            _ => self.object_text(program, value),
-        }
+        let kind = match value.unpack() {
+            V::Array(_) => return "object '[object Array]'".into(),
+            V::Str(_) => "string",
+            V::Num(_) => "number",
+            V::Bool(_) => "boolean",
+            V::Symbol(_) => "symbol",
+            V::BigInt(_) => "bigint",
+            _ => return format!("object '{}'", self.object_text(program, value)),
+        };
+        format!("{kind} '{}'", self.property_name(program, value))
     }
 
     /// An object as V8 shows it: `#<Point>`, by the constructor that made it.
     fn object_text(&self, program: &Program, value: Val) -> String {
+        let wrapper = match value.unpack() {
+            V::Str(_) => Some("String"),
+            V::Num(_) => Some("Number"),
+            V::Bool(_) => Some("Boolean"),
+            V::Symbol(_) => Some("Symbol"),
+            V::BigInt(_) => Some("BigInt"),
+            _ => None,
+        };
+        if let Some(wrapper) = wrapper {
+            return format!("[object {wrapper}]");
+        }
         let made = value.as_object().and_then(|index| self.heap.objects.get(index)).map(|rec| rec.made_func);
         let made = made.filter(|&func| func != heap::NO_MADE_FUNC);
         let name = made.and_then(|func| self.heap.fn_meta(program.pool(), func)).map(|meta| String::from_utf16_lossy(&meta.name));
@@ -4156,6 +4166,7 @@ impl Vm {
                 number_units(n, &mut text);
                 String::from_utf16_lossy(&text)
             }
+            V::BigInt(_) => self.heap.bigint_units(value, 10).map(|digits| String::from_utf16_lossy(&digits)).unwrap_or_default(),
             _ => self.describe(program, value),
         }
     }

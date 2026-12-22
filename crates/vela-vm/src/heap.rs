@@ -2937,16 +2937,31 @@ impl Heap {
         self.set_receiver(pool, target, target, atom, value)
     }
 
+    /// `target[atom] = value` for a primitive: only a setter it inherits (or a proxy among
+    /// its prototypes) can take it.
+    fn set_on_primitive(&mut self, pool: Pool<'_>, target: Val, atom: u32, value: Val) -> Result<Ic, RunError> {
+        if matches!(target.unpack(), V::Undefined | V::Null) {
+            return Err(RunError::Fault(Fault::SetNullish));
+        }
+        if let V::Str(s) = target.unpack() {
+            let index = index_name(self.atoms.name(pool, atom));
+            if atom == LENGTH || index.is_some_and(|i| (i as usize) < units(pool, self, s).len()) {
+                return Err(RunError::Fault(Fault::ReadOnly));
+            }
+        }
+        if let V::Object(proto) = self.prototype_of(pool, target)?.unpack()
+            && let Some(ic) = self.inherited_set(pool, proto, atom, target, value)?
+        {
+            return Ok(ic);
+        }
+        Err(RunError::Fault(Fault::SetOnPrimitive))
+    }
+
     /// `set` on object `target`, where a setter runs with `receiver` as `this`: the
     /// function or array whose properties `target` holds, or `target` itself.
     fn set_receiver(&mut self, pool: Pool<'_>, target: Val, receiver: Val, atom: u32, value: Val) -> Result<Ic, RunError> {
         let V::Object(index) = target.unpack() else {
-            return Err(match target.unpack() {
-                V::Undefined | V::Null => {
-                    RunError::Fault(Fault::SetNullish)
-                }
-                _ => RunError::Fault(Fault::SetOnPrimitive),
-            });
+            return self.set_on_primitive(pool, target, atom, value);
         };
         let rec = self.object(index)?;
         if rec.proxy != NO_PROXY {

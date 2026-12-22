@@ -231,6 +231,11 @@ fn classes_called_without_new() {
 }
 
 #[test]
+fn writes_to_primitives_run_inherited_setters() {
+    agree_with_file("primitive_setters.cjs");
+}
+
+#[test]
 fn default_constructors_pass_their_arguments_on() {
     agree_with_file("default_constructors.cjs");
 }

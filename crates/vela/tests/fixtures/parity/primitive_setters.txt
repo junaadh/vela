@@ -1,0 +1,73 @@
+number vNumber ok
+number vString TypeError Cannot create property 'vString' on number '5'
+number vBoolean TypeError Cannot create property 'vBoolean' on number '5'
+number vSymbol TypeError Cannot create property 'vSymbol' on number '5'
+number vBigInt TypeError Cannot create property 'vBigInt' on number '5'
+number vObject ok
+number length TypeError Cannot create property 'length' on number '5'
+number 0 TypeError Cannot create property '0' on number '5'
+number none TypeError Cannot create property 'none' on number '5'
+number toString TypeError Cannot create property 'toString' on number '5'
+named 7
+named none TypeError Cannot create property 'none' on number '5'
+named length TypeError Cannot create property 'length' on number '5'
+string vNumber TypeError Cannot create property 'vNumber' on string 'str'
+string vString ok
+string vBoolean TypeError Cannot create property 'vBoolean' on string 'str'
+string vSymbol TypeError Cannot create property 'vSymbol' on string 'str'
+string vBigInt TypeError Cannot create property 'vBigInt' on string 'str'
+string vObject ok
+string length TypeError Cannot assign to read only property 'length' of string 'str'
+string 0 TypeError Cannot assign to read only property '0' of string 'str'
+string none TypeError Cannot create property 'none' on string 'str'
+string toString TypeError Cannot create property 'toString' on string 'str'
+named 7
+named none TypeError Cannot create property 'none' on string 'str'
+named length TypeError Cannot assign to read only property 'length' of string 'str'
+boolean vNumber TypeError Cannot create property 'vNumber' on boolean 'true'
+boolean vString TypeError Cannot create property 'vString' on boolean 'true'
+boolean vBoolean ok
+boolean vSymbol TypeError Cannot create property 'vSymbol' on boolean 'true'
+boolean vBigInt TypeError Cannot create property 'vBigInt' on boolean 'true'
+boolean vObject ok
+boolean length TypeError Cannot create property 'length' on boolean 'true'
+boolean 0 TypeError Cannot create property '0' on boolean 'true'
+boolean none TypeError Cannot create property 'none' on boolean 'true'
+boolean toString TypeError Cannot create property 'toString' on boolean 'true'
+named 7
+named none TypeError Cannot create property 'none' on boolean 'true'
+named length TypeError Cannot create property 'length' on boolean 'true'
+symbol vNumber TypeError Cannot create property 'vNumber' on symbol 'Symbol(q)'
+symbol vString TypeError Cannot create property 'vString' on symbol 'Symbol(q)'
+symbol vBoolean TypeError Cannot create property 'vBoolean' on symbol 'Symbol(q)'
+symbol vSymbol ok
+symbol vBigInt TypeError Cannot create property 'vBigInt' on symbol 'Symbol(q)'
+symbol vObject ok
+symbol length TypeError Cannot create property 'length' on symbol 'Symbol(q)'
+symbol 0 TypeError Cannot create property '0' on symbol 'Symbol(q)'
+symbol none TypeError Cannot create property 'none' on symbol 'Symbol(q)'
+symbol toString TypeError Cannot create property 'toString' on symbol 'Symbol(q)'
+named 7
+named none TypeError Cannot create property 'none' on symbol 'Symbol(q)'
+named length TypeError Cannot create property 'length' on symbol 'Symbol(q)'
+bigint vNumber TypeError Cannot create property 'vNumber' on bigint '10'
+bigint vString TypeError Cannot create property 'vString' on bigint '10'
+bigint vBoolean TypeError Cannot create property 'vBoolean' on bigint '10'
+bigint vSymbol TypeError Cannot create property 'vSymbol' on bigint '10'
+bigint vBigInt ok
+bigint vObject ok
+bigint length TypeError Cannot create property 'length' on bigint '10'
+bigint 0 TypeError Cannot create property '0' on bigint '10'
+bigint none TypeError Cannot create property 'none' on bigint '10'
+bigint toString TypeError Cannot create property 'toString' on bigint '10'
+named 7
+named none TypeError Cannot create property 'none' on bigint '10'
+named length TypeError Cannot create property 'length' on bigint '10'
+compound 8
+log Numbernumber51,Objectnumber51,Objectnumber52,Stringstringstr1,Objectstringstr1,Objectstringstr2,Booleanbooleantrue1,Objectbooleantrue1,Objectbooleantrue2,SymbolsymbolSymbol(q)1,ObjectsymbolSymbol(q)1,ObjectsymbolSymbol(q)2,BigIntbigint101,Objectbigint101,Objectbigint102,Numbernumber58
+sloppy quiet
+Reflect true
+log Numbernumber54
+proxy proxyzipboolean
+read only TypeError Cannot assign to read only property 'ro' of string 'a'
+getter only TypeError Cannot set property go of [object String] which has only a getter
