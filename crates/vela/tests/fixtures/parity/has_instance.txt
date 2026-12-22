@@ -1,0 +1,8 @@
+instanceof chain boolean true
+extends proxy boolean true
+direct proxy boolean true
+if string no
+not boolean false
+trap string true Symbol(Symbol.hasInstance)
+getter string true,false
+own string true,false

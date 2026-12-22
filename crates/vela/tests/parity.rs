@@ -236,6 +236,11 @@ fn methods_are_read_before_their_arguments() {
 }
 
 #[test]
+fn instanceof_calls_what_a_getter_gives() {
+    agree_with_file("has_instance.cjs");
+}
+
+#[test]
 fn date_strings() {
     agree_with_file("date_strings.cjs");
 }

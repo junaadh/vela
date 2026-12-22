@@ -5900,8 +5900,16 @@ impl Heap {
         let symbol = self.intrinsics[HAS_INSTANCE_SYMBOL];
         if symbol != Val::UNDEFINED && matches!(class.unpack(), V::Object(_) | V::Fn(_) | V::Closure(_)) {
             let atom = self.key(pool, symbol)?;
-            let method = self.get(pool, class, atom)?;
-            if !matches!(method.unpack(), V::Undefined | V::Null) && method != self.intrinsics[FUNCTION_HAS_INSTANCE] {
+            let method = match self.get(pool, class, atom) {
+                Ok(method) => Some(method),
+                // Behind a getter or a proxy, which has not run: the prelude looks the
+                // method up itself, and calls it.
+                Err(RunError::Fault(Fault::AccessorCall)) => None,
+                Err(error) => return Err(error),
+            };
+            if method.is_none_or(|method| {
+                !matches!(method.unpack(), V::Undefined | V::Null) && method != self.intrinsics[FUNCTION_HAS_INSTANCE]
+            }) {
                 self.pending = Some(Pending::setter(
                     self.intrinsics[INSTANCE_OF_CALL],
                     class,
