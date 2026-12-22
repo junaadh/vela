@@ -124,6 +124,7 @@ impl Line<'_> {
         let p = self.program;
         match insn {
             Undecoded {} => op("undecoded", String::new()),
+            EachNext { kind } => op("each.next", format!("{kind}")),
             // dst only
             Undef { dst } => op("undef", format!("r{dst}")),
             Null { dst } => op("null", format!("r{dst}")),

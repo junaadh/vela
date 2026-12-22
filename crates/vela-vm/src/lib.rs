@@ -463,6 +463,46 @@ pub struct Program {
     frames: std::cell::RefCell<Vec<(u32, u32)>>,
     /// For dynamic programs, pointer to the main program owning the shared pool.
     pool_owner: Option<*const Program>,
+    /// Where the program's [EACH_CODE] cells for `array.forEach(f)` and its kin are: what
+    /// `f` returns to (see [Program::each_pc]).
+    each_at: u32,
+}
+
+/// Two cells per [Each], both [Insn::EachNext]: a call from the first returns to the second,
+/// so a trace finds the call's site in the first, as at any call.
+const EACH_CODE: usize = Each::ALL.len() * 2;
+
+/// The registers of the loop behind `array.forEach(f)` and its kin, at the frame's base.
+mod each_reg {
+    /// What `f` gave.
+    pub(crate) const GIVEN: usize = 0;
+    /// The array made so far, the value reduced, or what the loop gives if it runs out.
+    pub(crate) const RESULT: usize = 1;
+    pub(crate) const ITEM: usize = 2;
+    pub(crate) const ARRAY: usize = 3;
+    pub(crate) const CALLEE: usize = 4;
+    pub(crate) const THIS: usize = 5;
+    /// The element `f` was called for.
+    pub(crate) const INDEX: usize = 6;
+    /// The array's length when the loop began.
+    pub(crate) const LEN: usize = 7;
+    pub(crate) const FRAME: usize = 8;
+}
+
+/// What the loop of `array.forEach(f)` does next.
+pub(crate) enum EachStep {
+    /// Call `f`, the function `func` with `captures`, with the `argc` arguments above the
+    /// loop's frame.
+    Call { func: u32, captures: Option<ClosureRec>, argc: usize },
+    /// The loop is over: what the method returns.
+    Done(Val),
+}
+
+/// Puts the [EACH_CODE] cells at `at`.
+fn put_each_code(code: &[Cell<Insn>], at: usize) {
+    for (i, cell) in code[at..at + EACH_CODE].iter().enumerate() {
+        cell.set(Insn::EachNext { kind: (i / 2) as u16 });
+    }
 }
 
 /// Functions lowered once and shared by programs lowered after them ([Program::link]):
@@ -636,7 +676,27 @@ impl Program {
 
     /// What a trace shows for the code at `pc`.
     fn frame(&self, pc: usize) -> Option<StackFrame> {
+        if let Some(each) = self.each_at_pc(pc) {
+            return Some(StackFrame {
+                function: format!("Array.{}", each.name()),
+                file: "<anonymous>".into(),
+                line: 0,
+                column: 0,
+                len: 0,
+            });
+        }
         self.with_debug(pc, |debug, pc| debug.frame(pc))
+    }
+
+    /// Where a call of `f` by `array.forEach(f)` (`each`) returns to.
+    pub(crate) fn each_pc(&self, each: Each) -> usize {
+        self.each_at as usize + each.index() as usize * 2 + 1
+    }
+
+    /// Which loop's cells `pc` is in, if it is in them.
+    fn each_at_pc(&self, pc: usize) -> Option<Each> {
+        let i = pc.checked_sub(self.each_at as usize)?;
+        Each::ALL.get(i / 2).copied().filter(|_| i < EACH_CODE)
     }
 
     /// The source name of local `slot` in the function holding `pc`.
@@ -663,7 +723,7 @@ impl Program {
         let sized = |roomy: bool| {
             let room = |usual: usize, needed: usize| if roomy { usual.max(needed) } else { needed };
             Some(Self {
-                code: table::blank_code(room(1 << 24, first.code.len()))?,
+                code: table::blank_code(room(1 << 24, first.code.len() + EACH_CODE))?,
                 operands: Table::with_room(room(1 << 24, first.operands.len()))?,
                 nums: Table::with_room(room(1 << 20, first.nums.len()))?,
                 bigints: Table::with_room(room(1 << 16, first.bigints.len()))?,
@@ -684,15 +744,16 @@ impl Program {
                 lazy: None,
                 func_base,
                 dyn_strs: Table::with_room(room(1 << 22, first.strs.len()))?,
-                filled: Cell::new(0),
+                filled: Cell::new(EACH_CODE),
                 files: Default::default(),
                 frames: Default::default(),
                 pool_owner: Some(main),
+                each_at: 0,
             })
         };
-        sized(true)
-            .or_else(|| sized(false))
-            .ok_or(Fault::NoCodeMemory).map_err(RunError::Fault)
+        let program = sized(true).or_else(|| sized(false)).ok_or(Fault::NoCodeMemory).map_err(RunError::Fault)?;
+        put_each_code(&program.code, 0);
+        Ok(program)
     }
 
     /// Whether `added` fits in what is left of a [Program::runtime].
@@ -743,6 +804,9 @@ impl Program {
     /// The function holding `pc`, by its place in `funcs`. Functions compiled late are out of
     /// order there, so this looks at each: for paths that rarely run.
     fn func_at(&self, pc: usize) -> Option<u32> {
+        if self.each_at_pc(pc).is_some() {
+            return None;
+        }
         (0u32..)
             .zip(self.funcs.iter())
             .map(|(at, info)| (info.get().entry, at))
@@ -753,6 +817,9 @@ impl Program {
 
     /// The frame size of the function holding `pc`.
     fn frame_at(&self, pc: usize) -> Option<u32> {
+        if self.each_at_pc(pc).is_some() {
+            return Some(each_reg::FRAME as u32);
+        }
         if self.pool_owner.is_none() {
             let func = self.funcs.partition_point(|info| info.get().entry as usize <= pc);
             return Some(self.funcs.get(func.checked_sub(1)?)?.get().frame);
@@ -771,10 +838,12 @@ impl Program {
         // The base's code not read yet stays untouched zero pages: only what was lowered
         // onto it is copied.
         let read = lowered.lazy.as_ref().map_or(0, |lazy| lazy.code_len as usize);
-        let code = table::blank_code(lowered.code.len()).expect("memory for the program's code");
+        let each_at = lowered.code.len();
+        let code = table::blank_code(each_at + EACH_CODE).expect("memory for the program's code");
         for (cell, &insn) in code[read..].iter().zip(&lowered.code[read..]) {
             cell.set(insn);
         }
+        put_each_code(&code, each_at);
         drop(lowered.code);
         Self {
             code,
@@ -802,6 +871,7 @@ impl Program {
             files: Default::default(),
             frames: Default::default(),
             pool_owner: None,
+            each_at: each_at as u32,
         }
     }
 
@@ -1623,119 +1693,163 @@ impl Vm {
         }
     }
 
-    /// `array.map(f)` and its kin, `values` the arguments: the loop here, `f` called from
-    /// it. `None`, with nothing done, for what only the prelude's function does: anything but
-    /// an array and a function.
+    /// `array.map(f)` and its kin, the `argc` arguments at `top`: the loop's frame pushed
+    /// there, as the frame of a call made from `ret_pc`, and `f` entered for the first
+    /// element, to return to [Insn::EachNext]. `None`, with nothing done, for what only the
+    /// prelude's function does: anything but an array and a function.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn each_element(
+    fn each_begin(
         &mut self,
-        current: &Program,
+        program: &Program,
         host: &dyn Host,
         limits: Limits,
-        top: usize,
         each: Each,
         target: Val,
         argc: usize,
-    ) -> Result<Option<Val>, RunError> {
+        base: usize,
+        top: usize,
+        ret_pc: usize,
+        dst: u16,
+    ) -> Result<Option<Made>, RunError> {
+        use each_reg::*;
         let arg = |i: usize| if i < argc { self.regs[top + i] } else { Val::UNDEFINED };
         let (callee, second) = (arg(0), arg(1));
-        let Some((func, captures)) = self.function(callee) else {
+        if self.function(callee).is_none() {
             return Ok(None);
-        };
+        }
         let V::Array(array) = target.unpack() else {
             return Ok(None);
         };
-        let len = self.heap.array_len(array);
         let makes = matches!(each, Each::Map | Each::Filter);
         // `reduce` without a first value takes the first element, or throws.
         let reduces = each == Each::Reduce;
         if (makes && !self.heap.plain_array_species(target)) || (reduces && argc < 2) {
             return Ok(None);
         }
-        if stacker::remaining_stack().is_some_and(|left| left < NEST_STACK) {
+        if self.frames.len() >= limits.call_depth {
             return Err(RunError::CallLimit);
         }
-        let (program, func) = self.foreign(current, func)?;
-        // What the loop holds while `f` runs, where a collection sees it: the result so
-        // far and the element.
-        let held = top + argc;
-        let base = held + 2;
-        self.reserve(base);
-        self.regs[held] = match each {
+        let len = self.heap.array_len(array);
+        let result = match each {
             Each::Map => self.heap.new_array((0..len).map(|_| Val::UNDEFINED))?,
             Each::Filter => self.heap.new_array(std::iter::empty())?,
             Each::Reduce => second,
-            _ => Val::UNDEFINED,
-        };
-        self.regs[held + 1] = Val::UNDEFINED;
-        let this = if reduces { Val::UNDEFINED } else { second };
-        let saved = self.interrupt(current, captures);
-        let mut result = Ok(match each {
             Each::Some => Val::bool(false),
             Each::Every => Val::bool(true),
             Each::FindIndex => Val::num(-1.0),
-            _ => Val::UNDEFINED,
+            Each::Visit | Each::Find => Val::UNDEFINED,
+        };
+        self.reserve(top + FRAME);
+        let regs = &mut self.regs[top..top + FRAME];
+        regs[GIVEN] = Val::UNDEFINED;
+        regs[RESULT] = result;
+        regs[ITEM] = Val::UNDEFINED;
+        regs[ARRAY] = target;
+        regs[CALLEE] = callee;
+        regs[THIS] = if reduces { Val::UNDEFINED } else { second };
+        regs[INDEX] = Val::num(-1.0);
+        regs[LEN] = Val::num(f64::from(len));
+        self.frames.push(Frame {
+            closure: 0,
+            ret_pc: ret_pc as u32,
+            base: base as u32,
+            top: top as u32,
+            dst: dst.into(),
+            realm: self.current_realm,
         });
-        for i in 0..len {
-            let at = Val::num(f64::from(i));
-            let item = match self.heap.array_item(array, i) {
-                Some(item) => item,
-                None => match self.missing_item(current, host, limits, base, target, at, matches!(each, Each::Find | Each::FindIndex)) {
-                    Ok(Some(item)) => item,
-                    Ok(None) => {
-                        if each == Each::Map {
-                            self.heap.leave_hole(self.regs[held], i);
-                        }
-                        continue;
-                    }
-                    Err(error) => {
-                        result = Err(error);
-                        break;
-                    }
-                },
-            };
-            self.regs[held + 1] = item;
-            let called = if reduces {
-                let so_far = self.regs[held];
-                self.run_call(program, func, host, limits, base, callee, captures, this, &[so_far, item, at, target])
-            } else {
-                self.run_call(program, func, host, limits, base, callee, captures, this, &[item, at, target])
-            };
-            let given = match called {
-                Ok(given) => given,
-                Err(error) => {
-                    result = Err(error);
-                    break;
-                }
-            };
-            let item = self.regs[held + 1];
+        let step = self.each_next(program, host, limits, each, top, None).and_then(|step| match step {
+            EachStep::Call { func, captures, argc } => {
+                let (base, top, pc) = self.each_enter(program, &limits, each, top, func, captures, argc)?;
+                Ok(Made::Entered { pc, base, top })
+            }
+            EachStep::Done(value) => Ok(Made::Value(value)),
+        });
+        if !matches!(step, Ok(Made::Entered { .. })) {
+            self.frames.pop();
+        }
+        step.map(Some)
+    }
+
+    /// Enters `f` for [EachStep::Call] from the loop's frame at `at`, to return to
+    /// [Insn::EachNext]: where to run on.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn each_enter(
+        &mut self,
+        program: &Program,
+        limits: &Limits,
+        each: Each,
+        at: usize,
+        func: u32,
+        captures: Option<ClosureRec>,
+        argc: usize,
+    ) -> Result<(usize, usize, usize), RunError> {
+        use each_reg::*;
+        let (callee, this) = (self.regs[at + CALLEE], self.regs[at + THIS]);
+        let ret_pc = program.each_pc(each);
+        self.enter_passed(program, func, callee, captures, this, argc, at, at + FRAME, ret_pc, GIVEN as u32, limits, false)
+    }
+
+    /// The loop of `array.map(f)` and its kin, its frame at `at`, once `f` returned
+    /// `given` (`None` before the first call): `f` entered for the next element, or what
+    /// the method returns.
+    pub(crate) fn each_next(
+        &mut self,
+        program: &Program,
+        host: &dyn Host,
+        limits: Limits,
+        each: Each,
+        at: usize,
+        given: Option<Val>,
+    ) -> Result<EachStep, RunError> {
+        use each_reg::*;
+        let reg = |vm: &Self, i: usize| vm.regs[at + i];
+        let index = reg(self, INDEX).as_num().unwrap_or(0.0);
+        if let Some(given) = given {
+            let result = reg(self, RESULT);
             match each {
-                Each::Map => self.heap.put_item(self.regs[held], i, given),
-                Each::Reduce => self.regs[held] = given,
-                Each::Filter if given.truthy() => {
-                    if let Err(error) = self.heap.push_item(self.regs[held], item) {
-                        result = Err(error);
-                        break;
-                    }
-                }
-                Each::Some | Each::Find | Each::FindIndex if given.truthy() => {
-                    result = Ok(match each {
-                        Each::Some => Val::bool(true),
-                        Each::Find => item,
-                        _ => at,
-                    });
-                    break;
-                }
-                Each::Every if !given.truthy() => {
-                    result = Ok(Val::bool(false));
-                    break;
-                }
+                Each::Map => self.heap.put_item(result, index as u32, given),
+                Each::Reduce => self.regs[at + RESULT] = given,
+                Each::Filter if given.truthy() => self.heap.push_item(result, reg(self, ITEM))?,
+                Each::Some if given.truthy() => return Ok(EachStep::Done(Val::bool(true))),
+                Each::Find if given.truthy() => return Ok(EachStep::Done(reg(self, ITEM))),
+                Each::FindIndex if given.truthy() => return Ok(EachStep::Done(Val::num(index))),
+                Each::Every if !given.truthy() => return Ok(EachStep::Done(Val::bool(false))),
                 _ => {}
             }
         }
-        self.restore(saved);
-        let result = result?;
-        Ok(Some(if makes || reduces { self.regs[held] } else { result }))
+        let (target, callee) = (reg(self, ARRAY), reg(self, CALLEE));
+        let len = reg(self, LEN).as_num().unwrap_or(0.0) as u32;
+        let V::Array(array) = target.unpack() else {
+            return Err(RunError::Fault(Fault::NotFunction));
+        };
+        let mut i = (index + 1.0) as u32;
+        let item = loop {
+            if i >= len {
+                return Ok(EachStep::Done(reg(self, RESULT)));
+            }
+            let at_i = Val::num(f64::from(i));
+            if let Some(item) = self.heap.array_item(array, i) {
+                break item;
+            }
+            let always = matches!(each, Each::Find | Each::FindIndex);
+            match self.missing_item(program, host, limits, at + FRAME, target, at_i, always)? {
+                Some(item) => break item,
+                None if each == Each::Map => self.heap.leave_hole(reg(self, RESULT), i),
+                None => {}
+            }
+            i += 1;
+        };
+        let index = Val::num(f64::from(i));
+        self.regs[at + INDEX] = index;
+        self.regs[at + ITEM] = item;
+        let (func, captures) = self.function(callee).ok_or(Fault::NotFunction)?;
+        let args = at + FRAME;
+        let argc = if each == Each::Reduce {
+            self.pass_values(&[reg(self, RESULT), item, index, target], args)
+        } else {
+            self.pass_values(&[item, index, target], args)
+        };
+        Ok(EachStep::Call { func, captures, argc })
     }
 
     /// The prelude's `sortItems(items, compare, byText)`: sorts array `items`, which no
@@ -2656,6 +2770,11 @@ impl Vm {
                 left = false;
                 continue;
             }
+            if let Direct::Each(each) = entry.direct
+                && let Some(made) = self.each_begin(program, host, limits, each, this, argc, base, top, ret_pc, dst)?
+            {
+                return Ok(made);
+            }
             match self.call_direct(program, host, limits, entry, callee, captures, this, argc, top)? {
                 Some(value) => return Ok(Made::Value(value)),
                 None => break (func, captures),
@@ -2774,7 +2893,6 @@ impl Vm {
     ) -> Result<Option<Val>, RunError> {
         match entry.direct {
             Direct::Body => return self.call_body(program, host, limits, callee, captures, this, argc, top),
-            Direct::Each(each) => return self.each_element(program, host, limits, top, each, this, argc),
             Direct::SortItems => return self.sort_items(program, host, limits, top, argc),
             _ => {}
         }
@@ -3909,6 +4027,8 @@ impl Vm {
                     program.read_function_at(here)?;
                     pc = here;
                 }
+                // Only the threaded handlers make calls that return here.
+                Insn::EachNext { .. } => return Err(RunError::Fault(Fault::JumpRange)),
                 Insn::Undef { dst } => r!(dst) = Val::UNDEFINED,
                 Insn::Null { dst } => r!(dst) = Val::NULL,
                 Insn::Bool { dst, value } => r!(dst) = Val::bool(value),

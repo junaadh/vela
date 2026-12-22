@@ -169,6 +169,11 @@ fn sloppy_block_functions_are_vars_too() {
 }
 
 #[test]
+fn array_callbacks_run_in_the_callers_loop() {
+    agree_with_file("array_callbacks.cjs");
+}
+
+#[test]
 fn sloppy_arguments_are_the_parameters() {
     agree_with_file("mapped_arguments.cjs");
 }

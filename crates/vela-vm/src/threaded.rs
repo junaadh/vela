@@ -4,6 +4,7 @@
 use vela_ir::Type;
 
 use crate::heap::bigint::Arith;
+use crate::heap::direct::Each;
 
 use crate::{
     Fault, Exit, Host, Limits, Program, RunError, Vm,
@@ -226,6 +227,103 @@ fn enter_with(
         .ok()?;
     // A plain call's receiver. Method and constructor calls set theirs after entering.
     vm.this_arg = Val::UNDEFINED;
+    cx.base = top;
+    cx.top = new_top;
+    Some(info.entry as usize)
+}
+
+/// [Insn::EachNext]'s usual step, for an array with the next element there and an `f` of
+/// this program that needs nothing [Vm::enter] alone does: what `f` gave taken and `f`
+/// entered for that element, like a call by [enter_with]. Where `f` starts. `None`, with
+/// nothing changed, for anything else, which [Vm::each_next] does.
+#[inline(always)]
+fn each_fast(cx: &mut Cx<'_>, each: Each, ret_pc: usize) -> Option<usize> {
+    use crate::each_reg::*;
+    let program = cx.program;
+    let vm = &mut *cx.vm;
+    let (at, top) = (cx.base, cx.top);
+    if top != at + FRAME || vm.frames.len() >= cx.limits.call_depth || vm.frames.len() == vm.frames.capacity() {
+        return None;
+    }
+    let held: &[Val; FRAME] = vm.regs.get(at..top)?.try_into().ok()?;
+    let &[given, result, item, target, callee, this, index, len] = held;
+    // The steps that end the loop are the slow path's.
+    let ends = match each {
+        Each::Some | Each::Find | Each::FindIndex => given.truthy(),
+        Each::Every => !given.truthy(),
+        _ => false,
+    };
+    let (Some(index), Some(len)) = (index.as_num(), len.as_num()) else {
+        return None;
+    };
+    let next = index as u32 + 1;
+    if ends || index < 0.0 || next >= len as u32 {
+        return None;
+    }
+    let V::Array(array) = target.unpack() else {
+        return None;
+    };
+    let next_item = vm.heap.array_item(array, next)?;
+    let (func, captures) = match callee.unpack() {
+        V::Fn(func) => (func, None),
+        V::Closure(index) => {
+            let rec = vm.heap.closure(index)?;
+            (rec.func, Some(rec))
+        }
+        _ => return None,
+    };
+    let local = program.is_local_func(func)?;
+    let info = program.funcs.get(local as usize)?.get();
+    // A rest parameter allocates, and a callee read needs the function: `enter` does those.
+    if info.rest || info.callee || info.entry == crate::load::FuncInfo::LATER {
+        return None;
+    }
+    let (params, locals) = (info.params as usize, info.locals as usize);
+    let new_top = top + info.frame as usize;
+    let caps = captures.map_or(Some(0), |rec| vm.heap.captures(rec).map(<[u32]>::len))?;
+    if new_top > vm.regs.len() || params + locals > info.frame as usize || caps > locals {
+        return None;
+    }
+    // From here on nothing fails but what changes nothing.
+    match each {
+        Each::Map => vm.heap.put_item(result, index as u32, given),
+        Each::Filter if given.truthy() => vm.heap.push_item(result, item).ok()?,
+        _ => {}
+    }
+    let acc = if each == Each::Reduce { given } else { result };
+    let at_next = Val::num(f64::from(next));
+    let caps = captures.and_then(|rec| vm.heap.captures(rec)).unwrap_or(&[]);
+    let (held, frame) = vm.regs[at..new_top].split_at_mut(FRAME);
+    held[RESULT] = acc;
+    held[ITEM] = next_item;
+    held[INDEX] = at_next;
+    let (callee_params, rest) = frame.split_at_mut(params);
+    let reduced = [acc, next_item, at_next, target];
+    let args = if each == Each::Reduce { &reduced[..] } else { &reduced[1..] };
+    for (i, reg) in callee_params.iter_mut().enumerate() {
+        *reg = args.get(i).copied().unwrap_or(Val::UNDEFINED);
+    }
+    let callee_locals = &mut rest[..locals];
+    for reg in callee_locals.iter_mut() {
+        if *reg != Val::UNINIT {
+            *reg = Val::UNINIT;
+        }
+    }
+    for (reg, &cell) in callee_locals.iter_mut().zip(caps) {
+        *reg = Val::cell(cell);
+    }
+    vm.enter_realm(program, func, captures, false);
+    vm.frames
+        .push_within_capacity(Frame {
+            closure: captures.map_or(0, |rec| rec.identity),
+            ret_pc: ret_pc as u32,
+            base: at as u32,
+            top: top as u32,
+            dst: GIVEN as u32,
+            realm: vm.current_realm,
+        })
+        .ok()?;
+    vm.this_arg = this;
     cx.base = top;
     cx.top = new_top;
     Some(info.entry as usize)
@@ -2359,6 +2457,46 @@ handlers! {
         refresh!();
         w!(caller.dst, value);
         next!(caller.ret_pc as usize)
+    }
+
+    /// `array.forEach(f)` and its kin: `f` returned into the loop's frame.
+    EachNext { kind } => fn op_each_next(code, pc, cx) {
+        spend!();
+        safepoint!();
+        let each = Each::ALL[kind as usize % Each::ALL.len()];
+        if let Some(entry) = each_fast(cx, each, pc) {
+            refresh!();
+            next!(entry)
+        }
+        let given = r!(crate::each_reg::GIVEN);
+        cx.vm.fault_pc = pc;
+        match cx.vm.each_next(cx.program, cx.host, cx.limits, each, cx.base, Some(given)) {
+            Ok(crate::EachStep::Call { func, captures, argc }) => {
+                match cx.vm.each_enter(cx.program, &cx.limits, each, cx.base, func, captures, argc) {
+                    Ok((base, top, pc)) => {
+                        cx.base = base;
+                        cx.top = top;
+                        refresh!();
+                        next!(pc)
+                    }
+                    Err(error) => fail!(error),
+                }
+            }
+            Ok(crate::EachStep::Done(value)) => {
+                // Returns from the loop's frame, as `return` does.
+                let Some(caller) = cx.vm.frames.pop().or_else(|| cx.vm.leave_task()) else {
+                    core::mem::forget(cx.outcome.replace(Ok(value)));
+                    return;
+                };
+                cx.base = caller.base as usize;
+                cx.top = caller.top as usize;
+                cx.vm.restore_realm();
+                refresh!();
+                w!(caller.dst, value);
+                next!(caller.ret_pc as usize)
+            }
+            Err(error) => fail!(error),
+        }
     }
 
     IterLen { dst, src } => fn op_iter_len(code, pc, cx) {

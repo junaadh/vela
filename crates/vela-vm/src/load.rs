@@ -204,6 +204,10 @@ pub(crate) enum Insn {
     CallMethodSpread { dst: u16, args: u32 },
     /// `args`: `[len, slots...]`.
     Intrinsics { dst: u16, args: u32 },
+    /// Where `array.forEach(f)` and its kin ([crate::heap::direct::Each], by `kind`) go on
+    /// when `f` returns: its result taken, `f` entered for the next element, or the loop's
+    /// frame returns. Only in a program's trampoline (see `Program::each_pc`).
+    EachNext { kind: u16 },
 }
 }
 
@@ -350,7 +354,8 @@ impl Insn {
             | SetProp { .. }
             | DefineProp { .. }
             | SetIndex { .. }
-            | Undecoded {} => None,
+            | Undecoded {}
+            | EachNext { .. } => None,
         }
     }
 }
@@ -1190,6 +1195,7 @@ impl Shift {
                 // Named, so that a new instruction with a `u32` is a choice made here.
                 Fn { func: _, .. }
                 | Undecoded {}
+                | EachNext { kind: _ }
                 | InitGlobal { cell: _, .. }
                 | SetGlobal { cell: _, .. }
                 | GetGlobal { cell: _, .. }

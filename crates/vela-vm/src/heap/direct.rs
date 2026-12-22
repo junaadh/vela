@@ -43,7 +43,7 @@ pub(crate) enum Direct {
     SetAdd,
     MapSize,
     SetSize,
-    /// These call a function for each element: see `Vm::each_element`.
+    /// These call a function for each element: see `Vm::each_begin`.
     Each(Each),
     /// What evaluating a regular expression literal calls.
     RegExpLiteral,
@@ -95,6 +95,30 @@ pub(crate) enum Each {
     Find,
     FindIndex,
     Reduce,
+}
+
+impl Each {
+    pub(crate) const ALL: [Each; 8] =
+        [Each::Map, Each::Visit, Each::Filter, Each::Some, Each::Every, Each::Find, Each::FindIndex, Each::Reduce];
+
+    /// Its place in [Each::ALL]: which of a program's [crate::load::Insn::EachNext] it returns to.
+    pub(crate) fn index(self) -> u16 {
+        Each::ALL.iter().position(|&each| each == self).unwrap_or(0) as u16
+    }
+
+    /// The method's name, as a trace shows it: `Array.forEach`.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Each::Map => "map",
+            Each::Visit => "forEach",
+            Each::Filter => "filter",
+            Each::Some => "some",
+            Each::Every => "every",
+            Each::Find => "find",
+            Each::FindIndex => "findIndex",
+            Each::Reduce => "reduce",
+        }
+    }
 }
 
 /// By the number `setDirect` gets.
