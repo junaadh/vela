@@ -16,8 +16,9 @@ use bytemuck::AnyBitPattern;
 use vela_sys::pages::Pages;
 use crate::shape::{self, Listing, NO_PROTO, ROOT, Shapes};
 use crate::value::{
-    INCLUDES, INDEX_OF, JOIN, LENGTH, OBJECT_STRING, POP, PROTOTYPE, PUSH, Pool, S, SLICE, V, Val,
-    View, MAX_SHORT, Short, Units, is_narrow, narrow, strict_eq, to_number, units, widen,
+    INCLUDES, INDEX_OF, JOIN, LENGTH, OBJECT_STRING, POP, PROTOTYPE, PUSH, Pool, S, SLICE,
+    TO_STRING, V, VALUE_OF, Val, View, MAX_SHORT, Short, Units, is_narrow, narrow, strict_eq,
+    to_number, units, widen,
 };
 use crate::{FastMap as HashMap, FastSet as HashSet};
 
@@ -484,6 +485,9 @@ const TO_PROPERTY_KEY: usize = 95;
 /// `Object.prototype.valueOf` and `Symbol.toPrimitive`, for plain array-to-string conversion.
 const OBJECT_VALUE_OF: usize = 96;
 const TO_PRIMITIVE_SYMBOL: usize = 97;
+/// `Object.prototype.toString` and `toPrimitiveRest`, for direct object-operator conversion.
+const OBJECT_TO_STRING: usize = 98;
+pub(crate) const TO_PRIMITIVE_REST: usize = 99;
 
 /// What turning a plain array to text does, while `Array.prototype` and `Object.prototype`
 /// keep their shapes and original `join`, `toString` and `valueOf`.
@@ -516,7 +520,7 @@ struct CollectionIteration {
     next: u32,
 }
 
-const INTRINSICS: usize = 98;
+const INTRINSICS: usize = 100;
 
 /// Fixed-size table of prelude-registered intrinsics (`[Val; INTRINSICS]` exceeds std's
 /// 32-element `Default` impl).
@@ -2997,6 +3001,49 @@ impl Heap {
         matches!(self.intrinsics[intrinsic].unpack(), V::Object(_))
     }
 
+    /// The user-enterable `valueOf` or `toString` method for OrdinaryToPrimitive("number")
+    /// on plain object `value`, and whether `Object.prototype.valueOf` was skipped (`true`
+    /// means `toString` is already the last method). `None` when anything unusual is present
+    /// (proxy, `[Symbol.toPrimitive]`, getter, class, `Object.prototype.toString`, etc.).
+    pub(crate) fn primitive_method(&mut self, pool: Pool<'_>, value: Val) -> Option<(Val, bool)> {
+        let V::Object(index) = value.unpack() else {
+            return None;
+        };
+        if self.objects.get(index)?.proxy != NO_PROXY {
+            return None;
+        }
+        let to_primitive_sym = self.intrinsics[TO_PRIMITIVE_SYMBOL];
+        let obj_value_of = self.intrinsics[OBJECT_VALUE_OF];
+        let obj_to_string = self.intrinsics[OBJECT_TO_STRING];
+        if to_primitive_sym == Val::UNDEFINED
+            || obj_value_of == Val::UNDEFINED
+            || obj_to_string == Val::UNDEFINED
+        {
+            return None;
+        }
+        let to_primitive_atom = self.key(pool, to_primitive_sym).ok()?;
+        let exotic = self.data_get(value, to_primitive_atom)?;
+        if !matches!(exotic.unpack(), V::Undefined | V::Null) {
+            return None;
+        }
+        let value_of = self.data_get(value, VALUE_OF)?;
+        if value_of == obj_value_of {
+            let to_string = self.data_get(value, TO_STRING)?;
+            if to_string == obj_to_string
+                || !to_string.is_function()
+                || self.needs_new(to_string)
+                || self.proxy_id(to_string).is_some()
+            {
+                return None;
+            }
+            return Some((to_string, true));
+        }
+        if !value_of.is_function() || self.needs_new(value_of) || self.proxy_id(value_of).is_some() {
+            return None;
+        }
+        Some((value_of, false))
+    }
+
     /// The prelude function that applies an operator to `a` and `b` when one is an
     /// object, converting it through its `valueOf` or `toString`; `None` when neither
     /// is, or without the prelude. `==` (`equality`) converts only an object compared
@@ -4086,30 +4133,20 @@ impl Heap {
         {
             return false;
         }
-        const TO_STRING: [u16; 8] = [
-            b't' as u16, b'o' as u16, b'S' as u16, b't' as u16,
-            b'r' as u16, b'i' as u16, b'n' as u16, b'g' as u16,
-        ];
-        const VALUE_OF: [u16; 7] = [
-            b'v' as u16, b'a' as u16, b'l' as u16, b'u' as u16,
-            b'e' as u16, b'O' as u16, b'f' as u16,
-        ];
-        let to_string_atom = self.atom(pool, &TO_STRING);
-        let value_of_atom = self.atom(pool, &VALUE_OF);
         let Ok(to_primitive_atom) = self.key(pool, to_primitive_sym) else {
             return false;
         };
         let Some((join, join_flags)) = self.shapes.property(array_rec.shape, JOIN) else {
             return false;
         };
-        let Some((to_string, to_string_flags)) = self.shapes.property(array_rec.shape, to_string_atom) else {
+        let Some((to_string, to_string_flags)) = self.shapes.property(array_rec.shape, TO_STRING) else {
             return false;
         };
-        let Some((value_of, value_of_flags)) = self.shapes.property(object_rec.shape, value_of_atom) else {
+        let Some((value_of, value_of_flags)) = self.shapes.property(object_rec.shape, VALUE_OF) else {
             return false;
         };
         if (join_flags | to_string_flags | value_of_flags) & shape::ACCESSOR != 0
-            || self.shapes.property(array_rec.shape, value_of_atom).is_some()
+            || self.shapes.property(array_rec.shape, VALUE_OF).is_some()
             || self.shapes.property(array_rec.shape, to_primitive_atom).is_some()
             || self.shapes.property(object_rec.shape, to_primitive_atom).is_some()
         {

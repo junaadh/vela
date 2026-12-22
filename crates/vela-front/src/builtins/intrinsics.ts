@@ -66,6 +66,8 @@ __vela_native("setIntrinsic", 91, new Set().values());
 __vela_native("setIntrinsic", 92, iteratedSlot);
 __vela_native("setIntrinsic", 96, Object.prototype.valueOf);
 __vela_native("setIntrinsic", 97, Symbol.toPrimitive);
+__vela_native("setIntrinsic", 98, Object.prototype.toString);
+__vela_native("setIntrinsic", 99, toPrimitiveRest);
 
 // The functions the VM can do itself, in the order of `ALL` in heap/direct.rs.
 const sampleResolving = resolvingFunctions(undefined);

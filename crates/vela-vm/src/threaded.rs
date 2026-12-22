@@ -638,35 +638,27 @@ macro_rules! handler {
                     next!(target)
                 }};
             }
-            // An operator meeting an object operand: calls the prelude's `objectOperator`,
-            // whose result lands where the instruction's would, returning to `$ret`.
+            // An operator meeting an object operand: converts directly or calls `objectOperator`,
+            // writing `dst` or entering the conversion call, returning to `$ret`.
             macro_rules! object_operator {
                 ($d ret:expr) => {
                     // SAFETY: as in `decode!`.
                     let insn = unsafe { $code.get_unchecked($pc) }.get();
-                    if let Some((helper, args, dst)) =
-                        $cx.vm.object_operation(insn, $cx.base, $cx.top)
-                    {
-                        spend_here!();
-                        let entered = $cx.vm.enter_spread(
-                            $cx.program,
-                            helper,
-                            Val::UNDEFINED,
-                            &args,
-                            $cx.base,
-                            $cx.top,
-                            $d ret,
-                            dst,
-                            &$cx.limits,
-                        );
-                        let (base, top, entry) = match entered {
-                            Ok(callee) => callee,
-                            Err(error) => fail!(error),
-                        };
-                        $cx.base = base;
-                        $cx.top = top;
-                        refresh!();
-                        next!(entry)
+                    match $cx.vm.step_operator($cx.program, insn, $pc, $d ret, $cx.base, $cx.top, &$cx.limits) {
+                        Ok(crate::OpStep::None) => {}
+                        Ok(crate::OpStep::Entered { base, top, pc }) => {
+                            spend_here!();
+                            $cx.base = base;
+                            $cx.top = top;
+                            refresh!();
+                            next!(pc)
+                        }
+                        Ok(crate::OpStep::Done) => {
+                            safepoint!();
+                            next!($pc + 1)
+                        }
+                        Ok(crate::OpStep::Branch(_)) => unreachable!("fused branch uses op_jnl_slow/op_jng_slow"),
+                        Err(error) => fail!(error),
                     }
                 };
             }
@@ -1058,7 +1050,9 @@ handler! {
     fn op_less_slow(code, pc, cx) {
         decode!(Insn::Less { dst, a, b });
         check!(dst, a, b);
-        object_operator!(pc + 1);
+        if r!(a).converts() || r!(b).converts() {
+            object_operator!(pc + 1);
+        }
         let less = match less_slow(cx, r!(a), r!(b)) {
             Ok(less) => less,
             Err(error) => fail!(error),
@@ -1197,15 +1191,30 @@ handler! {
         let greater = match cx.vm.awaited(pc, cx.base, cx.top) {
             Some(result) => result.truthy(),
             None => {
-                // SAFETY: as in `decode!`.
-                let insn = unsafe { code.get_unchecked(pc) }.get();
-                if cx.vm.object_operation(insn, cx.base, cx.top).is_some() {
-                    cx.vm.await_result(pc, cx.base);
-                }
-                object_operator!(pc);
-                match less_slow(cx, r!(b), r!(a)) {
-                    Ok(greater) => greater,
-                    Err(error) => fail!(error),
+                if r!(a).converts() || r!(b).converts() {
+                    // SAFETY: as in `decode!`.
+                    let insn = unsafe { code.get_unchecked(pc) }.get();
+                    match cx.vm.step_operator(cx.program, insn, pc, pc, cx.base, cx.top, &cx.limits) {
+                        Ok(crate::OpStep::None) => match less_slow(cx, r!(b), r!(a)) {
+                            Ok(greater) => greater,
+                            Err(error) => fail!(error),
+                        },
+                        Ok(crate::OpStep::Entered { base, top, pc }) => {
+                            spend_here!();
+                            cx.base = base;
+                            cx.top = top;
+                            refresh!();
+                            next!(pc)
+                        }
+                        Ok(crate::OpStep::Branch(greater)) => greater,
+                        Ok(crate::OpStep::Done) => unreachable!("fused branch has no dst"),
+                        Err(error) => fail!(error),
+                    }
+                } else {
+                    match less_slow(cx, r!(b), r!(a)) {
+                        Ok(greater) => greater,
+                        Err(error) => fail!(error),
+                    }
                 }
             }
         };
@@ -1227,17 +1236,30 @@ handler! {
         let less = match cx.vm.awaited(pc, cx.base, cx.top) {
             Some(result) => result.truthy(),
             None => {
-                // A call on an object operand comes back to this instruction, which then
-                // takes its result.
-                // SAFETY: as in `decode!`.
-                let insn = unsafe { code.get_unchecked(pc) }.get();
-                if cx.vm.object_operation(insn, cx.base, cx.top).is_some() {
-                    cx.vm.await_result(pc, cx.base);
-                }
-                object_operator!(pc);
-                match less_slow(cx, r!(a), r!(b)) {
-                    Ok(less) => less,
-                    Err(error) => fail!(error),
+                if r!(a).converts() || r!(b).converts() {
+                    // SAFETY: as in `decode!`.
+                    let insn = unsafe { code.get_unchecked(pc) }.get();
+                    match cx.vm.step_operator(cx.program, insn, pc, pc, cx.base, cx.top, &cx.limits) {
+                        Ok(crate::OpStep::None) => match less_slow(cx, r!(a), r!(b)) {
+                            Ok(less) => less,
+                            Err(error) => fail!(error),
+                        },
+                        Ok(crate::OpStep::Entered { base, top, pc }) => {
+                            spend_here!();
+                            cx.base = base;
+                            cx.top = top;
+                            refresh!();
+                            next!(pc)
+                        }
+                        Ok(crate::OpStep::Branch(less)) => less,
+                        Ok(crate::OpStep::Done) => unreachable!("fused branch has no dst"),
+                        Err(error) => fail!(error),
+                    }
+                } else {
+                    match less_slow(cx, r!(a), r!(b)) {
+                        Ok(less) => less,
+                        Err(error) => fail!(error),
+                    }
                 }
             }
         };
@@ -1266,7 +1288,9 @@ handler! {
             _ => unreachable!("op_numeric_unary_slow reached from another instruction"),
         };
         check!(dst, src);
-        object_operator!(pc + 1);
+        if r!(src).converts() {
+            object_operator!(pc + 1);
+        }
         let value = match cx.vm.heap.operate(cx.program.pool(), op, r!(src), r!(src)) {
             Ok(value) => value,
             Err(error) => fail!(error),
@@ -1284,7 +1308,9 @@ handler! {
     fn op_neg_slow(code, pc, cx) {
         decode!(Insn::Neg { dst, src });
         check!(dst, src);
-        object_operator!(pc + 1);
+        if r!(src).converts() {
+            object_operator!(pc + 1);
+        }
         let value = match cx.vm.heap.operate(cx.program.pool(), Arith::Neg, r!(src), r!(src)) {
             Ok(value) => value,
             Err(error) => fail!(error),

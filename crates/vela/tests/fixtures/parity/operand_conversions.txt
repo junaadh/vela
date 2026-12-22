@@ -1,0 +1,970 @@
+ valueOf b 0 true
+add num-obj number 9
+ valueOf a 0 true
+add obj-num number 9
+ valueOf a 0 true
+ valueOf b 0 true
+add obj-obj number 9
+ valueOf b 0 true
+add str-obj string 72
+ valueOf a 0 true
+ valueOf b 0 true
+add objS-obj string 72
+ valueOf a 0 true
+add obj-str string 72
+ toString a 0
+ toString b 0
+add ts-ts string 123
+ valueOf a 0 true
+ valueOf b 0 true
+add big-big bigint 11
+ valueOf a 0 true
+add big-num threw TypeError 
+ valueOf b 0 true
+add num-big threw TypeError 
+ valueOf b 0 true
+add bool-obj number 2
+ valueOf a 0 true
+ valueOf b 0 true
+add undef number NaN
+ valueOf b 0 true
+add null-obj number 0
+ valueOf b 0 true
+add sym threw TypeError 
+ valueOf a 0 true
+ valueOf b 0 true
+add objsym threw TypeError 
+ valueOf b 0 true
+add arr-obj string 32
+ valueOf a 0 true
+add obj-arr string 23
+ valueOf b 0 true
+sub num-obj number 5
+ valueOf a 0 true
+sub obj-num number 5
+ valueOf a 0 true
+ valueOf b 0 true
+sub obj-obj number 5
+ valueOf b 0 true
+sub str-obj number 5
+ valueOf a 0 true
+ valueOf b 0 true
+sub objS-obj number 5
+ valueOf a 0 true
+sub obj-str number 5
+ toString a 0
+ toString b 0
+sub ts-ts number 9
+ valueOf a 0 true
+ valueOf b 0 true
+sub big-big bigint 7
+ valueOf a 0 true
+sub big-num threw TypeError 
+ valueOf b 0 true
+sub num-big threw TypeError 
+ valueOf b 0 true
+sub bool-obj number 0
+ valueOf a 0 true
+ valueOf b 0 true
+sub undef number NaN
+ valueOf b 0 true
+sub null-obj number 0
+sub sym threw TypeError 
+ valueOf a 0 true
+sub objsym threw TypeError 
+ valueOf b 0 true
+sub arr-obj number 1
+ valueOf a 0 true
+sub obj-arr number -1
+ valueOf b 0 true
+mul num-obj number 14
+ valueOf a 0 true
+mul obj-num number 14
+ valueOf a 0 true
+ valueOf b 0 true
+mul obj-obj number 14
+ valueOf b 0 true
+mul str-obj number 14
+ valueOf a 0 true
+ valueOf b 0 true
+mul objS-obj number 14
+ valueOf a 0 true
+mul obj-str number 14
+ toString a 0
+ toString b 0
+mul ts-ts number 36
+ valueOf a 0 true
+ valueOf b 0 true
+mul big-big bigint 18
+ valueOf a 0 true
+mul big-num threw TypeError 
+ valueOf b 0 true
+mul num-big threw TypeError 
+ valueOf b 0 true
+mul bool-obj number 1
+ valueOf a 0 true
+ valueOf b 0 true
+mul undef number NaN
+ valueOf b 0 true
+mul null-obj number 0
+mul sym threw TypeError 
+ valueOf a 0 true
+mul objsym threw TypeError 
+ valueOf b 0 true
+mul arr-obj number 6
+ valueOf a 0 true
+mul obj-arr number 6
+ valueOf b 0 true
+div num-obj number 3.5
+ valueOf a 0 true
+div obj-num number 3.5
+ valueOf a 0 true
+ valueOf b 0 true
+div obj-obj number 3.5
+ valueOf b 0 true
+div str-obj number 3.5
+ valueOf a 0 true
+ valueOf b 0 true
+div objS-obj number 3.5
+ valueOf a 0 true
+div obj-str number 3.5
+ toString a 0
+ toString b 0
+div ts-ts number 4
+ valueOf a 0 true
+ valueOf b 0 true
+div big-big bigint 4
+ valueOf a 0 true
+div big-num threw TypeError 
+ valueOf b 0 true
+div num-big threw TypeError 
+ valueOf b 0 true
+div bool-obj number 1
+ valueOf a 0 true
+ valueOf b 0 true
+div undef number NaN
+ valueOf b 0 true
+div null-obj number NaN
+div sym threw TypeError 
+ valueOf a 0 true
+div objsym threw TypeError 
+ valueOf b 0 true
+div arr-obj number 1.5
+ valueOf a 0 true
+div obj-arr number 0.6666666666666666
+ valueOf b 0 true
+rem num-obj number 1
+ valueOf a 0 true
+rem obj-num number 1
+ valueOf a 0 true
+ valueOf b 0 true
+rem obj-obj number 1
+ valueOf b 0 true
+rem str-obj number 1
+ valueOf a 0 true
+ valueOf b 0 true
+rem objS-obj number 1
+ valueOf a 0 true
+rem obj-str number 1
+ toString a 0
+ toString b 0
+rem ts-ts number 0
+ valueOf a 0 true
+ valueOf b 0 true
+rem big-big bigint 1
+ valueOf a 0 true
+rem big-num threw TypeError 
+ valueOf b 0 true
+rem num-big threw TypeError 
+ valueOf b 0 true
+rem bool-obj number 0
+ valueOf a 0 true
+ valueOf b 0 true
+rem undef number NaN
+ valueOf b 0 true
+rem null-obj number NaN
+rem sym threw TypeError 
+ valueOf a 0 true
+rem objsym threw TypeError 
+ valueOf b 0 true
+rem arr-obj number 1
+ valueOf a 0 true
+rem obj-arr number 2
+ valueOf b 0 true
+pow num-obj number 49
+ valueOf a 0 true
+pow obj-num number 49
+ valueOf a 0 true
+ valueOf b 0 true
+pow obj-obj number 49
+ valueOf b 0 true
+pow str-obj number 49
+ valueOf a 0 true
+ valueOf b 0 true
+pow objS-obj number 49
+ valueOf a 0 true
+pow obj-str number 49
+ toString a 0
+ toString b 0
+pow ts-ts number 1728
+ valueOf a 0 true
+ valueOf b 0 true
+pow big-big bigint 81
+ valueOf a 0 true
+pow big-num threw TypeError 
+ valueOf b 0 true
+pow num-big threw TypeError 
+ valueOf b 0 true
+pow bool-obj number 1
+ valueOf a 0 true
+ valueOf b 0 true
+pow undef number 1
+ valueOf b 0 true
+pow null-obj number 1
+pow sym threw TypeError 
+ valueOf a 0 true
+pow objsym threw TypeError 
+ valueOf b 0 true
+pow arr-obj number 9
+ valueOf a 0 true
+pow obj-arr number 8
+ valueOf b 0 true
+lt num-obj boolean false
+ valueOf a 0 true
+lt obj-num boolean false
+ valueOf a 0 true
+ valueOf b 0 true
+lt obj-obj boolean false
+ valueOf b 0 true
+lt str-obj boolean false
+ valueOf a 0 true
+ valueOf b 0 true
+lt objS-obj boolean false
+ valueOf a 0 true
+lt obj-str boolean false
+ toString a 0
+ toString b 0
+lt ts-ts boolean true
+ valueOf a 0 true
+ valueOf b 0 true
+lt big-big boolean false
+ valueOf a 0 true
+lt big-num boolean false
+ valueOf b 0 true
+lt num-big boolean true
+ valueOf b 0 true
+lt bool-obj boolean false
+ valueOf a 0 true
+ valueOf b 0 true
+lt undef boolean false
+ valueOf b 0 true
+lt null-obj boolean false
+ valueOf b 0 true
+lt sym threw TypeError 
+ valueOf a 0 true
+ valueOf b 0 true
+lt objsym threw TypeError 
+ valueOf b 0 true
+lt arr-obj boolean false
+ valueOf a 0 true
+lt obj-arr boolean true
+ valueOf b 0 true
+le num-obj boolean false
+ valueOf a 0 true
+le obj-num boolean false
+ valueOf a 0 true
+ valueOf b 0 true
+le obj-obj boolean false
+ valueOf b 0 true
+le str-obj boolean false
+ valueOf a 0 true
+ valueOf b 0 true
+le objS-obj boolean false
+ valueOf a 0 true
+le obj-str boolean false
+ toString a 0
+ toString b 0
+le ts-ts boolean true
+ valueOf a 0 true
+ valueOf b 0 true
+le big-big boolean false
+ valueOf a 0 true
+le big-num boolean false
+ valueOf b 0 true
+le num-big boolean true
+ valueOf b 0 true
+le bool-obj boolean true
+ valueOf a 0 true
+ valueOf b 0 true
+le undef boolean false
+ valueOf b 0 true
+le null-obj boolean true
+ valueOf b 0 true
+le sym threw TypeError 
+ valueOf a 0 true
+ valueOf b 0 true
+le objsym threw TypeError 
+ valueOf b 0 true
+le arr-obj boolean false
+ valueOf a 0 true
+le obj-arr boolean true
+ valueOf b 0 true
+gt num-obj boolean true
+ valueOf a 0 true
+gt obj-num boolean true
+ valueOf a 0 true
+ valueOf b 0 true
+gt obj-obj boolean true
+ valueOf b 0 true
+gt str-obj boolean true
+ valueOf a 0 true
+ valueOf b 0 true
+gt objS-obj boolean true
+ valueOf a 0 true
+gt obj-str boolean true
+ toString a 0
+ toString b 0
+gt ts-ts boolean false
+ valueOf a 0 true
+ valueOf b 0 true
+gt big-big boolean true
+ valueOf a 0 true
+gt big-num boolean true
+ valueOf b 0 true
+gt num-big boolean false
+ valueOf b 0 true
+gt bool-obj boolean false
+ valueOf a 0 true
+ valueOf b 0 true
+gt undef boolean false
+ valueOf b 0 true
+gt null-obj boolean false
+ valueOf b 0 true
+gt sym threw TypeError 
+ valueOf a 0 true
+ valueOf b 0 true
+gt objsym threw TypeError 
+ valueOf b 0 true
+gt arr-obj boolean true
+ valueOf a 0 true
+gt obj-arr boolean false
+ valueOf b 0 true
+ge num-obj boolean true
+ valueOf a 0 true
+ge obj-num boolean true
+ valueOf a 0 true
+ valueOf b 0 true
+ge obj-obj boolean true
+ valueOf b 0 true
+ge str-obj boolean true
+ valueOf a 0 true
+ valueOf b 0 true
+ge objS-obj boolean true
+ valueOf a 0 true
+ge obj-str boolean true
+ toString a 0
+ toString b 0
+ge ts-ts boolean false
+ valueOf a 0 true
+ valueOf b 0 true
+ge big-big boolean true
+ valueOf a 0 true
+ge big-num boolean true
+ valueOf b 0 true
+ge num-big boolean false
+ valueOf b 0 true
+ge bool-obj boolean true
+ valueOf a 0 true
+ valueOf b 0 true
+ge undef boolean false
+ valueOf b 0 true
+ge null-obj boolean true
+ valueOf b 0 true
+ge sym threw TypeError 
+ valueOf a 0 true
+ valueOf b 0 true
+ge objsym threw TypeError 
+ valueOf b 0 true
+ge arr-obj boolean true
+ valueOf a 0 true
+ge obj-arr boolean false
+ valueOf b 0 true
+eq num-obj boolean false
+ valueOf a 0 true
+eq obj-num boolean false
+eq obj-obj boolean false
+ valueOf b 0 true
+eq str-obj boolean false
+eq objS-obj boolean false
+ valueOf a 0 true
+eq obj-str boolean false
+eq ts-ts boolean false
+eq big-big boolean false
+ valueOf a 0 true
+eq big-num boolean false
+ valueOf b 0 true
+eq num-big boolean false
+ valueOf b 0 true
+eq bool-obj boolean true
+eq undef boolean false
+eq null-obj boolean false
+ valueOf b 0 true
+eq sym boolean false
+eq objsym boolean false
+eq arr-obj boolean false
+eq obj-arr boolean false
+ valueOf b 0 true
+ne num-obj boolean true
+ valueOf a 0 true
+ne obj-num boolean true
+ne obj-obj boolean true
+ valueOf b 0 true
+ne str-obj boolean true
+ne objS-obj boolean true
+ valueOf a 0 true
+ne obj-str boolean true
+ne ts-ts boolean true
+ne big-big boolean true
+ valueOf a 0 true
+ne big-num boolean true
+ valueOf b 0 true
+ne num-big boolean true
+ valueOf b 0 true
+ne bool-obj boolean false
+ne undef boolean true
+ne null-obj boolean true
+ valueOf b 0 true
+ne sym boolean true
+ne objsym boolean true
+ne arr-obj boolean true
+ne obj-arr boolean true
+ valueOf b 0 true
+and num-obj number 2
+ valueOf a 0 true
+and obj-num number 2
+ valueOf a 0 true
+ valueOf b 0 true
+and obj-obj number 2
+ valueOf b 0 true
+and str-obj number 2
+ valueOf a 0 true
+ valueOf b 0 true
+and objS-obj number 2
+ valueOf a 0 true
+and obj-str number 2
+ toString a 0
+ toString b 0
+and ts-ts number 0
+ valueOf a 0 true
+ valueOf b 0 true
+and big-big bigint 0
+ valueOf a 0 true
+and big-num threw TypeError 
+ valueOf b 0 true
+and num-big threw TypeError 
+ valueOf b 0 true
+and bool-obj number 1
+ valueOf a 0 true
+ valueOf b 0 true
+and undef number 0
+ valueOf b 0 true
+and null-obj number 0
+and sym threw TypeError 
+ valueOf a 0 true
+and objsym threw TypeError 
+ valueOf b 0 true
+and arr-obj number 2
+ valueOf a 0 true
+and obj-arr number 2
+ valueOf b 0 true
+or num-obj number 7
+ valueOf a 0 true
+or obj-num number 7
+ valueOf a 0 true
+ valueOf b 0 true
+or obj-obj number 7
+ valueOf b 0 true
+or str-obj number 7
+ valueOf a 0 true
+ valueOf b 0 true
+or objS-obj number 7
+ valueOf a 0 true
+or obj-str number 7
+ toString a 0
+ toString b 0
+or ts-ts number 15
+ valueOf a 0 true
+ valueOf b 0 true
+or big-big bigint 11
+ valueOf a 0 true
+or big-num threw TypeError 
+ valueOf b 0 true
+or num-big threw TypeError 
+ valueOf b 0 true
+or bool-obj number 1
+ valueOf a 0 true
+ valueOf b 0 true
+or undef number 0
+ valueOf b 0 true
+or null-obj number 0
+or sym threw TypeError 
+ valueOf a 0 true
+or objsym threw TypeError 
+ valueOf b 0 true
+or arr-obj number 3
+ valueOf a 0 true
+or obj-arr number 3
+ valueOf b 0 true
+xor num-obj number 5
+ valueOf a 0 true
+xor obj-num number 5
+ valueOf a 0 true
+ valueOf b 0 true
+xor obj-obj number 5
+ valueOf b 0 true
+xor str-obj number 5
+ valueOf a 0 true
+ valueOf b 0 true
+xor objS-obj number 5
+ valueOf a 0 true
+xor obj-str number 5
+ toString a 0
+ toString b 0
+xor ts-ts number 15
+ valueOf a 0 true
+ valueOf b 0 true
+xor big-big bigint 11
+ valueOf a 0 true
+xor big-num threw TypeError 
+ valueOf b 0 true
+xor num-big threw TypeError 
+ valueOf b 0 true
+xor bool-obj number 0
+ valueOf a 0 true
+ valueOf b 0 true
+xor undef number 0
+ valueOf b 0 true
+xor null-obj number 0
+xor sym threw TypeError 
+ valueOf a 0 true
+xor objsym threw TypeError 
+ valueOf b 0 true
+xor arr-obj number 1
+ valueOf a 0 true
+xor obj-arr number 1
+ valueOf b 0 true
+shl num-obj number 28
+ valueOf a 0 true
+shl obj-num number 28
+ valueOf a 0 true
+ valueOf b 0 true
+shl obj-obj number 28
+ valueOf b 0 true
+shl str-obj number 28
+ valueOf a 0 true
+ valueOf b 0 true
+shl objS-obj number 28
+ valueOf a 0 true
+shl obj-str number 28
+ toString a 0
+ toString b 0
+shl ts-ts number 96
+ valueOf a 0 true
+ valueOf b 0 true
+shl big-big bigint 36
+ valueOf a 0 true
+shl big-num threw TypeError 
+ valueOf b 0 true
+shl num-big threw TypeError 
+ valueOf b 0 true
+shl bool-obj number 2
+ valueOf a 0 true
+ valueOf b 0 true
+shl undef number 0
+ valueOf b 0 true
+shl null-obj number 0
+shl sym threw TypeError 
+ valueOf a 0 true
+shl objsym threw TypeError 
+ valueOf b 0 true
+shl arr-obj number 12
+ valueOf a 0 true
+shl obj-arr number 16
+ valueOf b 0 true
+shr num-obj number 1
+ valueOf a 0 true
+shr obj-num number 1
+ valueOf a 0 true
+ valueOf b 0 true
+shr obj-obj number 1
+ valueOf b 0 true
+shr str-obj number 1
+ valueOf a 0 true
+ valueOf b 0 true
+shr objS-obj number 1
+ valueOf a 0 true
+shr obj-str number 1
+ toString a 0
+ toString b 0
+shr ts-ts number 1
+ valueOf a 0 true
+ valueOf b 0 true
+shr big-big bigint 2
+ valueOf a 0 true
+shr big-num threw TypeError 
+ valueOf b 0 true
+shr num-big threw TypeError 
+ valueOf b 0 true
+shr bool-obj number 0
+ valueOf a 0 true
+ valueOf b 0 true
+shr undef number 0
+ valueOf b 0 true
+shr null-obj number 0
+shr sym threw TypeError 
+ valueOf a 0 true
+shr objsym threw TypeError 
+ valueOf b 0 true
+shr arr-obj number 0
+ valueOf a 0 true
+shr obj-arr number 0
+ valueOf b 0 true
+ushr num-obj number 1
+ valueOf a 0 true
+ushr obj-num number 1
+ valueOf a 0 true
+ valueOf b 0 true
+ushr obj-obj number 1
+ valueOf b 0 true
+ushr str-obj number 1
+ valueOf a 0 true
+ valueOf b 0 true
+ushr objS-obj number 1
+ valueOf a 0 true
+ushr obj-str number 1
+ toString a 0
+ toString b 0
+ushr ts-ts number 1
+ valueOf a 0 true
+ valueOf b 0 true
+ushr big-big threw TypeError 
+ valueOf a 0 true
+ushr big-num threw TypeError 
+ valueOf b 0 true
+ushr num-big threw TypeError 
+ valueOf b 0 true
+ushr bool-obj number 0
+ valueOf a 0 true
+ valueOf b 0 true
+ushr undef number 0
+ valueOf b 0 true
+ushr null-obj number 0
+ushr sym threw TypeError 
+ valueOf a 0 true
+ushr objsym threw TypeError 
+ valueOf b 0 true
+ushr arr-obj number 0
+ valueOf a 0 true
+ushr obj-arr number 0
+ valueOf b 0 true
+jlt num-obj string no
+ valueOf a 0 true
+jlt obj-num string no
+ valueOf a 0 true
+ valueOf b 0 true
+jlt obj-obj string no
+ valueOf b 0 true
+jlt str-obj string no
+ valueOf a 0 true
+ valueOf b 0 true
+jlt objS-obj string no
+ valueOf a 0 true
+jlt obj-str string no
+ toString a 0
+ toString b 0
+jlt ts-ts string yes
+ valueOf a 0 true
+ valueOf b 0 true
+jlt big-big string no
+ valueOf a 0 true
+jlt big-num string no
+ valueOf b 0 true
+jlt num-big string yes
+ valueOf b 0 true
+jlt bool-obj string no
+ valueOf a 0 true
+ valueOf b 0 true
+jlt undef string no
+ valueOf b 0 true
+jlt null-obj string no
+ valueOf b 0 true
+jlt sym threw TypeError 
+ valueOf a 0 true
+ valueOf b 0 true
+jlt objsym threw TypeError 
+ valueOf b 0 true
+jlt arr-obj string no
+ valueOf a 0 true
+jlt obj-arr string yes
+ valueOf b 0 true
+jgt num-obj string yes
+ valueOf a 0 true
+jgt obj-num string yes
+ valueOf a 0 true
+ valueOf b 0 true
+jgt obj-obj string yes
+ valueOf b 0 true
+jgt str-obj string yes
+ valueOf a 0 true
+ valueOf b 0 true
+jgt objS-obj string yes
+ valueOf a 0 true
+jgt obj-str string yes
+ toString a 0
+ toString b 0
+jgt ts-ts string no
+ valueOf a 0 true
+ valueOf b 0 true
+jgt big-big string yes
+ valueOf a 0 true
+jgt big-num string yes
+ valueOf b 0 true
+jgt num-big string no
+ valueOf b 0 true
+jgt bool-obj string no
+ valueOf a 0 true
+ valueOf b 0 true
+jgt undef string no
+ valueOf b 0 true
+jgt null-obj string no
+ valueOf b 0 true
+jgt sym threw TypeError 
+ valueOf a 0 true
+ valueOf b 0 true
+jgt objsym threw TypeError 
+ valueOf b 0 true
+jgt arr-obj string yes
+ valueOf a 0 true
+jgt obj-arr string no
+ valueOf b 0 true
+jle num-obj string no
+ valueOf a 0 true
+jle obj-num string no
+ valueOf a 0 true
+ valueOf b 0 true
+jle obj-obj string no
+ valueOf b 0 true
+jle str-obj string no
+ valueOf a 0 true
+ valueOf b 0 true
+jle objS-obj string no
+ valueOf a 0 true
+jle obj-str string no
+ toString a 0
+ toString b 0
+jle ts-ts string yes
+ valueOf a 0 true
+ valueOf b 0 true
+jle big-big string no
+ valueOf a 0 true
+jle big-num string no
+ valueOf b 0 true
+jle num-big string yes
+ valueOf b 0 true
+jle bool-obj string yes
+ valueOf a 0 true
+ valueOf b 0 true
+jle undef string no
+ valueOf b 0 true
+jle null-obj string yes
+ valueOf b 0 true
+jle sym threw TypeError 
+ valueOf a 0 true
+ valueOf b 0 true
+jle objsym threw TypeError 
+ valueOf b 0 true
+jle arr-obj string no
+ valueOf a 0 true
+jle obj-arr string yes
+ valueOf v 0 true
+neg num number -5
+ valueOf v 0 true
+neg str number -5
+ valueOf v 0 true
+neg big bigint -5
+ toString s 0
+neg ts number -8
+ valueOf v 0 true
+plus num number 5
+ valueOf v 0 true
+plus str number 5
+ valueOf v 0 true
+plus big threw TypeError 
+ toString s 0
+plus ts number 8
+ valueOf v 0 true
+not num number -6
+ valueOf v 0 true
+not str number -6
+ valueOf v 0 true
+not big bigint -6
+ toString s 0
+not ts number -9
+ valueOf v 0 true
+inc num number 6
+ valueOf v 0 true
+inc str number 6
+ valueOf v 0 true
+inc big bigint 6
+ toString s 0
+inc ts number 9
+ valueOf v 0 true
+post num object 5,6
+ valueOf v 0 true
+post str object 5,6
+ valueOf v 0 true
+post big object 5,6
+ toString s 0
+post ts object 8,9
+ valueOf v 0 true
+dec num number 4
+ valueOf v 0 true
+dec str number 4
+ valueOf v 0 true
+dec big bigint 4
+ toString s 0
+dec ts number 7
+ valueOf v 0 true
+addImm num number 6
+ valueOf v 0 true
+addImm str string 51
+ valueOf v 0 true
+addImm big threw TypeError 
+ toString s 0
+addImm ts string 81
+ valueOf v 0 true
+subImm num number 4
+ valueOf v 0 true
+subImm str number 4
+ valueOf v 0 true
+subImm big threw TypeError 
+ toString s 0
+subImm ts number 7
+ valueOf v 0 true
+mulImm num number 15
+ valueOf v 0 true
+mulImm str number 15
+ valueOf v 0 true
+mulImm big threw TypeError 
+ toString s 0
+mulImm ts number 24
+ valueOf v 0 true
+remImm num number 2
+ valueOf v 0 true
+remImm str number 2
+ valueOf v 0 true
+remImm big threw TypeError 
+ toString s 0
+remImm ts number 2
+ valueOf v 0 true
+plusEq num number 7
+ valueOf v 0 true
+plusEq str string 52
+ valueOf v 0 true
+plusEq big threw TypeError 
+ toString s 0
+plusEq ts string 82
+ valueOf p
+both number 2
+ valueOf p
+ toString p
+vo-object number 3
+ valueOf p
+ toString p
+vo-object-add string x1
+ vo
+vo-this string [object Object]
+ vo
+vo-this-lt boolean false
+ valueOf p
+ toString p
+both-objects threw TypeError 
+ ts
+ts-object threw TypeError 
+ valueOf a
+ toString a
+second-object-a threw TypeError 
+ valueOf a 0 true
+ valueOf b
+ toString b
+second-object-b threw TypeError 
+ valueOf a 0 true
+ valueOf b
+ toString b
+b-rest string 1r
+plain string [object Object]1
+plain-lt boolean false
+null-proto threw TypeError 
+null-proto-vo number 8
+inherited number 12
+vo-not-function number 8
+neither threw TypeError 
+boxed object 4,ab,1,6
+ valueOf v 0 true
+date object string,3,true
+ get
+ call
+getter number 6
+ get ts
+getter-ts number 6
+ hint default
+toPrimitive number 3
+toPrimitive-null number 4
+ trap Symbol(Symbol.toPrimitive)
+ trap valueOf
+proxy number 3
+ apply
+proxy-method number 9
+class-vo threw TypeError 
+class-ts threw TypeError 
+bound number 12
+builtin-vo object 1,true,true
+generator-vo number 5
+async-vo number 6
+sloppy-this string object
+fn-program object 42,true,-40
+mutate number 101
+ late get
+becomes-getter number 7
+recursion boolean true
+recursion-add number 103
+overflow threw RangeError 
+ valueOf v 0 true
+after-overflow number 2
+ valueOf a 0 true
+ valueOf b 0 true
+ valueOf a 0 true
+ valueOf b 0 true
+ valueOf a 0 true
+ valueOf a 0 true
+in-generator object true,7,RangeError,-3
+ valueOf v 0 true
+generator-from-valueOf number 8
+loop number 1000
+strings-alloc string ab19999
+throw-then-reuse number 1792
+add in valueOf 145:33 151:5 146:36 148:1
+sub-b in valueOf 145:33 155:12 146:36 153:1
+ valueOf v 0 true
+second in valueOf 145:33 160:15 146:36 158:1
+lt in valueOf 145:33 165:17 146:36 163:1
+if in valueOf 145:33 170:11 146:36 168:1
+neg in valueOf 145:33 174:10 146:36 172:1
+inc in valueOf 145:33 180:3 146:36 177:1
+rest in toString 184:52 185:5 146:36 182:1
+typeerror Cannot convert object to primitive value 190:5 146:36 187:1
+ valueOf v 0 true
+mix Cannot mix BigInt and other types, use explicit conversions 194:16 146:36 192:1
+getter-method in getter 198:31 200:5 146:36 197:1
+getter-method-after in method 203:46 205:5 146:36 202:1
+captured 209:31 211:15 213:3 0

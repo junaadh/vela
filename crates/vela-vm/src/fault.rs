@@ -44,6 +44,7 @@ faults! {
         NeedsNew = "Class constructor cannot be invoked without 'new'",
         SymbolToString = "Cannot convert a Symbol value to a string",
         SymbolToNumber = "Cannot convert a Symbol value to a number",
+        ObjectToPrimitive = "Cannot convert object to primitive value",
         GetterOnly = "cannot set a property that has only a getter",
         SetOnPrimitive = "cannot create a property on a primitive",
         PrivateMember = "private member",

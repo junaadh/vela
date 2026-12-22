@@ -1765,6 +1765,10 @@ impl<'a> FunctionLowering<'a> {
                 let next = |target: &Target| self.index_of(target.block) == index + 1 && self.pending(target).is_empty();
                 let inverse = next(on_false) && !next(on_true);
                 let target = 0;
+                if let By::Compare = test.by {
+                    // The operands' methods are called from the comparison.
+                    self.loc = block.instructions[test.from].loc;
+                }
                 let (insn, inverse) = match test.by {
                     By::Is(value, test) if inverse => (Insn::JumpIfIs { value: self.slot(value), test, target }, true),
                     By::Is(value, test) => (Insn::JumpIfNotIs { value: self.slot(value), test, target }, false),

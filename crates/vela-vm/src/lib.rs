@@ -1024,10 +1024,25 @@ pub(crate) struct Frame {
     pub(crate) realm: Val,
 }
 
+/// The instruction PC of a caller frame: `ret_pc` itself when it is awaiting a re-run,
+/// else `ret_pc - 1`.
+fn caller_pc(frame: &Frame, task: usize, awaiting: &[Awaiting]) -> u32 {
+    let reruns = awaiting.iter().any(|a| {
+        a.task == task && a.base == frame.base as usize && a.pc == frame.ret_pc as usize
+    });
+    if reruns { frame.ret_pc } else { frame.ret_pc.saturating_sub(1) }
+}
+
 /// Pair each call site with the closure running there. The return PC belongs
 /// to the caller, so its identity comes from the next frame down.
-fn stack_sites(frames: &[Frame], pc: u32, root: u64) -> impl Iterator<Item = (u32, u64)> + '_ {
-    let callers = frames.iter().rev().map(|frame| frame.ret_pc.saturating_sub(1));
+fn stack_sites<'a>(
+    frames: &'a [Frame],
+    pc: u32,
+    root: u64,
+    task: usize,
+    awaiting: &'a [Awaiting],
+) -> impl Iterator<Item = (u32, u64)> + 'a {
+    let callers = frames.iter().rev().map(move |frame| caller_pc(frame, task, awaiting));
     let closures = frames.iter().rev().map(|frame| frame.closure);
     std::iter::once(pc).chain(callers).zip(closures.chain(std::iter::once(root)))
 }
@@ -1036,6 +1051,9 @@ struct SavedStack {
     program: *const Program,
     /// The program's frames, and where the one running was: what `stack_sites` takes.
     frames: Vec<Frame>,
+    /// The `awaiting` records for `frames`, moved back on `restore`.
+    awaiting: Vec<Awaiting>,
+    task: usize,
     pc: u32,
     root: u64,
     /// The closure entered by the foreign call above this stack.
@@ -1199,6 +1217,19 @@ struct Interrupted {
     uncaught_frames: Vec<StackFrame>,
 }
 
+/// What an [`Awaiting`] record is waiting for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AwaitingStage {
+    /// Ordinary awaited result (getter callee, key conversion, or fused branch boolean).
+    Result,
+    /// Converting operand `a` of an operator; `second` is whether the called method was
+    /// already the second (`toString`).
+    First { second: bool },
+    /// Converting operand `b` of an operator, with `a`'s converted `Number` bits held
+    /// when `a` was also converted (no GC root needed).
+    Second { a: Option<u64>, second: bool },
+}
+
 /// An instruction that called JavaScript for something it needs (a method a getter gives, a
 /// comparison of objects, the name an object makes as a key), and runs again when the
 /// result is in its frame's last register, which nothing else uses meanwhile. The call may
@@ -1209,6 +1240,19 @@ struct Awaiting {
     task: usize,
     base: usize,
     pc: usize,
+    stage: AwaitingStage,
+}
+
+/// Outcome of [`Vm::step_operator`] for an operator instruction with an object operand.
+pub(crate) enum OpStep {
+    /// Not an object operation (e.g. `==` between two objects or object and null).
+    None,
+    /// Entered a JS call (`valueOf`/`toString`, `toPrimitiveRest`, or `objectOperator`).
+    Entered { base: usize, top: usize, pc: usize },
+    /// Applied the operator in Rust to the converted primitives and wrote `dst`.
+    Done,
+    /// Applied a fused compare-and-branch (`JumpIfNotLess`/`JumpIfNotGreater`) in Rust.
+    Branch(bool),
 }
 
 /// Host, base and main-program state saved across a dynamic-host run (`enter_dyn` / `leave_dyn`).
@@ -1339,6 +1383,12 @@ fn operator_operands(insn: Insn) -> Option<(f64, u16, Operand, Option<u16>)> {
         Insn::UShr { dst, a, b } => (16.0, a, Operand::Reg(b), Some(dst)),
         _ => return None,
     })
+}
+
+/// Whether the operator `code` throws for a left operand that is a symbol before it converts
+/// the right one: arithmetic does, while `+`, compares and `==` make both primitive first.
+fn refuses_symbol(code: f64, a: Val) -> bool {
+    matches!(a.unpack(), V::Symbol(_)) && matches!(code as u32, 1..=5 | 11..=16)
 }
 
 /// `run_from` stopped
@@ -1806,9 +1856,12 @@ impl Vm {
         let room = std::mem::take(&mut self.spare_frames);
         let frames = std::mem::replace(&mut self.frames, room);
         let depth = frames.len();
+        let task = self.heap.tasks.running.len();
         self.saved_call_stacks.push(SavedStack {
             program: current,
             frames,
+            awaiting: std::mem::take(&mut self.awaiting),
+            task,
             pc: self.fault_pc as u32,
             root,
             callee: captures.map_or(0, |rec| rec.identity),
@@ -1823,19 +1876,23 @@ impl Vm {
             callee: self.callee,
             resume_mode: self.resume_mode,
             fault_pc: self.fault_pc,
-            awaiting: std::mem::take(&mut self.awaiting),
+            awaiting: Vec::new(),
             pending: self.heap.pending.take(),
             uncaught_frames: std::mem::take(&mut self.uncaught_frames),
         };
         self.outer_depth += depth + 1;
-        self.task_floor = self.heap.tasks.running.len();
+        self.task_floor = task;
         self.nesting += 1;
         saved
     }
 
     fn restore(&mut self, saved: Interrupted) {
         self.nesting -= 1;
-        let frames = self.saved_call_stacks.pop().map(|stack| stack.frames).unwrap_or_default();
+        let (frames, awaiting) = self
+            .saved_call_stacks
+            .pop()
+            .map(|stack| (stack.frames, stack.awaiting))
+            .unwrap_or_default();
         self.spare_frames = std::mem::replace(&mut self.frames, frames);
         self.spare_frames.clear();
         self.handlers = saved.handlers;
@@ -1847,7 +1904,7 @@ impl Vm {
         self.callee = saved.callee;
         self.resume_mode = saved.resume_mode;
         self.fault_pc = saved.fault_pc;
-        self.awaiting = saved.awaiting;
+        self.awaiting = awaiting;
         self.heap.pending = saved.pending;
         self.uncaught_frames = saved.uncaught_frames;
     }
@@ -4095,25 +4152,297 @@ impl Vm {
         Ok((resume_pc, 0, own_top))
     }
 
-    /// When operator `insn` meets an object operand: the prelude function that applies
-    /// it, its arguments (the operator's code and the operands), and the caller-relative
-    /// slot for the result (the frame's last register for a fused compare-and-branch).
-    pub(crate) fn object_operation(
-        &self,
+    /// Handles an operator instruction at `here` (`ret` is `here + 1` for ordinary operators
+    /// and `here` for fused compare-and-branch) when an operand converts. Calls an eligible
+    /// object's `valueOf`/`toString` directly, resumes on re-run, and applies the operator
+    /// in Rust once all operands are primitives; falls back to `toPrimitiveRest` or
+    /// `objectOperator` for anything else.
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn step_operator(
+        &mut self,
+        program: &Program,
         insn: Insn,
+        here: usize,
+        ret: usize,
         base: usize,
         top: usize,
-    ) -> Option<(Val, [Val; 3], u32)> {
-        let (code, a, b, dst) = operator_operands(insn)?;
+        limits: &Limits,
+    ) -> Result<OpStep, RunError> {
+        let Some((code, a_slot, b_op, dst)) = operator_operands(insn) else {
+            return Ok(OpStep::None);
+        };
         let reg = |slot: u16| self.regs.get(base + slot as usize).copied().unwrap_or(Val::UNDEFINED);
-        let b = match b {
-            Operand::Reg(b) => reg(b),
+        let a = reg(a_slot);
+        let b = match b_op {
+            Operand::Reg(slot) => reg(slot),
             Operand::Imm(imm) => Val::int(i32::from(imm)),
         };
-        let a = reg(a);
-        let helper = self.heap.object_operator(a, b, code == LOOSE_EQ)?;
-        let dst = dst.map_or((top - base - 1) as u32, u32::from);
-        Some((helper, [Val::num(code), a, b], dst))
+        if !a.converts() && !b.converts() {
+            return Ok(OpStep::None);
+        }
+        let scratch = (top - base - 1) as u32;
+        let task = self.heap.tasks.running.len();
+        let unary = matches!(code as u32, 9 | 10 | 17 | 18 | 19 | 20);
+        let equality = code == LOOSE_EQ;
+
+        // Re-running after a direct conversion call returned into `regs[top - 1]`.
+        let resumed = self.awaiting.pop_if(|last| {
+            last.task == task
+                && last.base == base
+                && last.pc == here
+                && !matches!(last.stage, AwaitingStage::Result)
+        });
+        if let Some(entry) = resumed {
+            let result = self.regs.get(top - 1).copied().unwrap_or(Val::UNDEFINED);
+            match entry.stage {
+                AwaitingStage::First { second } => {
+                    if result.converts() {
+                        if second {
+                            return Err(RunError::Fault(Fault::ObjectToPrimitive));
+                        }
+                        return self.enter_primitive_rest(
+                            program,
+                            a,
+                            here,
+                            base,
+                            top,
+                            scratch,
+                            AwaitingStage::First { second: true },
+                            limits,
+                        );
+                    }
+                    let a_prim = result;
+                    if b.converts() && refuses_symbol(code, a_prim) {
+                        return Err(RunError::Fault(Fault::SymbolToNumber));
+                    }
+                    if unary || !b.converts() {
+                        return self.apply_operator(program.pool(), insn, a_prim, b, base, dst);
+                    }
+                    // Two object operands: hold `a_prim` only if it is a Number (no GC root).
+                    if let Some(n) = a_prim.as_num()
+                        && let Some((method, second)) = self.heap.primitive_method(program.pool(), b)
+                    {
+                        return self.enter_primitive_method(
+                            program,
+                            method,
+                            b,
+                            here,
+                            base,
+                            top,
+                            scratch,
+                            AwaitingStage::Second { a: Some(n.to_bits()), second },
+                            limits,
+                        );
+                    }
+                    let helper = self.heap.intrinsics[heap::OBJECT_OPERATOR];
+                    return self.enter_operator_helper(
+                        program, helper, code, a_prim, b, here, ret, base, top, dst, scratch, limits,
+                    );
+                }
+                AwaitingStage::Second { a: saved_a, second } => {
+                    if result.converts() {
+                        if second {
+                            return Err(RunError::Fault(Fault::ObjectToPrimitive));
+                        }
+                        return self.enter_primitive_rest(
+                            program,
+                            b,
+                            here,
+                            base,
+                            top,
+                            scratch,
+                            AwaitingStage::Second { a: saved_a, second: true },
+                            limits,
+                        );
+                    }
+                    let a_prim = match saved_a {
+                        Some(bits) => Val::num(f64::from_bits(bits)),
+                        None => a,
+                    };
+                    return self.apply_operator(program.pool(), insn, a_prim, result, base, dst);
+                }
+                AwaitingStage::Result => unreachable!("filtered above"),
+            }
+        }
+
+        let Some(helper) = self.heap.object_operator(a, b, equality) else {
+            return Ok(OpStep::None);
+        };
+        if a.converts() {
+            if let Some((method, second)) = self.heap.primitive_method(program.pool(), a) {
+                return self.enter_primitive_method(
+                    program,
+                    method,
+                    a,
+                    here,
+                    base,
+                    top,
+                    scratch,
+                    AwaitingStage::First { second },
+                    limits,
+                );
+            }
+        } else if refuses_symbol(code, a) {
+            return Err(RunError::Fault(Fault::SymbolToNumber));
+        } else if !unary && b.converts()
+            && let Some((method, second)) = self.heap.primitive_method(program.pool(), b)
+        {
+            return self.enter_primitive_method(
+                program,
+                method,
+                b,
+                here,
+                base,
+                top,
+                scratch,
+                AwaitingStage::Second { a: None, second },
+                limits,
+            );
+        }
+        self.enter_operator_helper(program, helper, code, a, b, here, ret, base, top, dst, scratch, limits)
+    }
+
+    /// Enters an object's `valueOf`/`toString` directly, returning to `here` with `stage`.
+    #[allow(clippy::too_many_arguments)]
+    fn enter_primitive_method(
+        &mut self,
+        program: &Program,
+        method: Val,
+        receiver: Val,
+        here: usize,
+        base: usize,
+        top: usize,
+        scratch: u32,
+        stage: AwaitingStage,
+        limits: &Limits,
+    ) -> Result<OpStep, RunError> {
+        self.fault_pc = here;
+        let task = self.heap.tasks.running.len();
+        let (new_base, new_top, pc) =
+            self.enter_spread(program, method, receiver, &[], base, top, here, scratch, limits)?;
+        self.awaiting.push(Awaiting { task, base, pc: here, stage });
+        Ok(OpStep::Entered { base: new_base, top: new_top, pc })
+    }
+
+    /// Enters `toPrimitiveRest(receiver, false)` after the first method returned an object.
+    #[allow(clippy::too_many_arguments)]
+    fn enter_primitive_rest(
+        &mut self,
+        program: &Program,
+        receiver: Val,
+        here: usize,
+        base: usize,
+        top: usize,
+        scratch: u32,
+        stage: AwaitingStage,
+        limits: &Limits,
+    ) -> Result<OpStep, RunError> {
+        let rest = self.heap.intrinsics[heap::TO_PRIMITIVE_REST];
+        if !rest.is_function() {
+            return Err(RunError::Fault(Fault::ObjectToPrimitive));
+        }
+        self.fault_pc = here;
+        let task = self.heap.tasks.running.len();
+        let (new_base, new_top, pc) = self.enter_spread(
+            program,
+            rest,
+            Val::UNDEFINED,
+            &[receiver, Val::FALSE],
+            base,
+            top,
+            here,
+            scratch,
+            limits,
+        )?;
+        self.awaiting.push(Awaiting { task, base, pc: here, stage });
+        Ok(OpStep::Entered { base: new_base, top: new_top, pc })
+    }
+
+    /// Enters `objectOperator(code, a, b)` for anything direct conversion declines.
+    #[allow(clippy::too_many_arguments)]
+    fn enter_operator_helper(
+        &mut self,
+        program: &Program,
+        helper: Val,
+        code: f64,
+        a: Val,
+        b: Val,
+        here: usize,
+        ret: usize,
+        base: usize,
+        top: usize,
+        dst: Option<u16>,
+        scratch: u32,
+        limits: &Limits,
+    ) -> Result<OpStep, RunError> {
+        self.fault_pc = here;
+        let target_dst = dst.map_or(scratch, u32::from);
+        let (new_base, new_top, pc) = self.enter_spread(
+            program,
+            helper,
+            Val::UNDEFINED,
+            &[Val::num(code), a, b],
+            base,
+            top,
+            ret,
+            target_dst,
+            limits,
+        )?;
+        if dst.is_none() {
+            self.await_result(here, base);
+        }
+        Ok(OpStep::Entered { base: new_base, top: new_top, pc })
+    }
+
+    /// Applies operator `insn` in Rust to already-primitive operands `a` and `b`.
+    fn apply_operator(
+        &mut self,
+        pool: Pool<'_>,
+        insn: Insn,
+        a: Val,
+        b: Val,
+        base: usize,
+        dst: Option<u16>,
+    ) -> Result<OpStep, RunError> {
+        let value = match insn {
+            Insn::Add { .. } | Insn::AddImm { .. } | Insn::AddLoop { .. } => {
+                self.heap.operate(pool, Arith::Add, a, b)?
+            }
+            Insn::Sub { .. } | Insn::SubImm { .. } => self.heap.operate(pool, Arith::Sub, a, b)?,
+            Insn::Mul { .. } | Insn::MulImm { .. } => self.heap.operate(pool, Arith::Mul, a, b)?,
+            Insn::Div { .. } => self.heap.operate(pool, Arith::Div, a, b)?,
+            Insn::Rem { .. } | Insn::RemImm { .. } => self.heap.operate(pool, Arith::Rem, a, b)?,
+            Insn::Pow { .. } => self.heap.operate(pool, Arith::Pow, a, b)?,
+            Insn::BitAnd { .. } => self.heap.operate(pool, Arith::BitAnd, a, b)?,
+            Insn::BitOr { .. } => self.heap.operate(pool, Arith::BitOr, a, b)?,
+            Insn::BitXor { .. } => self.heap.operate(pool, Arith::BitXor, a, b)?,
+            Insn::Shl { .. } => self.heap.operate(pool, Arith::Shl, a, b)?,
+            Insn::Shr { .. } => self.heap.operate(pool, Arith::Shr, a, b)?,
+            Insn::UShr { .. } => self.heap.operate(pool, Arith::UShr, a, b)?,
+            Insn::Neg { .. } => self.heap.operate(pool, Arith::Neg, a, a)?,
+            Insn::BitNot { .. } => self.heap.operate(pool, Arith::BitNot, a, a)?,
+            Insn::ToNumber { .. } => self.heap.operate(pool, Arith::ToNumber, a, a)?,
+            Insn::ToNumeric { .. } => self.heap.operate(pool, Arith::ToNumeric, a, a)?,
+            Insn::Inc { .. } | Insn::IncLoop { .. } => self.heap.operate(pool, Arith::Inc, a, a)?,
+            Insn::Dec { .. } => self.heap.operate(pool, Arith::Dec, a, a)?,
+            Insn::Less { .. } => Val::bool(value::less(pool, &self.heap, a, b, false)?),
+            Insn::LessEq { .. } => Val::bool(less_eq(pool, &self.heap, a, b)?),
+            Insn::Greater { .. } => Val::bool(value::less(pool, &self.heap, b, a, false)?),
+            Insn::GreaterEq { .. } => Val::bool(less_eq(pool, &self.heap, b, a)?),
+            Insn::LooseEq { .. } => Val::bool(loose_eq(pool, &self.heap, a, b)?),
+            Insn::JumpIfNotLess { .. } => {
+                return Ok(OpStep::Branch(value::less(pool, &self.heap, a, b, false)?));
+            }
+            Insn::JumpIfNotGreater { .. } => {
+                return Ok(OpStep::Branch(value::less(pool, &self.heap, b, a, false)?));
+            }
+            _ => return Ok(OpStep::None),
+        };
+        if let Some(dst) = dst {
+            self.regs[base + dst as usize] = value;
+        }
+        Ok(OpStep::Done)
     }
 
     /// The getter or setter call a failed property access needs, when that is why it
@@ -4123,27 +4452,6 @@ impl Vm {
             RunError::Fault(Fault::AccessorCall) => self.heap.pending.take(),
             _ => None,
         }
-    }
-
-    /// When the current instruction (at `fault_pc`) is an operator meeting an object
-    /// operand: enters the prelude's `objectOperator` and gives the new frame. Out of
-    /// line, so the `match` loop stays small.
-    #[cold]
-    #[inline(never)]
-    fn enter_operator(
-        &mut self,
-        program: &Program,
-        base: usize,
-        top: usize,
-        pc: usize,
-        limits: &Limits,
-    ) -> Result<Option<(usize, usize, usize)>, RunError> {
-        let insn = program.code[self.fault_pc].get();
-        let Some((helper, args, dst)) = self.object_operation(insn, base, top) else {
-            return Ok(None);
-        };
-        self.enter_spread(program, helper, Val::UNDEFINED, &args, base, top, pc, dst, limits)
-            .map(Some)
     }
 
     /// A method call's callee on an inline cache miss: a getter's result when the call is
@@ -4292,12 +4600,22 @@ impl Vm {
     /// Notes that the instruction at `pc` of the frame at `base` runs again once the call it
     /// makes returns, whose result goes to the frame's last register.
     pub(crate) fn await_result(&mut self, pc: usize, base: usize) {
-        self.awaiting.push(Awaiting { task: self.heap.tasks.running.len(), base, pc });
+        self.awaiting.push(Awaiting {
+            task: self.heap.tasks.running.len(),
+            base,
+            pc,
+            stage: AwaitingStage::Result,
+        });
     }
 
     /// What the call the instruction at `pc` made returned, once.
     pub(crate) fn awaited(&mut self, pc: usize, base: usize, top: usize) -> Option<Val> {
-        let here = Awaiting { task: self.heap.tasks.running.len(), base, pc };
+        let here = Awaiting {
+            task: self.heap.tasks.running.len(),
+            base,
+            pc,
+            stage: AwaitingStage::Result,
+        };
         self.awaiting.pop_if(|last| *last == here)?;
         self.regs.get(top - 1).copied()
     }
@@ -4698,18 +5016,26 @@ impl Vm {
     pub(crate) fn call_sites<'a>(&'a self, program: &'a Program, pc: u32) -> impl Iterator<Item = (&'a Program, (u32, u64))> + 'a {
         let tasks = &self.heap.tasks;
         let running = tasks.running.get(self.task_floor..).unwrap_or_default();
+        let current_task = tasks.running.len();
+        let awaiting = &self.awaiting[..];
         let callee = self.saved_call_stacks.last().map_or(0, |stack| stack.callee);
         let resumers = (0..running.len()).rev().flat_map(move |at| {
             let task = &tasks.items[running[at] as usize];
+            let task_depth = self.task_floor + at;
             let root = at.checked_sub(1).map_or(callee, |below| tasks.items[running[below] as usize].closure);
-            stack_sites(&task.frames, task.resumer.ret_pc.saturating_sub(1), root)
+            let resumer_pc = caller_pc(&task.resumer, task_depth, awaiting);
+            stack_sites(&task.frames, resumer_pc, root, task_depth, awaiting)
         });
         let outer = self.saved_call_stacks.iter().rev().flat_map(|stack| {
             // SAFETY: call_foreign_values keeps the program alive until it pops this stack.
             let program = unsafe { &*stack.program };
-            stack_sites(&stack.frames, stack.pc, stack.root).map(move |site| (program, site))
+            stack_sites(&stack.frames, stack.pc, stack.root, stack.task, &stack.awaiting)
+                .map(move |site| (program, site))
         });
-        stack_sites(&self.frames, pc, self.stack_root()).chain(resumers).map(move |site| (program, site)).chain(outer)
+        stack_sites(&self.frames, pc, self.stack_root(), current_task, awaiting)
+            .chain(resumers)
+            .map(move |site| (program, site))
+            .chain(outer)
     }
 
     /// The frames of the stack, for a program to be told of.
@@ -4872,14 +5198,20 @@ impl Vm {
                 };
             }};
         }
-        // An operator meeting an object operand: the prelude converts it and applies the
-        // operator, in a call whose result lands where the instruction's would.
+        // An operator meeting an object operand: converts directly or calls `objectOperator`,
+        // writing `dst` or entering the conversion call.
         macro_rules! objects {
             () => {
-                if let Some(frame) = self.enter_operator(program, base, top, pc, &limits)? {
-                    tick!();
-                    (base, top, pc) = frame;
-                    continue;
+                let at = self.fault_pc;
+                match self.step_operator(program, program.code[at].get(), at, pc, base, top, &limits)? {
+                    OpStep::None => {}
+                    OpStep::Entered { base: b, top: t, pc: entry } => {
+                        tick!();
+                        (base, top, pc) = (b, t, entry);
+                        continue;
+                    }
+                    OpStep::Done => continue,
+                    OpStep::Branch(_) => unreachable!("fused branch handled directly"),
                 }
             };
         }
@@ -5712,16 +6044,16 @@ impl Vm {
                         (Some(x), Some(y)) => x < y,
                         _ => match self.awaited(here, base, top) {
                             Some(result) => result.truthy(),
-                            None => {
-                                // A call on an object operand comes back to this instruction,
-                                // which then takes its result.
-                                if self.object_operation(insn, base, top).is_some() {
-                                    self.await_result(here, base);
-                                    pc = here;
-                                    objects!();
+                            None => match self.step_operator(program, insn, here, here, base, top, &limits)? {
+                                OpStep::None => less!(a, b),
+                                OpStep::Entered { base: b, top: t, pc: entry } => {
+                                    tick!();
+                                    (base, top, pc) = (b, t, entry);
+                                    continue;
                                 }
-                                less!(a, b)
-                            }
+                                OpStep::Branch(less) => less,
+                                OpStep::Done => unreachable!("fused branch has no dst"),
+                            },
                         },
                     };
                     if !less {
@@ -5734,14 +6066,16 @@ impl Vm {
                         (Some(x), Some(y)) => x > y,
                         _ => match self.awaited(here, base, top) {
                             Some(result) => result.truthy(),
-                            None => {
-                                if self.object_operation(insn, base, top).is_some() {
-                                    self.await_result(here, base);
-                                    pc = here;
-                                    objects!();
+                            None => match self.step_operator(program, insn, here, here, base, top, &limits)? {
+                                OpStep::None => less!(b, a),
+                                OpStep::Entered { base: b, top: t, pc: entry } => {
+                                    tick!();
+                                    (base, top, pc) = (b, t, entry);
+                                    continue;
                                 }
-                                less!(b, a)
-                            }
+                                OpStep::Branch(greater) => greater,
+                                OpStep::Done => unreachable!("fused branch has no dst"),
+                            },
                         },
                     };
                     if !greater {

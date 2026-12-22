@@ -224,6 +224,12 @@ fn conversions_called_as_functions() {
 }
 
 #[test]
+fn objects_as_operands() {
+    agree_with_file("operand_conversions.cjs");
+    agree_with_file("compare_positions.cjs");
+}
+
+#[test]
 fn date_strings() {
     agree_with_file("date_strings.cjs");
 }

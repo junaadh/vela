@@ -129,7 +129,12 @@ function toPrimitive(value: unknown, preferString: boolean, hint?: string): Prim
       return result;
     }
   }
-  const second: unknown = preferString ? value.valueOf : value.toString;
+  return toPrimitiveRest(value, preferString);
+}
+
+// The second method of OrdinaryToPrimitive, after the first returned an object.
+function toPrimitiveRest(value: unknown, preferString: boolean): Primitive {
+  const second: unknown = preferString ? (value as Properties).valueOf : (value as Properties).toString;
   if (typeof second === "function") {
     const result = __vela_call(second, value);
     if (isPrimitive(result)) {
