@@ -28,6 +28,13 @@ fn async_functions_take_their_steps_in_nodes_order() {
 
 /// The expected output is Node's.
 #[test]
+fn arrays_iterate_as_a_program_changed_them() {
+    let output = vela().arg("tests/fixtures/array_iteration.cjs").output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/array_iteration.txt"), "{output:?}");
+}
+
+/// The expected output is Node's.
+#[test]
 fn promise_methods_run_what_a_program_changed() {
     let output = vela().arg("tests/fixtures/promise_calls.cjs").output().unwrap();
     assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/promise_calls.txt"), "{output:?}");

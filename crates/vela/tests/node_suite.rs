@@ -23,9 +23,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
-const MARK: &str = "// vela: patched by crates/vela/tests/node_suite.rs, 2\n";
-/// What an earlier version of the patch wrote.
-const OLD_MARK: &str = "// vela: patched by crates/vela/tests/node_suite.rs\n";
+const MARK: &str = "// vela: patched by crates/vela/tests/node_suite.rs, 3\n";
+/// How [MARK] starts in every version of the patch.
+const ANY_MARK: &str = "// vela: patched by crates/vela/tests/node_suite.rs";
 
 fn workspace() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().expect("the workspace")
@@ -42,7 +42,7 @@ enum Outcome {
 fn patch_common(suite: &Path, shim: &str) {
     let common = suite.join("test/common");
     let index = std::fs::read_to_string(common.join("index.js")).expect("test/common/index.js");
-    if index.starts_with(OLD_MARK) {
+    if index.starts_with(ANY_MARK) && !index.starts_with(MARK) {
         let restored = Command::new("git").arg("-C").arg(suite).args(["checkout", "--", "test/common"]).status();
         assert!(restored.is_ok_and(|status| status.success()), "restoring test/common");
     }

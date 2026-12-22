@@ -6,11 +6,6 @@
 // Vela has no `Proxy` yet: Node's common/index.js wraps its exports in one only to reject
 // unknown property names, so without it the exports go out unwrapped.
 const Proxy = globalThis.Proxy || function VelaNoProxy(target) { return target; };
-// Globals Node has and Vela does not yet: common/index.js lists them as known globals
-// when it loads. Each stands for itself here only; a test that uses one still fails.
-const [AbortController, structuredClone, fetch] =
-  ['AbortController', 'structuredClone', 'fetch'].map((name) =>
-    globalThis[name] || function notInVela() { throw new Error(`vela: ${name} is not implemented yet`); });
 const __velaRequire = (function makeVelaRequire() {
   // What a stand-in gives without failing: values that only describe the process.
   const known = {

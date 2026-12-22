@@ -430,6 +430,17 @@ const ARRAY_VALUES: usize = 63;
 const ARRAY_ITERATOR_PROTO: usize = 64;
 const ARRAY_ITERATOR_NEXT: usize = 65;
 const ITERATOR_SYMBOL: usize = 66;
+
+/// What iterating an array does, while it is what the prelude defined.
+struct ArrayIteration {
+    /// `Array.prototype`, then the prototype of its iterators and the two above that: each
+    /// with the structure it had.
+    objects: [(u32, u32); 4],
+    /// The slots of `Array.prototype[Symbol.iterator]` and the iterators' `next`.
+    values: u32,
+    next: u32,
+}
+
 const INTRINSICS: usize = 67;
 
 /// Fixed-size table of prelude-registered intrinsics (`[Val; INTRINSICS]` exceeds std's
@@ -725,6 +736,8 @@ pub(crate) struct Heap {
     zone: Option<jiff::tz::TimeZone>,
     /// What the prelude registered (see [`ARRAY_PROTO`]); `undefined` before. Roots.
     pub(crate) intrinsics: Intrinsics,
+    /// See [Heap::iterates_plainly].
+    array_iteration: Option<ArrayIteration>,
     /// The built-in functions the VM can do itself, by function id.
     direct: Vec<Option<direct::Entry>>,
     /// The structure of the `Map` or `Set` iterator stepped last, and where it has its
@@ -843,6 +856,7 @@ impl Heap {
     /// Empties the heap for a new top-level call and creates `globals` uninitialized cells.
     pub(crate) fn reset(&mut self, globals: u32) {
         *self.intrinsics = [Val::UNDEFINED; INTRINSICS];
+        self.array_iteration = None;
         self.direct.clear();
         self.stepped = (NO_SHAPE, [0; 3]);
         self.failed = None;

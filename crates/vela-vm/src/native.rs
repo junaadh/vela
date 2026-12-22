@@ -114,6 +114,7 @@ natives! {
     DESTRUCTURED = "destructured",
     PLAIN_SPECIES = "plainSpecies",
     ARRAY_ITSELF = "arrayItself",
+    ARRAY_ITERATES = "arrayIterates",
     ARRAY_DIRECT = "arrayDirect",
     ARRAY_SETUP = "arraySetup",
     ARRAY_BUILTIN = "arrayBuiltin",
@@ -794,6 +795,9 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
         })),
         // `arrayItself(value)`: whether `value` is an array, and not a proxy for one.
         id::ARRAY_ITSELF => Ok(Val::bool(arg(0).is_array())),
+        // `arrayIterates(value)`: whether `value` is an array, which iterating reads by index:
+        // the program's check. `arrayItself` is the library's (see `array_check` in vela-front).
+        id::ARRAY_ITERATES => Ok(Val::bool(heap.iterates_plainly(pool, arg(0))?)),
         // `arrayDirect(value)`: whether the VM's own array methods may run on `value`: an
         // array, while no prototype has indices whose accessors they would pass over.
         id::ARRAY_DIRECT => Ok(Val::bool(arg(0).is_array() && !heap.proto_indices())),

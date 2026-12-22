@@ -4414,6 +4414,12 @@ impl Context<'_> {
     fn realm_bound(&self) -> bool {
         !self.prelude && !self.source.name.starts_with("host:")
     }
+
+    /// The native that says whether iterating a value is reading an array by index. The
+    /// library's own arrays are read so whatever a program did to `Array.prototype`.
+    fn array_check(&self) -> &'static str {
+        if self.realm_bound() { "arrayIterates" } else { "arrayItself" }
+    }
 }
 
 impl Context<'_> {
@@ -7014,7 +7020,10 @@ impl<'a> Builder<'a> {
         // the header picks the array path or the iterator path each time.
         let outer = self.loc;
         self.loc = self.context.source.position(&statement.right).unwrap_or(outer);
-        let protocol = (!self.context.prelude).then(|| self.iterator_setup(iterable));
+        // The keys of a `for...in` are an array no program sees.
+        let keys = matches!(&*statement.right, ast::Expr::Call(call)
+            if matches!(&call.callee, ast::Callee::Expr(callee) if matches!(&**callee, ast::Expr::Ident(name) if &*name.sym == "%for_in_keys")));
+        let protocol = (!self.context.prelude && !keys).then(|| self.iterator_setup(iterable));
         self.loc = outer;
         // The index is always a number: a typed local, so the loop test and increment
         // are numeric instructions in both copies.
@@ -7155,7 +7164,7 @@ impl<'a> Builder<'a> {
     fn iterator_setup(&mut self, iterable: u32) -> (u32, u32) {
         let target = self.emit(Op::LocalGet(iterable));
         let array = self.emit(Op::Native {
-            name: "arrayItself".into(),
+            name: self.context.array_check().into(),
             args: vec![target],
         });
         let array = self.emit(Op::Truthy(array));
@@ -9457,7 +9466,7 @@ impl<'a> Builder<'a> {
             "%is_array" => {
                 let value = self.expr(&args[0].expr)?.reg;
                 let op = Op::Native {
-                    name: "arrayItself".into(),
+                    name: self.context.array_check().into(),
                     args: vec![value],
                 };
                 Ok(self.value(op, Type::Value))

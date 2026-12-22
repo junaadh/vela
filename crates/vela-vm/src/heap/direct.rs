@@ -2,12 +2,12 @@
 //! prelude's function, which does the same and the rest, is not entered.
 
 use super::{
-    ARRAY_ITERATOR_NEXT, ARRAY_ITERATOR_PROTO, ARRAY_PROTO, ARRAY_VALUES, HOLEY, ITERATOR_SYMBOL, Heap, INDEX_ACCESSOR, MAP_STORE, MAX_ARRAY, NO_PROXY, NO_SHAPE, OBJECT_PROTO, PLAIN_DATE, PLAIN_ARGUMENTS, MAPPED_ARGUMENTS, PLAIN_REGEXP, SET_STORE,
+    ARRAY_ITERATOR_NEXT, ARRAY_ITERATOR_PROTO, ARRAY_PROTO, ARRAY_VALUES, ArrayIteration, CUSTOM_PROTO, HOLEY, ITERATOR_SYMBOL, Heap, INDEX_ACCESSOR, MAP_STORE, MAX_ARRAY, NO_OBJECT, NO_PROXY, NO_SHAPE, OBJECT_PROTO, PLAIN_DATE, PLAIN_ARGUMENTS, MAPPED_ARGUMENTS, PLAIN_REGEXP, SET_STORE,
     SPLIT_SYMBOL, SPREADABLE_SYMBOL, STRING_PROTO,
 };
 use crate::shape;
 use crate::value::{
-    CONFIGURABLE, ENUMERABLE, GET, INCLUDES, INDEX_OF, JOIN, LENGTH, POP, NEXT, PUSH, Pool, S, SET, SLICE, Units, V, VALUE, Val,
+    CONFIGURABLE, ENUMERABLE, GET, INCLUDES, INDEX_OF, JOIN, LENGTH, POP, NEXT, PUSH, Pool, RETURN, S, SET, SLICE, Units, V, VALUE, Val,
     WRITABLE, strict_eq, units,
 };
 use crate::{Fault, RunError, native};
@@ -448,10 +448,75 @@ impl Heap {
         if flags & INDEX_ACCESSOR != 0 || flags & HOLEY != 0 && self.elements(index).contains(&Val::HOLE) {
             return Ok(None);
         }
+        Ok(self.iterates_plainly(pool, value)?.then(|| self.elements(index).to_vec()))
+    }
+
+    /// Whether `value` is an array whose iterator is the one the prelude defines, with its
+    /// `next` and no `return`: iterating it is reading it by index.
+    pub(crate) fn iterates_plainly(&mut self, pool: Pool<'_>, value: Val) -> Result<bool, RunError> {
+        let V::Array(index) = value.unpack() else {
+            return Ok(false);
+        };
+        let rec = self.array(index)?;
+        // Without the prelude, or before its end: nothing to change.
+        if self.intrinsics[ARRAY_VALUES] == Val::UNDEFINED {
+            return Ok(true);
+        }
+        if !self.array_iteration_holds() && !self.check_array_iteration(pool)? {
+            return Ok(false);
+        }
+        if rec.props == NO_OBJECT {
+            return Ok(true);
+        }
         let iterator = self.key(pool, self.intrinsics[ITERATOR_SYMBOL])?;
-        let plain = self.data_get(value, iterator) == Some(self.intrinsics[ARRAY_VALUES])
-            && self.data_get(self.intrinsics[ARRAY_ITERATOR_PROTO], NEXT) == Some(self.intrinsics[ARRAY_ITERATOR_NEXT]);
-        Ok(plain.then(|| self.elements(index).to_vec()))
+        if rec.flags & CUSTOM_PROTO != 0 {
+            return Ok(self.data_get(Val::object(rec.props), iterator) == Some(self.intrinsics[ARRAY_VALUES]));
+        }
+        let shape = self.object(rec.props)?.shape;
+        Ok(self.shapes.property(shape, iterator).is_none())
+    }
+
+    /// Whether what [Heap::check_array_iteration] found is still so.
+    #[inline]
+    fn array_iteration_holds(&self) -> bool {
+        let Some(known) = &self.array_iteration else {
+            return false;
+        };
+        let same = known.objects.iter().all(|&(index, shape)| self.objects.items[index as usize].shape == shape);
+        let slot = |object: usize, slot: u32| self.slots.data[(self.objects.items[known.objects[object].0 as usize].start + slot) as usize];
+        same && slot(0, known.values) == self.intrinsics[ARRAY_VALUES] && slot(1, known.next) == self.intrinsics[ARRAY_ITERATOR_NEXT]
+    }
+
+    /// Whether arrays iterate as the prelude defines it, remembered by the structures of the
+    /// objects that say so.
+    #[cold]
+    fn check_array_iteration(&mut self, pool: Pool<'_>) -> Result<bool, RunError> {
+        self.array_iteration = None;
+        let iterator = self.key(pool, self.intrinsics[ITERATOR_SYMBOL])?;
+        let (V::Object(array), V::Object(made)) = (self.intrinsics[ARRAY_PROTO].unpack(), self.intrinsics[ARRAY_ITERATOR_PROTO].unpack()) else {
+            return Ok(false);
+        };
+        // `%ArrayIteratorPrototype%`, `%IteratorPrototype%` and `Object.prototype`.
+        let mut objects = [(array, self.object(array)?.shape); 4];
+        let mut at = made;
+        for object in &mut objects[1..] {
+            if at == shape::NO_PROTO {
+                return Ok(false);
+            }
+            let rec = self.object(at)?;
+            if rec.proxy != NO_PROXY || self.shapes.property(rec.shape, RETURN).is_some() {
+                return Ok(false);
+            }
+            *object = (at, rec.shape);
+            at = self.shapes.proto(rec.shape);
+        }
+        let values = self.shapes.property(objects[0].1, iterator);
+        let next = self.shapes.property(objects[1].1, NEXT);
+        let (Some((values, 0..=7)), Some((next, 0..=7)), shape::NO_PROTO) = (values, next, at) else {
+            return Ok(false);
+        };
+        self.array_iteration = Some(ArrayIteration { objects, values, next });
+        Ok(self.array_iteration_holds())
     }
 
     /// `new callee(...args)` for the constructor `direct` stands for, `this` being the new
