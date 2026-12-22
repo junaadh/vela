@@ -383,6 +383,12 @@ fn super_call_uses_the_active_parent() {
 }
 
 #[test]
+fn generators_bind_parameters_at_the_call() {
+    agree_with_file("generator_params.mjs");
+    agree_with_file("generator_params_sloppy.cjs");
+}
+
+#[test]
 fn classes_called_without_new() {
     agree_with_file("class_calls.cjs");
 }

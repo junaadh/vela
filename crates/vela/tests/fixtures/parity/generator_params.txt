@@ -1,0 +1,29 @@
+pattern-decl returned
+pattern-ok 4
+pattern-expr ! TypeError object null is not iterable (cannot read property Symbol(Symbol.iterator))
+pattern-method ! TypeError object null is not iterable (cannot read property Symbol(Symbol.iterator))
+pattern-class ! TypeError object null is not iterable (cannot read property Symbol(Symbol.iterator))
+pattern-static ! TypeError object null is not iterable (cannot read property Symbol(Symbol.iterator))
+pattern-private ! TypeError object null is not iterable (cannot read property Symbol(Symbol.iterator))
+async-pattern ! TypeError object null is not iterable (cannot read property Symbol(Symbol.iterator))
+async-pattern-ok function
+async-plain function
+simple-default 1
+prototype-after-params from-default
+prototype-pattern-default ! TypeError object is not iterable (cannot read property Symbol(Symbol.iterator))
+hoist-default outer
+hoist-pattern o
+tdz-default outer-letinner-let
+tdz-body ! ReferenceError Cannot access 'seen' before initialization
+next-ignores 1 1 false
+return-unstarted {"value":7,"done":true} false false
+throw-unstarted ! Error no
+this-default 5
+arguments-default 0
+arguments-pattern ! TypeError number 0 is not iterable (cannot read property Symbol(Symbol.iterator))
+new-target-default undefined
+tdz-params ! ReferenceError Cannot access 'b' before initialization
+tdz-pattern ! ReferenceError Cannot access 'b' before initialization
+arguments-body 6
+arguments-length 2
+async-this-default function

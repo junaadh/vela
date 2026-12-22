@@ -2204,6 +2204,14 @@ impl Visit for Checker<'_> {
         }
     }
 
+    fn visit_expr_stmt(&mut self, statement: &ast::ExprStmt) {
+        // The generator start marker is not a variable read.
+        if crate::desugar::is_start_marker(&statement.expr) {
+            return;
+        }
+        statement.visit_children_with(self);
+    }
+
     fn visit_expr(&mut self, expression: &ast::Expr) {
         match expression {
             ast::Expr::Ident(ident) => self.read(ident, false),

@@ -578,6 +578,13 @@ impl VisitMut for Desugar {
             let params = param_names(function.params.iter().map(|param| &param.pat));
             self.block_functions(&mut body.stmts, &params, true);
         }
+        // Parameter rewrites below insert at the front, so this stays after the prologue
+        // and before the body: lowering starts the generator here.
+        if function.is_generator
+            && let Some(body) = &mut function.body
+        {
+            body.stmts.insert(0, generator_start());
+        }
         if !self.strict && self.mapped_arguments(function) {
             self.temps.push(Vec::new());
             function.visit_mut_children_with(self);
@@ -1202,6 +1209,24 @@ fn declaration(kind: ast::VarDeclKind, decls: Vec<ast::VarDeclarator>) -> ast::S
         declare: false,
         decls,
     })))
+}
+
+/// `%start_generator`: the generator object is made here, after the parameter prologue.
+fn generator_start() -> ast::Stmt {
+    ast::Stmt::Expr(ast::ExprStmt {
+        span: DUMMY_SP,
+        expr: ident("%start_generator"),
+    })
+}
+
+/// Whether `statement` is the generator start marker [generator_start] writes.
+pub(crate) fn is_generator_start(statement: &ast::Stmt) -> bool {
+    matches!(statement, ast::Stmt::Expr(statement) if is_start_marker(&statement.expr))
+}
+
+/// Whether `expr` is the marker's, which names no variable.
+pub(crate) fn is_start_marker(expr: &ast::Expr) -> bool {
+    matches!(expr, ast::Expr::Ident(ident) if ident.sym == "%start_generator")
 }
 
 /// `var %d0, %d1;` for an assignment pattern's temporaries.

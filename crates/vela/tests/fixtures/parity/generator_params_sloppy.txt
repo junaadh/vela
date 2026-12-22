@@ -1,0 +1,5 @@
+mapped 2 3
+mapped-write 9
+sloppy-this true
+sloppy-args 8
+pattern-this 6

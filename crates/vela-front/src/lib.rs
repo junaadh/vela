@@ -5234,7 +5234,6 @@ fn compile_function<'a>(
         builder.bind_this(binds_this);
         builder.bind_callee();
         builder.parameters(params)?;
-        builder.start_generator()?;
         body(&mut builder)?;
         builder.seal_end();
         Ok(builder)
@@ -5970,12 +5969,37 @@ impl<'a> Builder<'a> {
                 self.nested_completion = Some(self.hidden_local(undefined));
             }
         }
+        // A generator's parameter prologue runs at the call; the body is instantiated
+        // after the start marker, on the first `next()`.
+        if self.meta.generator && self.scopes.len() == self.function_scope + 1 {
+            return self.generator_statements(statements);
+        }
         if self.scopes.len() == self.function_scope + 1 && !self.vars_hoisted {
             self.vars_hoisted = true;
             self.hoist_vars(&statements)?;
         }
         self.hoist(&statements)?;
         self.statement_list(statements)
+    }
+
+    /// A generator function's statements: the parameter prologue, the start marker, the
+    /// body. Simple parameters leave the marker first, which starts before the body.
+    fn generator_statements(&mut self, statements: Vec<&ast::Stmt>) -> Result<()> {
+        let marker = statements.iter().position(|statement| desugar::is_generator_start(statement));
+        let (prologue, body) = statements.split_at(marker.unwrap_or(0));
+        let body = &body[usize::from(marker.is_some())..];
+        self.hoist_vars(prologue)?;
+        self.hoist(prologue)?;
+        self.statement_list(prologue.to_vec())?;
+        // A prologue that always throws never makes the generator.
+        if !self.reachable {
+            return Ok(());
+        }
+        self.start_generator()?;
+        self.vars_hoisted = true;
+        self.hoist_vars(body)?;
+        self.hoist(body)?;
+        self.statement_list(body.to_vec())
     }
 
     /// `var` bindings: `undefined` from the start of the function. A `var` naming a
@@ -8395,6 +8419,8 @@ impl<'a> Builder<'a> {
 
     /// A generator function, after its parameters: makes the generator object and
     /// suspends, handing it to the caller. The body runs from the first `next()`.
+    /// Called at the start marker, after the parameter prologue (plain defaults already
+    /// ran in [Self::parameters]).
     fn start_generator(&mut self) -> Result<()> {
         if !self.meta.generator {
             return Ok(());
@@ -8412,7 +8438,7 @@ impl<'a> Builder<'a> {
         }
         // An async generator: its object owns the task its `await`s resume, and its
         // body runs inside a `try` whose throws complete it (`asyncGeneratorFail`).
-        // Its parameters' defaults ran before, so their throws reach the caller.
+        // Its parameter prologue ran before, so those throws reach the caller.
         let slot = self.hidden_local(generator);
         self.emit(Op::Suspend(generator));
         self.open_async_body(slot);
@@ -11349,6 +11375,7 @@ impl<'n> Mentions<'n> {
         match statement {
             ast::Stmt::Empty(_) => {}
             ast::Stmt::Debugger(_) => {}
+            statement if desugar::is_generator_start(statement) => {}
             ast::Stmt::Block(block) => self.block(&block.stmts)?,
             ast::Stmt::Decl(ast::Decl::Class(declaration)) if declaration.declare => {}
             ast::Stmt::Decl(ast::Decl::Class(declaration)) => {

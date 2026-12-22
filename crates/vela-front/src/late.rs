@@ -758,6 +758,14 @@ impl Visit for Risks {
         self.risk(true);
     }
 
+    fn visit_expr_stmt(&mut self, statement: &ast::ExprStmt) {
+        // The generator start marker is not a name the deferred compile must capture.
+        if crate::desugar::is_start_marker(&statement.expr) {
+            return;
+        }
+        statement.visit_children_with(self);
+    }
+
     fn visit_for_of_stmt(&mut self, statement: &ast::ForOfStmt) {
         self.risk(statement.is_await && !self.here.is_async);
         self.head(&statement.left);
