@@ -1,0 +1,79 @@
+transfer same [[0,0,false,true],[4,4,false,false],[1,2,3,4]]
+transfer grow [[6,6,false,false],[1,2,3,4,0,0]]
+transfer shrink [1,2]
+transfer undefined [4,4,false,false]
+transfer negative ! RangeError Invalid array buffer length
+transfer huge ! RangeError ArrayBuffer.prototype.transfer: Invalid length parameter
+v
+transfer detached arg ! TypeError Cannot perform ArrayBuffer.prototype.transfer on a detached ArrayBuffer
+transfer detached negative ! RangeError Invalid array buffer length
+transfer resizable [[0,0,true,true],[4,8,true,false],[1,2,3,4]]
+false
+transfer over max ! RangeError Invalid array buffer length
+transfer views [0,0,0,null,"Cannot perform get DataView.prototype.byteLength on a detached or out-of-bounds ArrayBuffer",true]
+transfer join ! TypeError Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+transfer shared ! TypeError Method ArrayBuffer.prototype.transfer called on incompatible receiver #<SharedArrayBuffer>
+transfer meta ["transfer",0]
+transferToFixedLength same [[0,0,false,true],[4,4,false,false],[1,2,3,4]]
+transferToFixedLength grow [[6,6,false,false],[1,2,3,4,0,0]]
+transferToFixedLength shrink [1,2]
+transferToFixedLength undefined [4,4,false,false]
+transferToFixedLength negative ! RangeError Invalid array buffer length
+transferToFixedLength huge ! RangeError ArrayBuffer.prototype.transferToFixedLength: Invalid length parameter
+v
+transferToFixedLength detached arg ! TypeError Cannot perform ArrayBuffer.prototype.transferToFixedLength on a detached ArrayBuffer
+transferToFixedLength detached negative ! RangeError Invalid array buffer length
+transferToFixedLength resizable [[0,0,true,true],[4,4,false,false],[1,2,3,4]]
+true
+transferToFixedLength over max [9,9,false,false]
+transferToFixedLength views [0,0,0,null,"Cannot perform get DataView.prototype.byteLength on a detached or out-of-bounds ArrayBuffer",true]
+transferToFixedLength join ! TypeError Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+transferToFixedLength shared ! TypeError Method ArrayBuffer.prototype.transferToFixedLength called on incompatible receiver #<SharedArrayBuffer>
+transferToFixedLength meta ["transferToFixedLength",0]
+detached getter [true,0,0,false]
+detached shared ! TypeError Method get ArrayBuffer.prototype.detached called on incompatible receiver #<SharedArrayBuffer>
+slice detached ! TypeError Cannot perform ArrayBuffer.prototype.slice on a detached ArrayBuffer
+detached fixed [0,0,0,true]
+detached tracking [0,0,0,true]
+detached dv ["Cannot perform get DataView.prototype.byteOffset on a detached or out-of-bounds ArrayBuffer","Cannot perform get DataView.prototype.byteLength on a detached or out-of-bounds ArrayBuffer",null,true]
+detached dvt ["Cannot perform get DataView.prototype.byteOffset on a detached or out-of-bounds ArrayBuffer","Cannot perform get DataView.prototype.byteLength on a detached or out-of-bounds ArrayBuffer",null,true]
+shrunk to 4 fixed [0,0,0,true]
+shrunk to 4 tracking [2,2,1,true]
+shrunk to 4 dv ["Cannot perform get DataView.prototype.byteOffset on a detached or out-of-bounds ArrayBuffer","Cannot perform get DataView.prototype.byteLength on a detached or out-of-bounds ArrayBuffer",null,true]
+shrunk to 4 dvt [2,2,null,true]
+shrunk to 1 fixed [0,0,0,true]
+shrunk to 1 tracking [0,0,0,true]
+shrunk to 1 dv ["Cannot perform get DataView.prototype.byteOffset on a detached or out-of-bounds ArrayBuffer","Cannot perform get DataView.prototype.byteLength on a detached or out-of-bounds ArrayBuffer",null,true]
+shrunk to 1 dvt ["Cannot perform get DataView.prototype.byteOffset on a detached or out-of-bounds ArrayBuffer","Cannot perform get DataView.prototype.byteLength on a detached or out-of-bounds ArrayBuffer",null,true]
+grown fixed [2,4,2,true]
+grown tracking [2,10,5,true]
+grown dv [2,4,null,true]
+grown dvt [2,10,null,true]
+dv getInt8 ! TypeError Cannot perform DataView.prototype.getInt8 on a detached or out-of-bounds ArrayBuffer
+dv setInt8 ! TypeError Cannot perform DataView.prototype.setInt8 on a detached or out-of-bounds ArrayBuffer
+ta fill ! TypeError Cannot perform %TypedArray%.prototype.fill on a detached or out-of-bounds ArrayBuffer
+ta findLastIndex ! TypeError Cannot perform %TypedArray%.prototype.findIndexLast on a detached or out-of-bounds ArrayBuffer
+ta keys ! TypeError Cannot perform %TypedArray%.prototype.keys on a detached ArrayBuffer
+ta reduce ! TypeError Cannot perform %TypedArray%.prototype.reduce on a detached ArrayBuffer
+ta subarray ! TypeError Cannot perform Construct on a detached ArrayBuffer
+ta toLocaleString ! TypeError Cannot perform %TypedArray%.prototype.toLocaleString on a detached or out-of-bounds ArrayBuffer
+ta toString ! TypeError Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer
+ta values ! TypeError Cannot perform %TypedArray%.prototype.values on a detached or out-of-bounds ArrayBuffer
+ta iterator ! TypeError Cannot perform %TypedArray%.prototype.values on a detached or out-of-bounds ArrayBuffer
+wasm transfer [["TypeError","ArrayBuffer is not detachable and could not be cloned."],[65536,false,7,8,null]]
+wasm transfer 0 [["TypeError","ArrayBuffer is not detachable and could not be cloned."],[65536,false,7,8,null]]
+wasm transferToFixedLength [["TypeError","ArrayBuffer is not detachable and could not be cloned."],[65536,false,7,8,null]]
+wasm clone [["DataCloneError","Cannot transfer object of unsupported type."],[65536,false,7,8,null]]
+wasm clone unreferenced [["DataCloneError","Cannot transfer object of unsupported type."],[65536,false,7,8,null]]
+wasm post [["DataCloneError","Cannot transfer object of unsupported type."],[65536,false,7,8,null]]
+wasm transfer negative ! RangeError Invalid array buffer length
+wasm transfer arg [["v"],"TypeError"]
+wasm transferToFixedLength negative ! RangeError Invalid array buffer length
+wasm transferToFixedLength arg [["v"],"TypeError"]
+wasm order clone fail ["Cannot transfer object of unsupported type.",false]
+wasm clone value getter ["Cannot transfer object of unsupported type.",false]
+wasm clone uncloneable first ! DataCloneError Cannot transfer object of unsupported type.
+wasm clone copy [true,65536]
+wasm grow [1,"ArrayBuffer is not detachable and could not be cloned.",[131072,false,7,0,[0,true]]]
+wasm grow 0 [true,0,65536]
+wasm detached flag [false,false]

@@ -218,9 +218,12 @@ natives! {
     BUFFER_LENGTH = "bufferLength",
     BUFFER_DETACH = "bufferDetach",
     BUFFER_DETACHED = "bufferDetached",
+    BUFFER_PIN = "bufferPin",
+    BUFFER_PINNED = "bufferPinned",
     BUFFER_RESIZE = "bufferResize",
     BUFFER_COPY = "bufferCopy",
     BUFFER_SHARE = "bufferShare",
+    BUFFER_TRANSFER = "bufferTransfer",
     VIEW_NEW = "viewNew",
     VIEW_KIND = "viewKind",
     VIEW_OUT_OF_BOUNDS = "viewOutOfBounds",
@@ -728,12 +731,22 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
             Some(false) => 0.0,
             None => -1.0,
         })),
+        id::BUFFER_PIN => {
+            heap.buffer_pin(arg(0));
+            Ok(Val::UNDEFINED)
+        }
+        id::BUFFER_PINNED => Ok(Val::num(match heap.buffer_pinned(arg(0)) {
+            Some(true) => 1.0,
+            Some(false) => 0.0,
+            None => -1.0,
+        })),
         id::BUFFER_RESIZE => heap.buffer_resize(arg(0), num(heap, 1)?).map(|()| Val::UNDEFINED),
         id::BUFFER_COPY => {
             let [from, to, count] = [num(heap, 1)?, num(heap, 3)?, num(heap, 4)?].map(|n| n as usize);
             heap.buffer_copy(arg(0), from, arg(2), to, count).map(|()| Val::UNDEFINED)
         }
         id::BUFFER_SHARE => heap.buffer_share(arg(0), arg(1)).map(|()| Val::UNDEFINED),
+        id::BUFFER_TRANSFER => heap.buffer_transfer(arg(0), arg(1), num(heap, 2)?).map(|()| Val::UNDEFINED),
         id::VIEW_NEW => {
             let kind = num(heap, 1)? as u8;
             let (offset, length) = (num(heap, 3)?, num(heap, 4)?);

@@ -301,6 +301,11 @@ fn dates_as_operands() {
 }
 
 #[test]
+fn wasm_buffers_stay_and_errors_keep_their_keys() {
+    agree_with_file("wasm_buffers_and_errors.cjs");
+}
+
+#[test]
 fn json_text_of_values() {
     agree_with_file("json_layout.cjs");
     agree_with_file("json_plain.cjs");
@@ -464,6 +469,26 @@ fn generators_bind_parameters_at_the_call() {
 #[test]
 fn structured_clone_uses_brands() {
     agree_with_file("structured_clone_brands.mjs");
+}
+
+#[test]
+fn array_buffer_transfer_moves_bytes() {
+    agree_with_file("buffer_transfer.mjs");
+}
+
+#[test]
+fn namespace_methods_are_not_enumerable() {
+    agree_with_file("namespace_descriptors.mjs");
+}
+
+#[test]
+fn weak_refs_use_brands() {
+    agree_with_file("weak_refs.mjs");
+}
+
+#[test]
+fn v8_serialize_uses_brands() {
+    agree_with_file("v8_serialize_brands.cjs");
 }
 
 #[test]

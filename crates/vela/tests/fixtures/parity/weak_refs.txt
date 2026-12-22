@@ -1,0 +1,18 @@
+weakref [true,"[object WeakRef]",[]]
+weakref prim ! TypeError WeakRef: invalid target 
+weakref symbol "symbol"
+weakref registered ! TypeError WeakRef: invalid target 
+weakref call ! TypeError Constructor WeakRef requires 'new' 
+weakref receiver ! TypeError Method WeakRef.prototype.deref called on incompatible receiver #<Object> 
+weakref inherit ! TypeError Method WeakRef.prototype.deref called on incompatible receiver #<WeakRef> 
+fr [null,null,true,false,"[object FinalizationRegistry]"]
+fr no callback ! TypeError FinalizationRegistry: cleanup must be callable 
+fr call ! TypeError Constructor FinalizationRegistry requires 'new' 
+fr bad target ! TypeError FinalizationRegistry.prototype.register: invalid target 
+fr same ! TypeError FinalizationRegistry.prototype.register: target and holdings must not be same 
+fr bad token ! TypeError Invalid unregisterToken ('2') 
+fr unregister bad ! TypeError Invalid unregisterToken ('1') 
+fr receiver ! TypeError Method FinalizationRegistry.prototype.register called on incompatible receiver #<Object> 
+clone weakref ! DataCloneError #<WeakRef> could not be cloned. 25
+clone fr ! DataCloneError #<FinalizationRegistry> could not be cloned. 25
+clone inherit {}

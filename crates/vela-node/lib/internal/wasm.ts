@@ -14,8 +14,16 @@ import {
   callFunc as hostCallFunc,
   tableElements as hostTableElements,
 } from 'vela:node/wasm';
+import { hideOwnFunctions } from 'node:internal/namespace';
 
 declare function __vela_native(name: 'bufferDetach', buffer: ArrayBuffer): void;
+declare function __vela_native(name: 'bufferPin', buffer: ArrayBuffer): void;
+
+function memoryBuffer(byteLength: number): ArrayBuffer {
+  const buffer = new ArrayBuffer(byteLength);
+  __vela_native('bufferPin', buffer);
+  return buffer;
+}
 
 const {
   ArrayBuffer,
@@ -78,7 +86,7 @@ class WasmMemory {
     if ('_instId' in descriptor) {
       this.#instId = descriptor._instId;
       this.#name = descriptor._name;
-      this.#buffer = new ArrayBuffer(descriptor._byteLength);
+      this.#buffer = memoryBuffer(descriptor._byteLength);
       this.#view = new Uint8Array(this.#buffer);
       if (descriptor._byteLength > 0) {
         hostMemorySyncToJs(this.#instId, this.#name, this.#view);
@@ -91,7 +99,7 @@ class WasmMemory {
         throw new RangeError('WebAssembly.Memory: initial pages out of range');
       }
       this.#maximum = descriptor?.maximum;
-      this.#buffer = new ArrayBuffer(initial * 65536);
+      this.#buffer = memoryBuffer(initial * 65536);
       this.#view = new Uint8Array(this.#buffer);
     }
   }
@@ -106,7 +114,7 @@ class WasmMemory {
 
   _resizeFromHost(newByteLen: number): void {
     // wasm-bindgen caches views until growth detaches the old buffer.
-    const next = new ArrayBuffer(newByteLen);
+    const next = memoryBuffer(newByteLen);
     __vela_native('bufferDetach', this.#buffer);
     this.#buffer = next;
     this.#view = new Uint8Array(this.#buffer);
@@ -130,7 +138,7 @@ class WasmMemory {
     if (nextPages > 65536 || (this.#maximum !== undefined && nextPages > this.#maximum)) {
       throw new RangeError('WebAssembly.Memory.grow(): Unable to grow memory');
     }
-    const nextBuf = new ArrayBuffer(nextPages * 65536);
+    const nextBuf = memoryBuffer(nextPages * 65536);
     const nextView = new Uint8Array(nextBuf);
     nextView.set(this.#view);
     __vela_native('bufferDetach', this.#buffer);
@@ -417,6 +425,7 @@ export const WebAssembly = {
   compile,
   instantiate,
 };
+hideOwnFunctions(WebAssembly, (name) => name === 'validate' || name === 'compile' || name === 'instantiate');
 
 ObjectDefineProperty(WebAssembly, Symbol.toStringTag, {
   __proto__: null,

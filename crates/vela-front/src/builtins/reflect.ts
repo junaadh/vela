@@ -286,6 +286,7 @@ const Reflect = {
     return changePrototype(reflectTarget(target, "setPrototypeOf"), proto);
   },
 };
+hideOwnFunctions(Reflect);
 __vela_native("defineProperty", Reflect, Symbol.toStringTag, "Reflect", 4);
 
 // A callable proxy has the target's constructibility. The closure holds only

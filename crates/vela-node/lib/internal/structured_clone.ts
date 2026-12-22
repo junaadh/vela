@@ -29,7 +29,9 @@ import {
   isSymbolObject,
   isTypedArray,
   isWeakMap,
+  isWeakRef,
   isWeakSet,
+  isFinalizationRegistry,
 } from 'node:internal/util/types';
 
 const { ERR_INVALID_ARG_TYPE, ERR_MISSING_ARGS } = codes;
@@ -117,6 +119,7 @@ export interface StructuredSerializeOptions {
 
 declare function __vela_native(name: 'bufferDetach', buffer: ArrayBuffer): void;
 declare function __vela_native(name: 'bufferDetached', buffer: ArrayBuffer): number;
+declare function __vela_native(name: 'bufferPinned', buffer: ArrayBuffer): number;
 declare function __vela_native(name: 'bufferCopy', source: ArrayBuffer, from: number, target: ArrayBuffer, to: number, count: number): void;
 declare function __vela_native(name: 'bufferShare', source: SharedArrayBuffer, target: SharedArrayBuffer): void;
 declare function __vela_native(name: 'viewKind', view: object): number;
@@ -134,7 +137,8 @@ function fail(value: unknown): never {
   throw dataCloneError(`${cloneLabel(value)} could not be cloned.`);
 }
 
-function cloneLabel(value: unknown): string {
+/** How V8 names `value` in a DataCloneError. */
+export function cloneLabel(value: unknown): string {
   const t = typeof value;
   // V8 prints a proxied function as its target.
   if (t === 'function' && isProxy(value)) return cloneLabel(getProxyDetails(value, false));
@@ -150,6 +154,8 @@ function cloneLabel(value: unknown): string {
   if (isDataView(value) && __vela_native('viewOutOfBounds', value as object)) return '[object Object]';
   if (isWeakMap(value)) return '#<WeakMap>';
   if (isWeakSet(value)) return '#<WeakSet>';
+  if (isWeakRef(value)) return '#<WeakRef>';
+  if (isFinalizationRegistry(value)) return '#<FinalizationRegistry>';
   if (isPromise(value)) return '#<Promise>';
   if (isArgumentsObject(value) || value === globalThis) return '#<Object>';
   if (isDisposable(value)) return '#<DisposableStack>';
@@ -279,11 +285,12 @@ function cloneShared(src: SharedArrayBuffer, seen: Map<object, unknown>): Shared
 function cloneView(src: object, seen: Map<object, unknown>): object {
   const existing = seen.get(src);
   if (existing !== undefined) return existing as object;
-  if (__vela_native('viewOutOfBounds', src)) fail(src);
+  // Detached first: a view of a detached buffer is out of bounds too.
   const buffer = __vela_native('viewBuffer', src);
   if (__vela_native('bufferDetached', buffer) === 1) {
     throw dataCloneError('An ArrayBuffer is detached and could not be cloned.');
   }
+  if (__vela_native('viewOutOfBounds', src)) fail(src);
   const cloned = isSharedArrayBuffer(buffer)
     ? cloneShared(buffer as SharedArrayBuffer, seen)
     : cloneBuffer(buffer, seen);
@@ -302,7 +309,42 @@ function cloneView(src: object, seen: Map<object, unknown>): object {
   return out;
 }
 
-function snapshotMap(map: Map<unknown, unknown>): [unknown, unknown][] {
+/** The built-in kind of `obj`, by slot brands rather than prototype or `instanceof`. */
+export function builtinKind(obj: object): string {
+  if (isProxy(obj)) return 'proxy';
+  if (isBooleanObject(obj)) return 'boolean';
+  if (isNumberObject(obj)) return 'number';
+  if (isStringObject(obj)) return 'string';
+  if (isBigIntObject(obj)) return 'bigint';
+  if (isSymbolObject(obj)) return 'symbol';
+  if (isDate(obj)) return 'date';
+  if (isRegExp(obj)) return 'regexp';
+  if (isArrayBuffer(obj)) return 'arraybuffer';
+  if (isSharedArrayBuffer(obj)) return 'shared';
+  if (isTypedArray(obj) || isDataView(obj)) return 'view';
+  if (isMap(obj)) return 'map';
+  if (isSet(obj)) return 'set';
+  if (isNativeError(obj) || isDOMException(obj)) return 'error';
+  if (isWeakMap(obj)) return 'weakmap';
+  if (isWeakSet(obj)) return 'weakset';
+  if (isWeakRef(obj)) return 'weakref';
+  if (isFinalizationRegistry(obj)) return 'finalization';
+  if (isPromise(obj)) return 'promise';
+  if (ArrayIsArray(obj)) return 'array';
+  return 'object';
+}
+
+/** Whether `obj`, of built-in kind `kind`, is one neither serializer can write. */
+export function isUncloneable(obj: object, kind: string): boolean {
+  return (
+    kind === 'proxy' || kind === 'symbol' || kind === 'weakmap' || kind === 'weakset' || kind === 'weakref' ||
+    kind === 'finalization' || kind === 'promise' || isGeneratorObject(obj) || isMapIterator(obj) ||
+    isSetIterator(obj) || isArrayIterator(obj) || isArgumentsObject(obj) || isModuleNamespaceObject(obj) ||
+    isDisposable(obj) || isIntl(obj, 'Collator') || isIntl(obj, 'Segmenter') || obj === globalThis
+  );
+}
+
+export function snapshotMap(map: Map<unknown, unknown>): [unknown, unknown][] {
   const out: [unknown, unknown][] = [];
   const iterator = MapPrototypeEntries(map);
   for (;;) {
@@ -313,7 +355,7 @@ function snapshotMap(map: Map<unknown, unknown>): [unknown, unknown][] {
   }
 }
 
-function snapshotSet(set: Set<unknown>): unknown[] {
+export function snapshotSet(set: Set<unknown>): unknown[] {
   const out: unknown[] = [];
   const iterator = SetPrototypeValues(set);
   for (;;) {
@@ -345,7 +387,8 @@ function cloneValue(val: unknown, seen: Map<object, unknown>): unknown {
 
   const obj = val as object;
   if (seen.has(obj)) return seen.get(obj);
-  if (isProxy(obj)) fail(obj);
+  const kind = builtinKind(obj);
+  if (kind === 'proxy') fail(obj);
 
   if (isBlob(obj)) {
     const out = cloneBlob(obj);
@@ -357,76 +400,66 @@ function cloneValue(val: unknown, seen: Map<object, unknown>): unknown {
     seen.set(obj, out);
     return out;
   }
-  if (isBooleanObject(obj)) {
+  if (kind === 'boolean') {
     const out = new Boolean(BooleanPrototypeValueOf(obj));
     seen.set(obj, out);
     return out;
   }
-  if (isNumberObject(obj)) {
+  if (kind === 'number') {
     const out = new Number(NumberPrototypeValueOf(obj));
     seen.set(obj, out);
     return out;
   }
-  if (isStringObject(obj)) {
+  if (kind === 'string') {
     const out = new String(StringPrototypeValueOf(obj));
     seen.set(obj, out);
     return out;
   }
-  if (isBigIntObject(obj)) {
+  if (kind === 'bigint') {
     const out = Object(BigIntPrototypeValueOf(obj));
     seen.set(obj, out);
     return out;
   }
-  if (isSymbolObject(obj)) fail(obj);
-  if (isDate(obj)) {
+  if (kind === 'symbol') fail(obj);
+  if (kind === 'date') {
     const out = new Date(DatePrototypeGetTime(obj));
     seen.set(obj, out);
     return out;
   }
-  if (isRegExp(obj)) {
+  if (kind === 'regexp') {
     const out = new RegExp(RegExpPrototypeGetSource(obj), RegExpPrototypeGetFlags(obj));
     seen.set(obj, out);
     return out;
   }
-  if (isArrayBuffer(obj)) return cloneBuffer(obj, seen);
-  if (isSharedArrayBuffer(obj)) return cloneShared(obj, seen);
-  if (isTypedArray(obj) || isDataView(obj)) return cloneView(obj, seen);
-  if (isMap(obj)) {
+  if (kind === 'arraybuffer') return cloneBuffer(obj as ArrayBuffer, seen);
+  if (kind === 'shared') return cloneShared(obj as SharedArrayBuffer, seen);
+  if (kind === 'view') return cloneView(obj, seen);
+  if (kind === 'map') {
     const out = new Map();
     seen.set(obj, out);
-    const entries = snapshotMap(obj);
+    const entries = snapshotMap(obj as Map<unknown, unknown>);
     for (let i = 0; i < entries.length; i++) {
       MapPrototypeSet(out, cloneValue(entries[i][0], seen), cloneValue(entries[i][1], seen));
     }
     return out;
   }
-  if (isSet(obj)) {
+  if (kind === 'set') {
     const out = new Set();
     seen.set(obj, out);
-    const items = snapshotSet(obj);
+    const items = snapshotSet(obj as Set<unknown>);
     for (let i = 0; i < items.length; i++) SetPrototypeAdd(out, cloneValue(items[i], seen));
     return out;
   }
-  if (isNativeError(obj) || isDOMException(obj)) return cloneError(obj, seen);
+  if (kind === 'error') return cloneError(obj, seen);
 
-  if (
-    isWeakMap(obj) || isWeakSet(obj) || isPromise(obj) || isGeneratorObject(obj) ||
-    isMapIterator(obj) || isSetIterator(obj) || isArrayIterator(obj) || isArgumentsObject(obj) ||
-    isModuleNamespaceObject(obj) || isDisposable(obj) || isIntl(obj, 'Collator') || isIntl(obj, 'Segmenter') ||
-    obj === globalThis
-  ) {
+  if (isUncloneable(obj, kind)) {
     fail(obj);
   }
   if (isURLInstance(obj) || isURLSearchParamsInstance(obj) || isHeaders(obj)) {
     throw dataCloneError('Cannot clone object of unsupported type.');
   }
-  if (obj === ReflectGet(globalThis, 'WebAssembly')) {
-    const out = {};
-    seen.set(obj, out);
-    return out;
-  }
 
-  if (ArrayIsArray(obj)) {
+  if (kind === 'array') {
     const length = Number(ReflectGet(obj, 'length'));
     const out = new Array(length);
     seen.set(obj, out);
@@ -492,7 +525,7 @@ function readTransfer(options: object): ArrayBuffer[] {
       );
     }
     if (!isArrayBuffer(item)) throw dataCloneError('Found invalid value in transferList.');
-    if (__vela_native('bufferDetached', item) === 1) {
+    if (__vela_native('bufferDetached', item) === 1 || __vela_native('bufferPinned', item) === 1) {
       throw dataCloneError('Cannot transfer object of unsupported type.');
     }
     if (seen.has(item)) throw dataCloneError('Transfer list contains duplicate ArrayBuffer');

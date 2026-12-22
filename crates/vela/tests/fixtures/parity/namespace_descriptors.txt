@@ -1,0 +1,38 @@
+keys Reflect []
+keys Atomics []
+keys Math []
+keys JSON []
+Reflect.apply w-c
+Reflect.get w-c
+Reflect.ownKeys w-c
+Reflect.Symbol(Symbol.toStringTag) --c
+Atomics.add w-c
+Atomics.load w-c
+Atomics.wait w-c
+Atomics.Symbol(Symbol.toStringTag) --c
+Math.abs w-c
+Math.max w-c
+Math.PI ---
+Math.Symbol(Symbol.toStringTag) --c
+JSON.parse w-c
+JSON.stringify w-c
+JSON.Symbol(Symbol.toStringTag) --c
+ArrayBuffer.prototype.transfer w-c
+ArrayBuffer.prototype.transferToFixedLength w-c
+ArrayBuffer.prototype.detached g-c
+ArrayBuffer.prototype.slice w-c
+WeakRef.prototype.deref w-c
+WeakRef.prototype.constructor w-c
+WeakRef.prototype.Symbol(Symbol.toStringTag) --c
+FinalizationRegistry.prototype.register w-c
+FinalizationRegistry.prototype.unregister w-c
+FinalizationRegistry.prototype.Symbol(Symbol.toStringTag) --c
+keys Intl []
+Intl.NumberFormat w-c
+Intl.DateTimeFormat w-c
+Intl.Collator w-c
+WebAssembly.Module w-c
+WebAssembly.Memory w-c
+WebAssembly.validate wec
+WebAssembly.compile wec
+WebAssembly.instantiate wec

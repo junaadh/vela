@@ -23,6 +23,8 @@ export interface TypesBinding {
   isSymbolObject: (value: unknown) => value is Symbol;
   isWeakMap: (value: unknown) => value is WeakMap<object, unknown>;
   isWeakSet: (value: unknown) => value is WeakSet<object>;
+  isWeakRef: (value: unknown) => value is WeakRef<object>;
+  isFinalizationRegistry: (value: unknown) => value is FinalizationRegistry<unknown>;
   isAnyArrayBuffer(value: unknown): value is ArrayBufferLike;
   isBoxedPrimitive(value: unknown): value is BigInt | Boolean | Number | String | Symbol;
 }

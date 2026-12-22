@@ -22,6 +22,18 @@ const createDataProperty = (target: object, key: PropertyKey, value: unknown): v
   __vela_native("defineProperty", target, key, value, 7);
 };
 
+// Object-literal methods are enumerable; built-in namespace methods are not.
+function hideOwnFunctions(owner: object): void {
+  const rec = owner as Record<string, unknown>;
+  const keys = __vela_native("ownNames", owner) as string[];
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    if (typeof rec[key] === "function") {
+      __vela_native("defineProperty", owner, key, rec[key], 5);
+    }
+  }
+}
+
 // The VM exposes the pair only to the prelude. Keep trap calls here so their
 // getters, results and exceptions follow the usual JavaScript call path.
 function proxyPair(value: unknown): [object, Properties] | undefined {

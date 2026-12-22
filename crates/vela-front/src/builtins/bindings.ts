@@ -80,6 +80,8 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
       isSet: (value: unknown): boolean => hasSlot(value, setStore),
       isWeakMap: (value: unknown): boolean => hasSlot(value, weakMapStore),
       isWeakSet: (value: unknown): boolean => hasSlot(value, weakSetStore),
+      isWeakRef: (value: unknown): boolean => hasSlot(value, weakRefTarget),
+      isFinalizationRegistry: (value: unknown): boolean => hasSlot(value, registryCells),
       // A collection iterator's `kindSlot` holds `kind * 2 + stride - 1`: stride 2 for a Map's.
       isMapIterator: (value: unknown): boolean => hasSlot(value, storeSlot) && ((value as Properties)[kindSlot] as number) % 2 === 1,
       isSetIterator: (value: unknown): boolean => hasSlot(value, storeSlot) && ((value as Properties)[kindSlot] as number) % 2 === 0,

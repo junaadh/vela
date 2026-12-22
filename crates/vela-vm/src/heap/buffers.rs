@@ -299,6 +299,8 @@ struct Buffer {
     len: usize,
     /// Set by `buffer_detach`. A zero-length buffer that was never detached is not detached.
     detached: bool,
+    /// A `WebAssembly.Memory` buffer: a program cannot transfer it. `buffer_detach` still can.
+    undetachable: bool,
     /// How many `ArrayBuffer`/`SharedArrayBuffer` objects name this storage.
     refs: u32,
 }
@@ -474,7 +476,7 @@ impl Heap {
         words.resize(len.div_ceil(8), 0);
         self.buffers.bytes += words.len() * 8;
         self.allocated += words.len() * 8;
-        let buffer = Buffer { words, len, detached: false, refs: 1 };
+        let buffer = Buffer { words, len, detached: false, undetachable: false, refs: 1 };
         let index = match self.buffers.free_buffers.pop() {
             Some(index) => {
                 self.buffers.buffers[index as usize] = Some(buffer);
@@ -624,6 +626,22 @@ impl Heap {
         Some(self.buffers.buffers.get(index as usize)?.as_ref()?.detached)
     }
 
+    /// Marks `ArrayBuffer` `value` so a program cannot transfer it. Not a buffer: nothing.
+    pub(crate) fn buffer_pin(&mut self, value: Val) {
+        let Some(index) = self.buffer_index(value) else {
+            return;
+        };
+        if let Some(Some(buffer)) = self.buffers.buffers.get_mut(index as usize) {
+            buffer.undetachable = true;
+        }
+    }
+
+    /// Whether `ArrayBuffer` `value` is a `WebAssembly.Memory` buffer.
+    pub(crate) fn buffer_pinned(&self, value: Val) -> Option<bool> {
+        let index = self.buffer_index(value)?;
+        Some(self.buffers.buffers.get(index as usize)?.as_ref()?.undetachable)
+    }
+
     /// The bytes of `ArrayBuffer` `value`.
     pub(crate) fn buffer_bytes(&self, value: Val) -> Option<&[u8]> {
         let index = self.buffer_index(value)?;
@@ -675,8 +693,50 @@ impl Heap {
         Ok(())
     }
 
+    /// Moves or copies `source`'s bytes into `target` (`target` already has `new_len`
+    /// bytes). Same length moves the words; otherwise the overlapping prefix is copied
+    /// and the rest stays zero. Then `source` is detached.
+    pub(crate) fn buffer_transfer(&mut self, source: Val, target: Val, new_len: f64) -> Result<(), RunError> {
+        let bad = || RunError::Fault(Fault::NotArrayBuffer);
+        let source_index = self.buffer_index(source).ok_or_else(bad)?;
+        let target_index = self.buffer_index(target).ok_or_else(bad)?;
+        if !(0.0..=MAX_BYTES as f64).contains(&new_len) {
+            return Err(RunError::Thrown {
+                kind: crate::api::ErrorKind::RangeError,
+                message: "Array buffer allocation failed".into(),
+            });
+        }
+        let new_len = new_len as usize;
+        let old_len = self.buffer_len(source).unwrap_or(0);
+        if source_index != target_index && new_len == old_len {
+            let moved = {
+                let Some(Some(src)) = self.buffers.buffers.get_mut(source_index as usize) else {
+                    return Err(bad());
+                };
+                std::mem::take(&mut src.words)
+            };
+            let Some(Some(dst)) = self.buffers.buffers.get_mut(target_index as usize) else {
+                return Err(bad());
+            };
+            let dropped = dst.words.len() * 8;
+            dst.words = moved;
+            dst.len = new_len;
+            self.buffers.bytes = self.buffers.bytes.saturating_sub(dropped);
+        } else if source_index != target_index {
+            let count = old_len.min(new_len);
+            if count > 0 {
+                self.buffer_copy(source, 0, target, 0, count)?;
+            }
+        }
+        self.buffer_detach(source);
+        Ok(())
+    }
+
     /// Whether a resize left `view` outside its buffer.
     pub(crate) fn view_out_of_bounds(&self, view: &View) -> bool {
+        if self.buffer_detached(view.buffer) == Some(true) {
+            return true;
+        }
         match view.fixed {
             Some(fixed) => view.length != fixed,
             None => self.buffer_len(view.buffer).is_none_or(|len| view.offset as usize > len),

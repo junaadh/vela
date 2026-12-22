@@ -1542,6 +1542,7 @@ const PRELUDE_SOURCE: &str = concat!(
     include_str!("builtins/array.ts"),
     include_str!("builtins/map.ts"),
     include_str!("builtins/set.ts"),
+    include_str!("builtins/weakref.ts"),
     include_str!("builtins/typedarray.ts"),
     include_str!("builtins/generator.ts"),
     include_str!("builtins/promise.ts"),

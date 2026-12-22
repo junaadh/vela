@@ -56,9 +56,11 @@ const Math = {
 };
 
 // As in JavaScript: the constants read-only, nothing enumerable.
+hideOwnFunctions(Math);
 for (const key of __vela_native("ownNames", Math) as string[]) {
-  const constant = typeof (Math as Record<string, unknown>)[key] === "number";
-  __vela_native("defineProperty", Math, key, (Math as Record<string, unknown>)[key], constant ? 0 : 5);
+  if (typeof (Math as Record<string, unknown>)[key] === "number") {
+    __vela_native("defineProperty", Math, key, (Math as Record<string, unknown>)[key], 0);
+  }
 }
 __vela_native("defineProperty", Math, Symbol.toStringTag, "Math", 4);
 for (const variadic of [Math.max, Math.min, Math.hypot]) __vela_native("defineProperty", variadic, "length", 2, 4);

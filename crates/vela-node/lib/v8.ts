@@ -2,21 +2,25 @@
 
 import { Buffer } from 'node:buffer';
 import { codes } from 'node:internal/errors';
+import { builtinKind, cloneLabel, isUncloneable, snapshotMap, snapshotSet } from 'node:internal/structured_clone';
 import { validateString } from 'node:internal/validators';
 import { heapStatistics } from 'vela:node/process';
 import promiseHooks from 'node:internal/promise_hooks';
 
 const {
-  ArrayBufferIsView,
   ArrayIsArray,
   ArrayPrototypePush,
+  BigIntPrototypeValueOf,
   Boolean,
+  BooleanPrototypeValueOf,
+  DatePrototypeGetTime,
   Error,
   EvalError,
   JSONParse,
   JSONStringify,
   Number,
   NumberIsFinite,
+  NumberPrototypeValueOf,
   ObjectDefineProperty,
   ObjectGetOwnPropertyDescriptor,
   ObjectIs,
@@ -24,8 +28,11 @@ const {
   RangeError,
   ReferenceError,
   ReflectGet,
+  RegExpPrototypeGetFlags,
+  RegExpPrototypeGetSource,
   SafeMap,
   String,
+  StringPrototypeValueOf,
   SyntaxError,
   TypeError,
   URIError,
@@ -74,40 +81,56 @@ function encodeValue(val: unknown, seen: Map<object, number>, refuse: CloneError
   const met = seen.get(val);
   if (met !== undefined) return { $t: 'ref', v: met };
   seen.set(val, seen.size);
-  if (ArrayIsArray(val)) {
+  const kind = builtinKind(val);
+  if (kind === 'array') {
     const items: unknown[] = [];
     // By index: `map` would leave a hole, which JSON makes null.
     for (let i = 0; i < val.length; i++) ArrayPrototypePush(items, i in val ? encodeValue(val[i], seen, refuse) : { $t: 'hole' });
     return items;
   }
-  if (val instanceof Date) return { $t: 'date', v: val.getTime() };
-  if (val instanceof RegExp) return { $t: 'regexp', s: val.source, f: val.flags };
-  if (val instanceof Boolean || val instanceof Number || val instanceof String) {
-    return { $t: 'box', v: encodeValue(val.valueOf(), seen, refuse) };
+  if (kind === 'date') return { $t: 'date', v: DatePrototypeGetTime(val as Date) };
+  if (kind === 'regexp') return { $t: 'regexp', s: RegExpPrototypeGetSource(val as RegExp), f: RegExpPrototypeGetFlags(val as RegExp) };
+  if (kind === 'boolean') return { $t: 'box', v: encodeValue(BooleanPrototypeValueOf(val as Boolean), seen, refuse) };
+  if (kind === 'number') return { $t: 'box', v: encodeValue(NumberPrototypeValueOf(val as Number), seen, refuse) };
+  if (kind === 'string') return { $t: 'box', v: encodeValue(StringPrototypeValueOf(val as String), seen, refuse) };
+  if (kind === 'bigint') return { $t: 'box', v: encodeValue(BigIntPrototypeValueOf(val as BigInt), seen, refuse) };
+  if (kind === 'view') {
+    const view = val as ArrayBufferView;
+    if (Buffer.isBuffer(view)) return { $t: 'buf', v: view.toString('base64') };
+    return { $t: 'ta', c: view.constructor.name, v: bytesOf(view) };
   }
-  if (Buffer.isBuffer(val)) return { $t: 'buf', v: val.toString('base64') };
-  if (ArrayBufferIsView(val)) return { $t: 'ta', c: val.constructor.name, v: bytesOf(val) };
-  if (val instanceof ArrayBuffer) return { $t: 'ab', v: Buffer.from(val).toString('base64') };
-  if (val instanceof Map) {
+  if (kind === 'arraybuffer') return { $t: 'ab', v: Buffer.from(val as ArrayBuffer).toString('base64') };
+  if (kind === 'map') {
     const entries: unknown[] = [];
-    val.forEach((v, k) => ArrayPrototypePush(entries, [encodeValue(k, seen, refuse), encodeValue(v, seen, refuse)]));
+    const pairs = snapshotMap(val as Map<unknown, unknown>);
+    for (let i = 0; i < pairs.length; i++) {
+      ArrayPrototypePush(entries, [encodeValue(pairs[i][0], seen, refuse), encodeValue(pairs[i][1], seen, refuse)]);
+    }
     return { $t: 'map', v: entries };
   }
-  if (val instanceof Set) {
+  if (kind === 'set') {
     const items: unknown[] = [];
-    val.forEach((v) => ArrayPrototypePush(items, encodeValue(v, seen, refuse)));
+    const values = snapshotSet(val as Set<unknown>);
+    for (let i = 0; i < values.length; i++) ArrayPrototypePush(items, encodeValue(values[i], seen, refuse));
     return { $t: 'set', v: items };
   }
-  if (val instanceof Error) {
-    const cause = ObjectGetOwnPropertyDescriptor(val, 'cause');
+  if (kind === 'error') {
+    const err = val as Error;
+    const cause = ObjectGetOwnPropertyDescriptor(err, 'cause');
+    const message = ObjectGetOwnPropertyDescriptor(err, 'message');
+    const ownStack = ObjectGetOwnPropertyDescriptor(err, 'stack');
+    const stack = ownStack === undefined ? undefined : err.stack;
     return {
       $t: 'err',
-      name: val.name,
-      message: val.message,
-      stack: val.stack,
+      name: err.name,
+      message: message === undefined ? undefined : String(message.value),
+      stack: typeof stack === 'string' ? stack : undefined,
       cause: cause === undefined ? undefined : [encodeValue(cause.value, seen, refuse)],
     };
   }
+  // A SharedArrayBuffer is shared by a clone, never written.
+  if (kind === 'shared') throw refuse('#<SharedArrayBuffer> could not be cloned.');
+  if (isUncloneable(val, kind)) throw refuse(`${cloneLabel(val)} could not be cloned.`);
   const obj: Record<string, unknown> = { __proto__: null };
   const keys = ObjectKeys(val);
   for (let i = 0; i < keys.length; i++) {
@@ -172,9 +195,10 @@ function decodeValue(node: unknown, seen: object[]): unknown {
     }
     case 'err': {
       const name = String(rec.name);
-      const err = met(new (errorClasses[name] ?? Error)(String(rec.message)));
+      const ErrorClass = errorClasses[name] ?? Error;
+      const err = met(rec.message === undefined ? new ErrorClass() : new ErrorClass(String(rec.message)));
       if (err.name !== name) err.name = name;
-      if (typeof rec.stack === 'string') err.stack = rec.stack;
+      err.stack = typeof rec.stack === 'string' ? rec.stack : undefined;
       if (ArrayIsArray(rec.cause)) {
         ObjectDefineProperty(err, 'cause', {
           __proto__: null,

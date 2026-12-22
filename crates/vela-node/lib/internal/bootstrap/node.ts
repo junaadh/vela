@@ -14,6 +14,7 @@ import { ownEnvironment, readFrames, told } from 'node:internal/channel';
 import { prepareStackTraceCallback } from 'node:internal/errors';
 import { UVException } from 'node:internal/errors';
 import { defineLazyProperties, isError } from 'node:internal/util';
+import { hideOwnFunctions } from 'node:internal/namespace';
 import { cpuUsage, exit, hrtime, hrtimeBigInt, kill, kNoFailure, memoryUsage, reallyExit, resourceUsage, threadCpuUsage } from 'node:internal/process/per_thread';
 import { startListeningIfSignal, stopListeningIfSignal } from 'node:internal/process/signal';
 import { StdioWriteStream } from 'node:internal/process/stdio';
@@ -1045,9 +1046,11 @@ if (typeof (globalThis as Record<string, unknown>).Intl === 'undefined') {
       return Array.isArray(locales) ? locales.map(String) : [String(locales)];
     }
   }
+  const intl = { NumberFormat, DateTimeFormat, Collator, Segmenter, ListFormat };
+  hideOwnFunctions(intl);
   ObjectDefineProperty(globalThis, 'Intl', {
     __proto__: null,
-    value: { NumberFormat, DateTimeFormat, Collator, Segmenter, ListFormat },
+    value: intl,
     writable: true,
     enumerable: false,
     configurable: true,
@@ -1112,47 +1115,6 @@ if (typeof (String.prototype as unknown as Record<string, unknown>).trimRight !=
     enumerable: false,
     configurable: true,
   });
-}
-
-// `WeakRef` and `FinalizationRegistry`: holding targets strongly is allowed by the spec
-// (when, or whether, a target is collected is not observable).
-if (typeof (globalThis as Record<string, unknown>).WeakRef === 'undefined') {
-  class WeakRef<T extends object> {
-    #target: T;
-    constructor(target: T) {
-      if ((typeof target !== 'object' && typeof target !== 'function') || target === null) {
-        throw new TypeError('WeakRef: invalid target');
-      }
-      this.#target = target;
-    }
-    deref(): T | undefined {
-      return this.#target;
-    }
-    get [Symbol.toStringTag](): string {
-      return 'WeakRef';
-    }
-  }
-  class FinalizationRegistry<T> {
-    constructor(cleanup: (held: T) => void) {
-      if (typeof cleanup !== 'function') throw new TypeError('FinalizationRegistry: cleanup must be callable');
-    }
-    register(_target: object, _held: T, _token?: object): void {}
-    unregister(_token: object): boolean {
-      return false;
-    }
-    get [Symbol.toStringTag](): string {
-      return 'FinalizationRegistry';
-    }
-  }
-  for (const [name, value] of [['WeakRef', WeakRef], ['FinalizationRegistry', FinalizationRegistry]] as const) {
-    ObjectDefineProperty(globalThis, name, {
-      __proto__: null,
-      value,
-      writable: true,
-      enumerable: false,
-      configurable: true,
-    });
-  }
 }
 
 // Captured at load. A `vm` sandbox hides this hook from `globalThis`.

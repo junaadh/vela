@@ -100,6 +100,9 @@ class ArrayBuffer {
   }
   slice(start: unknown, end: unknown): ArrayBuffer {
     const len = bufferLengthOf(this, "ArrayBuffer.prototype.slice");
+    if (__vela_native("bufferDetached", this) === 1) {
+      throw new TypeError("Cannot perform ArrayBuffer.prototype.slice on a detached ArrayBuffer");
+    }
     const first = relative(start, len, 0);
     const last = relative(end, len, len);
     const count = last > first ? last - first : 0;
@@ -117,7 +120,8 @@ class ArrayBuffer {
   }
   get maxByteLength(): number {
     const len = bufferLengthOf(this, "ArrayBuffer.prototype.maxByteLength");
-    return bufferMaxBytes.get(this) ?? len;
+    // A detached buffer stays resizable, with nothing left to grow to.
+    return __vela_native("bufferDetached", this) === 1 ? 0 : (bufferMaxBytes.get(this) ?? len);
   }
   get resizable(): boolean {
     bufferLengthOf(this, "ArrayBuffer.prototype.resizable");
@@ -139,11 +143,52 @@ class ArrayBuffer {
     __vela_native("bufferResize", this, len);
   }
   get detached(): boolean {
-    bufferLengthOf(this, "ArrayBuffer.prototype.detached");
+    bufferLengthOf(this, "get ArrayBuffer.prototype.detached");
     return __vela_native("bufferDetached", this) === 1;
   }
+  transfer(newLength: unknown = undefined): ArrayBuffer {
+    return transferBuffer(this, newLength, true, "transfer");
+  }
+  transferToFixedLength(newLength: unknown = undefined): ArrayBuffer {
+    return transferBuffer(this, newLength, false, "transferToFixedLength");
+  }
+}
+
+// ArrayBufferCopyAndDetach: brand, ToIndex, detached, then max for `transfer`.
+function transferBuffer(buffer: ArrayBuffer, newLength: unknown, keepMax: boolean, method: string): ArrayBuffer {
+  const old = bufferLengthOf(buffer, "ArrayBuffer.prototype." + method);
+  let len = old;
+  if (newLength !== undefined) {
+    const n = toInteger(newLength);
+    if (n < 0) {
+      throw new RangeError("Invalid array buffer length");
+    }
+    if (n > 9007199254740991) {
+      throw new RangeError("ArrayBuffer.prototype." + method + ": Invalid length parameter");
+    }
+    len = n;
+  }
+  if (__vela_native("bufferDetached", buffer) === 1) {
+    throw new TypeError("Cannot perform ArrayBuffer.prototype." + method + " on a detached ArrayBuffer");
+  }
+  if (__vela_native("bufferPinned", buffer) === 1) {
+    throw new TypeError("ArrayBuffer is not detachable and could not be cloned.");
+  }
+  const max = bufferMaxBytes.get(buffer);
+  if (keepMax && max !== undefined && len > max) {
+    throw new RangeError("Invalid array buffer length");
+  }
+  // At an unchanged length the bytes move, so the new buffer starts with none of its own.
+  const out = new ArrayBuffer(len === __vela_native("bufferLength", buffer) ? 0 : len);
+  __vela_native("bufferTransfer", buffer, out, len);
+  if (keepMax && max !== undefined) {
+    bufferMaxBytes.set(out, max);
+  }
+  return out;
 }
 __vela_native("defineProperty", ArrayBuffer.prototype, Symbol.toStringTag, "ArrayBuffer", 4);
+__vela_native("defineProperty", ArrayBuffer.prototype.transfer, "length", 0, 4);
+__vela_native("defineProperty", ArrayBuffer.prototype.transferToFixedLength, "length", 0, 4);
 __vela_native("classCall", ArrayBuffer, 1);
 
 // SharedArrayBuffer uses the same byte storage as ArrayBuffer. The brand is the
@@ -213,15 +258,21 @@ function elementOf(kind: number, value: unknown): number {
   return kind >= BIGINT_KIND ? (toBigInt(value) as unknown as number) : toNumber(value);
 }
 
-// The length of typed array `value`, which must be one.
-function typedLength(value: unknown): number {
+// The length of typed array `value`, which must be one. `name` is the method in the
+// out-of-bounds error (`findLastIndex` reports `findIndexLast`; `subarray` is Construct).
+function typedLength(value: unknown, name = ""): number {
   const kind: number = __vela_native("viewKind", value);
   if (kind < 0 || kind === DATA_VIEW_KIND) {
     throw new TypeError("this is not a typed array.");
   }
   // A detached buffer leaves its views out of bounds too.
   if (__vela_native("viewOutOfBounds", value)) {
-    throw new TypeError("Cannot perform a TypedArray method on a detached or out-of-bounds ArrayBuffer");
+    if (name === "Construct") {
+      throw new TypeError("Cannot perform Construct on a detached ArrayBuffer");
+    }
+    const method = name === "" ? "a TypedArray method" : "%TypedArray%.prototype." + name;
+    const tail = name === "keys" || name === "reduce" ? "detached ArrayBuffer" : "detached or out-of-bounds ArrayBuffer";
+    throw new TypeError("Cannot perform " + method + " on a " + tail);
   }
   return __vela_native("viewLength", value);
 }
@@ -438,9 +489,6 @@ class TypedArray {
   }
   get byteOffset(): number {
     typedKindFor(this, "byteOffset");
-    if (__vela_native("bufferDetached", __vela_native("viewBuffer", this)) === 1) {
-      throw new TypeError("Cannot perform TypedArray.prototype.byteOffset getter on a detached ArrayBuffer");
-    }
     return __vela_native("viewOutOfBounds", this) ? 0 : __vela_native("viewOffset", this);
   }
   get length(): number {
@@ -448,25 +496,25 @@ class TypedArray {
     return __vela_native("viewLength", this);
   }
   entries(): IterableIterator<[number, number]> {
-    typedLength(this);
+    typedLength(this, "entries");
     return new ArrayIterator(this as unknown as ArrayLike<number>, 2) as IterableIterator<[number, number]>;
   }
   keys(): IterableIterator<number> {
-    typedLength(this);
+    typedLength(this, "keys");
     return new ArrayIterator(this as unknown as ArrayLike<number>, 1) as IterableIterator<number>;
   }
   values(): IterableIterator<number> {
-    typedLength(this);
+    typedLength(this, "values");
     return new ArrayIterator(this as unknown as ArrayLike<number>, 0) as IterableIterator<number>;
   }
   at(index: unknown): number | undefined {
-    const len = typedLength(this);
+    const len = typedLength(this, "at");
     const n = toInteger(index);
     const k = n < 0 ? len + n : n;
     return k < 0 || k >= len ? undefined : (this as unknown as Elements)[k];
   }
   copyWithin(target: unknown, start: unknown, end: unknown = undefined): this {
-    const len = typedLength(this);
+    const len = typedLength(this, "copyWithin");
     const to = relative(target, len, 0);
     const from = relative(start, len, 0);
     const last = relative(end, len, len);
@@ -477,7 +525,7 @@ class TypedArray {
     return this;
   }
   every(predicate: unknown, thisArg: unknown = undefined): boolean {
-    const len = typedLength(this);
+    const len = typedLength(this, "every");
     typedCallback(predicate);
     for (let i = 0; i < len; i++) {
       if (!__vela_call(predicate, thisArg, (this as unknown as Elements)[i], i, this)) {
@@ -487,7 +535,7 @@ class TypedArray {
     return true;
   }
   fill(value: unknown, start: unknown = undefined, end: unknown = undefined): this {
-    const len = typedLength(this);
+    const len = typedLength(this, "fill");
     const n = elementOf(__vela_native("viewKind", this), value);
     const first = relative(start, len, 0);
     const last = relative(end, len, len);
@@ -495,7 +543,7 @@ class TypedArray {
     return this;
   }
   filter(predicate: unknown, thisArg: unknown = undefined): TypedArray {
-    const len = typedLength(this);
+    const len = typedLength(this, "filter");
     typedCallback(predicate);
     const kept: number[] = [];
     for (let i = 0; i < len; i++) {
@@ -511,7 +559,7 @@ class TypedArray {
     return out;
   }
   find(predicate: unknown, thisArg: unknown = undefined): number | undefined {
-    const len = typedLength(this);
+    const len = typedLength(this, "find");
     typedCallback(predicate);
     for (let i = 0; i < len; i++) {
       const value = (this as unknown as Elements)[i];
@@ -522,7 +570,7 @@ class TypedArray {
     return undefined;
   }
   findIndex(predicate: unknown, thisArg: unknown = undefined): number {
-    const len = typedLength(this);
+    const len = typedLength(this, "findIndex");
     typedCallback(predicate);
     for (let i = 0; i < len; i++) {
       if (__vela_call(predicate, thisArg, (this as unknown as Elements)[i], i, this)) {
@@ -532,7 +580,7 @@ class TypedArray {
     return -1;
   }
   findLast(predicate: unknown, thisArg: unknown = undefined): number | undefined {
-    const len = typedLength(this);
+    const len = typedLength(this, "findLast");
     typedCallback(predicate);
     for (let i = len - 1; i >= 0; i--) {
       const value = (this as unknown as Elements)[i];
@@ -543,7 +591,7 @@ class TypedArray {
     return undefined;
   }
   findLastIndex(predicate: unknown, thisArg: unknown = undefined): number {
-    const len = typedLength(this);
+    const len = typedLength(this, "findIndexLast");
     typedCallback(predicate);
     for (let i = len - 1; i >= 0; i--) {
       if (__vela_call(predicate, thisArg, (this as unknown as Elements)[i], i, this)) {
@@ -553,14 +601,14 @@ class TypedArray {
     return -1;
   }
   forEach(visit: unknown, thisArg: unknown = undefined): void {
-    const len = typedLength(this);
+    const len = typedLength(this, "forEach");
     typedCallback(visit);
     for (let i = 0; i < len; i++) {
       __vela_call(visit, thisArg, (this as unknown as Elements)[i], i, this);
     }
   }
   includes(search: unknown, fromIndex: unknown = undefined): boolean {
-    const len = typedLength(this);
+    const len = typedLength(this, "includes");
     for (let i = relative(fromIndex, len, 0); i < len; i++) {
       if (sameValueZero((this as unknown as Elements)[i], search)) {
         return true;
@@ -569,7 +617,7 @@ class TypedArray {
     return false;
   }
   indexOf(search: unknown, fromIndex: unknown = undefined): number {
-    const len = typedLength(this);
+    const len = typedLength(this, "indexOf");
     for (let i = relative(fromIndex, len, 0); i < len; i++) {
       if ((this as unknown as Elements)[i] === search) {
         return i;
@@ -578,7 +626,7 @@ class TypedArray {
     return -1;
   }
   join(separator: unknown): string {
-    const len = typedLength(this);
+    const len = typedLength(this, "join");
     const sep = separator === undefined ? "," : stringOf(separator);
     let out = "";
     for (let i = 0; i < len; i++) {
@@ -590,7 +638,7 @@ class TypedArray {
     return out;
   }
   lastIndexOf(search: unknown, ...rest: unknown[]): number {
-    const len = typedLength(this);
+    const len = typedLength(this, "lastIndexOf");
     let i = len - 1;
     if (rest.length > 0) {
       const n = toInteger(rest[0]);
@@ -604,7 +652,7 @@ class TypedArray {
     return -1;
   }
   map(mapper: unknown, thisArg: unknown = undefined): TypedArray {
-    const len = typedLength(this);
+    const len = typedLength(this, "map");
     typedCallback(mapper);
     const out = typedCreate(this, len);
     for (let i = 0; i < len; i++) {
@@ -613,7 +661,7 @@ class TypedArray {
     return out;
   }
   reverse(): this {
-    const len = typedLength(this);
+    const len = typedLength(this, "reverse");
     const elements = this as unknown as Elements;
     for (let i = 0, j = len - 1; i < j; i++, j--) {
       const swap = elements[i];
@@ -623,7 +671,7 @@ class TypedArray {
     return this;
   }
   reduce(reducer: unknown, ...initial: unknown[]): unknown {
-    const len = typedLength(this);
+    const len = typedLength(this, "reduce");
     typedCallback(reducer);
     let i = 0;
     let acc: unknown = initial[0];
@@ -640,7 +688,7 @@ class TypedArray {
     return acc;
   }
   reduceRight(reducer: unknown, ...initial: unknown[]): unknown {
-    const len = typedLength(this);
+    const len = typedLength(this, "reduceRight");
     typedCallback(reducer);
     let i = len - 1;
     let acc: unknown = initial[0];
@@ -657,7 +705,7 @@ class TypedArray {
     return acc;
   }
   set(source: unknown, offset: unknown = undefined): void {
-    const len = typedLength(this);
+    const len = typedLength(this, "set");
     const at = toInteger(offset);
     if (at < 0) {
       throw new RangeError("offset is out of bounds");
@@ -681,7 +729,7 @@ class TypedArray {
     }
   }
   slice(start: unknown, end: unknown): TypedArray {
-    const len = typedLength(this);
+    const len = typedLength(this, "slice");
     const first = relative(start, len, 0);
     const last = relative(end, len, len);
     const count = last > first ? last - first : 0;
@@ -692,7 +740,7 @@ class TypedArray {
     return out;
   }
   some(predicate: unknown, thisArg: unknown = undefined): boolean {
-    const len = typedLength(this);
+    const len = typedLength(this, "some");
     typedCallback(predicate);
     for (let i = 0; i < len; i++) {
       if (__vela_call(predicate, thisArg, (this as unknown as Elements)[i], i, this)) {
@@ -703,11 +751,11 @@ class TypedArray {
   }
   sort(compare: unknown): this {
     checkComparator(compare);
-    typedSortBy(this, typedLength(this), compare);
+    typedSortBy(this, typedLength(this, "sort"), compare);
     return this;
   }
   subarray(start: unknown, end: unknown): TypedArray {
-    const len = typedLength(this);
+    const len = typedLength(this, "Construct");
     const kind: number = __vela_native("viewKind", this);
     const first = relative(start, len, 0);
     const last = relative(end, len, len);
@@ -733,7 +781,7 @@ class TypedArray {
     return made;
   }
   toReversed(): TypedArray {
-    const len = typedLength(this);
+    const len = typedLength(this, "toReversed");
     const out = typedCreate(this, len);
     for (let i = 0; i < len; i++) {
       (out as unknown as Elements)[i] = (this as unknown as Elements)[len - 1 - i];
@@ -742,14 +790,14 @@ class TypedArray {
   }
   toSorted(compare: unknown): TypedArray {
     checkComparator(compare);
-    const len = typedLength(this);
+    const len = typedLength(this, "toSorted");
     const out = typedCreate(this, len);
     __vela_native("typedCopy", this, 0, out, 0, len);
     typedSortBy(out, len, compare);
     return out;
   }
   with(index: unknown, value: unknown): TypedArray {
-    const len = typedLength(this);
+    const len = typedLength(this, "with");
     const n = toInteger(index);
     const k = n < 0 ? len + n : n;
     const number = elementOf(__vela_native("viewKind", this), value);
@@ -762,6 +810,7 @@ class TypedArray {
     return out;
   }
   toLocaleString(): string {
+    typedLength(this, "toLocaleString");
     return this.join(",");
   }
 }
@@ -873,14 +922,14 @@ function dataViewIndex(view: unknown, byteOffset: unknown, method: string): numb
 
 function dataViewGet(view: unknown, kind: number, byteOffset: unknown, littleEndian: unknown, method: string): any {
   const at = dataViewIndex(view, byteOffset, method);
-  dataViewInBounds(view, method);
+  dataViewInBounds(view, "DataView.prototype." + method);
   return __vela_native("dataGet", view, kind, at, !!littleEndian);
 }
 
 function dataViewSet(view: unknown, kind: number, byteOffset: unknown, value: unknown, littleEndian: unknown, method: string): void {
   const at = dataViewIndex(view, byteOffset, method);
   const n = elementOf(kind, value);
-  dataViewInBounds(view, method);
+  dataViewInBounds(view, "DataView.prototype." + method);
   __vela_native("dataSet", view, kind, at, n, !!littleEndian);
 }
 
@@ -894,7 +943,7 @@ function dataViewFor(view: unknown, getter: string): void {
 // A resize can leave a `DataView` outside its buffer; using it then is a `TypeError`.
 function dataViewInBounds(view: unknown, method: string): void {
   if (__vela_native("viewOutOfBounds", view)) {
-    throw new TypeError("Invalid DataView accessor " + method + ": DataView is out of bounds");
+    throw new TypeError("Cannot perform " + method + " on a detached or out-of-bounds ArrayBuffer");
   }
 }
 
@@ -929,15 +978,12 @@ class DataView {
   }
   get byteLength(): number {
     dataViewFor(this, "byteLength");
-    dataViewInBounds(this, "byteLength");
+    dataViewInBounds(this, "get DataView.prototype.byteLength");
     return __vela_native("viewLength", this);
   }
   get byteOffset(): number {
     dataViewFor(this, "byteOffset");
-    if (__vela_native("bufferDetached", __vela_native("viewBuffer", this)) === 1) {
-      throw new TypeError("Cannot perform DataView.prototype.byteOffset getter on a detached ArrayBuffer");
-    }
-    dataViewInBounds(this, "byteOffset");
+    dataViewInBounds(this, "get DataView.prototype.byteOffset");
     return __vela_native("viewOffset", this);
   }
   getInt8(byteOffset: unknown, littleEndian: unknown = false): number {
@@ -1143,4 +1189,5 @@ const Atomics = {
     return atomicsOp("xor", typedArray, index, value, (current, next) => (current as number) ^ (next as number));
   },
 };
+hideOwnFunctions(Atomics);
 __vela_native("defineProperty", Atomics, Symbol.toStringTag, "Atomics", 4);

@@ -1,0 +1,21 @@
+inherit date {}
+inherit map {}
+fake date { a: 1 }
+date no proto 1970-01-01T00:00:00.000Z
+map no proto Map(1) { 1 => 2 }
+proxy ! Error #<Object> could not be cloned.
+boxsym ! Error [object Symbol] could not be cloned.
+boxbig [BigInt: 5n]
+weakmap ! Error #<WeakMap> could not be cloned.
+weakref ! Error #<WeakRef> could not be cloned.
+promise ! Error #<Promise> could not be cloned.
+fn ! Error function f() {} could not be cloned.
+err [TypeError: m]
+stack untouched true,false,TypeError: m,stack,message
+stack deleted true,false,undefined,stack,message
+stack undefined true,false,undefined,stack,message
+stack string true,false,S,stack,message
+stack number true,false,undefined,stack,message
+stack no message true,false,undefined,stack
+fake err {}
+patched [ Map(1) { 1 => 2 }, 1970-01-01T00:00:00.000Z ]

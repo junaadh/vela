@@ -14,7 +14,7 @@
 //   any other use of `primordials` gets them all (`allPrimordials`). A name means what
 //   Node's eager copy makes it mean: where two copies give it, the later one.
 // - `globalThis` is the prelude's `globalObject`; the globals Vela does not have yet are
-//   left out (`Proxy`, `Atomics`, `WeakRef`, `FinalizationRegistry`, `Iterator`,
+//   left out (`Proxy`, `Atomics`, `Iterator`,
 //   `escape`, `unescape`, and so the safe classes made from them); `eval` is not there.
 // Part of the prelude, last: after intrinsics.ts, when every built-in is in place and
 // literals have their prototypes.

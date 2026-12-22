@@ -302,7 +302,5 @@ const JSON = {
     return isObject(value) && (value as Properties)[isRawJSONSlot] === true;
   },
 };
-for (const name of ["parse", "stringify", "rawJSON", "isRawJSON"]) {
-  __vela_native("defineProperty", JSON, name, (JSON as unknown as Properties)[name], 5);
-}
+hideOwnFunctions(JSON);
 __vela_native("defineProperty", JSON, Symbol.toStringTag, "JSON", 4);
