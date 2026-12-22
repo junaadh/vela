@@ -148,6 +148,9 @@ impl Direct {
                     | Direct::Body
                     | Direct::StringReplace
                     | Direct::StringReplaceAll
+                    | Direct::StringOf
+                    | Direct::TemplatePart
+                    | Direct::StringCall
                     | Direct::NewPromise
                     | Direct::PromiseResolveFn
                     | Direct::PromiseRejectFn
@@ -698,7 +701,7 @@ impl Heap {
 
     /// `ToString` of primitives (except symbols/BigInts) and plain arrays, shared by
     /// `Direct::StringOf` and `Direct::StringCall`.
-    fn primitive_text(&mut self, pool: Pool<'_>, value: Val) -> Result<Option<Val>, RunError> {
+    pub(crate) fn primitive_text(&mut self, pool: Pool<'_>, value: Val) -> Result<Option<Val>, RunError> {
         Ok(match value.unpack() {
             V::Str(_) => Some(value),
             V::Num(n) => Some(self.number_text(n)?),

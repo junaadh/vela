@@ -1228,6 +1228,8 @@ enum AwaitingStage {
     /// Converting operand `b` of an operator, with `a`'s converted `Number` bits held
     /// when `a` was also converted (no GC root needed).
     Second { a: Option<u64>, second: bool },
+    /// Converting the argument of `String(x)` / `stringOf(x)` / `templatePart(x)`.
+    Text { second: bool },
 }
 
 /// An instruction that called JavaScript for something it needs (a method a getter gives, a
@@ -3220,6 +3222,14 @@ impl Vm {
             {
                 return Ok(made);
             }
+            if matches!(entry.direct, Direct::StringOf | Direct::TemplatePart | Direct::StringCall) {
+                if let Some(made) = self.step_string_call(program, argc, base, top, ret_pc, &limits)? {
+                    return Ok(made);
+                }
+                if left {
+                    break (func, captures);
+                }
+            }
             match self.call_direct(program, host, limits, entry, callee, captures, this, argc, top)? {
                 Some(value) => return Ok(Made::Value(value)),
                 None => break (func, captures),
@@ -4191,7 +4201,7 @@ impl Vm {
             last.task == task
                 && last.base == base
                 && last.pc == here
-                && !matches!(last.stage, AwaitingStage::Result)
+                && matches!(last.stage, AwaitingStage::First { .. } | AwaitingStage::Second { .. })
         });
         if let Some(entry) = resumed {
             let result = self.regs.get(top - 1).copied().unwrap_or(Val::UNDEFINED);
@@ -4204,6 +4214,7 @@ impl Vm {
                         return self.enter_primitive_rest(
                             program,
                             a,
+                            false,
                             here,
                             base,
                             top,
@@ -4221,7 +4232,7 @@ impl Vm {
                     }
                     // Two object operands: hold `a_prim` only if it is a Number (no GC root).
                     if let Some(n) = a_prim.as_num()
-                        && let Some((method, second)) = self.heap.primitive_method(program.pool(), b)
+                        && let Some((method, second)) = self.heap.primitive_method(program.pool(), b, false)
                     {
                         return self.enter_primitive_method(
                             program,
@@ -4248,6 +4259,7 @@ impl Vm {
                         return self.enter_primitive_rest(
                             program,
                             b,
+                            false,
                             here,
                             base,
                             top,
@@ -4262,7 +4274,7 @@ impl Vm {
                     };
                     return self.apply_operator(program.pool(), insn, a_prim, result, base, dst);
                 }
-                AwaitingStage::Result => unreachable!("filtered above"),
+                AwaitingStage::Result | AwaitingStage::Text { .. } => unreachable!("filtered above"),
             }
         }
 
@@ -4270,7 +4282,7 @@ impl Vm {
             return Ok(OpStep::None);
         };
         if a.converts() {
-            if let Some((method, second)) = self.heap.primitive_method(program.pool(), a) {
+            if let Some((method, second)) = self.heap.primitive_method(program.pool(), a, false) {
                 return self.enter_primitive_method(
                     program,
                     method,
@@ -4286,7 +4298,7 @@ impl Vm {
         } else if refuses_symbol(code, a) {
             return Err(RunError::Fault(Fault::SymbolToNumber));
         } else if !unary && b.converts()
-            && let Some((method, second)) = self.heap.primitive_method(program.pool(), b)
+            && let Some((method, second)) = self.heap.primitive_method(program.pool(), b, false)
         {
             return self.enter_primitive_method(
                 program,
@@ -4301,6 +4313,92 @@ impl Vm {
             );
         }
         self.enter_operator_helper(program, helper, code, a, b, here, ret, base, top, dst, scratch, limits)
+    }
+
+    /// Direct `toString()` conversion for `String(obj)`, `stringOf(obj)` and `templatePart(obj)`
+    /// called from `Insn::CallValue` (never `new`, spread, forward, or method calls).
+    #[allow(clippy::too_many_arguments)]
+    fn step_string_call(
+        &mut self,
+        program: &Program,
+        argc: usize,
+        base: usize,
+        top: usize,
+        ret_pc: usize,
+        limits: &Limits,
+    ) -> Result<Option<Made>, RunError> {
+        if self.heap.construct_call || argc == 0 {
+            return Ok(None);
+        }
+        let here = self.fault_pc;
+        if here + 1 != ret_pc
+            || !matches!(program.code.get(here).map(Cell::get), Some(Insn::CallValue { .. }))
+        {
+            return Ok(None);
+        }
+        let arg = self.regs[top];
+        if !arg.converts() {
+            return Ok(None);
+        }
+        let scratch = (top - base - 1) as u32;
+        let task = self.heap.tasks.running.len();
+        let resumed = self.awaiting.pop_if(|last| {
+            last.task == task
+                && last.base == base
+                && last.pc == here
+                && matches!(last.stage, AwaitingStage::Text { .. })
+        });
+        if let Some(Awaiting { stage: AwaitingStage::Text { second }, .. }) = resumed {
+            let result = self.regs.get(top - 1).copied().unwrap_or(Val::UNDEFINED);
+            if result.converts() {
+                if second {
+                    return Err(RunError::Fault(Fault::ObjectToPrimitive));
+                }
+                let OpStep::Entered { base, top, pc } = self.enter_primitive_rest(
+                    program,
+                    arg,
+                    true,
+                    here,
+                    base,
+                    top,
+                    scratch,
+                    AwaitingStage::Text { second: true },
+                    limits,
+                )? else {
+                    return Ok(None);
+                };
+                return Ok(Some(Made::Entered { pc, base, top }));
+            }
+            let text = match result.unpack() {
+                V::Symbol(_) => return Err(RunError::Fault(Fault::SymbolToString)),
+                V::BigInt(_) => {
+                    let digits = self.heap.bigint_units(result, 10).unwrap_or_default();
+                    self.heap.alloc_str(&digits)?
+                }
+                _ => match self.heap.primitive_text(program.pool(), result)? {
+                    Some(text) => text,
+                    None => return Err(RunError::Fault(Fault::ObjectToPrimitive)),
+                },
+            };
+            return Ok(Some(Made::Value(text)));
+        }
+        let Some((method, second)) = self.heap.primitive_method(program.pool(), arg, true) else {
+            return Ok(None);
+        };
+        let OpStep::Entered { base, top, pc } = self.enter_primitive_method(
+            program,
+            method,
+            arg,
+            here,
+            base,
+            top,
+            scratch,
+            AwaitingStage::Text { second },
+            limits,
+        )? else {
+            return Ok(None);
+        };
+        Ok(Some(Made::Entered { pc, base, top }))
     }
 
     /// Enters an object's `valueOf`/`toString` directly, returning to `here` with `stage`.
@@ -4325,12 +4423,13 @@ impl Vm {
         Ok(OpStep::Entered { base: new_base, top: new_top, pc })
     }
 
-    /// Enters `toPrimitiveRest(receiver, false)` after the first method returned an object.
+    /// Enters `toPrimitiveRest(receiver, prefer_string)` after the first method returned an object.
     #[allow(clippy::too_many_arguments)]
     fn enter_primitive_rest(
         &mut self,
         program: &Program,
         receiver: Val,
+        prefer_string: bool,
         here: usize,
         base: usize,
         top: usize,
@@ -4348,7 +4447,7 @@ impl Vm {
             program,
             rest,
             Val::UNDEFINED,
-            &[receiver, Val::FALSE],
+            &[receiver, Val::bool(prefer_string)],
             base,
             top,
             here,

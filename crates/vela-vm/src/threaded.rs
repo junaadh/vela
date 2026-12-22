@@ -581,15 +581,23 @@ macro_rules! handler {
             // lands in `dst`; a setter's in a scratch register.
             macro_rules! accessor_or_fail {
                 ($d error:expr, $d dst:expr) => {{
+                    accessor_or_fail!($d error, $d dst, $pc + 1)
+                }};
+                ($d error:expr, $d dst:expr, $d ret:expr) => {{
                     let error = $d error;
                     if let Some(call) = $cx.vm.accessor_call(&error) {
-                        let entered = $cx.vm.enter_accessor($cx.program, call, $d dst, $pc + 1, $cx.base, $cx.top, &$cx.limits);
+                        let ret = $d ret;
+                        $cx.vm.fault_pc = $pc;
+                        let entered = $cx.vm.enter_accessor($cx.program, call, $d dst, ret, $cx.base, $cx.top, &$cx.limits);
                         match entered {
-                            Ok((pc, base, top)) => {
+                            Ok((entry, base, top)) => {
+                                if ret == $pc {
+                                    $cx.vm.await_result($pc, $cx.base);
+                                }
                                 $cx.base = base;
                                 $cx.top = top;
                                 refresh!();
-                                next!(pc)
+                                next!(entry)
                             }
                             Err(error) => fail!(error),
                         }
@@ -2084,7 +2092,7 @@ handler! {
                 }
                 match cx.vm.heap.get(pool, target, s.atom) {
                     Ok(callee) => callee,
-                    Err(error) => fail!(error),
+                    Err(error) => accessor_or_fail!(error, (cx.top - cx.base) as u32 - 1, pc),
                 }
             }
         };

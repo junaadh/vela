@@ -3001,11 +3001,12 @@ impl Heap {
         matches!(self.intrinsics[intrinsic].unpack(), V::Object(_))
     }
 
-    /// The user-enterable `valueOf` or `toString` method for OrdinaryToPrimitive("number")
-    /// on plain object `value`, and whether `Object.prototype.valueOf` was skipped (`true`
-    /// means `toString` is already the last method). `None` when anything unusual is present
-    /// (proxy, `[Symbol.toPrimitive]`, getter, class, `Object.prototype.toString`, etc.).
-    pub(crate) fn primitive_method(&mut self, pool: Pool<'_>, value: Val) -> Option<(Val, bool)> {
+    /// The user-enterable `valueOf` or `toString` method for OrdinaryToPrimitive on plain
+    /// object `value` (`prefer_string`: `"string"` hint, else `"number"`/`"default"`), and
+    /// whether the chosen method is already the second one (`true` when `Object.prototype.valueOf`
+    /// was skipped). `None` for proxies, `[Symbol.toPrimitive]`, getters, classes,
+    /// `Object.prototype.toString`, or non-functions.
+    pub(crate) fn primitive_method(&mut self, pool: Pool<'_>, value: Val, prefer_string: bool) -> Option<(Val, bool)> {
         let V::Object(index) = value.unpack() else {
             return None;
         };
@@ -3025,6 +3026,17 @@ impl Heap {
         let exotic = self.data_get(value, to_primitive_atom)?;
         if !matches!(exotic.unpack(), V::Undefined | V::Null) {
             return None;
+        }
+        if prefer_string {
+            let to_string = self.data_get(value, TO_STRING)?;
+            if to_string == obj_to_string
+                || !to_string.is_function()
+                || self.needs_new(to_string)
+                || self.proxy_id(to_string).is_some()
+            {
+                return None;
+            }
+            return Some((to_string, false));
         }
         let value_of = self.data_get(value, VALUE_OF)?;
         if value_of == obj_value_of {

@@ -227,6 +227,7 @@ fn conversions_called_as_functions() {
 fn objects_as_operands() {
     agree_with_file("operand_conversions.cjs");
     agree_with_file("compare_positions.cjs");
+    agree_with_file("string_conversions.cjs");
 }
 
 #[test]

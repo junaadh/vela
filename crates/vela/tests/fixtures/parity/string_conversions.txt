@@ -1,0 +1,239 @@
+ toString t 0 true
+String str string abc
+ toString t 0 true
+template str string abc
+ toString a 0 true
+ toString b 0 true
+parts str string <abc|abc>
+ toString t 0 true
+String empty string 
+ toString t 0 true
+template empty string 
+ toString a 0 true
+ toString b 0 true
+parts empty string <|>
+ toString t 0 true
+String num string 12.5
+ toString t 0 true
+template num string 12.5
+ toString a 0 true
+ toString b 0 true
+parts num string <12.5|12.5>
+ toString t 0 true
+String negzero string 0
+ toString t 0 true
+template negzero string 0
+ toString a 0 true
+ toString b 0 true
+parts negzero string <0|0>
+ toString t 0 true
+String nan string NaN
+ toString t 0 true
+template nan string NaN
+ toString a 0 true
+ toString b 0 true
+parts nan string <NaN|NaN>
+ toString t 0 true
+String big string 123456789012345678901234567890
+ toString t 0 true
+template big string 123456789012345678901234567890
+ toString a 0 true
+ toString b 0 true
+parts big string <123456789012345678901234567890|123456789012345678901234567890>
+ toString t 0 true
+String small-big string 7
+ toString t 0 true
+template small-big string 7
+ toString a 0 true
+ toString b 0 true
+parts small-big string <7|7>
+ toString t 0 true
+String bool string false
+ toString t 0 true
+template bool string false
+ toString a 0 true
+ toString b 0 true
+parts bool string <false|false>
+ toString t 0 true
+String undef string undefined
+ toString t 0 true
+template undef string undefined
+ toString a 0 true
+ toString b 0 true
+parts undef string <undefined|undefined>
+ toString t 0 true
+String null string null
+ toString t 0 true
+template null string null
+ toString a 0 true
+ toString b 0 true
+parts null string <null|null>
+ toString t 0 true
+String sym threw TypeError
+ toString t 0 true
+template sym threw TypeError
+ toString a 0 true
+parts sym threw TypeError
+ toString t 0 true
+String obj threw TypeError
+ toString t 0 true
+template obj threw TypeError
+ toString a 0 true
+parts obj threw TypeError
+ toString t 0 true
+String arr threw TypeError
+ toString t 0 true
+template arr threw TypeError
+ toString a 0 true
+parts arr threw TypeError
+ toString t 0 true
+String fn threw TypeError
+ toString t 0 true
+template fn threw TypeError
+ toString a 0 true
+parts fn threw TypeError
+ toString
+String both-prim string s
+ toString
+template both-prim string [s]
+ toString
+ valueOf
+String rest string v
+ toString
+ valueOf
+template rest string [v]
+ toString
+ valueOf
+String rest-num string 4
+ toString
+ valueOf
+template rest-num string [4]
+ toString
+ valueOf
+String rest-big string 4
+ toString
+ valueOf
+template rest-big string [4]
+ toString
+ valueOf
+String rest-sym threw TypeError
+ toString
+ valueOf
+template rest-sym threw TypeError
+ toString
+ valueOf
+String both-objects threw TypeError
+ toString
+ valueOf
+template both-objects threw TypeError
+String rest-original-valueOf threw TypeError
+template rest-original-valueOf threw TypeError
+String only-valueOf string [object Object]
+template only-valueOf string [[object Object]]
+String plain string [object Object]
+template plain string [[object Object]]
+String null-proto threw TypeError
+template null-proto threw TypeError
+String null-proto-ts string np
+template null-proto-ts string [np]
+String ts-not-function string vv
+template ts-not-function string [vv]
+String inherited string inh
+template inherited string [inh]
+String boxed string boxed
+template boxed string [boxed]
+String boxed-num string 3
+template boxed-num string [3]
+ hint string
+String date-is-exotic string p
+ hint string
+template date-is-exotic string [p]
+ get
+ call
+String getter string g
+ get
+ call
+template getter string [g]
+ trap Symbol(Symbol.toPrimitive)
+ trap toString
+String proxy string px
+ trap Symbol(Symbol.toPrimitive)
+ trap toString
+template proxy string [px]
+ apply
+String proxy-method string applied
+ apply
+template proxy-method string [applied]
+String class-ts threw TypeError
+template class-ts threw TypeError
+String class-ts-then-vo threw TypeError
+template class-ts-then-vo threw TypeError
+String bound string bk
+template bound string [bk]
+String builtin string 
+template builtin string []
+String generator string gen
+template generator string [gen]
+String async string as
+template async string [as]
+String other-program string evald
+template other-program string [evald]
+String other-program-rest string 5
+template other-program-rest string [5]
+symbol-direct string Symbol(direct)
+symbol-template threw TypeError
+ toString t 0 true
+new-String string object,1,n
+ toString t 0 true
+extra-args string one
+no-args string 
+ toString t 0 true
+ toString t 0 true
+same-register string samesame2
+ toString c 0 true
+ toString b 0 true
+ toString a 0 true
+nested string deep
+ toString p 0 true
+ toString q 0 true
+ toString r 0 true
+args-of-call string p,q,9
+ f 1
+order string 1 f 2 2
+ toString x 0 true
+order-throw threw TypeError
+mutates string anew
+ toString t 0 true
+ toString t 0 true
+ toString t 0 true
+ toString t 0 true
+ toString t 0 true
+ toString t 0 true
+ toString t 0 true
+indirect string v,b,c,d,e,m,r
+recursion string .123456789012345678901234567890123456789012345678901234567890
+overflow threw RangeError
+ toString t 0 true
+after-overflow string ok
+ toString t 0 true
+ toString t 0 true
+in-generator string g1,g2,RangeError
+loop string a4999a4999
+String Error 116:34 120:10 115:36 118:1
+template Error 116:34 126:5 115:36 123:1
+rest Error 130:59 130:10 115:36 128:1
+typeerror TypeError 134:10 115:36 132:1
+captured 139:32 141:17 143:3 <s>
+ get m
+getter-method string recv12
+getter-not-function threw TypeError
+ get m
+getter-inherited string recv34
+getter-loop number 20000
+getter-recursive number 51
+ trap m
+getter-proxy string via
+getter-other-program number 8
+getter-boom Error 150:22 162:5 115:36 160:1
+getter-method-throws Error 151:37 167:6 115:36 164:1
+getter-captured 171:29 173:5 175:3
