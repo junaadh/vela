@@ -61,3 +61,15 @@ fn disassembly_shows_typed_ops_constants_and_loops() {
         "the loop's back-edge is marked:\n{text}"
     );
 }
+
+#[test]
+fn calls_read_locals_in_place() {
+    // A guard after the call resumes the generic copy with every value read so far; the
+    // blocks it passes them to never read them, so the reads need no registers of their own.
+    let text = bytecode("function run(n) { let x = 1, y = 2, s = 0; for (let i = 0; i < n; i++) s = f(x, y, x); return s; } function f(a, b, c) { return a; }");
+    let lines: Vec<&str> = text.lines().collect();
+    for (at, line) in lines.iter().enumerate().filter(|(_, line)| line.contains(" call ")) {
+        assert!(!lines[at - 1].contains(" move "), "{text}");
+        assert!(line.contains("(r2, r3, r2)"), "{text}");
+    }
+}

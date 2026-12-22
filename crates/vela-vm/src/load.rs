@@ -1247,6 +1247,8 @@ struct FunctionLowering<'a> {
     captured: Vec<bool>,
     /// Per register: how often it is read.
     uses: Vec<u32>,
+    /// Per register: a block parameter that no block reads as one (see `dead_params`).
+    dead: Vec<bool>,
     /// Per instruction, at its block's place in `starts` and on.
     fates: Vec<Fate>,
     starts: Vec<usize>,
@@ -1291,6 +1293,11 @@ impl<'a> FunctionLowering<'a> {
                 operands(&instruction.op, |reg| count(&reg));
             }
             reads(&block.terminator, |reg| count(&reg));
+        }
+        // A parameter no block reads as one is not one: no edge writes its slot.
+        let dead = dead_params(function, reg_count);
+        for (count, _) in params.iter_mut().zip(&dead).filter(|(_, dead)| **dead) {
+            *count = 0;
         }
 
         let mut block_index = vec![NONE; block_count];
@@ -1363,7 +1370,7 @@ impl<'a> FunctionLowering<'a> {
         for (bi, block) in function.blocks.iter().enumerate() {
             let bstart = block_start[bi];
             let bend = block_end[bi];
-            for &(reg, _) in &block.params {
+            for &(reg, _) in block.params.iter().filter(|(reg, _)| !dead[reg.0 as usize]) {
                 touch(reg, bstart);
             }
             for (ii, instruction) in block.instructions.iter().enumerate() {
@@ -1458,6 +1465,7 @@ impl<'a> FunctionLowering<'a> {
             temp,
             captured,
             uses,
+            dead,
             fates: plan.fates,
             starts,
             hoist: plan.hoist,
@@ -2186,6 +2194,7 @@ impl<'a> FunctionLowering<'a> {
             .args
             .iter()
             .zip(&dest.params)
+            .filter(|(_, (param, _))| !self.dead[param.0 as usize])
             .map(|(arg, (param, _))| (self.slot(*param), self.slot(*arg)))
             .filter(|(dst, src)| dst != src)
             .collect()
@@ -2364,6 +2373,52 @@ const NONE: u32 = u32::MAX;
 const MAX_NUMBER: u32 = 1 << 24;
 
 /// How long tables indexed by `function`'s registers, and by its blocks, are.
+/// Per register: whether it is a block parameter in name only. The IR passes values on
+/// under their own registers where a guard can resume the generic copy (`then ^16 %49
+/// %50`, `jump ^9 %18 %19`); a block that never reads one needs neither the move nor
+/// the slot. Such a register is defined by one instruction, is not a parameter of that
+/// instruction's block, and is read only after it, in that block.
+fn dead_params(function: &Function, reg_count: usize) -> Vec<bool> {
+    // Per register: the (block, instruction) defining it; [NONE] for none, or for more
+    // than one.
+    let mut def = vec![(NONE, 0usize); reg_count];
+    let mut defs = vec![0u8; reg_count];
+    let mut param = vec![false; reg_count];
+    for (bi, block) in function.blocks.iter().enumerate() {
+        for &(reg, _) in &block.params {
+            param[reg.0 as usize] = true;
+        }
+        for (ii, instruction) in block.instructions.iter().enumerate() {
+            let at = instruction.dst.0 as usize;
+            def[at] = (bi as u32, ii);
+            defs[at] = defs[at].saturating_add(1);
+        }
+    }
+    let mut dead: Vec<bool> = (0..reg_count).map(|reg| param[reg] && defs[reg] == 1).collect();
+    for (bi, block) in function.blocks.iter().enumerate() {
+        let bi = bi as u32;
+        for &(reg, _) in &block.params {
+            if def[reg.0 as usize].0 == bi {
+                dead[reg.0 as usize] = false;
+            }
+        }
+        for (ii, instruction) in block.instructions.iter().enumerate() {
+            operands(&instruction.op, |reg| {
+                let (block, at) = def[reg.0 as usize];
+                if block != bi || at >= ii {
+                    dead[reg.0 as usize] = false;
+                }
+            });
+        }
+        reads(&block.terminator, |reg| {
+            if def[reg.0 as usize].0 != bi {
+                dead[reg.0 as usize] = false;
+            }
+        });
+    }
+    dead
+}
+
 fn numbers(function: &Function) -> Result<(usize, usize), RunError> {
     let (mut regs, mut blocks) = (0, 0);
     let mut reg = |reg: Reg| regs = regs.max(reg.0);
