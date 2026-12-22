@@ -1,0 +1,28 @@
+map empty 0,0,0,true,true
+set empty 0,0,0,true
+weak empty true,1,true,true,true
+set array 3,1,2,0,NaN
+set hole 1,undefined,3
+set string a,b
+map iterable 1,2,2
+call map ! TypeError Constructor Map requires 'new'
+call set ! TypeError Constructor Set requires 'new'
+call weakmap ! TypeError Constructor WeakMap requires 'new'
+call weakset ! TypeError Constructor WeakSet requires 'new'
+subclass map 1,1,true,true
+subclass set 1,2|true
+subclass weak 2,true,true,true
+reflect other 0,true,true
+reflect same 0|4,5
+patched add 2,3
+accessor add 1,2
+array subclass 1,2
+weak map methods 1,2,3,true,true,false,
+weak set methods true,true,false
+weak bad key ! TypeError Invalid value used as weak map key
+weak set bad ! TypeError Invalid value used in weak set
+weak symbol 9,true
+weak primitive has ,false,false,false,false
+weak bad receiver ! TypeError Method WeakMap.prototype.get called on incompatible receiver #<Object>
+weak set bad receiver ! TypeError Method WeakSet.prototype.add called on incompatible receiver #<Object>
+map bad receiver ! TypeError Method Map.prototype.get called on incompatible receiver #<Object>

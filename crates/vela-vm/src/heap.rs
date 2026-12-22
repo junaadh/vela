@@ -436,6 +436,18 @@ const SET_PROTO: usize = 67;
 const SET_VALUES: usize = 68;
 const SET_ITERATOR_PROTO: usize = 69;
 const SET_ITERATOR_NEXT: usize = 70;
+/// A `Map`, `Set`, `WeakMap` or `WeakSet` as `new` with no entries makes it, for its structure.
+const PLAIN_MAP: usize = 71;
+const PLAIN_SET: usize = 72;
+const PLAIN_WEAK_MAP: usize = 73;
+const PLAIN_WEAK_SET: usize = 74;
+/// The private names a `WeakMap` and a `WeakSet` keep their entries under.
+const WEAK_MAP_STORE: usize = 75;
+const WEAK_SET_STORE: usize = 76;
+/// `Set.prototype.add`, which `new Set(array)` calls only while it is this function.
+const SET_ADD: usize = 77;
+/// `Map.prototype.set`, the same for `new Map(array)`.
+const MAP_SET: usize = 78;
 
 /// What iterating an array does, while it is what the prelude defined.
 struct ArrayIteration {
@@ -457,7 +469,7 @@ struct SetIteration {
     next: u32,
 }
 
-const INTRINSICS: usize = 71;
+const INTRINSICS: usize = 79;
 
 /// Fixed-size table of prelude-registered intrinsics (`[Val; INTRINSICS]` exceeds std's
 /// 32-element `Default` impl).

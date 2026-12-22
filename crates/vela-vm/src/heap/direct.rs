@@ -2,7 +2,7 @@
 //! prelude's function, which does the same and the rest, is not entered.
 
 use super::{
-    ARRAY_ITERATOR_NEXT, ARRAY_ITERATOR_PROTO, ARRAY_PROTO, ARRAY_VALUES, ArrayIteration, CUSTOM_PROTO, HOLEY, ITERATOR_SYMBOL, Heap, INDEX_ACCESSOR, MAP_STORE, MAX_ARRAY, NO_OBJECT, NO_PROXY, NO_SHAPE, OBJECT_PROTO, PLAIN_DATE, PLAIN_ARGUMENTS, MAPPED_ARGUMENTS, PLAIN_REGEXP, SET_ITERATOR_NEXT, SET_ITERATOR_PROTO, SET_PROTO, SET_STORE, SET_VALUES, SetIteration,
+    ARRAY_ITERATOR_NEXT, ARRAY_ITERATOR_PROTO, ARRAY_PROTO, ARRAY_VALUES, ArrayIteration, CUSTOM_PROTO, HOLEY, ITERATOR_SYMBOL, Heap, INDEX_ACCESSOR, MAP_SET, MAP_STORE, MAX_ARRAY, NO_OBJECT, NO_PROXY, NO_SHAPE, OBJECT_PROTO, PLAIN_DATE, PLAIN_ARGUMENTS, MAPPED_ARGUMENTS, PLAIN_MAP, PLAIN_REGEXP, PLAIN_SET, PLAIN_WEAK_MAP, PLAIN_WEAK_SET, SET_ADD, SET_ITERATOR_NEXT, SET_ITERATOR_PROTO, SET_PROTO, SET_STORE, SET_VALUES, SetIteration, WEAK_MAP_STORE, WEAK_SET_STORE,
     SPLIT_SYMBOL, SPREADABLE_SYMBOL, STRING_PROTO,
 };
 use crate::shape;
@@ -77,6 +77,18 @@ pub(crate) enum Direct {
     MapNext,
     /// `next` of a `Set`'s iterators.
     SetNext,
+    WeakMapGet,
+    WeakMapHas,
+    WeakMapSet,
+    WeakMapDelete,
+    WeakSetAdd,
+    WeakSetHas,
+    WeakSetDelete,
+    /// Constructors: see `Heap::direct_construct`.
+    NewMap,
+    NewSet,
+    NewWeakMap,
+    NewWeakSet,
     /// See `Heap::promise_call`.
     PromiseThen,
     PromiseCatch,
@@ -152,7 +164,7 @@ impl Each {
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 76] = [
+const ALL: [Direct; 87] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -229,6 +241,17 @@ const ALL: [Direct; 76] = [
     Direct::NewPromise,
     Direct::PromiseResolveFn,
     Direct::PromiseRejectFn,
+    Direct::WeakMapGet,
+    Direct::WeakMapHas,
+    Direct::WeakMapSet,
+    Direct::WeakMapDelete,
+    Direct::WeakSetAdd,
+    Direct::WeakSetHas,
+    Direct::WeakSetDelete,
+    Direct::NewMap,
+    Direct::NewSet,
+    Direct::NewWeakMap,
+    Direct::NewWeakSet,
 ];
 
 /// A built-in function's own entry: its receiver and its arguments, where every call leaves
@@ -265,6 +288,7 @@ macro_rules! leaves {
 const LEAVES: [Leaf; ALL.len()] = leaves!(
     0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33
     34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 66 67 68 69 70 71 72 73 74 75
+    76 77 78 79 80 81 82 83 84 85 86
 );
 
 impl Heap {
@@ -351,7 +375,7 @@ impl Heap {
                 Some(time) if time.is_finite() => Some(self.alloc_bytes(super::date::iso_text(time).as_bytes())?),
                 _ => None,
             },
-            Direct::NewRegExp | Direct::NewDate | Direct::NewPromise => None,
+            Direct::NewRegExp | Direct::NewDate | Direct::NewPromise | Direct::NewMap | Direct::NewSet | Direct::NewWeakMap | Direct::NewWeakSet => None,
             // `Vm::make_call` does these.
             Direct::Call
             | Direct::Apply
@@ -472,6 +496,38 @@ impl Heap {
                 match self.store_of(pool, target, kind)? {
                     Some(store) => {
                         self.collection_set(pool, store, arg(0), value)?;
+                        Some(target)
+                    }
+                    None => None,
+                }
+            }
+            Direct::WeakMapGet => match self.store_of(pool, target, WEAK_MAP_STORE)? {
+                Some(store) => Some(self.collection_get(pool, store, arg(0))?),
+                None => None,
+            },
+            Direct::WeakMapHas | Direct::WeakSetHas => {
+                let kind = if direct == Direct::WeakMapHas { WEAK_MAP_STORE } else { WEAK_SET_STORE };
+                match self.store_of(pool, target, kind)? {
+                    Some(store) => Some(Val::bool(self.collection_has(pool, store, arg(0))?)),
+                    None => None,
+                }
+            }
+            Direct::WeakMapDelete | Direct::WeakSetDelete => {
+                let kind = if direct == Direct::WeakMapDelete { WEAK_MAP_STORE } else { WEAK_SET_STORE };
+                match self.store_of(pool, target, kind)? {
+                    Some(store) => Some(Val::bool(self.collection_delete(pool, store, arg(0))?)),
+                    None => None,
+                }
+            }
+            Direct::WeakMapSet | Direct::WeakSetAdd => {
+                let key = arg(0);
+                if !matches!(key.unpack(), V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_)) {
+                    return Ok(None);
+                }
+                let (kind, value) = if direct == Direct::WeakMapSet { (WEAK_MAP_STORE, arg(1)) } else { (WEAK_SET_STORE, key) };
+                match self.store_of(pool, target, kind)? {
+                    Some(store) => {
+                        self.collection_set(pool, store, key, value)?;
                         Some(target)
                     }
                     None => None,
@@ -652,7 +708,76 @@ impl Heap {
                 let time = time.as_num().filter(|time| time.abs() <= 8.64e15).map_or(f64::NAN, |time| time.trunc() + 0.0);
                 self.fill(this, self.intrinsics[PLAIN_DATE], &[Val::num(time)])
             }
+            Direct::NewMap => self.construct_collection(pool, this, args, PLAIN_MAP, 2, Some(MAP_SET)),
+            Direct::NewSet => self.construct_collection(pool, this, args, PLAIN_SET, 1, Some(SET_ADD)),
+            Direct::NewWeakMap => self.construct_collection(pool, this, args, PLAIN_WEAK_MAP, 2, None),
+            Direct::NewWeakSet => self.construct_collection(pool, this, args, PLAIN_WEAK_SET, 1, None),
             _ => Ok(false),
+        }
+    }
+
+    /// `new Map()`, `new Set()`, `new WeakMap()` or `new WeakSet()` with no entries, and
+    /// `new Set(array)` and `new Map(array)` when iterating the array and `adder` (`add`,
+    /// `set`) are the prelude's, and a map's pairs are arrays with both their elements.
+    /// False, with nothing done, when only the prelude's constructor can tell.
+    fn construct_collection(
+        &mut self,
+        pool: Pool<'_>,
+        this: Val,
+        args: &[Val],
+        template: usize,
+        stride: u32,
+        adder: Option<usize>,
+    ) -> Result<bool, RunError> {
+        let made = self.intrinsics[template];
+        if !self.made_like(this, made) {
+            return Ok(false);
+        }
+        let V::Object(index) = this.unpack() else {
+            return Ok(false);
+        };
+        if (self.object(index)?.capacity as usize) < 1 {
+            return Ok(false);
+        }
+        let items = match args {
+            [] => None,
+            [value] if matches!(value.unpack(), V::Undefined | V::Null) => None,
+            [value] if let Some(adder) = adder => {
+                let Some(items) = self.plain_elements(pool, *value)? else {
+                    return Ok(false);
+                };
+                let name = if adder == SET_ADD { "add" } else { "set" };
+                let name: Vec<u16> = name.encode_utf16().collect();
+                let name = self.atom(pool, &name);
+                if self.data_get(this, name) != Some(self.intrinsics[adder]) {
+                    return Ok(false);
+                }
+                if stride == 2 && !items.iter().all(|&item| self.pair(item).is_some()) {
+                    return Ok(false);
+                }
+                Some(items)
+            }
+            _ => return Ok(false),
+        };
+        let store = self.collection_new(stride)?;
+        if let Some(items) = items {
+            for item in items {
+                let (key, value) = if stride == 2 { self.pair(item).unwrap_or((item, item)) } else { (item, item) };
+                self.collection_set(pool, store, key, value)?;
+            }
+        }
+        self.fill(this, made, &[store])
+    }
+
+    /// Elements 0 and 1 of an array that has both and no accessors.
+    fn pair(&self, item: Val) -> Option<(Val, Val)> {
+        let V::Array(index) = item.unpack() else {
+            return None;
+        };
+        self.arrays.get(index).filter(|rec| rec.flags & (HOLEY | INDEX_ACCESSOR) == 0)?;
+        match self.elements(index) {
+            &[key, value, ..] => Some((key, value)),
+            _ => None,
         }
     }
 

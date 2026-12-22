@@ -204,6 +204,11 @@ fn set_for_of_walks_or_falls_back() {
 }
 
 #[test]
+fn collection_construct_and_weak_methods() {
+    agree_with_file("collection_construct.mjs");
+}
+
+#[test]
 fn writes_reach_proxies_on_the_chain() {
     agree_with_file("proxy_chain_set.cjs");
 }
