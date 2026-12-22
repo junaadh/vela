@@ -116,4 +116,17 @@ class N4 extends A {
   }
 }
 }
+{
+const t = (n, f) => { try { show(n, 'ok', f()); } catch (e) { show(n, String(e)); } };
+class A { constructor(x) { this.x = x; } }
+class Late extends A { constructor() { try { throw null; } catch (e) { return; } finally { super(1); } } }
+t('late', () => new Late());
+class Caught extends A { constructor() { super(2); try { return 0; } catch (e) { return { caught: true }; } } }
+t('caught', () => new Caught());
+class Over extends A { constructor() { try { return 0; } finally { return { over: true }; } } }
+t('over', () => new Over());
+const closing = { [Symbol.iterator]() { return this; }, next() { return { done: false }; }, return() { throw new RangeError('closed'); } };
+class Loop extends A { constructor() { super(3); for (const k of closing) { return 0; } } }
+t('loop', () => new Loop());
+}
 module.exports = out.join('\n');

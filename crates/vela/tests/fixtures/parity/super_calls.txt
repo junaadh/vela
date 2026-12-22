@@ -52,3 +52,7 @@ n1     at new N1 super_calls.cjs:96:33)
 x ok
 n2     at new N2 super_calls.cjs:100:5)
 n3     at new N3 super_calls.cjs:107:7)
+late ok {"x":1}
+caught TypeError: Derived constructors may only return object or undefined
+over ok {"over":true}
+loop RangeError: closed

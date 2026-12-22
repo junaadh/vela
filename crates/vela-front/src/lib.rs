@@ -6246,17 +6246,7 @@ impl<'a> Builder<'a> {
                         let value = self.expr(expression)?.reg;
                         self.await_value(value)?.reg
                     }
-                    // A derived constructor returns an object, or else its `this`.
-                    Some(expression) if self.derived_ctor => {
-                        let value = self.expr(expression)?.reg;
-                        let value = self.value(Op::Native { name: "derivedReturn".into(), args: vec![value] }, Type::Value);
-                        self.short_circuit(ast::BinaryOp::NullishCoalescing, value, |this| {
-                            Ok(ExprValue { reg: this.this_value(), ty: Type::Value })
-                        })?
-                        .reg
-                    }
                     Some(expression) => self.expr(expression)?.reg,
-                    None if self.derived_ctor => self.this_value(),
                     None => self.emit(Op::Undefined),
                 };
                 self.return_value(reg)?;
@@ -7948,7 +7938,9 @@ impl<'a> Builder<'a> {
             }
             return Ok(());
         }
+        let at = self.loc;
         if self.tries.is_empty() {
+            let reg = if self.derived_ctor { self.derived_result(reg)? } else { reg };
             let reg = if self.meta.generator { self.iterator_result(reg, true) } else { reg };
             self.seal(Terminator::Return(reg));
         } else {
@@ -7957,12 +7949,24 @@ impl<'a> Builder<'a> {
             let slot = self.hidden_local(reg);
             self.leave_tries(0)?;
             if self.reachable {
+                self.loc = at;
                 let value = self.emit(Op::LocalGet(slot));
+                let value = if self.derived_ctor { self.derived_result(value)? } else { value };
                 let value = if self.meta.generator { self.iterator_result(value, true) } else { value };
                 self.seal(Terminator::Return(value));
             }
         }
         Ok(())
+    }
+
+    /// What a derived constructor that returns `value` gives: an object, or else its `this`.
+    /// Checked once the body is left: a `finally` may still call `super()`.
+    fn derived_result(&mut self, value: Reg) -> Result<Reg> {
+        let value = self.value(Op::Native { name: "derivedReturn".into(), args: vec![value] }, Type::Value);
+        let result = self.short_circuit(ast::BinaryOp::NullishCoalescing, value, |this| {
+            Ok(ExprValue { reg: this.this_value(), ty: Type::Value })
+        })?;
+        Ok(result.reg)
     }
 
     /// A generator function's callee, read first, for its generators' prototype.
