@@ -134,7 +134,8 @@ fn help_for(message: &str) -> Option<String> {
         m if m.ends_with("is already declared in this scope") => {
             "rename one of them, or declare the second in an inner block"
         }
-        "super outside a derived class" => "`super` works in classes declared with `extends`",
+        "super outside a derived class" => "`super()` works in a derived class's constructor",
+        "super outside a method" => "`super` properties work in methods, accessors and field initializers",
         "only simple parameters are supported" => {
             "use a plain name, a destructuring pattern or `...rest` with a name"
         }
@@ -1339,6 +1340,99 @@ fn anonymous_function(value: &ast::Expr) -> bool {
         ast::Expr::Paren(inner) => anonymous_function(&inner.expr),
         _ => false,
     }
+}
+
+/// Whether `found` names `%home`, or the scan gave up (then assume it does).
+fn mentions_home(names: &Names, found: Option<NameSet<'_>>) -> bool {
+    found.is_none_or(|found| found.iter().any(|&id| &*names.text(id) == "%home"))
+}
+
+/// Whether instance code of `class` reads or writes a `super` property: the constructor,
+/// instance methods and accessors, and instance field initializers. Computed keys do not
+/// count: they run with the outer home.
+fn class_instance_home(names: &Names, class: &ast::Class) -> bool {
+    class.body.iter().any(|member| match member {
+        ast::ClassMember::Constructor(ctor) => ctor.body.as_ref().is_some_and(|body| {
+            mentions_home(
+                names,
+                Mentions::of(names, |scan| {
+                    scan.closure(|scan| {
+                        scan.functions += 1;
+                        scan.body(&body.stmts)
+                    })
+                })
+                .map(Into::into),
+            )
+        }),
+        ast::ClassMember::Method(method) if !method.is_static && !method.is_abstract => {
+            mentions_home(names, function_names(names, &method.function))
+        }
+        ast::ClassMember::PrivateMethod(method) if !method.is_static && !method.is_abstract => {
+            mentions_home(names, function_names(names, &method.function))
+        }
+        ast::ClassMember::ClassProp(field) if !field.is_static && !field.declare && !field.is_abstract => {
+            field.value.as_deref().is_some_and(|value| {
+                mentions_home(
+                    names,
+                    Mentions::of(names, |scan| scan.as_method(|scan| scan.expr(value))).map(Into::into),
+                )
+            })
+        }
+        ast::ClassMember::PrivateProp(prop) if !prop.is_static => prop.value.as_deref().is_some_and(|value| {
+            mentions_home(
+                names,
+                Mentions::of(names, |scan| scan.as_method(|scan| scan.expr(value))).map(Into::into),
+            )
+        }),
+        _ => false,
+    })
+}
+
+/// Whether static code of `class` reads or writes a `super` property.
+fn class_static_home(names: &Names, class: &ast::Class) -> bool {
+    class.body.iter().any(|member| match member {
+        ast::ClassMember::Method(method) if method.is_static && !method.is_abstract => {
+            mentions_home(names, function_names(names, &method.function))
+        }
+        ast::ClassMember::PrivateMethod(method) if method.is_static && !method.is_abstract => {
+            mentions_home(names, function_names(names, &method.function))
+        }
+        ast::ClassMember::ClassProp(field) if field.is_static && !field.declare && !field.is_abstract => {
+            field.value.as_deref().is_some_and(|value| {
+                mentions_home(
+                    names,
+                    Mentions::of(names, |scan| scan.as_method(|scan| scan.expr(value))).map(Into::into),
+                )
+            })
+        }
+        ast::ClassMember::PrivateProp(prop) if prop.is_static => prop.value.as_deref().is_some_and(|value| {
+            mentions_home(
+                names,
+                Mentions::of(names, |scan| scan.as_method(|scan| scan.expr(value))).map(Into::into),
+            )
+        }),
+        ast::ClassMember::StaticBlock(block) => mentions_home(
+            names,
+            Mentions::of(names, |scan| scan.as_method(|scan| scan.body(&block.body.stmts))).map(Into::into),
+        ),
+        _ => false,
+    })
+}
+
+/// Whether a method or accessor of `literal` reads or writes a `super` property.
+fn literal_home(names: &Names, literal: &ast::ObjectLit) -> bool {
+    literal.props.iter().any(|property| {
+        let ast::PropOrSpread::Prop(property) = property else {
+            return false;
+        };
+        let function = match &**property {
+            ast::Prop::Method(method) => &method.function,
+            ast::Prop::Getter(getter) => &getter.function,
+            ast::Prop::Setter(setter) => &setter.function,
+            _ => return false,
+        };
+        mentions_home(names, function_names(names, function))
+    })
 }
 
 /// Whether `body` assigns a `super` property (`super.x = v`, `super.x++`, `for (super.x of xs)`).
@@ -4762,8 +4856,8 @@ enum Place {
     Index(Reg, Reg),
     /// A private member `#x`: object and private-name symbol registers.
     Private(Reg, Reg),
-    /// `super.x` or `super[key]`: parent class, `this`, and the raw (unconverted) key.
-    Super { parent: Reg, receiver: Reg, key: Reg, named: bool },
+    /// `super.x` or `super[key]`: home object, `this`, and the raw (unconverted) key.
+    Super { home: Reg, receiver: Reg, key: Reg, named: bool },
 }
 
 #[derive(Clone, Copy)]
@@ -6118,8 +6212,11 @@ impl<'a> Builder<'a> {
         let derived = std::mem::take(&mut self.derived_next);
         // Innermost first: where a name is shadowed, the closure sees the inner binding.
         let mut found: Vec<(usize, NameId, Binding)> = Vec::new();
-        // A function with its own `this` never sees the enclosing one.
-        let hidden = |name: NameId| binds_this && name == THIS;
+        // A function with its own `this` never sees the enclosing one. An ordinary
+        // function never sees a method's `%home`: `super` there is a SyntaxError.
+        let ordinary = matches!(node, Some(late::Node::Function(_, late::Form::Function)));
+        let home = ordinary.then(|| self.context.names.get("%home")).flatten();
+        let hidden = |name: NameId| (binds_this && name == THIS) || home == Some(name);
         match &mentions {
             Some(names) => {
                 for &name in names.iter().filter(|&&name| !hidden(name)) {
@@ -8829,12 +8926,33 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// The home object of the enclosing method, constructor or field initializer.
+    fn home_object(&mut self, node: &impl Spanned) -> Result<Reg> {
+        match self.binding("%home") {
+            Some(binding) => Ok(self.emit(Op::LocalGet(binding.slot))),
+            None => Err(self.error(node, "super outside a method")),
+        }
+    }
+
+    /// Binds `%home` to `value` for the duration of `f`. The binding is not left in the
+    /// current scope: computed keys and non-method values use the outer home.
+    fn with_home<T>(&mut self, value: Reg, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        self.scopes.push(Scope::default());
+        let slot = self.hidden_binding("%home");
+        // A fresh cell each time: in a loop, earlier closures keep their own home.
+        self.emit(Op::LocalDeclare(slot));
+        self.emit(Op::LocalInit(slot, value));
+        let result = f(self);
+        self.scopes.pop();
+        result
+    }
+
     /// `super.x` or `super[k]` as an assignment place: `this` first (so a derived
     /// constructor before `super()` throws before the key runs), then the raw key.
-    /// Conversion happens at the read and again at the write.
+    /// The prototype is read at the load and again at the write; conversion happens then.
     fn super_place(&mut self, member: &ast::SuperPropExpr) -> Result<Place> {
-        if self.binding("%parent").is_none() {
-            return Err(self.error(member, "super outside a derived class"));
+        if self.binding("%home").is_none() {
+            return Err(self.error(member, "super outside a method"));
         }
         let receiver = self.this_value();
         self.live.push((receiver, Type::Value));
@@ -8844,19 +8962,9 @@ impl<'a> Builder<'a> {
             }
             ast::SuperProp::Computed(computed) => (self.expr(&computed.expr)?.reg, false),
         };
-        let parent = self.parent_class(member)?;
-        self.live.push((parent, Type::Value));
-        Ok(Place::Super { parent, receiver, key, named })
-    }
-
-    /// The object `super` reads and writes: the parent class in static code, else its
-    /// `prototype`.
-    fn super_home(&mut self, parent: Reg) -> Reg {
-        if self.binding("%static_home").is_some() {
-            parent
-        } else {
-            self.emit(Op::GetProp(parent, units("prototype")))
-        }
+        let home = self.home_object(member)?;
+        self.live.push((home, Type::Value));
+        Ok(Place::Super { home, receiver, key, named })
     }
 
     /// A copy of `key` converted for a super read; the raw key stays in the place.
@@ -8868,20 +8976,33 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// `super.name`: the parent prototype's property (instance methods and constructors).
-    fn super_get(&mut self, member: &ast::SuperPropExpr) -> Result<Reg> {
-        let parent = self.parent_class(member)?;
-        let prototype = self.super_home(parent);
-        let key = match &member.prop {
-            ast::SuperProp::Ident(name) => self.emit(Op::ConstString(name.sym.encode_utf16().collect())),
-            ast::SuperProp::Computed(computed) => self.property_key(&computed.expr)?,
+    /// Reads `key` on the prototype of `home`, a getter run on `this`. A key that has to
+    /// convert does so once the prototype has been read. A home is never a proxy.
+    fn super_read(&mut self, home: Reg, key: Reg, named: bool, this: Reg) -> Reg {
+        let (name, args) = if named {
+            ("superGetNamed", vec![home, key, this])
+        } else {
+            let prototype = self.emit(Op::Native { name: "prototypeOf".into(), args: vec![home] });
+            ("superGet", vec![prototype, self.super_read_key(key, named), this])
         };
-        // Read on the parent's prototype, but a getter there runs with this `this`.
+        self.emit(Op::Native { name: name.into(), args })
+    }
+
+    /// `super.name`: `this`, the key, `[[GetPrototypeOf]](%home)`, then ToPropertyKey, then get.
+    fn super_get(&mut self, member: &ast::SuperPropExpr) -> Result<Reg> {
+        if self.binding("%home").is_none() {
+            return Err(self.error(member, "super outside a method"));
+        }
+        // Read on the home's prototype, but a getter there runs with this `this`.
         let this = self.this_value();
-        Ok(self.emit(Op::Native {
-            name: "superGet".into(),
-            args: vec![prototype, key, this],
-        }))
+        // A computed key may branch.
+        self.live.push((this, Type::Value));
+        let (raw, named) = match &member.prop {
+            ast::SuperProp::Ident(name) => (self.emit(Op::ConstString(name.sym.encode_utf16().collect())), true),
+            ast::SuperProp::Computed(computed) => (self.expr(&computed.expr)?.reg, false),
+        };
+        let home = self.home_object(member)?;
+        Ok(self.super_read(home, raw, named, this))
     }
 
     /// `super(args)`: runs the parent constructor on this object, then this class's
@@ -9045,6 +9166,8 @@ impl<'a> Builder<'a> {
             self.emit(Op::LocalInit(slot, symbol));
         }
         let derived = class.super_class.is_some();
+        let instance_home = class_instance_home(self.context.names, class);
+        let static_home = class_static_home(self.context.names, class);
         let mut parent_class = None;
         let prototype = match &class.super_class {
             Some(parent) => {
@@ -9069,6 +9192,8 @@ impl<'a> Builder<'a> {
             }
             None => self.emit(Op::NewObject),
         };
+        // Live: a computed member key may branch before the last method that uses it.
+        self.live.push((prototype, Type::Value));
         // The bindings the constructor reads, declared before it is made: computed field
         // keys (`%fkey<n>`, evaluated with the class) and instance private methods.
         let mut constructor = None;
@@ -9127,7 +9252,11 @@ impl<'a> Builder<'a> {
         let fields = inits;
         self.name_hint = Some(format!("new {class_name}"));
         self.source_next = Some(class.span);
-        let ctor = self.class_constructor(constructor, &fields, derived, class.span)?;
+        let ctor = if instance_home {
+            self.with_home(prototype, |this| this.class_constructor(constructor, &fields, derived, class.span))?
+        } else {
+            self.class_constructor(constructor, &fields, derived, class.span)?
+        };
         let class_value = self.value(Op::MakeClass(ctor.reg), Type::Value);
         let cls = class_value.reg;
         // As JavaScript has them, in V8's order: `length` and `name`, then `prototype`
@@ -9186,7 +9315,9 @@ impl<'a> Builder<'a> {
                     }
                     self.method_source(method.key.span(), function.span.hi);
                     let closure = if method.is_static {
-                        self.in_static(|this| this.method(function, late::Form::Member))?
+                        self.in_static(cls, static_home, |this| this.method(function, late::Form::Member))?
+                    } else if instance_home {
+                        self.with_home(prototype, |this| this.method(function, late::Form::Member))?
                     } else {
                         self.method(function, late::Form::Member)?
                     };
@@ -9215,7 +9346,9 @@ impl<'a> Builder<'a> {
                     self.js_name_next = Some(shown);
                     self.method_source(method.key.span, method.function.span.hi);
                     let closure = if method.is_static {
-                        self.in_static(|this| this.method(&method.function, late::Form::Member))?
+                        self.in_static(cls, static_home, |this| this.method(&method.function, late::Form::Member))?
+                    } else if instance_home {
+                        self.with_home(prototype, |this| this.method(&method.function, late::Form::Member))?
                     } else {
                         self.method(&method.function, late::Form::Member)?
                     };
@@ -9289,7 +9422,7 @@ impl<'a> Builder<'a> {
         for element in statics {
             match element {
                 StaticElement::Field(key, field) => {
-                    let value = self.static_value(cls, field.value.as_deref(), static_key(&field.key))?;
+                    let value = self.static_value(cls, static_home, field.value.as_deref(), static_key(&field.key))?;
                     // Under a computed key, an anonymous function takes the key's name.
                     if let (Key::Value(key), Some(initializer)) = (&key, field.value.as_deref())
                         && anonymous_function(initializer)
@@ -9302,7 +9435,7 @@ impl<'a> Builder<'a> {
                     self.define_with(cls, key, value, 7);
                 }
                 StaticElement::Private(prop) => {
-                    let value = self.static_value(cls, prop.value.as_deref(), Some(format!("#{}", prop.key.name)))?;
+                    let value = self.static_value(cls, static_home, prop.value.as_deref(), Some(format!("#{}", prop.key.name)))?;
                     let symbol = self.read_hidden(&format!("%#{}", prop.key.name));
                     self.emit(Op::Native {
                         name: "privateAdd".into(),
@@ -9312,7 +9445,7 @@ impl<'a> Builder<'a> {
                 StaticElement::Block(block) => {
                     self.name_hint = Some("<static_initializer>".into());
                     let statements = block.body.stmts.clone();
-                    self.in_static(|this| {
+                    self.in_static(cls, static_home, |this| {
                         let mentions = Mentions::of(this.context.names, |names| {
                             names.closure(|names| {
                                 names.functions += 1;
@@ -9333,21 +9466,18 @@ impl<'a> Builder<'a> {
         Ok(class_value)
     }
 
-    /// Runs `f` where `super` means the parent class itself (static methods, static field
-    /// initializers and blocks), not its prototype.
-    fn in_static<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
-        self.scopes.push(Scope::default());
-        let slot = self.hidden_binding("%static_home");
-        let marker = self.emit(Op::ConstBoolean(true));
-        self.emit(Op::LocalInit(slot, marker));
-        let result = f(self);
-        self.scopes.pop();
-        result
+    /// Runs `f` where static `super` uses the class itself as the home object.
+    fn in_static<T>(&mut self, cls: Reg, home: bool, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        if home {
+            self.with_home(cls, f)
+        } else {
+            f(self)
+        }
     }
 
     /// A static field's value: its initializer run as a method of class `cls` (`this`
     /// the class), named `name` when it is an anonymous function; `undefined` without one.
-    fn static_value(&mut self, cls: Reg, value: Option<&ast::Expr>, name: Option<String>) -> Result<Reg> {
+    fn static_value(&mut self, cls: Reg, home: bool, value: Option<&ast::Expr>, name: Option<String>) -> Result<Reg> {
         let Some(value) = value else {
             return Ok(self.emit(Op::Undefined));
         };
@@ -9356,7 +9486,7 @@ impl<'a> Builder<'a> {
             arg: Some(Box::new(value.clone())),
         });
         let named = anonymous_function(value).then_some(name).flatten();
-        self.in_static(|this| {
+        self.in_static(cls, home, |this| {
             let statements = [statement];
             let mentions = Mentions::of(this.context.names, |names| {
                 names.closure(|names| {
@@ -9897,16 +10027,9 @@ impl<'a> Builder<'a> {
                 },
                 Type::Value,
             ),
-            Place::Super { parent, receiver, key, named } => {
-                let key = self.super_read_key(*key, *named);
-                let home = self.super_home(*parent);
-                self.value(
-                    Op::Native {
-                        name: "superGet".into(),
-                        args: vec![home, key, *receiver],
-                    },
-                    Type::Value,
-                )
+            Place::Super { home, receiver, key, named } => {
+                let reg = self.super_read(*home, *key, *named, *receiver);
+                ExprValue { reg, ty: Type::Value }
             }
         })
     }
@@ -10121,12 +10244,12 @@ impl<'a> Builder<'a> {
                 });
                 value
             }
-            Place::Super { parent, receiver, key, .. } => {
+            Place::Super { home, receiver, key, .. } => {
                 let helper = self.read_hidden("%super_set");
-                let as_static = self.emit(Op::ConstBoolean(self.binding("%static_home").is_some()));
+                let strict = self.emit(Op::ConstBoolean(!self.meta.sloppy));
                 self.emit(Op::CallValue {
                     callee: helper,
-                    args: vec![*parent, *key, value.reg, *receiver, as_static],
+                    args: vec![*home, *key, value.reg, *receiver, strict],
                 });
                 value
             }
@@ -10136,6 +10259,7 @@ impl<'a> Builder<'a> {
     /// `{ a: 1, b, "c": 2, [k]: 3 }`: properties are added in source order.
     fn object_literal(&mut self, literal: &ast::ObjectLit) -> Result<ExprValue> {
         let object = self.value(Op::NewObject, Type::Value);
+        let home = literal_home(self.context.names, literal);
         for property in &literal.props {
             let property = match property {
                 ast::PropOrSpread::Prop(property) => property,
@@ -10214,7 +10338,11 @@ impl<'a> Builder<'a> {
                     let key = self.key(&method.key)?;
                     self.name_next(static_key(&method.key));
                     self.method_source(method.key.span(), method.function.span.hi);
-                    let closure = self.method(&method.function, late::Form::Property)?;
+                    let closure = if home {
+                        self.with_home(object.reg, |this| this.method(&method.function, late::Form::Property))?
+                    } else {
+                        self.method(&method.function, late::Form::Property)?
+                    };
                     let key = self.computed_name(&method.key, key, closure.reg, "");
                     self.define_with(object.reg, key, closure.reg, 7);
                 }
@@ -10223,7 +10351,11 @@ impl<'a> Builder<'a> {
                     let key = self.key(&getter.key)?;
                     self.name_next(static_key(&getter.key).map(|name| format!("get {name}")));
                     self.source_next = Some(getter.span);
-                    let closure = self.method(&getter.function, late::Form::Property)?;
+                    let closure = if home {
+                        self.with_home(object.reg, |this| this.method(&getter.function, late::Form::Property))?
+                    } else {
+                        self.method(&getter.function, late::Form::Property)?
+                    };
                     let key = self.computed_name(&getter.key, key, closure.reg, "get");
                     self.define_accessor(object.reg, key, Some(closure.reg), None, 2 | 4);
                 }
@@ -10231,7 +10363,11 @@ impl<'a> Builder<'a> {
                     let key = self.key(&setter.key)?;
                     self.name_next(static_key(&setter.key).map(|name| format!("set {name}")));
                     self.source_next = Some(setter.span);
-                    let closure = self.method(&setter.function, late::Form::Property)?;
+                    let closure = if home {
+                        self.with_home(object.reg, |this| this.method(&setter.function, late::Form::Property))?
+                    } else {
+                        self.method(&setter.function, late::Form::Property)?
+                    };
                     let key = self.computed_name(&setter.key, key, closure.reg, "set");
                     self.define_accessor(object.reg, key, None, Some(closure.reg), 2 | 4);
                 }
@@ -10774,22 +10910,25 @@ impl<'n> Mentions<'n> {
                         ast::ParamOrTsParamProp::TsParamProp(_) => None,
                     })
                     .collect::<Option<_>>()?;
-                self.as_method(|names| names.with_params(params, |names| names.body(&body.stmts)))
+                let home = self.names.intern("%home");
+                self.scoped(vec![home], |names| {
+                    names.as_method(|names| names.with_params(params, |names| names.body(&body.stmts)))
+                })
             }
             ast::ClassMember::Method(method) if !method.is_abstract => {
                 self.key(&method.key)?;
-                self.static_member(method.is_static, |names| names.function(&method.function))
+                self.in_home(|names| names.function(&method.function))
             }
             ast::ClassMember::PrivateMethod(method) if !method.is_abstract => {
-                self.static_member(method.is_static, |names| names.function(&method.function))
+                self.in_home(|names| names.function(&method.function))
             }
             ast::ClassMember::ClassProp(field) if !field.declare && !field.is_abstract => {
                 self.key(&field.key)?;
-                self.field(field.is_static, field.value.as_deref())
+                self.field(field.value.as_deref())
             }
-            ast::ClassMember::PrivateProp(prop) => self.field(prop.is_static, prop.value.as_deref()),
+            ast::ClassMember::PrivateProp(prop) => self.field(prop.value.as_deref()),
             ast::ClassMember::StaticBlock(block) => {
-                self.static_member(true, |names| names.as_method(|names| names.body(&block.body.stmts)))
+                self.in_home(|names| names.as_method(|names| names.body(&block.body.stmts)))
             }
             ast::ClassMember::Method(_)
             | ast::ClassMember::PrivateMethod(_)
@@ -10800,17 +10939,17 @@ impl<'n> Mentions<'n> {
         }
     }
 
-    fn field(&mut self, is_static: bool, value: Option<&ast::Expr>) -> Option<()> {
+    fn field(&mut self, value: Option<&ast::Expr>) -> Option<()> {
         let Some(value) = value else {
             return Some(());
         };
-        self.static_member(is_static, |names| names.as_method(|names| names.expr(value)))
+        self.in_home(|names| names.as_method(|names| names.expr(value)))
     }
 
-    /// See `in_static`.
-    fn static_member(&mut self, is_static: bool, body: impl FnOnce(&mut Self) -> Option<()>) -> Option<()> {
-        let home = is_static.then(|| self.names.intern("%static_home"));
-        self.scoped(home.into_iter().collect(), body)
+    /// Method, accessor, field initializer or static block: `%home` is in scope there.
+    fn in_home(&mut self, body: impl FnOnce(&mut Self) -> Option<()>) -> Option<()> {
+        let home = self.names.intern("%home");
+        self.scoped(vec![home], body)
     }
 
     /// A nested closure whose names are known. `own_this`: its `this` is not the scanned
@@ -10907,7 +11046,7 @@ impl<'n> Mentions<'n> {
                             if let ast::PropName::Computed(computed) = &method.key {
                                 self.expr(&computed.expr)?;
                             }
-                            self.function(&method.function)?;
+                            self.in_home(|names| names.function(&method.function))?;
                         }
                         ast::Prop::KeyValue(property) => {
                             if let ast::PropName::Computed(computed) = &property.key {
@@ -10917,11 +11056,11 @@ impl<'n> Mentions<'n> {
                         }
                         ast::Prop::Getter(getter) => {
                             self.key(&getter.key)?;
-                            self.function(&getter.function)?;
+                            self.in_home(|names| names.function(&getter.function))?;
                         }
                         ast::Prop::Setter(setter) => {
                             self.key(&setter.key)?;
-                            self.function(&setter.function)?;
+                            self.in_home(|names| names.function(&setter.function))?;
                         }
                         _ => return None,
                     }
@@ -10951,7 +11090,8 @@ impl<'n> Mentions<'n> {
                 match &call.callee {
                     ast::Callee::Expr(callee) => self.expr(callee)?,
                     ast::Callee::Super(_) => {
-                        self.super_use();
+                        self.mention("%parent");
+                        self.this();
                         self.mention("%receiver");
                         // Passed on to the parent when the constructor has it.
                         self.mention("%new_target");
@@ -11040,10 +11180,9 @@ impl<'n> Mentions<'n> {
         }
     }
 
-    /// `super`: the parent class, and `this`.
+    /// A `super` property: the home object, and `this`.
     fn super_use(&mut self) {
-        self.mention("%parent");
-        self.mention("%static_home");
+        self.mention("%home");
         self.this();
     }
 

@@ -1,0 +1,9 @@
+readonly silent 1
+frozen frozen undefined
+primitive prim object
+null write ! TypeError Cannot set properties of null (setting 'k')
+null toString
+null write key ! TypeError Cannot set properties of null (setting 'k')
+null toString
+null read key ! TypeError Cannot read properties of null (reading 'k')
+class strict ! TypeError Cannot add property x, object is not extensible

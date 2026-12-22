@@ -345,10 +345,12 @@ impl Late {
         let Some(Some(mentions)) = names.at(node.address()) else {
             return false;
         };
-        // A private name no class around declares, or `super` without a parent: an error.
+        // A private name no class around declares, `super()` without a parent, or a
+        // `super` property without a home: an error.
         mentions.iter().all(|&name| {
             let text = names.text(name);
-            !(text.starts_with("%#") || &*text == "%parent") || found.iter().any(|&(known, _)| known == name)
+            !(text.starts_with("%#") || &*text == "%parent" || &*text == "%home")
+                || found.iter().any(|&(known, _)| known == name)
         })
     }
 

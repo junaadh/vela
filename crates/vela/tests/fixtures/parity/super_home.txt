@@ -1,0 +1,27 @@
+literal 4 po
+literal get go
+literal set 9
+literal keyed 4
+base instance true true
+base static true true true
+set proto P
+set class Q
+call order 3 a,b,m
+read order second this,key,toString
+write order 7 1 this,key,rhs,toString
+compound 4 get,set24 8
+update 3 get,set4 3
+null read ! TypeError Cannot read properties of null (reading 'k')
+null toString
+null read key ! TypeError Cannot read properties of null (reading 'k')
+null write ! TypeError Cannot set properties of null (setting 'k')
+null toString
+null write key ! TypeError Cannot set properties of null (setting 'k')
+arrow A
+nested class true
+computed outer constructor,fromOuter
+loop literal 0 1
+loop class 0 1
+before super ! ReferenceError Must call super constructor in derived class before accessing 'this' or returning from derived constructor
+super call true
+branching keys A 2

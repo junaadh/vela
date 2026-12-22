@@ -355,6 +355,12 @@ fn super_property_assignment() {
 }
 
 #[test]
+fn super_uses_a_home_object() {
+    agree_with_file("super_home.mjs");
+    agree_with_file("super_home_sloppy.cjs");
+}
+
+#[test]
 fn classes_called_without_new() {
     agree_with_file("class_calls.cjs");
 }

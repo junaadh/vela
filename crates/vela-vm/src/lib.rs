@@ -4712,6 +4712,15 @@ impl Vm {
                 let (object, key) = (show(reg(obj.into())), self.property_name(program, reg(key.into())));
                 format!("Cannot read properties of {object} (reading '{key}')")
             }
+            (Fault::ReadNullish, Insn::Native { args, .. })
+                if matches!(op(args), crate::native::id::SUPER_GET | crate::native::id::SUPER_GET_NAMED) =>
+            {
+                // Native operands are `[native, len, slots...]`: the prototype read (or, by
+                // name, the object whose prototype was null), key, this.
+                let object = if op(args) == crate::native::id::SUPER_GET { show(reg(op(args + 2))) } else { "null".into() };
+                let key = self.property_name(program, reg(op(args + 3)));
+                format!("Cannot read properties of {object} (reading '{key}')")
+            }
             (Fault::SetNullish, Insn::SetProp { site: at, .. }) => {
                 let site = site(at)?;
                 let object = show(reg(site.obj.into()));

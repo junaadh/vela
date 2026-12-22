@@ -151,26 +151,19 @@ function superSetFailed(home: object, name: PropertyKey, receiver: unknown): nev
   throw new TypeError("Cannot assign to read only property '" + shown + "' of " + superReceiver(receiver));
 }
 
-// `super[key] = value`: convert `key`, then Set on the home `super` reads (`parent`, or
-// `parent.prototype`) with `receiver` as `this`. Classes are strict, so a failed Set
-// throws, as does a home that is `null` or `undefined` (checked after the conversion).
-function superSet(parent: unknown, key: unknown, value: unknown, receiver: unknown, asStatic: boolean): unknown {
+// `super[key] = value`: read `[[GetPrototypeOf]]` of the home object, convert `key`, then
+// Set on that prototype with `receiver` as `this`. A null prototype throws after the
+// conversion. A failed Set throws in strict code and is silent in a sloppy method.
+function superSet(homeObject: unknown, key: unknown, value: unknown, receiver: unknown, strict: boolean): unknown {
+  const home = __vela_native("prototypeOf", homeObject);
   const name = toPropertyKey(key);
-  let home: unknown = parent;
-  if (!asStatic) {
-    if (parent === null || parent === undefined) {
-      throw new TypeError("Cannot set properties of " + (parent === null ? "null" : "undefined") + " (setting '" + shownText(name) + "')");
-    }
-    home = (parent as Properties).prototype;
-  }
-  if (home === null || home === undefined) {
-    throw new TypeError("Cannot set properties of " + (home === null ? "null" : "undefined") + " (setting '" + shownText(name) + "')");
-  }
-  if (typeof home !== "object" && typeof home !== "function") {
-    throw new TypeError("Cannot set properties of " + shownText(home) + " (setting '" + shownText(name) + "')");
+  if (home === null) {
+    throw new TypeError("Cannot set properties of null (setting '" + shownText(name) + "')");
   }
   if (!reflectSet(home as object, name, value, receiver)) {
-    superSetFailed(home as object, name, receiver);
+    if (strict) {
+      superSetFailed(home as object, name, receiver);
+    }
   }
   return value;
 }

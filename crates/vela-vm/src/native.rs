@@ -109,6 +109,7 @@ natives! {
     // `[target, handler]` of a proxy, or `[null, null]` once revoked; undefined otherwise.
     PROXY_RECORD = "proxyRecord",
     SUPER_GET = "superGet",
+    SUPER_GET_NAMED = "superGetNamed",
     CLASS_PARENT = "classParent",
     CLASS_HERITAGE = "classHeritage",
     DERIVED_RETURN = "derivedReturn",
@@ -924,6 +925,13 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
         id::SUPER_GET => {
             let atom = heap.key(pool, arg(1))?;
             heap.get_on(pool, arg(0), atom, arg(2))
+        }
+        // `superGetNamed(home, key, this)`: `super.key` of a method with the home object
+        // `home`. The key converts to nothing else, so the prototype is read here.
+        id::SUPER_GET_NAMED => {
+            let prototype = heap.prototype_of(pool, arg(0))?;
+            let atom = heap.key(pool, arg(1))?;
+            heap.get_on(pool, prototype, atom, arg(2))
         }
         // `accessorPair(object, key)`: `[getter, setter]` of an own accessor, or undefined.
         id::ACCESSOR_PAIR => {

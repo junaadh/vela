@@ -141,8 +141,8 @@ fn errors() {
         "instanceof",
     );
     fails(
-        "class A { m() { return super.m(); } }",
-        "super outside a derived class",
+        "class A { m() { return function () { return super.m(); }; } }",
+        "super outside a method",
     );
 }
 
