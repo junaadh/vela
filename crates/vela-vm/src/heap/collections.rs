@@ -35,13 +35,26 @@ pub(crate) struct Collection {
 }
 
 /// Collection records, and the record of each array id.
-#[derive(Default)]
 pub(crate) struct Stores {
     records: Vec<Collection>,
     /// Free record ids: a stack, `alloc` pops and sweep pushes.
     free: Vec<u32>,
     /// Record id of each array, or [`NO_RECORD`].
     index: Vec<u32>,
+    /// Last found string key as `(record, raw_bits, entry)`: equal bits are the same text
+    /// until a collection frees a string.
+    memo: (u32, u64, u32),
+}
+
+impl Default for Stores {
+    fn default() -> Self {
+        Self {
+            records: Vec::new(),
+            free: Vec::new(),
+            index: Vec::new(),
+            memo: (NO_RECORD, 0, 0),
+        }
+    }
 }
 
 impl Stores {
@@ -49,9 +62,16 @@ impl Stores {
         self.records.clear();
         self.free.clear();
         self.index.clear();
+        self.forget_memo();
+    }
+
+    #[inline(always)]
+    pub(super) fn forget_memo(&mut self) {
+        self.memo.0 = NO_RECORD;
     }
 
     fn alloc(&mut self, value: Collection) -> u32 {
+        self.forget_memo();
         if let Some(id) = self.free.pop() {
             self.records[id as usize] = value;
             id
@@ -137,12 +157,22 @@ impl Heap {
     }
 
     /// The position of `key` in record `record`, if it is there.
-    fn position(&self, pool: Pool<'_>, record: u32, key: Val) -> Option<u32> {
-        let collection = self.stores.get(record);
-        match self.lookup_key(pool, key) {
-            Key::Bits(bits) => collection.bits.get(&bits).copied(),
-            Key::Units(text) => collection.strings.get(&*text).copied(),
+    fn position(&mut self, pool: Pool<'_>, record: u32, key: Val) -> Option<u32> {
+        let is_str = matches!(key.unpack(), V::Str(_));
+        if is_str {
+            let (memo_record, memo_bits, memo_at) = self.stores.memo;
+            if memo_record == record && memo_bits == key.raw_bits() {
+                return Some(memo_at);
+            }
         }
+        let found = match self.lookup_key(pool, key) {
+            Key::Bits(bits) => self.stores.get(record).bits.get(&bits).copied(),
+            Key::Units(text) => self.stores.get(record).strings.get(&*text).copied(),
+        };
+        if is_str && let Some(at) = found {
+            self.stores.memo = (record, key.raw_bits(), at);
+        }
+        found
     }
 
     fn element_at(&self, index: u32, at: u32) -> Val {
@@ -152,7 +182,7 @@ impl Heap {
 
     /// `map.get(key)`: the value, or `undefined`.
     pub(crate) fn collection_get(
-        &self,
+        &mut self,
         pool: Pool<'_>,
         store: Val,
         key: Val,
@@ -167,7 +197,7 @@ impl Heap {
 
     /// `has(key)`.
     pub(crate) fn collection_has(
-        &self,
+        &mut self,
         pool: Pool<'_>,
         store: Val,
         key: Val,
@@ -230,6 +260,7 @@ impl Heap {
         let Some(at) = self.take_position(pool, record, key) else {
             return Ok(false);
         };
+        self.stores.forget_memo();
         let collection = self.stores.get_mut(record);
         collection.live -= 1;
         let stride = collection.stride;
@@ -298,6 +329,7 @@ impl Heap {
     /// `clear()`.
     pub(crate) fn collection_clear(&mut self, store: Val) -> Result<(), RunError> {
         let (index, record) = self.store(store)?;
+        self.stores.forget_memo();
         let collection = self.stores.get_mut(record);
         collection.bits.clear();
         collection.strings.clear();
@@ -433,6 +465,7 @@ impl Heap {
         if collection.pins > 0 || entries < 16 || entries < collection.live.saturating_mul(4) {
             return;
         }
+        self.stores.forget_memo();
         let start = rec.start as usize;
         let mut kept = 0u32;
         let mut remap = vec![0u32; entries as usize];
@@ -464,7 +497,7 @@ impl Heap {
     /// After a collection: forgets the index of every store that was freed.
     pub(crate) fn sweep_collections(&mut self) {
         let arrays = &self.arrays;
-        let Stores { records, free, index } = &mut self.stores;
+        let Stores { records, free, index, .. } = &mut self.stores;
         for (array, slot) in index.iter_mut().enumerate() {
             let record = *slot;
             if record == NO_RECORD {

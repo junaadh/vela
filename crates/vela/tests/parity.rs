@@ -219,6 +219,11 @@ fn get_or_insert_methods() {
 }
 
 #[test]
+fn collections_find_string_keys_again() {
+    agree_with_file("map_string_keys.cjs");
+}
+
+#[test]
 fn strings_as_computed_keys() {
     agree_with_file("string_keys.cjs");
 }

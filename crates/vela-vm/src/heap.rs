@@ -1565,6 +1565,7 @@ impl Heap {
     /// the next trigger. Fails if more than `limit` bytes stay live.
     pub(crate) fn collect(&mut self, roots: &[Val], limit: usize) -> Result<(), RunError> {
         self.key_atoms.clear();
+        self.stores.forget_memo();
         self.collections += 1;
         let mut work = roots.to_vec();
         work.extend((0..self.globals).map(Val::cell));
