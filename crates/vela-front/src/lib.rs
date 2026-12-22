@@ -680,6 +680,37 @@ impl Source {
         Some(lines.locate(lo, hi))
     }
 
+    /// Where the operator after `left` (a binary expression's left operand) is: past
+    /// whitespace and comments, as V8 places an operator in stack traces.
+    fn operator_after(&self, left: Span) -> Option<Loc> {
+        if left.is_dummy() || left.hi < self.file.start {
+            return None;
+        }
+        let bytes = self.text.as_bytes();
+        let mut at = (left.hi - self.file.start).0 as usize;
+        loop {
+            match bytes.get(at..)? {
+                [b' ' | b'\t' | b'\n' | b'\r', ..] => at += 1,
+                [b'/', b'*', ..] => at += 2 + self.text.get(at + 2..)?.find("*/")? + 2,
+                [b'/', b'/', ..] => at += self.text.get(at..)?.find('\n')? + 1,
+                _ => break,
+            }
+        }
+        let len = bytes[at..].iter().take_while(|byte| b"+-*/%<>=!&|^?~".contains(byte)).count().max(1);
+        let lines = self.lines.get_or_init(|| sources::Lines::of(&self.text));
+        Some(lines.locate(at as u32, (at + len) as u32))
+    }
+
+    /// Where V8 places an operation on `expression`'s value, such as a compound
+    /// assignment's: a binary expression at its operator, anything else at its start.
+    fn position(&self, expression: &ast::Expr) -> Option<Loc> {
+        match expression {
+            ast::Expr::Bin(binary) => self.operator_after(binary.left.span()),
+            ast::Expr::Paren(inner) => self.position(&inner.expr),
+            _ => self.locate(expression.span()),
+        }
+    }
+
     fn error(&self, span: Option<Span>, message: impl Into<String>) -> Box<CompileError> {
         let span = span.filter(|span| !span.is_dummy() && span.lo >= self.file.start
             && (span.lo - self.file.start).0 as usize <= self.text.len());
@@ -7574,8 +7605,12 @@ impl<'a> Builder<'a> {
         let place = self.place(&assignment.left, assignment)?;
         let current = self.load(&place)?;
         let right = self.expr(&assignment.right)?;
+        // Where V8 places it: at the right operand's position.
+        let outer = self.loc;
+        self.loc = self.context.source.position(&assignment.right).unwrap_or(outer);
         let (op, ty) = self.binary(op, current, right, assignment)?;
         let value = self.value(op, ty);
+        self.loc = outer;
         Ok(self.assign(&place, value))
     }
 
@@ -9872,6 +9907,10 @@ impl<'a> Builder<'a> {
             ast::Expr::Bin(binary) => {
                 let left = self.expr(&binary.left)?;
                 let right = self.expr(&binary.right)?;
+                // At the operator, as V8 places it in stack traces; `expr` restores `loc`.
+                if let Some(loc) = self.context.source.operator_after(binary.left.span()) {
+                    self.loc = loc;
+                }
                 self.binary(binary.op, left, right, binary)?
             }
             ast::Expr::Assign(assignment) if assignment.op == ast::AssignOp::Assign => {

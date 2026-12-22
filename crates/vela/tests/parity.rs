@@ -194,6 +194,11 @@ fn loop_latches() {
 }
 
 #[test]
+fn operator_error_positions() {
+    agree_with_file("operator_positions.cjs");
+}
+
+#[test]
 fn sloppy_arguments_are_the_parameters() {
     agree_with_file("mapped_arguments.cjs");
 }
