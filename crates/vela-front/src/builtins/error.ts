@@ -48,8 +48,8 @@ const stackSetter = function (this: unknown, value: unknown): void {
     __vela_native("privateSet", this, stackFrames, undefined);
     __vela_native("privateSet", this, stackValue, value);
   } else {
-    __vela_native("privateAdd", this, stackFrames, undefined, false);
-    __vela_native("privateAdd", this, stackValue, value, false);
+    __vela_native("privateAdd", this, stackFrames, undefined);
+    __vela_native("privateAdd", this, stackValue, value);
   }
 };
 
@@ -68,10 +68,10 @@ class Error {
   constructor(message?: unknown, ...rest: unknown[]) {
     // Own, but not enumerable, and `stack` before `message`, as V8 makes them.
     __vela_native("defineAccessor", this, "stack", stackGetter, stackSetter, 3, 4);
-    __vela_native("privateAdd", this, stackValue, undefined, false);
+    __vela_native("privateAdd", this, stackValue, undefined);
     // Where the error was made: the frames below the constructors, up to the one `new` named.
-    __vela_native("privateAdd", this, stackFrames, __vela_native("captureFrames", new.target === Error ? undefined : new.target), false);
-    __vela_native("privateAdd", this, errorData, true, false);
+    __vela_native("privateAdd", this, stackFrames, __vela_native("captureFrames", new.target === Error ? undefined : new.target));
+    __vela_native("privateAdd", this, errorData, true);
     if (message !== undefined) {
       __vela_native("defineProperty", this, "message", "" + message, 5);
     }
@@ -94,8 +94,8 @@ class Error {
       __vela_native("privateSet", target, stackValue, undefined);
       __vela_native("privateSet", target, stackFrames, frames);
     } else {
-      __vela_native("privateAdd", target, stackValue, undefined, false);
-      __vela_native("privateAdd", target, stackFrames, frames, false);
+      __vela_native("privateAdd", target, stackValue, undefined);
+      __vela_native("privateAdd", target, stackFrames, frames);
     }
   }
   // ES2026 `Error.isError(arg)`: true iff `arg` has the `[[ErrorData]]` brand.

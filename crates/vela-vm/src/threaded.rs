@@ -1715,6 +1715,72 @@ handler! {
 }
 
 handler! {
+    /// `set.prop` whose cache finds a setter: enters it, as `op_get_getter` does a getter.
+    #[inline(never)]
+    fn op_set_setter(code, pc, cx) {
+        decode!(Insn::SetProp { src, site });
+        let Some(&s) = cx.vm.sites.get(site as usize) else { slow!(op_set_prop_slow) };
+        let target = r!(s.obj);
+        let (func, captures) = match cx.vm.heap.setter_cached(target, s.ic).map(Val::unpack) {
+            Some(V::Fn(func)) => (func, None),
+            Some(V::Closure(index)) => match cx.vm.heap.closure(index) {
+                Some(rec) => (rec.func, Some(rec)),
+                None => slow!(op_set_prop_slow),
+            },
+            _ => slow!(op_set_prop_slow),
+        };
+        if cx.vm.heap.direct(func).is_some() {
+            slow!(op_set_prop_slow)
+        }
+        // What it returns goes to the frame's last register, which nothing reads.
+        let unread = (cx.top - cx.base) as u32 - 1;
+        let Some(entry) = enter_with(cx, func, captures, &[src.into()], pc + 1, unread) else {
+            slow!(op_set_prop_slow)
+        };
+        cx.vm.this_arg = target;
+        refresh!();
+        next!(entry)
+    }
+}
+
+handler! {
+    #[inline(never)]
+    fn op_private_get_slow(code, pc, cx) {
+        decode!(Insn::PrivateGet { dst, obj, key });
+        match cx.vm.heap.private_get(cx.program.pool(), r!(obj), r!(key)) {
+            Ok(value) => w!(dst, value),
+            Err(error) => accessor_or_fail!(error, u32::from(dst)),
+        }
+        safepoint!();
+        next!(pc + 1)
+    }
+}
+
+handler! {
+    #[inline(never)]
+    fn op_private_set_slow(code, pc, cx) {
+        decode!(Insn::PrivateSet { obj, key, src });
+        if let Err(error) = cx.vm.heap.private_set(cx.program.pool(), r!(obj), r!(key), r!(src)) {
+            accessor_or_fail!(error, (cx.top - cx.base) as u32 - 1)
+        }
+        safepoint!();
+        next!(pc + 1)
+    }
+}
+
+handler! {
+    #[inline(never)]
+    fn op_private_add_slow(code, pc, cx) {
+        decode!(Insn::PrivateAdd { obj, key, src });
+        if let Err(error) = cx.vm.heap.private_add(cx.program.pool(), r!(obj), r!(key), r!(src), false) {
+            fail!(error)
+        }
+        safepoint!();
+        next!(pc + 1)
+    }
+}
+
+handler! {
     /// `set.prop` on an inline cache miss, or when adding the property needs more room.
     #[inline(never)]
     fn op_set_prop_slow(code, pc, cx) {
@@ -1725,7 +1791,16 @@ handler! {
         let (target, value) = (r!(s.obj), r!(src));
         let ic = match cx.vm.heap.set(cx.program.pool(), target, s.atom, value) {
             Ok(ic) => ic,
-            Err(error) => accessor_or_fail!(error, (cx.top - cx.base) as u32 - 1),
+            Err(error) => {
+                if matches!(error, RunError::Fault(Fault::AccessorCall))
+                    && let Some(ic) = cx.vm.heap.site_ic(cx.program.pool(), target, s.atom)
+                    // Not a proxy's trap, which is called the same way.
+                    && cx.vm.heap.setter_cached(target, ic).is_some()
+                {
+                    cx.vm.cache(site as usize, ic);
+                }
+                accessor_or_fail!(error, (cx.top - cx.base) as u32 - 1)
+            }
         };
         cx.vm.cache(site as usize, ic);
         // Growing the object's storage allocated.
@@ -2102,7 +2177,7 @@ handlers! {
         let Some(&s) = cx.vm.sites.get(site as usize) else { slow!(op_set_prop_slow) };
         let (target, value) = (r!(s.obj), r!(src));
         if cx.vm.heap.set_cached(target, s.ic, value).is_none() {
-            slow!(op_set_prop_slow)
+            slow!(op_set_setter)
         }
         next!(pc + 1)
     }
@@ -2131,6 +2206,26 @@ handlers! {
         check!(obj, key, src);
         if cx.vm.heap.set_array_element(r!(obj), r!(key), r!(src)).is_none() {
             slow!(op_set_index_other)
+        }
+        next!(pc + 1)
+    }
+
+    PrivateGet { dst, obj, key } => fn op_private_get(code, pc, cx) {
+        let Some(value) = cx.vm.heap.private_get_cached(r!(obj), r!(key)) else { slow!(op_private_get_slow) };
+        w!(dst, value);
+        next!(pc + 1)
+    }
+
+    PrivateSet { obj, key, src } => fn op_private_set(code, pc, cx) {
+        if cx.vm.heap.private_put_cached(r!(obj), r!(key), r!(src), false).is_none() {
+            slow!(op_private_set_slow)
+        }
+        next!(pc + 1)
+    }
+
+    PrivateAdd { obj, key, src } => fn op_private_add(code, pc, cx) {
+        if cx.vm.heap.private_put_cached(r!(obj), r!(key), r!(src), true).is_none() {
+            slow!(op_private_add_slow)
         }
         next!(pc + 1)
     }

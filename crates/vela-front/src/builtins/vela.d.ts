@@ -74,7 +74,7 @@ declare function __vela_native(name: "armNewTarget", object: unknown, target: un
 declare function __vela_native(name: "privateHas", target: unknown, key: symbol): boolean;
 declare function __vela_native(name: "privateGet", target: unknown, key: symbol): unknown;
 declare function __vela_native(name: "privateSet", target: unknown, key: symbol, value: unknown): unknown;
-declare function __vela_native(name: "privateAdd", target: unknown, key: symbol, value: unknown, method: boolean): void;
+declare function __vela_native(name: "privateAdd", target: unknown, key: symbol, value: unknown, method?: true): void;
 declare function __vela_native(name: "noPrototype", f: unknown): unknown;
 declare function __vela_native(name: "ordinaryHasInstance", target: unknown, value: unknown): boolean;
 declare function __vela_native(name: "functionSource", value: unknown): string | null | undefined;

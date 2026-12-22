@@ -3749,11 +3749,12 @@ impl Vm {
             Some(
                 Insn::GetProp { dst, .. }
                 | Insn::GetIndex { dst, .. }
+                | Insn::PrivateGet { dst, .. }
                 | Insn::HasProp { dst, .. }
                 | Insn::Native { dst, .. }
                 | Insn::InstanceOf { dst, .. },
             ) => (u32::from(dst), here + 1),
-            Some(Insn::SetProp { .. } | Insn::SetIndex { .. }) => (scratch, here + 1),
+            Some(Insn::SetProp { .. } | Insn::SetIndex { .. } | Insn::PrivateSet { .. }) => (scratch, here + 1),
             Some(Insn::CallMethod { .. } | Insn::CallMethodSpread { .. }) => {
                 self.getter_result = Some(here);
                 (scratch, here)
@@ -4988,6 +4989,9 @@ impl Vm {
                 Insn::SetIndex { obj, key, src } => {
                     self.heap.set_index(pool, r!(obj), r!(key), r!(src))?;
                 }
+                Insn::PrivateGet { dst, obj, key } => r!(dst) = self.heap.private_get(pool, r!(obj), r!(key))?,
+                Insn::PrivateSet { obj, key, src } => self.heap.private_set(pool, r!(obj), r!(key), r!(src))?,
+                Insn::PrivateAdd { obj, key, src } => self.heap.private_add(pool, r!(obj), r!(key), r!(src), false)?,
                 Insn::HasProp { dst, key, obj } => {
                     let atom = self.heap.key(pool, r!(key))?;
                     r!(dst) = Val::bool(self.heap.has(pool, r!(obj), atom)?);

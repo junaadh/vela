@@ -4791,14 +4791,53 @@ impl Heap {
         }
     }
 
+    /// Where object `target` has private member `name`, or would add it (`holder` is then
+    /// `ABSENT`), if an access of its structure met it lately. In the cache all sites share:
+    /// nothing else asks it for a private name. No calls.
+    #[inline(always)]
+    fn private_ic(&self, target: Val, name: Val) -> Option<Ic> {
+        let V::Symbol(id) = name.unpack() else { return None };
+        self.shared.get(self.objects.get(target.as_object()?)?.shape, self.symbols.get(id as usize)?.1)
+    }
+
+    /// `target.#x` of a field or a method, if `private_ic` has it.
+    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
+    #[inline(always)]
+    pub(crate) fn private_get_cached(&self, target: Val, name: Val) -> Option<Val> {
+        self.own_cached(target, self.private_ic(target, name)?)
+    }
+
+    /// `target.#x = value` of a field, if `private_ic` has it; with `add`, the field added.
+    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
+    #[inline(always)]
+    pub(crate) fn private_put_cached(&mut self, target: Val, name: Val, value: Val, add: bool) -> Option<()> {
+        let ic = self.private_ic(target, name)?;
+        if (ic.holder == cache::ABSENT) != add {
+            return None;
+        }
+        self.set_cached(target, ic, value)
+    }
+
     /// `target`'s own private member `name`: its slot in the holder and its attributes.
     fn private_own(&mut self, pool: Pool<'_>, target: Val, name: Val) -> Result<Option<(u32, u32, u8)>, RunError> {
         let atom = self.key(pool, name)?;
         let Some(holder) = self.private_holder(pool, target, false)? else {
             return Ok(None);
         };
-        let rec = self.object(holder)?;
-        Ok(self.shapes.property(rec.shape, atom).map(|(slot, flags)| (holder, slot, flags)))
+        let shape = self.object(holder)?.shape;
+        let Some((slot, flags)) = self.shapes.property(shape, atom) else {
+            return Ok(None);
+        };
+        let mut ic = Ic::existing(shape, slot);
+        if flags & shape::ACCESSOR != 0 {
+            ic.shape |= cache::GETTER;
+        } else if flags & shape::WRITABLE == 0 {
+            // A method: `set_cached` takes it for an add whose chain does not hold.
+            ic.next = u32::MAX;
+            ic.chain = Chain::NEVER;
+        }
+        self.shared.put(shape, atom, ic);
+        Ok(Some((holder, slot, flags)))
     }
 
     /// `target.#x` (`name` its private symbol): a field's value, a method, or what a
@@ -4806,9 +4845,10 @@ impl Heap {
     pub(crate) fn private_get(&mut self, pool: Pool<'_>, target: Val, name: Val) -> Result<Val, RunError> {
         let Some((holder, slot, flags)) = self.private_own(pool, target, name)? else {
             let name = self.private_name(pool, name);
-            return Err(Self::private_error(format!(
-                "Cannot read private member {name} from an object whose class did not declare it"
-            )));
+            return Err(Self::private_error(match nullish(target) {
+                Some(target) => format!("Cannot read properties of {target} (reading '{name}')"),
+                None => format!("Cannot read private member {name} from an object whose class did not declare it"),
+            }));
         };
         let value = self.slots.data[(self.object(holder)?.start + slot) as usize];
         if flags & shape::ACCESSOR == 0 {
@@ -4827,9 +4867,10 @@ impl Heap {
     pub(crate) fn private_set(&mut self, pool: Pool<'_>, target: Val, name: Val, value: Val) -> Result<(), RunError> {
         let Some((holder, slot, flags)) = self.private_own(pool, target, name)? else {
             let name = self.private_name(pool, name);
-            return Err(Self::private_error(format!(
-                "Cannot write private member {name} to an object whose class did not declare it"
-            )));
+            return Err(Self::private_error(match nullish(target) {
+                Some(target) => format!("Cannot set properties of {target} (setting '{name}')"),
+                None => format!("Cannot write private member {name} to an object whose class did not declare it"),
+            }));
         };
         let at = (self.object(holder)?.start + slot) as usize;
         if flags & shape::ACCESSOR != 0 {
@@ -4887,9 +4928,12 @@ impl Heap {
         if !extensible {
             self.reshape(holder, true, |_, flags| Some(flags))?;
         }
-        self.add_property(holder, atom, value, flags)?;
+        let ic = self.add_property(holder, atom, value, flags)?;
         if !extensible {
             self.reshape(holder, false, |_, flags| Some(flags))?;
+        } else if flags == shape::WRITABLE {
+            // No prototype has a say in a private field.
+            self.shared.put(ic.shape, atom, Ic { holder: cache::ABSENT, chain: Chain::ALWAYS, ..ic });
         }
         Ok(())
     }
@@ -5736,6 +5780,18 @@ impl Heap {
     #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
     #[inline(always)]
     pub(crate) fn getter_cached(&self, target: Val, ic: Ic) -> Option<Val> {
+        self.accessor_cached(target, ic, 0)
+    }
+
+    /// The setter, likewise.
+    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
+    #[inline(always)]
+    pub(crate) fn setter_cached(&self, target: Val, ic: Ic) -> Option<Val> {
+        self.accessor_cached(target, ic, 1)
+    }
+
+    #[inline(always)]
+    fn accessor_cached(&self, target: Val, ic: Ic, half: usize) -> Option<Val> {
         if ic.shape & cache::GETTER == 0 {
             return None;
         }
@@ -5746,7 +5802,7 @@ impl Heap {
         let V::Array(pair) = self.object_cached(index, ic, ic.shape & !cache::GETTER)?.unpack() else {
             return None;
         };
-        self.elements(pair).first().copied()
+        self.elements(pair).get(half).copied()
     }
 
     /// The cache that finds `target.atom` again, unless only `get` can tell.
@@ -5808,6 +5864,15 @@ impl Heap {
         *entry = value;
         rec.shape = ic.next;
         Some(())
+    }
+}
+
+/// `null` or `undefined` by name, when `value` is one.
+fn nullish(value: Val) -> Option<&'static str> {
+    match value.unpack() {
+        V::Null => Some("null"),
+        V::Undefined => Some("undefined"),
+        _ => None,
     }
 }
 

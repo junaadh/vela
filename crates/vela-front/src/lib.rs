@@ -8696,10 +8696,9 @@ impl<'a> Builder<'a> {
                     };
                     let this = self.this_value();
                     let symbol = self.read_hidden(&format!("%#{}", prop.key.name));
-                    let method = self.emit(Op::ConstBoolean(false));
                     self.emit(Op::Native {
                         name: "privateAdd".into(),
-                        args: vec![this, symbol, value, method],
+                        args: vec![this, symbol, value],
                     });
                 }
                 FieldInit::Method { name, method, getter, setter } => {
@@ -9043,10 +9042,9 @@ impl<'a> Builder<'a> {
                 StaticElement::Private(prop) => {
                     let value = self.static_value(cls, prop.value.as_deref(), Some(format!("#{}", prop.key.name)))?;
                     let symbol = self.read_hidden(&format!("%#{}", prop.key.name));
-                    let method = self.emit(Op::ConstBoolean(false));
                     self.emit(Op::Native {
                         name: "privateAdd".into(),
-                        args: vec![cls, symbol, value, method],
+                        args: vec![cls, symbol, value],
                     });
                 }
                 StaticElement::Block(block) => {

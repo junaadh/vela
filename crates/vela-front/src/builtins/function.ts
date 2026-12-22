@@ -136,7 +136,7 @@ const functionMethods = {
     } else {
       bound_ = (...args: unknown[]): unknown => __vela_call(target, thisArg, ...bound, ...args);
     }
-    __vela_native("privateAdd", bound_, boundTarget, [target, thisArg, ...bound], false);
+    __vela_native("privateAdd", bound_, boundTarget, [target, thisArg, ...bound]);
     const name: unknown = target.name;
     __vela_native("defineProperty", bound_, "name", "bound " + (typeof name === "string" ? name : ""), 4);
     const length = target.length - bound.length;

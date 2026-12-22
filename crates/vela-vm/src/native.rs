@@ -18,8 +18,8 @@ macro_rules! natives {
         }
         pub(crate) const NATIVES: &[&str] = &[$($name,)*];
         /// Each native's id, for `call`'s dispatch.
-        mod id {
-            $(pub(super) const $id: u32 = super::Id::$id as u32;)*
+        pub(crate) mod id {
+            $(pub(crate) const $id: u32 = super::Id::$id as u32;)*
         }
     };
 }

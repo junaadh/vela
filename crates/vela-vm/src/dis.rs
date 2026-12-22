@@ -205,6 +205,9 @@ impl Line<'_> {
             }
             GetIndex { dst, obj, key } => op("get.index", format!("r{dst}, r{obj}[r{key}]")),
             SetIndex { obj, key, src } => op("set.index", format!("r{obj}[r{key}], r{src}")),
+            PrivateGet { dst, obj, key } => op("private.get", format!("r{dst}, r{obj}.#[r{key}]")),
+            PrivateSet { obj, key, src } => op("private.set", format!("r{obj}.#[r{key}], r{src}")),
+            PrivateAdd { obj, key, src } => op("private.add", format!("r{obj}.#[r{key}], r{src}")),
             HasProp { dst, key, obj } => op("in", format!("r{dst}, r{key}, r{obj}")),
             NewArray { dst, items } => op("new.array", format!("r{dst}, {}", self.list(items, "r"))),
             IterLen { dst, src } => op("iter.len", format!("r{dst}, r{src}")),

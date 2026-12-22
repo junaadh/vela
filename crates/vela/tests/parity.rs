@@ -231,6 +231,11 @@ fn classes_called_without_new() {
 }
 
 #[test]
+fn private_fields_through_caches() {
+    agree_with_file("private_fields.cjs");
+}
+
+#[test]
 fn writes_to_primitives_run_inherited_setters() {
     agree_with_file("primitive_setters.cjs");
 }

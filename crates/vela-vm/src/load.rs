@@ -185,6 +185,11 @@ pub(crate) enum Insn {
     DefineProp { src: u16, site: u32 },
     GetIndex { dst: u16, obj: u16, key: u16 },
     SetIndex { obj: u16, key: u16, src: u16 },
+    /// `obj.#x`, `obj.#x = src` and a private field added to `obj`; `key` holds the
+    /// private name's symbol. See `Heap::private_ic`.
+    PrivateGet { dst: u16, obj: u16, key: u16 },
+    PrivateSet { obj: u16, key: u16, src: u16 },
+    PrivateAdd { obj: u16, key: u16, src: u16 },
     /// `key in obj`.
     HasProp { dst: u16, key: u16, obj: u16 },
     /// `items`: `[len, slots...]`.
@@ -347,6 +352,7 @@ impl Insn {
             | NewObject { dst }
             | GetProp { dst, .. }
             | GetIndex { dst, .. }
+            | PrivateGet { dst, .. }
             | HasProp { dst, .. }
             | NewArray { dst, .. }
             | CallMethod { dst, .. }
@@ -397,6 +403,8 @@ impl Insn {
             | SetProp { .. }
             | DefineProp { .. }
             | SetIndex { .. }
+            | PrivateSet { .. }
+            | PrivateAdd { .. }
             | Undecoded {}
             | EachNext { .. } => None,
         }
@@ -1303,7 +1311,7 @@ impl Shift {
                 | JumpIfNotGreater { .. } | JumpIfNotLessNum { .. } | JumpIfNotStrictEq { .. }
                 | JumpIfStrictEq { .. } | JumpIfNotIs { .. } | JumpIfIs { .. } | GuardOne { .. } | Return { .. }
                 | TryExit { .. } | ArmSuper {} | Throw { .. } | NewObject { .. } | GetIndex { .. } | SetIndex { .. }
-                | HasProp { .. } | IterLen { .. } | This { .. } | Callee { .. } | Suspend { .. }
+                | PrivateGet { .. } | PrivateSet { .. } | PrivateAdd { .. } | HasProp { .. } | IterLen { .. } | This { .. } | Callee { .. } | Suspend { .. }
                 | ResumeMode { .. } | Stack { .. } | NewObjectProto { .. } | MakeClass { .. }
                 | ConstructResult { .. } | InstanceOf { .. } | ArrayPush { .. } | ArrayExtend { .. } | Int { .. }
                 | AddImm { .. } | SubImm { .. } | MulImm { .. } | RemImm { .. } | StrictEqImm { .. } | AddLoop { .. } | IncLoop { .. } => {}
@@ -2247,6 +2255,30 @@ impl<'a> FunctionLowering<'a> {
             Op::Native { name, args } => {
                 let native = crate::native::lookup(name)
                     .ok_or(Fault::UnknownNative)?;
+                // Private fields have instructions of their own.
+                match (native, &args[..]) {
+                    (crate::native::id::PRIVATE_GET, [object, key]) => {
+                        self.emit(Insn::PrivateGet { dst, obj: r(object), key: r(key) });
+                        return Ok(());
+                    }
+                    (crate::native::id::PRIVATE_SET, [object, key, value]) => {
+                        let (obj, key, src) = (r(object), r(key), r(value));
+                        self.emit(Insn::PrivateSet { obj, key, src });
+                        if used {
+                            self.emit(Insn::Move { dst, src });
+                        }
+                        return Ok(());
+                    }
+                    (crate::native::id::PRIVATE_ADD, [object, key, value]) => {
+                        let (obj, key, src) = (r(object), r(key), r(value));
+                        self.emit(Insn::PrivateAdd { obj, key, src });
+                        if used {
+                            self.emit(Insn::Undef { dst });
+                        }
+                        return Ok(());
+                    }
+                    _ => {}
+                }
                 let slots: Vec<u32> = args.iter().map(|arg| u32::from(r(arg))).collect();
                 let start = self.out.operands.len() as u32;
                 self.out.operands.push(native);

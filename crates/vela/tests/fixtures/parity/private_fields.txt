@@ -1,0 +1,297 @@
+plain read 1: 1
+plain read 2: 1
+plain write 1: 5
+plain write 2: 5
+plain bump 1: 8
+plain bump 2: 11
+plain has 1: true
+plain has 2: true
+plain call 1: m11
+plain call 2: m11
+plain set method 1: TypeError: Private method '#m' is not writable
+plain set method 2: TypeError: Private method '#m' is not writable
+plain getter 1: 110
+plain getter 2: 110
+plain set getter 1: TypeError: '#g' was defined without a setter
+plain set getter 2: TypeError: '#g' was defined without a setter
+plain setter 1: 7
+plain setter 2: 7
+plain get setter 1: TypeError: '#s' was defined without a getter
+plain get setter 2: TypeError: '#s' was defined without a getter
+plain maybe 1: 7
+plain maybe 2: 7
+plain call field 1: TypeError: not a function
+plain call field 2: TypeError: not a function
+other shape read 1: 1
+other shape read 2: 1
+other shape write 1: 5
+other shape write 2: 5
+other shape bump 1: 8
+other shape bump 2: 11
+other shape has 1: true
+other shape has 2: true
+other shape call 1: m11
+other shape call 2: m11
+other shape set method 1: TypeError: Private method '#m' is not writable
+other shape set method 2: TypeError: Private method '#m' is not writable
+other shape getter 1: 110
+other shape getter 2: 110
+other shape set getter 1: TypeError: '#g' was defined without a setter
+other shape set getter 2: TypeError: '#g' was defined without a setter
+other shape setter 1: 7
+other shape setter 2: 7
+other shape get setter 1: TypeError: '#s' was defined without a getter
+other shape get setter 2: TypeError: '#s' was defined without a getter
+other shape maybe 1: 7
+other shape maybe 2: 7
+other shape call field 1: TypeError: not a function
+other shape call field 2: TypeError: not a function
+child read 1: TypeError: not declared
+child read 2: TypeError: not declared
+child write 1: TypeError: not declared
+child write 2: TypeError: not declared
+child bump 1: TypeError: not declared
+child bump 2: TypeError: not declared
+child has 1: false
+child has 2: false
+child call 1: TypeError: not declared
+child call 2: TypeError: not declared
+child set method 1: TypeError: not declared
+child set method 2: TypeError: not declared
+child getter 1: TypeError: not declared
+child getter 2: TypeError: not declared
+child set getter 1: TypeError: not declared
+child set getter 2: TypeError: not declared
+child setter 1: TypeError: not declared
+child setter 2: TypeError: not declared
+child get setter 1: TypeError: not declared
+child get setter 2: TypeError: not declared
+child maybe 1: TypeError: not declared
+child maybe 2: TypeError: not declared
+child call field 1: TypeError: not declared
+child call field 2: TypeError: not declared
+proxy read 1: TypeError: not declared
+proxy read 2: TypeError: not declared
+proxy write 1: TypeError: not declared
+proxy write 2: TypeError: not declared
+proxy bump 1: TypeError: not declared
+proxy bump 2: TypeError: not declared
+proxy has 1: false
+proxy has 2: false
+proxy call 1: TypeError: not declared
+proxy call 2: TypeError: not declared
+proxy set method 1: TypeError: not declared
+proxy set method 2: TypeError: not declared
+proxy getter 1: TypeError: not declared
+proxy getter 2: TypeError: not declared
+proxy set getter 1: TypeError: not declared
+proxy set getter 2: TypeError: not declared
+proxy setter 1: TypeError: not declared
+proxy setter 2: TypeError: not declared
+proxy get setter 1: TypeError: not declared
+proxy get setter 2: TypeError: not declared
+proxy maybe 1: TypeError: not declared
+proxy maybe 2: TypeError: not declared
+proxy call field 1: TypeError: not declared
+proxy call field 2: TypeError: not declared
+frozen read 1: 1
+frozen read 2: 1
+frozen write 1: 5
+frozen write 2: 5
+frozen bump 1: 8
+frozen bump 2: 11
+frozen has 1: true
+frozen has 2: true
+frozen call 1: m11
+frozen call 2: m11
+frozen set method 1: TypeError: Private method '#m' is not writable
+frozen set method 2: TypeError: Private method '#m' is not writable
+frozen getter 1: 110
+frozen getter 2: 110
+frozen set getter 1: TypeError: '#g' was defined without a setter
+frozen set getter 2: TypeError: '#g' was defined without a setter
+frozen setter 1: 7
+frozen setter 2: 7
+frozen get setter 1: TypeError: '#s' was defined without a getter
+frozen get setter 2: TypeError: '#s' was defined without a getter
+frozen maybe 1: 7
+frozen maybe 2: 7
+frozen call field 1: TypeError: not a function
+frozen call field 2: TypeError: not a function
+array read 1: TypeError: not declared
+array read 2: TypeError: not declared
+array write 1: TypeError: not declared
+array write 2: TypeError: not declared
+array bump 1: TypeError: not declared
+array bump 2: TypeError: not declared
+array has 1: false
+array has 2: false
+array call 1: TypeError: not declared
+array call 2: TypeError: not declared
+array set method 1: TypeError: not declared
+array set method 2: TypeError: not declared
+array getter 1: TypeError: not declared
+array getter 2: TypeError: not declared
+array set getter 1: TypeError: not declared
+array set getter 2: TypeError: not declared
+array setter 1: TypeError: not declared
+array setter 2: TypeError: not declared
+array get setter 1: TypeError: not declared
+array get setter 2: TypeError: not declared
+array maybe 1: TypeError: not declared
+array maybe 2: TypeError: not declared
+array call field 1: TypeError: not declared
+array call field 2: TypeError: not declared
+function read 1: TypeError: not declared
+function read 2: TypeError: not declared
+function write 1: TypeError: not declared
+function write 2: TypeError: not declared
+function bump 1: TypeError: not declared
+function bump 2: TypeError: not declared
+function has 1: false
+function has 2: false
+function call 1: TypeError: not declared
+function call 2: TypeError: not declared
+function set method 1: TypeError: not declared
+function set method 2: TypeError: not declared
+function getter 1: TypeError: not declared
+function getter 2: TypeError: not declared
+function set getter 1: TypeError: not declared
+function set getter 2: TypeError: not declared
+function setter 1: TypeError: not declared
+function setter 2: TypeError: not declared
+function get setter 1: TypeError: not declared
+function get setter 2: TypeError: not declared
+function maybe 1: TypeError: not declared
+function maybe 2: TypeError: not declared
+function call field 1: TypeError: not declared
+function call field 2: TypeError: not declared
+number read 1: TypeError: not declared
+number read 2: TypeError: not declared
+number write 1: TypeError: not declared
+number write 2: TypeError: not declared
+number bump 1: TypeError: not declared
+number bump 2: TypeError: not declared
+number has 1: TypeError: Cannot use 'in' operator to search for '#x' in 1
+number has 2: TypeError: Cannot use 'in' operator to search for '#x' in 1
+number call 1: TypeError: not declared
+number call 2: TypeError: not declared
+number set method 1: TypeError: not declared
+number set method 2: TypeError: not declared
+number getter 1: TypeError: not declared
+number getter 2: TypeError: not declared
+number set getter 1: TypeError: not declared
+number set getter 2: TypeError: not declared
+number setter 1: TypeError: not declared
+number setter 2: TypeError: not declared
+number get setter 1: TypeError: not declared
+number get setter 2: TypeError: not declared
+number maybe 1: TypeError: not declared
+number maybe 2: TypeError: not declared
+number call field 1: TypeError: not declared
+number call field 2: TypeError: not declared
+null read 1: TypeError: nullish null (member)
+null read 2: TypeError: nullish null (member)
+null write 1: TypeError: nullish null (member)
+null write 2: TypeError: nullish null (member)
+null bump 1: TypeError: nullish null (member)
+null bump 2: TypeError: nullish null (member)
+null has 1: TypeError: Cannot use 'in' operator to search for '#x' in null
+null has 2: TypeError: Cannot use 'in' operator to search for '#x' in null
+null call 1: TypeError: nullish null (member)
+null call 2: TypeError: nullish null (member)
+null set method 1: TypeError: nullish null (member)
+null set method 2: TypeError: nullish null (member)
+null getter 1: TypeError: nullish null (member)
+null getter 2: TypeError: nullish null (member)
+null set getter 1: TypeError: nullish null (member)
+null set getter 2: TypeError: nullish null (member)
+null setter 1: TypeError: nullish null (member)
+null setter 2: TypeError: nullish null (member)
+null get setter 1: TypeError: nullish null (member)
+null get setter 2: TypeError: nullish null (member)
+null maybe 1: undefined
+null maybe 2: undefined
+null call field 1: TypeError: nullish null (member)
+null call field 2: TypeError: nullish null (member)
+undefined read 1: TypeError: nullish undefined (member)
+undefined read 2: TypeError: nullish undefined (member)
+undefined write 1: TypeError: nullish undefined (member)
+undefined write 2: TypeError: nullish undefined (member)
+undefined bump 1: TypeError: nullish undefined (member)
+undefined bump 2: TypeError: nullish undefined (member)
+undefined has 1: TypeError: Cannot use 'in' operator to search for '#x' in undefined
+undefined has 2: TypeError: Cannot use 'in' operator to search for '#x' in undefined
+undefined call 1: TypeError: nullish undefined (member)
+undefined call 2: TypeError: nullish undefined (member)
+undefined set method 1: TypeError: nullish undefined (member)
+undefined set method 2: TypeError: nullish undefined (member)
+undefined getter 1: TypeError: nullish undefined (member)
+undefined getter 2: TypeError: nullish undefined (member)
+undefined set getter 1: TypeError: nullish undefined (member)
+undefined set getter 2: TypeError: nullish undefined (member)
+undefined setter 1: TypeError: nullish undefined (member)
+undefined setter 2: TypeError: nullish undefined (member)
+undefined get setter 1: TypeError: nullish undefined (member)
+undefined get setter 2: TypeError: nullish undefined (member)
+undefined maybe 1: undefined
+undefined maybe 2: undefined
+undefined call field 1: TypeError: nullish undefined (member)
+undefined call field 2: TypeError: nullish undefined (member)
+own 0: 2
+crossed 0: TypeError: not declared
+own 1: 2
+crossed 1: TypeError: not declared
+own 2: 2
+crossed 2: TypeError: not declared
+before: false
+tag: 1u
+again: TypeError: Cannot initialize #t twice on the same object
+kept: 1u
+hidden: 0
+before: false
+tag: 1u
+again: TypeError: Cannot initialize #t twice on the same object
+kept: 1u
+hidden: 1
+before: false
+tag: 1u
+again: TypeError: Cannot initialize #t twice on the same object
+kept: 1u
+hidden: 1
+before: false
+tag: 1u
+again: TypeError: Cannot initialize #t twice on the same object
+kept: 1u
+hidden: 2
+before: false
+tag: 1u
+again: TypeError: Cannot initialize #t twice on the same object
+kept: 1u
+hidden: 0
+before: false
+tag: 1u
+again: TypeError: Cannot initialize #t twice on the same object
+kept: 1u
+hidden: 2
+before: false
+tag: 1u
+again: TypeError: Cannot initialize #t twice on the same object
+kept: 1u
+hidden: 0
+before: false
+tag: 1u
+again: TypeError: Cannot initialize #t twice on the same object
+kept: 1u
+hidden: 0
+under: TypeError: not declared
+no setter: TypeError: Cannot set property v of object which has only a getter
+no setter 2: TypeError: Cannot set property v of object which has only a getter
+native setter: TypeError: Method Map.prototype.clear called on incompatible receiver object
+native setter 2: TypeError: Method Map.prototype.clear called on incompatible receiver object
+throws: RangeError: no 1
+throws 2: RangeError: no 2
+S1,S2,T3,T4,S5,own 6,S7,1,true,true,1,true,true,F1true,F2true,number1,number2,value 33,deep,deep
+Error: at |     at #at (private_fields.cjs:59:26) |     at set go (private_fields.cjs:59:65) |     at Object.<anonymous> (private_fields.cjs:60:47)
+Error: at |     at #at (private_fields.cjs:59:26) |     at set go (private_fields.cjs:59:65) |     at Object.<anonymous> (private_fields.cjs:60:47)
+a0,v0,a1,v1,a2,v2,a3,v3
