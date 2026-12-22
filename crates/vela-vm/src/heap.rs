@@ -695,6 +695,9 @@ pub(crate) struct Heap {
     /// The atoms of strings `key` met since the last collection, by the string's value: a
     /// place for each is its hash.
     key_atoms: Vec<(u64, u32)>,
+    /// `Array.prototype` or `Object.prototype` has had an index property: reading or
+    /// writing an index an array lacks must look up the chain. Never cleared.
+    proto_indices: bool,
     /// The object `new` made last and the constructor it calls, until the construction
     /// ends: what `new.target` is in a function whose `this` is that object. Roots.
     pub(crate) constructing: Option<(Val, Val)>,
@@ -800,6 +803,7 @@ impl Heap {
         *self.intrinsics = [Val::UNDEFINED; INTRINSICS];
         self.direct.clear();
         self.failed = None;
+        self.proto_indices = false;
         self.key_atoms.clear();
         self.handles.clear();
         self.class_calls.clear();
@@ -2001,6 +2005,8 @@ impl Heap {
                 }
                 let value = if i < rec.len {
                     self.slots.data[(rec.start + i) as usize]
+                } else if self.proto_indices || rec.flags & CUSTOM_PROTO != 0 {
+                    Val::HOLE
                 } else {
                     Val::UNDEFINED
                 };
@@ -2718,9 +2724,20 @@ impl Heap {
                 {
                     return self.setter(pair, target, value);
                 }
+                if self.inherits_index_write(index, i)? && self.array_inherited_set(pool, index, atom, target, value)? {
+                    return Ok(Ic::EMPTY);
+                }
                 self.set_element(index, i, value)?;
             } else {
                 let props = self.array_props(pool, index)?;
+                // The array's own object has no prototype unless one was set: look up
+                // `Array.prototype`'s chain for a setter first.
+                if self.array(index)?.flags & CUSTOM_PROTO == 0
+                    && self.shapes.property(self.object(props)?.shape, atom).is_none()
+                    && self.array_inherited_set(pool, index, atom, target, value)?
+                {
+                    return Ok(Ic::EMPTY);
+                }
                 self.set_receiver(pool, Val::object(props), target, atom, value)?;
             }
             return Ok(Ic::EMPTY);
@@ -2766,37 +2783,79 @@ impl Heap {
             self.slots.data[(rec.start + slot) as usize] = value;
             return Ok(Ic::existing(rec.shape, slot));
         }
-        // A setter or a read-only property up the prototype chain decides first.
-        let mut holder = self.shapes.proto(rec.shape);
-        while holder != NO_PROTO {
-            let proto = self.object(holder)?;
-            if let Some(array) = self.array_of_proto(holder) {
-                match self.array_proto_set(pool, array, atom, receiver, value)? {
-                    ArrayProtoSet::Continue => {}
-                    ArrayProtoSet::AddOwn => break,
-                    ArrayProtoSet::Done(ic) => return Ok(ic),
-                }
-            }
-            if let Some((slot, flags)) = self.shapes.property(proto.shape, atom) {
-                if flags & shape::ACCESSOR != 0 {
-                    let pair = self.slots.data[(proto.start + slot) as usize];
-                    return self.setter(pair, receiver, value);
-                }
-                if flags & shape::WRITABLE == 0 {
-                    return Err(RunError::Fault(Fault::ReadOnly));
-                }
-                break;
-            }
-            holder = self.shapes.proto(proto.shape);
+        if let Some(ic) = self.inherited_set(pool, self.shapes.proto(rec.shape), atom, receiver, value)? {
+            return Ok(ic);
         }
         // No setter up the chain takes it, until the chain changes.
         let chain = self.chain(rec.shape)?;
         Ok(Ic { chain, ..self.add_own(pool, index, atom, value, shape::DATA)? })
     }
 
+    /// A write of `atom` that the receiver does not have, decided by the prototype chain
+    /// from `holder` (an object index, or `NO_PROTO`): a setter runs (`Some`), a
+    /// read-only property refuses it, or the receiver gets its own (`None`).
+    fn inherited_set(&mut self, pool: Pool<'_>, mut holder: u32, atom: u32, receiver: Val, value: Val) -> Result<Option<Ic>, RunError> {
+        while holder != NO_PROTO {
+            let proto = self.object(holder)?;
+            if let Some(array) = self.array_of_proto(holder) {
+                match self.array_proto_set(pool, array, atom, receiver, value)? {
+                    ArrayProtoSet::Continue => {}
+                    ArrayProtoSet::AddOwn => return Ok(None),
+                    ArrayProtoSet::Done(ic) => return Ok(Some(ic)),
+                }
+            }
+            if let Some((slot, flags)) = self.shapes.property(proto.shape, atom) {
+                if flags & shape::ACCESSOR != 0 {
+                    let pair = self.slots.data[(proto.start + slot) as usize];
+                    return self.setter(pair, receiver, value).map(Some);
+                }
+                if flags & shape::WRITABLE == 0 {
+                    return Err(RunError::Fault(Fault::ReadOnly));
+                }
+                return Ok(None);
+            }
+            holder = self.shapes.proto(proto.shape);
+        }
+        Ok(None)
+    }
+
+    /// [`inherited_set`](Self::inherited_set) for array `index`, from its prototype:
+    /// whether a setter took the write.
+    fn array_inherited_set(&mut self, pool: Pool<'_>, index: u32, atom: u32, receiver: Val, value: Val) -> Result<bool, RunError> {
+        let V::Object(proto) = self.array_proto(index)?.unpack() else {
+            return Ok(false);
+        };
+        Ok(self.inherited_set(pool, proto, atom, receiver, value)?.is_some())
+    }
+
+    /// Whether writing index `i` of array `index` must ask its prototypes: the array
+    /// lacks it, and a prototype may have it as an accessor or read-only.
+    fn inherits_index_write(&self, index: u32, i: u32) -> Result<bool, RunError> {
+        let rec = self.array(index)?;
+        Ok((self.proto_indices || rec.flags & CUSTOM_PROTO != 0)
+            && (i >= rec.len || self.slots.data[(rec.start + i) as usize] == Val::HOLE))
+    }
+
+    /// See [`proto_indices`](Self::proto_indices).
+    pub(crate) fn proto_indices(&self) -> bool {
+        self.proto_indices
+    }
+
+    /// Notes property `atom` of object `index`: see
+    /// [`proto_indices`](Self::proto_indices).
+    fn note_proto_index(&mut self, pool: Pool<'_>, index: u32, atom: u32) {
+        let object = Val::object(index);
+        if (object == self.intrinsics[ARRAY_PROTO] || object == self.intrinsics[OBJECT_PROTO])
+            && index_name(self.atoms.name(pool, atom)).is_some()
+        {
+            self.proto_indices = true;
+        }
+    }
+
     // Array.prototype must remain a shape parent, so its indices use ordinary
     // property slots. Keep its length in sync without allocating dense elements.
     fn add_own(&mut self, pool: Pool<'_>, index: u32, atom: u32, value: Val, flags: u8) -> Result<Ic, RunError> {
+        self.note_proto_index(pool, index, atom);
         if Val::object(index) == self.intrinsics[ARRAY_PROTO]
             && let Some(i) = index_name(self.atoms.name(pool, atom))
         {
@@ -3281,7 +3340,7 @@ impl Heap {
                         if value != Val::HOLE {
                             return Ok(value);
                         }
-                    } else if rec.flags & INDEX_ACCESSOR == 0 {
+                    } else if rec.flags & (INDEX_ACCESSOR | CUSTOM_PROTO) == 0 && !self.proto_indices {
                         return Ok(Val::UNDEFINED);
                     }
                     // A hole, or an index accessor past `length`: the named lookup.
@@ -3322,6 +3381,12 @@ impl Heap {
                     let atom = self.key(pool, key)?;
                     if let Some(pair) = self.index_accessor(index, atom) {
                         return self.setter(pair, target, value).map(drop);
+                    }
+                }
+                if self.inherits_index_write(index, i)? {
+                    let atom = self.key(pool, key)?;
+                    if self.array_inherited_set(pool, index, atom, target, value)? {
+                        return Ok(());
                     }
                 }
                 return self.set_element(index, i, value);
@@ -3532,8 +3597,11 @@ impl Heap {
         // A subclass instance whose class (or one between) has its own method by that
         // name: the method is called, not the built-in. So is `slice` when the result
         // may be something other than a plain array.
+        // While a prototype has indices, the library's methods run: they get and set
+        // each element as JavaScript does, so its accessors run.
         if let V::Array(index) = target.unpack()
-            && ((atom == SLICE && !self.plain_array_species(target))
+            && (self.proto_indices
+                || (atom == SLICE && !self.plain_array_species(target))
                 || (self.array(index)?.flags & CUSTOM_PROTO != 0 && self.overridden(index, atom)?))
         {
             return Ok(None);
@@ -5171,8 +5239,9 @@ impl Heap {
         let V::Array(index) = target.unpack() else {
             return None;
         };
+        let inherited = self.proto_indices;
         let rec = self.arrays.get_mut(index)?;
-        if rec.len >= rec.capacity || rec.flags != 0 {
+        if rec.len >= rec.capacity || rec.flags != 0 || inherited {
             return None;
         }
         *self.slots.data.get_mut((rec.start + rec.len) as usize)? = value;
@@ -5218,8 +5287,9 @@ impl Heap {
             _ => return None,
         };
         let i = array_index(key)?;
+        let inherited = self.proto_indices;
         let rec = self.arrays.get_mut(index)?;
-        if i > rec.len || i >= rec.capacity || rec.flags != 0 {
+        if i > rec.len || i >= rec.capacity || rec.flags != 0 || (inherited && i == rec.len) {
             return None;
         }
         *self.slots.data.get_mut((rec.start + i) as usize)? = value;

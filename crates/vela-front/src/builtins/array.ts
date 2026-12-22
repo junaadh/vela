@@ -72,13 +72,13 @@ function speciesResult<U>(made: U[] | undefined, out: U[], sized: boolean): U[] 
 // The elements of `source`, an array or array-like, from `from` to `to`, as a plain
 // array. Holes stay holes.
 function copyRange<T>(source: ArrayLike<T>, from: number, to: number): T[] {
-  if (__vela_native("arrayItself", source)) {
+  if (__vela_native("arrayDirect", source)) {
     return __vela_native("arrayBuiltin", source, "slice", [from, to]) as T[];
   }
   const out: T[] = [];
   for (let i = from; i < to; i++) {
     if (i in source) {
-      out[i - from] = source[i];
+      createDataProperty(out, i - from, source[i]);
     }
   }
   out.length = to > from ? to - from : 0;
@@ -100,7 +100,7 @@ function flatten(items: ArrayLike<unknown>, depth: number, out: unknown[]): unkn
     if (depth > 0 && __vela_native("isArray", item)) {
       flatten(item as unknown[], depth - 1, out);
     } else {
-      out.push(item);
+      createDataProperty(out, out.length, item);
     }
   }
   return out;
@@ -119,13 +119,13 @@ function isConcatSpreadable(value: unknown): boolean {
 function appendAll<T>(out: T[], source: ArrayLike<T>, keepHoles: boolean): void {
   if (!keepHoles || !__vela_native("holey", source)) {
     for (let i = 0; i < source.length; i++) {
-      out.push(source[i]);
+      createDataProperty(out, out.length, source[i]);
     }
     return;
   }
   for (let i = 0; i < source.length; i++) {
     if (i in source) {
-      out.push(source[i]);
+      createDataProperty(out, out.length, source[i]);
     } else {
       out.length = out.length + 1;
     }
@@ -146,7 +146,7 @@ function moveElement<T>(from: T[], index: number, at: number, present: boolean, 
 function dense<T>(items: ArrayLike<T>): T[] {
   const out: T[] = [];
   for (let i = 0; i < items.length; i++) {
-    out.push(items[i]);
+    createDataProperty(out, out.length, items[i]);
   }
   return out;
 }
@@ -318,12 +318,12 @@ class Array<T> {
     // `this` first, as one more item: an array as the VM copies it, when it spreads.
     const self = toObject(this) as T[];
     const made = arraySpecies<T>(self, 0);
-    const native = __vela_native("arrayItself", self) && isConcatSpreadable(self);
+    const native = __vela_native("arrayDirect", self) && isConcatSpreadable(self);
     const out: T[] = native ? copyRange(self, 0, self.length) : [];
     for (const part of native ? items : [self, ...items]) {
       if (!isConcatSpreadable(part)) {
-        out.push(part as T);
-      } else if (__vela_native("arrayItself", part)) {
+        createDataProperty(out, out.length, part as T);
+      } else if (__vela_native("arrayDirect", part)) {
         appendAll(out, part as T[], true);
       } else {
         // An array-like that asks to be spread: its elements, absent ones left as holes.
@@ -332,7 +332,7 @@ class Array<T> {
         const length = toLength(source.length);
         for (let i = 0; i < length; i++) {
           if (i in source) {
-            out[start + i] = source[i];
+            createDataProperty(out, start + i, source[i]);
           }
         }
         out.length = start + length;
@@ -395,7 +395,7 @@ class Array<T> {
         continue;
       }
       if (__vela_call(predicate, thisArg, item, i, source)) {
-        out.push(item);
+        createDataProperty(out, out.length, item);
       }
     }
     return speciesResult(made, out, false);
@@ -468,7 +468,7 @@ class Array<T> {
       if (__vela_native("isArray", mapped)) {
         flatten(mapped, 0, out);
       } else {
-        out.push(mapped);
+        createDataProperty(out, out.length, mapped);
       }
     }
     return speciesResult(made, out as U[], false);
@@ -493,7 +493,7 @@ class Array<T> {
   // The VM runs these on arrays itself; here they are values (`super.push`,
   // `Array.prototype.slice.call(arguments)`) and work on array-likes too.
   push(...items: T[]): number {
-    if (__vela_native("arrayItself", this)) {
+    if (__vela_native("arrayDirect", this)) {
       return __vela_native("arrayBuiltin", this, "push", items);
     }
     const target = this as unknown as { length: number; [index: number]: unknown };
@@ -506,7 +506,7 @@ class Array<T> {
     return len;
   }
   pop(): T | undefined {
-    if (__vela_native("arrayItself", this)) {
+    if (__vela_native("arrayDirect", this)) {
       return __vela_native("arrayBuiltin", this, "pop", []);
     }
     const target = this as unknown as { length: number; [index: number]: unknown };
@@ -529,7 +529,7 @@ class Array<T> {
     return speciesResult(made, copyRange(source, from, to), true);
   }
   indexOf(needle: T, fromIndex: number | undefined = undefined): number {
-    if (__vela_native("arrayItself", this)) {
+    if (__vela_native("arrayDirect", this)) {
       return fromIndex === undefined
         ? __vela_native("arrayBuiltin", this, "indexOf", [needle])
         : __vela_native("arrayBuiltin", this, "indexOf", [needle, position(fromIndex)]);
@@ -544,7 +544,7 @@ class Array<T> {
     return -1;
   }
   includes(needle: T, fromIndex: number | undefined = undefined): boolean {
-    if (__vela_native("arrayItself", this)) {
+    if (__vela_native("arrayDirect", this)) {
       return fromIndex === undefined
         ? __vela_native("arrayBuiltin", this, "includes", [needle])
         : __vela_native("arrayBuiltin", this, "includes", [needle, position(fromIndex)]);
@@ -612,7 +612,7 @@ class Array<T> {
         out.length = i + 1;
         continue;
       }
-      out.push(__vela_call(mapper, thisArg, item, i, source) as U);
+      createDataProperty(out, out.length, __vela_call(mapper, thisArg, item, i, source) as U);
     }
     return speciesResult(made, out, false);
   }

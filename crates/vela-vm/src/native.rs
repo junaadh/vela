@@ -110,6 +110,7 @@ natives! {
     SUPER_RESULT = "superResult",
     PLAIN_SPECIES = "plainSpecies",
     ARRAY_ITSELF = "arrayItself",
+    ARRAY_DIRECT = "arrayDirect",
     ARRAY_SETUP = "arraySetup",
     ARRAY_BUILTIN = "arrayBuiltin",
     FUNCTION_SOURCE = "functionSource",
@@ -793,6 +794,9 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
         })),
         // `arrayItself(value)`: whether `value` is an array, and not a proxy for one.
         id::ARRAY_ITSELF => Ok(Val::bool(arg(0).is_array())),
+        // `arrayDirect(value)`: whether the VM's own array methods may run on `value`: an
+        // array, while no prototype has indices whose accessors they would pass over.
+        id::ARRAY_DIRECT => Ok(Val::bool(arg(0).is_array() && !heap.proto_indices())),
         id::ARRAY_SETUP => heap.array_setup(pool, arg(0), arg(1), arg(2)).map(|()| Val::UNDEFINED),
         // `newTarget(this)`: `new.target` (see `Heap::new_target`).
         id::NEW_TARGET => Ok(heap.new_target(arg(0))),

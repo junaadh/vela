@@ -16,6 +16,12 @@ interface PropertyDescriptor {
 // Any object's properties, by key: what the generic `Object.*` functions index.
 type Properties = Record<PropertyKey, unknown>;
 
+// CreateDataProperty: an own, writable, enumerable, configurable `key`. Unlike
+// `target[key] = value`, no setter up the prototype chain runs.
+const createDataProperty = (target: object, key: PropertyKey, value: unknown): void => {
+  __vela_native("defineProperty", target, key, value, 7);
+};
+
 // The VM exposes the pair only to the prelude. Keep trap calls here so their
 // getters, results and exceptions follow the usual JavaScript call path.
 function proxyPair(value: unknown): [object, Properties] | undefined {
@@ -581,7 +587,7 @@ class Object {
       if (flags < 0 || (flags & 2) === 0) {
         continue;
       }
-      pending.push([key, readDescriptor(props[key])]);
+      createDataProperty(pending, pending.length, [key, readDescriptor(props[key])]);
     }
     for (const [key, descriptor] of pending) {
       Object.defineProperty(target, key, descriptor);

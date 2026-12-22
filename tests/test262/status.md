@@ -6,54 +6,17 @@ TC39's test262 at the commit in `tests/test262/fetch.sh`, run by
 | | tests |
 |---|---|
 | total | 52505 |
-| pass | 36355 |
+| pass | 36457 |
 | skip | 1125 |
-| fail or not run | 15025 |
+| fail or not run | 14923 |
 
-## Commonest failures under test/ (last report)
+## Commonest failures under test/language/directive-prologue (last report)
 
 | tests | reason | e.g. |
 |---|---|---|
-| 6194 | runtime ReferenceError: Temporal is not defined | built-ins/Temporal/Duration/basic.js |
-| 929 | runtime TestNError: Expected SameValue(«», «») to be true | annexB/built-ins/RegExp/prototype/compile/pattern-regexp-flags-defined.js |
-| 576 | runtime TypeError: cannot read properties of undefined (reading '') | built-ins/AggregateError/proto-from-ctor-realm.js |
-| 514 | runtime TestNError: Expected a TypeError to be thrown but no exception was thrown at all | built-ins/Array/prototype/entries/resizable-buffer.js |
-| 460 | TestNError: TestNError: Expected SameValue(«», «») to be true | language/expressions/async-generator/dstr/ary-ptrn-elem-id-init-fn-name-arrow.js |
-| 444 | runtime TestNError: Expected a TestNError to be thrown but no exception was thrown at all | built-ins/JSON/parse/reviver-array-define-prop-err.js |
-| 440 | runtime SyntaxError: Declaration is not allowed (<eval>.js:N:N) | annexB/language/eval-code/direct/func-if-decl-else-decl-a-eval-func-block-scoping.js |
-| 385 | expected SyntaxError at parse, got string: TestN: This statement should not be evaluated. at runtime | language/asi/S7.9_A6.2_T5.js |
-| 344 | runtime TypeError: an object has no method '' | annexB/built-ins/RegExp/prototype/Symbol.split/Symbol.match-getter-recompiles-source.js |
-| 327 | runtime ReferenceError: Iterator is not defined | built-ins/Iterator/concat/completed-after-abrupt-completion.js |
-| 286 | runtime SyntaxError: Strict mode code may not include a with statement (<eval>.js:N:N) | built-ins/Proxy/has/call-with.js |
-| 198 | exit code N | built-ins/Atomics/waitAsync/implicit-infinity-for-timeout.js |
-| 186 | runtime TestNError: Expected a ReferenceError to be thrown but no exception was thrown at all | built-ins/Function/internals/Construct/derived-this-uninitialized.js |
-| 157 | Error: Cannot find module '' imported from /Users/moosa.junad/Developer/rust/vela/target/testN/<eval>.js | language/expressions/dynamic-import/assignment-expression/cover-parenthesized-expr.js |
-| 139 | runtime TypeError: attributes on array elements are unsupported | built-ins/Array/length/define-own-prop-length-no-value-order.js |
-| 132 | runtime TypeError: Cannot convert undefined or null to object | annexB/built-ins/RegExp/prototype/compile/length.js |
-| 119 | runtime TestNError: Calling as constructor Expected a TypeError but got a ReferenceError | built-ins/Temporal/Duration/compare/not-a-constructor.js |
-| 112 | harness atomicsHelper.js: TypeError: cannot read properties of undefined (reading '') | built-ins/Atomics/notify/bigint/notify-all-on-loc.js |
-| 87 | runtime SyntaxError: `` is already declared in this scope (<eval>.js:N:N) | annexB/language/function-code/function-redeclaration-block.js |
-| 76 | runtime ReferenceError: f is not defined | annexB/language/eval-code/direct/func-block-decl-eval-func-block-scoping.js |
-| 69 | runtime TypeError: Object.defineProperty called on a non-object | annexB/language/eval-code/direct/global-block-decl-eval-global-existing-global-init.js |
-| 67 | runtime TestNError: Expected a TypeError but got a ReferenceError | built-ins/Iterator/concat/arguments-checked-in-order.js |
-| 66 | runtime TestNError: Expected a TestNError but got a TypeError | annexB/built-ins/RegExp/prototype/compile/flags-to-string-err.js |
-| 58 | runtime TestNError: Expected a RangeError but got a ReferenceError | built-ins/Temporal/Duration/from/argument-object-invalid.js |
-| 55 | runtime SyntaxError: `` is already declared in this module (<eval>.js:N:N) | built-ins/JSON/parse/reviver-forward-modifies-object.js |
-| 42 | Error: Cannot find package '' imported from /Users/moosa.junad/Developer/rust/vela/target/testN/ | language/expressions/dynamic-import/assignment-expression/additive-expr.js |
-| 41 | runtime TestNError: The value of `` is "" Expected SameValue(«», «») to be true | built-ins/Atomics/waitAsync/bad-range.js |
-| 38 | runtime SyntaxError: `` is already declared in this scope | annexB/language/function-code/block-decl-func-skip-arguments.js |
-| 38 | synthesized code parses: Error { error: (N..N, ExpectedSemiForExprStmt { expr: N..N }) } | language/identifiers/start-zwj-escaped.js |
-| 36 | runtime TestNError: length descriptor value should be N; length value should be N | built-ins/Array/length.js |
-| 35 | timed out | built-ins/Array/fromAsync/asyncitems-arraylike-too-long.js |
-| 32 | runtime EvalError: Code generation from strings disallowed for this context | built-ins/AsyncGeneratorFunction/has-instance.js |
-| 32 | runtime SyntaxError: super outside a derived class (<eval>.js:N:N) | language/computed-property-names/object/accessor/getter-super.js |
-| 29 | runtime SyntaxError: Invalid access to super (<eval>.js:N:N) | language/eval-code/direct/super-prop-method.js |
-| 28 | parse SyntaxError: `` cannot be used as an identifier in an async context (<eval>.js:N:N) | language/expressions/assignmenttargettype/simple-basic-identifierreference-await.js |
-| 28 | runtime TestNError: isConstructor invoked with a non-function value | annexB/built-ins/String/prototype/anchor/not-a-constructor.js |
-| 26 | runtime TestNError: Expected a SyntaxError to be thrown but no exception was thrown at all | annexB/language/global-code/script-decl-lex-collision.js |
-| 26 | runtime TypeError: cannot set properties of undefined (setting '') | built-ins/Function/S15.3.5_A2_T1.js |
-| 24 | runtime TestNError: should not be called | built-ins/String/prototype/match/cstm-matcher-on-bigint-primitive.js |
-| 23 | runtime TypeError: undefined is not a function | annexB/language/eval-code/direct/func-block-decl-eval-func-existing-fn-no-init.js |
+| 11 | runtime TestNError: Expected a ReferenceError to be thrown but no exception was thrown at all | language/directive-prologue/func-decl-inside-func-decl-runtime.js |
+| 3 | runtime SyntaxError: Expression expected (<eval>.js:N:N) | language/directive-prologue/10.1.1-29-s.js |
+| 2 | runtime SyntaxError: `` cannot be used as an identifier in strict mode (<eval>.js:N:N) | language/directive-prologue/10.1.1-12-s.js |
 
 ## By area
 
@@ -63,7 +26,7 @@ TC39's test262 at the commit in `tests/test262/fetch.sh`, run by
 | annexB/language | 159 | 26 | 845 |
 | built-ins/AbstractModuleSource | 0 | 8 | 8 |
 | built-ins/AggregateError | 21 | 0 | 25 |
-| built-ins/Array | 2826 | 0 | 3094 |
+| built-ins/Array | 2861 | 0 | 3094 |
 | built-ins/ArrayBuffer | 144 | 29 | 222 |
 | built-ins/ArrayIteratorPrototype | 26 | 0 | 28 |
 | built-ins/AsyncDisposableStack | 99 | 0 | 104 |
@@ -80,7 +43,7 @@ TC39's test262 at the commit in `tests/test262/fetch.sh`, run by
 | built-ins/DisposableStack | 91 | 0 | 93 |
 | built-ins/Error | 53 | 35 | 93 |
 | built-ins/FinalizationRegistry | 31 | 0 | 47 |
-| built-ins/Function | 362 | 0 | 509 |
+| built-ins/Function | 406 | 0 | 509 |
 | built-ins/GeneratorFunction | 9 | 0 | 23 |
 | built-ins/GeneratorPrototype | 61 | 0 | 61 |
 | built-ins/Infinity | 6 | 0 | 6 |
@@ -93,7 +56,7 @@ TC39's test262 at the commit in `tests/test262/fetch.sh`, run by
 | built-ins/NativeErrors | 70 | 0 | 94 |
 | built-ins/Number | 334 | 0 | 340 |
 | built-ins/Object | 3133 | 0 | 3415 |
-| built-ins/Promise | 640 | 89 | 736 |
+| built-ins/Promise | 638 | 89 | 736 |
 | built-ins/Proxy | 243 | 1 | 311 |
 | built-ins/Reflect | 134 | 0 | 153 |
 | built-ins/RegExp | 1857 | 0 | 1897 |
@@ -173,24 +136,24 @@ TC39's test262 at the commit in `tests/test262/fetch.sh`, run by
 | language/computed-property-names | 44 | 0 | 48 |
 | language/destructuring | 15 | 0 | 19 |
 | language/directive-prologue | 46 | 0 | 62 |
-| language/eval-code | 202 | 0 | 347 |
+| language/eval-code | 210 | 0 | 347 |
 | language/export | 3 | 0 | 3 |
-| language/expressions | 8870 | 415 | 11241 |
-| language/function-code | 198 | 0 | 217 |
+| language/expressions | 8880 | 415 | 11241 |
+| language/function-code | 204 | 0 | 217 |
 | language/future-reserved-words | 50 | 0 | 55 |
-| language/global-code | 25 | 0 | 42 |
+| language/global-code | 27 | 0 | 42 |
 | language/identifier-resolution | 8 | 0 | 14 |
 | language/identifiers | 229 | 0 | 268 |
 | language/import | 16 | 113 | 129 |
 | language/keywords | 25 | 0 | 25 |
 | language/line-terminators | 31 | 0 | 41 |
-| language/literals | 513 | 0 | 536 |
+| language/literals | 518 | 0 | 536 |
 | language/module-code | 541 | 4 | 601 |
 | language/punctuators | 11 | 0 | 11 |
 | language/reserved-words | 25 | 0 | 27 |
 | language/rest-parameters | 21 | 0 | 21 |
 | language/source-text | 1 | 0 | 1 |
 | language/statementList | 80 | 0 | 80 |
-| language/statements | 7680 | 32 | 9457 |
+| language/statements | 7684 | 32 | 9457 |
 | language/types | 101 | 0 | 113 |
 | language/white-space | 67 | 0 | 67 |

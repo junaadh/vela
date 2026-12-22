@@ -1,0 +1,7 @@
+named set 1
+index set 2
+index set x
+index set pushed
+["proto","p3",0,[],3,"p3",["0","1","2"],4,["0","1","2"]]
+[3,"a","b"]
+[1,2,null,"own"]

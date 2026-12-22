@@ -164,6 +164,11 @@ fn function_prototype_is_a_function() {
 }
 
 #[test]
+fn array_writes_ask_the_prototype_chain() {
+    agree_with_file("array_prototype_setters.cjs");
+}
+
+#[test]
 fn files_that_say_nothing_are_sloppy_commonjs() {
     agree_with_file("sloppy_commonjs.cjs");
 }

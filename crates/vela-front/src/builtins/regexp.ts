@@ -149,30 +149,30 @@ function regexpBuiltinExec(R: RegExpSlots, S: string, search = false): MatchArra
   if (isGlobal || sticky) {
     R.lastIndex = end;
   }
-  const A: MatchArray = [];
-  A.index = start;
-  A.input = S;
-  A[0] = S.slice(start, end);
+  // Every property is created, not set: no setter on `Array.prototype` runs.
+  const A: MatchArray = [S.slice(start, end)];
+  createDataProperty(A, "index", start);
+  createDataProperty(A, "input", S);
   const names = 1 + 2 * count;
   const hasGroups = found.length > names;
   let groups: Properties | undefined = undefined;
   let indexGroups: Properties | undefined = undefined;
   const indices: unknown[] = [];
   if (hasIndices) {
-    indices.push([start, end]);
+    createDataProperty(indices, 0, [start, end]);
   }
   for (let i = 1; i < count; i++) {
     const from = found[1 + 2 * i];
     if (from === undefined) {
-      A[i] = undefined;
+      createDataProperty(A, i, undefined);
       if (hasIndices) {
-        indices.push(undefined);
+        createDataProperty(indices, i, undefined);
       }
     } else {
       const to = found[2 + 2 * i] as number;
-      A[i] = S.slice(from as number, to);
+      createDataProperty(A, i, S.slice(from as number, to));
       if (hasIndices) {
-        indices.push([from, to]);
+        createDataProperty(indices, i, [from, to]);
       }
     }
   }
@@ -190,10 +190,10 @@ function regexpBuiltinExec(R: RegExpSlots, S: string, search = false): MatchArra
       }
     }
   }
-  A.groups = groups;
+  createDataProperty(A, "groups", groups);
   if (hasIndices) {
-    (indices as MatchArray).groups = indexGroups;
-    A.indices = indices;
+    createDataProperty(indices, "groups", indexGroups);
+    createDataProperty(A, "indices", indices);
   }
   // Legacy `RegExp.$1` .. `RegExp.$9`. A missing capture is the empty string.
   // A failed match leaves the previous values, as V8 does. The VM keeps the

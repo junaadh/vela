@@ -781,10 +781,10 @@ class Promise<T> {
     eachElement(
       combination,
       (next: unknown, index: number): void => {
-        values.push(undefined);
+        createDataProperty(values, index, undefined);
         count.remaining++;
         const settle = once({ done: false }, (value: unknown): void => {
-          values[index] = value;
+          createDataProperty(values, index, value);
           if (--count.remaining === 0) {
             resolveCapability(capability, values);
           }
@@ -811,11 +811,11 @@ class Promise<T> {
     eachElement(
       combination,
       (next: unknown, index: number): void => {
-        values.push(undefined);
+        createDataProperty(values, index, undefined);
         count.remaining++;
         const shared = { done: false };
         const settled = (entry: object): void => {
-          values[index] = entry;
+          createDataProperty(values, index, entry);
           if (--count.remaining === 0) {
             resolveCapability(capability, values);
           }
@@ -850,10 +850,10 @@ class Promise<T> {
     eachElement(
       combination,
       (next: unknown, index: number): void => {
-        errors.push(undefined);
+        createDataProperty(errors, index, undefined);
         count.remaining++;
         const settle = once({ done: false }, (reason: unknown): void => {
-          errors[index] = reason;
+          createDataProperty(errors, index, reason);
           if (--count.remaining === 0) {
             fail();
           }

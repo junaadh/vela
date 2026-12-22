@@ -67,6 +67,7 @@ declare function __vela_native(name: "spliceElements", array: unknown, start: nu
 declare function __vela_native(name: "plainSpecies", value: unknown): boolean;
 // Whether `value` is an array, and not a proxy for one.
 declare function __vela_native(name: "arrayItself", value: unknown): value is unknown[];
+declare function __vela_native(name: "arrayDirect", value: unknown): value is unknown[];
 declare function __vela_native(name: "arraySetup", cls: unknown, speciesGetter: unknown, species: symbol): void;
 declare function __vela_native(name: "armNewTarget", object: unknown, target: unknown): void;
 declare function __vela_native(name: "armConstruct"): void;
