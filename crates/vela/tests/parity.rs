@@ -221,6 +221,11 @@ fn error_positions() {
 }
 
 #[test]
+fn super_runs_once_and_before_this() {
+    agree_with_file("super_calls.cjs");
+}
+
+#[test]
 fn iterators_and_texts_the_vm_makes_itself() {
     agree_with_file("direct_iterators.cjs");
 }

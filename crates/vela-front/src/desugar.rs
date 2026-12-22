@@ -279,6 +279,21 @@ impl Desugar {
                     .props
                     .iter()
                     .any(|prop| matches!(prop, ast::ObjectPatProp::Rest(_)));
+                // Reading a property fails on `undefined` and `null`; nothing else does.
+                let reads = object.props.first().is_some_and(|prop| match prop {
+                    ast::ObjectPatProp::KeyValue(prop) => !matches!(prop.key, ast::PropName::Computed(_)),
+                    ast::ObjectPatProp::Assign(_) => true,
+                    ast::ObjectPatProp::Rest(_) => false,
+                });
+                if !reads {
+                    // Where V8 places it: at a rest's name.
+                    let span = match object.props.first() {
+                        Some(ast::ObjectPatProp::Rest(rest)) => rest.arg.span(),
+                        _ => object.span,
+                    };
+                    let check = self.fresh("o");
+                    steps.push((Target::Temp(check), call_at(span, "%destructured", [ident(&name)])));
+                }
                 let mut taken: Vec<Box<ast::Expr>> = Vec::new();
                 for prop in &object.props {
                     match prop {

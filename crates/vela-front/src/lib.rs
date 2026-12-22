@@ -4008,6 +4008,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             callee: desugar::reads_callee(&body.stmts),
             realm_bound: context.realm_bound(),
             sloppy: source.sloppy && !opens_strict(source, body.span),
+            derived: false,
         };
         // A CommonJS module's code, as Node's traces call it.
         let display = if declaration.ident.sym == "%cjs_body" {
@@ -4148,6 +4149,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             rest: false,
             names: Vec::new(),
             global_names: Vec::new(),
+            derived_this: None,
             js_name: String::new(),
             length: 0,
             constructible: false,
@@ -4210,6 +4212,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 rest: false,
                 names: Vec::new(),
                 global_names: Vec::new(),
+                derived_this: None,
                 js_name: String::new(),
                 length: 0,
                 constructible: false,
@@ -4245,6 +4248,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 rest: false,
                 names: Vec::new(),
                 global_names: Vec::new(),
+                derived_this: None,
                 js_name: String::new(),
                 length: 3,
                 constructible: false,
@@ -4284,6 +4288,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 rest: true,
                 names: Vec::new(),
                 global_names: Vec::new(),
+                derived_this: None,
                 js_name: String::new(),
                 length: 0,
                 constructible: true,
@@ -4344,6 +4349,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 rest: false,
                 names: Vec::new(),
                 global_names: Vec::new(),
+                derived_this: None,
                 js_name: String::new(),
                 length: 3,
                 constructible: false,
@@ -4460,6 +4466,7 @@ fn stub(name: String, display: String, meta: &Meta, captures: u32, context: &Con
         rest: false,
         names: Vec::new(),
         global_names: Vec::new(),
+        derived_this: None,
         js_name: meta.js_name.clone(),
         length: meta.length,
         constructible: meta.constructible,
@@ -4857,6 +4864,10 @@ struct Builder<'a> {
     /// The next closure's `name` when it is not what `name_hint` ends in (`"a.b"`, a
     /// class's `get x`); set with `name_hint` by `name_next`.
     js_name_next: Option<String>,
+    /// The local whose `this` only `super()` sets (see `Function::derived_this`).
+    derived_this: Option<u32>,
+    /// The next closure is a derived class's written constructor.
+    derived_next: bool,
     /// A derived class's constructor: `super()` may replace `this`, which it returns.
     derived_ctor: bool,
     /// The next closure's source text (see `Meta::source`).
@@ -5014,6 +5025,8 @@ struct Meta {
     sloppy: bool,
     /// Its body reads `%callee`, the function itself (a mapped `arguments`'s `callee`).
     callee: bool,
+    /// A derived class's written constructor: `this` is unset until `super()` returns.
+    derived: bool,
 }
 
 /// A function's `name` property from the name traces show: `Point.norm` is `norm`,
@@ -5154,6 +5167,8 @@ impl<'a> Builder<'a> {
             loc: Loc::default(),
             name_hint: None,
             js_name_next: None,
+            derived_this: None,
+            derived_next: false,
             derived_ctor: false,
             source_next: None,
             new_target_next: false,
@@ -5331,6 +5346,7 @@ impl<'a> Builder<'a> {
             rest: self.rest,
             names: self.local_names,
             global_names: self.global_names,
+            derived_this: self.derived_this,
             js_name: self.meta.js_name,
             length: self.meta.length,
             constructible: self.meta.constructible,
@@ -5361,6 +5377,9 @@ impl<'a> Builder<'a> {
                 ..*binding
             };
             self.scopes[0].insert(*symbol, captured);
+            if *symbol == THIS {
+                self.derived_this = Some(self.locals);
+            }
             self.name_slot(self.locals, &names.text(*symbol));
             self.locals += 1;
         }
@@ -6021,6 +6040,7 @@ impl<'a> Builder<'a> {
         let source = self.source_next.take();
         let new_target = std::mem::take(&mut self.new_target_next);
         let callee = std::mem::take(&mut self.callee_next);
+        let derived = std::mem::take(&mut self.derived_next);
         // Innermost first: where a name is shadowed, the closure sees the inner binding.
         let mut found: Vec<(usize, NameId, Binding)> = Vec::new();
         // A function with its own `this` never sees the enclosing one.
@@ -6075,6 +6095,7 @@ impl<'a> Builder<'a> {
                 callee,
                 realm_bound: self.context.realm_bound(),
                 sloppy: !std::mem::take(&mut self.strict_method_next) && self.meta.sloppy,
+                derived,
             };
             if let (Some(late), Some(node)) = (self.context.late, node)
                 && late.can_wait(node, self.context.names, &inherited.bindings)
@@ -6228,11 +6249,11 @@ impl<'a> Builder<'a> {
                     // A derived constructor returns an object, or else its `this`.
                     Some(expression) if self.derived_ctor => {
                         let value = self.expr(expression)?.reg;
-                        let this = self.this_value();
-                        self.emit(Op::Native {
-                            name: "superResult".into(),
-                            args: vec![this, value],
-                        })
+                        let value = self.value(Op::Native { name: "derivedReturn".into(), args: vec![value] }, Type::Value);
+                        self.short_circuit(ast::BinaryOp::NullishCoalescing, value, |this| {
+                            Ok(ExprValue { reg: this.this_value(), ty: Type::Value })
+                        })?
+                        .reg
                     }
                     Some(expression) => self.expr(expression)?.reg,
                     None if self.derived_ctor => self.this_value(),
@@ -8460,7 +8481,14 @@ impl<'a> Builder<'a> {
         let value = self.emit(Op::This);
         if binds {
             let slot = self.hidden_binding("this");
-            self.emit(Op::LocalInit(slot, value));
+            if self.meta.derived {
+                // What `super()` gives the parent; `this` once that returns.
+                self.derived_this = Some(slot);
+                let receiver = self.hidden_binding("%receiver");
+                self.emit(Op::LocalInit(receiver, value));
+            } else {
+                self.emit(Op::LocalInit(slot, value));
+            }
             self.sloppy_this = self.meta.sloppy.then_some(slot);
         }
         // `new.target`, read first: the constructor `new` called, when it made `this`
@@ -8578,9 +8606,14 @@ impl<'a> Builder<'a> {
     /// fields. Its value is `this`.
     fn super_call(&mut self, call: &ast::CallExpr) -> Result<ExprValue> {
         let parent = self.parent_class(call)?;
-        let this = self.this_value();
-        let result = self.call_with_this_armed(parent, this, &call.args, true)?.reg;
-        let this = self.adopt_super_result(this, result);
+        let receiver = self.binding("%receiver").ok_or_else(|| self.error(call, "super outside a derived class"))?;
+        let receiver = self.emit(Op::LocalGet(receiver.slot));
+        let result = self.call_with_this_armed(parent, receiver, &call.args, true)?.reg;
+        let this = self.super_result(receiver, result);
+        if let Some(binding) = self.binding("this") {
+            // Fails when an earlier `super()` set it.
+            self.emit(Op::LocalInit(binding.slot, this));
+        }
         self.after_super()?;
         Ok(ExprValue {
             reg: this,
@@ -8590,15 +8623,11 @@ impl<'a> Builder<'a> {
 
     /// After `super(...)`: the object the parent constructor returned, when it returned
     /// one, is `this` from then on (`Array`'s array, a function's own object).
-    fn adopt_super_result(&mut self, this: Reg, result: Reg) -> Reg {
-        let this = self.emit(Op::Native {
+    fn super_result(&mut self, this: Reg, result: Reg) -> Reg {
+        self.emit(Op::Native {
             name: "superResult".into(),
             args: vec![this, result],
-        });
-        if let Some(binding) = self.binding("this") {
-            self.emit(Op::LocalSet(binding.slot, this));
-        }
-        this
+        })
     }
 
     fn after_super(&mut self) -> Result<()> {
@@ -9186,7 +9215,10 @@ impl<'a> Builder<'a> {
                     args,
                 });
                 child.derived_ctor = true;
-                child.adopt_super_result(this, result);
+                let this = child.super_result(this, result);
+                if let Some(binding) = child.binding("this") {
+                    child.emit(Op::LocalSet(binding.slot, this));
+                }
                 child.after_super()
             });
         };
@@ -9220,13 +9252,23 @@ impl<'a> Builder<'a> {
             (self.context.source.new_target && uses_new_target(&body.stmts)) || (derived && calls_anything(&body.stmts));
         self.length_hint(ctor.span);
         self.strict_method_next = true;
+        self.derived_next = derived;
         self.closure(&params, mentions.map(Into::into), true, &|child| {
             child.class_fields = fields.to_vec();
             child.derived_ctor = derived;
             if !derived && !assigned {
                 child.init_fields(fields)?;
             }
-            child.statements(&body.stmts)
+            child.statements(&body.stmts)?;
+            if derived {
+                // Falling off the end returns `this`: where V8 has that fail, at what ran
+                // last, or at the parameters.
+                let ran = child.blocks.iter().map(|block| &block.instructions).chain([&child.current.instructions]);
+                let last = ran.rev().flat_map(|instructions| instructions.iter().rev()).map(|instruction| instruction.loc).find(|loc| loc.is_known());
+                let start = || child.context.source.locate(Span::new(ctor.key.span().hi, ctor.span.hi));
+                child.loc = last.or_else(start).unwrap_or(child.loc);
+            }
+            Ok(())
         })
     }
 
@@ -9356,7 +9398,8 @@ impl<'a> Builder<'a> {
     }
 
     /// The front end's own calls, which desugaring emits: `%iter_len(x)` (fails unless
-    /// `x` is iterable) and `%rest(o, "a", ...)` (`o`'s own properties but those).
+    /// `x` is iterable), `%destructured(o)` (fails for `undefined` and `null`) and
+    /// `%rest(o, "a", ...)` (`o`'s own properties but those).
     fn intrinsic(&mut self, name: &ast::Ident, args: &[ast::ExprOrSpread]) -> Result<ExprValue> {
         match name.sym.as_str() {
             "%iter_len" => {
@@ -9423,6 +9466,14 @@ impl<'a> Builder<'a> {
                 let value = self.expr(&args[0].expr)?.reg;
                 let op = Op::Native {
                     name: "forInKeys".into(),
+                    args: vec![value],
+                };
+                Ok(self.value(op, Type::Value))
+            }
+            "%destructured" => {
+                let value = self.expr(&args[0].expr)?.reg;
+                let op = Op::Native {
+                    name: "destructured".into(),
                     args: vec![value],
                 };
                 Ok(self.value(op, Type::Value))
@@ -10583,6 +10634,7 @@ impl<'n> Mentions<'n> {
                     ast::Callee::Expr(callee) => self.expr(callee)?,
                     ast::Callee::Super(_) => {
                         self.super_use();
+                        self.mention("%receiver");
                         // Passed on to the parent when the constructor has it.
                         self.mention("%new_target");
                     }

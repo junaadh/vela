@@ -61,6 +61,8 @@ faults! {
         SpreadGetter = "spreading an object with an own getter is unsupported",
         SpreadProxy = "spreading a Proxy is unsupported",
         ProxyNeedsObjects = "Cannot create proxy with a non-object as target or handler",
+        DerivedReturn = "Derived constructors may only return object or undefined",
+        NotDestructured = "Cannot destructure undefined or null",
         ProxyRevoked = "Cannot perform operation on a proxy that has been revoked",
         ProxyRevokedKeys = "Cannot perform 'ownKeys' on a proxy that has been revoked",
         Incompatible = "method called on an incompatible receiver",

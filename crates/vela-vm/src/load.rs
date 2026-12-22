@@ -526,6 +526,7 @@ impl Lazy {
             labels: vec![(Box::from(""), Arc::from("")); functions],
             names: vec![Box::default(); functions],
             globals: Vec::new(),
+            derived: Vec::new(),
         }
     }
 }
@@ -543,6 +544,9 @@ pub(crate) struct DebugInfo {
     /// The globals functions read: where the function starts, the global, its name there.
     /// In code order.
     pub globals: Vec<(u32, u32, Box<str>)>,
+    /// Where a function starts and the frame slot of its `this`, when `super()` sets it.
+    /// In code order.
+    pub derived: Vec<(u32, u32)>,
 }
 
 /// The source location of each instruction. Neighbours mostly share one: a run. One run
@@ -736,6 +740,7 @@ impl DebugInfo {
         self.labels.extend(after.labels.iter().cloned());
         self.names.extend(after.names.iter().cloned());
         self.globals.extend(after.globals.iter().cloned());
+        self.derived.extend_from_slice(&after.derived);
     }
 
     /// The next function's label and file. Neighbours share the file's name.
@@ -754,6 +759,7 @@ impl DebugInfo {
         self.label(label(function), &function.file);
         // By frame slot: the parameters, which no instruction names, are first.
         // Each is the variable it starts, if it has one.
+        self.derived.extend(function.derived_this.map(|slot| (entry, function.blocks[0].params.len() as u32 + slot)));
         let entry = &function.blocks[0];
         let named = |param: Reg| {
             let slot = entry.instructions.iter().find_map(|instruction| match instruction.op {
@@ -780,6 +786,13 @@ impl DebugInfo {
         let func = self.starts.partition_point(|&start| start as usize <= pc);
         let name = self.names.get(func.checked_sub(1)?)?.split('\0').nth(slot as usize)?;
         (!name.is_empty()).then_some(name)
+    }
+
+    /// Whether local `slot` of the function holding `pc` is a `this` that `super()` sets.
+    pub(crate) fn derived_this(&self, pc: usize, slot: u16) -> bool {
+        let func = self.starts.partition_point(|&start| start as usize <= pc);
+        let start = func.checked_sub(1).map(|func| self.starts[func]);
+        start.is_some_and(|start| self.derived.binary_search(&(start, slot.into())).is_ok())
     }
 
     /// The name of global `cell` in the function at `pc`.

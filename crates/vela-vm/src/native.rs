@@ -111,6 +111,8 @@ natives! {
     CLASS_PARENT = "classParent",
     CLASS_HERITAGE = "classHeritage",
     SUPER_RESULT = "superResult",
+    DERIVED_RETURN = "derivedReturn",
+    DESTRUCTURED = "destructured",
     PLAIN_SPECIES = "plainSpecies",
     ARRAY_ITSELF = "arrayItself",
     ARRAY_DIRECT = "arrayDirect",
@@ -856,6 +858,18 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
             V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_) => arg(1),
             _ => arg(0),
         }),
+        // `derivedReturn(value)`: what a derived constructor's `return value` may give: an
+        // object, or `undefined` for its `this`.
+        id::DERIVED_RETURN => match arg(0).unpack() {
+            V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_) | V::Undefined => Ok(arg(0)),
+            _ => Err(RunError::Fault(Fault::DerivedReturn)),
+        },
+        // `destructured(value)`: checks what an object pattern takes apart, when it reads no
+        // property first.
+        id::DESTRUCTURED => match arg(0).unpack() {
+            V::Undefined | V::Null => Err(RunError::Fault(Fault::NotDestructured)),
+            _ => Ok(Val::UNDEFINED),
+        },
         // `superGet(home, key, this)`: `super[key]`, read on `home`, a getter run on `this`.
         id::SUPER_GET => {
             let atom = heap.key(pool, arg(1))?;

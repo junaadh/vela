@@ -1,0 +1,54 @@
+twice ReferenceError: Super constructor may only be called once
+ran 2
+never ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor
+before ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor
+retobj ok {"own":1}
+retundef ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor
+retprim TypeError: Derived constructors may only return object or undefined
+retprim2 TypeError: Derived constructors may only return object or undefined
+arrow ok 5
+arrowtwice ReferenceError: Super constructor may only be called once
+arrowthis ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor
+arrowafter ok 8
+cond1 ok 3
+cond0 ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor
+try ok ReferenceError
+supprop ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor
+arg ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor
+field ok 2
+null ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor
+typeof ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor
+constobj TypeError: Cannot destructure 'null' as it is null.
+constobj2 TypeError: Cannot destructure 'undefined' as it is undefined.
+param TypeError: Cannot destructure 'undefined' as it is undefined.
+assign TypeError: Cannot destructure 'null' as it is null.
+constok ok 1
+never ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor|    at new Never super_calls.cjs:50:5)
+twice ReferenceError: Super constructor may only be called once|    at new Twice super_calls.cjs:54:50)
+early ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor|    at new Early super_calls.cjs:59:41)
+sp ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor|    at new Sp super_calls.cjs:61:38)
+tryin ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor|    at new TryIn super_calls.cjs:63:105)
+tryin ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor|    at new TryIn super_calls.cjs:63:105)
+tryin ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor|    at new TryIn super_calls.cjs:63:105)
+tryin ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor|    at new TryIn super_calls.cjs:63:105)
+fn ok 9
+stamp ok true
+nest ok {"x":1,"i":{"x":2,"k":1}}
+ar ok {"x":7,"w":1}
+nt ok {"x":true}
+er ok [true,true,"m"]
+arr ok 3
+d1 TypeError: Cannot destructure 'null' as it is null.|    at super_calls.cjs:82:23
+d2 TypeError: Cannot destructure 'null' as it is null.|    at super_calls.cjs:83:27
+d3 TypeError: Cannot destructure 'undefined' as it is undefined.|    at super_calls.cjs:84:27
+d4 TypeError: Cannot destructure 'a' as it is undefined.|    at super_calls.cjs:85:25
+d6 TypeError: Cannot destructure 'undefined' as it is undefined.|    at super_calls.cjs:86:19
+d7 TypeError: Cannot destructure 'o.q' as it is undefined.|    at super_calls.cjs:87:37
+d9 ok fine
+d10 TypeError: Cannot destructure 'null' as it is null.|    at super_calls.cjs:89:24
+d11 TypeError: Cannot destructure 'object null' as it is null.|    at f super_calls.cjs:90:29)
+d12 TypeError: Cannot destructure 'f(...)' as it is undefined.|    at super_calls.cjs:91:22
+n1     at new N1 super_calls.cjs:96:33)
+x ok
+n2     at new N2 super_calls.cjs:100:5)
+n3     at new N3 super_calls.cjs:107:7)

@@ -189,6 +189,9 @@ pub struct Function {
     pub names: Vec<String>,
     /// The source name of each global the function reads, for error messages.
     pub global_names: Vec<(u32, String)>,
+    /// The local that holds a derived constructor's `this`, unset until `super()` returns,
+    /// in the constructor and its arrows. For error messages.
+    pub derived_this: Option<u32>,
     /// As JavaScript sees the function: its `name` property (`""` when anonymous)...
     pub js_name: String,
     /// ...its `length` (parameters before the first default or rest)...

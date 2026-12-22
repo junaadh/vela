@@ -743,6 +743,11 @@ impl Program {
         self.with_debug(pc, |debug, pc| debug.local_name(pc, slot).map(str::to_owned))
     }
 
+    /// Whether local `slot` of the function holding `pc` is a `this` that `super()` sets.
+    fn derived_this(&self, pc: usize, slot: u16) -> bool {
+        self.with_debug(pc, |debug, pc| Some(debug.derived_this(pc, slot))).unwrap_or(false)
+    }
+
     /// The name the function holding `pc` has for global `cell`.
     fn global_name(&self, pc: usize, cell: u32) -> Option<String> {
         self.with_debug(pc, |debug, pc| debug.global_name(pc, cell).map(str::to_owned))
@@ -3872,6 +3877,25 @@ impl Vm {
                 let object = self.written(program, self.fault_pc, site.obj);
                 let object = object.unwrap_or_else(|| "(intermediate value)".into());
                 format!("{object}.{} is not a function", name(site))
+            }
+            (Fault::LocalUnset, Insn::GetLocal { slot, .. } | Insn::GetCell { slot, .. })
+                if program.derived_this(self.fault_pc, slot) =>
+            {
+                "Must call super constructor in derived class before accessing 'this' or returning from derived constructor".into()
+            }
+            // The only local a program can set up twice.
+            (Fault::SetLocalUnset, Insn::InitLocal { .. } | Insn::InitCell { .. }) => {
+                "Super constructor may only be called once".into()
+            }
+            (Fault::NotDestructured, Insn::Native { args, .. }) => {
+                // Native operands are `[native, len, slots...]`.
+                let slot = op(args + 2) as u16;
+                let value = reg(slot.into());
+                let taken = match self.taken_apart(program, self.fault_pc, slot) {
+                    Some(taken) if taken.is_empty() => self.kind_and_value(program, value),
+                    taken => taken.unwrap_or_else(|| show(value)),
+                };
+                format!("Cannot destructure '{taken}' as it is {}.", show(value))
             }
             (
                 Fault::LocalUnset,

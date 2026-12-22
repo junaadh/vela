@@ -106,10 +106,15 @@ pub fn parse(source: &str) -> Result<Module, ParseError> {
             let mut names = Vec::new();
             if parts.as_slice().first().is_some_and(|part| *part == "names") {
                 parts.next();
-                while let Some(part) = parts.as_slice().first().filter(|part| **part != "globals") {
+                while let Some(part) = parts.as_slice().first().filter(|part| !matches!(**part, "globals" | "derived")) {
                     names.push(self::name(part)?);
                     parts.next();
                 }
+            }
+            let mut derived_this = None;
+            if parts.as_slice().first().is_some_and(|part| *part == "derived") {
+                parts.next();
+                derived_this = Some(number(required(&mut parts)?)?);
             }
             let mut global_names = Vec::new();
             if parts.as_slice().first().is_some_and(|part| *part == "globals") {
@@ -128,6 +133,7 @@ pub fn parse(source: &str) -> Result<Module, ParseError> {
                 rest,
                 names,
                 global_names,
+                derived_this,
                 js_name,
                 length,
                 constructible,
@@ -891,6 +897,9 @@ pub fn print(module: &Module) -> String {
             for name in &function.names {
                 write!(out, " {}", quote(name.encode_utf16())).unwrap();
             }
+        }
+        if let Some(slot) = function.derived_this {
+            write!(out, " derived {slot}").unwrap();
         }
         if !function.global_names.is_empty() {
             out.push_str(" globals");
