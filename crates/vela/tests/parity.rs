@@ -219,6 +219,11 @@ fn get_or_insert_methods() {
 }
 
 #[test]
+fn date_strings() {
+    agree_with_file("date_strings.cjs");
+}
+
+#[test]
 fn objects_as_keys() {
     agree_with_file("object_keys.cjs");
 }
