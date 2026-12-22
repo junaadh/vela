@@ -5040,9 +5040,9 @@ struct Meta {
 /// A function's `name` property from the name traces show: `Point.norm` is `norm`,
 /// `<anonymous>` is empty.
 fn js_name(display: &str) -> String {
-    match display {
+    match display.strip_prefix("new ").unwrap_or(display) {
         "<anonymous>" | "<module>" => String::new(),
-        _ => display.strip_prefix("new ").unwrap_or(display).rsplit('.').next().unwrap_or(display).to_string(),
+        display => display.rsplit('.').next().unwrap_or(display).to_string(),
     }
 }
 

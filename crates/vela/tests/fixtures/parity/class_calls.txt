@@ -1,0 +1,61 @@
+A() TypeError: Class constructor A cannot be invoked without 'new'
+A.call TypeError: Class constructor A cannot be invoked without 'new'
+A.apply TypeError: Class constructor A cannot be invoked without 'new'
+E.call TypeError: Class constructor E cannot be invoked without 'new'
+refl TypeError: Class constructor A cannot be invoked without 'new'
+bind TypeError: Class constructor A cannot be invoked without 'new'
+map TypeError: Class constructor A cannot be invoked without 'new'
+spread TypeError: Class constructor A cannot be invoked without 'new'
+make TypeError: Class constructor A cannot be invoked without 'new'
+C.call TypeError: Class constructor C cannot be invoked without 'new'
+sort TypeError: Class constructor C cannot be invoked without 'new'
+then TypeError: Class constructor A cannot be invoked without 'new'
+opt TypeError: Class constructor A cannot be invoked without 'new'
+anon TypeError: Class constructors cannot be invoked without 'new'
+tag TypeError: Class constructor A cannot be invoked without 'new'
+Err.call m
+Map.call TypeError: Constructor Map requires 'new'
+Arr.call 3
+Date string
+replace TypeError: Class constructor C cannot be invoked without 'new'
+newcall TypeError: C.call is not a constructor
+cb TypeError: Class constructor C cannot be invoked without 'new'
+proto TypeError: Class constructor A cannot be invoked without 'new'
+fnproto TypeError: Class constructor A cannot be invoked without 'new'
+super TypeError: Class constructor A cannot be invoked without 'new'
+g x
+o m|2|string|1|symbol|Class constructor K cannot be invoked without 'new'|Constructor Map requires 'new'|Class constructor K cannot be invoked without 'new'
+getter arg 5
+valueOf arg 6
+spread arg 5
+new arg 3
+arrow 9
+refl true
+reflnt 5
+proxy 1
+proxycall TypeError: Class constructor A cannot be invoked without 'new'
+proxyext 4
+bound 8
+boundspread 8
+obj 1
+from A
+of 2
+species [true,1]
+promise true
+inherits TypeError: Class constructor A cannot be invoked without 'new'
+ee 0
+stream true
+gs 2
+te true,q,    at class_calls.cjs:34:117
+Err.call m
+Date.call string
+Date.apply string
+Str.call 5
+Num 4
+Obj 1
+Reg a
+Fn 4
+Arr 2
+named TypeError: Class constructor X cannot be invoked without 'new'
+dflt TypeError: Class constructors cannot be invoked without 'new'
+nm |

@@ -226,6 +226,11 @@ fn super_runs_once_and_before_this() {
 }
 
 #[test]
+fn classes_called_without_new() {
+    agree_with_file("class_calls.cjs");
+}
+
+#[test]
 fn default_constructors_pass_their_arguments_on() {
     agree_with_file("default_constructors.cjs");
 }

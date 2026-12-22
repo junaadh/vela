@@ -5298,6 +5298,12 @@ impl Heap {
         }
     }
 
+    /// Whether calling `callee` now is a class called without `new` that does not allow it.
+    #[inline(always)]
+    pub(crate) fn needs_new(&self, callee: Val) -> bool {
+        !self.construct_call && self.constructor(callee).is_some() && self.class_call(callee).is_none()
+    }
+
     /// Records that `new callee` made `object`. The name stays after `setPrototype`.
     #[inline(always)]
     pub(crate) fn note_ctor(&mut self, object: Val, callee: Val) {

@@ -2883,10 +2883,15 @@ impl Vm {
     ) -> Result<Made, RunError> {
         let operand = |at: usize| self.regs[base + program.operands[args as usize + at] as usize];
         let (callee, this, array) = (operand(0), operand(1), operand(2));
+        if self.heap.needs_new(callee) {
+            return Err(RunError::Fault(Fault::NeedsNew));
+        }
         let armed = self.heap.take_construct_receiver(this);
         let constructs = !armed && self.heap.class_call(callee) == Some(ClassCall::Construct);
         if !armed && !constructs {
             let argc = self.pass_spread(program, array, top)?;
+            // `Date.call(x)` is `Date()`.
+            let this = if self.heap.class_call(callee).is_some() { Val::UNDEFINED } else { this };
             let callee = self.heap.constructor(callee).unwrap_or(callee);
             let call = Call { callee, this, args: 0, dst, left: false };
             return self.make_call(program, host, limits, call, argc, base, top, ret_pc);
@@ -2993,6 +2998,17 @@ impl Vm {
             Some(callee) => callee,
             None => self.method_callee(pool, index, target, here, top)?,
         };
+        if self.heap.needs_new(callee) {
+            return Err(RunError::Fault(Fault::NeedsNew));
+        }
+        if self.heap.class_call(callee) == Some(ClassCall::Construct) {
+            let mut values = vec![callee];
+            values.extend_from_slice(&self.regs[top..top + argc]);
+            let helper = self.heap.intrinsics[heap::CONSTRUCT];
+            let (base, top, pc) =
+                self.enter_spread(program, helper, Val::UNDEFINED, &values, base, top, ret_pc, dst.into(), &limits)?;
+            return Ok(Made::Entered { pc, base, top });
+        }
         let callee = self.heap.constructor(callee).unwrap_or(callee);
         let call = Call { callee, this: target, args: 0, dst, left: false };
         self.make_call(program, host, limits, call, argc, base, top, ret_pc)
@@ -3016,6 +3032,27 @@ impl Vm {
         let argc = self.pass_values(&values, top);
         self.native_args = values;
         spread.map(|()| argc)
+    }
+
+    /// Enters `construct(class, ...args)`: a call of a class that makes an object without
+    /// `new`, such as `Error('m')`. `args` is its operand list, `[len, slots...]`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn enter_new(
+        &mut self,
+        program: &Program,
+        class: Val,
+        args: u32,
+        base: usize,
+        top: usize,
+        ret_pc: usize,
+        dst: u32,
+        limits: &Limits,
+    ) -> Result<(usize, usize, usize), RunError> {
+        let list = &program.operands[args as usize..];
+        let mut values = vec![class];
+        values.extend(list[1..][..list[0] as usize].iter().map(|&slot| self.regs[base + slot as usize]));
+        let helper = self.heap.intrinsics[heap::CONSTRUCT];
+        self.enter_spread(program, helper, Val::UNDEFINED, &values, base, top, ret_pc, dst, limits)
     }
 
     /// The function `direct` stands for, called with the `argc` arguments at `top`. `None`,
@@ -3899,8 +3936,11 @@ impl Vm {
                 format!("Super constructor {} of {class} is not a constructor", show(reg(op(args))))
             }
             (Fault::NeedsNew, Insn::CallValue { args, .. } | Insn::CallThis { args, .. } | Insn::CallSpread { args, .. }) => {
-                let callee = reg(op(args));
-                format!("Class constructor {} cannot be invoked without 'new'", self.function_name(program, callee))
+                self.needs_new_message(program, reg(op(args)))
+            }
+            (Fault::NeedsNew, Insn::CallMethod { args, .. } | Insn::CallMethodSpread { args, .. }) => {
+                let site = site(op(args))?;
+                self.needs_new_message(program, self.heap.value_cached(reg(site.obj.into()), site.ic)?)
             }
             (Fault::NotExtensible | Fault::ReadOnly, Insn::CallMethod { args, .. }) if site(op(args))?.atom == value::PUSH => {
                 let length = self.heap.array_length(reg(site(op(args))?.obj.into()), value::LENGTH)?;
@@ -4028,6 +4068,17 @@ impl Vm {
         let made = made.filter(|&func| func != heap::NO_MADE_FUNC);
         let name = made.and_then(|func| self.heap.fn_meta(program.pool(), func)).map(|meta| String::from_utf16_lossy(&meta.name));
         format!("#<{}>", name.filter(|name| !name.is_empty() && name != "<anonymous>").as_deref().unwrap_or("Object"))
+    }
+
+    fn needs_new_message(&self, program: &Program, class: Val) -> String {
+        let function = self.heap.constructor(class).unwrap_or(class);
+        if let Some(None) = self.heap.function_source(program.pool(), function) {
+            return format!("Constructor {} requires 'new'", self.function_name(program, class));
+        }
+        match self.function_name(program, class) {
+            name if name.is_empty() => "Class constructors cannot be invoked without 'new'".into(),
+            name => format!("Class constructor {name} cannot be invoked without 'new'"),
+        }
     }
 
     fn function_name(&self, program: &Program, callee: Val) -> String {
@@ -4771,23 +4822,7 @@ impl Vm {
                                 return Err(RunError::Fault(Fault::NeedsNew));
                             }
                             Some(ClassCall::Construct) => {
-                                let at = args as usize;
-                                let mut values = vec![value];
-                                for &slot in &ops[at + 1..at + 1 + ops[at] as usize] {
-                                    values.push(r!(slot));
-                                }
-                                let helper = self.heap.intrinsics[heap::CONSTRUCT];
-                                (base, top, pc) = self.enter_spread(
-                                    program,
-                                    helper,
-                                    Val::UNDEFINED,
-                                    &values,
-                                    base,
-                                    top,
-                                    pc,
-                                    dst.into(),
-                                    &limits,
-                                )?;
+                                (base, top, pc) = self.enter_new(program, value, args, base, top, pc, dst.into(), &limits)?;
                                 continue;
                             }
                             Some(ClassCall::Constructor) => {}
@@ -4927,6 +4962,13 @@ impl Vm {
                         };
                         tick!();
                         count!(calls);
+                        if self.heap.needs_new(callee) {
+                            return Err(RunError::Fault(Fault::NeedsNew));
+                        }
+                        if self.heap.class_call(callee) == Some(ClassCall::Construct) {
+                            (base, top, pc) = self.enter_new(program, callee, args, base, top, pc, dst.into(), &limits)?;
+                            continue;
+                        }
                         let is_class_call = matches!(self.heap.class_call(callee), Some(ClassCall::Constructor));
                         let callee = if is_class_call {
                             self.heap.constructor(callee).unwrap_or(callee)
@@ -4968,28 +5010,15 @@ impl Vm {
                     count!(calls);
                     // `new` and `super()` armed this receiver. `Error.call(this)` did not:
                     // `Error()` makes a new error and leaves `this` alone.
+                    if self.heap.needs_new(callee) {
+                        return Err(RunError::Fault(Fault::NeedsNew));
+                    }
                     let armed = self.heap.take_construct_receiver(this);
                     // `super()`, not the `new` itself: that one's frame shows in traces.
                     let inner = self.heap.constructing.is_some_and(|(object, class)| object == this && class != callee);
                     let callee = if inner { self.runs_for(program, callee) } else { callee };
                     if !armed && self.heap.class_call(callee) == Some(ClassCall::Construct) {
-                        let at = args as usize + 2;
-                        let mut values = vec![callee];
-                        for &slot in &ops[at + 1..at + 1 + ops[at] as usize] {
-                            values.push(r!(slot));
-                        }
-                        let helper = self.heap.intrinsics[heap::CONSTRUCT];
-                        (base, top, pc) = self.enter_spread(
-                            program,
-                            helper,
-                            Val::UNDEFINED,
-                            &values,
-                            base,
-                            top,
-                            pc,
-                            dst.into(),
-                            &limits,
-                        )?;
+                        (base, top, pc) = self.enter_new(program, callee, args + 2, base, top, pc, dst.into(), &limits)?;
                         continue;
                     }
                     let callee = self.heap.constructor(callee).unwrap_or(callee);

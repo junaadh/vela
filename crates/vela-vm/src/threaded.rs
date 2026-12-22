@@ -1287,25 +1287,8 @@ handler! {
             match cx.vm.heap.class_call(value) {
                 None => fail!(RunError::Fault(Fault::NeedsNew)),
                 Some(crate::heap::ClassCall::Construct) => {
-                    let ops = &cx.program.operands;
-                    let at = args as usize + 1;
-                    let mut values = vec![value];
-                    for &slot in &ops[at + 1..at + 1 + ops[at] as usize] {
-                        values.push(r!(slot));
-                    }
-                    let helper = cx.vm.heap.intrinsics[crate::heap::CONSTRUCT];
                     cx.vm.fault_pc = pc;
-                    let entered = cx.vm.enter_spread(
-                        cx.program,
-                        helper,
-                        Val::UNDEFINED,
-                        &values,
-                        cx.base,
-                        cx.top,
-                        pc + 1,
-                        dst.into(),
-                        &cx.limits,
-                    );
+                    let entered = cx.vm.enter_new(cx.program, value, args + 1, cx.base, cx.top, pc + 1, dst.into(), &cx.limits);
                     let (base, top, entry) = match entered {
                         Ok(callee) => callee,
                         Err(error) => fail!(error),
@@ -1906,6 +1889,22 @@ handler! {
                 }
             }
         };
+        if cx.vm.heap.needs_new(callee) {
+            fail!(RunError::Fault(Fault::NeedsNew))
+        }
+        if cx.vm.heap.class_call(callee) == Some(crate::heap::ClassCall::Construct) {
+            spend_here!();
+            cx.vm.fault_pc = pc;
+            let entered = cx.vm.enter_new(cx.program, callee, args, cx.base, cx.top, pc + 1, dst.into(), &cx.limits);
+            let (base, top, entry) = match entered {
+                Ok(callee) => callee,
+                Err(error) => fail!(error),
+            };
+            cx.base = base;
+            cx.top = top;
+            refresh!();
+            next!(entry)
+        }
         let is_class_call = matches!(cx.vm.heap.class_call(callee), Some(crate::heap::ClassCall::Constructor));
         let callee = if is_class_call {
             cx.vm.heap.constructor(callee).unwrap_or(callee)
@@ -1929,29 +1928,16 @@ handler! {
         // `[callee, this, len, slots...]`
         let callee = r!(ops[args as usize]);
         let this = r!(ops[args as usize + 1]);
+        if cx.vm.heap.needs_new(callee) {
+            fail!(RunError::Fault(Fault::NeedsNew))
+        }
         let armed = cx.vm.heap.take_construct_receiver(this);
         // `super()`, not the `new` itself: that one's frame shows in traces.
         let inner = cx.vm.heap.constructing.is_some_and(|(object, class)| object == this && class != callee);
         let callee = if inner { cx.vm.runs_for(cx.program, callee) } else { callee };
         if !armed && cx.vm.heap.class_call(callee) == Some(crate::heap::ClassCall::Construct) {
-            let at = args as usize + 2;
-            let mut values = vec![callee];
-            for &slot in &ops[at + 1..at + 1 + ops[at] as usize] {
-                values.push(r!(slot));
-            }
-            let helper = cx.vm.heap.intrinsics[crate::heap::CONSTRUCT];
             cx.vm.fault_pc = pc;
-            let entered = cx.vm.enter_spread(
-                cx.program,
-                helper,
-                Val::UNDEFINED,
-                &values,
-                cx.base,
-                cx.top,
-                pc + 1,
-                dst.into(),
-                &cx.limits,
-            );
+            let entered = cx.vm.enter_new(cx.program, callee, args + 2, cx.base, cx.top, pc + 1, dst.into(), &cx.limits);
             let (base, top, entry) = match entered {
                 Ok(callee) => callee,
                 Err(error) => fail!(error),
@@ -3004,10 +2990,12 @@ handlers! {
         if cx.vm.heap.class_call(callee) == Some(crate::heap::ClassCall::Construct) {
             slow!(op_call_this_slow)
         }
-        if cx.vm.heap.construct_call {
-            let _ = cx.vm.heap.take_construct_receiver(this);
+        let arms = cx.vm.heap.construct_call;
+        let class = cx.vm.heap.constructor(callee);
+        if class.is_some() && !arms {
+            slow!(op_call_this_slow)
         }
-        let callee = cx.vm.heap.constructor(callee).unwrap_or(callee);
+        let callee = class.unwrap_or(callee);
         let (func, captures) = match callee.unpack() {
             V::Fn(func) => (func, None),
             V::Closure(index) => match cx.vm.heap.closure(index) {
@@ -3028,12 +3016,18 @@ handlers! {
             && !info.get().rest
             && only_stores(cx, info.get().entry, this, args).is_some()
         {
+            if arms {
+                let _ = cx.vm.heap.take_construct_receiver(this);
+            }
             w!(dst, Val::UNDEFINED);
             next!(pc + 1)
         }
         let Some(entry) = enter_fast(cx, func, captures, args + 2, pc + 1, dst.into()) else {
             slow!(op_call_this_slow)
         };
+        if arms {
+            let _ = cx.vm.heap.take_construct_receiver(this);
+        }
         cx.vm.this_arg = this;
         refresh!();
         next!(entry)
