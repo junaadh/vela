@@ -985,9 +985,17 @@ handler! {
             }
             _ => unreachable!("op_add_slow reached from a non-add instruction"),
         };
-        if a.converts() || b.converts() {
-            object_operator!(pc + 1);
-        }
+        let (a, b) = if a.converts() || b.converts() {
+            match cx.vm.heap.array_operands(cx.program.pool(), a, b, false) {
+                Some(pair) => pair,
+                None => {
+                    object_operator!(pc + 1);
+                    (a, b)
+                }
+            }
+        } else {
+            (a, b)
+        };
         let value = match add_slow(cx, a, b) {
             Ok(value) => value,
             Err(error) => fail!(error),
@@ -1073,13 +1081,26 @@ handler! {
             _ => unreachable!("op_compare_slow reached from a non-comparison instruction"),
         };
         check!(dst, a, b);
-        object_operator!(pc + 1);
-        let result = match compare_slow(cx, insn, r!(a), r!(b)) {
+        let (x, y) = (r!(a), r!(b));
+        let (x, y) = if x.converts() || y.converts() {
+            let equality = matches!(insn, Insn::LooseEq { .. });
+            match cx.vm.heap.array_operands(cx.program.pool(), x, y, equality) {
+                Some(pair) => pair,
+                None => {
+                    object_operator!(pc + 1);
+                    (x, y)
+                }
+            }
+        } else {
+            (x, y)
+        };
+        let result = match compare_slow(cx, insn, x, y) {
             Ok(result) => result,
             Err(error) => fail!(error),
         };
         // `compare_slow` reads `vm.heap`, never `vm.regs`: the frame is where it was.
         w!(dst, Val::bool(result));
+        safepoint!();
         next!(pc + 1)
     }
 }

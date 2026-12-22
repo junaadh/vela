@@ -237,6 +237,7 @@ fn calls_within_calls_an_instruction_makes() {
 fn arrays_as_text() {
     agree_with_file("array_text.cjs");
     agree_with_file("array_to_string.cjs");
+    agree_with_file("array_primitives.cjs");
 }
 
 #[test]

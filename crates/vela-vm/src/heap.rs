@@ -481,6 +481,20 @@ const ARRAY_JOIN: usize = 93;
 const ARRAY_TO_STRING: usize = 94;
 /// The prelude's `toPropertyKey`.
 const TO_PROPERTY_KEY: usize = 95;
+/// `Object.prototype.valueOf` and `Symbol.toPrimitive`, for plain array-to-string conversion.
+const OBJECT_VALUE_OF: usize = 96;
+const TO_PRIMITIVE_SYMBOL: usize = 97;
+
+/// What turning a plain array to text does, while `Array.prototype` and `Object.prototype`
+/// keep their shapes and original `join`, `toString` and `valueOf`.
+struct ArrayText {
+    /// `Array.prototype` and `Object.prototype`, each with the structure it had.
+    objects: [(u32, u32); 2],
+    /// Own data slots: `join` and `toString` on `Array.prototype`, `valueOf` on `Object.prototype`.
+    join: u32,
+    to_string: u32,
+    value_of: u32,
+}
 
 /// What iterating an array does, while it is what the prelude defined.
 struct ArrayIteration {
@@ -502,7 +516,7 @@ struct CollectionIteration {
     next: u32,
 }
 
-const INTRINSICS: usize = 96;
+const INTRINSICS: usize = 98;
 
 /// Fixed-size table of prelude-registered intrinsics (`[Val; INTRINSICS]` exceeds std's
 /// 32-element `Default` impl).
@@ -804,6 +818,8 @@ pub(crate) struct Heap {
     pub(crate) intrinsics: Intrinsics,
     /// See [Heap::iterates_plainly].
     array_iteration: Option<ArrayIteration>,
+    /// See [Heap::plain_array_text].
+    array_text_guard: Option<ArrayText>,
     /// See [Heap::set_iterates_plainly].
     set_iteration: Option<CollectionIteration>,
     /// See [Heap::map_iterates_plainly].
@@ -929,6 +945,7 @@ impl Heap {
     pub(crate) fn reset(&mut self, globals: u32) {
         *self.intrinsics = [Val::UNDEFINED; INTRINSICS];
         self.array_iteration = None;
+        self.array_text_guard = None;
         self.set_iteration = None;
         self.map_iteration = None;
         self.string_iteration = None;
@@ -4020,25 +4037,147 @@ impl Heap {
         })
     }
 
-    /// Whether `Array.prototype.join` and `Array.prototype.toString` are still the
-    /// prelude's own data properties and no prototype has indexed properties.
-    fn plain_array_join(&mut self, pool: Pool<'_>) -> bool {
-        if self.proto_indices {
+    /// Whether what [Heap::check_array_text] found still holds.
+    #[inline]
+    fn array_text_holds(&self) -> bool {
+        let Some(known) = &self.array_text_guard else {
+            return false;
+        };
+        let [(array, array_shape), (object, object_shape)] = known.objects;
+        let array_rec = &self.objects.items[array as usize];
+        let object_rec = &self.objects.items[object as usize];
+        array_rec.shape == array_shape
+            && object_rec.shape == object_shape
+            && self.slots.data[(array_rec.start + known.join) as usize] == self.intrinsics[ARRAY_JOIN]
+            && self.slots.data[(array_rec.start + known.to_string) as usize] == self.intrinsics[ARRAY_TO_STRING]
+            && self.slots.data[(object_rec.start + known.value_of) as usize] == self.intrinsics[OBJECT_VALUE_OF]
+    }
+
+    /// Checks `Array.prototype` and `Object.prototype` for plain array-to-string conversion
+    /// and caches their shapes and slot offsets while all three methods are still the originals.
+    #[cold]
+    fn check_array_text(&mut self, pool: Pool<'_>) -> bool {
+        self.array_text_guard = None;
+        let (V::Object(array_proto), V::Object(object_proto)) =
+            (self.intrinsics[ARRAY_PROTO].unpack(), self.intrinsics[OBJECT_PROTO].unpack())
+        else {
+            return false;
+        };
+        let join_fn = self.intrinsics[ARRAY_JOIN];
+        let to_string_fn = self.intrinsics[ARRAY_TO_STRING];
+        let value_of_fn = self.intrinsics[OBJECT_VALUE_OF];
+        let to_primitive_sym = self.intrinsics[TO_PRIMITIVE_SYMBOL];
+        if join_fn == Val::UNDEFINED
+            || to_string_fn == Val::UNDEFINED
+            || value_of_fn == Val::UNDEFINED
+            || to_primitive_sym == Val::UNDEFINED
+        {
             return false;
         }
-        let proto = self.intrinsics[ARRAY_PROTO];
-        let join = self.intrinsics[ARRAY_JOIN];
-        let to_string = self.intrinsics[ARRAY_TO_STRING];
-        if join == Val::UNDEFINED || to_string == Val::UNDEFINED {
+        let (Some(&array_rec), Some(&object_rec)) =
+            (self.objects.get(array_proto), self.objects.get(object_proto))
+        else {
+            return false;
+        };
+        if array_rec.proxy != NO_PROXY
+            || object_rec.proxy != NO_PROXY
+            || self.shapes.proto(array_rec.shape) != object_proto
+            || self.shapes.proto(object_rec.shape) != NO_PROTO
+        {
             return false;
         }
         const TO_STRING: [u16; 8] = [
             b't' as u16, b'o' as u16, b'S' as u16, b't' as u16,
             b'r' as u16, b'i' as u16, b'n' as u16, b'g' as u16,
         ];
+        const VALUE_OF: [u16; 7] = [
+            b'v' as u16, b'a' as u16, b'l' as u16, b'u' as u16,
+            b'e' as u16, b'O' as u16, b'f' as u16,
+        ];
         let to_string_atom = self.atom(pool, &TO_STRING);
-        self.data_get(proto, JOIN) == Some(join)
-            && self.data_get(proto, to_string_atom) == Some(to_string)
+        let value_of_atom = self.atom(pool, &VALUE_OF);
+        let Ok(to_primitive_atom) = self.key(pool, to_primitive_sym) else {
+            return false;
+        };
+        let Some((join, join_flags)) = self.shapes.property(array_rec.shape, JOIN) else {
+            return false;
+        };
+        let Some((to_string, to_string_flags)) = self.shapes.property(array_rec.shape, to_string_atom) else {
+            return false;
+        };
+        let Some((value_of, value_of_flags)) = self.shapes.property(object_rec.shape, value_of_atom) else {
+            return false;
+        };
+        if (join_flags | to_string_flags | value_of_flags) & shape::ACCESSOR != 0
+            || self.shapes.property(array_rec.shape, value_of_atom).is_some()
+            || self.shapes.property(array_rec.shape, to_primitive_atom).is_some()
+            || self.shapes.property(object_rec.shape, to_primitive_atom).is_some()
+        {
+            return false;
+        }
+        if self.slots.data[(array_rec.start + join) as usize] != join_fn
+            || self.slots.data[(array_rec.start + to_string) as usize] != to_string_fn
+            || self.slots.data[(object_rec.start + value_of) as usize] != value_of_fn
+        {
+            return false;
+        }
+        self.array_text_guard = Some(ArrayText {
+            objects: [(array_proto, array_rec.shape), (object_proto, object_rec.shape)],
+            join,
+            to_string,
+            value_of,
+        });
+        true
+    }
+
+    /// Whether plain arrays convert to text without running user code.
+    #[inline]
+    fn plain_array_text(&mut self, pool: Pool<'_>) -> bool {
+        !self.proto_indices && (self.array_text_holds() || self.check_array_text(pool))
+    }
+
+    /// `ToString` of a plain array without running JavaScript, or `None` for the library.
+    pub(crate) fn array_text(&mut self, pool: Pool<'_>, value: Val) -> Option<Val> {
+        let V::Array(index) = value.unpack() else {
+            return None;
+        };
+        let rec = self.arrays.get(index)?;
+        if rec.props != NO_OBJECT || rec.flags & CUSTOM_PROTO != 0 {
+            return None;
+        }
+        if !self.plain_array_text(pool) {
+            return None;
+        }
+        let mut out = Vec::new();
+        let Ok(true) = self.join_into(pool, index, &[u16::from(b',')], &mut out, &mut Vec::new(), true) else {
+            return None;
+        };
+        self.alloc_str(&out).ok()
+    }
+
+    /// Converts every converting operand of `+` / comparison / `==` (`equality`) when each
+    /// is a plain array, giving both operands as primitives. `None` when any converting
+    /// operand needs `objectOperator`, or when `==` does not convert.
+    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
+    pub(crate) fn array_operands(&mut self, pool: Pool<'_>, a: Val, b: Val, equality: bool) -> Option<(Val, Val)> {
+        if equality {
+            let primitive = |v: Val| {
+                matches!(v.unpack(), V::Num(_) | V::Str(_) | V::Bool(_) | V::Symbol(_) | V::BigInt(_))
+            };
+            if a.converts() && primitive(b) {
+                return Some((self.array_text(pool, a)?, b));
+            }
+            if b.converts() && primitive(a) {
+                return Some((a, self.array_text(pool, b)?));
+            }
+            return None;
+        }
+        if (a.converts() && !a.is_array()) || (b.converts() && !b.is_array()) {
+            return None;
+        }
+        let a = if a.converts() { self.array_text(pool, a)? } else { a };
+        let b = if b.converts() { self.array_text(pool, b)? } else { b };
+        Some((a, b))
     }
 
     /// `target.atom(args)` when `target` is an array or a string, whose methods are
@@ -4125,7 +4264,7 @@ impl Heap {
                                     _ => {}
                                 }
                             }
-                            if nested && !self.plain_array_join(pool) {
+                            if nested && !self.plain_array_text(pool) {
                                 return Ok(None);
                             }
                         }
