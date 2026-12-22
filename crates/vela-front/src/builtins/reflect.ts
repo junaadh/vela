@@ -99,6 +99,84 @@ function reflectSet(target: object, key: PropertyKey, value: unknown, receiver: 
   return defineOwn(receiver, key, { value, writable: true, enumerable: true, configurable: true });
 }
 
+// How a strict write names its receiver: `object '#<B>'`, as the VM does.
+function superReceiver(value: unknown): string {
+  if (typeof value !== "object") {
+    return typeof value + " '" + shownText(value) + "'";
+  }
+  return "object '" + describeReceiver(value) + "'";
+}
+
+// Why OrdinarySet on `home` with `receiver` failed, after `reflectSet` returned false.
+// The Set itself is not repeated.
+function superSetFailed(home: object, name: PropertyKey, receiver: unknown): never {
+  const shown = shownText(name);
+  let at: object | null = home;
+  while (at !== null) {
+    const pair = proxyPair(at);
+    if (pair !== undefined) {
+      const [inner, handler] = pair;
+      const trap = handler.set;
+      if (trap === undefined || trap === null) {
+        at = inner;
+        continue;
+      }
+      throw new TypeError("'set' on proxy: trap returned falsish for property '" + shown + "'");
+    }
+    const found = ownDescriptor(at, name);
+    if (found !== undefined) {
+      if (!("value" in found) && ("get" in found || "set" in found)) {
+        throw new TypeError("Cannot set property " + shown + " of " + (typeof at === "function" ? shownText(at) : describeReceiver(at)) + " which has only a getter");
+      }
+      if (found.writable === false) {
+        throw new TypeError("Cannot assign to read only property '" + shown + "' of " + superReceiver(receiver));
+      }
+      break;
+    }
+    at = objectPrototype(at);
+  }
+  if ((typeof receiver !== "object" && typeof receiver !== "function") || receiver === null) {
+    throw new TypeError("Cannot assign to read only property '" + shown + "' of " + superReceiver(receiver));
+  }
+  const own = ownDescriptor(receiver, name);
+  if (own !== undefined) {
+    if (!("value" in own) && ("get" in own || "set" in own)) {
+      throw new TypeError("Cannot redefine property: " + shown);
+    }
+    throw new TypeError("Cannot assign to read only property '" + shown + "' of " + superReceiver(receiver));
+  }
+  if (!extensible(receiver)) {
+    throw new TypeError("Cannot add property " + shown + ", object is not extensible");
+  }
+  throw new TypeError("Cannot assign to read only property '" + shown + "' of " + superReceiver(receiver));
+}
+
+// `super[key] = value`: convert `key`, then Set on the home `super` reads (`parent`, or
+// `parent.prototype`) with `receiver` as `this`. Classes are strict, so a failed Set
+// throws, as does a home that is `null` or `undefined` (checked after the conversion).
+function superSet(parent: unknown, key: unknown, value: unknown, receiver: unknown, asStatic: boolean): unknown {
+  const name = toPropertyKey(key);
+  let home: unknown = parent;
+  if (!asStatic) {
+    if (parent === null || parent === undefined) {
+      throw new TypeError("Cannot set properties of " + (parent === null ? "null" : "undefined") + " (setting '" + shownText(name) + "')");
+    }
+    home = (parent as Properties).prototype;
+  }
+  if (home === null || home === undefined) {
+    throw new TypeError("Cannot set properties of " + (home === null ? "null" : "undefined") + " (setting '" + shownText(name) + "')");
+  }
+  if (typeof home !== "object" && typeof home !== "function") {
+    throw new TypeError("Cannot set properties of " + shownText(home) + " (setting '" + shownText(name) + "')");
+  }
+  if (!reflectSet(home as object, name, value, receiver)) {
+    superSetFailed(home as object, name, receiver);
+  }
+  return value;
+}
+// What modules call it by (`%super_set`): a prelude global, which a function is not.
+const superSetGlobal = superSet;
+
 // Strict assignment turns a rejected write into an exception. Reflect.set
 // returns the boolean directly and propagates exceptions from the handler.
 // `receiver`: the object written to, when the proxy is on its prototype chain.

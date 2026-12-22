@@ -618,6 +618,8 @@ impl Sources {
         // `arguments` does as well: it is the prelude's `argumentsObject`.
         source.wants_prelude |= desugared.arguments || (iteration && desugared.iterates);
         source.wants_prelude = source.wants_prelude || (iteration && has_for_of(&body));
+        // `super.x = v` writes through the prelude's `superSet`.
+        source.wants_prelude |= has_super_write(&body);
         // Asked only of classes.
         if source.text.contains("class") {
             source.assigned = modules::assigned_names(&body);
@@ -1217,6 +1219,7 @@ const HIDDEN_ALIASES: &[(&str, &str)] = &[
     ("%sloppy_this", "sloppyThis"),
     ("%sync_script", "syncScript"),
     ("%template_object", "templateObjectGlobal"),
+    ("%super_set", "superSetGlobal"),
 ];
 
 fn mentions_prelude(text: &str) -> bool {
@@ -1336,6 +1339,43 @@ fn anonymous_function(value: &ast::Expr) -> bool {
         ast::Expr::Paren(inner) => anonymous_function(&inner.expr),
         _ => false,
     }
+}
+
+/// Whether `body` assigns a `super` property (`super.x = v`, `super.x++`, `for (super.x of xs)`).
+fn has_super_write(body: &[ast::ModuleItem]) -> bool {
+    use swc_ecma_visit::{Visit, VisitWith};
+    struct Finder(bool);
+    fn super_target(expr: &ast::Expr) -> bool {
+        match expr.unwrap_parens() {
+            ast::Expr::SuperProp(_) => true,
+            _ => false,
+        }
+    }
+    impl Visit for Finder {
+        fn visit_assign_expr(&mut self, assign: &ast::AssignExpr) {
+            self.0 |= match &assign.left {
+                ast::AssignTarget::Simple(ast::SimpleAssignTarget::SuperProp(_)) => true,
+                ast::AssignTarget::Simple(ast::SimpleAssignTarget::Paren(paren)) => super_target(&paren.expr),
+                _ => false,
+            };
+            assign.visit_children_with(self);
+        }
+        fn visit_update_expr(&mut self, update: &ast::UpdateExpr) {
+            self.0 |= super_target(&update.arg);
+            update.visit_children_with(self);
+        }
+        fn visit_for_of_stmt(&mut self, statement: &ast::ForOfStmt) {
+            if let ast::ForHead::Pat(pattern) = &statement.left
+                && let ast::Pat::Expr(expr) = &**pattern
+            {
+                self.0 |= super_target(expr);
+            }
+            statement.visit_children_with(self);
+        }
+    }
+    let mut finder = Finder(false);
+    body.visit_with(&mut finder);
+    finder.0
 }
 
 fn has_for_of(body: &[ast::ModuleItem]) -> bool {
@@ -4722,6 +4762,8 @@ enum Place {
     Index(Reg, Reg),
     /// A private member `#x`: object and private-name symbol registers.
     Private(Reg, Reg),
+    /// `super.x` or `super[key]`: parent class, `this`, and the raw (unconverted) key.
+    Super { parent: Reg, receiver: Reg, key: Reg, named: bool },
 }
 
 #[derive(Clone, Copy)]
@@ -7392,10 +7434,19 @@ impl<'a> Builder<'a> {
                 }
             }
             ast::ForHead::Pat(pattern) => {
-                let ast::Pat::Ident(binding) = &**pattern else {
-                    return Err(self.error(&**pattern, "destructuring is unsupported"));
-                };
-                self.assign(&Place::Local(binding.id.clone()), element);
+                match &**pattern {
+                    ast::Pat::Ident(binding) => {
+                        self.assign(&Place::Local(binding.id.clone()), element);
+                    }
+                    ast::Pat::Expr(expr) if matches!(expr.unwrap_parens(), ast::Expr::SuperProp(_)) => {
+                        let ast::Expr::SuperProp(member) = expr.unwrap_parens() else {
+                            unreachable!("matched above")
+                        };
+                        let place = self.super_place(member)?;
+                        self.assign(&place, element);
+                    }
+                    other => return Err(self.error(other, "destructuring is unsupported")),
+                }
             }
             ast::ForHead::UsingDecl(declaration) => {
                 return Err(self.error(&**declaration, "using declarations are unsupported"));
@@ -7902,28 +7953,35 @@ impl<'a> Builder<'a> {
     /// `x++`, `x--`, `++x` and `--x` on a local or a property. The old value is converted
     /// to a number first; postfix returns that number.
     fn update(&mut self, update: &ast::UpdateExpr) -> Result<ExprValue> {
-        let place = match &*update.arg {
+        let place = match update.arg.unwrap_parens() {
             ast::Expr::Ident(name) => Place::Local(name.clone()),
             ast::Expr::Member(member) => self.member_place(member)?,
+            ast::Expr::SuperProp(member) => self.super_place(member)?,
             _ => return Err(self.error(update, "unsupported increment target")),
         };
         let outer = self.loc;
         self.loc = self.context.source.position(&update.arg).unwrap_or(outer);
         // Read without a live value, so a typed number costs no conversion: each copy
         // then pushes exactly one value for the old number, whatever its type.
-        let (read, ty) = match &place {
-            Place::Local(name) => self.read(name)?,
-            Place::Prop(object, name) => (Op::GetProp(*object, name.clone()), Type::Value),
-            Place::Index(object, key) => (Op::GetIndex(*object, *key), Type::Value),
-            Place::Private(object, key) => (
-                Op::Native {
-                    name: "privateGet".into(),
-                    args: vec![*object, *key],
-                },
-                Type::Value,
-            ),
+        let (old, ty) = match &place {
+            Place::Super { .. } => (self.load(&place)?.reg, Type::Value),
+            _ => {
+                let (read, ty) = match &place {
+                    Place::Local(name) => self.read(name)?,
+                    Place::Prop(object, name) => (Op::GetProp(*object, name.clone()), Type::Value),
+                    Place::Index(object, key) => (Op::GetIndex(*object, *key), Type::Value),
+                    Place::Private(object, key) => (
+                        Op::Native {
+                            name: "privateGet".into(),
+                            args: vec![*object, *key],
+                        },
+                        Type::Value,
+                    ),
+                    Place::Super { .. } => unreachable!("matched above"),
+                };
+                (self.emit(read), ty)
+            }
         };
-        let old = self.emit(read);
         self.loc = outer;
         // A number steps by 1; anything else by 1 of its numeric type (`1n` for a BigInt).
         let (old, new) = if ty == Type::Number {
@@ -7960,10 +8018,14 @@ impl<'a> Builder<'a> {
             ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(member)) => {
                 self.member_place(member)
             }
+            ast::AssignTarget::Simple(ast::SimpleAssignTarget::SuperProp(member)) => {
+                self.super_place(member)
+            }
             ast::AssignTarget::Simple(ast::SimpleAssignTarget::Paren(paren)) => {
-                match &*paren.expr {
+                match paren.expr.unwrap_parens() {
                     ast::Expr::Ident(name) => Ok(Place::Local(name.clone())),
                     ast::Expr::Member(member) => self.member_place(member),
+                    ast::Expr::SuperProp(member) => self.super_place(member),
                     _ => Err(self.error(node, "unsupported assignment target")),
                 }
             }
@@ -8767,15 +8829,49 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// `super.name`: the parent prototype's property (instance methods and constructors).
-    fn super_get(&mut self, member: &ast::SuperPropExpr) -> Result<Reg> {
+    /// `super.x` or `super[k]` as an assignment place: `this` first (so a derived
+    /// constructor before `super()` throws before the key runs), then the raw key.
+    /// Conversion happens at the read and again at the write.
+    fn super_place(&mut self, member: &ast::SuperPropExpr) -> Result<Place> {
+        if self.binding("%parent").is_none() {
+            return Err(self.error(member, "super outside a derived class"));
+        }
+        let receiver = self.this_value();
+        self.live.push((receiver, Type::Value));
+        let (key, named) = match &member.prop {
+            ast::SuperProp::Ident(name) => {
+                (self.value(Op::ConstString(name.sym.encode_utf16().collect()), Type::String).reg, true)
+            }
+            ast::SuperProp::Computed(computed) => (self.expr(&computed.expr)?.reg, false),
+        };
         let parent = self.parent_class(member)?;
-        // In static code the parent class itself; elsewhere its prototype.
-        let prototype = if self.binding("%static_home").is_some() {
+        self.live.push((parent, Type::Value));
+        Ok(Place::Super { parent, receiver, key, named })
+    }
+
+    /// The object `super` reads and writes: the parent class in static code, else its
+    /// `prototype`.
+    fn super_home(&mut self, parent: Reg) -> Reg {
+        if self.binding("%static_home").is_some() {
             parent
         } else {
             self.emit(Op::GetProp(parent, units("prototype")))
-        };
+        }
+    }
+
+    /// A copy of `key` converted for a super read; the raw key stays in the place.
+    fn super_read_key(&mut self, key: Reg, named: bool) -> Reg {
+        if named || self.context.prelude {
+            key
+        } else {
+            self.value(Op::Native { name: "propertyKey".into(), args: vec![key] }, Type::Value).reg
+        }
+    }
+
+    /// `super.name`: the parent prototype's property (instance methods and constructors).
+    fn super_get(&mut self, member: &ast::SuperPropExpr) -> Result<Reg> {
+        let parent = self.parent_class(member)?;
+        let prototype = self.super_home(parent);
         let key = match &member.prop {
             ast::SuperProp::Ident(name) => self.emit(Op::ConstString(name.sym.encode_utf16().collect())),
             ast::SuperProp::Computed(computed) => self.property_key(&computed.expr)?,
@@ -9801,6 +9897,17 @@ impl<'a> Builder<'a> {
                 },
                 Type::Value,
             ),
+            Place::Super { parent, receiver, key, named } => {
+                let key = self.super_read_key(*key, *named);
+                let home = self.super_home(*parent);
+                self.value(
+                    Op::Native {
+                        name: "superGet".into(),
+                        args: vec![home, key, *receiver],
+                    },
+                    Type::Value,
+                )
+            }
         })
     }
 
@@ -9836,6 +9943,7 @@ impl<'a> Builder<'a> {
             Place::Index(_, key) => key,
             Place::Local(_) => unreachable!("a member is never a local"),
             Place::Private(..) => return Err(self.error(member, "SyntaxError: Private fields can not be deleted")),
+            Place::Super { .. } => unreachable!("delete is not a super property"),
         };
         self.loc = self.context.source.position(target).unwrap_or(self.loc);
         let op = Op::CallValue {
@@ -10010,6 +10118,15 @@ impl<'a> Builder<'a> {
                 self.emit(Op::Native {
                     name: "privateSet".into(),
                     args: vec![*object, *key, value.reg],
+                });
+                value
+            }
+            Place::Super { parent, receiver, key, .. } => {
+                let helper = self.read_hidden("%super_set");
+                let as_static = self.emit(Op::ConstBoolean(self.binding("%static_home").is_some()));
+                self.emit(Op::CallValue {
+                    callee: helper,
+                    args: vec![*parent, *key, value.reg, *receiver, as_static],
                 });
                 value
             }
@@ -10754,6 +10871,17 @@ impl<'n> Mentions<'n> {
                     ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(member)) => {
                         self.member(member)?
                     }
+                    ast::AssignTarget::Simple(ast::SimpleAssignTarget::SuperProp(member)) => {
+                        self.super_use();
+                        if let ast::SuperProp::Computed(computed) = &member.prop {
+                            self.expr(&computed.expr)?;
+                        }
+                    }
+                    ast::AssignTarget::Simple(ast::SimpleAssignTarget::Paren(paren))
+                        if matches!(paren.expr.unwrap_parens(), ast::Expr::SuperProp(_)) =>
+                    {
+                        self.expr(&paren.expr)?;
+                    }
                     _ => return None,
                 }
                 self.expr(&assignment.right)?;
@@ -11021,10 +11149,13 @@ impl<'n> Mentions<'n> {
             }
             ast::Stmt::ForOf(statement) => {
                 if let ast::ForHead::Pat(pattern) = &statement.left {
-                    let ast::Pat::Ident(name) = &**pattern else {
-                        return None;
-                    };
-                    self.mention(name.id.sym.as_str());
+                    match &**pattern {
+                        ast::Pat::Ident(name) => self.mention(name.id.sym.as_str()),
+                        ast::Pat::Expr(expr) if matches!(expr.unwrap_parens(), ast::Expr::SuperProp(_)) => {
+                            self.expr(expr)?;
+                        }
+                        _ => return None,
+                    }
                 }
                 self.expr(&statement.right)?;
                 let mut declared = Vec::new();

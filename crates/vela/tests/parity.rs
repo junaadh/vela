@@ -339,6 +339,11 @@ fn super_runs_once_and_before_this() {
 }
 
 #[test]
+fn super_property_assignment() {
+    agree_with_file("super_assign.mjs");
+}
+
+#[test]
 fn classes_called_without_new() {
     agree_with_file("class_calls.cjs");
 }

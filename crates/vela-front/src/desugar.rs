@@ -112,6 +112,8 @@ enum Target {
     Name(ast::Ident),
     /// An assignment pattern's member target, `[o.a] = ...`.
     Member(ast::MemberExpr),
+    /// An assignment pattern's `super` target, `[super.x] = ...`.
+    Super(ast::SuperPropExpr),
     /// A temporary.
     Temp(String),
 }
@@ -225,7 +227,14 @@ impl Desugar {
             ast::Pat::Ident(binding) => steps.push((Target::Name(binding.id.clone()), src)),
             ast::Pat::Expr(target) => match &**target {
                 ast::Expr::Member(member) => steps.push((Target::Member(member.clone()), src)),
+                ast::Expr::SuperProp(member) => steps.push((Target::Super(member.clone()), src)),
                 ast::Expr::Ident(ident) => steps.push((Target::Name(ident.clone()), src)),
+                ast::Expr::Paren(paren) if matches!(&*paren.expr, ast::Expr::SuperProp(_)) => {
+                    let ast::Expr::SuperProp(member) = &*paren.expr else {
+                        unreachable!("matched above")
+                    };
+                    steps.push((Target::Super(member.clone()), src));
+                }
                 other => self.fail(other.span(), "unsupported destructuring target"),
             },
             ast::Pat::Assign(assign) => {
@@ -756,6 +765,10 @@ impl VisitMut for Desugar {
                         self.fail(member.span, "unsupported destructuring target");
                         return;
                     }
+                    Target::Super(member) => {
+                        self.fail(member.span, "unsupported destructuring target");
+                        return;
+                    }
                 };
                 decls.push(declarator(pattern, Some(value), item.span));
             }
@@ -810,6 +823,9 @@ impl VisitMut for Desugar {
                 }
                 Target::Member(member) => {
                     ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(member))
+                }
+                Target::Super(member) => {
+                    ast::AssignTarget::Simple(ast::SimpleAssignTarget::SuperProp(member))
                 }
                 Target::Temp(temp) => {
                     if let Some(temps) = self.temps.last_mut() {

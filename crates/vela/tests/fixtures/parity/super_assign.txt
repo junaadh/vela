@@ -1,0 +1,33 @@
+named 4 4 true
+keyed 5 5
+add 5 5 2
+inc 2 3 2
+pre 3 3 2
+nullish miss 2 false
+nullish hit 9 9
+or miss 2 false
+or hit 9 9
+and miss 0 false
+and hit 9 9
+obj 7
+arr 8
+each 1,2,3
+in p,q
+order plain plain,toString,set
+order compound compound,toString,get,toString,set 3
+order update update,toString,get,toString,set 1
+order skip set,skip,toString,get
+order take set,take,toString,get undefined
+order pat pat,get a,toString,set,get
+setter this 11 true
+readonly ! TypeError Cannot assign to read only property 'ro' of object '#<B>'
+readonly own ! TypeError Cannot assign to read only property 'own' of object '#<B>'
+getter only ! TypeError Cannot set property go of #<A> which has only a getter
+frozen ! TypeError Cannot add property x, object is not extensible
+proxy ! TypeError 'set' on proxy: trap returned falsish for property 'px'
+static 12 12 true undefined
+redefine ! TypeError Cannot redefine property: s
+arrow 13 13
+arrow keyed 14 14
+before super ! ReferenceError Must call super constructor in derived class before accessing 'this' or returning from derived constructor
+each keyed 4,5
