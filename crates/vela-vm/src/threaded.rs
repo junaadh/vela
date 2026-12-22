@@ -2027,6 +2027,19 @@ handler! {
 }
 
 handler! {
+    #[inline(never)]
+    fn op_instance_of_slow(code, pc, cx) {
+        decode!(Insn::InstanceOf { dst, value, class });
+        check!(dst, value, class);
+        match cx.vm.heap.instance_of(cx.program.pool(), r!(value), r!(class)) {
+            Ok(found) => w!(dst, Val::bool(found)),
+            Err(error) => accessor_or_fail!(error, u32::from(dst)),
+        }
+        next!(pc + 1)
+    }
+}
+
+handler! {
     /// `iter.len` on anything but an array: a string's length, or the error.
     #[inline(never)]
     fn op_iter_len_slow(code, pc, cx) {
@@ -3305,6 +3318,17 @@ handlers! {
         check!(dst);
         w!(dst, cx.vm.this_arg);
         next!(pc + 1)
+    }
+
+    Callee { dst } => fn op_callee(code, pc, cx) {
+        check!(dst);
+        w!(dst, cx.vm.callee);
+        next!(pc + 1)
+    }
+
+    InstanceOf { dst, value, class } => fn op_instance_of(code, pc, cx) {
+        let _ = (dst, value, class);
+        slow!(op_instance_of_slow)
     }
 
     /// `[callee, this, len, slots...]`. A function or a class's constructor: entered

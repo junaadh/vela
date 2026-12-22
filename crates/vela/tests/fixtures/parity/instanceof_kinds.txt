@@ -1,0 +1,6 @@
+io [true,false,false,false,true,true,true]
+io bad TypeError Right-hand side of 'instanceof' is not an object
+io obj TypeError Right-hand side of 'instanceof' is not callable
+io has true
+io get false
+io proxy true

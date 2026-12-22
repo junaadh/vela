@@ -272,6 +272,11 @@ fn process_env_is_no_proxy() {
 }
 
 #[test]
+fn instanceof_with_every_kind_of_class() {
+    agree_with_file("instanceof_kinds.cjs");
+}
+
+#[test]
 fn json_text_of_values() {
     agree_with_file("json_layout.cjs");
     agree_with_file("json_plain.cjs");
