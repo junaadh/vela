@@ -219,6 +219,11 @@ fn get_or_insert_methods() {
 }
 
 #[test]
+fn spread_reads_iterators_and_copies_plain_arrays() {
+    agree_with_file("spread.mjs");
+}
+
+#[test]
 fn writes_reach_proxies_on_the_chain() {
     agree_with_file("proxy_chain_set.cjs");
 }

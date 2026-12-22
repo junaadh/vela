@@ -1342,6 +1342,21 @@ handler! {
 
 handler! {
     #[inline(never)]
+    fn op_array_push_slow(code, pc, cx) {
+        decode!(Insn::ArrayPush { dst, array, value });
+        check!(dst, array, value);
+        let target = r!(array);
+        if let Err(error) = cx.vm.heap.append_elements(target, &[r!(value)]) {
+            fail!(error)
+        }
+        w!(dst, target);
+        safepoint!();
+        next!(pc + 1)
+    }
+}
+
+handler! {
+    #[inline(never)]
     fn op_array_extend_slow(code, pc, cx) {
         decode!(Insn::ArrayExtend { dst, array, src });
         check!(dst, array, src);
@@ -2821,6 +2836,16 @@ handlers! {
         };
         refresh!();
         next!(entry)
+    }
+
+    ArrayPush { dst, array, value } => fn op_array_push(code, pc, cx) {
+        check!(dst, array, value);
+        let target = r!(array);
+        if cx.vm.heap.push_fast(target, r!(value)).is_none() {
+            slow!(op_array_push_slow)
+        }
+        w!(dst, target);
+        next!(pc + 1)
     }
 
     ArrayExtend { dst, array, src } => fn op_array_extend(code, pc, cx) {

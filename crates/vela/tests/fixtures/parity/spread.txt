@@ -1,0 +1,31 @@
+plain literal 0,1,2,3
+plain call 0,1,2,3
+plain new 0,1,2,3
+get 1
+getter literal 1,9
+get 0
+getter call 8,2
+hole proto literal 0,p,2
+hole proto call 0,p,2
+hole proto new 0,p,2
+Array.prototype hole 0,q,2 0,q,2
+patched iterator literal x,y
+patched iterator variable x,y x,y
+spread then mutate 1,2 9,2,3
+spread onto self 1,2,1,2
+set 1,2
+string literal a,b
+string call a,b
+generator 1,2
+max empty -Infinity
+min empty Infinity
+max two 2
+min two 1
+max nan NaN
+min nan NaN
+max zeros 0 true
+min zeros -0 true
+max strings 10
+min strings 2
+max spread 3
+min spread 1

@@ -3452,7 +3452,7 @@ impl Heap {
         Ok(Val::array(index))
     }
 
-    fn array(&self, index: u32) -> Result<ArrayRec, RunError> {
+    pub(crate) fn array(&self, index: u32) -> Result<ArrayRec, RunError> {
         self.arrays
             .get(index)
             .copied()
@@ -4178,6 +4178,44 @@ impl Heap {
         for &value in values {
             let len = self.array(index)?.len;
             self.set_element(index, len, value)?;
+        }
+        Ok(())
+    }
+
+    /// Appends array `src`'s slots to array `target`. Holes become `undefined` only when
+    /// `src` is holey. The source record is read again after the target grows, because
+    /// growing can move the slots.
+    pub(crate) fn append_array(&mut self, target: Val, src: Val) -> Result<(), RunError> {
+        let (V::Array(dst), V::Array(from)) = (target.unpack(), src.unpack()) else {
+            return Err(RunError::Fault(Fault::NotArray));
+        };
+        let add = self.array(from)?.len;
+        let holey = self.array(from)?.flags & HOLEY != 0;
+        let target_rec = self.array(dst)?;
+        let start = target_rec.len;
+        if add == 0 {
+            return Ok(());
+        }
+        let end = start.checked_add(add).ok_or(Fault::ArrayTooLong)?;
+        self.set_len(dst, end)?;
+        // `set_len` marks the target holey and fills the new slots with holes. Every new
+        // slot is written next, so the flags from before the grow still hold.
+        self.arrays.items[dst as usize].flags = target_rec.flags;
+        // Growing may have moved either array's slots.
+        let src_rec = self.array(from)?;
+        let dst_rec = self.array(dst)?;
+        let src_at = src_rec.start as usize;
+        let dst_at = (dst_rec.start + start) as usize;
+        let n = add as usize;
+        if holey {
+            for i in 0..n {
+                let value = self.slots.data[src_at + i].unhole();
+                self.slots.data[dst_at + i] = value;
+            }
+        } else {
+            // After the grow the destination starts at the old length, so a spread of an
+            // array onto itself copies a prefix onto a range that does not overlap it.
+            self.slots.data.copy_within(src_at..src_at + n, dst_at);
         }
         Ok(())
     }

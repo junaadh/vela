@@ -149,5 +149,7 @@ const directFunctions: unknown[] = [
   Map.prototype.delete,
   Set.prototype.delete,
   Object.fromEntries,
+  Math.max,
+  Math.min,
 ];
 for (let i = 0; i < directFunctions.length; i++) __vela_native("setDirect", i, directFunctions[i]);

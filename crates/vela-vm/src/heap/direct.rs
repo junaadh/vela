@@ -92,6 +92,8 @@ pub(crate) enum Direct {
     MapDelete,
     SetDelete,
     ObjectFromEntries,
+    MathMax,
+    MathMin,
     /// See `Heap::promise_call`.
     PromiseThen,
     PromiseCatch,
@@ -167,7 +169,7 @@ impl Each {
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 90] = [
+const ALL: [Direct; 92] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -258,6 +260,8 @@ const ALL: [Direct; 90] = [
     Direct::MapDelete,
     Direct::SetDelete,
     Direct::ObjectFromEntries,
+    Direct::MathMax,
+    Direct::MathMin,
 ];
 
 /// A built-in function's own entry: its receiver and its arguments, where every call leaves
@@ -294,7 +298,7 @@ macro_rules! leaves {
 const LEAVES: [Leaf; ALL.len()] = leaves!(
     0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33
     34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 66 67 68 69 70 71 72 73 74 75
-    76 77 78 79 80 81 82 83 84 85 86 87 88 89
+    76 77 78 79 80 81 82 83 84 85 86 87 88 89 90 91
 );
 
 impl Heap {
@@ -436,6 +440,7 @@ impl Heap {
                 _ => None,
             },
             Direct::ObjectFromEntries => self.from_entries(pool, arg(0))?,
+            Direct::MathMax | Direct::MathMin => native::extreme_of_numbers(args, direct == Direct::MathMax).map(Val::num),
             Direct::ObjectAssign => self.assign(pool, args)?,
             Direct::DefineProperty => self.define_new(pool, arg(0), arg(1), arg(2))?,
             Direct::ObjectFreeze => match arg(0).unpack() {
@@ -550,17 +555,29 @@ impl Heap {
         })
     }
 
-    /// What iterating `value` gives, when it is an array without holes and nothing about
-    /// iterating arrays was changed.
-    pub(super) fn plain_elements(&mut self, pool: Pool<'_>, value: Val) -> Result<Option<Vec<Val>>, RunError> {
+    /// Whether spreading `value` is copying a plain array by index: it iterates plainly,
+    /// has no index accessor and no real hole. The same test `plain_elements` uses.
+    pub(crate) fn spreads_plainly(&mut self, pool: Pool<'_>, value: Val) -> Result<bool, RunError> {
         let V::Array(index) = value.unpack() else {
-            return Ok(None);
+            return Ok(false);
         };
         let flags = self.array(index)?.flags;
         if flags & INDEX_ACCESSOR != 0 || flags & HOLEY != 0 && self.elements(index).contains(&Val::HOLE) {
+            return Ok(false);
+        }
+        self.iterates_plainly(pool, value)
+    }
+
+    /// What iterating `value` gives, when it is an array without holes and nothing about
+    /// iterating arrays was changed.
+    pub(super) fn plain_elements(&mut self, pool: Pool<'_>, value: Val) -> Result<Option<Vec<Val>>, RunError> {
+        if !self.spreads_plainly(pool, value)? {
             return Ok(None);
         }
-        Ok(self.iterates_plainly(pool, value)?.then(|| self.elements(index).to_vec()))
+        let V::Array(index) = value.unpack() else {
+            return Ok(None);
+        };
+        Ok(Some(self.elements(index).to_vec()))
     }
 
     /// Whether `value` is an array whose iterator is the one the prelude defines, with its

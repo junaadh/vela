@@ -239,6 +239,30 @@ natives! {
     SET_REALM = "setRealm",
     PLAIN_SET_STORE = "plainSetStore",
     SET_ITERATION_HOLDS = "setIterationHolds",
+    ARRAY_SPREADS = "arraySpreads",
+}
+
+/// The next of `best` and `v` for `Math.max` (`max`) or `Math.min`. NaN wins; of two
+/// zeros, `max` keeps `+0` and `min` keeps `-0`.
+pub(crate) fn better_extreme(best: f64, v: f64, max: bool) -> f64 {
+    let better = if v.is_nan() || best.is_nan() {
+        v.is_nan()
+    } else if v == best {
+        v.is_sign_negative() != max && best.is_sign_negative() == max
+    } else {
+        (v > best) == max
+    };
+    if better { v } else { best }
+}
+
+/// `Math.max` or `Math.min` of arguments that are already numbers. `None` when any
+/// argument is not a number, so the prelude converts them in order.
+pub(crate) fn extreme_of_numbers(args: &[Val], max: bool) -> Option<f64> {
+    let mut best = if max { f64::NEG_INFINITY } else { f64::INFINITY };
+    for &arg in args {
+        best = better_extreme(best, arg.as_num()?, max);
+    }
+    Some(best)
 }
 
 /// The index of native `name`.
@@ -323,18 +347,7 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
             let max = id == id::MAX;
             let mut best = if max { f64::NEG_INFINITY } else { f64::INFINITY };
             for i in 0..args.len() {
-                let v = num(heap, i)?;
-                let better = if v.is_nan() || best.is_nan() {
-                    v.is_nan()
-                } else if v == best {
-                    // +0 beats -0 for max, -0 beats +0 for min.
-                    v.is_sign_negative() != max && best.is_sign_negative() == max
-                } else {
-                    (v > best) == max
-                };
-                if better {
-                    best = v;
-                }
+                best = better_extreme(best, num(heap, i)?, max);
             }
             Ok(Val::num(best))
         }
@@ -800,6 +813,8 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
         // `arrayIterates(value)`: whether `value` is an array, which iterating reads by index:
         // the program's check. `arrayItself` is the library's (see `array_check` in vela-front).
         id::ARRAY_ITERATES => Ok(Val::bool(heap.iterates_plainly(pool, arg(0))?)),
+        // `arraySpreads(value)`: a spread may copy this array by index.
+        id::ARRAY_SPREADS => Ok(Val::bool(heap.spreads_plainly(pool, arg(0))?)),
         // `plainSetStore(value)`: the store of a `Set` whose iterator is the prelude's, or `undefined`.
         id::PLAIN_SET_STORE => Ok(heap.plain_set_store(pool, arg(0))?.unwrap_or(Val::UNDEFINED)),
         // `setIterationHolds()`: whether the shapes `plainSetStore` checked are unchanged, so no `return` was added.

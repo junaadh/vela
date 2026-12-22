@@ -3298,6 +3298,9 @@ impl Vm {
 
     /// Appends what `...src` spreads to array `target`.
     fn extend_array(&mut self, pool: Pool<'_>, target: Val, src: Val) -> Result<(), RunError> {
+        if matches!(src.unpack(), V::Array(_)) {
+            return self.heap.append_array(target, src);
+        }
         let mut values = std::mem::take(&mut self.native_args);
         values.clear();
         let spread = self.heap.spread_values(pool, src, &mut values);
@@ -3308,6 +3311,19 @@ impl Vm {
 
     /// Puts what `...array` spreads at `top`, as arguments: how many there are.
     fn pass_spread(&mut self, program: &Program, array: Val, top: usize) -> Result<usize, RunError> {
+        if let V::Array(index) = array.unpack() {
+            let len = self.heap.array(index)?.len as usize;
+            let holey = self.heap.holey(array);
+            self.reserve(top + len);
+            if holey {
+                for i in 0..len {
+                    self.regs[top + i] = self.heap.elements(index)[i].unhole();
+                }
+            } else {
+                self.regs[top..top + len].copy_from_slice(self.heap.elements(index));
+            }
+            return Ok(len);
+        }
         let mut values = std::mem::take(&mut self.native_args);
         values.clear();
         let spread = self.heap.spread_values(program.pool(), array, &mut values);

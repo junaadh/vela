@@ -4421,6 +4421,12 @@ impl Context<'_> {
     fn array_check(&self) -> &'static str {
         if self.realm_bound() { "arrayIterates" } else { "arrayItself" }
     }
+
+    /// The native that says a spread may copy an array by index. Library code keeps
+    /// `arrayItself`; user code needs a plain iterator, no index accessor and no hole.
+    fn spread_check(&self) -> &'static str {
+        if self.realm_bound() { "arraySpreads" } else { "arrayItself" }
+    }
 }
 
 impl Context<'_> {
@@ -9619,6 +9625,14 @@ impl<'a> Builder<'a> {
                 let value = self.expr(&args[0].expr)?.reg;
                 let op = Op::Native {
                     name: self.context.array_check().into(),
+                    args: vec![value],
+                };
+                Ok(self.value(op, Type::Value))
+            }
+            "%spread_array" => {
+                let value = self.expr(&args[0].expr)?.reg;
+                let op = Op::Native {
+                    name: self.context.spread_check().into(),
                     args: vec![value],
                 };
                 Ok(self.value(op, Type::Value))
