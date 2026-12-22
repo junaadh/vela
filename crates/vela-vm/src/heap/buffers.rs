@@ -299,6 +299,8 @@ struct Buffer {
     len: usize,
     /// Set by `buffer_detach`. A zero-length buffer that was never detached is not detached.
     detached: bool,
+    /// How many `ArrayBuffer`/`SharedArrayBuffer` objects name this storage.
+    refs: u32,
 }
 
 impl Buffer {
@@ -352,10 +354,21 @@ impl Buffers {
         let index = host & !TAG_MASK;
         match host & TAG_MASK {
             BUFFER_TAG => {
-                if let Some(buffer) = self.buffers.get_mut(index as usize).and_then(Option::take) {
-                    self.bytes -= buffer.words.len() * 8;
-                    self.free_buffers.push(index);
+                let Some(slot) = self.buffers.get_mut(index as usize) else {
+                    return;
+                };
+                let Some(buffer) = slot.as_mut() else {
+                    return;
+                };
+                if buffer.refs > 1 {
+                    buffer.refs -= 1;
+                    return;
                 }
+                let Some(buffer) = slot.take() else {
+                    return;
+                };
+                self.bytes -= buffer.words.len() * 8;
+                self.free_buffers.push(index);
             }
             VIEW_TAG => {
                 if let Some(slot) = self.views.get_mut(index as usize)
@@ -461,7 +474,7 @@ impl Heap {
         words.resize(len.div_ceil(8), 0);
         self.buffers.bytes += words.len() * 8;
         self.allocated += words.len() * 8;
-        let buffer = Buffer { words, len, detached: false };
+        let buffer = Buffer { words, len, detached: false, refs: 1 };
         let index = match self.buffers.free_buffers.pop() {
             Some(index) => {
                 self.buffers.buffers[index as usize] = Some(buffer);
@@ -524,18 +537,21 @@ impl Heap {
                 buffer.bytes_mut()[old..].fill(0);
             }
         }
-        for slot in &mut self.buffers.views {
-            let Some(view) = slot else { continue };
-            if view.buffer != value {
+        for i in 0..self.buffers.views.len() {
+            let Some(view) = self.buffers.views[i] else { continue };
+            if self.buffer_index(view.buffer) != Some(index) {
                 continue;
             }
             let size = ElementKind::from_code(view.kind).map_or(1, ElementKind::size);
             let room = len.checked_sub(view.offset as usize).map(|bytes| bytes / size);
-            view.length = match (view.fixed, room) {
+            let length = match (view.fixed, room) {
                 (Some(fixed), Some(room)) if fixed as usize <= room => fixed,
                 (None, Some(room)) => room as u32,
                 _ => 0,
             };
+            if let Some(slot) = self.buffers.views[i].as_mut() {
+                slot.length = length;
+            }
         }
         Ok(())
     }
@@ -557,13 +573,43 @@ impl Heap {
             _ => 0,
         };
         self.buffers.bytes = self.buffers.bytes.saturating_sub(freed);
-        for slot in &mut self.buffers.views {
-            if let Some(view) = slot
-                && view.buffer == value
-            {
-                view.length = 0;
+        for i in 0..self.buffers.views.len() {
+            let Some(view) = self.buffers.views[i] else { continue };
+            if self.buffer_index(view.buffer) != Some(index) {
+                continue;
+            }
+            if let Some(slot) = self.buffers.views[i].as_mut() {
+                slot.length = 0;
             }
         }
+    }
+
+    /// Makes `target` name the same bytes as `source`. `structuredClone` of a
+    /// `SharedArrayBuffer` shares memory this way. Both must already be buffers.
+    pub(crate) fn buffer_share(&mut self, source: Val, target: Val) -> Result<(), RunError> {
+        let source_index = self.buffer_index(source).ok_or(Fault::NotArrayBuffer)?;
+        let target_index = self.buffer_index(target).ok_or(Fault::NotArrayBuffer)?;
+        if source_index == target_index {
+            return Ok(());
+        }
+        {
+            let Some(Some(buffer)) = self.buffers.buffers.get_mut(source_index as usize) else {
+                return Err(RunError::Fault(Fault::NotArrayBuffer));
+            };
+            buffer.refs = buffer.refs.saturating_add(1);
+        }
+        self.buffers.release(BUFFER_TAG | target_index);
+        let V::Object(object) = target.unpack() else {
+            return Err(RunError::Fault(Fault::NotObject));
+        };
+        let rec = self.objects.get_mut(object).ok_or(Fault::NotObject)?;
+        rec.host = BUFFER_TAG | source_index;
+        Ok(())
+    }
+
+    /// Whether view `value` follows its buffer's length.
+    pub(crate) fn view_tracks(&self, value: Val) -> bool {
+        self.view(value).is_some_and(|view| view.fixed.is_none())
     }
 
     /// The byte length of `ArrayBuffer` `value`.

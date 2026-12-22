@@ -258,6 +258,7 @@ const { lazyPrimordial, allPrimordials } = (function makePrimordials(): {
     "ReferenceError",
     "RegExp",
     "Set",
+    "SharedArrayBuffer",
     "String",
     "Symbol",
     "SyntaxError",

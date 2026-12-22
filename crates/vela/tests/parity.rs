@@ -412,6 +412,11 @@ fn generators_bind_parameters_at_the_call() {
 }
 
 #[test]
+fn structured_clone_uses_brands() {
+    agree_with_file("structured_clone_brands.mjs");
+}
+
+#[test]
 fn classes_called_without_new() {
     agree_with_file("class_calls.cjs");
 }

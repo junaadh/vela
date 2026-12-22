@@ -9,8 +9,15 @@ import { ReadableStream } from 'node:internal/webstreams/readablestream';
 
 type HeadersInit = Headers | [string, string][] | Record<string, string>;
 
+let isHeaders: (value: unknown) => value is Headers;
+
 export class Headers {
   #entries: Array<[string, string]> = [];
+
+  static {
+    isHeaders = (value: unknown): value is Headers =>
+      typeof value === 'object' && value !== null && #entries in value;
+  }
 
   constructor(init?: HeadersInit) {
     if (!init) return;
@@ -606,4 +613,5 @@ export async function fetch(input: string | URL | Request, init?: RequestInit): 
   });
 }
 
+export { isHeaders };
 export default { Headers, Request, Response, FormData, fetch };

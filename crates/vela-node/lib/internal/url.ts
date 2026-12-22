@@ -388,6 +388,7 @@ let setURLSearchParams: (obj: URLSearchParams, query: string | undefined) => voi
  * @type {(value: unknown) => value is URL}
  */
 let isURLInstance: (value: unknown) => value is URL;
+let isURLSearchParamsInstance: (value: unknown) => value is URLSearchParams;
 /**
  * Returns the canonical serialization of a URL from its private state.
  * @type {(value: URL) => string}
@@ -506,6 +507,8 @@ class URLSearchParams {
   declare [Symbol.iterator]: () => URLSearchParamsIterator;
 
   static {
+    isURLSearchParamsInstance = (value: unknown): value is URLSearchParams =>
+      typeof value === 'object' && value !== null && #searchParams in value;
     setURLSearchParamsContext = (obj, ctx) => {
       obj.#context = ctx;
     };
@@ -1939,6 +1942,7 @@ export {
   encodeStr,
   isURL,
   isURLInstance,
+  isURLSearchParamsInstance,
   getURLHref,
 
   urlUpdateActions,

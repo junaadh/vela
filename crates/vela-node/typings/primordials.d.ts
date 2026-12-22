@@ -175,6 +175,11 @@ declare namespace primordials {
   export const ArrayBufferPrototypeSlice: UncurryThis<typeof ArrayBuffer.prototype.slice>
   export const ArrayBufferPrototypeTransfer: UncurryThis<typeof ArrayBuffer.prototype.transfer>
   export const ArrayBufferPrototypeGetByteLength: UncurryGetter<typeof ArrayBuffer.prototype , "byteLength">;
+  export const ArrayBufferPrototypeGetMaxByteLength: UncurryGetter<typeof ArrayBuffer.prototype, "maxByteLength">;
+  export import SharedArrayBuffer = globalThis.SharedArrayBuffer;
+  export const SharedArrayBufferPrototypeGetByteLength: UncurryGetter<typeof SharedArrayBuffer.prototype, "byteLength">;
+  export const SharedArrayBufferPrototypeGetMaxByteLength: UncurryGetter<typeof SharedArrayBuffer.prototype, "maxByteLength">;
+  export const SharedArrayBufferPrototypeGetGrowable: UncurryGetter<typeof SharedArrayBuffer.prototype, "growable">;
   export import BigInt = globalThis.BigInt;
   export const BigIntPrototype: typeof BigInt.prototype
   export const BigIntAsUintN: typeof BigInt.asUintN

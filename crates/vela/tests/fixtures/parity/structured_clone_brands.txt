@@ -1,0 +1,25 @@
+inherit-date {}
+fn ! DataCloneError function f() {} could not be cloned.
+proxy ! DataCloneError #<Object> could not be cloned.
+proxy-arr ! DataCloneError [object Array] could not be cloned.
+sym ! DataCloneError Symbol(s) could not be cloned.
+private {"y":2}
+patched 2 1970-01-01T00:00:00.000Z
+getter-del {"a":1,"d":3}
+map-snap 2 true false
+identity true
+holes true false 3 y
+sab false 7
+transfer-order transfer,value
+transfer-fail false () => 1 could not be cloned.
+err-name RangeError
+url ! DataCloneError Cannot clone object of unsupported type.
+boxbig object 5
+proxy-fn ! DataCloneError () => 1 could not be cloned.
+wrappers objectfalse,object2,objectab
+views true,true,2,4,1,7
+resizable true,8,8,2,8
+transfer 0,true,4,true
+transfer-dup ! DataCloneError Transfer list contains duplicate ArrayBuffer
+dom AbortError,dm,20,true
+cause true,true,

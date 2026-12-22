@@ -272,6 +272,10 @@ ObjectDefineProperties(QuotaExceededError.prototype, {
   requested: { __proto__: null, enumerable: true, configurable: true },
 });
 
+export function isDOMException(value: unknown): value is DOMException {
+  return typeof value === 'object' && value !== null && internalsMap.has(value);
+}
+
 export {
   DOMException,
   QuotaExceededError,

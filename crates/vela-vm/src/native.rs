@@ -218,12 +218,14 @@ natives! {
     BUFFER_DETACHED = "bufferDetached",
     BUFFER_RESIZE = "bufferResize",
     BUFFER_COPY = "bufferCopy",
+    BUFFER_SHARE = "bufferShare",
     VIEW_NEW = "viewNew",
     VIEW_KIND = "viewKind",
     VIEW_OUT_OF_BOUNDS = "viewOutOfBounds",
     VIEW_BUFFER = "viewBuffer",
     VIEW_OFFSET = "viewOffset",
     VIEW_LENGTH = "viewLength",
+    VIEW_TRACKS = "viewTracks",
     TYPED_SET = "typedSet",
     TYPED_COPY = "typedCopy",
     TYPED_FILL = "typedFill",
@@ -727,6 +729,7 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
             let [from, to, count] = [num(heap, 1)?, num(heap, 3)?, num(heap, 4)?].map(|n| n as usize);
             heap.buffer_copy(arg(0), from, arg(2), to, count).map(|()| Val::UNDEFINED)
         }
+        id::BUFFER_SHARE => heap.buffer_share(arg(0), arg(1)).map(|()| Val::UNDEFINED),
         id::VIEW_NEW => {
             let kind = num(heap, 1)? as u8;
             let (offset, length) = (num(heap, 3)?, num(heap, 4)?);
@@ -740,6 +743,7 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
         id::VIEW_BUFFER => Ok(heap.view(arg(0)).map_or(Val::UNDEFINED, |view| view.buffer)),
         id::VIEW_OFFSET => Ok(Val::num(heap.view(arg(0)).map_or(0.0, |view| f64::from(view.offset)))),
         id::VIEW_LENGTH => Ok(Val::num(heap.view(arg(0)).map_or(0.0, |view| f64::from(view.length)))),
+        id::VIEW_TRACKS => Ok(Val::bool(heap.view_tracks(arg(0)))),
         // The value is converted for the kind already (`typedArraySetter`).
         id::TYPED_SET => {
             let index = num(heap, 1)?;
