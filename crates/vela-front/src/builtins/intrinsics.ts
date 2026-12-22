@@ -50,6 +50,10 @@ __vela_native("setIntrinsic", 75, weakMapStore);
 __vela_native("setIntrinsic", 76, weakSetStore);
 __vela_native("setIntrinsic", 77, Set.prototype.add);
 __vela_native("setIntrinsic", 78, Map.prototype.set);
+__vela_native("setIntrinsic", 79, Map.prototype);
+__vela_native("setIntrinsic", 80, Map.prototype.entries);
+__vela_native("setIntrinsic", 81, MapIterator.prototype);
+__vela_native("setIntrinsic", 82, MapIterator.prototype.next);
 
 // The functions the VM can do itself, in the order of `ALL` in heap/direct.rs.
 const sampleResolving = resolvingFunctions(undefined);
@@ -142,5 +146,8 @@ const directFunctions: unknown[] = [
   Set,
   WeakMap,
   WeakSet,
+  Map.prototype.delete,
+  Set.prototype.delete,
+  Object.fromEntries,
 ];
 for (let i = 0; i < directFunctions.length; i++) __vela_native("setDirect", i, directFunctions[i]);

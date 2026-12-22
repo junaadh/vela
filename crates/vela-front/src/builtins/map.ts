@@ -113,8 +113,8 @@ class Map<K, V> {
   clear(): void {
     __vela_native("collectionClear", storeOf(this, mapStore, "Map", "clear"));
   }
-  get size(): number {
-    return __vela_native("collectionSize", storeOf(this, mapStore, "Map", "size"));
+  entries(): IterableIterator<[K, V]> {
+    return new MapIterator<[K, V]>(storeOf(this, mapStore, "Map", "entries"), 2);
   }
   forEach(visit: (value: V, key: K, map: Map<K, V>) => void, thisArg?: unknown): void {
     const store = storeOf(this, mapStore, "Map", "forEach");
@@ -124,15 +124,37 @@ class Map<K, V> {
   keys(): IterableIterator<K> {
     return new MapIterator<K>(storeOf(this, mapStore, "Map", "keys"), 0);
   }
+  get size(): number {
+    return __vela_native("collectionSize", storeOf(this, mapStore, "Map", "size"));
+  }
   values(): IterableIterator<V> {
     return new MapIterator<V>(storeOf(this, mapStore, "Map", "values"), 1);
   }
-  entries(): IterableIterator<[K, V]> {
-    return new MapIterator<[K, V]>(storeOf(this, mapStore, "Map", "entries"), 2);
+  getOrInsert(key: K, value: V): V {
+    const store = storeOf(this, mapStore, "Map", "getOrInsert");
+    const canonical = canonicalKey(key);
+    if (__vela_native("collectionHas", store, canonical)) {
+      return __vela_native("collectionGet", store, canonical) as V;
+    }
+    __vela_native("collectionSet", store, canonical, value);
+    return value;
+  }
+  getOrInsertComputed(key: K, callbackfn: (key: K) => V): V {
+    const store = storeOf(this, mapStore, "Map", "getOrInsertComputed");
+    if (typeof callbackfn !== "function") {
+      throw new TypeError("Map.prototype.getOrInsertComputed is not a function");
+    }
+    const canonical = canonicalKey(key);
+    if (__vela_native("collectionHas", store, canonical)) {
+      return __vela_native("collectionGet", store, canonical) as V;
+    }
+    const value = __vela_call(callbackfn, undefined, canonical) as V;
+    __vela_native("collectionSet", store, canonical, value);
+    return value;
   }
 }
-__vela_native("defineProperty", Map.prototype, Symbol.iterator, Map.prototype.entries, 5);
 __vela_native("defineProperty", Map.prototype, Symbol.toStringTag, "Map", 4);
+__vela_native("defineProperty", Map.prototype, Symbol.iterator, Map.prototype.entries, 5);
 
 // What a `Map`'s and a `Set`'s iterators, and no others, keep their store under.
 const storeSlot: unique symbol = __vela_native("newPrivateSymbol", "store");
@@ -200,6 +222,11 @@ function installCollectionIterator(proto: object, tag: string): void {
 }
 installCollectionIterator(MapIterator.prototype, "Map Iterator");
 
+// CanonicalizeKeyedCollectionKey: `-0` is stored and handed on as `+0`.
+function canonicalKey<K>(key: K): K {
+  return typeof key === "number" && key === 0 ? ((0 as number) as K) : key;
+}
+
 // Whether `value` can be a weak key: an object, or a symbol `Symbol.for` did not make.
 function canBeHeldWeakly(value: unknown): boolean {
   if (typeof value === "symbol") {
@@ -221,6 +248,9 @@ class WeakMap<K extends WeakKey, V> {
     hide(this, weakMapStore, __vela_native("collectionNew", 2));
     addEntries(this, entries, "set", true);
   }
+  delete(key: K): boolean {
+    return __vela_native("collectionDelete", storeOf(this, weakMapStore, "WeakMap", "delete"), key);
+  }
   get(key: K): V | undefined {
     return __vela_native("collectionGet", storeOf(this, weakMapStore, "WeakMap", "get"), key) as V | undefined;
   }
@@ -235,8 +265,31 @@ class WeakMap<K extends WeakKey, V> {
   has(key: K): boolean {
     return __vela_native("collectionHas", storeOf(this, weakMapStore, "WeakMap", "has"), key);
   }
-  delete(key: K): boolean {
-    return __vela_native("collectionDelete", storeOf(this, weakMapStore, "WeakMap", "delete"), key);
+  getOrInsert(key: K, value: V): V {
+    const store = storeOf(this, weakMapStore, "WeakMap", "getOrInsert");
+    if (!canBeHeldWeakly(key)) {
+      throw new TypeError("Invalid value used as weak map key");
+    }
+    if (__vela_native("collectionHas", store, key)) {
+      return __vela_native("collectionGet", store, key) as V;
+    }
+    __vela_native("collectionSet", store, key, value);
+    return value;
+  }
+  getOrInsertComputed(key: K, callbackfn: (key: K) => V): V {
+    const store = storeOf(this, weakMapStore, "WeakMap", "getOrInsertComputed");
+    if (typeof callbackfn !== "function") {
+      throw new TypeError("WeakMap.prototype.getOrInsertComputed is not a function");
+    }
+    if (!canBeHeldWeakly(key)) {
+      throw new TypeError("Invalid value used as weak map key");
+    }
+    if (__vela_native("collectionHas", store, key)) {
+      return __vela_native("collectionGet", store, key) as V;
+    }
+    const value = __vela_call(callbackfn, undefined, key) as V;
+    __vela_native("collectionSet", store, key, value);
+    return value;
   }
 }
 __vela_native("defineProperty", WeakMap.prototype, Symbol.toStringTag, "WeakMap", 4);

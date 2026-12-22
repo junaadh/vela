@@ -655,7 +655,7 @@ class Object {
         throw new TypeError("Iterator value " + shownText(entry) + " is not an entry object");
       }
       const pair = entry as Properties;
-      out[toPropertyKey(pair[0])] = pair[1];
+      createDataProperty(out, toPropertyKey(pair[0]), pair[1]);
     });
     return out;
   }

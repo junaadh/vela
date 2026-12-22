@@ -448,6 +448,12 @@ const WEAK_SET_STORE: usize = 76;
 const SET_ADD: usize = 77;
 /// `Map.prototype.set`, the same for `new Map(array)`.
 const MAP_SET: usize = 78;
+/// Maps' iteration as the prelude defines it: `Map.prototype`, `Map.prototype.entries`,
+/// the prototype of the iterators it makes, and their `next`.
+const MAP_PROTO: usize = 79;
+const MAP_ENTRIES: usize = 80;
+const MAP_ITERATOR_PROTO: usize = 81;
+const MAP_ITERATOR_NEXT: usize = 82;
 
 /// What iterating an array does, while it is what the prelude defined.
 struct ArrayIteration {
@@ -459,17 +465,17 @@ struct ArrayIteration {
     next: u32,
 }
 
-/// What iterating a `Set` does, while it is what the prelude defined.
-struct SetIteration {
-    /// `Set.prototype`, then the prototype of its iterators and the two above that: each
-    /// with the structure it had.
+/// What iterating a `Set` or a `Map` does, while it is what the prelude defined.
+struct CollectionIteration {
+    /// The collection's prototype, then the prototype of its iterators and the two above
+    /// that: each with the structure it had.
     objects: [(u32, u32); 4],
-    /// The slots of `Set.prototype[Symbol.iterator]` and the iterators' `next`.
+    /// The slots of the prototype's `Symbol.iterator` and the iterators' `next`.
     values: u32,
     next: u32,
 }
 
-const INTRINSICS: usize = 79;
+const INTRINSICS: usize = 83;
 
 /// Fixed-size table of prelude-registered intrinsics (`[Val; INTRINSICS]` exceeds std's
 /// 32-element `Default` impl).
@@ -767,7 +773,9 @@ pub(crate) struct Heap {
     /// See [Heap::iterates_plainly].
     array_iteration: Option<ArrayIteration>,
     /// See [Heap::set_iterates_plainly].
-    set_iteration: Option<SetIteration>,
+    set_iteration: Option<CollectionIteration>,
+    /// See [Heap::map_iterates_plainly].
+    map_iteration: Option<CollectionIteration>,
     /// The built-in functions the VM can do itself, by function id.
     direct: Vec<Option<direct::Entry>>,
     /// The structure of the `Map` or `Set` iterator stepped last, and where it has its
@@ -888,6 +896,7 @@ impl Heap {
         *self.intrinsics = [Val::UNDEFINED; INTRINSICS];
         self.array_iteration = None;
         self.set_iteration = None;
+        self.map_iteration = None;
         self.direct.clear();
         self.stepped = (NO_SHAPE, [0; 3]);
         self.failed = None;

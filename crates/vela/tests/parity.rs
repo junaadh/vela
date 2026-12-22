@@ -209,6 +209,16 @@ fn collection_construct_and_weak_methods() {
 }
 
 #[test]
+fn collection_delete_copy_and_from_entries() {
+    agree_with_file("collection_delete_copy.mjs");
+}
+
+#[test]
+fn get_or_insert_methods() {
+    agree_with_file("get_or_insert.mjs");
+}
+
+#[test]
 fn writes_reach_proxies_on_the_chain() {
     agree_with_file("proxy_chain_set.cjs");
 }

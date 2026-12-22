@@ -1,0 +1,33 @@
+map delete true,false,false,true,1,b:2
+set delete true,false,false,true,1,b
+delete zero nan true,true,0,true,true,0
+delete string true,true,0
+delete missing false,false
+delete bad map ! TypeError Method Map.prototype.delete called on incompatible receiver #<Object>
+delete bad set ! TypeError Method Set.prototype.delete called on incompatible receiver #<Object>
+delete during iter a,c|a,c
+queue compact 11|40,41,42,43,44,45,46,47,48,49,50
+set copy 3,1,2,0,NaN|3,1,2,0,NaN,9|true
+set copy holes a,c
+map copy a:9,b:2|a:1,b:2,c:3|true
+map copy holes a:1,c:3
+copy empty 0,0
+set copy map a,1
+map copy set TypeError
+copy weak TypeError,TypeError
+copy patched add 3,4
+copy patched set a:3
+copy patched iterator 9
+copy patched next 
+copy map patched next a:1|4
+copy subclass source 1,2|a:1
+copy subclass this 1,2|a:1
+from entries 3,2,a,b,true
+from empty 0
+from proto true,2,,true
+from setter 0,4,true
+from symbol 5,6,1
+from hole pair {"a":1}
+from object key 1
+from not array 1
+from bad ! TypeError number 5 is not iterable (cannot read property Symbol(Symbol.iterator))

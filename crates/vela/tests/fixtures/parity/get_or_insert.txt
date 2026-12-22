@@ -1,0 +1,28 @@
+map insert 1,1,1,1
+map present undef ,,1
+map zero 1,1,0,false
+map computed miss 7,7,true,1,k
+map computed hit 1,0,1
+map computed zero 0,false,3
+map computed overwrite 2,2
+map computed throw boom,false,0
+map computed bad ! TypeError Map.prototype.getOrInsertComputed is not a function
+map computed bad undef ! TypeError Map.prototype.getOrInsertComputed is not a function
+map bad receiver ! TypeError Method Map.prototype.getOrInsert called on incompatible receiver #<Object>
+map computed bad receiver ! TypeError Method Map.prototype.getOrInsertComputed called on incompatible receiver #<Object>
+map computed receiver first ! TypeError Method Map.prototype.getOrInsertComputed called on incompatible receiver #<Object>
+weak insert 1,1,1
+weak computed 4,4,true,1,true
+weak computed hit 1,0
+weak bad key ! TypeError Invalid value used as weak map key
+weak computed bad key ! TypeError Invalid value used as weak map key
+weak computed not callable first ! TypeError WeakMap.prototype.getOrInsertComputed is not a function
+weak computed bad ! TypeError WeakMap.prototype.getOrInsertComputed is not a function
+weak bad receiver ! TypeError Method WeakMap.prototype.getOrInsert called on incompatible receiver #<Object>
+weak computed bad receiver ! TypeError Method WeakMap.prototype.getOrInsertComputed called on incompatible receiver #<Map>
+names getOrInsert,2,getOrInsertComputed,2,getOrInsert,2,getOrInsertComputed,2
+not ctor TypeError,TypeError
+map keys constructor,get,set,has,delete,clear,entries,forEach,keys,size,values,getOrInsert,getOrInsertComputed
+weak keys constructor,delete,get,set,has,getOrInsert,getOrInsertComputed
+map own constructor,get,set,has,delete,clear,entries,forEach,keys,size,values,getOrInsert,getOrInsertComputed,Symbol(Symbol.toStringTag),Symbol(Symbol.iterator)
+weak own constructor,delete,get,set,has,getOrInsert,getOrInsertComputed,Symbol(Symbol.toStringTag)

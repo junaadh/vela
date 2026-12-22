@@ -2,7 +2,7 @@
 //! prelude's function, which does the same and the rest, is not entered.
 
 use super::{
-    ARRAY_ITERATOR_NEXT, ARRAY_ITERATOR_PROTO, ARRAY_PROTO, ARRAY_VALUES, ArrayIteration, CUSTOM_PROTO, HOLEY, ITERATOR_SYMBOL, Heap, INDEX_ACCESSOR, MAP_SET, MAP_STORE, MAX_ARRAY, NO_OBJECT, NO_PROXY, NO_SHAPE, OBJECT_PROTO, PLAIN_DATE, PLAIN_ARGUMENTS, MAPPED_ARGUMENTS, PLAIN_MAP, PLAIN_REGEXP, PLAIN_SET, PLAIN_WEAK_MAP, PLAIN_WEAK_SET, SET_ADD, SET_ITERATOR_NEXT, SET_ITERATOR_PROTO, SET_PROTO, SET_STORE, SET_VALUES, SetIteration, WEAK_MAP_STORE, WEAK_SET_STORE,
+    ARRAY_ITERATOR_NEXT, ARRAY_ITERATOR_PROTO, ARRAY_PROTO, ARRAY_VALUES, ArrayIteration, CUSTOM_PROTO, HOLEY, ITERATOR_SYMBOL, Heap, INDEX_ACCESSOR, MAP_ENTRIES, MAP_ITERATOR_NEXT, MAP_ITERATOR_PROTO, MAP_PROTO, MAP_SET, MAP_STORE, MAX_ARRAY, NO_OBJECT, NO_PROXY, NO_SHAPE, OBJECT_PROTO, PLAIN_DATE, PLAIN_ARGUMENTS, MAPPED_ARGUMENTS, PLAIN_MAP, PLAIN_REGEXP, PLAIN_SET, PLAIN_WEAK_MAP, PLAIN_WEAK_SET, SET_ADD, SET_ITERATOR_NEXT, SET_ITERATOR_PROTO, SET_PROTO, SET_STORE, SET_VALUES, CollectionIteration, WEAK_MAP_STORE, WEAK_SET_STORE,
     SPLIT_SYMBOL, SPREADABLE_SYMBOL, STRING_PROTO,
 };
 use crate::shape;
@@ -89,6 +89,9 @@ pub(crate) enum Direct {
     NewSet,
     NewWeakMap,
     NewWeakSet,
+    MapDelete,
+    SetDelete,
+    ObjectFromEntries,
     /// See `Heap::promise_call`.
     PromiseThen,
     PromiseCatch,
@@ -164,7 +167,7 @@ impl Each {
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 87] = [
+const ALL: [Direct; 90] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -252,6 +255,9 @@ const ALL: [Direct; 87] = [
     Direct::NewSet,
     Direct::NewWeakMap,
     Direct::NewWeakSet,
+    Direct::MapDelete,
+    Direct::SetDelete,
+    Direct::ObjectFromEntries,
 ];
 
 /// A built-in function's own entry: its receiver and its arguments, where every call leaves
@@ -288,7 +294,7 @@ macro_rules! leaves {
 const LEAVES: [Leaf; ALL.len()] = leaves!(
     0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33
     34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 66 67 68 69 70 71 72 73 74 75
-    76 77 78 79 80 81 82 83 84 85 86
+    76 77 78 79 80 81 82 83 84 85 86 87 88 89
 );
 
 impl Heap {
@@ -429,6 +435,7 @@ impl Heap {
                 }
                 _ => None,
             },
+            Direct::ObjectFromEntries => self.from_entries(pool, arg(0))?,
             Direct::ObjectAssign => self.assign(pool, args)?,
             Direct::DefineProperty => self.define_new(pool, arg(0), arg(1), arg(2))?,
             Direct::ObjectFreeze => match arg(0).unpack() {
@@ -498,6 +505,13 @@ impl Heap {
                         self.collection_set(pool, store, arg(0), value)?;
                         Some(target)
                     }
+                    None => None,
+                }
+            }
+            Direct::MapDelete | Direct::SetDelete => {
+                let kind = if direct == Direct::MapDelete { MAP_STORE } else { SET_STORE };
+                match self.store_of(pool, target, kind)? {
+                    Some(store) => Some(Val::bool(self.collection_delete(pool, store, arg(0))?)),
                     None => None,
                 }
             }
@@ -629,42 +643,84 @@ impl Heap {
     /// Whether `value` is a `Set` whose iterator is the one the prelude defines, with its
     /// `next` and no `return`.
     fn set_iterates_plainly(&mut self, pool: Pool<'_>, value: Val) -> Result<bool, RunError> {
-        if self.store_of(pool, value, SET_STORE)?.is_none() {
-            return Ok(false);
-        }
-        // Without the prelude, or before its end: nothing to walk as a `Set`.
-        if self.intrinsics[SET_VALUES] == Val::UNDEFINED {
-            return Ok(false);
-        }
-        if !self.set_iteration_holds() && !self.check_set_iteration(pool)? {
-            return Ok(false);
-        }
-        let iterator = self.key(pool, self.intrinsics[ITERATOR_SYMBOL])?;
-        Ok(self.data_get(value, iterator) == Some(self.intrinsics[SET_VALUES]))
+        self.collection_iterates_plainly(pool, value, SET_STORE, SET_VALUES, false)
     }
 
-    /// Whether what [Heap::check_set_iteration] found is still so.
+    /// Whether `value` is a `Map` whose iterator is the one the prelude defines, with its
+    /// `next` and no `return`.
+    fn map_iterates_plainly(&mut self, pool: Pool<'_>, value: Val) -> Result<bool, RunError> {
+        self.collection_iterates_plainly(pool, value, MAP_STORE, MAP_ENTRIES, true)
+    }
+
+    /// Whether `value` has its own store of `kind` and iterates as the prelude defines
+    /// that collection: `Symbol.iterator` is the data property `iterator`, and `next` is
+    /// unpatched, with no `return` on the chain.
+    fn collection_iterates_plainly(
+        &mut self,
+        pool: Pool<'_>,
+        value: Val,
+        kind: usize,
+        iterator: usize,
+        map: bool,
+    ) -> Result<bool, RunError> {
+        if self.store_of(pool, value, kind)?.is_none() {
+            return Ok(false);
+        }
+        // Without the prelude, or before its end: nothing to walk as that collection.
+        if self.intrinsics[iterator] == Val::UNDEFINED {
+            return Ok(false);
+        }
+        let holds = if map { self.map_iteration_holds() } else { self.set_iteration_holds() };
+        if !holds && !self.check_collection_iteration(pool, map)? {
+            return Ok(false);
+        }
+        let symbol = self.key(pool, self.intrinsics[ITERATOR_SYMBOL])?;
+        Ok(self.data_get(value, symbol) == Some(self.intrinsics[iterator]))
+    }
+
+    /// Whether what [Heap::check_collection_iteration] found for a `Set` is still so.
     #[inline]
     pub(crate) fn set_iteration_holds(&self) -> bool {
-        let Some(known) = &self.set_iteration else {
+        self.collection_iteration_holds(self.set_iteration.as_ref(), SET_VALUES, SET_ITERATOR_NEXT)
+    }
+
+    /// Whether what [Heap::check_collection_iteration] found for a `Map` is still so.
+    #[inline]
+    fn map_iteration_holds(&self) -> bool {
+        self.collection_iteration_holds(self.map_iteration.as_ref(), MAP_ENTRIES, MAP_ITERATOR_NEXT)
+    }
+
+    /// Whether `known` still describes the collection's iterator chain.
+    #[inline]
+    fn collection_iteration_holds(&self, known: Option<&CollectionIteration>, iterator: usize, next: usize) -> bool {
+        let Some(known) = known else {
             return false;
         };
         let same = known.objects.iter().all(|&(index, shape)| self.objects.items[index as usize].shape == shape);
         let slot = |object: usize, slot: u32| self.slots.data[(self.objects.items[known.objects[object].0 as usize].start + slot) as usize];
-        same && slot(0, known.values) == self.intrinsics[SET_VALUES] && slot(1, known.next) == self.intrinsics[SET_ITERATOR_NEXT]
+        same && slot(0, known.values) == self.intrinsics[iterator] && slot(1, known.next) == self.intrinsics[next]
     }
 
-    /// Whether sets iterate as the prelude defines it, remembered by the structures of the
-    /// objects that say so.
+    /// Whether sets or maps iterate as the prelude defines it, remembered by the
+    /// structures of the objects that say so.
     #[cold]
-    fn check_set_iteration(&mut self, pool: Pool<'_>) -> Result<bool, RunError> {
-        self.set_iteration = None;
+    fn check_collection_iteration(&mut self, pool: Pool<'_>, map: bool) -> Result<bool, RunError> {
+        if map {
+            self.map_iteration = None;
+        } else {
+            self.set_iteration = None;
+        }
         let iterator = self.key(pool, self.intrinsics[ITERATOR_SYMBOL])?;
-        let (V::Object(set), V::Object(made)) = (self.intrinsics[SET_PROTO].unpack(), self.intrinsics[SET_ITERATOR_PROTO].unpack()) else {
+        let (proto, made_proto) = if map {
+            (MAP_PROTO, MAP_ITERATOR_PROTO)
+        } else {
+            (SET_PROTO, SET_ITERATOR_PROTO)
+        };
+        let (V::Object(collection), V::Object(made)) = (self.intrinsics[proto].unpack(), self.intrinsics[made_proto].unpack()) else {
             return Ok(false);
         };
-        // `%SetIteratorPrototype%`, `%IteratorPrototype%` and `Object.prototype`.
-        let mut objects = [(set, self.object(set)?.shape); 4];
+        // The iterator prototype, `%IteratorPrototype%` and `Object.prototype`.
+        let mut objects = [(collection, self.object(collection)?.shape); 4];
         let mut at = made;
         for object in &mut objects[1..] {
             if at == shape::NO_PROTO {
@@ -682,8 +738,14 @@ impl Heap {
         let (Some((values, 0..=7)), Some((next, 0..=7)), shape::NO_PROTO) = (values, next, at) else {
             return Ok(false);
         };
-        self.set_iteration = Some(SetIteration { objects, values, next });
-        Ok(self.set_iteration_holds())
+        let known = CollectionIteration { objects, values, next };
+        if map {
+            self.map_iteration = Some(known);
+            Ok(self.map_iteration_holds())
+        } else {
+            self.set_iteration = Some(known);
+            Ok(self.set_iteration_holds())
+        }
     }
 
     /// `new callee(...args)` for the constructor `direct` stands for, `this` being the new
@@ -716,9 +778,10 @@ impl Heap {
         }
     }
 
-    /// `new Map()`, `new Set()`, `new WeakMap()` or `new WeakSet()` with no entries, and
+    /// `new Map()`, `new Set()`, `new WeakMap()` or `new WeakSet()` with no entries,
     /// `new Set(array)` and `new Map(array)` when iterating the array and `adder` (`add`,
-    /// `set`) are the prelude's, and a map's pairs are arrays with both their elements.
+    /// `set`) are the prelude's, and a map's pairs are arrays with both their elements,
+    /// and `new Set(set)` / `new Map(map)` copied from a source that iterates plainly.
     /// False, with nothing done, when only the prelude's constructor can tell.
     fn construct_collection(
         &mut self,
@@ -739,34 +802,84 @@ impl Heap {
         if (self.object(index)?.capacity as usize) < 1 {
             return Ok(false);
         }
+        let mut copy_from = None;
         let items = match args {
             [] => None,
             [value] if matches!(value.unpack(), V::Undefined | V::Null) => None,
             [value] if let Some(adder) = adder => {
-                let Some(items) = self.plain_elements(pool, *value)? else {
-                    return Ok(false);
-                };
                 let name = if adder == SET_ADD { "add" } else { "set" };
                 let name: Vec<u16> = name.encode_utf16().collect();
                 let name = self.atom(pool, &name);
                 if self.data_get(this, name) != Some(self.intrinsics[adder]) {
                     return Ok(false);
                 }
-                if stride == 2 && !items.iter().all(|&item| self.pair(item).is_some()) {
+                if let Some(items) = self.plain_elements(pool, *value)? {
+                    if stride == 2 && !items.iter().all(|&item| self.pair(item).is_some()) {
+                        return Ok(false);
+                    }
+                    Some(items)
+                } else if let Some(source) = self.copyable_store(pool, *value, stride)? {
+                    copy_from = Some(source);
+                    None
+                } else {
                     return Ok(false);
                 }
-                Some(items)
             }
             _ => return Ok(false),
         };
-        let store = self.collection_new(stride)?;
-        if let Some(items) = items {
-            for item in items {
-                let (key, value) = if stride == 2 { self.pair(item).unwrap_or((item, item)) } else { (item, item) };
-                self.collection_set(pool, store, key, value)?;
+        let store = if let Some(source) = copy_from {
+            self.collection_copy(pool, source, stride)?
+        } else {
+            let store = self.collection_new(stride)?;
+            if let Some(items) = items {
+                for item in items {
+                    let (key, value) = if stride == 2 { self.pair(item).unwrap_or((item, item)) } else { (item, item) };
+                    self.collection_set(pool, store, key, value)?;
+                }
             }
-        }
+            store
+        };
         self.fill(this, made, &[store])
+    }
+
+    /// The store of `value` when `new Set(value)` or `new Map(value)` can copy it: an
+    /// own store of the right kind, iterating as the prelude defines.
+    fn copyable_store(&mut self, pool: Pool<'_>, value: Val, stride: u32) -> Result<Option<Val>, RunError> {
+        let plain = if stride == 1 {
+            self.set_iterates_plainly(pool, value)?
+        } else {
+            self.map_iterates_plainly(pool, value)?
+        };
+        if !plain {
+            return Ok(None);
+        }
+        self.store_of(pool, value, if stride == 1 { SET_STORE } else { MAP_STORE })
+    }
+
+    /// `Object.fromEntries(entries)` for a plain array of pair arrays whose keys are
+    /// strings, numbers or symbols. `None`, with nothing done, otherwise. Properties
+    /// are defined, so `"__proto__"` is an own key and a setter on the prototype is
+    /// not called.
+    fn from_entries(&mut self, pool: Pool<'_>, entries: Val) -> Result<Option<Val>, RunError> {
+        let Some(items) = self.plain_elements(pool, entries)? else {
+            return Ok(None);
+        };
+        let mut pairs = Vec::with_capacity(items.len());
+        for item in items {
+            let Some((key, value)) = self.pair(item) else {
+                return Ok(None);
+            };
+            if !matches!(key.unpack(), V::Str(_) | V::Num(_) | V::Symbol(_)) {
+                return Ok(None);
+            }
+            pairs.push((key, value));
+        }
+        let out = self.new_object(pairs.len())?;
+        for (key, value) in pairs {
+            let atom = self.key(pool, key)?;
+            self.define(pool, out, atom, value, shape::DATA)?;
+        }
+        Ok(Some(out))
     }
 
     /// Elements 0 and 1 of an array that has both and no accessors.

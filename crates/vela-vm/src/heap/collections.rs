@@ -6,9 +6,10 @@
 //! store, an index finds an entry's position by key (SameValueZero: `-0` is `0`, `NaN`
 //! finds `NaN`, strings by content, everything else by identity).
 //!
-//! Holes are squeezed out when they outnumber the entries, but only while no iterator
-//! is running (`pins`), since squeezing moves positions. `clear()` truncates the store
-//! the same way, or turns every entry into a hole while an iterator runs.
+//! Holes are squeezed out when they are at least three quarters of the store, but only
+//! while no iterator is running (`pins`), since squeezing moves positions. `clear()`
+//! truncates the store the same way, or turns every entry into a hole while an iterator
+//! runs.
 
 use super::{ArrayRec, COLLECTION, Heap, LIVE};
 use crate::{Fault, RunError};
@@ -200,6 +201,13 @@ impl Heap {
         if stride == 2 {
             self.set_element(index, len + 1, value)?;
         }
+        self.remember(pool, record, key, at);
+        self.stores.get_mut(record).live += 1;
+        Ok(())
+    }
+
+    /// Records `key` at entry `at` in record `record`.
+    fn remember(&mut self, pool: Pool<'_>, record: u32, key: Val, at: u32) {
         let owned = match self.lookup_key(pool, key) {
             Key::Bits(bits) => Ok(bits),
             Key::Units(text) => Err(Box::<[u16]>::from(&*text)),
@@ -209,8 +217,6 @@ impl Heap {
             Ok(bits) => collection.bits.insert(bits, at),
             Err(text) => collection.strings.insert(text, at),
         };
-        collection.live += 1;
-        Ok(())
     }
 
     /// `delete(key)`: whether it was there. The entry becomes a hole.
@@ -221,24 +227,72 @@ impl Heap {
         key: Val,
     ) -> Result<bool, RunError> {
         let (index, record) = self.store(store)?;
-        let Some(at) = self.position(pool, record, key) else {
+        let Some(at) = self.take_position(pool, record, key) else {
             return Ok(false);
         };
-        let owned = match self.lookup_key(pool, key) {
-            Key::Bits(bits) => Ok(bits),
-            Key::Units(text) => Err(text.to_vec()),
-        };
         let collection = self.stores.get_mut(record);
-        match owned {
-            Ok(bits) => collection.bits.remove(&bits),
-            Err(text) => collection.strings.remove(text.as_slice()),
-        };
         collection.live -= 1;
         let stride = collection.stride;
         let rec = self.arrays.items[index as usize];
         let from = (rec.start + at * stride) as usize;
         self.slots.data[from..from + stride as usize].fill(Val::HOLE);
         Ok(true)
+    }
+
+    /// Removes `key` from record `record` and gives its position, or `None` if it was
+    /// not there. The record is taken out so `lookup_key` can borrow the heap.
+    fn take_position(&mut self, pool: Pool<'_>, record: u32, key: Val) -> Option<u32> {
+        let mut collection = std::mem::take(self.stores.get_mut(record));
+        let at = match self.lookup_key(pool, key) {
+            Key::Bits(bits) => collection.bits.remove(&bits),
+            Key::Units(text) => collection.strings.remove(&*text),
+        };
+        *self.stores.get_mut(record) = collection;
+        at
+    }
+
+    /// A new store with the live entries of `source`, in order, holes skipped.
+    pub(crate) fn collection_copy(&mut self, pool: Pool<'_>, source: Val, stride: u32) -> Result<Val, RunError> {
+        let (src_index, src_record) = self.store(source)?;
+        let dest = self.collection_new(stride)?;
+        let (dest_index, dest_record) = self.store(dest)?;
+        let live = self.stores.get(src_record).live;
+        if live == 0 {
+            return Ok(dest);
+        }
+        self.set_len(dest_index, live * stride)?;
+        let src = self.arrays.items[src_index as usize];
+        let entries = src.len / stride;
+        if live == entries {
+            let dest_start = self.arrays.items[dest_index as usize].start as usize;
+            let src_start = src.start as usize;
+            let n = (live * stride) as usize;
+            self.slots.data.copy_within(src_start..src_start + n, dest_start);
+            let bits = self.stores.get(src_record).bits.clone();
+            let strings = self.stores.get(src_record).strings.clone();
+            let collection = self.stores.get_mut(dest_record);
+            collection.bits = bits;
+            collection.strings = strings;
+            collection.live = live;
+            return Ok(dest);
+        }
+        let mut kept = 0u32;
+        for at in 0..entries {
+            let key = self.element_at(src_index, at * stride);
+            if key == Val::HOLE {
+                continue;
+            }
+            let dest_start = self.arrays.items[dest_index as usize].start as usize;
+            self.slots.data[dest_start + (kept * stride) as usize] = key;
+            if stride == 2 {
+                self.slots.data[dest_start + (kept * stride) as usize + 1] =
+                    self.element_at(src_index, at * stride + 1);
+            }
+            self.remember(pool, dest_record, key, kept);
+            kept += 1;
+        }
+        self.stores.get_mut(dest_record).live = kept;
+        Ok(dest)
     }
 
     /// `clear()`.
@@ -368,19 +422,20 @@ impl Heap {
         collection.pins = collection.pins.saturating_sub(1);
     }
 
-    /// Squeezes the holes out of store `index` when they outnumber the entries and no
-    /// iterator runs. Positions change, so the index is rebuilt from the moved keys.
+    /// Squeezes the holes out of store `index` when they are at least three quarters of
+    /// the entries and no iterator runs. Positions change, so each index entry is
+    /// rewritten from a table of old positions: no hashing map.
     fn squeeze(&mut self, index: u32, record: u32) {
         let collection = self.stores.get(record);
         let stride = collection.stride;
         let rec = self.arrays.items[index as usize];
         let entries = rec.len / stride;
-        if collection.pins > 0 || entries < 16 || collection.live * 2 > entries {
+        if collection.pins > 0 || entries < 16 || entries < collection.live.saturating_mul(4) {
             return;
         }
         let start = rec.start as usize;
         let mut kept = 0u32;
-        let mut moves = Vec::new();
+        let mut remap = vec![0u32; entries as usize];
         for at in 0..entries {
             let from = start + (at * stride) as usize;
             if self.slots.data[from] == Val::HOLE {
@@ -391,21 +446,18 @@ impl Heap {
                 self.slots
                     .data
                     .copy_within(from..from + stride as usize, to);
-                moves.push((at, kept));
             }
+            remap[at as usize] = kept;
             kept += 1;
         }
         self.arrays.items[index as usize].len = kept * stride;
         let collection = self.stores.get_mut(record);
-        let moved: FastMap<u32, u32> = moves.into_iter().collect();
         for position in collection
             .bits
             .values_mut()
             .chain(collection.strings.values_mut())
         {
-            if let Some(&to) = moved.get(position) {
-                *position = to;
-            }
+            *position = remap[*position as usize];
         }
     }
 
