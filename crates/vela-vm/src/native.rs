@@ -194,13 +194,12 @@ natives! {
     PROMISE_REJECT = "promiseReject",
     PROMISE_RESOLVE_FAST = "promiseResolveFast",
     PROMISE_RESOLVE_WITH = "promiseResolveWith",
-    NOTE_SETTLED = "noteSettled",
+    NOTE_HOOKS = "noteHooks",
     TAKE_SETTLED = "takeSettled",
     ENQUEUE_THENABLE = "enqueueThenable",
     ENQUEUE_CALLBACK = "enqueueCallback",
     NEXT_JOB = "nextJob",
     NEXT_UNHANDLED = "nextUnhandled",
-    AWAIT_VALUE = "awaitValue",
     AWAIT_PROMISE = "awaitPromise",
     // Timers and the event loop
     TIMER_START = "timerStart",
@@ -559,8 +558,8 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
         }
         id::PROMISE_RESOLVE_FAST => Ok(Val::bool(heap.promise_resolve(arg(0), arg(1)))),
         id::PROMISE_RESOLVE_WITH => heap.promise_resolve_with(arg(0)),
-        id::NOTE_SETTLED => {
-            heap.note_settled(arg(0) == Val::bool(true));
+        id::NOTE_HOOKS => {
+            heap.note_hooks(arg(0) == Val::bool(true), arg(1) == Val::bool(true));
             Ok(Val::UNDEFINED)
         }
         id::TAKE_SETTLED => Ok(heap.take_settled()),
@@ -573,7 +572,6 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
             Ok(Val::UNDEFINED)
         }
         id::NEXT_JOB => heap.next_job(arg(0), arg(1).truthy(), arg(2)),
-        id::AWAIT_VALUE => heap.promise_await(arg(0), arg(1)).map(Val::bool),
         id::AWAIT_PROMISE => heap.await_promise(arg(0), arg(1)).map(|()| Val::UNDEFINED),
         id::TIMER_START => Ok(Val::num(f64::from(heap.timer_start(arg(0), num(heap, 1)?, arg(2).truthy(), num(heap, 3)?)))),
         id::TIMER_CLEAR => {

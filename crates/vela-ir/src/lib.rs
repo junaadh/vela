@@ -326,6 +326,33 @@ impl NumericOp {
     }
 }
 
+/// The steps of an async function the VM takes itself. While promise hooks are on, or when
+/// a step runs JavaScript (a `then` getter), the prelude's function does it instead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum AsyncOp {
+    /// Makes the function's promise.
+    Start,
+    /// `[promise, value]`: has the function resumed once `value` settles.
+    Await,
+    /// `[promise, value]`: the body returned `value`.
+    Resolve,
+    /// `[promise, reason]`: the body threw.
+    Reject,
+}
+
+impl AsyncOp {
+    pub const ALL: [(AsyncOp, &str); 4] = [
+        (AsyncOp::Start, "start"),
+        (AsyncOp::Await, "await"),
+        (AsyncOp::Resolve, "resolve"),
+        (AsyncOp::Reject, "reject"),
+    ];
+
+    pub fn name(self) -> &'static str {
+        AsyncOp::ALL[self as usize].1
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Op {
     ConstNumber(f64),
@@ -512,6 +539,8 @@ pub enum Op {
     /// Built-in function `name` (a Rust one: `floor`, `keys`, ...) on `args`. Only
     /// the prelude emits it.
     Native { name: String, args: Vec<Reg> },
+    /// A step of an async function (see [AsyncOp]) on `args`.
+    AsyncStep { step: AsyncOp, args: Vec<Reg> },
     /// The JavaScript stack trace here, one `    at name (file:line:column)` line per
     /// frame, innermost first, without the prelude's frames. For `Error`'s `stack`.
     Stack,
@@ -873,6 +902,7 @@ fn verify_function(function: &Function, names: &HashMap<&str, u32>, errors: &mut
                     Op::Suspend(value) => (vec![*value], Some(Type::Value), Type::Value),
                     Op::Resume(generator, value, mode) => (vec![*generator, *value, *mode], Some(Type::Value), Type::Value),
                     Op::Stack => (vec![], None, Type::String),
+                    Op::AsyncStep { args, .. } => (args.clone(), Some(Type::Value), Type::Value),
                     Op::Native { name, args } => {
                         let result = if name == "concat" { Type::String } else { Type::Value };
                         (args.clone(), Some(Type::Value), result)

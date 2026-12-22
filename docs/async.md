@@ -113,13 +113,15 @@ functions (docs/napi.md) and Node's I/O.
 3. Async functions, arrows, methods; `await` with Node's tick counts. **Done 2026-12-12**:
    compiled on the generator machinery. An async function makes its promise first
    (before its parameters' defaults), runs its body inside a `try` whose handler
-   rejects it, and at each `await` calls the prelude's `asyncAwait` (Await's
-   PromiseResolve and PerformPromiseThen, native when nothing in them runs JavaScript)
-   and suspends. The first suspension moves the frame to a task owned by the promise
+   rejects it, and at each `await` subscribes to the value (Await's PromiseResolve and
+   PerformPromiseThen) and suspends. Making the promise, awaiting, resolving and
+   rejecting are one instruction, `async.step`: the VM does the step when it runs no
+   JavaScript, else (and while a promise hook is on) it calls the prelude's function. The first suspension moves the frame to a task owned by the promise
    and returns the promise to the caller, the same lazy move a generator's start makes.
    The reaction is a native "resume" reaction; `nextJob` hands it to `runMicrotasks`,
-   which calls `__vela_resume` (one prelude frame; resuming from inside the native would
-   save it). An async task resumes only in its own modes (3 fulfilled, 4 rejected), so
+   which calls `__vela_resume`. A task it resumed goes on to the next one itself, when it
+   suspends or returns and the next job only resumes another async function
+   (`Heap::next_resumption`). An async task resumes only in its own modes (3 fulfilled, 4 rejected), so
    generator methods cannot resume it, nor it a generator. The body's `try` does not
    cost the typed copy: its handler only reads the promise from a local both copies
    share. Along the way: a `yield` or `await` result is carried across a later

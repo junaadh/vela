@@ -208,6 +208,8 @@ pub(crate) enum Insn {
     Stack { dst: u16 },
     /// `args`: `[native, len, slots...]`, `native` indexing `native::NATIVES`.
     Native { dst: u16, args: u32 },
+    /// `args`: `[step, len, slots...]`, `step` an [vela_ir::AsyncOp].
+    AsyncStep { dst: u16, args: u32 },
     /// `callee`: the function `new` calls, checked first; `NO_CALLEE` for none.
     /// `fused`: `callee` given, and the next two instructions are its `CallThis` on `dst`
     /// and the `ConstructResult` of that call (see `fused_news`): a constructor that only
@@ -356,6 +358,7 @@ impl Insn {
             | Resume { dst, .. }
             | Stack { dst }
             | Native { dst, .. }
+            | AsyncStep { dst, .. }
             | NewObjectProto { dst, .. }
             | MakeClass { dst, .. }
             | CallThis { dst, .. }
@@ -1271,6 +1274,7 @@ impl Shift {
                 | CallMethod { args: at, .. }
                 | Resume { args: at, .. }
                 | Native { args: at, .. }
+                | AsyncStep { args: at, .. }
                 | CallThis { args: at, .. }
                 | CopyProps { args: at, .. }
                 | CallSpread { args: at, .. }
@@ -2233,6 +2237,13 @@ impl<'a> FunctionLowering<'a> {
                 Insn::Resume { dst, args: start }
             }
             Op::Stack => Insn::Stack { dst },
+            Op::AsyncStep { step, args } => {
+                let slots: Vec<u32> = args.iter().map(|arg| u32::from(r(arg))).collect();
+                let start = self.out.operands.len() as u32;
+                self.out.operands.push(*step as u32);
+                self.list(slots);
+                Insn::AsyncStep { dst, args: start }
+            }
             Op::Native { name, args } => {
                 let native = crate::native::lookup(name)
                     .ok_or(Fault::UnknownNative)?;
@@ -2578,7 +2589,7 @@ fn operands(op: &Op, mut each: impl FnMut(Reg)) {
         }
         Op::CallMethodSpread { object, args, .. } => [*object, *args].into_iter().for_each(each),
         Op::Intrinsics(regs) | Op::NewArray(regs) => regs.iter().copied().for_each(each),
-        Op::Native { args, .. } | Op::Call { args, .. } | Op::HostCall { args, .. } => args.iter().copied().for_each(each),
+        Op::Native { args, .. } | Op::AsyncStep { args, .. } | Op::Call { args, .. } | Op::HostCall { args, .. } => args.iter().copied().for_each(each),
         Op::CallThis { callee, this, args } => [*callee, *this].into_iter().chain(args.iter().copied()).for_each(each),
         Op::CallMethod { object, args, .. } => std::iter::once(*object).chain(args.iter().copied()).for_each(each),
         Op::SetIndex(a, b, c) => [*a, *b, *c].into_iter().for_each(each),
@@ -3196,6 +3207,7 @@ fn foldable(op: &Op) -> Option<Fold> {
         | Op::CallMethodSpread { .. }
         | Op::HostCall { .. }
         | Op::Native { .. }
+        | Op::AsyncStep { .. }
         | Op::ConstructResult(..) => Fold::Apart,
         _ => return None,
     })

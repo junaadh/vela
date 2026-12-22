@@ -431,6 +431,16 @@ fn parse_op(mut parts: Parts<'_>) -> Result<Op, String> {
             reg(required(&mut parts)?)?,
         ),
         "stack" => Op::Stack,
+        "async_step" => {
+            let word = required(&mut parts)?;
+            let Some(&(step, _)) = AsyncOp::ALL.iter().find(|(_, name)| *name == word) else {
+                return Err(format!("unknown async step {word}"));
+            };
+            return Ok(Op::AsyncStep {
+                step,
+                args: parts.map(reg).collect::<Result<_, _>>()?,
+            });
+        }
         "native" => {
             let name = name(required(&mut parts)?)?;
             return Ok(Op::Native {
@@ -751,6 +761,10 @@ fn write_op(out: &mut String, op: &Op) {
                     write!(out, "resume %{} %{} %{}", generator.0, value.0, mode.0).unwrap()
                 }
                 Op::Stack => out.push_str("stack"),
+                Op::AsyncStep { step, args } => {
+                    write!(out, "async_step {}", step.name()).unwrap();
+                    write_regs(out, args);
+                }
                 Op::Native { name, args } => {
                     write!(out, "native {}", quote(name.encode_utf16())).unwrap();
                     write_regs(out, args);

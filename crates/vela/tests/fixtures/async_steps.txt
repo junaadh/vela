@@ -1,0 +1,69 @@
+w1 0 A
+w2 0 B
+m1 a
+m2 a
+tick
+w1 1 A
+w2 1 B
+t1
+mt
+m1 b
+m2 b
+w1 2 A
+w2 2 B
+t2
+fin
+w1 3 A
+w2 end
+t3
+m1 c
+m2 c
+fin2
+w1 end
+t4
+m1 d
+m2 d
+fin r
+m1 then
+m2 then
+m1 e
+m2 e
+caught no
+m1 f
+m2 f
+m1 g
+m2 g
+m1 h
+m2 h
+deep
+RangeError
+ctor
+7
+TypeError Chaining cycle detected for promise #<Promise>
+gen 0
+fa 0
+gen 1
+fa 1
+gen 2
+fa 2
+fa2 1
+fa2 2
+3 4
+Error: now | at stackNow async_steps.cjs:16:36) | at inner async_steps.cjs:16:137) | at async outer async_steps.cjs:16:82) | at async async_steps.cjs:21:152
+Error: now | at stackNow async_steps.cjs:16:36) | at inner async_steps.cjs:16:173) | at async outer async_steps.cjs:16:82) | at async async_steps.cjs:21:152
+50
+5 th
+timer 
+E
+E
+mid 0 E
+mid 1 E
+mid 2 E
+mid end
+mid2 0 E
+mid2 1 E
+mid2 2 E
+mid2 end
+after 0 E
+after 1 E
+after end

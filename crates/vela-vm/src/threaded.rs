@@ -1523,17 +1523,19 @@ handler! {
     fn op_return_last(code, pc, cx) {
         decode!(Insn::Return { src });
         let value = r!(src);
-        let Some(caller) = cx.vm.leave_task() else {
-            // Not `outcome = Some(..)`, for the reason in `fail!`.
-            core::mem::forget(cx.outcome.replace(Ok(value)));
-            return;
+        let (pc, base, top) = match cx.vm.return_from_task(cx.program.func_base, value) {
+            Some(Ok(next)) => next,
+            Some(Err(error)) => fail!(error),
+            None => {
+                // Not `outcome = Some(..)`, for the reason in `fail!`.
+                core::mem::forget(cx.outcome.replace(Ok(value)));
+                return;
+            }
         };
-        cx.base = caller.base as usize;
-        cx.top = caller.top as usize;
-        cx.vm.restore_realm();
+        cx.base = base;
+        cx.top = top;
         refresh!();
-        w!(caller.dst, value);
-        next!(caller.ret_pc as usize)
+        next!(pc)
     }
 }
 
@@ -2870,6 +2872,30 @@ handlers! {
     }
 
     /// A native function of the prelude's (`__vela_native`). `args`: `[native, len, slots...]`.
+    /// `args`: `[step, len, slots...]`.
+    AsyncStep { dst, args } => fn op_async_step(code, pc, cx) {
+        check!(dst);
+        match cx.vm.async_step(cx.program, args, cx.base) {
+            Ok(Some(value)) => {
+                w!(dst, value);
+                safepoint!();
+                next!(pc + 1)
+            }
+            Ok(None) => {}
+            Err(error) => fail!(error),
+        }
+        cx.vm.fault_pc = pc;
+        let entered = cx.vm.enter_async_step(cx.program, args, dst, pc + 1, cx.base, cx.top, &cx.limits);
+        let (base, top, entry) = match entered {
+            Ok(callee) => callee,
+            Err(error) => fail!(error),
+        };
+        cx.base = base;
+        cx.top = top;
+        refresh!();
+        next!(entry)
+    }
+
     Native { dst, args } => fn op_native(code, pc, cx) {
         check!(dst);
         let ops = &cx.program.operands[..];

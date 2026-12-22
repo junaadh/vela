@@ -8,10 +8,12 @@
 //! prelude does it.
 
 use super::{ARRAY_PROTO, Heap, NO_OBJECT, NO_PROXY, NO_TASK};
+use crate::task::TaskState;
 use crate::{Fault, Report, RunError};
 use crate::shape::{self, NO_PROTO};
 use crate::value::{PROTOTYPE, Pool, V, Val};
 use std::collections::{HashMap, VecDeque};
+use vela_ir::AsyncOp;
 
 /// Not a promise.
 pub(crate) const NO_PROMISE: u32 = u32::MAX;
@@ -187,8 +189,10 @@ pub(crate) struct Promises {
     /// Promises rejected while nothing handled them, checked once the queues are empty.
     rejected: Vec<Val>,
     /// Promises settled since the prelude last asked, in order, while its `resolve` hook
-    /// is on (`noteSettled`); `None` while it is off.
+    /// is on (`noteHooks`); `None` while it is off.
     settled: Option<VecDeque<Val>>,
+    /// Whether any of the prelude's promise hooks is on: it then takes every step itself.
+    hooked: bool,
     /// What scripts run inside others ([Promises::enter]) set aside, innermost last.
     outer: Vec<Outer>,
     /// The reaction whose handler the prelude is running.
@@ -238,6 +242,7 @@ impl Default for Promises {
             jobs: VecDeque::new(),
             rejected: Vec::new(),
             settled: None,
+            hooked: false,
             outer: Vec::new(),
             current: None,
             resumed: Val::UNDEFINED,
@@ -837,8 +842,10 @@ impl Heap {
         Ok(())
     }
 
-    /// `noteSettled(on)`: whether to keep which promises settle, for `takeSettled`.
-    pub(crate) fn note_settled(&mut self, on: bool) {
+    /// `noteHooks(any, resolve)`: whether any promise hook is on, and the `resolve` one,
+    /// which keeps the promises that settle for `takeSettled`.
+    pub(crate) fn note_hooks(&mut self, any: bool, on: bool) {
+        self.promises.hooked = any;
         if on != self.promises.settled.is_some() {
             self.promises.settled = on.then(VecDeque::new);
         }
@@ -895,10 +902,7 @@ impl Heap {
         if resolution == promise {
             return false;
         }
-        if !matches!(
-            resolution.unpack(),
-            V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_)
-        ) {
+        if self.resolves_plainly(resolution) {
             self.promise_fulfill(promise, resolution);
             return true;
         }
@@ -937,10 +941,57 @@ impl Heap {
         })
     }
 
-    /// `awaitValue(owner, value)`: Await's PromiseResolve(%Promise%, value) and
+    /// Whether a promise resolved with `value` is fulfilled with it, whatever it is.
+    fn resolves_plainly(&self, value: Val) -> bool {
+        !matches!(value.unpack(), V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_))
+    }
+
+    /// A step of an async function, when it runs no JavaScript and no hook wants to know;
+    /// `None` for the prelude's function (`ASYNC_STEPS`).
+    pub(crate) fn async_step(&mut self, step: AsyncOp, args: [Val; 2]) -> Result<Option<Val>, RunError> {
+        if self.promises.hooked {
+            return Ok(None);
+        }
+        let [promise, value] = args;
+        let done = match step {
+            AsyncOp::Start => return self.new_promise().map(Some),
+            AsyncOp::Await => self.promise_await(promise, value)?,
+            AsyncOp::Resolve => self.promise_resolve(promise, value),
+            AsyncOp::Reject => {
+                self.promise_reject(promise, value);
+                true
+            }
+        };
+        Ok(done.then_some(Val::UNDEFINED))
+    }
+
+    /// The next job, taken from the queue, when all it does is resume an async function
+    /// suspended in the program at `program_base`: its task, the value and the mode.
+    pub(crate) fn next_resumption(&mut self, program_base: u32) -> Option<(u32, Val, Val)> {
+        if self.promises.hooked || self.promises.current.is_some() {
+            return None;
+        }
+        let &Job::Reaction { reaction, argument, rejected } = self.promises.jobs.front()? else {
+            return None;
+        };
+        if !reaction.resume || !self.is_promise(reaction.derived) {
+            return None;
+        }
+        let index = self.task_of(reaction.derived);
+        let task = self.tasks.items.get(index as usize)?;
+        if task.program_base != program_base || !matches!(task.state, TaskState::Suspended | TaskState::Start) {
+            return None;
+        }
+        self.promises.jobs.pop_front();
+        self.promises.async_ctx = reaction.async_ctx;
+        self.promises.resumed = reaction.derived;
+        Some((index, argument, Val::num(f64::from(u8::from(rejected)))))
+    }
+
+    /// Await's PromiseResolve(%Promise%, value) and
     /// PerformPromiseThen with a reaction that resumes `owner`'s task, when that runs
     /// nothing; false for the prelude's slow path.
-    pub(crate) fn promise_await(&mut self, owner: Val, value: Val) -> Result<bool, RunError> {
+    fn promise_await(&mut self, owner: Val, value: Val) -> Result<bool, RunError> {
         let promise = match self.is_promise(value) {
             true => match self.data_get(value, self.promises.constructor_atom) {
                 Some(constructor) if constructor == self.promises.class => Some(value),
@@ -952,6 +1003,16 @@ impl Heap {
         let promise = match promise {
             Some(promise) => promise,
             None => {
+                // A promise only this reaction would see: the job it would queue.
+                if self.resolves_plainly(value) {
+                    let async_ctx = self.promises.async_ctx;
+                    self.promises.jobs.push_back(Job::Reaction {
+                        reaction: Reaction { async_ctx, ..Reaction::resume(owner) },
+                        argument: value,
+                        rejected: false,
+                    });
+                    return Ok(true);
+                }
                 let promise = self.new_promise()?;
                 if !self.promise_resolve(promise, value) {
                     return Ok(false);

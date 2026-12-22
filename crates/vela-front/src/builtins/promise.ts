@@ -378,7 +378,8 @@ function resolvePromise(promise: unknown, resolution: unknown): void {
 
 // Async functions (the compiler's helpers, constants as all of them are). An async
 // function's promise, made before its parameters: it also owns the function's task once
-// the first `await` suspends it.
+// the first `await` suspends it. The VM does what these four do itself (`async.step`)
+// while no promise hook is on and nothing runs JavaScript.
 const asyncStart = (): object => {
   const promise = newPromise();
   enterAsyncPromise(promise);
@@ -386,8 +387,7 @@ const asyncStart = (): object => {
 };
 
 // `await value` in the function whose promise is `owner`, before it suspends: Await's
-// PromiseResolve(%Promise%, value), and a reaction that resumes the function. The VM
-// does both when they run no JavaScript.
+// PromiseResolve(%Promise%, value), and a reaction that resumes the function.
 const asyncAwait = (owner: object, value: unknown): void => {
   if (promiseHooksOn()) {
     const awaited = promiseResolve(Promise, value);
@@ -404,7 +404,7 @@ const asyncAwait = (owner: object, value: unknown): void => {
     __vela_native("performThen", awaited, fulfill, reject, reaction, undefined, undefined);
     // `awaitPromise` resumes the async function and marks `reaction` handled.
     __vela_native("awaitPromise", owner, reaction);
-  } else if (!__vela_native("awaitValue", owner, value)) {
+  } else {
     __vela_native("awaitPromise", owner, promiseResolve(Promise, value));
   }
   leaveAsyncPromise(owner);
@@ -444,6 +444,11 @@ const asyncReject = (promise: object, reason: unknown): void => {
   leaveAsyncPromise(promise);
   flushPromiseResolves();
 };
+
+__vela_native("setIntrinsic", 57, asyncStart);
+__vela_native("setIntrinsic", 58, asyncAwait);
+__vela_native("setIntrinsic", 59, asyncResolve);
+__vela_native("setIntrinsic", 60, asyncReject);
 
 // %AsyncFunction.prototype%, what async functions inherit from, and `AsyncFunction`,
 // which uses the same host evaluator as `Function` when available.

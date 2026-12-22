@@ -520,7 +520,9 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
         promiseAsyncHooks.resolve = resolve;
         promiseAsyncHooks.before = before;
         promiseAsyncHooks.after = after;
-        __vela_native("noteSettled", resolve !== undefined);
+        __vela_native("noteHooks", promiseHooksOn(), resolve !== undefined);
+        // Nothing is left to tell of the functions entered: the VM takes their steps again.
+        if (!promiseHooksOn()) asyncEnterStack.length = 0;
       },
       activeTimers,
       runMicrotasks,

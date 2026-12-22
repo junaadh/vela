@@ -418,8 +418,11 @@ const PLAIN_RESULT: usize = 53;
 /// The private symbols the prelude's `CollectionIterator` keeps its state under.
 const STORE_SLOT: usize = 54;
 const NEXT_INDEX_SLOT: usize = 55;
+/// The prelude's functions for the steps of async functions, by [vela_ir::AsyncOp], when
+/// `Heap::async_step` declines.
+pub(crate) const ASYNC_STEPS: usize = 57;
 const KIND_SLOT: usize = 56;
-const INTRINSICS: usize = 57;
+const INTRINSICS: usize = 61;
 
 /// Fixed-size table of prelude-registered intrinsics (`[Val; INTRINSICS]` exceeds std's
 /// 32-element `Default` impl).

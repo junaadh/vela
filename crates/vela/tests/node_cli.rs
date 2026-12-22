@@ -18,6 +18,14 @@ fn signals_reach_their_listeners() {
     assert_eq!(output.status.code(), Some(0));
 }
 
+/// The order of async functions' steps among other jobs, with and without promise hooks.
+/// The expected output is Node's.
+#[test]
+fn async_functions_take_their_steps_in_nodes_order() {
+    let output = vela().arg("tests/fixtures/async_steps.cjs").output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/async_steps.txt"), "{output:?}");
+}
+
 #[test]
 fn a_signal_stops_a_server() {
     use std::os::unix::process::ExitStatusExt;

@@ -217,6 +217,10 @@ impl Line<'_> {
                 op("resume", format!("r{dst}, r{}, r{}, r{}", ops[0], ops[1], ops[2]))
             }
             Stack { dst } => op("stack", format!("r{dst}")),
+            AsyncStep { dst, args } => {
+                let step = vela_ir::AsyncOp::ALL[self.program.operands[args as usize] as usize].1;
+                op("async.step", format!("r{dst}, {step}, {}", self.list(args + 1, "r")))
+            }
             Native { dst, args } => {
                 let name = crate::native::NATIVES
                     .get(self.program.operands[args as usize] as usize)

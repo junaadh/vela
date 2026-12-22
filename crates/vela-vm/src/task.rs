@@ -48,6 +48,8 @@ pub(crate) struct Task {
     /// An async generator's: resumed by its own modes and by `await`, never by a
     /// generator's `next`.
     pub asynchronous: bool,
+    /// Running: resumed by the microtask loop, for an `await` of an async function.
+    pub by_job: bool,
     /// What the prelude keeps for an async generator (its state and request queue).
     pub data: Val,
 }
@@ -101,6 +103,7 @@ impl Tasks {
             },
             depth: 0,
             asynchronous: false,
+            by_job: false,
             data: Val::UNDEFINED,
         };
         match self.free.pop() {

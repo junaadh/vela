@@ -1160,7 +1160,7 @@ struct Compiler<'a> {
 /// Whether `text` names something the prelude defines: one of its globals, a method of
 /// its classes (`.map`, `.toFixed`), or `try` (whose `catch` receives its errors).
 /// Matching words, not code: a mention in a comment includes the prelude for nothing.
-/// The prelude's helpers modules reach under names no program can write (`%async_start`),
+/// The prelude's helpers modules reach under names no program can write (`%get_iterator`),
 /// and the prelude's own names for them.
 const HIDDEN_ALIASES: &[(&str, &str)] = &[
     ("%iterable", "iterableOf"),
@@ -1178,10 +1178,6 @@ const HIDDEN_ALIASES: &[(&str, &str)] = &[
     ("%pattern_step", "patternStep"),
     ("%pattern_rest", "patternRest"),
     ("%pattern_close", "patternClose"),
-    ("%async_start", "asyncStart"),
-    ("%async_await", "asyncAwait"),
-    ("%async_resolve", "asyncResolve"),
-    ("%async_reject", "asyncReject"),
     ("%new_async_generator", "newAsyncGenerator"),
     ("%agen_yield", "asyncGeneratorYield"),
     ("%agen_complete", "asyncGeneratorComplete"),
@@ -5303,7 +5299,6 @@ impl<'a> Builder<'a> {
 
     fn seal_end(&mut self) {
         if let (Some(promise), Some(handler)) = (self.async_promise, self.async_handler) {
-            let generator = self.async_generator();
             if self.reachable {
                 self.emit(Op::TryExit(1));
                 if let Some(slot) = self.completion_slot {
@@ -5320,13 +5315,13 @@ impl<'a> Builder<'a> {
                     });
                 }
                 let value = self.emit(Op::Undefined);
-                self.async_settle(if generator { "%agen_complete" } else { "%async_resolve" }, promise, value);
+                self.async_settle(AsyncOp::Resolve, promise, value);
             }
             // A throw out of the body (or its parameters' defaults) rejects the promise.
             let thrown = self.reg();
             self.open_with(handler, vec![(thrown, Type::Value)]);
             self.live.clear();
-            self.async_settle(if generator { "%agen_fail" } else { "%async_reject" }, promise, thrown);
+            self.async_settle(AsyncOp::Reject, promise, thrown);
             return;
         }
         if self.reachable {
@@ -7943,8 +7938,7 @@ impl<'a> Builder<'a> {
             self.leave_tries(0)?;
             if self.reachable {
                 let value = self.emit(Op::LocalGet(slot));
-                let helper = if self.async_generator() { "%agen_complete" } else { "%async_resolve" };
-                self.async_settle(helper, promise, value);
+                self.async_settle(AsyncOp::Resolve, promise, value);
             }
             return Ok(());
         }
@@ -8026,11 +8020,7 @@ impl<'a> Builder<'a> {
         if !self.meta.is_async || self.meta.generator {
             return;
         }
-        let helper = self.read_hidden("%async_start");
-        let promise = self.emit(Op::CallValue {
-            callee: helper,
-            args: vec![],
-        });
+        let promise = self.emit(Op::AsyncStep { step: AsyncOp::Start, args: vec![] });
         let slot = self.hidden_local(promise);
         self.open_async_body(slot);
     }
@@ -8052,15 +8042,21 @@ impl<'a> Builder<'a> {
         });
     }
 
-    /// Ends an async function's frame: `helper` (`%async_resolve` or `%async_reject`)
-    /// settles its promise with `value`, and the frame returns the promise.
-    fn async_settle(&mut self, helper: &str, promise: u32, value: Reg) {
-        let helper = self.read_hidden(helper);
+    /// Ends an async function's frame: `step` (`Resolve` or `Reject`) settles its promise
+    /// with `value`, or an async generator's request, and the frame returns the promise.
+    fn async_settle(&mut self, step: AsyncOp, promise: u32, value: Reg) {
+        if self.async_generator() {
+            let helper = self.read_hidden(if step == AsyncOp::Resolve { "%agen_complete" } else { "%agen_fail" });
+            let promise = self.emit(Op::LocalGet(promise));
+            self.emit(Op::CallValue {
+                callee: helper,
+                args: vec![promise, value],
+            });
+            self.seal(Terminator::Return(promise));
+            return;
+        }
         let promise = self.emit(Op::LocalGet(promise));
-        self.emit(Op::CallValue {
-            callee: helper,
-            args: vec![promise, value],
-        });
+        self.emit(Op::AsyncStep { step, args: vec![promise, value] });
         self.seal(Terminator::Return(promise));
     }
 
@@ -8083,12 +8079,8 @@ impl<'a> Builder<'a> {
         let Some(slot) = self.async_promise else {
             return Err(self.context.source.error(None, "await is only supported in async functions"));
         };
-        let helper = self.read_hidden("%async_await");
         let owner = self.emit(Op::LocalGet(slot));
-        self.emit(Op::CallValue {
-            callee: helper,
-            args: vec![owner, value],
-        });
+        self.emit(Op::AsyncStep { step: AsyncOp::Await, args: vec![owner, value] });
         let sent = self.emit(Op::Suspend(owner));
         let mode = self.emit(Op::ResumeMode);
         Ok((sent, mode))

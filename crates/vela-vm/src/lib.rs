@@ -3390,6 +3390,58 @@ impl Vm {
         (resumer.ret_pc != u32::MAX).then_some(resumer)
     }
 
+    /// `async.step` with operands `[step, len, slots...]` at `args`: its value, when it ran
+    /// no JavaScript.
+    #[inline]
+    pub(crate) fn async_step(&mut self, program: &Program, args: u32, base: usize) -> Result<Option<Val>, RunError> {
+        let [step, len, slots @ ..] = &program.operands[args as usize..] else {
+            return Err(RunError::Fault(Fault::SiteRange));
+        };
+        let mut values = [Val::UNDEFINED; 2];
+        for (value, &slot) in values.iter_mut().zip(&slots[..*len as usize]) {
+            *value = self.regs[base + slot as usize];
+        }
+        self.heap.async_step(vela_ir::AsyncOp::ALL[*step as usize].0, values)
+    }
+
+    /// Enters the prelude's function for the `async.step` at `args`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn enter_async_step(
+        &mut self,
+        program: &Program,
+        args: u32,
+        dst: u16,
+        ret_pc: usize,
+        base: usize,
+        top: usize,
+        limits: &Limits,
+    ) -> Result<(usize, usize, usize), RunError> {
+        let list = &program.operands[args as usize..];
+        let helper = self.heap.intrinsic(heap::ASYNC_STEPS + list[0] as usize);
+        let values: Vec<Val> = list[2..][..list[1] as usize].iter().map(|&slot| self.regs[base + slot as usize]).collect();
+        self.enter_spread(program, helper, Val::UNDEFINED, &values, base, top, ret_pc, dst.into(), limits)
+    }
+
+    /// `return value` from the bottom of a task's stack: where its resumer goes on, or the
+    /// next async function a job only resumes. `None` when no task is running.
+    pub(crate) fn return_from_task(&mut self, program_base: u32, value: Val) -> Option<Result<(usize, usize, usize), RunError>> {
+        let by_job = self.heap.tasks.running.last().is_some_and(|&index| self.heap.tasks.items[index as usize].by_job);
+        let resumer = self.leave_task()?;
+        self.regs[resumer.base as usize + resumer.dst as usize] = value;
+        if by_job && let Some((next, value, mode)) = self.heap.next_resumption(program_base) {
+            return Some(self.resume_by_job(next, value, mode, resumer));
+        }
+        Some(Ok((resumer.ret_pc as usize, resumer.base as usize, resumer.top as usize)))
+    }
+
+    /// Resumes task `next`, an async function's, in place of the microtask loop, which
+    /// continues at `resumer` once no job is left that only does this.
+    fn resume_by_job(&mut self, next: u32, value: Val, mode: Val, resumer: Frame) -> Result<(usize, usize, usize), RunError> {
+        self.heap.tasks.items[next as usize].by_job = true;
+        let (pc, base, top) = (resumer.ret_pc as usize, resumer.base as usize, resumer.top as usize);
+        self.resume(next, value, mode, resumer.dst as u16, pc, base, top)
+    }
+
     /// `suspend`: hands `value` to whoever resumed the running generator, or on its first
     /// suspension to its caller, moving its frame to a stack of its own. Where to go on.
     fn suspend(
@@ -3407,6 +3459,7 @@ impl Vm {
         {
             // At the bottom of its own stack: swap back to the resumer's.
             let task = &mut self.heap.tasks.items[index as usize];
+            let by_job = std::mem::take(&mut task.by_job);
             std::mem::swap(&mut self.regs, &mut task.regs);
             std::mem::swap(&mut self.frames, &mut task.frames);
             std::mem::swap(&mut self.handlers, &mut task.handlers);
@@ -3421,9 +3474,11 @@ impl Vm {
             if resumer.ret_pc == u32::MAX {
                 return Ok(None);
             }
-            let (base, top) = (resumer.base as usize, resumer.top as usize);
-            self.regs[base + resumer.dst as usize] = value;
-            return Ok(Some((resumer.ret_pc as usize, base, top)));
+            self.regs[resumer.base as usize + resumer.dst as usize] = value;
+            if by_job && let Some((next, value, mode)) = self.heap.next_resumption(program_base) {
+                return self.resume_by_job(next, value, mode, resumer).map(Some);
+            }
+            return Ok(Some((resumer.ret_pc as usize, resumer.base as usize, resumer.top as usize)));
         }
         let frame = self.frames.pop();
         if frame.is_none() && self.nesting == 0 {
@@ -3529,6 +3584,7 @@ impl Vm {
         }
         let owner = self.heap.tasks.items[index as usize].program_base;
         if owner == program.func_base {
+            self.heap.tasks.items[index as usize].by_job = is_async;
             return self.resume(index, value, mode, dst, pc, base, top);
         }
         // A task outlives the call that created it. Its saved PC and handlers
@@ -5061,6 +5117,10 @@ impl Vm {
                 Insn::Resume { dst, args } => {
                     (pc, base, top) = self.resume_step(program, args, dst, pc, base, top, &limits)?;
                 }
+                Insn::AsyncStep { dst, args } => match self.async_step(program, args, base)? {
+                    Some(value) => r!(dst) = value,
+                    None => (base, top, pc) = self.enter_async_step(program, args, dst, pc, base, top, &limits)?,
+                },
                 Insn::Native { dst, args } => {
                     // `[native, len, slots...]`
                     let at = args as usize;
@@ -5284,8 +5344,11 @@ impl Vm {
                 Insn::Return { src } => {
                     let value = r!(src);
                     // At the bottom of a generator's stack: back to the one that resumed it.
-                    match self.frames.pop().or_else(|| self.leave_task()) {
-                        None => return Ok(Exit::Return(value)),
+                    match self.frames.pop() {
+                        None => match self.return_from_task(program.func_base, value) {
+                            None => return Ok(Exit::Return(value)),
+                            Some(next) => (pc, base, top) = next?,
+                        },
                         Some(frame) => {
                             pc = frame.ret_pc as usize;
                             base = frame.base as usize;
