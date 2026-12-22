@@ -48,6 +48,12 @@ pub(crate) fn patterns(
         iterates: false,
         arguments: false,
     };
+    // Sloppy global code's block functions are globals too (Annex B.3.2.2).
+    if !strict && body.iter().all(|item| matches!(item, ast::ModuleItem::Stmt(_))) {
+        let mut statements: Vec<ast::Stmt> = std::mem::take(body).into_iter().filter_map(|item| item.stmt()).collect();
+        desugar.block_functions(&mut statements, &[], false);
+        *body = statements.into_iter().map(ast::ModuleItem::Stmt).collect();
+    }
     body.visit_mut_with(&mut desugar);
     if let Some(error) = desugar.error {
         return Err(error);
@@ -523,6 +529,13 @@ impl VisitMut for Desugar {
     fn visit_mut_function(&mut self, function: &mut ast::Function) {
         let outer = self.strict;
         self.strict |= function.body.as_ref().is_some_and(|body| crate::modules::opens_strict(&body.stmts));
+        // Annex B.3.2.1: a sloppy function's block functions are its `var`s too.
+        if !self.strict
+            && let Some(body) = &mut function.body
+        {
+            let params = param_names(function.params.iter().map(|param| &param.pat));
+            self.block_functions(&mut body.stmts, &params, true);
+        }
         if !self.strict && self.mapped_arguments(function) {
             self.temps.push(Vec::new());
             function.visit_mut_children_with(self);
@@ -590,6 +603,13 @@ impl VisitMut for Desugar {
     }
 
     fn visit_mut_arrow_expr(&mut self, arrow: &mut ast::ArrowExpr) {
+        if !self.strict
+            && let ast::ArrowFunctionBody::FunctionBody(body) = &mut *arrow.body
+            && !crate::modules::opens_strict(&body.stmts)
+        {
+            let params = param_names(arrow.params.iter());
+            self.block_functions(&mut body.stmts, &params, true);
+        }
         if has_patterns(arrow.params.iter()) {
             self.lengths.insert(arrow.span.lo, param_length(arrow.params.iter()));
             let name = self.fresh("params");
@@ -1220,7 +1240,7 @@ impl Desugar {
         if aliasing == Aliasing::Forward {
             // A nested function's `arguments` is its own: the writes name this one.
             let args = self.fresh("args");
-            body.visit_mut_with(&mut AliasParams { names: &names, view: None, args: &args, shadowed: Vec::new() });
+            body.visit_mut_with(&mut AliasParams { names: &names, alias: Alias::Forward(&args), shadowed: Vec::new() });
             prologue.push(declaration(
                 ast::VarDeclKind::Let,
                 vec![declarator(binding(&args), Some(ident("arguments")), DUMMY_SP)],
@@ -1228,12 +1248,7 @@ impl Desugar {
         }
         if aliasing == Aliasing::Full {
             let view = self.fresh("view");
-            body.visit_mut_with(&mut AliasParams {
-                names: &names,
-                view: Some(&view),
-                args: "arguments",
-                shadowed: Vec::new(),
-            });
+            body.visit_mut_with(&mut AliasParams { names: &names, alias: Alias::View(&view), shadowed: Vec::new() });
             prologue.push(declaration(
                 ast::VarDeclKind::Let,
                 vec![declarator(
@@ -1399,17 +1414,25 @@ fn declared_names(statements: &[ast::Stmt], vars: bool) -> Vec<String> {
     names
 }
 
-/// Rewrites a mapped function's parameters `names` into `view[i]`, where no inner
-/// binding of the same name hides them.
+/// Rewrites the bindings `names` of one scope where no inner binding of the same
+/// name hides them.
 struct AliasParams<'a> {
     names: &'a [String],
-    /// Where the parameters are (`Aliasing::Full`), or none when they stay plain and
-    /// each write is copied to `arguments` (`Aliasing::Forward`).
-    view: Option<&'a str>,
-    /// What names this function's `arguments` everywhere in it.
-    args: &'a str,
+    alias: Alias<'a>,
     /// The names inner scopes bind, innermost last.
     shadowed: Vec<Vec<String>>,
+}
+
+/// What [AliasParams] makes of a name.
+#[derive(Clone, Copy)]
+enum Alias<'a> {
+    /// A mapped function's parameter `i` is `view[i]` (`Aliasing::Full`).
+    View(&'a str),
+    /// A mapped function's parameters stay plain, and each write is copied to the
+    /// `arguments` object this names (`Aliasing::Forward`).
+    Forward(&'a str),
+    /// The one name is this one (a block function's, Annex B).
+    Rename(&'a str),
 }
 
 impl AliasParams<'_> {
@@ -1420,12 +1443,25 @@ impl AliasParams<'_> {
         self.names.iter().position(|param| param == name)
     }
 
-    fn target(&self, i: usize) -> ast::MemberExpr {
-        ast::MemberExpr {
-            span: DUMMY_SP,
-            obj: ident(self.view.unwrap_or("arguments")),
-            prop: ast::MemberProp::Computed(ast::ComputedPropName { span: DUMMY_SP, expr: number(i as f64) }),
+    /// What name `i` reads as, unless the names stay (`Alias::Forward`).
+    fn target(&self, i: usize) -> Option<ast::Expr> {
+        match self.alias {
+            Alias::View(view) => Some(ast::Expr::Member(ast::MemberExpr {
+                span: DUMMY_SP,
+                obj: ident(view),
+                prop: ast::MemberProp::Computed(ast::ComputedPropName { span: DUMMY_SP, expr: number(i as f64) }),
+            })),
+            Alias::Rename(name) => Some(*ident(name)),
+            Alias::Forward(_) => None,
         }
+    }
+
+    /// `target` written to by a pattern.
+    fn target_pat(&self, i: usize) -> Option<ast::Pat> {
+        Some(match self.target(i)? {
+            ast::Expr::Ident(name) => ast::Pat::Ident(name.into()),
+            other => ast::Pat::Expr(Box::new(other)),
+        })
     }
 
     fn scoped(&mut self, names: Vec<String>, visit: impl FnOnce(&mut Self)) {
@@ -1442,7 +1478,7 @@ fn param_names<'p>(params: impl IntoIterator<Item = &'p ast::Pat>) -> Vec<String
 
 impl VisitMut for AliasParams<'_> {
     fn visit_mut_expr(&mut self, expr: &mut ast::Expr) {
-        if self.view.is_none() {
+        if let Alias::Forward(args) = self.alias {
             // `a = v`, `a += v`, `a++`: then `arguments[i] = a`, when it was passed.
             expr.visit_mut_children_with(self);
             let written = match expr {
@@ -1459,25 +1495,28 @@ impl VisitMut for AliasParams<'_> {
                 let write = std::mem::replace(expr, ast::Expr::Invalid(ast::Invalid { span: DUMMY_SP }));
                 *expr = *call(
                     "%sync_parameter",
-                    [Box::new(write), ident(self.args), number(i as f64), Box::new(ast::Expr::Ident(name))],
+                    [Box::new(write), ident(args), number(i as f64), Box::new(ast::Expr::Ident(name))],
                 );
             }
             return;
         }
         if let ast::Expr::Ident(name) = expr
-            && let Some(i) = self.index(&name.sym)
+            && let Some(target) = self.index(&name.sym).and_then(|i| self.target(i))
         {
-            *expr = ast::Expr::Member(self.target(i));
+            *expr = target;
             return;
         }
         expr.visit_mut_children_with(self);
     }
     fn visit_mut_simple_assign_target(&mut self, target: &mut ast::SimpleAssignTarget) {
-        if self.view.is_some()
-            && let ast::SimpleAssignTarget::Ident(name) = target
-            && let Some(i) = self.index(&name.id.sym)
+        if let ast::SimpleAssignTarget::Ident(name) = target
+            && let Some(alias) = self.index(&name.id.sym).and_then(|i| self.target(i))
         {
-            *target = ast::SimpleAssignTarget::Member(self.target(i));
+            *target = match alias {
+                ast::Expr::Ident(name) => ast::SimpleAssignTarget::Ident(name.into()),
+                ast::Expr::Member(member) => ast::SimpleAssignTarget::Member(member),
+                _ => unreachable!("an alias is a name or a member"),
+            };
             return;
         }
         target.visit_mut_children_with(self);
@@ -1485,21 +1524,18 @@ impl VisitMut for AliasParams<'_> {
     // Only an assignment pattern reaches a parameter's name: declarations of it are
     // shadows, or the function is not rewritten.
     fn visit_mut_pat(&mut self, pat: &mut ast::Pat) {
-        if self.view.is_some()
-            && let ast::Pat::Ident(name) = pat
-            && let Some(i) = self.index(&name.id.sym)
+        if let ast::Pat::Ident(name) = pat
+            && let Some(target) = self.index(&name.id.sym).and_then(|i| self.target_pat(i))
         {
-            *pat = ast::Pat::Expr(Box::new(ast::Expr::Member(self.target(i))));
+            *pat = target;
             return;
         }
         pat.visit_mut_children_with(self);
     }
     fn visit_mut_object_pat_prop(&mut self, prop: &mut ast::ObjectPatProp) {
-        if self.view.is_some()
-            && let ast::ObjectPatProp::Assign(assign) = prop
-            && let Some(i) = self.index(&assign.key.id.sym)
+        if let ast::ObjectPatProp::Assign(assign) = prop
+            && let Some(target) = self.index(&assign.key.id.sym).and_then(|i| self.target_pat(i))
         {
-            let target = ast::Pat::Expr(Box::new(ast::Expr::Member(self.target(i))));
             let value = match assign.value.take() {
                 Some(mut default) => {
                     default.visit_mut_with(self);
@@ -1516,13 +1552,12 @@ impl VisitMut for AliasParams<'_> {
         prop.visit_mut_children_with(self);
     }
     fn visit_mut_prop(&mut self, prop: &mut ast::Prop) {
-        if self.view.is_some()
-            && let ast::Prop::Shorthand(name) = prop
-            && let Some(i) = self.index(&name.sym)
+        if let ast::Prop::Shorthand(name) = prop
+            && let Some(target) = self.index(&name.sym).and_then(|i| self.target(i))
         {
             *prop = ast::Prop::KeyValue(ast::KeyValueProp {
                 key: ast::PropName::Ident(ast::IdentName::new(name.sym.clone(), name.span)),
-                value: Box::new(ast::Expr::Member(self.target(i))),
+                value: Box::new(target),
             });
             return;
         }
@@ -1739,4 +1774,249 @@ fn aliasing(body: &ast::FunctionBody, names: &[String]) -> Aliasing {
         (false, true) => Aliasing::Forward,
         (false, false) => Aliasing::None,
     }
+}
+
+impl Desugar {
+    /// Annex B.3.2: in sloppy code a plain function declared in a block (or a `switch`
+    /// case, or as an `if` branch) is also a `var` of the enclosing function or script,
+    /// unless such a `var` would clash with a `let`, `const`, `class` or parameter
+    /// around it. The block's own binding becomes `%blockN:f`, and the declaration's
+    /// place gets `var f = %blockN:f;`, which sets the `var` when the declaration runs.
+    /// `params` are the function's parameter names.
+    /// `function`: the statements are a function's body, not global code.
+    fn block_functions(&mut self, statements: &mut [ast::Stmt], params: &[String], function: bool) {
+        let mut blocked: Vec<String> = params.to_vec();
+        blocked.extend(lexical_names(statements));
+        let mut hoister = BlockFunctions { desugar: self, enclosing: vec![blocked], function };
+        for statement in statements {
+            statement.visit_mut_with(&mut hoister);
+        }
+    }
+}
+
+/// The names `let`, `const` and `class` declarations directly in `statements` bind.
+fn lexical_names(statements: &[ast::Stmt]) -> Vec<String> {
+    let only: Vec<ast::Stmt> =
+        statements.iter().filter(|statement| !matches!(statement, ast::Stmt::Decl(ast::Decl::Fn(_)))).cloned().collect();
+    declared_names(&only, false)
+}
+
+/// The plain (not generator, not async) function declarations directly in `statements`.
+fn plain_functions(statements: &[ast::Stmt]) -> Vec<String> {
+    statements
+        .iter()
+        .filter_map(|statement| match statement {
+            ast::Stmt::Decl(ast::Decl::Fn(function)) if !function.function.is_generator && !function.function.is_async => {
+                Some(function.ident.sym.to_string())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// See [Desugar::block_functions]. It stops at nested functions, which get their own.
+struct BlockFunctions<'d> {
+    desugar: &'d mut Desugar,
+    /// The names each scope around the current one binds lexically; the first are the
+    /// function's parameters and its top-level `let`, `const` and `class`.
+    enclosing: Vec<Vec<String>>,
+    /// In a function's body: there a function named `arguments` replaces the
+    /// `arguments` object rather than declaring a `var`.
+    function: bool,
+}
+
+impl BlockFunctions<'_> {
+    /// One scope's statements (a block's, or a `switch`'s cases'): hoists what may be,
+    /// after its inner scopes.
+    /// `own`: more names the scope's functions may not take, as a `catch` block's
+    /// parameter, which an inner block's may (B.3.4).
+    fn scope(&mut self, lists: &mut [&mut Vec<ast::Stmt>], own: Vec<String>) {
+        let all: Vec<ast::Stmt> = lists.iter().flat_map(|list| list.iter().cloned()).collect();
+        let names = declared_names(&all, false);
+        // A `var` may not cross a scope that binds the name lexically, the block's own
+        // `let`, `const` and `class` included.
+        let mut own = own;
+        own.extend(lexical_names(&all));
+        let mut hoisted: Vec<String> = Vec::new();
+        let plain = plain_functions(&all);
+        for name in &plain {
+            let clashes = own.contains(name) || self.enclosing.iter().any(|scope| scope.contains(name));
+            if !clashes && !hoisted.contains(name) {
+                hoisted.push(name.clone());
+            }
+        }
+        // Sloppy code may declare a function twice in one scope, when only plain function
+        // declarations use the name: the last one is its value from the start.
+        let declared = |name: &String| {
+            all.iter().filter(|statement| matches!(statement, ast::Stmt::Decl(ast::Decl::Fn(function)) if function.ident.sym == **name)).count()
+        };
+        let mut repeated: Vec<String> = Vec::new();
+        for name in &plain {
+            let times = plain.iter().filter(|other| *other == name).count();
+            if times > 1 && times == declared(name) && !own.contains(name) && !repeated.contains(name) {
+                repeated.push(name.clone());
+            }
+        }
+        self.enclosing.push(names);
+        for list in lists.iter_mut() {
+            for statement in list.iter_mut() {
+                statement.visit_mut_with(self);
+            }
+        }
+        self.enclosing.pop();
+        for name in hoisted {
+            let hidden = format!("{}:{name}", self.desugar.fresh("block"));
+            let mut rename = AliasParams { names: std::slice::from_ref(&name), alias: Alias::Rename(&hidden), shadowed: Vec::new() };
+            for list in lists.iter_mut() {
+                let mut at = Vec::new();
+                for (i, statement) in list.iter_mut().enumerate() {
+                    if let ast::Stmt::Decl(ast::Decl::Fn(function)) = statement
+                        && function.ident.sym == *name
+                    {
+                        function.ident.sym = hidden.as_str().into();
+                        at.push(i);
+                    }
+                    statement.visit_mut_with(&mut rename);
+                }
+                for i in at.into_iter().rev() {
+                    // `arguments` gets no `var` of its own: the declaration sets the
+                    // function's `arguments` binding (B.3.2.1).
+                    let set = if self.function && name == "arguments" {
+                        ast::Stmt::Expr(ast::ExprStmt {
+                            span: DUMMY_SP,
+                            expr: Box::new(ast::Expr::Assign(ast::AssignExpr {
+                                span: DUMMY_SP,
+                                op: ast::AssignOp::Assign,
+                                left: ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(
+                                    ast::Ident::new_no_ctxt(name.as_str().into(), DUMMY_SP).into(),
+                                )),
+                                right: ident(&hidden),
+                            })),
+                        })
+                    } else {
+                        declaration(ast::VarDeclKind::Var, vec![declarator(binding(&name), Some(ident(&hidden)), DUMMY_SP)])
+                    };
+                    list.insert(i + 1, set);
+                }
+            }
+            if let Some(slot) = repeated.iter_mut().find(|repeat| **repeat == name) {
+                *slot = hidden;
+            }
+        }
+        for name in repeated {
+            let mut seen = 0;
+            let total: usize = lists
+                .iter()
+                .map(|list| list.iter().filter(|statement| matches!(statement, ast::Stmt::Decl(ast::Decl::Fn(function)) if function.ident.sym == *name)).count())
+                .sum();
+            for list in lists.iter_mut() {
+                list.retain(|statement| {
+                    if matches!(statement, ast::Stmt::Decl(ast::Decl::Fn(function)) if function.ident.sym == *name) {
+                        seen += 1;
+                        return seen == total;
+                    }
+                    true
+                });
+            }
+        }
+    }
+}
+
+impl VisitMut for BlockFunctions<'_> {
+    fn visit_mut_stmt(&mut self, statement: &mut ast::Stmt) {
+        // Annex B.3.3: `if (x) function f() {}` is `if (x) { function f() {} }`.
+        if let ast::Stmt::If(branch) = statement {
+            for arm in std::iter::once(&mut branch.cons).chain(branch.alt.as_mut()) {
+                if matches!(&**arm, ast::Stmt::Decl(ast::Decl::Fn(_))) {
+                    let function = std::mem::replace(&mut **arm, ast::Stmt::Empty(ast::EmptyStmt { span: DUMMY_SP }));
+                    **arm = ast::Stmt::Block(ast::BlockStmt { span: function.span(), stmts: vec![function], ..Default::default() });
+                }
+            }
+        }
+        statement.visit_mut_children_with(self);
+    }
+    fn visit_mut_block_stmt(&mut self, block: &mut ast::BlockStmt) {
+        self.scope(&mut [&mut block.stmts], Vec::new());
+    }
+    fn visit_mut_switch_stmt(&mut self, statement: &mut ast::SwitchStmt) {
+        let mut lists: Vec<&mut Vec<ast::Stmt>> = statement.cases.iter_mut().map(|case| &mut case.cons).collect();
+        self.scope(&mut lists, Vec::new());
+    }
+    fn visit_mut_for_stmt(&mut self, statement: &mut ast::ForStmt) {
+        let names = match &statement.init {
+            Some(ast::VarDeclOrExpr::VarDecl(declaration)) if declaration.kind != ast::VarDeclKind::Var => {
+                param_names(declaration.decls.iter().map(|declarator| &declarator.name))
+            }
+            _ => Vec::new(),
+        };
+        self.enclosing.push(names);
+        statement.visit_mut_children_with(self);
+        self.enclosing.pop();
+    }
+    fn visit_mut_for_in_stmt(&mut self, statement: &mut ast::ForInStmt) {
+        self.enclosing.push(lexical_head(&statement.left));
+        statement.visit_mut_children_with(self);
+        self.enclosing.pop();
+    }
+    fn visit_mut_for_of_stmt(&mut self, statement: &mut ast::ForOfStmt) {
+        self.enclosing.push(lexical_head(&statement.left));
+        statement.visit_mut_children_with(self);
+        self.enclosing.pop();
+    }
+    fn visit_mut_catch_clause(&mut self, clause: &mut ast::CatchClause) {
+        // `catch (e) { { var e } }` is allowed (B.3.4); a destructured parameter is not,
+        // nor a function of the block itself (a redeclaration the compiler reports).
+        let mut simple = match &clause.param {
+            Some(ast::Pat::Ident(name)) => vec![name.id.sym.to_string()],
+            _ => Vec::new(),
+        };
+        // A function of an inner block named as the parameter sets the function's `var`,
+        // not the parameter: the parameter takes a name of its own.
+        if let [name] = simple.as_slice()
+            && !plain_functions(&clause.body.stmts).contains(name)
+            && declares_function(&clause.body.stmts, name)
+        {
+            let hidden = format!("{}:{name}", self.desugar.fresh("catch"));
+            let mut rename = AliasParams { names: std::slice::from_ref(name), alias: Alias::Rename(&hidden), shadowed: Vec::new() };
+            clause.body.stmts.visit_mut_with(&mut rename);
+            if let Some(ast::Pat::Ident(param)) = &mut clause.param {
+                param.id.sym = hidden.as_str().into();
+            }
+            simple.clear();
+        }
+        let names = match &clause.param {
+            Some(ast::Pat::Ident(_)) | None => Vec::new(),
+            Some(pattern) => param_names(std::iter::once(pattern)),
+        };
+        self.enclosing.push(names);
+        self.scope(&mut [&mut clause.body.stmts], simple);
+        self.enclosing.pop();
+    }
+    fn visit_mut_function(&mut self, _: &mut ast::Function) {}
+    fn visit_mut_arrow_expr(&mut self, _: &mut ast::ArrowExpr) {}
+    fn visit_mut_class(&mut self, _: &mut ast::Class) {}
+    fn visit_mut_expr(&mut self, _: &mut ast::Expr) {}
+}
+
+/// The name a function declaration was written with: a block function's binding may be
+/// `%blockN:f` (see [Desugar::block_functions]).
+pub(crate) fn declared_name(name: &str) -> &str {
+    name.strip_prefix("%block").and_then(|rest| rest.split_once(':')).map_or(name, |(_, name)| name)
+}
+
+/// Whether a function declaration named `name` is anywhere in `statements` but nested
+/// functions.
+fn declares_function(statements: &[ast::Stmt], name: &str) -> bool {
+    struct Finder<'a>(&'a str, bool);
+    impl Visit for Finder<'_> {
+        fn visit_fn_decl(&mut self, declaration: &ast::FnDecl) {
+            self.1 |= declaration.ident.sym == self.0;
+        }
+        fn visit_function(&mut self, _: &ast::Function) {}
+        fn visit_arrow_expr(&mut self, _: &ast::ArrowExpr) {}
+        fn visit_class(&mut self, _: &ast::Class) {}
+    }
+    let mut finder = Finder(name, false);
+    statements.visit_with(&mut finder);
+    finder.1
 }

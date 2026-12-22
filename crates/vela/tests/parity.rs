@@ -164,6 +164,11 @@ fn function_prototype_is_a_function() {
 }
 
 #[test]
+fn sloppy_block_functions_are_vars_too() {
+    agree_with_file("annex_b_functions.cjs");
+}
+
+#[test]
 fn sloppy_arguments_are_the_parameters() {
     agree_with_file("mapped_arguments.cjs");
 }

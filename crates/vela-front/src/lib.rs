@@ -237,6 +237,21 @@ impl Source {
 }
 
 /// Decorators and `accessor` fields parse everywhere: tsc and bundlers run them.
+/// A script's first parse error, past those about what sloppy code may do and swc does not
+/// know: a function as an `if` branch (Annex B.3.3). Strict code's are early errors
+/// (see [modules::early_error]).
+fn first_script_error(errors: Vec<swc_ecma_parser::error::Error>, body: &[ast::Stmt]) -> Option<swc_ecma_parser::error::Error> {
+    use swc_ecma_parser::error::SyntaxError;
+    let allowed = if errors.iter().any(|error| matches!(error.kind(), SyntaxError::DeclNotAllowed)) {
+        modules::if_functions(body)
+    } else {
+        Vec::new()
+    };
+    errors
+        .into_iter()
+        .find(|error| !(matches!(error.kind(), SyntaxError::DeclNotAllowed) && allowed.contains(&error.span().lo)))
+}
+
 fn javascript() -> swc_ecma_parser::EsSyntax {
     swc_ecma_parser::EsSyntax {
         decorators: true,
@@ -338,7 +353,7 @@ impl Sources {
                 Some(&comments),
                 &mut errors,
             )?;
-            match errors.into_iter().next() {
+            match first_script_error(errors, &script.body) {
                 Some(error) => Err(error),
                 None => Ok(ast::Module {
                     span: script.span,
@@ -386,7 +401,7 @@ impl Sources {
                 Some(&comments),
                 &mut errors,
             )?;
-            match errors.into_iter().next() {
+            match first_script_error(errors, &script.body) {
                 Some(error) => Err(error),
                 None => Ok(ast::Module {
                     span: script.span,
@@ -5766,7 +5781,7 @@ impl<'a> Builder<'a> {
         }
         for statement in statements {
             if let ast::Stmt::Decl(ast::Decl::Fn(declaration)) = statement {
-                self.name_hint = Some(declaration.ident.sym.to_string());
+                self.name_hint = Some(desugar::declared_name(&declaration.ident.sym).to_string());
                 let closure = self.function_expr(&declaration.function)?;
                 let slot = self.binding(declaration.ident.sym.as_str()).unwrap().slot;
                 if initialized.contains(&slot) {

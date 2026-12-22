@@ -1227,9 +1227,14 @@ impl swc_ecma_visit::Visit for EarlyErrors {
     }
     fn visit_if_stmt(&mut self, statement: &ast::IfStmt) {
         use swc_ecma_visit::VisitWith;
-        self.body(&statement.cons);
-        if let Some(alt) = &statement.alt {
-            self.body(alt);
+        for arm in std::iter::once(&statement.cons).chain(statement.alt.as_ref()) {
+            self.body(arm);
+            // Annex B.3.3 lets only sloppy code have a function as an `if` branch.
+            if self.strict
+                && let ast::Stmt::Decl(ast::Decl::Fn(function)) = &**arm
+            {
+                self.fail(function.ident.span, "In strict mode code, functions can only be declared at top level or inside a block.");
+            }
         }
         statement.visit_children_with(self);
     }
@@ -2032,4 +2037,28 @@ pub(crate) fn file_url(path: &str) -> String {
         }
     }
     url
+}
+
+/// Where the plain functions that are an `if` statement's branches start: sloppy code may
+/// have them (Annex B.3.3), which swc's parser reports.
+pub(crate) fn if_functions(statements: &[ast::Stmt]) -> Vec<swc_common::BytePos> {
+    struct Finder(Vec<swc_common::BytePos>);
+    impl swc_ecma_visit::Visit for Finder {
+        fn visit_if_stmt(&mut self, statement: &ast::IfStmt) {
+            use swc_ecma_visit::VisitWith;
+            for arm in std::iter::once(&statement.cons).chain(statement.alt.as_ref()) {
+                if let ast::Stmt::Decl(ast::Decl::Fn(function)) = &**arm
+                    && !function.function.is_generator
+                    && !function.function.is_async
+                {
+                    self.0.push(function.function.span.lo);
+                }
+            }
+            statement.visit_children_with(self);
+        }
+    }
+    use swc_ecma_visit::VisitWith;
+    let mut finder = Finder(Vec::new());
+    statements.visit_with(&mut finder);
+    finder.0
 }
