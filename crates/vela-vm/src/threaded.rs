@@ -352,10 +352,20 @@ fn each_fast(cx: &mut Cx<'_>, each: Each, ret_pc: usize) -> Option<usize> {
         return None;
     }
     let (index, at_next, next) = (index as u32, Val::int(next), next as u32);
-    let V::Array(array) = target.unpack() else {
-        return None;
+    let next_item = match each {
+        Each::From if target.as_array().is_none() => {
+            if !vm.heap.is_plain_array_like(target) {
+                return None;
+            }
+            Val::UNDEFINED
+        }
+        _ => {
+            let V::Array(array) = target.unpack() else {
+                return None;
+            };
+            vm.heap.array_item(array, next)?
+        }
     };
-    let next_item = vm.heap.array_item(array, next)?;
     let (func, captures) = match callee.unpack() {
         V::Fn(func) => (func, None),
         V::Closure(index) => {
@@ -381,8 +391,11 @@ fn each_fast(cx: &mut Cx<'_>, each: Each, ret_pc: usize) -> Option<usize> {
     }
     // From here on nothing fails but what changes nothing.
     match each {
-        Each::Map => vm.heap.put_item(result, index, given),
         // Without room it changes nothing, and the slow path grows it.
+        Each::From if target.as_array().is_some() => {
+            vm.heap.push_fast(result, given)?;
+        }
+        Each::Map | Each::From => vm.heap.put_item(result, index, given),
         Each::Filter if truth => {
             vm.heap.push_fast(result, item)?;
         }
@@ -402,7 +415,7 @@ fn each_fast(cx: &mut Cx<'_>, each: Each, ret_pc: usize) -> Option<usize> {
             0 => acc,
             1 => next_item,
             2 => at_next,
-            3 => target,
+            3 if each != Each::From => target,
             _ => Val::UNDEFINED,
         };
     }

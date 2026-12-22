@@ -1,0 +1,23 @@
+plain [[1,0,0],[2,1,0],[3,2,0]]
+this [5]
+grow [1,2,3,2,4,6,4,8]
+grow far 300
+shrink [1,2]
+pop [1,2]
+hole ["1","undefined","3"]
+hole made ["1","undefined","3"]
+getter [1,"got",3]
+empty []
+throw Error at|at Array.from|at
+builtin [1,2,3]
+string ["1","2"]
+parseInt [10,null,2]
+sub [true,2]
+nested [[2,4],[6]]
+reads [[1,2],[1,2,9],{"value":1,"writable":true,"enumerable":true,"configurable":true}]
+iter [8]
+cached next [1,2,3]
+len like [0,1,4]
+gc 328890
+TypeError object null is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError undefined is not iterable (cannot read property Symbol(Symbol.iterator))

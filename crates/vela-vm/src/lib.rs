@@ -2008,7 +2008,11 @@ impl Vm {
     ) -> Result<Option<Made>, RunError> {
         use each_reg::*;
         let arg = |i: usize| if i < argc { self.regs[top + i] } else { Val::UNDEFINED };
-        let (mut callee, second) = (arg(0), arg(1));
+        let (target, mut callee, second) = if each == Each::From {
+            (arg(0), arg(1), arg(2))
+        } else {
+            (target, arg(0), arg(1))
+        };
         let mut this = if each == Each::Reduce { Val::UNDEFINED } else { second };
         if self.function(callee).is_none() {
             let Some(ctor) = self.heap.constructor(callee).filter(|_| {
@@ -2025,21 +2029,35 @@ impl Vm {
             callee = ctor;
             this = Val::UNDEFINED;
         }
-        let V::Array(array) = target.unpack() else {
-            return Ok(None);
+        let len = if each == Each::From {
+            // An array gives its items while it has more: its length may change.
+            if self.heap.spreads_plainly(program.pool(), target)?
+                && let V::Array(array) = target.unpack()
+            {
+                self.heap.array_len(array)
+            } else if let Some(len) = self.heap.plain_array_like_len(program.pool(), target)? {
+                len
+            } else {
+                return Ok(None);
+            }
+        } else {
+            let V::Array(array) = target.unpack() else {
+                return Ok(None);
+            };
+            let makes = matches!(each, Each::Map | Each::Filter);
+            // `reduce` without a first value takes the first element, or throws.
+            let reduces = each == Each::Reduce;
+            if (makes && !self.heap.plain_array_species(target)) || (reduces && argc < 2) {
+                return Ok(None);
+            }
+            self.heap.array_len(array)
         };
-        let makes = matches!(each, Each::Map | Each::Filter);
-        // `reduce` without a first value takes the first element, or throws.
-        let reduces = each == Each::Reduce;
-        if (makes && !self.heap.plain_array_species(target)) || (reduces && argc < 2) {
-            return Ok(None);
-        }
         if self.frames.len() >= limits.call_depth {
             return Err(RunError::CallLimit);
         }
-        let len = self.heap.array_len(array);
         let result = match each {
-            Each::Map => self.heap.new_array((0..len).map(|_| Val::UNDEFINED))?,
+            Each::From if target.as_array().is_some() => self.heap.new_array_reserving(std::iter::empty(), len as usize)?,
+            Each::Map | Each::From => self.heap.new_array((0..len).map(|_| Val::UNDEFINED))?,
             Each::Filter => self.heap.new_array(std::iter::empty())?,
             Each::Reduce => second,
             Each::Some => Val::bool(false),
@@ -2126,7 +2144,8 @@ impl Vm {
         if let Some(given) = given {
             let result = reg(self, RESULT);
             match each {
-                Each::Map => self.heap.put_item(result, index as u32, given),
+                Each::From if reg(self, ARRAY).as_array().is_some() => self.heap.push_item(result, given)?,
+                Each::Map | Each::From => self.heap.put_item(result, index as u32, given),
                 Each::Reduce => self.regs[at + RESULT] = given,
                 Each::Filter if given.truthy() => self.heap.push_item(result, reg(self, ITEM))?,
                 Each::Some if given.truthy() => return Ok(EachStep::Done(Val::bool(true))),
@@ -2137,36 +2156,54 @@ impl Vm {
             }
         }
         let (target, callee) = (reg(self, ARRAY), reg(self, CALLEE));
+        if each == Each::From && let V::Array(array) = target.unpack() {
+            self.regs[at + LEN] = Val::count(self.heap.array_len(array));
+        }
         let len = reg(self, LEN).as_num().unwrap_or(0.0) as u32;
-        let V::Array(array) = target.unpack() else {
-            return Err(RunError::Fault(Fault::NotFunction));
-        };
         let mut i = (index + 1.0) as u32;
-        let item = loop {
+        let item = if each == Each::From {
             if i >= len {
                 return Ok(EachStep::Done(reg(self, RESULT)));
             }
-            let at_i = Val::num(f64::from(i));
-            if let Some(item) = self.heap.array_item(array, i) {
-                break item;
+            if let V::Array(array) = target.unpack() && let Some(item) = self.heap.array_item(array, i) {
+                item
+            } else if self.heap.is_plain_array_like(target) {
+                Val::UNDEFINED
+            } else {
+                let at_i = Val::num(f64::from(i));
+                self.missing_item(program, host, limits, at + FRAME, target, at_i, true)?
+                    .unwrap_or(Val::UNDEFINED)
             }
-            let always = matches!(each, Each::Find | Each::FindIndex);
-            match self.missing_item(program, host, limits, at + FRAME, target, at_i, always)? {
-                Some(item) => break item,
-                None if each == Each::Map => self.heap.leave_hole(reg(self, RESULT), i),
-                None => {}
+        } else {
+            let V::Array(array) = target.unpack() else {
+                return Err(RunError::Fault(Fault::NotFunction));
+            };
+            loop {
+                if i >= len {
+                    return Ok(EachStep::Done(reg(self, RESULT)));
+                }
+                let at_i = Val::num(f64::from(i));
+                if let Some(item) = self.heap.array_item(array, i) {
+                    break item;
+                }
+                let always = matches!(each, Each::Find | Each::FindIndex);
+                match self.missing_item(program, host, limits, at + FRAME, target, at_i, always)? {
+                    Some(item) => break item,
+                    None if each == Each::Map => self.heap.leave_hole(reg(self, RESULT), i),
+                    None => {}
+                }
+                i += 1;
             }
-            i += 1;
         };
         let index = Val::count(i);
         self.regs[at + INDEX] = index;
         self.regs[at + ITEM] = item;
         let (func, captures) = self.function(callee).ok_or(Fault::NotFunction)?;
         let args = at + FRAME;
-        let argc = if each == Each::Reduce {
-            self.pass_values(&[reg(self, RESULT), item, index, target], args)
-        } else {
-            self.pass_values(&[item, index, target], args)
+        let argc = match each {
+            Each::Reduce => self.pass_values(&[reg(self, RESULT), item, index, target], args),
+            Each::From => self.pass_values(&[item, index], args),
+            _ => self.pass_values(&[item, index, target], args),
         };
         Ok(EachStep::Call { func, captures, argc })
     }
@@ -3221,6 +3258,18 @@ impl Vm {
                 && let Some(made) = self.each_begin(program, host, limits, each, this, argc, base, top, ret_pc, dst)?
             {
                 return Ok(made);
+            }
+            if entry.direct == Direct::ArrayFrom {
+                if !self.heap.construct_call
+                    && this == self.heap.intrinsics[heap::ARRAY]
+                    && argc >= 2
+                    && let Some(made) = self.each_begin(program, host, limits, Each::From, this, argc, base, top, ret_pc, dst)?
+                {
+                    return Ok(made);
+                }
+                if left {
+                    break (func, captures);
+                }
             }
             if matches!(entry.direct, Direct::StringOf | Direct::TemplatePart | Direct::StringCall) {
                 if let Some(made) = self.step_string_call(program, argc, base, top, ret_pc, &limits)? {

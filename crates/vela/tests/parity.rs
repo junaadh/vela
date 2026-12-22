@@ -256,6 +256,11 @@ fn maps_and_sets_find_keys() {
 }
 
 #[test]
+fn array_from_runs_in_the_vm() {
+    agree_with_file("array_from_loop.cjs");
+}
+
+#[test]
 fn json_text_of_values() {
     agree_with_file("json_layout.cjs");
     agree_with_file("json_plain.cjs");

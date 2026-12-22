@@ -232,7 +232,7 @@ class Array<T> {
       callback(mapper);
     }
     if (source === undefined || source === null) {
-      throw new TypeError("Array.from needs an array-like or iterable");
+      throw new TypeError((source === null ? "object null" : "undefined") + " is not iterable (cannot read property Symbol(Symbol.iterator))");
     }
     const C = this as new (length?: number) => unknown[];
     const construct = C !== Array && isConstructor(C);

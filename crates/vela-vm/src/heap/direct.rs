@@ -2,7 +2,7 @@
 //! prelude's function, which does the same and the rest, is not entered.
 
 use super::{
-    ARRAY, ARRAY_ITERATOR_NEXT, ARRAY_ITERATOR_PROTO, ARRAY_PROTO, ARRAY_VALUES, ArrayIteration, CUSTOM_PROTO, HOLEY, ITERATOR_PROTO, ITERATOR_SELF, ITERATOR_SYMBOL, Heap, INDEX_ACCESSOR, MAP_ENTRIES, MAP_ITERATOR_NEXT, MAP_ITERATOR_PROTO, MAP_PROTO, MAP_SET, MAP_STORE, MAX_ARRAY, NO_OBJECT, NO_PROXY, NO_SHAPE, OBJECT_PROTO, PLAIN_DATE, PLAIN_ARGUMENTS, MAPPED_ARGUMENTS, PLAIN_MAP, PLAIN_REGEXP, PLAIN_SET, PLAIN_WEAK_MAP, PLAIN_WEAK_SET, SET_ADD, SET_ITERATOR_NEXT, SET_ITERATOR_PROTO, SET_PROTO, SET_STORE, SET_VALUES, CollectionIteration, WEAK_MAP_STORE, WEAK_SET_STORE,
+    ARRAY, ARRAY_ITERATOR_NEXT, ARRAY_ITERATOR_PROTO, ARRAY_PROTO, ARRAY_VALUES, ArrayIteration, CUSTOM_PROTO, HOLEY, ITERATOR_PROTO, ITERATOR_SELF, ITERATOR_SYMBOL, Heap, INDEX_ACCESSOR, MAP_ENTRIES, MAP_ITERATOR_NEXT, MAP_ITERATOR_PROTO, MAP_PROTO, MAP_SET, MAP_STORE, MAX_ARRAY, NO_HOST, NO_OBJECT, NO_PROXY, NO_SHAPE, OBJECT_PROTO, PLAIN_DATE, PLAIN_ARGUMENTS, MAPPED_ARGUMENTS, PLAIN_MAP, PLAIN_REGEXP, PLAIN_SET, PLAIN_WEAK_MAP, PLAIN_WEAK_SET, SET_ADD, SET_ITERATOR_NEXT, SET_ITERATOR_PROTO, SET_PROTO, SET_STORE, SET_VALUES, CollectionIteration, WEAK_MAP_STORE, WEAK_SET_STORE,
     SPLIT_SYMBOL, SPREADABLE_SYMBOL, STRING_ITERATOR, STRING_ITERATOR_NEXT, STRING_ITERATOR_PROTO, STRING_PROTO,
 };
 use crate::shape;
@@ -158,6 +158,7 @@ impl Direct {
                     | Direct::StringOf
                     | Direct::TemplatePart
                     | Direct::StringCall
+                    | Direct::ArrayFrom
                     | Direct::NewPromise
                     | Direct::PromiseResolveFn
                     | Direct::PromiseRejectFn
@@ -180,11 +181,21 @@ pub(crate) enum Each {
     Find,
     FindIndex,
     Reduce,
+    From,
 }
 
 impl Each {
-    pub(crate) const ALL: [Each; 8] =
-        [Each::Map, Each::Visit, Each::Filter, Each::Some, Each::Every, Each::Find, Each::FindIndex, Each::Reduce];
+    pub(crate) const ALL: [Each; 9] = [
+        Each::Map,
+        Each::Visit,
+        Each::Filter,
+        Each::Some,
+        Each::Every,
+        Each::Find,
+        Each::FindIndex,
+        Each::Reduce,
+        Each::From,
+    ];
 
     /// Its place in [Each::ALL]: which of a program's [crate::load::Insn::EachNext] it returns to.
     pub(crate) fn index(self) -> u16 {
@@ -202,6 +213,7 @@ impl Each {
             Each::Find => "find",
             Each::FindIndex => "findIndex",
             Each::Reduce => "reduce",
+            Each::From => "from",
         }
     }
 }
@@ -644,7 +656,13 @@ impl Heap {
             // `Array.from(iterable)`, called on `Array` itself and without a function.
             Direct::ArrayFrom if target == self.intrinsics[ARRAY] && arg(1) == Val::UNDEFINED => match self.plain_elements(pool, arg(0))? {
                 Some(elements) => Some(self.new_array(elements.into_iter())?),
-                None => self.plain_iterable(pool, arg(0), Val::UNDEFINED)?,
+                None => match self.plain_iterable(pool, arg(0), Val::UNDEFINED)? {
+                    Some(array) => Some(array),
+                    None => match self.plain_array_like_len(pool, arg(0))? {
+                        Some(len) => Some(self.new_array((0..len).map(|_| Val::UNDEFINED))?),
+                        None => None,
+                    },
+                },
             },
             Direct::ArrayFrom => None,
             Direct::MapValues => return self.builtin_collection_iterator(pool, target, false, 1),
@@ -795,6 +813,54 @@ impl Heap {
             return Ok(false);
         }
         self.iterates_plainly(pool, value)
+    }
+
+    /// Whether `value` is a plain `{ length }` object with `Object.prototype`, no proxy
+    /// or host data, only the data property `length`, and no indices on prototypes.
+    pub(crate) fn is_plain_array_like(&mut self, value: Val) -> bool {
+        if self.proto_indices {
+            return false;
+        }
+        let V::Object(index) = value.unpack() else {
+            return false;
+        };
+        let Some(rec) = self.objects.get(index) else {
+            return false;
+        };
+        rec.proxy == NO_PROXY
+            && rec.host == NO_HOST
+            && self.shapes.len(rec.shape) == 1
+            && self.shapes.property(rec.shape, LENGTH).is_some_and(|(_, flags)| flags & shape::ACCESSOR == 0)
+            && Val::object(self.shapes.proto(rec.shape)) == self.intrinsics[OBJECT_PROTO]
+    }
+
+    /// The length of a plain `{ length: n }` source for `Array.from`, when `Symbol.iterator`
+    /// is nullish and `n` is an integer in `0..=1<<20`.
+    pub(crate) fn plain_array_like_len(&mut self, pool: Pool<'_>, value: Val) -> Result<Option<u32>, RunError> {
+        if !self.is_plain_array_like(value) || self.intrinsics[ITERATOR_SYMBOL] == Val::UNDEFINED {
+            return Ok(None);
+        }
+        let iterator = self.key(pool, self.intrinsics[ITERATOR_SYMBOL])?;
+        let Some(iter_prop) = self.data_get(value, iterator) else {
+            return Ok(None);
+        };
+        if !matches!(iter_prop.unpack(), V::Undefined | V::Null) {
+            return Ok(None);
+        }
+        let V::Object(index) = value.unpack() else {
+            return Ok(None);
+        };
+        let rec = self.object(index)?;
+        let Some((slot, _)) = self.shapes.property(rec.shape, LENGTH) else {
+            return Ok(None);
+        };
+        let Some(n) = self.slots.data[(rec.start + slot) as usize].as_num() else {
+            return Ok(None);
+        };
+        if n.fract() != 0.0 || !(0.0..=f64::from(1u32 << 20)).contains(&n) {
+            return Ok(None);
+        }
+        Ok(Some(n as u32))
     }
 
     /// What iterating `value` gives, when it is an array without holes and nothing about
