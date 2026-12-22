@@ -28,4 +28,4 @@ setImmediate(function (v) {
   setImmediate(() => out.push("immediate from immediate"));
 }, 1);
 setImmediate(() => out.push("immediate 2"));
-out;
+module.exports = out;

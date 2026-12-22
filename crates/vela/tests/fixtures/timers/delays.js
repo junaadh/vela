@@ -10,4 +10,4 @@ setTimeout(() => out.push("-5"), -5);
 setTimeout(() => out.push("2**31"), 2 ** 31);
 setTimeout(() => out.push("10.5"), 10.5);
 setTimeout(() => out.push("undefined"));
-out;
+module.exports = out;

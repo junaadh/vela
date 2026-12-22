@@ -1,1 +1,1 @@
-Promise.reject(new TypeError("bad")); [];
+Promise.reject(new TypeError("bad")); module.exports = [];

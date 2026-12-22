@@ -33,4 +33,4 @@ clearTimeout(undefined);
 clearTimeout({});
 clearImmediate(null);
 unknown;
-out;
+module.exports = out;

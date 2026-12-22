@@ -94,4 +94,4 @@ async function main() {
   try { g16(); } catch (e) { log.push("sync " + e.message); }
 }
 main().then(() => {}, (e) => log.push("FAIL " + e + " " + (e && e.stack)));
-log;
+module.exports = log;

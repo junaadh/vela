@@ -60,7 +60,7 @@ fn fails(name: &str, expected: &str) {
 fn ticks_then_microtasks_in_node_order() {
     // An ES module's microtasks run before `nextTick`s (Node evaluates it in a microtask);
     // a CommonJS module's `nextTick`s run first.
-    agree("order.js", "sync|p1|m1|p2|t1|t-from-m|t-from-t|p-from-t");
+    agree("order.mjs", "sync|p1|m1|p2|t1|t-from-m|t-from-t|p-from-t");
     agree("order.cjs", "sync|t1|t-from-t|p1|m1|p2|p-from-t|t-from-m");
 }
 
@@ -69,7 +69,7 @@ fn the_library_matches_node() {
     // Tick counts for promises and thenables, `finally`, the combinators, subclasses and
     // species, `withResolvers`, `try`, Node's and V8's error messages.
     agree(
-        "library.js",
+        "library.mjs",
         "nonew TypeError: Promise constructor cannot be invoked without 'new'|noexec TypeError: Promise resolver undefined is not a function|exec1 TypeError: Promise resolver 1 is not a function|execobj TypeError: Promise resolver #<Object> is not a function|then-bad TypeError: Method Promise.prototype.then called on incompatible receiver #<Object>|resolve-bad TypeError: PromiseResolve called on non-object|reject-bad TypeError: PromiseReject called on non-object|finally-bad TypeError: Promise.prototype.finally called on non-object|all-bad TypeError: Promise.all called on non-object|qm TypeError: The \"callback\" argument must be of type function. Received type number (1) ERR_INVALID_ARG_TYPE|tick TypeError: The \"callback\" argument must be of type function. Received type string ('s') ERR_INVALID_ARG_TYPE|tick-obj TypeError: The \"callback\" argument must be of type function. Received an instance of Object ERR_INVALID_ARG_TYPE|cap TypeError: Promise resolve or reject function is not callable|sub true true true false|species true true|all/allSettled/any/length/name/prototype/race/reject/resolve/try/withResolvers|catch/constructor/finally/then|1/2/1/1/1|[object Promise]|[object process]|function|queueMicrotask|sync-end|t1|thenable-then-called|finally1|all-empty 0|any-empty 0|all5 number 5 is not iterable (cannot read property Symbol(Symbol.iterator))|exec-threw in-exec|first-wins 1|then-getter getter|wr ok|try 5|try-threw tx|qm-args 0|t2|thenable 5|finally-threw fx|all-rej no|settled fulfilled:1/rejected:x|any 2|any-agg AggregateError All promises were rejected 1,2 0 true true|race fast|all-gen 1,2|cycle Chaining cycle detected for promise #<Promise>|resolved-with-promise|t3|all 1,2,3|late-handled|t4|returned-promise|after-finally 7|finally-rethrew e|tick-args ab 2",
     );
 }

@@ -18,7 +18,7 @@ fn run(source: &str, use_type_evidence: bool, gc_stress: bool) -> Result<Value, 
 #[track_caller]
 fn agree(body: &str, expected: &str) {
     let source = format!(
-        "function run() {{\n  const out = [];\n  {body}\n  return out.join(\"\\n\");\n}}\nrun();"
+        "function run() {{\n  const out = [];\n  {body}\n  return out.join(\"\\n\");\n}}\nmodule.exports = run();"
     );
     for gc_stress in [false, true] {
         for typed in [false, true] {
@@ -308,7 +308,7 @@ fn host_functions_take_and_return_bigints() {
 fn bigints_cross_as_values() {
     let rt = Rt::new();
     let value = rt
-        .run_source(Path::new("main.js"), "[2n ** 70n, -5n, 0n]")
+        .run_source(Path::new("main.js"), "module.exports = [2n ** 70n, -5n, 0n];")
         .unwrap();
     let expected = ["1180591620717411303424", "-5", "0"].map(|n| Value::BigInt(n.parse().unwrap()));
     assert_eq!(value, Value::Array(expected.to_vec()));

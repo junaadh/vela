@@ -61,4 +61,4 @@ async function rec(n) { if (n === 0) { await null; throw new Error("deep"); } aw
 rec(12).catch((e) => record("deep ")(e.stack));
 class C { static async make() { await null; return new C().fail(); } fail() { throw new Error("cls"); } }
 (async () => { await C.make(); })().catch((e) => record("cls ")(e.stack));
-out;
+module.exports = out;

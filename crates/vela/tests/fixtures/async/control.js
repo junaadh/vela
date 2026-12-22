@@ -53,4 +53,4 @@ async function badDefault(a = (() => { throw new Error("default"); })()) { out.p
 const bad = badDefault();
 out.push("bad default returned " + (bad instanceof Promise));
 bad.catch((e) => out.push("bad " + e.message));
-out;
+module.exports = out;

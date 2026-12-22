@@ -4,4 +4,4 @@ async function f() {
   throw new TypeError("async bad");
 }
 f();
-[];
+module.exports = [];

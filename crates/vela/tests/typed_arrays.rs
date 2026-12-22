@@ -17,7 +17,7 @@ fn run(source: &str, use_type_evidence: bool, gc_stress: bool) -> Result<Value, 
 #[track_caller]
 fn agree(body: &str, expected: &str) {
     let source = format!(
-        "function run() {{\n  const out = [];\n  {body}\n  return out.join(\"\\n\");\n}}\nrun();"
+        "function run() {{\n  const out = [];\n  {body}\n  return out.join(\"\\n\");\n}}\nmodule.exports = run();"
     );
     for gc_stress in [false, true] {
         for typed in [false, true] {

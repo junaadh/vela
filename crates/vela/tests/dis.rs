@@ -2,7 +2,7 @@ use std::path::Path;
 
 /// The bytecode of `source`, whose IR also reads back from its text form.
 fn bytecode(source: &str) -> String {
-    let module = vela_front::compile_source(Path::new("shape.js"), source, vela::Options { use_type_evidence: true }).unwrap();
+    let module = vela_front::compile_source(Path::new("shape.mjs"), source, vela::Options { use_type_evidence: true }).unwrap();
     assert_eq!(vela_ir::text::parse(&vela_ir::text::print(&module)).unwrap(), module);
     let text = vela::Program::new(module).unwrap().disassemble();
     let start = text.find("fn \"0:run\"").expect("run is there");
@@ -26,7 +26,7 @@ fn conditions_make_no_booleans() {
     for made in ["strict_eq", "loose_eq", "not ", "truthy", "typeof  ", "bool ", "null "] {
         assert!(!text.contains(made), "{made}:\n{text}");
     }
-    assert!(text.contains("typeof r2 === \"string\"") && text.contains("r3 == null") && text.contains("r2 === 5"), "{text}");
+    assert!(text.contains("typeof r0 === \"string\"") && text.contains("r1 == null") && text.contains("r0 === 5"), "{text}");
 }
 
 #[test]

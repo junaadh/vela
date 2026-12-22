@@ -1,1 +1,1 @@
-Promise.reject("str"); [];
+Promise.reject("str"); module.exports = [];

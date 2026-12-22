@@ -7,4 +7,4 @@ const [first] = closing();
 r.push(first);
 function f() { const [a] = closing(); return a; }
 r.push(f());
-r.join(",");
+module.exports = r.join(",");

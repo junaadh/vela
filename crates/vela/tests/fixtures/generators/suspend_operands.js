@@ -10,4 +10,4 @@ it.next();
 it.next(3);
 it.next(4);
 it.next();
-it.next(10).value;
+module.exports = it.next(10).value;

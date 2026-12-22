@@ -61,7 +61,7 @@ fn typed_and_untyped_arithmetic_agree() {
         ("true, null", Value::Number(1.0)),
     ] {
         let ts = format!("function add(a: number, b: number) {{ return a + b; }} add({args});");
-        let js = format!("function add(a, b) {{ return a + b; }} add({args});");
+        let js = format!("function add(a, b) {{ return a + b; }} module.exports = add({args});");
         rt.set_options(Options {
             use_type_evidence: true,
         });
@@ -155,5 +155,5 @@ fn syntax_and_unsupported_features_report_errors() {
     let error = rt
         .run_source(path, "const f = () => x; f(); const x = 1;")
         .unwrap_err();
-    assert!(error.to_string().contains("read before initialization"));
+    assert!(error.to_string().contains("before initialization"), "{error}");
 }

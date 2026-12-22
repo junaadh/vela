@@ -16,4 +16,4 @@ async function caller() {
   await b(b);
 }
 caller();
-log;
+module.exports = log;

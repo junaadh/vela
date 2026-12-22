@@ -55,4 +55,4 @@ try { new g(); } catch (err) { r.push(err.constructor.name); }
 // deep recursion through yield*
 function* deep(n) { if (n > 0) yield* deep(n - 1); else yield "bottom"; }
 r.push(deep(500).next().value);
-r.join(" | ");
+module.exports = r.join(" | ");

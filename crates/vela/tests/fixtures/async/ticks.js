@@ -16,4 +16,4 @@ class Sub extends Promise {}
 (async () => { await Sub.resolve(); out.push("subclass"); })();
 (async () => { try { await Promise.reject(1); } catch (e) { out.push("rejected " + e); } })();
 (async () => { await undefined; await null; await 0; out.push("three"); })();
-out;
+module.exports = out;

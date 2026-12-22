@@ -29,4 +29,4 @@ literal.get().then((v) => out.push("literal " + v));
 out.push(Object.prototype.toString.call(named) + " " + (Object.getPrototypeOf(arrow) === Object.getPrototypeOf(named)) + " " + (Object.getPrototypeOf(named) !== Function.prototype) + " " + ("prototype" in named) + " " + Object.getPrototypeOf(named).constructor.name);
 const p = (async () => {})();
 out.push(Object.prototype.toString.call(p));
-out;
+module.exports = out;

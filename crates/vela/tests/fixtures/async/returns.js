@@ -16,4 +16,4 @@ promise().then((v) => out.push("promise " + v));
 awaited().then((v) => out.push("awaited " + v));
 thenable().then((v) => out.push("thenable " + v));
 nothing().then((v) => out.push("nothing " + v));
-out;
+module.exports = out;

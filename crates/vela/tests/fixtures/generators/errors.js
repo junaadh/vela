@@ -15,4 +15,4 @@ out.push(Object.getOwnPropertyNames(g).join(), Object.getOwnPropertyNames(g.prot
 out.push(String(g()), Object.prototype.toString.call(g), GF.prototype[Symbol.toStringTag], GF[Symbol.toStringTag]);
 const d = Object.getOwnPropertyDescriptor(GF.prototype, "next"), p = Object.getOwnPropertyDescriptor(g, "prototype");
 out.push([d.writable, d.enumerable, d.configurable, p.writable, p.enumerable, p.configurable, GF.prototype.next.name, GF.prototype.next.length, GF.prototype.return.name, g.name, g.length].join());
-out.join("\n");
+module.exports = out.join("\n");

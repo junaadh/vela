@@ -97,11 +97,11 @@ fn jsdoc_types_javascript() {
     // `.d.ts` does; `{?number}` gives none. The result is JavaScript's either way.
     agree("jsdoc.js", "3hi!2null");
     let ir = Rt::new().compile_file(fixture("jsdoc.js")).unwrap();
-    let guards = |suffix: &str| {
+    let guards = |display: &str| {
         let function = ir
             .functions
             .iter()
-            .find(|function| !built_in(&function.name) && function.name.ends_with(suffix))
+            .find(|function| !built_in(&function.name) && function.display == display)
             .unwrap();
         function
             .blocks
@@ -112,9 +112,9 @@ fn jsdoc_types_javascript() {
             })
             .collect::<Vec<_>>()
     };
-    assert!(guards(":add").contains(&Type::Number));
-    assert!(guards(":@closure0").contains(&Type::String));
-    assert!(guards(":maybe").is_empty());
+    assert!(guards("add").contains(&Type::Number));
+    assert!(guards("shout").contains(&Type::String));
+    assert!(guards("maybe").is_empty());
 }
 
 #[test]

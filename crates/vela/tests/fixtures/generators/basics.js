@@ -34,4 +34,4 @@ const it3 = g(1);
 try { it3.throw(new Error("boom")); } catch (e) { r.push(e.message); }
 r.push(it3.next().done);
 r.push(Object.prototype.toString.call(it3), typeof it3[Symbol.iterator], Object.getPrototypeOf(it3) === g.prototype);
-r.join(",");
+module.exports = r.join(",");

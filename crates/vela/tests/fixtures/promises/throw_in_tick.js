@@ -1,1 +1,1 @@
-process.nextTick(() => { throw new RangeError("tick"); }); [];
+process.nextTick(() => { throw new RangeError("tick"); }); module.exports = [];

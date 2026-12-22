@@ -97,4 +97,4 @@ async function main() {
   await tick(14);
 }
 main().then(() => {}, (e) => log.push("FAIL " + e + " " + (e && e.stack)));
-log;
+module.exports = log;

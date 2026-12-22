@@ -15,4 +15,4 @@ const again = setTimeout(() => {
 let count = 0;
 const closed = setTimeout(() => out.push("never: closed"), 5);
 out.push("close " + (closed.close() === closed));
-out;
+module.exports = out;

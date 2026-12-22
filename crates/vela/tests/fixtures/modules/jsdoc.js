@@ -9,4 +9,4 @@ const shout = (s) => s + "!";
 let n = 2;
 /** @param {?number} x */
 function maybe(x) { return x; }
-"" + add(1, 2) + shout("hi") + n + maybe(null);
+module.exports = "" + add(1, 2) + shout("hi") + n + maybe(null);

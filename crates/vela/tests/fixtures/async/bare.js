@@ -9,4 +9,4 @@ const g = async () => {
   out.push("g " + (await f()));
 };
 g();
-out;
+module.exports = out;

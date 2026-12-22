@@ -3,4 +3,4 @@
 const out = [];
 setImmediate(() => out.push("immediate"));
 setTimeout(() => out.push("timeout"), 0);
-out;
+module.exports = out;
