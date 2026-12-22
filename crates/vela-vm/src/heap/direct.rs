@@ -2,12 +2,12 @@
 //! prelude's function, which does the same and the rest, is not entered.
 
 use super::{
-    ARRAY, ARRAY_ITERATOR_NEXT, ARRAY_ITERATOR_PROTO, ARRAY_PROTO, ARRAY_VALUES, ArrayIteration, CUSTOM_PROTO, HOLEY, ITERATOR_PROTO, ITERATOR_SELF, ITERATOR_SYMBOL, Heap, INDEX_ACCESSOR, MAP_ENTRIES, MAP_ITERATOR_NEXT, MAP_ITERATOR_PROTO, MAP_PROTO, MAP_SET, MAP_STORE, MAX_ARRAY, NO_HOST, NO_OBJECT, NO_PROXY, NO_SHAPE, OBJECT_PROTO, PLAIN_DATE, PLAIN_ARGUMENTS, MAPPED_ARGUMENTS, PLAIN_MAP, PLAIN_REGEXP, PLAIN_SET, PLAIN_WEAK_MAP, PLAIN_WEAK_SET, SET_ADD, SET_ITERATOR_NEXT, SET_ITERATOR_PROTO, SET_PROTO, SET_STORE, SET_VALUES, CollectionIteration, WEAK_MAP_STORE, WEAK_SET_STORE,
+    ARRAY, ARRAY_ITERATOR_NEXT, ARRAY_ITERATOR_PROTO, ARRAY_PROTO, ARRAY_VALUES, ArrayIteration, CUSTOM_PROTO, DATE_GUARD, DateNumeric, HOLEY, ITERATOR_PROTO, ITERATOR_SELF, ITERATOR_SYMBOL, Heap, INDEX_ACCESSOR, MAP_ENTRIES, MAP_ITERATOR_NEXT, MAP_ITERATOR_PROTO, MAP_PROTO, MAP_SET, MAP_STORE, MAX_ARRAY, NO_HOST, NO_OBJECT, NO_PROXY, NO_SHAPE, OBJECT_PROTO, PLAIN_DATE, PLAIN_ARGUMENTS, MAPPED_ARGUMENTS, PLAIN_MAP, PLAIN_REGEXP, PLAIN_SET, PLAIN_WEAK_MAP, PLAIN_WEAK_SET, SET_ADD, SET_ITERATOR_NEXT, SET_ITERATOR_PROTO, SET_PROTO, SET_STORE, SET_VALUES, CollectionIteration, TO_PRIMITIVE_SYMBOL, WEAK_MAP_STORE, WEAK_SET_STORE,
     SPREADABLE_SYMBOL, STRING_ITERATOR, STRING_ITERATOR_NEXT, STRING_ITERATOR_PROTO, STRING_PROTO,
 };
 use crate::shape;
 use crate::value::{
-    ADD, CONFIGURABLE, ENUMERABLE, GET, INCLUDES, INDEX_OF, JOIN, LENGTH, POP, NEXT, PUSH, Pool, RETURN, S, SET, SLICE, Units, V, VALUE, Val,
+    ADD, CONFIGURABLE, ENUMERABLE, GET, INCLUDES, INDEX_OF, JOIN, LENGTH, POP, NEXT, PUSH, Pool, RETURN, S, SET, SLICE, Units, V, VALUE, VALUE_OF, Val,
     View, WRITABLE, strict_eq, to_number, units,
 };
 use crate::{Fault, RunError, native};
@@ -564,6 +564,7 @@ impl Heap {
                     Some(text) => Some(Val::num_canonical(to_number(pool, self, text)?)),
                     None => None,
                 },
+                V::Object(_) => self.plain_date_number(pool, args[0]),
                 _ => None,
             },
             Direct::BooleanCall if self.construct_call => None,
@@ -1419,6 +1420,70 @@ impl Heap {
         let date = self.objects.get(date)?;
         let plain = date.shape == self.objects.get(made)?.shape && date.proxy == NO_PROXY;
         plain.then(|| self.slots.data[date.start as usize])
+    }
+
+    /// The time of a plain `Date` as a `Number`, when `ToPrimitive(date, "number")` can
+    /// only produce it (`Date.prototype`'s `valueOf` and `[Symbol.toPrimitive]` are still
+    /// the original ones). Invalid dates give `NaN`.
+    #[inline]
+    pub(crate) fn plain_date_number(&mut self, pool: Pool<'_>, value: Val) -> Option<Val> {
+        let time = self.date_value(value)?;
+        if !self.date_numeric_holds() && !self.check_date_numeric(pool) {
+            return None;
+        }
+        Some(time)
+    }
+
+    #[inline]
+    fn date_numeric_holds(&self) -> bool {
+        let Some(guard) = self.date_numeric else {
+            return false;
+        };
+        let rec = self.objects.items[guard.proto as usize];
+        if rec.shape != guard.shape {
+            return false;
+        }
+        let start = rec.start as usize;
+        self.slots.data[start + guard.value_of_slot as usize] == guard.value_of
+            && self.slots.data[start + guard.to_primitive_slot as usize] == guard.to_primitive
+    }
+
+    #[cold]
+    fn check_date_numeric(&mut self, pool: Pool<'_>) -> bool {
+        self.date_numeric = None;
+        let guard = self.intrinsics[DATE_GUARD];
+        let to_primitive_sym = self.intrinsics[TO_PRIMITIVE_SYMBOL];
+        if guard == Val::UNDEFINED || to_primitive_sym == Val::UNDEFINED {
+            return false;
+        }
+        let Ok(to_primitive_atom) = self.key(pool, to_primitive_sym) else {
+            return false;
+        };
+        // The guard has the prototype, its first structure and the values it had then.
+        let V::Array(guard) = guard.unpack() else {
+            return false;
+        };
+        let &[object, first, ..] = self.elements(guard) else {
+            return false;
+        };
+        let (V::Object(proto), Some(first)) = (object.unpack(), first.as_num()) else {
+            return false;
+        };
+        let Some(rec) = self.objects.get(proto).copied() else {
+            return false;
+        };
+        // The slot and value of a method which is still the original.
+        let mut original = |atom| {
+            let (was, _) = self.shapes.property(first as u32, atom)?;
+            let (slot, flags) = self.shapes.property(rec.shape, atom)?;
+            let value = self.slots.data[(rec.start + slot) as usize];
+            (flags & shape::ACCESSOR == 0 && self.elements(guard).get(was as usize + 2) == Some(&value)).then_some((slot, value))
+        };
+        let (Some((value_of_slot, value_of)), Some((to_primitive_slot, to_primitive))) = (original(VALUE_OF), original(to_primitive_atom)) else {
+            return false;
+        };
+        self.date_numeric = Some(DateNumeric { proto, shape: rec.shape, value_of_slot, value_of, to_primitive_slot, to_primitive });
+        true
     }
 
     /// Adds to `out` what CreateListFromArrayLike makes of `list`. False when that may run

@@ -522,6 +522,18 @@ struct CollectionIteration {
     next: u32,
 }
 
+/// Cached `Date.prototype` shape and original `valueOf` / `[Symbol.toPrimitive]`
+/// slots for numeric conversion of a plain `Date`.
+#[derive(Clone, Copy)]
+struct DateNumeric {
+    proto: u32,
+    shape: u32,
+    value_of_slot: u32,
+    value_of: Val,
+    to_primitive_slot: u32,
+    to_primitive: Val,
+}
+
 const INTRINSICS: usize = 103;
 
 /// Fixed-size table of prelude-registered intrinsics (`[Val; INTRINSICS]` exceeds std's
@@ -832,6 +844,8 @@ pub(crate) struct Heap {
     map_iteration: Option<CollectionIteration>,
     /// See [Heap::plain_iterable].
     string_iteration: Option<CollectionIteration>,
+    /// See [Heap::plain_date_number].
+    date_numeric: Option<DateNumeric>,
     /// Reusable piece ranges for `Heap::split`.
     split_parts: Vec<(usize, usize)>,
     /// The built-in functions the VM can do itself, by function id.
@@ -959,6 +973,7 @@ impl Heap {
         self.set_iteration = None;
         self.map_iteration = None;
         self.string_iteration = None;
+        self.date_numeric = None;
         self.split_parts.clear();
         self.direct.clear();
         self.stepped = (NO_SHAPE, [0; 3]);

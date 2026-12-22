@@ -4417,6 +4417,26 @@ impl Vm {
         let Some(helper) = self.heap.object_operator(a, b, equality) else {
             return Ok(OpStep::None);
         };
+        // Operators with numeric hint (not `+` or `==`): plain `Date`s convert directly.
+        // A symbol operand goes on to the checks below, which order its error.
+        let symbol = |v: Val| matches!(v.unpack(), V::Symbol(_));
+        if code != 0.0 && !equality && !symbol(a) && !symbol(b) {
+            let a_val = if a.converts() {
+                self.heap.plain_date_number(program.pool(), a)
+            } else {
+                Some(a)
+            };
+            let b_val = if unary {
+                a_val
+            } else if b.converts() {
+                self.heap.plain_date_number(program.pool(), b)
+            } else {
+                Some(b)
+            };
+            if let (Some(a_prim), Some(b_prim)) = (a_val, b_val) {
+                return self.apply_operator(program.pool(), insn, a_prim, b_prim, base, dst);
+            }
+        }
         if a.converts() {
             if let Some((method, second)) = self.heap.primitive_method(program.pool(), a, false) {
                 return self.enter_primitive_method(

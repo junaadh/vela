@@ -295,6 +295,12 @@ fn json_text_with_a_property_list() {
 }
 
 #[test]
+fn dates_as_operands() {
+    agree_with_file("date_operands.cjs");
+    agree_with_file("date_operands_patched.cjs");
+}
+
+#[test]
 fn json_text_of_values() {
     agree_with_file("json_layout.cjs");
     agree_with_file("json_plain.cjs");

@@ -1,0 +1,91 @@
+plain ops [4000,5000000,5,0,70.71067811865476,false,false,true,true,904,5096,4192,10000,2500,2500]
+plain branch "..>="
+plain unary [-5000,-5001,5000,5000,5000,5001,5001,5000,4999,4999]
+same ops [0,1000000,1,0,31.622776601683793,false,true,false,true,1000,1000,0,2000,500,500]
+same branch ".=.="
+same unary [-1000,-1001,1000,1000,1000,1001,1001,1000,999,999]
+invalid ops ["NaN","NaN","NaN","NaN","NaN",false,false,false,false,0,1000,1000,0,0,0]
+invalid branch "...."
+invalid unary ["NaN",-1,"NaN","NaN","NaN","NaN","NaN","NaN","NaN","NaN"]
+invalid right ops ["NaN","NaN","NaN","NaN",31.622776601683793,false,false,false,false,0,1000,1000,2000,500,500]
+invalid right branch "...."
+invalid right unary [-1000,-1001,1000,1000,1000,1001,1001,1000,999,999]
+zero ops [86400000,0,0,0,0,false,false,true,true,0,-86400000,-86400000,0,0,0]
+zero branch "..>="
+zero unary [0,-1,0,0,0,1,1,0,-1,-1]
+num left ops [6000,7000000,7,0,83.66600265340756,false,false,true,true,840,7160,6320,14000,3500,3500]
+num left branch "..>="
+num left unary [-7000,-7001,7000,7000,7000,7001,7001,7000,6999,6999]
+num right ops [4997,15000,1666.6666666666667,2,70.71067811865476,false,false,true,true,0,5003,5003,10000,2500,2500]
+num right branch "..>="
+num right unary [-5000,-5001,5000,5000,5000,5001,5001,5000,4999,4999]
+string ops [995,5000,200,0,31.622776601683793,false,false,true,true,0,1005,1005,2000,500,500]
+string branch "..>="
+string unary [-1000,-1001,1000,1000,1000,1001,1001,1000,999,999]
+string word ops ["NaN","NaN","NaN","NaN",31.622776601683793,false,false,false,false,0,1000,1000,2000,500,500]
+string word branch "...."
+string word unary [-1000,-1001,1000,1000,1000,1001,1001,1000,999,999]
+bool ops [999,1000,1000,0,31.622776601683793,false,false,true,true,0,1001,1001,2000,500,500]
+bool branch "..>="
+bool unary [-1000,-1001,1000,1000,1000,1001,1001,1000,999,999]
+null ops [1000,0,"Infinity","NaN",31.622776601683793,false,false,true,true,0,1000,1000,2000,500,500]
+null branch "..>="
+null unary [-1000,-1001,1000,1000,1000,1001,1001,1000,999,999]
+undefined ops ["NaN","NaN","NaN","NaN",31.622776601683793,false,false,false,false,0,1000,1000,2000,500,500]
+undefined branch "...."
+undefined unary [-1000,-1001,1000,1000,1000,1001,1001,1000,999,999]
+object ops [4998,10000,2500,0,70.71067811865476,false,false,true,true,0,5002,5002,10000,2500,2500]
+object branch "..>="
+object unary [-5000,-5001,5000,5000,5000,5001,5001,5000,4999,4999]
+array ops [4997,15000,1666.6666666666667,2,70.71067811865476,false,false,true,true,0,5003,5003,10000,2500,2500]
+array branch "..>="
+array unary [-5000,-5001,5000,5000,5000,5001,5001,5000,4999,4999]
+plus and eq [true,true,true,false,true,false,true,true]
+bigint sub threw TypeError Cannot mix BigInt and other types, use explicit conversions
+bigint right threw TypeError Cannot mix BigInt and other types, use explicit conversions
+bigint less [true,true,true,true,false]
+symbol left threw TypeError Cannot convert a Symbol value to a number
+symbol right threw TypeError Cannot convert a Symbol value to a number
+symbol less threw TypeError Cannot convert a Symbol value to a number
+symbol greater threw TypeError Cannot convert a Symbol value to a number
+loop 100000
+inc loop 4
+after setTime [3000,2000]
+subclass [-991,9000,0.009,9,3,true,true,false,false,8,1001,993,18,4,4]
+subclass valueOf ops [-958,42000,0.042,42,6.48074069840786,true,true,false,false,40,1002,962,84,21,21]
+subclass valueOf branch "<=.."
+subclass valueOf unary [-42,-43,42,42,42,43,43,42,41,41]
+own valueOf [-993,4993,true,7,7,5]
+own removed [0,0]
+own toPrimitive [-997,6,4,3,3,["number","number","default","number","number"]]
+own toString [1000,"ts1"]
+extra prop [0,1000]
+frozen [7000]
+null proto sub threw TypeError Cannot convert object to primitive value
+null proto unary threw TypeError Cannot convert object to primitive value
+null proto number threw TypeError Cannot convert object to primitive value
+other proto [-989,11,11]
+fake threw TypeError this is not a Date object.
+fake number threw TypeError this is not a Date object.
+proxy threw TypeError this is not a Date object.
+proxy plus 1
+proxy log ["Symbol(Symbol.toPrimitive)"]
+patch in left [400,["a","b"]]
+still patched [0,["b","b"]]
+patch in right [500,["a"]]
+restored [4000,5000,[]]
+self removing [-999,0,["once"]]
+self removing in loop [3000,0,0]
+proto valueOf [0,false,-1,1,true,6]
+proto restored [4000,5000,0]
+valueOf object [false,"NaN"]
+valueOf getter [0,["get","get"]]
+getter restored [4000]
+proto toPrimitive [0,5,5,6,["number","number","number","number","default"]]
+toPrimitive restored [4000,5000]
+no toPrimitive [4000,true,5000]
+object toPrimitive [0,9,9]
+no valueOf [true,false]
+object valueOf [77,0]
+end [4000,5000,"NaN"]
+proto extended [4000,5000]
