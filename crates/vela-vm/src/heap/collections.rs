@@ -2,9 +2,10 @@
 //! *store*): `[key, value, key, value, ...]` for a `Map`, `[key, key, ...]` for a `Set`,
 //! in insertion order, so the collector traces them like any array. A deleted entry
 //! becomes a hole and stays in place, so an iterator, which holds a position, sees
-//! entries added after it and skips deleted ones, as JavaScript requires. Beside each
-//! store, an index finds an entry's position by key (SameValueZero: `-0` is `0`, `NaN`
-//! finds `NaN`, strings by content, everything else by identity).
+//! entries added after it and skips deleted ones, as JavaScript requires. An entry is
+//! found by key (SameValueZero: `-0` is `0`, `NaN` finds `NaN`, strings by content,
+//! everything else by identity): in a small store by looking at each, in a larger one
+//! through a table of positions beside it, which holds no keys itself.
 //!
 //! Holes are squeezed out when they are at least three quarters of the store, but only
 //! while no iterator is running (`pins`), since squeezing moves positions. `clear()`
@@ -14,25 +15,63 @@
 use super::{ArrayRec, COLLECTION, Heap, ITERATED_SLOT, KIND_SLOT, LIVE, MAP_STORE, NEXT_INDEX_SLOT, NO_PROXY, PLAIN_ARRAY_ITERATOR, PLAIN_MAP_ITERATOR, PLAIN_SET_ITERATOR, SET_STORE, STORE_SLOT};
 use crate::shape;
 use crate::{Fault, RunError};
-use crate::value::{Pool, V, Val, Wide, units};
-use crate::FastMap;
+use crate::value::{Pool, Units, V, Val, quick_eq, units};
+use std::hash::BuildHasher;
 
 /// No collection record for this array id.
 const NO_RECORD: u32 = u32::MAX;
 
-/// The index beside one store.
+/// Up to this many entries are looked at one by one.
+const SMALL: u32 = 8;
+/// No entry at this place of a [Collection::table].
+const EMPTY: Place = Place { hash: 0, at: u32::MAX };
+
+/// Where an entry is, and its key's hash.
+#[derive(Clone, Copy)]
+struct Place {
+    hash: u32,
+    at: u32,
+}
+
+/// What is known of one store.
 #[derive(Default)]
 pub(crate) struct Collection {
     /// Elements per entry: 2 for a `Map`, 1 for a `Set`.
     stride: u32,
-    /// Positions (entry numbers) of non-string keys, by their normalized bits.
-    bits: FastMap<u64, u32>,
-    /// Positions of string keys, by content.
-    strings: FastMap<Box<[u16]>, u32>,
     /// Entries that are not holes: `size`.
     live: u32,
     /// Iterators running over the store; positions must not move while there are any.
     pins: u32,
+    /// Places of `table` in use, those of deleted entries too.
+    used: u32,
+    /// By hash, or at the first free place after it: every entry added since the table was
+    /// made. A deleted one is a hole in the store, which no key equals. Its length is a
+    /// power of two, or 0 in a small store without one.
+    table: Vec<Place>,
+}
+
+impl Collection {
+    /// An empty table with room for `entries`.
+    fn make_table(&mut self, entries: u32) {
+        let len = (entries as usize * 2).next_power_of_two().max(4 * SMALL as usize);
+        self.table.clear();
+        self.table.resize(len, EMPTY);
+        self.used = 0;
+    }
+
+    fn is_full(&self) -> bool {
+        (self.used as usize + 1) * 4 > self.table.len() * 3
+    }
+
+    fn insert(&mut self, place: Place) {
+        let mask = self.table.len() - 1;
+        let mut i = place.hash as usize & mask;
+        while self.table[i].at != EMPTY.at {
+            i = (i + 1) & mask;
+        }
+        self.table[i] = place;
+        self.used += 1;
+    }
 }
 
 /// Collection records, and the record of each array id.
@@ -42,6 +81,8 @@ pub(crate) struct Stores {
     free: Vec<u32>,
     /// Record id of each array, or [`NO_RECORD`].
     index: Vec<u32>,
+    /// What hashes start from, so that no program can know which keys collide.
+    seed: u64,
     /// Last found string key as `(record, raw_bits, entry)`: equal bits are the same text
     /// until a collection frees a string.
     memo: (u32, u64, u32),
@@ -53,6 +94,7 @@ impl Default for Stores {
             records: Vec::new(),
             free: Vec::new(),
             index: Vec::new(),
+            seed: foldhash::fast::RandomState::default().hash_one(0u8),
             memo: (NO_RECORD, 0, 0),
         }
     }
@@ -104,33 +146,62 @@ impl Stores {
     }
 }
 
-/// A key as the index looks it up.
-enum Key<'a> {
-    Bits(u64),
-    Units(Wide<'a>),
+/// The two halves of a product, together: every bit of `a` and `b` moves many of them.
+#[inline(always)]
+fn mix(a: u64, b: u64) -> u64 {
+    let product = u128::from(a ^ 0x9e37_79b9_7f4a_7c15) * u128::from(b ^ 0xf39c_c060_5ced_c835);
+    product as u64 ^ (product >> 64) as u64
 }
 
-/// A key as stored: `-0` becomes `+0` (`map.set(-0, x)` has key `0`).
+/// The hash of a text, the same for both widths.
+#[inline(never)]
+fn hash_text(text: &Units<'_>, seed: u64) -> u32 {
+    fn hash<T: Copy + Into<u64>>(units: &[T], seed: u64) -> u64 {
+        let pack = |units: &[T]| units.iter().rev().fold(0, |all, &unit| all << 16 | unit.into());
+        let (chunks, rest) = units.as_chunks::<4>();
+        let start = mix(seed, units.len() as u64);
+        mix(chunks.iter().fold(start, |hash, chunk| mix(hash, pack(chunk))), pack(rest))
+    }
+    let hash = text.with(|units| hash(units, seed), |units| hash(units, seed));
+    (hash ^ hash >> 32) as u32
+}
+
+/// A key as stored: a number in its one form, `-0` as `0`. Two that are not strings are
+/// one key exactly when their bits are the same.
+#[inline(always)]
 fn normalized(key: Val) -> Val {
     match key.as_num() {
+        Some(_) if key.as_int().is_some() => key,
         // Matches -0 too: float patterns compare with ==.
-        Some(0.0) => Val::num(0.0),
-        _ => key,
+        Some(0.0) => Val::int(0),
+        // Arithmetic gives NaNs of either sign.
+        Some(n) if n.is_nan() => Val::num_canonical(n),
+        Some(n) => Val::num_compact(n),
+        None => key,
     }
 }
 
 impl Heap {
     /// A new, empty store with `stride` elements per entry.
     pub(crate) fn collection_new(&mut self, stride: u32) -> Result<Val, RunError> {
-        let store = self.new_array(std::iter::empty())?;
+        self.collection_new_with(stride, 0)
+    }
+
+    /// A new, empty store with `stride` elements per entry and room for `cap` entries.
+    pub(crate) fn collection_new_with(&mut self, stride: u32, cap: usize) -> Result<Val, RunError> {
+        let stride = stride.clamp(1, 2);
+        // Cap pre-allocation so a huge source or a Set of duplicates does not waste much.
+        let cap = cap.min(4096);
+        let store = self.new_array_reserving(std::iter::empty(), cap * stride as usize)?;
         let V::Array(index) = store.unpack() else {
             unreachable!("new_array makes an array")
         };
         self.arrays.items[index as usize].flags |= COLLECTION;
-        let record = self.stores.alloc(Collection {
-            stride: stride.clamp(1, 2),
-            ..Collection::default()
-        });
+        let mut collection = Collection { stride, ..Collection::default() };
+        if cap > SMALL as usize {
+            collection.make_table(cap as u32);
+        }
+        let record = self.stores.alloc(collection);
         self.stores.bind(index, record);
         Ok(store)
     }
@@ -146,34 +217,99 @@ impl Heap {
         }
     }
 
-    fn lookup_key<'a>(&'a self, pool: Pool<'a>, key: Val) -> Key<'a> {
+    /// The hash of `key`, which is [normalized]: equal keys have the same.
+    #[inline(always)]
+    fn key_hash(&self, pool: Pool<'_>, key: Val) -> u32 {
+        let seed = self.stores.seed;
         match key.unpack() {
-            // NaN is one key; 0 and -0 are one key.
-            V::Num(n) if n.is_nan() => Key::Bits(f64::NAN.to_bits()),
-            V::Num(0.0) => Key::Bits(0.0f64.to_bits()),
-            V::Num(n) => Key::Bits(n.to_bits()),
-            V::Str(s) => Key::Units(units(pool, self, s).wide()),
-            _ => Key::Bits(key.raw_bits()),
+            V::Str(text) => hash_text(&units(pool, self, text), seed),
+            V::Num(n) if key.as_int().is_none() => {
+                let hash = mix(seed, n.to_bits());
+                (hash ^ hash >> 32) as u32
+            }
+            // What tells these apart is in the low bits, often counted up one by one: times
+            // an odd number no program knows, such keys lie far apart in the table.
+            _ => (key.raw_bits().wrapping_mul(seed | 1) >> 32) as u32,
         }
     }
 
-    /// The position of `key` in record `record`, if it is there.
-    fn position(&mut self, pool: Pool<'_>, record: u32, key: Val) -> Option<u32> {
+    /// Whether `a` and `b`, whose bits differ, are one text.
+    #[inline(always)]
+    fn same_text(&self, pool: Pool<'_>, a: Val, b: Val) -> bool {
+        #[inline(never)]
+        fn compare(heap: &Heap, pool: Pool<'_>, a: Val, b: Val) -> bool {
+            matches!((a.unpack(), b.unpack()), (V::Str(x), V::Str(y)) if units(pool, heap, x) == units(pool, heap, y))
+        }
+        quick_eq(a, b).unwrap_or_else(|| compare(self, pool, a, b))
+    }
+
+    /// The position of `key`, which is [normalized], in store `index`, if it is there; else
+    /// its hash, where the store has a table.
+    #[inline(always)]
+    fn position(&mut self, pool: Pool<'_>, index: u32, record: u32, key: Val) -> Result<u32, u32> {
+        let collection = self.stores.get(record);
+        let (rec, stride) = (self.arrays.items[index as usize], collection.stride);
         let is_str = matches!(key.unpack(), V::Str(_));
+        if collection.table.is_empty() {
+            let entries = &self.slots.data[rec.start as usize..(rec.start + rec.len) as usize];
+            let entries = || entries.iter().step_by(stride as usize);
+            // Usually it is the very value that was stored.
+            let mut found = entries().position(|&entry| entry == key);
+            if found.is_none() && is_str {
+                let short = key.is_short_str();
+                found = entries().position(|&entry| !(short && entry.is_short_str()) && self.same_text(pool, key, entry));
+            }
+            return found.map(|at| at as u32).ok_or(0);
+        }
         if is_str {
             let (memo_record, memo_bits, memo_at) = self.stores.memo;
             if memo_record == record && memo_bits == key.raw_bits() {
-                return Some(memo_at);
+                return Ok(memo_at);
             }
         }
-        let found = match self.lookup_key(pool, key) {
-            Key::Bits(bits) => self.stores.get(record).bits.get(&bits).copied(),
-            Key::Units(text) => self.stores.get(record).strings.get(&*text).copied(),
-        };
-        if is_str && let Some(at) = found {
-            self.stores.memo = (record, key.raw_bits(), at);
+        let hash = self.key_hash(pool, key);
+        let mask = collection.table.len() - 1;
+        let mut i = hash as usize & mask;
+        loop {
+            let place = collection.table[i];
+            if place.at == EMPTY.at {
+                return Err(hash);
+            }
+            if place.hash == hash {
+                let entry = self.slots.data[(rec.start + place.at * stride) as usize];
+                if entry == key || is_str && self.same_text(pool, key, entry) {
+                    if is_str {
+                        self.stores.memo = (record, key.raw_bits(), place.at);
+                    }
+                    return Ok(place.at);
+                }
+            }
+            i = (i + 1) & mask;
         }
-        found
+    }
+
+    /// Makes the table of store `index` anew, from its entries.
+    fn make_index(&mut self, pool: Pool<'_>, index: u32, record: u32) {
+        let mut collection = std::mem::take(self.stores.get_mut(record));
+        let rec = self.arrays.items[index as usize];
+        let stride = collection.stride;
+        let entries = rec.len / stride;
+        // The hashes an old table has need no making.
+        let old = std::mem::take(&mut collection.table);
+        collection.make_table(collection.live + 1);
+        let key = |at: u32| self.slots.data[(rec.start + at * stride) as usize];
+        if old.is_empty() {
+            for at in (0..entries).filter(|&at| key(at) != Val::HOLE) {
+                collection.insert(Place { hash: self.key_hash(pool, key(at)), at });
+            }
+        } else {
+            for place in old {
+                if place.at != EMPTY.at && key(place.at) != Val::HOLE {
+                    collection.insert(place);
+                }
+            }
+        }
+        *self.stores.get_mut(record) = collection;
     }
 
     fn element_at(&self, index: u32, at: u32) -> Val {
@@ -190,9 +326,9 @@ impl Heap {
     ) -> Result<Val, RunError> {
         let (index, record) = self.store(store)?;
         let stride = self.stores.get(record).stride;
-        Ok(match self.position(pool, record, key) {
-            Some(at) => self.element_at(index, at * stride + stride - 1),
-            None => Val::UNDEFINED,
+        Ok(match self.position(pool, index, record, normalized(key)) {
+            Ok(at) => self.element_at(index, at * stride + stride - 1),
+            Err(_) => Val::UNDEFINED,
         })
     }
 
@@ -203,8 +339,8 @@ impl Heap {
         store: Val,
         key: Val,
     ) -> Result<bool, RunError> {
-        let (_, record) = self.store(store)?;
-        Ok(self.position(pool, record, key).is_some())
+        let (index, record) = self.store(store)?;
+        Ok(self.position(pool, index, record, normalized(key)).is_ok())
     }
 
     /// `map.set(key, value)` or `set.add(key)`: replaces the value of a key that is
@@ -218,36 +354,37 @@ impl Heap {
     ) -> Result<(), RunError> {
         let (index, record) = self.store(store)?;
         let stride = self.stores.get(record).stride;
-        if let Some(at) = self.position(pool, record, key) {
-            if stride == 2 {
-                self.set_element(index, at * 2 + 1, value)?;
+        let key = normalized(key);
+        let hash = match self.position(pool, index, record, key) {
+            Ok(at) => {
+                if stride == 2 {
+                    self.set_element(index, at * 2 + 1, value)?;
+                }
+                return Ok(());
             }
-            return Ok(());
-        }
+            Err(hash) => hash,
+        };
         self.squeeze(index, record);
         let len = self.arrays.items[index as usize].len;
         let at = len / stride;
-        let key = normalized(key);
         self.set_element(index, len, key)?;
         if stride == 2 {
             self.set_element(index, len + 1, value)?;
         }
-        self.remember(pool, record, key, at);
-        self.stores.get_mut(record).live += 1;
-        Ok(())
-    }
-
-    /// Records `key` at entry `at` in record `record`.
-    fn remember(&mut self, pool: Pool<'_>, record: u32, key: Val, at: u32) {
-        let owned = match self.lookup_key(pool, key) {
-            Key::Bits(bits) => Ok(bits),
-            Key::Units(text) => Err(Box::<[u16]>::from(&*text)),
-        };
         let collection = self.stores.get_mut(record);
-        match owned {
-            Ok(bits) => collection.bits.insert(bits, at),
-            Err(text) => collection.strings.insert(text, at),
-        };
+        collection.live += 1;
+        if collection.table.is_empty() {
+            if at >= SMALL {
+                self.make_index(pool, index, record);
+            }
+        } else if collection.is_full() {
+            // Full of deleted entries' places as well: those go.
+            collection.insert(Place { hash, at });
+            self.make_index(pool, index, record);
+        } else {
+            collection.insert(Place { hash, at });
+        }
+        Ok(())
     }
 
     /// `delete(key)`: whether it was there. The entry becomes a hole.
@@ -258,7 +395,7 @@ impl Heap {
         key: Val,
     ) -> Result<bool, RunError> {
         let (index, record) = self.store(store)?;
-        let Some(at) = self.take_position(pool, record, key) else {
+        let Ok(at) = self.position(pool, index, record, normalized(key)) else {
             return Ok(false);
         };
         self.stores.forget_memo();
@@ -269,18 +406,6 @@ impl Heap {
         let from = (rec.start + at * stride) as usize;
         self.slots.data[from..from + stride as usize].fill(Val::HOLE);
         Ok(true)
-    }
-
-    /// Removes `key` from record `record` and gives its position, or `None` if it was
-    /// not there. The record is taken out so `lookup_key` can borrow the heap.
-    fn take_position(&mut self, pool: Pool<'_>, record: u32, key: Val) -> Option<u32> {
-        let mut collection = std::mem::take(self.stores.get_mut(record));
-        let at = match self.lookup_key(pool, key) {
-            Key::Bits(bits) => collection.bits.remove(&bits),
-            Key::Units(text) => collection.strings.remove(&*text),
-        };
-        *self.stores.get_mut(record) = collection;
-        at
     }
 
     /// A new store with the live entries of `source`, in order, holes skipped.
@@ -300,12 +425,10 @@ impl Heap {
             let src_start = src.start as usize;
             let n = (live * stride) as usize;
             self.slots.data.copy_within(src_start..src_start + n, dest_start);
-            let bits = self.stores.get(src_record).bits.clone();
-            let strings = self.stores.get(src_record).strings.clone();
+            let source = self.stores.get(src_record);
+            let (table, used) = (source.table.clone(), source.used);
             let collection = self.stores.get_mut(dest_record);
-            collection.bits = bits;
-            collection.strings = strings;
-            collection.live = live;
+            (collection.table, collection.used, collection.live) = (table, used, live);
             return Ok(dest);
         }
         let mut kept = 0u32;
@@ -320,10 +443,12 @@ impl Heap {
                 self.slots.data[dest_start + (kept * stride) as usize + 1] =
                     self.element_at(src_index, at * stride + 1);
             }
-            self.remember(pool, dest_record, key, kept);
             kept += 1;
         }
         self.stores.get_mut(dest_record).live = kept;
+        if kept > SMALL {
+            self.make_index(pool, dest_index, dest_record);
+        }
         Ok(dest)
     }
 
@@ -332,8 +457,8 @@ impl Heap {
         let (index, record) = self.store(store)?;
         self.stores.forget_memo();
         let collection = self.stores.get_mut(record);
-        collection.bits.clear();
-        collection.strings.clear();
+        collection.table.clear();
+        collection.used = 0;
         collection.live = 0;
         let pins = collection.pins;
         let rec = self.arrays.items[index as usize];
@@ -612,8 +737,8 @@ impl Heap {
     }
 
     /// Squeezes the holes out of store `index` when they are at least three quarters of
-    /// the entries and no iterator runs. Positions change, so each index entry is
-    /// rewritten from a table of old positions: no hashing map.
+    /// the entries and no iterator runs. Positions change, so the table is made again
+    /// from the old one, with the new position of each.
     fn squeeze(&mut self, index: u32, record: u32) {
         let collection = self.stores.get(record);
         let stride = collection.stride;
@@ -625,7 +750,7 @@ impl Heap {
         self.stores.forget_memo();
         let start = rec.start as usize;
         let mut kept = 0u32;
-        let mut remap = vec![0u32; entries as usize];
+        let mut remap = vec![EMPTY.at; entries as usize];
         for at in 0..entries {
             let from = start + (at * stride) as usize;
             if self.slots.data[from] == Val::HOLE {
@@ -642,12 +767,15 @@ impl Heap {
         }
         self.arrays.items[index as usize].len = kept * stride;
         let collection = self.stores.get_mut(record);
-        for position in collection
-            .bits
-            .values_mut()
-            .chain(collection.strings.values_mut())
-        {
-            *position = remap[*position as usize];
+        let old = std::mem::take(&mut collection.table);
+        if kept <= SMALL {
+            return;
+        }
+        collection.make_table(kept + 1);
+        for place in old {
+            if place.at != EMPTY.at && remap[place.at as usize] != EMPTY.at {
+                collection.insert(Place { hash: place.hash, at: remap[place.at as usize] });
+            }
         }
     }
 

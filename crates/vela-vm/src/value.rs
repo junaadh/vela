@@ -43,7 +43,8 @@ pub(crate) const RETURN: u32 = 15;
 pub(crate) const VALUE_OF: u32 = 16;
 pub(crate) const TO_STRING: u32 = 17;
 pub(crate) const TO_JSON: u32 = 18;
-pub(crate) const ATOM_NAMES: [&str; 19] = [
+pub(crate) const ADD: u32 = 19;
+pub(crate) const ATOM_NAMES: [&str; 20] = [
     "length",
     "push",
     "pop",
@@ -63,6 +64,7 @@ pub(crate) const ATOM_NAMES: [&str; 19] = [
     "valueOf",
     "toString",
     "toJSON",
+    "add",
 ];
 
 /// The largest number bits. Arithmetic on canonical NaNs only makes canonical NaNs (on
@@ -387,6 +389,12 @@ impl Val {
     #[inline(always)]
     pub(crate) fn is_bigint(self) -> bool {
         self.bits() >> TAG_SHIFT == TAG_BIGINT && !self.is_num()
+    }
+
+    /// Whether this is a string held in the value itself.
+    #[inline(always)]
+    pub(crate) const fn is_short_str(self) -> bool {
+        self.bits() >> 47 == TAG_STR << 1 | 1
     }
 
     /// Whether this is an array.

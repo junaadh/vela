@@ -7,7 +7,7 @@ use super::{
 };
 use crate::shape;
 use crate::value::{
-    CONFIGURABLE, ENUMERABLE, GET, INCLUDES, INDEX_OF, JOIN, LENGTH, POP, NEXT, PUSH, Pool, RETURN, S, SET, SLICE, Units, V, VALUE, Val,
+    ADD, CONFIGURABLE, ENUMERABLE, GET, INCLUDES, INDEX_OF, JOIN, LENGTH, POP, NEXT, PUSH, Pool, RETURN, S, SET, SLICE, Units, V, VALUE, Val,
     View, WRITABLE, strict_eq, to_number, units,
 };
 use crate::{Fault, RunError, native};
@@ -1224,42 +1224,45 @@ impl Heap {
         if (self.object(index)?.capacity as usize) < 1 {
             return Ok(false);
         }
+        let mut src_array = None;
         let mut copy_from = None;
-        let items = match args {
-            [] => None,
-            [value] if matches!(value.unpack(), V::Undefined | V::Null) => None,
+        match args {
+            [] => {}
+            [value] if matches!(value.unpack(), V::Undefined | V::Null) => {}
             [value] if let Some(adder) = adder => {
-                let name = if adder == SET_ADD { "add" } else { "set" };
-                let name: Vec<u16> = name.encode_utf16().collect();
-                let name = self.atom(pool, &name);
+                let name = if adder == SET_ADD { ADD } else { SET };
                 if self.data_get(this, name) != Some(self.intrinsics[adder]) {
                     return Ok(false);
                 }
-                if let Some(items) = self.plain_elements(pool, *value)? {
-                    if stride == 2 && !items.iter().all(|&item| self.pair(item).is_some()) {
+                if self.spreads_plainly(pool, *value)? {
+                    let V::Array(src) = value.unpack() else {
+                        return Ok(false);
+                    };
+                    if stride == 2 && !self.elements(src).iter().all(|&item| self.pair(item).is_some()) {
                         return Ok(false);
                     }
-                    Some(items)
+                    src_array = Some(src);
                 } else if let Some(source) = self.copyable_store(pool, *value, stride)? {
                     copy_from = Some(source);
-                    None
                 } else {
                     return Ok(false);
                 }
             }
             _ => return Ok(false),
-        };
+        }
         let store = if let Some(source) = copy_from {
             self.collection_copy(pool, source, stride)?
-        } else {
-            let store = self.collection_new(stride)?;
-            if let Some(items) = items {
-                for item in items {
-                    let (key, value) = if stride == 2 { self.pair(item).unwrap_or((item, item)) } else { (item, item) };
-                    self.collection_set(pool, store, key, value)?;
-                }
+        } else if let Some(src) = src_array {
+            let len = self.elements(src).len();
+            let store = self.collection_new_with(stride, len)?;
+            for i in 0..len {
+                let item = self.elements(src)[i];
+                let (key, value) = if stride == 2 { self.pair(item).unwrap_or((item, item)) } else { (item, item) };
+                self.collection_set(pool, store, key, value)?;
             }
             store
+        } else {
+            self.collection_new(stride)?
         };
         self.fill(this, made, &[store])
     }

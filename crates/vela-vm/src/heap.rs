@@ -468,7 +468,7 @@ const STRING_ITERATOR_NEXT: usize = 85;
 const ITERATOR_PROTO: usize = 86;
 const ITERATOR_SELF: usize = 87;
 /// `Array`.
-const ARRAY: usize = 88;
+pub(crate) const ARRAY: usize = 88;
 /// An iterator `[].values()` made, for its structure.
 const PLAIN_ARRAY_ITERATOR: usize = 89;
 /// An iterator `new Map().values()` made, for its structure.
@@ -3591,11 +3591,20 @@ impl Heap {
         &mut self,
         items: impl ExactSizeIterator<Item = Val>,
     ) -> Result<Val, RunError> {
+        self.new_array_reserving(items, 0)
+    }
+
+    /// `new_array` with room for `reserve` elements before it must grow.
+    pub(crate) fn new_array_reserving(
+        &mut self,
+        items: impl ExactSizeIterator<Item = Val>,
+        reserve: usize,
+    ) -> Result<Val, RunError> {
         let len = items.len();
         if len > MAX_ARRAY as usize {
             return Err(RunError::Fault(Fault::ArrayTooLong));
         }
-        let (start, capacity) = self.slots.alloc(len)?;
+        let (start, capacity) = self.slots.alloc(len.max(reserve))?;
         for (slot, item) in self.slots.data[start as usize..].iter_mut().zip(items) {
             *slot = item;
         }

@@ -251,6 +251,11 @@ fn arguments_objects_are_bound_as_declared() {
 }
 
 #[test]
+fn maps_and_sets_find_keys() {
+    agree_with_file("collection_index.cjs");
+}
+
+#[test]
 fn json_text_of_values() {
     agree_with_file("json_layout.cjs");
     agree_with_file("json_plain.cjs");
