@@ -381,6 +381,8 @@ pub enum Op {
     /// `a > b`: `b < a`, converting `a` first, as JavaScript does.
     JsGreater(Reg, Reg),
     Truthy(Reg),
+    /// Whether the value is no object: a primitive, `undefined` or `null`.
+    Primitive(Reg),
     JsNeg(Reg),
     /// `a <= b`: false when either side converts to NaN, so not `!(b < a)`.
     JsLessEq(Reg, Reg),
@@ -779,7 +781,7 @@ fn verify_function(function: &Function, names: &HashMap<&str, u32>, errors: &mut
                     Op::ConstBoolean(_) => (vec![], None, Type::Boolean),
                     Op::Undefined | Op::Null => (vec![], None, Type::Value),
                     Op::ToValue(src) => (vec![*src], None, Type::Value),
-                    Op::Truthy(src) => (vec![*src], Some(Type::Value), Type::Boolean),
+                    Op::Truthy(src) | Op::Primitive(src) => (vec![*src], Some(Type::Value), Type::Boolean),
                     // A BigInt operand gives a BigInt.
                     Op::JsNeg(src) => (vec![*src], Some(Type::Value), Type::Value),
                     Op::JsUnary(op, src) => {

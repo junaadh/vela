@@ -7506,7 +7506,17 @@ impl<'a> Builder<'a> {
             _ => self.emit(Op::Truthy(left.reg)),
         };
         // `&&` and `??` evaluate the right side when the test holds, `||` when it fails.
-        let right_on_true = op != ast::BinaryOp::LogicalOr;
+        self.left_or_right(decide, op != ast::BinaryOp::LogicalOr, left, right)
+    }
+
+    /// `left`, or what `right` lowers when `decide` is `right_on_true`.
+    fn left_or_right(
+        &mut self,
+        decide: Reg,
+        right_on_true: bool,
+        left: ExprValue,
+        right: impl FnOnce(&mut Self) -> Result<ExprValue>,
+    ) -> Result<ExprValue> {
         let start = self.live.clone();
         let right_block = self.block();
         let join = self.block();
@@ -8518,8 +8528,8 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// A sloppy call with no receiver gets the realm's global object. The stored `this` is
-    /// that value, so arrows inside the function see it too. After the parameters, which
+    /// A sloppy call with no receiver gets the realm's global object, and one on a primitive
+    /// a wrapper of it. The stored `this` is that value, so arrows inside the function see it too. After the parameters, which
     /// belong to the entry block: this branches.
     fn fill_sloppy_this(&mut self) -> Result<()> {
         let Some(slot) = self.sloppy_this else {
@@ -8527,12 +8537,13 @@ impl<'a> Builder<'a> {
         };
         let given = ExprValue { reg: self.emit(Op::LocalGet(slot)), ty: Type::Value };
         let depth = self.live.len();
-        let filled = self.short_circuit(ast::BinaryOp::NullishCoalescing, given, |this| {
+        let primitive = self.emit(Op::Primitive(given.reg));
+        let filled = self.left_or_right(primitive, true, given, |this| {
             let helper = this.read_hidden("%sloppy_this");
-            let missing = this.emit(Op::Undefined);
+            let receiver = this.emit(Op::LocalGet(slot));
             let op = Op::CallValue {
                 callee: helper,
-                args: vec![missing],
+                args: vec![receiver],
             };
             Ok(this.value(op, Type::Value))
         })?;

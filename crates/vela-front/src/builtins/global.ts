@@ -347,9 +347,9 @@ const contextGlobal = (ctx: Record<string, unknown>): unknown => {
 
 __vela_native("defineProperty", globalObject, "__velaContextify", contextify, 0);
 
-// Sloppy `this`: `undefined` or `null` becomes the realm global. Any other receiver stays.
+// Sloppy `this`: `undefined` or `null` becomes the realm global, another primitive an object.
 const sloppyThis = (value: unknown): unknown => {
-  if (value !== undefined && value !== null) return value;
+  if (value !== undefined && value !== null) return toObject(value);
   const ctx = currentVmContext();
   return ctx === undefined ? globalObject : contextGlobal(ctx);
 };

@@ -1,0 +1,54 @@
+object
+[object Number]
+true
+false
+true
+Number
+object
+[object String]
+true
+false
+true
+String
+object
+[object Boolean]
+true
+false
+true
+Boolean
+object
+[object Symbol]
+true
+false
+true
+Symbol
+object
+[object BigInt]
+true
+false
+true
+BigInt
+true
+true
+true
+object
+object
+true
+true
+true
+number
+undefined
+number
+2atruefalse
+object
+object
+1
+object
+object
+object
+object
+object1
+object2
+object
+object
+object

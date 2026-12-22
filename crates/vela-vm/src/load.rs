@@ -1989,6 +1989,13 @@ impl<'a> FunctionLowering<'a> {
                 b: r(b),
             },
             Op::Truthy(src) => Insn::Truthy { dst, src: r(src) },
+            // Rare outside a branch, which tests it itself: over the `false` when it is one.
+            Op::Primitive(src) => {
+                let value = r(src);
+                self.emit(Insn::Bool { dst, value: true });
+                self.emit(Insn::JumpIfIs { value, test: immediate::PRIMITIVE, target: 2 });
+                Insn::Bool { dst, value: false }
+            }
             Op::Not(src) => Insn::Not { dst, src: r(src) },
             Op::TypeOf(src) => Insn::TypeOf { dst, src: r(src) },
             Op::JsBitNot(src) => Insn::BitNot { dst, src: r(src) },
@@ -2569,6 +2576,7 @@ fn operands(op: &Op, mut each: impl FnMut(Reg)) {
     match op {
         Op::ToValue(a)
         | Op::Truthy(a)
+        | Op::Primitive(a)
         | Op::JsNeg(a)
         | Op::NumberNeg(a)
         | Op::Not(a)
@@ -2764,6 +2772,7 @@ impl Test {
         {
             test.by = match block.instructions[last].op {
                 Op::Truthy(value) => By::Truth(value),
+                Op::Primitive(value) => By::Is(value, immediate::PRIMITIVE),
                 Op::Not(value) => {
                     test.negated = !test.negated;
                     By::Truth(value)
@@ -3213,6 +3222,7 @@ fn foldable(op: &Op) -> Option<Fold> {
         | Op::StrictEq(..)
         | Op::Not(..)
         | Op::Truthy(..)
+        | Op::Primitive(..)
         | Op::TypeOf(..)
         | Op::ConstNumber(..)
         | Op::ConstBigInt(..)

@@ -236,6 +236,11 @@ fn private_fields_through_caches() {
 }
 
 #[test]
+fn sloppy_functions_see_objects() {
+    agree_with_file("sloppy_this.cjs");
+}
+
+#[test]
 fn writes_to_primitives_run_inherited_setters() {
     agree_with_file("primitive_setters.cjs");
 }
