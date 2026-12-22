@@ -15,7 +15,8 @@ const isFinite = function (number: number): boolean {
 };
 
 const parseInt = function (string: string, radix?: number): number {
-  return __vela_native("parseInt", stringOf(string), radix);
+  const text = stringOf(string);
+  return __vela_native("parseInt", text, radix === undefined ? undefined : toNumber(radix));
 };
 
 const parseFloat = function (string: string): number {

@@ -5,7 +5,7 @@
 
 use crate::{Fault, RunError, ieee754};
 use crate::heap::{Heap, number_units};
-use crate::value::{Pool, S, Units, V, Val, parse_number, to_number};
+use crate::value::{Pool, S, Units, V, Val, to_number};
 
 /// Every native, by the name the prelude calls it with, and the id the loader turns that
 /// name into: its index in `NATIVES`.
@@ -1057,90 +1057,133 @@ fn map_text(text: &[u16], change: impl Fn(&str) -> String) -> Vec<u16> {
     out
 }
 
+/// `text` after white space and a sign: whether that was `-`, and where the rest starts.
+fn signed<T: Copy + Into<u16>>(text: &[T]) -> (bool, usize) {
+    let mut at = text.iter().take_while(|&&unit| is_space(unit.into())).count();
+    let sign = text.get(at).map(|&unit| unit.into());
+    if matches!(sign, Some(0x2b | 0x2d)) {
+        at += 1;
+    }
+    (sign == Some(0x2d), at)
+}
+
 /// `parseFloat`: the longest prefix, after white space, that reads as a decimal number.
-fn parse_float(text: &[u16]) -> f64 {
-    let text: String = String::from_utf16_lossy(text);
-    let text = text.trim_start_matches(|c: char| c.len_utf16() == 1 && is_space(c as u16));
-    let bytes = text.as_bytes();
-    let mut end = 0;
-    if matches!(bytes.first(), Some(b'+' | b'-')) {
-        end += 1;
+pub(crate) fn parse_float<T: Copy + Into<u16>>(text: &[T]) -> f64 {
+    let (negative, at) = signed(text);
+    let text = &text[at..];
+    // What a number is written with is ASCII: anything else ends it.
+    let byte = |i: usize| text.get(i).and_then(|&unit| u8::try_from(unit.into()).ok()).unwrap_or(0);
+    let signed = |value: f64| if negative { -value } else { value };
+    if b"Infinity".iter().enumerate().all(|(i, &expected)| byte(i) == expected) {
+        return signed(f64::INFINITY);
     }
-    if text[end..].starts_with("Infinity") {
-        return if bytes.first() == Some(&b'-') { f64::NEG_INFINITY } else { f64::INFINITY };
-    }
-    let digits = |end: &mut usize| {
-        let start = *end;
-        while bytes.get(*end).is_some_and(u8::is_ascii_digit) {
-            *end += 1;
-        }
-        *end > start
-    };
-    let mut any = digits(&mut end);
-    if bytes.get(end) == Some(&b'.') {
-        let mut after = end + 1;
-        if digits(&mut after) || any {
-            any = true;
-            end = after;
+    let digits = |from: usize| (from..).take_while(|&i| byte(i).is_ascii_digit()).count();
+    let whole = digits(0);
+    let mut end = whole;
+    if byte(end) == b'.' {
+        let fraction = digits(end + 1);
+        if whole + fraction > 0 {
+            end += 1 + fraction;
         }
     }
-    if !any {
+    if end == 0 {
         return f64::NAN;
     }
-    if matches!(bytes.get(end), Some(b'e' | b'E')) {
-        let mut after = end + 1;
-        if matches!(bytes.get(after), Some(b'+' | b'-')) {
-            after += 1;
-        }
-        if digits(&mut after) {
-            end = after;
+    if matches!(byte(end), b'e' | b'E') {
+        let sign = usize::from(matches!(byte(end + 1), b'+' | b'-'));
+        let exponent = digits(end + 1 + sign);
+        if exponent > 0 {
+            end += 1 + sign + exponent;
         }
     }
-    let units: Vec<u16> = text[..end].encode_utf16().collect();
-    parse_number(&units)
+    signed(decimal((0..end).map(byte), end))
+}
+
+/// The number that `len` bytes of decimal text say, rounded once.
+fn decimal(text: impl Iterator<Item = u8>, len: usize) -> f64 {
+    let mut short = [0; 32];
+    let long: Vec<u8>;
+    let bytes = match short.get_mut(..len) {
+        Some(short) => {
+            short.iter_mut().zip(text).for_each(|(to, byte)| *to = byte);
+            &*short
+        }
+        None => {
+            long = text.collect();
+            &long[..]
+        }
+    };
+    std::str::from_utf8(bytes).ok().and_then(|text| text.parse().ok()).unwrap_or(f64::NAN)
 }
 
 /// `parseInt`: digits in `radix` (0: 10, or 16 after `0x`) after white space and a sign.
-fn parse_int(text: &[u16], radix: i32) -> f64 {
-    let mut i = 0;
-    while i < text.len() && is_space(text[i]) {
-        i += 1;
-    }
-    let mut sign = 1.0;
-    if i < text.len() && (text[i] == u16::from(b'+') || text[i] == u16::from(b'-')) {
-        if text[i] == u16::from(b'-') {
-            sign = -1.0;
-        }
-        i += 1;
-    }
-    let mut radix = radix;
-    let hex_prefix = text.len() >= i + 2
-        && text[i] == u16::from(b'0')
-        && (text[i + 1] == u16::from(b'x') || text[i + 1] == u16::from(b'X'));
-    if radix == 0 {
+/// Beyond 2^53 it rounds as V8 does: once for 10 and the powers of 2, and once for every
+/// few digits otherwise.
+pub(crate) fn parse_int<T: Copy + Into<u16>>(text: &[T], mut radix: i32) -> f64 {
+    let (negative, at) = signed(text);
+    let mut text = &text[at..];
+    let hex = matches!(text, [zero, x, ..] if (*zero).into() == 0x30 && matches!((*x).into(), 0x58 | 0x78));
+    if hex && matches!(radix, 0 | 16) {
+        (text, radix) = (&text[2..], 16);
+    } else if radix == 0 {
         radix = 10;
-        if hex_prefix {
-            radix = 16;
-            i += 2;
-        }
-    } else if radix == 16 && hex_prefix {
-        i += 2;
     }
     if !(2..=36).contains(&radix) {
         return f64::NAN;
     }
-    let mut value = 0.0;
-    let mut any = false;
-    while let Some(digit) = text
-        .get(i)
-        .and_then(|&unit| char::from_u32(u32::from(unit)))
-        .and_then(|c| c.to_digit(radix as u32))
-    {
-        value = value * f64::from(radix) + f64::from(digit);
-        any = true;
-        i += 1;
+    let radix = radix as u32;
+    let digit = |unit: &T| char::from_u32(u32::from((*unit).into())).and_then(|c| c.to_digit(radix));
+    let signed = |value: f64| if negative { -value } else { value };
+    let mut value = 0u64;
+    let mut len = 0;
+    while let Some(next) = text.get(len).and_then(digit) {
+        value = value * u64::from(radix) + u64::from(next);
+        len += 1;
+        if value >= 1 << 53 {
+            let len = len + text[len..].iter().take_while(|unit| digit(unit).is_some()).count();
+            return signed(large_int(text[..len].iter().filter_map(digit), len, radix));
+        }
     }
-    if any { sign * value } else { f64::NAN }
+    if len == 0 { f64::NAN } else { signed(value as f64) }
+}
+
+/// The number that `len` digits say, one of 2^53 or more.
+fn large_int(digits: impl Iterator<Item = u32>, len: usize, radix: u32) -> f64 {
+    if radix == 10 {
+        return decimal(digits.map(|digit| b'0' + digit as u8), len);
+    }
+    if radix.is_power_of_two() {
+        // More bits than a number holds, the last one set when anything follows them.
+        let bits = radix.trailing_zeros();
+        let (mut value, mut exponent) = (0u64, 0i32);
+        for digit in digits {
+            if value < 1 << 58 {
+                value = value << bits | u64::from(digit);
+            } else {
+                exponent = exponent.saturating_add(bits as i32);
+                value |= u64::from(digit != 0);
+            }
+        }
+        return value as f64 * 2f64.powi(exponent);
+    }
+    // V8's compiler makes this one instruction where the processor has it.
+    let join = |value: f64, multiplier: u32, part: u32| {
+        let (multiplier, part) = (f64::from(multiplier), f64::from(part));
+        if cfg!(target_arch = "aarch64") { value.mul_add(multiplier, part) } else { value * multiplier + part }
+    };
+    let mut digits = digits.skip_while(|&digit| digit == 0);
+    let mut value = 0.0;
+    loop {
+        let (mut part, mut multiplier) = (0u32, 1u32);
+        while multiplier * radix <= u32::MAX / 36 {
+            let Some(digit) = digits.next() else {
+                return join(value, multiplier, part);
+            };
+            part = part * radix + digit;
+            multiplier *= radix;
+        }
+        value = join(value, multiplier, part);
+    }
 }
 
 /// The first `count` of decimal `digits`, rounded half up by the rest; one more digit,
@@ -1221,19 +1264,24 @@ fn to_precision(x: f64, precision: usize) -> String {
 }
 
 /// `x.toFixed(digits)`: halves round away from zero, as the exact value decides.
-fn to_fixed(x: f64, digits: usize) -> String {
+pub(crate) fn to_fixed(x: f64, digits: usize) -> String {
     if !x.is_finite() || x.abs() >= 1e21 {
         let mut out = Vec::new();
         number_units(x, &mut out);
         return String::from_utf16_lossy(&out);
     }
-    // Rust prints the exact decimal value; round it here, half up in magnitude.
-    let exact = format!("{:.*}", digits + 60, x.abs());
-    let (whole, fraction) = exact.split_once('.').unwrap_or((&exact, ""));
-    let kept = round_digits(whole.bytes().chain(fraction.bytes()).collect(), whole.len() + digits);
+    let kept = match scaled(x.abs(), digits) {
+        Some(scaled) => format!("{scaled:0width$}", width = digits + 1).into_bytes(),
+        None => {
+            // Rust prints the exact decimal value; round it here, half up in magnitude.
+            let exact = format!("{:.*}", digits + 60, x.abs());
+            let (whole, fraction) = exact.split_once('.').unwrap_or((&exact, ""));
+            round_digits(whole.bytes().chain(fraction.bytes()).collect(), whole.len() + digits)
+        }
+    };
     let split = kept.len() - digits;
-    let mut out = String::new();
-    if x < 0.0 && kept.iter().any(|&d| d != b'0') {
+    let mut out = String::with_capacity(kept.len() + 2);
+    if x < 0.0 {
         out.push('-');
     }
     out.push_str(std::str::from_utf8(&kept[..split]).unwrap_or("0"));
@@ -1244,41 +1292,102 @@ fn to_fixed(x: f64, digits: usize) -> String {
     out
 }
 
-/// `x.toString(radix)` for a radix other than 10: the integer part exactly, then up to
-/// 20 fraction digits.
-fn radix_string(x: f64, radix: u32) -> String {
+/// `x` (0 up to 1e21) times 10^`digits`, a half rounded up: exact while it fits.
+fn scaled(x: f64, digits: usize) -> Option<u128> {
+    if digits > 17 {
+        return None;
+    }
+    let (bits, implicit) = (x.to_bits(), 1u64 << 52);
+    let (exponent, fraction) = ((bits >> 52) as i32, bits & (implicit - 1));
+    let (mantissa, exponent) = if exponent == 0 { (fraction, -1074) } else { (fraction | implicit, exponent - 1075) };
+    let value = u128::from(mantissa) * 10u128.pow(digits as u32);
+    if exponent >= 0 {
+        // x < 2^70 and 10^17 < 2^57.
+        return Some(value << exponent);
+    }
+    let down = exponent.unsigned_abs();
+    // value < 2^110: shifted by more, it is less than a half.
+    Some(if down > 111 { 0 } else { (value + (1 << (down - 1))) >> down })
+}
+
+/// `x.toString(radix)` for a radix other than 10, as V8 writes it: the fewest fraction
+/// digits that tell `x` from the numbers next to it, and in a large integer part a
+/// zero for each digit `x` does not hold.
+pub(crate) fn radix_string(x: f64, radix: u32) -> String {
     if x.is_nan() {
         return "NaN".into();
     }
     if x.is_infinite() {
         return if x < 0.0 { "-Infinity" } else { "Infinity" }.into();
     }
-    let digit = |d: u32| char::from_digit(d, radix).unwrap_or('0');
-    let mut whole = x.abs().trunc();
-    let mut fraction = x.abs() - whole;
-    let mut digits = Vec::new();
-    while whole >= 1.0 {
-        digits.push(digit((whole % f64::from(radix)) as u32));
-        whole = (whole / f64::from(radix)).trunc();
+    let digit = |d: u32| char::from_digit(d, radix).map_or(b'0', |c| c as u8);
+    let base = f64::from(radix);
+    let value = x.abs();
+    let mut whole = value.trunc();
+    if whole == value && value < 9_007_199_254_740_992.0 {
+        let (mut left, mut out) = (value as u64, [0; 54]);
+        let mut at = out.len();
+        loop {
+            at -= 1;
+            out[at] = b"0123456789abcdefghijklmnopqrstuvwxyz"[(left % u64::from(radix)) as usize];
+            left /= u64::from(radix);
+            if left == 0 {
+                break;
+            }
+        }
+        if x < 0.0 {
+            at -= 1;
+            out[at] = b'-';
+        }
+        return String::from_utf8_lossy(&out[at..]).into_owned();
     }
-    if digits.is_empty() {
-        digits.push('0');
-    }
-    let mut out: String = digits.iter().rev().collect();
-    if fraction > 0.0 {
-        out.push('.');
-        for _ in 0..20 {
-            fraction *= f64::from(radix);
-            let d = fraction.trunc();
-            out.push(digit(d as u32));
-            fraction -= d;
-            if fraction == 0.0 {
+    let mut fraction = value - whole;
+    let mut after: Vec<u32> = Vec::new();
+    // Half the distance to the next number: what is smaller does not count.
+    let mut delta = (0.5 * (value.next_up() - value)).max(f64::from_bits(1));
+    if fraction >= delta {
+        loop {
+            fraction *= base;
+            delta *= base;
+            let next = fraction as u32;
+            after.push(next);
+            fraction -= f64::from(next);
+            if (fraction > 0.5 || fraction == 0.5 && next & 1 == 1) && fraction + delta > 1.0 {
+                // Rounded up, carrying as far as it goes.
+                while after.last() == Some(&(radix - 1)) {
+                    after.pop();
+                }
+                match after.last_mut() {
+                    Some(last) => *last += 1,
+                    None => whole += 1.0,
+                }
+                break;
+            }
+            if fraction < delta {
                 break;
             }
         }
     }
-    if x < 0.0 {
-        out.insert(0, '-');
+    let mut out = Vec::new();
+    while whole / base >= 9_007_199_254_740_992.0 {
+        whole /= base;
+        out.push(b'0');
     }
-    out
+    loop {
+        let rest = whole % base;
+        out.push(digit(rest as u32));
+        whole = (whole - rest) / base;
+        if whole <= 0.0 {
+            break;
+        }
+    }
+    if x < 0.0 {
+        out.push(b'-');
+    }
+    out.reverse();
+    if !after.is_empty() {
+        out.push(b'.');
+        out.extend(after.into_iter().map(digit));
+    }
+    String::from_utf8(out).unwrap_or_default()
 }

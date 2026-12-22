@@ -241,6 +241,11 @@ fn instanceof_calls_what_a_getter_gives() {
 }
 
 #[test]
+fn numbers_from_and_to_text() {
+    agree_with_file("number_text.cjs");
+}
+
+#[test]
 fn date_strings() {
     agree_with_file("date_strings.cjs");
 }

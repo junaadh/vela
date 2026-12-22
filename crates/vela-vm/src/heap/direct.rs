@@ -8,7 +8,7 @@ use super::{
 use crate::shape;
 use crate::value::{
     CONFIGURABLE, ENUMERABLE, GET, INCLUDES, INDEX_OF, JOIN, LENGTH, POP, NEXT, PUSH, Pool, RETURN, S, SET, SLICE, Units, V, VALUE, Val,
-    WRITABLE, strict_eq, to_number, units,
+    View, WRITABLE, strict_eq, to_number, units,
 };
 use crate::{Fault, RunError, native};
 
@@ -133,6 +133,11 @@ pub(crate) enum Direct {
     NumberCall,
     BooleanCall,
     ObjectCall,
+    ParseInt,
+    ParseFloat,
+    /// `Number.prototype.toString` and `toFixed` on a number.
+    NumberToString,
+    NumberToFixed,
     /// Every function with a native body: see `Vm::call_body`.
     Body,
 }
@@ -200,7 +205,7 @@ impl Each {
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 141] = [
+const ALL: [Direct; 145] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -342,6 +347,10 @@ const ALL: [Direct; 141] = [
     Direct::NumberCall,
     Direct::BooleanCall,
     Direct::ObjectCall,
+    Direct::ParseInt,
+    Direct::ParseFloat,
+    Direct::NumberToString,
+    Direct::NumberToFixed,
 ];
 
 /// A built-in function's own entry: its receiver and its arguments, where every call leaves
@@ -381,6 +390,7 @@ const LEAVES: [Leaf; ALL.len()] = leaves!(
     76 77 78 79 80 81 82 83 84 85 86 87 88 89 90 91
     92 93 94 95 96 97 98 99 100 101 102 103 104 105 106 107 108 109 110 111 112 113 114 115 116 117 118 119 120 121 122 123 124 125
     126 127 128 129 130 131 132 133 134 135 136 137 138 139 140
+    141 142 143 144
 );
 
 impl Heap {
@@ -532,6 +542,46 @@ impl Heap {
             Direct::ObjectCall if self.construct_call => None,
             Direct::ObjectCall => match arg(0).unpack() {
                 V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_) => Some(args[0]),
+                _ => None,
+            },
+            Direct::ParseInt => {
+                let radix = match arg(1).unpack() {
+                    V::Undefined => 0,
+                    V::Num(radix) => native::to_uint32(radix) as i32,
+                    _ => return Ok(None),
+                };
+                match arg(0).unpack() {
+                    // Written with all its digits, up to a point or the end.
+                    V::Num(n) if matches!(radix, 0 | 10) && (n == 0.0 || (1e-6..1e21).contains(&n.abs())) => {
+                        Some(Val::num_canonical(if n == 0.0 { 0.0 } else { n.trunc() }))
+                    }
+                    V::Str(text) => Some(Val::num_canonical(match units(pool, self, text).view() {
+                        View::One(text) => native::parse_int(text, radix),
+                        View::Two(text) => native::parse_int(text, radix),
+                    })),
+                    _ => None,
+                }
+            }
+            Direct::ParseFloat => match arg(0).unpack() {
+                V::Num(n) => Some(Val::num_canonical(n + 0.0)),
+                V::Str(text) => Some(Val::num_canonical(match units(pool, self, text).view() {
+                    View::One(text) => native::parse_float(text),
+                    View::Two(text) => native::parse_float(text),
+                })),
+                _ => None,
+            },
+            Direct::NumberToString => match (target.unpack(), arg(0).unpack()) {
+                (V::Num(n), V::Undefined | V::Num(10.0)) => Some(self.number_text(n)?),
+                (V::Num(n), V::Num(radix)) if (2.0..37.0).contains(&radix) => {
+                    Some(self.alloc_bytes(native::radix_string(n, radix as u32).as_bytes())?)
+                }
+                _ => None,
+            },
+            Direct::NumberToFixed => match (target.unpack(), arg(0).unpack()) {
+                (V::Num(n), V::Undefined) => Some(self.alloc_bytes(native::to_fixed(n, 0).as_bytes())?),
+                (V::Num(n), V::Num(digits)) if (0.0..101.0).contains(&digits) => {
+                    Some(self.alloc_bytes(native::to_fixed(n, digits as usize).as_bytes())?)
+                }
                 _ => None,
             },
             Direct::PromiseThen
