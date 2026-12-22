@@ -165,12 +165,22 @@ enum Outcome {
 impl Heap {
     /// `n` as a value: small, or the interned entry.
     pub(crate) fn bigint(&mut self, n: BigInt) -> Val {
+        self.bigint_cow(Cow::Owned(n))
+    }
+
+    /// `n` as a value, cloning only when it is neither small nor already interned.
+    pub(crate) fn bigint_ref_val(&mut self, n: &BigInt) -> Val {
+        self.bigint_cow(Cow::Borrowed(n))
+    }
+
+    fn bigint_cow(&mut self, n: Cow<'_, BigInt>) -> Val {
         if let Some(small) = n.to_i64().filter(|n| (SMALL_MIN..=SMALL_MAX).contains(n)) {
             return Val::small_bigint(small);
         }
-        if let Some(&index) = self.bigints.ids.get(&n) {
+        if let Some(&index) = self.bigints.ids.get(n.as_ref()) {
             return Val::heap_bigint(index);
         }
+        let n = n.into_owned();
         self.allocated += bytes(&n);
         let index = match self.bigints.free.pop() {
             Some(index) => {
@@ -234,6 +244,12 @@ impl Heap {
         a: Val,
         b: Val,
     ) -> Result<Val, RunError> {
+        if let (V::BigInt(Big::Small(x)), V::BigInt(Big::Small(y))) = (a.unpack(), b.unpack())
+            && !op.unary()
+        {
+            let outcome = binary(op, &Numeric::Small(x), &Numeric::Small(y))?;
+            return Ok(self.outcome(outcome));
+        }
         let textual = |v: Val| matches!(v.unpack(), V::Str(_) | V::Object(_) | V::Array(_));
         if op == Arith::Add && (textual(a) || textual(b)) {
             return self.concat(pool, a, b);
@@ -252,11 +268,15 @@ impl Heap {
                 }
             }
         };
-        Ok(match outcome {
+        Ok(self.outcome(outcome))
+    }
+
+    fn outcome(&mut self, outcome: Outcome) -> Val {
+        match outcome {
             Outcome::Num(n) => Val::num_canonical(n),
             Outcome::Small(n) => self.bigint_i64(n),
             Outcome::Big(n) => self.bigint(n),
-        })
+        }
     }
 
     /// `BigInt(value)` for a primitive: a boolean, an integral number (`from_number`), a

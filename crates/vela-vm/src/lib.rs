@@ -5151,8 +5151,7 @@ impl Vm {
                     };
                 }
                 Insn::BigInt { dst, value } => {
-                    let n = program.bigints[value as usize].clone();
-                    r!(dst) = self.heap.bigint(n);
+                    r!(dst) = self.heap.bigint_ref_val(&program.bigints[value as usize]);
                 }
                 Insn::Pow { .. }
                 | Insn::BitAnd { .. }

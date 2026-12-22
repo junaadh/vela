@@ -1027,7 +1027,9 @@ handler! {
             }
             Err(imm) => Val::int(i32::from(imm)),
         };
-        object_operator!(pc + 1);
+        if r!(a).converts() || b.converts() {
+            object_operator!(pc + 1);
+        }
         let value = match arith_slow(cx, r!(a), b, op) {
             Ok(value) => value,
             Err(error) => fail!(error),
@@ -1144,8 +1146,10 @@ handler! {
             unreachable!("op_numeric_slow reached from a non-numeric instruction")
         };
         check!(dst, a, b);
-        object_operator!(pc + 1);
         let (x, y) = (r!(a), r!(b));
+        if x.converts() || y.converts() {
+            object_operator!(pc + 1);
+        }
         let op = match insn {
             Insn::BitNot { .. } => Arith::BitNot,
             _ => Arith::of(op),
@@ -2320,6 +2324,17 @@ handlers! {
     Int { dst, value } => fn op_int(code, pc, cx) {
         check!(dst);
         w!(dst, Val::int(value));
+        next!(pc + 1)
+    }
+    /// `value` indexes `program.bigints`.
+    BigInt { dst, value } => fn op_bigint(code, pc, cx) {
+        check!(dst);
+        let Some(n) = cx.program.bigints.get(value as usize) else {
+            fail!(RunError::Fault(Fault::NumberRange))
+        };
+        let val = cx.vm.heap.bigint_ref_val(n);
+        w!(dst, val);
+        safepoint!();
         next!(pc + 1)
     }
     AddImm { typed, dst, a, imm } => fn op_add_imm(code, pc, cx) {

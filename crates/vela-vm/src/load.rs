@@ -3023,6 +3023,7 @@ fn plan(
                 }
                 Op::ConstNumber(_)
                 | Op::ConstString(_)
+                | Op::ConstBigInt(_)
                 | Op::ConstBoolean(_)
                 | Op::Undefined
                 | Op::Null
