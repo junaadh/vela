@@ -385,6 +385,34 @@ impl Val {
         self.0 >> 48 == TAG_OBJECT && self.0 & ARRAY_BIT != 0
     }
 
+    /// ToBoolean for the values a callback's answer mostly is; `None` for the others
+    /// (strings, floats, BigInts), which `truthy` knows. No calls.
+    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
+    #[inline(always)]
+    pub(crate) fn plain_truth(self) -> Option<bool> {
+        if self == Val::TRUE {
+            Some(true)
+        } else if self == Val::FALSE || self == Val::UNDEFINED || self == Val::NULL {
+            Some(false)
+        } else if let Some(i) = self.as_int() {
+            Some(i != 0)
+        } else {
+            self.as_object().map(|_| true)
+        }
+    }
+
+    /// An index or a length: in its integer form when it fits.
+    #[inline(always)]
+    pub(crate) fn count(n: u32) -> Val {
+        i32::try_from(n).map_or_else(|_| Val::num(f64::from(n)), Val::int)
+    }
+
+    /// The index of the array this is, if it is one: `as_object` for arrays.
+    #[inline(always)]
+    pub(crate) fn as_array(self) -> Option<u32> {
+        (self.0 >> 47 == TAG_OBJECT << 1 | 1).then_some(self.0 as u32)
+    }
+
     /// The index of the object this is, if it is one: one compare, where matching `unpack`
     /// goes through the other kinds first.
     #[inline(always)]

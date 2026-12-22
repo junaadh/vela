@@ -199,6 +199,11 @@ fn writes_reach_proxies_on_the_chain() {
 }
 
 #[test]
+fn what_fast_handlers_leave_to_others() {
+    agree_with_file("call_free_handlers.cjs");
+}
+
+#[test]
 fn constructors_without_frames() {
     agree_with_file("frameless_constructors.cjs");
 }

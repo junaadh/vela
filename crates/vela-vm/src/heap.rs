@@ -5400,17 +5400,8 @@ impl Heap {
 
     /// `array[i]` for an index in range; `None` for anything else. No calls.
     #[inline(always)]
-    pub(crate) fn element(&self, target: Val, key: Val) -> Option<Val> {
-        let index = match target.unpack() {
-            V::Array(index) => index,
-            // A symbol key (the prelude's hidden slots): the cache all sites share.
-            V::Object(_) if let V::Symbol(_) = key.unpack() => {
-                let atom = self.cheap_key(key)?;
-                return self.get_shared(target, atom).filter(|_| self.hostless(target)).map(|(value, _)| value);
-            }
-            V::Object(_) => return self.typed_get(target, array_index(key)?).flatten(),
-            _ => return None,
-        };
+    pub(crate) fn array_element(&self, target: Val, key: Val) -> Option<Val> {
+        let index = target.as_array()?;
         let i = array_index(key)?;
         let rec = self.arrays.get(index)?;
         if i >= rec.len {
@@ -5420,26 +5411,28 @@ impl Heap {
         (value != Val::HOLE).then_some(value)
     }
 
+    /// [`array_element`](Self::array_element), or a typed array's element, or what an
+    /// object keeps under a symbol when the cache all sites share has it.
+    #[inline(always)]
+    pub(crate) fn element(&self, target: Val, key: Val) -> Option<Val> {
+        match target.unpack() {
+            V::Array(_) => self.array_element(target, key),
+            // A symbol key (the prelude's hidden slots): the cache all sites share.
+            V::Object(_) if let V::Symbol(_) = key.unpack() => {
+                let atom = self.cheap_key(key)?;
+                self.get_shared(target, atom).filter(|_| self.hostless(target)).map(|(value, _)| value)
+            }
+            V::Object(_) => self.typed_get(target, array_index(key)?).flatten(),
+            _ => None,
+        }
+    }
+
     /// `array[i] = value` for an index in range, or appending one with room; `None`
     /// for anything else. No calls.
     #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
     #[inline(always)]
-    pub(crate) fn set_element_fast(&mut self, target: Val, key: Val, value: Val) -> Option<()> {
-        let index = match target.unpack() {
-            V::Array(index) => index,
-            // A typed array element from a number (a small BigInt for the 64-bit kinds): no
-            // conversion that could call.
-            V::Object(_) => {
-                let (_, kind) = self.typed_array(target)?;
-                let elem = match (kind.is_bigint(), value.unpack()) {
-                    (false, V::Num(n)) => buffers::Elem::Num(n),
-                    (true, V::BigInt(crate::value::Big::Small(n))) => buffers::Elem::Word(n as u64),
-                    _ => return None,
-                };
-                return self.typed_put(target, f64::from(array_index(key)?), elem).then_some(());
-            }
-            _ => return None,
-        };
+    pub(crate) fn set_array_element(&mut self, target: Val, key: Val, value: Val) -> Option<()> {
+        let index = target.as_array()?;
         let i = array_index(key)?;
         let inherited = self.proto_indices;
         let rec = self.arrays.get_mut(index)?;
@@ -5451,6 +5444,27 @@ impl Heap {
             rec.len += 1;
         }
         Some(())
+    }
+
+    /// [`set_array_element`](Self::set_array_element), or a typed array's element.
+    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
+    #[inline(always)]
+    pub(crate) fn set_element_fast(&mut self, target: Val, key: Val, value: Val) -> Option<()> {
+        match target.unpack() {
+            V::Array(_) => self.set_array_element(target, key, value),
+            // A typed array element from a number (a small BigInt for the 64-bit kinds): no
+            // conversion that could call.
+            V::Object(_) => {
+                let (_, kind) = self.typed_array(target)?;
+                let elem = match (kind.is_bigint(), value.unpack()) {
+                    (false, V::Num(n)) => buffers::Elem::Num(n),
+                    (true, V::BigInt(crate::value::Big::Small(n))) => buffers::Elem::Word(n as u64),
+                    _ => return None,
+                };
+                self.typed_put(target, f64::from(array_index(key)?), elem).then_some(())
+            }
+            _ => None,
+        }
     }
 
     /// `a + b` where one side is an array: it converts to its joined elements first.

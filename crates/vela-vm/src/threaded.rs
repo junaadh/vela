@@ -151,12 +151,11 @@ fn enter_fast(
     args: u32,
     ret_pc: usize,
     dst: u32,
-    own: bool,
 ) -> Option<usize> {
     let operands = &cx.program.operands;
     let argc = *operands.get(args as usize)? as usize;
     let argv = operands.get(args as usize + 1..)?.get(..argc)?;
-    enter_with(cx, func, captures, argv, ret_pc, dst, own)
+    enter_with(cx, func, captures, argv, ret_pc, dst)
 }
 
 /// [`enter_fast`] with the arguments in the caller's slots `argv`.
@@ -168,11 +167,11 @@ fn enter_with(
     argv: &[u32],
     ret_pc: usize,
     dst: u32,
-    own: bool,
 ) -> Option<usize> {
     let program = cx.program;
     let vm = &mut *cx.vm;
-    if vm.frames.len() >= cx.limits.call_depth {
+    // Realms (`vm` contexts) are `enter`'s to switch.
+    if vm.frames.len() >= cx.limits.call_depth || !vm.main_realm(captures) {
         return None;
     }
     let local = program.is_local_func(func)?;
@@ -214,7 +213,6 @@ fn enter_with(
             None => *reg = Val::UNDEFINED,
         }
     }
-    vm.enter_realm(program, func, captures, own);
     vm.frames
         .push_within_capacity(Frame {
             closure: captures.map_or(0, |rec| rec.identity),
@@ -295,18 +293,21 @@ fn each_fast(cx: &mut Cx<'_>, each: Each, ret_pc: usize) -> Option<usize> {
     let held: &[Val; FRAME] = vm.regs.get(at..top)?.try_into().ok()?;
     let &[given, result, item, target, callee, this, index, len] = held;
     // The steps that end the loop are the slow path's.
-    let ends = match each {
-        Each::Some | Each::Find | Each::FindIndex => given.truthy(),
-        Each::Every => !given.truthy(),
+    let truth = match each {
+        Each::Some | Each::Find | Each::FindIndex | Each::Every | Each::Filter => given.plain_truth()?,
         _ => false,
     };
-    let (Some(index), Some(len)) = (index.as_num(), len.as_num()) else {
-        return None;
+    let ends = match each {
+        Each::Some | Each::Find | Each::FindIndex => truth,
+        Each::Every => !truth,
+        _ => false,
     };
-    let next = index as u32 + 1;
-    if ends || index < 0.0 || next >= len as u32 {
+    let (index, len) = (index.as_int()?, len.as_int()?);
+    let next = index.checked_add(1)?;
+    if ends || index < 0 || next >= len {
         return None;
     }
+    let (index, at_next, next) = (index as u32, Val::int(next), next as u32);
     let V::Array(array) = target.unpack() else {
         return None;
     };
@@ -328,30 +329,37 @@ fn each_fast(cx: &mut Cx<'_>, each: Each, ret_pc: usize) -> Option<usize> {
     let (params, locals) = (info.params as usize, info.locals as usize);
     let new_top = top + info.frame as usize;
     let caps = captures.map_or(Some(0), |rec| vm.heap.captures(rec).map(<[u32]>::len))?;
-    if new_top > vm.regs.len() || params + locals > info.frame as usize || caps > locals {
+    if !vm.main_realm(captures) || new_top > vm.regs.len() || params + locals > info.frame as usize || caps > locals {
         return None;
     }
     // From here on nothing fails but what changes nothing.
     match each {
-        Each::Map => vm.heap.put_item(result, index as u32, given),
-        Each::Filter if given.truthy() => vm.heap.push_item(result, item).ok()?,
+        Each::Map => vm.heap.put_item(result, index, given),
+        // Without room it changes nothing, and the slow path grows it.
+        Each::Filter if truth => {
+            vm.heap.push_fast(result, item)?;
+        }
         _ => {}
     }
     let acc = if each == Each::Reduce { given } else { result };
-    // An index, so an `i32` like any the program counts itself.
-    let at_next = i32::try_from(next).map_or(Val::num(f64::from(next)), Val::int);
     let caps = captures.and_then(|rec| vm.heap.captures(rec)).unwrap_or(&[]);
-    let (held, frame) = vm.regs[at..new_top].split_at_mut(FRAME);
+    // In range, checked above. Not `[]`: a panic is a call.
+    let (held, frame) = vm.regs.get_mut(at..new_top)?.split_first_chunk_mut::<FRAME>()?;
     held[RESULT] = acc;
     held[ITEM] = next_item;
     held[INDEX] = at_next;
-    let (callee_params, rest) = frame.split_at_mut(params);
-    let reduced = [acc, next_item, at_next, target];
-    let args = if each == Each::Reduce { &reduced[..] } else { &reduced[1..] };
+    let (callee_params, rest) = frame.split_at_mut_checked(params)?;
+    let first = usize::from(each != Each::Reduce);
     for (i, reg) in callee_params.iter_mut().enumerate() {
-        *reg = args.get(i).copied().unwrap_or(Val::UNDEFINED);
+        *reg = match i + first {
+            0 => acc,
+            1 => next_item,
+            2 => at_next,
+            3 => target,
+            _ => Val::UNDEFINED,
+        };
     }
-    let callee_locals = &mut rest[..locals];
+    let callee_locals = rest.get_mut(..locals)?;
     for reg in callee_locals.iter_mut() {
         if *reg != Val::UNINIT {
             *reg = Val::UNINIT;
@@ -360,7 +368,6 @@ fn each_fast(cx: &mut Cx<'_>, each: Each, ret_pc: usize) -> Option<usize> {
     for (reg, &cell) in callee_locals.iter_mut().zip(caps) {
         *reg = Val::cell(cell);
     }
-    vm.enter_realm(program, func, captures, false);
     vm.frames
         .push_within_capacity(Frame {
             closure: captures.map_or(0, |rec| rec.identity),
@@ -390,7 +397,8 @@ fn each_fast(cx: &mut Cx<'_>, each: Each, ret_pc: usize) -> Option<usize> {
 /// - `next!(pc)`: continue at `pc`, in this frame.
 /// - `jump!(target)`: the same, spending a step when the jump goes backwards. `target` is
 ///   a pc: turn an instruction's offset into one with `load::target(pc, offset)`.
-/// - `spend!()`: spend one step, for calls and backward jumps.
+/// - `spend!()`: spend one step, for calls, before anything else is done; `spend_here!()`
+///   in a slow handler, anywhere.
 /// - `fail!(error)`: end the run with an error.
 /// - `refresh!()`: find the frame again from `cx.base` and `cx.top`, after a call or a
 ///   return changed them, or `vm.regs` may have moved.
@@ -492,7 +500,19 @@ macro_rules! handler {
                     return;
                 }};
             }
+            // Before the instruction has done anything: with no step left it runs again, from
+            // `op_refuel`. That is a tail call, so that counting puts no call in a fast handler.
             macro_rules! spend {
+                () => {
+                    match $cx.steps.checked_sub(1) {
+                        Some(left) => $cx.steps = left,
+                        None => slow!(op_refuel),
+                    }
+                };
+            }
+            // `spend!` for slow handlers, wherever they are in their instruction.
+            #[allow(unused_macros)]
+            macro_rules! spend_here {
                 () => {
                     match $cx.steps.checked_sub(1) {
                         Some(left) => $cx.steps = left,
@@ -559,7 +579,14 @@ macro_rules! handler {
                     // mistake would otherwise compile, and jump somewhere absolute.
                     let target: usize = $d target;
                     if target <= $pc {
-                        spend!();
+                        match $cx.steps.checked_sub(1) {
+                            Some(left) => $cx.steps = left,
+                            None => {
+                                // Where the jump is, for an error.
+                                $cx.vm.fault_pc = $pc;
+                                become op_refuel_jump($code, target, regs, len, $cx)
+                            }
+                        }
                     }
                     next!(target)
                 }};
@@ -573,7 +600,7 @@ macro_rules! handler {
                     if let Some((helper, args, dst)) =
                         $cx.vm.object_operation(insn, $cx.base, $cx.top)
                     {
-                        spend!();
+                        spend_here!();
                         let entered = $cx.vm.enter_spread(
                             $cx.program,
                             helper,
@@ -1245,7 +1272,7 @@ handler! {
         let value = r!(callee);
         let class = cx.vm.heap.constructor(value);
         if class.is_some() {
-            spend!();
+            spend_here!();
             // A `TypeError`, but for the built-in classes that allow it.
             match cx.vm.heap.class_call(value) {
                 None => fail!(RunError::Fault(Fault::NeedsNew)),
@@ -1310,7 +1337,7 @@ handler! {
             unreachable!("only these two come here")
         };
         check!(dst);
-        spend!();
+        spend_here!();
         let (base, top) = (cx.base, cx.top);
         // For a stack captured in what is called.
         cx.vm.fault_pc = pc;
@@ -1465,6 +1492,123 @@ handler! {
 }
 
 handler! {
+    /// Where `spend!` goes with no step left: takes more from the budget and runs the
+    /// instruction, which had done nothing yet, again.
+    #[cold]
+    #[inline(never)]
+    fn op_refuel(code, pc, cx) {
+        match cx.vm.refuel(&cx.host) {
+            // The one it counts as spent is the instruction's to spend.
+            Ok(left) => cx.steps = left + 1,
+            Err(error) => fail!(error),
+        }
+        next!(pc)
+    }
+}
+
+handler! {
+    /// Where `jump!` goes with no step left: `pc` is the jump's target, `fault_pc` its own.
+    #[cold]
+    #[inline(never)]
+    fn op_refuel_jump(code, pc, cx) {
+        match cx.vm.refuel(&cx.host) {
+            Ok(left) => cx.steps = left,
+            Err(error) => {
+                core::mem::forget(cx.outcome.replace(Err(error)));
+                return;
+            }
+        }
+        next!(pc)
+    }
+}
+
+handler! {
+    /// `return` from the last frame of a stack: a generator's, back to the stack that
+    /// resumed it, or the outermost function's, and the run is over.
+    #[inline(never)]
+    fn op_return_last(code, pc, cx) {
+        decode!(Insn::Return { src });
+        let value = r!(src);
+        let Some(caller) = cx.vm.leave_task() else {
+            // Not `outcome = Some(..)`, for the reason in `fail!`.
+            core::mem::forget(cx.outcome.replace(Ok(value)));
+            return;
+        };
+        cx.base = caller.base as usize;
+        cx.top = caller.top as usize;
+        cx.vm.restore_realm();
+        refresh!();
+        w!(caller.dst, value);
+        next!(caller.ret_pc as usize)
+    }
+}
+
+handler! {
+    /// `get.index` of no array element: a typed array's, or a hidden slot of the prelude's.
+    #[inline(never)]
+    fn op_get_index_other(code, pc, cx) {
+        decode!(Insn::GetIndex { dst, obj, key });
+        check!(dst, obj, key);
+        let Some(value) = cx.vm.heap.element(r!(obj), r!(key)) else { slow!(op_get_index_slow) };
+        w!(dst, value);
+        next!(pc + 1)
+    }
+}
+
+handler! {
+    /// `set.index` of no array element: a typed array's.
+    #[inline(never)]
+    fn op_set_index_other(code, pc, cx) {
+        decode!(Insn::SetIndex { obj, key, src });
+        check!(obj, key, src);
+        if cx.vm.heap.set_element_fast(r!(obj), r!(key), r!(src)).is_none() {
+            slow!(op_set_index_slow)
+        }
+        next!(pc + 1)
+    }
+}
+
+handler! {
+    /// The step of `array.forEach(f)` and its kin that `each_fast` leaves: the end of the
+    /// loop, a hole, a collection due, an array to grow. `op_each_next` spent the step.
+    #[inline(never)]
+    fn op_each_next_slow(code, pc, cx) {
+        decode!(Insn::EachNext { kind });
+        safepoint!();
+        let each = Each::ALL[kind as usize % Each::ALL.len()];
+        let given = r!(crate::each_reg::GIVEN);
+        cx.vm.fault_pc = pc;
+        match cx.vm.each_next(cx.program, cx.host, cx.limits, each, cx.base, Some(given)) {
+            Ok(crate::EachStep::Call { func, captures, argc }) => {
+                match cx.vm.each_enter(cx.program, &cx.limits, each, cx.base, func, captures, argc) {
+                    Ok((base, top, pc)) => {
+                        cx.base = base;
+                        cx.top = top;
+                        refresh!();
+                        next!(pc)
+                    }
+                    Err(error) => fail!(error),
+                }
+            }
+            Ok(crate::EachStep::Done(value)) => {
+                // Returns from the loop's frame, as `return` does.
+                let Some(caller) = cx.vm.frames.pop().or_else(|| cx.vm.leave_task()) else {
+                    core::mem::forget(cx.outcome.replace(Ok(value)));
+                    return;
+                };
+                cx.base = caller.base as usize;
+                cx.top = caller.top as usize;
+                cx.vm.restore_realm();
+                refresh!();
+                w!(caller.dst, value);
+                next!(caller.ret_pc as usize)
+            }
+            Err(error) => fail!(error),
+        }
+    }
+}
+
+handler! {
     /// `get.prop` of anything but an object's own property where the cache says: an
     /// inherited one, a function's, a `length`, or another structure than last time.
     #[inline(never)]
@@ -1515,7 +1659,7 @@ handler! {
         if cx.vm.heap.direct(func).is_some() {
             slow!(op_get_prop_slow)
         }
-        let Some(entry) = enter_with(cx, func, captures, &[], pc + 1, dst.into(), false) else { slow!(op_get_prop_slow) };
+        let Some(entry) = enter_with(cx, func, captures, &[], pc + 1, dst.into()) else { slow!(op_get_prop_slow) };
         cx.vm.this_arg = target;
         refresh!();
         next!(entry)
@@ -1757,7 +1901,7 @@ handler! {
         } else {
             callee
         };
-        spend!();
+        spend_here!();
         let this = if is_class_call { Val::UNDEFINED } else { target };
         cx.call = Call { callee, this, args, dst, left: false };
         slow!(op_make_call)
@@ -1812,7 +1956,7 @@ handler! {
             },
             _ => fail!(RunError::Fault(Fault::NotFunction)),
         };
-        spend!();
+        spend_here!();
         cx.vm.fault_pc = pc;
         let (base, top) = (cx.base, cx.top);
         let argc = cx.vm.pass_args(cx.program, args + 2, base, top);
@@ -1932,7 +2076,7 @@ handlers! {
     /// An array element in range: one load. Anything else converts the key.
     GetIndex { dst, obj, key } => fn op_get_index(code, pc, cx) {
         check!(dst, obj, key);
-        let Some(value) = cx.vm.heap.element(r!(obj), r!(key)) else { slow!(op_get_index_slow) };
+        let Some(value) = cx.vm.heap.array_element(r!(obj), r!(key)) else { slow!(op_get_index_other) };
         w!(dst, value);
         next!(pc + 1)
     }
@@ -1940,8 +2084,8 @@ handlers! {
     /// An array element in range, or one past the end with room: one store.
     SetIndex { obj, key, src } => fn op_set_index(code, pc, cx) {
         check!(obj, key, src);
-        if cx.vm.heap.set_element_fast(r!(obj), r!(key), r!(src)).is_none() {
-            slow!(op_set_index_slow)
+        if cx.vm.heap.set_array_element(r!(obj), r!(key), r!(src)).is_none() {
+            slow!(op_set_index_other)
         }
         next!(pc + 1)
     }
@@ -2421,6 +2565,10 @@ handlers! {
             slow!(op_closure_slow)
         };
         check!(dst);
+        // A realm-bound declaration has to reuse one closure. The slow path interns it.
+        if cx.vm.current_realm != Val::UNDEFINED {
+            slow!(op_closure_slow)
+        }
         let Some((start, capacity)) = heap!().try_reserve_closure(slots.len()) else {
             slow!(op_closure_slow)
         };
@@ -2431,12 +2579,7 @@ handlers! {
                 slow!(op_closure_slow)
             }
         }
-        let realm = cx.vm.realm_for_new(program, func);
-        // A realm-bound declaration has to reuse one closure. The slow path interns it.
-        if realm != Val::UNDEFINED {
-            slow!(op_closure_slow)
-        }
-        let Some(closure) = heap!().finish_closure(func, start, len, capacity, realm) else {
+        let Some(closure) = heap!().finish_closure(func, start, len, capacity, Val::UNDEFINED) else {
             slow!(op_closure_slow)
         };
         w!(dst, closure);
@@ -2454,7 +2597,7 @@ handlers! {
             slow!(op_call_slow)
         };
         // Push the callee's frame. `pc + 1` is where its `return` comes back to.
-        let Some(entry) = enter_fast(cx, func, None, args + 1, pc + 1, dst.into(), true) else {
+        let Some(entry) = enter_fast(cx, func, None, args + 1, pc + 1, dst.into()) else {
             slow!(op_call_slow)
         };
         // Switch to the callee's frame.
@@ -2478,7 +2621,7 @@ handlers! {
         };
         spend!();
         let entered = match cx.vm.heap.direct(func) {
-            None => enter_fast(cx, func, captures, args + 1, pc + 1, dst.into(), false),
+            None => enter_fast(cx, func, captures, args + 1, pc + 1, dst.into()),
             Some(Entry { leaf: Some(leaf), .. }) => {
                 cx.call = Call { callee: r!(callee), this: Val::UNDEFINED, args: args + 1, dst, left: false };
                 cx.leaf = leaf;
@@ -2748,15 +2891,8 @@ handlers! {
     Return { src } => fn op_return(code, pc, cx) {
         // Popped before `src` is read, so the value goes straight from load to store.
         // Read first, it lives across the pop and LLVM spills it to the stack.
-        let caller = cx.vm.frames.pop();
+        let Some(caller) = cx.vm.frames.pop() else { slow!(op_return_last) };
         let value = r!(src);
-        // A generator's frame returned: back to the stack that resumed it.
-        let Some(caller) = caller.or_else(|| cx.vm.leave_task()) else {
-            // The outermost function returned: the run is over. Not `outcome = Some(..)`,
-            // for the reason in `fail!`: dropping the old value is a call.
-            core::mem::forget(cx.outcome.replace(Ok(value)));
-            return;
-        };
         // Back to the caller's frame. `w!` checks `dst` against the caller's registers.
         cx.base = caller.base as usize;
         cx.top = caller.top as usize;
@@ -2769,41 +2905,14 @@ handlers! {
     /// `array.forEach(f)` and its kin: `f` returned into the loop's frame.
     EachNext { kind } => fn op_each_next(code, pc, cx) {
         spend!();
-        safepoint!();
         let each = Each::ALL[kind as usize % Each::ALL.len()];
-        if let Some(entry) = each_fast(cx, each, pc) {
+        if !cx.vm.heap.due()
+            && let Some(entry) = each_fast(cx, each, pc)
+        {
             refresh!();
             next!(entry)
         }
-        let given = r!(crate::each_reg::GIVEN);
-        cx.vm.fault_pc = pc;
-        match cx.vm.each_next(cx.program, cx.host, cx.limits, each, cx.base, Some(given)) {
-            Ok(crate::EachStep::Call { func, captures, argc }) => {
-                match cx.vm.each_enter(cx.program, &cx.limits, each, cx.base, func, captures, argc) {
-                    Ok((base, top, pc)) => {
-                        cx.base = base;
-                        cx.top = top;
-                        refresh!();
-                        next!(pc)
-                    }
-                    Err(error) => fail!(error),
-                }
-            }
-            Ok(crate::EachStep::Done(value)) => {
-                // Returns from the loop's frame, as `return` does.
-                let Some(caller) = cx.vm.frames.pop().or_else(|| cx.vm.leave_task()) else {
-                    core::mem::forget(cx.outcome.replace(Ok(value)));
-                    return;
-                };
-                cx.base = caller.base as usize;
-                cx.top = caller.top as usize;
-                cx.vm.restore_realm();
-                refresh!();
-                w!(caller.dst, value);
-                next!(caller.ret_pc as usize)
-            }
-            Err(error) => fail!(error),
-        }
+        slow!(op_each_next_slow)
     }
 
     IterLen { dst, src } => fn op_iter_len(code, pc, cx) {
@@ -2855,7 +2964,7 @@ handlers! {
             slow!(op_call_this_slow)
         }
         spend!();
-        let Some(entry) = enter_fast(cx, func, captures, args + 2, pc + 1, dst.into(), false) else {
+        let Some(entry) = enter_fast(cx, func, captures, args + 2, pc + 1, dst.into()) else {
             slow!(op_call_this_slow)
         };
         cx.vm.this_arg = this;
@@ -2957,7 +3066,7 @@ handlers! {
         };
         spend!();
         let entered = match cx.vm.heap.direct(func) {
-            None => enter_fast(cx, func, captures, args + 1, pc + 1, dst.into(), false),
+            None => enter_fast(cx, func, captures, args + 1, pc + 1, dst.into()),
             Some(Entry { leaf: Some(leaf), .. }) => {
                 cx.call = Call { callee, this: target, args: args + 1, dst, left: false };
                 cx.leaf = leaf;

@@ -1764,7 +1764,7 @@ impl Vm {
         regs[CALLEE] = callee;
         regs[THIS] = if reduces { Val::UNDEFINED } else { second };
         regs[INDEX] = Val::num(-1.0);
-        regs[LEN] = Val::num(f64::from(len));
+        regs[LEN] = Val::count(len);
         self.frames.push(Frame {
             closure: 0,
             ret_pc: ret_pc as u32,
@@ -1855,7 +1855,7 @@ impl Vm {
             }
             i += 1;
         };
-        let index = Val::num(f64::from(i));
+        let index = Val::count(i);
         self.regs[at + INDEX] = index;
         self.regs[at + ITEM] = item;
         let (func, captures) = self.function(callee).ok_or(Fault::NotFunction)?;
@@ -2008,11 +2008,19 @@ impl Vm {
         }
     }
 
+    /// Whether a call of a function with `captures` stays in the main realm, as every one
+    /// does in a program without `vm`.
+    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
+    #[inline(always)]
+    pub(crate) fn main_realm(&self, captures: Option<ClosureRec>) -> bool {
+        self.current_realm == Val::UNDEFINED && captures.is_none_or(|rec| rec.realm == Val::UNDEFINED)
+    }
+
     /// Switches to `callee`'s realm when it has one. The frame pushed next records it.
     #[inline(always)]
     pub(crate) fn enter_realm(&mut self, program: &Program, func: u32, captures: Option<ClosureRec>, own: bool) {
         // Both sides in the main realm, as in every program without `vm`: nothing to switch.
-        if self.current_realm == Val::UNDEFINED && captures.is_none_or(|rec| rec.realm == Val::UNDEFINED) {
+        if self.main_realm(captures) {
             return;
         }
         if let Some(realm) = self.realm_for_call(program, func, captures, own) {

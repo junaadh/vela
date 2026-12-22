@@ -62,6 +62,29 @@ fn step_budget_stops_infinite_loops() {
 }
 
 #[test]
+fn steps_are_counted_exactly_across_helpings() {
+    // The budget is handed out 65536 steps at a time. Twice the work must cost exactly
+    // twice the steps, wherever a helping runs out: at a loop's jump or at a call.
+    let needed = |n: u32| {
+        let source = format!("const f = x => x; let t = 0; for (let i = 0; i < {n}; i++) {{ t = f(t) + 1; }} t;");
+        let runs = |steps: u64| {
+            let mut rt = Rt::new();
+            rt.set_limits(Limits { steps, ..Limits::default() });
+            rt.run_source(Path::new("steps.js"), &source).is_ok()
+        };
+        let (mut low, mut high) = (0, 1_000_000);
+        while high - low > 1 {
+            let middle = (low + high) / 2;
+            if runs(middle) { high = middle } else { low = middle }
+        }
+        high
+    };
+    let (once, twice, thrice) = (needed(40_000), needed(80_000), needed(120_000));
+    assert_eq!(twice - once, 80_000);
+    assert_eq!(thrice - twice, 80_000);
+}
+
+#[test]
 fn strings_survive_heap_growth_and_compare_by_code_unit() {
     let source = r#"
 function run(n: number) {
