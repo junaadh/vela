@@ -54,6 +54,21 @@ log(p, p instanceof D, p.constructor.name);
 class G { z = 3; constructor(x) { this.x = x; } }
 for (let i = 0; i < 20; i++) p = new G(i);
 log(p, Object.keys(p));
+// A rest parameter holds an array; values, functions and objects read back as stored.
+class V { constructor(...a) { this.a = a; } }
+for (let i = 0; i < 20; i++) p = new V(i, 2);
+log(p, new V());
+// Reads whose site meets own, inherited, function, string, array and getter properties.
+const base = { k: 'inherited' };
+class Own { constructor(k) { this.k = k; } }
+class Got { get k() { return 'got'; } }
+function fk() {} fk.k = 'function';
+const arr = [1]; arr.k = 'array';
+const kinds = [new Own('own'), Object.create(base), new Got(), fk, arr, 'str', 5, new Proxy({}, { get: () => 'proxied' })];
+const seen = [];
+for (let round = 0; round < 3; round++) for (const o of kinds) seen.push(o.k);
+log(seen.join());
+try { let none; none.k; } catch (e) { log(e.constructor.name); }
 const made = [];
 for (let i = 0; i < 3; i++) { class C { constructor(q) { this.q = q; } } made.push(new C(i), new C(i + 10)); }
 log(made);

@@ -15,6 +15,9 @@ X {} []
 { v: 1 } second true
 D { x: 19, y: 19 } true D
 G { z: 3, x: 19 } [ 'z', 'x' ]
+V { a: [ 19, 2 ] } V { a: [] }
+own,inherited,got,function,array,,,proxied,own,inherited,got,function,array,,,proxied,own,inherited,got,function,array,,,proxied
+TypeError
 [
   C { q: 0 },
   C { q: 10 },

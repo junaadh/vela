@@ -283,6 +283,14 @@ pub(crate) struct ObjectRec {
 /// A class that throws when called without `new`, as most do.
 const NO_CLASS_CALL: u8 = 0;
 
+/// What `new` runs (see [`Heap::ctor`]).
+#[derive(Clone, Copy)]
+pub(crate) struct Ctor {
+    pub func: u32,
+    /// Neither made in a `vm` context nor a class whose call does something of its own.
+    pub plain: bool,
+}
+
 /// `new` did not make this object, so it has no recorded constructor.
 pub(crate) const NO_MADE_FUNC: u32 = u32::MAX;
 
@@ -1839,14 +1847,14 @@ impl Heap {
     #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
     #[inline(always)]
     pub(crate) fn try_new_object(&mut self) -> Option<Val> {
-        self.try_new_object_with(self.object_root, 0)
+        self.try_new_object_with(self.object_root, 0, NO_MADE_FUNC)
     }
 
     /// An empty object with structure `shape` and room for `capacity` properties,
     /// without growing anything (for the threaded fast paths).
     #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
     #[inline(always)]
-    pub(crate) fn try_new_object_with(&mut self, shape: u32, capacity: u32) -> Option<Val> {
+    pub(crate) fn try_new_object_with(&mut self, shape: u32, capacity: u32, made_func: u32) -> Option<Val> {
         let slab = &self.objects;
         if slab.full() {
             return None;
@@ -1864,7 +1872,7 @@ impl Heap {
             promise: NO_PROMISE,
             host: NO_HOST,
             proxy: NO_PROXY,
-            made_func: NO_MADE_FUNC,
+            made_func,
             watched: 0,
             class_call: NO_CLASS_CALL,
         })?;
@@ -5130,6 +5138,29 @@ impl Heap {
         (call != Val::UNDEFINED).then_some(call)
     }
 
+    /// What `new callee` runs, looked up once for all `new` needs of it. `None` when `callee`
+    /// is no class or constructor, or not one that is a function.
+    #[inline(always)]
+    pub(crate) fn ctor(&self, pool: Pool<'_>, callee: Val) -> Option<Ctor> {
+        let mut plain = true;
+        let mut function = callee;
+        if let Some(index) = callee.as_object() {
+            let rec = self.objects.get(index)?;
+            plain = matches!(rec.class_call, NO_CLASS_CALL | 1);
+            function = rec.call;
+        } else if !self.constructible(pool, callee) {
+            return None;
+        }
+        match function.unpack() {
+            V::Fn(func) => Some(Ctor { func, plain }),
+            V::Closure(index) => {
+                let rec = self.closures.get(index)?;
+                Some(Ctor { func: rec.func, plain: plain && rec.realm == Val::UNDEFINED })
+            }
+            _ => None,
+        }
+    }
+
     /// The function `new callee` runs, when `callee` is a function or a class.
     #[inline(always)]
     pub(crate) fn ctor_func(&self, callee: Val) -> Option<u32> {
@@ -5489,12 +5520,27 @@ impl Heap {
         (object != NO_OBJECT).then_some(object)
     }
 
+    /// [`value_cached`](Self::value_cached) for an object's own property only, the commonest
+    /// read: the shortest path there is. `None` for everything else.
+    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
+    #[inline(always)]
+    pub(crate) fn own_cached(&self, target: Val, ic: Ic) -> Option<Val> {
+        let rec = self.objects.get(target.as_object()?)?;
+        if rec.shape != ic.shape || ic.holder != NO_PROTO || rec.proxy != NO_PROXY {
+            return None;
+        }
+        self.slots.data.get((rec.start + ic.slot) as usize).copied()
+    }
+
     /// [`get_cached`](Self::get_cached) whose receiver may also be a string, a number, an
     /// array or a function. No calls.
     #[inline(always)]
     pub(crate) fn value_cached(&self, target: Val, ic: Ic) -> Option<Val> {
+        // Objects before the kinds `unpack` tries first: they are what most sites meet.
+        if let Some(index) = target.as_object() {
+            return self.object_cached(index, ic, ic.shape);
+        }
         let kind = match target.unpack() {
-            V::Object(index) => return self.object_cached(index, ic, ic.shape),
             V::Fn(_) | V::Closure(_) => return self.object_cached(self.function_props(target)?, ic, ic.shape),
             V::Str(_) => cache::STRINGS,
             V::Num(_) => cache::NUMBERS,
@@ -5575,10 +5621,7 @@ impl Heap {
     /// more room. No calls, for the threaded handlers.
     #[inline(always)]
     pub(crate) fn set_cached(&mut self, target: Val, ic: Ic, value: Val) -> Option<()> {
-        let V::Object(index) = target.unpack() else {
-            return None;
-        };
-        let rec = self.objects.get_mut(index)?;
+        let rec = self.objects.get_mut(target.as_object()?)?;
         if rec.shape != ic.shape || ic.slot >= rec.capacity || rec.proxy != NO_PROXY {
             return None;
         }

@@ -385,6 +385,13 @@ impl Val {
         self.0 >> 48 == TAG_OBJECT && self.0 & ARRAY_BIT != 0
     }
 
+    /// The index of the object this is, if it is one: one compare, where matching `unpack`
+    /// goes through the other kinds first.
+    #[inline(always)]
+    pub(crate) fn as_object(self) -> Option<u32> {
+        (self.0 >> 47 == TAG_OBJECT << 1).then_some(self.0 as u32)
+    }
+
     #[inline(always)]
     pub(crate) fn array(index: u32) -> Val {
         Val::tagged(TAG_OBJECT, ARRAY_BIT | u64::from(index))
