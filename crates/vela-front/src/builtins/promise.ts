@@ -38,7 +38,7 @@ function runMicrotasks(): void {
     result = undefined;
     // The previous reaction settled its promise inside `nextJob`. Report that
     // before the next callback, which may observe the settled hook.
-    flushPromiseResolves();
+    if (promiseAsyncHooks.resolve !== undefined) flushPromiseResolves();
     if (kind === 1) {
       try {
         result = (slots[0] as Callable)(slots[1]);
@@ -46,7 +46,7 @@ function runMicrotasks(): void {
         result = error;
         threw = true;
       }
-      flushPromiseResolves();
+      if (promiseAsyncHooks.resolve !== undefined) flushPromiseResolves();
     } else if (kind === 0) {
       slots[0] = slots[1] = slots[2] = undefined;
       return;
@@ -479,14 +479,18 @@ function resolvingFunctions(promise: unknown): [Callable, Callable] {
         return;
       }
       done = true;
-      resolvePromise(promise, resolution);
+      if (!__vela_native("promiseSettle", promise, resolution, false)) {
+        resolvePromise(promise, resolution);
+      }
     },
     (reason: unknown): void => {
       if (done) {
         return;
       }
       done = true;
-      rejectPromise(promise, reason);
+      if (!__vela_native("promiseSettle", promise, reason, true)) {
+        rejectPromise(promise, reason);
+      }
     },
   ];
 }
@@ -570,6 +574,11 @@ function invokeThen(value: unknown, onFulfilled: unknown, onRejected: unknown): 
 function promiseResolve(C: unknown, value: unknown): unknown {
   if (__vela_native("isPromise", value) && (value as Properties).constructor === C) {
     return value;
+  }
+  if (C === Promise) {
+    const promise = newPromise();
+    resolvePromise(promise, value);
+    return promise;
   }
   const capability = newPromiseCapability(C, false);
   resolveCapability(capability, value);
@@ -680,6 +689,8 @@ const promiseSpeciesGetter = function (this: unknown): unknown {
 };
 __vela_native("defineProperty", promiseSpeciesGetter, "name", "get [Symbol.species]", 4);
 
+// The VM does `then`, `catch`, `resolve`, `all`, `allSettled` and `race` itself when they run
+// no JavaScript and no promise hook is on (`Heap::promise_call`).
 class Promise<T> {
   constructor(executor: unknown) {
     // Called without `new` (see `classCall` below), `this` is undefined.
@@ -690,7 +701,7 @@ class Promise<T> {
       throw new TypeError("Promise resolver " + describeReceiver(executor) + " is not a function");
     }
     __vela_native("promiseInit", this);
-    notePromiseInit(this);
+    if (promiseAsyncHooks.init !== undefined) notePromiseInit(this);
     const functions = resolvingFunctions(this);
     const reject = functions[1];
     try {
@@ -700,12 +711,6 @@ class Promise<T> {
     }
   }
   then(onFulfilled?: unknown, onRejected?: unknown): unknown {
-    if (!promiseHooksOn()) {
-      const derived = __vela_native("promiseThen", this, onFulfilled, onRejected);
-      if (derived !== undefined) {
-        return derived;
-      }
-    }
     if (!__vela_native("isPromise", this)) {
       throw new TypeError("Method Promise.prototype.then called on incompatible receiver " + describeReceiver(this));
     }
@@ -738,14 +743,6 @@ class Promise<T> {
     return invokeThen(this, thenFinally(C, onFinally as Callable), catchFinally(C, onFinally as Callable));
   }
   static resolve(value?: unknown): unknown {
-    if (this === Promise) {
-      if (!promiseHooksOn()) {
-        const promise = __vela_native("promiseResolveWith", value);
-        if (promise !== undefined) {
-          return promise;
-        }
-      }
-    }
     if (!isObject(this)) {
       throw new TypeError("PromiseResolve called on non-object");
     }

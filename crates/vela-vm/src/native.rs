@@ -188,12 +188,11 @@ natives! {
     PROMISE_HANDLED = "promiseHandled",
     PROMISE_RESULT = "promiseResult",
     PROMISE_MARK_HANDLED = "promiseMarkHandled",
-    PROMISE_THEN = "promiseThen",
     PERFORM_THEN = "performThen",
     PROMISE_FULFILL = "promiseFulfill",
     PROMISE_REJECT = "promiseReject",
     PROMISE_RESOLVE_FAST = "promiseResolveFast",
-    PROMISE_RESOLVE_WITH = "promiseResolveWith",
+    PROMISE_SETTLE = "promiseSettle",
     NOTE_HOOKS = "noteHooks",
     TAKE_SETTLED = "takeSettled",
     ENQUEUE_THENABLE = "enqueueThenable",
@@ -544,7 +543,6 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
             None => Val::UNDEFINED,
             Some(Ok(value) | Err(value)) => value,
         }),
-        id::PROMISE_THEN => heap.promise_then(arg(0), arg(1), arg(2)),
         id::PERFORM_THEN => heap
             .promise_perform_then([arg(0), arg(1), arg(2), arg(3), arg(4), arg(5)])
             .map(|()| Val::UNDEFINED),
@@ -557,7 +555,7 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
             Ok(Val::UNDEFINED)
         }
         id::PROMISE_RESOLVE_FAST => Ok(Val::bool(heap.promise_resolve(arg(0), arg(1)))),
-        id::PROMISE_RESOLVE_WITH => heap.promise_resolve_with(arg(0)),
+        id::PROMISE_SETTLE => Ok(Val::bool(heap.promise_settle(arg(0), arg(1), arg(2).truthy()))),
         id::NOTE_HOOKS => {
             heap.note_hooks(arg(0) == Val::bool(true), arg(1) == Val::bool(true));
             Ok(Val::UNDEFINED)

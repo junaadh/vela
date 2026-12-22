@@ -1,0 +1,152 @@
+all empty []
+all values [1,"a",null,null]
+then 3
+all mixed [1,2,3,4,{},[5],null]
+all reject threw bad 
+all rejects threw y 
+all same [7,7,7]
+all iterables [1,2]
+all string ["a","b"]
+all generator [1,2]
+all holes [1,null,3]
+all none threw TypeError: undefined is not iterable (cannot read property Symbol(Symbol.iterator)) 
+all number threw TypeError: number 5 is not iterable (cannot read property Symbol(Symbol.iterator)) 
+all this threw TypeError: Promise.all called on non-object 
+Sub.resolve number
+Sub.resolve number
+all sub [true,[1,2]]
+Sub.resolve number
+all subs in [1,2]
+resolve number
+resolve number
+all patched resolve [1,2]
+then called 2
+then called 2
+all patched then [null,2]
+own then function function 1 
+all own then [1,2]
+all getter then threw RangeError: g 
+all constructor [1]
+all patched next [2,4]
+all patched iterator [9]
+all own iterator [8]
+all changed after [1,2]
+allSettled empty []
+allSettled values [{"status":"fulfilled","value":1},{"status":"fulfilled","value":"a"},{"status":"fulfilled","value":null},{"status":"fulfilled"}]
+then 3
+allSettled mixed [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2},{"status":"fulfilled","value":3},{"status":"fulfilled","value":4},{"status":"fulfilled","value":{}},{"status":"fulfilled","value":[5]},{"status":"fulfilled"}]
+allSettled reject [{"status":"fulfilled","value":1},{"status":"rejected","reason":"bad"},{"status":"rejected","reason":"worse"}]
+allSettled rejects [{"status":"rejected","reason":"x"},{"status":"rejected","reason":"y"}]
+allSettled same [{"status":"fulfilled","value":7},{"status":"fulfilled","value":7},{"status":"fulfilled","value":7}]
+allSettled iterables [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2}]
+allSettled string [{"status":"fulfilled","value":"a"},{"status":"fulfilled","value":"b"}]
+allSettled generator [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2}]
+allSettled holes [{"status":"fulfilled","value":1},{"status":"fulfilled"},{"status":"fulfilled","value":3}]
+allSettled none threw TypeError: undefined is not iterable (cannot read property Symbol(Symbol.iterator)) 
+allSettled number threw TypeError: number 5 is not iterable (cannot read property Symbol(Symbol.iterator)) 
+allSettled this threw TypeError: Promise.allSettled called on non-object 
+Sub.resolve number
+Sub.resolve number
+allSettled sub [true,[{"status":"fulfilled","value":1},{"status":"fulfilled","value":2}]]
+Sub.resolve number
+allSettled subs in [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2}]
+resolve number
+resolve number
+allSettled patched resolve [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2}]
+then called 2
+then called 2
+allSettled patched then [{"status":"fulfilled"},{"status":"fulfilled","value":2}]
+own then function function 1 
+allSettled own then [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2}]
+allSettled getter then [{"status":"rejected","reason":{}},{"status":"fulfilled","value":2}]
+allSettled constructor [{"status":"fulfilled","value":1}]
+allSettled patched next [{"status":"fulfilled","value":2},{"status":"fulfilled","value":4}]
+allSettled patched iterator [{"status":"fulfilled","value":9}]
+allSettled own iterator [{"status":"fulfilled","value":8}]
+allSettled changed after [{"status":"fulfilled","value":1},{"status":"fulfilled","value":2}]
+race empty pending
+race values 1
+then 3
+race mixed 2
+race reject threw bad 
+race rejects threw y 
+race same 7
+race iterables 1
+race string a
+race generator 1
+race holes 1
+race none threw TypeError: undefined is not iterable (cannot read property Symbol(Symbol.iterator)) 
+race number threw TypeError: number 5 is not iterable (cannot read property Symbol(Symbol.iterator)) 
+race this threw TypeError: Promise.race called on non-object 
+Sub.resolve number
+Sub.resolve number
+race sub [true,1]
+Sub.resolve number
+race subs in 2
+resolve number
+resolve number
+race patched resolve 1
+then called 2
+then called 2
+race patched then (v, n, bad) => { let p = Promise.resolve(); while (n--) p = p.then(() => {}); return p.then(() => { if (bad) throw v; return v; }); }
+own then function function 1 
+race own then 1
+race getter then threw RangeError: g 
+race constructor 1
+race patched next 2
+race patched iterator 9
+race own iterator 8
+race changed after 1
+any empty threw AggregateError: All promises were rejected []
+any values 1
+then 3
+any mixed 2
+any reject 1
+any rejects threw AggregateError: All promises were rejected ["x","y"]
+any same 7
+any iterables 1
+any string a
+any generator 1
+any holes 1
+any none threw TypeError: undefined is not iterable (cannot read property Symbol(Symbol.iterator)) 
+any number threw TypeError: number 5 is not iterable (cannot read property Symbol(Symbol.iterator)) 
+any this threw TypeError: Promise.any called on non-object 
+Sub.resolve number
+Sub.resolve number
+any sub [true,1]
+Sub.resolve number
+any subs in 2
+resolve number
+resolve number
+any patched resolve 1
+then called 2
+then called 2
+any patched then (v, n, bad) => { let p = Promise.resolve(); while (n--) p = p.then(() => {}); return p.then(() => { if (bad) throw v; return v; }); }
+own then function function 1 
+any own then 1
+any getter then 2
+any constructor 1
+any patched next 2
+any patched iterator 9
+any own iterator 8
+any changed after 1
+then 1
+1,empty,caught,second,all,race,settled,any,2,catch,3,thenable,nested,4
+Error: t1 | at thrower promise_calls.cjs:37:49) | at async Promise.all (index 1) | at async viaAll promise_calls.cjs:38:29)
+Error: t3 | at thrower promise_calls.cjs:37:49) | at async viaRace promise_calls.cjs:38:104) | at async promise_calls.cjs:39:44
+3
+3
+rejected through threw 4 
+true false true
+then on object threw TypeError: Method Promise.prototype.then called on incompatible receiver #<Object> 
+resolve this threw TypeError: PromiseResolve called on non-object 
+undefined f
+catch generic generic
+species [true]
+species
+species patched 2
+twice 1
+reject twice threw 1 
+self threw TypeError: Chaining cycle detected for promise #<Promise> 
+throw after 1
+true 1 1 undefined false

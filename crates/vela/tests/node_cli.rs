@@ -26,6 +26,13 @@ fn async_functions_take_their_steps_in_nodes_order() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/async_steps.txt"), "{output:?}");
 }
 
+/// The expected output is Node's.
+#[test]
+fn promise_methods_run_what_a_program_changed() {
+    let output = vela().arg("tests/fixtures/promise_calls.cjs").output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/promise_calls.txt"), "{output:?}");
+}
+
 #[test]
 fn a_signal_stops_a_server() {
     use std::os::unix::process::ExitStatusExt;

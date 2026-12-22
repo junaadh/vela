@@ -7,7 +7,8 @@
 //! Natives never call JavaScript: where a step would, they return a code and the
 //! prelude does it.
 
-use super::{ARRAY_PROTO, Heap, NO_OBJECT, NO_PROXY, NO_TASK};
+use super::direct::Direct;
+use super::{ARRAY_PROTO, Heap, NO_OBJECT, NO_PROXY, NO_TASK, SETTLED_ENTRIES};
 use crate::task::TaskState;
 use crate::{Fault, Report, RunError};
 use crate::shape::{self, NO_PROTO};
@@ -46,6 +47,21 @@ const JOB_RESUME_GENERATOR: f64 = 7.0;
 pub(crate) const RESUME_FULFILLED: f64 = 3.0;
 pub(crate) const RESUME_REJECTED: f64 = 4.0;
 
+/// What a reaction does.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReactionKind {
+    /// Calls a handler, or passes the outcome on without one.
+    Handlers,
+    /// An `await`'s: `derived` is the task owner (the async function's promise) to resume.
+    Resume,
+    /// An element's of `Promise.all`, `allSettled` or `race` (see `Heap::combine`):
+    /// `derived` is the combination's promise, `on_fulfilled` its array of values and
+    /// `resolve` the element's index.
+    All,
+    AllSettled,
+    Race,
+}
+
 /// A PromiseReaction: what settles once its promise does. `derived` is the promise
 /// `then` made when it made it itself, else `resolve` and `reject` are the
 /// capability's functions (or both `undefined`: nothing to settle). A handler that is
@@ -58,16 +74,14 @@ pub(crate) struct Reaction {
     on_fulfilled: Val,
     on_rejected: Val,
     async_ctx: Val,
-    /// An `await`'s: `derived` is the task owner (the async function's promise) to
-    /// resume.
-    resume: bool,
+    kind: ReactionKind,
 }
 
 impl Reaction {
     /// An `await`'s reaction, which resumes the task `owner` owns.
     fn resume(owner: Val) -> Reaction {
         Reaction {
-            resume: true,
+            kind: ReactionKind::Resume,
             ..Reaction::forward(owner)
         }
     }
@@ -81,7 +95,7 @@ impl Reaction {
             on_fulfilled: Val::UNDEFINED,
             on_rejected: Val::UNDEFINED,
             async_ctx: Val::UNDEFINED,
-            resume: false,
+            kind: ReactionKind::Handlers,
         }
     }
 
@@ -106,6 +120,8 @@ pub(crate) struct PromiseRec {
     result: Val,
     first: Option<Reaction>,
     rest: Vec<Reaction>,
+    /// A combination's (`Heap::combine`): the elements it waits for, 0 once resolved.
+    remaining: u32,
 }
 
 impl PromiseRec {
@@ -116,6 +132,7 @@ impl PromiseRec {
             result: Val::UNDEFINED,
             first: None,
             rest: Vec::new(),
+            remaining: 0,
         }
     }
 }
@@ -212,6 +229,9 @@ pub(crate) struct Promises {
     species_getter: Val,
     array_class: Val,
     array_species_getter: Val,
+    /// `Promise.resolve` as the prelude defines it, and its atom.
+    resolve: Val,
+    resolve_atom: u32,
     /// The atoms of `then`, `constructor` and `Symbol.species`.
     then_atom: u32,
     constructor_atom: u32,
@@ -253,6 +273,8 @@ impl Default for Promises {
             species_getter: Val::UNDEFINED,
             array_class: Val::UNDEFINED,
             array_species_getter: Val::UNDEFINED,
+            resolve: Val::UNDEFINED,
+            resolve_atom: u32::MAX,
             then_atom: u32::MAX,
             constructor_atom: u32::MAX,
             species_atom: u32::MAX,
@@ -347,7 +369,7 @@ impl Promises {
             }
             out.extend([outer.resumed, outer.async_ctx]);
         }
-        out.extend([self.class, self.proto, self.then, self.species_getter, self.array_class, self.array_species_getter, self.held, self.uncaught, self.async_ctx]);
+        out.extend([self.class, self.proto, self.then, self.resolve, self.species_getter, self.array_class, self.array_species_getter, self.held, self.uncaught, self.async_ctx]);
         out.extend(self.host.iter().copied().filter(|value| *value != Val::UNDEFINED));
         out.extend(self.handles.iter().copied().filter(|value| *value != Val::UNDEFINED));
     }
@@ -440,11 +462,16 @@ impl Heap {
     ) -> Result<(), RunError> {
         let proto = self.get(pool, class, PROTOTYPE)?;
         let then_name: Vec<u16> = "then".encode_utf16().collect();
+        let resolve_name: Vec<u16> = "resolve".encode_utf16().collect();
+        let resolve_atom = self.atoms.intern(pool, &resolve_name);
+        let resolve = self.get(pool, class, resolve_atom)?;
         let p = &mut self.promises;
         p.class = class;
         p.proto = proto;
         p.then = then;
         p.species_getter = getter;
+        p.resolve = resolve;
+        p.resolve_atom = resolve_atom;
         p.then_atom = self.atoms.intern(pool, &then_name);
         Ok(())
     }
@@ -626,7 +653,15 @@ impl Heap {
             return None;
         }
         let reaction = rec.first?;
-        if reaction.resume {
+        if matches!(reaction.kind, ReactionKind::All | ReactionKind::AllSettled) {
+            let which = u8::from(reaction.kind == ReactionKind::AllSettled);
+            let index = reaction.resolve.as_num().unwrap_or(0.0) as u32;
+            return Some(AsyncStep::Combination { which, index, next: reaction.derived });
+        }
+        if reaction.kind == ReactionKind::Race {
+            return Some(AsyncStep::Forward { next: reaction.derived });
+        }
+        if reaction.kind == ReactionKind::Resume {
             let owner = reaction.derived;
             let task = self.task_of(owner);
             if task == NO_TASK {
@@ -681,7 +716,7 @@ impl Heap {
 
     /// `value[atom]` when reading it runs nothing: through data properties only. `None`
     /// for accessors, proxy traps, functions and arrays with named properties.
-    fn data_get(&mut self, value: Val, atom: u32) -> Option<Val> {
+    pub(super) fn data_get(&mut self, value: Val, atom: u32) -> Option<Val> {
         let mut holder = match value.unpack() {
             V::Object(index) => index,
             V::Array(i) if self.array(i).ok()?.props == NO_OBJECT => match self.intrinsics[ARRAY_PROTO].unpack() {
@@ -778,9 +813,155 @@ impl Heap {
         }
     }
 
-    /// `promiseThen(promise, onFulfilled, onRejected)`: `then` when nothing in it runs
-    /// JavaScript: the derived promise; `undefined` for the prelude's slow path.
-    pub(crate) fn promise_then(
+    /// What `Direct::Promise*` functions do, called on `target`, when that runs no
+    /// JavaScript and no hook wants to know.
+    pub(super) fn promise_call(&mut self, pool: Pool<'_>, direct: Direct, target: Val, args: [Val; 2]) -> Result<Option<Val>, RunError> {
+        if self.promises.hooked {
+            return Ok(None);
+        }
+        let made = match direct {
+            Direct::PromiseThen => self.promise_then(target, args[0], args[1])?,
+            // Invoke(target, "then", undefined, onRejected).
+            Direct::PromiseCatch if self.data_get(target, self.promises.then_atom) == Some(self.promises.then) => {
+                self.promise_then(target, Val::UNDEFINED, args[0])?
+            }
+            Direct::PromiseResolve if target == self.promises.class => self.promise_resolve_with(args[0])?,
+            Direct::PromiseAll => return self.combine(pool, ReactionKind::All, target, args[0]),
+            Direct::PromiseAllSettled => return self.combine(pool, ReactionKind::AllSettled, target, args[0]),
+            Direct::PromiseRace => return self.combine(pool, ReactionKind::Race, target, args[0]),
+            _ => return Ok(None),
+        };
+        Ok((made != Val::UNDEFINED).then_some(made))
+    }
+
+    /// `Promise.all` and its kin on `class` for an array of promises and values: the
+    /// combination's promise, whose record counts the elements it waits for. No element
+    /// function is made: nothing could see one.
+    fn combine(&mut self, pool: Pool<'_>, kind: ReactionKind, class: Val, iterable: Val) -> Result<Option<Val>, RunError> {
+        let Promises { proto, then, then_atom, resolve, resolve_atom, species_getter, .. } = self.promises;
+        if class != self.promises.class
+            || self.data_get(class, resolve_atom) != Some(resolve)
+            || self.data_get(proto, then_atom) != Some(then)
+            || !self.plain_species(proto, class, species_getter)
+        {
+            return Ok(None);
+        }
+        let Some(items) = self.plain_elements(pool, iterable)? else {
+            return Ok(None);
+        };
+        for &item in &items {
+            let plain = if self.is_promise(item) {
+                self.data_get(item, then_atom) == Some(then) && self.plain_species(item, class, species_getter)
+            } else {
+                self.resolves_plainly(item) || self.data_get(item, then_atom).is_some()
+            };
+            if !plain {
+                return Ok(None);
+            }
+        }
+        if items.is_empty() && kind != ReactionKind::Race && self.data_get(iterable, then_atom).is_none() {
+            return Ok(None);
+        }
+        let derived = self.new_promise()?;
+        let values = match kind {
+            ReactionKind::Race => Val::UNDEFINED,
+            _ => self.new_array(items.iter().map(|_| Val::UNDEFINED))?,
+        };
+        if items.is_empty() && kind != ReactionKind::Race {
+            self.promise_resolve(derived, values);
+            return Ok(Some(derived));
+        }
+        if let Some(index) = self.promise_index(derived) {
+            self.promises.items[index as usize].remaining = if kind == ReactionKind::Race { 1 } else { items.len() as u32 };
+        }
+        for (i, &item) in items.iter().enumerate() {
+            let reaction = Reaction {
+                kind,
+                resolve: Val::num(i as f64),
+                on_fulfilled: values,
+                async_ctx: self.promises.async_ctx,
+                ..Reaction::forward(derived)
+            };
+            if self.resolves_plainly(item) {
+                self.promises.jobs.push_back(Job::Reaction { reaction, argument: item, rejected: false });
+                continue;
+            }
+            let promise = if self.is_promise(item) { item } else { self.new_promise()? };
+            if promise != item {
+                self.promise_resolve(promise, item);
+            }
+            let index = self.promise_index(promise).ok_or(Fault::NotPromise)?;
+            self.perform_then(index, reaction);
+        }
+        Ok(Some(derived))
+    }
+
+    /// An element of a combination settled with `argument`. What the prelude has to do,
+    /// as for `settle_reaction`.
+    fn settle_combined(&mut self, slots: u32, reaction: Reaction, rejected: bool, argument: Val) -> Result<Option<f64>, RunError> {
+        let Reaction { kind, derived, on_fulfilled: values, resolve: at, .. } = reaction;
+        let index = self.promise_index(derived).ok_or(Fault::NotPromise)? as usize;
+        if self.promises.items[index].remaining == 0 {
+            return Ok(None);
+        }
+        let resolution = match kind {
+            ReactionKind::All | ReactionKind::Race if rejected => {
+                self.promises.items[index].remaining = 0;
+                self.promise_reject(derived, argument);
+                return Ok(None);
+            }
+            ReactionKind::Race => {
+                self.promises.items[index].remaining = 0;
+                argument
+            }
+            _ => {
+                let value = if kind == ReactionKind::AllSettled { self.settled_entry(rejected, argument)? } else { argument };
+                if let (V::Array(array), Some(at)) = (values.unpack(), at.as_num()) {
+                    self.set_element(array, at as u32, value)?;
+                }
+                let remaining = &mut self.promises.items[index].remaining;
+                *remaining -= 1;
+                if *remaining > 0 {
+                    return Ok(None);
+                }
+                values
+            }
+        };
+        if self.promise_resolve(derived, resolution) {
+            return Ok(None);
+        }
+        self.write_slots(slots, &[derived, resolution])?;
+        Ok(Some(JOB_RESOLVE))
+    }
+
+    /// `{ status: "fulfilled", value }` or `{ status: "rejected", reason }`.
+    fn settled_entry(&mut self, rejected: bool, value: Val) -> Result<Val, RunError> {
+        let made = self.intrinsics[SETTLED_ENTRIES + usize::from(rejected)];
+        let V::Object(index) = made.unpack() else {
+            return Err(RunError::Fault(Fault::NotPromise));
+        };
+        let status = self.slots.data[self.object(index)?.start as usize];
+        let entry = self.new_object(2)?;
+        self.fill(entry, made, &[status, value])?;
+        Ok(entry)
+    }
+
+    /// `promiseSettle(promise, value, rejected)`: the resolving functions' steps, false when
+    /// the prelude must take them.
+    pub(crate) fn promise_settle(&mut self, promise: Val, value: Val, rejected: bool) -> bool {
+        if self.promises.hooked {
+            return false;
+        }
+        if rejected {
+            self.promise_reject(promise, value);
+            return true;
+        }
+        self.promise_resolve(promise, value)
+    }
+
+    /// `then` when nothing in it runs JavaScript: the derived promise; `undefined` for the
+    /// prelude's function.
+    fn promise_then(
         &mut self,
         promise: Val,
         on_fulfilled: Val,
@@ -808,7 +989,7 @@ impl Heap {
                 Val::UNDEFINED
             },
             async_ctx: Val::UNDEFINED,
-            resume: false,
+            kind: ReactionKind::Handlers,
         };
         self.perform_then(index, reaction);
         Ok(derived)
@@ -836,7 +1017,7 @@ impl Heap {
                 Val::UNDEFINED
             },
             async_ctx: Val::UNDEFINED,
-            resume: false,
+            kind: ReactionKind::Handlers,
         };
         self.perform_then(index, reaction);
         Ok(())
@@ -923,9 +1104,8 @@ impl Heap {
         true
     }
 
-    /// `promiseResolveWith(value)`: `Promise.resolve(value)` when it runs nothing;
-    /// `undefined` for the prelude's slow path.
-    pub(crate) fn promise_resolve_with(&mut self, value: Val) -> Result<Val, RunError> {
+    /// `Promise.resolve(value)` when it runs nothing; `undefined` for the prelude's function.
+    fn promise_resolve_with(&mut self, value: Val) -> Result<Val, RunError> {
         if self.is_promise(value) {
             match self.data_get(value, self.promises.constructor_atom) {
                 Some(constructor) if constructor == self.promises.class => return Ok(value),
@@ -974,7 +1154,7 @@ impl Heap {
         let &Job::Reaction { reaction, argument, rejected } = self.promises.jobs.front()? else {
             return None;
         };
-        if !reaction.resume || !self.is_promise(reaction.derived) {
+        if reaction.kind != ReactionKind::Resume || !self.is_promise(reaction.derived) {
             return None;
         }
         let index = self.task_of(reaction.derived);
@@ -1106,7 +1286,14 @@ impl Heap {
                     argument,
                     rejected,
                 } => {
-                    if reaction.resume {
+                    if matches!(reaction.kind, ReactionKind::All | ReactionKind::AllSettled | ReactionKind::Race) {
+                        self.promises.async_ctx = reaction.async_ctx;
+                        if let Some(kind) = self.settle_combined(slots, reaction, rejected, argument)? {
+                            return Ok(Val::num(kind));
+                        }
+                        continue;
+                    }
+                    if reaction.kind == ReactionKind::Resume {
                         self.promises.async_ctx = reaction.async_ctx;
                         let mode = if rejected { RESUME_REJECTED } else { RESUME_FULFILLED };
                         self.write_slots(slots, &[reaction.derived, argument, Val::num(mode)])?;

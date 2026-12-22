@@ -1974,6 +1974,17 @@ handler! {
                 }
                 Ok(false) => {}
             }
+            if !armed && let Some(leaf) = entry.leaf {
+                let value = leaf(&mut vm.heap, cx.program.pool(), this, &vm.regs[top..top + argc]);
+                if value != Val::UNINIT {
+                    w!(dst, value);
+                    safepoint!();
+                    next!(pc + 1)
+                }
+                if let Some(error) = vm.heap.failed.take() {
+                    fail!(error)
+                }
+            }
         }
         let entered = cx.vm.enter_passed(
             cx.program, func, callee, captures, this, argc, base, top, pc + 1, dst.into(), &cx.limits, false,

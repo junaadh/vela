@@ -2,12 +2,12 @@
 //! prelude's function, which does the same and the rest, is not entered.
 
 use super::{
-    ARRAY_PROTO, HOLEY, Heap, INDEX_ACCESSOR, MAP_STORE, MAX_ARRAY, NO_PROXY, NO_SHAPE, OBJECT_PROTO, PLAIN_DATE, PLAIN_ARGUMENTS, MAPPED_ARGUMENTS, PLAIN_REGEXP, SET_STORE,
+    ARRAY_ITERATOR_NEXT, ARRAY_ITERATOR_PROTO, ARRAY_PROTO, ARRAY_VALUES, HOLEY, ITERATOR_SYMBOL, Heap, INDEX_ACCESSOR, MAP_STORE, MAX_ARRAY, NO_PROXY, NO_SHAPE, OBJECT_PROTO, PLAIN_DATE, PLAIN_ARGUMENTS, MAPPED_ARGUMENTS, PLAIN_REGEXP, SET_STORE,
     SPLIT_SYMBOL, SPREADABLE_SYMBOL, STRING_PROTO,
 };
 use crate::shape;
 use crate::value::{
-    CONFIGURABLE, ENUMERABLE, GET, INCLUDES, INDEX_OF, JOIN, LENGTH, POP, PUSH, Pool, S, SET, SLICE, Units, V, VALUE, Val,
+    CONFIGURABLE, ENUMERABLE, GET, INCLUDES, INDEX_OF, JOIN, LENGTH, POP, NEXT, PUSH, Pool, S, SET, SLICE, Units, V, VALUE, Val,
     WRITABLE, strict_eq, units,
 };
 use crate::{Fault, RunError, native};
@@ -77,6 +77,13 @@ pub(crate) enum Direct {
     MapNext,
     /// `next` of a `Set`'s iterators.
     SetNext,
+    /// See `Heap::promise_call`.
+    PromiseThen,
+    PromiseCatch,
+    PromiseResolve,
+    PromiseAll,
+    PromiseAllSettled,
+    PromiseRace,
     /// Every function with a native body: see `Vm::call_body`.
     Body,
 }
@@ -130,7 +137,7 @@ impl Each {
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 66] = [
+const ALL: [Direct; 72] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -197,6 +204,12 @@ const ALL: [Direct; 66] = [
     Direct::TemplatePart,
     Direct::MapNext,
     Direct::SetNext,
+    Direct::PromiseThen,
+    Direct::PromiseCatch,
+    Direct::PromiseResolve,
+    Direct::PromiseAll,
+    Direct::PromiseAllSettled,
+    Direct::PromiseRace,
 ];
 
 /// A built-in function's own entry: its receiver and its arguments, where every call leaves
@@ -232,7 +245,7 @@ macro_rules! leaves {
 
 const LEAVES: [Leaf; ALL.len()] = leaves!(
     0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33
-    34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65
+    34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 66 67 68 69 70 71
 );
 
 impl Heap {
@@ -330,6 +343,12 @@ impl Heap {
                 V::Str(_) | V::Num(_) | V::Bool(_) | V::Undefined | V::Null => Some(arg(0)),
                 _ => None,
             },
+            Direct::PromiseThen
+            | Direct::PromiseCatch
+            | Direct::PromiseResolve
+            | Direct::PromiseAll
+            | Direct::PromiseAllSettled
+            | Direct::PromiseRace => return self.promise_call(pool, direct, target, [arg(0), arg(1)]),
             Direct::MapNext => self.collection_step(pool, target, 2)?,
             Direct::SetNext => self.collection_step(pool, target, 1)?,
             Direct::OfArray(atom) if matches!(target.unpack(), V::Array(_)) => return self.call_builtin(pool, target, atom, args),
@@ -417,6 +436,22 @@ impl Heap {
                 }
             }
         })
+    }
+
+    /// What iterating `value` gives, when it is an array without holes and nothing about
+    /// iterating arrays was changed.
+    pub(super) fn plain_elements(&mut self, pool: Pool<'_>, value: Val) -> Result<Option<Vec<Val>>, RunError> {
+        let V::Array(index) = value.unpack() else {
+            return Ok(None);
+        };
+        let flags = self.array(index)?.flags;
+        if flags & INDEX_ACCESSOR != 0 || flags & HOLEY != 0 && self.elements(index).contains(&Val::HOLE) {
+            return Ok(None);
+        }
+        let iterator = self.key(pool, self.intrinsics[ITERATOR_SYMBOL])?;
+        let plain = self.data_get(value, iterator) == Some(self.intrinsics[ARRAY_VALUES])
+            && self.data_get(self.intrinsics[ARRAY_ITERATOR_PROTO], NEXT) == Some(self.intrinsics[ARRAY_ITERATOR_NEXT]);
+        Ok(plain.then(|| self.elements(index).to_vec()))
     }
 
     /// `new callee(...args)` for the constructor `direct` stands for, `this` being the new

@@ -422,7 +422,15 @@ const NEXT_INDEX_SLOT: usize = 55;
 /// `Heap::async_step` declines.
 pub(crate) const ASYNC_STEPS: usize = 57;
 const KIND_SLOT: usize = 56;
-const INTRINSICS: usize = 61;
+/// What `Promise.allSettled` gives for an element fulfilled and one rejected.
+const SETTLED_ENTRIES: usize = 61;
+/// Arrays' iteration as the prelude defines it: `Array.prototype.values`, the prototype of
+/// the iterators it makes, their `next`, and `Symbol.iterator`.
+const ARRAY_VALUES: usize = 63;
+const ARRAY_ITERATOR_PROTO: usize = 64;
+const ARRAY_ITERATOR_NEXT: usize = 65;
+const ITERATOR_SYMBOL: usize = 66;
+const INTRINSICS: usize = 67;
 
 /// Fixed-size table of prelude-registered intrinsics (`[Val; INTRINSICS]` exceeds std's
 /// 32-element `Default` impl).
