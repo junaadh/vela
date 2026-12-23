@@ -550,6 +550,7 @@ ObjectDefineProperty(process, 'stdin', {
         const { DescriptorReadStream } = require('node:internal/process/stdin') as typeof import('node:internal/process/stdin');
         stdin = new DescriptorReadStream(0);
       }
+      (stdin as { fd?: number }).fd = 0;
     }
     return stdin;
   },

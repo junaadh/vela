@@ -6,20 +6,28 @@
 import { Buffer } from 'node:buffer';
 import { read } from 'node:fs';
 import Readable from 'node:internal/streams/readable';
-import { adjustKeepAlive } from 'vela:node/process';
+import type { ErrnoException } from 'node:internal/errors';
+import { adjustKeepAlive, cancelReadable, waitReadable } from 'vela:node/process';
+
+const { PromisePrototypeThen, Symbol } = primordials;
 
 const CHUNK = 65536;
 
+/** The descriptor read. Node's streams over a handle have no `fd` property. */
+export const kDescriptor: unique symbol = Symbol('kDescriptor') as typeof kDescriptor;
+
 export class DescriptorReadStream extends Readable {
-  fd: number;
+  readonly [kDescriptor]: number;
   #reading = false;
+  // The read waits for the descriptor, which does not block, to have something.
+  #waiting = false;
   #referenced = true;
   // Whether the read that waits was said not to keep the program alive.
   #released = false;
 
   constructor(fd: number, options?: Record<string, unknown>) {
     super(options);
-    this.fd = fd;
+    this[kDescriptor] = fd;
     const update = (): void => this.#update();
     this.on('pause', update);
     this.on('resume', update);
@@ -29,7 +37,22 @@ export class DescriptorReadStream extends Readable {
     if (this.#reading) return;
     this.#reading = true;
     const buffer = Buffer.allocUnsafeSlow(CHUNK);
-    read(this.fd, buffer, 0, CHUNK, null, (err: Error | null, count: number) => {
+    read(this[kDescriptor], buffer, 0, CHUNK, null, (err: ErrnoException | null, count: number) => {
+      if (err?.code === 'EAGAIN' && !this.destroyed) {
+        this.#waiting = true;
+        PromisePrototypeThen(waitReadable(this[kDescriptor]), () => {
+          this.#waiting = false;
+          this.#reading = false;
+          this.#update();
+          if (!this.destroyed) this._read();
+        }, (failure: unknown) => {
+          this.#waiting = false;
+          this.#reading = false;
+          this.#update();
+          this.destroy(failure as Error);
+        });
+        return;
+      }
       this.#reading = false;
       this.#update();
       if (this.destroyed) return;
@@ -42,6 +65,7 @@ export class DescriptorReadStream extends Readable {
   _destroy(err: Error | null, callback: (err?: Error | null) => void): void {
     this.#referenced = false;
     this.#update();
+    if (this.#waiting) cancelReadable(this[kDescriptor]);
     callback(err);
   }
 

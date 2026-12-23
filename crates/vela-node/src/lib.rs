@@ -33,6 +33,7 @@ use std::io::Write;
 use std::sync::OnceLock;
 use std::time::Instant;
 use vela_host::Registry;
+use vela_sys::reactor;
 use vela_vm::{Cx, JsValue, Object, RunError, Throw};
 
 /// libuv's errors: name, errno on Linux, errno on macOS (libuv's own codes, negative, the
@@ -376,35 +377,39 @@ pub fn install(registry: &mut Registry) {
         .and_then(|module| {
             module.function("setRawMode", |_: &mut Cx, fd: f64, raw: bool| -> Result<(), Throw> {
                 thread_local! {
-                    static MODES: std::cell::RefCell<[Option<vela_sys::tty::RawMode>; 3]> =
-                        const { std::cell::RefCell::new([None, None, None]) };
+                    static MODES: std::cell::RefCell<std::collections::BTreeMap<i32, vela_sys::tty::RawMode>> =
+                        const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
                 }
                 MODES.with_borrow_mut(|modes| {
-                    let Some(mode) = modes.get_mut(fd as usize) else {
-                        return Err(Throw::error("invalid terminal descriptor"));
-                    };
-                    if raw && mode.is_none() {
-                        *mode = Some(vela_sys::tty::RawMode::enter(fd as i32)
-                            .map_err(|err| Throw::error(err.to_string()))?);
-                    } else if !raw && let Some(active) = mode {
+                    let fd = fd as i32;
+                    if raw && !modes.contains_key(&fd) {
+                        modes.insert(fd, vela_sys::tty::RawMode::enter(fd).map_err(|err| Throw::error(err.to_string()))?);
+                    } else if !raw && let Some(active) = modes.get_mut(&fd) {
                         active.restore().map_err(|err| Throw::error(err.to_string()))?;
-                        *mode = None;
+                        modes.remove(&fd);
                     }
                     Ok(())
                 })
             })
         })
         .and_then(|module| {
-            module.function("isatty", |_: &mut Cx, fd: f64| -> bool {
-                use std::io::IsTerminal;
-                match fd as i32 {
-                    0 => std::io::stdin().is_terminal(),
-                    1 => std::io::stdout().is_terminal(),
-                    2 => std::io::stderr().is_terminal(),
-                    _ => false,
-                }
+            module.function("isatty", |_: &mut Cx, fd: f64| -> bool { vela_sys::tty::is_terminal(fd as i32) })
+        })
+        .and_then(|module| {
+            use std::os::fd::IntoRawFd;
+            module.function("openTerminal", |_: &mut Cx, fd: f64| -> f64 {
+                vela_sys::tty::reopen(fd as i32).map_or(fd, |own| f64::from(own.into_raw_fd()))
             })
         })
+        .and_then(|module| {
+            module.async_function("waitReadable", |fd: f64, resolver: vela_host::Resolver<()>| {
+                let resolver = resolver.detached();
+                let ready = resolver.on_ready(|resolver| resolver.resolve(()));
+                // Where the system cannot wait for it, the resolver is dropped, which rejects.
+                let _ = reactor::wait(fd as i32, reactor::Interest::Read, ready);
+            })
+        })
+        .and_then(|module| module.function("cancelReadable", |_: &mut Cx, fd: f64| reactor::cancel(fd as i32)))
         .and_then(|module| {
             module.function("argv", |cx: &mut Cx| -> Result<JsValue, Throw> {
                 match ARGV.get() {

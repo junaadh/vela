@@ -1,0 +1,43 @@
+RangeError ERR_INVALID_FD "fd" must be a positive integer: -1 undefined
+RangeError ERR_INVALID_FD "fd" must be a positive integer: 1.5 undefined
+RangeError ERR_INVALID_FD "fd" must be a positive integer: x undefined
+RangeError ERR_INVALID_FD "fd" must be a positive integer: undefined undefined
+RangeError ERR_INVALID_FD "fd" must be a positive integer: NaN undefined
+SystemError ERR_TTY_INIT_FAILED TTY initialization failed: uv_tty_init returned EINVAL (invalid argument) {
+  errno: -22,
+  code: 'EINVAL',
+  message: 'invalid argument',
+  syscall: 'uv_tty_init'
+}
+SystemError ERR_TTY_INIT_FAILED TTY initialization failed: uv_tty_init returned EINVAL (invalid argument) {
+  errno: -22,
+  code: 'EINVAL',
+  message: 'invalid argument',
+  syscall: 'uv_tty_init'
+}
+RangeError ERR_INVALID_FD "fd" must be a positive integer: -1 undefined
+RangeError ERR_INVALID_FD "fd" must be a positive integer: 1.5 undefined
+RangeError ERR_INVALID_FD "fd" must be a positive integer: x undefined
+RangeError ERR_INVALID_FD "fd" must be a positive integer: undefined undefined
+RangeError ERR_INVALID_FD "fd" must be a positive integer: NaN undefined
+SystemError ERR_TTY_INIT_FAILED TTY initialization failed: uv_tty_init returned EINVAL (invalid argument) {
+  errno: -22,
+  code: 'EINVAL',
+  message: 'invalid argument',
+  syscall: 'uv_tty_init'
+}
+SystemError ERR_TTY_INIT_FAILED TTY initialization failed: uv_tty_init returned EINVAL (invalid argument) {
+  errno: -22,
+  code: 'EINVAL',
+  message: 'invalid argument',
+  syscall: 'uv_tty_init'
+}
+true true false false
+for a child 0
+true false undefined 1
+true true 0
+typed "one"
+shown "shown"
+typed "two"
+closed true 1
+closed EBADF

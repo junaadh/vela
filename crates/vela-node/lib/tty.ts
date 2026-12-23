@@ -1,17 +1,25 @@
 // Node's `node:tty` built-in (lib/tty.js).
 
-import { isatty as hostIsatty, setRawMode as hostSetRawMode } from 'vela:node/process';
+import { isatty as hostIsatty, openTerminal, setRawMode as hostSetRawMode } from 'vela:node/process';
 import { StdioWriteStream } from 'node:internal/process/stdio';
-import { DescriptorReadStream } from 'node:internal/process/stdin';
+import { DescriptorReadStream, kDescriptor } from 'node:internal/process/stdin';
+import { close } from 'node:fs';
 import { codes } from 'node:internal/errors';
-import { validateInteger } from 'node:internal/validators';
 
 const {
   NumberIsInteger,
   ObjectDefineProperty,
 } = primordials;
 
-const { ERR_INVALID_FD } = codes;
+const { ERR_INVALID_FD, ERR_TTY_INIT_FAILED } = codes;
+
+// Node's checks in the constructors, and what `uv_tty_init` fails with.
+function checkTerminal(fd: number): void {
+  if (fd >> 0 !== fd || fd < 0) throw new ERR_INVALID_FD(fd);
+  if (!isatty(fd)) {
+    throw new ERR_TTY_INIT_FAILED({ errno: -22, code: 'EINVAL', message: 'invalid argument', syscall: 'uv_tty_init' });
+  }
+}
 
 export function isatty(fd: unknown): boolean {
   if (typeof fd !== 'number' || !NumberIsInteger(fd) || fd < 0 || fd > 2147483647) {
@@ -25,17 +33,24 @@ export class ReadStream extends DescriptorReadStream {
   isTTY: boolean;
 
   constructor(fd: number, options?: Record<string, unknown>) {
-    validateInteger(fd, 'fd', 0);
-    if (!isatty(fd)) {
-      throw new ERR_INVALID_FD(fd);
-    }
-    super(fd, options);
+    checkTerminal(fd);
+    // The standard three stay as they are, for the programs that share them.
+    super(fd <= 2 ? fd : openTerminal(fd), options);
     this.isRaw = false;
     this.isTTY = true;
   }
 
+  // The descriptor is the stream's, as a handle's is.
+  _destroy(err: Error | null, callback: (err?: Error | null) => void): void {
+    super._destroy(err, (failure) => {
+      if (this.isRaw) this.setRawMode(false);
+      if (this[kDescriptor] <= 2) callback(failure);
+      else close(this[kDescriptor], () => callback(failure));
+    });
+  }
+
   setRawMode(flag: boolean): this {
-    hostSetRawMode(this.fd, Boolean(flag));
+    hostSetRawMode(this[kDescriptor], Boolean(flag));
     this.isRaw = Boolean(flag);
     return this;
   }
@@ -46,10 +61,7 @@ export class WriteStream extends StdioWriteStream {
   declare rows: number;
 
   constructor(fd: number) {
-    validateInteger(fd, 'fd', 0);
-    if (!isatty(fd)) {
-      throw new ERR_INVALID_FD(fd);
-    }
+    checkTerminal(fd);
     super(fd);
     ObjectDefineProperty(this, 'isTTY', {
       __proto__: null,

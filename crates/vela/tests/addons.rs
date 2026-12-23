@@ -174,6 +174,13 @@ fn classes_and_closed_scopes_are_as_in_node() {
     prints_as_node("classes");
 }
 
+/// `tty` streams on a terminal an addon opened, as node-pty's.
+#[cfg(feature = "node")]
+#[test]
+fn a_terminal_of_an_addon_is_read_as_in_node() {
+    prints_as_node("terminal");
+}
+
 /// Calls and constructions both ways, what they throw, the stacks they show, and properties
 /// and text read from C, also after a program replaced the globals.
 #[cfg(feature = "node")]

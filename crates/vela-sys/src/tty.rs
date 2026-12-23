@@ -2,7 +2,40 @@
 //! preferences. Keep a duplicate so restoring never changes a reused fd.
 
 use std::io;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::OpenOptionsExt;
+use std::os::fd::{AsRawFd, OwnedFd};
+
+/// Whether `fd` is a terminal: either end of one.
+pub fn is_terminal(fd: i32) -> bool {
+    // SAFETY: isatty only asks about the descriptor, which need not be open.
+    unsafe { libc::isatty(fd) == 1 }
+}
+
+/// The program's end of the terminal `fd` opened once more, as libuv does for its handles, so
+/// that settings of the open file are not shared with other processes. `None` for the end that
+/// controls the terminal, which has no name to open.
+pub fn reopen(fd: i32) -> Option<OwnedFd> {
+    let mut name = [0; 1024];
+    #[cfg(target_os = "macos")]
+    let request = libc::c_ulong::from(libc::TIOCPTYGNAME);
+    #[cfg(not(target_os = "macos"))]
+    let request = libc::TIOCGPTN;
+    // SAFETY: the request writes a name of at most 128 bytes, or a number, into `name`.
+    if unsafe { libc::ioctl(fd, request, name.as_mut_ptr()) } == 0 {
+        return None;
+    }
+    // SAFETY: `name` is written within its length, and is a C string on success.
+    let path = unsafe {
+        if libc::ttyname_r(fd, name.as_mut_ptr(), name.len()) != 0 {
+            return None;
+        }
+        std::ffi::CStr::from_ptr(name.as_ptr())
+    };
+    let path = std::path::Path::new(std::ffi::OsStr::from_bytes(path.to_bytes()));
+    let file = std::fs::OpenOptions::new().read(true).write(true).custom_flags(libc::O_NOCTTY).open(path);
+    file.ok().map(OwnedFd::from)
+}
 
 pub struct RawMode {
     fd: OwnedFd,
@@ -12,13 +45,7 @@ pub struct RawMode {
 
 impl RawMode {
     pub fn enter(fd: i32) -> io::Result<Self> {
-        // SAFETY: a successful duplication returns a new descriptor we own.
-        let duplicate = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 3) };
-        if duplicate < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: duplicate is live and has no other owner.
-        let fd = unsafe { OwnedFd::from_raw_fd(duplicate) };
+        let fd = crate::fs::duplicate(fd)?;
         let mut saved = std::mem::MaybeUninit::uninit();
         // SAFETY: tcgetattr writes a termios on success.
         if unsafe { libc::tcgetattr(fd.as_raw_fd(), saved.as_mut_ptr()) } < 0 {
@@ -74,6 +101,7 @@ impl Drop for RawMode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::fd::FromRawFd;
 
     fn settings(fd: i32) -> libc::termios {
         let mut value = std::mem::MaybeUninit::uninit();

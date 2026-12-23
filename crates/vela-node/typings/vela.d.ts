@@ -21,6 +21,11 @@ declare module 'vela:node/process' {
   /** Whether file descriptor `fd` is a terminal. */
   export function isatty(fd: number): boolean;
   export function setRawMode(fd: number, raw: boolean): void;
+  /** A descriptor of its own for the terminal `fd`, or `fd` where there is none to have. */
+  export function openTerminal(fd: number): number;
+  /** Settles once `fd`, a non-blocking one, can be read, or `cancelReadable(fd)` gave up on it; rejects where the system cannot wait for it. */
+  export function waitReadable(fd: number): Promise<void>;
+  export function cancelReadable(fd: number): void;
   /** `process.argv` as the embedder set it: `[execPath, entry, ...args]`. */
   export function argv(): string[];
   /** `process.execArgv`: Vela's own options, those before the entry file. */
