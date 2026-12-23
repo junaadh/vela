@@ -71,7 +71,7 @@ interface Slots {
   calendar: string;
   numberingSystem: string;
   timeZone: string;
-  /** No zone was asked for: each time is read in the system's zone, with its own offset. */
+  /** The zone is the system's and has no name to ask for it by. */
   systemZone: boolean;
   hourCycle: string | undefined;
   hour12: boolean | undefined;
@@ -271,7 +271,8 @@ export function initializeDateTimeFormat(locales: unknown, options: unknown): Sl
     calendar,
     numberingSystem,
     timeZone,
-    systemZone: timeZoneRaw === undefined,
+    // One the database has no name for has to be read as the system's.
+    systemZone: timeZoneRaw === undefined && canonicalTimeZone(timeZone) === undefined,
     hourCycle: undefined,
     hour12: undefined,
     weekday,

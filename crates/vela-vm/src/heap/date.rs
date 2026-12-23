@@ -75,6 +75,8 @@ struct Fields {
 /// `GMT+05:30`.
 const ZONE_SHORT: u16 = 29;
 const ZONE_LONG: u16 = 30;
+/// The offset alone, `+0530`.
+const ZONE_OFFSET: u16 = 31;
 
 impl Fields {
     /// Writes the field `unit` asks for. The numbers are those of `FIELD` in
@@ -174,24 +176,6 @@ impl Heap {
         Ok(Val::num(f64::from(zone.to_offset(at).seconds()) * 1000.0))
     }
 
-    /// The local zone's abbreviation at UTC time `time` (`EST`, `+05`).
-    pub(crate) fn date_zone_name(&mut self, pool: Pool<'_>, time: Val) -> Result<Val, RunError> {
-        let _ = pool;
-        let time = time.as_num().unwrap_or(0.0);
-        let clamped = time.clamp(
-            Timestamp::MIN.as_millisecond() as f64,
-            Timestamp::MAX.as_millisecond() as f64,
-        ) as i64;
-        let at = Timestamp::from_millisecond(clamped).unwrap_or(Timestamp::UNIX_EPOCH);
-        let zone = self.zone().clone();
-        let name: Vec<u16> = zone
-            .to_offset_info(at)
-            .abbreviation()
-            .encode_utf16()
-            .collect();
-        self.alloc_str(&name)
-    }
-
     /// `[id, offset, daylight]` of the zone `id` names in any case, or the local one, at UTC
     /// time `time`: its name in the zone database, the milliseconds it is ahead of UTC, and
     /// whether that is daylight time. `undefined` for a name the database does not have.
@@ -218,7 +202,8 @@ impl Heap {
     /// `pattern` with its fields for UTC time `time` in the zone `id` names, or the local one:
     /// what a date reads as in en-US. Units below 32 are fields (see [Fields::write]), the others
     /// themselves; `names` is the zone's in standard and in daylight time, empty where that is
-    /// its offset. `undefined` for invalid times and zones the database lacks.
+    /// its offset. `undefined` for invalid times, zones the database lacks and names
+    /// from before the zone was set.
     pub(crate) fn date_format(&mut self, pool: Pool<'_>, id: Val, time: Val, pattern: Val, names: [Val; 2]) -> Result<Val, RunError> {
         let time = time.as_num().unwrap_or(f64::NAN);
         if !(time.abs() <= 8.64e15) {
@@ -241,11 +226,18 @@ impl Heap {
         let year = if year < 1 { 1 - year } else { year };
         let at = Fields { year, month, day, weekday: (days + 4).rem_euclid(7), ms };
         let pattern = self.to_units(pool, pattern)?;
+        if self.zone_renamed && id == Val::UNDEFINED && pattern.contains(&ZONE_LONG) {
+            return Ok(Val::UNDEFINED);
+        }
         let mut out: Vec<u16> = Vec::with_capacity(pattern.len() * 3);
         for unit in pattern {
             let long = unit == ZONE_LONG;
             if unit >= 32 {
                 out.push(unit);
+            } else if unit == ZONE_OFFSET {
+                let minutes = (offset / 60).abs();
+                out.push(u16::from(if offset < 0 { b'-' } else { b'+' }));
+                digits(&mut out, minutes / 60 * 100 + minutes % 60, 4);
             } else if unit == ZONE_SHORT || long {
                 let name = self.to_units(pool, names[usize::from(daylight)])?;
                 if name.is_empty() { offset_text(&mut out, offset / 60, long) } else { out.extend(name) }
@@ -254,6 +246,24 @@ impl Heap {
             }
         }
         self.alloc_str(&out)
+    }
+
+    /// Takes the zone `id` names as the local one: `process.env.TZ` was given it. `undefined`
+    /// is the system's; a name that means nothing is UTC.
+    pub(crate) fn set_zone(&mut self, pool: Pool<'_>, id: Val) -> Result<(), RunError> {
+        self.zone_renamed = true;
+        self.zone = Some(if id == Val::UNDEFINED {
+            // The variable is still in the process's own environment, where jiff would look.
+            let link = std::fs::read_link("/etc/localtime").unwrap_or_default();
+            let name = link.to_str().and_then(|path| path.split_once("zoneinfo/")).map_or("", |(_, name)| name);
+            TimeZone::get(name).or_else(|_| TimeZone::try_system()).unwrap_or(TimeZone::UTC)
+        } else {
+            let name = String::from_utf16_lossy(&self.to_units(pool, id)?);
+            let name = name.strip_prefix(':').unwrap_or(&name);
+            // UTC without its name: Node calls it GMT+00:00.
+            TimeZone::get(name).or_else(|_| TimeZone::posix(name)).or_else(|_| TimeZone::posix("XXX0")).unwrap_or(TimeZone::UTC)
+        });
+        Ok(())
     }
 
     /// `Date.parse(text)`; NaN when nothing reads it.

@@ -584,7 +584,7 @@ const BOUND_CTOR_TEMPLATE: usize = 105;
 const BOUND_ARROW_TEMPLATE: usize = 106;
 /// The prelude's `setArrayLength`.
 const SET_ARRAY_LENGTH: usize = 107;
-const INTRINSICS: usize = 114;
+const INTRINSICS: usize = 115;
 /// The most bytes `concat_few` joins on the stack.
 const FEW: usize = 96;
 
@@ -1002,6 +1002,8 @@ pub(crate) struct Heap {
     legacy_captures: [Vec<u16>; 9],
     /// The local time zone `Date` uses, read from the system the first time it needs it.
     zone: Option<jiff::tz::TimeZone>,
+    /// The zone was set, and the prelude still has the names of the one before.
+    pub(crate) zone_renamed: bool,
     collators: locale::Collators,
     /// What the prelude registered (see [`ARRAY_PROTO`]); `undefined` before. Roots.
     pub(crate) intrinsics: Intrinsics,
@@ -1019,6 +1021,8 @@ pub(crate) struct Heap {
     date_numeric: Option<DateNumeric>,
     /// Reusable piece ranges for `Heap::split`.
     split_parts: Vec<(usize, usize)>,
+    /// Direct-mapped cache for `String.prototype.split` on literal or short strings.
+    split_cache: SplitCache,
     /// The built-in functions the VM can do itself, by function id.
     direct: Vec<Option<direct::Entry>>,
     /// The structure of the `Map` or `Set` iterator stepped last, and where it has its
@@ -1232,6 +1236,69 @@ impl TextBuf {
     }
 }
 
+/// Direct-mapped cache for `String.prototype.split` on literal or short strings without a limit.
+#[derive(Default)]
+struct SplitCache {
+    entries: Vec<SplitEntry>,
+}
+
+#[derive(Default)]
+struct SplitEntry {
+    text: u64,
+    sep: u64,
+    parts: Vec<Val>,
+}
+
+impl SplitCache {
+    const SIZE: usize = 16;
+    const MAX_PARTS: usize = 128;
+
+    #[inline(always)]
+    fn slot(text: u64, sep: u64) -> usize {
+        ((text.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ sep.wrapping_mul(0xBF58_476D_1CE4_E5B9)) >> 60) as usize
+    }
+
+    #[inline(always)]
+    fn find(&self, text: Val, sep: Val) -> Option<usize> {
+        let (t, s) = (text.raw_bits(), sep.raw_bits());
+        let index = Self::slot(t, s);
+        let entry = self.entries.get(index)?;
+        (entry.text == t && entry.sep == s).then_some(index)
+    }
+
+    fn take_parts(&mut self, index: usize) -> Vec<Val> {
+        std::mem::take(&mut self.entries[index].parts)
+    }
+
+    fn restore_parts(&mut self, index: usize, parts: Vec<Val>) {
+        self.entries[index].parts = parts;
+    }
+
+    fn store(&mut self, text: Val, sep: Val, parts: &[Val]) {
+        if parts.len() > Self::MAX_PARTS {
+            return;
+        }
+        if self.entries.is_empty() {
+            self.entries.resize_with(Self::SIZE, SplitEntry::default);
+        }
+        let (t, s) = (text.raw_bits(), sep.raw_bits());
+        let entry = &mut self.entries[Self::slot(t, s)];
+        entry.text = t;
+        entry.sep = s;
+        entry.parts.clear();
+        entry.parts.extend_from_slice(parts);
+    }
+
+    /// Empties all cached entries while keeping their piece buffers for reuse.
+    fn clear(&mut self) {
+        for entry in &mut self.entries {
+            entry.text = 0;
+            entry.sep = 0;
+            entry.parts.clear();
+        }
+    }
+}
+
 impl Heap {
     /// Empties the heap for a new top-level call and creates `globals` uninitialized cells.
     pub(crate) fn reset(&mut self, globals: u32) {
@@ -1243,6 +1310,7 @@ impl Heap {
         self.string_iteration = None;
         self.date_numeric = None;
         self.split_parts.clear();
+        self.split_cache.clear();
         self.replace_matches.clear();
         self.text_buf.clear();
         self.direct.clear();
@@ -1971,6 +2039,7 @@ impl Heap {
     /// the next trigger. Fails if more than `limit` bytes stay live.
     pub(crate) fn collect(&mut self, roots: &[Val], limit: usize) -> Result<(), RunError> {
         self.key_atoms.clear();
+        self.split_cache.clear();
         self.stores.forget_memo();
         self.collections += 1;
         let mut work = roots.to_vec();

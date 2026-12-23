@@ -919,3 +919,9 @@ fn intl_collation_and_numbers_match_node() {
     agree_with_file("intl_collation.cjs");
     agree_with_file("intl_numbers_written.cjs");
 }
+
+#[cfg(feature = "node")]
+#[test]
+fn dates_follow_the_zone_set() {
+    agree_with_file("date_zones_set.cjs");
+}

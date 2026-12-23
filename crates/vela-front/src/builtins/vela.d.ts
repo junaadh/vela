@@ -146,8 +146,8 @@ declare function __vela_native(name: "jsonParse", text: string, sources: boolean
 declare function __vela_native(name: "jsonQuote", text: string): string;
 declare function __vela_native(name: "dateNow"): number;
 declare function __vela_native(name: "dateOffset", time: number, local: boolean): number;
-declare function __vela_native(name: "dateZoneName", time: number): string;
-declare function __vela_native(name: "dateFormat", zone: undefined, time: number, pattern: string): string | undefined;
+declare function __vela_native(name: "zoneInfo", zone: undefined, time: number, renamed: boolean): [string | undefined, number, boolean];
+declare function __vela_native(name: "dateFormat", zone: undefined, time: number, pattern: string, standard?: string, daylight?: string): string | undefined;
 declare function __vela_native(name: "dateParse", text: string): number;
 declare function __vela_native(name: "dateIso", time: number): string;
 declare function __vela_native(name: "protoGuard", object: object): unknown[];

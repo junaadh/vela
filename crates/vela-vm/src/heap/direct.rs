@@ -8,7 +8,7 @@ use super::{
 };
 use crate::shape;
 use crate::value::{
-    ADD, CONFIGURABLE, ENUMERABLE, GET, INCLUDES, INDEX_OF, JOIN, LENGTH, POP, NEXT, PUSH, Pool, RETURN, S, SET, SLICE, Units, V, VALUE, VALUE_OF, Val,
+    ADD, CONFIGURABLE, ENUMERABLE, GET, INCLUDES, INDEX_OF, JOIN, LENGTH, POP, NEXT, PUSH, Pool, RETURN, S, SET, Short, SLICE, Units, V, VALUE, VALUE_OF, Val,
     View, WRITABLE, strict_eq, to_number, units,
 };
 use crate::{Fault, RunError, native};
@@ -592,7 +592,24 @@ impl Heap {
                         }
                     }
                     (V::Str(text), V::Str(separator)) => {
-                        Some(self.split(pool, text, Some(separator), limit as usize)?)
+                        let cacheable = arg(1) == Val::UNDEFINED
+                            && !matches!(text, S::Heap { .. })
+                            && !matches!(separator, S::Heap { .. });
+                        if cacheable && let Some(slot) = self.split_cache.find(target, arg(0)) {
+                            let parts = self.split_cache.take_parts(slot);
+                            let out = self.new_array(parts.iter().copied());
+                            self.split_cache.restore_parts(slot, parts);
+                            Some(out?)
+                        } else {
+                            let out = self.split(pool, text, Some(separator), limit as usize)?;
+                            if cacheable && let V::Array(index) = out.unpack() {
+                                let rec = self.arrays.items[index as usize];
+                                let start = rec.start as usize;
+                                let len = rec.len as usize;
+                                self.split_cache.store(target, arg(0), &self.slots.data[start..start + len]);
+                            }
+                            Some(out)
+                        }
                     }
                     _ => None,
                 }
@@ -2024,6 +2041,14 @@ impl Heap {
         if limit == 0 {
             return self.new_array(std::iter::empty());
         }
+        // Each character of a one-byte text is a value itself.
+        if separator.is_some_and(|separator| units(pool, self, separator).len() == 0)
+            && let View::One(bytes) = units(pool, self, s).view()
+        {
+            let characters: Vec<Val> =
+                bytes.iter().take(limit).map(|&byte| Short::new(&[byte]).map_or(Val::str(crate::value::EMPTY), Val::short)).collect();
+            return self.new_array(characters.into_iter());
+        }
         let mut parts = std::mem::take(&mut self.split_parts);
         parts.clear();
         let text = units(pool, self, s);
@@ -2089,9 +2114,13 @@ impl Heap {
     /// ends, so the pieces need no root meanwhile.
     fn array_of_ranges(&mut self, pool: Pool<'_>, s: S, ranges: &[(usize, usize)]) -> Result<Val, RunError> {
         let out = self.new_array((0..ranges.len()).map(|_| Val::UNDEFINED))?;
-        for (i, &(start, end)) in ranges.iter().enumerate() {
-            let piece = self.substring(pool, s, start, end)?;
-            self.put_item(out, i as u32, piece);
+        let V::Array(index) = out.unpack() else {
+            return Ok(out);
+        };
+        let start = self.arrays.items[index as usize].start as usize;
+        for (i, &(from, to)) in ranges.iter().enumerate() {
+            let piece = self.substring(pool, s, from, to)?;
+            self.slots.data[start + i] = piece;
         }
         Ok(out)
     }

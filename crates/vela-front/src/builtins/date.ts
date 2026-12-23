@@ -183,65 +183,33 @@ function timeString(tv: number): string {
   return pad(hourFromTime(tv), 2) + ":" + pad(minFromTime(tv), 2) + ":" + pad(secFromTime(tv), 2) + " GMT";
 }
 
-// The long names the common zone abbreviations stand for, as ICU gives them to V8.
-const ZONE_NAMES: Properties = {
-  UTC: "Coordinated Universal Time",
-  EST: "Eastern Standard Time",
-  EDT: "Eastern Daylight Time",
-  CST: "Central Standard Time",
-  CDT: "Central Daylight Time",
-  MST: "Mountain Standard Time",
-  MDT: "Mountain Daylight Time",
-  PST: "Pacific Standard Time",
-  PDT: "Pacific Daylight Time",
-  AKST: "Alaska Standard Time",
-  AKDT: "Alaska Daylight Time",
-  HST: "Hawaii-Aleutian Standard Time",
-  BST: "British Summer Time",
-  IST: "India Standard Time",
-  CET: "Central European Standard Time",
-  CEST: "Central European Summer Time",
-  EET: "Eastern European Standard Time",
-  EEST: "Eastern European Summer Time",
-  WET: "Western European Standard Time",
-  WEST: "Western European Summer Time",
-  MSK: "Moscow Standard Time",
-  JST: "Japan Standard Time",
-  KST: "Korean Standard Time",
-  HKT: "Hong Kong Standard Time",
-  PKT: "Pakistan Standard Time",
-  WIB: "Western Indonesia Time",
-  SAST: "South Africa Standard Time",
-  AEST: "Australian Eastern Standard Time",
-  AEDT: "Australian Eastern Daylight Time",
-  ACST: "Australian Central Standard Time",
-  ACDT: "Australian Central Daylight Time",
-  AWST: "Australian Western Standard Time",
-  NST: "Newfoundland Standard Time",
-  NDT: "Newfoundland Daylight Time",
-  NZST: "New Zealand Standard Time",
-  NZDT: "New Zealand Daylight Time",
-};
+// The local zone's id and its long names in standard and in daylight time, once asked for.
+let namedZone: string | undefined;
+let zoneNames: string[] = ["", ""];
 
 // TimeZoneString: `GMT+0500 (name)`; a zone without a known name is named by its
 // offset, as ICU names it (`GMT+05:00`).
 function timeZoneString(tv: number): string {
-  const offset = (__vela_native("dateOffset", tv, false) as number) / 60000;
+  const info = __vela_native("zoneInfo", undefined, tv, true);
+  const offset = info[1] / 60000;
   const sign = offset >= 0 ? "+" : "-";
   const hours = pad(Math.floor(Math.abs(offset) / 60), 2);
-  const minutes = pad(Math.abs(offset) % 60, 2);
-  const abbreviation = __vela_native("dateZoneName", tv) as string;
-  let name = ZONE_NAMES[abbreviation] as string | undefined;
-  if (name === undefined) {
-    name = "GMT" + sign + hours + ":" + minutes;
+  const minutes = pad(Math.floor(Math.abs(offset) % 60), 2);
+  if (info[0] !== namedZone) {
+    const hook = __vela_native("getIntrinsic", 114);
+    zoneNames = typeof hook === "function" ? (__vela_call(hook, undefined, info[0]) as string[]) : ["", ""];
+    namedZone = info[0];
   }
-  return sign + hours + minutes + " (" + name + ")";
+  const name = zoneNames[info[2] ? 1 : 0];
+  return sign + hours + minutes + " (" + (name === "" ? "GMT" + sign + hours + ":" + minutes : name) + ")";
 }
 
 // The en-US forms `toLocaleString` and its kin give by themselves, as patterns for the VM's
 // `dateFormat` (4/5/2003 and 6:07:08 AM). Intl takes a locale, options, and what is not a Date.
 const DATE_PATTERN = "\x03/\x08/\x01";
 const TIME_PATTERN = "\x0f:\x16:\x18 \x1c";
+// Sat Apr 05 2003 06:07:08 GMT+0530 (India Standard Time)
+const STRING_PATTERN = "\x0b \x06 \x09 \x01 \x12:\x16:\x18 GMT\x1f (\x1e)";
 
 function dateLocaleText(date: unknown, kind: string, pattern: string, locales: unknown, options: unknown): string {
   if (locales !== undefined || options !== undefined || !isDateObject(date)) {
@@ -480,6 +448,13 @@ class Date {
     const tv = thisTimeValue(this);
     if (tv !== tv) {
       return "Invalid Date";
+    }
+    // A year of four digits, whose zone is known by now.
+    if (namedZone !== undefined && tv > -3e13 && tv < 2.5e14) {
+      const text = __vela_native("dateFormat", undefined, tv, STRING_PATTERN, zoneNames[0], zoneNames[1]);
+      if (text !== undefined) {
+        return text;
+      }
     }
     const t = localTime(tv);
     return dateString(t) + " " + timeString(t) + timeZoneString(tv);

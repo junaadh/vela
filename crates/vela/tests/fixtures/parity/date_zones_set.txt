@@ -1,0 +1,19 @@
+Europe/Paris | 7/3/2024, 11:46:40 AM | Wed Jul 03 2024 11:46:40 GMT+0200 (Central European Summer Time) | 11:46:40 GMT+0200 (Central European Summer Time) | 11 | 1704063600000 | 1704063600000 | Thu Jan 01 1970 01:00:00 GMT+0100 (Central European Standard Time) | 11:46:40 AM GMT+2
+Asia/Tokyo | 7/3/2024, 6:46:40 PM | Wed Jul 03 2024 18:46:40 GMT+0900 (Japan Standard Time) | 18:46:40 GMT+0900 (Japan Standard Time) | 18 | 1704034800000 | 1704034800000 | Thu Jan 01 1970 09:00:00 GMT+0900 (Japan Standard Time) | 11:46:40 AM GMT+2
+America/New_York | 7/3/2024, 5:46:40 AM | Wed Jul 03 2024 05:46:40 GMT-0400 (Eastern Daylight Time) | 05:46:40 GMT-0400 (Eastern Daylight Time) | 5 | 1704085200000 | 1704085200000 | Wed Dec 31 1969 19:00:00 GMT-0500 (Eastern Standard Time) | 11:46:40 AM GMT+2
+America/Sao_Paulo | 7/3/2024, 6:46:40 AM | Wed Jul 03 2024 06:46:40 GMT-0300 (Brasilia Standard Time) | 06:46:40 GMT-0300 (Brasilia Standard Time) | 6 | 1704078000000 | 1704078000000 | Wed Dec 31 1969 21:00:00 GMT-0300 (Brasilia Standard Time) | 11:46:40 AM GMT+2
+Indian/Maldives | 7/3/2024, 2:46:40 PM | Wed Jul 03 2024 14:46:40 GMT+0500 (Maldives Time) | 14:46:40 GMT+0500 (Maldives Time) | 14 | 1704049200000 | 1704049200000 | Thu Jan 01 1970 05:00:00 GMT+0500 (Maldives Time) | 11:46:40 AM GMT+2
+Etc/GMT+5 | 7/3/2024, 4:46:40 AM | Wed Jul 03 2024 04:46:40 GMT-0500 (GMT-05:00) | 04:46:40 GMT-0500 (GMT-05:00) | 4 | 1704085200000 | 1704085200000 | Wed Dec 31 1969 19:00:00 GMT-0500 (GMT-05:00) | 11:46:40 AM GMT+2
+UTC | 7/3/2024, 9:46:40 AM | Wed Jul 03 2024 09:46:40 GMT+0000 (Coordinated Universal Time) | 09:46:40 GMT+0000 (Coordinated Universal Time) | 9 | 1704067200000 | 1704067200000 | Thu Jan 01 1970 00:00:00 GMT+0000 (Coordinated Universal Time) | 11:46:40 AM GMT+2
+US/Pacific | 7/3/2024, 2:46:40 AM | Wed Jul 03 2024 02:46:40 GMT-0700 (Pacific Daylight Time) | 02:46:40 GMT-0700 (Pacific Daylight Time) | 2 | 1704096000000 | 1704096000000 | Wed Dec 31 1969 16:00:00 GMT-0800 (Pacific Standard Time) | 11:46:40 AM GMT+2
+Asia/Kathmandu | 7/3/2024, 3:31:40 PM | Wed Jul 03 2024 15:31:40 GMT+0545 (Nepal Time) | 15:31:40 GMT+0545 (Nepal Time) | 15 | 1704046500000 | 1704046500000 | Thu Jan 01 1970 05:30:00 GMT+0530 (Nepal Time) | 11:46:40 AM GMT+2
+Not/AZone | 7/3/2024, 9:46:40 AM | Wed Jul 03 2024 09:46:40 GMT+0000 (GMT+00:00) | 09:46:40 GMT+0000 (GMT+00:00) | 9 | 1704067200000 | 1704067200000 | Thu Jan 01 1970 00:00:00 GMT+0000 (GMT+00:00) | 11:46:40 AM GMT+2
+TypeError ERR_INVALID_OBJECT_DEFINE_PROPERTY 'process.env' only accepts a configurable, writable, and enumerable data descriptor code
+TypeError ERR_INVALID_OBJECT_DEFINE_PROPERTY 'process.env' does not accept an accessor(getter/setter) descriptor code
+TypeError ERR_INVALID_OBJECT_DEFINE_PROPERTY 'process.env' only accepts a configurable, writable, and enumerable data descriptor code
+string5
+15
+é|,|b
+3
+2
+false

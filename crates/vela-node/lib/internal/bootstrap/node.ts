@@ -156,9 +156,24 @@ for (const content of envFiles()) {
   const parsed = internalBinding('util').parseEnv(content);
   for (const key of primordials.ObjectKeys(parsed)) env[key] = parsed[key];
 }
+declare function __vela_native(name: 'setZone', zone: string | undefined): void;
+
+const filedZone = env.TZ;
+delete env.TZ;
 for (let i = 0; i < pairs.length; i += 2) {
   env[pairs[i]] = pairs[i + 1];
 }
+if (filedZone !== undefined && env.TZ === undefined) {
+  env.TZ = filedZone;
+  __vela_native('setZone', filedZone);
+}
+// As node.cc's errors are: the code is a property like any other.
+function badVariable(message: string): Error {
+  const error: Error & { code?: string } = new TypeError(message);
+  error.code = 'ERR_INVALID_OBJECT_DEFINE_PROPERTY';
+  return error;
+}
+
 // Node's `process.env` stores every assignment as a string (`EnvSetter` in
 // `src/node_env_var.cc`). The raw object above is what bootstrap itself writes.
 process.env = new Proxy(env, {
@@ -171,11 +186,24 @@ process.env = new Proxy(env, {
     const name = String(key);
     // Node drops an empty name and a name that starts with '=' (`MapKVStore::Set`).
     if (name.length === 0 || name.charCodeAt(0) === 61) return true;
-    target[name] = String(value);
+    const text = String(value);
+    target[name] = text;
+    // Dates follow it at once.
+    if (name === 'TZ') __vela_native('setZone', text);
     return true;
+  },
+  defineProperty(target, key, descriptor) {
+    if ('get' in descriptor || 'set' in descriptor) {
+      throw badVariable("'process.env' does not accept an accessor(getter/setter) descriptor");
+    }
+    if (!('value' in descriptor) || !descriptor.configurable || !descriptor.writable || !descriptor.enumerable) {
+      throw badVariable("'process.env' only accepts a configurable, writable, and enumerable data descriptor");
+    }
+    return Reflect.set(process.env, key, descriptor.value);
   },
   deleteProperty(target, key) {
     if (typeof key !== 'symbol') delete target[String(key)];
+    if (key === 'TZ') __vela_native('setZone', undefined);
     return true;
   },
   has(target, key) {
