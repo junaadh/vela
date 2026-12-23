@@ -279,6 +279,8 @@ class Socket extends Duplex {
     super({
       allowHalfOpen: Boolean(opts.allowHalfOpen),
       autoDestroy: true,
+      // The socket emits `close` itself, with whether there was an error.
+      emitClose: false,
       highWaterMark: opts.highWaterMark,
       readableHighWaterMark: opts.readableHighWaterMark,
       writableHighWaterMark: opts.writableHighWaterMark,
@@ -624,6 +626,7 @@ class Socket extends Duplex {
     // A blocked read or connect must not keep the process alive after destroy.
     this.#keep.unref();
     const finish = (): void => {
+      const hadHandle = this.#closed || this._handle != null;
       this.#closeHandle(err !== null);
       const writes = this.#pendingWrites;
       this.#pendingWrites = [];
@@ -636,6 +639,7 @@ class Socket extends Duplex {
         cb(err);
       }
       callback(err);
+      this._emitCloseSoon(hadHandle, err !== null);
     };
     // A read that already took bytes from the kernel must deliver them before
     // the handle closes, or the peer's last response disappears.
@@ -646,6 +650,14 @@ class Socket extends Duplex {
       return;
     }
     finish();
+  }
+
+  /** Emits `close` after `error`, saying whether there was one if the socket had a handle. */
+  _emitCloseSoon(hadHandle: boolean, hadError: boolean): void {
+    process.nextTick(() => {
+      if (hadHandle) this.emit('close', hadError);
+      else this.emit('close');
+    });
   }
 
   #finishDestroy(): void {

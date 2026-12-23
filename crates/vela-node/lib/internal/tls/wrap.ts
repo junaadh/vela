@@ -1213,6 +1213,7 @@ class TLSSocket extends NetSocketClass {
       this.#abortNetId = 0;
       hostTlsAbortHandshake(id);
     }
+    const hadHandle = this.#tlsClosed || this._handle != null;
     this.#closeTlsHandle();
     const writes = this.#tlsPendingWrites;
     this.#tlsPendingWrites = [];
@@ -1226,6 +1227,7 @@ class TLSSocket extends NetSocketClass {
       endCb(null);
     }
     callback(err);
+    this._emitCloseSoon(hadHandle, err !== null);
   }
 
   getCipher(): { name: string; standardName: string; version: string } {

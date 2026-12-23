@@ -580,6 +580,7 @@ interface StreamController {
   enqueue(chunk: Uint8Array): void;
   close(): void;
   error(reason: unknown): void;
+  readonly desiredSize: number | null;
 }
 
 /**
@@ -1472,6 +1473,7 @@ interface Incoming {
   on(event: 'data', listener: (chunk: Buffer | string) => void): void;
   on(event: 'end', listener: () => void): void;
   on(event: 'error', listener: (err: Error) => void): void;
+  pause(): void;
   resume(): void;
   destroy(): void;
 }
@@ -1635,6 +1637,9 @@ function inflateChoice(): ByteTransform & { push(chunk: Uint8Array, done: boolea
   };
 }
 
+// How much of a body waits, unread, before the socket stops being read.
+const kBodyBuffered = 64 * 1024;
+
 function responseBody(res: Incoming, codings: string[] | null, signal: AbortSignal, clientReq: ClientReq): ReadableStream {
   let controller: StreamController | null = null;
   let failed = false;
@@ -1651,6 +1656,12 @@ function responseBody(res: Incoming, codings: string[] | null, signal: AbortSign
     failReason = reason;
     stop();
     controller?.error(reason);
+  };
+  const give = (chunk: Uint8Array): void => {
+    if (controller === null) return;
+    controller.enqueue(chunk);
+    const room = controller.desiredSize;
+    if (room !== null && room <= 0) res.pause();
   };
   // Set once every chunk is in the stream: the socket may then serve another request.
   let complete = false;
@@ -1679,7 +1690,7 @@ function responseBody(res: Incoming, codings: string[] | null, signal: AbortSign
       const next = stages[i + 1];
       stage.on('data', (chunk) => {
         if (next) next.write(chunk);
-        else if (!failed) controller?.enqueue(new Uint8Array(chunk));
+        else if (!failed) give(new Uint8Array(chunk));
       });
       stage.on('error', (err) => fail(new TypeError('terminated', { cause: err })));
       if (!next) stage.on('end', finish);
@@ -1700,7 +1711,7 @@ function responseBody(res: Incoming, codings: string[] | null, signal: AbortSign
         if (failed) return;
         const bytes = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
         if (input) input(bytes);
-        else streamController.enqueue(new Uint8Array(bytes));
+        else give(new Uint8Array(bytes));
       });
       res.on('end', () => {
         if (failed) return;
@@ -1708,6 +1719,9 @@ function responseBody(res: Incoming, codings: string[] | null, signal: AbortSign
         else finish();
       });
       res.on('error', (err) => fail(signal.aborted ? signal.reason : terminated(err)));
+    },
+    // Asked for more: read on.
+    pull() {
       res.resume();
     },
     cancel() {
@@ -1716,7 +1730,7 @@ function responseBody(res: Incoming, codings: string[] | null, signal: AbortSign
         stop();
       }
     },
-  });
+  }, { highWaterMark: kBodyBuffered, size: (chunk: unknown): number => (chunk as Uint8Array).byteLength });
 }
 
 // One request. The promise settles when the headers arrive; the body is read after.

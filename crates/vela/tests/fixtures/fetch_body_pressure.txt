@@ -1,0 +1,13 @@
+small sent before reading true
+small small
+big sent before reading false
+big length 67108864
+big sent after reading true
+one chunk read, sent false
+all chunks 67108864
+cancelled, sent false
+clone 67108864 67108864
+one of a clone 67108864
+then the other 67108864
+gzip 8388608
+abort while paused stop

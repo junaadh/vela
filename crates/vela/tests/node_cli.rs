@@ -1128,3 +1128,15 @@ fn clones_regexp_statics_and_generators_are_nodes() {
         fixture_agrees(name, expected);
     }
 }
+
+/// A response body comes off the socket as it is read. The expected output is Node's.
+#[test]
+fn a_fetch_body_waits_for_its_reader() {
+    fixture_agrees("fetch_body_pressure", include_str!("fixtures/fetch_body_pressure.txt"));
+}
+
+/// `close` says whether there was an error, and a server hears of a client that left. The expected output is Node's.
+#[test]
+fn socket_close_says_whether_there_was_an_error() {
+    fixture_agrees("socket_close", include_str!("fixtures/socket_close.txt"));
+}

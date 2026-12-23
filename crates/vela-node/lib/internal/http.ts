@@ -436,8 +436,29 @@ class IncomingMessage extends Readable {
     }
   }
 
+  /** Whether this message stopped its socket: nobody read what had arrived. */
+  #stoppedSocket = false;
+  /** Whether anything asked for the body. */
+  _consumed = false;
+
+  // The parser on the socket pushes the body. A full buffer stops the socket (Node's
+  // `readStop` in _http_common.js), and reading, or the message's end, starts it again.
   _read(): void {
-    // Data is pushed by the HTTP parser attached to the socket.
+    this._consumed = true;
+    this._startSocket();
+  }
+
+  _pushBody(chunk: Buffer): void {
+    if (!this.push(chunk) && this.socket && !this.#stoppedSocket) {
+      this.#stoppedSocket = true;
+      this.socket.pause();
+    }
+  }
+
+  _startSocket(): void {
+    if (!this.#stoppedSocket) return;
+    this.#stoppedSocket = false;
+    this.socket?.resume();
   }
 
   _dump(): void {
@@ -1194,6 +1215,8 @@ class OutgoingMessage extends Writable {
       parts.push(Buffer.from(tail, 'latin1'));
     }
     const done = (err?: Error | null): void => {
+      // A response has no error of its own when its socket fails: it closes with it.
+      if (err && this instanceof ServerResponse) return;
       if (finishing && this instanceof ServerResponse && (this._last || !this.shouldKeepAlive) && sock && !sock.destroyed) {
         sock.end();
       }
@@ -1733,7 +1756,7 @@ class HttpParser {
           if (this.#buf.length > 0) {
             const data = this.#buf;
             this.#buf = Buffer.alloc(0);
-            this.#currentMsg.push(data);
+            this.#currentMsg._pushBody(data);
           }
           return;
         }
@@ -1745,7 +1768,7 @@ class HttpParser {
         const slice = this.#buf.subarray(0, take);
         this.#buf = this.#buf.subarray(take);
         this.#remaining -= take;
-        this.#currentMsg?.push(slice);
+        this.#currentMsg?._pushBody(slice);
         if (this.#remaining === 0) {
           this.#finishMessage();
           continue;
@@ -1826,7 +1849,7 @@ class HttpParser {
         const slice = this.#buf.subarray(0, take);
         this.#buf = this.#buf.subarray(take);
         this.#remaining -= take;
-        this.#currentMsg?.push(slice);
+        this.#currentMsg?._pushBody(slice);
         if (this.#remaining === 0) {
           this.#state = 'body_chunk_crlf';
           continue;
@@ -1845,7 +1868,7 @@ class HttpParser {
         if (this.#buf.length > 0) {
           const data = this.#buf;
           this.#buf = Buffer.alloc(0);
-          this.#currentMsg?.push(data);
+          this.#currentMsg?._pushBody(data);
         }
         return;
       }
@@ -2011,6 +2034,7 @@ class HttpParser {
     this.#messageStarted = false;
     if (msg) {
       msg.complete = true;
+      msg._startSocket();
       msg.push(null);
       this.#onMessageComplete(msg);
     }
@@ -3465,6 +3489,8 @@ function _connectionListener(
       res.on('finish', () => {
         currentReq = null;
         currentRes = null;
+        // A body nobody read must not hold up the next request.
+        if (!req._consumed && req.readableFlowing === null) req._dump();
         idleSockets.add(socket);
         res.detachSocket(socket);
         if (res._last && !socket.destroyed) {
@@ -3527,22 +3553,7 @@ function _connectionListener(
       timeoutState.active = false;
     },
     (err) => {
-      // Node emits `clientError` for every parse failure. With no listener it
-      // writes the 400 and destroys the socket with the parse error.
-      if (!server.emit('clientError', err, socket)) {
-        const parseErr = err as ParseError;
-        const message = socket._httpMessage as { headersSent?: boolean } | null;
-        if (socket.writable && (!message || !message.headersSent)) {
-          let response = 'HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n';
-          if (parseErr.code === 'HPE_HEADER_OVERFLOW') {
-            response = 'HTTP/1.1 431 Request Header Fields Too Large\r\nConnection: close\r\n\r\n';
-          } else if (parseErr.code === 'HPE_CHUNK_EXTENSIONS_OVERFLOW') {
-            response = 'HTTP/1.1 413 Payload Too Large\r\nConnection: close\r\n\r\n';
-          }
-          socket.write(response);
-        }
-        if (!socket.destroyed) socket.destroy(err);
-      }
+      onError(err);
     },
     () => false,
     incoming,
@@ -3574,10 +3585,27 @@ function _connectionListener(
       socket.end();
     }
   };
-  const onError = (): void => {
+  // Node's `socketOnError`: a parse failure or the socket's own error. With no
+  // `clientError` listener it writes the 400 and destroys the socket with the error.
+  const onError = (err: Error): void => {
     activeSockets.delete(socket);
     idleSockets.delete(socket);
     storedTimeouts?.delete(socket);
+    socket.removeListener('error', onError);
+    if (socket.listenerCount('error') === 0) socket.on('error', () => {});
+    if (server.emit('clientError', err, socket)) return;
+    const { code } = err as ParseError;
+    const message = socket._httpMessage as { headersSent?: boolean } | null;
+    if (socket.writable && (!message || !message.headersSent)) {
+      let response = 'HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n';
+      if (code === 'HPE_HEADER_OVERFLOW') {
+        response = 'HTTP/1.1 431 Request Header Fields Too Large\r\nConnection: close\r\n\r\n';
+      } else if (code === 'HPE_CHUNK_EXTENSIONS_OVERFLOW') {
+        response = 'HTTP/1.1 413 Payload Too Large\r\nConnection: close\r\n\r\n';
+      }
+      socket.write(response);
+    }
+    if (!socket.destroyed) socket.destroy(err);
   };
   const onClose = (): void => {
     activeSockets.delete(socket);

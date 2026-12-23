@@ -1,0 +1,12 @@
+ended [ false ]
+error mine
+destroyed [ true ] true true true
+never connected []
+while connecting [ false ]
+ECONNREFUSED
+refused [ true ]
+closed [ false ]
+clientError
+socket error true
+response close false
+socket close true
