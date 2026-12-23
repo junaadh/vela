@@ -306,6 +306,11 @@ fn wasm_buffers_stay_and_errors_keep_their_keys() {
 }
 
 #[test]
+fn names_nothing_declares() {
+    agree_with_file("undeclared_globals.cjs");
+}
+
+#[test]
 fn json_text_of_values() {
     agree_with_file("json_layout.cjs");
     agree_with_file("json_plain.cjs");

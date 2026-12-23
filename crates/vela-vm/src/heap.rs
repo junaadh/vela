@@ -404,6 +404,11 @@ const PROXY_HAS: usize = 39;
 const PLAIN_DATE: usize = 45;
 /// The prelude's ToString, for an object.
 pub(crate) const STRING_OF: usize = 46;
+/// The main realm's global object.
+const GLOBAL_OBJECT: usize = 47;
+/// `undefined` until a classic script declares a `let`, `const` or `class`: those hide the
+/// global object's properties.
+const SCRIPT_LEXICALS: usize = 48;
 /// `Symbol.isConcatSpreadable`.
 const SPREADABLE_SYMBOL: usize = 49;
 /// The `arguments` object of a call without any.
@@ -6381,6 +6386,35 @@ impl Heap {
             return None;
         };
         self.elements(pair).get(half).copied()
+    }
+
+    /// The global object, while a name nothing declares can only be a property of it.
+    #[inline(always)]
+    pub(crate) fn free_names(&self) -> Option<Val> {
+        (self.intrinsics[SCRIPT_LEXICALS] == Val::UNDEFINED).then_some(self.intrinsics[GLOBAL_OBJECT])
+    }
+
+    /// The structure of `free_names()` and the attributes of its own property `atom`.
+    fn free_property(&mut self, atom: u32) -> Option<(Val, u8)> {
+        let global = self.free_names()?;
+        let rec = *self.objects.get(global.as_object()?)?;
+        let (_, flags) = self.shapes.property(rec.shape, atom)?;
+        (rec.proxy == NO_PROXY).then_some((global, flags))
+    }
+
+    /// The cache that reads the global object's own property `atom`.
+    pub(crate) fn free_ic(&mut self, pool: Pool<'_>, atom: u32) -> Option<Ic> {
+        let (global, _) = self.free_property(atom)?;
+        self.site_ic(pool, global, atom)
+    }
+
+    /// Writes the global object's own property `atom`, unless only the prelude can.
+    pub(crate) fn set_free(&mut self, pool: Pool<'_>, atom: u32, value: Val) -> Option<Ic> {
+        let (global, flags) = self.free_property(atom)?;
+        if flags & shape::ACCESSOR != 0 || flags & shape::WRITABLE == 0 {
+            return None;
+        }
+        self.set(pool, global, atom, value).ok()
     }
 
     /// The cache that finds `target.atom` again, unless only `get` can tell.

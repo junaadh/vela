@@ -2,7 +2,7 @@
 // non-enumerable properties, as Node's does. Vela binds names to slots when it compiles,
 // so the object matters for what is not declared anywhere: a read, `typeof` or
 // assignment of such a name looks it up here when it runs (`%global_get`,
-// `%global_typeof`, `%global_set`), which is how `globalThis.x = 1; x` reads 1.
+// `%global_peek`, `%global_set`), which is how `globalThis.x = 1; x` reads 1.
 // Part of the prelude: see `builtins` in vela-front/src/lib.rs for the order.
 
 // Named `globalObject` here (TypeScript reserves `globalThis`); programs see it as
@@ -265,6 +265,8 @@ const publishScript = (
   const map = currentScriptLexicals();
   for (const name of Object.keys(lexicals)) {
     map.set(name, { value: lexicals[name], ready: true, mutable: mutable[name] === true });
+    // From now on a name nothing declares may be one of these (`Heap::free_names`).
+    if (map === mainScriptLexicals) __vela_native("setIntrinsic", 48, true);
   }
 };
 
@@ -406,32 +408,21 @@ const globalGet = (name: string): unknown => {
   return globalObject[name];
 };
 
-// `typeof` such a name: "undefined" when the global object has none.
-const globalTypeof = (name: string): string => {
+// Such a name for `typeof`: `undefined` when the global object has none.
+const globalPeek = (name: string): unknown => {
   const ctx = currentVmContext();
-  if (ctx !== undefined) {
-    if (name === "globalThis") {
-      return "object";
-    }
-    const lexical = readScriptLexical(name);
-    if (lexical !== undefined) {
-      if (!lexical.ready) throw new ReferenceError(name + " is not defined");
-      return typeof lexical.value;
-    }
-    if (name in ctx) {
-      return typeof ctx[name];
-    }
-    if (vmBuiltins.has(name) && name in globalObject) {
-      return typeof globalObject[name];
-    }
-    return "undefined";
+  if (ctx !== undefined && name === "globalThis") {
+    return ctx;
   }
   const lexical = readScriptLexical(name);
   if (lexical !== undefined) {
     if (!lexical.ready) throw new ReferenceError(name + " is not defined");
-    return typeof lexical.value;
+    return lexical.value;
   }
-  return name in globalObject ? typeof globalObject[name] : "undefined";
+  if (ctx !== undefined && !vmBuiltins.has(name)) {
+    return ctx[name];
+  }
+  return ctx !== undefined && name in ctx ? ctx[name] : globalObject[name];
 };
 
 // The same for the built-in modules, which a `vm` context may call: the names are the

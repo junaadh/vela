@@ -118,6 +118,7 @@ impl Vm {
                 // The global object, for a global's name.
                 if object.is_empty() { name } else { format!("{object}.{name}") }
             }
+            Insn::GetFree { args, .. } => self.atom_text(program, self.site(program, op(args))?.atom),
             Insn::GetIndex { obj, key, .. } => match of(obj)? {
                 object if object == UNNAMED => object,
                 object => format!("{object}[{}]", of(key)?),

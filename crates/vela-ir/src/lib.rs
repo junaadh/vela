@@ -452,6 +452,12 @@ pub enum Op {
     NewObject,
     /// `object.name`. Fails on `undefined` and `null`.
     GetProp(Reg, Vec<u16>),
+    /// Reads the global object's property `name`, a name nothing declares; calls
+    /// `callee(args...)` where only that can tell: the property is not there, code runs in
+    /// a `vm` context, or a classic script's `let` may have the name.
+    FreeGet { name: Vec<u16>, callee: Reg, args: Vec<Reg> },
+    /// Writes the last of `args` there, likewise.
+    FreeSet { name: Vec<u16>, callee: Reg, args: Vec<Reg> },
     /// Prototype for the provisional receiver of `new`. A Proxy's construct
     /// trap may return its own object without ever reading `prototype`.
     NewPrototype(Reg),
@@ -848,7 +854,7 @@ fn verify_function(function: &Function, names: &HashMap<&str, u32>, errors: &mut
                         }
                         (vec![], None, Type::Value)
                     }
-                    Op::CallValue { callee, args } => {
+                    Op::CallValue { callee, args } | Op::FreeGet { callee, args, .. } | Op::FreeSet { callee, args, .. } => {
                         let mut operands = vec![*callee];
                         operands.extend(args);
                         (operands, Some(Type::Value), Type::Value)

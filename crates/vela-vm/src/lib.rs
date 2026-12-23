@@ -5986,6 +5986,48 @@ impl Vm {
                         true,
                     )?;
                 }
+                Insn::GetFree { dst, args } | Insn::SetFree { dst, args } => {
+                    // `[site, callee, len, slots...]`
+                    let list = args as usize;
+                    let site = self.sites[ops[list] as usize];
+                    let mut done = None;
+                    if self.current_realm == Val::UNDEFINED {
+                        if matches!(insn, Insn::GetFree { .. }) {
+                            done = self.heap.free_ic(pool, site.atom).and_then(|ic| self.heap.own_cached(self.heap.free_names()?, ic));
+                        } else {
+                            let value = r!(ops[list + 2 + ops[list + 2] as usize]);
+                            done = self.heap.set_free(pool, site.atom, value).map(|_| value);
+                        }
+                    }
+                    if let Some(value) = done {
+                        r!(dst) = value;
+                        continue;
+                    }
+                    tick!();
+                    count!(calls);
+                    let (func, captures) = match r!(ops[list + 1]).unpack() {
+                        V::Fn(func) => (func, None),
+                        V::Closure(index) => {
+                            let rec = self.heap.closure(index).ok_or(Fault::ClosureRange)?;
+                            (rec.func, Some(rec))
+                        }
+                        _ => return Err(RunError::Fault(Fault::NotFunction)),
+                    };
+                    (base, top, pc) = self.enter(
+                        program,
+                        func,
+                        r!(ops[list + 1]),
+                        captures,
+                        Val::UNDEFINED,
+                        args + 2,
+                        base,
+                        top,
+                        pc,
+                        dst.into(),
+                        &limits,
+                        false,
+                    )?;
+                }
                 Insn::CallValue { dst, args } => {
                     // `[callee, len, slots...]`
                     let callee = ops[args as usize];

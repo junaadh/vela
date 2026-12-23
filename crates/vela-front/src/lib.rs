@@ -1201,7 +1201,7 @@ const HIDDEN_ALIASES: &[(&str, &str)] = &[
     ("%direct_eval_call", "directEvalCall"),
     ("%global_get", "globalGet"),
     ("%global_object", "globalObject"),
-    ("%global_typeof", "globalTypeof"),
+    ("%global_peek", "globalPeek"),
     ("%main_global_get", "mainGlobalGet"),
     ("%main_global_typeof", "mainGlobalTypeof"),
     ("%global_set", "globalSet"),
@@ -5861,12 +5861,7 @@ impl<'a> Builder<'a> {
         let slot = binding.slot;
         if binding.global {
             if !init && self.live_global(symbol) {
-                let helper = self.read_hidden(if self.meta.sloppy { "%sloppy_global_set" } else { "%global_set" });
-                let key = self.emit(Op::ConstString(symbol.encode_utf16().collect()));
-                self.emit(Op::CallValue {
-                    callee: helper,
-                    args: vec![key, value.reg],
-                });
+                self.write_free(symbol, value.reg);
                 return value;
             }
             self.emit(if init {
@@ -7651,15 +7646,24 @@ impl<'a> Builder<'a> {
             }
             return Ok((Op::GetProp(object, name.encode_utf16().collect()), Type::Value));
         }
-        let helper = self.read_hidden("%global_get");
-        let key = self.emit(Op::ConstString(name.encode_utf16().collect()));
-        Ok((
-            Op::CallValue {
-                callee: helper,
-                args: vec![key],
-            },
-            Type::Value,
-        ))
+        Ok((self.read_free(name, "%global_get"), Type::Value))
+    }
+
+    /// Reads `name`, which nothing declares, as the global object's property; the prelude's
+    /// `helper` tells where that is not enough.
+    fn read_free(&mut self, name: &str, helper: &str) -> Op {
+        let callee = self.read_hidden(helper);
+        let name: Vec<u16> = name.encode_utf16().collect();
+        let key = self.emit(Op::ConstString(name.clone()));
+        Op::FreeGet { name, callee, args: vec![key] }
+    }
+
+    /// Writes `value` there.
+    fn write_free(&mut self, name: &str, value: Reg) {
+        let callee = self.read_hidden(if self.meta.sloppy { "%sloppy_global_set" } else { "%global_set" });
+        let name: Vec<u16> = name.encode_utf16().collect();
+        let key = self.emit(Op::ConstString(name.clone()));
+        self.emit(Op::FreeSet { name, callee, args: vec![key, value] });
     }
 
     /// The value of a name: a local, a module function, or `undefined`.
@@ -7699,9 +7703,13 @@ impl<'a> Builder<'a> {
         } else {
             // Nothing declares it: the global object's property (`globalThis.x = 1`
             // then `x`), else a `ReferenceError` if this runs, as in JavaScript.
+            if self.context.global("%global_get").is_some() && !self.context.source.host {
+                return Ok((self.read_free(&ident.sym, "%global_get"), Type::Value));
+            }
             let name = self.emit(Op::ConstString(ident.sym.encode_utf16().collect()));
-            if self.context.global("%global_get").is_some() {
-                let helper = self.read_hidden(if self.context.source.host { "%main_global_get" } else { "%global_get" });
+            // A built-in module, which a `vm` context may be running.
+            if self.context.global("%main_global_get").is_some() {
+                let helper = self.read_hidden("%main_global_get");
                 return Ok((
                     Op::CallValue {
                         callee: helper,
@@ -10335,12 +10343,7 @@ impl<'a> Builder<'a> {
             Place::Local(name) => match self.binding(name.sym.as_str()) {
                 // The global object's property, when it has one.
                 None if self.context.global("%global_set").is_some() => {
-                    let helper = self.read_hidden(if self.meta.sloppy { "%sloppy_global_set" } else { "%global_set" });
-                    let key = self.emit(Op::ConstString(name.sym.encode_utf16().collect()));
-                    self.emit(Op::CallValue {
-                        callee: helper,
-                        args: vec![key, value.reg],
-                    });
+                    self.write_free(&name.sym, value.reg);
                     value
                 }
                 None => {
@@ -10550,8 +10553,13 @@ impl<'a> Builder<'a> {
                     && matches!(unary.arg.unwrap_parens(), ast::Expr::Ident(name) if self.typeof_reads_global(&name.sym)) =>
             {
                 match unary.arg.unwrap_parens() {
-                    ast::Expr::Ident(name) if self.context.global("%global_typeof").is_some() => {
-                        let helper = self.read_hidden(if self.context.source.host { "%main_global_typeof" } else { "%global_typeof" });
+                    ast::Expr::Ident(name) if self.context.global("%global_peek").is_some() && !self.context.source.host => {
+                        let read = self.read_free(&name.sym, "%global_peek");
+                        let value = self.emit(read);
+                        (Op::TypeOf(value), Type::String)
+                    }
+                    ast::Expr::Ident(name) if self.context.global("%main_global_typeof").is_some() => {
+                        let helper = self.read_hidden("%main_global_typeof");
                         let key = self.emit(Op::ConstString(name.sym.encode_utf16().collect()));
                         (
                             Op::CallValue {

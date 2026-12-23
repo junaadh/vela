@@ -23,6 +23,7 @@ __vela_native("setIntrinsic", 40, mapStore);
 __vela_native("setIntrinsic", 41, setStore);
 __vela_native("setIntrinsic", 45, new Date(0));
 __vela_native("setIntrinsic", 46, stringOf);
+__vela_native("setIntrinsic", 47, globalObject);
 __vela_native("setIntrinsic", 49, Symbol.isConcatSpreadable);
 __vela_native("setIntrinsic", 50, noArguments);
 __vela_native("setIntrinsic", 52, mappedNoArguments);

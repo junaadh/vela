@@ -196,6 +196,11 @@ pub(crate) enum Insn {
     NewArray { dst: u16, items: u32 },
     /// `args`: `[site, len, slots...]`; the site names the object and the method.
     CallMethod { dst: u16, args: u32 },
+    /// A name nothing declares. `args`: `[site, callee, len, slots...]`: the global object's
+    /// property by the site's cache, else what `callee` returns for the arguments.
+    GetFree { dst: u16, args: u32 },
+    /// Writes the last argument there.
+    SetFree { dst: u16, args: u32 },
     IterLen { dst: u16, src: u16 },
     /// `stores`: at a function's entry, how many `SetProp`s of a parameter to `dst` follow
     /// before `return undefined`, when that is all the function does (see `initializer`);
@@ -362,6 +367,8 @@ impl Insn {
             | HasProp { dst, .. }
             | NewArray { dst, .. }
             | CallMethod { dst, .. }
+            | GetFree { dst, .. }
+            | SetFree { dst, .. }
             | IterLen { dst, .. }
             | This { dst, .. }
             | Callee { dst }
@@ -1295,6 +1302,8 @@ impl Shift {
                 | CallValue { args: at, .. }
                 | HostCall { args: at, .. }
                 | CallMethod { args: at, .. }
+                | GetFree { args: at, .. }
+                | SetFree { args: at, .. }
                 | Resume { args: at, .. }
                 | Native { args: at, .. }
                 | AsyncStep { args: at, .. }
@@ -2187,6 +2196,16 @@ impl<'a> FunctionLowering<'a> {
                 let args = self.headed_list(callee, args);
                 Insn::CallValue { dst, args }
             }
+            Op::FreeGet { name, callee, args } | Op::FreeSet { name, callee, args } => {
+                let site = self.out.site(0, name);
+                let at = self.out.operands.len() as u32;
+                self.out.operands.push(site);
+                self.headed_list(u32::from(r(callee)), args.iter().map(|a| u32::from(r(a))).collect::<Vec<_>>());
+                match instruction.op {
+                    Op::FreeGet { .. } => Insn::GetFree { dst, args: at },
+                    _ => Insn::SetFree { dst, args: at },
+                }
+            }
             Op::HostCall {
                 module,
                 export,
@@ -2656,7 +2675,7 @@ fn operands(op: &Op, mut each: impl FnMut(Reg)) {
         Op::CallThis { callee, this, args } => [*callee, *this].into_iter().chain(args.iter().copied()).for_each(each),
         Op::CallMethod { object, args, .. } => std::iter::once(*object).chain(args.iter().copied()).for_each(each),
         Op::SetIndex(a, b, c) => [*a, *b, *c].into_iter().for_each(each),
-        Op::CallValue { callee, args } => std::iter::once(*callee).chain(args.iter().copied()).for_each(each),
+        Op::CallValue { callee, args } | Op::FreeGet { callee, args, .. } | Op::FreeSet { callee, args, .. } => std::iter::once(*callee).chain(args.iter().copied()).for_each(each),
         Op::ConstNumber(_)
         | Op::ConstBigInt(_)
         | Op::ConstString(_)
@@ -3268,6 +3287,8 @@ fn foldable(op: &Op) -> Option<Fold> {
         | Op::CallValue { .. }
         | Op::CallThis { .. }
         | Op::CallMethod { .. }
+        | Op::FreeGet { .. }
+        | Op::FreeSet { .. }
         | Op::CallSpread { .. }
         | Op::CallForward { .. }
         | Op::CallMethodSpread { .. }

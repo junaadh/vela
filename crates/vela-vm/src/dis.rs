@@ -284,6 +284,13 @@ impl Line<'_> {
                 op("call.method", format!("r{dst}, r{}.{} {list}", site.obj, p.atom(site.atom)))
             }
 
+            GetFree { dst, args } | SetFree { dst, args } => {
+                let site = p.sites[p.operands[args as usize] as usize];
+                let (callee, list) = (self.r(p.operands[args as usize + 1]), self.list(args + 2, "r"));
+                let name = if matches!(insn, GetFree { .. }) { "get.free" } else { "set.free" };
+                op(name, format!("r{dst}, {} else {callee} {list}", p.atom(site.atom)))
+            }
+
             // local slots and cells
             Clear { slot } => op("clear", format!("l{slot}")),
             NewCell { slot } => op("new.cell", format!("l{slot}")),

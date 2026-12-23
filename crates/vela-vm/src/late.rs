@@ -168,7 +168,10 @@ impl Vm {
                 Insn::GetProp { site, .. } | Insn::SetProp { site, .. } | Insn::DefineProp { site, .. } => {
                     *site += site_base;
                 }
-                Insn::CallMethod { args, .. } | Insn::CallMethodSpread { args, .. } => {
+                Insn::CallMethod { args, .. }
+                | Insn::CallMethodSpread { args, .. }
+                | Insn::GetFree { args, .. }
+                | Insn::SetFree { args, .. } => {
                     lowered.operands[*args as usize] += site_base;
                 }
                 Insn::HostCall { args, .. } => {

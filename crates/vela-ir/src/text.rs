@@ -507,6 +507,20 @@ fn parse_op(mut parts: Parts<'_>) -> Result<Op, String> {
                 args: parts.map(reg).collect::<Result<_, _>>()?,
             });
         }
+        "free_get" => {
+            return Ok(Op::FreeGet {
+                name: string(required(&mut parts)?)?,
+                callee: reg(required(&mut parts)?)?,
+                args: parts.map(reg).collect::<Result<_, _>>()?,
+            });
+        }
+        "free_set" => {
+            return Ok(Op::FreeSet {
+                name: string(required(&mut parts)?)?,
+                callee: reg(required(&mut parts)?)?,
+                args: parts.map(reg).collect::<Result<_, _>>()?,
+            });
+        }
         "typed_get" => Op::TypedGet(number(required(&mut parts)?)?, ty(required(&mut parts)?)?),
         "typed_set" => Op::TypedSet(number(required(&mut parts)?)?, reg(required(&mut parts)?)?),
         "local_declare" => Op::LocalDeclare(number(required(&mut parts)?)?),
@@ -830,6 +844,14 @@ fn write_op(out: &mut String, op: &Op) {
                 }
                 Op::CallMethod { object, name, args } => {
                     write!(out, "call_method %{} {}", object.0, quote(name.iter().copied())).unwrap();
+                    write_regs(out, args);
+                }
+                Op::FreeGet { name, callee, args } => {
+                    write!(out, "free_get {} %{}", quote(name.iter().copied()), callee.0).unwrap();
+                    write_regs(out, args);
+                }
+                Op::FreeSet { name, callee, args } => {
+                    write!(out, "free_set {} %{}", quote(name.iter().copied()), callee.0).unwrap();
                     write_regs(out, args);
                 }
                 Op::TypedGet(slot, ty) => {

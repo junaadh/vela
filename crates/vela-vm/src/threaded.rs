@@ -1839,6 +1839,85 @@ handler! {
 }
 
 handler! {
+    /// `get.free` on a cache miss: looks the name up, enters its getter, or calls what the
+    /// instruction names for it.
+    #[inline(never)]
+    fn op_get_free_slow(code, pc, cx) {
+        decode!(Insn::GetFree { dst, args });
+        check!(dst);
+        let Some(&site) = cx.program.operands.get(args as usize) else {
+            fail!(RunError::Fault(Fault::SiteRange))
+        };
+        let Some(&s) = cx.vm.sites.get(site as usize) else {
+            fail!(RunError::Fault(Fault::SiteRange))
+        };
+        if cx.vm.current_realm == Val::UNDEFINED
+            && let Some(global) = cx.vm.heap.free_names()
+            && let Some(ic) = cx.vm.heap.free_ic(cx.program.pool(), s.atom)
+        {
+            if let Some(value) = cx.vm.heap.own_cached(global, ic) {
+                cx.vm.cache(site as usize, ic);
+                w!(dst, value);
+                next!(pc + 1)
+            }
+            let getter = match cx.vm.heap.getter_cached(global, ic).map(Val::unpack) {
+                Some(V::Fn(func)) => Some((func, None)),
+                Some(V::Closure(index)) => cx.vm.heap.closure(index).map(|rec| (rec.func, Some(rec))),
+                _ => None,
+            };
+            if let Some((func, captures)) = getter
+                && cx.vm.heap.direct(func).is_none()
+                && let Some(entry) = enter_with(cx, func, captures, &[], pc + 1, dst.into())
+            {
+                cx.vm.this_arg = global;
+                refresh!();
+                next!(entry)
+            }
+        }
+        slow!(op_call_free)
+    }
+}
+
+handler! {
+    /// `set.free` on a cache miss, likewise.
+    #[inline(never)]
+    fn op_set_free_slow(code, pc, cx) {
+        decode!(Insn::SetFree { args, .. });
+        let Some(&[site, _, 2, _, src]) = cx.program.operands.get(args as usize..args as usize + 5) else {
+            fail!(RunError::Fault(Fault::SiteRange))
+        };
+        let Some(&s) = cx.vm.sites.get(site as usize) else {
+            fail!(RunError::Fault(Fault::SiteRange))
+        };
+        let value = r!(src);
+        if cx.vm.current_realm == Val::UNDEFINED
+            && let Some(ic) = cx.vm.heap.set_free(cx.program.pool(), s.atom, value)
+        {
+            cx.vm.cache(site as usize, ic);
+            next!(pc + 1)
+        }
+        slow!(op_call_free)
+    }
+}
+
+handler! {
+    /// Calls the function a `get.free` or `set.free` names.
+    #[inline(never)]
+    fn op_call_free(code, pc, cx) {
+        // SAFETY: as in `decode!`: `pc` was checked before the fast handler ran.
+        let (Insn::GetFree { dst, args } | Insn::SetFree { dst, args }) = unsafe { code.get_unchecked(pc) }.get() else {
+            unreachable!("op_call_free reached from another instruction")
+        };
+        let Some(&callee) = cx.program.operands.get(args as usize + 1) else {
+            fail!(RunError::Fault(Fault::SiteRange))
+        };
+        spend!();
+        cx.call = Call { callee: r!(callee), this: Val::UNDEFINED, args: args + 2, dst, left: false };
+        slow!(op_make_call)
+    }
+}
+
+handler! {
     /// `set.prop` whose cache finds a setter: enters it, as `op_get_getter` does a getter.
     #[inline(never)]
     fn op_set_setter(code, pc, cx) {
@@ -2957,6 +3036,40 @@ handlers! {
         };
         refresh!();
         next!(entry)
+    }
+
+    /// A name nothing declares, by the site's cache of the global object.
+    GetFree { dst, args } => fn op_get_free(code, pc, cx) {
+        check!(dst);
+        let Some(&site) = cx.program.operands.get(args as usize) else { slow!(op_get_free_slow) };
+        let Some(s) = cx.vm.sites.get(site as usize) else { slow!(op_get_free_slow) };
+        let ic = s.ic;
+        if cx.vm.current_realm != Val::UNDEFINED {
+            slow!(op_get_free_slow)
+        }
+        let Some(value) = heap!().free_names().and_then(|global| heap!().own_cached(global, ic)) else {
+            slow!(op_get_free_slow)
+        };
+        w!(dst, value);
+        next!(pc + 1)
+    }
+
+    SetFree { dst, args } => fn op_set_free(code, pc, cx) {
+        let _ = dst;
+        // `[site, callee, 2, name, value]`
+        let Some(&[site, _, 2, _, src]) = cx.program.operands.get(args as usize..args as usize + 5) else {
+            slow!(op_set_free_slow)
+        };
+        let Some(s) = cx.vm.sites.get(site as usize) else { slow!(op_set_free_slow) };
+        let ic = s.ic;
+        if cx.vm.current_realm != Val::UNDEFINED {
+            slow!(op_set_free_slow)
+        }
+        let value = r!(src);
+        if heap!().free_names().and_then(|global| heap!().set_cached(global, ic, value)).is_none() {
+            slow!(op_set_free_slow)
+        }
+        next!(pc + 1)
     }
 
     ArrayPush { dst, array, value } => fn op_array_push(code, pc, cx) {
