@@ -339,6 +339,11 @@ fn arrays_have_attributes_and_spec_steps() {
 }
 
 #[test]
+fn functions_are_new_each_time() {
+    agree_with_file("function_identity.cjs");
+}
+
+#[test]
 fn json_text_of_values() {
     agree_with_file("json_layout.cjs");
     agree_with_file("json_plain.cjs");

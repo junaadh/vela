@@ -1215,7 +1215,7 @@ pub(crate) fn lower_onto(mut out: Lowered, module: &Module) -> Result<Lowered, R
     let mut import_ids: HashMap<(String, String), u32> =
         out.imports.iter().enumerate().map(|(i, import)| (import.clone(), i as u32)).collect();
     for function in &module.functions {
-        let info = FunctionLowering::new(function, &mut out, &mut import_ids, &[])?.run()?;
+        let info = FunctionLowering::new(function, &mut out, &mut import_ids, &[], 0)?.run()?;
         out.debug.function(function, info.entry);
         out.funcs.push(info);
     }
@@ -1228,11 +1228,12 @@ pub(crate) fn lower_onto(mut out: Lowered, module: &Module) -> Result<Lowered, R
 
 /// Lowers functions compiled at runtime (by `eval`, `Function` or `require`), which call
 /// and name each other by their ids in `names`, and the main program's by those in `main`.
-/// One without blocks stays a stub.
+/// The first has id `first`. One without blocks stays a stub.
 pub(crate) fn lower_dynamic(
     functions: &[Function],
     names: &crate::FastMap<String, u32>,
     main: &crate::FastMap<String, u32>,
+    first: u32,
 ) -> Result<Lowered, RunError> {
     let mut out = Lowered::fresh();
     out.funcs.reserve(functions.len());
@@ -1253,7 +1254,7 @@ pub(crate) fn lower_dynamic(
             out.funcs.push(FuncInfo::later(function));
             continue;
         }
-        let info = FunctionLowering::new(function, &mut out, &mut import_ids, &[names, main])?.run()?;
+        let info = FunctionLowering::new(function, &mut out, &mut import_ids, &[names, main], first)?.run()?;
         out.debug.function(function, info.entry);
         out.funcs.push(info);
     }
@@ -1361,6 +1362,8 @@ struct FunctionLowering<'a> {
     out: &'a mut Lowered,
     import_ids: &'a mut HashMap<(String, String), u32>,
     names: &'a [&'a crate::FastMap<String, u32>],
+    /// The function id `out.meta` starts at.
+    first: u32,
     /// Per register: its slot.
     slots: Vec<u32>,
     /// Per local: its slot. A local that only a parameter initializes lives in the
@@ -1398,6 +1401,7 @@ impl<'a> FunctionLowering<'a> {
         out: &'a mut Lowered,
         import_ids: &'a mut HashMap<(String, String), u32>,
         names: &'a [&'a crate::FastMap<String, u32>],
+        first: u32,
     ) -> Result<Self, RunError> {
         let (reg_count, block_count) = numbers(function)?;
         // Escape analysis: a local needs a cell only if a closure can observe it.
@@ -1589,6 +1593,7 @@ impl<'a> FunctionLowering<'a> {
             out,
             import_ids,
             names,
+            first,
             slots,
             local_slots,
             temp,
@@ -2176,7 +2181,8 @@ impl<'a> FunctionLowering<'a> {
                 let func = self.func(function)?;
                 // A function value made fresh each time needs an allocation even without
                 // captures.
-                let fresh = self.out.meta.get(func as usize).is_some_and(|meta| meta.fresh);
+                let meta = func.checked_sub(self.first).and_then(|at| self.out.meta.get(at as usize));
+                let fresh = meta.is_some_and(|meta| meta.fresh);
                 if captures.is_empty() && !fresh {
                     Insn::Fn { dst, func }
                 } else {

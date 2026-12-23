@@ -147,7 +147,7 @@ impl Vm {
         for (i, function) in functions[..new].iter().enumerate() {
             file.names.insert(function.name.clone(), func_base + i as u32);
         }
-        let mut lowered = load::lower_dynamic(&functions, &file.names, &main.names)?;
+        let mut lowered = load::lower_dynamic(&functions, &file.names, &main.names, func_base)?;
 
         // Remap atoms into main_program + vm.heap.atoms.
         let pool = main.pool();
