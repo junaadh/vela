@@ -37,6 +37,7 @@ import {
   cipherSetAuthTag as hostCipherSetAuthTag,
   cipherGetAuthTag as hostCipherGetAuthTag,
   randomBytes as hostRandomBytes,
+  randomUUID as hostRandomUUID,
   timingSafeEqual as hostTimingSafeEqual,
   pbkdf2Sync as hostPbkdf2Sync,
   pbkdf2Async as hostPbkdf2Async,
@@ -976,8 +977,6 @@ export function randomFill<T extends RandomBuffer>(
   process.nextTick(callback, null, buffer);
 }
 
-const HEX_CHARS = '0123456789abcdef';
-
 export function randomUUID(options?: { disableEntropyCache?: boolean }): string {
   if (options !== undefined) {
     if (options === null || typeof options !== 'object') {
@@ -994,23 +993,7 @@ export function randomUUID(options?: { disableEntropyCache?: boolean }): string 
       );
     }
   }
-  const [ok, errMsg, bytes] = hostRandomBytes(16);
-  if (!ok) {
-    throw new Error(errMsg);
-  }
-  // RFC 4122 version 4
-  bytes[6] = (bytes[6] & 0x0f) | 0x40;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-
-  let out = '';
-  for (let i = 0; i < 16; i++) {
-    if (i === 4 || i === 6 || i === 8 || i === 10) {
-      out += '-';
-    }
-    const b = bytes[i];
-    out += HEX_CHARS[(b >> 4) & 0x0f] + HEX_CHARS[b & 0x0f];
-  }
-  return out;
+  return hostRandomUUID(options?.disableEntropyCache !== true);
 }
 
 const MAX_RANDOM_RANGE = 0xffff_ffff_ffff; // 2^48 - 1

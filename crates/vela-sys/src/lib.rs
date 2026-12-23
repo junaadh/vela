@@ -10,6 +10,7 @@ pub mod errors;
 pub mod fs;
 pub mod pages;
 pub mod process;
+pub mod random;
 pub mod reactor;
 pub mod region;
 pub mod shared;

@@ -2,10 +2,8 @@
 //!
 //! Pure safe Rust implementations of standard cryptographic primitives:
 //! MD5, SHA-1, SHA-224/256, SHA-384/512/512-224/512-256, HMAC, PBKDF2, HKDF,
-//! OS CSPRNG (`/dev/urandom`), and constant-time equality.
+//! the system's CSPRNG, and constant-time equality.
 
-use std::fs::File;
-use std::io::Read;
 use vela_host::{Registry, Resolver, Typed};
 use vela_vm::{Cx, Throw, TypedArray};
 
@@ -509,12 +507,49 @@ fn hkdf(alg: HashAlg, ikm: &[u8], salt: &[u8], info: &[u8], keylen: usize) -> Re
 
 fn random_bytes(size: usize) -> Result<Vec<u8>, String> {
     let mut buf = vec![0u8; size];
-    if size == 0 {
-        return Ok(buf);
-    }
-    let mut f = File::open("/dev/urandom").map_err(|e| e.to_string())?;
-    f.read_exact(&mut buf).map_err(|e| e.to_string())?;
+    vela_sys::random::fill(&mut buf).map_err(|e| e.to_string())?;
     Ok(buf)
+}
+
+/// How many UUIDs' random bytes are asked for at once, as Node's `kBatchSize`.
+const UUIDS: usize = 128;
+
+thread_local! {
+    /// Random bytes for UUIDs, and how many of the UUIDs were given out.
+    static UUID_BYTES: std::cell::RefCell<(Vec<[u8; 16]>, usize)> = const { std::cell::RefCell::new((Vec::new(), UUIDS)) };
+}
+
+/// An RFC 4122 version 4 UUID, from bytes of its own unless `cached` ones will do.
+fn random_uuid(cached: bool) -> std::io::Result<String> {
+    let mut bytes = if cached {
+        UUID_BYTES.with_borrow_mut(|(batch, used)| {
+            if *used == UUIDS {
+                batch.resize(UUIDS, [0; 16]);
+                vela_sys::random::fill(batch.as_flattened_mut())?;
+                *used = 0;
+            }
+            // Taken out: nobody can read it again.
+            let bytes = std::mem::take(&mut batch[*used]);
+            *used += 1;
+            std::io::Result::Ok(bytes)
+        })?
+    } else {
+        let mut bytes = [0; 16];
+        vela_sys::random::fill(&mut bytes)?;
+        bytes
+    };
+    bytes[6] = bytes[6] & 0x0f | 0x40;
+    bytes[8] = bytes[8] & 0x3f | 0x80;
+    let mut out = String::with_capacity(36);
+    for (at, byte) in bytes.into_iter().enumerate() {
+        if matches!(at, 4 | 6 | 8 | 10) {
+            out.push('-');
+        }
+        for digit in [byte >> 4, byte & 15] {
+            out.push(char::from(b"0123456789abcdef"[usize::from(digit)]));
+        }
+    }
+    Ok(out)
 }
 
 fn timing_safe_equal(a: &[u8], b: &[u8]) -> bool {
@@ -678,6 +713,11 @@ pub(crate) fn install(registry: &mut Registry) {
                     Ok(bytes) => (true, String::new(), Typed(bytes)),
                     Err(e) => (false, e, Typed(Vec::new())),
                 }
+            })
+        })
+        .and_then(|m| {
+            m.function("randomUUID", |_: &mut Cx, cached: bool| -> Result<String, Throw> {
+                random_uuid(cached).map_err(|error| Throw::error(error.to_string()))
             })
         })
         .and_then(|m| {

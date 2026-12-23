@@ -1054,6 +1054,8 @@ declare module 'vela:node/crypto' {
   export function cipherGetAuthTag(id: number): [boolean, string, Uint8Array];
   export function hmac(alg: string, key: Uint8Array, data: Uint8Array): [boolean, string, Uint8Array];
   export function randomBytes(size: number): [boolean, string, Uint8Array];
+  /** A version 4 UUID, of random bytes read ahead for several if `cached`. */
+  export function randomUUID(cached: boolean): string;
   export function timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean;
   export function pbkdf2Sync(
     password: Uint8Array,
@@ -1115,6 +1117,8 @@ declare module 'vela:eval' {
   export function evalCode(code: string, filename?: string): unknown;
   /** Indirect `eval`: global code, a classic script whose `let` and `const` are its own. */
   export function evalGlobal(code: string): unknown;
+  /** The function `code`, one function expression, makes; undefined if `known` and that text was not given before. */
+  export function evalFunction(code: string, known: boolean): unknown;
   /** A classic script: `var` and `function` become global properties, and `let` stays lexical. */
   /**
    * It is stopped after `timeout` ms, or by SIGINT if `breakOnSigint`: an error whose

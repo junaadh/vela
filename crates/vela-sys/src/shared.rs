@@ -242,10 +242,7 @@ fn alive(pid: u32) -> bool {
 
 fn random() -> io::Result<u64> {
     let mut bytes = [0u8; 8];
-    // SAFETY: writes the 8 bytes it is given.
-    if unsafe { libc::getentropy(bytes.as_mut_ptr().cast(), bytes.len()) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
+    crate::random::fill(&mut bytes)?;
     Ok(u64::from_ne_bytes(bytes))
 }
 
