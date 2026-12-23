@@ -332,6 +332,13 @@ fn flat_and_flat_map_in_the_vm() {
 }
 
 #[test]
+fn arrays_have_attributes_and_spec_steps() {
+    agree_with_file("array_attributes.cjs");
+    agree_with_file("array_method_steps.cjs");
+    agree_with_file("array_length_values.cjs");
+}
+
+#[test]
 fn json_text_of_values() {
     agree_with_file("json_layout.cjs");
     agree_with_file("json_plain.cjs");

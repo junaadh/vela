@@ -1,0 +1,94 @@
+shift like ["a",{"0":"b","2":"d","length":3,"x":1}]
+shift holes [1,[["1",3],["3",5]],4]
+shift null TypeError Cannot convert undefined or null to object
+shift frozen "TypeError"
+shift empty ["undef",{"length":0}]
+shift trace ["get length","get 0","has 1","delete 0","has 2","get 2","set 1","delete 2","set length"]
+unshift like [6,{"0":1,"1":2,"2":"a","3":"b","5":"d","length":6,"x":1}]
+unshift holes [7,[["0",1],["1",2],["2",1],["4",3],["6",5]],7]
+unshift null TypeError Cannot convert undefined or null to object
+unshift frozen "TypeError"
+unshift empty [2,{"0":1,"1":2,"length":2}]
+unshift trace ["get length","has 2","get 2","set 4","has 1","delete 3","has 0","get 0","set 2","set 0","set 1","set length"]
+unshift like [4,{"0":"a","1":"b","3":"d","length":4,"x":1}]
+unshift holes [5,[["0",1],["2",3],["4",5]],5]
+unshift null TypeError Cannot convert undefined or null to object
+unshift frozen "TypeError"
+unshift empty [0,{"length":0}]
+unshift trace ["get length","set length"]
+splice like [["b","undef"],{"0":"a","1":"d","length":2,"x":1}]
+splice holes [["undef",3],[["0",1],["2",5]],3]
+splice null TypeError Cannot convert undefined or null to object
+splice frozen "TypeError"
+splice empty [[],{"length":0}]
+splice trace ["get length","get constructor","has 1","has 2","get 2","delete 2","delete 1","set length"]
+splice like [["b"],{"0":"a","1":"n","2":"m","3":"o","5":"d","length":6,"x":1}]
+splice holes [["undef"],[["0",1],["1","n"],["2","m"],["3","o"],["4",3],["6",5]],7]
+splice null TypeError Cannot convert undefined or null to object
+splice frozen "TypeError"
+splice empty [[],{"0":"n","1":"m","2":"o","length":3}]
+splice trace ["get length","get constructor","has 1","has 2","get 2","set 4","set 1","set 2","set 3","set length"]
+splice like [[],{"0":"a","1":"b","3":"d","length":4,"x":1}]
+splice holes [[],[["0",1],["2",3],["4",5]],5]
+splice null TypeError Cannot convert undefined or null to object
+splice frozen "TypeError"
+splice empty [[],{"length":0}]
+splice trace ["get length","get constructor","set length"]
+splice like [["b","undef","d"],{"0":"a","length":1,"x":1}]
+splice holes [["undef",3,"undef",5],[["0",1]],1]
+splice null TypeError Cannot convert undefined or null to object
+splice frozen "TypeError"
+splice empty [[],{"length":0}]
+splice trace ["get length","get constructor","has 1","has 2","get 2","delete 2","delete 1","set length"]
+splice like [["d"],{"0":"a","1":"b","3":"z","length":4,"x":1}]
+splice holes [[5],[["0",1],["2",3],["4","z"]],5]
+splice null TypeError Cannot convert undefined or null to object
+splice frozen "TypeError"
+splice empty [[],{"0":"z","length":1}]
+splice trace ["get length","get constructor","has 2","get 2","set 2","set length"]
+copyWithin like ["same",{"0":"b","2":"d","3":"d","length":4,"x":1}]
+copyWithin holes ["same",[["1",3],["3",5],["4",5]],5]
+copyWithin null TypeError Cannot convert undefined or null to object
+copyWithin frozen "TypeError"
+copyWithin empty ["same",{}]
+copyWithin trace ["get length","has 1","delete 0","has 2","get 2","set 1"]
+copyWithin like ["same",{"0":"a","1":"a","2":"b","length":4,"x":1}]
+copyWithin holes ["same",[["0",1],["1",1],["3",3]],5]
+copyWithin null TypeError Cannot convert undefined or null to object
+copyWithin frozen "TypeError"
+copyWithin empty ["same",{}]
+copyWithin trace ["get length","has 1","delete 2","has 0","get 0","set 1"]
+copyWithin like ["same",{"0":"a","1":"a","2":"b","3":"d","length":4,"x":1}]
+copyWithin holes ["same",[["0",1],["1",1],["4",5]],5]
+copyWithin null TypeError Cannot convert undefined or null to object
+copyWithin frozen "TypeError"
+copyWithin empty ["same",{}]
+copyWithin trace ["get length","has 1","delete 2","has 0","get 0","set 1"]
+pop like ["d",{"0":"a","1":"b","length":3,"x":1}]
+pop holes [5,[["0",1],["2",3]],4]
+pop null TypeError Cannot convert undefined or null to object
+pop frozen "TypeError"
+pop empty ["undef",{"length":0}]
+pop trace ["get length","get 2","delete 2","set length"]
+push like [5,{"0":"a","1":"b","3":"d","4":"p","length":5,"x":1}]
+push holes [6,[["0",1],["2",3],["4",5],["5","p"]],6]
+push null TypeError Cannot convert undefined or null to object
+push frozen "TypeError"
+push empty [1,{"0":"p","length":1}]
+push trace ["get length","set 3","set length"]
+reverse like ["same",{"0":"d","2":"b","3":"a","length":4,"x":1}]
+reverse holes ["same",[["0",5],["2",3],["4",1]],5]
+reverse null TypeError Cannot convert undefined or null to object
+reverse frozen "TypeError"
+reverse empty ["same",{}]
+reverse trace ["get length","has 0","get 0","has 2","get 2","set 0","set 2"]
+too long TypeError Invalid array length
+too long none 9007199254740991
+too long splice TypeError Invalid array length
+rest of accessors [1,["g",3],[3]]
+rest of holes [1,["proto",3]]
+named length [[1,2,3],false,false,false]
+push fixed "TypeError"
+length object [1]
+object accessor to data {"value":"undef","writable":true,"enumerable":true,"configurable":true}
+same accessor [true,true,true,false,false,false]

@@ -71,6 +71,7 @@ __vela_native("setIntrinsic", 100, dateGuard);
 __vela_native("setIntrinsic", 101, dateValue);
 __vela_native("setIntrinsic", 103, ""[Symbol.iterator]());
 __vela_native("setIntrinsic", 104, flatten);
+__vela_native("setIntrinsic", 107, setArrayLength);
 
 // The functions the VM can do itself, in the order of `ALL` in heap/direct.rs.
 const sampleResolving = resolvingFunctions(undefined);

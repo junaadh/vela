@@ -130,7 +130,8 @@ impl Desugar {
     /// values (then closing it), when given: a pattern without a rest element. Only with
     /// `iteration`. Parameter lists are arrays already.
     fn iterable_taking(&mut self, src: Box<ast::Expr>, count: Option<usize>) -> Box<ast::Expr> {
-        self.chosen(src, count, true, "%is_array")
+        // All of it: the rest is copied at once, which only a plain array allows.
+        self.chosen(src, count, true, if count.is_some() { "%is_array" } else { "%spread_array" })
     }
 
     /// `src` when `check` says so, else what its iterator gives. Array patterns skip an
@@ -427,7 +428,8 @@ impl Desugar {
         steps.push((
             Target::Temp(record.clone()),
             cond(
-                call("%is_array", [ident(&source)]),
+                // The rest is copied at once, which only a plain array allows.
+                call(if array.elems.iter().any(|element| matches!(element, Some(ast::Pat::Rest(_)))) { "%spread_array" } else { "%is_array" }, [ident(&source)]),
                 Box::new(ast::Expr::Lit(ast::Lit::Null(ast::Null { span: DUMMY_SP }))),
                 call("%pattern_iterator", [ident(&source)]),
             ),

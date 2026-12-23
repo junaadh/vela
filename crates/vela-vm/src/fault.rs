@@ -56,7 +56,6 @@ faults! {
         CyclicPrototype = "Cyclic __proto__ value",
         FixedPrototype = "setting the prototype of this value is unsupported",
         DefineOnPrimitive = "defineProperty needs an object",
-        ArrayElementAttributes = "attributes on array elements are unsupported",
         NoArrayMethod = "unsupported array method",
         NoStringMethod = "unsupported string method",
         SpreadGetter = "spreading an object with an own getter is unsupported",

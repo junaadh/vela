@@ -98,6 +98,28 @@ function arraySpecies<U>(source: unknown, length: number): U[] | undefined {
   return new (C as new (length: number) => U[])(length);
 }
 
+// `array.length = value` for an object `value`, which the VM leaves to the library.
+const setArrayLength = function (this: unknown[], value: unknown): void {
+  this.length = arrayLength(value);
+};
+
+// Moves item `from` of `source` to `to`, or the lack of one.
+function moveItem(source: unknown[], from: number, to: number): void {
+  if (from in source) {
+    source[to] = source[from];
+  } else {
+    delete source[to];
+  }
+}
+
+// The length once `added` items join `len`.
+function grownLength(len: number, added: number): number {
+  if (len + added > 9007199254740991) {
+    throw new TypeError("Invalid array length");
+  }
+  return len + added;
+}
+
 // What a method returns: `out`, or its elements defined on `made`, what
 // `arraySpecies` gave. Some methods set `made`'s length too (`sized`).
 function speciesResult<U>(made: U[] | undefined, out: U[], sized: boolean): U[] {
@@ -175,16 +197,6 @@ function appendAll<T>(out: T[], source: ArrayLike<T>, keepHoles: boolean): void 
     } else {
       out.length = out.length + 1;
     }
-  }
-}
-
-// `to[at] = from[index]` when `present`, else a hole at `at`. `to` defaults to `from`.
-function moveElement<T>(from: T[], index: number, at: number, present: boolean, to?: T[]): void {
-  const target = to === undefined ? from : to;
-  if (present) {
-    target[at] = from[index];
-  } else {
-    delete target[at];
   }
 }
 
@@ -384,16 +396,22 @@ class Array<T> {
     return speciesResult(made, out, true);
   }
   copyWithin(target: number, start: number, end: number | undefined = undefined): this {
-    const len = this.length;
+    const source = toObject(this) as T[];
+    const len = toLength(source.length);
     const to = relative(target, len, 0);
     const from = relative(start, len, 0);
     const last = relative(end, len, len);
-    const items = copyRange(this, from, last);
-    const holey: boolean = __vela_native("holey", items);
-    for (let i = 0; i < items.length && to + i < len; i++) {
-      moveElement(items, i, to + i, !holey || i in items, this as T[]);
+    const count = last - from < len - to ? last - from : len - to;
+    if (from < to && to < from + count) {
+      for (let i = count - 1; i >= 0; i--) {
+        moveItem(source, from + i, to + i);
+      }
+    } else {
+      for (let i = 0; i < count; i++) {
+        moveItem(source, from + i, to + i);
+      }
     }
-    return this;
+    return source as this;
   }
   every(predicate: ArrayCallback<T, unknown>, thisArg: unknown = undefined): boolean {
     const source = toObject(this) as T[];
@@ -405,7 +423,7 @@ class Array<T> {
         continue;
       }
       const item = source[i];
-      if (item === undefined && !(i in source)) {
+      if (!holey && item === undefined && !(i in source)) {
         continue;
       }
       if (!__vela_call(predicate, thisArg, item, i, source)) {
@@ -434,7 +452,7 @@ class Array<T> {
         continue;
       }
       const item = source[i];
-      if (item === undefined && !(i in source)) {
+      if (!holey && item === undefined && !(i in source)) {
         continue;
       }
       if (__vela_call(predicate, thisArg, item, i, source)) {
@@ -505,7 +523,7 @@ class Array<T> {
         continue;
       }
       const item = source[i];
-      if (item === undefined && !(i in source)) {
+      if (!holey && item === undefined && !(i in source)) {
         continue;
       }
       const mapped = __vela_call(mapper, thisArg, item, i, source);
@@ -527,7 +545,7 @@ class Array<T> {
         continue;
       }
       const item = source[i];
-      if (item === undefined && !(i in source)) {
+      if (!holey && item === undefined && !(i in source)) {
         continue;
       }
       __vela_call(visit, thisArg, item, i, source);
@@ -540,28 +558,31 @@ class Array<T> {
     if (__vela_native("arrayDirect", this)) {
       return __vela_native("arrayBuiltin", this, "push", items);
     }
-    const target = this as unknown as { length: number; [index: number]: unknown };
-    let len = toLength(target.length);
-    for (const item of items) {
-      target[len] = item;
-      len++;
+    const source = toObject(this) as T[];
+    const len = toLength(source.length);
+    const total = len + items.length;
+    if (total > 9007199254740991) {
+      throw new TypeError("Pushing " + items.length + " elements on an array-like of length " + len + " is disallowed by ECMA-262");
     }
-    target.length = len;
-    return len;
+    for (let i = 0; i < items.length; i++) {
+      source[len + i] = items[i];
+    }
+    source.length = total;
+    return total;
   }
   pop(): T | undefined {
     if (__vela_native("arrayDirect", this)) {
       return __vela_native("arrayBuiltin", this, "pop", []);
     }
-    const target = this as unknown as { length: number; [index: number]: unknown };
-    const len = toLength(target.length);
+    const source = toObject(this) as T[];
+    const len = toLength(source.length);
     if (len === 0) {
-      target.length = 0;
+      source.length = 0;
       return undefined;
     }
-    const value = target[len - 1] as T;
-    delete target[len - 1];
-    target.length = len - 1;
+    const value = source[len - 1];
+    delete source[len - 1];
+    source.length = len - 1;
     return value;
   }
   slice(start?: number, end?: number): T[] {
@@ -664,7 +685,7 @@ class Array<T> {
         continue;
       }
       const item = source[i];
-      if (item === undefined && !(i in source)) {
+      if (!holey && item === undefined && !(i in source)) {
         out.length = i + 1;
         continue;
       }
@@ -698,7 +719,7 @@ class Array<T> {
         continue;
       }
       const item = source[i];
-      if (item === undefined && !(i in source)) {
+      if (!holey && item === undefined && !(i in source)) {
         continue;
       }
       acc = reducer(acc, item, i, source);
@@ -730,7 +751,7 @@ class Array<T> {
         continue;
       }
       const item = source[i];
-      if (item === undefined && !(i in source)) {
+      if (!holey && item === undefined && !(i in source)) {
         continue;
       }
       acc = reducer(acc, item, i, source);
@@ -738,42 +759,50 @@ class Array<T> {
     return acc;
   }
   reverse(): T[] {
-    const items = this as T[];
-    if (__vela_native("holey", items)) {
-      for (let i = 0, j = items.length - 1; i < j; i++, j--) {
-        const lower = i in items;
-        const upper = j in items;
-        const swap = items[i];
-        moveElement(items, j, i, upper);
-        if (lower) {
-          items[j] = swap;
-        } else {
-          delete items[j];
-        }
+    const source = toObject(this) as T[];
+    const len = toLength(source.length);
+    if (__vela_native("arrayDirect", source) && !__vela_native("holey", source)) {
+      for (let i = 0, j = len - 1; i < j; i++, j--) {
+        const swap = source[i];
+        source[i] = source[j];
+        source[j] = swap;
       }
-      return items;
+      return source;
     }
-    for (let i = 0, j = items.length - 1; i < j; i++, j--) {
-      const swap = items[i];
-      items[i] = items[j];
-      items[j] = swap;
+    for (let i = 0, j = len - 1; i < j; i++, j--) {
+      const lower = i in source;
+      const low = lower ? source[i] : undefined;
+      const upper = j in source;
+      const high = upper ? source[j] : undefined;
+      if (upper) {
+        source[i] = high as T;
+      } else if (lower) {
+        delete source[i];
+      }
+      if (lower) {
+        source[j] = low as T;
+      } else if (upper) {
+        delete source[j];
+      }
     }
-    return items;
+    return source;
   }
   shift(): T | undefined {
-    const items = this as T[];
-    if (items.length === 0) {
+    const source = toObject(this) as T[];
+    const len = toLength(source.length);
+    if (len === 0) {
+      source.length = 0;
       return undefined;
     }
-    const first = items[0];
-    if (__vela_native("spliceElements", items, 0, 1, undefined)) {
+    const first = source[0];
+    if (__vela_native("spliceElements", source, 0, 1, undefined)) {
       return first;
     }
-    const holey: boolean = __vela_native("holey", items);
-    for (let i = 1; i < items.length; i++) {
-      moveElement(items, i, i - 1, !holey || i in items);
+    for (let i = 1; i < len; i++) {
+      moveItem(source, i, i - 1);
     }
-    items.length = items.length - 1;
+    delete source[len - 1];
+    source.length = len - 1;
     return first;
   }
   some(predicate: ArrayCallback<T, unknown>, thisArg: unknown = undefined): boolean {
@@ -786,7 +815,7 @@ class Array<T> {
         continue;
       }
       const item = source[i];
-      if (item === undefined && !(i in source)) {
+      if (!holey && item === undefined && !(i in source)) {
         continue;
       }
       if (__vela_call(predicate, thisArg, item, i, source)) {
@@ -801,7 +830,8 @@ class Array<T> {
     return this;
   }
   splice(...args: unknown[]): T[] {
-    const len = this.length;
+    const source = toObject(this) as T[];
+    const len = toLength(source.length);
     const from = relative(args[0], len, 0);
     let count = 0;
     if (args.length === 1) {
@@ -811,17 +841,29 @@ class Array<T> {
       count = count < 0 ? 0 : count > len - from ? len - from : count;
     }
     const items = copyRange(args, 2, args.length) as T[];
-    const made = arraySpecies<T>(this, count);
-    const removed = speciesResult(made, copyRange(this, from, from + count), true);
-    if (__vela_native("spliceElements", this, from, count, items)) {
+    const added = items.length;
+    const total = grownLength(len - count, added);
+    const made = arraySpecies<T>(source, count);
+    const removed = speciesResult(made, copyRange(source, from, from + count), true);
+    if (__vela_native("spliceElements", source, from, count, items)) {
       return removed;
     }
-    const tail = copyRange(this, from + count, len);
-    this.length = from;
-    for (const item of items) {
-      this.push(item);
+    if (added < count) {
+      for (let i = from; i < len - count; i++) {
+        moveItem(source, i + count, i + added);
+      }
+      for (let i = len; i > total; i--) {
+        delete source[i - 1];
+      }
+    } else if (added > count) {
+      for (let i = len - count; i > from; i--) {
+        moveItem(source, i + count - 1, i + added - 1);
+      }
     }
-    appendAll(this as T[], tail, true);
+    for (let i = 0; i < added; i++) {
+      source[from + i] = items[i];
+    }
+    source.length = total;
     return removed;
   }
   toReversed(): T[] {
@@ -842,16 +884,22 @@ class Array<T> {
     return (typeof join === "function" ? __vela_call(join, source) : __vela_call(objectToString, source)) as string;
   }
   unshift(...items: T[]): number {
-    if (__vela_native("spliceElements", this, 0, 0, items)) {
-      return this.length;
+    const source = toObject(this) as T[];
+    const len = toLength(source.length);
+    const total = grownLength(len, items.length);
+    if (__vela_native("spliceElements", source, 0, 0, items)) {
+      return total;
     }
-    const rest = copyRange(this, 0, this.length);
-    this.length = 0;
-    for (const item of items) {
-      this.push(item);
+    if (items.length > 0) {
+      for (let i = len; i > 0; i--) {
+        moveItem(source, i - 1, i + items.length - 1);
+      }
+      for (let i = 0; i < items.length; i++) {
+        source[i] = items[i];
+      }
     }
-    appendAll(this as T[], rest, true);
-    return this.length;
+    source.length = total;
+    return total;
   }
   with(index: number, value: T): T[] {
     const len = this.length;

@@ -2,7 +2,7 @@
 //! prelude's function, which does the same and the rest, is not entered.
 
 use super::{
-    ARRAY, ARRAY_ITERATOR_NEXT, ARRAY_ITERATOR_PROTO, ARRAY_PROTO, ARRAY_VALUES, ArrayIteration, CUSTOM_PROTO, DATE_GUARD, DateNumeric, GLOBAL_OBJECT, HOLEY, ITERATOR_PROTO, ITERATOR_SELF, ITERATOR_SYMBOL, Heap, INDEX_ACCESSOR, MAP_ENTRIES, MAP_ITERATOR_NEXT, MAP_ITERATOR_PROTO, MAP_PROTO, MAP_SET, MAP_STORE, MAX_ARRAY, NO_HOST, NO_OBJECT, NO_PROXY, NO_SHAPE, OBJECT_PROTO, PLAIN_DATE, PLAIN_ARGUMENTS, MAPPED_ARGUMENTS, PLAIN_MAP, PLAIN_REGEXP, PLAIN_SET, PLAIN_WEAK_MAP, PLAIN_WEAK_SET, SET_ADD, SET_ITERATOR_NEXT, SET_ITERATOR_PROTO, SET_PROTO, SET_STORE, SET_VALUES, CollectionIteration, TO_PRIMITIVE_SYMBOL, WEAK_MAP_STORE, WEAK_SET_STORE,
+    ARRAY, ARRAY_ITERATOR_NEXT, ARRAY_ITERATOR_PROTO, ARRAY_PROTO, ARRAY_VALUES, ArrayIteration, CUSTOM_PROTO, DATE_GUARD, DateNumeric, GLOBAL_OBJECT, HOLEY, ITERATOR_PROTO, ITERATOR_SELF, ITERATOR_SYMBOL, Heap, INDEX_PROPS, MAP_ENTRIES, MAP_ITERATOR_NEXT, MAP_ITERATOR_PROTO, MAP_PROTO, MAP_SET, MAP_STORE, MAX_ARRAY, NO_HOST, NO_OBJECT, NO_PROXY, NO_SHAPE, OBJECT_PROTO, PLAIN_DATE, PLAIN_ARGUMENTS, MAPPED_ARGUMENTS, PLAIN_MAP, PLAIN_REGEXP, PLAIN_SET, PLAIN_WEAK_MAP, PLAIN_WEAK_SET, SET_ADD, SET_ITERATOR_NEXT, SET_ITERATOR_PROTO, SET_PROTO, SET_STORE, SET_VALUES, CollectionIteration, TO_PRIMITIVE_SYMBOL, WEAK_MAP_STORE, WEAK_SET_STORE,
     SPREADABLE_SYMBOL, STRING_ITERATOR, STRING_ITERATOR_NEXT, STRING_ITERATOR_PROTO, STRING_PROTO,
 };
 use crate::shape;
@@ -853,7 +853,7 @@ impl Heap {
             return Ok(false);
         };
         let flags = self.array(index)?.flags;
-        if flags & INDEX_ACCESSOR != 0 || flags & HOLEY != 0 && self.elements(index).contains(&Val::HOLE) {
+        if flags & INDEX_PROPS != 0 || flags & HOLEY != 0 && self.elements(index).contains(&Val::HOLE) {
             return Ok(false);
         }
         self.iterates_plainly(pool, value)
@@ -952,7 +952,7 @@ impl Heap {
             return false;
         };
         let rec = &self.arrays.items[index as usize];
-        rec.props == NO_OBJECT && rec.flags & (HOLEY | INDEX_ACCESSOR | CUSTOM_PROTO) == 0 && self.array_iteration_holds()
+        rec.props == NO_OBJECT && rec.flags & (HOLEY | INDEX_PROPS | CUSTOM_PROTO) == 0 && self.array_iteration_holds()
     }
 
     /// Whether what [Heap::check_array_iteration] found is still so.
@@ -1422,7 +1422,7 @@ impl Heap {
         let V::Array(index) = item.unpack() else {
             return None;
         };
-        self.arrays.get(index).filter(|rec| rec.flags & (HOLEY | INDEX_ACCESSOR) == 0)?;
+        self.arrays.get(index).filter(|rec| rec.flags & (HOLEY | INDEX_PROPS) == 0)?;
         match self.elements(index) {
             &[key, value, ..] => Some((key, value)),
             _ => None,
@@ -1507,7 +1507,7 @@ impl Heap {
     /// code or fail, `out` then being of no use.
     pub(crate) fn list_values(&mut self, pool: Pool<'_>, list: Val, out: &mut Vec<Val>) -> bool {
         match list.unpack() {
-            V::Array(index) if self.arrays.get(index).is_some_and(|rec| rec.flags & (HOLEY | INDEX_ACCESSOR) == 0) => {
+            V::Array(index) if self.arrays.get(index).is_some_and(|rec| rec.flags & (HOLEY | INDEX_PROPS) == 0) => {
                 out.extend_from_slice(self.elements(index));
                 true
             }
@@ -1559,7 +1559,7 @@ impl Heap {
             }
             match part.unpack() {
                 V::Array(index) => {
-                    if self.arrays.get(index).is_none_or(|rec| rec.flags & (HOLEY | INDEX_ACCESSOR) != 0) {
+                    if self.arrays.get(index).is_none_or(|rec| rec.flags & (HOLEY | INDEX_PROPS) != 0) {
                         return Ok(None);
                     }
                     out.extend_from_slice(self.elements(index));
@@ -1582,7 +1582,7 @@ impl Heap {
             return Ok(None);
         };
         if self.proto_indices
-            || rec.flags & (INDEX_ACCESSOR | CUSTOM_PROTO) != 0
+            || rec.flags & (INDEX_PROPS | CUSTOM_PROTO) != 0
             || !self.plain_array_species(target)
         {
             return Ok(None);
@@ -1623,7 +1623,7 @@ impl Heap {
             if stack.len() <= max_depth {
                 match item.unpack() {
                     V::Array(inner) => {
-                        if self.arrays.get(inner).is_none_or(|rec| rec.flags & (INDEX_ACCESSOR | CUSTOM_PROTO) != 0)
+                        if self.arrays.get(inner).is_none_or(|rec| rec.flags & (INDEX_PROPS | CUSTOM_PROTO) != 0)
                             || stack.len() >= MAX_STACK
                         {
                             return Ok(None);
@@ -1919,7 +1919,7 @@ impl Heap {
     pub(crate) fn push_mapped(&mut self, made: Val, given: Val) -> Result<bool, RunError> {
         match given.unpack() {
             V::Array(array) => {
-                if self.array(array)?.flags & (HOLEY | INDEX_ACCESSOR) != 0 {
+                if self.array(array)?.flags & (HOLEY | INDEX_PROPS) != 0 {
                     return Ok(false);
                 }
                 self.append_array(made, given)?;
@@ -1943,7 +1943,7 @@ impl Heap {
         let inherited = self.proto_indices;
         let into = self.arrays.get_mut(made.as_array()?)?;
         let len = into.len.checked_add(from.len)?;
-        if from.flags & (HOLEY | INDEX_ACCESSOR) != 0 || into.flags != 0 || inherited || len > into.capacity {
+        if from.flags & (HOLEY | INDEX_PROPS) != 0 || into.flags != 0 || inherited || len > into.capacity {
             return None;
         }
         let (start, at) = (from.start as usize, (into.start + into.len) as usize);

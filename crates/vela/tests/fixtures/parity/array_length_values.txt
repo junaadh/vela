@@ -1,0 +1,35 @@
+str 1|1
+str def 1
+empty 0|
+empty def 0
+null 0|
+null def 0
+true 1|1
+true def 1
+undef RangeError Invalid array length
+undef def RangeError Invalid array length
+word RangeError Invalid array length
+word def RangeError Invalid array length
+half RangeError Invalid array length
+half def RangeError Invalid array length
+neg RangeError Invalid array length
+neg def RangeError Invalid array length
+sym TypeError Cannot convert a Symbol value to a number
+sym def TypeError Cannot convert a Symbol value to a number
+big TypeError Cannot convert a BigInt value to a number
+big def TypeError Cannot convert a BigInt value to a number
+arr 2|1,2
+arr def 2
+date 1|1
+date def 1
+boxed 2|1,2
+boxed def 2
+obj RangeError Invalid array length
+obj def RangeError Invalid array length
+twice 2,1,2,object
+grows during 5
+throws RangeError mine
+changes RangeError Invalid array length
+computed 1
+compound 1
+reflect true,1

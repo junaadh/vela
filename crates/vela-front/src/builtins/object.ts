@@ -256,6 +256,15 @@ function defineOrThrow<T extends object>(target: T, key: PropertyKey, desc: Prop
   return target;
 }
 
+// `value` as an array's length. An object converts twice, as ArraySetLength is written.
+function arrayLength(value: unknown): number {
+  const length = toNumber(value) >>> 0;
+  if (length !== toNumber(value)) {
+    throw new RangeError("Invalid array length");
+  }
+  return length;
+}
+
 // ArraySetLength, for `Object.defineProperty(array, "length", descriptor)`. False leaves
 // it to `ordinaryDefine`: a length that becomes read-only.
 function defineLength(array: unknown[], descriptor: PropertyDescriptor): boolean {
@@ -263,10 +272,7 @@ function defineLength(array: unknown[], descriptor: PropertyDescriptor): boolean
   const fixed = "get" in descriptor || "set" in descriptor || descriptor.configurable || descriptor.enumerable;
   let length = array.length;
   if ("value" in descriptor) {
-    length = toNumber(descriptor.value);
-    if (length < 0 || length > 4294967295 || __vela_native("trunc", length) !== length) {
-      throw new RangeError("Invalid array length");
-    }
+    length = arrayLength(descriptor.value);
   }
   if (fixed || (!writable && (length !== array.length || descriptor.writable))) {
     throw new TypeError("Cannot redefine property: length");
@@ -312,7 +318,9 @@ function ordinaryDefine<T>(target: T, key: PropertyKey, descriptor: PropertyDesc
     return had ? old & bit : 0;
   };
   const flags = attribute("writable", 1) | attribute("enumerable", 2) | attribute("configurable", 4);
-  const value = "value" in descriptor ? descriptor.value : had ? (target as Properties)[key] : undefined;
+  // What was an accessor has no value to keep.
+  const keeps = had && ((old & 8) === 0 || exportData);
+  const value = "value" in descriptor ? descriptor.value : keeps ? (target as Properties)[key] : undefined;
   return __vela_native("defineProperty", target, key, value, flags);
 }
 

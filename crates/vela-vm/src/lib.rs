@@ -3762,7 +3762,9 @@ impl Vm {
         }
         if matches!(
             &error,
-            RunError::Fault(Fault::ReadOnly | Fault::NotExtensible | Fault::GetterOnly | Fault::SetOnPrimitive)
+            RunError::Fault(
+                Fault::ReadOnly | Fault::NotExtensible | Fault::GetterOnly | Fault::SetOnPrimitive | Fault::Undeletable
+            )
         ) && let Some(next) = self.skip_sloppy_write(program)
         {
             return Ok(next);

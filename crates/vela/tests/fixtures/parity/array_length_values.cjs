@@ -1,0 +1,7 @@
+// Every kind of value as an array length.
+const lines = [];
+{
+const console = { log: (...parts) => lines.push(parts.map(String).join(' ')) };
+const show = (n, f) => { try { console.log(n, String(f())); } catch (e) { console.log(n, e.name, e.message); } }; for (const [n, v] of [['str', '1'], ['empty', ''], ['null', null], ['true', true], ['undef', undefined], ['word', 'x'], ['half', 1.5], ['neg', -1], ['sym', Symbol()], ['big', 1n], ['arr', [2]], ['date', new Date(1)], ['boxed', new Number(2)], ['obj', {}]]) { show(n, () => { const a = [1, 2, 3]; a.length = v; return a.length + '|' + a; }); show(n + ' def', () => { const a = [1, 2, 3]; Object.defineProperty(a, 'length', { value: v }); return a.length; }); } show('twice', () => { let n = 0; const a = [1, 2, 3]; const r = (a.length = { valueOf() { n++; return 2; } }); return [n, a, typeof r]; }); show('grows during', () => { const a = [1, 2, 3]; a.length = { valueOf() { a.push(4); return 5; } }; return a.length; }); show('throws', () => { [].length = { valueOf() { throw new RangeError('mine'); } }; }); show('changes', () => { let n = 0; [].length = { valueOf() { return n++; } }; }); show('computed', () => { const a = [1, 2]; a['len' + 'gth'] = { valueOf: () => 1 }; return a.length; }); show('compound', () => { const a = [1, 2, 3]; a.length -= 1; a.length--; return a; }); show('reflect', () => { const a = [1, 2]; return [Reflect.set(a, 'length', '1'), a]; });
+}
+module.exports = lines.join('\n').trimEnd();
