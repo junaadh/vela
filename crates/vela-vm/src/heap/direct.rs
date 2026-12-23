@@ -68,6 +68,10 @@ pub(crate) enum Direct {
     DateToISOString,
     /// `Date.prototype.getUTC*` (0=FullYear..7=Milliseconds).
     DateUtc(u8),
+    /// `Date.prototype.get*` of the same fields, and 8 for `getTimezoneOffset`.
+    DateLocal(u8),
+    /// `Date.UTC`.
+    DateUtcOf,
     /// Constructors: see `Heap::direct_construct`.
     NewRegExp,
     NewDate,
@@ -318,7 +322,7 @@ impl Each {
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 195] = [
+const ALL: [Direct; 205] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -514,6 +518,16 @@ const ALL: [Direct; 195] = [
     Direct::NewTyped(9),
     Direct::NewTyped(10),
     Direct::NewTyped(11),
+    Direct::DateLocal(0),
+    Direct::DateLocal(1),
+    Direct::DateLocal(2),
+    Direct::DateLocal(3),
+    Direct::DateLocal(4),
+    Direct::DateLocal(5),
+    Direct::DateLocal(6),
+    Direct::DateLocal(7),
+    Direct::DateLocal(8),
+    Direct::DateUtcOf,
 ];
 
 /// A built-in function's own entry: its receiver and its arguments, where every call leaves
@@ -555,7 +569,20 @@ const LEAVES: [Leaf; ALL.len()] = leaves!(
     126 127 128 129 130 131 132 133 134 135 136 137 138 139 140
     141 142 143 144 145 146 147 148 149 150 151 152 153 154 155 156 157 158 159 160 161 162 163 164 165 166 167 168 169
     170 171 172 173 174 175 176 177 178 179 180 181 182 183 184 185 186 187 188 189 190 191 192 193 194
+    195 196 197 198 199 200 201 202 203 204
 );
+
+/// `args` as the fields of a `Date`, when they are all numbers.
+fn number_fields(args: &[Val]) -> Option<([f64; 7], usize)> {
+    let mut fields = [0.0; 7];
+    if args.is_empty() || !args.iter().all(|arg| arg.as_num().is_some()) {
+        return None;
+    }
+    for (field, arg) in fields.iter_mut().zip(args) {
+        *field = arg.as_num()?;
+    }
+    Some((fields, args.len().min(7)))
+}
 
 impl Heap {
     /// Registers prelude function `callee` as `ALL[which]`.
@@ -674,6 +701,11 @@ impl Heap {
                 Some(time) if time.is_finite() => Some(self.alloc_bytes(super::date::iso_text(time).as_bytes())?),
                 _ => None,
             },
+            Direct::DateLocal(field) => match self.date_value(target).and_then(Val::as_num) {
+                Some(time) => Some(Val::num(self.local_field(time, field))),
+                None => None,
+            },
+            Direct::DateUtcOf => number_fields(args).map(|(fields, len)| Val::num(self.time_of(&fields[..len], false))),
             Direct::DateUtc(field) => self.date_value(target).and_then(Val::as_num).map(|t| Val::num(super::date::utc_field(t, field))),
             Direct::ReturnThis => Some(target),
             Direct::TypedLength => self.typed_array(target).map(|(view, _)| Val::num(f64::from(view.length))),
@@ -1515,7 +1547,10 @@ impl Heap {
                             None => return Ok(false),
                         },
                     },
-                    _ => return Ok(false),
+                    _ => match number_fields(args) {
+                        Some((fields, len)) => Val::num(self.time_of(&fields[..len], true)),
+                        None => return Ok(false),
+                    },
                 };
                 // TimeClip.
                 let time = time.as_num().filter(|time| time.abs() <= 8.64e15).map_or(f64::NAN, |time| time.trunc() + 0.0);

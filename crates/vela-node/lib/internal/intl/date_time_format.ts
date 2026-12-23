@@ -55,7 +55,6 @@ const {
   DatePrototypeGetUTCMinutes,
   DatePrototypeGetUTCMonth,
   DatePrototypeGetUTCSeconds,
-  FunctionPrototypeCall,
   MathAbs,
   MathFloor,
   Number,
@@ -1773,10 +1772,17 @@ export function setDateTimeFormatCtor(ctor: Function): void {
   DateTimeFormatCtor = ctor;
 }
 
-function formatWith(formatter: object, value: number): string {
-  const format = ReflectGet(formatter, 'format') as (date?: unknown) => string;
-  return FunctionPrototypeCall(format, formatter, value);
+/** What a `Date` method last wrote with: for a locale's name and no options, in the local zone, as V8 keeps it. */
+interface LastFormat {
+  locale: string;
+  zone: string | undefined;
+  slots: Slots;
 }
+const lastFormats: Record<'toLocaleString' | 'toLocaleDateString' | 'toLocaleTimeString', LastFormat | undefined> = {
+  toLocaleString: undefined,
+  toLocaleDateString: undefined,
+  toLocaleTimeString: undefined,
+};
 
 export function dateToLocale(kind: 'toLocaleString' | 'toLocaleDateString' | 'toLocaleTimeString', date: unknown, locales: unknown, options: unknown): string {
   let tv: number;
@@ -1786,8 +1792,13 @@ export function dateToLocale(kind: 'toLocaleString' | 'toLocaleDateString' | 'to
     throw new TypeError(`Method Date.prototype.${kind} called on incompatible receiver ${receiverText(date)}`);
   }
   if (tv !== tv) return 'Invalid Date';
+  const kept = options === undefined && typeof locales === 'string';
+  const last = lastFormats[kind];
+  const zone = kept ? zoneInfo(undefined, tv)?.[0] : undefined;
+  if (kept && last !== undefined && last.locale === locales && last.zone === zone) return formatText(last.slots, tv);
   const required = kind === 'toLocaleDateString' ? 'date' : kind === 'toLocaleTimeString' ? 'time' : 'any';
   const defaults = kind === 'toLocaleDateString' ? 'date' : kind === 'toLocaleTimeString' ? 'time' : 'all';
-  const formatter = createDateTimeFormat(DateTimeFormatCtor, locales, toDateTimeOptions(options, required, defaults));
-  return formatWith(formatter, tv);
+  const made = initializeDateTimeFormat(locales, toDateTimeOptions(options, required, defaults));
+  if (kept) lastFormats[kind] = { locale: locales, zone, slots: made };
+  return formatText(made, tv);
 }

@@ -85,6 +85,23 @@ fn instant(time: f64) -> Timestamp {
     Timestamp::from_millisecond((time as i64).clamp(min, max)).unwrap_or(Timestamp::UNIX_EPOCH)
 }
 
+/// `time`, or past what the zone database covers the same time in a year it does: the calendar,
+/// and so what a zone's rule says of a day, repeats every 400 years.
+fn cycled(time: f64) -> f64 {
+    const CYCLE: f64 = 146_097.0 * MS_PER_DAY;
+    let over = time - Timestamp::MAX.as_millisecond() as f64;
+    if over < 0.0 { time } else { time - ((over / CYCLE).floor() + 1.0) * CYCLE }
+}
+
+/// The time values the local zone keeps one offset in, once it was asked for.
+#[derive(Clone, Copy, Default)]
+pub(super) struct ZoneSpan {
+    from: f64,
+    until: f64,
+    /// In milliseconds ahead of UTC.
+    offset: f64,
+}
+
 /// A local time, for [Heap::date_format].
 struct Fields {
     year: i64,
@@ -241,24 +258,79 @@ impl Heap {
     /// `local` a local one (in a gap or an overlap, the offset before the change).
     pub(crate) fn date_offset(&mut self, time: Val, local: Val) -> Result<Val, RunError> {
         let time = time.as_num().unwrap_or(f64::NAN);
+        Ok(Val::num(if local.truthy() { self.offset_of_local(time) } else { self.offset_at(time) }))
+    }
+
+    /// The milliseconds the local zone is ahead of UTC at UTC time `time`; 0 when that is no time.
+    fn offset_at(&mut self, time: f64) -> f64 {
+        if time >= self.zone_span.from && time < self.zone_span.until {
+            return self.zone_span.offset;
+        }
         if !time.is_finite() {
-            return Ok(Val::num(0.0));
+            return 0.0;
         }
-        let clamped = time.clamp(
-            Timestamp::MIN.as_millisecond() as f64,
-            Timestamp::MAX.as_millisecond() as f64,
-        ) as i64;
-        let Ok(at) = Timestamp::from_millisecond(clamped) else {
-            return Ok(Val::num(0.0));
-        };
-        let zone = self.zone().clone();
-        if local.truthy() {
-            let civil = TimeZone::UTC.to_datetime(at);
-            if let Ok(utc) = zone.to_ambiguous_timestamp(civil).compatible() {
-                return Ok(Val::num((clamped - utc.as_millisecond()) as f64));
-            }
+        let known = Timestamp::MAX.as_millisecond() as f64;
+        if time >= known {
+            return self.offset_at(cycled(time));
         }
-        Ok(Val::num(f64::from(zone.to_offset(at).seconds()) * 1000.0))
+        let at = instant(time);
+        let zone = self.zone();
+        let offset = f64::from(zone.to_offset(at).seconds()) * 1000.0;
+        // From the change at `at` or before it.
+        let after = at.checked_add(jiff::SignedDuration::from_nanos(1)).unwrap_or(at);
+        let from = zone.preceding(after).next().map_or(f64::NEG_INFINITY, |change| change.timestamp().as_millisecond() as f64);
+        let until = zone.following(at).next().map_or(known, |change| change.timestamp().as_millisecond() as f64);
+        self.zone_span = ZoneSpan { from, until, offset };
+        offset
+    }
+
+    /// [Self::offset_at] for a local time: in a gap or an overlap, the offset before the change.
+    fn offset_of_local(&mut self, time: f64) -> f64 {
+        if !time.is_finite() {
+            return 0.0;
+        }
+        let offset = self.offset_at(time);
+        // No change is as near as two offsets can differ.
+        if time - 2.0 * MS_PER_DAY >= self.zone_span.from && time + 2.0 * MS_PER_DAY < self.zone_span.until {
+            return offset;
+        }
+        let at = instant(cycled(time));
+        let civil = TimeZone::UTC.to_datetime(at);
+        match self.zone().to_ambiguous_timestamp(civil).compatible() {
+            Ok(utc) => (at.as_millisecond() - utc.as_millisecond()) as f64,
+            Err(_) => offset,
+        }
+    }
+
+    /// Local field `field` (as [utc_field], and 8 for `getTimezoneOffset`) of a time value.
+    pub(super) fn local_field(&mut self, time: f64, field: u8) -> f64 {
+        if !time.is_finite() {
+            return f64::NAN;
+        }
+        let offset = self.offset_at(time);
+        if field == 8 { ((0.0 - offset) / 60_000.0).trunc() + 0.0 } else { utc_field(time + offset, field) }
+    }
+
+    /// The time value `new Date(year, month, ...)` has, or with `local` false `Date.UTC`'s.
+    pub(super) fn time_of(&mut self, fields: &[f64], local: bool) -> f64 {
+        let field = |at: usize, missing: f64| fields.get(at).copied().unwrap_or(missing);
+        let all = [field(0, f64::NAN), field(1, 0.0), field(2, 1.0), field(3, 0.0), field(4, 0.0), field(5, 0.0), field(6, 0.0)];
+        if !all.iter().all(|field| field.is_finite()) {
+            return f64::NAN;
+        }
+        // V8's limits.
+        if all[0].abs() > 1e6 || all[1].abs() > 1e7 {
+            return f64::NAN;
+        }
+        let [year, month, date, hour, minute, second, ms] = all.map(f64::trunc);
+        let year = if (0.0..=99.0).contains(&year) { 1900.0 + year } else { year };
+        let time = (days_to_month(year, month) + date - 1.0) * MS_PER_DAY + (hour * 3_600_000.0 + minute * 60_000.0 + second * 1000.0 + ms);
+        if !time.is_finite() {
+            return f64::NAN;
+        }
+        let time = if local { time - self.offset_of_local(time) } else { time };
+        // TimeClip.
+        if time.abs() <= 8.64e15 { time.trunc() + 0.0 } else { f64::NAN }
     }
 
     /// `[id, offset, daylight]` of the zone `id` names in any case, or the local one, at UTC
@@ -416,6 +488,7 @@ impl Heap {
     /// is the system's; a name that means nothing is UTC.
     pub(crate) fn set_zone(&mut self, pool: Pool<'_>, id: Val) -> Result<(), RunError> {
         self.zone_renamed = true;
+        self.zone_span = ZoneSpan::default();
         self.zone = Some(if id == Val::UNDEFINED {
             // The variable is still in the process's own environment, where jiff would look.
             let link = std::fs::read_link("/etc/localtime").unwrap_or_default();

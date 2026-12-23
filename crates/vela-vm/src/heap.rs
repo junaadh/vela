@@ -1011,6 +1011,7 @@ pub(crate) struct Heap {
     zone: Option<jiff::tz::TimeZone>,
     /// Last named time zone resolved by `date_format`, avoiding repeated database lookups.
     cached_zone: Option<(String, jiff::tz::TimeZone)>,
+    zone_span: date::ZoneSpan,
     /// The zone was set, and the prelude still has the names of the one before.
     pub(crate) zone_renamed: bool,
     /// How many deletes there were, so that a `for...in` knows when to look for its keys.

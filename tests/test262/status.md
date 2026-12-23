@@ -6,19 +6,14 @@ TC39's test262 at the commit in `tests/test262/fetch.sh`, run by
 | | tests |
 |---|---|
 | total | 52505 |
-| pass | 44443 |
+| pass | 44460 |
 | skip | 1125 |
-| fail or not run | 6937 |
+| fail or not run | 6920 |
 
-## Commonest failures under test/built-ins/ArrayBuffer (last report)
+## Commonest failures under test/intl402/Date (last report)
 
 | tests | reason | e.g. |
 |---|---|---|
-| 1 | runtime TestNError: Expected a RangeError but got a TestNError | built-ins/ArrayBuffer/options-maxbytelength-compared-before-object-creation.js |
-| 1 | runtime TestNError: `` option is N PiB Expected a RangeError to be thrown but no exception was thrown at all | built-ins/ArrayBuffer/options-maxbytelength-allocation-limit.js |
-| 1 | runtime TestNError: length descriptor value should be N; length value should be N | built-ins/ArrayBuffer/length.js |
-| 1 | runtime TestNError: newTarget.prototype is undefined Expected SameValue(«», «») to be true | built-ins/ArrayBuffer/newtarget-prototype-is-not-object.js |
-| 1 | runtime TypeError: undefined is not a constructor | built-ins/ArrayBuffer/proto-from-ctor-realm.js |
 
 ## By area
 
@@ -45,7 +40,7 @@ TC39's test262 at the commit in `tests/test262/fetch.sh`, run by
 | built-ins/DisposableStack | 91 | 0 | 93 |
 | built-ins/Error | 54 | 35 | 93 |
 | built-ins/FinalizationRegistry | 31 | 0 | 47 |
-| built-ins/Function | 406 | 0 | 509 |
+| built-ins/Function | 421 | 0 | 509 |
 | built-ins/GeneratorFunction | 9 | 0 | 23 |
 | built-ins/GeneratorPrototype | 61 | 0 | 61 |
 | built-ins/Infinity | 6 | 0 | 6 |
@@ -93,7 +88,7 @@ TC39's test262 at the commit in `tests/test262/fetch.sh`, run by
 | intl402/Array | 1 | 0 | 2 |
 | intl402/BigInt | 7 | 0 | 11 |
 | intl402/Collator | 30 | 0 | 66 |
-| intl402/Date | 10 | 0 | 12 |
+| intl402/Date | 12 | 0 | 12 |
 | intl402/DateTimeFormat | 216 | 0 | 248 |
 | intl402/DisplayNames | 4 | 0 | 57 |
 | intl402/DurationFormat | 105 | 0 | 110 |

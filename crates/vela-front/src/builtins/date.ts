@@ -119,14 +119,12 @@ function makeTime(hour: number, min: number, sec: number, ms: number): number {
 
 // MakeDay.
 function makeDay(year: number, month: number, date: number): number {
-  if (!finite(year) || !finite(month) || !finite(date)) {
+  // The limits are V8's.
+  if (!(Math.abs(year) <= 1000000 && Math.abs(month) <= 10000000) || !finite(date)) {
     return NaN;
   }
   const m = integerPart(month);
   const ym = integerPart(year) + Math.floor(m / 12);
-  if (Math.abs(ym) > 400000) {
-    return NaN;
-  }
   const mn = positiveModulo(m, 12);
   const day = dayFromYear(ym) + DAYS_BEFORE[mn] + (mn > 1 && isLeapYear(ym) ? 1 : 0);
   return day + integerPart(date) - 1;
@@ -296,7 +294,7 @@ class Date {
   }
   getTimezoneOffset(): number {
     const t = thisTimeValue(this);
-    return t !== t ? NaN : (t - localTime(t)) / 60000;
+    return t !== t ? NaN : Math.trunc((t - localTime(t)) / 60000) + 0;
   }
   getFullYear(): number {
     const t = thisTimeValue(this);

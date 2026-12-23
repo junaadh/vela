@@ -5684,6 +5684,8 @@ built-ins/Function/S15.3_A3_T6.js
 built-ins/Function/StrictFunction_reservedwords_with.js
 built-ins/Function/instance-name.js
 built-ins/Function/internals/Call/class-ctor.js
+built-ins/Function/internals/Construct/derived-return-val.js
+built-ins/Function/internals/Construct/derived-this-uninitialized.js
 built-ins/Function/is-a-constructor.js
 built-ins/Function/length/15.3.3.2-1.js
 built-ins/Function/length/S15.3.5.1_A1_T1.js
@@ -5737,6 +5739,9 @@ built-ins/Function/prototype/apply/S15.3.4.3_A3_T6.js
 built-ins/Function/prototype/apply/S15.3.4.3_A3_T7.js
 built-ins/Function/prototype/apply/S15.3.4.3_A3_T8.js
 built-ins/Function/prototype/apply/S15.3.4.3_A3_T9.js
+built-ins/Function/prototype/apply/S15.3.4.3_A5_T1.js
+built-ins/Function/prototype/apply/S15.3.4.3_A5_T2.js
+built-ins/Function/prototype/apply/S15.3.4.3_A5_T3.js
 built-ins/Function/prototype/apply/S15.3.4.3_A5_T4.js
 built-ins/Function/prototype/apply/S15.3.4.3_A5_T5.js
 built-ins/Function/prototype/apply/S15.3.4.3_A5_T6.js
@@ -5778,8 +5783,13 @@ built-ins/Function/prototype/bind/15.3.4.5-2-14.js
 built-ins/Function/prototype/bind/15.3.4.5-2-15.js
 built-ins/Function/prototype/bind/15.3.4.5-2-16.js
 built-ins/Function/prototype/bind/15.3.4.5-2-2.js
+built-ins/Function/prototype/bind/15.3.4.5-2-3.js
+built-ins/Function/prototype/bind/15.3.4.5-2-4.js
+built-ins/Function/prototype/bind/15.3.4.5-2-5.js
 built-ins/Function/prototype/bind/15.3.4.5-2-6.js
 built-ins/Function/prototype/bind/15.3.4.5-2-7.js
+built-ins/Function/prototype/bind/15.3.4.5-2-8.js
+built-ins/Function/prototype/bind/15.3.4.5-2-9.js
 built-ins/Function/prototype/bind/15.3.4.5-3-1.js
 built-ins/Function/prototype/bind/15.3.4.5-6-1.js
 built-ins/Function/prototype/bind/15.3.4.5-6-10.js
@@ -5837,9 +5847,11 @@ built-ins/Function/prototype/bind/instance-construct-newtarget-boundtarget-bound
 built-ins/Function/prototype/bind/instance-construct-newtarget-boundtarget.js
 built-ins/Function/prototype/bind/instance-construct-newtarget-self-new.js
 built-ins/Function/prototype/bind/instance-construct-newtarget-self-reflect.js
+built-ins/Function/prototype/bind/instance-length-default-value.js
 built-ins/Function/prototype/bind/instance-length-exceeds-int32.js
 built-ins/Function/prototype/bind/instance-length-prop-desc.js
 built-ins/Function/prototype/bind/instance-length-remaining-args.js
+built-ins/Function/prototype/bind/instance-length-tointeger.js
 built-ins/Function/prototype/bind/instance-name-chained.js
 built-ins/Function/prototype/bind/instance-name-error.js
 built-ins/Function/prototype/bind/instance-name-non-string.js
@@ -5870,6 +5882,9 @@ built-ins/Function/prototype/call/S15.3.4.4_A3_T6.js
 built-ins/Function/prototype/call/S15.3.4.4_A3_T7.js
 built-ins/Function/prototype/call/S15.3.4.4_A3_T8.js
 built-ins/Function/prototype/call/S15.3.4.4_A3_T9.js
+built-ins/Function/prototype/call/S15.3.4.4_A5_T1.js
+built-ins/Function/prototype/call/S15.3.4.4_A5_T2.js
+built-ins/Function/prototype/call/S15.3.4.4_A5_T3.js
 built-ins/Function/prototype/call/S15.3.4.4_A5_T4.js
 built-ins/Function/prototype/call/S15.3.4.4_A5_T5.js
 built-ins/Function/prototype/call/S15.3.4.4_A5_T6.js
@@ -22042,9 +22057,11 @@ intl402/Collator/subclassing.js
 intl402/Collator/supportedLocalesOf/taint-Object-prototype.js
 intl402/Collator/taint-Object-prototype.js
 intl402/Collator/unicode-ext-seq-with-attribute.js
+intl402/Date/prototype/returns-same-results-as-DateTimeFormat.js
 intl402/Date/prototype/taint-Intl-DateTimeFormat.js
 intl402/Date/prototype/this-value-invalid-date.js
 intl402/Date/prototype/this-value-non-date.js
+intl402/Date/prototype/throws-same-exceptions-as-DateTimeFormat.js
 intl402/Date/prototype/toLocaleDateString/builtin.js
 intl402/Date/prototype/toLocaleDateString/length.js
 intl402/Date/prototype/toLocaleString/builtin.js

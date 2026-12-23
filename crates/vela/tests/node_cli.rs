@@ -1253,6 +1253,8 @@ fn direct_buffers_and_regexps_are_nodes() {
     for (name, expected) in [
         ("typed_construct", include_str!("fixtures/typed_construct.txt")),
         ("function_text", include_str!("fixtures/function_text.txt")),
+        ("date_local", include_str!("fixtures/date_local.txt")),
+        ("date_locale_kept", include_str!("fixtures/date_locale_kept.txt")),
         ("regexp_paths", include_str!("fixtures/regexp_paths.txt")),
     ] {
         fixture_agrees(name, expected);
