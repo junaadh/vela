@@ -1,0 +1,54 @@
+tag [[object WebAssembly.Tag],0,1]
+tag none throws TypeError TypeError WebAssembly.Tag(): Argument 0 must be a tag type
+tag empty throws TypeError TypeError WebAssembly.Tag(): Argument 0 must be a tag type with 'parameters'
+tag number throws TypeError TypeError WebAssembly.Tag(): Argument 0 must be a tag type with 'parameters'
+tag string throws TypeError TypeError WebAssembly.Tag(): Argument 0 must be a tag type with 'parameters'
+tag bad throws TypeError TypeError WebAssembly.Tag(): Argument 0 parameter type at index #1 must be a value type
+tag no parameters [object WebAssembly.Tag]
+tag array like [object WebAssembly.Tag]
+tag call throws TypeError TypeError WebAssembly.Tag(): WebAssembly.Tag must be invoked with 'new'
+exception [[object WebAssembly.Exception],false,undefined,2,[object WebAssembly.Exception],false]
+exception is [true,false,false]
+exception is other throws TypeError TypeError WebAssembly.Exception.is(): Argument 0 must be a WebAssembly.Tag
+exception args [1,2n]
+exception arg far throws RangeError RangeError WebAssembly.Exception.getArg(): Index out of range
+exception arg negative throws TypeError TypeError WebAssembly.Exception.getArg(): Index must be non-negative
+exception arg none throws TypeError TypeError WebAssembly.Exception.getArg(): Index must be convertible to a valid number
+exception arg tag throws TypeError TypeError WebAssembly.Exception.getArg(): First argument does not match the exception tag
+exception arg no tag throws TypeError TypeError WebAssembly.Exception.getArg(): Argument 0 must be a WebAssembly.Tag
+exception converts function getArg/2
+exception bad value throws TypeError TypeError Cannot convert 2 to a BigInt
+exception few throws TypeError TypeError WebAssembly.Exception(): Number of exception values does not match signature length
+exception not iterable throws TypeError TypeError WebAssembly.Exception(): Exception values argument has no length
+exception no values throws TypeError TypeError WebAssembly.Exception(): Exception values must be an iterable object
+exception no tag throws TypeError TypeError WebAssembly.Exception(): Argument 0 must be a WebAssembly tag
+exception of JSTag throws TypeError TypeError WebAssembly.Exception(): Argument 0 cannot be WebAssembly.JSTag
+exception call throws TypeError TypeError WebAssembly.Exception(): WebAssembly.Exception must be invoked with 'new'
+exception stack [string,undefined,undefined]
+exception options throws TypeError TypeError WebAssembly.Exception(): Argument 2 is not an object
+is on other throws TypeError TypeError WebAssembly.Exception.is(): Receiver is not a WebAssembly.Exception
+Tag constructor [function Tag/1,,true,false,true]
+Tag Symbol(Symbol.toStringTag) [WebAssembly.Tag,,false,false,true]
+Exception constructor [function Exception/2,,true,false,true]
+Exception getArg [function getArg/2,,true,true,true]
+Exception is [function is/1,,true,true,true]
+Exception stack [function get stack/0,,,true,true]
+Exception Symbol(Symbol.toStringTag) [WebAssembly.Exception,,false,false,true]
+module kinds [[{"module":"m","name":"t","kind":"tag"}],[{"name":"throw","kind":"function"},{"name":"t","kind":"tag"}]]
+tag exported true
+thrown by wasm [[object WebAssembly.Exception],true,true,3,4n,undefined]
+tag import type throws LinkError LinkError WebAssembly.Instance(): Import #0 "m" "t": imported tag does not match the expected type
+tag import other throws LinkError LinkError WebAssembly.Instance(): Import #0 "m" "t": tag import requires a WebAssembly.Tag
+caught by wasm 42
+nothing thrown -1
+other tag passes true
+error passes true
+primitive passes text
+wasm to wasm 9
+JSTag catches [true,undefined,null]
+JSTag throws true
+JSTag leaves exceptions true
+JSTag leaves traps throws RuntimeError RuntimeError unreachable
+rethrown [true,true,true,true]
+trap is not caught throws RuntimeError RuntimeError unreachable
+member JSTag [true,false,false,true]

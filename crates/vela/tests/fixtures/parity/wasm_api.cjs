@@ -141,7 +141,7 @@ show('validate none', () => WebAssembly.validate());
 
 // The shape of the namespace.
 // Those that Vela does not have yet are left out.
-const missing = ['Tag', 'JSTag', 'Exception', 'compileStreaming', 'instantiateStreaming', 'Suspending', 'promising', 'SuspendError'];
+const missing = ['compileStreaming', 'instantiateStreaming', 'Suspending', 'promising', 'SuspendError'];
 for (const k of Reflect.ownKeys(WebAssembly).filter((k) => !missing.includes(k))) show('member ' + String(k), () => { const d = Object.getOwnPropertyDescriptor(WebAssembly, k); return [d.value, d.writable, d.enumerable, d.configurable]; });
 for (const k of ['Module', 'Instance', 'Memory', 'Table', 'Global', 'CompileError', 'LinkError', 'RuntimeError']) for (const p of Reflect.ownKeys(WebAssembly[k].prototype)) show(k + ' ' + String(p), () => { const d = Object.getOwnPropertyDescriptor(WebAssembly[k].prototype, p); return [d.value ?? d.get, d.set ?? '', d.writable ?? '', d.enumerable, d.configurable]; });
 // Methods and accessors on other objects.

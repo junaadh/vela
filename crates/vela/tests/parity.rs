@@ -942,3 +942,9 @@ fn dates_follow_the_zone_set() {
 fn wasm_api_matches_node() {
     agree_with_file("wasm_api.cjs");
 }
+
+#[cfg(feature = "node")]
+#[test]
+fn wasm_exceptions_match_node() {
+    agree_with_file("wasm_exceptions.cjs");
+}

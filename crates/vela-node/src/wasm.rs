@@ -259,6 +259,10 @@ impl State {
     fn global(&self, id: f64) -> Result<Global, Throw> {
         self.item(id)?.into_global().ok_or_else(|| Throw::type_error("Illegal invocation"))
     }
+
+    fn tag(&self, id: f64) -> Result<Tag, Throw> {
+        self.item(id)?.into_tag().ok_or_else(|| Throw::type_error("Illegal invocation"))
+    }
 }
 
 fn module(id: f64) -> Result<Rc<Compiled>, Throw> {
@@ -841,6 +845,10 @@ fn value_type(name: &str) -> Option<ValType> {
     })
 }
 
+fn value_types(names: &[String]) -> Result<Vec<ValType>, Throw> {
+    names.iter().map(|name| value_type(name).ok_or_else(incompatible)).collect()
+}
+
 /// `value` for a place of type `ty`, or its default when it is `undefined` (which for an
 /// `externref` is `undefined`).
 fn value_or_default(cx: &mut Cx<'_>, state: &State, value: JsValue, ty: &ValType) -> Result<Val, Throw> {
@@ -1181,6 +1189,47 @@ pub(crate) fn install(registry: &mut Registry) {
                 let _scope = RootScope::new(state.store());
                 let value = table_value(cx, &state, &table, value)?;
                 Ok(table.grow(state.store(), delta as u64, value).map_or(-1.0, |size| size as f64))
+            })?
+            .function("tagNew", |cx: &mut Cx, params: Vec<String>| -> Result<f64, Throw> {
+                let state = state(cx)?;
+                let ty = TagType::new(FuncType::new(engine(), value_types(&params)?, []));
+                Ok(state.id(Tag::new(state.store(), &ty).map_err(failed)?.into()))
+            })?
+            // How many values an exception with tag `id` has.
+            .function("tagArity", |cx: &mut Cx, id: f64| -> Result<f64, Throw> {
+                let state = state(cx)?;
+                Ok(state.tag(id)?.ty(state.store()).ty().params().len() as f64)
+            })?
+            // Makes `target` an exception with tag `id` and `values`.
+            .function("exceptionNew", |cx: &mut Cx, target: JsValue, id: f64, values: Vec<JsValue>| -> Result<(), Throw> {
+                let state = state(cx)?;
+                let tag = state.tag(id)?;
+                let target = cx.push_handle(target)?;
+                let mut scope = RootScope::new(state.store());
+                let ty = tag.ty(&scope);
+                let types: Vec<ValType> = ty.ty().params().collect();
+                let values = to_wasm(cx, &state, &mut scope, &values, &types)?;
+                let kind = ExnRefPre::new(&mut scope, ExnType::from_tag_type(&ty).map_err(failed)?);
+                let exn = ExnRef::new(&mut scope, &kind, &tag, &values).map_err(failed)?;
+                let exn = exn.to_owned_rooted(&mut scope).map_err(failed)?;
+                let target = cx.handle_at(target)?;
+                cx.attach(target, WasmException(exn))
+            })?
+            // Value `at` of exception `target` if its tag is `id`; `at` -1 asks only that.
+            .function("exceptionGet", |cx: &mut Cx, target: JsValue, id: f64, at: f64| -> Result<(bool, JsValue), Throw> {
+                let state = state(cx)?;
+                let tag = state.tag(id)?;
+                let hosted = cx.take_hosted::<WasmException>(target).map_err(|_| Throw::type_error("Illegal invocation"))?;
+                let owned = hosted.0.clone();
+                cx.put_hosted(target, hosted);
+                let mut scope = RootScope::new(state.store());
+                let exn = owned.to_rooted(&mut scope);
+                let same = Tag::eq(&exn.tag(&scope).map_err(failed)?, &tag, &scope);
+                if !same || at < 0.0 {
+                    return Ok((same, cx.undefined()));
+                }
+                let value = exn.field(&mut scope, at as usize).map_err(failed)?;
+                Ok((true, to_js(cx, &state, &mut scope, &value)?))
             })?;
         Ok::<_, vela_host::RegistrationError>(())
     })();

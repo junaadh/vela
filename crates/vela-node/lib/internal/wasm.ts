@@ -5,6 +5,8 @@ import {
   compile as hostCompile,
   compileAsync,
   customSections,
+  exceptionGet,
+  exceptionNew,
   globalGet,
   globalMutable,
   globalNew,
@@ -22,6 +24,8 @@ import {
   tableInfo,
   tableNew,
   tableSet,
+  tagArity,
+  tagNew,
   validate as hostValidate,
 } from 'vela:node/wasm';
 import { makeEnumerable } from 'node:internal/util';
@@ -77,7 +81,9 @@ const MAX_ELEMENTS = 10000000;
 let memoryIdOf: (value: unknown) => number;
 let globalIdOf: (value: unknown) => number;
 let tableIdOf: (value: unknown) => number;
+let tagIdOf: (value: unknown) => number;
 let moduleIdOf: (value: unknown) => number;
+let isException: (value: unknown) => boolean;
 
 /** `id`, the number of a method's `this`; `where` names the method. */
 function receiver(where: string, name: string, id: number): number {
@@ -339,6 +345,99 @@ function tableIndex(where: string, table: number, value: unknown): number {
   return index;
 }
 
+class Tag {
+  #id = made(this, 'Tag', -1);
+
+  constructor(descriptor?: unknown, id?: number) {
+    if (descriptor === adopt && id !== undefined) {
+      this.#id = id;
+      return;
+    }
+    const where = 'WebAssembly.Tag()';
+    if (!isObject(descriptor)) throw new TypeError(`${where}: Argument 0 must be a tag type`);
+    const given = (descriptor as { parameters?: unknown }).parameters;
+    if (!isObject(given)) throw new TypeError(`${where}: Argument 0 must be a tag type with 'parameters'`);
+    const parameters: string[] = [];
+    const length = Number((given as { length?: unknown }).length);
+    for (let i = 0; i < length; i++) {
+      const name = String((given as Record<number, unknown>)[i]);
+      if (!(name in valueTypes)) {
+        throw new TypeError(`${where}: Argument 0 parameter type at index #${i} must be a value type`);
+      }
+      ArrayPrototypePush(parameters, name);
+    }
+    this.#id = tagNew(parameters);
+    objects.set(this.#id, this);
+  }
+
+  static {
+    tagIdOf = (value) => (isObject(value) && #id in value ? value.#id : -1);
+  }
+}
+
+class Exception {
+  #made = made(this, 'Exception', true);
+  #stack: string | undefined;
+
+  constructor(tag?: unknown, values?: unknown, options?: unknown) {
+    if (tag === adopt) return;
+    const where = 'WebAssembly.Exception()';
+    const id = tagIdOf(tag);
+    if (id < 0) throw new TypeError(`${where}: Argument 0 must be a WebAssembly tag`);
+    if (tag === JSTag) throw new TypeError(`${where}: Argument 0 cannot be WebAssembly.JSTag`);
+    if (!isObject(values)) throw new TypeError(`${where}: Exception values must be an iterable object`);
+    const length: unknown = (values as { length?: unknown }).length;
+    if (length === undefined) throw new TypeError(`${where}: Exception values argument has no length`);
+    if (Number(length) !== tagArity(id)) {
+      throw new TypeError(`${where}: Number of exception values does not match signature length`);
+    }
+    const given: unknown[] = [];
+    for (let i = 0; i < Number(length); i++) ArrayPrototypePush(given, (values as Record<number, unknown>)[i]);
+    exceptionNew(this, id, given);
+    if (options === undefined) return;
+    if (!isObject(options)) throw new TypeError(`${where}: Argument 2 is not an object`);
+    if ((options as { traceStack?: unknown }).traceStack) {
+      const holder: { stack?: string } = {};
+      ErrorCaptureStackTrace(holder, Exception);
+      this.#stack = holder.stack;
+    }
+  }
+
+  static {
+    isException = (value) => isObject(value) && #made in value;
+  }
+
+  getArg(tag: unknown, index: unknown): unknown {
+    const where = 'WebAssembly.Exception.getArg()';
+    const id = exceptionTag(where, this, tag);
+    const at = Number(index);
+    if (!NumberIsFinite(at)) throw new TypeError(`${where}: Index must be convertible to a valid number`);
+    if (MathTrunc(at) < 0) throw new TypeError(`${where}: Index must be non-negative`);
+    if (at > 4294967295) throw new TypeError(`${where}: Index must be in the unsigned long range`);
+    if (!exceptionGet(this, id, -1)[0]) {
+      throw new TypeError(`${where}: First argument does not match the exception tag`);
+    }
+    if (MathTrunc(at) >= tagArity(id)) throw new RangeError(`${where}: Index out of range`);
+    return exceptionGet(this, id, MathTrunc(at))[1];
+  }
+
+  is(tag: unknown): boolean {
+    return exceptionGet(this, exceptionTag('WebAssembly.Exception.is()', this, tag), -1)[0];
+  }
+
+  get stack(): string | undefined {
+    return this.#stack;
+  }
+}
+
+/** The number of `tag`, given to a method of `self`. */
+function exceptionTag(where: string, self: unknown, tag: unknown): number {
+  if (!isException(self)) throw new TypeError(`${where}: Receiver is not a WebAssembly.Exception`);
+  const id = tagIdOf(tag);
+  if (id < 0) throw new TypeError(`${where}: Argument 0 must be a WebAssembly.Tag`);
+  return id;
+}
+
 /** ToNumber or ToBigInt of each of `values`, in order; the host converts the rest. */
 function coerce(kinds: number[], values: unknown[]): unknown[] {
   for (let i = 0; i < kinds.length; i++) {
@@ -361,7 +460,8 @@ function list(values: unknown, wanted: number): unknown[] {
   return all;
 }
 
-setup(coerce, trap, () => ({}), list);
+const JSTag = new Tag(adopt, setup(coerce, trap, () => new Exception(adopt), list));
+objects.set(tagIdOf(JSTag), JSTag);
 
 /** Functions wasm code exported. */
 const exported = new SafeWeakMap<object, true>();
@@ -372,7 +472,7 @@ function wrap(kind: Kind, id: number): object {
   if (known !== undefined) return known;
   const made = kind === 'memory' ? new Memory(adopt, id)
     : kind === 'table' ? new Table(adopt, id)
-      : new Global(adopt, id);
+      : kind === 'global' ? new Global(adopt, id) : new Tag(adopt, id);
   objects.set(id, made);
   return made;
 }
@@ -464,7 +564,7 @@ function instantiateFor(where: string, id: number, imports: unknown): object {
     const kind = wanted[i * 3 + 2];
     const value = values[i];
     ArrayPrototypePush(ids, kind === 'memory' ? memoryIdOf(value) : kind === 'table' ? tableIdOf(value)
-      : kind === 'global' ? globalIdOf(value) : -1);
+      : kind === 'global' ? globalIdOf(value) : kind === 'tag' ? tagIdOf(value) : -1);
   }
   const [wrong, made] = hostInstantiate(id, values, ids);
   if (wrong !== '') throw new LinkError(`${where}: ${wrong}`);
@@ -556,22 +656,25 @@ ObjectDefineProperty(WebAssembly, 'compile', { ...shown, value: compile });
 ObjectDefineProperty(WebAssembly, 'validate', { ...shown, value: validate });
 ObjectDefineProperty(WebAssembly, 'instantiate', { ...shown, value: instantiate });
 
-const classes = { Module, Instance, Table, Memory, Global };
-const lengths = { Module: 1, Instance: 1, Table: 1, Memory: 1, Global: 1 };
+const classes = { Module, Instance, Table, Memory, Global, Tag, Exception };
+const lengths = { Module: 1, Instance: 1, Table: 1, Memory: 1, Global: 1, Tag: 1, Exception: 2 };
 const methods = {
   Module: [],
   Instance: ['exports'],
   Table: ['length', 'grow', 'set', 'get'],
   Memory: ['grow', 'buffer', 'toFixedLengthBuffer', 'toResizableBuffer'],
   Global: ['valueOf', 'value'],
+  Tag: [],
+  Exception: ['is', 'getArg', 'stack'],
 };
-for (const name of ['Module', 'Instance', 'Table', 'Memory', 'Global'] as const) {
+for (const name of ['Module', 'Instance', 'Table', 'Memory', 'Global', 'Tag', 'Exception'] as const) {
   const made = classes[name];
   __vela_native('classCall', made, 1);
   ObjectDefineProperty(made, 'length', { __proto__: null, value: lengths[name], configurable: true });
   makeEnumerable(made.prototype, methods[name]);
   ObjectDefineProperty(made.prototype, SymbolToStringTag, { __proto__: null, value: `WebAssembly.${name}`, configurable: true });
   ObjectDefineProperty(WebAssembly, name, { ...hidden, value: made });
+  if (name === 'Tag') ObjectDefineProperty(WebAssembly, 'JSTag', { __proto__: null, value: JSTag, configurable: true });
 }
 makeEnumerable(Module, ['imports', 'exports', 'customSections']);
 for (const method of [Table.prototype.set, Table.prototype.grow]) {

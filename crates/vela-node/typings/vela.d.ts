@@ -887,6 +887,10 @@ declare module 'vela:node/wasm' {
   export function tableGet(table: number, index: number): unknown;
   export function tableSet(table: number, index: number, value: unknown): void;
   export function tableGrow(table: number, delta: number, value: unknown): number;
+  export function tagNew(parameters: string[]): number;
+  export function tagArity(tag: number): number;
+  export function exceptionNew(target: object, tag: number, values: unknown[]): void;
+  export function exceptionGet(target: object, tag: number, index: number): [same: boolean, value: unknown];
 }
 
 declare module 'vela:node/http2' {
