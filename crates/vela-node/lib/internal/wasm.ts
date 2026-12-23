@@ -1,456 +1,587 @@
-// First-class WebAssembly JS API backed by pure-Rust `wasmi` (`vela:node/wasm`).
+// The WebAssembly JavaScript API over `vela:node/wasm` (wasmtime). Memories, tables,
+// globals and tags are numbers to the host; functions are functions it makes.
 
 import {
-  validate as hostValidate,
   compile as hostCompile,
-  moduleExports as hostModuleExports,
-  moduleImports as hostModuleImports,
+  compileAsync,
+  customSections,
+  globalGet,
+  globalMutable,
+  globalNew,
+  globalSet,
   instantiate as hostInstantiate,
-  memorySyncToJs as hostMemorySyncToJs,
-  memorySyncFromJs as hostMemorySyncFromJs,
-  memoryGrow as hostMemoryGrow,
-  globalGet as hostGlobalGet,
-  globalSet as hostGlobalSet,
-  callFunc as hostCallFunc,
-  tableElements as hostTableElements,
+  memoryBuffer,
+  memoryGrow,
+  memoryLimit,
+  memoryNew,
+  moduleExports,
+  moduleImports,
+  setup,
+  tableGet,
+  tableGrow,
+  tableInfo,
+  tableNew,
+  tableSet,
+  validate as hostValidate,
 } from 'vela:node/wasm';
-import { hideOwnFunctions } from 'node:internal/namespace';
 import { makeEnumerable } from 'node:internal/util';
-
-declare function __vela_native(name: 'bufferDetach', buffer: ArrayBuffer): void;
-declare function __vela_native(name: 'bufferPin', buffer: ArrayBuffer): void;
-
-function memoryBuffer(byteLength: number): ArrayBuffer {
-  const buffer = new ArrayBuffer(byteLength);
-  __vela_native('bufferPin', buffer);
-  return buffer;
-}
+import { isArrayBuffer, isTypedArray } from 'node:internal/util/types';
 
 const {
   ArrayBuffer,
+  ArrayFrom,
+  ArrayPrototypePush,
+  BigIntAsIntN,
   Error,
-  MathMax,
+  ErrorCaptureStackTrace,
+  MathTrunc,
   Number,
+  NumberIsFinite,
   ObjectCreate,
   ObjectDefineProperty,
+  ObjectFreeze,
+  PromisePrototypeThen,
   PromiseReject,
   PromiseResolve,
   RangeError,
+  SafeMap,
+  SafeWeakMap,
+  SharedArrayBuffer,
+  String,
+  SymbolToStringTag,
   TypeError,
   Uint8Array,
 } = primordials;
 
-function toUint8Array(source: unknown): Uint8Array {
-  if (source instanceof Uint8Array) {
-    return source;
-  }
-  if (ArrayBuffer.isView(source)) {
-    return new Uint8Array(source.buffer, source.byteOffset, source.byteLength);
-  }
-  if (source instanceof ArrayBuffer) {
-    return new Uint8Array(source);
-  }
-  throw new TypeError('WebAssembly: argument must be a BufferSource');
+declare function __vela_native(name: 'bufferPin', buffer: ArrayBuffer): void;
+declare function __vela_native(name: 'bufferShare', source: ArrayBuffer, target: SharedArrayBuffer): void;
+declare function __vela_native(name: 'classCall', target: object, mode: number): void;
+
+type Kind = 'function' | 'table' | 'memory' | 'global' | 'tag';
+type Imports = Record<string, Record<string, unknown>>;
+
+interface ModuleExportDescriptor {
+  name: string;
+  kind: Kind;
+}
+interface ModuleImportDescriptor {
+  module: string;
+  name: string;
+  kind: Kind;
 }
 
-class CompileError extends Error {
-  constructor(message?: string) {
-    super(message);
-    this.name = 'CompileError';
-  }
+const MAX_PAGES = 65536;
+const MAX_ELEMENTS = 10000000;
+
+/** The host's number for an object of each class; -1 for anything else. */
+let memoryIdOf: (value: unknown) => number;
+let globalIdOf: (value: unknown) => number;
+let tableIdOf: (value: unknown) => number;
+let moduleIdOf: (value: unknown) => number;
+
+/** `id`, the number of a method's `this`; `where` names the method. */
+function receiver(where: string, name: string, id: number): number {
+  if (id < 0) throw new TypeError(`${where}: Receiver is not a WebAssembly.${name}`);
+  return id;
 }
 
-class LinkError extends Error {
-  constructor(message?: string) {
-    super(message);
-    this.name = 'LinkError';
+/** Passed to a constructor here to make an object for what the host has already. */
+const adopt = Symbol('adopt');
+
+const isObject = (value: unknown): value is object =>
+  (typeof value === 'object' && value !== null) || typeof value === 'function';
+
+/**
+ * For a private field's initializer, which runs before the constructor does: throws when
+ * the class was called without `new`.
+ */
+function made<T>(self: object | undefined, name: string, value: T): T {
+  if (self === undefined) {
+    throw new TypeError(`WebAssembly.${name}(): WebAssembly.${name} must be invoked with 'new'`);
   }
+  return value;
 }
 
-class RuntimeError extends Error {
-  constructor(message?: string) {
-    super(message);
-    this.name = 'RuntimeError';
-  }
+/** The bytes `source` has now, or undefined when V8 does not take it for a buffer source. */
+function bytesOf(source: unknown): Uint8Array | undefined {
+  if (isTypedArray(source)) return new Uint8Array(source.buffer, source.byteOffset, source.byteLength);
+  if (isArrayBuffer(source)) return new Uint8Array(source);
+  return undefined;
 }
 
-class WasmMemory {
-  #instId: number;
-  #name: string;
-  #buffer: ArrayBuffer;
-  #view: Uint8Array;
-  #maximum: number | undefined;
-
-  constructor(
-    descriptor: { initial: number; maximum?: number } | { _instId: number; _name: string; _byteLength: number },
-  ) {
-    if ('_instId' in descriptor) {
-      this.#instId = descriptor._instId;
-      this.#name = descriptor._name;
-      this.#buffer = memoryBuffer(descriptor._byteLength);
-      this.#view = new Uint8Array(this.#buffer);
-      if (descriptor._byteLength > 0) {
-        hostMemorySyncToJs(this.#instId, this.#name, this.#view);
-      }
-    } else {
-      this.#instId = 0;
-      this.#name = '';
-      const initial = Number(descriptor?.initial ?? 0);
-      if (initial < 0 || initial > 65536) {
-        throw new RangeError('WebAssembly.Memory: initial pages out of range');
-      }
-      this.#maximum = descriptor?.maximum;
-      this.#buffer = memoryBuffer(initial * 65536);
-      this.#view = new Uint8Array(this.#buffer);
-    }
-  }
-
-  get buffer(): ArrayBuffer {
-    return this.#buffer;
-  }
-
-  _view(): Uint8Array {
-    return this.#view;
-  }
-
-  _resizeFromHost(newByteLen: number): void {
-    // wasm-bindgen caches views until growth detaches the old buffer.
-    const next = memoryBuffer(newByteLen);
-    __vela_native('bufferDetach', this.#buffer);
-    this.#buffer = next;
-    this.#view = new Uint8Array(this.#buffer);
-    if (newByteLen > 0 && this.#instId !== 0) {
-      hostMemorySyncToJs(this.#instId, this.#name, this.#view);
-    }
-  }
-
-  grow(delta: number): number {
-    const pages = Number(delta) >>> 0;
-    if (this.#instId !== 0) {
-      const [ok, prev, newBytes] = hostMemoryGrow(this.#instId, this.#name, pages, this.#view);
-      if (!ok) {
-        throw new RangeError('WebAssembly.Memory.grow(): Unable to grow instance memory');
-      }
-      this._resizeFromHost(newBytes);
-      return prev;
-    }
-    const prevPages = this.#buffer.byteLength / 65536;
-    const nextPages = prevPages + pages;
-    if (nextPages > 65536 || (this.#maximum !== undefined && nextPages > this.#maximum)) {
-      throw new RangeError('WebAssembly.Memory.grow(): Unable to grow memory');
-    }
-    const nextBuf = memoryBuffer(nextPages * 65536);
-    const nextView = new Uint8Array(nextBuf);
-    nextView.set(this.#view);
-    __vela_native('bufferDetach', this.#buffer);
-    this.#buffer = nextBuf;
-    this.#view = nextView;
-    return prevPages;
-  }
+/** Property `name` of a descriptor as an integer from `least` to `most` (WebIDL's EnforceRange). */
+function limit(where: string, descriptor: object, name: string, least: number, most: number): number | undefined {
+  const value: unknown = (descriptor as Record<string, unknown>)[name];
+  if (value === undefined) return undefined;
+  const property = `${where}: Property '${name}'`;
+  const n = Number(value);
+  if (!NumberIsFinite(n)) throw new TypeError(`${property} must be convertible to a valid number`);
+  const whole = MathTrunc(n);
+  if (whole < 0) throw new TypeError(`${property} must be non-negative`);
+  if (whole > 4294967295) throw new TypeError(`${property} must be in the unsigned long range`);
+  if (whole < least) throw new RangeError(`${property}: value ${whole} is below the lower bound ${least}`);
+  if (whole > most) throw new RangeError(`${property}: value ${whole} is above the upper bound ${most}`);
+  return whole;
 }
 
-class WasmGlobal {
-  #instId: number;
-  #name: string;
-  #mutable: boolean;
-  #value: number | bigint;
+/** The limits a memory's or table's descriptor gives; `maximum` is -1 without one. */
+function limits(where: string, descriptor: object, most: number): { initial: number; maximum: number } {
+  const initial = limit(where, descriptor, 'initial', 0, most);
+  if (initial === undefined) throw new TypeError(`${where}: Property 'initial' is required`);
+  return { initial, maximum: limit(where, descriptor, 'maximum', initial, 4294967295) ?? -1 };
+}
 
-  constructor(
-    descriptor: { value: string; mutable?: boolean } | { _instId: number; _name: string },
-    val?: number | bigint,
-  ) {
-    if ('_instId' in descriptor) {
-      this.#instId = descriptor._instId;
-      this.#name = descriptor._name;
-      this.#mutable = true;
-      const [, v] = hostGlobalGet(this.#instId, this.#name);
-      this.#value = v;
-    } else {
-      this.#instId = 0;
-      this.#name = '';
-      this.#mutable = Boolean(descriptor?.mutable);
-      this.#value = val ?? 0;
-    }
-  }
+/** An index or a count given to a method. */
+function count(where: string, at: number, value: unknown): number {
+  const n = Number(value);
+  if (!NumberIsFinite(n)) throw new TypeError(`${where}: Argument ${at} must be convertible to a valid number`);
+  const whole = MathTrunc(n);
+  if (whole < 0) throw new TypeError(`${where}: Argument ${at} must be non-negative`);
+  if (whole > 4294967295) throw new TypeError(`${where}: Argument ${at} must be in the unsigned long range`);
+  return whole;
+}
 
-  get value(): number | bigint {
-    if (this.#instId !== 0) {
-      const [, v] = hostGlobalGet(this.#instId, this.#name);
-      return v;
-    }
-    return this.#value;
-  }
+function errorClass(name: string): ErrorConstructor {
+  const made = { [name]: class extends Error {} }[name] as ErrorConstructor;
+  const hidden = { __proto__: null, writable: true, enumerable: false, configurable: true };
+  ObjectDefineProperty(made.prototype, 'name', { ...hidden, value: name });
+  ObjectDefineProperty(made.prototype, 'message', { ...hidden, value: '' });
+  ObjectDefineProperty(made, 'length', { __proto__: null, value: 1, configurable: true });
+  __vela_native('classCall', made, 2);
+  return made;
+}
 
-  set value(v: number | bigint) {
-    if (this.#instId !== 0) {
-      const [ok, err] = hostGlobalSet(this.#instId, this.#name, Number(v));
-      if (!ok) throw new TypeError(err);
+const CompileError = errorClass('CompileError');
+const LinkError = errorClass('LinkError');
+const RuntimeError = errorClass('RuntimeError');
+
+/** What JavaScript holds for the host's numbers: the same object for the same one. */
+const objects = new SafeMap<number, object>();
+
+class Memory {
+  #id = made(this, 'Memory', -1);
+
+  constructor(descriptor?: unknown, id?: number) {
+    if (descriptor === adopt && id !== undefined) {
+      this.#id = id;
       return;
     }
-    if (!this.#mutable) throw new TypeError('WebAssembly.Global is immutable');
-    this.#value = v;
+    const where = 'WebAssembly.Memory()';
+    if (!isObject(descriptor)) throw new TypeError(`${where}: Argument 0 must be a memory descriptor`);
+    const { initial, maximum } = limits(where, descriptor, MAX_PAGES);
+    const shared = Boolean((descriptor as { shared?: unknown }).shared);
+    if (shared && maximum < 0) {
+      throw new TypeError(`${where}: If shared is true, maximum property should be defined.`);
+    }
+    this.#id = memoryNew(initial, maximum, shared);
+    objects.set(this.#id, this);
   }
 
-  valueOf(): number | bigint {
-    return this.value;
+  static {
+    memoryIdOf = (value) => (isObject(value) && #id in value ? value.#id : -1);
+  }
+
+  grow(delta: unknown): number {
+    const where = 'WebAssembly.Memory.grow()';
+    const id = receiver(where, 'Memory', memoryIdOf(this));
+    const before = memoryGrow(id, count(where, 0, delta));
+    if (before < 0) throw new RangeError(`${where}: Maximum memory size exceeded`);
+    return before;
+  }
+
+  get buffer(): ArrayBufferLike {
+    const id = receiver('WebAssembly.Memory.buffer', 'Memory', memoryIdOf(this));
+    if (memoryLimit(id)[1]) return sharedBuffer(id);
+    return pinned(memoryBuffer(id, -1));
+  }
+
+  toFixedLengthBuffer(): ArrayBufferLike {
+    const id = receiver('WebAssembly.Memory.toFixedLengthBuffer()', 'Memory', memoryIdOf(this));
+    if (memoryLimit(id)[1]) return sharedBuffer(id);
+    return pinned(memoryBuffer(id, 0));
+  }
+
+  toResizableBuffer(): ArrayBufferLike {
+    const id = receiver('WebAssembly.Memory.toResizableBuffer()', 'Memory', memoryIdOf(this));
+    const [most, shared] = memoryLimit(id);
+    if (shared) return sharedBuffer(id);
+    return pinned(memoryBuffer(id, 1, new ArrayBuffer(0, { maxByteLength: most * 65536 })));
   }
 }
 
-/** Calls what a table or export names, as the JS API calls a wasm function. */
-type WasmInvoke = (index: number, args: unknown[]) => unknown;
+/** The buffers of shared memories, by the memory's number. */
+const sharedBuffers = new SafeMap<number, SharedArrayBuffer>();
 
-class WasmTable {
-  #elements: unknown[];
-  #instId = 0;
-  #name = '';
-  #invoke: WasmInvoke | null = null;
-  #wrappers: Map<number, unknown> = new Map();
+/** A frozen buffer of the length memory `id` has now: one that grows gets a new one. */
+function sharedBuffer(id: number): SharedArrayBuffer {
+  const bytes = memoryBuffer(id, 0);
+  const known = sharedBuffers.get(id);
+  if (known !== undefined && known.byteLength === bytes.byteLength) return known;
+  const buffer = new SharedArrayBuffer(0);
+  __vela_native('bufferShare', bytes, buffer);
+  ObjectFreeze(buffer);
+  sharedBuffers.set(id, buffer);
+  return buffer;
+}
 
-  constructor(
-    descriptor:
-      | { element: string; initial: number; maximum?: number }
-      | { _instId: number; _name: string; _invoke: WasmInvoke },
-  ) {
-    if ('_instId' in descriptor) {
-      this.#elements = [];
-      this.#instId = descriptor._instId;
-      this.#name = descriptor._name;
-      this.#invoke = descriptor._invoke;
+function pinned(buffer: ArrayBuffer): ArrayBuffer {
+  __vela_native('bufferPin', buffer);
+  return buffer;
+}
+
+const valueTypes = { __proto__: null, i32: true, i64: true, f32: true, f64: true, externref: true, anyfunc: true };
+
+class Global {
+  #id = made(this, 'Global', -1);
+
+  constructor(descriptor?: unknown, value?: unknown) {
+    if (descriptor === adopt) {
+      this.#id = value as number;
       return;
     }
-    const initial = Number(descriptor?.initial ?? 0);
-    this.#elements = new Array(initial).fill(null);
+    const where = 'WebAssembly.Global()';
+    if (!isObject(descriptor)) throw new TypeError(`${where}: Argument 0 must be a global descriptor`);
+    const { mutable, value: type } = descriptor as { mutable?: unknown; value?: unknown };
+    const name = String(type);
+    if (!(name in valueTypes)) {
+      throw new TypeError(`${where}: Descriptor property 'value' must be a WebAssembly type`);
+    }
+    this.#id = globalNew(name, Boolean(mutable), value);
+    objects.set(this.#id, this);
+  }
+
+  static {
+    globalIdOf = (value) => (isObject(value) && #id in value ? value.#id : -1);
+  }
+
+  valueOf(): unknown {
+    return globalGet(receiver('WebAssembly.Global.valueOf()', 'Global', globalIdOf(this)));
+  }
+
+  get value(): unknown {
+    return globalGet(receiver('get WebAssembly.Global.value)', 'Global', globalIdOf(this)));
+  }
+
+  set value(value: unknown) {
+    const where = 'set WebAssembly.Global.value)';
+    const id = receiver(where, 'Global', globalIdOf(this));
+    if (!globalMutable(id)) throw new TypeError(`${where}: Can't set the value of an immutable global.`);
+    globalSet(id, value);
+  }
+}
+
+class Table {
+  #id = made(this, 'Table', -1);
+
+  constructor(descriptor?: unknown, value?: unknown) {
+    if (descriptor === adopt) {
+      this.#id = value as number;
+      return;
+    }
+    const where = 'WebAssembly.Table()';
+    if (!isObject(descriptor)) throw new TypeError(`${where}: Argument 0 must be a table descriptor`);
+    const element = String((descriptor as { element?: unknown }).element);
+    if (element !== 'anyfunc' && element !== 'externref') {
+      throw new TypeError(`${where}: Descriptor property 'element' must be a WebAssembly reference type`);
+    }
+    const { initial, maximum } = limits(where, descriptor, MAX_ELEMENTS);
+    this.#id = tableNew(element, initial, maximum, tableElement(where, element, value));
+    objects.set(this.#id, this);
+  }
+
+  static {
+    tableIdOf = (value) => (isObject(value) && #id in value ? value.#id : -1);
   }
 
   get length(): number {
-    if (this.#invoke !== null) {
-      return MathMax(hostTableElements(this.#instId, this.#name).length, this.#elements.length);
-    }
-    return this.#elements.length;
+    return tableInfo(receiver('WebAssembly.Table.length()', 'Table', tableIdOf(this)))[0];
   }
 
-  get(index: number): unknown {
-    if (this.#invoke === null) return this.#elements[index];
-    const own = this.#elements[index];
-    if (own !== undefined && own !== null) return own;
-    const present = hostTableElements(this.#instId, this.#name);
-    if (index < 0 || index >= present.length) {
-      throw new RangeError('WebAssembly.Table.get(): invalid address ' + index + ' in funcref table of size ' + present.length);
-    }
-    if (present[index] !== 1) return null;
-    let wrapper = this.#wrappers.get(index);
-    if (wrapper === undefined) {
-      const invoke = this.#invoke;
-      wrapper = (...args: unknown[]): unknown => invoke(index, args);
-      this.#wrappers.set(index, wrapper);
-    }
-    return wrapper;
+  grow(delta: unknown, value?: unknown): number {
+    const where = 'WebAssembly.Table.grow()';
+    const id = receiver(where, 'Table', tableIdOf(this));
+    const more = count(where, 0, delta);
+    const [length, type] = tableInfo(id);
+    const checked = tableElement(where, type, value);
+    const before = length + more > MAX_ELEMENTS ? -1 : tableGrow(id, more, checked);
+    if (before < 0) throw new RangeError(`${where}: failed to grow table by ${more}`);
+    return before;
   }
 
-  set(index: number, value: unknown): void {
-    this.#elements[index] = value;
+  set(index: unknown, value?: unknown): void {
+    const where = 'WebAssembly.Table.set()';
+    const id = receiver(where, 'Table', tableIdOf(this));
+    const at = tableIndex(where, id, index);
+    tableSet(id, at, tableElement(where, tableInfo(id)[1], value));
   }
 
-  grow(delta: number, value: unknown = null): number {
-    const prev = this.length;
-    for (let i = this.#elements.length; i < prev; i++) {
-      this.#elements[i] = null;
-    }
-    for (let i = 0; i < delta; i++) {
-      this.#elements.push(value);
-    }
-    return prev;
+  get(index: unknown): unknown {
+    const where = 'WebAssembly.Table.get()';
+    const id = receiver(where, 'Table', tableIdOf(this));
+    return tableGet(id, tableIndex(where, id, index));
   }
 }
 
-class WasmModule {
-  _id: number;
+/** `value` checked for a table of `type`. */
+function tableElement(where: string, type: string, value: unknown): unknown {
+  if (type === 'externref' || value === undefined || value === null || isExported(value)) return value;
+  throw new TypeError(
+    `${where}: Argument 1 is invalid for table: function-typed object must be null (if nullable) or a Wasm function object`,
+  );
+}
 
-  constructor(bytes: BufferSource) {
-    // Look the hook up on each construction. The module may first load while a
-    // `vm` sandbox is active, and that sandbox's `globalThis` does not carry it.
-    const allowed = wasmCodeGenerationAllowed();
-    if (allowed === false) {
-      throw new CompileError('Wasm code generation disallowed by embedder');
+function tableIndex(where: string, table: number, value: unknown): number {
+  const index = count(where, 0, value);
+  const [length, type] = tableInfo(table);
+  if (index >= length) {
+    throw new RangeError(`${where}: invalid address ${index} in ${type} table of size ${length}`);
+  }
+  return index;
+}
+
+/** ToNumber or ToBigInt of each of `values`, in order; the host converts the rest. */
+function coerce(kinds: number[], values: unknown[]): unknown[] {
+  for (let i = 0; i < kinds.length; i++) {
+    if (kinds[i] === 0) values[i] = +(values[i] as number);
+    else if (kinds[i] === 1) values[i] = BigIntAsIntN(64, values[i] as bigint);
+  }
+  return values;
+}
+
+function trap(message: string): Error {
+  const error = new RuntimeError(message);
+  ErrorCaptureStackTrace(error, trap);
+  return error;
+}
+
+function list(values: unknown, wanted: number): unknown[] {
+  if (!isObject(values)) throw new TypeError('multi-return value must be iterable');
+  const all = ArrayFrom(values as Iterable<unknown>);
+  if (all.length !== wanted) throw new TypeError('multi-return length mismatch');
+  return all;
+}
+
+setup(coerce, trap, () => ({}), list);
+
+/** Functions wasm code exported. */
+const exported = new SafeWeakMap<object, true>();
+const isExported = (value: unknown): boolean => isObject(value) && exported.has(value);
+
+function wrap(kind: Kind, id: number): object {
+  const known = objects.get(id);
+  if (known !== undefined) return known;
+  const made = kind === 'memory' ? new Memory(adopt, id)
+    : kind === 'table' ? new Table(adopt, id)
+      : new Global(adopt, id);
+  objects.set(id, made);
+  return made;
+}
+
+/** The bytes to compile; `where` names the caller in errors. */
+function sourceBytes(where: string, source: unknown, wanted = 'a buffer source'): Uint8Array {
+  const bytes = bytesOf(source);
+  if (bytes === undefined) throw new TypeError(`${where}: Argument 0 must be ${wanted}`);
+  if (!codeGenerationAllowed()) {
+    throw new CompileError(`${where}: Wasm code generation disallowed by embedder`);
+  }
+  return bytes;
+}
+
+/** The module in what the host's compiler gave. */
+function compiled(where: string, [id, message]: [module: number, message: string]): number {
+  if (id < 0) throw new CompileError(`${where}: ${message}`);
+  return id;
+}
+
+class Module {
+  #id = made(this, 'Module', -1);
+
+  constructor(source?: unknown, id?: number) {
+    if (source === adopt && id !== undefined) {
+      this.#id = id;
+      return;
     }
-    const u8 = toUint8Array(bytes);
-    const [ok, errMsg, id] = hostCompile(u8);
-    if (!ok) {
-      throw new CompileError(errMsg);
-    }
-    this._id = id;
+    const where = 'WebAssembly.Module()';
+    this.#id = compiled(where, hostCompile(sourceBytes(where, source)));
   }
 
-  static exports(mod: WasmModule): Array<{ name: string; kind: string }> {
-    if (!(mod instanceof WasmModule)) {
-      throw new TypeError('Argument 0 must be a WebAssembly.Module');
-    }
-    const flat = hostModuleExports(mod._id);
-    const out: Array<{ name: string; kind: string }> = [];
-    for (let i = 0; i < flat.length; i += 2) {
-      out.push({ name: flat[i], kind: flat[i + 1] });
-    }
-    return out;
+  static {
+    moduleIdOf = (value) => (isObject(value) && #id in value ? value.#id : -1);
   }
 
-  static imports(mod: WasmModule): Array<{ module: string; name: string; kind: string }> {
-    if (!(mod instanceof WasmModule)) {
-      throw new TypeError('Argument 0 must be a WebAssembly.Module');
-    }
-    const flat = hostModuleImports(mod._id);
-    const out: Array<{ module: string; name: string; kind: string }> = [];
+  static imports(module: unknown): ModuleImportDescriptor[] {
+    const flat = moduleImports(moduleId('WebAssembly.Module.imports()', module));
+    const out: ModuleImportDescriptor[] = [];
     for (let i = 0; i < flat.length; i += 3) {
-      out.push({ module: flat[i], name: flat[i + 1], kind: flat[i + 2] });
+      ArrayPrototypePush(out, { module: flat[i], name: flat[i + 1], kind: flat[i + 2] as Kind });
     }
     return out;
   }
 
-  static customSections(_mod: WasmModule, _sectionName: string): ArrayBuffer[] {
-    return [];
+  static exports(module: unknown): ModuleExportDescriptor[] {
+    const flat = moduleExports(moduleId('WebAssembly.Module.exports()', module));
+    const out: ModuleExportDescriptor[] = [];
+    for (let i = 0; i < flat.length; i += 2) {
+      ArrayPrototypePush(out, { name: flat[i], kind: flat[i + 1] as Kind });
+    }
+    return out;
+  }
+
+  static customSections(module: unknown, name: unknown): ArrayBuffer[] {
+    const where = 'WebAssembly.Module.customSections()';
+    const id = moduleId(where, module);
+    if (name === undefined) throw new TypeError(`${where}: Argument 1 is required`);
+    return customSections(id, String(name));
   }
 }
 
-class WasmInstance {
-  exports: Record<string, unknown>;
 
-  constructor(mod: WasmModule, importObject?: Record<string, Record<string, unknown>>) {
-    if (!(mod instanceof WasmModule)) {
-      throw new TypeError('Argument 0 must be a WebAssembly.Module');
+function moduleId(where: string, module: unknown): number {
+  const id = moduleIdOf(module);
+  if (id < 0) throw new TypeError(`${where}: Argument 0 must be a WebAssembly.Module`);
+  return id;
+}
+
+/** The exports of a new instance of module `id`; `where` names the caller in errors. */
+function instantiateFor(where: string, id: number, imports: unknown): object {
+  if (imports !== undefined && !isObject(imports)) {
+    throw new TypeError(`${where}: Argument 1 must be an object`);
+  }
+  const wanted = moduleImports(id);
+  if (wanted.length > 0 && imports === undefined) {
+    throw new TypeError(`${where}: Imports argument must be present and must be an object`);
+  }
+  const values: unknown[] = [];
+  for (let i = 0; i < wanted.length; i += 3) {
+    const from = (imports as Imports)[wanted[i]];
+    if (!isObject(from)) {
+      throw new TypeError(`${where}: Import #${i / 3} "${wanted[i]}": module is not an object or function`);
     }
-    const [ok, errMsg, instId, expList, primaryMemName, primaryMemBytes] = hostInstantiate(mod._id, importObject);
-    if (!ok) {
-      throw new LinkError(errMsg);
+    ArrayPrototypePush(values, from[wanted[i + 1]]);
+  }
+  const ids: number[] = [];
+  for (let i = 0; i < values.length; i++) {
+    const kind = wanted[i * 3 + 2];
+    const value = values[i];
+    ArrayPrototypePush(ids, kind === 'memory' ? memoryIdOf(value) : kind === 'table' ? tableIdOf(value)
+      : kind === 'global' ? globalIdOf(value) : -1);
+  }
+  const [wrong, made] = hostInstantiate(id, values, ids);
+  if (wrong !== '') throw new LinkError(`${where}: ${wrong}`);
+  const names = moduleExports(id);
+  const exports: Record<string, unknown> = ObjectCreate(null);
+  for (let i = 0; i < made.length; i++) {
+    const item = made[i];
+    if (typeof item === 'number') {
+      exports[names[i * 2]] = wrap(names[i * 2 + 1] as Kind, item);
+    } else {
+      exported.set(item, true);
+      exports[names[i * 2]] = item;
     }
+  }
+  return ObjectFreeze(exports);
+}
 
-    let primaryMemory: WasmMemory | null = null;
-    if (primaryMemName) {
-      primaryMemory = new WasmMemory({
-        _instId: instId,
-        _name: primaryMemName,
-        _byteLength: primaryMemBytes,
-      });
+
+class Instance {
+  #exports: object = made(this, 'Instance', {});
+
+  constructor(module?: unknown, imports?: unknown, exports?: object) {
+    if (module === adopt && exports !== undefined) {
+      this.#exports = exports;
+      return;
     }
+    const where = 'WebAssembly.Instance()';
+    this.#exports = instantiateFor(where, moduleId(where, module), imports);
+  }
 
-    const invoke = (name: string, tableIndex: number, rawArgs: unknown[]): unknown => {
-      const numArgs: number[] = [];
-      for (let j = 0; j < rawArgs.length; j++) {
-        numArgs.push(Number(rawArgs[j]));
-      }
-      const view = primaryMemory ? primaryMemory._view() : undefined;
-      const [callOk, callErr, results, newMemBytes] = hostCallFunc(
-        instId,
-        name,
-        tableIndex,
-        numArgs,
-        primaryMemName,
-        view,
-      );
-      if (!callOk) {
-        throw new RuntimeError(callErr);
-      }
-      if (primaryMemory && newMemBytes > 0 && newMemBytes !== primaryMemory.buffer.byteLength) {
-        primaryMemory._resizeFromHost(newMemBytes);
-      }
-      if (results.length === 0) return undefined;
-      if (results.length === 1) return results[0];
-      return results;
-    };
-
-    const exportsObj: Record<string, unknown> = ObjectCreate(null);
-    for (let i = 0; i < expList.length; i += 2) {
-      const name = expList[i];
-      const kind = expList[i + 1];
-      if (kind === 'memory') {
-        exportsObj[name] = name === primaryMemName && primaryMemory
-          ? primaryMemory
-          : new WasmMemory({ _instId: instId, _name: name, _byteLength: primaryMemBytes });
-      } else if (kind === 'table') {
-        exportsObj[name] = new WasmTable({
-          _instId: instId,
-          _name: name,
-          _invoke: (index: number, args: unknown[]): unknown => invoke(name, index, args),
-        });
-      } else if (kind === 'global') {
-        exportsObj[name] = new WasmGlobal({ _instId: instId, _name: name });
-      } else if (kind === 'function') {
-        exportsObj[name] = (...rawArgs: unknown[]): unknown => invoke(name, -1, rawArgs);
-      }
+  get exports(): object {
+    if (!(#exports in this)) {
+      throw new TypeError('WebAssembly.Instance.exports(): Receiver is not a WebAssembly.Instance');
     }
-
-    this.exports = exportsObj;
+    return this.#exports;
   }
 }
 
-function validate(bytes: BufferSource): boolean {
+function validate(source?: unknown): boolean {
+  const bytes = bytesOf(source);
+  if (bytes === undefined) throw new TypeError('WebAssembly.validate(): Argument 0 must be a buffer source');
+  return hostValidate(bytes);
+}
+
+function compile(source?: unknown): Promise<Module> {
+  const where = 'WebAssembly.compile()';
   try {
-    return hostValidate(toUint8Array(bytes));
-  } catch {
-    return false;
+    return PromisePrototypeThen(compileAsync(sourceBytes(where, source)), (made) => new Module(adopt, compiled(where, made)));
+  } catch (error) {
+    return PromiseReject(error);
   }
 }
 
-function compile(bytes: BufferSource): Promise<WasmModule> {
-  try {
-    return PromiseResolve(new WasmModule(bytes));
-  } catch (err) {
-    return PromiseReject(err);
-  }
-}
+type Instantiated = Instance | { module: Module; instance: Instance };
 
-function instantiate(
-  source: BufferSource | WasmModule,
-  importObject?: Record<string, Record<string, unknown>>,
-): Promise<WasmInstance | { module: WasmModule; instance: WasmInstance }> {
+function instantiate(source?: unknown, imports?: unknown): Promise<Instantiated> {
+  const where = 'WebAssembly.instantiate()';
   try {
-    if (source instanceof WasmModule) {
-      return PromiseResolve(new WasmInstance(source, importObject));
+    if (imports !== undefined && !isObject(imports)) {
+      throw new TypeError(`${where}: Argument 1 must be an object`);
     }
-    const mod = new WasmModule(source);
-    const instance = new WasmInstance(mod, importObject);
-    return PromiseResolve({ module: mod, instance });
-  } catch (err) {
-    return PromiseReject(err);
+    const id = moduleIdOf(source);
+    if (id >= 0) return PromiseResolve(new Instance(adopt, undefined, instantiateFor(where, id, imports)));
+    const bytes = sourceBytes(where, source, 'a buffer source or a WebAssembly.Module object');
+    return PromisePrototypeThen(compileAsync(bytes), (made) => {
+      const module = compiled(where, made);
+      const instance = new Instance(adopt, undefined, instantiateFor(where, module, imports));
+      return { module: new Module(adopt, module), instance };
+    });
+  } catch (error) {
+    return PromiseReject(error);
   }
 }
 
-export const WebAssembly = {
-  compile,
-  validate,
-  instantiate,
-  Module: WasmModule,
-  Instance: WasmInstance,
-  Table: WasmTable,
-  Memory: WasmMemory,
-  Global: WasmGlobal,
-  CompileError,
-  LinkError,
-  RuntimeError,
-};
-for (const name of ['Module', 'Instance', 'Table', 'Memory', 'Global'] as const) {
-  ObjectDefineProperty(WebAssembly[name], 'name', { __proto__: null, value: name, configurable: true });
-}
-for (const made of [WasmInstance, WasmGlobal, instantiate]) {
-  ObjectDefineProperty(made, 'length', { __proto__: null, value: 1, configurable: true });
-}
-hideOwnFunctions(WebAssembly, (name) => name === 'validate' || name === 'compile' || name === 'instantiate');
-makeEnumerable(WebAssembly, ['compile', 'instantiate', 'validate']);
-
-ObjectDefineProperty(WebAssembly, Symbol.toStringTag, {
-  __proto__: null,
-  value: 'WebAssembly',
-  configurable: true,
-});
-
-void hostMemorySyncFromJs;
-
-function wasmCodeGenerationAllowed(): boolean {
-  const hook = (globalThis as Record<string, unknown>).__velaWasmCodeGenAllowed;
-  if (typeof hook === 'function') return (hook as () => boolean)();
+function codeGenerationAllowed(): boolean {
+  const hook: unknown = (globalThis as Record<string, unknown>).__velaWasmCodeGenAllowed;
+  if (typeof hook === 'function') return Boolean(hook());
   // A vm sandbox hides the hook on `globalThis`. The prelude still exposes the
   // same function as a free name, and that lookup reaches the real global.
-  const freeHook = typeof __velaWasmCodeGenAllowed === 'function' ? __velaWasmCodeGenAllowed : undefined;
-  if (typeof freeHook === 'function') return freeHook();
-  return true;
+  return typeof __velaWasmCodeGenAllowed === 'function' ? __velaWasmCodeGenAllowed() : true;
 }
+
+export const WebAssembly: Record<string, unknown> = {};
+
+const hidden = { __proto__: null, writable: true, enumerable: false, configurable: true };
+const shown = { __proto__: null, writable: true, enumerable: true, configurable: true };
+
+ObjectDefineProperty(WebAssembly, 'compile', { ...shown, value: compile });
+ObjectDefineProperty(WebAssembly, 'validate', { ...shown, value: validate });
+ObjectDefineProperty(WebAssembly, 'instantiate', { ...shown, value: instantiate });
+
+const classes = { Module, Instance, Table, Memory, Global };
+const lengths = { Module: 1, Instance: 1, Table: 1, Memory: 1, Global: 1 };
+const methods = {
+  Module: [],
+  Instance: ['exports'],
+  Table: ['length', 'grow', 'set', 'get'],
+  Memory: ['grow', 'buffer', 'toFixedLengthBuffer', 'toResizableBuffer'],
+  Global: ['valueOf', 'value'],
+};
+for (const name of ['Module', 'Instance', 'Table', 'Memory', 'Global'] as const) {
+  const made = classes[name];
+  __vela_native('classCall', made, 1);
+  ObjectDefineProperty(made, 'length', { __proto__: null, value: lengths[name], configurable: true });
+  makeEnumerable(made.prototype, methods[name]);
+  ObjectDefineProperty(made.prototype, SymbolToStringTag, { __proto__: null, value: `WebAssembly.${name}`, configurable: true });
+  ObjectDefineProperty(WebAssembly, name, { ...hidden, value: made });
+}
+makeEnumerable(Module, ['imports', 'exports', 'customSections']);
+for (const method of [Table.prototype.set, Table.prototype.grow]) {
+  ObjectDefineProperty(method, 'length', { __proto__: null, value: 1, configurable: true });
+}
+ObjectDefineProperty(instantiate, 'length', { __proto__: null, value: 1, configurable: true });
+
+ObjectDefineProperty(WebAssembly, 'CompileError', { ...hidden, value: CompileError });
+ObjectDefineProperty(WebAssembly, 'LinkError', { ...hidden, value: LinkError });
+ObjectDefineProperty(WebAssembly, 'RuntimeError', { ...hidden, value: RuntimeError });
+ObjectDefineProperty(WebAssembly, SymbolToStringTag, { __proto__: null, value: 'WebAssembly', configurable: true });
 
 export default { WebAssembly };

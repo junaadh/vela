@@ -936,3 +936,9 @@ fn intl_collation_and_numbers_match_node() {
 fn dates_follow_the_zone_set() {
     agree_with_file("date_zones_set.cjs");
 }
+
+#[cfg(feature = "node")]
+#[test]
+fn wasm_api_matches_node() {
+    agree_with_file("wasm_api.cjs");
+}

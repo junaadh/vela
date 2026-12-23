@@ -87,6 +87,8 @@ pub const APPLY: &str = "@apply";
 /// hands its callee, `this`, `new.target` and arguments to the host, through the import
 /// the VM links itself.
 pub const NATIVE: &str = "@native";
+/// [NATIVE] for functions that `new` refuses.
+pub const NATIVE_METHOD: &str = "@nativeMethod";
 /// One phase of an event loop turn, when the program has the prelude: called with the
 /// phase (0 timers, 1 check, 2 the job queues only) and whether this is the loop's first
 /// turn; returns what is left (see the prelude's `loopTurn`).
@@ -4424,12 +4426,12 @@ const $$vela_cjs_default = $$vela_cjs_exports;
             });
         }
         // `NATIVE(...args)`: the body of every function with a native body, each a closure
-        // whose one cell holds which (see `vela_vm::Cx::new_function`). Constructible, with
+        // whose one cell holds which (see `vela_vm::Cx::new_function`). Both have
         // no source, so `toString` gives `[native code]` as V8 does for native functions.
-        {
+        for (name, constructible) in [(NATIVE, true), (NATIVE_METHOD, false)] {
             let (args, this, callee, target, result) = (Reg(0), Reg(1), Reg(2), Reg(3), Reg(4));
             self.module.functions.push(Function {
-                name: NATIVE.into(),
+                name: name.into(),
                 display: String::new(),
                 file: String::new(),
                 // The captured cell is local 0, never read here: the VM reads it from the
@@ -4444,7 +4446,7 @@ const $$vela_cjs_default = $$vela_cjs_exports;
                 forwarding: false,
                 js_name: String::new(),
                 length: 0,
-                constructible: true,
+                constructible,
                 fresh: false,
                 generator: false,
                 is_async: false,

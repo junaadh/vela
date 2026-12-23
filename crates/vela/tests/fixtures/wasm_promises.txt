@@ -1,0 +1,11 @@
+instantiate bytes module,instance
+instantiate module true
+instantiate no imports rejects TypeError WebAssembly.instantiate(): Imports argument must be present and must be an object
+instantiate no module rejects LinkError WebAssembly.instantiate(): Import #0 "m" "f": function import requires a callable
+instantiate bad import rejects TypeError WebAssembly.instantiate(): Argument 1 must be an object
+instantiate none rejects TypeError WebAssembly.instantiate(): Argument 0 must be a buffer source or a WebAssembly.Module object
+compile true
+compile magic rejects CompileError WebAssembly.compile(): expected magic word 00 61 73 6d, found 00 00 00 00 @+0
+compile none rejects TypeError WebAssembly.compile(): Argument 0 must be a buffer source
+compile copies true
+order job,compile

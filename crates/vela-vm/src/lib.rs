@@ -1293,6 +1293,9 @@ const APPLY: &str = "@apply";
 /// [NATIVE_MODULE].
 pub(crate) const NATIVE: &str = "@native";
 
+/// [NATIVE] for functions that `new` refuses (`vela_front::NATIVE_METHOD`).
+pub(crate) const NATIVE_METHOD: &str = "@nativeMethod";
+
 /// The import `NATIVE` calls, which the VM links itself (to [NATIVE_LINK]) and answers
 /// with the body the host keeps ([Host::native]).
 const NATIVE_MODULE: &str = "vela:native";

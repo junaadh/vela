@@ -13,6 +13,7 @@
 use super::{Heap, NO_HOST, V, Val, number_units};
 use crate::{Fault, RunError};
 use crate::value::{Pool, SMALL_MAX, SMALL_MIN, parse_number, to_number};
+use vela_sys::region::Region;
 
 /// `ObjectRec::host` of an `ArrayBuffer`: its index in [Buffers::buffers].
 pub(crate) const BUFFER_TAG: u32 = 0x4000_0000;
@@ -296,6 +297,8 @@ pub(crate) fn f16_to_f64(half: u16) -> f64 {
 #[derive(Default)]
 struct Buffer {
     words: Vec<u64>,
+    /// Where the bytes are when the heap does not own them (`words` is empty then).
+    region: Option<Region>,
     len: usize,
     /// Set by `buffer_detach`. A zero-length buffer that was never detached is not detached.
     detached: bool,
@@ -306,11 +309,19 @@ struct Buffer {
 }
 
 impl Buffer {
+    #[inline]
     fn bytes(&self) -> &[u8] {
+        if let Some(region) = &self.region {
+            return region.bytes();
+        }
         &bytemuck::cast_slice(&self.words)[..self.len]
     }
 
+    #[inline]
     fn bytes_mut(&mut self) -> &mut [u8] {
+        if let Some(region) = &mut self.region {
+            return region.bytes_mut();
+        }
         &mut bytemuck::cast_slice_mut(&mut self.words)[..self.len]
     }
 }
@@ -476,7 +487,7 @@ impl Heap {
         words.resize(len.div_ceil(8), 0);
         self.buffers.bytes += words.len() * 8;
         self.allocated += words.len() * 8;
-        let buffer = Buffer { words, len, detached: false, undetachable: false, refs: 1 };
+        let buffer = Buffer { words, region: None, len, detached: false, undetachable: false, refs: 1 };
         let index = match self.buffers.free_buffers.pop() {
             Some(index) => {
                 self.buffers.buffers[index as usize] = Some(buffer);
@@ -514,6 +525,13 @@ impl Heap {
                     message: "Cannot resize a detached ArrayBuffer".into(),
                 });
             }
+            // Its owner sizes it ([Heap::buffer_place]).
+            if buffer.region.is_some() {
+                return Err(RunError::Thrown {
+                    kind: crate::api::ErrorKind::RangeError,
+                    message: "ArrayBuffer.prototype.resize: Invalid length parameter".into(),
+                });
+            }
             let old_words = buffer.words.len();
             if words_len > old_words {
                 if buffer.words.try_reserve_exact(words_len - old_words).is_err() {
@@ -539,6 +557,12 @@ impl Heap {
                 buffer.bytes_mut()[old..].fill(0);
             }
         }
+        self.views_fit(index, len);
+        Ok(())
+    }
+
+    /// The views of buffer `index`, which now has `len` bytes, get the length that fits.
+    fn views_fit(&mut self, index: u32, len: usize) {
         for i in 0..self.buffers.views.len() {
             let Some(view) = self.buffers.views[i] else { continue };
             if self.buffer_index(view.buffer) != Some(index) {
@@ -555,6 +579,25 @@ impl Heap {
                 slot.length = length;
             }
         }
+    }
+
+    /// Puts `ArrayBuffer` `value` on `region` in place of the bytes it has; its views follow.
+    pub(crate) fn buffer_place(&mut self, value: Val, region: Region) -> Result<(), RunError> {
+        let index = self.buffer_index(value).ok_or(Fault::NotArrayBuffer)?;
+        let len = region.len();
+        // A view counts in 32 bits.
+        if u32::try_from(len).is_err() {
+            return Err(RunError::Thrown {
+                kind: crate::api::ErrorKind::RangeError,
+                message: "Array buffer allocation failed".into(),
+            });
+        }
+        let buffer = self.buffers.buffers.get_mut(index as usize).and_then(Option::as_mut).ok_or(Fault::NotArrayBuffer)?;
+        let freed = std::mem::take(&mut buffer.words).len() * 8;
+        buffer.region = Some(region);
+        buffer.len = len;
+        self.buffers.bytes = self.buffers.bytes.saturating_sub(freed);
+        self.views_fit(index, len);
         Ok(())
     }
 
@@ -568,6 +611,7 @@ impl Heap {
             Some(Some(buffer)) => {
                 let words = buffer.words.len() * 8;
                 buffer.words.clear();
+                buffer.region = None;
                 buffer.len = 0;
                 buffer.detached = true;
                 words
@@ -713,13 +757,13 @@ impl Heap {
                 let Some(Some(src)) = self.buffers.buffers.get_mut(source_index as usize) else {
                     return Err(bad());
                 };
-                std::mem::take(&mut src.words)
+                (std::mem::take(&mut src.words), src.region.take())
             };
             let Some(Some(dst)) = self.buffers.buffers.get_mut(target_index as usize) else {
                 return Err(bad());
             };
             let dropped = dst.words.len() * 8;
-            dst.words = moved;
+            (dst.words, dst.region) = moved;
             dst.len = new_len;
             self.buffers.bytes = self.buffers.bytes.saturating_sub(dropped);
         } else if source_index != target_index {

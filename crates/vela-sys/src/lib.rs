@@ -9,6 +9,7 @@ pub mod fs;
 pub mod pages;
 pub mod process;
 pub mod reactor;
+pub mod region;
 pub mod signal;
 pub mod tty;
 pub mod watch;

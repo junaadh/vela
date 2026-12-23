@@ -22,7 +22,9 @@ idna = "1.1"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 brotli = { version = "7", default-features = false, features = ["std"] }
 ruzstd = "0.8"
-wasmi = "0.40"
+# WebAssembly. Pinned: `src/wasm.rs` nests calls into one store.
+wasmtime = { version = "=52.0.1", default-features = false, features = ["runtime", "std", "cranelift", "async", "gc", "gc-drc", "threads", "parallel-compilation", "debug"] }
+stacker = "0.1"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-pemfile = "2"
 webpki-roots = "0.26"

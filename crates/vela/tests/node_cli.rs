@@ -466,6 +466,14 @@ fn english_list_formats_used_by_remix() {
     );
 }
 
+/// The expected output is Node's. Compiling happens off the main thread.
+#[test]
+fn wasm_promises_settle_as_in_node() {
+    let output = vela().arg("tests/fixtures/wasm_promises.mjs").output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/wasm_promises.txt"), "{output:?}");
+    assert_eq!(output.status.code(), Some(0));
+}
+
 #[test]
 fn wasm_growth_detaches_cached_views() {
     let out = vela()

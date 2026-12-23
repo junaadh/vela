@@ -853,32 +853,40 @@ declare module 'vela:addons' {
 }
 
 declare module 'vela:node/wasm' {
+  export function setup(
+    coerce: (kinds: number[], values: unknown[]) => unknown[],
+    trap: (message: string) => Error,
+    exception: () => object,
+    list: (values: unknown, count: number) => unknown[],
+  ): number;
   export function validate(bytes: Uint8Array): boolean;
-  export function compile(bytes: Uint8Array): [boolean, string, number];
-  export function moduleExports(modId: number): string[];
-  export function moduleImports(modId: number): string[];
-  export function instantiate(modId: number, importObject?: unknown): [boolean, string, number, string[], string, number];
-  export function memorySyncToJs(instId: number, memName: string, view: Uint8Array): boolean;
-  export function memorySyncFromJs(instId: number, memName: string, view: Uint8Array): boolean;
-  export function memoryGrow(
-    instId: number,
-    memName: string,
-    delta: number,
-    view?: Uint8Array,
-  ): [boolean, number, number];
-  export function globalGet(instId: number, name: string): [boolean, number, boolean];
-  export function globalSet(instId: number, name: string, value: number): [boolean, string];
-  /** For each element of an exported table: 1 if it holds a function, else 0. */
-  export function tableElements(instId: number, name: string): number[];
-  /** Calls export `name`, or (with `tableIndex >= 0`) the function in that element of table `name`. */
-  export function callFunc(
-    instId: number,
-    name: string,
-    tableIndex: number,
-    args: number[],
-    memName: string,
-    memView?: Uint8Array,
-  ): [boolean, string, number[], number];
+  /** `[module, '']` or `[-1, message]`. */
+  export function compile(bytes: Uint8Array): [module: number, message: string];
+  export function compileAsync(bytes: Uint8Array): Promise<[module: number, message: string]>;
+  /** Name and kind of each. */
+  export function moduleExports(module: number): string[];
+  /** Module, name and kind of each. */
+  export function moduleImports(module: number): string[];
+  export function customSections(module: number, name: string): ArrayBuffer[];
+  /** `['', exports]`, or what is wrong with an import. */
+  export function instantiate(
+    module: number,
+    values: unknown[],
+    ids: number[],
+  ): [message: string, exports: Array<number | (() => unknown)>];
+  export function memoryNew(initial: number, maximum: number, shared: boolean): number;
+  export function memoryBuffer(memory: number, resizable: number, target?: ArrayBuffer): ArrayBuffer;
+  export function memoryGrow(memory: number, pages: number): number;
+  export function memoryLimit(memory: number): [pages: number, shared: boolean];
+  export function globalNew(type: string, mutable: boolean, value: unknown): number;
+  export function globalGet(global: number): unknown;
+  export function globalMutable(global: number): boolean;
+  export function globalSet(global: number, value: unknown): void;
+  export function tableNew(type: string, initial: number, maximum: number, value: unknown): number;
+  export function tableInfo(table: number): [length: number, type: string];
+  export function tableGet(table: number, index: number): unknown;
+  export function tableSet(table: number, index: number, value: unknown): void;
+  export function tableGrow(table: number, delta: number, value: unknown): number;
 }
 
 declare module 'vela:node/http2' {

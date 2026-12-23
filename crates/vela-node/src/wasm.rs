@@ -1,682 +1,1188 @@
-//! First-class WebAssembly host module (`vela:node/wasm`) backed by pure-Rust `wasmi`.
+//! WebAssembly for `vela:node/wasm`, run by wasmtime. `lib/internal/wasm.ts` is the
+//! JavaScript API over it: it checks arguments and makes the objects.
+//!
+//! Each VM has one store, so that instances can share memories, tables, globals, tags and
+//! functions. What is made in a store lives as long as the VM.
 
-use crate::handles::Handles;
-use std::cell::{Cell, RefCell};
-use std::sync::OnceLock;
-use vela_host::Registry;
-use vela_vm::{Cx, JsValue, Root, Throw, TypedArray};
-use wasmi::core::ValType;
-use wasmi::{
-    AsContext, AsContextMut, Caller, Engine, Error as WasmError, Extern, ExternType, Func, FuncRef,
-    Global, Instance, Linker, Memory, Module, Store, StoreContextMut, Table, Val,
+mod store;
+
+use std::cell::{OnceCell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::{Arc, OnceLock};
+use vela_host::{Registry, Resolver, Typed};
+use store::{Calls, Memories, Shared};
+use vela_sys::region::Region;
+use vela_vm::{ArrayBuffer, Cx, Invocation, JsValue, Kind, Root, Throw, TypedArray};
+use wasmtime::{
+    AsContext, AsContextMut, Config, Engine, ExnRef, ExnRefPre, ExnType, Extern, ExternRef, ExternType, Func, FuncType,
+    Global, GlobalType, HeapType, ImportType, Instance, Memory, MemoryType, Module,
+    Mutability, OwnedRooted, Ref, RefType, RootScope, Rooted, SharedMemory, Store, Table, TableType, Tag, TagType,
+    ThrownException, Trap, Val, ValType, WasmBacktrace,
 };
 
-static ENGINE: OnceLock<Engine> = OnceLock::new();
+/// The most pages a memory can have, as V8 has it.
+const MAX_PAGES: u64 = 1 << 16;
+/// What wasm code may use of the native stack.
+const WASM_STACK: usize = 512 << 10;
+/// What has to be left of it before wasm code runs: that, and room for what it calls.
+const STACK_LEFT: usize = WASM_STACK + (256 << 10);
 
 thread_local! {
-    static MODULES: RefCell<Handles<Module>> = const { RefCell::new(Handles::new()) };
-    static INSTANCES: RefCell<Handles<WasmInstance>> = const { RefCell::new(Handles::new()) };
+    static STATES: RefCell<Vec<Rc<State>>> = const { RefCell::new(Vec::new()) };
+    /// Compiled modules, by the number JavaScript holds: every VM's, as they belong to no store.
+    static MODULES: RefCell<Vec<Rc<Compiled>>> = const { RefCell::new(Vec::new()) };
+    /// Values whose last reference in a store is gone; [State::settle] frees them.
+    static DROPPED: RefCell<Vec<Root>> = const { RefCell::new(Vec::new()) };
 }
+
+/// A JavaScript value that a store refers to (an `externref`).
+struct Held(Root);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        // The thread may be ending.
+        let _ = DROPPED.try_with(|dropped| dropped.borrow_mut().push(self.0));
+    }
+}
+
+/// On an exported function: what it calls.
+struct WasmFunction(Func);
+
+/// On an error made for a trap, which wasm code cannot catch, even thrown again by JavaScript.
+struct WasmTrap;
+
+/// On a `WebAssembly.Exception`: the exception.
+struct WasmException(OwnedRooted<ExnRef>);
 
 fn engine() -> &'static Engine {
-    ENGINE.get_or_init(Engine::default)
+    static ENGINE: OnceLock<Engine> = OnceLock::new();
+    ENGINE.get_or_init(|| {
+        let mut config = Config::new();
+        config
+            .wasm_exceptions(true)
+            .wasm_gc(true)
+            .wasm_function_references(true)
+            .wasm_tail_call(true)
+            .wasm_threads(true)
+            .shared_memory(true)
+            .max_wasm_stack(WASM_STACK)
+            .with_host_memory(Arc::new(Memories));
+        Engine::new(&config).expect("wasmtime runs on this machine")
+    })
 }
 
-/// Module `id`: a reference to it, which is cheap to copy.
-fn module(id: f64) -> Option<Module> {
-    MODULES.with_borrow_mut(|modules| modules.get(id as u32).cloned())
+struct Compiled {
+    module: Module,
+    bytes: Vec<u8>,
 }
 
-/// Active re-entrant wasm store context on the current thread while a wasm import
-/// callback is executing JavaScript. Linked on the Rust call stack so nested
-/// wasm -> JS -> wasm -> JS calls reuse the live `StoreContextMut` instead of
-/// deadlocking on the instance table.
-struct ActiveFrame {
-    inst_id: u32,
-    instance: Instance,
-    ctx: *mut (),
-    prev: *mut ActiveFrame,
+/// The `ArrayBuffer` a memory shows now.
+struct Shown {
+    memory: Memory,
+    buffer: Root,
+    len: usize,
+    resizable: bool,
 }
 
-thread_local! {
-    static ACTIVE: Cell<*mut ActiveFrame> = const { Cell::new(std::ptr::null_mut()) };
+enum Fatal {
+    /// The end of the run.
+    Run(Throw),
+    /// A trap's error.
+    Trap(Root),
 }
 
-struct ActiveGuard {
-    prev: *mut ActiveFrame,
-}
-
-impl Drop for ActiveGuard {
-    fn drop(&mut self) {
-        ACTIVE.with(|cell| cell.set(self.prev));
+impl From<Throw> for Fatal {
+    fn from(throw: Throw) -> Self {
+        Self::Run(throw)
     }
 }
 
-struct CheckedOut {
-    id: u32,
-    inst: Option<WasmInstance>,
+/// JavaScript functions the store needs, given by `setup`.
+struct Helpers {
+    /// `(kinds, values) => values` as ToWebAssemblyValue has them, numbers and BigInts.
+    coerce: Root,
+    /// `(message) => RuntimeError`.
+    trap: Root,
+    /// `() => Exception`, with nothing in it.
+    exception: Root,
+    /// `(iterable, count) => values`, for an import with several results.
+    list: Root,
 }
 
-impl Drop for CheckedOut {
-    fn drop(&mut self) {
-        if let Some(inst) = self.inst.take() {
-            INSTANCES.with_borrow_mut(|instances| instances.put(self.id, inst));
+struct State {
+    vm: u32,
+    store: Shared,
+    js_tag: Tag,
+    helpers: Helpers,
+    /// Memories, tables, globals and tags, by the number JavaScript holds.
+    externs: RefCell<Vec<Extern>>,
+    ids: RefCell<HashMap<(Kinds, u64), u32>>,
+    /// Exported functions, by [Func::to_raw].
+    functions: RefCell<HashMap<usize, Root>>,
+    shown: RefCell<Vec<Shown>>,
+    calls: Calls,
+    /// What wasm code cannot catch, on its way out through it.
+    fatal: RefCell<Option<Fatal>>,
+    /// `WebAssembly.Exception`s thrown into wasm code, to come out as the same objects.
+    thrown: RefCell<Vec<(OwnedRooted<ExnRef>, Root)>>,
+    exn_type: OnceCell<ExnRefPre>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Kinds {
+    Function,
+    Table,
+    Memory,
+    Global,
+    Tag,
+}
+
+impl Kinds {
+    fn of(ty: &ExternType) -> Self {
+        match ty {
+            ExternType::Func(_) => Self::Function,
+            ExternType::Table(_) => Self::Table,
+            ExternType::Memory(_) => Self::Memory,
+            ExternType::Global(_) => Self::Global,
+            ExternType::Tag(_) => Self::Tag,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Function => "function",
+            Self::Table => "table",
+            Self::Memory => "memory",
+            Self::Global => "global",
+            Self::Tag => "tag",
         }
     }
 }
 
-/// Runs `f` with mutable access to instance `inst_id`'s store, reusing the active
-/// `Caller` context if this thread is currently inside an import callback for `inst_id`,
-/// or temporarily checking the instance out of `INSTANCES` otherwise.
-fn with_instance<R>(
-    inst_id: u32,
-    f: impl FnOnce(StoreContextMut<'_, HostState>, Instance) -> R,
-) -> Option<R> {
-    let active = ACTIVE.with(|cell| {
-        let mut ptr = cell.get();
-        while !ptr.is_null() {
-            // SAFETY: `ActiveFrame` nodes live on active stack frames of this thread
-            // and are unlinked by `ActiveGuard::drop` before their frame returns.
-            let frame = unsafe { &*ptr };
-            if frame.inst_id == inst_id {
-                return Some((frame.ctx, frame.instance));
+/// How `coerce` converts a value for a type: `lib/internal/wasm.ts` has the same numbers.
+fn coercion(ty: &ValType) -> f64 {
+    match ty {
+        ValType::I32 | ValType::F32 | ValType::F64 => 0.0,
+        ValType::I64 => 1.0,
+        _ => 2.0,
+    }
+}
+
+fn state_of(vm: u32) -> Option<Rc<State>> {
+    STATES.with_borrow(|states| states.iter().find(|state| state.vm == vm).cloned())
+}
+
+fn state(cx: &Cx<'_>) -> Result<Rc<State>, Throw> {
+    state_of(cx.vm_id()).ok_or_else(|| Throw::type_error("WebAssembly is not set up"))
+}
+
+fn failed(error: wasmtime::Error) -> Throw {
+    Throw::error(format!("WebAssembly: {error}"))
+}
+
+fn incompatible() -> Throw {
+    Throw::type_error("type incompatibility when transforming from/to JS")
+}
+
+impl State {
+    #[expect(clippy::mut_from_ref, reason = "see [Shared::get]")]
+    fn store(&self) -> &mut Store<()> {
+        self.store.get()
+    }
+
+    /// What JavaScript must see before it runs again: buffers of memories that grew are
+    /// detached, and values the store no longer refers to are free.
+    fn settle(&self, cx: &mut Cx<'_>) -> Result<(), Throw> {
+        while let Some(root) = DROPPED.with_borrow_mut(Vec::pop) {
+            cx.unroot(root);
+        }
+        if !store::grew() {
+            return Ok(());
+        }
+        let store = self.store();
+        let mut result = Ok(());
+        self.shown.borrow_mut().retain_mut(|shown| {
+            let len = shown.memory.data_size(&*store);
+            if len == shown.len || result.is_err() {
+                return true;
             }
-            ptr = frame.prev;
+            result = self.regrown(cx, shown, len);
+            shown.resizable
+        });
+        result
+    }
+
+    /// The buffer of a memory that has `len` bytes now follows it, or is detached.
+    fn regrown(&self, cx: &mut Cx<'_>, shown: &mut Shown, len: usize) -> Result<(), Throw> {
+        let buffer = cx.rooted(shown.buffer)?;
+        let Some(buffer) = cx.as_array_buffer(buffer)? else { return Ok(()) };
+        if shown.resizable {
+            shown.len = len;
+            return cx.move_buffer(buffer, self.region(&shown.memory)?);
         }
-        None
+        cx.unroot(shown.buffer);
+        cx.detach_buffer(buffer)
+    }
+
+    fn region(&self, memory: &Memory) -> Result<Region, Throw> {
+        store::region(self.store(), memory).ok_or_else(|| Throw::range_error("Array buffer allocation failed"))
+    }
+
+    /// The number of `item`, which is not a function: the same for the same one.
+    fn id(&self, item: Extern) -> f64 {
+        let key = match &item {
+            Extern::Table(table) => (Kinds::Table, table.debug_index_in_store()),
+            Extern::Memory(memory) => (Kinds::Memory, memory.debug_index_in_store()),
+            // Apart from the store's own memories, which count from 0.
+            Extern::SharedMemory(memory) => (Kinds::Memory, u64::MAX - memory.data().as_ptr().addr() as u64),
+            Extern::Global(global) => (Kinds::Global, global.debug_index_in_store()),
+            Extern::Tag(tag) => (Kinds::Tag, tag.debug_index_in_store()),
+            Extern::Func(_) => unreachable!("functions are objects of their own"),
+        };
+        let mut externs = self.externs.borrow_mut();
+        let id = *self.ids.borrow_mut().entry(key).or_insert_with(|| {
+            externs.push(item);
+            externs.len() as u32 - 1
+        });
+        f64::from(id)
+    }
+
+    fn item(&self, id: f64) -> Result<Extern, Throw> {
+        self.externs.borrow().get(id as usize).cloned().ok_or_else(|| Throw::type_error("Illegal invocation"))
+    }
+
+    fn table(&self, id: f64) -> Result<Table, Throw> {
+        self.item(id)?.into_table().ok_or_else(|| Throw::type_error("Illegal invocation"))
+    }
+
+    fn global(&self, id: f64) -> Result<Global, Throw> {
+        self.item(id)?.into_global().ok_or_else(|| Throw::type_error("Illegal invocation"))
+    }
+}
+
+fn module(id: f64) -> Result<Rc<Compiled>, Throw> {
+    MODULES.with_borrow(|modules| modules.get(id as usize).cloned()).ok_or_else(|| Throw::type_error("Illegal invocation"))
+}
+
+/// ToInt32.
+fn to_int32(n: f64) -> i32 {
+    if n.abs() < 9_223_372_036_854_775_808.0 {
+        n as i64 as i32
+    } else if n.is_finite() {
+        n.trunc().rem_euclid(4_294_967_296.0) as i64 as i32
+    } else {
+        0
+    }
+}
+
+/// The function `value` is, if wasm code exported it.
+fn exported(cx: &mut Cx<'_>, value: JsValue) -> Option<Func> {
+    if !cx.hosts::<WasmFunction>(value) {
+        return None;
+    }
+    let hosted = cx.take_hosted::<WasmFunction>(value).ok()?;
+    let func = hosted.0;
+    cx.put_hosted(value, hosted);
+    Some(func)
+}
+
+/// ToWebAssemblyValue where no JavaScript has to run: `None` when it does.
+fn quick(cx: &mut Cx<'_>, mut store: impl AsContextMut, value: JsValue, ty: &ValType) -> Result<Option<Val>, Throw> {
+    let number = |cx: &Cx<'_>| -> Result<Option<f64>, Throw> {
+        Ok(match cx.kind(value)? {
+            Kind::Undefined => Some(f64::NAN),
+            Kind::Null => Some(0.0),
+            _ => match cx.as_number(value)? {
+                Some(n) => Some(n),
+                None => cx.as_bool(value)?.map(f64::from),
+            },
+        })
+    };
+    Ok(match ty {
+        ValType::I32 => number(cx)?.map(|n| Val::I32(to_int32(n))),
+        ValType::F32 => number(cx)?.map(|n| Val::F32((n as f32).to_bits())),
+        ValType::F64 => number(cx)?.map(|n| Val::F64(n.to_bits())),
+        ValType::I64 => cx.bigint_bits(value)?.map(|bits| Val::I64(bits as i64)),
+        ValType::Ref(ty) => Some(reference(cx, &mut store, value, ty)?.into()),
+        ValType::V128 => return Err(incompatible()),
+    })
+}
+
+fn reference(cx: &mut Cx<'_>, store: impl AsContextMut, value: JsValue, ty: &RefType) -> Result<Ref, Throw> {
+    if matches!(cx.kind(value)?, Kind::Null) {
+        return if ty.is_nullable() { Ok(Ref::null(ty.heap_type())) } else { Err(incompatible()) };
+    }
+    match ty.heap_type() {
+        HeapType::Extern => {
+            let held = Held(cx.root(value)?);
+            Ok(ExternRef::new(store, held).map_err(failed)?.into())
+        }
+        HeapType::Func | HeapType::ConcreteFunc(_) => {
+            let func = exported(cx, value).ok_or_else(incompatible)?;
+            match ValType::Ref(RefType::new(false, HeapType::ConcreteFunc(func.ty(&store)))).matches(&ValType::Ref(ty.clone())) {
+                true => Ok(func.into()),
+                false => Err(incompatible()),
+            }
+        }
+        // Objects of the garbage collection proposal have no JavaScript form here yet.
+        _ => Err(incompatible()),
+    }
+}
+
+/// ToWebAssemblyValue of each of `values`, in order; one that is missing is `undefined`.
+fn to_wasm(
+    cx: &mut Cx<'_>,
+    state: &State,
+    mut store: impl AsContextMut,
+    values: &[JsValue],
+    types: &[ValType],
+) -> Result<Vec<Val>, Throw> {
+    let undefined = cx.undefined();
+    let mut out = Vec::with_capacity(types.len());
+    for (i, ty) in types.iter().enumerate() {
+        match quick(cx, &mut store, values.get(i).copied().unwrap_or(undefined), ty)? {
+            Some(value) => out.push(value),
+            None => return coerced(cx, state, store, values, types),
+        }
+    }
+    Ok(out)
+}
+
+/// [to_wasm] when JavaScript has to run (`valueOf`), or to throw.
+#[cold]
+fn coerced(
+    cx: &mut Cx<'_>,
+    state: &State,
+    mut store: impl AsContextMut,
+    values: &[JsValue],
+    types: &[ValType],
+) -> Result<Vec<Val>, Throw> {
+    let undefined = cx.undefined();
+    let all: Vec<_> = (0..types.len()).map(|i| values.get(i).copied().unwrap_or(undefined)).collect();
+    let all = cx.array_of(&all)?;
+    let kinds: Vec<_> = types.iter().map(|ty| cx.number(coercion(ty))).collect();
+    let kinds = cx.array_of(&kinds)?;
+    let coerce = cx.rooted(state.helpers.coerce)?;
+    let undefined = cx.undefined();
+    let made = cx.call(coerce, undefined, &[kinds.value(), all.value()])?;
+    let made = cx.as_array(made)?.ok_or_else(incompatible)?;
+    let mut out = Vec::with_capacity(types.len());
+    for (i, ty) in types.iter().enumerate() {
+        let value = cx.index(made, i)?;
+        out.push(quick(cx, &mut store, value, ty)?.ok_or_else(incompatible)?);
+    }
+    Ok(out)
+}
+
+/// ToJSValue.
+fn to_js(cx: &mut Cx<'_>, state: &State, mut store: impl AsContextMut, value: &Val) -> Result<JsValue, Throw> {
+    Ok(match value {
+        Val::I32(n) => cx.number(f64::from(*n)),
+        Val::I64(n) => cx.bigint_from(*n),
+        Val::F32(bits) => cx.number(f64::from(f32::from_bits(*bits))),
+        Val::F64(bits) => cx.number(f64::from_bits(*bits)),
+        Val::FuncRef(Some(func)) => function(cx, state, &store, *func, None)?,
+        Val::ExternRef(Some(value)) => {
+            let value = value.to_rooted(&mut store).map_err(failed)?;
+            match value.data(&store).map_err(failed)?.and_then(|data| data.downcast_ref::<Held>()) {
+                Some(held) => cx.rooted(held.0)?,
+                None => return Err(incompatible()),
+            }
+        }
+        Val::FuncRef(None) | Val::ExternRef(None) | Val::AnyRef(None) => cx.null(),
+        Val::AnyRef(_) | Val::ExnRef(_) | Val::ContRef(_) | Val::V128(_) => return Err(incompatible()),
+    })
+}
+
+fn all_to_js(cx: &mut Cx<'_>, state: &State, mut store: impl AsContextMut, values: &[Val]) -> Result<JsValue, Throw> {
+    match values {
+        [] => Ok(cx.undefined()),
+        [value] => to_js(cx, state, store, value),
+        _ => {
+            let values = values.iter().map(|value| to_js(cx, state, &mut store, value)).collect::<Result<Vec<_>, _>>()?;
+            Ok(cx.array_of(&values)?.value())
+        }
+    }
+}
+
+/// The JavaScript function for `func`, always the same one. `name` is its index in its
+/// module, where that is known.
+fn function(cx: &mut Cx<'_>, state: &State, store: impl AsContext, func: Func, name: Option<u32>) -> Result<JsValue, Throw> {
+    let raw = func.to_raw(&store).addr();
+    if let Some(&root) = state.functions.borrow().get(&raw) {
+        return cx.rooted(root);
+    }
+    let ty = func.ty(&store);
+    let params: Rc<[ValType]> = ty.params().collect();
+    let results = ty.results().len();
+    let name = name.map(|name| name.to_string()).unwrap_or_default();
+    let vm = state.vm;
+    let types = params.clone();
+    let made = cx.new_method(&name, params.len() as u32, move |cx: &mut Cx<'_>, call: Invocation<'_>| {
+        let state = state_of(vm).ok_or_else(incompatible)?;
+        invoke(cx, &state, func, &types, results, call.args)
+    })?;
+    let made = made.value();
+    cx.attach(made, WasmFunction(func))?;
+    let root = cx.root(made)?;
+    state.functions.borrow_mut().insert(raw, root);
+    Ok(made)
+}
+
+/// Calls `func` from JavaScript.
+fn invoke(cx: &mut Cx<'_>, state: &State, func: Func, params: &[ValType], results: usize, args: &[JsValue]) -> Result<JsValue, Throw> {
+    enough_stack()?;
+    let mut scope = RootScope::new(state.store());
+    let args = to_wasm(cx, state, &mut scope, args, params)?;
+    let mut out = vec![Val::I32(0); results];
+    let result = state.calls.enter(cx, || func.call(&mut scope, &args, &mut out));
+    match result {
+        Ok(()) => {
+            state.settle(cx)?;
+            let made = all_to_js(cx, state, &mut scope, &out);
+            state.forget(cx);
+            made
+        }
+        Err(error) => Err(thrown(cx, state, scope.as_context_mut(), error)),
+    }
+}
+
+fn enough_stack() -> Result<(), Throw> {
+    match stacker::remaining_stack() {
+        Some(left) if left < STACK_LEFT => Err(Throw::range_error("Maximum call stack size exceeded")),
+        _ => Ok(()),
+    }
+}
+
+impl State {
+    /// Once no wasm code runs, no exception is on its way through it.
+    fn forget(&self, cx: &mut Cx<'_>) {
+        if self.calls.none() && !self.thrown.borrow().is_empty() {
+            for (_, root) in self.thrown.borrow_mut().drain(..) {
+                cx.unroot(root);
+            }
+        }
+    }
+}
+
+/// What JavaScript is to catch for `error`, which ended a call into wasm code.
+#[cold]
+fn thrown(cx: &mut Cx<'_>, state: &State, mut store: wasmtime::StoreContextMut<'_, ()>, error: wasmtime::Error) -> Throw {
+    let fatal = state.fatal.take().map(|fatal| match fatal {
+        Fatal::Run(throw) => throw,
+        Fatal::Trap(root) => {
+            let value = cx.rooted(root);
+            cx.unroot(root);
+            value.map_or_else(|throw| throw, Throw::Value)
+        }
     });
-    if let Some((ctx_ptr, instance)) = active {
-        // SAFETY: `ctx_ptr` points to a live `StoreContextMut<'_, HostState>` on an
-        // enclosing `Func::new` frame that is currently suspended inside `cx.call`.
-        let ctx = unsafe { &mut *(ctx_ptr as *mut StoreContextMut<'_, HostState>) };
-        return Some(f(ctx.as_context_mut(), instance));
+    let throw = fatal.unwrap_or_else(|| {
+        let made = if error.is::<ThrownException>() {
+            match store.take_pending_exception() {
+                Some(exn) => exception(cx, state, &mut store, exn),
+                None => Err(failed(error)),
+            }
+        } else {
+            trapped(cx, state, &error)
+        };
+        made.map_or_else(|throw| throw, Throw::Value)
+    });
+    // Handles are spent by JavaScript that runs, and settling runs none.
+    if let Err(throw) = state.settle(cx) {
+        return throw;
     }
-    let inst = INSTANCES.with_borrow_mut(|instances| instances.take(inst_id))?;
-    let mut checked = CheckedOut { id: inst_id, inst: Some(inst) };
-    let inst_ref = checked.inst.as_mut().unwrap();
-    let instance = inst_ref.instance;
-    Some(f(inst_ref.store.as_context_mut(), instance))
+    state.forget(cx);
+    throw
 }
 
-#[derive(Default)]
-struct HostState {
-    inst_id: u32,
-    instance: Option<Instance>,
-    /// Raw pointer to active `&mut Cx<'_>` while inside `instantiate` or `callFunc`.
-    /// Stored as `usize` so `Store<HostState>` remains `Send + Sync`.
-    cx_ptr: usize,
-    /// Active memory and rooted JS Uint8Array view during `callFunc`, so JS import
-    /// callbacks see up-to-date linear memory.
-    active_mem: Option<Memory>,
-    active_view: Option<Root>,
-    /// The JavaScript exception an import threw, kept to rethrow when the trap reaches
-    /// the caller of the export (the trap itself carries only text).
-    thrown: Option<Root>,
+/// The value that `exn` is to JavaScript.
+fn exception(cx: &mut Cx<'_>, state: &State, mut store: impl AsContextMut, exn: Rooted<ExnRef>) -> Result<JsValue, Throw> {
+    let tag = exn.tag(&store).map_err(failed)?;
+    if Tag::eq(&tag, &state.js_tag, &store) {
+        let value = exn.field(&mut store, 0).map_err(failed)?;
+        return to_js(cx, state, store, &value);
+    }
+    let known = state.thrown.borrow().iter().find_map(|(other, root)| {
+        let other = other.to_rooted(&mut store);
+        Rooted::ref_eq(&store, &other, &exn).unwrap_or(false).then_some(*root)
+    });
+    if let Some(root) = known {
+        return cx.rooted(root);
+    }
+    let make = cx.rooted(state.helpers.exception)?;
+    let undefined = cx.undefined();
+    let made = cx.call(make, undefined, &[])?;
+    cx.attach(made, WasmException(exn.to_owned_rooted(store).map_err(failed)?))?;
+    Ok(made)
 }
 
-struct WasmInstance {
-    store: Store<HostState>,
-    instance: Instance,
+/// The error JavaScript catches for a trap, with V8's message.
+fn trapped(cx: &mut Cx<'_>, state: &State, error: &wasmtime::Error) -> Result<JsValue, Throw> {
+    let message = match error.downcast_ref::<Trap>() {
+        Some(Trap::StackOverflow) => return Err(Throw::range_error("Maximum call stack size exceeded")),
+        Some(trap) => trap_message(*trap, trapped_at(error)),
+        None => error.to_string(),
+    };
+    let message = cx.string(&message)?;
+    let trap = cx.rooted(state.helpers.trap)?;
+    let undefined = cx.undefined();
+    let made = cx.call(trap, undefined, &[message.value()])?;
+    cx.attach(made, WasmTrap)?;
+    Ok(made)
 }
 
-fn extern_kind(ty: &ExternType) -> &'static str {
-    match ty {
-        ExternType::Func(_) => "function",
-        ExternType::Table(_) => "table",
-        ExternType::Memory(_) => "memory",
-        ExternType::Global(_) => "global",
+fn trap_message(trap: Trap, opcode: Option<u8>) -> String {
+    match trap {
+        Trap::UnreachableCodeReached => "unreachable",
+        Trap::MemoryOutOfBounds => "memory access out of bounds",
+        Trap::HeapMisaligned => "operation does not support unaligned accesses",
+        Trap::TableOutOfBounds => "table index is out of bounds",
+        Trap::IndirectCallToNull | Trap::BadSignature => "function signature mismatch",
+        // i32.rem_s, i32.rem_u, i64.rem_s, i64.rem_u
+        Trap::IntegerDivisionByZero if matches!(opcode, Some(0x6f | 0x70 | 0x81 | 0x82)) => "remainder by zero",
+        Trap::IntegerDivisionByZero => "divide by zero",
+        // i32.div_s, i64.div_s; the rest are conversions
+        Trap::IntegerOverflow if matches!(opcode, Some(0x6d | 0x7f)) => "divide result unrepresentable",
+        Trap::IntegerOverflow | Trap::BadConversionToInteger => "float unrepresentable in integer range",
+        Trap::NullReference => "dereferencing a null pointer",
+        Trap::CastFailure => "illegal cast",
+        Trap::ArrayOutOfBounds => "array element access out of bounds",
+        Trap::AllocationTooLarge => "requested new array is too large",
+        Trap::AtomicWaitNonSharedMemory => "Atomics.wait cannot be called in this context",
+        other => return other.to_string(),
+    }
+    .into()
+}
+
+/// The instruction `error` came from.
+fn trapped_at(error: &wasmtime::Error) -> Option<u8> {
+    let frame = error.downcast_ref::<WasmBacktrace>()?.frames().first()?;
+    MODULES.with_borrow(|modules| {
+        let compiled = modules.iter().find(|compiled| Module::same(&compiled.module, frame.module()))?;
+        compiled.bytes.get(frame.module_offset()?).copied()
+    })
+}
+
+/// Makes `throw`, from an import, the exception wasm code sees.
+#[cold]
+fn raise(cx: &mut Cx<'_>, state: &State, mut store: wasmtime::StoreContextMut<'_, ()>, throw: Throw) -> wasmtime::Error {
+    let make = |cx: &mut Cx<'_>, mut store: &mut wasmtime::StoreContextMut<'_, ()>| -> Result<Rooted<ExnRef>, Fatal> {
+        let value = cx.catch(throw)?;
+        if cx.hosts::<WasmTrap>(value) {
+            return Err(Fatal::Trap(cx.root(value)?));
+        }
+        if cx.hosts::<WasmException>(value)
+            && let Ok(hosted) = cx.take_hosted::<WasmException>(value)
+        {
+            let owned = hosted.0.clone();
+            cx.put_hosted(value, hosted);
+            let exn = owned.to_rooted(&mut store);
+            state.thrown.borrow_mut().push((owned, cx.root(value)?));
+            return Ok(exn);
+        }
+        let payload = reference(cx, &mut store, value, &RefType::EXTERNREF)?;
+        let kind = match state.exn_type.get() {
+            Some(kind) => kind,
+            None => {
+                let ty = ExnType::from_tag_type(&state.js_tag.ty(&store)).map_err(failed)?;
+                let made = ExnRefPre::new(&mut store, ty);
+                state.exn_type.get_or_init(|| made)
+            }
+        };
+        Ok(ExnRef::new(&mut store, kind, &state.js_tag, &[payload.into()]).map_err(failed)?)
+    };
+    match make(cx, &mut store) {
+        Ok(exn) => match store.throw::<()>(exn) {
+            Ok(()) => wasmtime::Error::msg("nothing was thrown"),
+            Err(error) => error,
+        },
+        Err(fatal) => {
+            state.fatal.replace(Some(fatal));
+            wasmtime::Error::msg("not for wasm code")
+        }
     }
 }
 
-fn js_to_val(v: f64, ty: ValType) -> Val {
-    match ty {
-        ValType::I32 => Val::I32(v as i64 as i32),
-        ValType::I64 => Val::I64(v as i64),
-        ValType::F32 => Val::F32((v as f32).into()),
-        ValType::F64 => Val::F64(v.into()),
-        _ => Val::I32(v as i32),
+/// A function that calls JavaScript function `value`, for an import of type `ty`.
+fn import_function(cx: &mut Cx<'_>, state: &State, value: JsValue, ty: &FuncType) -> Result<Func, Throw> {
+    let callee = cx.root(value)?;
+    let vm = state.vm;
+    let results: Vec<ValType> = ty.results().collect();
+    Ok(Func::new(state.store(), ty.clone(), move |mut caller, params, out| {
+        let state = state_of(vm).ok_or_else(|| wasmtime::Error::msg("the VM is gone"))?;
+        let called = state.calls.with(|cx| {
+            let mut call = |cx: &mut Cx<'_>| -> Result<(), Throw> {
+                state.settle(cx)?;
+                let args = params.iter().map(|value| to_js(cx, &state, &mut caller, value)).collect::<Result<Vec<_>, _>>()?;
+                let callee = cx.rooted(callee)?;
+                let undefined = cx.undefined();
+                let made = cx.call(callee, undefined, &args)?;
+                match (results.as_slice(), &mut *out) {
+                    ([], _) => {}
+                    ([ty], [out]) => match quick(cx, &mut caller, made, ty)? {
+                        Some(value) => *out = value,
+                        None => out.clone_from(&coerced(cx, &state, &mut caller, &[made], &results)?[0]),
+                    },
+                    (_, out) => {
+                        let count = cx.number(results.len() as f64);
+                        let list = cx.rooted(state.helpers.list)?;
+                        let undefined = cx.undefined();
+                        let made = cx.call(list, undefined, &[made, count])?;
+                        let made = cx.as_array(made)?.ok_or_else(incompatible)?;
+                        let values = (0..results.len()).map(|i| cx.index(made, i)).collect::<Result<Vec<_>, _>>()?;
+                        out.clone_from_slice(&to_wasm(cx, &state, &mut caller, &values, &results)?);
+                    }
+                }
+                Ok(())
+            };
+            call(cx).map_err(|throw| raise(cx, &state, caller.as_context_mut(), throw))
+        });
+        called.unwrap_or_else(|| Err(wasmtime::Error::msg("WebAssembly code ran outside a call")))
+    }))
+}
+
+/// Checks import `at`, `item`: `value` (`id` is its number, if it is an object of ours) against `ty`.
+/// `Err(Ok(message))` is a `LinkError`'s.
+fn import(
+    cx: &mut Cx<'_>,
+    state: &State,
+    (at, wanted): (usize, &ImportType<'_>),
+    value: JsValue,
+    id: f64,
+) -> Result<Extern, Result<String, Throw>> {
+    let link = |message: &str| Err(Ok(format!("Import #{at} \"{}\" \"{}\": {message}", wanted.module(), wanted.name())));
+    let item = if id >= 0.0 { Some(state.item(id).map_err(Err)?) } else { None };
+    match &wanted.ty() {
+        ExternType::Func(ty) => {
+            if let Some(func) = exported(cx, value) {
+                return match func.ty(state.store()).matches(ty) {
+                    true => Ok(func.into()),
+                    false => link("imported function does not match the expected type"),
+                };
+            }
+            if cx.as_function(value).map_err(Err)?.is_none() {
+                return link("function import requires a callable");
+            }
+            Ok(import_function(cx, state, value, ty).map_err(Err)?.into())
+        }
+        ExternType::Global(ty) => {
+            let mutable = ty.mutability() == Mutability::Var;
+            if let Some(Extern::Global(global)) = item {
+                let given = global.ty(state.store());
+                if given.mutability() != ty.mutability() {
+                    return link("imported global does not match the expected mutability");
+                }
+                let matches = given.content().matches(ty.content()) && (!mutable || ty.content().matches(given.content()));
+                return if matches { Ok(global.into()) } else { link("imported global does not match the expected type") };
+            }
+            if mutable {
+                return link("imported mutable global must be a WebAssembly.Global object");
+            }
+            let fits = match ty.content() {
+                ValType::I32 | ValType::F32 | ValType::F64 => cx.as_number(value).map_err(Err)?.is_some(),
+                ValType::I64 => cx.bigint_bits(value).map_err(Err)?.is_some(),
+                _ => true,
+            };
+            let made = if fits { quick(cx, state.store(), value, ty.content()).ok().flatten() } else { None };
+            let Some(made) = made else {
+                return link("global import must be a number, valid Wasm reference, or WebAssembly.Global object");
+            };
+            Global::new(state.store(), ty.clone(), made).map(Into::into).map_err(|error| Err(failed(error)))
+        }
+        ExternType::Memory(ty) => {
+            let (item, given, pages) = match item {
+                Some(Extern::Memory(memory)) => (memory.into(), memory.ty(state.store()), memory.size(state.store())),
+                Some(Extern::SharedMemory(memory)) => {
+                    let (ty, size) = (memory.ty(), memory.size());
+                    (Extern::SharedMemory(memory), ty, size)
+                }
+                _ => return link("memory import must be a WebAssembly.Memory object"),
+            };
+            if pages < ty.minimum() {
+                let least = ty.minimum();
+                return link(&format!("memory import has {pages} pages which is smaller than the declared initial of {least}"));
+            }
+            if let Some(most) = ty.maximum() {
+                match given.maximum() {
+                    None => return link("memory import has no maximum limit, expected at most 4294967295"),
+                    Some(max) if max > most => {
+                        return link(&format!(
+                            "memory import has a larger maximum size {max} than the module's declared maximum {most}"
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+            if given.is_shared() != ty.is_shared() {
+                let (declared, imported) = (u8::from(ty.is_shared()), u8::from(given.is_shared()));
+                return link(&format!(
+                    "mismatch in shared state of memory, declared = {declared}, imported = {imported}"
+                ));
+            }
+            Ok(item)
+        }
+        ExternType::Table(ty) => {
+            let Some(Extern::Table(table)) = item else { return link("table import requires a WebAssembly.Table") };
+            let (given, size) = (table.ty(state.store()), table.size(state.store()));
+            if size < ty.minimum() {
+                let least = ty.minimum();
+                return Err(Ok(format!("table import {at} is smaller than initial {least}, got {size}")));
+            }
+            if let Some(most) = ty.maximum() {
+                match given.maximum() {
+                    None => return Err(Ok(format!("table import {at} has no maximum length; required: {most}"))),
+                    Some(max) if max > most => {
+                        return Err(Ok(format!(
+                            "table import {at} has a larger maximum size {max} than the module's declared maximum {most}"
+                        )));
+                    }
+                    _ => {}
+                }
+            }
+            if !given.element().matches(ty.element()) || !ty.element().matches(given.element()) {
+                return link("imported table does not match the expected type");
+            }
+            Ok(table.into())
+        }
+        ExternType::Tag(ty) => match item {
+            Some(Extern::Tag(tag)) if tag.ty(state.store()).ty().matches(ty.ty()) => Ok(tag.into()),
+            Some(Extern::Tag(_)) => link("imported tag does not match the expected type"),
+            _ => link("tag import requires a WebAssembly.Tag"),
+        },
     }
 }
 
-fn val_to_js(v: &Val) -> (f64, bool) {
-    match v {
-        Val::I32(n) => (f64::from(*n), false),
-        Val::I64(n) => (*n as f64, true),
-        Val::F32(f) => (f64::from(f.to_float()), false),
-        Val::F64(f) => (f.to_float(), false),
-        _ => (0.0, false),
-    }
-}
-
-fn find_memory(
-    store: impl AsContext<Data = HostState>,
-    instance: &Instance,
-    mem_name: &str,
-) -> Option<Memory> {
-    let ctx = store.as_context();
-    if !mem_name.is_empty() {
-        return instance.get_memory(&ctx, mem_name);
-    }
-    for exp in instance.exports(&ctx) {
-        if let Extern::Memory(m) = exp.into_extern() {
-            return Some(m);
+/// A LEB128 number at `at`, which moves past it.
+fn leb(bytes: &[u8], at: &mut usize) -> Option<usize> {
+    let mut n = 0usize;
+    for shift in (0..35).step_by(7) {
+        let byte = *bytes.get(*at)?;
+        *at += 1;
+        n |= usize::from(byte & 0x7f) << shift;
+        if byte & 0x80 == 0 {
+            return Some(n);
         }
     }
     None
 }
 
+/// The sections of a valid module: id and contents.
+fn sections(bytes: &[u8]) -> impl Iterator<Item = (u8, &[u8])> {
+    let mut at = 8;
+    std::iter::from_fn(move || {
+        let id = *bytes.get(at)?;
+        at += 1;
+        let len = leb(bytes, &mut at)?;
+        let contents = bytes.get(at..at.checked_add(len)?)?;
+        at += len;
+        Some((id, contents))
+    })
+}
+
+/// A name at `at`, which moves past it.
+fn name<'a>(bytes: &'a [u8], at: &mut usize) -> Option<&'a [u8]> {
+    let len = leb(bytes, at)?;
+    let name = bytes.get(*at..at.checked_add(len)?)?;
+    *at += len;
+    Some(name)
+}
+
+/// The index each export has among what is of its kind, in order.
+fn export_indices(bytes: &[u8]) -> Vec<u32> {
+    let mut out = Vec::new();
+    for (_, contents) in sections(bytes).filter(|(id, _)| *id == 7) {
+        let mut at = 0;
+        let count = leb(contents, &mut at).unwrap_or(0);
+        for _ in 0..count {
+            let index = name(contents, &mut at).and_then(|_| {
+                at += 1;
+                leb(contents, &mut at)
+            });
+            out.push(index.unwrap_or(0) as u32);
+        }
+    }
+    out
+}
+
+/// V8's words for what is wrong with `bytes`, which wasmtime refused.
+fn compile_error(bytes: &[u8], error: &wasmtime::Error) -> String {
+    let hex = |bytes: &[u8]| bytes.iter().map(|byte| format!("{byte:02x}")).collect::<Vec<_>>().join(" ");
+    if bytes.is_empty() {
+        return "BufferSource argument is empty".into();
+    }
+    for (at, what, want) in [(0, "magic word", *b"\0asm"), (4, "version", [1, 0, 0, 0])] {
+        match bytes.get(at..at + 4) {
+            Some(found) if found == want => {}
+            Some(found) => return format!("expected {what} {}, found {} @+{at}", hex(&want), hex(found)),
+            None => return format!("expected 4 bytes, fell off end @+{at}"),
+        }
+    }
+    let text = error.root_cause().to_string();
+    // "... (at offset 0x1f)"
+    match text.rsplit_once(" (at offset 0x") {
+        Some((text, at)) => match u64::from_str_radix(at.trim_end_matches(')'), 16) {
+            Ok(at) => format!("{text} @+{at}"),
+            Err(_) => text.into(),
+        },
+        None => text,
+    }
+}
+
+fn value_type(name: &str) -> Option<ValType> {
+    Some(match name {
+        "i32" => ValType::I32,
+        "i64" => ValType::I64,
+        "f32" => ValType::F32,
+        "f64" => ValType::F64,
+        "externref" => ValType::EXTERNREF,
+        "anyfunc" | "funcref" => ValType::FUNCREF,
+        _ => return None,
+    })
+}
+
+/// `value` for a place of type `ty`, or its default when it is `undefined` (which for an
+/// `externref` is `undefined`).
+fn value_or_default(cx: &mut Cx<'_>, state: &State, value: JsValue, ty: &ValType) -> Result<Val, Throw> {
+    if matches!(cx.kind(value)?, Kind::Undefined)
+        && !ty.matches(&ValType::EXTERNREF)
+        && let Some(value) = Val::default_for_ty(ty)
+    {
+        return Ok(value);
+    }
+    Ok(to_wasm(cx, state, state.store(), &[value], std::slice::from_ref(ty))?.remove(0))
+}
+
+fn table_value(cx: &mut Cx<'_>, state: &State, table: &Table, value: JsValue) -> Result<Ref, Throw> {
+    let ty = ValType::Ref(table.ty(state.store()).element().clone());
+    value_or_default(cx, state, value, &ty)?.ref_().ok_or_else(incompatible)
+}
+
+fn setup(cx: &mut Cx, coerce: JsValue, trap: JsValue, exception: JsValue, list: JsValue) -> Result<f64, Throw> {
+    let helpers = Helpers {
+        coerce: cx.root(coerce)?,
+        trap: cx.root(trap)?,
+        exception: cx.root(exception)?,
+        list: cx.root(list)?,
+    };
+    let mut store = Store::new(engine(), ());
+    let ty = TagType::new(FuncType::new(engine(), [ValType::EXTERNREF], []));
+    let js_tag = Tag::new(&mut store, &ty).map_err(failed)?;
+    let state = Rc::new(State {
+        vm: cx.vm_id(),
+        store: Shared::new(store),
+        js_tag,
+        helpers,
+        externs: RefCell::default(),
+        ids: RefCell::default(),
+        functions: RefCell::default(),
+        shown: RefCell::default(),
+        calls: Calls::default(),
+        fatal: RefCell::default(),
+        thrown: RefCell::default(),
+        exn_type: OnceCell::new(),
+    });
+    let id = state.id(js_tag.into());
+    STATES.with_borrow_mut(|states| {
+        // What an earlier run of this VM left.
+        states.retain(|state| state.vm != cx.vm_id());
+        states.push(state);
+    });
+    Ok(id)
+}
+
+/// Compiles on any thread; the error is `CompileError`'s message.
+fn compile(bytes: Vec<u8>) -> Result<Compiled, String> {
+    match Module::new(engine(), &bytes) {
+        Ok(module) => Ok(Compiled { module, bytes }),
+        Err(error) => Err(compile_error(&bytes, &error)),
+    }
+}
+
+/// What JavaScript gets for it: `[module, ""]` or `[-1, message]`.
+fn keep(compiled: Result<Compiled, String>) -> (f64, String) {
+    match compiled {
+        Ok(compiled) => MODULES.with_borrow_mut(|modules| {
+            modules.push(Rc::new(compiled));
+            ((modules.len() - 1) as f64, String::new())
+        }),
+        Err(message) => (-1.0, message),
+    }
+}
+
+/// Instantiates `module` with `values`; `ids` are the numbers of those that are objects of
+/// ours, else -1. `["", exports]` with a function or a number for each export, or what is
+/// wrong with an import.
+fn instantiate(cx: &mut Cx, module: f64, values: JsValue, ids: Vec<f64>) -> Result<(String, Vec<JsValue>), Throw> {
+    let state = state(cx)?;
+    let compiled = self::module(module)?;
+    enough_stack()?;
+    let values = cx.push_handle(values)?;
+    let mut scope = RootScope::new(state.store());
+    let mut externs = Vec::with_capacity(ids.len());
+    // Imported wasm functions, to be exported as the same objects.
+    let mut functions = Vec::new();
+    let wanted: Vec<_> = compiled.module.imports().enumerate().collect();
+    // As V8 does, memories are looked at before anything else is.
+    let memories = wanted.iter().filter(|(_, item)| matches!(item.ty(), ExternType::Memory(_)));
+    for (first, (i, item)) in memories.map(|item| (true, item)).chain(wanted.iter().map(|item| (false, item))) {
+        let i = *i;
+        let list = cx.handle_at(values)?;
+        let list = cx.as_array(list)?.ok_or_else(incompatible)?;
+        let value = cx.index(list, i)?;
+        match import(cx, &state, (i, item), value, ids.get(i).copied().unwrap_or(-1.0)) {
+            Ok(_) if first => continue,
+            Ok(item) => externs.push(item),
+            Err(Ok(message)) => return Ok((message, Vec::new())),
+            Err(Err(throw)) => return Err(throw),
+        }
+        if matches!(item.ty(), ExternType::Func(_)) {
+            functions.push(match exported(cx, value) {
+                Some(_) => Some(cx.root(value)?),
+                None => None,
+            });
+        }
+    }
+    let made = state.calls.enter(cx, || Instance::new(&mut scope, &compiled.module, &externs));
+    let instance = match made {
+        Ok(instance) => instance,
+        Err(error) => return Err(thrown(cx, &state, scope.as_context_mut(), error)),
+    };
+    state.settle(cx)?;
+    let indices = export_indices(&compiled.bytes);
+    let exports: Vec<Extern> = instance.exports(&mut scope).map(|export| export.into_extern()).collect();
+    let mut out = Vec::with_capacity(exports.len());
+    for (i, item) in exports.into_iter().enumerate() {
+        out.push(match item {
+            Extern::Func(func) => {
+                let index = indices.get(i).copied().unwrap_or(0);
+                match functions.get(index as usize).copied().flatten() {
+                    Some(root) => cx.rooted(root)?,
+                    None => function(cx, &state, &scope, func, Some(index))?,
+                }
+            }
+            other => {
+                let id = state.id(other);
+                cx.number(id)
+            }
+        });
+    }
+    for root in functions.into_iter().flatten() {
+        cx.unroot(root);
+    }
+    state.forget(cx);
+    Ok((String::new(), out))
+}
+
+/// The buffer of memory `id`, the same until it grows. `resizable`: 1 for one that follows
+/// the memory (over `target`, a resizable buffer), 0 for one that does not, -1 for either.
+fn memory_buffer(cx: &mut Cx, id: f64, resizable: f64, target: Option<JsValue>) -> Result<JsValue, Throw> {
+    let state = state(cx)?;
+    let memory = match state.item(id)? {
+        Extern::Memory(memory) => memory,
+        Extern::SharedMemory(memory) => {
+            let region = store::shared_region(memory).ok_or_else(|| Throw::range_error("Array buffer allocation failed"))?;
+            return Ok(cx.new_region_buffer(region)?.value());
+        }
+        _ => return Err(incompatible()),
+    };
+    state.settle(cx)?;
+    let len = memory.data_size(state.store());
+    let key = memory.debug_index_in_store();
+    let at = state.shown.borrow().iter().position(|shown| shown.memory.debug_index_in_store() == key);
+    if let Some(at) = at {
+        let (buffer, now) = {
+            let shown = &state.shown.borrow()[at];
+            (shown.buffer, shown.resizable)
+        };
+        let value = cx.rooted(buffer)?;
+        if resizable < 0.0 || now == (resizable > 0.0) {
+            return Ok(value);
+        }
+        state.shown.borrow_mut().remove(at);
+        cx.unroot(buffer);
+        if let Some(buffer) = cx.as_array_buffer(value)? {
+            cx.detach_buffer(buffer)?;
+        }
+    }
+    let region = state.region(&memory)?;
+    let buffer = match target {
+        Some(target) => {
+            let buffer = cx.as_array_buffer(target)?.ok_or_else(incompatible)?;
+            cx.move_buffer(buffer, region)?;
+            buffer
+        }
+        None => cx.new_region_buffer(region)?,
+    };
+    let shown = Shown { memory, buffer: cx.root(buffer)?, len, resizable: target.is_some() };
+    state.shown.borrow_mut().push(shown);
+    Ok(buffer.value())
+}
+
+/// Grows memory `id` by `delta` pages: how many it had, or -1.
+fn memory_grow(cx: &mut Cx, id: f64, delta: f64) -> Result<f64, Throw> {
+    let state = state(cx)?;
+    let before = match state.item(id)? {
+        Extern::SharedMemory(memory) => return Ok(memory.grow(delta as u64).map_or(-1.0, |pages| pages as f64)),
+        Extern::Memory(memory) => {
+            let limit = memory.ty(state.store()).maximum().unwrap_or(MAX_PAGES).min(MAX_PAGES);
+            if delta as u64 > limit.saturating_sub(memory.size(state.store())) {
+                return Ok(-1.0);
+            }
+            let Ok(before) = memory.grow(state.store(), delta as u64) else { return Ok(-1.0) };
+            // Growing by nothing gives a new buffer too.
+            if let Some(shown) = state.shown.borrow_mut().iter_mut().find(|shown| {
+                delta == 0.0 && shown.memory.debug_index_in_store() == memory.debug_index_in_store()
+            }) {
+                shown.len = usize::MAX;
+                store::note_growth();
+            }
+            before
+        }
+        _ => return Err(incompatible()),
+    };
+    state.settle(cx)?;
+    Ok(before as f64)
+}
+
 pub(crate) fn install(registry: &mut Registry) {
-    registry
-        .module("vela:node/wasm")
-        .function("validate", |cx: &mut Cx, bytes: TypedArray<u8>| -> Result<bool, Throw> {
-            let data = cx.slice(bytes)?;
-            Ok(Module::validate(engine(), data).is_ok())
-        })
-        .and_then(|m| {
-            m.function("compile", |cx: &mut Cx, bytes: TypedArray<u8>| -> Result<(bool, String, f64), Throw> {
-                let data = cx.slice(bytes)?.to_vec();
-                match Module::new(engine(), &data) {
-                    Ok(module) => {
-                        let id = MODULES.with_borrow_mut(|modules| modules.insert(module));
-                        Ok((true, String::new(), f64::from(id)))
-                    }
-                    Err(err) => Ok((false, format!("{err}"), 0.0)),
-                }
-            })
-        })
-        .and_then(|m| {
-            m.function("moduleExports", |_: &mut Cx, mod_id: f64| -> Vec<String> {
-                let Some(module) = module(mod_id) else {
-                    return Vec::new();
-                };
+    let mut module = registry.module("vela:node/wasm");
+    let result = (|| {
+        module
+            .function("setup", setup)?
+            .function("validate", |cx: &mut Cx, bytes: TypedArray<u8>| -> Result<bool, Throw> {
+                Ok(Module::validate(engine(), cx.slice(bytes)?).is_ok())
+            })?
+            .function("compile", |cx: &mut Cx, bytes: TypedArray<u8>| -> Result<(f64, String), Throw> {
+                Ok(keep(compile(cx.slice(bytes)?.to_vec())))
+            })?
+            .async_function("compileAsync", |bytes: Typed<u8>, resolver: Resolver<(f64, String)>| {
+                resolver.spawn_blocking_map(move || compile(bytes.0), keep);
+            })?
+            .function("moduleExports", |id: f64| -> Result<Vec<String>, Throw> {
+                let compiled = self::module(id)?;
+                Ok(compiled
+                    .module
+                    .exports()
+                    .flat_map(|export| [export.name().to_string(), Kinds::of(&export.ty()).name().into()])
+                    .collect())
+            })?
+            .function("moduleImports", |id: f64| -> Result<Vec<String>, Throw> {
+                let compiled = self::module(id)?;
+                Ok(compiled
+                    .module
+                    .imports()
+                    .flat_map(|import| {
+                        [import.module().to_string(), import.name().to_string(), Kinds::of(&import.ty()).name().into()]
+                    })
+                    .collect())
+            })?
+            .function("customSections", |cx: &mut Cx, id: f64, wanted: String| -> Result<Vec<ArrayBuffer>, Throw> {
+                let compiled = self::module(id)?;
                 let mut out = Vec::new();
-                for exp in module.exports() {
-                    out.push(exp.name().to_string());
-                    out.push(extern_kind(exp.ty()).to_string());
+                for (_, contents) in sections(&compiled.bytes).filter(|(id, _)| *id == 0) {
+                    let mut at = 0;
+                    if name(contents, &mut at) == Some(wanted.as_bytes()) {
+                        out.push(cx.new_array_buffer(&contents[at..])?);
+                    }
                 }
-                out
-            })
-        })
-        .and_then(|m| {
-            m.function("moduleImports", |_: &mut Cx, mod_id: f64| -> Vec<String> {
-                let Some(module) = module(mod_id) else {
-                    return Vec::new();
+                Ok(out)
+            })?
+            .function("instantiate", instantiate)?
+            .function("memoryNew", |cx: &mut Cx, initial: f64, maximum: f64, shared: bool| -> Result<f64, Throw> {
+                let state = state(cx)?;
+                let most = (maximum >= 0.0).then_some(maximum as u32);
+                let none = |_| Throw::range_error("WebAssembly.Memory(): could not allocate memory");
+                let item: Extern = if shared {
+                    let ty = MemoryType::shared(initial as u32, most.unwrap_or(0)).map_err(failed)?;
+                    SharedMemory::new(engine(), ty).map_err(none)?.into()
+                } else {
+                    let ty = MemoryType::new(initial as u32, most).map_err(failed)?;
+                    Memory::new(state.store(), ty).map_err(none)?.into()
                 };
-                let mut out = Vec::new();
-                for imp in module.imports() {
-                    out.push(imp.module().to_string());
-                    out.push(imp.name().to_string());
-                    out.push(extern_kind(imp.ty()).to_string());
-                }
-                out
-            })
-        })
-        .and_then(|m| {
-            m.function(
-                "instantiate",
-                |cx: &mut Cx,
-                 mod_id: f64,
-                 import_obj: Option<JsValue>|
-                 -> Result<(bool, String, f64, Vec<String>, String, f64), Throw> {
-                    let Some(module) = module(mod_id) else {
-                        return Ok((false, "Invalid WebAssembly.Module".into(), 0.0, Vec::new(), String::new(), 0.0));
-                    };
-
-                    let mut store = Store::new(engine(), HostState::default());
-                    let mut linker = <Linker<HostState>>::new(engine());
-
-                    // Root `import_obj` so property lookups (which may invoke JS getters) stay valid.
-                    let import_root = match import_obj {
-                        Some(v) if !matches!(cx.kind(v)?, vela_vm::Kind::Undefined | vela_vm::Kind::Null) => {
-                            Some(cx.root(v)?)
-                        }
-                        _ => None,
-                    };
-
-                    for imp in module.imports() {
-                        let mod_name = imp.module();
-                        let field_name = imp.name();
-                        let Some(root) = import_root else {
-                            return Ok((
-                                false,
-                                format!("WebAssembly.Instance: missing import {mod_name}.{field_name}"),
-                                0.0,
-                                Vec::new(),
-                                String::new(),
-                                0.0,
-                            ));
-                        };
-                        let imp_val = cx.rooted(root)?;
-                        let mod_key = cx.string(mod_name)?;
-                        let ns = cx.get_value(imp_val, mod_key)?;
-                        if matches!(cx.kind(ns)?, vela_vm::Kind::Undefined | vela_vm::Kind::Null) {
-                            cx.unroot(root);
-                            return Ok((
-                                false,
-                                format!("WebAssembly.Instance: missing import module '{mod_name}'"),
-                                0.0,
-                                Vec::new(),
-                                String::new(),
-                                0.0,
-                            ));
-                        }
-                        let field_key = cx.string(field_name)?;
-                        let val = cx.get_value(ns, field_key)?;
-
-                        match imp.ty() {
-                            ExternType::Func(func_ty) => {
-                                if cx.as_function(val)?.is_none() {
-                                    cx.unroot(root);
-                                    return Ok((
-                                        false,
-                                        format!("WebAssembly.Instance: import {mod_name}.{field_name} is not a function"),
-                                        0.0,
-                                        Vec::new(),
-                                        String::new(),
-                                        0.0,
-                                    ));
-                                }
-                                let fn_root = cx.root(val)?;
-                                let res_types: Vec<ValType> = func_ty.results().to_vec();
-                                let host_fn = Func::new(
-                                    &mut store,
-                                    func_ty.clone(),
-                                    move |mut caller: Caller<'_, HostState>,
-                                          params: &[Val],
-                                          results: &mut [Val]|
-                                          -> Result<(), WasmError> {
-                                        let cx_ptr = caller.data().cx_ptr;
-                                        if cx_ptr == 0 {
-                                            return Err(WasmError::new("WebAssembly: no active JS context"));
-                                        }
-                                        // SAFETY: `cx_ptr` is set to `&mut Cx` for the duration of
-                                        // `instantiate`/`callFunc` and cleared immediately on return.
-                                        let cx = unsafe { &mut *(cx_ptr as *mut Cx<'_>) };
-
-                                        // Sync wasmi memory -> JS view before entering JS callback.
-                                        let active_mem = caller.data().active_mem;
-                                        let active_view = caller.data().active_view;
-                                        if let (Some(mem), Some(vr)) = (active_mem, active_view)
-                                            && let Ok(view_val) = cx.rooted(vr)
-                                            && let Ok(Some(ta)) = cx.as_typed_array::<u8>(view_val)
-                                            && let Ok(dst) = cx.slice_mut(ta)
-                                        {
-                                            let src = mem.data(&caller);
-                                            let n = src.len().min(dst.len());
-                                            dst[..n].copy_from_slice(&src[..n]);
-                                        }
-
-                                        let callee = cx
-                                            .rooted(fn_root)
-                                            .map_err(|e| WasmError::new(format!("{e:?}")))?;
-                                        let mut js_args = Vec::with_capacity(params.len());
-                                        for p in params {
-                                            let (num, _is_i64) = val_to_js(p);
-                                            js_args.push(cx.number(num));
-                                        }
-                                        let ret = if let Some(instance) = caller.data().instance {
-                                            let inst_id = caller.data().inst_id;
-                                            let mut store_ctx = caller.as_context_mut();
-                                            let mut frame = ActiveFrame {
-                                                inst_id,
-                                                instance,
-                                                ctx: (&raw mut store_ctx).cast::<()>(),
-                                                prev: std::ptr::null_mut(),
-                                            };
-                                            let prev = ACTIVE.with(|cell| {
-                                                let p = cell.get();
-                                                frame.prev = p;
-                                                cell.set(&raw mut frame);
-                                                p
-                                            });
-                                            let _guard = ActiveGuard { prev };
-                                            cx.call(callee, cx.undefined(), &js_args)
-                                        } else {
-                                            cx.call(callee, cx.undefined(), &js_args)
-                                        };
-                                        let ret = match ret {
-                                            Ok(ret) => ret,
-                                            Err(Throw::Value(value)) => {
-                                                if let Ok(root) = cx.root(value) {
-                                                    caller.data_mut().thrown = Some(root);
-                                                }
-                                                return Err(WasmError::new("JavaScript exception in an import"));
-                                            }
-                                            Err(e) => return Err(WasmError::new(format!("{e}"))),
-                                        };
-
-                                        // Sync JS view -> wasmi memory after JS callback returns.
-                                        if let (Some(mem), Some(vr)) = (active_mem, active_view)
-                                            && let Ok(view_val) = cx.rooted(vr)
-                                            && let Ok(Some(ta)) = cx.as_typed_array::<u8>(view_val)
-                                            && let Ok(src) = cx.slice(ta)
-                                        {
-                                            let dst = mem.data_mut(&mut caller);
-                                            let n = src.len().min(dst.len());
-                                            dst[..n].copy_from_slice(&src[..n]);
-                                        }
-
-                                        if !results.is_empty() {
-                                            let num = cx.as_number(ret).ok().flatten().unwrap_or(0.0);
-                                            results[0] = js_to_val(num, res_types[0]);
-                                        }
-                                        Ok(())
-                                    },
-                                );
-                                let _ = linker.define(mod_name, field_name, Extern::Func(host_fn));
-                            }
-                            ExternType::Memory(mem_ty) => {
-                                match Memory::new(&mut store, *mem_ty) {
-                                    Ok(mem) => {
-                                        let _ = linker.define(mod_name, field_name, Extern::Memory(mem));
-                                    }
-                                    Err(e) => {
-                                        cx.unroot(root);
-                                        return Ok((false, format!("{e}"), 0.0, Vec::new(), String::new(), 0.0));
-                                    }
-                                }
-                            }
-                            ExternType::Global(glob_ty) => {
-                                let num = cx.as_number(val).ok().flatten().unwrap_or(0.0);
-                                let init = js_to_val(num, glob_ty.content());
-                                let glob = Global::new(&mut store, init, glob_ty.mutability());
-                                let _ = linker.define(mod_name, field_name, Extern::Global(glob));
-                            }
-                            ExternType::Table(tab_ty) => {
-                                match Table::new(&mut store, *tab_ty, Val::FuncRef(FuncRef::null())) {
-                                    Ok(tab) => {
-                                        let _ = linker.define(mod_name, field_name, Extern::Table(tab));
-                                    }
-                                    Err(e) => {
-                                        cx.unroot(root);
-                                        return Ok((false, format!("{e}"), 0.0, Vec::new(), String::new(), 0.0));
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if let Some(root) = import_root {
-                        cx.unroot(root);
-                    }
-
-                    store.data_mut().cx_ptr = (cx as *mut Cx<'_>) as usize;
-                    let pre = match linker.instantiate(&mut store, &module) {
-                        Ok(p) => p,
-                        Err(e) => {
-                            store.data_mut().cx_ptr = 0;
-                            if let Some(root) = store.data_mut().thrown.take() {
-                                let value = cx.rooted(root)?;
-                                cx.unroot(root);
-                                return Err(Throw::Value(value));
-                            }
-                            return Ok((false, format!("{e}"), 0.0, Vec::new(), String::new(), 0.0));
-                        }
-                    };
-                    let instance = match pre.start(&mut store) {
-                        Ok(i) => i,
-                        Err(e) => {
-                            store.data_mut().cx_ptr = 0;
-                            if let Some(root) = store.data_mut().thrown.take() {
-                                let value = cx.rooted(root)?;
-                                cx.unroot(root);
-                                return Err(Throw::Value(value));
-                            }
-                            return Ok((false, format!("{e}"), 0.0, Vec::new(), String::new(), 0.0));
-                        }
-                    };
-                    store.data_mut().cx_ptr = 0;
-
-                    let mut exp_list = Vec::new();
-                    let mut primary_mem_name = String::new();
-                    let mut primary_mem_bytes = 0usize;
-                    for exp in instance.exports(&store) {
-                        let name = exp.name().to_string();
-                        let kind = match exp.into_extern() {
-                            Extern::Func(_) => "function",
-                            Extern::Table(_) => "table",
-                            Extern::Global(_) => "global",
-                            Extern::Memory(mem) => {
-                                if primary_mem_name.is_empty() {
-                                    primary_mem_name = name.clone();
-                                    primary_mem_bytes = mem.data(&store).len();
-                                }
-                                "memory"
-                            }
-                        };
-                        exp_list.push(name);
-                        exp_list.push(kind.to_string());
-                    }
-
-                    let id = INSTANCES.with_borrow_mut(Handles::reserve);
-                    store.data_mut().inst_id = id;
-                    store.data_mut().instance = Some(instance);
-                    INSTANCES.with_borrow_mut(|instances| instances.put(id, WasmInstance { store, instance }));
-                    Ok((true, String::new(), f64::from(id), exp_list, primary_mem_name, primary_mem_bytes as f64))
-                },
-            )
-        })
-        .and_then(|m| {
-            m.function(
-                "memorySyncToJs",
-                |cx: &mut Cx, inst_id: f64, mem_name: String, view: TypedArray<u8>| -> Result<bool, Throw> {
-                    with_instance(inst_id as u32, |ctx, instance| {
-                        let Some(mem) = find_memory(&ctx, &instance, &mem_name) else {
-                            return Ok(false);
-                        };
-                        let src = mem.data(&ctx);
-                        let dst = cx.slice_mut(view)?;
-                        let n = src.len().min(dst.len());
-                        dst[..n].copy_from_slice(&src[..n]);
-                        Ok(true)
-                    })
-                    .unwrap_or(Ok(false))
-                },
-            )
-        })
-        .and_then(|m| {
-            m.function(
-                "memorySyncFromJs",
-                |cx: &mut Cx, inst_id: f64, mem_name: String, view: TypedArray<u8>| -> Result<bool, Throw> {
-                    with_instance(inst_id as u32, |mut ctx, instance| {
-                        let Some(mem) = find_memory(&ctx, &instance, &mem_name) else {
-                            return Ok(false);
-                        };
-                        let src = cx.slice(view)?;
-                        let dst = mem.data_mut(&mut ctx);
-                        let n = src.len().min(dst.len());
-                        dst[..n].copy_from_slice(&src[..n]);
-                        Ok(true)
-                    })
-                    .unwrap_or(Ok(false))
-                },
-            )
-        })
-        .and_then(|m| {
-            m.function(
-                "memoryGrow",
-                |cx: &mut Cx, inst_id: f64, mem_name: String, delta: f64, view: Option<TypedArray<u8>>| -> Result<(bool, f64, f64), Throw> {
-                    with_instance(inst_id as u32, |mut ctx, instance| {
-                        let Some(mem) = find_memory(&ctx, &instance, &mem_name) else {
-                            return Ok((false, -1.0, 0.0));
-                        };
-                        if let Some(v) = view {
-                            let src = cx.slice(v)?;
-                            let dst = mem.data_mut(&mut ctx);
-                            let n = src.len().min(dst.len());
-                            dst[..n].copy_from_slice(&src[..n]);
-                        }
-                        match mem.grow(&mut ctx, delta as u32) {
-                            Ok(prev) => {
-                                let new_bytes = mem.data(&ctx).len();
-                                Ok((true, prev as f64, new_bytes as f64))
-                            }
-                            Err(_) => Ok((false, -1.0, mem.data(&ctx).len() as f64)),
-                        }
-                    })
-                    .unwrap_or(Ok((false, -1.0, 0.0)))
-                },
-            )
-        })
-        .and_then(|m| {
-            m.function(
-                "globalGet",
-                |_: &mut Cx, inst_id: f64, name: String| -> (bool, f64, bool) {
-                    with_instance(inst_id as u32, |ctx, instance| {
-                        let Some(g): Option<Global> = instance.get_global(&ctx, &name) else {
-                            return (false, 0.0, false);
-                        };
-                        let (v, is_i64) = val_to_js(&g.get(&ctx));
-                        (true, v, is_i64)
-                    })
-                    .unwrap_or((false, 0.0, false))
-                },
-            )
-        })
-        .and_then(|m| {
-            m.function(
-                "globalSet",
-                |_: &mut Cx, inst_id: f64, name: String, value: f64| -> (bool, String) {
-                    with_instance(inst_id as u32, |mut ctx, instance| {
-                        let Some(g) = instance.get_global(&ctx, &name) else {
-                            return (false, "Global not found".into());
-                        };
-                        let ty = g.ty(&ctx).content();
-                        let val = js_to_val(value, ty);
-                        match g.set(&mut ctx, val) {
-                            Ok(()) => (true, String::new()),
-                            Err(e) => (false, format!("{e}")),
-                        }
-                    })
-                    .unwrap_or_else(|| (false, "Invalid instance".into()))
-                },
-            )
-        })
-        .and_then(|m| {
-            // `[length, ...]` of an exported table's elements: `1` for a function, else `0`.
-            m.function("tableElements", |_: &mut Cx, inst_id: f64, name: String| -> Vec<f64> {
-                with_instance(inst_id as u32, |ctx, instance| {
-                    let Some(table) = instance.get_table(&ctx, &name) else {
-                        return Vec::new();
-                    };
-                    (0..table.size(&ctx))
-                        .map(|i| match table.get(&ctx, i) {
-                            Some(Val::FuncRef(r)) if r.func().is_some() => 1.0,
-                            _ => 0.0,
-                        })
-                        .collect()
-                })
-                .unwrap_or_default()
-            })
-        })
-        .and_then(|m| {
-            m.function(
-                "callFunc",
-                |cx: &mut Cx,
-                 inst_id: f64,
-                 name: String,
-                 table_index: f64,
-                 args: Vec<f64>,
-                 mem_name: String,
-                 mem_view: Option<TypedArray<u8>>|
-                 -> Result<(bool, String, Vec<f64>, f64), Throw> {
-                    // Root `mem_view` BEFORE calling into wasm so handles survive re-entrant JS callbacks.
-                    let view_root = match mem_view {
-                        Some(v) => Some(cx.root(v)?),
-                        None => None,
-                    };
-
-                    let res = with_instance(inst_id as u32, |mut ctx, instance| -> Result<(bool, String, Vec<f64>, f64), Throw> {
-                        // Sync JS ArrayBuffer -> wasmi Memory before call
-                        let mem_opt = find_memory(&ctx, &instance, &mem_name);
-                        if let (Some(mem), Some(vr)) = (mem_opt, view_root) {
-                            let view_val = cx.rooted(vr)?;
-                            if let Some(ta) = cx.as_typed_array::<u8>(view_val)? {
-                                let src = cx.slice(ta)?;
-                                let dst = mem.data_mut(&mut ctx);
-                                let n = src.len().min(dst.len());
-                                dst[..n].copy_from_slice(&src[..n]);
-                            }
-                        }
-
-                        // `table_index >= 0`: the function in element `table_index` of the exported
-                        // table `name` (an indirect call, as emscripten's glue makes them).
-                        let target = if table_index >= 0.0 {
-                            instance
-                                .get_table(&ctx, &name)
-                                .and_then(|table| table.get(&ctx, table_index as u32))
-                                .and_then(|val| match val {
-                                    Val::FuncRef(r) => r.func().copied(),
-                                    _ => None,
-                                })
-                        } else {
-                            instance.get_func(&ctx, &name)
-                        };
-                        let Some(func) = target else {
-                            return Ok((false, format!("Export '{name}' is not a function"), Vec::new(), 0.0));
-                        };
-                        let fty = func.ty(&ctx);
-                        let wasm_args: Vec<Val> = fty
-                            .params()
-                            .iter()
-                            .enumerate()
-                            .map(|(i, &ty)| js_to_val(args.get(i).copied().unwrap_or(0.0), ty))
-                            .collect();
-                        let mut results = vec![Val::I32(0); fty.results().len()];
-
-                        let (prev_cx, prev_mem, prev_view) = {
-                            let data = ctx.data_mut();
-                            let prev = (data.cx_ptr, data.active_mem, data.active_view);
-                            data.cx_ptr = (cx as *mut Cx<'_>) as usize;
-                            data.active_mem = mem_opt;
-                            data.active_view = view_root;
-                            prev
-                        };
-                        let call_res = func.call(&mut ctx, &wasm_args, &mut results);
-                        {
-                            let data = ctx.data_mut();
-                            data.cx_ptr = prev_cx;
-                            data.active_mem = prev_mem;
-                            data.active_view = prev_view;
-                        }
-
-                        if let Err(err) = call_res {
-                            if let Some(root) = ctx.data_mut().thrown.take() {
-                                let value = cx.rooted(root)?;
-                                cx.unroot(root);
-                                return Err(Throw::Value(value));
-                            }
-                            return Ok((false, format!("{err}"), Vec::new(), 0.0));
-                        }
-
-                        // Sync wasmi Memory -> JS ArrayBuffer after call
-                        let mut new_mem_len = 0usize;
-                        if let Some(mem) = mem_opt {
-                            let src = mem.data(&ctx);
-                            new_mem_len = src.len();
-                            if let Some(vr) = view_root {
-                                let view_val = cx.rooted(vr)?;
-                                if let Some(ta) = cx.as_typed_array::<u8>(view_val)? {
-                                    let dst = cx.slice_mut(ta)?;
-                                    if dst.len() == src.len() {
-                                        dst.copy_from_slice(src);
-                                    }
-                                }
-                            }
-                        }
-
-                        let js_results: Vec<f64> = results.iter().map(|v| val_to_js(v).0).collect();
-                        Ok((true, String::new(), js_results, new_mem_len as f64))
-                    });
-
-                    if let Some(vr) = view_root {
-                        cx.unroot(vr);
-                    }
-                    match res {
-                        Some(r) => r,
-                        None => Ok((false, "Invalid WebAssembly.Instance".into(), Vec::new(), 0.0)),
-                    }
-                },
-            )
-        })
-        .expect("vela:node/wasm installs");
+                Ok(state.id(item))
+            })?
+            .function("memoryBuffer", memory_buffer)?
+            .function("memoryGrow", memory_grow)?
+            // The most pages memory `id` can have, and whether it is shared.
+            .function("memoryLimit", |cx: &mut Cx, id: f64| -> Result<(f64, bool), Throw> {
+                let state = state(cx)?;
+                let ty = match state.item(id)? {
+                    Extern::Memory(memory) => memory.ty(state.store()),
+                    Extern::SharedMemory(memory) => memory.ty(),
+                    _ => return Err(incompatible()),
+                };
+                Ok((ty.maximum().unwrap_or(MAX_PAGES) as f64, ty.is_shared()))
+            })?
+            .function("globalNew", |cx: &mut Cx, kind: String, mutable: bool, value: JsValue| -> Result<f64, Throw> {
+                let state = state(cx)?;
+                let ty = value_type(&kind).ok_or_else(incompatible)?;
+                let value = value_or_default(cx, &state, value, &ty)?;
+                let ty = GlobalType::new(ty, if mutable { Mutability::Var } else { Mutability::Const });
+                Ok(state.id(Global::new(state.store(), ty, value).map_err(failed)?.into()))
+            })?
+            .function("globalGet", |cx: &mut Cx, id: f64| -> Result<JsValue, Throw> {
+                let state = state(cx)?;
+                let global = state.global(id)?;
+                let mut scope = RootScope::new(state.store());
+                let value = global.get(&mut scope);
+                to_js(cx, &state, &mut scope, &value)
+            })?
+            .function("globalMutable", |cx: &mut Cx, id: f64| -> Result<bool, Throw> {
+                let state = state(cx)?;
+                Ok(state.global(id)?.ty(state.store()).mutability() == Mutability::Var)
+            })?
+            .function("globalSet", |cx: &mut Cx, id: f64, value: JsValue| -> Result<(), Throw> {
+                let state = state(cx)?;
+                let global = state.global(id)?;
+                let ty = global.ty(state.store()).content().clone();
+                let mut scope = RootScope::new(state.store());
+                let value = to_wasm(cx, &state, &mut scope, &[value], &[ty])?.remove(0);
+                global.set(&mut scope, value).map_err(failed)
+            })?
+            .function("tableNew", |cx: &mut Cx, kind: String, initial: f64, maximum: f64, value: JsValue| -> Result<f64, Throw> {
+                let state = state(cx)?;
+                let Some(ValType::Ref(element)) = value_type(&kind) else { return Err(incompatible()) };
+                let value = value_or_default(cx, &state, value, &ValType::Ref(element.clone()))?;
+                let most = (maximum >= 0.0).then_some(maximum as u32);
+                let ty = TableType::new(element, initial as u32, most).map_err(failed)?;
+                let value = value.ref_().ok_or_else(incompatible)?;
+                let table = Table::new(state.store(), ty, value)
+                    .map_err(|_| Throw::range_error("WebAssembly.Table(): could not allocate table"))?;
+                Ok(state.id(table.into()))
+            })?
+            // How many elements table `id` has, and V8's name for their type.
+            .function("tableInfo", |cx: &mut Cx, id: f64| -> Result<(f64, String), Throw> {
+                let state = state(cx)?;
+                let table = state.table(id)?;
+                let name = table.ty(state.store()).element().to_string();
+                let name = name.trim_matches(['(', ')']).trim_start_matches("ref null ").to_string();
+                let name = if name == "func" || name == "extern" { format!("{name}ref") } else { name };
+                Ok((table.size(state.store()) as f64, name))
+            })?
+            .function("tableGet", |cx: &mut Cx, id: f64, at: f64| -> Result<JsValue, Throw> {
+                let state = state(cx)?;
+                let table = state.table(id)?;
+                let mut scope = RootScope::new(state.store());
+                let value = table.get(&mut scope, at as u64).ok_or_else(incompatible)?;
+                to_js(cx, &state, &mut scope, &value.into())
+            })?
+            .function("tableSet", |cx: &mut Cx, id: f64, at: f64, value: JsValue| -> Result<(), Throw> {
+                let state = state(cx)?;
+                let table = state.table(id)?;
+                let _scope = RootScope::new(state.store());
+                let value = table_value(cx, &state, &table, value)?;
+                table.set(state.store(), at as u64, value).map_err(failed)
+            })?
+            // How many elements table `id` had, or -1.
+            .function("tableGrow", |cx: &mut Cx, id: f64, delta: f64, value: JsValue| -> Result<f64, Throw> {
+                let state = state(cx)?;
+                let table = state.table(id)?;
+                let _scope = RootScope::new(state.store());
+                let value = table_value(cx, &state, &table, value)?;
+                Ok(table.grow(state.store(), delta as u64, value).map_or(-1.0, |size| size as f64))
+            })?;
+        Ok::<_, vela_host::RegistrationError>(())
+    })();
+    result.expect("vela:node/wasm installs");
 }

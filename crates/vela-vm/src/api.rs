@@ -360,19 +360,39 @@ impl<'a> Cx<'a> {
         length: u32,
         body: impl Fn(&mut Cx<'_>, Invocation<'_>) -> Result<JsValue, Throw> + 'static,
     ) -> Result<Function, Throw> {
+        self.native_function(crate::NATIVE, name, length, std::rc::Rc::new(body))
+    }
+
+    /// [Cx::new_function], but `new` refuses it, as it does a method: it has no `prototype`.
+    pub fn new_method(
+        &mut self,
+        name: &str,
+        length: u32,
+        body: impl Fn(&mut Cx<'_>, Invocation<'_>) -> Result<JsValue, Throw> + 'static,
+    ) -> Result<Function, Throw> {
+        self.native_function(crate::NATIVE_METHOD, name, length, std::rc::Rc::new(body))
+    }
+
+    fn native_function(
+        &mut self,
+        template: &str,
+        name: &str,
+        length: u32,
+        body: crate::NativeFn,
+    ) -> Result<Function, Throw> {
         let Some(inside) = self.inside else {
             return Err(Throw::Vm(RunError::Fault(Fault::NativeOutsideHost)));
         };
         let id = inside
             .host
-            .add_native(std::rc::Rc::new(body))
+            .add_native(body)
             .ok_or(Throw::Vm(RunError::Fault(Fault::HostWithoutNatives)))?;
         let pool = self.program.pool();
         let func = *self
             .vm
             .main_program_ref(self.program)
             .names
-            .get(crate::NATIVE)
+            .get(template)
             .ok_or(Throw::Vm(RunError::Fault(Fault::NativeWithoutFunction)))?;
         let heap = &mut self.vm.heap;
         let body = crate::heap::direct::Entry { direct: crate::heap::direct::Direct::Body, leaf: None };
@@ -761,6 +781,42 @@ impl<'a> Cx<'a> {
         }
         let array = self.vm.heap.host_view(T::KIND, buffer, items.len())?.ok_or_else(no_prelude)?;
         Ok(TypedArray::new(self.handle(array)))
+    }
+
+    /// The VM this runs in, as [Root::vm] names it.
+    pub fn vm_id(&self) -> u32 {
+        self.vm.id
+    }
+
+    /// A new `ArrayBuffer` on `region`, which it does not copy.
+    pub fn new_region_buffer(&mut self, region: vela_sys::region::Region) -> Result<ArrayBuffer, Throw> {
+        let buffer = self.vm.heap.host_buffer(0)?.ok_or_else(no_prelude)?;
+        self.vm.heap.buffer_place(buffer, region)?;
+        Ok(ArrayBuffer(self.handle(buffer)))
+    }
+
+    /// Puts `buffer` on `region`: a resizable one whose memory grew. Its views follow.
+    pub fn move_buffer(&mut self, buffer: ArrayBuffer, region: vela_sys::region::Region) -> Result<(), Throw> {
+        let val = self.val(buffer)?;
+        Ok(self.vm.heap.buffer_place(val, region)?)
+    }
+
+    /// Detaches `buffer`: it and its views are empty from now on.
+    pub fn detach_buffer(&mut self, buffer: ArrayBuffer) -> Result<(), Throw> {
+        let val = self.val(buffer)?;
+        self.vm.heap.buffer_detach(val);
+        Ok(())
+    }
+
+    /// A BigInt of `value`.
+    pub fn bigint_from(&mut self, value: i64) -> JsValue {
+        let val = self.vm.heap.bigint_wide(value.into());
+        self.handle(val)
+    }
+
+    /// The low 64 bits of the BigInt `value` is, if it is one.
+    pub fn bigint_bits(&self, value: JsValue) -> Result<Option<u64>, Throw> {
+        Ok(self.vm.heap.bigint_word(self.val(value)?))
     }
 
     /// The bytes of `buffer`, in place.
