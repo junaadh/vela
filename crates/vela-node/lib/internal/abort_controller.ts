@@ -1,13 +1,9 @@
 // Ported from Node.js v26.12.1, lib/internal/abort_controller.js (MIT: see
 // crates/vela-node/LICENSE). The code is Node's; Vela's changes are types and ES module
-// imports and exports, and two things Vela lacks:
-// - WeakRef and FinalizationRegistry: vela:node/weak's stand-ins hold signals
-//   strongly, so a timeout or composite signal is never collected (its timer is still
-//   unref'd, so it does not keep the process alive).
-// - Workers and structured clone: nothing can transfer a signal, so the transfer hooks
-//   (`kTransfer`, `kTransferList`, `kDeserialize`, `markTransferMode`) are left out;
-//   `transferableAbortSignal` and `transferableAbortController` validate and give out
-//   the signal as it is.
+// imports and exports, and one thing Vela lacks: nothing can transfer a signal, so the
+// transfer hooks (`kTransfer`, `kTransferList`, `kDeserialize`, `markTransferMode`) are
+// left out; `transferableAbortSignal` and `transferableAbortController` validate and give
+// out the signal as it is.
 // `DOMException`, Node's `internalBinding('messaging').DOMException`, is the class of
 // internal/per_context/domexception.
 
@@ -49,8 +45,6 @@ import {
   setTimeout,
 } from 'node:timers';
 import assert from 'node:internal/assert';
-import { SafeFinalizationRegistry, SafeWeakRef } from 'vela:node/weak';
-import type { WeakReference } from 'vela:node/weak';
 
 const {
   ArrayPrototypePush,
@@ -60,7 +54,9 @@ const {
   ObjectSetPrototypeOf,
   PromiseResolve,
   PromiseWithResolvers,
+  SafeFinalizationRegistry,
   SafeSet,
+  SafeWeakRef,
   Symbol,
   SymbolToStringTag,
 } = primordials;
@@ -77,14 +73,14 @@ const kDontThrowSymbol: unique symbol = Symbol('kDontThrowSymbol') as typeof kDo
 
 /** What `AbortSignal.any`'s cleanup is told: the source and the signal following it. */
 interface DependantSignalHeld {
-  sourceSignalRef: WeakReference<AbortSignal>;
-  dependantSignalRef: WeakReference<AbortSignal>;
+  sourceSignalRef: WeakRef<AbortSignal>;
+  dependantSignalRef: WeakRef<AbortSignal>;
 }
 
 /** What a source's cleanup is told: the source and the composite signal it feeds. */
 interface SourceSignalHeld {
-  sourceSignalRef: WeakReference<AbortSignal>;
-  composedSignalRef: WeakReference<AbortSignal>;
+  sourceSignalRef: WeakRef<AbortSignal>;
+  composedSignalRef: WeakRef<AbortSignal>;
 }
 
 const clearTimeoutRegistry = new SafeFinalizationRegistry(clearTimeout);
@@ -210,7 +206,7 @@ function followCompositeSignal(signal: AbortSignal): void {
 // over the WeakRef rather than directly over the AbortSignal, and we unref
 // the created timer object. Separately, we add the signal to a
 // FinalizerRegistry that will clear the timeout when the signal is gc'd.
-function setWeakAbortSignalTimeout(weakRef: WeakReference<AbortSignal>, delay: number): VelaTimeout {
+function setWeakAbortSignalTimeout(weakRef: WeakRef<AbortSignal>, delay: number): VelaTimeout {
   const timeout = setTimeout(() => {
     const signal = weakRef.deref();
     if (signal !== undefined) {
@@ -243,9 +239,9 @@ class AbortSignal extends EventTarget {
   declare [kComposite]: boolean;
   declare [kTimeout]?: boolean;
   declare [kFollowing]?: boolean;
-  declare [kResultSignalWeakRef]?: WeakReference<AbortSignal>;
-  declare [kSourceSignals]?: Set<WeakReference<AbortSignal>>;
-  declare [kDependantSignals]?: Set<WeakReference<AbortSignal>>;
+  declare [kResultSignalWeakRef]?: WeakRef<AbortSignal>;
+  declare [kSourceSignals]?: Set<WeakRef<AbortSignal>>;
+  declare [kDependantSignals]?: Set<WeakRef<AbortSignal>>;
   declare onabort: ((this: AbortSignal, event: Event) => unknown) | null;
 
   static {
@@ -354,7 +350,7 @@ class AbortSignal extends EventTarget {
       return resultSignal;
     }
 
-    const resultSourceSignals: Set<WeakReference<AbortSignal>> = resultSignal[kSourceSignals] = new SafeSet();
+    const resultSourceSignals: Set<WeakRef<AbortSignal>> = resultSignal[kSourceSignals] = new SafeSet();
 
     // Track if we have any timeout signals
     let hasTimeoutSignals = false;

@@ -448,6 +448,18 @@ const uncaughtReport = (thrown: unknown): unknown[] => {
   return [whole === undefined ? undefined : guarded(() => whole(thrown)), ...errors];
 };
 
+const finalized: unknown[] = [undefined, undefined];
+
+// As V8's task does: one after the other, with no jobs in between.
+const runFinalizers = (): void => {
+  while (__vela_native("nextFinalized", finalized)) {
+    const callback = finalized[0] as Callable;
+    const held = finalized[1];
+    finalized[0] = finalized[1] = undefined;
+    callback(held);
+  }
+};
+
 // One phase of an event loop turn, which the host's loop (`Run::poll` in Rust) calls
 // in Node's order: 0 runs the timers due (on the first turn waiting for a timer due within
 // a millisecond, so that a zero timeout from the main module runs before an immediate),
@@ -456,7 +468,8 @@ const uncaughtReport = (thrown: unknown): unknown[] => {
 // run after each callback. Returns what is left: 1 when immediates are queued, plus 2
 // when one of them keeps the loop alive. When nothing is left, the host calls phase 3
 // ('beforeExit', whose listeners may queue more work: the loop goes on if they did), then
-// phase 4 ('exit'), which returns the exit code instead. Phase 5 is a throw nothing caught
+// phase 4 ('exit'), which returns the exit code instead. Phase 6, in the poll phase, calls
+// the callbacks of `FinalizationRegistry`s whose targets died. Phase 5 is a throw nothing caught
 // (`thrown`): -1 when a listener handled it, so the loop goes on, else the exit code.
 const loopTurn = (phase: number, first: boolean, thrown?: unknown): number => {
   if (phase === 0) {
@@ -534,6 +547,7 @@ const loopTurn = (phase: number, first: boolean, thrown?: unknown): number => {
     }
     return code;
   } else {
+    if (phase === 6) runFinalizers();
     runJobs(false);
   }
   return (timerState.immediates.length > 0 ? 1 : 0) + (timerState.refedImmediates > 0 ? 2 : 0);

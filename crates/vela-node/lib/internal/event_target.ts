@@ -1,8 +1,6 @@
 // Ported from Node.js v26.12.1, lib/internal/event_target.js (MIT: see
 // crates/vela-node/LICENSE). The code is Node's; Vela's changes are types and ES module
-// imports and exports. Vela has no WeakRef or FinalizationRegistry yet: weak listeners
-// (`kWeakHandler`) use vela:node/weak's stand-ins, so they are held strongly and
-// never removed by the collector. `inspect` comes from internal/util/inspect, the
+// imports and exports. `inspect` comes from internal/util/inspect, the
 // function Node's `require('util').inspect` is.
 
 import EventEmitter from 'node:events';
@@ -23,8 +21,6 @@ import { inspect } from 'node:internal/util/inspect';
 import type { InspectOptions } from 'node:internal/util/inspect';
 import { converters } from 'node:internal/webidl';
 import { now } from 'node:internal/perf/utils';
-import { SafeFinalizationRegistry, SafeWeakRef } from 'vela:node/weak';
-import type { FinalizationRegistration, WeakReference } from 'vela:node/weak';
 import type { AbortSignal } from 'node:internal/abort_controller';
 
 const {
@@ -39,9 +35,11 @@ const {
   ObjectDefineProperty,
   ObjectGetOwnPropertyDescriptor,
   ReflectApply,
+  SafeFinalizationRegistry,
   SafeMap,
   SafeSet,
   SafeWeakMap,
+  SafeWeakRef,
   SafeWeakSet,
   String,
   Symbol,
@@ -516,20 +514,20 @@ ObjectDefineProperties(CustomEvent.prototype, {
 /** What the weak listener registry is told about a listener: where to remove it from. */
 interface WeakListenerHeld {
   __proto__?: null;
-  eventTarget: WeakReference<EventTarget>;
+  eventTarget: WeakRef<EventTarget>;
   listener: Listener;
   eventType: string;
 }
 
 /** The registry that removes collected weak listeners, and what keeps each one alive. */
 interface WeakListenersState {
-  registry: FinalizationRegistration<WeakListenerHeld>;
+  registry: FinalizationRegistry<WeakListenerHeld>;
   map: WeakMap<object, Set<EventListener>>;
 }
 
 // Weak listener cleanup
 // This has to be lazy for snapshots to work
-let weakListenersState: FinalizationRegistration<WeakListenerHeld> | null = null;
+let weakListenersState: FinalizationRegistry<WeakListenerHeld> | null = null;
 // The resource needs to retain the callback so that it doesn't
 // get garbage collected now that it's weak.
 let objectToWeakListenerMap: WeakMap<object, Set<EventListener>> | null = null;
@@ -560,7 +558,7 @@ export interface ListenerRoot {
 type ListenerCallback = (this: EventTarget, arg: Event) => unknown;
 
 /** A listener, or a weak listener's reference to it, with `deref` telling them apart. */
-type HeldListener = (EventListener & { deref?: undefined }) | WeakReference<EventListener & object>;
+type HeldListener = (EventListener & { deref?: undefined }) | WeakRef<EventListener & object>;
 
 // The listeners for an EventTarget are maintained as a linked list.
 // Unfortunately, the way EventTarget is defined, listeners are accounted
@@ -574,8 +572,8 @@ class Listener {
   previous: Listener | ListenerRoot | undefined;
   listener: HeldListener;
   flags: number;
-  callback: ListenerCallback | WeakReference<ListenerCallback> | undefined;
-  weakKeyRef: WeakReference<object> | undefined;
+  callback: ListenerCallback | WeakRef<ListenerCallback> | undefined;
+  weakKeyRef: WeakRef<object> | undefined;
 
   constructor(eventTarget: EventTarget, eventType: string, previous: Listener | ListenerRoot | undefined,
               listener: EventListener, once: boolean | undefined, capture: boolean | undefined,
@@ -697,7 +695,7 @@ class Listener {
 
 // Vela: Node writes `handler.weak ? handler.callback.deref() : handler.callback`; the
 // reference's `deref` tells the two kinds apart for TypeScript (a function has none).
-function derefCallback(callback: ListenerCallback | WeakReference<ListenerCallback> | undefined): ListenerCallback | undefined {
+function derefCallback(callback: ListenerCallback | WeakRef<ListenerCallback> | undefined): ListenerCallback | undefined {
   return typeof callback === 'function' ? callback : callback?.deref();
 }
 

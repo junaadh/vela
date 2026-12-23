@@ -261,11 +261,11 @@ const closePlainSet = (store: Store, at: number, throwing: boolean): void => {
 
 const weakSetStore: unique symbol = __vela_native("newPrivateSymbol", "WeakSet");
 
-// `WeakSet`: held strongly, as `WeakMap` is.
+// `WeakSet`: a value lives in it as long as elsewhere.
 class WeakSet<T extends WeakKey> {
   declare [weakSetStore]: Store;
   constructor(values?: Iterable<T> | null) {
-    hide(this, weakSetStore, __vela_native("collectionNew", 1));
+    hide(this, weakSetStore, __vela_native("collectionNew", 1, true));
     addEntries(this, values, "add", false);
   }
   add(value: T): this {

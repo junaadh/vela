@@ -357,6 +357,8 @@ const { lazyPrimordial, allPrimordials } = (function makePrimordials(): {
     "SafeWeakMap",
     "SafeSet",
     "SafeWeakSet",
+    "SafeFinalizationRegistry",
+    "SafeWeakRef",
     "SafePromisePrototypeFinally",
     "SafePromiseAll",
     "SafePromiseAllReturnArrayLike",
@@ -587,6 +589,19 @@ const { lazyPrimordial, allPrimordials } = (function makePrimordials(): {
   made.SafeWeakSet = makeSafe(
     WeakSet,
     class SafeWeakSet extends WeakSet {},
+  );
+
+  made.SafeFinalizationRegistry = makeSafe(
+    FinalizationRegistry,
+    class SafeFinalizationRegistry<T> extends FinalizationRegistry<T> {
+      constructor(cleanupCallback: (held: T) => void) { super(cleanupCallback); }
+    },
+  );
+  made.SafeWeakRef = makeSafe(
+    WeakRef,
+    class SafeWeakRef<T extends WeakKey> extends WeakRef<T> {
+      constructor(target: T) { super(target); }
+    },
   );
 
   const SafePromise = makeSafe(

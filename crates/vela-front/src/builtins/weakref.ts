@@ -1,10 +1,11 @@
-// `WeakRef` and `FinalizationRegistry`. The collector has no weak support, so a
-// `WeakRef` holds its target strongly, and cleanup never runs: a registry keeps only
-// the unregister tokens, the one thing a program can ask it about.
+// `WeakRef` and `FinalizationRegistry`, on what the collector holds weakly (vela-vm
+// src/heap/weak.rs). The host's loop has `loopTurn` call the callbacks.
 // Part of the prelude: see `builtins` in vela-front/src/lib.rs for the order.
 
 const weakRefTarget: unique symbol = __vela_native("newPrivateSymbol", "WeakRef");
 const registryCells: unique symbol = __vela_native("newPrivateSymbol", "FinalizationRegistry");
+// By unregister token, weakly: a `Set` store of the places of its cells, some gone since.
+const registryTokens: unique symbol = __vela_native("newPrivateSymbol", "FinalizationRegistry tokens");
 
 function weakReceiver(value: unknown, slot: symbol, method: string): object {
   if (!hasSlot(value, slot)) {
@@ -18,7 +19,7 @@ function unregisterText(token: unknown): string {
 }
 
 class WeakRef<T extends WeakKey> {
-  declare [weakRefTarget]: T;
+  declare [weakRefTarget]: Store;
   constructor(target: T) {
     if (this === undefined) {
       throw new TypeError("Constructor WeakRef requires 'new'");
@@ -26,17 +27,19 @@ class WeakRef<T extends WeakKey> {
     if (!canBeHeldWeakly(target)) {
       throw new TypeError("WeakRef: invalid target");
     }
-    hide(this, weakRefTarget, target);
+    hide(this, weakRefTarget, __vela_native("weakNew", target));
   }
   deref(): T | undefined {
-    return (weakReceiver(this, weakRefTarget, "WeakRef.prototype.deref") as WeakRef<T>)[weakRefTarget];
+    const store = (weakReceiver(this, weakRefTarget, "WeakRef.prototype.deref") as WeakRef<T>)[weakRefTarget];
+    return __vela_native("weakGet", store) as T | undefined;
   }
 }
 __vela_native("defineProperty", WeakRef.prototype, Symbol.toStringTag, "WeakRef", 4);
 __vela_native("classCall", WeakRef, 1);
 
 class FinalizationRegistry<T> {
-  declare [registryCells]: unknown[];
+  declare [registryCells]: Store;
+  declare [registryTokens]: Store;
   constructor(cleanup: (held: T) => void) {
     if (this === undefined) {
       throw new TypeError("Constructor FinalizationRegistry requires 'new'");
@@ -44,10 +47,11 @@ class FinalizationRegistry<T> {
     if (typeof cleanup !== "function") {
       throw new TypeError("FinalizationRegistry: cleanup must be callable");
     }
-    hide(this, registryCells, []);
+    hide(this, registryCells, __vela_native("registryNew", cleanup));
+    hide(this, registryTokens, __vela_native("collectionNew", 2, true));
   }
   register(target: unknown, holdings: T, token: unknown = undefined): void {
-    const cells = (weakReceiver(this, registryCells, "FinalizationRegistry.prototype.register") as FinalizationRegistry<T>)[registryCells];
+    const registry = weakReceiver(this, registryCells, "FinalizationRegistry.prototype.register") as FinalizationRegistry<T>;
     if (!canBeHeldWeakly(target)) {
       throw new TypeError("FinalizationRegistry.prototype.register: invalid target");
     }
@@ -57,24 +61,38 @@ class FinalizationRegistry<T> {
     if (token !== undefined && !canBeHeldWeakly(token)) {
       throw new TypeError(unregisterText(token));
     }
-    if (token !== undefined) cells[cells.length] = token;
+    const cells = registry[registryCells];
+    const at = __vela_native("registryAdd", cells, target, holdings, token);
+    if (token === undefined) return;
+    const tokens = registry[registryTokens];
+    let places = __vela_native("collectionGet", tokens, token) as Store | undefined;
+    if (places === undefined) {
+      places = __vela_native("collectionNew", 1);
+      __vela_native("collectionSet", tokens, token, places);
+    }
+    const count: number = __vela_native("collectionSize", places);
+    if (count >= 16 && (count & (count - 1)) === 0) {
+      const old = places;
+      eachEntry(old, (entry) => {
+        const place = old[entry] as number;
+        if (!__vela_native("registryHas", cells, place, token)) __vela_native("collectionDelete", old, place);
+      });
+    }
+    __vela_native("collectionSet", places, at, at);
   }
   unregister(token: unknown): boolean {
-    const cells = (weakReceiver(this, registryCells, "FinalizationRegistry.prototype.unregister") as FinalizationRegistry<T>)[registryCells];
+    const registry = weakReceiver(this, registryCells, "FinalizationRegistry.prototype.unregister") as FinalizationRegistry<T>;
     if (!canBeHeldWeakly(token)) {
       throw new TypeError(unregisterText(token));
     }
+    const tokens = registry[registryTokens];
+    const places = __vela_native("collectionGet", tokens, token) as Store | undefined;
+    if (places === undefined) return false;
+    __vela_native("collectionDelete", tokens, token);
     let found = false;
-    let at = 0;
-    for (let i = 0; i < cells.length; i++) {
-      if (cells[i] === token) {
-        found = true;
-      } else {
-        cells[at] = cells[i];
-        at += 1;
-      }
-    }
-    cells.length = at;
+    eachEntry(places, (entry) => {
+      if (__vela_native("registryRemove", registry[registryCells], places[entry] as number, token)) found = true;
+    });
     return found;
   }
 }

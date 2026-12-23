@@ -165,6 +165,14 @@ natives! {
     COLLECTION_SIZE = "collectionSize",
     COLLECTION_NEXT = "collectionNext",
     COLLECTION_PIN = "collectionPin",
+    // WeakRef and FinalizationRegistry
+    WEAK_NEW = "weakNew",
+    WEAK_GET = "weakGet",
+    REGISTRY_NEW = "registryNew",
+    REGISTRY_ADD = "registryAdd",
+    REGISTRY_HAS = "registryHas",
+    REGISTRY_REMOVE = "registryRemove",
+    NEXT_FINALIZED = "nextFinalized",
     // Modules
     SEAL_NAMESPACE = "sealNamespace",
     // Generators
@@ -881,7 +889,28 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
             let bits = num(heap, 0)? as u64;
             heap.bigint_as_n(bits, arg(1), matches!(arg(2).unpack(), V::Bool(true)))
         }
-        id::COLLECTION_NEW => heap.collection_new(arg(0).as_num().unwrap_or(1.0) as u32),
+        id::COLLECTION_NEW => {
+            let stride = arg(0).as_num().unwrap_or(1.0) as u32;
+            if arg(1).truthy() { heap.weak_collection(stride) } else { heap.collection_new(stride) }
+        }
+        id::WEAK_NEW => heap.weak_new(arg(0)),
+        id::WEAK_GET => heap.weak_get(arg(0)),
+        id::REGISTRY_NEW => heap.registry_new(arg(0)),
+        id::REGISTRY_ADD => heap.registry_add(arg(0), arg(1), arg(2), arg(3)).map(Val::count),
+        id::REGISTRY_HAS => {
+            let at = num(heap, 1)? as u32;
+            heap.registry_has(arg(0), at, arg(2)).map(Val::bool)
+        }
+        id::REGISTRY_REMOVE => {
+            let at = num(heap, 1)? as u32;
+            heap.registry_remove(arg(0), at, arg(2)).map(Val::bool)
+        }
+        id::NEXT_FINALIZED => {
+            let (V::Array(slots), Some(call)) = (arg(0).unpack(), heap.next_finalized()) else {
+                return Ok(Val::FALSE);
+            };
+            heap.write_slots(slots, &call).map(|()| Val::TRUE)
+        }
         id::COLLECTION_GET => heap.collection_get(pool, arg(0), arg(1)),
         id::COLLECTION_HAS => heap.collection_has(pool, arg(0), arg(1)).map(Val::bool),
         id::COLLECTION_SET => heap.collection_set(pool, arg(0), arg(1), arg(2)).map(|()| arg(0)),

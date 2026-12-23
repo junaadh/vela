@@ -139,10 +139,8 @@ declare namespace primordials {
   export const AsyncFunctionPrototype: object;
   export const AsyncGeneratorFunctionPrototype: object;
   export const GeneratorFunctionPrototype: object;
-  // Vela has no `WeakRef` or `FinalizationRegistry` yet, so neither has these safe
-  // classes: undefined until it does.
-  export const SafeWeakRef: WeakRefConstructor | undefined;
-  export const SafeFinalizationRegistry: FinalizationRegistryConstructor | undefined;
+  export const SafeWeakRef: WeakRefConstructor;
+  export const SafeFinalizationRegistry: FinalizationRegistryConstructor;
 }
 
 interface ErrorConstructor {

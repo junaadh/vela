@@ -204,7 +204,16 @@ declare function __vela_native(name: "newPrivateSymbol", description: string): a
 declare function __vela_native(name: "symbolDescription", symbol: unknown): string | undefined;
 
 // `Map` and `Set` stores (vela-vm src/heap/collections.rs).
-declare function __vela_native(name: "collectionNew", stride: number): unknown[];
+declare function __vela_native(name: "collectionNew", stride: number, weak?: boolean): unknown[];
+// `WeakRef` and `FinalizationRegistry` (vela-vm src/heap/weak.rs). A cell is named by its place.
+declare function __vela_native(name: "weakNew", target: unknown): unknown[];
+declare function __vela_native(name: "weakGet", store: unknown[]): unknown;
+declare function __vela_native(name: "registryNew", callback: unknown): unknown[];
+declare function __vela_native(name: "registryAdd", store: unknown[], target: unknown, held: unknown, token: unknown): number;
+declare function __vela_native(name: "registryHas", store: unknown[], at: number, token: unknown): boolean;
+declare function __vela_native(name: "registryRemove", store: unknown[], at: number, token: unknown): boolean;
+/** The next callback to call for a target that died, and its held value, in `slots`. */
+declare function __vela_native(name: "nextFinalized", slots: unknown[]): boolean;
 declare function __vela_native(name: "collectionGet", store: unknown[], key: unknown): unknown;
 declare function __vela_native(name: "collectionHas", store: unknown[], key: unknown): boolean;
 declare function __vela_native(name: "collectionSet", store: unknown[], key: unknown, value: unknown): unknown[];

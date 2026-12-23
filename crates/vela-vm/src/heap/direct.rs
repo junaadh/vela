@@ -1527,7 +1527,8 @@ impl Heap {
             }
             store
         } else {
-            self.collection_new(stride)?
+            // Only the weak collections have no plain way to add.
+            if adder.is_none() { self.weak_collection(stride)? } else { self.collection_new(stride)? }
         };
         self.fill(this, made, &[store])
     }

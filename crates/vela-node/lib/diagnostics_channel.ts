@@ -1,8 +1,7 @@
 // Ported from Node.js v26.12.1, lib/diagnostics_channel.js (MIT: see crates/vela-node/LICENSE).
 // The code is Node's; Vela's changes are types, ES module imports and exports in place of
-// `require` and `module.exports`, the `diagnostics_channel` binding as host functions
-// (`vela:node/diagnostics_channel`), and the channels map's GC-time cleanup only where
-// `FinalizationRegistry` exists.
+// `require` and `module.exports`, and the `diagnostics_channel` binding as host functions
+// (`vela:node/diagnostics_channel`).
 
 const {
   ArrayPrototypeAt,
@@ -105,20 +104,17 @@ interface ChannelState {
 // Only GC can be used as a valid time to clean up the channels map.
 // Vela: Node's class extends SafeMap and overrides get/set/has with the values rather
 // than their WeakReferences; it is private to this module, so here it keeps the map in
-// a field instead, which its types can say. Vela has no `FinalizationRegistry` yet:
-// without one the cleanup at GC time does not happen; nothing else changes.
+// a field instead, which its types can say.
 class WeakRefMap<K, V extends object> {
   #map = new SafeMap<K, WeakReference<V>>();
-  #finalizers = SafeFinalizationRegistry !== undefined ?
-    new SafeFinalizationRegistry<K>((key) => {
-      // Check that the key doesn't have any value before deleting, as the WeakRef for the key
-      // may have been replaced since finalization callbacks aren't synchronous with GC.
-      if (!this.has(key)) this.delete(key);
-    }) :
-    undefined;
+  #finalizers = new SafeFinalizationRegistry<K>((key) => {
+    // Check that the key doesn't have any value before deleting, as the WeakRef for the key
+    // may have been replaced since finalization callbacks aren't synchronous with GC.
+    if (!this.has(key)) this.delete(key);
+  });
 
   set(key: K, value: V): this {
-    this.#finalizers?.register(value, key);
+    this.#finalizers.register(value, key);
     this.#map.set(key, new WeakReference(value));
     return this;
   }

@@ -281,6 +281,11 @@ impl<'rt> Run<'rt> {
                     };
                     #[cfg(not(feature = "napi"))]
                     let called = false;
+                    // V8 posts these to the platform's queue, which wakes the loop.
+                    let finalized = self.finalized()?;
+                    if finalized {
+                        self.turn(6)?;
+                    }
                     // Node reads the signal pipe in the poll phase, and only while the
                     // loop would poll: a signal with nothing else pending waits. The
                     // prompt is still a live process, so the REPL hears them too.
@@ -292,7 +297,7 @@ impl<'rt> Run<'rt> {
                     if settled {
                         self.turn(2)?;
                     }
-                    if settled || called || self.left & IMMEDIATES != 0 || !self.alive()? {
+                    if settled || called || finalized || self.left & IMMEDIATES != 0 || !self.alive()? {
                         self.phase = Phase::Check;
                         continue;
                     }
@@ -318,8 +323,17 @@ impl<'rt> Run<'rt> {
         }
     }
 
+    /// Whether callbacks of `FinalizationRegistry`s wait.
+    fn finalized(&self) -> Result<bool, Error> {
+        Ok(self.turns && self.rt.vm()?.has_finalized())
+    }
+
     /// Whether a timer, an immediate or a host's unsettled promise keeps the loop going.
     fn alive(&self) -> Result<bool, Error> {
+        // They run before the program ends, as Node drains the platform's queue.
+        if !self.exited && self.finalized()? {
+            return Ok(true);
+        }
         let mut vm = self.rt.vm()?;
         // The prompt itself keeps the process alive, so unref'ed callbacks
         // can still run while the reader is waiting for the next line.

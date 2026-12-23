@@ -11,7 +11,10 @@
 //! while no iterator is running (`pins`), since squeezing moves positions. `clear()`
 //! truncates the store the same way, or turns every entry into a hole while an iterator
 //! runs.
+//!
+//! A `WeakMap`'s and a `WeakSet`'s store hold their keys weakly (see [super::weak]).
 
+use super::weak::Cells;
 use super::{ArrayRec, COLLECTION, Heap, ITERATED_SLOT, KIND_SLOT, LIVE, MAP_STORE, NEXT_INDEX_SLOT, NO_PROXY, PLAIN_ARRAY_ITERATOR, PLAIN_MAP_ITERATOR, PLAIN_SET_ITERATOR, SET_STORE, STORE_SLOT};
 use crate::shape;
 use crate::{Fault, RunError};
@@ -33,9 +36,25 @@ struct Place {
     at: u32,
 }
 
+/// What a store keeps alive.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Holds {
+    #[default]
+    Strong,
+    /// The values whose keys live.
+    Weak,
+    /// The held values of a `FinalizationRegistry`'s cells.
+    Cells,
+}
+
 /// What is known of one store.
 #[derive(Default)]
 pub(crate) struct Collection {
+    holds: Holds,
+    /// A `WeakRef`'s: when its target was last kept (see `Heap::keep`).
+    kept: u32,
+    /// A registry's places.
+    cells: Option<Box<Cells>>,
     /// Elements per entry: 2 for a `Map`, 1 for a `Set`.
     stride: u32,
     /// Entries that are not holes: `size`.
@@ -204,6 +223,72 @@ impl Heap {
         let record = self.stores.alloc(collection);
         self.stores.bind(index, record);
         Ok(store)
+    }
+
+    /// A new, empty store that holds its keys weakly.
+    pub(crate) fn weak_collection(&mut self, stride: u32) -> Result<Val, RunError> {
+        let store = self.collection_new(stride)?;
+        let (_, record) = self.store(store)?;
+        self.stores.get_mut(record).holds = Holds::Weak;
+        Ok(store)
+    }
+
+    /// A new store for a registry's cells, of `stride` elements each.
+    pub(super) fn cells_collection(&mut self, stride: u32) -> Result<Val, RunError> {
+        let store = self.collection_new(1)?;
+        let (_, record) = self.store(store)?;
+        let collection = self.stores.get_mut(record);
+        (collection.holds, collection.stride) = (Holds::Cells, stride);
+        collection.cells = Some(Box::default());
+        Ok(store)
+    }
+
+    /// The array index of `store`, which must hold as `holds` says.
+    pub(super) fn weak_store(&self, store: Val, holds: Holds) -> Result<u32, RunError> {
+        let (index, record) = self.store(store)?;
+        if self.stores.get(record).holds != holds {
+            return Err(RunError::Fault(Fault::Incompatible));
+        }
+        Ok(index)
+    }
+
+    /// How array `index` holds its entries.
+    pub(super) fn holds(&self, index: u32) -> Holds {
+        self.stores.record_of(index).map_or(Holds::Strong, |record| self.stores.get(record).holds)
+    }
+
+    fn of_store(&mut self, index: u32) -> &mut Collection {
+        let record = self.stores.record_of(index).expect("a store has a record");
+        self.stores.get_mut(record)
+    }
+
+    pub(super) fn stride(&self, index: u32) -> u32 {
+        self.stores.record_of(index).map_or(1, |record| self.stores.get(record).stride)
+    }
+
+    pub(super) fn cells(&mut self, index: u32) -> &mut Cells {
+        self.of_store(index).cells.get_or_insert_default()
+    }
+
+    /// Notes that `WeakRef` store `index` keeps its target in `turn`: false if it did.
+    pub(super) fn kept_in(&mut self, index: u32, turn: u32) -> bool {
+        std::mem::replace(&mut self.of_store(index).kept, turn) != turn
+    }
+
+    /// An entry was put in store `index`, which has no table.
+    pub(super) fn entry_added(&mut self, index: u32) {
+        self.of_store(index).live += 1;
+    }
+
+    /// The collector made `count` entries of store `index` holes.
+    pub(super) fn entries_dropped(&mut self, index: u32, count: u32) {
+        let collection = self.of_store(index);
+        collection.live -= count;
+        if collection.live == 0 && collection.pins == 0 {
+            collection.table = Vec::new();
+            collection.used = 0;
+            self.arrays.items[index as usize].len = 0;
+        }
     }
 
     /// The array index and record of `store`, which must be a collection's.

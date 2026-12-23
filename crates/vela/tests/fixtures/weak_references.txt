@@ -1,0 +1,40 @@
+-- refs
+held 9 9 true
+lost [ true, true, true, true, true, true ]
+-- jobs
+same job true
+after a microtask true
+still true
+-- maps
+value of a live key 1 true 1 function table true true
+dead keys true true
+replaced value 0
+true
+-- chains
+chain 1 2001
+chain without its head 0
+nested deep
+-- registries
+unregister true false
+called true 10 false
+unregistered 
+twice 1 2
+held value 1
+again true false
+-- order
+collected
+callback x
+tick x
+microtask x
+uncaught from a callback
+-- buffers
+buffers freed true
+-- signals
+signals true true 0
+heard 1
+-- exits
+last
+at the end z
+a timer of it
+beforeExit
+exit

@@ -4,7 +4,7 @@
 //! a value is looked at where it lies, and only what it marks for the first time goes on
 //! the work list, to have its own values looked at.
 
-use super::{Heap, NO_HOST, NO_OBJECT, NO_PARENT, NO_PROMISE, NO_PROXY, NO_TASK};
+use super::{COLLECTION, Heap, NO_HOST, NO_OBJECT, NO_PARENT, NO_PROMISE, NO_PROXY, NO_TASK};
 use crate::value::{Big, S, V, Val};
 
 impl Heap {
@@ -17,12 +17,13 @@ impl Heap {
         while let Some(value) = work.pop() {
             self.trace(value, &mut work);
         }
+        self.mark_ephemerons(&mut work);
         self.work = work;
     }
 
     /// Marks `value`, and lists it in `work` if it was not marked yet and refers to others.
     #[inline(always)]
-    fn shade(&mut self, value: Val, work: &mut Vec<Val>) {
+    pub(super) fn shade(&mut self, value: Val, work: &mut Vec<Val>) {
         if !value.on_heap() {
             return;
         }
@@ -50,7 +51,7 @@ impl Heap {
     }
 
     /// Shades what `value`, just marked, refers to.
-    fn trace(&mut self, value: Val, work: &mut Vec<Val>) {
+    pub(super) fn trace(&mut self, value: Val, work: &mut Vec<Val>) {
         let (start, len) = match value.unpack() {
             V::Object(index) => {
                 let rec = self.objects.items[index as usize];
@@ -64,6 +65,9 @@ impl Heap {
                 let rec = self.arrays.items[index as usize];
                 if rec.props != NO_OBJECT {
                     self.shade(Val::object(rec.props), work);
+                }
+                if rec.flags & COLLECTION != 0 && self.trace_weak(index, work) {
+                    return;
                 }
                 (rec.start, rec.len)
             }

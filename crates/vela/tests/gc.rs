@@ -315,3 +315,42 @@ fn host_collection_request_runs_at_the_return_safe_point() {
     assert_eq!(value, Value::Number(42.0));
     assert!(rt.collections() >= 8);
 }
+
+/// Weak stores through collections at every safe point: live keys keep their values, also
+/// through other weak maps, and tables stay right as entries die between them.
+#[test]
+fn weak_stores_survive_a_collection_at_every_step() {
+    let source = r#"
+        function run() {
+            const maps = [new WeakMap<object, unknown>(), new WeakMap<object, unknown>()];
+            const kept: object[] = [];
+            const head = {};
+            let at: object = head;
+            for (let i = 0; i < 60; i++) {
+                const next = { i };
+                maps[i % 2].set(at, next);
+                maps[1 - i % 2].set({ i }, { i });
+                at = next;
+                if (i % 5 === 0) { kept.push(next); }
+            }
+            const seen = new WeakSet<object>(kept);
+            for (let i = 0; i < 40; i++) { seen.add({ i }); }
+            seen.delete(kept[3]);
+            const ref = new WeakRef(kept[1]);
+            const registry = new FinalizationRegistry(() => {});
+            for (let i = 0; i < 40; i++) { registry.register({ i }, { i }, i % 2 ? kept[0] : { i }); }
+            let steps = 0;
+            for (let node: object | undefined = head; node !== undefined; steps++) {
+                node = (maps[0].get(node) ?? maps[1].get(node)) as object | undefined;
+            }
+            return [steps, kept.filter((k) => seen.has(k)).length, ref.deref() === kept[1],
+                registry.unregister(kept[0]), registry.unregister(kept[0])].join();
+        }
+        run();
+    "#;
+    for typed in [false, true] {
+        let rt = rt(typed, 64 << 20);
+        rt.set_gc_stress(true);
+        assert_eq!(run(&rt, source), Ok(Value::String("61,11,true,true,false".encode_utf16().collect())), "typed {typed}");
+    }
+}

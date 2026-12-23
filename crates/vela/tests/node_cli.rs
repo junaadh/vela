@@ -1010,3 +1010,11 @@ fn string_methods_have_nodes_lengths_and_names() {
     let output = vela().arg("tests/fixtures/string_shapes.cjs").output().unwrap();
     assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/string_shapes.txt"), "{output:?}");
 }
+
+/// WeakMap, WeakSet, WeakRef, FinalizationRegistry and what Node builds on them, over
+/// collections. The expected output is Node's.
+#[test]
+fn what_is_held_weakly_dies() {
+    let output = vela().args(["--expose-gc", "tests/fixtures/weak_references.cjs"]).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/weak_references.txt"), "{output:?}");
+}

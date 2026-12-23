@@ -922,7 +922,7 @@ impl Heap {
 
     /// Writes `values` to the start of array `slots` (the prelude's `jobSlots`, three
     /// long).
-    fn write_slots(&mut self, slots: u32, values: &[Val]) -> Result<(), RunError> {
+    pub(crate) fn write_slots(&mut self, slots: u32, values: &[Val]) -> Result<(), RunError> {
         let rec = self.arrays.items[slots as usize];
         if rec.len as usize >= values.len() && rec.flags == 0 {
             let start = rec.start as usize;
@@ -1673,6 +1673,9 @@ impl Heap {
             }
         }
         self.promises.async_ctx = Val::UNDEFINED;
+        if self.promises.outer.is_empty() {
+            self.forget_kept();
+        }
         Ok(Val::num(JOB_NONE))
     }
 

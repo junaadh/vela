@@ -36,6 +36,7 @@ pub(crate) mod json;
 pub(crate) mod locale;
 pub(crate) mod regexp;
 mod timers;
+mod weak;
 
 use arena::Chunks;
 pub(crate) use promise::{AsyncStep, NO_PROMISE, RESUME_FULFILLED, RESUME_REJECTED};
@@ -1066,6 +1067,8 @@ pub(crate) struct Heap {
     private_atoms: HashSet<u32>,
     /// Collection records, and the record of each `Map` and `Set` store's array id.
     stores: collections::Stores,
+    /// What the collector holds weakly.
+    weak: weak::Weak,
     /// Generators' stacks (see `task`).
     pub(crate) tasks: crate::task::Tasks,
     /// Promises' records and the microtask queue (see `promise`).
@@ -1333,6 +1336,7 @@ impl Heap {
         self.symbol_atoms.clear();
         self.private_atoms.clear();
         self.stores.clear();
+        self.weak.clear();
         self.tasks.clear();
         self.promises.clear();
         self.proxies.clear();
@@ -2060,7 +2064,9 @@ impl Heap {
         self.promises.roots(&mut work);
         self.timers.roots(&mut work);
         self.hosted.roots(&mut work);
+        self.weak.roots(&mut work);
         self.mark(&work);
+        self.drop_dead();
 
         self.regexp_text = (0, Vec::new());
         let units = &mut self.units;

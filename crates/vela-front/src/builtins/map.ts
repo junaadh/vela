@@ -236,8 +236,8 @@ function canBeHeldWeakly(value: unknown): boolean {
   return value !== null && (typeof value === "object" || typeof value === "function");
 }
 
-// `WeakMap`: a `Map` limited to weak keys, with no size or iteration. Vela holds its
-// entries strongly: the collector has no weak support, so a program cannot tell.
+// `WeakMap`: a `Map` limited to weak keys, with no size or iteration. An entry lives as
+// long as its key.
 const weakMapStore: unique symbol = __vela_native("newPrivateSymbol", "WeakMap");
 
 // What a weak collection accepts as a key.
@@ -246,7 +246,7 @@ type WeakKey = object | symbol;
 class WeakMap<K extends WeakKey, V> {
   declare [weakMapStore]: Store;
   constructor(entries?: Iterable<readonly [K, V]> | null) {
-    hide(this, weakMapStore, __vela_native("collectionNew", 2));
+    hide(this, weakMapStore, __vela_native("collectionNew", 2, true));
     addEntries(this, entries, "set", true);
   }
   delete(key: K): boolean {

@@ -1672,6 +1672,11 @@ impl Vm {
         self.heap.pending_host_promises()
     }
 
+    /// Whether targets of `FinalizationRegistry`s died whose callbacks have not run.
+    pub fn has_finalized(&self) -> bool {
+        self.heap.has_finalized()
+    }
+
     /// How many pending host calls must not keep the loop alive; negative for handles that
     /// do without a call (a `MessagePort` with listeners).
     pub fn unref_host_ops(&self) -> i32 {

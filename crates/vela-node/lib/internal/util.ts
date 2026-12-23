@@ -627,26 +627,18 @@ function setOwnProperty<T>(obj: object, key: PropertyKey, value: T): T {
  * strong while something does.
  */
 class WeakReference<T extends object> {
-  #weak: WeakRef<T> | null = null;
+  #weak: WeakRef<T>;
   // eslint-disable-next-line no-unused-private-class-members
   #strong: T | null = null;
   #refCount = 0;
-  // Vela: no `WeakRef` yet, so the reference holds its object strongly, as Vela's
-  // `WeakMap` does: without `WeakRef` or finalizers a program cannot tell. Once Vela
-  // has `WeakRef`, this is unused.
-  #held: T | undefined = undefined;
   constructor(object: T) {
-    if (SafeWeakRef !== undefined) {
-      this.#weak = new SafeWeakRef(object);
-    } else {
-      this.#held = object;
-    }
+    this.#weak = new SafeWeakRef(object);
   }
 
   incRef(): number {
     this.#refCount++;
     if (this.#refCount === 1) {
-      const derefed = this.#deref();
+      const derefed = this.#weak.deref();
       if (derefed !== undefined) {
         this.#strong = derefed;
       }
@@ -663,11 +655,7 @@ class WeakReference<T extends object> {
   }
 
   get(): T | undefined {
-    return this.#deref();
-  }
-
-  #deref(): T | undefined {
-    return this.#weak !== null ? this.#weak.deref() : this.#held;
+    return this.#weak.deref();
   }
 }
 
