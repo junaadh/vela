@@ -1,5 +1,6 @@
 // WHATWG Streams Standard implementation for Vela (`node:stream/web`).
 
+import { makeEnumerable } from 'node:internal/util';
 import { Buffer } from 'node:buffer';
 import { AbortController, type AbortSignal } from 'node:internal/abort_controller';
 import { TextDecoder, TextEncoder } from 'node:internal/encoding';
@@ -1421,8 +1422,6 @@ for (const [Ctor, tag] of [
   [TransformStreamDefaultController, 'TransformStreamDefaultController'],
   [ByteLengthQueuingStrategy, 'ByteLengthQueuingStrategy'],
   [CountQueuingStrategy, 'CountQueuingStrategy'],
-  [TextEncoderStream, 'TextEncoderStream'],
-  [TextDecoderStream, 'TextDecoderStream'],
   [CompressionStream, 'CompressionStream'],
   [DecompressionStream, 'DecompressionStream'],
 ] as const) {
@@ -1434,6 +1433,25 @@ for (const [Ctor, tag] of [
     configurable: true,
   });
 }
+
+makeEnumerable(ByteLengthQueuingStrategy.prototype, ['highWaterMark', 'size']);
+makeEnumerable(CountQueuingStrategy.prototype, ['highWaterMark', 'size']);
+makeEnumerable(ReadableStream, ['from']);
+makeEnumerable(ReadableStream.prototype, ['cancel', 'getReader', 'locked', 'pipeThrough', 'pipeTo', 'tee', 'values']);
+makeEnumerable(ReadableStreamDefaultReader.prototype, ['cancel', 'closed', 'read', 'releaseLock']);
+makeEnumerable(ReadableStreamBYOBReader.prototype, ['cancel', 'closed', 'read', 'releaseLock']);
+makeEnumerable(ReadableStreamDefaultController.prototype, ['close', 'desiredSize', 'enqueue', 'error']);
+makeEnumerable(ReadableByteStreamController.prototype, ['byobRequest', 'close', 'desiredSize', 'enqueue', 'error']);
+makeEnumerable(ReadableStreamBYOBRequest.prototype, ['respond', 'respondWithNewView', 'view']);
+makeEnumerable(WritableStream.prototype, ['abort', 'close', 'getWriter', 'locked']);
+makeEnumerable(WritableStreamDefaultWriter.prototype, ['abort', 'close', 'closed', 'desiredSize', 'ready', 'releaseLock', 'write']);
+makeEnumerable(WritableStreamDefaultController.prototype, ['error', 'signal']);
+makeEnumerable(TransformStream.prototype, ['readable', 'writable']);
+makeEnumerable(TransformStreamDefaultController.prototype, ['desiredSize', 'enqueue', 'error', 'terminate']);
+makeEnumerable(TextEncoderStream.prototype, ['encoding', 'readable', 'writable']);
+makeEnumerable(TextDecoderStream.prototype, ['encoding', 'fatal', 'ignoreBOM', 'readable', 'writable']);
+makeEnumerable(CompressionStream.prototype, ['readable', 'writable']);
+makeEnumerable(DecompressionStream.prototype, ['readable', 'writable']);
 
 const webStreams = {
   ReadableStream,

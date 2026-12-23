@@ -1,5 +1,6 @@
 // Web Fetch API globals (`Headers`, `Request`, `Response`, `FormData`, `fetch`) for Vela.
 
+import { defineToStringTag, makeEnumerable } from 'node:internal/util';
 import http from 'node:http';
 import https from 'node:https';
 import { resolveObjectURL, URL } from 'node:internal/url';
@@ -160,10 +161,6 @@ export class Headers {
   [Symbol.iterator](): IterableIterator<[string, string]> {
     return this.entries();
   }
-
-  get [Symbol.toStringTag](): string {
-    return 'Headers';
-  }
 }
 
 export class FormData {
@@ -242,10 +239,6 @@ export class FormData {
 
   [Symbol.iterator](): IterableIterator<[string, unknown]> {
     return this.entries();
-  }
-
-  get [Symbol.toStringTag](): string {
-    return 'FormData';
   }
 }
 
@@ -460,10 +453,6 @@ export class Request extends BodyBase {
   clone(): Request {
     return new Request(this);
   }
-
-  get [Symbol.toStringTag](): string {
-    return 'Request';
-  }
 }
 
 export interface ResponseInit {
@@ -541,9 +530,6 @@ export class Response extends BodyBase {
     return new Response(JSON.stringify(data), { ...init, headers });
   }
 
-  get [Symbol.toStringTag](): string {
-    return 'Response';
-  }
 }
 
 export async function fetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
@@ -612,6 +598,39 @@ export async function fetch(input: string | URL | Request, init?: RequestInit): 
     clientReq.end();
   });
 }
+
+const { ObjectDefineProperty, ObjectGetOwnPropertyDescriptor, ObjectPrototypeHasOwnProperty } = primordials;
+
+// The body's members are each class's own, as Web IDL's mixins are.
+function ownBody(proto: object): void {
+  const names = ['body', 'bodyUsed', 'arrayBuffer', 'blob', 'bytes', 'formData', 'json', 'text'];
+  for (let i = 0; i < names.length; i++) {
+    if (ObjectPrototypeHasOwnProperty(proto, names[i])) continue;
+    const desc = ObjectGetOwnPropertyDescriptor(BodyBase.prototype, names[i]);
+    if (desc !== undefined) ObjectDefineProperty(proto, names[i], desc);
+  }
+}
+
+ownBody(Request.prototype);
+ownBody(Response.prototype);
+
+defineToStringTag(Headers, 'Headers');
+defineToStringTag(FormData, 'FormData');
+defineToStringTag(Request, 'Request');
+defineToStringTag(Response, 'Response');
+
+makeEnumerable(Headers.prototype, ['append', 'delete', 'entries', 'forEach', 'get', 'getSetCookie', 'has', 'keys', 'set', 'values']);
+makeEnumerable(FormData.prototype, ['append', 'delete', 'entries', 'forEach', 'get', 'getAll', 'has', 'keys', 'set', 'values']);
+makeEnumerable(Request.prototype, [
+  'arrayBuffer', 'blob', 'body', 'bodyUsed', 'bytes', 'cache', 'clone', 'credentials', 'destination',
+  'formData', 'headers', 'integrity', 'json', 'keepalive', 'method', 'mode', 'redirect', 'referrer',
+  'referrerPolicy', 'signal', 'text', 'url',
+]);
+makeEnumerable(Response, ['error', 'json', 'redirect']);
+makeEnumerable(Response.prototype, [
+  'arrayBuffer', 'blob', 'body', 'bodyUsed', 'bytes', 'clone', 'formData', 'headers', 'json', 'ok',
+  'redirected', 'status', 'statusText', 'text', 'type', 'url',
+]);
 
 export { isHeaders };
 export default { Headers, Request, Response, FormData, fetch };

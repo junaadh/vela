@@ -42,6 +42,8 @@ const {
   Symbol,
   SymbolFor,
   SymbolPrototypeGetDescription,
+  ObjectPrototypeHasOwnProperty,
+  SymbolToStringTag,
 } = primordials;
 
 const { isNativeError, isPromise } = internalBinding('types');
@@ -130,6 +132,26 @@ const kEnumerableProperty: PropertyDescriptor = ObjectFreeze({
   enumerable: true,
 });
 
+/** Node's `kEnumerableProperty` on each of `names` that `owner` has. */
+function makeEnumerable(owner: object, names: readonly string[]): void {
+  for (let i = 0; i < names.length; i++) {
+    if (ObjectPrototypeHasOwnProperty(owner, names[i])) {
+      ObjectDefineProperty(owner, names[i], kEnumerableProperty);
+    }
+  }
+}
+
+/** A class's `Symbol.toStringTag` on its prototype, as Web IDL has it: configurable only. */
+function defineToStringTag(constructor: { prototype: object }, tag: string): void {
+  ObjectDefineProperty(constructor.prototype, SymbolToStringTag, {
+    __proto__: null,
+    value: tag,
+    writable: false,
+    enumerable: false,
+    configurable: true,
+  });
+}
+
 /** The nearest named `constructor` along `obj`'s prototype chain, or null. */
 function getConstructorOf(obj: object | null): Function | null {
   while (obj) {
@@ -198,22 +220,51 @@ const lazyDOMException = (message: string, name: string): Error => {
   return new DOMException(message, name);
 };
 
+declare function __vela_native<T>(
+  name: 'defineAccessor',
+  target: T,
+  key: PropertyKey,
+  get: unknown,
+  set: unknown,
+  which: number,
+  flags: number,
+): T;
+
 /**
  * Node's `internalBinding('util').defineLazyProperties`: each of `keys` on `target`,
  * read from the module `load` gives the first time it is asked for. Vela: `load` stands
- * for Node's module id, as built-ins require only literal names; and the properties are
- * accessors (as Node's were in JavaScript), where Node's C++ makes lazy data properties.
+ * for Node's module id, as built-ins require only literal names. The property is a lazy
+ * data property (EXPORT), as Node's C++ makes it: `getOwnPropertyDescriptor` reports a
+ * value, writable, and the enumerable and configurable flags.
  */
 function defineLazyProperties(target: object, load: () => object, keys: string[], enumerable = true): void {
-  const descriptors: PropertyDescriptorMap = {};
   for (let i = 0; i < keys.length; i++) {
     const key = keys[i];
-    function set(value: unknown): void {
+    function materialize(value: unknown): void {
       ObjectDefineProperty(target, key, {
         __proto__: null,
         writable: true,
+        enumerable,
+        configurable: true,
         value,
       });
+    }
+    function set(this: unknown, value: unknown): void {
+      const receiver: unknown = this;
+      if (receiver !== target && receiver !== undefined && receiver !== null &&
+          (typeof receiver === 'object' || typeof receiver === 'function')) {
+        // Assignment through another receiver (`Object.create(globalThis).Blob = 1`,
+        // `Reflect.set` with a receiver) defines on that receiver.
+        ObjectDefineProperty(receiver as object, key, {
+          __proto__: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+          value,
+        });
+        return;
+      }
+      materialize(value);
     }
     ObjectDefineProperty(set, 'name', {
       __proto__: null,
@@ -223,22 +274,15 @@ function defineLazyProperties(target: object, load: () => object, keys: string[]
       // A read during the module's own init sees a missing export. Do not freeze
       // that `undefined` onto the global; the next read loads the finished module.
       const value = ReflectGet(load(), key);
-      if (value !== undefined) set(value);
+      if (value !== undefined) materialize(value);
       return value;
     }
     ObjectDefineProperty(get, 'name', {
       __proto__: null,
       value: `get ${key}`,
     });
-    descriptors[key] = {
-      __proto__: null,
-      configurable: true,
-      enumerable,
-      get,
-      set,
-    };
+    __vela_native('defineAccessor', target, key, get, set, 3, 16 | 4 | (enumerable ? 2 : 0));
   }
-  ObjectDefineProperties(target, descriptors);
 }
 
 // Node's `internalBinding('string_decoder').encodings`, in the order of src/node.h's
@@ -746,6 +790,8 @@ export {
   SideEffectFreeRegExpPrototypeExec,
   kEmptyObject,
   kEnumerableProperty,
+  makeEnumerable,
+  defineToStringTag,
   getConstructorOf,
   SideEffectFreeRegExpPrototypeSymbolReplace,
   SideEffectFreeRegExpPrototypeSymbolSplit,

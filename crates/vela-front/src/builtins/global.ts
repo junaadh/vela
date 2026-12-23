@@ -81,8 +81,21 @@ installGlobals({
   Math,
   parseFloat,
   parseInt,
+  // Listed here so programs see the name; made an accessor below.
   process,
 }, 5);
+// Node's `process` is an accessor, not enumerable, configurable; the getter and setter
+// are named `get` and `set`.
+let processValue: unknown = process;
+const processAccessors = {
+  get(): unknown {
+    return processValue;
+  },
+  set(value: unknown): void {
+    processValue = value;
+  },
+};
+__vela_native("defineAccessor", globalObject, "process", processAccessors.get, processAccessors.set, 3, 4);
 __vela_native("defineProperty", globalObject, "globalThis", globalObject, 5);
 __vela_native("defineProperty", globalObject, "undefined", undefined, 0);
 __vela_native("defineProperty", globalObject, "NaN", NaN, 0);

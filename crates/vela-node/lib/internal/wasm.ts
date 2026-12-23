@@ -15,6 +15,7 @@ import {
   tableElements as hostTableElements,
 } from 'vela:node/wasm';
 import { hideOwnFunctions } from 'node:internal/namespace';
+import { makeEnumerable } from 'node:internal/util';
 
 declare function __vela_native(name: 'bufferDetach', buffer: ArrayBuffer): void;
 declare function __vela_native(name: 'bufferPin', buffer: ArrayBuffer): void;
@@ -426,6 +427,7 @@ export const WebAssembly = {
   instantiate,
 };
 hideOwnFunctions(WebAssembly, (name) => name === 'validate' || name === 'compile' || name === 'instantiate');
+makeEnumerable(WebAssembly, ['compile', 'instantiate', 'validate']);
 
 ObjectDefineProperty(WebAssembly, Symbol.toStringTag, {
   __proto__: null,

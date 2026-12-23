@@ -172,7 +172,12 @@ function ownDescriptor(value: unknown, key: PropertyKey): PropertyDescriptor | u
 }
 
 function ownFlags(value: unknown, key: PropertyKey): number {
-  if (__vela_native("proxyRecord", value) === undefined) return __vela_native("propertyFlags", value, key);
+  if (__vela_native("proxyRecord", value) === undefined) {
+    const flags = __vela_native("propertyFlags", value, key);
+    // EXPORT is a data property: writable, with enumerable and configurable from the flags.
+    if (flags >= 0 && (flags & 16) !== 0) return (flags & 6) | 1;
+    return flags;
+  }
   const desc = ownDescriptor(value, key);
   if (desc === undefined) return -1;
   return (desc.writable ? 1 : 0) | (desc.enumerable ? 2 : 0) | (desc.configurable ? 4 : 0) | ("get" in desc ? 8 : 0);
@@ -210,6 +215,12 @@ function defineOwn(value: object, key: PropertyKey, desc: PropertyDescriptor): b
 function setIntegrity<T>(value: T, frozen: boolean): T {
   if (__vela_native("proxyRecord", value) === undefined) {
     refuseElementViews(value, frozen ? "freeze" : "seal");
+    if ((value as unknown) === globalObject) {
+      // Its lazy properties cannot take their values once they are fixed.
+      for (const key of allOwnKeys(value)) {
+        if ((__vela_native("propertyFlags", value, key) & 16) !== 0) void (value as Properties)[key];
+      }
+    }
     return __vela_native("restrict", value, frozen ? 3 : 2);
   }
   if (!preventExtensions(value)) throw new TypeError("Cannot prevent extensions");
@@ -236,6 +247,13 @@ function testIntegrity(value: unknown, frozen: boolean): boolean {
     if (desc && (desc.configurable || (frozen && desc.writable))) return false;
   }
   return true;
+}
+
+// DefinePropertyOrThrow, for a key and a descriptor already read.
+function defineOrThrow<T extends object>(target: T, key: PropertyKey, desc: PropertyDescriptor): T {
+  if (__vela_native("proxyRecord", target) === undefined) return ordinaryDefine(target, key, desc);
+  if (!defineOwn(target, key, desc)) throw new TypeError("Cannot define proxy property");
+  return target;
 }
 
 // ArraySetLength, for `Object.defineProperty(array, "length", descriptor)`. False leaves
@@ -268,15 +286,19 @@ function ordinaryDefine<T>(target: T, key: PropertyKey, descriptor: PropertyDesc
   }
   const old = __vela_native("propertyFlags", target, key);
   const had = old >= 0;
+  // A configurable EXPORT property is a writable data property holding the loaded value.
+  // A non-configurable one is a namespace export and stays an accessor.
+  const exportData = had && (old & 16) !== 0 && (old & 4) !== 0;
   if ("get" in descriptor || "set" in descriptor) {
-    const which = ("get" in descriptor ? 1 : 0) | ("set" in descriptor ? 2 : 0);
+    // A data property has no getter or setter to keep.
+    const which = exportData ? 3 : ("get" in descriptor ? 1 : 0) | ("set" in descriptor ? 2 : 0);
     const enumerable = "enumerable" in descriptor ? (descriptor.enumerable ? 2 : 0) : had ? old & 2 : 0;
     const configurable = "configurable" in descriptor ? (descriptor.configurable ? 4 : 0) : had ? old & 4 : 0;
     return __vela_native("defineAccessor", target, key, descriptor.get, descriptor.set, which, enumerable | configurable);
   }
   // A generic descriptor (no value, writable, get or set) leaves an accessor an accessor:
   // only its enumerable and configurable change (ValidateAndApplyPropertyDescriptor).
-  if (had && (old & 8) !== 0 && !("value" in descriptor) && !("writable" in descriptor)) {
+  if (had && (old & 8) !== 0 && !exportData && !("value" in descriptor) && !("writable" in descriptor)) {
     const pair = __vela_native("accessorPair", target, key);
     const enumerable = "enumerable" in descriptor ? (descriptor.enumerable ? 2 : 0) : old & 2;
     const configurable = "configurable" in descriptor ? (descriptor.configurable ? 4 : 0) : old & 4;
@@ -286,6 +308,7 @@ function ordinaryDefine<T>(target: T, key: PropertyKey, descriptor: PropertyDesc
     if (name in descriptor) {
       return (descriptor as Properties)[name] ? bit : 0;
     }
+    if (exportData && bit === 1) return 1;
     return had ? old & bit : 0;
   };
   const flags = attribute("writable", 1) | attribute("enumerable", 2) | attribute("configurable", 4);
@@ -298,9 +321,15 @@ function ordinaryDescriptor(target: unknown, key: PropertyKey): PropertyDescript
   if (flags < 0) {
     return undefined;
   }
-  // A module namespace object's export: JavaScript's data property, read live.
+  // An EXPORT property: JavaScript's data property, read live. Namespace exports are
+  // enumerable and not configurable; a lazy global uses the flags it was defined with.
   if ((flags & 16) !== 0) {
-    return { value: (target as Properties)[key], writable: true, enumerable: true, configurable: false };
+    return {
+      value: (target as Properties)[key],
+      writable: true,
+      enumerable: (flags & 2) !== 0,
+      configurable: (flags & 4) !== 0,
+    };
   }
   if ((flags & 8) !== 0) {
     const pair = __vela_native("accessorPair", target, key);
@@ -512,6 +541,40 @@ class Object {
     const flags = ownFlags(toObject(this), toPropertyKey(key));
     return flags >= 0 && (flags & 2) !== 0;
   }
+  __defineGetter__(key: PropertyKey, getter: unknown): void {
+    const object = toObject(this);
+    if (typeof getter !== "function") {
+      throw new TypeError("Object.prototype.__defineGetter__: Expecting function");
+    }
+    defineOrThrow(object, toPropertyKey(key), { __proto__: null, get: getter as () => unknown, enumerable: true, configurable: true } as PropertyDescriptor);
+  }
+  __defineSetter__(key: PropertyKey, setter: unknown): void {
+    const object = toObject(this);
+    if (typeof setter !== "function") {
+      throw new TypeError("Object.prototype.__defineSetter__: Expecting function");
+    }
+    defineOrThrow(object, toPropertyKey(key), { __proto__: null, set: setter as (value: unknown) => void, enumerable: true, configurable: true } as PropertyDescriptor);
+  }
+  __lookupGetter__(key: PropertyKey): unknown {
+    let object: object | null = toObject(this);
+    const property = toPropertyKey(key);
+    while (object !== null) {
+      const desc = ownDescriptor(object, property);
+      if (desc !== undefined) return desc.get;
+      object = objectPrototype(object);
+    }
+    return undefined;
+  }
+  __lookupSetter__(key: PropertyKey): unknown {
+    let object: object | null = toObject(this);
+    const property = toPropertyKey(key);
+    while (object !== null) {
+      const desc = ownDescriptor(object, property);
+      if (desc !== undefined) return desc.set;
+      object = objectPrototype(object);
+    }
+    return undefined;
+  }
   toString(): string {
     if (this === undefined) {
       return "[object Undefined]";
@@ -600,9 +663,7 @@ class Object {
     }
     const name = toPropertyKey(key);
     const desc = readDescriptor(descriptor);
-    if (__vela_native("proxyRecord", target) === undefined) return ordinaryDefine(target, name, desc);
-    if (!defineOwn(target, name, desc)) throw new TypeError("Cannot define proxy property");
-    return target;
+    return defineOrThrow(target, name, desc);
   }
   // ObjectDefineProperties: every own enumerable key of `descriptors`, symbols too, each
   // descriptor read and checked (ToPropertyDescriptor) before any is defined.

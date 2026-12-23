@@ -1,0 +1,20 @@
+copy global,clearImmediate,setImmediate,clearInterval,clearTimeout,setInterval,setTimeout,queueMicrotask,structuredClone,atob,btoa,performance,fetch,crypto,navigator
+spread function
+keys global,clearImmediate,setImmediate,clearInterval,clearTimeout,setInterval,setTimeout,queueMicrotask,structuredClone,atob,btoa,performance,fetch,crypto,navigator
+inherit read function
+inherit write 5,function,["number",true,true,true]
+reflect set true,["number",true,true,true],function
+delete true,undefined,false
+typeof first function
+non configurable ["function",true,false,false]
+getter over 3,false,true,undefined
+process set 4,number,true
+crypto set object
+getter other receiver object
+dg 1,3,true,true,true,true,
+dg bad TypeError Object.prototype.__defineGetter__: Expecting function
+ds bad TypeError Object.prototype.__defineSetter__: Expecting function
+dg frozen TypeError Cannot define property a, object is not extensible
+dg fixed TypeError Cannot redefine property: a
+dg null TypeError Cannot convert undefined or null to object
+lengths 2__defineGetter__["function",true,false,true],2__defineSetter__["function",true,false,true],1__lookupGetter__["function",true,false,true],1__lookupSetter__["function",true,false,true]

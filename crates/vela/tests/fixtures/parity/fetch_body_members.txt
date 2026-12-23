@@ -1,0 +1,4 @@
+body,bodyUsed,arrayBuffer,blob,bytes,formData,json,text
+body,bodyUsed,arrayBuffer,blob,bytes,formData,json,text
+false true true
+true true

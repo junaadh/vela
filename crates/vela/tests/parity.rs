@@ -319,6 +319,13 @@ fn built_in_iterators_step_in_the_vm() {
 }
 
 #[test]
+fn globals_are_properties_programs_may_change() {
+    agree_with_file("lazy_globals.cjs");
+    agree_with_file("assigned_globals.cjs");
+    agree_with_file("frozen_global_object.cjs");
+}
+
+#[test]
 fn json_text_of_values() {
     agree_with_file("json_layout.cjs");
     agree_with_file("json_plain.cjs");
@@ -596,9 +603,8 @@ fn numbers_format_with_digits() {
 
 #[test]
 fn global_this_holds_the_built_ins_and_undeclared_names() {
-    // Node also has web APIs (`fetch`, `crypto`, ...) that Vela does not. `atob` and
-    // `btoa` come with Node's library (`buffer`).
-    let web = if cfg!(feature = "node") { "atob+btoa+" } else { "" };
+    // These come with Node's library. Node has `sessionStorage` too, which Vela does not.
+    let web = if cfg!(feature = "node") { "structuredClone+atob+btoa+performance+fetch+crypto+navigator+" } else { "" };
     agree(
         "global_this.mjs",
         &format!("object | true | function | true | 42 | number | undefined | 43 | ReferenceError: nope is not defined | ReferenceError | global+clearImmediate+setImmediate+clearInterval+clearTimeout+setInterval+setTimeout+queueMicrotask+{web}answer | false | undefined | function"),
@@ -795,4 +801,11 @@ fn node_library_ignores_patched_builtins() {
 #[test]
 fn node_path_through_import() {
     agree("node_path_esm.mjs", "true,/,true,object,true,y.z");
+}
+
+#[cfg(feature = "node")]
+#[test]
+fn global_descriptors_match_node() {
+    agree_with_file("global_descriptors.mjs");
+    agree_with_file("fetch_body_members.cjs");
 }

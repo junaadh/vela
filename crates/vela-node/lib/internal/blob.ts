@@ -1,7 +1,7 @@
 // WHATWG Blob & File implementation for Vela (Node.js lib/internal/blob.js / lib/internal/file.js).
 
 import { codes } from 'node:internal/errors';
-import { customInspectSymbol } from 'node:internal/util';
+import { customInspectSymbol, makeEnumerable } from 'node:internal/util';
 import { inspect, type InspectOptionsStylized } from 'node:internal/util/inspect';
 import { isAnyArrayBuffer, isArrayBufferView } from 'node:internal/util/types';
 import { validateDictionary } from 'node:internal/validators';
@@ -333,13 +333,7 @@ ObjectDefineProperty(Blob.prototype, SymbolToStringTag, {
   configurable: true,
 });
 // Node marks these prototype properties enumerable (`kEnumerableProperty`).
-for (const name of ['size', 'type', 'slice', 'stream', 'textStream', 'text', 'arrayBuffer', 'bytes']) {
-  const desc = Object.getOwnPropertyDescriptor(Blob.prototype, name);
-  if (desc !== undefined) {
-    desc.enumerable = true;
-    Object.defineProperty(Blob.prototype, name, desc);
-  }
-}
+makeEnumerable(Blob.prototype, ['size', 'type', 'slice', 'stream', 'textStream', 'text', 'arrayBuffer', 'bytes']);
 
 export class File extends Blob {
   #name: string;

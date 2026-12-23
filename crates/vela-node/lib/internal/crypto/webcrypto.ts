@@ -1,5 +1,6 @@
 // Ported from Node.js v26.12.1, lib/internal/crypto/webcrypto.js (MIT: see crates/vela-node/LICENSE).
 
+import { defineToStringTag, makeEnumerable } from 'node:internal/util';
 import { Buffer } from 'node:buffer';
 import {
   hash as hostHash,
@@ -506,6 +507,14 @@ export class Crypto {
     return subtle;
   }
 }
+
+defineToStringTag(Crypto, 'Crypto');
+defineToStringTag(CryptoKey, 'CryptoKey');
+defineToStringTag(SubtleCrypto, 'SubtleCrypto');
+makeEnumerable(Crypto.prototype, ['subtle']);
+makeEnumerable(SubtleCrypto.prototype, [
+  'decrypt', 'deriveBits', 'deriveKey', 'digest', 'encrypt', 'exportKey', 'generateKey', 'importKey', 'sign', 'verify',
+]);
 
 export default {
   Crypto,

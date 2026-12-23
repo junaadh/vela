@@ -727,7 +727,7 @@ initializeGlobalConsole(globalConsole);
 // `EventTarget` (`exposeInterface`), and `CustomEvent` (`exposeLazyInterfaces`): writable,
 // configurable, not enumerable. Vela: all read from their modules the first time they are
 // asked for (Node loads event_target for `Event` and `EventTarget` at startup), as
-// accessors that become data properties then.
+// lazy data properties that load then.
 defineLazyProperties(globalThis, () => require('node:internal/per_context/domexception'), ['DOMException', 'QuotaExceededError'], false);
 defineLazyProperties(globalThis, () => require('node:internal/abort_controller'), ['AbortController', 'AbortSignal'], false);
 defineLazyProperties(globalThis, () => require('node:internal/event_target'), ['Event', 'EventTarget', 'CustomEvent'], false);
@@ -757,22 +757,19 @@ defineLazyProperties(
   ],
   false,
 );
-defineLazyProperties(globalThis, () => require('node:internal/structured_clone') as object, ['structuredClone'], false);
+defineLazyProperties(globalThis, () => require('node:internal/structured_clone') as object, ['structuredClone']);
 defineLazyProperties(
   globalThis,
   () => require('node:internal/worker/io') as object,
   ['MessageChannel', 'MessagePort', 'MessageEvent', 'BroadcastChannel'],
   false,
 );
-defineLazyProperties(globalThis, () => require('node:crypto') as object, ['crypto', 'Crypto', 'CryptoKey', 'SubtleCrypto'], false);
-if (getOptionValue('--experimental-global-navigator') !== false && getOptionValue('--no-experimental-global-navigator') !== true) {
-  defineLazyProperties(globalThis, () => require('node:internal/navigator') as object, ['navigator', 'Navigator'], false);
-}
+defineLazyProperties(globalThis, () => require('node:crypto') as object, ['Crypto', 'CryptoKey', 'SubtleCrypto'], false);
 defineLazyProperties(globalThis, () => require('node:internal/wasm') as object, ['WebAssembly'], false);
 defineLazyProperties(
   globalThis,
   () => require('node:internal/fetch') as object,
-  ['fetch', 'Headers', 'Request', 'Response', 'FormData'],
+  ['Headers', 'Request', 'Response', 'FormData'],
   false,
 );
 
@@ -1060,7 +1057,6 @@ defineLazyProperties(
   globalThis,
   () => require('node:perf_hooks') as object,
   [
-    'performance',
     'Performance',
     'PerformanceEntry',
     'PerformanceMark',
@@ -1090,6 +1086,80 @@ defineLazyProperties(
     configurable: true,
   });
   defineLazyProperties(globalThis, () => require('node:buffer'), ['atob', 'btoa']);
+}
+
+// The enumerable ones, in the order Node has them.
+{
+  // Node's `performance` is an accessor: enumerable, configurable, getter `get performance`
+  // and setter `set performance`.
+  let loaded = false;
+  let current: unknown;
+  const accessors = {
+    get(): unknown {
+      if (!loaded) {
+        current = (require('node:perf_hooks') as { performance: unknown }).performance;
+        loaded = true;
+      }
+      return current;
+    },
+    set(value: unknown): void {
+      current = value;
+      loaded = true;
+    },
+  };
+  ObjectDefineProperty(accessors.get, 'name', { __proto__: null, value: 'get performance' });
+  ObjectDefineProperty(accessors.set, 'name', { __proto__: null, value: 'set performance' });
+  ObjectDefineProperty(globalThis, 'performance', {
+    __proto__: null,
+    get: accessors.get,
+    set: accessors.set,
+    enumerable: true,
+    configurable: true,
+  });
+}
+defineLazyProperties(globalThis, () => require('node:internal/fetch') as object, ['fetch']);
+{
+  // Node's `crypto` is an accessor: enumerable, configurable, getter `get crypto`, no setter.
+  let loaded = false;
+  let current: unknown;
+  const getter = {
+    get(): unknown {
+      if (!loaded) {
+        current = (require('node:crypto') as { crypto: unknown }).crypto;
+        loaded = true;
+      }
+      return current;
+    },
+  }.get;
+  ObjectDefineProperty(getter, 'name', { __proto__: null, value: 'get crypto' });
+  ObjectDefineProperty(globalThis, 'crypto', {
+    __proto__: null,
+    get: getter,
+    enumerable: true,
+    configurable: true,
+  });
+}
+if (getOptionValue('--experimental-global-navigator') !== false && getOptionValue('--no-experimental-global-navigator') !== true) {
+  defineLazyProperties(globalThis, () => require('node:internal/navigator') as object, ['Navigator'], false);
+  // Node's `navigator` is an accessor: enumerable, configurable, getter `get navigator`, no setter.
+  let loaded = false;
+  let current: unknown;
+  const getter = {
+    get(): unknown {
+      if (!loaded) {
+        current = (require('node:internal/navigator') as { navigator: unknown }).navigator;
+        loaded = true;
+      }
+      return current;
+    },
+  }.get;
+  ObjectDefineProperty(getter, 'name', { __proto__: null, value: 'get navigator' });
+  ObjectDefineProperty(globalThis, 'navigator', {
+    __proto__: null,
+    get: getter,
+    enumerable: true,
+    configurable: true,
+  });
 }
 
 // Node's internal/bootstrap/realm.js: error stacks as Node writes them

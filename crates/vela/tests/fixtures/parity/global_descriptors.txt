@@ -1,0 +1,164 @@
+global DOMException ["w-c","function",true]
+global QuotaExceededError ["w-c","function",true]
+global AbortController ["w-c","function",true]
+global AbortSignal ["w-c","function",true]
+global Event ["w-c","function",true]
+global EventTarget ["w-c","function",true]
+global CustomEvent ["w-c","function",true]
+global TextEncoder ["w-c","function",true]
+global TextDecoder ["w-c","function",true]
+global Blob ["w-c","function",true]
+global File ["w-c","function",true]
+global ReadableStream ["w-c","function",true]
+global ReadableStreamDefaultReader ["w-c","function",true]
+global ReadableStreamBYOBReader ["w-c","function",true]
+global ReadableStreamDefaultController ["w-c","function",true]
+global ReadableByteStreamController ["w-c","function",true]
+global ReadableStreamBYOBRequest ["w-c","function",true]
+global WritableStream ["w-c","function",true]
+global WritableStreamDefaultWriter ["w-c","function",true]
+global WritableStreamDefaultController ["w-c","function",true]
+global TransformStream ["w-c","function",true]
+global TransformStreamDefaultController ["w-c","function",true]
+global ByteLengthQueuingStrategy ["w-c","function",true]
+global CountQueuingStrategy ["w-c","function",true]
+global TextEncoderStream ["w-c","function",true]
+global TextDecoderStream ["w-c","function",true]
+global CompressionStream ["w-c","function",true]
+global DecompressionStream ["w-c","function",true]
+global structuredClone ["wec","function",true]
+global MessageChannel ["w-c","function",true]
+global MessagePort ["w-c","function",true]
+global MessageEvent ["w-c","function",true]
+global BroadcastChannel ["w-c","function",true]
+global Crypto ["w-c","function",true]
+global CryptoKey ["w-c","function",true]
+global SubtleCrypto ["w-c","function",true]
+global Navigator ["w-c","function",true]
+global WebAssembly ["w-c","object",true]
+global fetch ["wec","function",true]
+global Headers ["w-c","function",true]
+global Request ["w-c","function",true]
+global Response ["w-c","function",true]
+global FormData ["w-c","function",true]
+global Performance ["w-c","function",true]
+global PerformanceEntry ["w-c","function",true]
+global PerformanceMark ["w-c","function",true]
+global PerformanceMeasure ["w-c","function",true]
+global PerformanceObserver ["w-c","function",true]
+global PerformanceObserverEntryList ["w-c","function",true]
+global PerformanceResourceTiming ["w-c","function",true]
+global atob ["wec","function",true]
+global btoa ["wec","function",true]
+global URL ["w-c","function",true]
+global URLSearchParams ["w-c","function",true]
+global console ["w-c","object",true]
+global Intl ["w-c","object",true]
+global queueMicrotask ["wec","function",true]
+accessor process ["gs:-c","get","set"]
+accessor Buffer ["gs:-c","get","set"]
+accessor performance ["gs:ec","get performance","set performance"]
+accessor crypto ["g:ec","get crypto",null]
+accessor navigator ["g:ec","get navigator",null]
+AbortController.prototype.abort wec
+AbortController.prototype.signal g:ec
+AbortController.prototype.constructor w-c
+AbortSignal.abort w-c
+AbortSignal.any w-c
+AbortSignal.timeout w-c
+AbortSignal.prototype.aborted g:ec
+AbortSignal.prototype.onabort gs:ec
+AbortSignal.prototype.reason g:-c
+AbortSignal.prototype.throwIfAborted w-c
+Event.prototype.bubbles g:ec
+Event.prototype.composedPath wec
+Event.prototype.isTrusted g:e-
+Event.prototype.preventDefault wec
+EventTarget.prototype.addEventListener wec
+EventTarget.prototype.dispatchEvent wec
+EventTarget.prototype.removeEventListener wec
+Blob.prototype.arrayBuffer wec
+Blob.prototype.size g:ec
+Blob.prototype.slice wec
+Blob.prototype.type g:ec
+ByteLengthQueuingStrategy.prototype.highWaterMark g:ec
+ByteLengthQueuingStrategy.prototype.size g:ec
+CountQueuingStrategy.prototype.highWaterMark g:ec
+CountQueuingStrategy.prototype.size g:ec
+ReadableStream.from wec
+ReadableStream.prototype.cancel wec
+ReadableStream.prototype.getReader wec
+ReadableStream.prototype.locked g:ec
+ReadableStream.prototype.pipeThrough wec
+ReadableStream.prototype.values wec
+WritableStream.prototype.abort wec
+WritableStream.prototype.close wec
+WritableStream.prototype.getWriter wec
+WritableStream.prototype.locked g:ec
+TransformStream.prototype.readable g:ec
+TransformStream.prototype.writable g:ec
+BroadcastChannel.prototype.close wec
+BroadcastChannel.prototype.name g:ec
+BroadcastChannel.prototype.onmessage gs:ec
+BroadcastChannel.prototype.onmessageerror gs:ec
+BroadcastChannel.prototype.postMessage wec
+BroadcastChannel.prototype.ref w-c
+BroadcastChannel.prototype.unref w-c
+MessagePort.prototype.close wec
+MessagePort.prototype.hasRef wec
+MessagePort.prototype.onmessage gs:ec
+MessagePort.prototype.postMessage wec
+MessagePort.prototype.start wec
+Headers.prototype.append wec
+Headers.prototype.get wec
+Headers.prototype.set wec
+Headers.prototype.Symbol(Symbol.iterator) w-c
+Headers.prototype.Symbol(Symbol.toStringTag) --c
+Request.prototype.arrayBuffer wec
+Request.prototype.body g:ec
+Request.prototype.clone wec
+Request.prototype.headers g:ec
+Request.prototype.method g:ec
+Request.prototype.url g:ec
+Response.error wec
+Response.json wec
+Response.redirect wec
+Response.prototype.ok g:ec
+Response.prototype.status g:ec
+Response.prototype.text wec
+Response.prototype.type g:ec
+FormData.prototype.append wec
+FormData.prototype.getAll wec
+FormData.prototype.Symbol(Symbol.iterator) w-c
+Crypto.prototype.subtle g:ec
+SubtleCrypto.prototype.digest wec
+SubtleCrypto.prototype.importKey wec
+SubtleCrypto.prototype.sign wec
+Navigator.prototype.hardwareConcurrency g:ec
+Navigator.prototype.language g:ec
+Navigator.prototype.userAgent g:ec
+WebAssembly.compile wec
+WebAssembly.instantiate wec
+WebAssembly.validate wec
+WebAssembly.Module w-c
+Performance.prototype.mark wec
+Performance.prototype.now wec
+Performance.prototype.toJSON wec
+PerformanceObserver.supportedEntryTypes g:-c
+URL.canParse wec
+URL.parse wec
+URL.prototype.href gs:ec
+URL.prototype.origin g:ec
+URL.prototype.toJSON wec
+assign first ["w-c",1]
+define enumerable ["wec","function"]
+define value ["w-c",2]
+define readonly ["--c","function"]
+define same [true,"w-c"]
+delete [true,"undefined",false]
+inherit assign [4,"wec","function"]
+reflect set receiver [true,"wec","function"]
+descriptors ["w-c","function","wec","function"]
+lookup ["undefined","undefined"]
+entries ["atob","crypto","fetch","navigator","performance","structuredClone"]
+frozen reflect [true,false]

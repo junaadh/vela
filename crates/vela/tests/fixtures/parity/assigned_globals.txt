@@ -1,0 +1,14 @@
+Math 4,4,true
+Map 4,4
+Array 4,4
+parseInt 4,4
+process 4,4
+undefined undefined
+globalThis 4
+compound [object process]x
+incr NaN
+destructure 3
+for 2
+logical 5
+Buffer 5,true
+1 2 3 4

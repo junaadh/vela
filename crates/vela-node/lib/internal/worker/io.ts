@@ -1,5 +1,6 @@
 // Ported from Node.js v26.12.1, lib/internal/worker/io.js (MIT: see crates/vela-node/LICENSE).
 
+import { defineToStringTag, makeEnumerable } from 'node:internal/util';
 import { Event, EventTarget } from 'node:internal/event_target';
 import { structuredClone } from 'node:internal/structured_clone';
 import { codes } from 'node:internal/errors';
@@ -366,23 +367,43 @@ export function receiveMessageOnPort(port: MessagePort): { message: unknown } | 
 const broadcastChannels = new SafeMap<string, Set<BroadcastChannel>>();
 
 export class BroadcastChannel extends EventTarget {
-  name: string;
+  #name: string;
   _closed = false;
-  onmessage: ((ev: MessageEvent) => void) | null = null;
-  onmessageerror: ((ev: MessageEvent) => void) | null = null;
+  #onmessage: ((ev: MessageEvent) => void) | null = null;
+  #onmessageerror: ((ev: MessageEvent) => void) | null = null;
 
   constructor(name: string) {
     if (arguments.length === 0) {
       throw new ERR_MISSING_ARGS('name');
     }
     super();
-    this.name = String(name);
-    let set = broadcastChannels.get(this.name);
+    this.#name = String(name);
+    let set = broadcastChannels.get(this.#name);
     if (!set) {
       set = new SafeSet();
-      broadcastChannels.set(this.name, set);
+      broadcastChannels.set(this.#name, set);
     }
     set.add(this);
+  }
+
+  get name(): string {
+    return this.#name;
+  }
+
+  get onmessage(): ((ev: MessageEvent) => void) | null {
+    return this.#onmessage;
+  }
+
+  set onmessage(fn: ((ev: MessageEvent) => void) | null) {
+    this.#onmessage = typeof fn === 'function' ? fn : null;
+  }
+
+  get onmessageerror(): ((ev: MessageEvent) => void) | null {
+    return this.#onmessageerror;
+  }
+
+  set onmessageerror(fn: ((ev: MessageEvent) => void) | null) {
+    this.#onmessageerror = typeof fn === 'function' ? fn : null;
   }
 
   postMessage(message: unknown): void {
@@ -391,7 +412,7 @@ export class BroadcastChannel extends EventTarget {
       err.code = 'ERR_INVALID_STATE';
       throw err;
     }
-    const set = broadcastChannels.get(this.name);
+    const set = broadcastChannels.get(this.#name);
     if (!set) return;
     const targets: BroadcastChannel[] = [];
     set.forEach((ch) => {
@@ -405,8 +426,8 @@ export class BroadcastChannel extends EventTarget {
       setImmediate(() => {
         if (target._closed) return;
         const ev = new MessageEvent('message', { data: cloned });
-        if (typeof target.onmessage === 'function') {
-          target.onmessage.call(target, ev);
+        if (typeof target.#onmessage === 'function') {
+          target.#onmessage.call(target, ev);
         }
         target.dispatchEvent(ev);
       });
@@ -416,7 +437,7 @@ export class BroadcastChannel extends EventTarget {
   close(): void {
     if (this._closed) return;
     this._closed = true;
-    const set = broadcastChannels.get(this.name);
+    const set = broadcastChannels.get(this.#name);
     if (set) {
       set.delete(this);
       if (set.size === 0) {
@@ -444,6 +465,13 @@ export function moveMessagePortToContext(port: MessagePort): MessagePort {
   }
   return port;
 }
+
+defineToStringTag(MessageChannel, 'MessageChannel');
+defineToStringTag(MessagePort, 'MessagePort');
+defineToStringTag(MessageEvent, 'MessageEvent');
+defineToStringTag(BroadcastChannel, 'BroadcastChannel');
+makeEnumerable(MessagePort.prototype, ['close', 'hasRef', 'onmessage', 'onmessageerror', 'postMessage', 'ref', 'start', 'unref']);
+makeEnumerable(BroadcastChannel.prototype, ['close', 'name', 'onmessage', 'onmessageerror', 'postMessage']);
 
 export default {
   MessageChannel,

@@ -1,0 +1,6 @@
+true true
+MessageChannel function false false true
+fetch function false false true
+Blob function false false true
+Headers function false false true
+function

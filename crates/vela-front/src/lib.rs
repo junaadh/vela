@@ -1507,7 +1507,7 @@ const GLOBAL_OBJECT_NAMES: &[&str] = &[
     "Uint32Array", "Uint8Array", "Uint8ClampedArray", "URIError", "WeakMap", "WeakSet", "isFinite", "isNaN",
     "decodeURI", "decodeURIComponent", "encodeURI", "encodeURIComponent", "escape", "unescape", "JSON",
     "Proxy", "Reflect", "SuppressedError", "DisposableStack", "AsyncDisposableStack", "Math", "parseFloat",
-    "parseInt", "process", "globalThis",
+    "parseInt", "process", "globalThis", "Atomics", "SharedArrayBuffer", "WeakRef", "FinalizationRegistry",
 ];
 /// The standard library: classes and objects compiled into every program that mentions
 /// one of its names, ahead of its own code, as JavaScriptCore's `builtins/*.js` and
@@ -10351,7 +10351,8 @@ impl<'a> Builder<'a> {
                     self.fail_at_runtime("notDefined", &name.sym);
                     value
                 }
-                Some(binding) if !binding.mutable => {
+                // The prelude's own binding is fixed; the global object's property is not.
+                Some(binding) if !binding.mutable && !(binding.global && self.live_global(name.sym.as_str())) => {
                     self.fail_at_runtime("assignConst", &name.sym);
                     value
                 }

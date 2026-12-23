@@ -1,6 +1,7 @@
 import {
   codes,
 } from 'node:internal/errors';
+import { defineToStringTag, makeEnumerable } from 'node:internal/util';
 import {
   EventTarget,
 } from 'node:internal/event_target';
@@ -383,7 +384,9 @@ type PerformanceObserverCallback = (
 ) => void;
 
 class PerformanceObserver {
-  static readonly supportedEntryTypes = SUPPORTED_ENTRY_TYPES;
+  static get supportedEntryTypes(): readonly string[] {
+    return SUPPORTED_ENTRY_TYPES;
+  }
 
   #callback: PerformanceObserverCallback;
   #entryTypes: Set<string> = new SafeSet();
@@ -942,6 +945,17 @@ ObjectDefineProperty(Performance.prototype, SymbolToStringTag, {
   configurable: true,
   value: 'Performance',
 });
+
+makeEnumerable(Performance.prototype, [
+  'clearMarks', 'clearMeasures', 'clearResourceTimings', 'getEntries', 'getEntriesByName',
+  'getEntriesByType', 'mark', 'measure', 'now', 'setResourceTimingBufferSize', 'toJSON',
+]);
+makeEnumerable(PerformanceEntry.prototype, ['duration', 'toJSON']);
+makeEnumerable(PerformanceObserver.prototype, ['disconnect', 'observe', 'takeRecords']);
+makeEnumerable(PerformanceObserverEntryList.prototype, ['getEntries', 'getEntriesByName', 'getEntriesByType']);
+makeEnumerable(PerformanceResourceTiming.prototype, ['toJSON']);
+defineToStringTag(PerformanceObserver, 'PerformanceObserver');
+defineToStringTag(PerformanceObserverEntryList, 'PerformanceObserverEntryList');
 
 const performance = new Performance();
 
