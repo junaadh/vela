@@ -194,7 +194,7 @@ function onPromiseResolve(promise: object): void {
 
 function onResourceInit(resource: object, type: string): number {
   const id = nextAsyncId++;
-  const triggerId = executionAsyncId();
+  const triggerId = getDefaultTriggerAsyncId();
   resourceById.set(id, resource);
   emitInit(id, type, triggerId, resource);
   return id;
@@ -262,7 +262,7 @@ function syncTimerAsyncHooks(): void {
   if (activeHooks.length > 0 || alsActive) {
     loop.setAsyncContextHooks(
       () => {
-        const trigger = executionAsyncId();
+        const trigger = getDefaultTriggerAsyncId();
         const ctx = getAsyncContext();
         const domain = activeProcessDomain();
         return [trigger, ctx, domain];
@@ -323,7 +323,7 @@ const nativeScopeContexts: unknown[] = [];
 let nativeScopeCount = 0;
 
 function newNativeResource(resource: object, type: string): NativeResource {
-  const made = { asyncId: nextAsyncId++, triggerId: executionAsyncId(), resource, context: getAsyncContext() };
+  const made = { asyncId: nextAsyncId++, triggerId: getDefaultTriggerAsyncId(), resource, context: getAsyncContext() };
   emitInit(made.asyncId, type, made.triggerId, resource);
   return made;
 }
@@ -768,15 +768,39 @@ const asyncWrapProviders = ObjectFreeze({
 
 const ownerSymbol: unique symbol = Symbol('owner_symbol') as typeof ownerSymbol;
 
-const symbols = {
+const symbols: {
+  readonly async_id_symbol: typeof asyncIdSymbol;
+  readonly trigger_async_id_symbol: typeof triggerAsyncIdSymbol;
+  readonly async_local_storage_context_symbol: typeof asyncLocalStorageContextSymbol;
+  readonly owner_symbol: typeof ownerSymbol;
+} = {
   async_id_symbol: asyncIdSymbol,
   trigger_async_id_symbol: triggerAsyncIdSymbol,
   async_local_storage_context_symbol: asyncLocalStorageContextSymbol,
   owner_symbol: ownerSymbol,
 };
 
+// What the resources made next are triggered by, when it is not what runs (-1).
+let defaultTriggerAsyncId = -1;
+
 function getDefaultTriggerAsyncId(): number {
-  return executionAsyncId();
+  return defaultTriggerAsyncId < 0 ? asyncIdStack[depth] : defaultTriggerAsyncId;
+}
+
+/** Runs `block` with `triggerAsyncId` as what triggers the resources it makes. */
+function defaultTriggerAsyncIdScope<Args extends unknown[], Result>(
+  triggerAsyncId: number | undefined,
+  block: (...args: Args) => Result,
+  ...args: Args
+): Result {
+  if (triggerAsyncId === undefined) return ReflectApply(block, null, args);
+  const oldDefaultTriggerAsyncId = defaultTriggerAsyncId;
+  defaultTriggerAsyncId = triggerAsyncId;
+  try {
+    return ReflectApply(block, null, args);
+  } finally {
+    defaultTriggerAsyncId = oldDefaultTriggerAsyncId;
+  }
 }
 
 const asyncHooksInternal = {
@@ -803,9 +827,10 @@ export {
   enabledHooksExist,
   newAsyncId,
   getDefaultTriggerAsyncId,
+  defaultTriggerAsyncIdScope,
   newNativeResource,
   destroyNativeResource,
   enterNativeScope,
   leaveNativeScope,
 };
-export type { AsyncResourceOptions, HookCallbacks };
+export type { AsyncResourceOptions, HookCallbacks, NativeResource };

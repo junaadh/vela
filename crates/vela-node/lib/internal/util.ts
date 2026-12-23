@@ -9,7 +9,7 @@ import { signals as osSignals } from 'vela:node/os';
 import {
   getErrorMessage as uvGetErrorMessage,
 } from 'vela:node/uv';
-import { sleep as hostSleep } from 'vela:node/process';
+import { handleType, sleep as hostSleep } from 'vela:node/process';
 
 const {
   ArrayPrototypePush,
@@ -760,7 +760,13 @@ function sleep(msec: number): void {
   hostSleep(msec);
 }
 
+const handleTypes = ['TCP', 'TTY', 'UDP', 'FILE', 'PIPE', 'UNKNOWN'];
+function guessHandleType(fd: number): string {
+  return handleTypes[handleType(fd)];
+}
+
 export {
+  guessHandleType,
   assignFunctionName,
   emitExperimentalWarning,
   getCIDR,

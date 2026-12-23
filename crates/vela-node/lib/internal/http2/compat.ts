@@ -5,13 +5,13 @@
 import { Buffer } from 'node:buffer';
 import EventEmitter from 'node:events';
 import { Readable } from 'node:stream';
-import type { NetSocketClass } from 'node:net';
+import type { Socket as NetSocket } from 'node:net';
 import { codes } from 'node:internal/errors';
 
 type HeaderObject = Record<string, string | number | string[]>;
 
 interface CompatSession {
-  socket: NetSocketClass;
+  socket: NetSocket;
   rst(stream: number, code: number): void;
   sendHeaders(stream: number, names: string[], values: string[], end: boolean): void;
   sendData(stream: number, data: Buffer, end: boolean): void;
@@ -152,11 +152,11 @@ export class Http2ServerRequest extends Readable {
     return out;
   }
 
-  get socket(): NetSocketClass {
+  get socket(): NetSocket {
     return this.#stream.session.socket;
   }
 
-  get connection(): NetSocketClass {
+  get connection(): NetSocket {
     return this.socket;
   }
 
@@ -199,12 +199,12 @@ export class Http2ServerResponse extends EventEmitter {
     });
   }
 
-  get socket(): NetSocketClass | undefined {
+  get socket(): NetSocket | undefined {
     if (this.#closed) return undefined;
     return this.#stream.session.socket;
   }
 
-  get connection(): NetSocketClass | undefined {
+  get connection(): NetSocket | undefined {
     return this.socket;
   }
 

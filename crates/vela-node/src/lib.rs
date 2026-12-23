@@ -19,7 +19,7 @@ mod fs;
 mod fs_watch;
 mod handles;
 mod http2;
-mod net;
+pub mod net;
 mod pkcs12;
 mod signal;
 mod temporal;
@@ -305,6 +305,9 @@ pub fn install(registry: &mut Registry) {
         })
         .and_then(|module| {
             module.function("isatty", |_: &mut Cx, fd: f64| -> bool { vela_sys::tty::is_terminal(fd as i32) })
+        })
+        .and_then(|module| {
+            module.function("handleType", |_: &mut Cx, fd: f64| -> f64 { f64::from(net::handle_type(fd as i32)) })
         })
         .and_then(|module| {
             use std::os::fd::IntoRawFd;

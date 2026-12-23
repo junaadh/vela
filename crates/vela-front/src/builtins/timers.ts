@@ -471,6 +471,14 @@ const runNativeImmediates = (): void => {
   runJobs(false);
 };
 
+// What serves the sockets that are ready and the handles that were closed, once Node's
+// `stream_wrap` set it (`internalBinding('vela_loop').setStreamHooks`): each call makes one
+// callback, and says whether there was one to make.
+const streamHooks: { ready: (() => boolean) | undefined; closed: (() => boolean) | undefined } = {
+  ready: undefined,
+  closed: undefined,
+};
+
 // One phase of an event loop turn, which the host's loop (`Run::poll` in Rust) calls
 // in Node's order: 0 runs the timers due (on the first turn waiting for a timer due within
 // a millisecond, so that a zero timeout from the main module runs before an immediate),
@@ -481,7 +489,8 @@ const runNativeImmediates = (): void => {
 // ('beforeExit', whose listeners may queue more work: the loop goes on if they did), then
 // phase 4 ('exit'; `thrown` says whether the main module still awaits at its top level),
 // which returns the exit code instead. Phase 6, in the poll phase, calls
-// the callbacks of `FinalizationRegistry`s whose targets died. Phase 5 is a throw nothing caught
+// the callbacks of `FinalizationRegistry`s whose targets died. Phase 8 serves the sockets that are ready,
+// also in the poll phase, and phase 9 those closed, in the closing phase. Phase 5 is a throw nothing caught
 // (`thrown`): -1 when a listener handled it, so the loop goes on, else the exit code.
 const loopTurn = (phase: number, first: boolean, thrown?: unknown): number => {
   if (phase === 0) {
@@ -560,6 +569,10 @@ const loopTurn = (phase: number, first: boolean, thrown?: unknown): number => {
     }
     return code;
   } else {
+    const next = phase === 8 ? streamHooks.ready : phase === 9 ? streamHooks.closed : undefined;
+    if (next !== undefined) {
+      while (next()) runJobs(false);
+    }
     if (phase === 6) runFinalizers();
     else if (phase === 7) runNativeImmediates();
     runJobs(false);

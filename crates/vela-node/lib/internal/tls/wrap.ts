@@ -2,19 +2,31 @@
 
 import { Buffer } from 'node:buffer';
 import { readFileSync } from 'node:fs';
-import net, { NetServerClass, NetSocketClass, type SocketOptions } from 'node:net';
+import net, { Server as NetServer, Socket as NetSocket, type SocketOptions } from 'node:net';
+import { symbols } from 'node:internal/async_hooks';
 import { codes } from 'node:internal/errors';
 import { getOptionValue } from 'node:internal/options';
 import { validateArray, validateFunction, validateObject, validateString } from 'node:internal/validators';
 import { isArrayBufferView } from 'node:internal/util/types';
 import { X509Certificate, normalizeLegacyCert } from 'node:internal/crypto/x509';
+import { kReinitializeHandle } from 'node:internal/net';
+import { Pipe, constants as PipeConstants, type PipeConnectWrap } from 'vela:node/pipe_wrap';
+import {
+  LibuvStreamWrap,
+  StreamBase,
+  type ShutdownWrap,
+  type SocketName,
+  type StreamHandle,
+  type WriteWrap,
+} from 'vela:node/stream_wrap';
+import { TCP, constants as TCPConstants, type TCPConnectWrap } from 'vela:node/tcp_wrap';
+import { UV_EBADF, UV_ECANCELED, UV_ENOTCONN, UV_EOF, UV_EPIPE } from 'node:internal/uv';
 import { KeepAlive } from 'vela:node/keepalive';
 import {
   abortAcceptor as hostTlsAbortAcceptor,
   abortHandshake as hostTlsAbortHandshake,
   acceptHello as hostTlsAcceptHello,
   close as hostTlsClose,
-  connect as hostTlsConnect,
   finishServer as hostTlsFinishServer,
   parsePfx as hostParsePfx,
   read as hostTlsRead,
@@ -244,7 +256,7 @@ export interface TLSSocketOptions extends SocketOptions, SecureContextOptions {
   port?: number;
   path?: string;
   socketPath?: string;
-  socket?: NetSocketClass;
+  socket?: NetSocket;
 }
 
 function bufToNums(buf: Uint8Array): number[] {
@@ -587,16 +599,236 @@ interface TlsMeta {
   standardCipherName?: string;
   alpnProtocol: string;
   servername?: string;
-  localAddress: string;
-  localFamily: string;
-  localPort: number;
-  remoteAddress: string;
-  remoteFamily: string;
-  remotePort: number;
   peerCertificate: Record<string, unknown> | null;
   peerCertificatesBase64?: string[];
   localCertificate?: Record<string, unknown> | null;
   localCertificateBase64?: string | null;
+}
+
+const { owner_symbol } = symbols;
+
+/**
+ * The handle of a `TLSSocket`: Node's `TLSWrap`, over the handle of the connection. Until the
+ * handshake is over what is written waits; then the host has the connection, by the id it
+ * gave, and encrypts what goes through it.
+ */
+class TLSWrap extends StreamBase {
+  /** The connection: `net.Socket` binds and connects it through this handle. */
+  #parent: TCP | Pipe | null;
+  /** The socket that was wrapped, which owns `#parent`. */
+  #parentWrap: NetSocket | null;
+  #id = 0;
+  #given = 0;
+  #handshaking = false;
+  #closed = false;
+  #pulling = false;
+  #ended = false;
+  #writes: { req: WriteWrap; bytes: Uint8Array }[] = [];
+  #shutdown: ShutdownWrap | null = null;
+  #sockname: SocketName | null = null;
+  #peername: SocketName | null = null;
+  keep = new KeepAlive();
+
+  constructor(parent: TCP | Pipe | null, parentWrap: NetSocket | null) {
+    super();
+    this.#parent = parent;
+    this.#parentWrap = parentWrap;
+  }
+
+  /** Takes the connection from under the handle that made it, for the host: its id, or 0. */
+  take(): number {
+    const parent = this.#parent;
+    if (parent === null) return 0;
+    if (parent instanceof TCP) {
+      parent.getsockname(this.#sockname = {});
+      parent.getpeername(this.#peername = {});
+    }
+    parent.readStop();
+    this.#given = LibuvStreamWrap.giveAway(parent);
+    this.#handshaking = true;
+    return this.#given;
+  }
+
+  /** The handshake is over, and the host has the connection as `id`. */
+  established(id: number): void {
+    this.#handshaking = false;
+    if (this.#closed) {
+      hostTlsClose(id);
+      return;
+    }
+    this.#id = id;
+    const writes = this.#writes;
+    this.#writes = [];
+    for (let i = 0; i < writes.length; i++) this.#send(writes[i].req, writes[i].bytes);
+    if (this.#shutdown !== null) this.#finish(this.#shutdown);
+    if (this.reading) this.#pull();
+  }
+
+  /** There will be no connection. */
+  failed(): void {
+    this.#handshaking = false;
+  }
+
+  readStart(): number {
+    this.reading = true;
+    this.#pull();
+    return 0;
+  }
+
+  readStop(): number {
+    this.reading = false;
+    return 0;
+  }
+
+  /** Reads until it is told to stop. */
+  #pull(): void {
+    const id = this.#id;
+    if (this.#pulling || this.#ended || id === 0) return;
+    this.#pulling = true;
+    this.keep.track(hostTlsRead(id)).then(
+      ([errno, message, bytes]) => {
+        this.#pulling = false;
+        if (this.#closed) return;
+        if (errno !== 0 || message !== '') {
+          this.#ended = true;
+          this.emitEnd(errno !== 0 ? errno : UV_EPIPE);
+        } else if (bytes.length === 0) {
+          this.#ended = true;
+          this.emitEnd(UV_EOF);
+        } else {
+          this.emitRead(bytes);
+          if (this.reading) this.#pull();
+        }
+      },
+      () => {
+        this.#pulling = false;
+        this.#ended = true;
+        if (!this.#closed) this.emitEnd(UV_EPIPE);
+      },
+    );
+  }
+
+  doWrite(req: WriteWrap, buffers: Uint8Array[]): number {
+    if (this.#closed) return UV_EBADF;
+    const bytes = buffers.length === 1 ? buffers[0] : Buffer.concat(buffers);
+    if (this.#id === 0) ArrayPrototypePush(this.#writes, { req, bytes });
+    else this.#send(req, bytes);
+    return 0;
+  }
+
+  #send(req: WriteWrap, bytes: Uint8Array): void {
+    this.keep.track(hostTlsWrite(this.#id, bytes)).then(
+      ([errno, message]) => {
+        if (message !== '') req.error = message;
+        req.finish(this.#closed ? UV_ECANCELED : errno !== 0 ? errno : message !== '' ? UV_EPIPE : 0);
+      },
+      () => req.finish(UV_EPIPE),
+    );
+  }
+
+  doShutdown(req: ShutdownWrap): number {
+    if (this.#closed) return UV_ENOTCONN;
+    if (this.#id === 0) this.#shutdown = req;
+    else this.#finish(req);
+    return 0;
+  }
+
+  #finish(req: ShutdownWrap): void {
+    this.#shutdown = null;
+    this.keep.track(hostTlsShutdown(this.#id)).then(() => req.finish(0, this), () => req.finish(0, this));
+  }
+
+  close(callback?: () => void): void {
+    if (this.#closed) return;
+    this.#closed = true;
+    this.reading = false;
+    this.keep.unref();
+    if (this.#id !== 0) hostTlsClose(this.#id);
+    else if (this.#handshaking) hostTlsAbortHandshake(this.#given);
+    this.#id = 0;
+    const done = (): void => {
+      const writes = this.#writes;
+      this.#writes = [];
+      for (let i = 0; i < writes.length; i++) writes[i].req.finish(UV_ECANCELED);
+      const shutdown = this.#shutdown;
+      this.#shutdown = null;
+      shutdown?.finish(UV_ECANCELED, this);
+      callback?.();
+    };
+    const parentWrap = this.#parentWrap;
+    if (parentWrap !== null) {
+      if (parentWrap._handle === null || parentWrap._handle !== this.#parent) {
+        // The wrapped socket is closed already, or is a stream without a handle.
+        process.nextTick(done);
+        if (!parentWrap.destroyed) parentWrap.destroy();
+        return;
+      }
+      parentWrap.once('close', done);
+      parentWrap.destroy();
+      return;
+    }
+    if (this.#parent === null) process.nextTick(done);
+    else this.#parent.close(done);
+  }
+
+  ref(): void {
+    this.keep.ref();
+    this.#parent?.ref();
+  }
+
+  unref(): void {
+    this.keep.unref();
+    this.#parent?.unref();
+  }
+
+  getAsyncId(): number {
+    return this.#parent === null ? -1 : this.#parent.getAsyncId();
+  }
+
+  // What Node passes on to the parent (`proxiedMethods`).
+
+  connect(req: TCPConnectWrap | PipeConnectWrap, address: string, port: number): number {
+    const parent = this.#parent;
+    if (parent === null) return UV_EBADF;
+    parent[owner_symbol] = this[owner_symbol];
+    return parent instanceof TCP ? parent.connect(req, address, port) : parent.connect(req, address);
+  }
+
+  connect6(req: TCPConnectWrap, address: string, port: number): number {
+    return this.connect(req, address, port);
+  }
+
+  bind(address: string, port: number, flags?: number): number {
+    return this.#parent instanceof TCP ? this.#parent.bind(address, port, flags) : UV_EBADF;
+  }
+
+  bind6(address: string, port: number, flags?: number): number {
+    return this.bind(address, port, flags);
+  }
+
+  getsockname(out: SocketName): number {
+    if (this.#sockname !== null) {
+      ObjectAssign(out, this.#sockname);
+      return 0;
+    }
+    return this.#parent instanceof TCP ? this.#parent.getsockname(out) : UV_EBADF;
+  }
+
+  getpeername(out: SocketName): number {
+    if (this.#peername !== null) {
+      ObjectAssign(out, this.#peername);
+      return 0;
+    }
+    return this.#parent instanceof TCP ? this.#parent.getpeername(out) : UV_EBADF;
+  }
+
+  setNoDelay(enable: boolean): number {
+    return this.#parent instanceof TCP ? this.#parent.setNoDelay(enable) : 0;
+  }
+
+  setKeepAlive(enable: boolean, initialDelay?: number, interval?: number, count?: number): number {
+    return this.#parent instanceof TCP ? this.#parent.setKeepAlive(enable, initialDelay, interval, count) : 0;
+  }
 }
 
 function defaultSNICallback(
@@ -616,20 +848,18 @@ function defaultSNICallback(
   callback(null, undefined);
 }
 
-class TLSSocket extends NetSocketClass {
+class TLSSocket extends NetSocket {
   encrypted = true;
   authorized = false;
   authorizationError: string | null = null;
   alpnProtocol: string | false = false;
   servername: string | false = false;
 
-  #tlsId = 0;
-  #tlsReading = false;
-  #tlsEof = false;
-  #tlsClosed = false;
+  #wrap: TLSWrap;
   #isServer = false;
+  /** The stream this one is over, when it did not connect itself. */
+  #wrapped: NetSocket | null = null;
   #tlsServer: Server | null = null;
-  #rawSocket: NetSocketClass | null = null;
   #tlsOptions: TLSSocketOptions;
   #sniCallback: SNICallbackFn | null = null;
   #protocol: string | null = null;
@@ -639,25 +869,25 @@ class TLSSocket extends NetSocketClass {
   #peerCertChainB64: string[] = [];
   #localCert: Record<string, unknown> | null = null;
   #localCertB64: string | null = null;
-  #tlsBytesDispatched = 0;
-  #tlsPendingWrites: Array<{ data: Uint8Array; callback: (err?: Error | null) => void }> = [];
-  #tlsPendingEnd: ((err?: Error | null) => void) | null = null;
-  #keep = new KeepAlive();
-  /** Net handle owned by an in-flight `upgradeClient`, before a TLS id exists. */
-  #abortNetId = 0;
 
-  constructor(socket?: NetSocketClass, options?: TLSSocketOptions) {
+  constructor(socket?: NetSocket, options?: TLSSocketOptions) {
     const opts = options ?? {};
     if (opts.SNICallback !== undefined) {
       validateFunction(opts.SNICallback, 'options.SNICallback');
     }
-    super(opts);
+    // As Node's `_wrapHandle`: the handle of the socket that is wrapped, or a new one to connect.
+    const parent = socket === undefined ?
+      (opts.path ? new Pipe(PipeConstants.SOCKET) : new TCP(TCPConstants.SOCKET)) :
+      socket._handle instanceof TCP || socket._handle instanceof Pipe ? socket._handle : null;
+    const wrap = new TLSWrap(parent, socket ?? null);
+    super({ ...opts, handle: wrap, manualStart: true });
+    this.#wrap = wrap;
+    this.#wrapped = socket ?? null;
     this.#tlsOptions = ObjectAssign({}, opts);
     this.#isServer = Boolean(opts.isServer);
     this.#tlsServer = opts.server ?? null;
     if (this.#tlsServer) {
       this.server = this.#tlsServer;
-      this._server = this.#tlsServer;
     }
     if (typeof opts.servername === 'string' && opts.servername.length > 0) {
       this.servername = opts.servername;
@@ -676,62 +906,65 @@ class TLSSocket extends NetSocketClass {
       }
     }
 
-    this.on('finish', () => {
-      if (this.#tlsEof && !this.destroyed) {
-        process.nextTick(() => {
-          if (!this.destroyed) this.destroy();
-        });
-      }
-    });
-
     if (socket !== undefined) {
-      this.#rawSocket = socket;
       // Destroying the socket this wraps (HTTP upgrade, `server.on('connection')`)
-      // has to take the TLS socket with it. The native handle has already moved.
+      // has to take the TLS socket with it.
       socket.once('close', () => {
-        if (!this.destroyed) this.destroy();
+        this.destroy();
       });
-      this.connecting = true;
-      const startUpgrade = (): void => {
-        const hasDetach = typeof socket._detachHandle === 'function';
-        const handleId = hasDetach ? socket._detachHandle() : 0;
-        if (handleId === 0) {
-          // Non-native Duplex stream (e.g. stream.duplexPair() with SNICallback)
-          if (this.#isServer && this.#sniCallback) {
-            this.#sniffDuplexClientHello(socket);
-            return;
-          }
-          const err = makeTlsError(0, 'ERR_SOCKET_CLOSED', 'underlying socket is not connected');
-          this.#onHandshakeError(err);
-          return;
-        }
-        if (this.#isServer) {
-          this.#startServerUpgrade(handleId);
-        } else {
-          const cfg = buildTlsCfg(this.#tlsOptions);
-          this.#abortNetId = handleId;
-          this.#keep.track(hostTlsUpgradeClient(handleId, cfg)).then(
-            ([errno, errCode, errMsg, tlsId, metaJson]) => {
-              this.#abortNetId = 0;
-              this.#onHandshakeResult(errno, errCode, errMsg, tlsId, metaJson);
-            },
-            (err: unknown) => {
-              this.#abortNetId = 0;
-              this.#onHandshakeError(err instanceof Error ? err : new Error(String(err)));
-            },
-          );
-        }
-      };
       if (socket.connecting) {
-        socket.once('connect', startUpgrade);
+        this.connecting = true;
+        socket.once('connect', () => {
+          this.connecting = false;
+          this.emit('connect');
+          this._start();
+        });
         socket.once('error', (err: Error) => this.#onHandshakeError(err));
       } else {
-        startUpgrade();
+        this._start();
       }
     }
+    // Read on next tick so the caller has a chance to setup listeners
+    process.nextTick(() => {
+      if (!this.connecting && !this.destroyed) this.read(0);
+    });
   }
 
-  #sniffDuplexClientHello(duplex: NetSocketClass): void {
+  /** Begins the handshake, on the connection that is there. */
+  _start(): void {
+    if (this.destroyed) return;
+    const wrap = this.#wrap;
+    const id = wrap.take();
+    if (id === 0) {
+      // Non-native Duplex stream (e.g. stream.duplexPair() with SNICallback)
+      if (this.#isServer && this.#sniCallback && this.#wrapped !== null) {
+        this.#sniffDuplexClientHello(this.#wrapped);
+        return;
+      }
+      this.#onHandshakeError(makeTlsError(0, 'ERR_SOCKET_CLOSED', 'underlying socket is not connected'));
+      return;
+    }
+    if (this.#isServer) {
+      this.#startServerUpgrade(id);
+      return;
+    }
+    wrap.keep.track(hostTlsUpgradeClient(id, buildTlsCfg(this.#tlsOptions))).then(
+      ([errno, errCode, errMsg, tlsId, metaJson]) => {
+        this.#onHandshakeResult(errno, errCode, errMsg, tlsId, metaJson);
+      },
+      (err: unknown) => {
+        this.#onHandshakeError(err instanceof Error ? err : new Error(String(err)));
+      },
+    );
+  }
+
+  [kReinitializeHandle](handle: StreamHandle): void {
+    const wrap = new TLSWrap(handle as TCP, null);
+    this.#wrap = wrap;
+    super[kReinitializeHandle](wrap);
+  }
+
+  #sniffDuplexClientHello(duplex: NetSocket): void {
     const chunks: Buffer[] = [];
     let handled = false;
     const onData = (chunk: Buffer | string): void => {
@@ -762,7 +995,7 @@ class TLSSocket extends NetSocketClass {
   }
 
   #startServerUpgrade(handleId: number): void {
-    this.#keep.track(hostTlsAcceptHello(handleId)).then(
+    this.#wrap.keep.track(hostTlsAcceptHello(handleId)).then(
       ([errno, errCode, errMsg, acceptorId, servername]) => {
         if (errno !== 0 || errCode !== '' || acceptorId === 0) {
           this.#onHandshakeError(makeTlsError(errno, errCode, errMsg));
@@ -802,7 +1035,7 @@ class TLSSocket extends NetSocketClass {
               this.#onHandshakeError(cfgErr instanceof Error ? cfgErr : new Error(String(cfgErr)));
               return;
             }
-            this.#keep.track(hostTlsFinishServer(acceptorId, cfg)).then(
+            this.#wrap.keep.track(hostTlsFinishServer(acceptorId, cfg)).then(
               ([e2, c2, m2, tlsId, metaJson]) => {
                 this.#onHandshakeResult(e2, c2, m2, tlsId, metaJson);
               },
@@ -828,7 +1061,7 @@ class TLSSocket extends NetSocketClass {
           this.#onHandshakeError(cfgErr instanceof Error ? cfgErr : new Error(String(cfgErr)));
           return;
         }
-        this.#keep.track(hostTlsFinishServer(acceptorId, cfg)).then(
+        this.#wrap.keep.track(hostTlsFinishServer(acceptorId, cfg)).then(
           ([e2, c2, m2, tlsId, metaJson]) => {
             this.#onHandshakeResult(e2, c2, m2, tlsId, metaJson);
           },
@@ -841,14 +1074,6 @@ class TLSSocket extends NetSocketClass {
         this.#onHandshakeError(err instanceof Error ? err : new Error(String(err)));
       },
     );
-  }
-
-  get bytesWritten(): number | undefined {
-    try {
-      return this.#tlsBytesDispatched + this.writableLength;
-    } catch {
-      return undefined;
-    }
   }
 
   connect(...args: unknown[]): this {
@@ -884,32 +1109,15 @@ class TLSSocket extends NetSocketClass {
       return this;
     }
 
-    const cfg = buildTlsCfg(opts);
-    this.connecting = true;
-    this.#keep.track(hostTlsConnect(host, port, cfg)).then(
-      ([errno, errCode, errMsg, tlsId, metaJson]) => {
-        this.#onHandshakeResult(errno, errCode, errMsg, tlsId, metaJson);
-      },
-      (err: unknown) => {
-        this.#onHandshakeError(err instanceof Error ? err : new Error(String(err)));
-      },
-    );
-    return this;
+    // Throws for credentials that make no sense before it connects.
+    buildTlsCfg(opts);
+    this.once('connect', this._start);
+    return super.connect({ ...opts, host: opts.path ? undefined : host, port: opts.path ? undefined : port });
   }
 
   #onHandshakeError(err: Error): void {
-    this.connecting = false;
-    this.pending = true;
-    const writes = this.#tlsPendingWrites;
-    this.#tlsPendingWrites = [];
-    for (let i = 0; i < writes.length; i++) {
-      writes[i].callback(err);
-    }
-    if (this.#tlsPendingEnd) {
-      const endCb = this.#tlsPendingEnd;
-      this.#tlsPendingEnd = null;
-      endCb(err);
-    }
+    this.#wrap.failed();
+    if (this.destroyed) return;
     if (this.#isServer && this.#tlsServer) {
       this.#tlsServer.emit('tlsClientError', err, this);
       this.destroy();
@@ -925,7 +1133,8 @@ class TLSSocket extends NetSocketClass {
     tlsId: number,
     metaJson: string,
   ): void {
-    if (this.destroyed || this.#tlsClosed) {
+    if (this.destroyed) {
+      this.#wrap.failed();
       if (tlsId !== 0) hostTlsClose(tlsId);
       return;
     }
@@ -933,11 +1142,6 @@ class TLSSocket extends NetSocketClass {
       this.#onHandshakeError(makeTlsError(errno, errCode, errMsg));
       return;
     }
-    this.#tlsId = tlsId;
-    this._handle = { reading: false };
-    this.connecting = false;
-    this.pending = false;
-
     if (metaJson) {
       try {
         const meta = JSONParse(metaJson) as TlsMeta;
@@ -949,16 +1153,6 @@ class TLSSocket extends NetSocketClass {
         this.alpnProtocol = meta.alpnProtocol ? meta.alpnProtocol : false;
         if (meta.servername) {
           this.servername = meta.servername;
-        }
-        if (meta.localAddress) {
-          this.localAddress = meta.localAddress;
-          this.localFamily = meta.localFamily;
-          this.localPort = meta.localPort;
-        }
-        if (meta.remoteAddress) {
-          this.remoteAddress = meta.remoteAddress;
-          this.remoteFamily = meta.remoteFamily;
-          this.remotePort = meta.remotePort;
         }
         if (meta.peerCertificate) {
           this.#peerCert = normalizeLegacyCert(meta.peerCertificate);
@@ -1001,7 +1195,7 @@ class TLSSocket extends NetSocketClass {
           this.authorizationError =
             (verifyErr as Error & { code?: string }).code || verifyErr.message;
           if (this.#tlsOptions.rejectUnauthorized !== false) {
-            this.#closeTlsHandle();
+            hostTlsClose(tlsId);
             this.#onHandshakeError(verifyErr);
             return;
           }
@@ -1009,7 +1203,7 @@ class TLSSocket extends NetSocketClass {
       }
     }
 
-    this.#flushPendingTlsWrites();
+    this.#wrap.established(tlsId);
 
     if (this.#isServer) {
       this.emit('secure');
@@ -1017,217 +1211,9 @@ class TLSSocket extends NetSocketClass {
         this.#tlsServer.emit('secureConnection', this);
       }
     } else {
-      this.emit('connect');
-      this.emit('ready');
+      this.emit('secure');
       this.emit('secureConnect');
     }
-
-    if (!this.destroyed && !this.#tlsClosed) {
-      this.#startTlsReadLoop();
-    }
-  }
-
-  #flushPendingTlsWrites(): void {
-    if (this.#tlsId === 0) return;
-    const writes = this.#tlsPendingWrites;
-    this.#tlsPendingWrites = [];
-    for (let i = 0; i < writes.length; i++) {
-      this.#doTlsWrite(writes[i].data, writes[i].callback);
-    }
-    if (this.#tlsPendingEnd !== null) {
-      const cb = this.#tlsPendingEnd;
-      this.#tlsPendingEnd = null;
-      this.#doTlsShutdown(cb);
-    }
-  }
-
-  #doTlsWrite(data: Uint8Array, callback: (err?: Error | null) => void): void {
-    const id = this.#tlsId;
-    if (id === 0) {
-      callback(makeTlsError(-9, 'ERR_SOCKET_CLOSED', 'socket is closed'));
-      return;
-    }
-    this.#keep.track(hostTlsWrite(id, data)).then(
-      ([errno, errMsg]) => {
-        if (errno !== 0 || errMsg !== '') {
-          callback(makeTlsError(errno, 'EIO', errMsg));
-        } else {
-          this.#tlsBytesDispatched += data.byteLength;
-          callback(null);
-        }
-      },
-      (err: unknown) => callback(err as Error),
-    );
-  }
-
-  #doTlsShutdown(callback: (err?: Error | null) => void): void {
-    const id = this.#tlsId;
-    if (id === 0) {
-      callback(null);
-      return;
-    }
-    this.#keep.track(hostTlsShutdown(id)).then(
-      () => {
-        callback(null);
-        if (this.#tlsEof || !this.readable) {
-          this.#closeTlsHandle();
-        }
-      },
-      () => callback(null),
-    );
-  }
-
-  #closeTlsHandle(): void {
-    if (this.#tlsClosed) return;
-    this.#tlsClosed = true;
-    this.#tlsReading = false;
-    this._handle = null;
-    const id = this.#tlsId;
-    this.#tlsId = 0;
-    if (id !== 0) {
-      hostTlsClose(id);
-    }
-    if (this.#rawSocket && !this.#rawSocket.destroyed) {
-      this.#rawSocket.destroy();
-    }
-  }
-
-  #startTlsReadLoop(): void {
-    if (this.#tlsClosed || this.#tlsEof || this.#tlsId === 0) return;
-    if (this.#tlsReading) return;
-    this.#tlsReading = true;
-    if (this._handle && 'reading' in this._handle) this._handle.reading = true;
-    const id = this.#tlsId;
-    const step = (): void => {
-      if (this.#tlsClosed || this.#tlsEof || this.#tlsId !== id) {
-        this.#tlsReading = false;
-        return;
-      }
-      this.#keep.track(hostTlsRead(id)).then(
-        ([errno, errMsg, bytes]) => {
-          if (this.#tlsClosed || this.#tlsId !== id) {
-            this.#tlsReading = false;
-            return;
-          }
-          if (errno !== 0 || errMsg !== '') {
-            this.#tlsReading = false;
-            this.destroy(makeTlsError(errno, 'ECONNRESET', errMsg));
-            return;
-          }
-          if (bytes.length === 0) {
-            this.#tlsEof = true;
-            this.#tlsReading = false;
-            this.push(null);
-            if (this.readableLength === 0) {
-              this.read(0);
-            }
-            return;
-          }
-          const chunk = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-          this.bytesRead += chunk.length;
-          const keepGoing = this.push(chunk);
-          if (keepGoing && !this.#tlsClosed && !this.#tlsEof) {
-            step();
-          } else {
-            this.#tlsReading = false;
-          }
-        },
-        (err: unknown) => {
-          this.#tlsReading = false;
-          if (!this.#tlsClosed) {
-            this.destroy(err instanceof Error ? err : new Error(String(err)));
-          }
-        },
-      );
-    };
-    step();
-  }
-
-  _read(_size?: number): void {
-    if (this.#tlsId !== 0) {
-      this.#startTlsReadLoop();
-    } else {
-      this.#tlsReading = false;
-    }
-  }
-
-  /** HTTP/2 asks the socket to write before returning. TLS has to encrypt first,
-   * so this stays on the TLS write path rather than the raw TCP handle. */
-  writeSync(data: Uint8Array): void {
-    this.write(data);
-  }
-
-  _write(
-    chunk: string | Buffer | Uint8Array,
-    encoding: string,
-    callback: (err?: Error | null) => void,
-  ): void {
-    let buf: Buffer;
-    if (typeof chunk === 'string') {
-      buf = Buffer.from(chunk, encoding || 'utf8');
-    } else if (Buffer.isBuffer(chunk)) {
-      buf = chunk;
-    } else {
-      buf = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
-    }
-    if (this.#tlsId === 0) {
-      if (this.connecting) {
-        this.#tlsPendingWrites.push({ data: buf, callback });
-        return;
-      }
-      callback(makeTlsError(-9, 'ERR_SOCKET_CLOSED', 'socket is closed'));
-      return;
-    }
-    this.#doTlsWrite(buf, callback);
-  }
-
-  _final(callback: (err?: Error | null) => void): void {
-    if (this.#tlsId === 0) {
-      if (this.connecting) {
-        this.#tlsPendingEnd = callback;
-        return;
-      }
-      callback(null);
-      return;
-    }
-    this.#doTlsShutdown(callback);
-  }
-
-  ref(): this {
-    super.ref();
-    this.#keep.ref();
-    return this;
-  }
-
-  unref(): this {
-    super.unref();
-    this.#keep.unref();
-    return this;
-  }
-
-  _destroy(err: Error | null, callback: (err?: Error | null) => void): void {
-    // The handshake promise is still in flight when destroy wins the race.
-    this.#keep.unref();
-    if (this.#abortNetId !== 0) {
-      const id = this.#abortNetId;
-      this.#abortNetId = 0;
-      hostTlsAbortHandshake(id);
-    }
-    const hadHandle = this.#tlsClosed || this._handle != null;
-    this.#closeTlsHandle();
-    const writes = this.#tlsPendingWrites;
-    this.#tlsPendingWrites = [];
-    const writeErr = err ?? makeTlsError(-9, 'ERR_SOCKET_CLOSED', 'socket destroyed');
-    for (let i = 0; i < writes.length; i++) {
-      writes[i].callback(writeErr);
-    }
-    if (this.#tlsPendingEnd) {
-      const endCb = this.#tlsPendingEnd;
-      this.#tlsPendingEnd = null;
-      endCb(null);
-    }
-    callback(err);
-    this._emitCloseSoon(hadHandle, err !== null);
   }
 
   getCipher(): { name: string; standardName: string; version: string } {
@@ -1309,7 +1295,7 @@ class TLSSocket extends NetSocketClass {
   enableTrace(): void {}
 }
 
-class Server extends NetServerClass {
+class Server extends NetServer {
   #tlsOptions: TLSSocketOptions;
   _contexts: Array<[RegExp, SecureContext]> = [];
   #ticketKeys: Buffer = Buffer.alloc(48);
@@ -1340,7 +1326,7 @@ class Server extends NetServerClass {
       this.on('secureConnection', cb);
     }
 
-    this.on('connection', (rawSocket: NetSocketClass) => {
+    this.on('connection', (rawSocket: NetSocket) => {
       new TLSSocket(
         rawSocket,
         ObjectAssign({}, this.#tlsOptions, {
@@ -1681,7 +1667,7 @@ CallableServer.prototype = Server.prototype;
 
 function CallableTLSSocket(
   this: unknown,
-  socket?: NetSocketClass,
+  socket?: NetSocket,
   options?: TLSSocketOptions,
 ): TLSSocket {
   if (new.target) {
@@ -1691,7 +1677,7 @@ function CallableTLSSocket(
 }
 CallableTLSSocket.prototype = TLSSocket.prototype;
 // `tls.TLSSocket` is a subclass of `net.Socket`, including `Object.getPrototypeOf`.
-ObjectSetPrototypeOf(CallableTLSSocket, NetSocketClass);
+ObjectSetPrototypeOf(CallableTLSSocket, NetSocket);
 
 const tlsExports = {
   CLIENT_RENEG_LIMIT,

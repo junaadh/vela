@@ -3,7 +3,8 @@
 
 import { Buffer } from 'node:buffer';
 import EventEmitter, { type EventEmitter as Emitter } from 'node:events';
-import net, { NetServerClass, type NetSocketClass } from 'node:net';
+import { asyncIdSymbol } from 'node:internal/async_hooks';
+import net, { Server as NetServer, type Socket as NetSocket } from 'node:net';
 import { Readable, Writable } from 'node:stream';
 import { clearInterval, setInterval } from 'node:timers';
 import { URL } from 'node:url';
@@ -275,7 +276,16 @@ const INVALID_PATH_REGEX = /[^\u0021-\u00ff]/;
 const RE_CONN_CLOSE = /(?:^|\W)close(?:$|\W)/i;
 const RE_TE_CHUNKED = /(?:^|\W)chunked(?:$|\W)/i;
 
-type SocketInstance = NetSocketClass;
+type SocketInstance = NetSocket;
+
+/** A kept connection serves something else now: hooks see a new resource. */
+function asyncResetHandle(socket: SocketInstance): void {
+  const handle = socket._handle;
+  if (handle !== null && handle.asyncReset !== undefined && handle.getAsyncId !== undefined) {
+    handle.asyncReset();
+    socket[asyncIdSymbol] = handle.getAsyncId();
+  }
+}
 
 type HeaderValue = string | number | readonly string[];
 type OutHeaders = Record<string, [string, HeaderValue]>;
@@ -2286,7 +2296,7 @@ class Agent extends EventEmitter {
         if (ArrayPrototypeIndexOf(this.sockets[name], socket) < 0) {
           ArrayPrototypePush(this.sockets[name], socket);
         }
-        socket.assignAsyncId();
+        asyncResetHandle(socket);
         next.req.reusedSocket = true;
         next.req._attachSocket(socket, this, name, next.options);
         return;
@@ -2302,7 +2312,7 @@ class Agent extends EventEmitter {
       }
       this.#removeFromList(this.sockets, name, socket);
       ArrayPrototypePush(this.freeSockets[name], socket);
-      socket.resetAsyncId();
+      socket[asyncIdSymbol] = -1;
       socket.on('error', freeSocketErrorListener);
       socket._httpMessage = null;
       return;
@@ -2358,7 +2368,7 @@ class Agent extends EventEmitter {
         if (!socket.destroyed && socket.writable && !socket.writableEnded && !hasPendingRead(socket)) {
           socket.removeListener('error', freeSocketErrorListener);
           socket.ref();
-          socket.assignAsyncId();
+          asyncResetHandle(socket);
           if (!this.sockets[name]) {
             this.sockets[name] = [];
           }
@@ -2729,6 +2739,7 @@ class ClientRequest extends OutgoingMessage {
     // The request applies `timeout` once the socket is attached. Leaving it on
     // the connect options starts a second timer, and both fire.
     delete connectOpts.timeout;
+    connectOpts.encoding = null;
 
     if (typeof opts.createConnection === 'function') {
       let attached = false;
@@ -3093,7 +3104,7 @@ export interface HttpServerOptions {
 
 type RequestListener = (req: IncomingMessage, res: ServerResponse) => void;
 
-class Server extends NetServerClass {
+class Server extends NetServer {
   timeout = 0;
   keepAliveTimeout = 5000;
   keepAliveTimeoutBuffer = 1000;

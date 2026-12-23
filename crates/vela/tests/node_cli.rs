@@ -1157,6 +1157,7 @@ fn es_modules_import_every_member_of_a_builtin_by_name() {
 fn fixture_agrees(name: &str, expected: &str) {
     let output = vela().args(["--no-warnings", &format!("tests/fixtures/{name}.cjs")]).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&output.stdout), expected, "{output:?}");
+    assert!(output.status.code().is_some(), "it was killed: {output:?}");
 }
 
 /// `URLPattern`: construction, members, matching and errors. The expected output is Node's.
@@ -1305,4 +1306,10 @@ fn a_fetch_body_waits_for_its_reader() {
 #[test]
 fn socket_close_says_whether_there_was_an_error() {
     fixture_agrees("socket_close", include_str!("fixtures/socket_close.txt"));
+}
+
+/// Sockets and servers of `node:net`: order, errors, sizes. The expected output is Node's.
+#[test]
+fn sockets_behave_as_in_node() {
+    fixture_agrees("net_port", include_str!("fixtures/net_port.txt"));
 }

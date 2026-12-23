@@ -24,6 +24,7 @@ pub use vela_macros::{abstract_class, class, function, interface, methods, objec
 
 #[doc(hidden)]
 pub use vela_host::__class;
+pub use vela_host::sleep_until;
 
 /// The exports of `#[vela::function]`s, for [vela_host::Module::functions]:
 /// `rt.module("math").functions(vela::functions![add, geometry::area])?`.

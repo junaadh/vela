@@ -1,57 +1,596 @@
-//! Host functions for `node:net` (`vela:node/net`), backed by non-blocking `std::net`
-//! and `std::os::unix::net` multiplexed on `vela_sys::reactor` (`kqueue`/`epoll`), with
-//! `Typed<u8>` / `TypedArray<u8>` zero-boxing byte transfer.
+//! `vela:node/net`: the streams under Node's `TCP` and `Pipe` handles, as libuv has them
+//! (src/unix/stream.c, tcp.c, pipe.c). They are non-blocking descriptors the loop's own thread
+//! waits for ([vela_sys::poller]). The loop asks whether some are due ([begin]), and the JavaScript
+//! side takes what happened with `nextEvent`, one thing for each callback Node makes.
 
 use crate::handles::Handles;
 use crate::{EINVAL, uv_error};
+use rustix::io::Errno;
+use rustix::net::{AddressFamily, SocketType, sockopt};
 use std::cell::RefCell;
-use std::io::{self, ErrorKind, Read, Write};
-use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
-use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
-use std::os::unix::net::{UnixListener, UnixStream};
-use vela_host::{DetachedResolver, Registry, Resolver, Typed};
-use vela_sys::reactor::{self, Interest};
-use vela_vm::{Cx, Throw, TypedArray};
+use std::collections::VecDeque;
+use std::io::{self, IoSlice};
+use std::net::{IpAddr, SocketAddr, SocketAddrV6, TcpStream};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
+use std::os::unix::net::UnixStream;
+use std::time::Duration;
+use vela_host::{Module, RegistrationError, Registry};
+use vela_sys::{poller, reactor, socket};
+use vela_vm::{Array, ArrayBuffer, Cx, JsString, JsValue, Throw, TypedArray};
 
-enum StreamKind {
-    Tcp(TcpStream),
-    Unix(UnixStream),
+/// What happened to a stream: the first number `nextEvent` gives (`EventKind` in
+/// vela/stream_wrap.ts).
+#[derive(Clone, Copy)]
+enum Told {
+    /// So many bytes came, or an error or the end.
+    Read(i32),
+    /// Bytes may be read, into the memory its user gave.
+    Readable,
+    /// A connection came: an error, or the id of its stream.
+    Connection(Result<u32, i32>),
+    Connected(i32),
+    /// The first write that waited is over.
+    Wrote(i32),
+    ShutDown(i32),
 }
 
-impl AsFd for StreamKind {
-    fn as_fd(&self) -> BorrowedFd<'_> {
-        match self {
-            Self::Tcp(s) => s.as_fd(),
-            Self::Unix(s) => s.as_fd(),
+// What a stream does and is.
+const READING: u16 = 1;
+const LISTENING: u16 = 1 << 1;
+const CONNECTING: u16 = 1 << 2;
+/// `shutdown` was asked for and waits for the writes.
+const SHUTTING: u16 = 1 << 3;
+/// The loop does not wait for what it reads or listens for.
+const UNREFED: u16 = 1 << 4;
+const READABLE: u16 = 1 << 5;
+const WRITABLE: u16 = 1 << 6;
+/// Reads go into its user's memory.
+const USER_MEMORY: u16 = 1 << 7;
+const PIPE: u16 = 1 << 8;
+/// It is in `Net::fed`.
+const FED: u16 = 1 << 9;
+
+/// Bytes the kernel did not take yet.
+struct Waiting {
+    bytes: Vec<u8>,
+    written: usize,
+}
+
+#[derive(Default)]
+struct Stream {
+    fd: Option<OwnedFd>,
+    is: u16,
+    /// An error libuv tells of at the next call, or when the loop goes round.
+    delayed: i32,
+    waiting: VecDeque<Waiting>,
+    /// A listening pipe's file, which goes with it.
+    path: Option<String>,
+    /// What the poller was told last.
+    watched: (bool, bool),
+}
+
+/// The error of a call as libuv numbers it, which is below 0.
+fn code(error: Errno) -> i32 {
+    uv_error(error.raw_os_error()).0
+}
+
+fn io_code(error: &io::Error) -> i32 {
+    uv_error(error.raw_os_error().unwrap_or(EINVAL)).0
+}
+
+fn status(result: rustix::io::Result<()>) -> i32 {
+    result.map_or_else(code, |()| 0)
+}
+
+pub(crate) fn uv_errno(error: &io::Error) -> f64 {
+    f64::from(io_code(error))
+}
+
+const UV_EOF: i32 = -4095;
+const FLAG_IPV6_ONLY: u32 = 1;
+const FLAG_REUSE_PORT: u32 = 2;
+/// The most one read takes, and the most reads one report of the poller leads to, as libuv's.
+const READ_SIZE: usize = 64 * 1024;
+const MAX_READS: u8 = 32;
+/// How often streams that need no poll are served before the loop goes on, as libuv's.
+const MAX_ROUNDS: u8 = 8;
+/// The most pieces one call writes.
+const MAX_PIECES: usize = 1024;
+
+fn new_socket(family: AddressFamily) -> rustix::io::Result<OwnedFd> {
+    let fd = rustix::net::socket(family, SocketType::STREAM, None)?;
+    prepare(fd.as_fd())?;
+    Ok(fd)
+}
+
+fn prepare(fd: BorrowedFd<'_>) -> rustix::io::Result<()> {
+    rustix::io::fcntl_setfd(fd, rustix::io::FdFlags::CLOEXEC)?;
+    rustix::io::ioctl_fionbio(fd, true)
+}
+
+/// `uv_guess_handle`, as Node numbers what it finds: TCP, TTY, UDP, FILE, PIPE, UNKNOWN.
+pub(crate) fn handle_type(fd: i32) -> u8 {
+    use rustix::fs::FileType;
+    const UNKNOWN: u8 = 5;
+    if vela_sys::tty::is_terminal(fd) {
+        return 1;
+    }
+    let Ok(fd) = vela_sys::fs::duplicate(fd) else { return UNKNOWN };
+    let Ok(stat) = rustix::fs::fstat(&fd) else { return UNKNOWN };
+    match FileType::from_raw_mode(stat.st_mode) {
+        FileType::RegularFile | FileType::CharacterDevice => 3,
+        FileType::Fifo => 4,
+        FileType::Socket => {
+            match (sockopt::socket_type(&fd), socket::family(fd.as_fd())) {
+                (Ok(SocketType::STREAM), Ok(libc::AF_INET | libc::AF_INET6)) => 0,
+                (Ok(SocketType::STREAM), Ok(libc::AF_UNIX)) => 4,
+                (Ok(SocketType::DGRAM), Ok(libc::AF_INET | libc::AF_INET6)) => 2,
+                _ => UNKNOWN,
+            }
+        }
+        _ => UNKNOWN,
+    }
+}
+
+/// `uv_ip4_addr` and `uv_ip6_addr`.
+fn address(host: &str, port: f64) -> Result<SocketAddr, i32> {
+    let port = port as u16;
+    let (ip, scope) = host.split_once('%').unwrap_or((host, ""));
+    match ip.parse::<IpAddr>() {
+        Ok(IpAddr::V6(ip)) => Ok(SocketAddrV6::new(ip, port, 0, socket::scope(scope)).into()),
+        Ok(ip) if scope.is_empty() => Ok((ip, port).into()),
+        _ => Err(uv_error(EINVAL).0),
+    }
+}
+
+fn family(address: &SocketAddr) -> AddressFamily {
+    if address.is_ipv6() { AddressFamily::INET6 } else { AddressFamily::INET }
+}
+
+impl Stream {
+    fn does(&self, flags: u16) -> bool {
+        self.is & flags != 0
+    }
+
+    fn set(&mut self, flags: u16, on: bool) {
+        if on { self.is |= flags } else { self.is &= !flags }
+    }
+
+    /// Whether the loop waits for it: for a request always, else unless it was told not to.
+    fn holds(&self) -> bool {
+        self.does(CONNECTING | SHUTTING) || !self.waiting.is_empty() || self.does(READING | LISTENING) && !self.does(UNREFED)
+    }
+
+    fn fd(&self) -> Result<BorrowedFd<'_>, i32> {
+        self.fd.as_ref().map(AsFd::as_fd).ok_or(uv_error(libc::EBADF).0)
+    }
+
+    /// Its descriptor, made when it has none.
+    fn socket(&mut self, family: AddressFamily) -> Result<BorrowedFd<'_>, i32> {
+        if self.fd.is_none() {
+            self.fd = Some(new_socket(family).map_err(code)?);
+        }
+        self.fd()
+    }
+
+    fn bind(&mut self, address: SocketAddr, flags: u32) -> Result<(), i32> {
+        let only = flags & FLAG_IPV6_ONLY != 0;
+        if only && !address.is_ipv6() {
+            return Err(uv_error(EINVAL).0);
+        }
+        let fd = self.socket(family(&address))?;
+        sockopt::set_socket_reuseaddr(fd, true).map_err(code)?;
+        if flags & FLAG_REUSE_PORT != 0 {
+            #[cfg(target_os = "linux")]
+            sockopt::set_socket_reuseport(fd, true).map_err(code)?;
+            #[cfg(not(target_os = "linux"))]
+            return Err(uv_error(libc::ENOTSUP).0);
+        }
+        if address.is_ipv6() {
+            sockopt::set_ipv6_v6only(fd, only).map_err(code)?;
+        }
+        self.delayed = match rustix::net::bind(fd, &address) {
+            Ok(()) => 0,
+            // Told by the next call.
+            Err(error @ Errno::ADDRINUSE) => code(error),
+            Err(Errno::AFNOSUPPORT) => return Err(uv_error(EINVAL).0),
+            Err(error) => return Err(code(error)),
+        };
+        Ok(())
+    }
+
+    fn bind_path(&mut self, path: String) -> Result<(), i32> {
+        if self.fd.is_some() {
+            return Err(uv_error(EINVAL).0);
+        }
+        let fd = self.socket(AddressFamily::UNIX)?;
+        if let Err(error) = socket::bind_path(fd, path.as_bytes()) {
+            self.fd = None;
+            // As `uv_pipe_bind`: a directory that is not there.
+            let error = if error.raw_os_error() == Some(libc::ENOENT) { libc::EACCES } else { error.raw_os_error().unwrap_or(EINVAL) };
+            return Err(uv_error(error).0);
+        }
+        self.path = Some(path);
+        Ok(())
+    }
+
+    fn listen(&mut self, backlog: i32) -> Result<(), i32> {
+        if self.delayed != 0 {
+            return Err(self.delayed);
+        }
+        if self.fd.is_none() && self.does(PIPE) {
+            return Err(uv_error(EINVAL).0);
+        }
+        let fd = self.socket(AddressFamily::INET)?;
+        rustix::net::listen(fd, backlog).map_err(code)?;
+        self.set(LISTENING, true);
+        Ok(())
+    }
+
+    /// Whether the loop has to tell the outcome without waiting for the kernel.
+    fn connect(&mut self, address: SocketAddr) -> Result<bool, i32> {
+        if self.does(CONNECTING) {
+            return Err(uv_error(libc::EALREADY).0);
+        }
+        if self.delayed == 0 {
+            let fd = self.socket(family(&address))?;
+            match rustix::net::connect(fd, &address) {
+                Ok(()) | Err(Errno::INPROGRESS | Errno::INTR) => {}
+                // Told when the loop goes round, as on other systems.
+                Err(error @ Errno::CONNREFUSED) => self.delayed = code(error),
+                Err(error) => return Err(code(error)),
+            }
+        }
+        self.set(CONNECTING | READABLE | WRITABLE, true);
+        Ok(self.delayed != 0)
+    }
+
+    fn connect_path(&mut self, path: &str) -> Result<bool, i32> {
+        if self.does(CONNECTING) {
+            return Err(uv_error(libc::EALREADY).0);
+        }
+        let fd = self.socket(AddressFamily::UNIX)?;
+        let connected = socket::connect_path(fd, path.as_bytes());
+        if let Err(error) = connected
+            && error.raw_os_error() != Some(libc::EINPROGRESS)
+        {
+            self.delayed = io_code(&error);
+        }
+        self.set(CONNECTING | READABLE | WRITABLE, true);
+        Ok(self.delayed != 0)
+    }
+
+    /// The outcome of the connection it made, unless there is none yet.
+    fn connected(&mut self) -> Option<i32> {
+        let result = match std::mem::take(&mut self.delayed) {
+            0 => match sockopt::socket_error(self.fd().ok()?) {
+                Ok(Err(Errno::INPROGRESS)) => return None,
+                Ok(result) => status(result),
+                Err(error) => code(error),
+            },
+            error => error,
+        };
+        self.set(CONNECTING, false);
+        Some(result)
+    }
+
+    fn read(&mut self, into: &mut [u8]) -> i32 {
+        loop {
+            let read = match self.fd() {
+                Ok(fd) => rustix::io::read(fd, &mut *into),
+                Err(error) => return error,
+            };
+            return match read {
+                Ok(0) => {
+                    self.set(READING, false);
+                    UV_EOF
+                }
+                Ok(read) => read as i32,
+                Err(Errno::INTR) => continue,
+                Err(Errno::AGAIN) => 0,
+                Err(error) => {
+                    self.set(READING | READABLE | WRITABLE, false);
+                    code(error)
+                }
+            };
+        }
+    }
+
+    /// Writes what the kernel takes of `pieces` now, which are then what is left of them: how many
+    /// bytes, or an error when it took none.
+    fn write_now(&self, pieces: &mut &mut [IoSlice<'_>]) -> Result<usize, i32> {
+        let fd = self.fd()?;
+        let mut written = 0;
+        // An empty write is still one: it tells of a broken pipe.
+        loop {
+            match rustix::io::writev(fd, &pieces[..pieces.len().min(MAX_PIECES)]) {
+                Ok(took) => {
+                    written += took;
+                    IoSlice::advance_slices(pieces, took);
+                    if pieces.is_empty() || took == 0 {
+                        return Ok(written);
+                    }
+                }
+                // macOS gives the latter for a socket its other end is closing: the next try tells.
+                Err(Errno::INTR | Errno::PROTOTYPE) => {}
+                Err(Errno::AGAIN | Errno::NOBUFS) => return Ok(written),
+                // The next write tells.
+                Err(_) if written > 0 => return Ok(written),
+                Err(error) => return Err(code(error)),
+            }
+        }
+    }
+
+    /// Writes `pieces`, keeping what the kernel does not take: twice how many bytes they are, plus
+    /// one when some are kept, or an error.
+    fn write(&mut self, mut pieces: &mut [IoSlice<'_>]) -> f64 {
+        let total: usize = pieces.iter().map(|piece| piece.len()).sum();
+        if self.fd.is_none() {
+            return f64::from(uv_error(libc::EBADF).0);
+        }
+        if !self.does(WRITABLE) {
+            return f64::from(uv_error(libc::EPIPE).0);
+        }
+        let written = if self.does(CONNECTING) || !self.waiting.is_empty() {
+            0
+        } else {
+            match self.write_now(&mut pieces) {
+                Ok(written) => written,
+                Err(error) => return f64::from(error),
+            }
+        };
+        if written == total && !self.does(CONNECTING) && self.waiting.is_empty() {
+            return total as f64 * 2.0;
+        }
+        let mut bytes = Vec::with_capacity(total - written);
+        for piece in pieces.iter() {
+            bytes.extend_from_slice(piece);
+        }
+        self.waiting.push_back(Waiting { bytes, written: 0 });
+        total as f64 * 2.0 + 1.0
+    }
+
+    /// Goes on with the first write that waits: its outcome, once it has one.
+    fn go_on(&mut self) -> Option<i32> {
+        let first = self.waiting.front()?;
+        let result = match self.write_now(&mut &mut [IoSlice::new(&first.bytes[first.written..])][..]) {
+            Ok(written) => {
+                let first = self.waiting.front_mut()?;
+                first.written += written;
+                if first.written < first.bytes.len() {
+                    return None;
+                }
+                0
+            }
+            Err(error) => error,
+        };
+        self.waiting.pop_front();
+        Some(result)
+    }
+
+    fn queued(&self) -> usize {
+        self.waiting.iter().map(|waiting| waiting.bytes.len() - waiting.written).sum()
+    }
+
+    /// Has the poller watch for what it does.
+    fn watch(&mut self, id: u32) {
+        let watched = (self.does(READING | LISTENING), self.does(CONNECTING) || !self.waiting.is_empty());
+        if let Some(fd) = &self.fd
+            && watched != self.watched
+        {
+            self.watched = watched;
+            if poller::watch(fd.as_raw_fd(), id, watched.0, watched.1).is_err() {
+                self.watched = (false, false);
+            }
         }
     }
 }
 
-impl StreamKind {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        match self {
-            Self::Tcp(s) => s.read(buf),
-            Self::Unix(s) => s.read(buf),
+/// Something to look at.
+#[derive(Clone, Copy)]
+enum Due {
+    Read(u32),
+    Write(u32),
+    /// What needs no poll: an outcome known at once, a shutdown.
+    Fed(u32),
+}
+
+struct Net {
+    streams: Handles<Stream>,
+    due: VecDeque<Due>,
+    fed: Vec<u32>,
+    rounds: u8,
+    /// The stream whose read filled the memory, and how many more it has.
+    more: Option<(u32, u8)>,
+    /// How many streams the loop waits for.
+    held: usize,
+    /// Those closed, whose callbacks wait for the closing phase.
+    closing: usize,
+    /// Given up for a moment when there are no descriptors left, to refuse a connection.
+    spare: Option<OwnedFd>,
+    space: Vec<u8>,
+}
+
+thread_local! {
+    static NET: RefCell<Net> = const { RefCell::new(Net {
+        streams: Handles::new(),
+        due: VecDeque::new(),
+        fed: Vec::new(),
+        rounds: 0,
+        more: None,
+        held: 0,
+        closing: 0,
+        spare: None,
+        space: Vec::new(),
+    }) };
+}
+
+impl Net {
+    /// `f` on stream `id`, after which the loop and the poller know what it does.
+    fn with<R>(&mut self, id: u32, f: impl FnOnce(&mut Stream) -> R) -> Option<R> {
+        let stream = self.streams.get(id)?;
+        let held = usize::from(stream.holds());
+        let result = f(stream);
+        self.held = self.held + usize::from(stream.holds()) - held;
+        stream.watch(id);
+        Some(result)
+    }
+
+    /// Has the loop serve stream `id` without waiting for the kernel.
+    fn feed(&mut self, id: u32) {
+        if let Some(stream) = self.streams.get(id)
+            && !stream.does(FED)
+        {
+            stream.set(FED, true);
+            self.fed.push(id);
         }
     }
 
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        match self {
-            Self::Tcp(s) => s.write(buf),
-            Self::Unix(s) => s.write(buf),
+    fn accept(&mut self, id: u32) -> Option<Result<u32, i32>> {
+        let stream = self.streams.get(id)?;
+        let kind = stream.is & PIPE;
+        let fd = stream.fd().ok()?;
+        match rustix::net::accept(fd) {
+            Ok(accepted) => {
+                if let Err(error) = prepare(accepted.as_fd()) {
+                    return Some(Err(code(error)));
+                }
+                let stream = Stream { fd: Some(accepted), is: kind | READABLE | WRITABLE, ..Stream::default() };
+                Some(Ok(self.streams.insert(stream)))
+            }
+            Err(Errno::AGAIN | Errno::INTR | Errno::CONNABORTED) => None,
+            // libuv's trick: take the connection with the spare descriptor and close it, for else
+            // the loop would be told of it without end.
+            Err(Errno::MFILE | Errno::NFILE) if self.spare.take().is_some() => {
+                while rustix::net::accept(fd).is_ok() {}
+                self.spare = open_spare();
+                None
+            }
+            Err(error) => Some(Err(code(error))),
         }
     }
 
-    fn shutdown(&self, how: Shutdown) -> io::Result<()> {
-        match self {
-            Self::Tcp(s) => s.shutdown(how),
-            Self::Unix(s) => s.shutdown(how),
+    fn next(&mut self) -> Option<(u32, Told)> {
+        loop {
+            if let Some((id, left)) = self.more.take()
+                && let Some(told) = self.read(id, left)
+            {
+                return Some((id, told));
+            }
+            let Some(due) = self.due.pop_front() else {
+                if self.fed.is_empty() || self.rounds == MAX_ROUNDS {
+                    return None;
+                }
+                self.rounds += 1;
+                self.due.extend(self.fed.drain(..).map(Due::Fed));
+                continue;
+            };
+            let (Due::Read(id) | Due::Write(id) | Due::Fed(id)) = due;
+            let Some(stream) = self.streams.get(id) else { continue };
+            if let Due::Fed(_) = due {
+                stream.set(FED, false);
+            }
+            let told = if stream.does(CONNECTING) {
+                self.with(id, Stream::connected).flatten().map(Told::Connected)
+            } else {
+                match due {
+                    Due::Read(_) if stream.does(LISTENING) => self.accept(id).map(Told::Connection),
+                    Due::Read(_) => self.read(id, MAX_READS),
+                    _ if !stream.waiting.is_empty() => self.with(id, Stream::go_on).flatten().map(Told::Wrote),
+                    _ => self.with(id, shut_down).flatten().map(Told::ShutDown),
+                }
+            };
+            if let Some(told) = told {
+                // The bytes written may have been the last a shutdown waits for.
+                if self.streams.get(id).is_some_and(|stream| stream.does(SHUTTING) && stream.waiting.is_empty()) {
+                    self.feed(id);
+                }
+                return Some((id, told));
+            }
         }
+    }
+
+    fn read(&mut self, id: u32, left: u8) -> Option<Told> {
+        let stream = self.streams.get(id)?;
+        if !stream.does(READING) {
+            return None;
+        }
+        if stream.does(USER_MEMORY) {
+            return Some(Told::Readable);
+        }
+        let mut space = std::mem::take(&mut self.space);
+        space.resize(READ_SIZE, 0);
+        let read = self.with(id, |stream| stream.read(&mut space))?;
+        self.space = space;
+        if read == READ_SIZE as i32 && left > 1 {
+            self.more = Some((id, left - 1));
+        }
+        (read != 0).then_some(Told::Read(read))
+    }
+
+    /// Takes stream `id` out.
+    fn remove(&mut self, id: u32) -> Option<Stream> {
+        let stream = self.streams.remove(id)?;
+        self.held -= usize::from(stream.holds());
+        Some(stream)
     }
 }
 
-// epoll arms one interest per fd. Duplicate only when a write has to wait
-// so a pending read can stay armed on the original descriptor.
+fn shut_down(stream: &mut Stream) -> Option<i32> {
+    if !stream.does(SHUTTING) {
+        return None;
+    }
+    stream.set(SHUTTING, false);
+    Some(match stream.fd() {
+        Ok(fd) => status(rustix::net::shutdown(fd, rustix::net::Shutdown::Write)),
+        Err(error) => error,
+    })
+}
+
+fn open_spare() -> Option<OwnedFd> {
+    std::fs::File::open("/").ok().map(OwnedFd::from)
+}
+
+/// The loop's poll phase begins, after the poller looked: whether streams are due.
+pub fn begin() -> bool {
+    NET.with_borrow_mut(|net| {
+        net.rounds = 0;
+        let fed = net.fed.drain(..).map(Due::Fed);
+        net.due.extend(fed);
+        while let Some(event) = poller::next() {
+            if event.readable {
+                net.due.push_back(Due::Read(event.token));
+            }
+            if event.writable {
+                net.due.push_back(Due::Write(event.token));
+            }
+        }
+        !net.due.is_empty() || net.more.is_some()
+    })
+}
+
+/// Whether streams are due without a poll, or closed ones wait for their callbacks, so that the
+/// loop may not sleep.
+pub fn wakes() -> bool {
+    NET.with_borrow(|net| net.closing > 0 || !net.fed.is_empty() || !net.due.is_empty() || net.more.is_some())
+}
+
+/// Whether streams keep the loop going.
+pub fn alive() -> bool {
+    NET.with_borrow(|net| net.held > 0 || net.closing > 0)
+}
+
+/// Whether some were closed, whose callbacks the closing phase makes.
+pub fn closing() -> bool {
+    NET.with_borrow(|net| net.closing > 0)
+}
+
+pub(crate) fn family_name(address: &SocketAddr) -> String {
+    if address.is_ipv6() { "IPv6" } else { "IPv4" }.to_string()
+}
+
+// `vela:node/tls` waits for its descriptors with the reactor, whose `epoll` arms one interest for each.
+// Duplicate only when a write has to wait so a pending read can stay armed on the original.
 #[derive(Default)]
 pub(crate) struct WriteWait(Option<OwnedFd>);
 
@@ -73,528 +612,374 @@ impl Drop for WriteWait {
     }
 }
 
-struct StreamEntry {
-    kind: StreamKind,
-    write_wait: WriteWait,
-    /// Set when destroy wants the in-flight read to finish before the handle closes.
-    closing: bool,
-}
-
-enum ListenerKind {
-    Tcp(TcpListener),
-    Unix { listener: UnixListener, path: String },
-}
-
-impl ListenerKind {
-    fn as_raw_fd(&self) -> i32 {
-        match self {
-            Self::Tcp(l) => l.as_raw_fd(),
-            Self::Unix { listener, .. } => listener.as_raw_fd(),
-        }
-    }
-}
-
-thread_local! {
-    static SOCKETS: RefCell<Handles<StreamEntry>> = const { RefCell::new(Handles::new()) };
-    static LISTENERS: RefCell<Handles<ListenerKind>> = const { RefCell::new(Handles::new()) };
-}
-
-fn is_listener_open(id: u32) -> bool {
-    LISTENERS.with_borrow_mut(|m| m.get(id).is_some())
-}
-
-pub(crate) fn uv_errno(err: &io::Error) -> f64 {
-    f64::from(uv_error(err.raw_os_error().unwrap_or(EINVAL)).0)
-}
-
-/// A Darwin `sockaddr_un` sized to `path`. `std` refuses a path of 104 bytes or more,
-/// and this macOS accepts one up to what fits in `sun_len`.
-#[cfg(target_os = "macos")]
-fn unix_sockaddr(path: &str) -> io::Result<Vec<u8>> {
-    let bytes = path.as_bytes();
-    if bytes.is_empty() || bytes.contains(&0) {
-        return Err(io::Error::from_raw_os_error(libc::EINVAL));
-    }
-    // sun_len, sun_family, path, trailing NUL. sun_len is a u8.
-    let len = 2 + bytes.len() + 1;
-    if len > u8::MAX as usize {
-        return Err(io::Error::from_raw_os_error(libc::EINVAL));
-    }
-    let mut addr = vec![0u8; len];
-    addr[0] = len as u8;
-    addr[1] = libc::AF_UNIX as u8;
-    addr[2..2 + bytes.len()].copy_from_slice(bytes);
-    Ok(addr)
-}
-
-#[cfg(target_os = "macos")]
-fn unix_socket() -> io::Result<i32> {
-    let fd = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0) };
-    if fd < 0 { Err(io::Error::last_os_error()) } else { Ok(fd) }
-}
-
-/// Binds a Unix listener. Paths that fit `sockaddr_un` use `std`; longer ones bind
-/// through `libc`, which this kernel accepts.
-pub(crate) fn bind_unix(path: &str) -> io::Result<UnixListener> {
-    #[cfg(target_os = "macos")]
-    if path.len() >= 104 {
-        let addr = unix_sockaddr(path)?;
-        let fd = unix_socket()?;
-        let bound = unsafe {
-            libc::bind(fd, addr.as_ptr().cast(), addr.len() as libc::socklen_t)
-        };
-        if bound != 0 || unsafe { libc::listen(fd, 128) } != 0 {
-            let err = io::Error::last_os_error();
-            unsafe { libc::close(fd) };
-            return Err(err);
-        }
-        return Ok(unsafe { UnixListener::from_raw_fd(fd) });
-    }
-    UnixListener::bind(path)
-}
-
-/// Connects a Unix socket, including a path `std` rejects as too long.
-pub(crate) fn connect_unix(path: &str) -> io::Result<UnixStream> {
-    #[cfg(target_os = "macos")]
-    if path.len() >= 104 {
-        let addr = unix_sockaddr(path)?;
-        let fd = unix_socket()?;
-        let connected = unsafe {
-            libc::connect(fd, addr.as_ptr().cast(), addr.len() as libc::socklen_t)
-        };
-        if connected != 0 {
-            let err = io::Error::last_os_error();
-            unsafe { libc::close(fd) };
-            return Err(err);
-        }
-        return Ok(unsafe { UnixStream::from_raw_fd(fd) });
-    }
-    UnixStream::connect(path)
-}
-
-pub(crate) fn family_name(addr: &SocketAddr) -> String {
-    if addr.is_ipv6() {
-        "IPv6".to_string()
-    } else {
-        "IPv4".to_string()
-    }
-}
-
-/// Detaches the underlying TCP or Unix stream from a `vela:node/net` socket handle so
-/// `vela:node/tls` can wrap it in a TLS session (restoring blocking mode for `rustls`).
+/// A stream taken from its handle, blocking again, for `vela:node/tls` to wrap.
 pub(crate) enum DetachedStream {
     Tcp(TcpStream),
     Unix(UnixStream),
 }
 
 pub(crate) fn take_stream(id: u32) -> Option<DetachedStream> {
-    let entry = SOCKETS.with_borrow_mut(|m| m.remove(id))?;
-    reactor::cancel(entry.kind.as_fd().as_raw_fd());
-    match entry.kind {
-        StreamKind::Tcp(stream) => {
-            let _ = stream.set_nonblocking(false);
-            Some(DetachedStream::Tcp(stream))
+    let stream = NET.with_borrow_mut(|net| net.remove(id))?;
+    let kind = stream.is & PIPE;
+    let fd = stream.fd?;
+    poller::release(fd.as_raw_fd());
+    let _ = rustix::io::ioctl_fionbio(&fd, false);
+    Some(if kind == 0 { DetachedStream::Tcp(fd.into()) } else { DetachedStream::Unix(fd.into()) })
+}
+
+/// Connects a Unix socket, blocking.
+pub(crate) fn connect_unix(path: &str) -> io::Result<UnixStream> {
+    let fd = rustix::net::socket(AddressFamily::UNIX, SocketType::STREAM, None)?;
+    rustix::io::fcntl_setfd(&fd, rustix::io::FdFlags::CLOEXEC)?;
+    socket::connect_path(fd.as_fd(), path.as_bytes())?;
+    Ok(fd.into())
+}
+
+/// `f` on the stream, for a call that gives 0 or an error.
+fn call(id: f64, f: impl FnOnce(&mut Stream) -> Result<(), i32>) -> f64 {
+    let result = NET.with_borrow_mut(|net| net.with(id as u32, f));
+    f64::from(result.unwrap_or(Err(uv_error(libc::EBADF).0)).err().unwrap_or(0))
+}
+
+/// As [call], for one that says whether the loop has to serve the stream at once.
+fn call_and_feed(id: f64, f: impl FnOnce(&mut Stream) -> Result<bool, i32>) -> f64 {
+    NET.with_borrow_mut(|net| match net.with(id as u32, f) {
+        Some(Ok(feed)) => {
+            if feed {
+                net.feed(id as u32);
+            }
+            0.0
         }
-        StreamKind::Unix(stream) => {
-            let _ = stream.set_nonblocking(false);
-            Some(DetachedStream::Unix(stream))
+        Some(Err(error)) => f64::from(error),
+        None => f64::from(uv_error(libc::EBADF).0),
+    })
+}
+
+/// Sets an option, which a stream without a descriptor has none of.
+fn option(id: f64, set: impl FnOnce(BorrowedFd<'_>) -> rustix::io::Result<()>) -> f64 {
+    call(id, |stream| set(stream.fd()?).map_err(code))
+}
+
+type Name = (f64, String, String, f64);
+
+fn name(id: f64, of: impl FnOnce(BorrowedFd<'_>) -> rustix::io::Result<Option<SocketAddr>>) -> Name {
+    let found = NET.with_borrow_mut(|net| {
+        let stream = net.streams.get(id as u32).ok_or(uv_error(libc::EBADF).0)?;
+        if stream.delayed != 0 {
+            return Err(stream.delayed);
         }
+        of(stream.fd().map_err(|_| uv_error(EINVAL).0)?).map_err(code)
+    });
+    match found {
+        Ok(Some(address)) => {
+            let ip = match address {
+                SocketAddr::V6(v6) if v6.scope_id() != 0 => format!("{}%{}", v6.ip(), v6.scope_id()),
+                _ => address.ip().to_string(),
+            };
+            (0.0, ip, family_name(&address), f64::from(address.port()))
+        }
+        Ok(None) => (0.0, String::new(), String::new(), 0.0),
+        Err(error) => (f64::from(error), String::new(), String::new(), 0.0),
     }
 }
 
-fn open_stream(result: io::Result<StreamKind>) -> SocketOpenResult {
-    let stream = match result {
-        Ok(stream) => stream,
-        Err(err) => return empty_open(uv_errno(&err)),
-    };
-    let (local, peer) = match &stream {
-        StreamKind::Tcp(s) => {
-            if let Err(err) = s.set_nonblocking(true) {
-                return empty_open(uv_errno(&err));
-            }
-            (s.local_addr().ok(), s.peer_addr().ok())
+/// How `writeString` and `writev` encode (`Encoding` in vela/stream_wrap.ts).
+const LATIN1: f64 = 0.0;
+const UCS2: f64 = 2.0;
+
+/// Appends `text` to `out`, encoded.
+fn encode(cx: &Cx<'_>, text: JsString, encoding: f64, out: &mut Vec<u8>) -> Result<(), Throw> {
+    if encoding == UCS2 {
+        out.extend(cx.units(text)?.iter().flat_map(|unit| unit.to_le_bytes()));
+        return Ok(());
+    }
+    // ASCII is itself in both encodings.
+    let direct = cx.with_latin1(text, |bytes| {
+        let direct = encoding == LATIN1 || bytes.is_ascii();
+        if direct {
+            out.extend_from_slice(bytes);
         }
-        StreamKind::Unix(s) => {
-            if let Err(err) = s.set_nonblocking(true) {
-                return empty_open(uv_errno(&err));
-            }
-            (None, None)
-        }
+        direct
+    })?;
+    if direct == Some(true) {
+        return Ok(());
+    }
+    if encoding == LATIN1 {
+        out.extend(cx.units(text)?.iter().map(|&unit| unit as u8));
+        return Ok(());
+    }
+    let from = out.len();
+    out.resize(from + cx.utf8_len(text)?, 0);
+    let written = cx.write_utf8(text, &mut out[from..])?;
+    out.truncate(from + written);
+    Ok(())
+}
+
+fn write(id: f64, pieces: &mut [IoSlice<'_>]) -> f64 {
+    NET.with_borrow_mut(|net| net.with(id as u32, |stream| stream.write(pieces)))
+        .unwrap_or(f64::from(uv_error(libc::EBADF).0))
+}
+
+fn write_string(cx: &mut Cx, id: f64, text: JsValue, encoding: f64) -> Result<f64, Throw> {
+    let Some(text) = cx.as_string(text)? else {
+        return Ok(f64::from(uv_error(EINVAL).0));
     };
-    let id = SOCKETS.with_borrow_mut(|m| {
-        m.insert(StreamEntry {
-            kind: stream,
-            write_wait: WriteWait::default(),
-            closing: false,
+    // Most need no copy.
+    let written = cx.with_latin1(text, |bytes| {
+        (encoding == LATIN1 || encoding != UCS2 && bytes.is_ascii()).then(|| write(id, &mut [IoSlice::new(bytes)]))
+    })?;
+    if let Some(Some(written)) = written {
+        return Ok(written);
+    }
+    let mut bytes = Vec::new();
+    encode(cx, text, encoding, &mut bytes)?;
+    Ok(write(id, &mut [IoSlice::new(&bytes)]))
+}
+
+/// Writes `chunks`: byte arrays, or with `encoded` each chunk followed by its encoding.
+fn write_all(cx: &mut Cx, id: f64, chunks: Array, encoded: bool) -> Result<f64, Throw> {
+    enum Piece {
+        Bytes(TypedArray<u8>),
+        /// Up to here in `text`.
+        Text(usize),
+    }
+    let step = if encoded { 2 } else { 1 };
+    let mut pieces = Vec::with_capacity(cx.len(chunks)? / step);
+    let mut text = Vec::new();
+    for at in (0..cx.len(chunks)?).step_by(step) {
+        let chunk = cx.index(chunks, at)?;
+        if let Some(string) = cx.as_string(chunk)? {
+            let encoding = cx.index(chunks, at + 1)?;
+            let encoding = cx.as_number(encoding)?.unwrap_or(1.0);
+            encode(cx, string, encoding, &mut text)?;
+            pieces.push(Piece::Text(text.len()));
+        } else if let Some(bytes) = cx.as_typed_array::<u8>(chunk)? {
+            pieces.push(Piece::Bytes(bytes));
+        }
+    }
+    let mut from = 0;
+    let mut slices = Vec::with_capacity(pieces.len());
+    for piece in &pieces {
+        slices.push(IoSlice::new(match *piece {
+            Piece::Bytes(bytes) => cx.slice(bytes)?,
+            Piece::Text(to) => &text[std::mem::replace(&mut from, to)..to],
+        }));
+    }
+    Ok(write(id, &mut slices))
+}
+
+fn register(module: &mut Module<'_>) -> Result<(), RegistrationError> {
+    module.function("open", |_: &mut Cx, pipe: bool| -> f64 {
+        let is = if pipe { PIPE } else { 0 };
+        NET.with_borrow_mut(|net| f64::from(net.streams.insert(Stream { is, ..Stream::default() })))
+    })?;
+    // `uv_tcp_open` and `uv_pipe_open`.
+    module.function("adopt", |_: &mut Cx, id: f64, fd: f64| -> f64 {
+        call(id, |stream| {
+            // It may be its own: a pipe that was bound.
+            if stream.fd.as_ref().is_none_or(|own| own.as_raw_fd() != fd as i32) {
+                stream.fd = Some(socket::adopt(fd as i32).map_err(|error| io_code(&error))?);
+            }
+            rustix::io::ioctl_fionbio(stream.fd()?, true).map_err(code)?;
+            stream.set(READABLE | WRITABLE, true);
+            Ok(())
         })
-    });
-    let (la, lf, lp) = match local {
-        Some(a) => (a.ip().to_string(), family_name(&a), f64::from(a.port())),
-        None => (String::new(), String::new(), 0.0),
-    };
-    let (pa, pf, pp) = match peer {
-        Some(a) => (a.ip().to_string(), family_name(&a), f64::from(a.port())),
-        None => (String::new(), String::new(), 0.0),
-    };
-    (0.0, f64::from(id), la, lf, lp, pa, pf, pp)
-}
-
-/// Result of connecting or accepting a socket:
-/// `(errno, id, localAddr, localFamily, localPort, peerAddr, peerFamily, peerPort)`.
-type SocketOpenResult = (f64, f64, String, String, f64, String, String, f64);
-
-fn empty_open(errno: f64) -> SocketOpenResult {
-    (
-        errno,
-        0.0,
-        String::new(),
-        String::new(),
-        0.0,
-        String::new(),
-        String::new(),
-        0.0,
-    )
-}
-
-fn drive_accept(key: u32, resolver: DetachedResolver<SocketOpenResult>) {
-    LISTENERS.with_borrow_mut(|m| {
-        let Some(listener) = m.get(key) else {
-            resolver.resolve(empty_open(0.0));
-            return;
-        };
-        loop {
-            let outcome = match &*listener {
-                ListenerKind::Tcp(l) => l.accept().map(|(s, _)| StreamKind::Tcp(s)),
-                ListenerKind::Unix { listener, .. } => listener.accept().map(|(s, _)| StreamKind::Unix(s)),
+    })?;
+    module.function("bind", |_: &mut Cx, id: f64, host: String, port: f64, flags: f64| -> f64 {
+        call(id, |stream| stream.bind(address(&host, port)?, flags as u32))
+    })?;
+    module.function("bindPath", |_: &mut Cx, id: f64, path: String| -> f64 { call(id, |stream| stream.bind_path(path)) })?;
+    module.function("listen", |_: &mut Cx, id: f64, backlog: f64| -> f64 {
+        NET.with_borrow_mut(|net| {
+            if net.spare.is_none() {
+                net.spare = open_spare();
+            }
+        });
+        call(id, |stream| stream.listen(backlog as i32))
+    })?;
+    module.function("connect", |_: &mut Cx, id: f64, host: String, port: f64| -> f64 {
+        call_and_feed(id, |stream| stream.connect(address(&host, port)?))
+    })?;
+    module.function("connectPath", |_: &mut Cx, id: f64, path: String| -> f64 {
+        call_and_feed(id, |stream| stream.connect_path(&path))
+    })?;
+    module.function("readStart", |_: &mut Cx, id: f64, into_memory: bool| -> f64 {
+        call(id, |stream| {
+            if !stream.does(READABLE) {
+                return Err(uv_error(libc::ENOTCONN).0);
+            }
+            stream.set(READING, true);
+            stream.set(USER_MEMORY, into_memory);
+            Ok(())
+        })
+    })?;
+    module.function("readStop", |_: &mut Cx, id: f64| -> f64 {
+        call(id, |stream| {
+            stream.set(READING, false);
+            Ok(())
+        })
+    })?;
+    // The bytes that came, into the memory its user gave.
+    module.function("readInto", |cx: &mut Cx, id: f64, into: TypedArray<u8>| -> Result<f64, Throw> {
+        let into = cx.slice_mut(into)?;
+        Ok(NET.with_borrow_mut(|net| net.with(id as u32, |stream| stream.read(into))).map_or(0.0, f64::from))
+    })?;
+    module.function("writeBuffer", |cx: &mut Cx, id: f64, bytes: TypedArray<u8>| -> Result<f64, Throw> {
+        Ok(write(id, &mut [IoSlice::new(cx.slice(bytes)?)]))
+    })?;
+    module.function("writeString", write_string)?;
+    module.function("writev", write_all)?;
+    module.function("shutdown", |_: &mut Cx, id: f64| -> f64 {
+        call_and_feed(id, |stream| {
+            if !stream.does(WRITABLE) || stream.fd.is_none() {
+                return Err(uv_error(libc::ENOTCONN).0);
+            }
+            stream.set(WRITABLE, false);
+            stream.set(SHUTTING, true);
+            Ok(stream.waiting.is_empty() && !stream.does(CONNECTING))
+        })
+    })?;
+    // Closes the descriptor; the closing phase makes the callbacks. With `reset` the other end is
+    // told that the connection broke.
+    module.function("close", |_: &mut Cx, id: f64, reset: bool| -> f64 {
+        NET.with_borrow_mut(|net| {
+            if reset {
+                let Some(stream) = net.streams.get(id as u32) else { return f64::from(uv_error(libc::EBADF).0) };
+                // It would not be, and macOS would say so.
+                if stream.does(SHUTTING) {
+                    return f64::from(uv_error(EINVAL).0);
+                }
+                if let Ok(fd) = stream.fd()
+                    && let Err(error) = sockopt::set_socket_linger(fd, Some(Duration::ZERO))
+                    && !(cfg!(target_os = "macos") && error == Errno::INVAL)
+                {
+                    return f64::from(code(error));
+                }
+            }
+            let Some(stream) = net.remove(id as u32) else { return f64::from(uv_error(libc::EBADF).0) };
+            if let Some(fd) = &stream.fd {
+                poller::forget(fd.as_raw_fd());
+            }
+            if let Some(path) = &stream.path {
+                let _ = std::fs::remove_file(path);
+            }
+            net.closing += 1;
+            0.0
+        })
+    })?;
+    // The callbacks of a closed one were made.
+    module.function("closed", |_: &mut Cx| NET.with_borrow_mut(|net| net.closing -= 1))?;
+    module.function("setRef", |_: &mut Cx, id: f64, refed: bool| -> f64 {
+        call(id, |stream| {
+            stream.set(UNREFED, !refed);
+            Ok(())
+        })
+    })?;
+    module.function("descriptor", |_: &mut Cx, id: f64| -> f64 {
+        NET.with_borrow_mut(|net| net.streams.get(id as u32).and_then(|stream| Some(stream.fd.as_ref()?.as_raw_fd())))
+            .map_or(-1.0, f64::from)
+    })?;
+    module.function("queued", |_: &mut Cx, id: f64| -> f64 {
+        NET.with_borrow_mut(|net| net.streams.get(id as u32).map_or(0, |stream| stream.queued())) as f64
+    })?;
+    module.function("sockname", |_: &mut Cx, id: f64| -> Name {
+        name(id, |fd| Ok(SocketAddr::try_from(rustix::net::getsockname(fd)?).ok()))
+    })?;
+    module.function("peername", |_: &mut Cx, id: f64| -> Name {
+        name(id, |fd| Ok(rustix::net::getpeername(fd)?.and_then(|address| SocketAddr::try_from(address).ok())))
+    })?;
+    module.function("setNoDelay", |_: &mut Cx, id: f64, on: bool| -> f64 {
+        option(id, |fd| sockopt::set_tcp_nodelay(fd, on))
+    })?;
+    module.function("setKeepAlive", |_: &mut Cx, id: f64, on: bool, delay: f64, interval: f64, count: f64| -> f64 {
+        if on && delay < 1.0 {
+            // libuv refuses it, once the option is set.
+            let failed = option(id, |fd| sockopt::set_socket_keepalive(fd, true));
+            return if failed == 0.0 { f64::from(uv_error(EINVAL).0) } else { failed };
+        }
+        option(id, |fd| {
+            sockopt::set_socket_keepalive(fd, on)?;
+            if on {
+                sockopt::set_tcp_keepidle(fd, Duration::from_secs(delay as u64))?;
+                sockopt::set_tcp_keepintvl(fd, Duration::from_secs(interval as u64))?;
+                sockopt::set_tcp_keepcnt(fd, count as u32)?;
+            }
+            Ok(())
+        })
+    })?;
+    module.function("setTypeOfService", |_: &mut Cx, id: f64, value: f64| -> f64 {
+        option(id, |fd| match SocketAddr::try_from(rustix::net::getsockname(fd)?) {
+            Ok(address) if address.is_ipv6() => sockopt::set_ipv6_tclass(fd, value as u32),
+            _ => sockopt::set_ip_tos(fd, value as u8),
+        })
+    })?;
+    module.function("typeOfService", |_: &mut Cx, id: f64| -> f64 {
+        let mut value = 0.0;
+        let failed = option(id, |fd| {
+            value = match SocketAddr::try_from(rustix::net::getsockname(fd)?) {
+                Ok(address) if address.is_ipv6() => f64::from(sockopt::ipv6_tclass(fd)?),
+                _ => f64::from(sockopt::ip_tos(fd)?),
             };
-            match outcome {
-                Err(err) if err.kind() == ErrorKind::Interrupted => continue,
-                Err(err) if err.kind() == ErrorKind::WouldBlock => {
-                    let _ = reactor::wait(
-                        listener.as_raw_fd(),
-                        Interest::Read,
-                        resolver.on_ready(move |resolver| drive_accept(key, resolver)),
-                    );
-                }
-                result => resolver.resolve(open_stream(result)),
+            Ok(())
+        });
+        if failed == 0.0 { value } else { failed }
+    })?;
+    // Who may use a pipe's file: 1 to read, 2 to write.
+    module.function("setMode", |_: &mut Cx, id: f64, mode: f64| -> f64 {
+        call(id, |stream| {
+            use std::os::unix::fs::PermissionsExt;
+            let path = stream.path.as_ref().ok_or(uv_error(libc::EBADF).0)?;
+            let mut permissions = std::fs::metadata(path).map_err(|error| io_code(&error))?.permissions();
+            let given = if mode as u32 & 1 != 0 { 0o444 } else { 0 } | if mode as u32 & 2 != 0 { 0o222 } else { 0 };
+            permissions.set_mode(permissions.mode() | given);
+            std::fs::set_permissions(path, permissions).map_err(|error| io_code(&error))
+        })
+    })?;
+    // Bytes the kernel holds for it. The HTTP agent looks before it uses a socket again, also
+    // while the loop is blocked.
+    module.function("hasPendingRead", |_: &mut Cx, id: f64| -> bool {
+        NET.with_borrow_mut(|net| {
+            let stream = net.streams.get(id as u32);
+            stream.and_then(|stream| rustix::io::ioctl_fionread(stream.fd().ok()?).ok()).is_some_and(|bytes| bytes > 0)
+        })
+    })?;
+    // The next thing that happened: `told` gets its kind (0: nothing more), the stream's id and an
+    // outcome; the bytes read are the result.
+    module.function("nextEvent", |cx: &mut Cx, told: TypedArray<i32>| -> Result<Option<ArrayBuffer>, Throw> {
+        NET.with_borrow_mut(|net| {
+            let (id, event) = match net.next() {
+                Some((id, event)) => (id, Some(event)),
+                None => (0, None),
+            };
+            let (kind, outcome) = match event {
+                None => (0, 0),
+                Some(Told::Read(read)) => (1, read),
+                Some(Told::Readable) => (2, 0),
+                Some(Told::Connection(Ok(client))) => (3, client as i32),
+                Some(Told::Connection(Err(error))) => (4, error),
+                Some(Told::Connected(status)) => (5, status),
+                Some(Told::Wrote(status)) => (6, status),
+                Some(Told::ShutDown(status)) => (7, status),
+            };
+            if let [first, second, third, ..] = cx.slice_mut(told)? {
+                (*first, *second, *third) = (kind, id as i32, outcome);
             }
-            return;
-        }
-    });
-}
-
-fn drive_read(key: u32, resolver: DetachedResolver<(f64, Typed<u8>)>) {
-    SOCKETS.with_borrow_mut(|m| {
-        let Some(entry) = m.get(key) else {
-            resolver.resolve((0.0, Typed(Vec::new())));
-            return;
-        };
-        let mut buf = [0u8; 64 * 1024];
-        loop {
-            match entry.kind.read(&mut buf) {
-                Ok(n) => resolver.resolve((0.0, Typed(buf[..n].to_vec()))),
-                Err(err) if err.kind() == ErrorKind::Interrupted => continue,
-                Err(err) if err.kind() == ErrorKind::WouldBlock => {
-                    if entry.closing {
-                        // Destroy cancelled the wait. Nothing more is readable.
-                        resolver.resolve((0.0, Typed(Vec::new())));
-                    } else {
-                        let _ = reactor::wait(
-                            entry.kind.as_fd().as_raw_fd(),
-                            Interest::Read,
-                            resolver.on_ready(move |resolver| drive_read(key, resolver)),
-                        );
-                    }
-                }
-                Err(err) => resolver.resolve((uv_errno(&err), Typed(Vec::new()))),
+            match event {
+                Some(Told::Read(read)) if read > 0 => cx.new_array_buffer(&net.space[..read as usize]).map(Some),
+                _ => Ok(None),
             }
-            return;
+        })
+    })?;
+    module.function("isIP", |_: &mut Cx, input: String| -> f64 {
+        match input.parse::<IpAddr>() {
+            Ok(IpAddr::V4(_)) => 4.0,
+            Ok(IpAddr::V6(_)) => 6.0,
+            Err(_) => 0.0,
         }
-    });
-}
-
-fn drive_write(key: u32, data: Vec<u8>, mut offset: usize, resolver: DetachedResolver<f64>) {
-    SOCKETS.with_borrow_mut(|m| {
-        let Some(entry) = m.get(key) else {
-            resolver.resolve(f64::from(uv_error(EINVAL).0));
-            return;
-        };
-        while offset < data.len() {
-            match entry.kind.write(&data[offset..]) {
-                Ok(0) => {
-                    resolver.resolve(uv_errno(&io::Error::from(ErrorKind::WriteZero)));
-                    return;
-                }
-                Ok(n) => offset += n,
-                Err(err) if err.kind() == ErrorKind::Interrupted => continue,
-                Err(err) if err.kind() == ErrorKind::WouldBlock => {
-                    let fd = match entry.write_wait.fd(entry.kind.as_fd()) {
-                        Ok(fd) => fd,
-                        Err(err) => {
-                            resolver.resolve(uv_errno(&err));
-                            return;
-                        }
-                    };
-                    let _ = reactor::wait(
-                        fd,
-                        Interest::Write,
-                        resolver.on_ready(move |resolver| drive_write(key, data, offset, resolver)),
-                    );
-                    return;
-                }
-                Err(err) => {
-                    resolver.resolve(uv_errno(&err));
-                    return;
-                }
-            }
-        }
-        resolver.resolve(0.0);
-    });
+    })?;
+    Ok(())
 }
 
 pub(crate) fn install(registry: &mut Registry) {
-    registry
-        .module("vela:node/net")
-        .function("isIP", |_: &mut Cx, input: String| -> f64 {
-            match input.parse::<IpAddr>() {
-                Ok(IpAddr::V4(_)) => 4.0,
-                Ok(IpAddr::V6(_)) => 6.0,
-                Err(_) => 0.0,
-            }
-        })
-        .and_then(|module| {
-            // Listen on TCP `host:port`. Returns `(errno, listenerId, address, family, port)`.
-            module.function(
-                "listenTcp",
-                |_: &mut Cx, host: String, port: f64| -> (f64, f64, String, String, f64) {
-                    let bind_host = if host.is_empty() { "0.0.0.0" } else { host.as_str() };
-                    let p = port as u16;
-                    let resolved = if let Ok(ip) = bind_host.parse::<IpAddr>() {
-                        Ok(SocketAddr::new(ip, p))
-                    } else {
-                        (bind_host, p)
-                            .to_socket_addrs()
-                            .and_then(|mut it| it.next().ok_or_else(|| io::Error::from_raw_os_error(EINVAL)))
-                    };
-                    let addr = match resolved {
-                        Ok(a) => a,
-                        Err(err) => return (uv_errno(&err), 0.0, String::new(), String::new(), 0.0),
-                    };
-                    match TcpListener::bind(addr) {
-                        Ok(listener) => {
-                            let _ = listener.set_nonblocking(true);
-                            let actual = listener.local_addr().unwrap_or(addr);
-                            let id = LISTENERS.with_borrow_mut(|m| m.insert(ListenerKind::Tcp(listener)));
-                            (
-                                0.0,
-                                f64::from(id),
-                                actual.ip().to_string(),
-                                family_name(&actual),
-                                f64::from(actual.port()),
-                            )
-                        }
-                        Err(err) => (uv_errno(&err), 0.0, String::new(), String::new(), 0.0),
-                    }
-                },
-            )
-        })
-        .and_then(|module| {
-            // Listen on Unix domain socket `path`. Returns `(errno, listenerId)`.
-            module.function("listenUnix", |_: &mut Cx, path: String| -> (f64, f64) {
-                match bind_unix(&path) {
-                    Ok(listener) => {
-                        let _ = listener.set_nonblocking(true);
-                        let id = LISTENERS.with_borrow_mut(|m| m.insert(ListenerKind::Unix { listener, path }));
-                        (0.0, f64::from(id))
-                    }
-                    Err(err) => (uv_errno(&err), 0.0),
-                }
-            })
-        })
-        .and_then(|module| {
-            // Accept the next connection on `listenerId` via the non-blocking reactor.
-            module.async_function("accept", |id: f64, resolver: Resolver<SocketOpenResult>| {
-                drive_accept(id as u32, resolver.detached());
-            })
-        })
-        .and_then(|module| {
-            module.function("hasListener", |_: &mut Cx, id: f64| -> bool {
-                let id = id as u32;
-                is_listener_open(id)
-            })
-        })
-        .and_then(|module| {
-            module.function("closeListener", |_: &mut Cx, id: f64| {
-                let entry = LISTENERS.with_borrow_mut(|m| m.remove(id as u32));
-                if let Some(entry) = entry {
-                    reactor::cancel(entry.as_raw_fd());
-                    if let ListenerKind::Unix { path, .. } = entry {
-                        let _ = std::fs::remove_file(&path);
-                    }
-                }
-            })
-        })
-        .and_then(|module| {
-            module.async_function(
-                "connectTcp",
-                |host: String, port: f64, resolver: Resolver<SocketOpenResult>| {
-                    resolver.spawn_blocking_map(
-                        move || {
-                            let connect_host = if host.is_empty() { "localhost" } else { host.as_str() };
-                            let p = port as u16;
-                            let addrs: Vec<SocketAddr> = if connect_host == "localhost" {
-                                vec![
-                                    SocketAddr::new(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), p),
-                                    SocketAddr::new(IpAddr::V6(std::net::Ipv6Addr::LOCALHOST), p),
-                                ]
-                            } else if let Ok(ip) = connect_host.parse::<IpAddr>() {
-                                vec![SocketAddr::new(ip, p)]
-                            } else {
-                                match (connect_host, p).to_socket_addrs() {
-                                    Ok(it) => it.collect(),
-                                    Err(err) => return Err(err),
-                                }
-                            };
-                            let mut last_err = None;
-                            for addr in addrs {
-                                match TcpStream::connect(addr) {
-                                    Ok(stream) => return Ok(StreamKind::Tcp(stream)),
-                                    Err(err) => last_err = Some(err),
-                                }
-                            }
-                            Err(last_err.unwrap_or_else(|| io::Error::from_raw_os_error(EINVAL)))
-                        },
-                        open_stream,
-                    )
-                },
-            )
-        })
-        .and_then(|module| {
-            module.async_function("connectUnix", |path: String, resolver: Resolver<SocketOpenResult>| {
-                resolver.spawn_blocking_map(move || connect_unix(&path).map(StreamKind::Unix), open_stream)
-            })
-        })
-        .and_then(|module| {
-            module.async_function("readSocket", |id: f64, resolver: Resolver<(f64, Typed<u8>)>| {
-                drive_read(id as u32, resolver.detached());
-            })
-        })
-        .and_then(|module| {
-            module.async_function("writeSocket", |id: f64, data: Typed<u8>, resolver: Resolver<f64>| {
-                drive_write(id as u32, data.0, 0, resolver.detached());
-            })
-        })
-        .and_then(|module| {
-            // Same write as `writeSocket`, on this thread with zero-copy slice access.
-            module.function(
-                "writeSocketSync",
-                |cx: &mut Cx, id: f64, data: TypedArray<u8>| -> Result<f64, Throw> {
-                    SOCKETS.with_borrow_mut(|m| {
-                        let Some(entry) = m.get(id as u32) else {
-                            return Ok(f64::from(uv_error(EINVAL).0));
-                        };
-                        let slice = cx.slice(data)?;
-                        let mut offset = 0usize;
-                        while offset < slice.len() {
-                            match entry.kind.write(&slice[offset..]) {
-                                Ok(0) => return Ok(uv_errno(&io::Error::from(ErrorKind::WriteZero))),
-                                Ok(n) => offset += n,
-                                Err(err) if err.kind() == ErrorKind::Interrupted => continue,
-                                Err(err) if err.kind() == ErrorKind::WouldBlock => {
-                                    if let Err(perr) = reactor::poll_writable(entry.kind.as_fd().as_raw_fd()) {
-                                        return Ok(uv_errno(&perr));
-                                    }
-                                }
-                                Err(err) => return Ok(uv_errno(&err)),
-                            }
-                        }
-                        Ok(0.0)
-                    })
-                },
-            )
-        })
-        .and_then(|module| {
-            // libuv's `uv_try_write`: what the kernel takes now, without waiting. Returns the
-            // bytes written, or a negative errno. A full write completes the stream's write
-            // request synchronously, as Node's `req.async === false`.
-            module.function(
-                "tryWriteSocket",
-                |cx: &mut Cx, id: f64, data: TypedArray<u8>| -> Result<f64, Throw> {
-                    SOCKETS.with_borrow_mut(|m| {
-                        let Some(entry) = m.get(id as u32) else {
-                            return Ok(f64::from(uv_error(EINVAL).0));
-                        };
-                        let slice = cx.slice(data)?;
-                        let mut offset = 0usize;
-                        while offset < slice.len() {
-                            match entry.kind.write(&slice[offset..]) {
-                                Ok(0) => break,
-                                Ok(n) => offset += n,
-                                Err(err) if err.kind() == ErrorKind::Interrupted => continue,
-                                Err(err) if err.kind() == ErrorKind::WouldBlock => break,
-                                Err(err) if offset == 0 => return Ok(uv_errno(&err)),
-                                Err(_) => break,
-                            }
-                        }
-                        Ok(offset as f64)
-                    })
-                },
-            )
-        })
-        .and_then(|module| {
-            module.async_function("shutdownSocket", |id: f64, resolver: Resolver<f64>| {
-                let errno = SOCKETS.with_borrow_mut(|m| {
-                    m.get(id as u32)
-                        .and_then(|entry| entry.kind.shutdown(Shutdown::Write).err())
-                        .map_or(0.0, |err| uv_errno(&err))
-                });
-                resolver.resolve(errno);
-            })
-        })
-        .and_then(|module| {
-            module.function("cancelSocketRead", |_: &mut Cx, id: f64| {
-                SOCKETS.with_borrow_mut(|m| {
-                    if let Some(entry) = m.get(id as u32) {
-                        entry.closing = true;
-                        reactor::cancel(entry.kind.as_fd().as_raw_fd());
-                    }
-                });
-            })
-        })
-        .and_then(|module| {
-            module.function("closeSocket", |_: &mut Cx, id: f64| {
-                let entry = SOCKETS.with_borrow_mut(|m| m.remove(id as u32));
-                if let Some(entry) = entry {
-                    let _ = entry.kind.shutdown(Shutdown::Both);
-                    reactor::cancel(entry.kind.as_fd().as_raw_fd());
-                }
-            })
-        })
-        .and_then(|module| {
-            module.function("setNoDelay", |_: &mut Cx, id: f64, enable: bool| -> f64 {
-                SOCKETS.with_borrow_mut(|m| match m.get(id as u32) {
-                    Some(StreamEntry {
-                        kind: StreamKind::Tcp(s),
-                        ..
-                    }) => s.set_nodelay(enable).err().map_or(0.0, |err| uv_errno(&err)),
-                    _ => 0.0,
-                })
-            })
-        })
-        .and_then(|module| {
-            // Bytes already in the OS receive buffer. The HTTP agent checks this
-            // before reusing a free socket, including while the loop is blocked.
-            module.function("hasPendingRead", |_: &mut Cx, id: f64| -> bool {
-                SOCKETS.with_borrow_mut(|m| {
-                    let Some(entry) = m.get(id as u32) else {
-                        return false;
-                    };
-                    let fd = entry.kind.as_fd().as_raw_fd();
-                    let mut pending: libc::c_int = 0;
-                    let rc = unsafe { libc::ioctl(fd, libc::FIONREAD, &mut pending) };
-                    rc == 0 && pending > 0
-                })
-            })
-        })
-        .expect("vela:node/net registers once");
+    register(&mut registry.module("vela:node/net")).expect("vela:node/net registers once");
 }

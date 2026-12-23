@@ -5,3 +5,4 @@ edition.workspace = true
 
 [dependencies]
 vela-vm = { path = "../vela-vm", default-features = false }
+vela-sys = { path = "../vela-sys" }

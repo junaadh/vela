@@ -14,7 +14,7 @@ use std::fmt::Write;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::thread::Thread;
+pub use vela_sys::poller::Waker as LoopWaker;
 pub use vela_vm::api::ErrorKind;
 pub use vela_vm::{
     Array, ArrayBuffer, Cx, Element, ElementKind, Function, Handle, Invocation, JsString, JsValue, Kind, NativeFn, Object,
@@ -145,18 +145,16 @@ pub fn watched<R>(
     (result, stop)
 }
 
-/// Sleeps until `deadline` (`None`: for as long as it takes) or until something unparks
-/// this thread, and counts the time as the loop's idle time.
+/// Sleeps until `deadline` (`None`: for as long as it takes) or until a socket of this
+/// thread's loop is ready or a completion comes from another thread, and counts the
+/// time as the loop's idle time.
 pub fn sleep_until(deadline: Option<vela_vm::Instant>) {
     let from = vela_vm::Instant::now();
     if deadline.is_some_and(|at| at <= from) {
         return;
     }
     tell_loop(LoopEvent::Sleeping);
-    match deadline {
-        Some(at) => std::thread::park_timeout(at - from),
-        None => std::thread::park(),
-    }
+    vela_sys::poller::sleep(deadline.map(|at| at - from));
     count_loop(|metrics| metrics.idle += from.elapsed());
     tell_loop(LoopEvent::Woke);
 }
@@ -1186,12 +1184,12 @@ pub struct Slot {
 /// What the loop's thread shares with resolvers and interrupters, on other threads too.
 /// Nothing locks: completions go through a channel the loop only ever drains with
 /// `try_recv` (std's unbounded channel is a lock-free list then), and the loop sleeps
-/// with `park`, woken by `unpark`.
+/// in `vela_sys::poller`, woken by its `Waker`.
 struct Shared {
     sender: Sender<Completion>,
     /// The thread that made the registry, which runs its loop: the registry holds
     /// callbacks that are not `Send`, so it stays there.
-    waker: Thread,
+    waker: LoopWaker,
     interrupt: AtomicBool,
 }
 
@@ -1226,7 +1224,7 @@ impl Default for Registry {
             declarations: Declarations::default(),
             shared: Shared {
                 sender,
-                waker: std::thread::current(),
+                waker: LoopWaker::current(),
                 interrupt: AtomicBool::new(false),
             },
             interrupt_check: None,
@@ -1263,7 +1261,7 @@ impl RawResolver<'_> {
                 index,
             },
             sender: self.shared.sender.clone(),
-            thread: self.shared.waker.clone(),
+            loop_waker: self.shared.waker.clone(),
         }));
         futures.items[index as usize] = Some(Pending {
             promise: self.slot,
@@ -1299,7 +1297,7 @@ struct FutureWaker {
     /// The future's slot in [Futures], in its run.
     future: Slot,
     sender: Sender<Completion>,
-    thread: Thread,
+    loop_waker: LoopWaker,
 }
 
 impl Wake for FutureWaker {
@@ -1309,7 +1307,7 @@ impl Wake for FutureWaker {
 
     fn wake_by_ref(self: &Arc<Self>) {
         let _ = self.sender.send(Completion::Poll(self.future));
-        self.thread.unpark();
+        self.loop_waker.wake();
     }
 }
 
@@ -1384,7 +1382,7 @@ impl<'a, R: IntoJs + Send + 'static> Resolver<'a, R> {
 /// An owned [Resolver] that outlives the host call and settles its promise from any thread.
 pub struct DetachedResolver<R> {
     sender: Sender<Completion>,
-    waker: Thread,
+    waker: LoopWaker,
     slot: Slot,
     settled: bool,
     result: PhantomData<fn(R)>,
@@ -1398,8 +1396,8 @@ impl<R: IntoJs + Send + 'static> DetachedResolver<R> {
             let sender = self.sender.clone();
             let waker = self.waker.clone();
             let ready = Completion::Resume(self.slot, Box::new(move || resume(self)));
-            if sender.send(ready).is_ok() && std::thread::current().id() != waker.id() {
-                waker.unpark();
+            if sender.send(ready).is_ok() {
+                waker.wake();
             }
         })
     }
@@ -1419,10 +1417,8 @@ impl<R: IntoJs + Send + 'static> DetachedResolver<R> {
 
     fn send_settler(mut self, settle: Settler) {
         self.settled = true;
-        if self.sender.send(Completion::Settle(self.slot, settle)).is_ok()
-            && std::thread::current().id() != self.waker.id()
-        {
-            self.waker.unpark();
+        if self.sender.send(Completion::Settle(self.slot, settle)).is_ok() {
+            self.waker.wake();
         }
     }
 }
@@ -1432,10 +1428,8 @@ impl<R> Drop for DetachedResolver<R> {
         if !self.settled {
             let settle: Settler =
                 Box::new(|_| Err(Throw::error("the host dropped the promise's resolver without settling it")));
-            if self.sender.send(Completion::Settle(self.slot, settle)).is_ok()
-                && std::thread::current().id() != self.waker.id()
-            {
-                self.waker.unpark();
+            if self.sender.send(Completion::Settle(self.slot, settle)).is_ok() {
+                self.waker.wake();
             }
         }
     }
@@ -1446,12 +1440,7 @@ impl<R> Resolver<'_, R> {
         self.settled = true;
         // The receiver lives in the registry, which outlives every resolver.
         let _ = self.shared.sender.send(completion);
-        // Avoid setting a stale unpark token on the loop thread itself when a host
-        // function settles or spawns synchronously; only cross-thread completions need
-        // to wake a parked loop.
-        if std::thread::current().id() != self.shared.waker.id() {
-            self.shared.waker.unpark();
-        }
+        self.shared.waker.wake();
     }
 }
 
@@ -1484,7 +1473,7 @@ impl Resolver<'_, ()> {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(task))
                 .unwrap_or_else(|_| Box::new(|_| Err(Throw::error("background task panicked"))));
             if sender.send(Completion::Settle(slot, result)).is_ok() {
-                waker.unpark();
+                waker.wake();
             }
         }
     }
@@ -1508,7 +1497,7 @@ impl Interrupter<'_> {
     /// `RunError::Interrupted`.
     pub fn interrupt(&self) {
         self.shared.interrupt.store(true, Ordering::Relaxed);
-        self.shared.waker.unpark();
+        self.shared.waker.wake();
     }
 }
 

@@ -5,7 +5,7 @@ import { Buffer } from 'node:buffer';
 import { hash, randomBytes } from 'node:crypto';
 import http, { type ClientRequest, type IncomingMessage } from 'node:http';
 import https from 'node:https';
-import type { NetSocketClass as Socket } from 'node:net';
+import type { Socket } from 'node:net';
 import { DOMException } from 'node:internal/per_context/domexception';
 import type { URL } from 'node:internal/url';
 import { CLOSED, CLOSING, CONNECTING, OPEN, Opcode, createFrame } from 'node:internal/websocket/frame';

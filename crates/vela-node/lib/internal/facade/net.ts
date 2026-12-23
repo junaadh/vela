@@ -6,4 +6,6 @@ export * from 'node:net';
 export { default } from 'node:net';
 export const {
   _createServerHandle,
+  BlockList,
+  SocketAddress,
 } = builtin;

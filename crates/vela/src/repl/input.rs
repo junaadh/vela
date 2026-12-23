@@ -7,6 +7,7 @@ use std::io::{self, Read, Write};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::Instant;
+use vela_host::LoopWaker;
 use vela::{
     Error, Poll, RunError,
     diagnostic::Style,
@@ -26,7 +27,7 @@ impl Reader {
     pub fn new(tty: bool, style: Style) -> Self {
         let (request, requests) = mpsc::channel();
         let (send, replies) = mpsc::channel();
-        let main = thread::current();
+        let main = LoopWaker::current();
         thread::spawn(move || {
             while requests.recv().is_ok() {
                 let result = if tty {
@@ -38,7 +39,7 @@ impl Reader {
                 if send.send(result).is_err() {
                     break;
                 }
-                main.unpark();
+                main.wake();
             }
         });
         Self {

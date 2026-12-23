@@ -7,6 +7,7 @@ import {
   EventTarget,
 } from 'node:internal/event_target';
 import { told } from 'node:internal/channel';
+import { countObservers } from 'node:internal/perf/observe';
 import { internalEventLoopUtilization, type EventLoopUtilization } from 'node:internal/perf/event_loop_utilization';
 import { loopMetrics, loopTimes, uptime } from 'vela:node/process';
 import { hrtimeBigInt } from 'node:internal/process/per_thread';
@@ -530,6 +531,28 @@ function enqueueEntry(entry: PerformanceEntry, storeInBuffer = true): void {
   });
 }
 
+/** An entry of something Node measures itself, such as a connection: `PerformanceNodeEntry`. */
+class PerformanceNodeEntry extends PerformanceEntry {
+  #detail: unknown;
+
+  constructor(name: string, type: string, start: number, duration: number, detail: unknown) {
+    super(name, type, start, duration);
+    this.#detail = detail;
+  }
+
+  get detail(): unknown {
+    return this.#detail;
+  }
+
+  override toJSON(): Record<string, unknown> {
+    return { ...super.toJSON(), detail: this.#detail };
+  }
+}
+
+function enqueueNodeEntry(name: string, type: string, start: number, duration: number, detail: object): void {
+  enqueueEntry(new PerformanceNodeEntry(name, type, start, duration, detail), false);
+}
+
 class PerformanceObserverEntryList {
   #entries: PerformanceEntry[];
 
@@ -581,6 +604,11 @@ class PerformanceObserver {
   #buffer: PerformanceEntry[] = [];
   #scheduled = false;
 
+  /** Tells what measures such entries that it observes them, or no longer does. */
+  #count(by: number): void {
+    this.#entryTypes.forEach((type) => countObservers(type, by, enqueueNodeEntry));
+  }
+
   constructor(callback: PerformanceObserverCallback) {
     validateFunction(callback, 'callback');
     this.#callback = callback;
@@ -596,6 +624,7 @@ class PerformanceObserver {
     if (!hasEntryTypes && !hasType) {
       throw new ERR_INVALID_ARG_VALUE('options', options, 'must specify either entryTypes or type');
     }
+    if (activeObservers.has(this)) this.#count(-1);
     if (hasEntryTypes) {
       validateArray(options.entryTypes, 'options.entryTypes');
       this.#entryTypes.clear();
@@ -621,11 +650,12 @@ class PerformanceObserver {
     }
     if (this.#entryTypes.size > 0) {
       activeObservers.add(this);
+      this.#count(1);
     }
   }
 
   disconnect(): void {
-    activeObservers.delete(this);
+    if (activeObservers.delete(this)) this.#count(-1);
     this.#entryTypes.clear();
     this.#buffer = [];
     this.#scheduled = false;

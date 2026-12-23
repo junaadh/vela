@@ -3,8 +3,8 @@
 //! check phases, and settling the promises of async host functions in the poll phase.
 //!
 //! Nothing locks. A [Resolver] sends its completion through a std channel that the loop
-//! only drains with `try_recv`, and wakes the loop with `unpark`; the loop sleeps with
-//! `park_timeout` until its next timer. The worker pool's threads are scoped to
+//! only drains with `try_recv`, and wakes the loop; the loop sleeps in [crate::sleep_until]
+//! until its next timer, a wake or a socket that is ready. The worker pool's threads are scoped to
 //! [Run::run_until_idle], each with its own channel that it drains the same way.
 
 use crate::{Completion, Cx, Error, FromJs, IntoArgs, IntoJs, Registry, Resolver, Rt, Task, Value};
@@ -18,7 +18,7 @@ pub enum Poll {
     /// More is ready to run: poll again.
     Ready,
     /// Nothing to run until this time (the next timer), or until a resolver settles a
-    /// promise (it unparks the loop's thread). `None`: no timer; only a resolver can.
+    /// promise or a socket is ready: sleep with [crate::sleep_until]. `None`: no timer.
     Wait(Option<Instant>),
     /// Nothing keeps the program alive: the run is done.
     Idle,
@@ -60,6 +60,9 @@ pub struct Run<'rt> {
     jobs: Vec<Job<'rt>>,
     /// The loop slept since it last took events: the next were not waiting for it.
     slept: bool,
+    /// The poll phase asked the kernel which sockets are ready.
+    #[cfg(feature = "node")]
+    looked: bool,
 }
 
 /// A task for the worker pool, with the resolver its result settles.
@@ -117,6 +120,8 @@ impl<'rt> Run<'rt> {
             exited: interactive,
             jobs: Vec::new(),
             slept: false,
+            #[cfg(feature = "node")]
+            looked: false,
         }
     }
 
@@ -340,11 +345,13 @@ impl<'rt> Run<'rt> {
                     if vela_node::has_signals() && (self.interactive || self.alive()?) {
                         vela_node::take_signals();
                     }
+                    let served = self.serve_streams()?;
                     let settled = self.drain()?;
                     if settled {
                         self.turn(2)?;
                     }
-                    if settled || called || finalized || self.left & IMMEDIATES != 0 || !self.alive()? {
+                    if settled || called || served || finalized || self.left & IMMEDIATES != 0 || !self.alive()? {
+                        self.look_at_streams()?;
                         self.phase = Phase::Check;
                         continue;
                     }
@@ -355,12 +362,21 @@ impl<'rt> Run<'rt> {
                         (true, _) => Some(Instant::now()),
                         (false, until) => deadline.into_iter().chain(until).min(),
                     };
+                    #[cfg(feature = "node")]
+                    let deadline = if vela_node::net::wakes() { Some(Instant::now()) } else { deadline };
                     match deadline {
-                        Some(deadline) if deadline <= Instant::now() => self.phase = Phase::Check,
+                        Some(deadline) if deadline <= Instant::now() => {
+                            self.look_at_streams()?;
+                            self.phase = Phase::Check;
+                        }
                         deadline => {
                             self.slept = true;
                             #[cfg(feature = "napi")]
                             uv::sleeps();
+                            #[cfg(feature = "node")]
+                            {
+                                self.looked = true;
+                            }
                             return Ok(Poll::Wait(deadline));
                         }
                     }
@@ -375,6 +391,10 @@ impl<'rt> Run<'rt> {
                     if self.left & IMMEDIATES != 0 {
                         self.turn(1)?;
                     }
+                    #[cfg(feature = "node")]
+                    if vela_node::net::closing() {
+                        self.turn(9)?;
+                    }
                     #[cfg(feature = "napi")]
                     self.addon_phase(uv::Phase::Closing)?;
                     self.phase = Phase::Timers;
@@ -385,6 +405,27 @@ impl<'rt> Run<'rt> {
                 }
             }
         }
+    }
+
+    /// Calls back for the sockets found ready: whether there were some.
+    fn serve_streams(&mut self) -> Result<bool, Error> {
+        #[cfg(feature = "node")]
+        if vela_node::net::begin() {
+            self.turn(8)?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    /// The loop goes on without sleeping: serves the sockets that are ready by now, unless the
+    /// kernel was asked in this phase already.
+    fn look_at_streams(&mut self) -> Result<(), Error> {
+        #[cfg(feature = "node")]
+        if !std::mem::take(&mut self.looked) {
+            vela_sys::poller::look();
+            self.serve_streams()?;
+        }
+        Ok(())
     }
 
     /// Calls what addons' libuv handles have due in `phase`: whether there was something.
@@ -415,6 +456,10 @@ impl<'rt> Run<'rt> {
         // can still run while the reader is waiting for the next line.
         #[cfg(feature = "napi")]
         if vela_napi::alive(&mut vm.cx(self.program)) {
+            return Ok(true);
+        }
+        #[cfg(feature = "node")]
+        if vela_node::net::alive() {
             return Ok(true);
         }
         if self.interactive && (self.left & IMMEDIATES != 0 || vm.next_timer().is_some()) {

@@ -4,7 +4,7 @@ import { Buffer } from 'node:buffer';
 import { randomFillSync } from 'node:crypto';
 import type { Blob } from 'node:internal/blob';
 import FixedQueue from 'node:internal/fixed_queue';
-import type { NetSocketClass as Socket } from 'node:net';
+import type { Socket } from 'node:net';
 import { mask } from 'vela:node/buffer';
 
 const { Uint8Array } = primordials;

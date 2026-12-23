@@ -7,7 +7,7 @@ import { AsyncResource } from 'node:async_hooks';
 import { channel } from 'node:diagnostics_channel';
 import EventEmitter, { type EventEmitter as Emitter } from 'node:events';
 import fs from 'node:fs';
-import net, { NetServerClass, type NetSocketClass, type ServerOptions } from 'node:net';
+import net, { Server as NetServer, type Socket as NetSocket, type ServerOptions } from 'node:net';
 import { Duplex } from 'node:stream';
 import { setTimeout } from 'node:timers';
 import tls, { TlsServerClass, type TLSSocketClass, type TLSSocketOptions } from 'node:tls';
@@ -377,6 +377,8 @@ function assertBoolSetting(name: string, value: unknown): boolean {
   return value;
 }
 
+function ignoreOutcome(): void {}
+
 export function getPackedSettings(settings?: Settings): Buffer {
   if (settings === undefined) return Buffer.alloc(0);
   const defaults = getDefaultSettings();
@@ -661,13 +663,16 @@ interface PingWait {
 }
 
 class Http2Session extends EventEmitter {
-  socket: NetSocketClass;
-  readonly [kSocket]: NetSocketClass;
+  socket: NetSocket;
+  readonly [kSocket]: NetSocket;
   #id: number;
   #server: boolean;
   #scheme: string;
   #authority: string;
   #started = false;
+  /** Whether `close` was called, and whether the other end sent GOAWAY. */
+  #leaving = false;
+  #left = false;
   #closed = false;
   #connected = false;
   #queue: Buffer[] = [];
@@ -681,7 +686,7 @@ class Http2Session extends EventEmitter {
   #remoteSettings: Settings;
 
   constructor(
-    socket: NetSocketClass,
+    socket: NetSocket,
     server: boolean,
     scheme: string,
     authority: string,
@@ -703,8 +708,9 @@ class Http2Session extends EventEmitter {
       const buf = chunkToBuffer(chunk, 'utf8');
       this.#apply(http2Feed(this.#id, buf));
     });
-    socket.on('error', (err: Error) => {
-      if (this.#closed) return;
+    socket.on('error', (err: Error & { code?: string }) => {
+      // The other end is within its rights to do so once it, or this end, said goodbye.
+      if (this.#closed || (this.#leaving && !this.#hasOpenStreams()) || (this.#left && err.code === 'ECONNRESET')) return;
       this.emit('error', err);
     });
     socket.on('end', () => {
@@ -713,6 +719,13 @@ class Http2Session extends EventEmitter {
     socket.on('close', () => {
       this.#finish();
     });
+  }
+
+  #hasOpenStreams(): boolean {
+    for (const stream of this.#streams.values()) {
+      if (!stream.destroyed && !(stream.readableEnded && stream.writableEnded)) return true;
+    }
+    return false;
   }
 
   get closed(): boolean {
@@ -769,11 +782,13 @@ class Http2Session extends EventEmitter {
       ArrayPrototypePush(this.#queue, buf);
       return;
     }
-    // The public socket write settles in the poll phase. A timer can run first
-    // and destroy the peer while the next frame is still queued.
-    const socket = this.socket as NetSocketClass & { writeSync?: (data: Uint8Array) => void };
-    if (typeof socket.writeSync === 'function') socket.writeSync(buf);
-    else this.socket.write(buf);
+    // Node's session writes to the handle, and a write that fails is no error: reading tells
+    // that the connection broke.
+    const handle = this.socket._handle;
+    if (handle) {
+      const req = handle.writeBuffer(null, buf);
+      if (typeof req === 'object') req.oncomplete = ignoreOutcome;
+    } else this.socket.write(buf);
   }
 
   #apply(raw: string): number | undefined {
@@ -805,6 +820,7 @@ class Http2Session extends EventEmitter {
     }
     if (ev.t === 'ping_ack' && ev.d !== undefined) this.#ackPing(ev.d);
     if (ev.t === 'goaway') {
+      this.#left = true;
       this.emit('goaway', ev.code ?? 0, ev.last ?? 0);
       this.#finish();
     }
@@ -1020,6 +1036,7 @@ class Http2Session extends EventEmitter {
   close(callback?: () => void): void {
     if (callback) this.once('close', callback);
     if (this.#closed) return;
+    this.#leaving = true;
     const raw = http2Goaway(this.#id);
     const outcome = JSONParse(raw) as H2Outcome;
     if (outcome.w.length > 0 && this.#started) this.#write(Buffer.from(outcome.w, 'base64'));
@@ -1376,7 +1393,7 @@ function wireSession(server: Emitter, session: Http2Session): void {
   });
 }
 
-function armTimeout(server: Emitter, socket: NetSocketClass, msecs: () => number): void {
+function armTimeout(server: Emitter, socket: NetSocket, msecs: () => number): void {
   const ms = msecs();
   if (ms > 0) socket.setTimeout(ms);
   socket.on('timeout', () => {
@@ -1389,7 +1406,7 @@ interface Http2ServerOptions extends ServerOptions {
   settings?: Settings;
 }
 
-export class Http2Server extends NetServerClass {
+export class Http2Server extends NetServer {
   #timeoutMs = 0;
   #maxPings: number;
   #settings: Settings | undefined;
@@ -1403,7 +1420,7 @@ export class Http2Server extends NetServerClass {
     });
     this.#maxPings = options?.maxOutstandingPings ?? 10;
     this.#settings = options?.settings;
-    this.on('connection', (socket: NetSocketClass) => {
+    this.on('connection', (socket: NetSocket) => {
       armTimeout(this, socket, () => this.#timeoutMs);
       const session = new ServerHttp2Session(socket, true, 'http', '', this.#maxPings, this.#settings);
       session.start();
@@ -1517,7 +1534,7 @@ export function connect(
   else if (options !== undefined) opts = options;
   const target = parseAuthority(authority);
   const maxPings = opts.maxOutstandingPings ?? 10;
-  let socket: NetSocketClass;
+  let socket: NetSocket;
   if (target.scheme === 'http') {
     socket = net.connect({ host: target.host, port: target.port });
   } else {

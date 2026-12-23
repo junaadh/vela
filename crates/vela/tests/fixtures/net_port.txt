@@ -1,0 +1,51 @@
+address 127.0.0.1 IPv4 number
+true true opening undefined {}
+connectionAttempt 127.0.0.1,port,4
+connect 
+ready 
+open 127.0.0.1 IPv4 true undefined
+echo héllo
+finish 
+echo bye
+end 
+close false
+19 9 true closed 127.0.0.1
+open open IPv4; data héllo; data bye; end; close false 9 19 false
+large 3000880 true true true true
+large 3000880 true true true true
+Error connect ECONNREFUSED 127.0.0.1:port ECONNREFUSED true connect 127.0.0.1 true errno,code,syscall,address,port
+close true
+Error connect ENOENT /nowhere/at/all ENOENT true connect /nowhere/at/all false errno,code,syscall,address
+listen EADDRINUSE: address already in use 127.0.0.1:port EADDRINUSE listen false
+RangeError ERR_SOCKET_BAD_PORT Port should be >= 0 and < 65536. Received type number (65536).
+TypeError ERR_MISSING_ARGS The "options" or "port" or "path" argument must be specified
+Error ERR_SERVER_ALREADY_LISTEN Listen method has been called more than once without closing.
+TypeError ERR_INVALID_IP_ADDRESS Invalid IP address: x
+RangeError ERR_OUT_OF_RANGE The value of "fd" is out of range. It must be >= 0 && <= 2147483647. Received -1
+TypeError ERR_INVALID_ARG_TYPE The "options" argument must be of type object. Received type number (1)
+TypeError ERR_MISSING_ARGS The "options" or "port" or "path" argument must be specified
+no error
+RangeError ERR_SOCKET_BAD_PORT options.port should be >= 0 and < 65536. Received type number (-1).
+TypeError ERR_INVALID_ARG_VALUE The argument 'options' must have the property "port" or "path". Received { host: 'x' }
+TypeError ERR_INVALID_ARG_TYPE The "msecs" argument must be of type number. Received type string ('1')
+ERR_SERVER_NOT_RUNNING Server is not running.
+there half open true writeOnly
+late
+there half open true writeOnly
+onread late 4
+true
+there read ECONNRESET
+reset close false true
+AbortError
+ERR_IP_BLOCKED IP(127.0.0.1) is blocked by net.BlockList
+timeout 20
+there half open true writeOnly
+true true true true
+write ERR_STREAM_DESTROYED
+localAddress,localPort,localFamily,remoteAddress,remotePort,remoteFamily
+lookup some.name {"hints":1024,"all":true}
+failed ::1 6 ECONNREFUSED
+attempt 127.0.0.1 4
+::1:port,127.0.0.1:port
+lookup some.name {"hints":1024,"all":true}
+AggregateError ECONNREFUSED connect ECONNREFUSED ::1:port; connect ECONNREFUSED 127.0.0.1:port

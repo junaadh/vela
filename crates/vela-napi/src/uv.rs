@@ -10,9 +10,10 @@ use crate::work::{CANCELLED, POOL, RUNNING, WAITING};
 use crate::*;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::thread::{self, Thread};
+use std::thread;
 use std::time::{Duration, Instant};
 use vela_sys::errors::{UV_ERRORS, uv_code};
+use vela_sys::poller::Waker;
 use vela_sys::reactor::{self, Interest};
 
 type Callback = unsafe extern "C" fn(*mut uv_handle_t);
@@ -104,7 +105,7 @@ pub struct uv_loop_t {
 
 /// How other threads tell a loop.
 struct Signal {
-    thread: Thread,
+    waker: Waker,
     /// An async handle was sent to.
     sent: AtomicBool,
     /// The requests whose work ended, and their status.
@@ -260,7 +261,7 @@ impl Loop {
     fn give(&mut self) -> *mut uv_loop_t {
         let given = self.given.get_or_insert_with(|| {
             self.time = uv_hrtime() / 1_000_000;
-            let signal = Signal { thread: thread::current(), sent: AtomicBool::new(false), worked: Mutex::default() };
+            let signal = Signal { waker: Waker::current(), sent: AtomicBool::new(false), worked: Mutex::default() };
             Box::leak(Box::new(uv_loop_t { data: std::ptr::null_mut(), private: [0; _], signal }))
         });
         let given = std::ptr::from_ref(*given).cast_mut();
@@ -445,10 +446,10 @@ pub fn sleeps() {
         for watch in &of.polls {
             for (told, (event, interest)) in watch.told.iter().zip([(!UV_WRITABLE, Interest::Read), (UV_WRITABLE, Interest::Write)]) {
                 if watch.events & event != 0 && !told.swap(true, Ordering::AcqRel) {
-                    let (flag, thread) = (told.clone(), thread::current());
+                    let (flag, waker) = (told.clone(), Waker::current());
                     let ready = Box::new(move || {
                         flag.store(false, Ordering::Release);
-                        thread.unpark();
+                        waker.wake();
                     });
                     if reactor::wait(watch.fd, interest, ready).is_err() {
                         told.store(false, Ordering::Release);
@@ -884,7 +885,7 @@ pub unsafe extern "C" fn uv_async_send(at: *mut uv_async_t) -> c_int {
         let signal = &(*(*at).handle.uv_loop).signal;
         if (*at).pending.swap(1, Ordering::AcqRel) == 0 {
             signal.sent.store(true, Ordering::Release);
-            signal.thread.unpark();
+            signal.waker.wake();
         }
     }
     0
@@ -967,7 +968,7 @@ pub unsafe extern "C" fn uv_queue_work(uv_loop: *mut uv_loop_t, at: *mut uv_work
 impl Signal {
     fn end(&self, request: usize, status: c_int) {
         self.worked.lock().unwrap().push_back((request, status));
-        self.thread.unpark();
+        self.waker.wake();
     }
 }
 

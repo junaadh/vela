@@ -5,6 +5,7 @@
 interface VelaTimeout {
   _idleTimeout: number;
   _onTimeout: unknown;
+  _timerArgs: unknown[] | undefined;
   _repeat: number | null;
   _destroyed: boolean;
   ref(): this;

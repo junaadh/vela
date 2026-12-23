@@ -20,6 +20,8 @@ declare module 'vela:node/process' {
   export function writeBytes(fd: number, bytes: Uint8Array): void;
   /** Whether file descriptor `fd` is a terminal. */
   export function isatty(fd: number): boolean;
+  /** What file descriptor `fd` is: TCP, TTY, UDP, FILE, PIPE or unknown, from 0. */
+  export function handleType(fd: number): number;
   export function setRawMode(fd: number, raw: boolean): void;
   /** A descriptor of its own for the terminal `fd`, or `fd` where there is none to have. */
   export function openTerminal(fd: number): number;
@@ -240,6 +242,8 @@ interface VelaInternalBindings {
     setResourceInitHook(init: ((resource: object, type: string) => number) | undefined): void;
     /** `TickObject` destroy after `process.nextTick`, for `async_hooks`. */
     setNativeImmediate(callback: () => void): void;
+    /** What serves the sockets that are ready, and the handles that were closed: one callback a call. */
+    setStreamHooks(ready: () => boolean, closed: () => boolean): void;
     /** What to do once listeners took an uncaught exception, which `uncaughtHandled` does. */
     setUncaughtHandledHook(handled: () => void): void;
     uncaughtHandled(): void;
@@ -737,26 +741,48 @@ declare function queueMicrotask(callback: () => void): void;
 
 declare module 'vela:node/net' {
   export function isIP(input: string): number;
-  export function listenTcp(host: string, port: number): [number, number, string, string, number];
-  export function listenUnix(path: string): [number, number];
-  export function accept(id: number): Promise<[number, number, string, string, number, string, string, number]>;
-  export function hasListener(id: number): boolean;
-  export function closeListener(id: number): void;
-  export function connectTcp(host: string, port: number): Promise<[number, number, string, string, number, string, string, number]>;
-  export function connectUnix(path: string): Promise<[number, number, string, string, number, string, string, number]>;
-  export function readSocket(id: number): Promise<[number, Uint8Array]>;
-  export function writeSocket(id: number, data: Uint8Array): Promise<number>;
-  /** `writeSocket` on this thread. Returns an errno, `0` when the bytes are written. */
-  export function writeSocketSync(id: number, data: Uint8Array): number;
-  /** Writes what the kernel takes now: the byte count, or a negative errno. */
-  export function tryWriteSocket(id: number, data: Uint8Array): number;
-  export function shutdownSocket(id: number): Promise<number>;
-  export function closeSocket(id: number): void;
-  /** Wake a blocked read so destroy can deliver bytes already received. */
-  export function cancelSocketRead(id: number): void;
+  /** A stream with no socket yet: its id, which the calls below take. They give 0 or an error. */
+  export function open(isPipe: boolean): number;
+  /** Has the stream use the descriptor `fd`. */
+  export function adopt(id: number, fd: number): number;
+  export function bind(id: number, host: string, port: number, flags: number): number;
+  export function bindPath(id: number, path: string): number;
+  export function listen(id: number, backlog: number): number;
+  export function connect(id: number, host: string, port: number): number;
+  export function connectPath(id: number, path: string): number;
+  /** With `intoMemory`, `nextEvent` only tells that there is something to `readInto`. */
+  export function readStart(id: number, intoMemory: boolean): number;
+  export function readStop(id: number): number;
+  /** How many bytes came, 0 for none yet, or an error or the end. */
+  export function readInto(id: number, memory: Uint8Array): number;
+  /** An error, or twice how many bytes it is, plus one when some of them wait. */
+  export function writeBuffer(id: number, data: Uint8Array): number;
+  /** As `writeBuffer`; `encoding` is 0 for Latin-1, 1 for UTF-8, 2 for UTF-16. */
+  export function writeString(id: number, data: string, encoding: number): number;
+  /** As `writeBuffer`; with `encoded`, each chunk is followed by its encoding. */
+  export function writev(id: number, chunks: readonly unknown[], encoded: boolean): number;
+  export function shutdown(id: number): number;
+  export function close(id: number, reset: boolean): number;
+  /** The callbacks of a stream that was closed were made. */
+  export function closed(): void;
+  export function setRef(id: number, refed: boolean): number;
+  export function descriptor(id: number): number;
+  /** How many bytes wait to be written. */
+  export function queued(id: number): number;
+  export function sockname(id: number): [err: number, address: string, family: string, port: number];
+  export function peername(id: number): [err: number, address: string, family: string, port: number];
   export function setNoDelay(id: number, enable: boolean): number;
-  /** Whether the OS receive buffer already holds unread bytes. */
+  export function setKeepAlive(id: number, enable: boolean, delay: number, interval: number, count: number): number;
+  export function setTypeOfService(id: number, value: number): number;
+  export function typeOfService(id: number): number;
+  export function setMode(id: number, mode: number): number;
+  /** Whether the kernel's receive buffer holds bytes for it. */
   export function hasPendingRead(id: number): boolean;
+  /**
+   * The next thing that happened to a stream: `told` gets what (0: nothing more), the stream's id and the
+   * outcome. The bytes that were read are the result.
+   */
+  export function nextEvent(told: Int32Array): ArrayBuffer | undefined;
 }
 
 declare module 'vela:node/tls' {

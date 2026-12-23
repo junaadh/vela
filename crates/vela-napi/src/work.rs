@@ -8,8 +8,8 @@ use crate::scope::{Resource, leave};
 use crate::*;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
-use std::thread::{self, Thread};
 use vela_host::Pool;
+use vela_sys::poller::Waker;
 
 type Execute = unsafe extern "C" fn(napi_env, *mut c_void);
 type Complete = unsafe extern "C" fn(napi_env, napi_status, *mut c_void);
@@ -28,14 +28,14 @@ pub(crate) static POOL: LazyLock<Pool> = LazyLock::new(|| {
 
 /// What the pool's threads tell a loop: the ids of the works that ended.
 struct Ended {
-    loop_thread: Thread,
+    waker: Waker,
     ids: Mutex<VecDeque<usize>>,
 }
 
 impl Ended {
     fn push(&self, id: usize) {
         self.ids.lock().unwrap().push_back(id);
-        self.loop_thread.unpark();
+        self.waker.wake();
     }
 }
 
@@ -63,7 +63,7 @@ thread_local! {
         made: HashMap::new(),
         next: 1,
         queued: 0,
-        ended: Arc::new(Ended { loop_thread: thread::current(), ids: Mutex::default() }),
+        ended: Arc::new(Ended { waker: Waker::current(), ids: Mutex::default() }),
     });
 }
 

@@ -19,6 +19,8 @@ pub mod fs;
 #[cfg(not(target_family = "wasm"))]
 mod os;
 pub mod pages;
+#[cfg_attr(target_family = "wasm", path = "poller_none.rs")]
+pub mod poller;
 #[cfg(not(target_family = "wasm"))]
 pub mod process;
 #[cfg(not(target_family = "wasm"))]
@@ -30,6 +32,8 @@ pub mod region;
 pub mod shared;
 #[cfg(not(target_family = "wasm"))]
 pub mod signal;
+#[cfg(not(target_family = "wasm"))]
+pub mod socket;
 pub mod stack;
 #[cfg(not(target_family = "wasm"))]
 pub mod tty;

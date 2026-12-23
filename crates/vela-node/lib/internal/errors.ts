@@ -977,6 +977,65 @@ class ErrnoException extends Error {
   }
 }
 
+/** The errors of several attempts at one thing, with the `code` of the first. */
+class NodeAggregateError extends AggregateError {
+  declare code: unknown;
+
+  constructor(errors: Error[], message?: string) {
+    super(new SafeArrayIterator(errors), message);
+    this.code = (errors[0] as { code?: unknown } | undefined)?.code;
+  }
+
+  get [kIsNodeError](): boolean {
+    return true;
+  }
+
+  get ['constructor'](): AggregateErrorConstructor {
+    return AggregateError;
+  }
+}
+
+/** The error of a libuv call about an address, with libuv's words. */
+class UVExceptionWithHostPort extends Error {
+  declare errno: number;
+  declare code: string;
+  declare syscall: string;
+  declare address: string | null | undefined;
+  declare port: number | undefined;
+
+  /**
+   * @param err - A libuv error number
+   * @param syscall
+   * @param address
+   * @param port
+   */
+  constructor(err: number, syscall: string, address?: string | null, port?: number | null) {
+    const { 0: code, 1: uvmsg } = uvErrmapGet(err) || uvUnmappedError;
+    const message = `${syscall} ${code}: ${uvmsg}`;
+    let details = '';
+
+    if (port && port > 0) {
+      details = ` ${address}:${port}`;
+    } else if (address) {
+      details = ` ${address}`;
+    }
+
+    super(`${message}${details}`);
+
+    this.code = code;
+    this.errno = err;
+    this.syscall = syscall;
+    this.address = address;
+    if (port) {
+      this.port = port;
+    }
+  }
+
+  get ['constructor'](): ErrorConstructor {
+    return Error;
+  }
+}
+
 /**
  * Deprecated, new Error is `UVExceptionWithHostPort()`
  * New function added the error description directly
@@ -988,6 +1047,8 @@ class ExceptionWithHostPort extends Error {
   declare syscall: string;
   declare address: string | undefined;
   declare port: number | undefined;
+  declare localAddress?: string;
+  declare localPort?: number;
 
   /**
    * @param err - A libuv error number
@@ -996,7 +1057,13 @@ class ExceptionWithHostPort extends Error {
    * @param port
    * @param additional
    */
-  constructor(err: number | PermissionModelError, syscall: string, address?: string, port?: number, additional?: string) {
+  constructor(
+    err: number | PermissionModelError,
+    syscall: string,
+    address?: string,
+    port?: number | null,
+    additional?: string,
+  ) {
     // TODO(joyeecheung): We have to use the type-checked
     // getSystemErrorName(err) to guard against invalid arguments from users.
     // This can be replaced with [ code ] = errmap.get(err) when this method
@@ -1065,6 +1132,8 @@ export {
   ErrnoException,
   UVException,
   ExceptionWithHostPort,
+  UVExceptionWithHostPort,
+  NodeAggregateError,
   exitCodes,
   inspectWithNoCustomRetry,
   isStackOverflowError,
@@ -1373,6 +1442,21 @@ E('ERR_OUT_OF_RANGE',
     return msg;
   }, RangeError, HideStackFramesError);
 E('ERR_INVALID_IP_ADDRESS', 'Invalid IP address: %s', TypeError);
+E('ERR_INVALID_ADDRESS', 'Invalid socket address', Error);
+E('ERR_INVALID_ADDRESS_FAMILY', function(
+  this: Error & { host?: unknown; port?: unknown },
+  addressType: unknown,
+  host: unknown,
+  port: unknown,
+) {
+  this.host = host;
+  this.port = port;
+  return `Invalid address family: ${addressType} ${host}:${port}`;
+}, RangeError);
+E('ERR_INVALID_FD_TYPE', 'Unsupported fd type: %s', TypeError);
+E('ERR_IP_BLOCKED', (ip: string) => `IP(${ip}) is blocked by net.BlockList`, Error);
+E('ERR_SOCKET_CONNECTION_TIMEOUT', 'Socket connection timeout', Error);
+E('ERR_SOCKET_HANDLE_ADOPTED', 'The bound socket has already been adopted by a server or socket', Error);
 E('ERR_SERVER_ALREADY_LISTEN', 'Listen method has been called more than once without closing.', Error);
 E('ERR_SERVER_NOT_RUNNING', 'Server is not running.', Error);
 E('ERR_SOCKET_CLOSED', 'Socket is closed', Error);

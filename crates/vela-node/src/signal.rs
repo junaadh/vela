@@ -4,6 +4,7 @@
 use std::cell::{Cell, RefCell};
 
 use vela_host::{DetachedResolver, Registry, Resolver};
+use vela_sys::poller::Waker;
 use vela_sys::reactor::{self, Interest};
 use vela_sys::signal::Listener;
 use vela_vm::Cx;
@@ -70,16 +71,14 @@ fn wait_for(id: u32, resolver: DetachedResolver<f64>) {
             (0, _) => {
                 let fd = watched.listener.fd();
                 watched.pending = Some(resolver);
-                let loop_thread = std::thread::current();
+                let waker = Waker::current();
                 let _ = reactor::wait(
                     fd,
                     Interest::Read,
                     Box::new(move || {
                         // The byte is readable now; the handler may not have counted it.
                         vela_sys::signal::note();
-                        if std::thread::current().id() != loop_thread.id() {
-                            loop_thread.unpark();
-                        }
+                        waker.wake();
                     }),
                 );
             }

@@ -6,7 +6,7 @@ use std::sync::{
     Arc, Condvar, LazyLock, Mutex,
     atomic::{AtomicUsize, Ordering},
 };
-use std::thread::{self, Thread};
+use vela_sys::poller::Waker;
 
 type CallJs = unsafe extern "C" fn(napi_env, napi_value, *mut c_void, *mut c_void);
 const FULL: napi_status = 15;
@@ -19,7 +19,7 @@ struct State {
     aborted: bool,
 }
 struct Queue {
-    owner: Thread,
+    owner: Waker,
     state: Mutex<State>,
     space: Condvar,
     context: usize,
@@ -96,7 +96,7 @@ pub unsafe extern "C" fn napi_create_threadsafe_function(
         };
         let resource = Resource::new(env, cx, resource, name)?;
         let q = Arc::new(Queue {
-            owner: thread::current(),
+            owner: Waker::current(),
             context: context as usize,
             limit,
             state: Mutex::new(State {
@@ -212,7 +212,7 @@ pub unsafe extern "C" fn napi_call_threadsafe_function(
         if mode == 0 {
             return FULL;
         }
-        if q.owner.id() == thread::current().id() {
+        if q.owner.is_current() {
             return 21;
         }
         s = q.space.wait(s).unwrap();
@@ -221,7 +221,7 @@ pub unsafe extern "C" fn napi_call_threadsafe_function(
         return CLOSING;
     }
     s.pending.push_back(data as usize);
-    q.owner.unpark();
+    q.owner.wake();
     NAPI_OK
 }
 #[unsafe(no_mangle)]
@@ -268,7 +268,7 @@ pub unsafe extern "C" fn napi_release_threadsafe_function(
         s.users = 0;
     }
     q.space.notify_all();
-    q.owner.unpark();
+    q.owner.wake();
     NAPI_OK
 }
 fn reference(handle: *mut c_void, value: bool) -> napi_status {

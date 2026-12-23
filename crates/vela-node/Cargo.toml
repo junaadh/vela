@@ -13,7 +13,7 @@ vela-host = { path = "../vela-host" }
 vela-sys = { path = "../vela-sys" }
 unicode-width = "0.2"
 # Safe wrappers of the system calls `process` makes (umask, kill, the ids).
-rustix = { version = "1", features = ["process", "fs", "event"] }
+rustix = { version = "1", features = ["process", "fs", "event", "net"] }
 # `bind`/`connect` of a Unix socket whose path is longer than `sockaddr_un.sun_path`.
 libc = "0.2"
 # The WHATWG URL parser and UTS 46 under `URL` (Node uses ada for both).

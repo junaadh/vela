@@ -542,6 +542,10 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
         if (!promiseHooksOn()) asyncEnterStack.length = 0;
       },
       activeTimers,
+      setStreamHooks: (ready: () => boolean, closed: () => boolean): void => {
+        streamHooks.ready = ready;
+        streamHooks.closed = closed;
+      },
       setNativeImmediate: (callback: () => void): void => {
         timerState.native.push(callback);
       },
