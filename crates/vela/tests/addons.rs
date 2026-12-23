@@ -159,3 +159,12 @@ fn what_an_addon_holds_lives_as_in_node() {
         assert_eq!(output.status.code(), Some(code));
     }
 }
+
+/// `napi_run_script`, objects made with their properties, and cleanup hooks that end later.
+#[cfg(feature = "node")]
+#[test]
+fn scripts_and_asynchronous_cleanup_run_as_in_node() {
+    let Some(dir) = build("more") else { return };
+    let output = run(&dir, "more", &["threads"]);
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/addons/more.txt"), "{output:?}");
+}

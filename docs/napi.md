@@ -40,7 +40,15 @@ uncaught exception none of them do. An addon's Node-API version
 (`node_api_module_get_api_version_v1`) is read: one above 10 is refused, and before 10
 only objects, functions and symbols can be referenced.
 
-Remaining limitations include `napi_get_uv_event_loop`, `napi_run_script`, memory
+`napi_run_script` runs a classic script, whose `let` and `const` later scripts see, through
+the same path as `vm`. An asynchronous cleanup hook holds the process until its handle is
+removed, from any thread.
+
+`napi_get_uv_event_loop` always fails with `napi_generic_failure`: Vela's loop is not
+libuv's, and a loop that nobody runs would only hang the addon. An addon can expect async
+work, thread-safe functions and cleanup hooks to work instead.
+
+Remaining limitations include memory
 the addon owns (`napi_create_external_arraybuffer` and `napi_create_external_buffer`
 return `napi_no_external_buffers_allowed`, which Node-API allows, and addons fall back
 to copying), detaching array buffers, shared array buffers, and freeing the functions an

@@ -155,6 +155,10 @@ const DEFAULT_VERSION: i32 = 8;
 /// `NAPI_VERSION_EXPERIMENTAL`.
 const EXPERIMENTAL: i32 = i32::MAX;
 
+/// Compiles and runs its argument as a classic script: the embedder's, which has the
+/// compiler.
+pub type Script = std::rc::Rc<dyn Fn(&mut Cx<'_>, String) -> std::result::Result<JsValue, Throw>>;
+
 /// What a call of a native function gives `napi_get_cb_info`: its handles.
 pub struct CallbackInfo {
     this: Handle,
@@ -207,6 +211,7 @@ pub struct Env {
     pub(crate) fatal: RefCell<Option<Throw>>,
     /// The Node-API version the addon asks for.
     pub(crate) version: i32,
+    pub(crate) script: Script,
     pub(crate) references: RefCell<Slab<Reference>>,
     pub(crate) instance_data: Cell<(*mut c_void, Option<Key>)>,
     pub(crate) finalizers: RefCell<Finalizers>,
@@ -545,7 +550,8 @@ fn coded_error(cx: &mut Cx<'_>, message: &str, code: &str) -> Throw {
 
 /// Loads the addon at `path` (`require` of a `.node` file, through `vela:addons`):
 /// its exports. `global` is `globalThis`; `node` the target Node version.
-pub fn load(cx: &mut Cx<'_>, path: &str, global: JsValue, node: u32) -> std::result::Result<JsValue, Throw> {
+/// [Env::script] for `napi_run_script`.
+pub fn load(cx: &mut Cx<'_>, path: &str, global: JsValue, node: u32, script: Script) -> std::result::Result<JsValue, Throw> {
     let Ok(c_path) = CString::new(path) else {
         return Err(coded_error(cx, &format!("invalid path: {path}"), "ERR_DLOPEN_FAILED"));
     };
@@ -611,6 +617,7 @@ pub fn load(cx: &mut Cx<'_>, path: &str, global: JsValue, node: u32) -> std::res
         pending: RefCell::new(None),
         fatal: RefCell::new(None),
         version,
+        script,
         references: RefCell::default(),
         instance_data: Cell::new((std::ptr::null_mut(), None)),
         finalizers: RefCell::default(),

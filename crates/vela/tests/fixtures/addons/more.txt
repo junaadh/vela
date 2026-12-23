@@ -1,0 +1,26 @@
+'1 + 2' 0 false 3
+'var shared = 4; let lexical = 5; function named() { return shared + lexical; }' 0 false undefined
+'named()' 0 false 9
+'this === globalThis' 0 false true
+'typeof require + typeof module' 0 false 'undefinedundefined'
+4 false 9
+'lexical = 6; delete globalThis.shared' 0 false false
+'let lexical' 9 true SyntaxError: Identifier 'lexical' has already been declared
+'undefinedName' 9 true ReferenceError: undefinedName is not defined
+'throw 7' 9 true 7
+'throw null' 9 true null
+"'π ' + '\\u{1f600}'" 0 false 'π 😀'
+'' 0 false undefined
+5 3 false undefined
+{ toString: [Function: toString] } 3 false undefined
+    at <anonymous>:1:1
+[ '0', '1', 'b', 'a', 'seen', '__proto__', Symbol(key) ] 8 yes true
+{ value: 6, writable: true, enumerable: true, configurable: true } { value: 7, writable: true, enumerable: true, configurable: true }
+[Object: null prototype] { x: 1 } [Object: null prototype] {} -4
+0 1 1
+exit
+plain, added last
+ends later
+ends at once
+plain, added first
+done on a thread

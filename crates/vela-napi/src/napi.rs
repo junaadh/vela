@@ -310,6 +310,39 @@ pub unsafe extern "C" fn napi_create_array_with_length(env: napi_env, length: us
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn node_api_create_object_with_properties(
+    env: napi_env,
+    prototype_or_null: napi_value,
+    property_names: *const napi_value,
+    property_values: *const napi_value,
+    property_count: usize,
+    result: *mut napi_value,
+) -> napi_status {
+    run(env, |env, cx| {
+        if result.is_null() {
+            return Err(status(NAPI_INVALID_ARG));
+        }
+        let prototype = if prototype_or_null.is_null() { cx.push_handle(cx.null())? } else { handle_of(prototype_or_null)? };
+        let names = arguments(property_count, property_names)?;
+        let values = arguments(property_count, property_values)?;
+        for name in &names {
+            let name = cx.handle_at(*name)?;
+            if !matches!(cx.kind(name)?, Kind::String | Kind::Symbol) {
+                return Err(status(NAPI_NAME_EXPECTED));
+            }
+        }
+        // Without a prototype there is no setter for a property to meet.
+        let null = cx.push_handle(cx.null())?;
+        let object = call_builtin(env, cx, &["Object", "create"], &[null])?;
+        for (name, value) in names.into_iter().zip(values) {
+            set_property(env, cx, object, name, value)?;
+        }
+        call_builtin(env, cx, &["Reflect", "setPrototypeOf"], &[object, prototype])?;
+        write_handle(result, object)
+    })
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_create_object(env: napi_env, result: *mut napi_value) -> napi_status {
     run(env, |_, cx| {
         let object = cx.new_object()?;
@@ -1967,9 +2000,21 @@ pub unsafe extern "C" fn napi_module_register(module: *mut napi_module) {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_run_script(env: napi_env) -> napi_status {
-    // Vela does not evaluate source at run time (no `eval`).
-    run(env, |_, _| Err(status(NAPI_GENERIC_FAILURE)))
+pub unsafe extern "C" fn napi_run_script(env: napi_env, script: napi_value, result: *mut napi_value) -> napi_status {
+    run_js(env, |env, cx| {
+        if result.is_null() {
+            return Err(status(NAPI_INVALID_ARG));
+        }
+        let code = String::from_utf16_lossy(&string_units(cx, script)?);
+        match (env.script)(cx, code) {
+            Ok(value) => write(result, to_napi(cx, value)?),
+            // The exception is left pending, and the status is this one all the same.
+            Err(thrown) => {
+                env.throw(cx, thrown);
+                Err(status(NAPI_GENERIC_FAILURE))
+            }
+        }
+    })
 }
 
 // Callback scopes and async contexts: Vela has no async hooks, so they carry nothing.
@@ -2017,13 +2062,16 @@ macro_rules! not_yet {
     )*};
 }
 
-// Shared array buffers and objects made with properties are not there yet.
+/// Vela's loop is not libuv's, and nothing here could stand in for a `uv_loop_t`, so this
+/// always fails. An addon that wants the loop can use async work and thread-safe functions.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn napi_get_uv_event_loop(env: napi_env, uv_loop: *mut *mut c_void) -> napi_status {
+    basic(env, |_| Err(status(if uv_loop.is_null() { NAPI_INVALID_ARG } else { NAPI_GENERIC_FAILURE })))
+}
+
+// Shared array buffers are not there yet.
 not_yet!(
-    napi_get_uv_event_loop,
-    napi_add_async_cleanup_hook,
-    napi_remove_async_cleanup_hook,
     node_api_create_external_sharedarraybuffer,
     node_api_is_sharedarraybuffer,
     node_api_create_sharedarraybuffer,
-    node_api_create_object_with_properties,
 );

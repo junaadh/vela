@@ -7,6 +7,9 @@
 //! JavaScript is not called any more. After `process.exit`, or an exception nothing
 //! caught, none of it runs.
 use crate::*;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread::{self, Thread};
 
 /// Values by index, whose places are used again.
 pub(crate) struct Slab<T> {
@@ -88,15 +91,37 @@ enum Cleanup {
         fun: unsafe extern "C" fn(*mut c_void),
         arg: *mut c_void,
     },
+    Async(*mut AsyncHook),
     /// The finalizers an environment still has.
     Env(*const Env),
 }
 
+/// A `napi_async_cleanup_hook_handle`: a hook that says when it is done, by removing itself.
+pub struct AsyncHook {
+    env: *const Env,
+    fun: unsafe extern "C" fn(napi_async_cleanup_hook_handle, *mut c_void),
+    arg: *mut c_void,
+    /// Once it runs: what waits for it.
+    running: Option<Arc<Unfinished>>,
+}
+
+pub type napi_async_cleanup_hook_handle = *mut AsyncHook;
+
+/// The asynchronous hooks that run, which may end on any thread.
+struct Unfinished {
+    count: AtomicUsize,
+    waiting: Thread,
+}
+
 impl Cleanup {
     fn env(&self) -> &'static Env {
-        let (Cleanup::Hook { env, .. } | Cleanup::Env(env)) = self;
+        let env = match *self {
+            Cleanup::Hook { env, .. } | Cleanup::Env(env) => env,
+            // SAFETY: a handle lives until it is removed, which takes it out of the queue.
+            Cleanup::Async(hook) => unsafe { (*hook).env },
+        };
         // SAFETY: environments are never freed.
-        unsafe { &**env }
+        unsafe { &*env }
     }
 }
 
@@ -215,6 +240,7 @@ pub fn close(cx: &mut Cx<'_>) {
             item.env().closing.set(true);
         }
     });
+    let unfinished = Arc::new(Unfinished { count: AtomicUsize::new(0), waiting: thread::current() });
     while let Some(next) = CLEANUP.with_borrow_mut(Vec::pop) {
         let env = next.env();
         match next {
@@ -225,8 +251,26 @@ pub fn close(cx: &mut Cx<'_>) {
                     std::ptr::null_mut()
                 });
             }
+            Cleanup::Async(hook) => {
+                unfinished.count.fetch_add(1, Ordering::Relaxed);
+                // SAFETY: as in [Cleanup::env]; the hook may remove itself, so it is not
+                // touched after the call.
+                let (fun, arg) = unsafe {
+                    (*hook).running = Some(unfinished.clone());
+                    ((*hook).fun, (*hook).arg)
+                };
+                let _ = env.call_into(cx, |_| {
+                    // SAFETY: the addon's hook, with its handle and the argument it gave.
+                    unsafe { fun(hook, arg) };
+                    std::ptr::null_mut()
+                });
+            }
             Cleanup::Env(_) => env.finalize_all(cx),
         }
+    }
+    // As in Node, one that never ends keeps the process.
+    while unfinished.count.load(Ordering::Acquire) > 0 {
+        thread::park();
     }
 }
 
@@ -257,6 +301,41 @@ pub unsafe extern "C" fn napi_remove_env_cleanup_hook(env: napi_env, fun: Option
         });
         Ok(())
     })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn napi_add_async_cleanup_hook(
+    env: napi_env,
+    hook: Option<unsafe extern "C" fn(napi_async_cleanup_hook_handle, *mut c_void)>,
+    arg: *mut c_void,
+    remove_handle: *mut napi_async_cleanup_hook_handle,
+) -> napi_status {
+    basic(env, |env| {
+        let fun = hook.ok_or(Fail::Status(NAPI_INVALID_ARG))?;
+        let hook = Box::into_raw(Box::new(AsyncHook { env, fun, arg, running: None }));
+        CLEANUP.with_borrow_mut(|cleanup| cleanup.push(Cleanup::Async(hook)));
+        if remove_handle.is_null() { Ok(()) } else { write(remove_handle, hook) }
+    })
+}
+
+/// Before the hook runs: takes it back. After: it is done.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn napi_remove_async_cleanup_hook(remove_handle: napi_async_cleanup_hook_handle) -> napi_status {
+    if remove_handle.is_null() {
+        return NAPI_INVALID_ARG;
+    }
+    // SAFETY: the addon removes a handle once, which ends it.
+    let hook = unsafe { Box::from_raw(remove_handle) };
+    match hook.running {
+        Some(unfinished) => {
+            unfinished.count.fetch_sub(1, Ordering::Release);
+            unfinished.waiting.unpark();
+        }
+        None => CLEANUP.with_borrow_mut(|cleanup| {
+            cleanup.retain(|item| !matches!(item, Cleanup::Async(hook) if std::ptr::eq(*hook, remove_handle)));
+        }),
+    }
+    NAPI_OK
 }
 
 #[unsafe(no_mangle)]

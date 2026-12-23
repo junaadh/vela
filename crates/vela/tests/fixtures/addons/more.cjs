@@ -1,0 +1,32 @@
+const addon = require('./more.node');
+const { inspect } = require('util');
+const log = (...values) => require('fs').writeSync(1, values.join(' ') + '\n');
+const run = (code) => {
+  const [status, pending, value] = addon.run(code);
+  log(inspect(code), status, pending, value instanceof Error ? value.name + ': ' + value.message : inspect(value));
+};
+run('1 + 2');
+run('var shared = 4; let lexical = 5; function named() { return shared + lexical; }');
+run('named()');
+run('this === globalThis');
+run('typeof require + typeof module');
+log(globalThis.shared, 'lexical' in globalThis, globalThis.named());
+run('lexical = 6; delete globalThis.shared');
+run('let lexical');
+run('undefinedName');
+run('throw 7');
+run('throw null');
+run("'π ' + '\\u{1f600}'");
+run('');
+run(5);
+run({ toString: () => '1' });
+log(addon.run('new Error("where").stack')[2].split('\n')[1]);
+
+const key = Symbol('key');
+const parent = { get inherited() { return 'yes'; }, set seen(value) { log('a setter ran'); } };
+const made = addon.make(parent, ['b', 'a', '1', '0', key, 'seen', '__proto__', 'a'], [1, 2, 3, 4, 5, 6, 7, 8]);
+log(inspect(Reflect.ownKeys(made)), made.a, made.inherited, Object.getPrototypeOf(made) === parent);
+log(inspect(Object.getOwnPropertyDescriptor(made, 'seen')), inspect(Object.getOwnPropertyDescriptor(made, '__proto__')));
+log(inspect(addon.make(undefined, ['x'], [1])), inspect(addon.make(null, [], [])), addon.make(null, [1], [1]));
+process.on('exit', () => log('exit'));
+addon.hooks(process.argv[2] === 'threads');

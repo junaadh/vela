@@ -307,10 +307,15 @@ impl Rt {
     /// from `vela-napi`.
     #[cfg(feature = "napi")]
     fn register_addons(&mut self) {
+        let scripts = self.runtime_loader.clone();
+        let script: vela_napi::Script = std::rc::Rc::new(move |cx, code| {
+            let kind = Some((ScriptKind::Vm, Bounds::default()));
+            evaluate_script(cx, &scripts.borrow(), &code, "<anonymous>", false, kind).map_err(syntax_error)?
+        });
         self.host
             .module("vela:addons")
-            .function("load", |cx: &mut Cx, path: String, global: JsValue, node: f64| {
-                vela_napi::load(cx, &path, global, node as u32)
+            .function("load", move |cx: &mut Cx, path: String, global: JsValue, node: f64| {
+                vela_napi::load(cx, &path, global, node as u32, script.clone())
             })
             .expect("vela:addons registers once")
             .function("version", |_: &mut Cx| vela_napi::NAPI_VERSION.to_string())
