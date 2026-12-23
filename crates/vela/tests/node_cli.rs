@@ -1018,3 +1018,41 @@ fn what_is_held_weakly_dies() {
     let output = vela().args(["--expose-gc", "tests/fixtures/weak_references.cjs"]).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/weak_references.txt"), "{output:?}");
 }
+
+/// Runs `code` from stdin: what it prints and its exit code.
+fn from_stdin(args: &[&str], code: &str) -> (String, Option<i32>) {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut child = vela().args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    child.stdin.take().unwrap().write_all(code.as_bytes()).unwrap();
+    let output = child.wait_with_output().unwrap();
+    (String::from_utf8_lossy(&output.stdout).into_owned(), output.status.code())
+}
+
+/// A program given on stdin, as Node's internal/main/eval_stdin runs it.
+#[test]
+fn programs_run_from_stdin() {
+    let argv = "console.log(process.argv.slice(1), process.execArgv.length, typeof process._eval)";
+    assert_eq!(from_stdin(&[], argv), ("[] 0 string\n".into(), Some(0)));
+    assert_eq!(from_stdin(&["-", "a", "b"], argv), ("[ '-', 'a', 'b' ] 0 string\n".into(), Some(0)));
+    let module = "import { sep } from 'node:path'; console.log(typeof sep, await 1)";
+    assert_eq!(from_stdin(&[], module), ("string 1\n".into(), Some(0)));
+    assert_eq!(from_stdin(&["--input-type=module"], module), ("string 1\n".into(), Some(0)));
+    assert_eq!(from_stdin(&[], "const x: number = 4; console.log(x)"), ("4\n".into(), Some(0)));
+    assert_eq!(from_stdin(&["-p"], "1 + 2"), ("3\n".into(), Some(0)));
+    assert_eq!(from_stdin(&["-p", "-"], "1 + 2"), ("3\n".into(), Some(0)));
+    assert_eq!(from_stdin(&[], "#!/usr/bin/env node\nprocess.exitCode = 3"), (String::new(), Some(3)));
+    assert_eq!(from_stdin(&[], ""), (String::new(), Some(0)));
+    assert_eq!(from_stdin(&[], "throw 1").1, Some(1));
+}
+
+/// Node's exit codes for a main module that still awaits when nothing is left to run.
+#[test]
+fn an_unsettled_top_level_await_exits_with_13() {
+    let ends = "process.on('exit', (code) => console.log(code, process.exitCode));";
+    let wait = "await new Promise(() => {});";
+    let module = |code: &str| from_stdin(&["--input-type=module"], code);
+    assert_eq!(module(&format!("{ends}{wait}")), ("13 13\n".into(), Some(13)));
+    assert_eq!(module(&format!("{ends}process.exitCode = 4;{wait}")), ("4 4\n".into(), Some(4)));
+    assert_eq!(module(&format!("process.on('exit', () => {{ process.exitCode = 5; }});{wait}")).1, Some(5));
+}

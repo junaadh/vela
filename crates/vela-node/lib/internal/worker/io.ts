@@ -201,7 +201,7 @@ export class MessagePort extends NodeEventTarget {
   }
 
   // `length` is 0, as Node's function is native.
-  postMessage(...args: [value: unknown, optionsOrTransferList?: Iterable<unknown> | { transfer?: Iterable<unknown> }]): void {
+  postMessage(...args: [value?: unknown, optionsOrTransferList?: Iterable<unknown> | { transfer?: Iterable<unknown> }]): void {
     if (args.length === 0) throw new ERR_MISSING_ARGS('value');
     if (this.#closed) return;
     const value = args[0];

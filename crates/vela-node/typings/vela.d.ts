@@ -193,7 +193,7 @@ interface VelaInternalBindings {
      * queued work), then `exit`, which gives the process's exit code. Node's C++ emits
      * `process`'s 'beforeExit' and 'exit' there.
      */
-    setExitHooks(beforeExit: () => void, exit: () => number, fatal: (error: unknown) => number): void;
+    setExitHooks(beforeExit: () => void, exit: (unsettled: boolean) => number, fatal: (error: unknown) => number): void;
     /**
      * What the report of an uncaught throw shows values with: `field` one of the error's
      * properties, `whole` all that Node prints for it, when its own report is asked for.

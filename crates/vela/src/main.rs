@@ -271,6 +271,21 @@ fn error_style(flag: Option<&str>, file: Option<&std::path::Path>) -> Result<vel
     name.parse().map_err(|message| format!("{from}: {message}"))
 }
 
+fn unsettled(error: &Error) -> bool {
+    matches!(
+        error.downcast_ref::<vela::RunError>(),
+        Some(vela::RunError::Fault(vela::Fault::UnsettledTopLevelAwait))
+    )
+}
+
+/// Reports what ended a run whose 'exit' left `code`. Node says nothing of a module still
+/// awaiting when the program chose a code itself.
+fn report_failure(error: &Error, code: i32, style: Style) {
+    if !unsettled(error) || code == 13 {
+        report_error(error, style);
+    }
+}
+
 fn exit_from_result(res: Result<i32, Error>, style: Style) -> std::process::ExitCode {
     match res {
         // As Node's exit codes: the low byte.
@@ -282,11 +297,7 @@ fn exit_from_result(res: Result<i32, Error>, style: Style) -> std::process::Exit
         Err(error) => {
             report_error(&error, style);
             // Node's code for a main module still awaiting at its top level.
-            let unsettled = matches!(
-                error.downcast_ref::<vela::RunError>(),
-                Some(vela::RunError::Fault(vela::Fault::UnsettledTopLevelAwait))
-            );
-            if unsettled { std::process::ExitCode::from(13) } else { std::process::ExitCode::FAILURE }
+            if unsettled(&error) { std::process::ExitCode::from(13) } else { std::process::ExitCode::FAILURE }
         }
     }
 }
@@ -327,7 +338,7 @@ fn run_main() -> std::process::ExitCode {
         ..Style::default()
     };
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
-    let command = Cli::command().arg_required_else_help(true);
+    let command = Cli::command().arg_required_else_help(std::io::stdin().is_terminal());
     let direct = raw_args.first().is_some_and(|arg| arg != "help" && command.find_subcommand(arg).is_none());
     let explicit = raw_args.first().is_some_and(|arg| arg == "run");
     let invocation = &raw_args[usize::from(explicit)..];
@@ -420,6 +431,16 @@ fn check_syntax(entry_file: Option<PathBuf>, input_type: Option<&str>) -> Result
     Ok(0)
 }
 
+/// What Node's `evalTypeScript` takes evaluated code for, as a file's extension: CommonJS,
+/// else a module if only that parses, else either with types.
+fn eval_extension(code: &str, commonjs: bool) -> &'static str {
+    let parses = |name: &str| vela_front::check_syntax(std::path::Path::new(name), code.into()).is_ok();
+    if commonjs || parses("[eval].cjs") {
+        return "cjs";
+    }
+    ["mjs", "cts", "mts"].into_iter().find(|ext| parses(&format!("[eval].{ext}"))).unwrap_or("cjs")
+}
+
 fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, Error> {
     if direct.node_version {
         println!("v26.12.1");
@@ -433,7 +454,7 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
     // Clap leaves the entire script tail intact. Use its length to preserve
     // the original spelling and grouping of options in process.execArgv.
     let mut script_args = direct.args.into_iter();
-    let eval_code = if direct.print_result && eval_code.is_none() {
+    let eval_code = if direct.print_result && eval_code.is_none() && script_args.as_slice().first().is_some_and(|arg| arg != "-") {
         script_args.next()
     } else {
         eval_code
@@ -443,6 +464,18 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
     if direct.runtime.check {
         return check_syntax(entry_file, input_type.as_deref());
     }
+    // Node's internal/main/eval_stdin.js: `-`, or nothing to run and stdin not a terminal.
+    let dash = entry_file.as_ref().is_some_and(|file| file.as_os_str() == "-");
+    let from_stdin = eval_code.is_none()
+        && !direct.interactive
+        && (dash || (entry_file.is_none() && !std::io::IsTerminal::is_terminal(&std::io::stdin())));
+    let (eval_code, entry_file) = if from_stdin {
+        let mut code = Vec::new();
+        std::io::Read::read_to_end(&mut std::io::stdin(), &mut code)?;
+        (Some(String::from_utf8_lossy(&code).into_owned()), None)
+    } else {
+        (eval_code, entry_file)
+    };
     #[cfg(feature = "node")]
     let expose_internals = direct.runtime.flags.expose_internals;
     // Node's SelectLoadMode: `-i` without a script starts Node's REPL, after which the
@@ -472,11 +505,12 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
         let module = input_type.as_deref() == Some("module") && !node_repl;
         #[cfg(not(feature = "node"))]
         let module = input_type.as_deref() == Some("module");
-        let ext = if module { "mjs" } else { "cjs" };
+        let ext = if module { "mjs" } else { eval_extension(&code, input_type.is_some()) };
+        let name = if from_stdin { "stdin" } else { "eval" };
         // Node runs `-e` code as `[eval]` in the working directory: `require('./x')`
         // and `node_modules` are found from there.
         // A deleted working directory leaves the temporary one, as before.
-        let path = std::env::current_dir().unwrap_or_else(|_| std::env::temp_dir()).join(format!("[eval].{ext}"));
+        let path = std::env::current_dir().unwrap_or_else(|_| std::env::temp_dir()).join(format!("[{name}].{ext}"));
         let mut full_code = String::new();
         if print_eval {
             if let Some(expr) = vela_front::print_expression(&path, &code)? {
@@ -538,7 +572,9 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
                 let mut argv = vec![
                     std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default(),
                 ];
-                if eval_source.is_none() {
+                if dash {
+                    argv.push("-".into());
+                } else if eval_source.is_none() {
                     argv.push(
                         std::path::absolute(&file_to_run)
                             .unwrap_or_else(|_| file_to_run.clone())
@@ -553,7 +589,7 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
                 Ok(_) => Ok(rt.exit_code().unwrap_or(0)),
                 Err(error) if error.downcast_ref::<vela::RunError>().and_then(vela::RunError::exit_code).is_none() => {
                     if let Some(code) = rt.exit_code() {
-                        report_error(&error, style);
+                        report_failure(&error, code, style);
                         Ok(code)
                     } else {
                         Err(error)
@@ -719,7 +755,7 @@ fn run(command: Command, lints: LintConfig, style: Style, invocation: &[String])
                     let Some(code) = rt.exit_code() else {
                         return Err(error);
                     };
-                    report_error(&error, style);
+                    report_failure(&error, code, style);
                     return Ok(code);
                 }
                 Err(error) => return Err(error),

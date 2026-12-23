@@ -609,9 +609,11 @@ function handleGlobalUncaughtException(er: unknown): number {
 internalBinding('vela_loop').setExitHooks(function emitBeforeExit(): void {
   if (runtimeProcess._exiting) return;
   runtimeProcess.emit('beforeExit', exitCodeNumber());
-}, function emitExit(): number {
+}, function emitExit(unsettled: boolean): number {
   if (!runtimeProcess._exiting) {
     runtimeProcess._exiting = true;
+    // Node's handleProcessExit (lib/internal/modules/run_main.js).
+    if (unsettled) runtimeProcess.exitCode ??= 13;
     runtimeProcess.emit('exit', exitCodeNumber());
   }
   return exitCodeNumber();

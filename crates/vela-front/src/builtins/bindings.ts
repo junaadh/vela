@@ -488,7 +488,7 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
     },
     // Vela's: what the host's loop runs when nothing is left (see `exitHooks`).
     vela_loop: {
-      setExitHooks: (beforeExit: () => void, exit: () => number, fatal: (error: unknown) => number): void => {
+      setExitHooks: (beforeExit: () => void, exit: (unsettled: boolean) => number, fatal: (error: unknown) => number): void => {
         exitHooks.beforeExit = beforeExit;
         exitHooks.exit = exit;
         exitHooks.fatal = fatal;

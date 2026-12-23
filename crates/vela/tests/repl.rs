@@ -90,10 +90,9 @@ fn piped_input_uses_plain_output_and_continues_after_errors() {
 }
 
 #[test]
-fn bare_vela_requires_a_subcommand() {
-    let output = Command::new(env!("CARGO_BIN_EXE_vela")).output().unwrap();
-    assert!(!output.status.success());
-    let help = String::from_utf8_lossy(&output.stderr);
+fn help_names_the_subcommands() {
+    let output = Command::new(env!("CARGO_BIN_EXE_vela")).arg("--help").output().unwrap();
+    let help = String::from_utf8_lossy(&output.stdout);
     assert!(
         help.contains("vela <COMMAND>") && help.contains("repl"),
         "{help}"

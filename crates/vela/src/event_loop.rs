@@ -256,7 +256,8 @@ impl<'rt> Run<'rt> {
                             // Node's 'exit': what it gives is the process's exit code.
                             self.exited = true;
                             vela_host::count_loop(|metrics| metrics.ended = Some(Instant::now()));
-                            let code = self.call_turn(4)?;
+                            let unsettled = self.rt.vm()?.entry_unsettled(self.program);
+                            let code = self.call_turn_with(4, Value::Boolean(unsettled))?;
                             self.rt.exit_code.set(Some(code as i32));
                         }
                         return Ok(Poll::Idle);

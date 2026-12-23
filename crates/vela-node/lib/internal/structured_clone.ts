@@ -457,7 +457,7 @@ function cloneValue(val: unknown, seen: Map<object, unknown>): unknown {
     return out;
   }
   if (kind === 'regexp') {
-    const out = new RegExp(RegExpPrototypeGetSource(obj), RegExpPrototypeGetFlags(obj));
+    const out = new RegExp(RegExpPrototypeGetSource(obj as RegExp), RegExpPrototypeGetFlags(obj as RegExp));
     seen.set(obj, out);
     return out;
   }

@@ -384,7 +384,7 @@ const clearImmediate = function clearImmediate(immediate: unknown): void {
 // the throw, else the exit code (after emitting 'exit').
 const exitHooks: {
   beforeExit: (() => void) | undefined;
-  exit: (() => number) | undefined;
+  exit: ((unsettled: boolean) => number) | undefined;
   fatal: ((error: unknown) => number) | undefined;
 } = {
   beforeExit: undefined,
@@ -468,7 +468,8 @@ const runFinalizers = (): void => {
 // run after each callback. Returns what is left: 1 when immediates are queued, plus 2
 // when one of them keeps the loop alive. When nothing is left, the host calls phase 3
 // ('beforeExit', whose listeners may queue more work: the loop goes on if they did), then
-// phase 4 ('exit'), which returns the exit code instead. Phase 6, in the poll phase, calls
+// phase 4 ('exit'; `thrown` says whether the main module still awaits at its top level),
+// which returns the exit code instead. Phase 6, in the poll phase, calls
 // the callbacks of `FinalizationRegistry`s whose targets died. Phase 5 is a throw nothing caught
 // (`thrown`): -1 when a listener handled it, so the loop goes on, else the exit code.
 const loopTurn = (phase: number, first: boolean, thrown?: unknown): number => {
@@ -520,7 +521,7 @@ const loopTurn = (phase: number, first: boolean, thrown?: unknown): number => {
     runJobs(false);
   } else if (phase === 4) {
     const hook = exitHooks.exit;
-    return hook === undefined ? 0 : hook();
+    return hook === undefined ? 0 : hook(thrown === true);
   } else if (phase === 5) {
     const hook = exitHooks.fatal;
     if (hook === undefined) {

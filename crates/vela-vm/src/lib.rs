@@ -1647,6 +1647,11 @@ impl Vm {
         self.export(program, self.completion(program)?, 0)
     }
 
+    /// Whether the entry is a module still awaiting at its top level.
+    pub fn entry_unsettled(&self, program: &Program) -> bool {
+        program.has_function(vela_ir::ASYNC_ENTRY) && self.heap.settled(self.heap.held()).is_none()
+    }
+
     fn completion(&self, program: &Program) -> Result<Val, RunError> {
         let held = self.heap.held();
         if !program.has_function(vela_ir::ASYNC_ENTRY) {
