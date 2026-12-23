@@ -1429,6 +1429,7 @@ export {
   initEventTarget,
   initNodeEventTarget,
   kCreateEvent,
+  kHybridDispatch,
   kNewListener,
   kTrustEvent,
   kRemoveListener,

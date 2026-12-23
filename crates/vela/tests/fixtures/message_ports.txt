@@ -1,0 +1,72 @@
+[
+  'TypeError',
+  'ERR_CONSTRUCT_CALL_INVALID',
+  'Constructor cannot be called'
+]
+false false true [object MessagePort] []
+[
+  'postMessage',
+  'start',
+  'ref',
+  'unref',
+  'hasRef',
+  'onmessage',
+  'onmessageerror',
+  'close'
+]
+[
+  'postMessage',         'start',
+  'ref',                 'unref',
+  'hasRef',              'onmessage',
+  'onmessageerror',      'close',
+  'setMaxListeners',     'getMaxListeners',
+  'eventNames',          'listenerCount',
+  'off',                 'removeListener',
+  'on',                  'addListener',
+  'emit',                'once',
+  'removeAllListeners',  'addEventListener',
+  'removeEventListener', 'dispatchEvent'
+]
+[ 'MessagePort {', '  active: true,', '  refed: false,' ]
+on true 1
+off false
+onmessage true true
+false null
+add true
+false
+ref true undefined
+false undefined
+{ message: { x: 1 } } undefined
+[
+  'TypeError',
+  'ERR_INVALID_ARG_TYPE',
+  'The "port" argument must be a MessagePort instance'
+] [
+  'TypeError',
+  'ERR_INVALID_ARG_TYPE',
+  'The "port" argument must be a MessagePort instance'
+]
+[
+  'TypeError',
+  'ERR_INVALID_ARG_TYPE',
+  'The "listener" argument must be an instance of EventListener. Received type number (5)'
+]
+end false true
+message 1 0
+event MessageEvent 1 true [] null  
+once 1
+tick 1
+micro 1
+message 2 0
+event MessageEvent 2 true [] null  
+tick 2
+micro 2
+message 3 0
+event MessageEvent 3 true [] null  
+immediate
+a close close true
+closed a false
+b close 1 MessagePortCloseEvent close
+c last
+timer
+exit 0

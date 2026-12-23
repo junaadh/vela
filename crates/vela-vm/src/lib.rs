@@ -1672,15 +1672,16 @@ impl Vm {
         self.heap.pending_host_promises()
     }
 
-    /// How many pending host calls must not keep the loop alive.
+    /// How many pending host calls must not keep the loop alive; negative for handles that
+    /// do without a call (a `MessagePort` with listeners).
     pub fn unref_host_ops(&self) -> i32 {
         self.heap.unref_host
     }
 
     /// `delta` is negative when a pending host call becomes `unref`'d and positive when
-    /// that call settles or is `ref`'d again. The stored count is how many to ignore.
+    /// that call settles or is `ref`'d again, or a handle without calls is `ref`'d.
     pub fn adjust_unref_host(&mut self, delta: i32) {
-        self.heap.unref_host = (self.heap.unref_host - delta).max(0);
+        self.heap.unref_host -= delta;
     }
 
     /// Whether a timer that keeps the loop alive (one not `unref`'d) is scheduled.

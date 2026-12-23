@@ -314,7 +314,7 @@ impl<'rt> Run<'rt> {
         if self.interactive && (self.left & IMMEDIATES != 0 || vm.next_timer().is_some()) {
             return Ok(true);
         }
-        let host_keeps_alive = vm.pending_host_promises() > vm.unref_host_ops() as usize;
+        let host_keeps_alive = vm.pending_host_promises() as i64 > i64::from(vm.unref_host_ops());
         Ok(vm.timers_alive() || self.left & REFED_IMMEDIATES != 0 || host_keeps_alive)
     }
 

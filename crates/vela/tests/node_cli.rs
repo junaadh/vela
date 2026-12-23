@@ -482,6 +482,22 @@ fn wasm_streams_from_responses() {
     assert_eq!(output.status.code(), Some(0));
 }
 
+/// The expected output is Node's.
+#[test]
+fn message_ports_keep_the_program_running_as_in_node() {
+    let output = vela().arg("tests/fixtures/message_ports.cjs").output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/message_ports.txt"), "{output:?}");
+    assert_eq!(output.status.code(), Some(0));
+}
+
+/// The expected output is Node's.
+#[test]
+fn a_worker_ends_when_nothing_listens() {
+    let output = vela().arg("tests/fixtures/worker_ends.cjs").output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/worker_ends.txt"), "{output:?}");
+    assert_eq!(output.status.code(), Some(0));
+}
+
 #[test]
 fn wasm_growth_detaches_cached_views() {
     let out = vela()

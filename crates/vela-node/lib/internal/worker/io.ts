@@ -1,42 +1,40 @@
 // Ported from Node.js v26.12.1, lib/internal/worker/io.js (MIT: see crates/vela-node/LICENSE).
 
-import { customInspectSymbol, defineToStringTag, makeEnumerable } from 'node:internal/util';
+import { defineToStringTag, makeEnumerable } from 'node:internal/util';
 import {
+  Event,
   EventTarget,
   NodeEventTarget,
   defineEventHandler,
   kCreateEvent,
+  kHybridDispatch,
   kNewListener,
   kRemoveListener,
 } from 'node:internal/event_target';
-import { inspect } from 'node:util';
+import { inspect } from 'node:internal/util/inspect';
+import { adjustKeepAlive } from 'vela:node/process';
 import { createMessageEvent, type MessageEvent } from 'node:internal/events/websocket';
 import { structuredClone } from 'node:internal/structured_clone';
 import { codes } from 'node:internal/errors';
-import { setImmediate, clearImmediate } from 'node:timers';
+import { validateString } from 'node:internal/validators';
+import { setImmediate } from 'node:timers';
 
 const {
   ArrayIsArray,
   ArrayPrototypePush,
-  FunctionPrototypeCall,
+  ArrayPrototypeShift,
   ObjectAssign,
-  ObjectDefineProperties,
-  ObjectDefineProperty,
-  ObjectSetPrototypeOf,
-  ReflectConstruct,
+  ObjectCreate,
   SafeMap,
   SafeSet,
   SafeWeakSet,
   String,
-  Symbol,
-  SymbolIterator,
 } = primordials;
 
 const {
   ERR_CONSTRUCT_CALL_INVALID,
   ERR_CONSTRUCT_CALL_REQUIRED,
   ERR_INVALID_ARG_TYPE,
-  ERR_INVALID_THIS,
   ERR_MISSING_ARGS,
 } = codes;
 
@@ -76,256 +74,220 @@ export function markAsUncloneable(value: unknown): void {
   }
 }
 
-/** What a port keeps off itself and its prototype, as Node keeps it in C++. */
-interface PortState {
-  peer: MessagePort | null;
-  queue: Array<{ message: unknown }>;
-  closed: boolean;
-  started: boolean;
-  refed: boolean;
-  /** Where a message goes instead of to the peer: a worker's channel to its parent. */
-  send: ((value: unknown) => void) | null;
-  drain: ReturnType<typeof setImmediate> | null;
+/** The other end of a port that is in another thread, which is a process. */
+export interface RemoteEnd {
+  send(value: unknown): void;
+  /** Starts to put what arrives on the port, with `enqueueMessageOnPort`. */
+  receive(): void;
+  close(): void;
 }
 
-const kPort: unique symbol = Symbol('kPort') as typeof kPort;
-const oninit: unique symbol = Symbol('oninit') as typeof oninit;
-const handle_onclose: unique symbol = Symbol('handle_onclose') as typeof handle_onclose;
+/** What waits on a port: a message, or that its other end closed. */
+type Item = { message: unknown } | null;
 
-export interface MessagePort extends NodeEventTarget {
-  [kPort]: PortState;
-  [oninit](): void;
-  [handle_onclose](): void;
-  [kNewListener]: typeof portListenerAdded;
-  [kRemoveListener]: typeof portListenerRemoved;
-  onmessage: ((ev: MessageEvent) => void) | null;
-  onmessageerror: ((ev: MessageEvent) => void) | null;
-  postMessage(value: unknown, optionsOrTransferList?: Iterable<unknown> | { transfer?: Iterable<unknown> }): void;
-  start(): void;
-  close(callback?: () => void): void;
-  ref(): void;
-  unref(): void;
-  hasRef(): boolean;
-}
+// Set while a port is made: the constructor is for this module only, as in Node.
+let making: { remote: RemoteEnd | null } | null = null;
 
-interface PortConstructor {
-  new (): MessagePort;
-  prototype: MessagePort;
-}
+let entangle: (port1: MessagePort, port2: MessagePort) => void;
+let enqueue: (port: MessagePort, item: Item) => void;
+let take: (port: MessagePort) => Item | undefined;
+let closePort: (port: MessagePort) => void;
+let deliver: (port: MessagePort) => void;
 
-// A port starts with its first `message` listener and stops with its last. Each port
-// has these as its own, as Node's does.
-function portListenerAdded(this: MessagePort, size: number, type: string, ...rest: unknown[]): void {
-  FunctionPrototypeCall(NodeEventTarget.prototype[kNewListener], this, size, type, ...rest);
-  if (type === 'message' && size === 1) {
-    this.ref();
-    this.start();
+export class MessagePort extends NodeEventTarget {
+  static {
+    entangle = (port1, port2) => {
+      port1.#peer = port2;
+      port2.#peer = port1;
+    };
+    enqueue = (port, item) => {
+      if (port.#closed) return;
+      ArrayPrototypePush(port.#queue, item);
+      // A callback for each, so that ticks and promise jobs run in between.
+      if (port.#receiving || port.#queue[0] === null) setImmediate(deliver, port);
+    };
+    take = (port) => {
+      const item = ArrayPrototypeShift(port.#queue);
+      if (item === null) closePort(port);
+      return item;
+    };
+    deliver = (port) => {
+      if (port.#closed || port.#queue.length === 0 || (!port.#receiving && port.#queue[0] !== null)) return;
+      const item = take(port);
+      if (item) port[kHybridDispatch](item.message, 'message');
+    };
+    closePort = (port) => {
+      if (port.#closed) return;
+      port.#closed = true;
+      port.#queue = [];
+      port.#keepAlive();
+      const peer = port.#peer;
+      port.#peer = null;
+      if (peer !== null && !peer.#closed) enqueue(peer, null);
+      // Node's comes when the loop closes handles, after its immediates.
+      setImmediate(() => {
+        setImmediate(() => port.dispatchEvent(new MessagePortCloseEvent()));
+      });
+    };
   }
-}
 
-function portListenerRemoved(this: MessagePort, size: number, type: string): void {
-  if (type === 'message' && size === 0) {
-    stateOf(this).started = false;
-    this.unref();
+  #peer: MessagePort | null = null;
+  #remote: RemoteEnd | null;
+  #queue: Item[] = [];
+  #closed = false;
+  #receiving = false;
+  #refed = false;
+  // Whether it keeps the program running now.
+  #held = false;
+
+  constructor() {
+    if (making === null) throw new ERR_CONSTRUCT_CALL_INVALID();
+    super();
+    this.#remote = making.remote;
   }
-}
 
-function illegalPort(): never {
-  throw new ERR_CONSTRUCT_CALL_INVALID();
-}
-ObjectDefineProperty(illegalPort, 'name', { __proto__: null, value: 'MessagePort' });
-export const MessagePort = illegalPort as Function as PortConstructor;
+  #keepAlive(): void {
+    const held = this.#refed && !this.#closed;
+    if (held === this.#held) return;
+    this.#held = held;
+    adjustKeepAlive(held ? 1 : -1);
+  }
 
-ObjectSetPrototypeOf(MessagePort, NodeEventTarget);
-ObjectSetPrototypeOf(MessagePort.prototype, NodeEventTarget.prototype);
+  // Node's `setupPortReferencing`: it keeps the program running while it has listeners.
+  [kNewListener](size: number, type: string, listener: unknown, once: boolean | undefined,
+                 capture: boolean | undefined, passive: boolean | undefined, weak: object | undefined): void {
+    if (type === 'message' && size === 1) {
+      this.ref();
+      this.start();
+    }
+    super[kNewListener](size, type, listener, once, capture, passive, weak);
+  }
 
-export function createMessagePort(): MessagePort {
-  const port = ReflectConstruct(NodeEventTarget, [], MessagePort) as MessagePort;
-  port[oninit]();
-  return port;
-}
+  [kRemoveListener](size: number, type: string, listener: unknown, capture: boolean): void {
+    if (type === 'message' && size === 0) {
+      this.#receiving = false;
+      this.unref();
+    }
+    super[kRemoveListener](size, type, listener, capture);
+  }
 
-function stateOf(port: MessagePort): PortState {
-  const state = port[kPort];
-  if (state === undefined) throw new ERR_INVALID_THIS('MessagePort');
-  return state;
-}
+  [kCreateEvent](nodeValue: unknown, type: string): Event {
+    if (type !== 'message' && type !== 'messageerror') return super[kCreateEvent](nodeValue, type);
+    return createMessageEvent(nodeValue);
+  }
 
-export function setPortSender(port: MessagePort, send: (value: unknown) => void): void {
-  stateOf(port).send = send;
-}
-
-export function isPortClosed(port: MessagePort): boolean {
-  return stateOf(port).closed;
-}
-
-function postMessageOnPort(
-  port: MessagePort, value: unknown, optionsOrTransferList: unknown,
-): void {
-  const state = stateOf(port);
-  if (state.closed) return;
-  let transferList: unknown[] | undefined;
-  // Node ignores a null or undefined transfer list (`GetTransferList`).
-  if (optionsOrTransferList !== undefined && optionsOrTransferList !== null) {
-    if (ArrayIsArray(optionsOrTransferList)) {
-      transferList = optionsOrTransferList;
-    } else if (typeof optionsOrTransferList === 'object') {
-      const options = optionsOrTransferList as { [SymbolIterator]?: unknown; transfer?: unknown };
-      if (typeof options[SymbolIterator] === 'function') {
-        transferList = iterableList(options, 'Optional transferList argument must be an iterable');
-      } else if ('transfer' in options && options.transfer !== undefined) {
-        const t = options.transfer as { [SymbolIterator]?: unknown } | null;
-        if (ArrayIsArray(t)) {
-          transferList = t;
-        } else if (t !== null && typeof t === 'object' && typeof t[SymbolIterator] === 'function') {
-          transferList = iterableList(t, 'Optional options.transfer argument must be an iterable');
-        } else {
-          throw transferTypeError('Optional options.transfer argument must be an iterable');
+  postMessage(value: unknown, optionsOrTransferList?: Iterable<unknown> | { transfer?: Iterable<unknown> }): void {
+    if (this.#closed) return;
+    let transferList: unknown[] | undefined;
+    // Node ignores a null or undefined transfer list (`GetTransferList`).
+    if (optionsOrTransferList !== undefined && optionsOrTransferList !== null) {
+      if (ArrayIsArray(optionsOrTransferList)) {
+        transferList = optionsOrTransferList;
+      } else if (typeof optionsOrTransferList === 'object' && optionsOrTransferList !== null) {
+        const symIter = (optionsOrTransferList as Record<symbol, unknown>)[Symbol.iterator];
+        if (typeof symIter === 'function') {
+          transferList = iterableList(optionsOrTransferList, 'Optional transferList argument must be an iterable');
+        } else if ('transfer' in optionsOrTransferList && optionsOrTransferList.transfer !== undefined) {
+          const t = optionsOrTransferList.transfer;
+          if (ArrayIsArray(t)) {
+            transferList = t;
+          } else if (t !== null && typeof t === 'object' && typeof t[Symbol.iterator] === 'function') {
+            transferList = iterableList(t, 'Optional options.transfer argument must be an iterable');
+          } else {
+            throw transferTypeError('Optional options.transfer argument must be an iterable');
+          }
+        }
+      } else {
+        throw transferTypeError('Optional transferList argument must be an iterable');
+      }
+    }
+    if (transferList) {
+      for (let i = 0; i < transferList.length; i++) {
+        if (isMarkedAsUntransferable(transferList[i])) {
+          const err = new Error('Cannot transfer object of unsupported type.') as Error & { code?: string };
+          err.code = 'ERR_TRANSFERRING_EXTERNALIZED_SHAREDARRAYBUFFER';
+          throw err;
         }
       }
-    } else {
-      throw transferTypeError('Optional transferList argument must be an iterable');
+    }
+    if (typeof value === 'object' && value !== null && uncloneableObjects.has(value)) {
+      throw new DOMException('Object could not be cloned.', 'DataCloneError');
+    }
+    const cloned = transferList === undefined
+      ? structuredClone(value)
+      : structuredClone(value, { transfer: transferList as Iterable<ArrayBuffer> });
+    if (this.#remote !== null) {
+      this.#remote.send(cloned);
+    } else if (this.#peer !== null) {
+      enqueue(this.#peer, { message: cloned });
     }
   }
-  if (transferList) {
-    for (let i = 0; i < transferList.length; i++) {
-      if (isMarkedAsUntransferable(transferList[i])) {
-        const err = new Error('Cannot transfer object of unsupported type.') as Error & { code?: string };
-        err.code = 'ERR_TRANSFERRING_EXTERNALIZED_SHAREDARRAYBUFFER';
-        throw err;
-      }
-    }
+
+  start(): void {
+    if (this.#closed || this.#receiving) return;
+    this.#receiving = true;
+    for (let i = 0; i < this.#queue.length; i++) setImmediate(deliver, this);
+    this.#remote?.receive();
   }
-  if (typeof value === 'object' && value !== null && uncloneableObjects.has(value)) {
-    throw new DOMException('Object could not be cloned.', 'DataCloneError');
+
+  ref(): void {
+    this.#refed = true;
+    this.#keepAlive();
   }
-  const cloned = transferList === undefined
-    ? structuredClone(value)
-    : structuredClone(value, { transfer: transferList as Iterable<ArrayBuffer> });
-  if (state.send) {
-    state.send(cloned);
-    return;
+
+  unref(): void {
+    this.#refed = false;
+    this.#keepAlive();
   }
-  if (state.peer && !stateOf(state.peer).closed) {
-    enqueueMessageOnPort(state.peer, cloned);
+
+  hasRef(): boolean {
+    return this.#held;
+  }
+
+  [inspect.custom](): object {
+    // What this returns, which `inspect` shows in turn.
+    if (!(#closed in this)) return this;
+    const shown: object = ObjectCreate(MessagePort.prototype);
+    return ObjectAssign(shown, this.#closed ? { active: false } : { active: true, refed: this.#refed }, this);
+  }
+
+  declare onmessage: ((ev: MessageEvent) => void) | null;
+  declare onmessageerror: ((ev: MessageEvent) => void) | null;
+  declare close: (callback?: () => void) => void;
+
+  static {
+    // Here for its place among the members.
+    defineEventHandler(MessagePort.prototype, 'message');
+    defineEventHandler(MessagePort.prototype, 'messageerror');
+    MessagePort.prototype.close = function close(this: MessagePort, callback?: () => void): void {
+      if (typeof callback === 'function') this.once('close', callback);
+      if (!this.#closed) this.#remote?.close();
+      closePort(this);
+    };
   }
 }
 
-function closePort(port: MessagePort, callback: unknown): void {
-  const state = stateOf(port);
-  if (state.closed) {
-    if (typeof callback === 'function') process.nextTick(callback as () => void);
-    return;
+class MessagePortCloseEvent extends Event {
+  constructor() {
+    super('close');
   }
-  state.closed = true;
-  if (state.drain !== null) {
-    clearImmediate(state.drain);
-    state.drain = null;
-  }
-  const peer = state.peer;
-  state.peer = null;
-  if (peer && stateOf(peer).peer === port) {
-    stateOf(peer).peer = null;
-  }
-  if (typeof callback === 'function') {
-    port.once('close', callback as () => void);
-  }
-  process.nextTick(() => port[handle_onclose]());
 }
 
-// The port's own members, in the order of Node's prototype.
-const portMethods = {
-  postMessage(this: MessagePort, ...args: unknown[]): void {
-    if (args.length === 0) throw new ERR_MISSING_ARGS('value');
-    postMessageOnPort(this, args[0], args[1]);
-  },
-  start(this: MessagePort): void {
-    const state = stateOf(this);
-    if (state.closed) return;
-    state.started = true;
-    if (state.queue.length > 0) {
-      scheduleDrain(this);
-    }
-  },
-  ref(this: MessagePort): void {
-    stateOf(this).refed = true;
-  },
-  unref(this: MessagePort): void {
-    stateOf(this).refed = false;
-  },
-};
-ObjectDefineProperties(MessagePort.prototype, {
-  postMessage: { __proto__: null, value: portMethods.postMessage, writable: true, enumerable: true, configurable: true },
-  start: { __proto__: null, value: portMethods.start, writable: true, enumerable: true, configurable: true },
-  ref: { __proto__: null, value: portMethods.ref, writable: true, enumerable: true, configurable: true },
-  unref: { __proto__: null, value: portMethods.unref, writable: true, enumerable: true, configurable: true },
-  // Plain functions, which have a `prototype` as Node's do.
-  hasRef: {
-    __proto__: null,
-    value: function hasRef(this: MessagePort) {
-      const state = stateOf(this);
-      return state.refed && !state.closed;
-    },
-    writable: true,
-    enumerable: true,
-    configurable: true,
-  },
-  close: {
-    __proto__: null,
-    value: function close(this: MessagePort, callback: unknown) {
-      closePort(this, callback);
-    },
-    writable: true,
-    enumerable: true,
-    configurable: true,
-  },
-  [kCreateEvent]: {
-    __proto__: null,
-    value: { [kCreateEvent]: function (this: MessagePort, data: unknown, type: string) {
-      if (type !== 'message') {
-        return FunctionPrototypeCall(NodeEventTarget.prototype[kCreateEvent], this, data, type);
-      }
-      return createMessageEvent(data);
-    } }[kCreateEvent],
-  },
-  [oninit]: {
-    __proto__: null,
-    value: function oninit(this: MessagePort) {
-      this[kPort] = {
-        peer: null, queue: [], closed: false, started: false, refed: false, send: null, drain: null,
-      };
-      this[kNewListener] = portListenerAdded;
-      this[kRemoveListener] = portListenerRemoved;
-    },
-    enumerable: true,
-  },
-  [handle_onclose]: {
-    __proto__: null,
-    value: function onclose(this: MessagePort) {
-      this.emit('close');
-    },
-  },
-  [customInspectSymbol]: {
-    __proto__: null,
-    value: function inspect(this: MessagePort) {
-      const state = this[kPort];
-      if (state === undefined) return this;
-      return ObjectAssign(
-        { __proto__: MessagePort.prototype },
-        { active: true, refed: state.refed && !state.closed },
-      );
-    },
-  },
-});
-defineEventHandler(MessagePort.prototype, 'message');
-defineEventHandler(MessagePort.prototype, 'messageerror');
+/** A port whose other end is `remote`, or none yet. */
+export function createPort(remote: RemoteEnd | null): MessagePort {
+  making = { remote };
+  try {
+    return new MessagePort();
+  } finally {
+    making = null;
+  }
+}
 
 export function MessageChannel(this: MessageChannel): void {
   if (new.target === undefined) throw new ERR_CONSTRUCT_CALL_REQUIRED('MessageChannel');
-  this.port1 = createMessagePort();
-  this.port2 = createMessagePort();
-  this.port1[kPort].peer = this.port2;
-  this.port2[kPort].peer = this.port1;
+  this.port1 = createPort(null);
+  this.port2 = createPort(null);
+  entangle(this.port1, this.port2);
 }
 
 export interface MessageChannel {
@@ -335,9 +297,11 @@ export interface MessageChannel {
 
 export function receiveMessageOnPort(port: MessagePort): { message: unknown } | undefined {
   if (!(port instanceof MessagePort)) {
-    throw new ERR_INVALID_ARG_TYPE('port', 'MessagePort', port);
+    const error = new TypeError('The "port" argument must be a MessagePort instance') as TypeError & { code: string };
+    error.code = 'ERR_INVALID_ARG_TYPE';
+    throw error;
   }
-  return stateOf(port).queue.shift();
+  return take(port) ?? undefined;
 }
 
 const broadcastChannels = new SafeMap<string, Set<BroadcastChannel>>();
@@ -430,7 +394,7 @@ export class BroadcastChannel extends EventTarget {
     return this;
   }
 
-  [customInspectSymbol](depth: number, options: object): unknown {
+  [inspect.custom](depth: number, options: object): unknown {
     if (depth < 0) return 'BroadcastChannel';
     return `BroadcastChannel ${inspect({ name: this.#name, active: !this.#closed }, { ...options, depth: null })}`;
   }
@@ -443,36 +407,20 @@ export function moveMessagePortToContext(port: MessagePort): MessagePort {
   return port;
 }
 
-/** Puts `message` on `port`'s queue. Node's `MessagePort` keeps this off the prototype. */
+/** Puts `message`, from its remote end, on `port`. */
 export function enqueueMessageOnPort(port: MessagePort, message: unknown): void {
-  const state = stateOf(port);
-  if (state.closed) return;
-  ArrayPrototypePush(state.queue, { message });
-  if (state.started) {
-    scheduleDrain(port);
-  }
+  enqueue(port, { message });
 }
 
-function scheduleDrain(port: MessagePort): void {
-  const state = stateOf(port);
-  if (state.drain !== null || state.closed || !state.started) return;
-  state.drain = setImmediate(() => {
-    state.drain = null;
-    drainPort(port);
-  });
-}
-
-function drainPort(port: MessagePort): void {
-  const state = stateOf(port);
-  while (state.started && !state.closed && state.queue.length > 0) {
-    port.emit('message', state.queue.shift()!.message);
-  }
+/** Closes `port`, whose remote end is gone. */
+export function closeMessagePort(port: MessagePort): void {
+  closePort(port);
 }
 
 defineToStringTag(MessageChannel, 'MessageChannel');
 defineToStringTag(MessagePort, 'MessagePort');
 defineToStringTag(BroadcastChannel, 'BroadcastChannel');
-makeEnumerable(MessagePort.prototype, ['onmessage', 'onmessageerror']);
+makeEnumerable(MessagePort.prototype, ['hasRef', 'postMessage', 'ref', 'start', 'unref']);
 makeEnumerable(BroadcastChannel.prototype, ['close', 'name', 'onmessage', 'onmessageerror', 'postMessage']);
 
 export default {

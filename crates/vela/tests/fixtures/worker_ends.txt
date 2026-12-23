@@ -1,0 +1,8 @@
+once hello
+once exit 0
+off hello
+off exit 0
+unref hello
+unref exit 0
+none nothing to wait for
+none exit 0
