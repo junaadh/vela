@@ -1445,50 +1445,159 @@ async function fetchResponse(input: string | URL | Request, init: RequestInit | 
     headers.append('content-type', blob.type);
     return receivedResponse(req.url, 200, 'OK', headers, bytes);
   }
-  const transport = parsed.protocol === 'https:' ? https : http;
-  const own = requestOwner(req);
-  const reqHeaders = listOfHeaders(own.headers).written();
-  const bodyBytes = own.body === null ? null : await consume(own);
+  return httpFetch(req, parsed);
+}
 
-  return new Promise<Response>((resolve, reject) => {
-    const clientReq = transport.request(
-      req.url,
-      {
-        method: req.method,
-        headers: reqHeaders,
-      },
-      (res) => {
-        const chunks: Buffer[] = [];
-        res.on('data', (chunk: Buffer | string) => {
-          chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
-        });
-        res.on('end', () => {
-          const buf = Buffer.concat(chunks);
-          const hdrs = new HeaderList();
-          const raw = res.headers as Record<string, string | string[] | undefined>;
-          const keys = Object.keys(raw);
-          for (let i = 0; i < keys.length; i++) {
-            const k = keys[i];
-            const v = raw[k];
-            if (Array.isArray(v)) {
-              for (let j = 0; j < v.length; j++) hdrs.append(k, v[j]);
-            } else if (v !== undefined) {
-              hdrs.append(k, v);
-            }
+interface RoundTrip {
+  status: number;
+  statusText: string;
+  headers: HeaderList;
+  bytes: Uint8Array;
+}
+
+function networkError(cause: unknown): TypeError {
+  return new TypeError('fetch failed', { cause: typeof cause === 'string' ? new Error(cause) : cause });
+}
+
+// One request and its whole response.
+function roundTrip(
+  url: URL, method: string, headers: Record<string, string>, body: Uint8Array | null,
+): Promise<RoundTrip> {
+  const transport = url.protocol === 'https:' ? https : http;
+  return new Promise<RoundTrip>((resolve, reject) => {
+    const clientReq = transport.request(url.href, { method, headers }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (chunk: Buffer | string) => {
+        chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+      });
+      res.on('end', () => {
+        const buf = Buffer.concat(chunks);
+        const list = new HeaderList();
+        const raw = res.headers as Record<string, string | string[] | undefined>;
+        const keys = ObjectKeys(raw);
+        for (let i = 0; i < keys.length; i++) {
+          const k = keys[i];
+          const v = raw[k];
+          if (ArrayIsArray(v)) {
+            for (let j = 0; j < v.length; j++) list.append(k, v[j]);
+          } else if (v !== undefined) {
+            list.append(k, v);
           }
-          const bytes = req.method === 'HEAD' ? null : new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
-          const response = receivedResponse(req.url, res.statusCode ?? 200, res.statusMessage ?? '', hdrs, bytes);
-          resolve(response);
+        }
+        resolve({
+          status: res.statusCode ?? 200,
+          statusText: res.statusMessage ?? '',
+          headers: list,
+          bytes: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength),
         });
-        res.on('error', (err: Error) => reject(new TypeError('fetch failed', { cause: err })));
-      },
-    );
-    clientReq.on('error', (err: Error) => reject(new TypeError('fetch failed', { cause: err })));
-    if (bodyBytes && bodyBytes.byteLength > 0) {
-      clientReq.write(Buffer.from(bodyBytes.buffer, bodyBytes.byteOffset, bodyBytes.byteLength));
+      });
+      res.on('error', (err: Error) => reject(networkError(err)));
+    });
+    clientReq.on('error', (err: Error) => reject(networkError(err)));
+    if (body !== null && body.byteLength > 0) {
+      clientReq.write(Buffer.from(body.buffer, body.byteOffset, body.byteLength));
     }
     clientReq.end();
   });
+}
+
+// The URL a redirect names, against the one that gave it, or null if it names none.
+function redirectTarget(location: string | null, current: URL): URL | null {
+  if (location === null) return null;
+  let text = location;
+  for (let i = 0; i < text.length; i++) {
+    const unit = StringPrototypeCharCodeAt(text, i);
+    if (unit < 32 || unit > 126) {
+      // The bytes were UTF-8, read as latin1.
+      text = Buffer.from(location, 'latin1').toString('utf8');
+      break;
+    }
+  }
+  let target: URL;
+  try {
+    target = new URL(text, current);
+  } catch (error) {
+    throw networkError(error);
+  }
+  if (!target.hash) target.hash = current.hash;
+  return target;
+}
+
+const requestBodyHeaders = new SafeSet<string>([
+  'content-encoding', 'content-language', 'content-location', 'content-type', 'content-length',
+]);
+const originHeaders = new SafeSet<string>(['authorization', 'proxy-authorization', 'cookie', 'host']);
+
+function withoutHeaders(headers: Record<string, string>, dropped: Set<string>): Record<string, string> {
+  const kept: Record<string, string> = {};
+  const names = ObjectKeys(headers);
+  for (let i = 0; i < names.length; i++) {
+    if (!dropped.has(StringPrototypeToLowerCase(names[i]))) kept[names[i]] = headers[names[i]];
+  }
+  return kept;
+}
+
+// Fetch's HTTP fetch, with its redirects, as undici does them.
+async function httpFetch(req: Request, first: URL): Promise<Response> {
+  const own = requestOwner(req);
+  // A streamed body cannot be sent a second time.
+  const streamed = own.body !== null && own.body.source === null;
+  let body = own.body === null ? null : await consume(own);
+  let method = req.method;
+  let headers = listOfHeaders(own.headers).written();
+  if (!listOfHeaders(own.headers).has('content-length')) {
+    if (body !== null && !streamed) headers['content-length'] = String(body.byteLength);
+    else if (body === null && (method === 'POST' || method === 'PUT')) headers['content-length'] = '0';
+  }
+  let url = first;
+  let redirects = 0;
+  // Set once a redirect leaves the first URL's origin, and kept from then on.
+  let tainted = false;
+  while (true) {
+    const result = await roundTrip(url, method, headers, body);
+    const { status } = result;
+    let next: URL | null = null;
+    if (status === 301 || status === 302 || status === 303 || status === 307 || status === 308) {
+      if (req.redirect === 'error') throw networkError('unexpected redirect');
+      if (req.redirect === 'follow') next = redirectTarget(result.headers.get('location'), url);
+    }
+    if (next === null) {
+      // The response's URL is without its fragment.
+      const final = new URL(url.href);
+      final.hash = '';
+      // A `no-cors` request shows nothing of another origin's answer.
+      const opaque = tainted && req.mode === 'no-cors';
+      const response = opaque
+        ? receivedResponse(final.href, 0, '', new HeaderList(), null)
+        : receivedResponse(
+          final.href, status, result.statusText, result.headers, method === 'HEAD' ? null : result.bytes);
+      const state = stateOf(response);
+      state.redirected = redirects > 0;
+      if (tainted) state.type = opaque ? 'opaque' : 'cors';
+      return response;
+    }
+    if (next.protocol !== 'http:' && next.protocol !== 'https:') {
+      throw networkError('URL scheme must be a HTTP(S) scheme');
+    }
+    if (redirects === 20) throw networkError('redirect count exceeded');
+    redirects++;
+    if (req.mode === 'cors' && (next.username || next.password)) {
+      throw networkError('cross origin not allowed for request mode "cors"');
+    }
+    if (status !== 303 && streamed) throw networkError(new Error());
+    if (((status === 301 || status === 302) && method === 'POST') ||
+        (status === 303 && method !== 'GET' && method !== 'HEAD')) {
+      method = 'GET';
+      body = null;
+      headers = withoutHeaders(headers, requestBodyHeaders);
+    }
+    if (next.origin !== url.origin) headers = withoutHeaders(headers, originHeaders);
+    if (next.origin !== first.origin) {
+      if (req.mode === 'same-origin') throw networkError('request mode cannot be "same-origin"');
+      tainted = true;
+    }
+    url = next;
+  }
 }
 
 iteratorMixin('Headers', Headers, headerPairs);

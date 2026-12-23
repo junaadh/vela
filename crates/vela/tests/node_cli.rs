@@ -106,6 +106,12 @@ fn websockets_talk_as_nodes_do() {
 }
 
 #[test]
+fn fetch_follows_redirects_as_nodes_does() {
+    let output = vela().args(["--no-warnings", "tests/fixtures/fetch_redirects.cjs"]).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/fetch_redirects.txt"), "{output:?}");
+}
+
+#[test]
 fn subtle_crypto_keys_are_nodes() {
     let output = vela().args(["--no-warnings", "tests/fixtures/webcrypto_keys.cjs"]).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/webcrypto_keys.txt"), "{output:?}");

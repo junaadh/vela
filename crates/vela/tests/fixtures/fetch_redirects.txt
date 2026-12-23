@@ -1,0 +1,61 @@
+301 GET 200 true A/end basic null  GET /end [content-language=en;content-encoding=identity;content-location=/c;authorization=a;proxy-authorization=p;cookie=c=1;x-keep=k] 
+301 HEAD 200 true A/end basic null  
+301 POST 200 true A/end basic null  GET /end [authorization=a;proxy-authorization=p;cookie=c=1;x-keep=k] 
+301 PUT 200 true A/end basic null  PUT /end [content-type=text/plain;charset=UTF-8;content-length=4;content-language=en;content-encoding=identity;content-location=/c;authorization=a;proxy-authorization=p;cookie=c=1;x-keep=k] data
+301 DELETE 200 true A/end basic null  DELETE /end [content-type=text/plain;charset=UTF-8;content-length=4;content-language=en;content-encoding=identity;content-location=/c;authorization=a;proxy-authorization=p;cookie=c=1;x-keep=k] data
+302 GET 200 true A/end basic null  GET /end [content-language=en;content-encoding=identity;content-location=/c;authorization=a;proxy-authorization=p;cookie=c=1;x-keep=k] 
+302 HEAD 200 true A/end basic null  
+302 POST 200 true A/end basic null  GET /end [authorization=a;proxy-authorization=p;cookie=c=1;x-keep=k] 
+302 PUT 200 true A/end basic null  PUT /end [content-type=text/plain;charset=UTF-8;content-length=4;content-language=en;content-encoding=identity;content-location=/c;authorization=a;proxy-authorization=p;cookie=c=1;x-keep=k] data
+302 DELETE 200 true A/end basic null  DELETE /end [content-type=text/plain;charset=UTF-8;content-length=4;content-language=en;content-encoding=identity;content-location=/c;authorization=a;proxy-authorization=p;cookie=c=1;x-keep=k] data
+303 GET 200 true A/end basic null  GET /end [content-language=en;content-encoding=identity;content-location=/c;authorization=a;proxy-authorization=p;cookie=c=1;x-keep=k] 
+303 HEAD 200 true A/end basic null  
+303 POST 200 true A/end basic null  GET /end [authorization=a;proxy-authorization=p;cookie=c=1;x-keep=k] 
+303 PUT 200 true A/end basic null  GET /end [authorization=a;proxy-authorization=p;cookie=c=1;x-keep=k] 
+303 DELETE 200 true A/end basic null  GET /end [authorization=a;proxy-authorization=p;cookie=c=1;x-keep=k] 
+307 GET 200 true A/end basic null  GET /end [content-language=en;content-encoding=identity;content-location=/c;authorization=a;proxy-authorization=p;cookie=c=1;x-keep=k] 
+307 HEAD 200 true A/end basic null  
+307 POST 200 true A/end basic null  POST /end [content-type=text/plain;charset=UTF-8;content-length=4;content-language=en;content-encoding=identity;content-location=/c;authorization=a;proxy-authorization=p;cookie=c=1;x-keep=k] data
+307 PUT 200 true A/end basic null  PUT /end [content-type=text/plain;charset=UTF-8;content-length=4;content-language=en;content-encoding=identity;content-location=/c;authorization=a;proxy-authorization=p;cookie=c=1;x-keep=k] data
+307 DELETE 200 true A/end basic null  DELETE /end [content-type=text/plain;charset=UTF-8;content-length=4;content-language=en;content-encoding=identity;content-location=/c;authorization=a;proxy-authorization=p;cookie=c=1;x-keep=k] data
+308 GET 200 true A/end basic null  GET /end [content-language=en;content-encoding=identity;content-location=/c;authorization=a;proxy-authorization=p;cookie=c=1;x-keep=k] 
+308 HEAD 200 true A/end basic null  
+308 POST 200 true A/end basic null  POST /end [content-type=text/plain;charset=UTF-8;content-length=4;content-language=en;content-encoding=identity;content-location=/c;authorization=a;proxy-authorization=p;cookie=c=1;x-keep=k] data
+308 PUT 200 true A/end basic null  PUT /end [content-type=text/plain;charset=UTF-8;content-length=4;content-language=en;content-encoding=identity;content-location=/c;authorization=a;proxy-authorization=p;cookie=c=1;x-keep=k] data
+308 DELETE 200 true A/end basic null  DELETE /end [content-type=text/plain;charset=UTF-8;content-length=4;content-language=en;content-encoding=identity;content-location=/c;authorization=a;proxy-authorization=p;cookie=c=1;x-keep=k] data
+cross origin 307 200 true B/end cors null  POST /end [content-type=text/plain;charset=UTF-8;content-length=1;content-language=en;content-encoding=identity;content-location=/c;x-keep=k] x
+cross origin 302 200 true B/end cors null  GET /end [content-language=en;content-encoding=identity;content-location=/c;x-keep=k] 
+cross and back 200 true A/end cors null  GET /end [] 
+cross then same 200 true B/end cors null  GET /end [] 
+cross same-origin mode rejects TypeError fetch failed | Error request mode cannot be "same-origin" -
+cross no-cors mode 0 true B/end opaque null  
+same same-origin mode 200 true A/end basic null  GET /end [] 
+cross headers connection,keep-alive keep-alive,timeout=5 transfer-encoding,chunked
+not a redirect 300 300 false A/to?s=300&loc=%2Fend basic /end 1 moved
+not a redirect 304 304 false A/to?s=304&loc=%2Fend basic /end 1 
+not a redirect 305 305 false A/to?s=305&loc=%2Fend basic /end 1 moved
+not a redirect 306 306 false A/to?s=306&loc=%2Fend basic /end 1 moved
+no location 302 false A/to?s=302 basic null 1 moved
+empty location rejects TypeError fetch failed | Error redirect count exceeded -
+relative 200 true A/end?q=1 basic null  GET /end?q=1 [] 
+query only 200 true A/to?s=200 basic null 1 moved
+fragment kept 200 true A/end basic null  GET /end [] 
+fragment given 200 true A/end basic null  GET /end [] 
+bad location rejects TypeError fetch failed | TypeError Invalid URL ERR_INVALID_URL
+data scheme rejects TypeError fetch failed | Error URL scheme must be a HTTP(S) scheme -
+credentials rejects TypeError fetch failed | Error cross origin not allowed for request mode "cors" -
+chain 20 200 true A/chain?n=0 basic null  GET /chain?n=0 [] 
+chain 21 rejects TypeError fetch failed | Error redirect count exceeded -
+manual 302 false A/to?s=302&loc=%2Fend basic /end 1 moved
+manual post 307 false A/to?s=307&loc=OTHER%2Fend basic B/end 1 moved
+error rejects TypeError fetch failed | Error unexpected redirect -
+error no location rejects TypeError fetch failed | Error unexpected redirect -
+error 200 200 false A/end basic null  GET /end [] 
+stream 307 rejects TypeError fetch failed | Error  -
+stream 303 200 true A/end basic null  GET /end [] 
+stream 302 rejects TypeError fetch failed | Error  -
+request object 200 true A/end basic null  POST /end [content-type=text/plain;charset=UTF-8;content-length=5] again
+clone true A/end 200
+from Request true A/end POST /end [content-type=text/plain;charset=UTF-8;content-length=5] again true A/to?s=307&loc=%2Fend
+TypeError Failed to parse URL from zz | TypeError Invalid URL ERR_INVALID_URL zz
+TypeError Failed to parse URL from zz | TypeError Invalid URL ERR_INVALID_URL zz
