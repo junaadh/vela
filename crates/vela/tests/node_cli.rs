@@ -94,6 +94,17 @@ fn zlib_does_what_nodes_does() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/zlib_streams.txt"), "{output:?}");
 }
 
+/// The WebSocket client against a server of the fixture's own: the handshake, messages of every
+/// kind and size, fragments, compression, pings, closing and what is refused. The expected
+/// output is Node's.
+#[test]
+fn websockets_talk_as_nodes_do() {
+    let output = vela().args(["--no-warnings", "tests/fixtures/websocket.cjs"]).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/websocket.txt"), "{output:?}");
+    let output = vela().args(["--no-experimental-websocket", "-p", "'WebSocket' in globalThis"]).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "false\n", "{output:?}");
+}
+
 /// 8000 deflaters that nobody closes would take 2 GB if their engines were kept.
 #[test]
 fn a_forgotten_zlib_stream_is_freed() {

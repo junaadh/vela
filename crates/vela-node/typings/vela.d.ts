@@ -556,6 +556,8 @@ declare module 'vela:node/buffer' {
   export function byteLengthUtf8(string: string): number;
   /** The UTF-8 bytes of `string`, a lone surrogate as U+FFFD. */
   export function encodeUtf8(string: string): Uint8Array;
+  /** A WebSocket frame's mask, the four bytes before `start`, over what is from there on. */
+  export function mask(frame: Uint8Array, start: number): void;
   /** `memcmp` over the shorter length, then the lengths: -1, 0 or 1. */
   export function compare(a: Uint8Array, b: Uint8Array): number;
   /** `compare` of `source[sourceStart, sourceEnd)` with `target[targetStart, targetEnd)`. */

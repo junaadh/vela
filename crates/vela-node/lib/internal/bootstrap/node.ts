@@ -807,6 +807,9 @@ defineLazyProperties(
   ['CloseEvent', 'ErrorEvent', 'MessageEvent'],
   false,
 );
+if (getOptionValue('--experimental-websocket') !== false && getOptionValue('--no-experimental-websocket') !== true) {
+  defineLazyProperties(globalThis, () => require('node:internal/websocket/websocket') as object, ['WebSocket'], false);
+}
 defineLazyProperties(globalThis, () => require('node:crypto') as object, ['Crypto', 'CryptoKey', 'SubtleCrypto'], false);
 defineLazyProperties(globalThis, () => require('node:internal/wasm') as object, ['WebAssembly'], false);
 

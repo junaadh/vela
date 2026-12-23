@@ -1,0 +1,178 @@
+constructor101 close111 send111 readyStateNaN11g bufferedAmountNaN11g urlNaN11g extensionsNaN11g protocolNaN11g onopenNaN11gs onerrorNaN11gs oncloseNaN11gs onmessageNaN11gs binaryTypeNaN11gs CONNECTING010 OPEN010 CLOSING010 CLOSED010 Symbol(nodejs.ref)101 Symbol(nodejs.unref)101 Symbol(Symbol.toStringTag)001
+CLOSED010 CLOSING010 CONNECTING010 OPEN010 length001 name001 prototype000 1 WebSocket
+0 [
+  'TypeError',
+  'TypeError',
+  undefined,
+  'WebSocket constructor: 1 argument required, but 0 found.'
+]
+1 [ 'DOMException', 'SyntaxError', 12, 'TypeError: Invalid URL' ]
+1 [ 'DOMException', 'SyntaxError', 12, 'expected a ws: or wss: url' ]
+1 [ 'DOMException', 'SyntaxError', 12, 'hash' ]
+1 [ 'DOMException', 'SyntaxError', 12, 'hash' ]
+1 [
+  'TypeError',
+  'TypeError',
+  undefined,
+  'Cannot convert a Symbol value to a string'
+]
+2 [
+  'DOMException',
+  'SyntaxError',
+  12,
+  'Invalid Sec-WebSocket-Protocol value'
+]
+2 [
+  'DOMException',
+  'SyntaxError',
+  12,
+  'Invalid Sec-WebSocket-Protocol value'
+]
+2 [
+  'DOMException',
+  'SyntaxError',
+  12,
+  'Invalid Sec-WebSocket-Protocol value'
+]
+2 [
+  'TypeError',
+  'TypeError',
+  undefined,
+  'undefined: undefined[0] is a symbol, which cannot be converted to a DOMString.'
+]
+2 [
+  'TypeError',
+  'TypeError',
+  undefined,
+  'undefined: undefined is a symbol, which cannot be converted to a DOMString.'
+]
+[ 'TypeError', 'TypeError', 'ERR_INVALID_THIS', 'Illegal invocation' ] [ 'TypeError', 'TypeError', 'ERR_INVALID_THIS', 'Illegal invocation' ] [ 'TypeError', 'TypeError', 'ERR_INVALID_THIS', 'Illegal invocation' ]
+/headers GET ["host","*","connection","upgrade","upgrade","websocket","X-Test","yes","User-Agent","me","sec-websocket-key","*","sec-websocket-version","13","sec-websocket-protocol","a, b","sec-websocket-extensions","permessage-deflate; client_max_window_bits","accept","*/*","accept-language","*","sec-fetch-mode","websocket","pragma","no-cache","cache-control","no-cache","accept-encoding","gzip, deflate"]
+/headers Event open 1 ["b",""]
+[
+  'TypeError',
+  'TypeError',
+  undefined,
+  'WebSocket.send: 1 argument required, but 0 found.'
+]
+[
+  'TypeError',
+  'TypeError',
+  undefined,
+  'Cannot convert a Symbol value to a string'
+]
+[ 'DOMException', 'InvalidAccessError', 15, 'invalid code' ]
+[ 'DOMException', 'InvalidAccessError', 15, 'invalid code' ]
+[
+  'DOMException',
+  'SyntaxError',
+  12,
+  'Reason must be less than 123 bytes; received 124'
+]
+[
+  'DOMException',
+  'DataCloneError',
+  25,
+  'Cannot clone object of unsupported type.'
+]
+null
+true
+blob arraybuffer blob
+2
+server got 8 0bb8646f6e65
+/headers CloseEvent 3000 "done" true 3
+/echo Event open 1 ["",""]
+buffered true
+/echo MessageEvent [104,105] ws://127.0.0.1: true null 0
+/echo MessageEvent [] ws://127.0.0.1: true null 0
+/echo MessageEvent 126:zzzzzzzzzzzz ws://127.0.0.1: true null 0
+/echo MessageEvent [233,128512,65533] ws://127.0.0.1: true null 0
+/echo MessageEvent 90000:bigbigbigbig ws://127.0.0.1: true null 0
+/echo MessageEvent Blob 3 "" ws://127.0.0.1: true null 0
+/echo MessageEvent Blob 4 "" ws://127.0.0.1: true null 0
+/echo MessageEvent Blob 2 "" ws://127.0.0.1: true null 0
+/echo MessageEvent Blob 4 "" ws://127.0.0.1: true null 0
+/echo MessageEvent [97,102,116,101,114] ws://127.0.0.1: true null 0
+/echo MessageEvent [49,50] ws://127.0.0.1: true null 0
+/echo MessageEvent [110,117,108,108] ws://127.0.0.1: true null 0
+buffered 0
+server got 8 03e8
+/echo CloseEvent 1000 "" true 3
+/echo Event open 1 ["",""]
+buffered true
+/echo MessageEvent [104,105] ws://127.0.0.1: true null 0
+/echo MessageEvent [] ws://127.0.0.1: true null 0
+/echo MessageEvent 126:zzzzzzzzzzzz ws://127.0.0.1: true null 0
+/echo MessageEvent [233,128512,65533] ws://127.0.0.1: true null 0
+/echo MessageEvent 90000:bigbigbigbig ws://127.0.0.1: true null 0
+/echo MessageEvent ArrayBuffer 3 1,2,3 ws://127.0.0.1: true null 0
+/echo MessageEvent ArrayBuffer 4 1,2,3,4 ws://127.0.0.1: true null 0
+/echo MessageEvent ArrayBuffer 2 6,7 ws://127.0.0.1: true null 0
+/echo MessageEvent ArrayBuffer 4 98,108,111,98 ws://127.0.0.1: true null 0
+/echo MessageEvent [97,102,116,101,114] ws://127.0.0.1: true null 0
+/echo MessageEvent [49,50] ws://127.0.0.1: true null 0
+/echo MessageEvent [110,117,108,108] ws://127.0.0.1: true null 0
+buffered 0
+server got 8 03e8
+/echo CloseEvent 1000 "" true 3
+/split Event open 1 ["",""]
+/split MessageEvent 300:aaaaaaaaaaaa ws://127.0.0.1: true null 0
+/split MessageEvent Blob 2 "" ws://127.0.0.1: true null 0
+server got 8 
+/split CloseEvent 1005 "" true 3
+/fragments Event open 1 ["",""]
+/fragments MessageEvent [111,110,101,32,116,119,111,32,116,104,114,101,101] ws://127.0.0.1: true null 0
+server got 10 70
+server got 8 
+/fragments CloseEvent 1005 "" true 3
+/deflate Event open 1 ["","permessage-deflate"]
+/deflate MessageEvent 450:deflated def ws://127.0.0.1: true null 0
+server got 8 
+/deflate CloseEvent 1005 "" true 3
+/bom Event open 1 ["",""]
+/bom MessageEvent [109] ws://127.0.0.1: true null 0
+server got 8 
+/bom CloseEvent 1005 "" true 3
+/masked Event open 1 ["",""]
+/masked ErrorEvent ["","",0,0] TypeError 3
+/masked CloseEvent 1006 "" false 3
+server got 8 03ea4672616d652063616e6e6f74206265206d61736b6564
+/rsv Event open 1 ["",""]
+/rsv ErrorEvent ["","",0,0] TypeError 3
+/rsv CloseEvent 1006 "" false 3
+server got 8 03ea525356312c20525356322c2052535633206d75737420626520636c656172
+/continuation Event open 1 ["",""]
+/continuation ErrorEvent ["","",0,0] TypeError 3
+/continuation CloseEvent 1006 "" false 3
+server got 8 03ea556e657870656374656420636f6e74696e756174696f6e206672616d65
+/utf8 Event open 1 ["",""]
+/utf8 ErrorEvent ["","",0,0] TypeError 3
+/utf8 CloseEvent 1006 "" false 3
+server got 8 03ef526563656976656420696e76616c6964205554462d3820696e2074657874206672616d652e
+/close Event open 1 ["",""]
+server got 8 0fa0
+/close CloseEvent 4000 "bye" true 3
+/close-empty Event open 1 ["",""]
+server got 8 
+/close-empty CloseEvent 1005 "" true 3
+/close-bad Event open 1 ["",""]
+/close-bad ErrorEvent ["","",0,0] TypeError 3
+/close-bad CloseEvent 1006 "" false 3
+server got 8 03ea496e76616c69642073746174757320636f6465
+/end Event open 1 ["",""]
+/end ErrorEvent ["","",0,0] TypeError 3
+/end CloseEvent 1006 "" false 3
+/accept ErrorEvent ["","",0,0] TypeError 3
+/accept CloseEvent 1006 "" false 3
+/no-protocol ErrorEvent ["","",0,0] TypeError 3
+/no-protocol CloseEvent 1006 "" false 3
+/other-protocol ErrorEvent ["","",0,0] TypeError 3
+/other-protocol CloseEvent 1006 "" false 3
+[ 'DOMException', 'InvalidStateError', 11, 'Sent before connected.' ]
+at-once error
+at-once 1006 3
+2
+/not-upgraded ErrorEvent ["","",0,0] TypeError 3
+/not-upgraded CloseEvent 1006 "" false 3
+/refused ErrorEvent ["","",0,0] TypeError 3
+/refused CloseEvent 1006 "" false 3

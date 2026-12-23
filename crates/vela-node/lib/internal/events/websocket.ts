@@ -14,6 +14,7 @@ const {
   NumberIsFinite,
   ObjectFreeze,
   ObjectIsFrozen,
+  SafeWeakSet,
   String,
   StringPrototypeToWellFormed,
   Symbol,
@@ -426,9 +427,16 @@ class MessageEvent extends Event {
   }
 }
 
-/** Whether `value` is one of these, which undici marks as uncloneable. */
-function isWebSocketEvent(value: object): boolean {
-  return isCloseEvent(value) || isErrorEvent(value) || isMessageEvent(value);
+const uncloneable = new SafeWeakSet<object>();
+
+/** Has `structuredClone` refuse `value`: undici's `webidl.util.markAsUncloneable`. */
+function markUncloneable(value: object): void {
+  uncloneable.add(value);
+}
+
+/** Whether `value` is one of these events, or was marked. */
+function isUncloneableHere(value: object): boolean {
+  return isCloseEvent(value) || isErrorEvent(value) || isMessageEvent(value) || uncloneable.has(value);
 }
 
 /** The `message` event a port or channel delivers. */
@@ -443,4 +451,15 @@ makeEnumerable(CloseEvent.prototype, ['wasClean', 'code', 'reason']);
 makeEnumerable(ErrorEvent.prototype, ['message', 'filename', 'lineno', 'colno', 'error']);
 makeEnumerable(MessageEvent.prototype, ['data', 'origin', 'lastEventId', 'source', 'ports', 'initMessageEvent']);
 
-export { CloseEvent, ErrorEvent, MessageEvent, createMessageEvent, isWebSocketEvent };
+export {
+  CloseEvent,
+  ErrorEvent,
+  MessageEvent,
+  argumentLengthCheck,
+  createMessageEvent,
+  illegalInvocation,
+  isUncloneableHere,
+  markUncloneable,
+  toDOMString,
+  toUSVString,
+};

@@ -77,6 +77,7 @@ switches! {
     pending_deprecation, no_pending_deprecation, "pending-deprecation", "Enable pending deprecation warnings.", false;
     expose_gc, no_expose_gc, "expose-gc", "Expose the garbage collector as gc().", false;
     expose_internals, no_expose_internals, "expose-internals", "Allow imports of internal Node modules.", false;
+    experimental_websocket, no_experimental_websocket, "experimental-websocket", "Provide the WebSocket global.", true;
     use_system_ca, no_use_system_ca, "use-system-ca", "Use the system CA store.", false;
     use_openssl_ca, no_use_openssl_ca, "use-openssl-ca", "Use OpenSSL's default CA store.", false;
 }
