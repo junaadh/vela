@@ -169,7 +169,7 @@ for (const name of [
   "escape", "eval", "globalThis", "isFinite", "isNaN", "parseFloat", "parseInt",
   "undefined", "unescape",
   "__velaPublishScript",
-  "__velaScriptHasVar",
+  "__velaDeclareScript",
   "__velaScriptVar",
   "__velaScriptFn",
   "__velaSyncScript",
@@ -219,6 +219,49 @@ const declareScriptVar = (ctx: object, name: string): void => {
   names.add(name);
 };
 
+/** The names a contextified sandbox cannot redeclare: V8's own global, behind it, has them. */
+const isFixedGlobal = (ctx: object, name: string): boolean =>
+  contextified.has(ctx) && (name === "undefined" || name === "NaN" || name === "Infinity");
+
+/**
+ * What a classic script, or `inEval` sloppy eval code, does before it runs
+ * (GlobalDeclarationInstantiation): a name declared already, or fixed on the global, is
+ * an error, and the script's `let`, `const` and `class` exist from here on, although
+ * nothing can read them until it ends.
+ */
+const declareScript = (lexicals: string[], functions: string[], vars: string[], inEval: boolean): void => {
+  const ctx = currentVmContext() ?? globalObject;
+  const map = currentScriptLexicals();
+  const declared = (name: string): string => "Identifier '" + name + "' has already been declared";
+  // V8 records var names only on an ordinary global: a contextified sandbox's sit behind
+  // its interceptor and never conflict.
+  const varNames = ctx === globalObject ? mainScriptVarNames : contextified.has(ctx) ? undefined : scriptVarNames.get(ctx);
+  for (let i = 0; i < lexicals.length; i++) {
+    const name = lexicals[i];
+    const flags: number = __vela_native("propertyFlags", ctx, name);
+    if (map.has(name) || varNames?.has(name) === true || isFixedGlobal(ctx, name) || (flags >= 0 && (flags & 4) === 0)) {
+      throw new SyntaxError(declared(name));
+    }
+  }
+  for (let i = 0; i < lexicals.length; i++) {
+    map.set(lexicals[i], { value: undefined, ready: false, mutable: false });
+    // From now on a name nothing declares may be one of these (`Heap::free_names`).
+    if (map === mainScriptLexicals) __vela_native("setIntrinsic", 48, true);
+  }
+  for (let i = 0; i < functions.length; i++) {
+    const name = functions[i];
+    if (map.has(name)) throw new SyntaxError(declared(name));
+    const flags: number = __vela_native("propertyFlags", ctx, name);
+    if (isFixedGlobal(ctx, name) || (flags >= 0 && (flags & 4) === 0 && (flags & 3) !== 3)) {
+      throw inEval ? new TypeError(declared(name)) : new SyntaxError(declared(name));
+    }
+  }
+  for (let i = 0; i < vars.length; i++) {
+    if (map.has(vars[i])) throw new SyntaxError(declared(vars[i]));
+  }
+};
+__vela_native("defineProperty", globalObject, "__velaDeclareScript", declareScript, 0);
+
 // Property flags: writable, enumerable, and with `deletable` configurable. A contextified
 // sandbox's are always configurable: V8 keeps the fixed binding on its own global, behind
 // the interceptor, and copies only the value onto the sandbox.
@@ -231,7 +274,7 @@ const globalBindingFlags = (ctx: object, deletable: boolean): number =>
  */
 const scriptVar = (name: string, deletable: boolean): unknown => {
   const ctx = currentVmContext() ?? globalObject;
-  declareScriptVar(ctx, name);
+  if (!deletable) declareScriptVar(ctx, name);
   if (!(name in ctx)) {
     __vela_native("defineProperty", ctx, name, undefined, globalBindingFlags(ctx, deletable));
   }
@@ -245,7 +288,7 @@ const scriptVar = (name: string, deletable: boolean): unknown => {
  */
 const scriptFn = (name: string, value: unknown, deletable: boolean): unknown => {
   const ctx = currentVmContext() ?? globalObject;
-  declareScriptVar(ctx, name);
+  if (!deletable) declareScriptVar(ctx, name);
   const flags: number = __vela_native("propertyFlags", ctx, name);
   if (flags < 0 || (flags & 4) !== 0) {
     __vela_native("defineProperty", ctx, name, value, globalBindingFlags(ctx, deletable));
@@ -258,7 +301,8 @@ const scriptFn = (name: string, value: unknown, deletable: boolean): unknown => 
 /** A write to a classic script's `var` or function is also a write to the context. */
 const syncScript = (name: string, value: unknown): unknown => {
   const ctx = currentVmContext() ?? globalObject;
-  ctx[name] = value;
+  if (scriptStrict) ctx[name] = value;
+  else sloppyAssign(ctx, name, value);
   return value;
 };
 
@@ -274,31 +318,16 @@ const publishScript = (
 ): void => {
   const ctx = currentVmContext() ?? globalObject;
   for (const name of Object.keys(vars)) {
-    ctx[name] = vars[name];
+    // A failed write was silent, or threw, where the script made it.
+    sloppyAssign(ctx, name, vars[name]);
   }
   const map = currentScriptLexicals();
   for (const name of Object.keys(lexicals)) {
     map.set(name, { value: lexicals[name], ready: true, mutable: mutable[name] === true });
-    // From now on a name nothing declares may be one of these (`Heap::free_names`).
-    if (map === mainScriptLexicals) __vela_native("setIntrinsic", 48, true);
   }
 };
 
 __vela_native("defineProperty", globalObject, "__velaPublishScript", publishScript, 0);
-
-/** Whether `name` is a `let`, `const` or `class` from an earlier script in `ctx`. */
-const scriptHasLexical = (ctx: object, name: string): boolean => {
-  const map = ctx === globalObject ? mainScriptLexicals : scriptLexicals.get(ctx);
-  return map?.has(name) === true;
-};
-__vela_native("defineProperty", globalObject, "__velaScriptHasLexical", scriptHasLexical, 0);
-
-/** Whether an earlier classic script in `ctx` declared `name` with `var` or `function`. */
-const scriptHasVar = (ctx: object, name: string): boolean => {
-  const names = ctx === globalObject ? mainScriptVarNames : scriptVarNames.get(ctx);
-  return names?.has(name) === true;
-};
-__vela_native("defineProperty", globalObject, "__velaScriptHasVar", scriptHasVar, 0);
 
 const currentVmContext = (): Record<string, unknown> | undefined => {
   const realm = __vela_native("currentRealm");
@@ -461,7 +490,7 @@ const globalSet = (name: string, value: unknown): unknown => {
     }
     const lexical = readScriptLexical(name);
     if (lexical !== undefined) {
-      if (!lexical.ready) throw new ReferenceError(name + " is not defined");
+      if (!lexical.ready) throw new ReferenceError("Cannot access '" + name + "' before initialization");
       if (!lexical.mutable) throw new TypeError("Assignment to constant variable.");
       lexical.value = value;
       return value;
@@ -482,7 +511,7 @@ const globalSet = (name: string, value: unknown): unknown => {
   }
   const lexical = readScriptLexical(name);
   if (lexical !== undefined) {
-    if (!lexical.ready) throw new ReferenceError(name + " is not defined");
+    if (!lexical.ready) throw new ReferenceError("Cannot access '" + name + "' before initialization");
     if (!lexical.mutable) throw new TypeError("Assignment to constant variable.");
     lexical.value = value;
     return value;
@@ -501,7 +530,7 @@ const sloppyGlobalSet = (name: string, value: unknown): unknown => {
   if (currentVmContext() !== undefined) return globalSet(name, value);
   const lexical = readScriptLexical(name);
   if (lexical !== undefined) {
-    if (!lexical.ready) throw new ReferenceError(name + " is not defined");
+    if (!lexical.ready) throw new ReferenceError("Cannot access '" + name + "' before initialization");
     if (!lexical.mutable) throw new TypeError("Assignment to constant variable.");
     lexical.value = value;
     return value;

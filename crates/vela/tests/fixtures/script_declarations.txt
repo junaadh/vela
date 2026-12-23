@@ -1,0 +1,55 @@
+eval [[0,"let e1=1"],[1,"var e1=2"]] => SyntaxError: Identifier 'e1' has already been declared
+eval [[0,"let e2=1"],[1,"function e2(){}"]] => SyntaxError: Identifier 'e2' has already been declared
+eval [[0,"let e3=1"],[1,"let e3=5; e3"]] => 5
+eval [[1,"var e4=1"],[0,"let e4=2"]] => undefined
+eval [[1,"function NaN(){}"]] => TypeError: Identifier 'NaN' has already been declared
+function NaN(){} => SyntaxError: Identifier 'NaN' has already been declared
+function undefined(){} | 1 => 1
+function f1(){} => SyntaxError: Identifier 'f1' has already been declared
+eval [[1,"function f1(){}"]] => TypeError: Identifier 'f1' has already been declared
+function f2(){}; typeof f2 => function
+var f1; f1 => 1
+let {d1,x:[d2]}={d1:1,x:[2]} | let d2 => SyntaxError: Identifier 'd2' has already been declared
+let [d3]=[1] | d3 => 1
+for(var k1=0;k1<1;k1++){var k2} | let k2 => SyntaxError: Identifier 'k2' has already been declared
+{function k3(){}} | let k3 => SyntaxError: Identifier 'k3' has already been declared
+let z1=1,z2=2; let z3 | let y1; var z3, z2 | typeof y1 => ReferenceError: y1 is not defined
+let b2=(()=>{throw new Error("x")})() | typeof b2 => ReferenceError: b2 is not defined
+let b3=(()=>{throw new Error("x")})() | b3=1 => ReferenceError: Cannot access 'b3' before initialization
+let r1=1; typeof r1 | (function(){ return r1 })() => 1
+"a1b2".match(/(\d)b/); let g1; RegExp.$1 => 1
+ctx let q=2; q | q => 2
+ctx let undefined => SyntaxError: Identifier 'undefined' has already been declared
+ctx var c1=1 | let c1=2; c1 => 2
+ctx let c2 | let c2 => SyntaxError: Identifier 'c2' has already been declared
+ctx let c3 | var c3 => SyntaxError: Identifier 'c3' has already been declared
+ctx function NaN(){} => SyntaxError: Identifier 'NaN' has already been declared
+ctx let c4=1 | function c4(){} => SyntaxError: Identifier 'c4' has already been declared
+dc let undefined SyntaxError: Identifier 'undefined' has already been declared
+dc var h=1 undefined
+dc let h SyntaxError: Identifier 'h' has already been declared
+dc let i undefined
+dc let i SyntaxError: Identifier 'i' has already been declared
+undefined SyntaxError: Identifier 'once' has already been declared
+let a1=1 | let a1=2 => SyntaxError: Identifier 'a1' has already been declared
+let a2=1 | var a2=2 => SyntaxError: Identifier 'a2' has already been declared
+let a3=1 | function a3(){} => SyntaxError: Identifier 'a3' has already been declared
+const a4=1 | a4=2 => TypeError: Assignment to constant variable.
+var a5=1 | let a5=2 => SyntaxError: Identifier 'a5' has already been declared
+function a6(){} | let a6 => SyntaxError: Identifier 'a6' has already been declared
+globalThis.a7=1 | let a7=2; a7+globalThis.a7 => 3
+class A8{} | class A8{} => SyntaxError: Identifier 'A8' has already been declared
+let undefined => SyntaxError: Identifier 'undefined' has already been declared
+let a9; var z9=1 | let q9=5; let a9 | typeof q9 => undefined
+var a10=1 | var a10; a10 => 1
+Object.defineProperty(globalThis,"a11",{value:1}) | let a11 => SyntaxError: Identifier 'a11' has already been declared
+Object.defineProperty(globalThis,"a12",{value:1}) | function a12(){} => SyntaxError: Identifier 'a12' has already been declared
+let b1=(()=>{throw new Error("x")})() | b1 => ReferenceError: b1 is not defined
+let b2=(()=>{throw new Error("x")})() | let b2=1 => SyntaxError: Identifier 'b2' has already been declared
+let a=1 undefined
+let a=2 SyntaxError Identifier 'a' has already been declared
+var a SyntaxError Identifier 'a' has already been declared
+function g(){return 1} function g(){return 2} g() => 2 2
+"use strict"; function x3(){return 1} function x3(){return 2} x3() => 2 2
+5; function x6(){} function x6(){} => 5 5
+var x1=5; function x1(){} function x1(){} typeof x1 => number number

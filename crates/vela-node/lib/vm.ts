@@ -345,12 +345,6 @@ internalBinding('vela_loop').setVmContextHooks(
 const evalScriptHook = (globalThis as Record<string, unknown>).__velaEvalScript as
   | typeof import('vela:eval').evalScript
   | undefined;
-const scriptHasLexical = (globalThis as Record<string, unknown>).__velaScriptHasLexical as
-  | ((ctx: object, name: string) => boolean)
-  | undefined;
-const scriptHasVar = (globalThis as Record<string, unknown>).__velaScriptHasVar as
-  | ((ctx: object, name: string) => boolean)
-  | undefined;
 const setScriptStrict = (globalThis as Record<string, unknown>).__velaSetScriptStrict as
   | ((on: boolean) => void)
   | undefined;
@@ -440,20 +434,6 @@ function hasUseStrictDirective(code: string): boolean {
   return false;
 }
 
-interface ScriptDecl {
-  type?: string;
-  kind?: string;
-  id?: { name?: string } | null;
-  declarations?: { id?: { type?: string; name?: string } }[];
-  body?: ScriptDecl[];
-  cases?: { consequent?: ScriptDecl[] }[];
-  block?: { body?: ScriptDecl[] };
-  handler?: { body?: { body?: ScriptDecl[] } } | null;
-  finalizer?: { body?: ScriptDecl[] } | null;
-  consequent?: ScriptDecl | ScriptDecl[];
-  alternate?: ScriptDecl | null;
-}
-
 /** Legacy `RegExp.$1` .. `$9`. Acorn's own matches would otherwise replace them. */
 function legacyCaptures(): string[] {
   const regexp = RegExp as RegExpConstructor & Record<string, string>;
@@ -472,110 +452,6 @@ function restoreLegacyCaptures(saved: string[]): void {
     `^${sep}(.*)${sep}(.*)${sep}(.*)${sep}(.*)${sep}(.*)${sep}(.*)${sep}(.*)${sep}(.*)${sep}(.*)$`,
   );
   matcher.exec(saved.join(sep));
-}
-
-/** Top-level `var`/`function` names and `let`/`const`/`class` names of a classic script. */
-function scriptBindings(code: string): { vars: string[]; lexicals: string[] } {
-  const vars: string[] = [];
-  const lexicals: string[] = [];
-  let body: ScriptDecl[];
-  // The REPL restores `RegExp.$1` before `runInThisContext`. This parse runs after
-  // that, and a match with no groups clears the captures the script is about to read.
-  const saved = legacyCaptures();
-  try {
-    const parsed = Parser.parse(code, {
-      ecmaVersion: 'latest',
-      allowAwaitOutsideFunction: true,
-      allowReturnOutsideFunction: true,
-    }) as { body?: ScriptDecl[] };
-    body = parsed.body ?? [];
-  } catch {
-    return { vars, lexicals };
-  } finally {
-    restoreLegacyCaptures(saved);
-  }
-  const addVar = (name: string | undefined): void => {
-    if (name !== undefined && !vars.includes(name)) vars.push(name);
-  };
-  const walkVars = (nodes: ScriptDecl[] | undefined): void => {
-    if (nodes === undefined) return;
-    for (const node of nodes) {
-      if (node.type === 'VariableDeclaration' && node.kind === 'var') {
-        for (const decl of node.declarations ?? []) {
-          if (decl.id?.type === 'Identifier') addVar(decl.id.name);
-        }
-      } else if (node.type === 'BlockStatement' || node.type === 'Program') {
-        walkVars(node.body);
-      } else if (node.type === 'IfStatement') {
-        walkVars(Array.isArray(node.consequent) ? node.consequent : node.consequent === undefined ? undefined : [node.consequent]);
-        if (node.alternate !== undefined && node.alternate !== null) walkVars([node.alternate]);
-      } else if (node.type === 'SwitchStatement') {
-        for (const arm of node.cases ?? []) walkVars(arm.consequent);
-      } else if (node.type === 'TryStatement') {
-        walkVars(node.block?.body);
-        walkVars(node.handler?.body?.body);
-        walkVars(node.finalizer?.body);
-      } else if (Array.isArray(node.body) && node.type !== 'FunctionDeclaration' && node.type !== 'ClassDeclaration') {
-        walkVars(node.body);
-      } else if (node.type === 'LabeledStatement' || node.type === 'WhileStatement' || node.type === 'DoWhileStatement' || node.type === 'ForStatement' || node.type === 'ForOfStatement' || node.type === 'ForInStatement') {
-        const inner = (node as ScriptDecl & { body?: ScriptDecl }).body;
-        if (inner !== undefined) walkVars([inner]);
-      }
-    }
-  };
-  walkVars(body);
-  for (const node of body) {
-    if (node.type === 'FunctionDeclaration') addVar(node.id?.name);
-    if (node.type === 'VariableDeclaration' && node.kind !== 'var') {
-      for (const decl of node.declarations ?? []) {
-        if (decl.id?.type === 'Identifier' && decl.id.name !== undefined) lexicals.push(decl.id.name);
-      }
-    }
-    if (node.type === 'ClassDeclaration' && node.id?.name !== undefined) lexicals.push(node.id.name);
-  }
-  return { vars, lexicals };
-}
-
-/** The global's own names that are not configurable: `undefined`, `NaN`, `Infinity`. */
-function isFixedBuiltin(name: string): boolean {
-  return name === 'undefined' || name === 'NaN' || name === 'Infinity';
-}
-
-/** Whether `ctx` is an ordinary global: the main one or a `DONT_CONTEXTIFY` one. */
-function isOrdinaryGlobal(ctx: Record<string, unknown>): boolean {
-  return ctx === globalThis || uncontextified.has(ctx);
-}
-
-/**
- * A restricted global property: a non-configurable own property of the global. A
- * contextified sandbox stands behind V8's global, whose fixed built-ins count too.
- */
-function isRestrictedGlobal(ctx: Record<string, unknown>, name: string): boolean {
-  if (!isOrdinaryGlobal(ctx) && isFixedBuiltin(name)) return true;
-  const descriptor = ObjectGetOwnPropertyDescriptor(ctx, name);
-  return descriptor !== undefined && descriptor.configurable === false;
-}
-
-function checkScriptRedeclaration(code: string, ctx: Record<string, unknown>): void {
-  if (typeof scriptHasLexical !== 'function' || typeof scriptHasVar !== 'function') return;
-  const { vars, lexicals } = scriptBindings(code);
-  for (const name of lexicals) {
-    // As GlobalDeclarationInstantiation: an earlier script's declaration of the name,
-    // or a restricted global property. V8 records var names only on an ordinary
-    // global; a contextified sandbox's vars sit behind its interceptor and never conflict.
-    if (
-      scriptHasLexical(ctx, name) ||
-      (isOrdinaryGlobal(ctx) && scriptHasVar(ctx, name)) ||
-      isRestrictedGlobal(ctx, name)
-    ) {
-      throw new SyntaxError(`Identifier '${name}' has already been declared`);
-    }
-  }
-  for (const name of vars) {
-    if (scriptHasLexical(ctx, name)) {
-      throw new SyntaxError(`Identifier '${name}' has already been declared`);
-    }
-  }
 }
 
 function isIdentChar(ch: string): boolean {
@@ -775,7 +651,6 @@ function evalInObject(
   if (typeof evalScriptHook !== 'function') {
     throw new ERR_INVALID_ARG_TYPE('code', 'string', code);
   }
-  checkScriptRedeclaration(code, ctx);
   const source = rewriteTopLevelThis(code);
   const depth = activeVmContexts.length;
   const running = asyncDepth();

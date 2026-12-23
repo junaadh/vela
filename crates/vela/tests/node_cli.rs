@@ -1019,6 +1019,13 @@ fn what_is_held_weakly_dies() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/weak_references.txt"), "{output:?}");
 }
 
+/// Names that classic scripts of one global, and eval code, declare twice: Node's output.
+#[test]
+fn scripts_check_what_is_declared() {
+    let output = vela().arg("tests/fixtures/script_declarations.cjs").output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/script_declarations.txt"), "{output:?}");
+}
+
 /// 'destroy' hooks run in the check phase, also for resources that were collected.
 #[test]
 fn async_hooks_hear_of_destroyed_resources() {
