@@ -2289,7 +2289,7 @@ impl Vm {
                 let group = if cap[0] == usize::MAX { Val::UNDEFINED } else { self.heap.substring(pool, text, cap[0], cap[1])? };
                 self.heap.push_item(matches, group)?;
             }
-            self.heap.push_item(matches, Val::num(entry[0] as f64))?;
+            self.heap.push_item(matches, Val::count(entry[0] as u32))?;
             self.heap.push_item(matches, target)?;
         }
         self.heap.put_replace_matches(all);
@@ -3695,6 +3695,12 @@ impl Vm {
                     break (func, captures);
                 }
             }
+            if entry.direct == Direct::GeneratorNext
+                && !self.heap.construct_call
+                && let Some(made) = self.resume_generator_next(program, this, argc, dst, ret_pc, base, top, &limits)?
+            {
+                return Ok(made);
+            }
             if matches!(entry.direct, Direct::StringReplace | Direct::StringReplaceAll) {
                 if let Some(made) = self.replace_begin(
                     program,
@@ -4718,6 +4724,41 @@ impl Vm {
             Err(error) => return Err(error),
         }
         Ok((pc, base, top))
+    }
+
+    /// Direct `Generator.prototype.next`: swaps straight into a resumable sync generator
+    /// of this program without pushing `generatorMethods.next`'s frame.
+    #[allow(clippy::too_many_arguments)]
+    #[cfg_attr(not(feature = "threaded"), allow(dead_code))]
+    fn resume_generator_next(
+        &mut self,
+        program: &Program,
+        generator: Val,
+        argc: usize,
+        dst: u16,
+        ret_pc: usize,
+        base: usize,
+        top: usize,
+        limits: &Limits,
+    ) -> Result<Option<Made>, RunError> {
+        if self.frames.len() + self.outer_depth >= limits.call_depth {
+            return Err(RunError::CallLimit);
+        }
+        let index = self.heap.task_of(generator);
+        if self.heap.is_promise(generator) || self.heap.is_async_generator_task(index) {
+            return Ok(None);
+        }
+        let Some(task) = self.heap.tasks.items.get(index as usize) else {
+            return Ok(None);
+        };
+        if !matches!(task.state, task::TaskState::Start | task::TaskState::Suspended)
+            || task.program_base != program.func_base
+        {
+            return Ok(None);
+        }
+        let value = if argc > 0 { self.regs[top] } else { Val::UNDEFINED };
+        let (pc, base, top) = self.resume(index, value, Val::num(0.0), dst, ret_pc, base, top)?;
+        Ok(Some(Made::Entered { pc, base, top }))
     }
 
     /// Runs task `index`, which is suspended, sending `value` with `mode`.

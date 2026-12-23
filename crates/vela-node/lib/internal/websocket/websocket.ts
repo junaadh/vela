@@ -15,7 +15,7 @@ import {
   toUSVString,
 } from 'node:internal/events/websocket';
 import { DOMException } from 'node:internal/per_context/domexception';
-import { addUncloneable } from 'node:internal/structured_clone';
+import { addUncloneable } from 'node:internal/uncloneable';
 import { URL } from 'node:internal/url';
 import { defineToStringTag, kEnumerableProperty } from 'node:internal/util';
 import { isAnyArrayBuffer } from 'node:internal/util/types';

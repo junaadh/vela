@@ -11,6 +11,35 @@ use crate::value::{Pool, S, V, Val, Units, View, run_while};
 use crate::FastMap;
 use std::hash::BuildHasher;
 
+/// Legacy `RegExp` static state (`input`/`$_`, `lastMatch`/`$&`, `lastParen`/`$+`,
+/// `leftContext`/`$``, `rightContext`/`$'`, `$1`..`$9`). Stores the matched subject and
+/// ranges without allocating strings until a property is read.
+#[derive(Clone, Copy)]
+pub(crate) struct RegExpLegacy {
+    pub(crate) subject: Val,
+    pub(crate) input: Val,
+    start: u32,
+    end: u32,
+    captures: [(u32, u32); 9],
+    last_paren: (u32, u32),
+}
+
+const NO_RANGE: (u32, u32) = (u32::MAX, u32::MAX);
+
+impl Default for RegExpLegacy {
+    fn default() -> Self {
+        let empty = Val::str(crate::value::EMPTY);
+        Self {
+            subject: empty,
+            input: empty,
+            start: 0,
+            end: 0,
+            captures: [NO_RANGE; 9],
+            last_paren: NO_RANGE,
+        }
+    }
+}
+
 /// Every pattern compiled so far, by source and flags. A compiled pattern is a pure
 /// function of those, so it is kept for the VM's life and shared by every `RegExp`
 /// made from the same source.
@@ -744,48 +773,107 @@ impl Heap {
             self.slots.data[matcher.start] = Val::num(0.0);
         }
         if let Some(found) = &last {
-            self.remember_legacy(pool, text, found);
+            self.remember_legacy(subject, found);
         }
         Ok(Some(captures))
     }
 
-    /// Records `found`'s groups as `RegExp.$1` .. `RegExp.$9`. A missing group is empty.
-    fn remember_legacy(&mut self, pool: Pool<'_>, text: S, found: &Found) {
-        let mut copied: [Vec<u16>; 9] = Default::default();
-        {
-            let units = super::units(pool, self, text);
-            for (slot, capture) in copied.iter_mut().zip(found.captures()) {
-                if let Some(range) = capture {
-                    units.append_part(range.clone(), slot);
-                }
+    /// Records `found`'s subject and group ranges for legacy `RegExp` static properties.
+    fn remember_legacy(&mut self, subject: Val, found: &Found) {
+        let mut captures = [NO_RANGE; 9];
+        let mut last_paren = NO_RANGE;
+        for (i, capture) in found.captures().iter().enumerate() {
+            let range = match capture {
+                Some(r) => (r.start as u32, r.end as u32),
+                None => NO_RANGE,
+            };
+            if i < 9 {
+                captures[i] = range;
             }
+            last_paren = range;
         }
-        self.legacy_captures = copied;
+        self.regexp_legacy = RegExpLegacy {
+            subject,
+            input: subject,
+            start: found.range.start as u32,
+            end: found.range.end as u32,
+            captures,
+            last_paren,
+        };
     }
 
-    /// `RegExp.$n` for `n` in 1..=9.
-    pub(crate) fn regexp_legacy(&mut self, index: Val) -> Result<Val, RunError> {
-        let index = index.as_num().unwrap_or(0.0) as usize;
-        let Some(units) = index.checked_sub(1).and_then(|at| self.legacy_captures.get(at)) else {
+    /// Reads a legacy `RegExp` static property, or sets `input` when `kind` is `-1`.
+    /// `0`: input/`$_`, `1..=9`: `$1`..`$9`, `10`: lastMatch/`$&`, `11`: lastParen/`$+`,
+    /// `12`: leftContext/`$``, `13`: rightContext/`$'`.
+    pub(crate) fn regexp_legacy(&mut self, pool: Pool<'_>, kind: Val, input: Val) -> Result<Val, RunError> {
+        let kind = kind.as_num().unwrap_or(0.0) as i32;
+        if kind == -1 {
+            if matches!(input.unpack(), V::Str(_)) {
+                self.regexp_legacy.input = input;
+            }
+            return Ok(Val::UNDEFINED);
+        }
+        if kind == 0 {
+            return Ok(self.regexp_legacy.input);
+        }
+        let V::Str(text) = self.regexp_legacy.subject.unpack() else {
             return Ok(Val::str(crate::value::EMPTY));
         };
-        if units.is_empty() {
+        let (start, end) = match kind {
+            1..=9 => self.regexp_legacy.captures[(kind - 1) as usize],
+            10 => (self.regexp_legacy.start, self.regexp_legacy.end),
+            11 => self.regexp_legacy.last_paren,
+            12 => (0, self.regexp_legacy.start),
+            13 => (self.regexp_legacy.end, super::units(pool, self, text).len() as u32),
+            _ => NO_RANGE,
+        };
+        if start == u32::MAX {
             return Ok(Val::str(crate::value::EMPTY));
         }
-        let units = units.clone();
-        self.alloc_str(&units)
+        self.substring(pool, text, start as usize, end as usize)
     }
 
-    /// Sets `RegExp.$1` .. `RegExp.$9` from nine strings. Anything else becomes empty.
-    pub(crate) fn regexp_legacy_set(&mut self, pool: Pool<'_>, captures: &[Val]) -> Result<(), RunError> {
-        let mut copied: [Vec<u16>; 9] = Default::default();
-        for (slot, value) in copied.iter_mut().zip(captures) {
-            if matches!(value.unpack(), V::Str(_)) {
-                *slot = self.to_units(pool, *value)?;
-            }
+    /// Records legacy `RegExp` state from `regexpExec`'s `found` array and `subject` string.
+    pub(crate) fn regexp_legacy_set(&mut self, subject: Val, found: Val) {
+        if !matches!(subject.unpack(), V::Str(_)) {
+            return;
         }
-        self.legacy_captures = copied;
-        Ok(())
+        let V::Array(index) = found.unpack() else {
+            return;
+        };
+        let elems = self.elements(index);
+        let Some(count) = elems.first().and_then(|v| v.as_num()).map(|n| n as usize) else {
+            return;
+        };
+        if count == 0 || elems.len() < 1 + 2 * count {
+            return;
+        }
+        let (Some(start), Some(end)) = (
+            elems[1].as_num().map(|n| n as u32),
+            elems[2].as_num().map(|n| n as u32),
+        ) else {
+            return;
+        };
+        let mut captures = [NO_RANGE; 9];
+        let mut last_paren = NO_RANGE;
+        for i in 1..count {
+            let range = match (elems[1 + 2 * i].as_num(), elems[2 + 2 * i].as_num()) {
+                (Some(s), Some(e)) => (s as u32, e as u32),
+                _ => NO_RANGE,
+            };
+            if i <= 9 {
+                captures[i - 1] = range;
+            }
+            last_paren = range;
+        }
+        self.regexp_legacy = RegExpLegacy {
+            subject,
+            input: subject,
+            start,
+            end,
+            captures,
+            last_paren,
+        };
     }
 
     /// Passes `each` the matches in string `subject` at or after `from` until it returns false.
@@ -909,7 +997,7 @@ impl Heap {
         let size = super::units(pool, self, text).len();
         if size == 0 {
             if let Some(found) = self.regexp_first(pool, pattern, subject, 0)? {
-                self.remember_legacy(pool, text, &found);
+                self.remember_legacy(subject, &found);
                 return self.new_array(std::iter::empty()).map(Some);
             }
             return self.new_array(std::iter::once(subject)).map(Some);
@@ -952,7 +1040,7 @@ impl Heap {
             true
         })?;
         if let Some(found) = &last_found {
-            self.remember_legacy(pool, text, found);
+            self.remember_legacy(subject, found);
         }
         if !stopped {
             ranges.push(Some(p..size));
@@ -969,16 +1057,16 @@ impl Heap {
 
     /// `Heap::direct_call` for `String.prototype.search` with a plain `RegExp`.
     pub(super) fn search_regexp(&mut self, pool: Pool<'_>, subject: Val, regexp: Val) -> Result<Option<Val>, RunError> {
-        let V::Str(text) = subject.unpack() else {
+        if !matches!(subject.unpack(), V::Str(_)) {
             return Ok(None);
-        };
+        }
         let Some(Matcher { pattern, .. }) = self.matcher(pool, regexp) else {
             return Ok(None);
         };
         let Some(found) = self.regexp_first(pool, pattern, subject, 0)? else {
             return Ok(Some(Val::num(-1.0)));
         };
-        self.remember_legacy(pool, text, &found);
+        self.remember_legacy(subject, &found);
         Ok(Some(Val::num(found.range.start as f64)))
     }
 
@@ -1006,7 +1094,7 @@ impl Heap {
                 return Ok(Some(Val::NULL));
             }
             if let Some(found) = &last_found {
-                self.remember_legacy(pool, text, found);
+                self.remember_legacy(subject, found);
             }
             let mut items = Vec::with_capacity(all.len());
             for range in all {
@@ -1030,7 +1118,7 @@ impl Heap {
         if !test && found.named_groups().next().is_some() {
             return Ok(None);
         }
-        self.remember_legacy(pool, text, &found);
+        self.remember_legacy(subject, &found);
         let matched = if test { Val::bool(true) } else { self.regexp_match(pool, subject, text, &found)? };
         if global {
             self.slots.data[start] = Val::num(found.range.end as f64);

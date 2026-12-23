@@ -4,6 +4,7 @@ import {
   DOMException,
   cloneDOMException,
   isDOMException,
+  messaging_clone_symbol,
   messaging_copy_symbol,
   messaging_transfer_symbol,
 } from 'node:internal/per_context/domexception';
@@ -11,11 +12,13 @@ import type { MessagePort, PortTransfer } from 'node:internal/worker/io';
 import * as temporal from 'vela:node/temporal';
 import { cloneBlob, isBlob } from 'node:internal/blob';
 import { isMarkedAsUntransferable } from 'node:internal/buffer';
-import { cloneX509Certificate, isX509Certificate } from 'node:internal/crypto/x509';
+import { X509Certificate, cloneX509Certificate, isX509Certificate } from 'node:internal/crypto/x509';
 import { isURLInstance, isURLSearchParamsInstance } from 'node:internal/url';
 import { isHeaders } from 'node:internal/fetch';
 import { isUncloneableHere } from 'node:internal/events/websocket';
 import { codes } from 'node:internal/errors';
+import { exoticProxies } from 'node:internal/util';
+import { isMarkedUncloneable, programMarked } from 'node:internal/uncloneable';
 import {
   isArgumentsObject,
   isArrayBuffer,
@@ -140,7 +143,10 @@ declare function __vela_native(name: 'viewOffset', view: object): number;
 declare function __vela_native(name: 'viewLength', view: object): number;
 declare function __vela_native(name: 'viewTracks', view: object): boolean;
 declare function __vela_native(name: 'propertyFlags', target: unknown, key: unknown): number;
-declare function __vela_native(name: 'structuredClonePlain', value: unknown): unknown;
+// What the native clone leaves alone; filled on first use, as the modules may still be loading.
+let cloneMarks: readonly unknown[] | undefined;
+
+declare function __vela_native(name: 'structuredClonePlain', value: unknown, marks: readonly unknown[]): unknown;
 
 function dataCloneError(message: string): DOMException {
   return new DOMException(message, 'DataCloneError');
@@ -397,25 +403,6 @@ function cloneKeys(src: object, out: object, seen: Map<object, unknown>, skipInd
   }
 }
 
-// What `markAsUncloneable` (worker_threads', and undici's) was called on. A mark
-// only stops an object V8 asks its delegate about: a plain object, an instance,
-// an error or a host object, not an array, a Map or any other built-in.
-const uncloneableObjects = new SafeWeakSet<object>();
-// Whether a program marked something: the VM's own walk does not look for marks. A
-// WebSocket's does not count, for that walk takes no instances of classes.
-let marked = false;
-
-export function markAsUncloneable(value: unknown): void {
-  marked = true;
-  addUncloneable(value);
-}
-
-export function addUncloneable(value: unknown): void {
-  if ((typeof value === 'object' && value !== null) || typeof value === 'function') {
-    uncloneableObjects.add(value as object);
-  }
-}
-
 interface HostObject {
   [messaging_copy_symbol](): object | undefined;
   [messaging_transfer_symbol](): PortTransfer | undefined;
@@ -429,10 +416,12 @@ function cloneValue(val: unknown, seen: Map<object, unknown>): unknown {
 
   const obj = val as object;
   if (seen.has(obj)) return seen.get(obj);
+  // Of Node's exotic objects that are proxies here, none has a copy.
+  if (exoticProxies.has(obj)) throw dataCloneError('Cannot clone object of unsupported type.');
   const kind = builtinKind(obj);
   if (kind === 'proxy') fail(obj);
   // A CryptoKey, which has its own copying, is cloned though marked, as in Node.
-  if ((kind === 'object' || kind === 'error') && uncloneableObjects.has(obj) && !isUncloneable(obj, kind) &&
+  if ((kind === 'object' || kind === 'error') && isMarkedUncloneable(obj) && !isUncloneable(obj, kind) &&
       (obj as Partial<HostObject>)[messaging_copy_symbol] === undefined) {
     throw dataCloneError('Cannot clone object of unsupported type.');
   }
@@ -616,8 +605,9 @@ export function structuredClone<T>(value: T, options?: StructuredSerializeOption
   if (arguments.length === 0) {
     throw new ERR_MISSING_ARGS('The value argument must be specified');
   }
-  if (!marked && options === undefined && value !== null && typeof value === 'object') {
-    const fast = __vela_native('structuredClonePlain', value);
+  if (!programMarked() && options === undefined && value !== null && typeof value === 'object') {
+    cloneMarks ??= [messaging_clone_symbol, messaging_copy_symbol, messaging_transfer_symbol, X509Certificate.prototype];
+    const fast = __vela_native('structuredClonePlain', value, cloneMarks);
     if (fast !== undefined) return fast as T;
   }
   let transferred: Transfer | undefined;

@@ -139,7 +139,7 @@ function regexpBuiltinExec(R: RegExpSlots, S: string, search = false): MatchArra
   const found: unknown[] | null = lastIndex > length
     ? null
     : __vela_native("regexpExec", R[regexpMatcher], S, lastIndex);
-  if (found === null || (sticky && !search && found[1] !== lastIndex)) {
+  if (found === null || (sticky && !search && found[1] !== lastIndex) || (search && (found[1] as number) >= length)) {
     if (isGlobal || sticky) {
       R.lastIndex = 0;
     }
@@ -197,21 +197,9 @@ function regexpBuiltinExec(R: RegExpSlots, S: string, search = false): MatchArra
     createDataProperty(indices, "groups", indexGroups);
     createDataProperty(A, "indices", indices);
   }
-  // Legacy `RegExp.$1` .. `RegExp.$9`. A missing capture is the empty string.
-  // A failed match leaves the previous values, as V8 does. The VM keeps the
-  // same values, because a plain `exec`/`test`/`match` never enters this function.
-  __vela_native(
-    "regexpLegacySet",
-    typeof A[1] === "string" ? A[1] : "",
-    typeof A[2] === "string" ? A[2] : "",
-    typeof A[3] === "string" ? A[3] : "",
-    typeof A[4] === "string" ? A[4] : "",
-    typeof A[5] === "string" ? A[5] : "",
-    typeof A[6] === "string" ? A[6] : "",
-    typeof A[7] === "string" ? A[7] : "",
-    typeof A[8] === "string" ? A[8] : "",
-    typeof A[9] === "string" ? A[9] : "",
-  );
+  // Legacy `RegExp` static properties (`input`/`$_`, `lastMatch`/`$&`, ..., `$1`..`$9`).
+  // A failed match leaves the previous values, as V8 does.
+  __vela_native("regexpLegacySet", S, found);
   return A;
 }
 
@@ -361,29 +349,6 @@ function encodeForRegExpEscape(cp: number): string {
 
 class RegExp {
   declare lastIndex: number;
-  // RegExp.escape: a string that matches itself when used as a pattern.
-  static escape(string: unknown): string {
-    if (typeof string !== "string") {
-      throw new TypeError("RegExp.escape requires a string argument");
-    }
-    let escaped = "";
-    for (let i = 0; i < string.length; i++) {
-      let cp = string.charCodeAt(i);
-      if (cp >= 0xd800 && cp <= 0xdbff && i + 1 < string.length) {
-        const low = string.charCodeAt(i + 1);
-        if (low >= 0xdc00 && low <= 0xdfff) {
-          cp = 0x10000 + ((cp - 0xd800) << 10) + (low - 0xdc00);
-          i += 1;
-        }
-      }
-      if (escaped === "" && ((cp >= 0x30 && cp <= 0x39) || (cp >= 0x41 && cp <= 0x5a) || (cp >= 0x61 && cp <= 0x7a))) {
-        escaped = "\\x" + hex2(cp);
-      } else {
-        escaped += encodeForRegExpEscape(cp);
-      }
-    }
-    return escaped;
-  }
   constructor(pattern?: unknown, flags?: unknown) {
     const patternIsRegExp = typeof pattern !== "string" && isRegExp(pattern);
     // Called without `new` (`classCall` below): `this` is undefined.
@@ -666,6 +631,69 @@ class RegExp {
   }
 }
 
+// Legacy `RegExp` static accessors in V8's `Reflect.ownKeys(RegExp)` order, before `escape`
+// and `Symbol.species`.
+const regexpLegacyDefs: readonly [string, number][] = [
+  ["input", 0],
+  ["$_", 0],
+  ["lastMatch", 10],
+  ["$&", 10],
+  ["lastParen", 11],
+  ["$+", 11],
+  ["leftContext", 12],
+  ["$`", 12],
+  ["rightContext", 13],
+  ["$'", 13],
+  ["$1", 1],
+  ["$2", 2],
+  ["$3", 3],
+  ["$4", 4],
+  ["$5", 5],
+  ["$6", 6],
+  ["$7", 7],
+  ["$8", 8],
+  ["$9", 9],
+];
+for (let i = 0; i < regexpLegacyDefs.length; i++) {
+  // Not destructured: the iterators are defined after this file.
+  const prop = regexpLegacyDefs[i][0];
+  const kind = regexpLegacyDefs[i][1];
+  const get = (): string => __vela_native("regexpLegacy", kind);
+  const set = kind === 0
+    ? (value: unknown): void => { __vela_native("regexpLegacy", -1, stringOf(value)); }
+    : (_value: unknown): void => {};
+  __vela_native("defineProperty", get, "name", "get " + prop, 4);
+  __vela_native("defineProperty", set, "name", "set " + prop, 4);
+  __vela_native("defineAccessor", RegExp, prop, get, set, 3, 4);
+}
+
+// RegExp.escape: defined after the legacy accessors so `Reflect.ownKeys(RegExp)` matches V8.
+const regexpStatic = {
+  escape(string: unknown): string {
+    if (typeof string !== "string") {
+      throw new TypeError("RegExp.escape requires a string argument");
+    }
+    let escaped = "";
+    for (let i = 0; i < string.length; i++) {
+      let cp = string.charCodeAt(i);
+      if (cp >= 0xd800 && cp <= 0xdbff && i + 1 < string.length) {
+        const low = string.charCodeAt(i + 1);
+        if (low >= 0xdc00 && low <= 0xdfff) {
+          cp = 0x10000 + ((cp - 0xd800) << 10) + (low - 0xdc00);
+          i += 1;
+        }
+      }
+      if (escaped === "" && ((cp >= 0x30 && cp <= 0x39) || (cp >= 0x41 && cp <= 0x5a) || (cp >= 0x61 && cp <= 0x7a))) {
+        escaped = "\\x" + hex2(cp);
+      } else {
+        escaped += encodeForRegExpEscape(cp);
+      }
+    }
+    return escaped;
+  },
+};
+__vela_native("defineProperty", RegExp, "escape", regexpStatic.escape, 5);
+
 const originalRegExpExec = RegExp.prototype.exec;
 
 // RegExpHasFlag.
@@ -909,12 +937,6 @@ for (const name of ["match", "matchAll", "replace", "replaceAll", "search", "spl
 }
 
 // What `isPlainRegExp` compares with.
-for (let i = 1; i <= 9; i++) {
-  const index = i;
-  __vela_native("defineAccessor", RegExp, "$" + index, function (): string {
-    return __vela_native("regexpLegacy", index);
-  }, function (): void {}, 3, 4);
-}
 const plainRegExp = new RegExp("");
 const regexpGuard = __vela_native("protoGuard", RegExp.prototype);
 

@@ -1040,8 +1040,8 @@ impl Heap {
         }
     }
 
-    /// Prototype `at` of [super::TYPED_PROTOS].
-    fn typed_proto(&self, at: u8) -> Option<Val> {
+    /// Prototype `at` of [super::TYPED_PROTOS]: 0 for `ArrayBuffer`, then by kind.
+    pub(super) fn typed_proto(&self, at: u8) -> Option<Val> {
         let protos = self.intrinsics[super::TYPED_PROTOS];
         self.element(protos, Val::num(f64::from(at)))
             .filter(|proto| matches!(proto.unpack(), V::Object(_)))

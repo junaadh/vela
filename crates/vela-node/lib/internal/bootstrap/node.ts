@@ -1089,6 +1089,8 @@ if (typeof process._eval === 'string') {
 // says so with `--interactive`. It runs before the entry (the `-e` source, if any).
 // build.rs calls this last, after the built-in table `getBuiltinModule` reads.
 function startMain(): void {
+  // The library's own matches do not show in `RegExp.$1`, `RegExp.lastMatch` and the rest.
+  RegExp.prototype.exec.call(/(?:)/, '');
   if (getOptionValue('--interactive') === true) {
     require('node:internal/main/repl');
   }

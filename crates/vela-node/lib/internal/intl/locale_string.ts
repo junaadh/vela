@@ -107,7 +107,7 @@ const dateTemporal = {
     return (require('node:internal/temporal') as typeof import('node:internal/temporal')).instantOfDate(date);
   },
 };
-__vela_native('setIntrinsic', 117, dateTemporal.instant);
+__vela_native('setIntrinsic', 118, dateTemporal.instant);
 
 const zoneLocale = {
   // What Date.prototype.toString calls the zone in standard and in daylight time; '' for its offset.

@@ -788,13 +788,6 @@ impl<'a> Units<'a> {
         }
     }
 
-    pub(crate) fn append_part(&self, part: std::ops::Range<usize>, out: &mut Vec<u16>) {
-        match self.view() {
-            View::One(units) => out.extend(units[part].iter().map(|&unit| u16::from(unit))),
-            View::Two(units) => out.extend_from_slice(&units[part]),
-        }
-    }
-
     /// The code units when they are stored as one byte each.
     pub(crate) fn latin1(&self) -> Option<&[u8]> {
         match self.view() {

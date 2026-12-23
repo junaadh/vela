@@ -488,7 +488,7 @@ class Date {
     return dateLocaleText(this, "toLocaleTimeString", TIME_PATTERN, arguments[0], arguments[1]);
   }
   toTemporalInstant(): unknown {
-    return __vela_call(__vela_native("getIntrinsic", 117), undefined, this);
+    return __vela_call(__vela_native("getIntrinsic", 118), undefined, this);
   }
 }
 

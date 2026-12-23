@@ -1,0 +1,15 @@
+plain [{"value":1,"done":false},{"value":2,"done":false},{"value":[2,3],"done":true},{"done":true}]
+loop [5,null]
+call [{"value":7,"done":false},{"value":8,"done":false},{"value":9,"done":false}]
+temporary {"value":{"k":2},"done":false}
+running throws TypeError Generator is already running
+after throw ["boom",{"done":true}]
+catch in caller 3
+bad receiver throws TypeError Method _ next called on incompatible receiver _ 
+async generator receiver throws TypeError Method _ next called on incompatible receiver [object AsyncGenerator]
+promise receiver throws TypeError Method _ next called on incompatible receiver _ 
+new throws TypeError g(...).next is not a constructor
+nested [1,null,null,null]
+deep {"value":0,"done":false}
+stack {"value":"t","done":false}
+patched [3,[1,null]]

@@ -101,7 +101,7 @@ impl Task {
 pub(crate) struct Tasks {
     pub items: Vec<Task>,
     free: Vec<u32>,
-    spare: Vec<Vec<Val>>,
+    spare: Vec<(Vec<Val>, Vec<Catch>)>,
     /// The running tasks, innermost last.
     pub running: Vec<u32>,
 }
@@ -115,11 +115,11 @@ impl Tasks {
 
     /// A new task for `owner`, in state `Start`, with an empty stack.
     pub(crate) fn alloc(&mut self, owner: u32) -> u32 {
-        let regs = self.spare.pop().unwrap_or_default();
+        let (regs, handlers) = self.spare.pop().unwrap_or_default();
         let task = Task {
             regs,
             frames: Vec::new(),
-            handlers: Vec::new(),
+            handlers,
             top: 0,
             pc: 0,
             program_base: 0,
@@ -165,10 +165,11 @@ impl Tasks {
             task.data = Val::UNDEFINED;
         }
         task.frames.clear();
-        task.handlers.clear();
         let mut regs = std::mem::take(&mut task.regs);
         regs.clear();
-        self.spare.push(regs);
+        let mut handlers = std::mem::take(&mut task.handlers);
+        handlers.clear();
+        self.spare.push((regs, handlers));
     }
 
     /// Its owner is gone.

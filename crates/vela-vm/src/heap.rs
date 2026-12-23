@@ -589,7 +589,9 @@ const SET_ARRAY_LENGTH: usize = 107;
 /// `RegExp` and its `get [Symbol.species]`, for `split` with a plain RegExp.
 pub(super) const REGEXP_CLASS: usize = 115;
 pub(super) const REGEXP_SPECIES_GETTER: usize = 116;
-const INTRINSICS: usize = 118;
+/// `bufferMaxBytes` (WeakMap), for `structuredClonePlain`.
+pub(super) const BUFFER_MAX_BYTES: usize = 117;
+const INTRINSICS: usize = 119;
 /// The most bytes `concat_few` joins on the stack.
 const FEW: usize = 96;
 
@@ -1003,8 +1005,8 @@ pub(crate) struct Heap {
     bigints: bigint::Bigints,
     /// The regular expressions compiled so far.
     regexps: regexp::Regexps,
-    /// Legacy `RegExp.$1` .. `RegExp.$9` from the last successful match.
-    legacy_captures: [Vec<u16>; 9],
+    /// Legacy `RegExp` static state (`input`/`$_`, `lastMatch`/`$&`, ..., `$1`..`$9`). Roots.
+    regexp_legacy: regexp::RegExpLegacy,
     /// The local time zone `Date` uses, read from the system the first time it needs it.
     zone: Option<jiff::tz::TimeZone>,
     /// The zone was set, and the prelude still has the names of the one before.
@@ -1354,7 +1356,7 @@ impl Heap {
         self.units.clear();
         self.bytes.clear();
         self.regexp_text = (0, Vec::new());
-        self.legacy_captures = Default::default();
+        self.regexp_legacy = Default::default();
         self.blocks.clear();
         self.cells.clear();
         self.closures.clear();
@@ -2059,6 +2061,7 @@ impl Heap {
         work.extend(self.shapes.protos().filter_map(|id| self.callable_protos.get(&id).copied()));
         work.extend(*self.intrinsics);
         work.extend_from_slice(&self.handles);
+        work.extend([self.regexp_legacy.subject, self.regexp_legacy.input]);
         work.extend(self.constructing.iter().flat_map(|&(object, callee)| [object, callee]));
         work.extend(self.symbols.iter().map(|&(description, _)| description));
         work.extend(self.fn_objects.iter().filter(|&&index| index != NO_OBJECT).map(|&index| Val::object(index)));

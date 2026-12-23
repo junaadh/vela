@@ -253,5 +253,6 @@ const directFunctions: unknown[] = [
   Array.prototype.findLastIndex,
   String.prototype.localeCompare,
   String.prototype.search,
+  generatorMethods.next,
 ];
 for (let i = 0; i < directFunctions.length; i++) __vela_native("setDirect", i, directFunctions[i]);

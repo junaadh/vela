@@ -152,6 +152,14 @@ impl Heap {
         }
     }
 
+    /// The `T` that `object` carries, in place; none also while a call has taken it out.
+    pub(crate) fn hosted<T: Any>(&self, object: Val) -> Option<&T> {
+        match self.hosted.slots.get(self.host_slot(object)? as usize)? {
+            Slot::Value(value) => value.downcast_ref(),
+            _ => None,
+        }
+    }
+
     /// Whether `object` carries a `T`, in use or not.
     pub(crate) fn hosts<T: Any>(&self, object: Val) -> bool {
         self.host_slot(object).is_some_and(|slot| match &self.hosted.slots[slot as usize] {

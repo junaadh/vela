@@ -161,19 +161,9 @@ declare function __vela_native(name: "regexpLiteral", made: RegExp, source: stri
 declare function __vela_native(name: "regexpPlain", regexp: unknown, guard: unknown[], made: unknown): boolean;
 declare function __vela_native(name: "regexpCompile", source: string, flags: string): number | string;
 declare function __vela_native(name: "regexpExec", matcher: number, subject: string, from: number): unknown[] | null;
-declare function __vela_native(name: "regexpLegacy", index: number): string;
-declare function __vela_native(
-  name: "regexpLegacySet",
-  one: string,
-  two: string,
-  three: string,
-  four: string,
-  five: string,
-  six: string,
-  seven: string,
-  eight: string,
-  nine: string,
-): void;
+declare function __vela_native(name: "regexpLegacy", kind: number): string;
+declare function __vela_native(name: "regexpLegacy", kind: number, input: string): void;
+declare function __vela_native(name: "regexpLegacySet", subject: string, found: unknown[]): void;
 declare function __vela_native(name: "traceCombination", element: unknown, promise: unknown, which: number, index: number): void;
 declare function __vela_native(name: "nextJob", slots: unknown[], threw: boolean, result: unknown): number;
 declare function __vela_native(name: "nextUnhandled", slots: unknown[]): boolean;

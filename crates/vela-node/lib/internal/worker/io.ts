@@ -15,7 +15,8 @@ import { isMarkedAsUntransferable, markAsUntransferable } from 'node:internal/bu
 import { inspect } from 'node:internal/util/inspect';
 import { adjustKeepAlive } from 'vela:node/process';
 import { createMessageEvent, type MessageEvent } from 'node:internal/events/websocket';
-import { markAsUncloneable, structuredClone } from 'node:internal/structured_clone';
+import { structuredClone } from 'node:internal/structured_clone';
+import { markAsUncloneable } from 'node:internal/uncloneable';
 import { messaging_transfer_symbol } from 'node:internal/per_context/domexception';
 import { codes } from 'node:internal/errors';
 import { validateString } from 'node:internal/validators';

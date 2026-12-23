@@ -1109,3 +1109,22 @@ fn es_modules_import_every_member_of_a_builtin_by_name() {
     let output = vela().arg("tests/fixtures/builtin_names.mjs").output().unwrap();
     assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/builtin_names.txt"), "{output:?}");
 }
+
+fn fixture_agrees(name: &str, expected: &str) {
+    let output = vela().args(["--no-warnings", &format!("tests/fixtures/{name}.cjs")]).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), expected, "{output:?}");
+}
+
+/// `structuredClone` of instances, arrays with properties, expressions and buffers; the
+/// `RegExp` statics; `next()` of a generator. The expected output is Node's.
+#[test]
+fn clones_regexp_statics_and_generators_are_nodes() {
+    for (name, expected) in [
+        ("clone_instances", include_str!("fixtures/clone_instances.txt")),
+        ("clone_marks", include_str!("fixtures/clone_marks.txt")),
+        ("regexp_legacy", include_str!("fixtures/regexp_legacy.txt")),
+        ("generator_next", include_str!("fixtures/generator_next.txt")),
+    ] {
+        fixture_agrees(name, expected);
+    }
+}

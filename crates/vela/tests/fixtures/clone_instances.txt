@@ -1,0 +1,45 @@
+class [[true,true,true],"[\"x\",\"y\"]",true,1,true]
+class private [{"v":2}]
+null proto [true,1]
+symbols ["b","a"]
+hidden ["b","a"]
+int order [["2","10","b","-1","01","a","4294967295"],["two","ten",1,0,1,0,"big"]]
+writable [{"1":1,"a":3,"z":1},{"value":1,"writable":true,"enumerable":true,"configurable":true}]
+many [3001,"5",2999]
+proto chain data {}
+getter [1,["g"]]
+function in class throws DataCloneError () => 1 could not be cloned.
+arguments throws DataCloneError #<Object> could not be cloned.
+collator throws DataCloneError #<Collator> could not be cloned.
+segmenter throws DataCloneError #<Segmenter> could not be cloned.
+url throws DataCloneError Cannot clone object of unsupported type.
+search params throws DataCloneError Cannot clone object of unsupported type.
+headers throws DataCloneError Cannot clone object of unsupported type.
+array iterator throws DataCloneError [object Array Iterator] could not be cloned.
+generator throws DataCloneError [object Generator] could not be cloned.
+abort controller [{}]
+dom exception ["AbortError","m",true]
+blob [true,3]
+array extra [["0","2","z","-1"],false,true,3,"neg","[\"0\",\"2\",\"length\",\"z\",\"-1\"]"]
+exec result [["b","b"],["0","1","index","input","groups","indices"],1,"abc",{"g":"b"},{"g":[1,2]},true]
+template [["a\n"],"[\"0\",\"length\"]"]
+array subclass [[1,2],false]
+array extra getter [2,["g"]]
+date sub [false,5,"[]"]
+map sub [false,[[1,{"m":2}]],"[]"]
+set sub [false,[1,2]]
+regexp ["/a(b)/giy",0,true,true,"[\"lastIndex\"]","B",true]
+regexp sub [false,"/x/g"]
+regexp proto patched [0,"q"]
+typed [[1,9,3,4],[9,3],2,true,true,1,true,4]
+kinds [["Int8Array","3",2],["Uint8ClampedArray","3",2],["Int16Array","3",4],["Uint16Array","3",4],["Int32Array","3",8],["Uint32Array","3",8],["Float32Array","3",8],["Float64Array","3",16],["BigInt64Array","3",16],["BigUint64Array","3",16],["Float16Array","3",4]]
+buffer ["Uint8Array",[104,101,108,108,111],true,true]
+typed sub ["Uint8Array","[\"0\",\"1\"]"]
+empty [0,0]
+dataview ["DataView",1,2]
+resizable [true,4]
+shared ["SharedArrayBuffer",7]
+detached throws DataCloneError An ArrayBuffer is detached and could not be cloned.
+detached view throws DataCloneError An ArrayBuffer is detached and could not be cloned.
+error ["TypeError","t",{"a":[1]},true]
+boxed ["object","object"]

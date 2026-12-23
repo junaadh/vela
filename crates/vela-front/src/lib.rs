@@ -7511,7 +7511,7 @@ impl<'a> Builder<'a> {
             self.branch(array, step, leave);
             self.open(leave);
             self.emit(Op::TryExit(1));
-            self.jump_if_reachable(step);
+            self.jump_if_reachable(header);
             self.open(step);
         }
         let i = self.emit(Op::TypedGet(index, Type::Number));

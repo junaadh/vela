@@ -1,0 +1,72 @@
+length value  false true
+name value  false true
+prototype value  false false
+input get:"get input"/0 set:"set input"/1 false true
+$_ get:"get $_"/0 set:"set $_"/1 false true
+lastMatch get:"get lastMatch"/0 set:"set lastMatch"/1 false true
+$& get:"get $&"/0 set:"set $&"/1 false true
+lastParen get:"get lastParen"/0 set:"set lastParen"/1 false true
+$+ get:"get $+"/0 set:"set $+"/1 false true
+leftContext get:"get leftContext"/0 set:"set leftContext"/1 false true
+$` get:"get $`"/0 set:"set $`"/1 false true
+rightContext get:"get rightContext"/0 set:"set rightContext"/1 false true
+$' get:"get $'"/0 set:"set $'"/1 false true
+$1 get:"get $1"/0 set:"set $1"/1 false true
+$2 get:"get $2"/0 set:"set $2"/1 false true
+$3 get:"get $3"/0 set:"set $3"/1 false true
+$4 get:"get $4"/0 set:"set $4"/1 false true
+$5 get:"get $5"/0 set:"set $5"/1 false true
+$6 get:"get $6"/0 set:"set $6"/1 false true
+$7 get:"get $7"/0 set:"set $7"/1 false true
+$8 get:"get $8"/0 set:"set $8"/1 false true
+$9 get:"get $9"/0 set:"set $9"/1 false true
+escape value  false true
+[
+  'length',    'name',
+  'prototype', 'input',
+  '$_',        'lastMatch',
+  '$&',        'lastParen',
+  '$+',        'leftContext',
+  '$`',        'rightContext',
+  "$'",        '$1',
+  '$2',        '$3',
+  '$4',        '$5',
+  '$6',        '$7',
+  '$8',        '$9',
+  'escape',    'Symbol(Symbol.species)'
+]
+initial ["","","","","","","","","","","",""]
+unmatched last group ["abd","abd","b","b","","","a","a","d","d","b",""]
+failed keeps ["abd","abd","b","b","","","a","a","d","d","b",""]
+11 groups ["__abcdefghijk__","__abcdefghijk__","abcdefghijk","abcdefghijk","k","k","__","__","__","__","a","i"]
+replace g ["hello","hello","l","l","","","hel","hel","o","o","",""]
+replace fn ["a1b2","a1b2","2","2","","","a1b","a1b","","","",""]
+split ["a,b,c","a,b,c",",",",","","","a,b","a,b","c","c","",""]
+search ["xyz","xyz","y","y","","","x","x","z","z","",""]
+match g ["aaa","aaa","a","a","","","aa","aa","","","",""]
+string replace keeps ["aaa","aaa","a","a","","","aa","aa","","","",""]
+test ["pqr","pqr","q","q","","","p","p","r","r","",""]
+input set ["set","set","q","q","","","p","p","r","r","",""]
+$_ set ["5","5","q","q","","","p","p","r","r","",""] string
+assign lastMatch q
+assign $1 
+assign input zz
+assign leftContext p
+q
+subclass exec p apb
+toString called
+string
+TypeError Cannot convert a Symbol value to a string
+named z z
+empty ["","","","","","","","","","","",""]
+astral ["a😀xb","a😀xb","😀x","😀x","😀","😀","a","a","b","b","😀",""]
+sticky fail 3
+matchAll ["abc","abc","b","b","","","a","a","c","c","",""]
+own exec replace ["abc","b","b","a","c","b",""]
+split captures ["a1b2","2","2","a1b","","2",""]
+species split ["x,y",",","","x","y","",""]
+split end only ["x,y",",","","x","y","",""]
+split no match ["x,y",",","","x","y","",""]
+named and numbered ["on 2026-12 x","2026-12","12","on "," x","2026","12"]
+replaceAll fn ["aaa","a","","aa","","",""]
+last beyond nine unmatched ["123456789","123456789","","","","1","2"] "9"

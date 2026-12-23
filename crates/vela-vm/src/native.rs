@@ -766,8 +766,11 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
         id::REGEXP_EXEC => heap.regexp_exec(pool, arg(0), arg(1), arg(2)),
         id::REGEXP_LITERAL => heap.regexp_literal(pool, arg(0), arg(1), arg(2)),
         id::REGEXP_PLAIN => Ok(Val::bool(heap.regexp_plain(arg(0), arg(1), arg(2)))),
-        id::REGEXP_LEGACY => heap.regexp_legacy(arg(0)),
-        id::REGEXP_LEGACY_SET => heap.regexp_legacy_set(pool, args).map(|()| Val::UNDEFINED),
+        id::REGEXP_LEGACY => heap.regexp_legacy(pool, arg(0), arg(1)),
+        id::REGEXP_LEGACY_SET => {
+            heap.regexp_legacy_set(arg(0), arg(1));
+            Ok(Val::UNDEFINED)
+        }
         id::PROTO_GUARD => heap.proto_guard(arg(0)),
         id::DATE_NOW => Ok(heap.date_now()),
         id::DATE_OFFSET => heap.date_offset(arg(0), arg(1)),
@@ -1146,7 +1149,7 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
         id::DELETIONS => Ok(Val::num(heap.deletions as f64)),
         // `argumentsObject(made, values)`: `made`, the one for no arguments, with `values`.
         id::ARGUMENTS_OBJECT => heap.arguments_object(pool, arg(0), arg(1)),
-        id::STRUCTURED_CLONE_PLAIN => heap.structured_clone_plain(pool, arg(0)),
+        id::STRUCTURED_CLONE_PLAIN => heap.structured_clone_plain(pool, arg(0), arg(1)),
         _ => Err(RunError::Fault(Fault::UnknownNativeId)),
     }
 }

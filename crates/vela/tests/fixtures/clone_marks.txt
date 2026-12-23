@@ -1,0 +1,9 @@
+message event throws DataCloneError Cannot clone object of unsupported type.
+close event throws DataCloneError Cannot clone object of unsupported type.
+disposable stack throws DataCloneError #<DisposableStack> could not be cloned.
+weakref throws DataCloneError #<WeakRef> could not be cloned.
+unmarked before [{"a":1},{"a":1}]
+marked instance throws DataCloneError Cannot clone object of unsupported type.
+marked plain throws DataCloneError Cannot clone object of unsupported type.
+marked array [1]
+unmarked after [{"a":1}]

@@ -44,7 +44,12 @@ const {
   SymbolPrototypeGetDescription,
   ObjectPrototypeHasOwnProperty,
   SymbolToStringTag,
+  SafeWeakSet,
 } = primordials;
+
+// Proxies that stand for exotic objects of Node's own (`Storage`): `inspect` and
+// `structuredClone` take them as the objects they are to a program.
+const exoticProxies = new SafeWeakSet<object>();
 
 const { isNativeError, isPromise } = internalBinding('types');
 
@@ -767,6 +772,7 @@ export {
   pendingDeprecate,
   getLazy,
   defineLazyProperties,
+  exoticProxies,
   encodingsMap,
   kIsEncodingSymbol,
   lazyDOMException,

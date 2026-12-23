@@ -39,6 +39,7 @@ function toIndex(value: unknown, message: string): number {
 // `maxByteLength` of a resizable ArrayBuffer or growable SharedArrayBuffer.
 // A buffer that is not in this map has a fixed length.
 const bufferMaxBytes = new WeakMap<object, number>();
+__vela_native("setIntrinsic", 117, bufferMaxBytes);
 
 // The `maxByteLength` option of an ArrayBuffer or SharedArrayBuffer constructor.
 function maxByteLengthOption(options: unknown, byteLength: number): number | undefined {

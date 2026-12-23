@@ -1845,6 +1845,7 @@ each_handlers! {
     op_each_find false Each::Find as usize;
     op_each_find_index false Each::FindIndex as usize;
     op_each_reduce false Each::Reduce as usize;
+    op_each_replace false Each::Replace as usize;
     op_each_other false usize::MAX;
     op_each_back true usize::MAX;
 }
@@ -3641,6 +3642,7 @@ handlers! {
             Each::Find => slow!(op_each_find),
             Each::FindIndex => slow!(op_each_find_index),
             Each::Reduce => slow!(op_each_reduce),
+            each if each.replaces() => slow!(op_each_replace),
             each if each.backwards() => slow!(op_each_back),
             _ => slow!(op_each_other),
         }
