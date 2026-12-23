@@ -353,7 +353,7 @@ function languageOf(tag: string): string {
 // The limit of this Intl: the only locale data is English (United States). As a Node
 // built with small-icu does, another language resolves to en-US and `resolvedOptions`
 // says so. Other English regions keep their tag and are written the en-US way.
-function isSupported(tag: string): boolean {
+export function isSupported(tag: string): boolean {
   return languageOf(tag) === 'en';
 }
 

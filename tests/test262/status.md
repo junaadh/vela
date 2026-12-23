@@ -6,50 +6,22 @@ TC39's test262 at the commit in `tests/test262/fetch.sh`, run by
 | | tests |
 |---|---|
 | total | 52505 |
-| pass | 44052 |
+| pass | 44080 |
 | skip | 1125 |
-| fail or not run | 7328 |
+| fail or not run | 7300 |
 
-## Commonest failures under test/intl402/DateTimeFormat (last report)
+## Commonest failures under test/intl402/Temporal (last report)
 
 | tests | reason | e.g. |
 |---|---|---|
-| 9 | runtime TestNError: Expected SameValue(«», «») to be true | intl402/DateTimeFormat/prototype/formatRange/to-datetime-formattable-with-different-arg-kinds.js |
-| 4 | runtime RangeError: Mismatched calendars. | intl402/DateTimeFormat/prototype/format/temporal-objects-not-overlapping-options.js |
-| 2 | runtime TestNError: Expected true but got false | intl402/DateTimeFormat/intl-legacy-constructed-symbol.js |
-| 2 | runtime TestNError: formatting a PlainDate should work | intl402/DateTimeFormat/prototype/format/temporal-objects-format-with-era.js |
-| 2 | runtime TestNError: minDate includes year | intl402/DateTimeFormat/prototype/format/temporal-objects-no-time-clip.js |
-| 2 | runtime TestNError: relatedYear component of N-N-NTN:NZ formatted in chinese is missing Expected SameValue(«», «») to be false | intl402/DateTimeFormat/prototype/formatRangeToParts/chinese-calendar-dates.js |
-| 2 | runtime TestNError: relatedYear component of N-N-NTN:NZ formatted in dangi is missing Expected SameValue(«», «») to be false | intl402/DateTimeFormat/prototype/formatRangeToParts/dangi-calendar-dates.js |
-| 2 | runtime TestNError: source for entry N Expected SameValue(«», «») to be true | intl402/DateTimeFormat/prototype/formatRangeToParts/en-US.js |
-| 2 | runtime TestNError: weekday part should be a valid weekday name, got: undefined | intl402/DateTimeFormat/prototype/formatRangeToParts/temporal-objects-no-time-clip-weekday.js |
-| 1 | runtime TestNError: Expected [Object {type: "", value: "", source: ""}, Object {type: "", value: "", source: ""}, Object {type: "", value: " | intl402/DateTimeFormat/prototype/formatRangeToParts/temporal-objects-resolved-time-zone.js |
-| 1 | runtime TestNError: German weekday without year Expected SameValue(«», «») to be true | intl402/DateTimeFormat/prototype/format/german-weekday-no-year.js |
-| 1 | runtime TestNError: Only hc Unicode extension value is present. (With hour option.) Expected SameValue(«», «») to be true | intl402/DateTimeFormat/prototype/resolvedOptions/resolved-locale-with-hc-unicode.js |
-| 1 | runtime TestNError: Resolved calendar Expected SameValue(«», «») to be true | intl402/DateTimeFormat/prototype/resolvedOptions/calendar.js |
-| 1 | runtime TestNError: Resolved locale for locale=en-u-ca-isoN with calendar=invalid Expected SameValue(«», «») to be true | intl402/DateTimeFormat/prototype/resolvedOptions/resolved-calendar-unicode-extensions-and-options.js |
-| 1 | runtime TestNError: Resolved locale for locale=en-u-hc-hN with hourCycle=hN Expected SameValue(«», «») to be true | intl402/DateTimeFormat/prototype/resolvedOptions/resolved-hour-cycle-unicode-extensions-and-options.js |
-| 1 | runtime TestNError: Resolved locale for locale=en-u-nu-arab with numberingSystem=invalid Expected SameValue(«», «») to be true | intl402/DateTimeFormat/prototype/resolvedOptions/resolved-numbering-system-unicode-extensions-and-options.js |
-| 1 | runtime TestNError: Result for full with {} Expected SameValue(«», «») to be true | intl402/DateTimeFormat/prototype/format/timedatestyle-en.js |
-| 1 | runtime TestNError: Time zone created from string "" Expected SameValue(«», «») to be true | intl402/DateTimeFormat/timezone-case-insensitive.js |
-| 1 | runtime TestNError: Time zone name Australia/Canberra should be preserved and not canonicalized to Australia/Sydney Expected SameValue(«», « | intl402/DateTimeFormat/canonicalize-timezone.js |
-| 1 | runtime TestNError: Time zone name Etc/GMT should be preserved and not canonicalized to '' Expected SameValue(«», «») to be true | intl402/DateTimeFormat/canonicalize-utc-timezone.js |
-| 1 | runtime TestNError: actual[N].type should be yearName Expected SameValue(«», «») to be true | intl402/DateTimeFormat/prototype/formatToParts/related-year-zh.js |
-| 1 | runtime TestNError: calendar ID is canonicalized (option) Expected SameValue(«», «») to be true | intl402/DateTimeFormat/canonicalize-calendar.js |
-| 1 | runtime TestNError: chinese calendar date should have year part Expected SameValue(«», «») to be false | intl402/DateTimeFormat/prototype/formatToParts/lunisolar-leap-months.js |
-| 1 | runtime TestNError: date = N-N-N[u-ca=buddhist], year Expected SameValue(«», «») to be true | intl402/DateTimeFormat/prototype/formatToParts/compare-to-temporal.js |
-| 1 | runtime TestNError: date = N-N-N[u-ca=chinese], monthCode Expected SameValue(«», «») to be true | intl402/DateTimeFormat/prototype/formatToParts/compare-to-temporal-lunisolar.js |
-| 1 | runtime TestNError: dateResult includes min year | intl402/DateTimeFormat/prototype/formatRange/temporal-objects-no-time-clip.js |
-| 1 | runtime TestNError: en-US-u-nu-arab: display without fractionalSecondDigits Expected SameValue(«», «») to be true | intl402/DateTimeFormat/prototype/format/numbering-system.js |
-| 1 | runtime TestNError: formatRange with extreme dates should include weekday names, got: undefined, undefined NaN, NaN | intl402/DateTimeFormat/prototype/formatRange/temporal-objects-no-time-clip-weekday.js |
-| 1 | runtime TestNError: islamic-civil eras (Anno Domini,Anno Domini) should be unique Expected SameValue(«», «») to be true | intl402/DateTimeFormat/prototype/formatToParts/era.js |
-| 1 | runtime TestNError: max date should include day N in Arabic-Indic digits, got: NaN/NaN/NaN | intl402/DateTimeFormat/prototype/format/temporal-objects-no-time-clip-non-latin-numerals.js |
-| 1 | runtime TestNError: min date formatted with weekday should include a weekday name, got: undefined, undefined NaN, NaN | intl402/DateTimeFormat/prototype/format/temporal-objects-no-time-clip-weekday.js |
-| 1 | runtime TestNError: plain datetimes Expected SameValue(«», «») to be true | intl402/DateTimeFormat/prototype/formatRange/temporal-objects-resolved-time-zone.js |
-| 1 | runtime TestNError: return value of Intl.DateTimeFormat constructor Expected SameValue(«», «») to be true | intl402/DateTimeFormat/intl-legacy-constructed-symbol-property.js |
-| 1 | runtime TypeError: Cannot read properties of undefined (reading '') | intl402/DateTimeFormat/prototype/formatRangeToParts/temporal-objects-no-time-clip.js |
-| 1 | runtime TypeError: Method Intl.DateTimeFormat.prototype.resolvedOptions called on incompatible receiver [object Intl.DateTimeFormat] | intl402/DateTimeFormat/intl-legacy-constructed-symbol-on-unwrap.js |
-| 1 | runtime TypeError: undefined is not a constructor | intl402/DateTimeFormat/proto-from-ctor-realm.js |
+| 4 | runtime TestNError: output for hourN: false should include N:N:N Expected SameValue(«», «») to be true | intl402/Temporal/Instant/prototype/toLocaleString/hourcycle.js |
+| 3 | runtime TestNError: de-AT locale has a N-hour format | intl402/Temporal/Instant/prototype/toLocaleString/basic.js |
+| 1 | runtime TestNError: Expected SameValue(«», «») to be true | intl402/Temporal/Instant/prototype/toLocaleString/respect-timezone-after-formatting-plaindatetime.js |
+| 1 | runtime TestNError: toLocaleString on a PlainDate with era option should work | intl402/Temporal/PlainDate/prototype/toLocaleString/era.js |
+| 1 | runtime TestNError: toLocaleString on a PlainDateTime with era option should work | intl402/Temporal/PlainDateTime/prototype/toLocaleString/era.js |
+| 1 | runtime TestNError: toLocaleString on a PlainYearMonth with era option should work | intl402/Temporal/PlainYearMonth/prototype/toLocaleString/era.js |
+| 1 | runtime TestNError: toLocaleString on a ZonedDateTime with era option should work | intl402/Temporal/ZonedDateTime/prototype/toLocaleString/era.js |
+| 1 | runtime TestNError: toLocaleString on an Instant with era option should return the same results as toLocaleString on the same Date with the  | intl402/Temporal/Instant/prototype/toLocaleString/era.js |
 
 ## By area
 
@@ -125,7 +97,7 @@ TC39's test262 at the commit in `tests/test262/fetch.sh`, run by
 | intl402/BigInt | 7 | 0 | 11 |
 | intl402/Collator | 30 | 0 | 66 |
 | intl402/Date | 10 | 0 | 12 |
-| intl402/DateTimeFormat | 194 | 0 | 248 |
+| intl402/DateTimeFormat | 211 | 0 | 248 |
 | intl402/DisplayNames | 4 | 0 | 57 |
 | intl402/DurationFormat | 102 | 0 | 110 |
 | intl402/FallbackSymbol | 0 | 0 | 2 |
@@ -138,7 +110,7 @@ TC39's test262 at the commit in `tests/test262/fetch.sh`, run by
 | intl402/RelativeTimeFormat | 0 | 0 | 80 |
 | intl402/Segmenter | 48 | 0 | 79 |
 | intl402/String | 8 | 0 | 19 |
-| intl402/Temporal | 2047 | 0 | 2071 |
+| intl402/Temporal | 2058 | 0 | 2071 |
 | intl402/TypedArray | 1 | 0 | 1 |
 | intl402/constructors-string-and-single-element-array.js | 1 | 0 | 1 |
 | intl402/constructors-taint-Object-prototype-2.js | 1 | 0 | 1 |

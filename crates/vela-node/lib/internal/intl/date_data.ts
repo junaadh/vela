@@ -24,6 +24,8 @@ export const ERA_NARROW = ['B', 'A'];
 // Empty where the name is the offset (GMT+5:30). From Node 26's ICU.
 export const ZONE_NAMES: Record<string, string> = {
   UTC: 'UTC|UTC|Coordinated Universal Time|Coordinated Universal Time||',
+  // The offset zone of nothing, however it was written, is named as GMT is.
+  '+00:00': 'GMT|GMT|Greenwich Mean Time|Greenwich Mean Time|GMT|Greenwich Mean Time',
   'Africa/Abidjan': 'GMT|GMT|Greenwich Mean Time|Greenwich Mean Time|GMT|Greenwich Mean Time',
   'Africa/Accra': 'GMT|GMT|Greenwich Mean Time|Greenwich Mean Time|GMT|Greenwich Mean Time',
   'Africa/Addis_Ababa': '||East Africa Time|East Africa Time|Ethiopia Time|East Africa Time',

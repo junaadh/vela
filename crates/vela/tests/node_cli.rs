@@ -1189,6 +1189,20 @@ fn temporal_reads_and_throws_in_nodes_order() {
     fixture_agrees("temporal_fast", include_str!("fixtures/temporal_fast.txt"));
 }
 
+/// `Intl.DateTimeFormat`: ranges, the calendars and an offset of zero. The expected
+/// output is Node's.
+#[test]
+fn date_ranges_and_calendars_are_nodes() {
+    for (name, expected) in [
+        ("intl_date_ranges", include_str!("fixtures/intl_date_ranges.txt")),
+        ("intl_calendar_times", include_str!("fixtures/intl_calendar_times.txt")),
+        ("intl_islamic", include_str!("fixtures/intl_islamic.txt")),
+        ("intl_offset_zero", include_str!("fixtures/intl_offset_zero.txt")),
+    ] {
+        fixture_agrees(name, expected);
+    }
+}
+
 /// A response body comes off the socket as it is read. The expected output is Node's.
 #[test]
 fn a_fetch_body_waits_for_its_reader() {

@@ -1,0 +1,45 @@
+-00:00 {} 1/1/1970 # month:1|literal:/|day:1|literal:/|year:1970 +00:00
+-00:00 {"timeZoneName":"short"} 1/1/1970, GMT # month:1|literal:/|day:1|literal:/|year:1970|literal:, |timeZoneName:GMT +00:00
+-00:00 {"timeZoneName":"long"} 1/1/1970, Greenwich Mean Time # month:1|literal:/|day:1|literal:/|year:1970|literal:, |timeZoneName:Greenwich Mean Time +00:00
+-00:00 {"timeZoneName":"shortOffset"} 1/1/1970, GMT+0 # month:1|literal:/|day:1|literal:/|year:1970|literal:, |timeZoneName:GMT+0 +00:00
+-00:00 {"timeZoneName":"longOffset"} 1/1/1970, GMT+00:00 # month:1|literal:/|day:1|literal:/|year:1970|literal:, |timeZoneName:GMT+00:00 +00:00
+-00:00 {"timeZoneName":"shortGeneric"} 1/1/1970, GMT # month:1|literal:/|day:1|literal:/|year:1970|literal:, |timeZoneName:GMT +00:00
+-00:00 {"timeZoneName":"longGeneric"} 1/1/1970, Greenwich Mean Time # month:1|literal:/|day:1|literal:/|year:1970|literal:, |timeZoneName:Greenwich Mean Time +00:00
+-00:00 {"timeStyle":"full"} 12:00:00 AM Greenwich Mean Time # hour:12|literal::|minute:00|literal::|second:00|literal: |dayPeriod:AM|literal: |timeZoneName:Greenwich Mean Time +00:00
+-00:00 {"timeStyle":"long"} 12:00:00 AM GMT # hour:12|literal::|minute:00|literal::|second:00|literal: |dayPeriod:AM|literal: |timeZoneName:GMT +00:00
++00:00 {} 1/1/1970 # month:1|literal:/|day:1|literal:/|year:1970 +00:00
++00:00 {"timeZoneName":"short"} 1/1/1970, GMT # month:1|literal:/|day:1|literal:/|year:1970|literal:, |timeZoneName:GMT +00:00
++00:00 {"timeZoneName":"long"} 1/1/1970, Greenwich Mean Time # month:1|literal:/|day:1|literal:/|year:1970|literal:, |timeZoneName:Greenwich Mean Time +00:00
++00:00 {"timeZoneName":"shortOffset"} 1/1/1970, GMT+0 # month:1|literal:/|day:1|literal:/|year:1970|literal:, |timeZoneName:GMT+0 +00:00
++00:00 {"timeZoneName":"longOffset"} 1/1/1970, GMT+00:00 # month:1|literal:/|day:1|literal:/|year:1970|literal:, |timeZoneName:GMT+00:00 +00:00
++00:00 {"timeZoneName":"shortGeneric"} 1/1/1970, GMT # month:1|literal:/|day:1|literal:/|year:1970|literal:, |timeZoneName:GMT +00:00
++00:00 {"timeZoneName":"longGeneric"} 1/1/1970, Greenwich Mean Time # month:1|literal:/|day:1|literal:/|year:1970|literal:, |timeZoneName:Greenwich Mean Time +00:00
++00:00 {"timeStyle":"full"} 12:00:00 AM Greenwich Mean Time # hour:12|literal::|minute:00|literal::|second:00|literal: |dayPeriod:AM|literal: |timeZoneName:Greenwich Mean Time +00:00
++00:00 {"timeStyle":"long"} 12:00:00 AM GMT # hour:12|literal::|minute:00|literal::|second:00|literal: |dayPeriod:AM|literal: |timeZoneName:GMT +00:00
+-0000 {} 1/1/1970 # month:1|literal:/|day:1|literal:/|year:1970 +00:00
+-0000 {"timeZoneName":"short"} 1/1/1970, GMT # month:1|literal:/|day:1|literal:/|year:1970|literal:, |timeZoneName:GMT +00:00
+-0000 {"timeZoneName":"long"} 1/1/1970, Greenwich Mean Time # month:1|literal:/|day:1|literal:/|year:1970|literal:, |timeZoneName:Greenwich Mean Time +00:00
+-0000 {"timeZoneName":"shortOffset"} 1/1/1970, GMT+0 # month:1|literal:/|day:1|literal:/|year:1970|literal:, |timeZoneName:GMT+0 +00:00
+-0000 {"timeZoneName":"longOffset"} 1/1/1970, GMT+00:00 # month:1|literal:/|day:1|literal:/|year:1970|literal:, |timeZoneName:GMT+00:00 +00:00
+-0000 {"timeZoneName":"shortGeneric"} 1/1/1970, GMT # month:1|literal:/|day:1|literal:/|year:1970|literal:, |timeZoneName:GMT +00:00
+-0000 {"timeZoneName":"longGeneric"} 1/1/1970, Greenwich Mean Time # month:1|literal:/|day:1|literal:/|year:1970|literal:, |timeZoneName:Greenwich Mean Time +00:00
+-0000 {"timeStyle":"full"} 12:00:00 AM Greenwich Mean Time # hour:12|literal::|minute:00|literal::|second:00|literal: |dayPeriod:AM|literal: |timeZoneName:Greenwich Mean Time +00:00
+-0000 {"timeStyle":"long"} 12:00:00 AM GMT # hour:12|literal::|minute:00|literal::|second:00|literal: |dayPeriod:AM|literal: |timeZoneName:GMT +00:00
+-00 {} 1/1/1970 # month:1|literal:/|day:1|literal:/|year:1970 +00:00
+-00 {"timeZoneName":"short"} 1/1/1970, GMT # month:1|literal:/|day:1|literal:/|year:1970|literal:, |timeZoneName:GMT +00:00
+-00 {"timeZoneName":"long"} 1/1/1970, Greenwich Mean Time # month:1|literal:/|day:1|literal:/|year:1970|literal:, |timeZoneName:Greenwich Mean Time +00:00
+-00 {"timeZoneName":"shortOffset"} 1/1/1970, GMT+0 # month:1|literal:/|day:1|literal:/|year:1970|literal:, |timeZoneName:GMT+0 +00:00
+-00 {"timeZoneName":"longOffset"} 1/1/1970, GMT+00:00 # month:1|literal:/|day:1|literal:/|year:1970|literal:, |timeZoneName:GMT+00:00 +00:00
+-00 {"timeZoneName":"shortGeneric"} 1/1/1970, GMT # month:1|literal:/|day:1|literal:/|year:1970|literal:, |timeZoneName:GMT +00:00
+-00 {"timeZoneName":"longGeneric"} 1/1/1970, Greenwich Mean Time # month:1|literal:/|day:1|literal:/|year:1970|literal:, |timeZoneName:Greenwich Mean Time +00:00
+-00 {"timeStyle":"full"} 12:00:00 AM Greenwich Mean Time # hour:12|literal::|minute:00|literal::|second:00|literal: |dayPeriod:AM|literal: |timeZoneName:Greenwich Mean Time +00:00
+-00 {"timeStyle":"long"} 12:00:00 AM GMT # hour:12|literal::|minute:00|literal::|second:00|literal: |dayPeriod:AM|literal: |timeZoneName:GMT +00:00
++00 {} 1/1/1970 # month:1|literal:/|day:1|literal:/|year:1970 +00:00
++00 {"timeZoneName":"short"} 1/1/1970, GMT # month:1|literal:/|day:1|literal:/|year:1970|literal:, |timeZoneName:GMT +00:00
++00 {"timeZoneName":"long"} 1/1/1970, Greenwich Mean Time # month:1|literal:/|day:1|literal:/|year:1970|literal:, |timeZoneName:Greenwich Mean Time +00:00
++00 {"timeZoneName":"shortOffset"} 1/1/1970, GMT+0 # month:1|literal:/|day:1|literal:/|year:1970|literal:, |timeZoneName:GMT+0 +00:00
++00 {"timeZoneName":"longOffset"} 1/1/1970, GMT+00:00 # month:1|literal:/|day:1|literal:/|year:1970|literal:, |timeZoneName:GMT+00:00 +00:00
++00 {"timeZoneName":"shortGeneric"} 1/1/1970, GMT # month:1|literal:/|day:1|literal:/|year:1970|literal:, |timeZoneName:GMT +00:00
++00 {"timeZoneName":"longGeneric"} 1/1/1970, Greenwich Mean Time # month:1|literal:/|day:1|literal:/|year:1970|literal:, |timeZoneName:Greenwich Mean Time +00:00
++00 {"timeStyle":"full"} 12:00:00 AM Greenwich Mean Time # hour:12|literal::|minute:00|literal::|second:00|literal: |dayPeriod:AM|literal: |timeZoneName:Greenwich Mean Time +00:00
++00 {"timeStyle":"long"} 12:00:00 AM GMT # hour:12|literal::|minute:00|literal::|second:00|literal: |dayPeriod:AM|literal: |timeZoneName:GMT +00:00
