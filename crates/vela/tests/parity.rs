@@ -339,7 +339,8 @@ fn arrays_have_attributes_and_spec_steps() {
 }
 
 #[test]
-fn construct_frames() {
+fn bind_and_construct() {
+    agree_with_file("bind.cjs");
     agree_with_file("new_frames.cjs");
     agree_with_file("reflect_construct.cjs");
 }

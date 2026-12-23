@@ -3,6 +3,7 @@
 
 use super::{
     ARRAY, ARRAY_ITERATOR_NEXT, ARRAY_ITERATOR_PROTO, ARRAY_PROTO, ARRAY_VALUES, ArrayIteration, CUSTOM_PROTO, DATE_GUARD, DateNumeric, GLOBAL_OBJECT, HOLEY, ITERATOR_PROTO, ITERATOR_SELF, ITERATOR_SYMBOL, Heap, INDEX_PROPS, MAP_ENTRIES, MAP_ITERATOR_NEXT, MAP_ITERATOR_PROTO, MAP_PROTO, MAP_SET, MAP_STORE, MAX_ARRAY, NO_HOST, NO_OBJECT, NO_PROXY, NO_SHAPE, OBJECT_PROTO, PLAIN_DATE, PLAIN_ARGUMENTS, MAPPED_ARGUMENTS, PLAIN_MAP, PLAIN_REGEXP, PLAIN_SET, PLAIN_WEAK_MAP, PLAIN_WEAK_SET, SET_ADD, SET_ITERATOR_NEXT, SET_ITERATOR_PROTO, SET_PROTO, SET_STORE, SET_VALUES, CollectionIteration, TO_PRIMITIVE_SYMBOL, WEAK_MAP_STORE, WEAK_SET_STORE,
+    BOUND_ARROW_TEMPLATE, BOUND_CTOR_TEMPLATE, FUNCTION_PROTO,
     SPREADABLE_SYMBOL, STRING_ITERATOR, STRING_ITERATOR_NEXT, STRING_ITERATOR_PROTO, STRING_PROTO,
 };
 use crate::shape;
@@ -25,6 +26,8 @@ pub(crate) enum Direct {
     ReflectApply,
     /// What `Function.prototype.bind` returns.
     Bound,
+    /// `Function.prototype.bind`.
+    Bind,
     ArrayIsArray,
     HasOwnProperty,
     ObjectHasOwn,
@@ -229,7 +232,7 @@ impl Each {
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 152] = [
+const ALL: [Direct; 153] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -382,6 +385,7 @@ const ALL: [Direct; 152] = [
     Direct::StringNext,
     Direct::ArrayFlat,
     Direct::Each(Each::FlatMap),
+    Direct::Bind,
 ];
 
 /// A built-in function's own entry: its receiver and its arguments, where every call leaves
@@ -421,7 +425,7 @@ const LEAVES: [Leaf; ALL.len()] = leaves!(
     76 77 78 79 80 81 82 83 84 85 86 87 88 89 90 91
     92 93 94 95 96 97 98 99 100 101 102 103 104 105 106 107 108 109 110 111 112 113 114 115 116 117 118 119 120 121 122 123 124 125
     126 127 128 129 130 131 132 133 134 135 136 137 138 139 140
-    141 142 143 144 145 146 147 148 149 150 151
+    141 142 143 144 145 146 147 148 149 150 151 152
 );
 
 impl Heap {
@@ -730,6 +734,7 @@ impl Heap {
             },
             Direct::ArrayConcat => self.joined_parts(pool, target, args)?,
             Direct::ArrayFlat => self.array_flat(target, arg(0))?,
+            Direct::Bind => self.bind_function(pool, target, args)?,
             Direct::DecodeUri => match arg(0).unpack() {
                 V::Str(text) if units(pool, self, text).find(Units::One(b"%"), 0).is_none() => Some(arg(0)),
                 _ => None,
@@ -1646,6 +1651,162 @@ impl Heap {
             out.push(item);
         }
         self.new_array(out.into_iter()).map(Some)
+    }
+
+    /// `target.bind(thisArg, ...args)` for a plain function or closure with own data
+    /// `name` and `length`. Builds the same closure and property object as the prelude.
+    fn bind_function(&mut self, pool: Pool<'_>, target: Val, args: &[Val]) -> Result<Option<Val>, RunError> {
+        let func = match target.unpack() {
+            V::Fn(func) => func,
+            V::Closure(index) => match self.closure(index) {
+                Some(rec) => rec.func,
+                None => return Ok(None),
+            },
+            _ => return Ok(None),
+        };
+        enum TargetName {
+            Meta,
+            Val(Val),
+        }
+        let (target_name, target_len) = match self.function_props(target) {
+            None => {
+                let Some(meta) = self.fn_meta(pool, func) else {
+                    return Ok(None);
+                };
+                // These inherit from another prototype, which the bound function takes.
+                if meta.generator || meta.is_async {
+                    return Ok(None);
+                }
+                (TargetName::Meta, f64::from(meta.length))
+            }
+            Some(props) => {
+                let rec = self.object(props)?;
+                if rec.proxy != NO_PROXY {
+                    return Ok(None);
+                }
+                let proto = self.shapes.proto(rec.shape);
+                if self.intrinsics[FUNCTION_PROTO].as_object() != Some(proto) {
+                    return Ok(None);
+                }
+                const NAME_UNITS: [u16; 4] = [b'n' as u16, b'a' as u16, b'm' as u16, b'e' as u16];
+                let name_atom = self.atom(pool, &NAME_UNITS);
+                let Some((name_slot, name_flags)) = self.shapes.property(rec.shape, name_atom) else {
+                    return Ok(None);
+                };
+                let Some((len_slot, len_flags)) = self.shapes.property(rec.shape, LENGTH) else {
+                    return Ok(None);
+                };
+                if (name_flags | len_flags) & shape::ACCESSOR != 0 {
+                    return Ok(None);
+                }
+                let name_val = self.slots.data[(rec.start + name_slot) as usize];
+                let len_val = self.slots.data[(rec.start + len_slot) as usize];
+                let (V::Str(_), Some(len)) = (name_val.unpack(), len_val.as_num()) else {
+                    return Ok(None);
+                };
+                (TargetName::Val(name_val), len)
+            }
+        };
+
+        let is_ctor = self.constructible(pool, target);
+        let template = self.intrinsics[if is_ctor { BOUND_CTOR_TEMPLATE } else { BOUND_ARROW_TEMPLATE }];
+        let V::Closure(tpl_id) = template.unpack() else {
+            return Ok(None);
+        };
+        let Some(tpl_rec) = self.closure(tpl_id) else {
+            return Ok(None);
+        };
+        let Some(tpl_parts_id) = self.bound_parts(pool, template) else {
+            return Ok(None);
+        };
+        let tpl_parts = Val::array(tpl_parts_id);
+        let tpl_props = self.object(tpl_rec.props)?;
+        if self.slots.data.get(tpl_props.start as usize + 2) != Some(&tpl_parts) {
+            return Ok(None);
+        }
+        let Some(tpl_caps) = self.captures(tpl_rec) else {
+            return Ok(None);
+        };
+        let mut parts_at = None;
+        let mut self_at = None;
+        for (i, &cell_id) in tpl_caps.iter().enumerate() {
+            let Some(&val) = self.cells.get(cell_id) else {
+                return Ok(None);
+            };
+            if val == tpl_parts && parts_at.is_none() {
+                parts_at = Some(i);
+            } else if is_ctor && val == template && self_at.is_none() {
+                self_at = Some(i);
+            }
+        }
+        let Some(parts_at) = parts_at else {
+            return Ok(None);
+        };
+        if is_ctor && self_at.is_none() {
+            return Ok(None);
+        }
+        let mut caps = tpl_caps.to_vec();
+
+        let this_arg = args.first().copied().unwrap_or(Val::UNDEFINED);
+        let bound_args = args.get(1..).unwrap_or(&[]);
+        let parts = self.new_array((0..2 + bound_args.len()).map(|i| match i {
+            0 => target,
+            1 => this_arg,
+            _ => bound_args[i - 2],
+        }))?;
+        let parts_cell = self.new_cell();
+        let V::Cell(parts_cell_id) = parts_cell.unpack() else {
+            unreachable!("new_cell makes a cell");
+        };
+        if let Some(slot) = self.cell_mut(parts_cell_id) {
+            *slot = parts;
+        }
+        caps[parts_at] = parts_cell_id;
+
+        let self_cell_id = if let Some(at) = self_at {
+            let cell = self.new_cell();
+            let V::Cell(id) = cell.unpack() else {
+                unreachable!("new_cell makes a cell");
+            };
+            caps[at] = id;
+            Some(id)
+        } else {
+            None
+        };
+
+        let made = self.new_closure(tpl_rec.func, &caps)?;
+        if let Some(id) = self_cell_id
+            && let Some(slot) = self.cell_mut(id)
+        {
+            *slot = made;
+        }
+
+        let bound_name = match target_name {
+            TargetName::Meta => {
+                let meta_name = self.fn_meta(pool, func).map(|m| m.name.as_slice()).unwrap_or(&[]);
+                let mut buf = Vec::with_capacity(6 + meta_name.len());
+                buf.extend("bound ".encode_utf16());
+                buf.extend_from_slice(meta_name);
+                self.alloc_str(&buf)?
+            }
+            TargetName::Val(name_val) => {
+                let prefix = self.alloc_bytes(b"bound ")?;
+                self.concat(pool, prefix, name_val)?
+            }
+        };
+        let raw_len = target_len.trunc() - bound_args.len() as f64;
+        let bound_len = if raw_len > 0.0 { raw_len } else { 0.0 };
+
+        // Laid out as the template's: `length`, `name`, then the parts.
+        let props = self.new_object(3)?;
+        let (V::Object(index), V::Closure(closure)) = (props.unpack(), made.unpack()) else {
+            unreachable!("new_object makes an object, new_closure a closure")
+        };
+        self.objects.items[index as usize].shape = tpl_props.shape;
+        let start = self.object(index)?.start as usize;
+        self.slots.data[start..start + 3].copy_from_slice(&[Val::num(bound_len), bound_name, parts]);
+        self.closures.items[closure as usize].props = index;
+        Ok(Some(made))
     }
 
     /// `text.split(separator, limit)`.

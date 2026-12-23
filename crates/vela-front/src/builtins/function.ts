@@ -106,6 +106,28 @@ declare namespace Function {
 }
 __vela_native("defineProperty", Function, "prototype", functionPrototype, 0);
 
+// Factories for bound functions over `parts = [target, thisArg, ...bound]`,
+// shared with the VM's `Direct::Bind` via template closures.
+function boundConstructor(parts: unknown[]): (...args: unknown[]) => unknown {
+  // A constructor's bound function is one too: `new` constructs the target, whose
+  // `new.target` is the target itself when `new` named the bound function.
+  const made = function (...args: unknown[]): unknown {
+    const target = parts[0] as Function;
+    if (new.target !== undefined) {
+      const list = parts.length === 2 ? args : [...copyRange(parts, 2, parts.length), ...args];
+      return Reflect.construct(target, list, new.target === made ? target : new.target);
+    }
+    return __vela_call(target, parts[1], ...copyRange(parts, 2, parts.length), ...args);
+  };
+  __vela_native("noPrototype", made);
+  return made;
+}
+
+function boundArrow(parts: unknown[]): (...args: unknown[]) => unknown {
+  return (...args: unknown[]): unknown =>
+    __vela_call(parts[0] as Function, parts[1], ...copyRange(parts, 2, parts.length), ...args);
+}
+
 // What every function inherits: `call`, `apply`, `bind` and `toString`.
 const functionMethods = {
   call(this: Function, thisArg?: unknown, ...args: unknown[]): unknown {
@@ -122,26 +144,17 @@ const functionMethods = {
     if (typeof target !== "function") {
       throw new TypeError("Bind must be called on a function");
     }
-    let bound_: (...args: unknown[]) => unknown;
-    if (__vela_native("isConstructor", target)) {
-      // A constructor's bound function is one too: `new` constructs the target, whose
-      // `new.target` is the target itself when `new` named the bound function.
-      const made = function (...args: unknown[]): unknown {
-        if (new.target !== undefined) {
-          return Reflect.construct(target, [...bound, ...args], new.target === made ? target : new.target);
-        }
-        return __vela_call(target, thisArg, ...bound, ...args);
-      };
-      __vela_native("noPrototype", made);
-      bound_ = made;
-    } else {
-      bound_ = (...args: unknown[]): unknown => __vela_call(target, thisArg, ...bound, ...args);
-    }
-    __vela_native("privateAdd", bound_, boundTarget, [target, thisArg, ...bound]);
+    const proto = objectPrototype(target);
+    const parts = [target, thisArg, ...bound];
+    const bound_ = __vela_native("isConstructor", target) ? boundConstructor(parts) : boundArrow(parts);
+    __vela_native("privateAdd", bound_, boundTarget, parts);
+    if (proto !== functionPrototype) __vela_native("setPrototype", bound_, proto);
+    // ToIntegerOrInfinity of a number; anything else counts as 0.
+    const own: unknown = ownFlags(target, "length") >= 0 ? target.length : 0;
+    const length = typeof own === "number" ? toInteger(own) - bound.length : 0;
+    __vela_native("defineProperty", bound_, "length", length > 0 ? length : 0, 4);
     const name: unknown = target.name;
     __vela_native("defineProperty", bound_, "name", "bound " + (typeof name === "string" ? name : ""), 4);
-    const length = target.length - bound.length;
-    __vela_native("defineProperty", bound_, "length", length > 0 ? length : 0, 4);
     return bound_;
   },
   // The function's source text, as written; a built-in or bound function shows as V8

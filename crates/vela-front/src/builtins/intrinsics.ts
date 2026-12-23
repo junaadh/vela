@@ -71,6 +71,11 @@ __vela_native("setIntrinsic", 100, dateGuard);
 __vela_native("setIntrinsic", 101, dateValue);
 __vela_native("setIntrinsic", 103, ""[Symbol.iterator]());
 __vela_native("setIntrinsic", 104, flatten);
+// Template closures for `bind`: one to construct, one not.
+const boundCtorTemplate = __vela_call(Function.prototype.bind, function () {});
+const boundArrowTemplate = __vela_call(Function.prototype.bind, () => undefined);
+__vela_native("setIntrinsic", 105, boundCtorTemplate);
+__vela_native("setIntrinsic", 106, boundArrowTemplate);
 __vela_native("setIntrinsic", 107, setArrayLength);
 
 // The functions the VM can do itself, in the order of `ALL` in heap/direct.rs.
@@ -131,8 +136,8 @@ const directFunctions: unknown[] = [
   Function.prototype.apply,
   Reflect.apply,
   // The two functions `bind` makes closures of: one to construct, one not.
-  __vela_call(Function.prototype.bind, function () {}),
-  __vela_call(Function.prototype.bind, () => undefined),
+  boundCtorTemplate,
+  boundArrowTemplate,
   Object.getOwnPropertyDescriptor(Map.prototype, "size")?.get,
   Object.getOwnPropertyDescriptor(Set.prototype, "size")?.get,
   argumentsObject,
@@ -229,5 +234,6 @@ const directFunctions: unknown[] = [
   StringIterator.prototype.next,
   Array.prototype.flat,
   Array.prototype.flatMap,
+  Function.prototype.bind,
 ];
 for (let i = 0; i < directFunctions.length; i++) __vela_native("setDirect", i, directFunctions[i]);

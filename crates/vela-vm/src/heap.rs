@@ -543,6 +543,9 @@ struct DateNumeric {
 const PLAIN_STRING_ITERATOR: usize = 103;
 /// The prelude's `flatten`.
 const FLATTEN: usize = 104;
+/// Template closures for `Function.prototype.bind`: constructible and non-constructible.
+const BOUND_CTOR_TEMPLATE: usize = 105;
+const BOUND_ARROW_TEMPLATE: usize = 106;
 /// The prelude's `setArrayLength`.
 const SET_ARRAY_LENGTH: usize = 107;
 const INTRINSICS: usize = 108;
@@ -6139,7 +6142,17 @@ impl Heap {
 
     /// The array bound function `value` keeps under `BOUND_TARGET`.
     pub(crate) fn bound_parts(&mut self, pool: Pool<'_>, value: Val) -> Option<u32> {
-        match self.private_get(pool, value, self.intrinsics[BOUND_TARGET]).ok()?.unpack() {
+        let name = self.intrinsics[BOUND_TARGET];
+        let found = if let V::Closure(index) = value.unpack()
+            && let Some(rec) = self.closure(index)
+            && rec.props != NO_OBJECT
+            && let Some(parts) = self.private_get_cached(Val::object(rec.props), name)
+        {
+            parts
+        } else {
+            self.private_get(pool, value, name).ok()?
+        };
+        match found.unpack() {
             V::Array(parts) => Some(parts),
             _ => None,
         }
