@@ -1,0 +1,406 @@
+crc32 Deflate Inflate Gzip Gunzip DeflateRaw InflateRaw Unzip BrotliCompress BrotliDecompress ZstdCompress ZstdDecompress deflate deflateSync gzip gzipSync deflateRaw deflateRawSync unzip unzipSync inflate inflateSync gunzip gunzipSync inflateRaw inflateRawSync brotliCompress brotliCompressSync brotliDecompress brotliDecompressSync zstdCompress zstdCompressSync zstdDecompress zstdDecompressSync createDeflate createInflate createDeflateRaw createInflateRaw createGzip createGunzip createUnzip createBrotliCompress createBrotliDecompress createZstdCompress createZstdDecompress constants codes
+{"Z_NO_FLUSH":0,"Z_PARTIAL_FLUSH":1,"Z_SYNC_FLUSH":2,"Z_FULL_FLUSH":3,"Z_FINISH":4,"Z_BLOCK":5,"Z_OK":0,"Z_STREAM_END":1,"Z_NEED_DICT":2,"Z_ERRNO":-1,"Z_STREAM_ERROR":-2,"Z_DATA_ERROR":-3,"Z_MEM_ERROR":-4,"Z_BUF_ERROR":-5,"Z_VERSION_ERROR":-6,"Z_NO_COMPRESSION":0,"Z_BEST_SPEED":1,"Z_BEST_COMPRESSION":9,"Z_DEFAULT_COMPRESSION":-1,"Z_FILTERED":1,"Z_HUFFMAN_ONLY":2,"Z_RLE":3,"Z_FIXED":4,"Z_DEFAULT_STRATEGY":0,"ZLIB_VERNUM":4800,"DEFLATE":1,"INFLATE":2,"GZIP":3,"GUNZIP":4,"DEFLATERAW":5,"INFLATERAW":6,"UNZIP":7,"BROTLI_DECODE":8,"BROTLI_ENCODE":9,"ZSTD_DECOMPRESS":11,"ZSTD_COMPRESS":10,"Z_MIN_WINDOWBITS":8,"Z_MAX_WINDOWBITS":15,"Z_DEFAULT_WINDOWBITS":15,"Z_MIN_CHUNK":64,"Z_MAX_CHUNK":null,"Z_DEFAULT_CHUNK":16384,"Z_MIN_MEMLEVEL":1,"Z_MAX_MEMLEVEL":9,"Z_DEFAULT_MEMLEVEL":8,"Z_MIN_LEVEL":-1,"Z_MAX_LEVEL":9,"Z_DEFAULT_LEVEL":-1,"BROTLI_OPERATION_PROCESS":0,"BROTLI_OPERATION_FLUSH":1,"BROTLI_OPERATION_FINISH":2,"BROTLI_OPERATION_EMIT_METADATA":3,"BROTLI_PARAM_MODE":0,"BROTLI_MODE_GENERIC":0,"BROTLI_MODE_TEXT":1,"BROTLI_MODE_FONT":2,"BROTLI_DEFAULT_MODE":0,"BROTLI_PARAM_QUALITY":1,"BROTLI_MIN_QUALITY":0,"BROTLI_MAX_QUALITY":11,"BROTLI_DEFAULT_QUALITY":11,"BROTLI_PARAM_LGWIN":2,"BROTLI_MIN_WINDOW_BITS":10,"BROTLI_MAX_WINDOW_BITS":24,"BROTLI_LARGE_MAX_WINDOW_BITS":30,"BROTLI_DEFAULT_WINDOW":22,"BROTLI_PARAM_LGBLOCK":3,"BROTLI_MIN_INPUT_BLOCK_BITS":16,"BROTLI_MAX_INPUT_BLOCK_BITS":24,"BROTLI_PARAM_DISABLE_LITERAL_CONTEXT_MODELING":4,"BROTLI_PARAM_SIZE_HINT":5,"BROTLI_PARAM_LARGE_WINDOW":6,"BROTLI_PARAM_NPOSTFIX":7,"BROTLI_PARAM_NDIRECT":8,"BROTLI_DECODER_RESULT_ERROR":0,"BROTLI_DECODER_RESULT_SUCCESS":1,"BROTLI_DECODER_RESULT_NEEDS_MORE_INPUT":2,"BROTLI_DECODER_RESULT_NEEDS_MORE_OUTPUT":3,"BROTLI_DECODER_PARAM_DISABLE_RING_BUFFER_REALLOCATION":0,"BROTLI_DECODER_PARAM_LARGE_WINDOW":1,"BROTLI_DECODER_NO_ERROR":0,"BROTLI_DECODER_SUCCESS":1,"BROTLI_DECODER_NEEDS_MORE_INPUT":2,"BROTLI_DECODER_NEEDS_MORE_OUTPUT":3,"BROTLI_DECODER_ERROR_FORMAT_EXUBERANT_NIBBLE":-1,"BROTLI_DECODER_ERROR_FORMAT_RESERVED":-2,"BROTLI_DECODER_ERROR_FORMAT_EXUBERANT_META_NIBBLE":-3,"BROTLI_DECODER_ERROR_FORMAT_SIMPLE_HUFFMAN_ALPHABET":-4,"BROTLI_DECODER_ERROR_FORMAT_SIMPLE_HUFFMAN_SAME":-5,"BROTLI_DECODER_ERROR_FORMAT_CL_SPACE":-6,"BROTLI_DECODER_ERROR_FORMAT_HUFFMAN_SPACE":-7,"BROTLI_DECODER_ERROR_FORMAT_CONTEXT_MAP_REPEAT":-8,"BROTLI_DECODER_ERROR_FORMAT_BLOCK_LENGTH_1":-9,"BROTLI_DECODER_ERROR_FORMAT_BLOCK_LENGTH_2":-10,"BROTLI_DECODER_ERROR_FORMAT_TRANSFORM":-11,"BROTLI_DECODER_ERROR_FORMAT_DICTIONARY":-12,"BROTLI_DECODER_ERROR_FORMAT_WINDOW_BITS":-13,"BROTLI_DECODER_ERROR_FORMAT_PADDING_1":-14,"BROTLI_DECODER_ERROR_FORMAT_PADDING_2":-15,"BROTLI_DECODER_ERROR_FORMAT_DISTANCE":-16,"BROTLI_DECODER_ERROR_FORMAT_BLOCK_SWITCH":-17,"BROTLI_DECODER_ERROR_DICTIONARY_NOT_SET":-19,"BROTLI_DECODER_ERROR_INVALID_ARGUMENTS":-20,"BROTLI_DECODER_ERROR_ALLOC_CONTEXT_MODES":-21,"BROTLI_DECODER_ERROR_ALLOC_TREE_GROUPS":-22,"BROTLI_DECODER_ERROR_ALLOC_CONTEXT_MAP":-25,"BROTLI_DECODER_ERROR_ALLOC_RING_BUFFER_1":-26,"BROTLI_DECODER_ERROR_ALLOC_RING_BUFFER_2":-27,"BROTLI_DECODER_ERROR_ALLOC_BLOCK_TYPE_TREES":-30,"BROTLI_DECODER_ERROR_UNREACHABLE":-31,"ZSTD_e_continue":0,"ZSTD_e_flush":1,"ZSTD_e_end":2,"ZSTD_fast":1,"ZSTD_dfast":2,"ZSTD_greedy":3,"ZSTD_lazy":4,"ZSTD_lazy2":5,"ZSTD_btlazy2":6,"ZSTD_btopt":7,"ZSTD_btultra":8,"ZSTD_btultra2":9,"ZSTD_c_compressionLevel":100,"ZSTD_c_windowLog":101,"ZSTD_c_hashLog":102,"ZSTD_c_chainLog":103,"ZSTD_c_searchLog":104,"ZSTD_c_minMatch":105,"ZSTD_c_targetLength":106,"ZSTD_c_strategy":107,"ZSTD_c_enableLongDistanceMatching":160,"ZSTD_c_ldmHashLog":161,"ZSTD_c_ldmMinMatch":162,"ZSTD_c_ldmBucketSizeLog":163,"ZSTD_c_ldmHashRateLog":164,"ZSTD_c_contentSizeFlag":200,"ZSTD_c_checksumFlag":201,"ZSTD_c_dictIDFlag":202,"ZSTD_c_nbWorkers":400,"ZSTD_c_jobSize":401,"ZSTD_c_overlapLog":402,"ZSTD_d_windowLogMax":100,"ZSTD_CLEVEL_DEFAULT":3,"ZSTD_error_no_error":0,"ZSTD_error_GENERIC":1,"ZSTD_error_prefix_unknown":10,"ZSTD_error_version_unsupported":12,"ZSTD_error_frameParameter_unsupported":14,"ZSTD_error_frameParameter_windowTooLarge":16,"ZSTD_error_corruption_detected":20,"ZSTD_error_checksum_wrong":22,"ZSTD_error_literals_headerWrong":24,"ZSTD_error_dictionary_corrupted":30,"ZSTD_error_dictionary_wrong":32,"ZSTD_error_dictionaryCreation_failed":34,"ZSTD_error_parameter_unsupported":40,"ZSTD_error_parameter_combination_unsupported":41,"ZSTD_error_parameter_outOfBound":42,"ZSTD_error_tableLog_tooLarge":44,"ZSTD_error_maxSymbolValue_tooLarge":46,"ZSTD_error_maxSymbolValue_tooSmall":48,"ZSTD_error_stabilityCondition_notRespected":50,"ZSTD_error_stage_wrong":60,"ZSTD_error_init_missing":62,"ZSTD_error_memory_allocation":64,"ZSTD_error_workSpace_tooSmall":66,"ZSTD_error_dstSize_tooSmall":70,"ZSTD_error_srcSize_wrong":72,"ZSTD_error_dstBuffer_null":74,"ZSTD_error_noForwardProgress_destFull":80,"ZSTD_error_noForwardProgress_inputEmpty":82} true {"0":"Z_OK","1":"Z_STREAM_END","2":"Z_NEED_DICT","Z_OK":0,"Z_STREAM_END":1,"Z_NEED_DICT":2,"Z_ERRNO":-1,"Z_STREAM_ERROR":-2,"Z_DATA_ERROR":-3,"Z_MEM_ERROR":-4,"Z_BUF_ERROR":-5,"Z_VERSION_ERROR":-6,"-1":"Z_ERRNO","-2":"Z_STREAM_ERROR","-3":"Z_DATA_ERROR","-4":"Z_MEM_ERROR","-5":"Z_BUF_ERROR","-6":"Z_VERSION_ERROR"}
+Deflate 1 Zlib asyncBufferWrapper 3 syncBufferWrapper createGzip constructor _closed reset _flush _final flush close _destroy _transform _processChunk
+Deflate Inflate true [ null, null, true ] true
+true 3003 true null true
+Gzip Gunzip true [ null, null, true ] true
+true 3003 true null true
+Gzip Unzip true [ null, null, true ] true
+true 3003 true null true
+Deflate Unzip true [ null, null, true ] true
+true 3003 true null true
+DeflateRaw InflateRaw true [ null, null, true ] true
+true 3003 true null true
+BrotliCompress BrotliDecompress true [ null, null, true ] 1760 6b1eecade53e
+true 3003 true null true
+ZstdCompress ZstdDecompress true [ null, null, true ] 2329 950e9d48abd0
+true 3003 true null true
+Deflate Inflate 1
+Deflate Inflate 2
+Deflate Inflate 3
+Gzip Gunzip 1
+Gzip Gunzip 2
+Gzip Gunzip 3
+Gzip Unzip 1
+Gzip Unzip 2
+Gzip Unzip 3
+Deflate Unzip 1
+Deflate Unzip 2
+Deflate Unzip 3
+DeflateRaw InflateRaw 1
+DeflateRaw InflateRaw 2
+DeflateRaw InflateRaw 3
+BrotliCompress BrotliDecompress 1
+BrotliCompress BrotliDecompress 2
+BrotliCompress BrotliDecompress 3
+ZstdCompress ZstdDecompress 1
+ZstdCompress ZstdDecompress 2
+ZstdCompress ZstdDecompress 3
+data, wrote a, data, flushed, wrote b, data, ended, finish, end, close
+Deflate true the lazy dog jumps over the quick brown fox  [ 'Error', 'Error', 'Z_NEED_DICT', 2, 'Missing dictionary' ] [ 'Error', 'Error', 'Z_NEED_DICT', 2, 'Bad dictionary' ]
+Deflate true the lazy dog jumps over the quick brown fox  [ 'Error', 'Error', 'Z_NEED_DICT', 2, 'Missing dictionary' ] [ 'Error', 'Error', 'Z_NEED_DICT', 2, 'Bad dictionary' ]
+DeflateRaw true the lazy dog jumps over the quick brown fox  [
+  'Error',
+  'Error',
+  'Z_DATA_ERROR',
+  -3,
+  'invalid distance too far back'
+] [
+  'Error',
+  'Error',
+  'Z_DATA_ERROR',
+  -3,
+  'invalid distance too far back'
+]
+BrotliCompress true the lazy dog jumps over the quick brown fox 1b2a00f825002a9861728119a4006d 43 43
+ZstdCompress true the lazy dog jumps over the quick brown fox 28b52ffd202b5500000003400046e88e42ce95 [
+  'Error',
+  'Error',
+  'ZSTD_error_corruption_detected',
+  20,
+  'Data corruption detected'
+] [
+  'Error',
+  'Error',
+  'ZSTD_error_corruption_detected',
+  20,
+  'Data corruption detected'
+]
+level 0 true
+level 1 true
+level 6 true
+level 9 true
+true true
+zstd -5 6244 94e94f32fc6c
+zstd 1 2214 3b904fd35f3e
+zstd 3 2333 e0deecd49233
+zstd 12 2385 704d9a5a426d
+zstd 19 2167 ee73e3d973ea
+brotli 0 4009 7b328a4fcdc2
+brotli 1 4057 eef01f87cb42
+brotli 4 2370 e7af450b1b45
+brotli 5 2147 74a4b40c3cd6
+brotli 9 2152 a1337be108fc
+brotli 11 1751 f5c734e07901
+[ 'buffer', 'engine' ] Deflate 3 null
+true true 80000 9
+undefined [
+  'RangeError',
+  'RangeError',
+  'ERR_OUT_OF_RANGE',
+  undefined,
+  'The value of "level" is out of range. It must be >= -1 and <= 9. Received 10'
+] [
+  'RangeError',
+  'RangeError',
+  'ERR_OUT_OF_RANGE',
+  undefined,
+  'The value of "strategy" is out of range. It must be >= 0 and <= 4. Received 9'
+]
+one two one  [ 'Error', 'Error', 'Z_DATA_ERROR', -3, 'incorrect header check' ] [
+  'TypeError',
+  'TypeError',
+  'ERR_TRAILING_JUNK_AFTER_STREAM_END',
+  undefined,
+  'Trailing junk found after the end of the compressed stream'
+] x
+one two one  [
+  'TypeError',
+  'TypeError',
+  'ERR_TRAILING_JUNK_AFTER_STREAM_END',
+  undefined,
+  'Trailing junk found after the end of the compressed stream'
+]
+ERR_ZLIB_INCOMPLETE_FRAME -2 Cannot reset a gzip stream with an incomplete member; end the stream or start a new gzip compressor
+one two
+Inflate [ 'Error', 'Error', 'Z_BUF_ERROR', -5, 'unexpected end of file' ] [ 'Error', 'Error', 'Z_DATA_ERROR', -3, 'incorrect header check' ]
+[ 'Error', 'Error', 'Z_DATA_ERROR', -3 ]
+[ 'Z_BUF_ERROR', -5, 'unexpected end of file', undefined ] true [
+  'RangeError',
+  'RangeError',
+  'ERR_BUFFER_TOO_LARGE',
+  undefined,
+  'Cannot create a Buffer larger than 100 bytes'
+]
+Gunzip [ 'Error', 'Error', 'Z_BUF_ERROR', -5, 'unexpected end of file' ] [ 'Error', 'Error', 'Z_DATA_ERROR', -3, 'incorrect header check' ]
+[ 'Error', 'Error', 'Z_DATA_ERROR', -3 ]
+[ 'Z_BUF_ERROR', -5, 'unexpected end of file', undefined ] true [
+  'RangeError',
+  'RangeError',
+  'ERR_BUFFER_TOO_LARGE',
+  undefined,
+  'Cannot create a Buffer larger than 100 bytes'
+]
+Unzip [ 'Error', 'Error', 'Z_BUF_ERROR', -5, 'unexpected end of file' ] [ 'Error', 'Error', 'Z_DATA_ERROR', -3, 'incorrect header check' ]
+[ 'Error', 'Error', 'Z_DATA_ERROR', -3 ]
+[ 'Z_BUF_ERROR', -5, 'unexpected end of file', undefined ] true [
+  'RangeError',
+  'RangeError',
+  'ERR_BUFFER_TOO_LARGE',
+  undefined,
+  'Cannot create a Buffer larger than 100 bytes'
+]
+Unzip [ 'Error', 'Error', 'Z_BUF_ERROR', -5, 'unexpected end of file' ] [ 'Error', 'Error', 'Z_DATA_ERROR', -3, 'incorrect header check' ]
+[ 'Error', 'Error', 'Z_DATA_ERROR', -3 ]
+[ 'Z_BUF_ERROR', -5, 'unexpected end of file', undefined ] true [
+  'RangeError',
+  'RangeError',
+  'ERR_BUFFER_TOO_LARGE',
+  undefined,
+  'Cannot create a Buffer larger than 100 bytes'
+]
+InflateRaw [ 'Error', 'Error', 'Z_BUF_ERROR', -5, 'unexpected end of file' ] [ 'Error', 'Error', 'Z_DATA_ERROR', -3, 'invalid block type' ]
+[ 'Error', 'Error', 'Z_DATA_ERROR', -3 ]
+[ 'Z_BUF_ERROR', -5, 'unexpected end of file', undefined ] true [
+  'RangeError',
+  'RangeError',
+  'ERR_BUFFER_TOO_LARGE',
+  undefined,
+  'Cannot create a Buffer larger than 100 bytes'
+]
+BrotliDecompress [ 'Error', 'Error', 'Z_BUF_ERROR', -5, 'unexpected end of file' ] [
+  'Error',
+  'Error',
+  'ERR__ERROR_FORMAT_PADDING_2',
+  -15,
+  'Decompression failed'
+]
+[ 'Z_BUF_ERROR', -5, 'unexpected end of file', undefined ] true [
+  'RangeError',
+  'RangeError',
+  'ERR_BUFFER_TOO_LARGE',
+  undefined,
+  'Cannot create a Buffer larger than 100 bytes'
+]
+ZstdDecompress [ 'Error', 'Error', 'Z_BUF_ERROR', -5, 'unexpected end of file' ] [
+  'Error',
+  'Error',
+  'ZSTD_error_prefix_unknown',
+  10,
+  'Unknown frame descriptor'
+]
+[ 'Error', 'Error', 'ZSTD_error_corruption_detected', 20 ]
+[ 'Z_BUF_ERROR', -5, 'unexpected end of file', undefined ] true [
+  'RangeError',
+  'RangeError',
+  'ERR_BUFFER_TOO_LARGE',
+  undefined,
+  'Cannot create a Buffer larger than 100 bytes'
+]
+[
+  'TypeError',
+  'TypeError',
+  'ERR_INVALID_ARG_TYPE',
+  undefined,
+  'The "buffer" argument must be of type string or an instance of Buffer, TypedArray, DataView, or ArrayBuffer. Received type number (5)'
+]
+[
+  'TypeError',
+  'TypeError',
+  'ERR_INVALID_ARG_TYPE',
+  undefined,
+  'The "buffer" argument must be of type string or an instance of Buffer, TypedArray, DataView, or ArrayBuffer. Received undefined'
+]
+[
+  'TypeError',
+  'TypeError',
+  'ERR_INVALID_ARG_TYPE',
+  undefined,
+  'The "chunk" argument must be of type string or an instance of Buffer, TypedArray, or DataView. Received type number (5)'
+]
+[
+  'TypeError',
+  'TypeError',
+  'ERR_INVALID_ARG_TYPE',
+  undefined,
+  'The "callback" argument must be of type function. Received undefined'
+]
+[
+  'RangeError',
+  'RangeError',
+  'ERR_OUT_OF_RANGE',
+  undefined,
+  'The value of "options.level" is out of range. It must be >= -1 and <= 9. Received 10'
+]
+[
+  'TypeError',
+  'TypeError',
+  'ERR_INVALID_ARG_TYPE',
+  undefined,
+  `The "options.level" property must be of type number. Received type string ('x')`
+]
+[
+  'RangeError',
+  'RangeError',
+  'ERR_OUT_OF_RANGE',
+  undefined,
+  'The value of "options.level" is out of range. It must be a finite number. Received Infinity'
+]
+[
+  'RangeError',
+  'RangeError',
+  'ERR_OUT_OF_RANGE',
+  undefined,
+  'The value of "options.chunkSize" is out of range. It must be >= 64. Received 1'
+]
+[
+  'RangeError',
+  'RangeError',
+  'ERR_OUT_OF_RANGE',
+  undefined,
+  'The value of "options.chunkSize" is out of range. It must be a finite number. Received Infinity'
+]
+[
+  'RangeError',
+  'RangeError',
+  'ERR_OUT_OF_RANGE',
+  undefined,
+  'The value of "options.windowBits" is out of range. It must be >= 9 and <= 15. Received 8'
+]
+[
+  'RangeError',
+  'RangeError',
+  'ERR_OUT_OF_RANGE',
+  undefined,
+  'The value of "options.memLevel" is out of range. It must be >= 1 and <= 9. Received 0'
+]
+[
+  'RangeError',
+  'RangeError',
+  'ERR_OUT_OF_RANGE',
+  undefined,
+  'The value of "options.strategy" is out of range. It must be >= 0 and <= 4. Received 5'
+]
+[
+  'RangeError',
+  'RangeError',
+  'ERR_OUT_OF_RANGE',
+  undefined,
+  'The value of "options.flush" is out of range. It must be >= 0 and <= 5. Received 9'
+]
+[
+  'TypeError',
+  'TypeError',
+  'ERR_INVALID_ARG_TYPE',
+  undefined,
+  'The "options.dictionary" property must be an instance of Buffer, TypedArray, DataView, or ArrayBuffer. Received type number (5)'
+]
+[
+  'TypeError',
+  'TypeError',
+  'ERR_INVALID_ARG_TYPE',
+  undefined,
+  'The "options.rejectGarbageAfterEnd" property must be of type boolean. Received type number (1)'
+]
+[
+  'RangeError',
+  'RangeError',
+  'ERR_OUT_OF_RANGE',
+  undefined,
+  'The value of "options.maxOutputLength" is out of range. It must be >= 1 and <= 9007199254740991. Received 0'
+]
+[
+  'RangeError',
+  'RangeError',
+  'ERR_BROTLI_INVALID_PARAM',
+  undefined,
+  '99 is not a valid Brotli parameter'
+]
+[
+  'TypeError',
+  'TypeError',
+  'ERR_INVALID_ARG_TYPE',
+  undefined,
+  `The "options.params[key]" property must be of type number. Received type string ('x')`
+]
+[
+  'RangeError',
+  'RangeError',
+  'ERR_OUT_OF_RANGE',
+  undefined,
+  'The value of "options.flush" is out of range. It must be >= 0 and <= 3. Received 4'
+]
+[
+  'RangeError',
+  'RangeError',
+  'ERR_ZSTD_INVALID_PARAM',
+  undefined,
+  '9999 is not a valid zstd parameter'
+]
+[
+  'Error',
+  'Error',
+  'ERR_ZLIB_INITIALIZATION_FAILED',
+  undefined,
+  'Setting parameter failed'
+]
+[
+  'Error',
+  'Error',
+  'ERR_ZLIB_INITIALIZATION_FAILED',
+  undefined,
+  'Setting parameter failed'
+]
+[
+  'Error',
+  'Error',
+  'ZSTD_error_srcSize_wrong',
+  72,
+  'Src size is incorrect'
+]
+[
+  'TypeError',
+  'TypeError',
+  undefined,
+  undefined,
+  "Class constructor ZstdCompress cannot be invoked without 'new'"
+]
+[
+  'TypeError',
+  'TypeError',
+  'ERR_INVALID_ARG_TYPE',
+  undefined,
+  'The "data" argument must be of type string or an instance of Buffer, TypedArray, or DataView. Received undefined'
+]
+[
+  'RangeError',
+  'RangeError',
+  'ERR_OUT_OF_RANGE',
+  undefined,
+  'The value of "value" is out of range. It must be >= 0 && <= 4294967295. Received -1'
+]
+[
+  'RangeError',
+  'RangeError',
+  'ERR_OUT_OF_RANGE',
+  undefined,
+  'The value of "kind" is out of range. It must be >= 0 and <= 5. Received 9'
+]
+3
+[ 'ZSTD_error_srcSize_wrong', 'Src size is incorrect' ]
+907060870 907060870 2882460411 0
+<Buffer > [
+  'TypeError',
+  'TypeError',
+  'ERR_INVALID_ARG_TYPE',
+  undefined,
+  'The "buffer" argument must be of type string or an instance of Buffer, TypedArray, DataView, or ArrayBuffer. Received null'
+]
+<Buffer > [
+  'TypeError',
+  'TypeError',
+  'ERR_INVALID_ARG_TYPE',
+  undefined,
+  'The "buffer" argument must be of type string or an instance of Buffer, TypedArray, DataView, or ArrayBuffer. Received undefined'
+]
+<Buffer 01 00 02 00> <Buffer 01 00 02 00>
+<Buffer 00 00 00> <Buffer 00 00 00>
+<Buffer 07> <Buffer 07>
+<Buffer c3 a9> <Buffer c3 a9>
+true
+[ false, true ] true
+1000
+true
+true null
+DeprecationWarning DEP0184 Instantiating Inflate without the 'new' keyword has been deprecated.
+uncaught from the callback

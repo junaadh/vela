@@ -10,3 +10,8 @@ license = "MIT"
 [dependencies]
 bytemuck = "1"
 libc = "0.2"
+# node:zlib. zlib in Rust, with zlib's interface; brotli and zstd (in C) at Node 26's versions,
+# so that what they write is what Node writes: pinned.
+libz-rs-sys = "0.6.10"
+compu-brotli-sys = "=1.2.1"
+zstd-sys = { version = "=2.0.16", default-features = false, features = ["zstdmt"] }

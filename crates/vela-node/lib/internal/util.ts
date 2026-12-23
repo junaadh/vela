@@ -372,6 +372,14 @@ type DeprecatedFunction<F extends DeprecatableFunction> = (...args: Parameters<F
 // Mark that a method should not be used.
 // Returns a modified function which warns once by default.
 // If --no-deprecation is set, then it is a no-op.
+/** `new target(...args)` for a class that was called, with the warning about that. */
+function deprecateInstantiation<A extends unknown[], T>(target: new (...args: A) => T, code: string, ...args: A): T {
+  getDeprecationWarningEmitter(
+    code, `Instantiating ${target.name} without the 'new' keyword has been deprecated.`, target,
+  )();
+  return ReflectConstruct(target, args) as T;
+}
+
 function deprecate<F extends DeprecatableFunction>(
   fn: F,
   msg: string,
@@ -767,6 +775,7 @@ export {
   convertProcessSignalToExitCode,
   customInspectSymbol,
   deprecate,
+  deprecateInstantiation,
   pendingDeprecate,
   getLazy,
   defineLazyProperties,

@@ -19,9 +19,6 @@ libc = "0.2"
 # The WHATWG URL parser and UTS 46 under `URL` (Node uses ada for both).
 url = "2.5"
 idna = "1.1"
-flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
-brotli = { version = "7", default-features = false, features = ["std"] }
-ruzstd = "0.8"
 # WebAssembly. Pinned: `src/wasm.rs` nests calls into one store.
 wasmtime = { version = "=52.0.1", default-features = false, features = ["runtime", "std", "cranelift", "async", "gc", "gc-drc", "threads", "parallel-compilation", "debug"] }
 wasmparser = "0.264"

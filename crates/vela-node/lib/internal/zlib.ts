@@ -1,41 +1,75 @@
+// Ported from Node.js v26.12.1's undici, lib/zlib.js (MIT: see crates/vela-node/LICENSE). The code is Node's; the ZIP archive API (experimental)
+// is not here yet. What node_zlib.cc does is in `CompressionStream` and `src/zlib.rs`.
+
+
 import { Buffer, kMaxLength } from 'node:buffer';
-import { Transform } from 'node:stream';
-import type { TransformCallback, TransformOptions } from 'node:internal/streams/transform';
-import { codes as errorCodes } from 'node:internal/errors';
-import { isArrayBufferView, isAnyArrayBuffer } from 'node:internal/util/types';
+import assert from 'node:internal/assert';
+import asyncHooks from 'node:internal/async_hooks';
+import { FastBuffer } from 'node:internal/buffer';
+import { codes as errorCodes, genericNodeError } from 'node:internal/errors';
+import type { TransformCallback, TransformOptions, Transform as TransformInstance } from 'node:internal/streams/transform';
+import { assignFunctionName, deprecateInstantiation } from 'node:internal/util';
+import { isAnyArrayBuffer, isArrayBufferView, isUint8Array } from 'node:internal/util/types';
 import {
-  process as hostProcess,
-  processAsync as hostProcessAsync,
-  crc32 as hostCrc32,
-} from 'vela:node/zlib';
+  checkRangesOrGetDefault,
+  validateBoolean,
+  validateFiniteNumber,
+  validateFunction,
+  validateUint32,
+} from 'node:internal/validators';
+import { Transform, finished } from 'node:stream';
+import * as host from 'vela:node/zlib';
+import type { Written } from 'vela:node/zlib';
 
 const {
+  ArrayBuffer,
   ArrayPrototypePush,
   Error,
-  NumberIsFinite,
-  NumberIsInteger,
+  FunctionPrototypeBind,
+  FunctionPrototypeCall,
+  MathMax,
+  NumberIsNaN,
+  NumberPOSITIVE_INFINITY,
+  ObjectDefineProperties,
   ObjectDefineProperty,
+  ObjectEntries,
   ObjectFreeze,
+  ObjectGetOwnPropertyDescriptors,
+  ObjectKeys,
   ObjectSetPrototypeOf,
+  PromisePrototypeThen,
+  StringPrototypeStartsWith,
+  Symbol,
+  TypedArrayPrototypeFill,
+  TypedArrayPrototypeSet,
+  TypedArrayPrototypeSubarray,
+  Uint32Array,
   Uint8Array,
 } = primordials;
 
 const {
+  ERR_BROTLI_INVALID_PARAM,
   ERR_BUFFER_TOO_LARGE,
   ERR_INVALID_ARG_TYPE,
-  ERR_INVALID_ARG_VALUE,
   ERR_OUT_OF_RANGE,
+  ERR_TRAILING_JUNK_AFTER_STREAM_END,
+  ERR_ZLIB_INITIALIZATION_FAILED,
+  ERR_ZSTD_INVALID_PARAM,
 } = errorCodes;
 
-export const constants = ObjectFreeze({
+const { owner_symbol } = asyncHooks.symbols;
+
+const kFlushFlag: unique symbol = Symbol('kFlushFlag') as typeof kFlushFlag;
+const kError: unique symbol = Symbol('kError') as typeof kError;
+
+const constants = ObjectFreeze({
+  __proto__: null,
   Z_NO_FLUSH: 0,
   Z_PARTIAL_FLUSH: 1,
   Z_SYNC_FLUSH: 2,
   Z_FULL_FLUSH: 3,
   Z_FINISH: 4,
   Z_BLOCK: 5,
-  Z_TREES: 6,
-
   Z_OK: 0,
   Z_STREAM_END: 1,
   Z_NEED_DICT: 2,
@@ -45,34 +79,16 @@ export const constants = ObjectFreeze({
   Z_MEM_ERROR: -4,
   Z_BUF_ERROR: -5,
   Z_VERSION_ERROR: -6,
-
   Z_NO_COMPRESSION: 0,
   Z_BEST_SPEED: 1,
   Z_BEST_COMPRESSION: 9,
   Z_DEFAULT_COMPRESSION: -1,
-
   Z_FILTERED: 1,
   Z_HUFFMAN_ONLY: 2,
   Z_RLE: 3,
   Z_FIXED: 4,
   Z_DEFAULT_STRATEGY: 0,
-
-  Z_DEFAULT_WINDOWBITS: 15,
-  Z_MIN_WINDOWBITS: 8,
-  Z_MAX_WINDOWBITS: 15,
-
-  Z_DEFAULT_CHUNK: 16 * 1024,
-  Z_MIN_CHUNK: 64,
-  Z_MAX_CHUNK: Infinity,
-
-  Z_DEFAULT_MEMLEVEL: 8,
-  Z_MIN_MEMLEVEL: 1,
-  Z_MAX_MEMLEVEL: 9,
-
-  Z_MIN_LEVEL: -1,
-  Z_MAX_LEVEL: 9,
-  Z_DEFAULT_LEVEL: -1,
-
+  ZLIB_VERNUM: 4800,
   DEFLATE: 1,
   INFLATE: 2,
   GZIP: 3,
@@ -80,11 +96,22 @@ export const constants = ObjectFreeze({
   DEFLATERAW: 5,
   INFLATERAW: 6,
   UNZIP: 7,
-  BROTLI_ENCODE: 8,
-  BROTLI_DECODE: 9,
-  ZSTD_COMPRESS: 10,
+  BROTLI_DECODE: 8,
+  BROTLI_ENCODE: 9,
   ZSTD_DECOMPRESS: 11,
-
+  ZSTD_COMPRESS: 10,
+  Z_MIN_WINDOWBITS: 8,
+  Z_MAX_WINDOWBITS: 15,
+  Z_DEFAULT_WINDOWBITS: 15,
+  Z_MIN_CHUNK: 64,
+  Z_MAX_CHUNK: NumberPOSITIVE_INFINITY,
+  Z_DEFAULT_CHUNK: 16384,
+  Z_MIN_MEMLEVEL: 1,
+  Z_MAX_MEMLEVEL: 9,
+  Z_DEFAULT_MEMLEVEL: 8,
+  Z_MIN_LEVEL: -1,
+  Z_MAX_LEVEL: 9,
+  Z_DEFAULT_LEVEL: -1,
   BROTLI_OPERATION_PROCESS: 0,
   BROTLI_OPERATION_FLUSH: 1,
   BROTLI_OPERATION_FINISH: 2,
@@ -111,9 +138,42 @@ export const constants = ObjectFreeze({
   BROTLI_PARAM_LARGE_WINDOW: 6,
   BROTLI_PARAM_NPOSTFIX: 7,
   BROTLI_PARAM_NDIRECT: 8,
+  BROTLI_DECODER_RESULT_ERROR: 0,
+  BROTLI_DECODER_RESULT_SUCCESS: 1,
+  BROTLI_DECODER_RESULT_NEEDS_MORE_INPUT: 2,
+  BROTLI_DECODER_RESULT_NEEDS_MORE_OUTPUT: 3,
   BROTLI_DECODER_PARAM_DISABLE_RING_BUFFER_REALLOCATION: 0,
   BROTLI_DECODER_PARAM_LARGE_WINDOW: 1,
-
+  BROTLI_DECODER_NO_ERROR: 0,
+  BROTLI_DECODER_SUCCESS: 1,
+  BROTLI_DECODER_NEEDS_MORE_INPUT: 2,
+  BROTLI_DECODER_NEEDS_MORE_OUTPUT: 3,
+  BROTLI_DECODER_ERROR_FORMAT_EXUBERANT_NIBBLE: -1,
+  BROTLI_DECODER_ERROR_FORMAT_RESERVED: -2,
+  BROTLI_DECODER_ERROR_FORMAT_EXUBERANT_META_NIBBLE: -3,
+  BROTLI_DECODER_ERROR_FORMAT_SIMPLE_HUFFMAN_ALPHABET: -4,
+  BROTLI_DECODER_ERROR_FORMAT_SIMPLE_HUFFMAN_SAME: -5,
+  BROTLI_DECODER_ERROR_FORMAT_CL_SPACE: -6,
+  BROTLI_DECODER_ERROR_FORMAT_HUFFMAN_SPACE: -7,
+  BROTLI_DECODER_ERROR_FORMAT_CONTEXT_MAP_REPEAT: -8,
+  BROTLI_DECODER_ERROR_FORMAT_BLOCK_LENGTH_1: -9,
+  BROTLI_DECODER_ERROR_FORMAT_BLOCK_LENGTH_2: -10,
+  BROTLI_DECODER_ERROR_FORMAT_TRANSFORM: -11,
+  BROTLI_DECODER_ERROR_FORMAT_DICTIONARY: -12,
+  BROTLI_DECODER_ERROR_FORMAT_WINDOW_BITS: -13,
+  BROTLI_DECODER_ERROR_FORMAT_PADDING_1: -14,
+  BROTLI_DECODER_ERROR_FORMAT_PADDING_2: -15,
+  BROTLI_DECODER_ERROR_FORMAT_DISTANCE: -16,
+  BROTLI_DECODER_ERROR_FORMAT_BLOCK_SWITCH: -17,
+  BROTLI_DECODER_ERROR_DICTIONARY_NOT_SET: -19,
+  BROTLI_DECODER_ERROR_INVALID_ARGUMENTS: -20,
+  BROTLI_DECODER_ERROR_ALLOC_CONTEXT_MODES: -21,
+  BROTLI_DECODER_ERROR_ALLOC_TREE_GROUPS: -22,
+  BROTLI_DECODER_ERROR_ALLOC_CONTEXT_MAP: -25,
+  BROTLI_DECODER_ERROR_ALLOC_RING_BUFFER_1: -26,
+  BROTLI_DECODER_ERROR_ALLOC_RING_BUFFER_2: -27,
+  BROTLI_DECODER_ERROR_ALLOC_BLOCK_TYPE_TREES: -30,
+  BROTLI_DECODER_ERROR_UNREACHABLE: -31,
   ZSTD_e_continue: 0,
   ZSTD_e_flush: 1,
   ZSTD_e_end: 2,
@@ -146,75 +206,42 @@ export const constants = ObjectFreeze({
   ZSTD_c_jobSize: 401,
   ZSTD_c_overlapLog: 402,
   ZSTD_d_windowLogMax: 100,
+  ZSTD_CLEVEL_DEFAULT: 3,
+  ZSTD_error_no_error: 0,
+  ZSTD_error_GENERIC: 1,
+  ZSTD_error_prefix_unknown: 10,
+  ZSTD_error_version_unsupported: 12,
+  ZSTD_error_frameParameter_unsupported: 14,
+  ZSTD_error_frameParameter_windowTooLarge: 16,
+  ZSTD_error_corruption_detected: 20,
+  ZSTD_error_checksum_wrong: 22,
+  ZSTD_error_literals_headerWrong: 24,
+  ZSTD_error_dictionary_corrupted: 30,
+  ZSTD_error_dictionary_wrong: 32,
+  ZSTD_error_dictionaryCreation_failed: 34,
+  ZSTD_error_parameter_unsupported: 40,
+  ZSTD_error_parameter_combination_unsupported: 41,
+  ZSTD_error_parameter_outOfBound: 42,
+  ZSTD_error_tableLog_tooLarge: 44,
+  ZSTD_error_maxSymbolValue_tooLarge: 46,
+  ZSTD_error_maxSymbolValue_tooSmall: 48,
+  ZSTD_error_stabilityCondition_notRespected: 50,
+  ZSTD_error_stage_wrong: 60,
+  ZSTD_error_init_missing: 62,
+  ZSTD_error_memory_allocation: 64,
+  ZSTD_error_workSpace_tooSmall: 66,
+  ZSTD_error_dstSize_tooSmall: 70,
+  ZSTD_error_srcSize_wrong: 72,
+  ZSTD_error_dstBuffer_null: 74,
+  ZSTD_error_noForwardProgress_destFull: 80,
+  ZSTD_error_noForwardProgress_inputEmpty: 82,
 });
 
-export const Z_NO_FLUSH = constants.Z_NO_FLUSH;
-export const Z_PARTIAL_FLUSH = constants.Z_PARTIAL_FLUSH;
-export const Z_SYNC_FLUSH = constants.Z_SYNC_FLUSH;
-export const Z_FULL_FLUSH = constants.Z_FULL_FLUSH;
-export const Z_FINISH = constants.Z_FINISH;
-export const Z_BLOCK = constants.Z_BLOCK;
-export const Z_TREES = constants.Z_TREES;
-export const Z_OK = constants.Z_OK;
-export const Z_STREAM_END = constants.Z_STREAM_END;
-export const Z_NEED_DICT = constants.Z_NEED_DICT;
-export const Z_ERRNO = constants.Z_ERRNO;
-export const Z_STREAM_ERROR = constants.Z_STREAM_ERROR;
-export const Z_DATA_ERROR = constants.Z_DATA_ERROR;
-export const Z_MEM_ERROR = constants.Z_MEM_ERROR;
-export const Z_BUF_ERROR = constants.Z_BUF_ERROR;
-export const Z_VERSION_ERROR = constants.Z_VERSION_ERROR;
-export const Z_NO_COMPRESSION = constants.Z_NO_COMPRESSION;
-export const Z_BEST_SPEED = constants.Z_BEST_SPEED;
-export const Z_BEST_COMPRESSION = constants.Z_BEST_COMPRESSION;
-export const Z_DEFAULT_COMPRESSION = constants.Z_DEFAULT_COMPRESSION;
-export const Z_FILTERED = constants.Z_FILTERED;
-export const Z_HUFFMAN_ONLY = constants.Z_HUFFMAN_ONLY;
-export const Z_RLE = constants.Z_RLE;
-export const Z_FIXED = constants.Z_FIXED;
-export const Z_DEFAULT_STRATEGY = constants.Z_DEFAULT_STRATEGY;
-export const Z_DEFAULT_WINDOWBITS = constants.Z_DEFAULT_WINDOWBITS;
-export const Z_MIN_WINDOWBITS = constants.Z_MIN_WINDOWBITS;
-export const Z_MAX_WINDOWBITS = constants.Z_MAX_WINDOWBITS;
-export const Z_DEFAULT_CHUNK = constants.Z_DEFAULT_CHUNK;
-export const Z_MIN_CHUNK = constants.Z_MIN_CHUNK;
-export const Z_MAX_CHUNK = constants.Z_MAX_CHUNK;
-export const Z_DEFAULT_MEMLEVEL = constants.Z_DEFAULT_MEMLEVEL;
-export const Z_MIN_MEMLEVEL = constants.Z_MIN_MEMLEVEL;
-export const Z_MAX_MEMLEVEL = constants.Z_MAX_MEMLEVEL;
-export const Z_MIN_LEVEL = constants.Z_MIN_LEVEL;
-export const Z_MAX_LEVEL = constants.Z_MAX_LEVEL;
-export const Z_DEFAULT_LEVEL = constants.Z_DEFAULT_LEVEL;
-export const DEFLATE = constants.DEFLATE;
-export const INFLATE = constants.INFLATE;
-export const GZIP = constants.GZIP;
-export const GUNZIP = constants.GUNZIP;
-export const DEFLATERAW = constants.DEFLATERAW;
-export const INFLATERAW = constants.INFLATERAW;
-export const UNZIP = constants.UNZIP;
+type Constants = typeof constants;
+type CodeName = 'Z_OK' | 'Z_STREAM_END' | 'Z_NEED_DICT' | 'Z_ERRNO' | 'Z_STREAM_ERROR' | 'Z_DATA_ERROR' |
+  'Z_MEM_ERROR' | 'Z_BUF_ERROR' | 'Z_VERSION_ERROR';
 
-export const codes: Readonly<Record<string | number, string | number>> = ObjectFreeze({
-  Z_OK: 0,
-  Z_STREAM_END: 1,
-  Z_NEED_DICT: 2,
-  Z_ERRNO: -1,
-  Z_STREAM_ERROR: -2,
-  Z_DATA_ERROR: -3,
-  Z_MEM_ERROR: -4,
-  Z_BUF_ERROR: -5,
-  Z_VERSION_ERROR: -6,
-  0: 'Z_OK',
-  1: 'Z_STREAM_END',
-  2: 'Z_NEED_DICT',
-  [-1]: 'Z_ERRNO',
-  [-2]: 'Z_STREAM_ERROR',
-  [-3]: 'Z_DATA_ERROR',
-  [-4]: 'Z_MEM_ERROR',
-  [-5]: 'Z_BUF_ERROR',
-  [-6]: 'Z_VERSION_ERROR',
-});
-
-export type InputType = string | ArrayBufferView | ArrayBuffer;
+export type InputType = string | ArrayBufferView | ArrayBufferLike;
 
 export interface ZlibOptions extends Omit<TransformOptions, 'flush'> {
   flush?: number;
@@ -224,657 +251,1034 @@ export interface ZlibOptions extends Omit<TransformOptions, 'flush'> {
   level?: number;
   memLevel?: number;
   strategy?: number;
-  dictionary?: ArrayBufferView | ArrayBuffer;
+  dictionary?: ArrayBufferView | ArrayBufferLike;
   info?: boolean;
   maxOutputLength?: number;
-  params?: Record<number, number>;
+  rejectGarbageAfterEnd?: boolean;
+  params?: Record<string, number | boolean>;
   pledgedSrcSize?: number;
 }
 
-export interface ZlibError extends Error {
-  errno: number;
-  code: string;
+/** What a convenience method gives with `info: true`. */
+export interface BufferAndEngine {
+  buffer: Buffer;
+  engine: ZlibBase;
 }
 
-export type CompressCallback = (
-  error: Error | null,
-  result?: Buffer | { buffer: Buffer; engine: ZlibBase },
-) => void;
+export type CompressCallback = (error: Error | null, result?: Buffer | BufferAndEngine) => void;
 
-const ERRNO_CODES: Record<number, string> = {
-  [-1]: 'Z_ERRNO',
-  [-2]: 'Z_STREAM_ERROR',
-  [-3]: 'Z_DATA_ERROR',
-  [-4]: 'Z_MEM_ERROR',
-  [-5]: 'Z_BUF_ERROR',
-  [-6]: 'Z_VERSION_ERROR',
-};
+/** A chunk; those of `flush()` are empty and say how to flush. */
+type Chunk = Uint8Array & { [kFlushFlag]?: number };
 
-function makeZlibError(errno: number, message: string): ZlibError {
-  const err = new Error(message || 'zlib error') as ZlibError;
-  err.errno = errno;
-  err.code = ERRNO_CODES[errno] ?? 'Z_ERRNO';
-  return err;
+interface FlushFlags {
+  flush: number;
+  finishFlush: number;
+  fullFlush: number;
 }
 
-function validateNumberRange(
-  value: unknown,
-  name: string,
-  min: number,
-  max: number,
-): number {
-  if (typeof value !== 'number') {
-    throw new ERR_INVALID_ARG_TYPE(name, 'number', value);
-  }
-  if (!NumberIsFinite(value)) {
-    throw new ERR_OUT_OF_RANGE(name, 'a finite number', value);
-  }
-  if (value < min || value > max) {
-    throw new ERR_OUT_OF_RANGE(name, `>= ${min} and <= ${max}`, value);
-  }
-  return value;
+const {
+  // Zlib flush levels
+  Z_NO_FLUSH, Z_BLOCK, Z_PARTIAL_FLUSH, Z_SYNC_FLUSH, Z_FULL_FLUSH, Z_FINISH,
+  // Zlib option values
+  Z_MIN_CHUNK, Z_MIN_WINDOWBITS, Z_MAX_WINDOWBITS, Z_MIN_LEVEL, Z_MAX_LEVEL,
+  Z_MIN_MEMLEVEL, Z_MAX_MEMLEVEL, Z_DEFAULT_CHUNK, Z_DEFAULT_COMPRESSION,
+  Z_DEFAULT_STRATEGY, Z_DEFAULT_WINDOWBITS, Z_DEFAULT_MEMLEVEL, Z_FIXED,
+  // Node's compression stream modes (node_zlib_mode)
+  DEFLATE, DEFLATERAW, INFLATE, INFLATERAW, GZIP, GUNZIP, UNZIP,
+  BROTLI_DECODE, BROTLI_ENCODE,
+  ZSTD_COMPRESS, ZSTD_DECOMPRESS,
+  // Brotli operations (~flush levels)
+  BROTLI_OPERATION_PROCESS, BROTLI_OPERATION_FLUSH,
+  BROTLI_OPERATION_FINISH, BROTLI_OPERATION_EMIT_METADATA,
+  // Zstd end directives (~flush levels)
+  ZSTD_e_continue, ZSTD_e_flush, ZSTD_e_end,
+} = constants;
+
+// Translation table for return codes.
+const codes: Record<string | number, string | number> = {};
+for (const name of ['Z_OK', 'Z_STREAM_END', 'Z_NEED_DICT', 'Z_ERRNO', 'Z_STREAM_ERROR', 'Z_DATA_ERROR', 'Z_MEM_ERROR',
+  'Z_BUF_ERROR', 'Z_VERSION_ERROR'] as CodeName[]) {
+  codes[name] = constants[name];
+}
+for (const name of ObjectKeys(codes)) {
+  codes[codes[name]] = name;
 }
 
-function validateOptions(
-  opts: ZlibOptions | undefined,
-  mode: number,
-): {
-  level: number;
-  maxOutputLength: number;
-  info: boolean;
-} {
-  let level: number = constants.Z_DEFAULT_COMPRESSION;
-  let maxOutputLength = kMaxLength;
-  let info = false;
+/** node_zlib.cc's `CompressionStream`: the native side of a stream. */
+class CompressionStream {
+  declare [owner_symbol]: ZlibBase;
+  declare onerror: (message: string, errno: number, code: string) => void;
+  declare buffer: Uint8Array | null;
+  declare cb: TransformCallback;
+  declare availOutBefore: number;
+  declare availInBefore: number;
+  declare inOff: number;
+  declare flushFlag: number;
+  #id: number;
+  #state: Uint32Array;
+  #writing = false;
+  #closing = false;
+  // The chunk the engine still has a part of, and where that begins.
+  #held: Uint8Array | null = null;
+  #heldFrom = 0;
 
-  const isBrotli = mode === constants.BROTLI_ENCODE || mode === constants.BROTLI_DECODE;
-  const isZstd = mode === constants.ZSTD_COMPRESS || mode === constants.ZSTD_DECOMPRESS;
-  if (isBrotli) {
-    level = constants.BROTLI_DEFAULT_QUALITY;
-  } else if (isZstd) {
-    level = 3;
-  }
-
-  if (opts === undefined || opts === null || typeof opts !== 'object') {
-    return { level, maxOutputLength, info };
-  }
-
-  if (opts.chunkSize !== undefined) {
-    if (typeof opts.chunkSize !== 'number') {
-      throw new ERR_INVALID_ARG_TYPE('options.chunkSize', 'number', opts.chunkSize);
-    }
-    if (!NumberIsFinite(opts.chunkSize)) {
-      throw new ERR_OUT_OF_RANGE('options.chunkSize', 'a finite number', opts.chunkSize);
-    }
-    if (opts.chunkSize < constants.Z_MIN_CHUNK) {
-      throw new ERR_OUT_OF_RANGE('options.chunkSize', `>= ${constants.Z_MIN_CHUNK}`, opts.chunkSize);
-    }
-  }
-  if (opts.params !== undefined) {
-    if (opts.params === null || typeof opts.params !== 'object') {
-      throw new ERR_INVALID_ARG_TYPE('options.params', 'Object', opts.params);
-    }
-    if (isBrotli && opts.params[constants.BROTLI_PARAM_QUALITY] !== undefined) {
-      level = validateNumberRange(
-        opts.params[constants.BROTLI_PARAM_QUALITY],
-        'options.params[BROTLI_PARAM_QUALITY]',
-        constants.BROTLI_MIN_QUALITY,
-        constants.BROTLI_MAX_QUALITY,
-      );
-    } else if (isZstd && opts.params[constants.ZSTD_c_compressionLevel] !== undefined) {
-      level = validateNumberRange(
-        opts.params[constants.ZSTD_c_compressionLevel],
-        'options.params[ZSTD_c_compressionLevel]',
-        -131072,
-        22,
-      );
-    }
-  }
-  if (!isBrotli && !isZstd && opts.windowBits !== undefined) {
-    const isDecompress =
-      mode === constants.INFLATE ||
-      mode === constants.GUNZIP ||
-      mode === constants.UNZIP;
-    const isRaw =
-      mode === constants.DEFLATERAW ||
-      mode === constants.INFLATERAW;
-    const minWindowBits = isRaw ? constants.Z_MIN_WINDOWBITS : 9;
-    if (typeof opts.windowBits !== 'number') {
-      throw new ERR_INVALID_ARG_TYPE('options.windowBits', 'number', opts.windowBits);
-    }
-    if (!NumberIsFinite(opts.windowBits)) {
-      throw new ERR_OUT_OF_RANGE('options.windowBits', 'a finite number', opts.windowBits);
-    }
-    if (
-      !(isDecompress && opts.windowBits === 0) &&
-      (opts.windowBits < minWindowBits ||
-        opts.windowBits > constants.Z_MAX_WINDOWBITS)
-    ) {
-      throw new ERR_OUT_OF_RANGE(
-        'options.windowBits',
-        `>= ${minWindowBits} and <= ${constants.Z_MAX_WINDOWBITS}`,
-        opts.windowBits,
-      );
-    }
-  }
-  if (opts.level !== undefined) {
-    level = validateNumberRange(
-      opts.level,
-      'options.level',
-      constants.Z_MIN_LEVEL,
-      constants.Z_MAX_LEVEL,
-    );
-  }
-  if (opts.memLevel !== undefined) {
-    validateNumberRange(
-      opts.memLevel,
-      'options.memLevel',
-      constants.Z_MIN_MEMLEVEL,
-      constants.Z_MAX_MEMLEVEL,
-    );
-  }
-  if (opts.strategy !== undefined) {
-    validateNumberRange(opts.strategy, 'options.strategy', 0, 4);
-  }
-  if (opts.flush !== undefined) {
-    if (isBrotli) {
-      validateNumberRange(opts.flush, 'options.flush', constants.BROTLI_OPERATION_PROCESS, constants.BROTLI_OPERATION_EMIT_METADATA);
-    } else if (isZstd) {
-      validateNumberRange(opts.flush, 'options.flush', constants.ZSTD_e_continue, constants.ZSTD_e_end);
-    } else {
-      validateNumberRange(opts.flush, 'options.flush', constants.Z_NO_FLUSH, constants.Z_TREES);
-    }
-  }
-  if (opts.finishFlush !== undefined) {
-    if (isBrotli) {
-      validateNumberRange(opts.finishFlush, 'options.finishFlush', constants.BROTLI_OPERATION_PROCESS, constants.BROTLI_OPERATION_EMIT_METADATA);
-    } else if (isZstd) {
-      validateNumberRange(opts.finishFlush, 'options.finishFlush', constants.ZSTD_e_continue, constants.ZSTD_e_end);
-    } else {
-      validateNumberRange(
-        opts.finishFlush,
-        'options.finishFlush',
-        constants.Z_NO_FLUSH,
-        constants.Z_TREES,
-      );
-    }
-  }
-  if (opts.maxOutputLength !== undefined) {
-    if (typeof opts.maxOutputLength !== 'number') {
-      throw new ERR_INVALID_ARG_TYPE('options.maxOutputLength', 'number', opts.maxOutputLength);
-    }
-    if (!NumberIsInteger(opts.maxOutputLength) || opts.maxOutputLength < 0 || opts.maxOutputLength > kMaxLength) {
-      throw new ERR_OUT_OF_RANGE('options.maxOutputLength', `>= 0 and <= ${kMaxLength}`, opts.maxOutputLength);
-    }
-    maxOutputLength = opts.maxOutputLength;
-  }
-  if (opts.info !== undefined) {
-    info = Boolean(opts.info);
+  constructor(id: number, state: Uint32Array) {
+    this.#id = id;
+    this.#state = state;
+    host.closeWith(id, this);
   }
 
-  return { level, maxOutputLength, info };
-}
-
-function toBytes(input: unknown, name = 'buffer'): Uint8Array {
-  if (typeof input === 'string') {
-    return Buffer.from(input);
-  }
-  if (isArrayBufferView(input)) {
-    return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
-  }
-  if (isAnyArrayBuffer(input)) {
-    return new Uint8Array(input);
-  }
-  throw new ERR_INVALID_ARG_TYPE(
-    name,
-    ['string', 'Buffer', 'TypedArray', 'DataView', 'ArrayBuffer'],
-    input,
-  );
-}
-
-function fromBytes(bytes: Uint8Array): Buffer {
-  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-}
-
-export class ZlibBase extends Transform {
-  _mode: number;
-  _level: number;
-  _maxOutputLength: number;
-  _chunks: Buffer[] = [];
-  _bytesWritten = 0;
-  _closed = false;
-  _handle: object | null = {};
-
-  constructor(opts: ZlibOptions | undefined, mode: number) {
-    const validated = validateOptions(opts, mode);
-    const streamOpts: TransformOptions | undefined =
-      opts && typeof opts === 'object' ? { ...opts, flush: undefined } : undefined;
-    super(streamOpts);
-    this._mode = mode;
-    this._level = validated.level;
-    this._maxOutputLength = validated.maxOutputLength;
-  }
-
-  override _destroy(err: Error | null, callback: (error?: Error | null) => void): void {
-    this._handle = null;
-    this._closed = true;
-    callback(err);
-  }
-
-  _processChunk(chunk: InputType, _flushFlag?: number): Buffer {
-    const bytes = toBytes(chunk);
-    const [code, message, outBytes] = hostProcess(this._mode, bytes, this._level, this._maxOutputLength);
-    if (code === -7) {
-      throw new ERR_BUFFER_TOO_LARGE(this._maxOutputLength);
-    }
-    if (code !== 0) {
-      throw makeZlibError(code, message);
-    }
-    if (outBytes.length > this._maxOutputLength) {
-      throw new ERR_BUFFER_TOO_LARGE(this._maxOutputLength);
-    }
-    this._bytesWritten += bytes.length;
-    return fromBytes(outBytes);
-  }
-
-  get bytesWritten(): number {
-    return this._bytesWritten;
-  }
-
-  get bytesRead(): number {
-    return this._bytesWritten;
-  }
-
-  override _transform(chunk: unknown, encoding: string, callback: TransformCallback): void {
-    let buf: Buffer;
-    if (Buffer.isBuffer(chunk)) {
-      buf = chunk;
-    } else if (typeof chunk === 'string') {
-      buf = Buffer.from(chunk, encoding);
-    } else if (isArrayBufferView(chunk)) {
-      buf = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
-    } else {
-      callback(new ERR_INVALID_ARG_TYPE('chunk', ['string', 'Buffer', 'TypedArray', 'DataView'], chunk));
-      return;
-    }
-    this._bytesWritten += buf.length;
-    ArrayPrototypePush(this._chunks, buf);
-    callback();
-  }
-
-  override _flush(callback: TransformCallback): void {
-    const combined = Buffer.concat(this._chunks);
-    this._chunks = [];
-    const input = toBytes(combined);
-    hostProcessAsync(this._mode, input, this._level, this._maxOutputLength).then(
-      ([code, message, outBytes]) => {
-        process.nextTick(() => {
-          if (code === -7) {
-            callback(new ERR_BUFFER_TOO_LARGE(this._maxOutputLength));
-            return;
-          }
-          if (code !== 0) {
-            callback(makeZlibError(code, message));
-            return;
-          }
-          if (outBytes.length > this._maxOutputLength) {
-            callback(new ERR_BUFFER_TOO_LARGE(this._maxOutputLength));
-            return;
-          }
-          if (outBytes.length > 0) {
-            this.push(fromBytes(outBytes));
-          }
-          callback();
-        });
-      },
-      (err: unknown) => {
-        process.nextTick(() => {
-          callback(err instanceof Error ? err : new Error(String(err)));
-        });
-      },
+  write(flush: number, input: Uint8Array, inOff: number, inLen: number, out: Uint8Array, outOff: number, outLen: number): void {
+    const goesOn = input === this.#held && inOff === this.#heldFrom && inOff + inLen === input.byteLength;
+    this.#writing = true;
+    this.#held = null;
+    PromisePrototypeThen(
+      host.write(this.#id, flush, goesOn ? undefined : TypedArrayPrototypeSubarray(input, inOff, inOff + inLen), outLen),
+      (written) => process.nextTick(afterWrite, this, written, input, inOff + inLen, out, outOff, outLen),
     );
   }
 
-  flush(kind?: number | (() => void), callback?: () => void): void {
-    let cb: (() => void) | undefined;
-    if (typeof kind === 'function') {
-      cb = kind;
+  writeSync(flush: number, input: Uint8Array, inOff: number, inLen: number, out: Uint8Array, outOff: number, outLen: number): void {
+    this.#state[0] = outLen;
+    const failure = host.writeSync(this.#id, flush, input, inOff, inLen, out, outOff, this.#state);
+    if (failure !== undefined) this.onerror(failure[0], failure[1], failure[2]);
+  }
+
+  writeAll(flush: number, input: Uint8Array, limit: number): Written {
+    this.#held = null;
+    return host.writeAll(this.#id, flush, input, limit);
+  }
+
+  static after(
+    handle: CompressionStream,
+    { 0: left, 1: written, 2: failure }: Written,
+    input: Uint8Array,
+    inEnd: number,
+    out: Uint8Array,
+    outOff: number,
+    outLen: number,
+  ): void {
+    handle.#writing = false;
+    if (failure !== undefined) {
+      handle.onerror(failure[0], failure[1], failure[2]);
     } else {
-      if (kind !== undefined) {
-        if (this._mode === constants.BROTLI_ENCODE || this._mode === constants.BROTLI_DECODE) {
-          validateNumberRange(kind, 'kind', constants.BROTLI_OPERATION_PROCESS, constants.BROTLI_OPERATION_EMIT_METADATA);
-        } else if (this._mode === constants.ZSTD_COMPRESS || this._mode === constants.ZSTD_DECOMPRESS) {
-          validateNumberRange(kind, 'kind', constants.ZSTD_e_continue, constants.ZSTD_e_end);
-        } else {
-          validateNumberRange(kind, 'kind', constants.Z_NO_FLUSH, constants.Z_TREES);
-        }
+      if (left > 0 && inEnd === input.byteLength) {
+        handle.#held = input;
+        handle.#heldFrom = inEnd - left;
       }
-      cb = callback;
+      TypedArrayPrototypeSet(out, written, outOff);
+      handle.#state[0] = outLen - written.byteLength;
+      handle.#state[1] = left;
+      processCallback(handle);
     }
-    if (cb !== undefined) {
-      process.nextTick(cb);
-    }
+    if (handle.#closing) handle.close();
   }
 
-  params(level: number, strategy: number, callback: (err?: Error | null) => void): void {
-    validateNumberRange(level, 'level', constants.Z_MIN_LEVEL, constants.Z_MAX_LEVEL);
-    validateNumberRange(strategy, 'strategy', 0, 4);
-    this._level = level;
-    if (typeof callback === 'function') {
-      process.nextTick(callback, null);
-    }
+  params(level: number, strategy: number): void {
+    const failure = host.params(this.#id, level, strategy);
+    if (failure !== undefined) this.onerror(failure[0], failure[1], failure[2]);
   }
 
   reset(): void {
-    this._chunks = [];
-    this._bytesWritten = 0;
+    if (this.#writing) throw new Error('Cannot reset zlib stream while a write is in progress');
+    this.#held = null;
+    const failure = host.reset(this.#id);
+    if (failure !== undefined) this.onerror(failure[0], failure[1], failure[2]);
   }
 
-  close(callback?: () => void): void {
-    if (!this._closed) {
-      this._closed = true;
-      this.destroy();
-    }
-    if (typeof callback === 'function') {
-      process.nextTick(callback);
-    }
+  close(): void {
+    this.#closing = this.#writing;
+    if (!this.#writing) host.close(this.#id);
   }
 }
+const afterWrite = CompressionStream.after;
 
-export interface ZlibSubConstructor {
+// Their names are in stacks and in what `inspect` shows.
+const binding = {
+  Zlib: class Zlib extends CompressionStream {},
+  BrotliDecoder: class BrotliDecoder extends CompressionStream {},
+  BrotliEncoder: class BrotliEncoder extends CompressionStream {},
+  ZstdCompress: class ZstdCompress extends CompressionStream {},
+  ZstdDecompress: class ZstdDecompress extends CompressionStream {},
+};
+
+export interface ZlibBase extends TransformInstance {
+  [kError]: Error | null;
+  bytesWritten: number;
+  _handle: CompressionStream | null;
+  _writeState: Uint32Array;
+  _outBuffer: Buffer;
+  _outOffset: number;
+  _chunkSize: number;
+  _defaultFlushFlag: number;
+  _finishFlushFlag: number;
+  _defaultFullFlushFlag: number;
+  _flushBoundIdx: number;
+  _info: boolean | undefined;
+  _maxOutputLength: number;
+  _rejectGarbageAfterEnd: boolean;
+  readonly _closed: boolean;
+  reset(): void;
+  flush(kind?: number | (() => void), callback?: () => void): void;
+  close(callback?: () => void): void;
+  _processChunk(chunk: Uint8Array, flushFlag: number, cb?: TransformCallback): Buffer | void;
+  // Of those that work with zlib itself.
+  _level: number;
+  _strategy: number;
+  _mode: number;
+  params(level: number, strategy: number, callback: () => void): void;
+  // Of those that a convenience method made.
+  buffers: Buffer[] | null;
+  nread: number;
+  cb: CompressCallback;
+}
+
+export interface ZlibConstructor {
   new (opts?: ZlibOptions): ZlibBase;
   (opts?: ZlibOptions): ZlibBase;
   readonly prototype: ZlibBase;
 }
 
-let instantiationWarned = false;
+function zlibBuffer(engine: ZlibBase, buffer: unknown, callback: CompressCallback): void {
+  validateFunction(callback, 'callback');
+  // Streams do not support non-Uint8Array ArrayBufferViews yet. Convert it to a
+  // Buffer without copying.
+  if (isArrayBufferView(buffer) && !isUint8Array(buffer)) {
+    buffer = Buffer.from(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+  } else if (isAnyArrayBuffer(buffer)) {
+    buffer = Buffer.from(buffer);
+  }
+  engine.buffers = null;
+  engine.nread = 0;
+  engine.cb = callback;
+  engine.on('data', zlibBufferOnData);
+  engine.on('error', zlibBufferOnError);
+  engine.on('end', zlibBufferOnEnd);
+  engine.end(buffer);
+}
 
-function makeZlibConstructor(mode: number, name: string): ZlibSubConstructor {
-  const Ctor: ZlibSubConstructor = function (this: ZlibBase | undefined, opts?: ZlibOptions): ZlibBase {
-    if (!(this instanceof Ctor)) {
-      if (!instantiationWarned) {
-        instantiationWarned = true;
-        process.emitWarning(
-          `Instantiating ${name} without the 'new' keyword has been deprecated.`,
-          'DeprecationWarning',
-          'DEP0184',
+function zlibBufferOnData(this: ZlibBase, chunk: Buffer): void {
+  if (!this.buffers) {
+    this.buffers = [chunk];
+  } else {
+    ArrayPrototypePush(this.buffers, chunk);
+  }
+  this.nread += chunk.length;
+  if (this.nread > this._maxOutputLength) {
+    this.close();
+    this.removeAllListeners('end');
+    this.cb(new ERR_BUFFER_TOO_LARGE(this._maxOutputLength));
+  }
+}
+
+function zlibBufferOnError(this: ZlibBase, err: Error): void {
+  this.removeAllListeners('end');
+  this.cb(err);
+}
+
+function zlibBufferOnEnd(this: ZlibBase): void {
+  const { buffers } = this;
+  const buf = buffers === null || this.nread === 0 ? new FastBuffer() as Buffer :
+    (buffers.length === 1 ? buffers[0] : Buffer.concat(buffers, this.nread));
+  this.close();
+  if (this._info)
+    this.cb(null, { buffer: buf, engine: this });
+  else
+    this.cb(null, buf);
+}
+
+function zlibBufferSync(engine: ZlibBase, buffer: unknown): Buffer | BufferAndEngine {
+  let input: Uint8Array;
+  if (typeof buffer === 'string') {
+    input = Buffer.from(buffer);
+  } else if (isUint8Array(buffer)) {
+    input = buffer;
+  } else if (isArrayBufferView(buffer)) {
+    input = new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+  } else if (isAnyArrayBuffer(buffer)) {
+    input = Buffer.from(buffer);
+  } else {
+    throw new ERR_INVALID_ARG_TYPE(
+      'buffer',
+      ['string', 'Buffer', 'TypedArray', 'DataView', 'ArrayBuffer'],
+      buffer,
+    );
+  }
+  const result = processChunkSync(engine, input, engine._finishFlushFlag);
+  if (engine._info)
+    return { buffer: result, engine };
+  return result;
+}
+
+function zlibOnError(this: CompressionStream, message: string, errno: number, code: string): void {
+  const self = this[owner_symbol];
+  // There is no way to cleanly recover.
+  // Continuing only obscures problems.
+
+  let error: Error;
+  if (code === 'ERR_TRAILING_JUNK_AFTER_STREAM_END') {
+    error = new ERR_TRAILING_JUNK_AFTER_STREAM_END();
+  } else {
+    error = genericNodeError(message, { errno, code });
+  }
+  self.destroy(error);
+  self[kError] = error;
+}
+
+const FLUSH_BOUND = [
+  [ Z_NO_FLUSH, Z_BLOCK ],
+  [ BROTLI_OPERATION_PROCESS, BROTLI_OPERATION_EMIT_METADATA ],
+  [ ZSTD_e_continue, ZSTD_e_end ],
+];
+const FLUSH_BOUND_IDX_NORMAL = 0;
+const FLUSH_BOUND_IDX_BROTLI = 1;
+const FLUSH_BOUND_IDX_ZSTD = 2;
+
+/** The base class for all Zlib-style streams. */
+const ZlibBase = function(
+  this: ZlibBase,
+  opts: ZlibOptions | undefined,
+  mode: number,
+  handle: CompressionStream,
+  { flush, finishFlush, fullFlush }: FlushFlags,
+): void {
+  let chunkSize: number = Z_DEFAULT_CHUNK;
+  let maxOutputLength: number = kMaxLength;
+  // The ZlibBase class is not exported to user land, the mode should only be
+  // passed in by us.
+  assert(typeof mode === 'number');
+  assert(mode >= DEFLATE && mode <= ZSTD_DECOMPRESS);
+
+  let flushBoundIdx: number;
+  if (mode === BROTLI_ENCODE || mode === BROTLI_DECODE) {
+    flushBoundIdx = FLUSH_BOUND_IDX_BROTLI;
+  } else if (mode === ZSTD_COMPRESS || mode === ZSTD_DECOMPRESS) {
+    flushBoundIdx = FLUSH_BOUND_IDX_ZSTD;
+  } else {
+    flushBoundIdx = FLUSH_BOUND_IDX_NORMAL;
+  }
+
+  if (opts) {
+    if (validateFiniteNumber(opts.chunkSize, 'options.chunkSize')) {
+      chunkSize = opts.chunkSize ?? Z_DEFAULT_CHUNK;
+      if (chunkSize < Z_MIN_CHUNK) {
+        throw new ERR_OUT_OF_RANGE('options.chunkSize',
+                                   `>= ${Z_MIN_CHUNK}`, chunkSize);
+      }
+    }
+
+    flush = checkRangesOrGetDefault(
+      opts.flush, 'options.flush',
+      FLUSH_BOUND[flushBoundIdx][0], FLUSH_BOUND[flushBoundIdx][1], flush);
+
+    finishFlush = checkRangesOrGetDefault(
+      opts.finishFlush, 'options.finishFlush',
+      FLUSH_BOUND[flushBoundIdx][0], FLUSH_BOUND[flushBoundIdx][1],
+      finishFlush);
+
+    maxOutputLength = checkRangesOrGetDefault(
+      opts.maxOutputLength, 'options.maxOutputLength',
+      1, kMaxLength, kMaxLength);
+
+    if (opts.rejectGarbageAfterEnd !== undefined) {
+      validateBoolean(
+        opts.rejectGarbageAfterEnd,
+        'options.rejectGarbageAfterEnd',
+      );
+    }
+
+    if (opts.encoding || opts.objectMode || opts.writableObjectMode ||
+          opts.decodeStrings === false) {
+      opts = { ...opts };
+      opts.encoding = null;
+      opts.objectMode = false;
+      opts.writableObjectMode = false;
+      opts.decodeStrings = true;
+    }
+  }
+
+  FunctionPrototypeCall(Transform, this, { autoDestroy: true, ...opts, flush: undefined });
+  this[kError] = null;
+  this.bytesWritten = 0;
+  this._handle = handle;
+  handle[owner_symbol] = this;
+  // Used by processCallback() and zlibOnError()
+  handle.onerror = zlibOnError;
+  this._outBuffer = Buffer.allocUnsafe(chunkSize);
+  this._outOffset = 0;
+
+  this._chunkSize = chunkSize;
+  this._defaultFlushFlag = flush;
+  this._finishFlushFlag = finishFlush;
+  this._defaultFullFlushFlag = fullFlush;
+  this._flushBoundIdx = flushBoundIdx;
+  this._info = opts?.info;
+  this._maxOutputLength = maxOutputLength;
+
+  this._rejectGarbageAfterEnd = opts?.rejectGarbageAfterEnd === true;
+} as Function as { prototype: ZlibBase } & Function;
+ObjectSetPrototypeOf(ZlibBase.prototype, Transform.prototype);
+ObjectSetPrototypeOf(ZlibBase, Transform);
+ObjectDefineProperty(ZlibBase.prototype, '_closed', {
+  __proto__: null,
+  configurable: true,
+  enumerable: true,
+  get(this: ZlibBase) {
+    return !this._handle;
+  },
+});
+
+ZlibBase.prototype.reset = function(this: ZlibBase): void {
+  const { _handle: handle } = this;
+  assert(handle, 'zlib binding closed');
+  return handle.reset();
+};
+
+/**
+ * This is the _flush function called by the transform class,
+ * internally, when the last chunk has been written.
+ */
+ZlibBase.prototype._flush = function(this: ZlibBase, callback: TransformCallback): void {
+  this._transform(new FastBuffer(), '', callback);
+};
+
+/**
+ * Force Transform compat behavior.
+ */
+ZlibBase.prototype._final = function(callback?: () => void): void {
+  callback?.();
+};
+
+// If a flush is scheduled while another flush is still pending, a way to figure
+// out which one is the "stronger" flush is needed.
+// This is currently only used to figure out which flush flag to use for the
+// last chunk.
+// Roughly, the following holds:
+// Z_NO_FLUSH < Z_BLOCK < Z_PARTIAL_FLUSH <
+//     Z_SYNC_FLUSH < Z_FULL_FLUSH < Z_FINISH
+const flushiness: number[] = [];
+const kFlushFlagList: number[] = [Z_NO_FLUSH, Z_BLOCK, Z_PARTIAL_FLUSH,
+                        Z_SYNC_FLUSH, Z_FULL_FLUSH, Z_FINISH];
+for (let i = 0; i < kFlushFlagList.length; i++) {
+  flushiness[kFlushFlagList[i]] = i;
+}
+
+function maxFlush(a: number, b: number): number {
+  return flushiness[a] > flushiness[b] ? a : b;
+}
+
+// Set up a list of 'special' buffers that can be written using .write()
+// from the .flush() code as a way of introducing flushing operations into the
+// write sequence.
+const kFlushBuffers: Chunk[] = [];
+{
+  const dummyArrayBuffer = new ArrayBuffer();
+  for (const flushFlag of kFlushFlagList) {
+    kFlushBuffers[flushFlag] = Buffer.from(dummyArrayBuffer);
+    kFlushBuffers[flushFlag][kFlushFlag] = flushFlag;
+  }
+}
+
+ZlibBase.prototype.flush = function(this: ZlibBase, kind?: number | (() => void), callback?: () => void): void {
+  if (typeof kind === 'function' || (kind === undefined && !callback)) {
+    callback = kind;
+    kind = this._defaultFullFlushFlag;
+  }
+
+  const flag: number = checkRangesOrGetDefault(
+    kind, 'kind',
+    FLUSH_BOUND[this._flushBoundIdx][0], FLUSH_BOUND[this._flushBoundIdx][1],
+    this._defaultFullFlushFlag);
+
+  if (this.writableFinished) {
+    if (callback)
+      process.nextTick(callback);
+  } else if (this.writableEnded) {
+    if (callback)
+      this.once('end', callback);
+  } else {
+    this.write(kFlushBuffers[flag], '', callback);
+  }
+};
+
+ZlibBase.prototype.close = function(this: ZlibBase, callback?: () => void): void {
+  if (callback) finished(this, callback);
+  this.destroy();
+};
+
+ZlibBase.prototype._destroy = function(this: ZlibBase, err: Error | null, callback: (error?: Error | null) => void): void {
+  _close(this);
+  callback(err);
+};
+
+ZlibBase.prototype._transform = function(this: ZlibBase, chunk: Chunk, encoding: string, cb: TransformCallback): void {
+  let flushFlag = this._defaultFlushFlag;
+  // We use a 'fake' zero-length chunk to carry information about flushes from
+  // the public API to the actual stream implementation.
+  const asked = chunk[kFlushFlag];
+  if (typeof asked === 'number') {
+    flushFlag = asked;
+  }
+
+  // For the last chunk, also apply `_finishFlushFlag`.
+  if (this.writableEnded && this.writableLength === chunk.byteLength) {
+    flushFlag = maxFlush(flushFlag, this._finishFlushFlag);
+  }
+  processChunk(this, chunk, flushFlag, cb);
+};
+
+ZlibBase.prototype._processChunk = function(
+  this: ZlibBase,
+  chunk: Uint8Array,
+  flushFlag: number,
+  cb?: TransformCallback,
+): Buffer | void {
+  // _processChunk() is left for backwards compatibility
+  if (typeof cb === 'function')
+    processChunk(this, chunk, flushFlag, cb);
+  else
+    return processChunkSync(this, chunk, flushFlag);
+};
+
+function processChunkSync(self: ZlibBase, chunk: Uint8Array, flushFlag: number): Buffer {
+  const handle = self._handle;
+  assert(handle, 'zlib binding closed');
+  let error: Error | undefined;
+  self.on('error', function onError(er: Error) {
+    error = er;
+  });
+
+  // Vela: one call for all of it, where Node goes on by `_chunkSize` with `writeSync`.
+  const { 0: left, 1: output, 2: failure } = handle.writeAll(flushFlag, chunk, self._maxOutputLength);
+  if (output.byteLength > self._maxOutputLength) {
+    _close(self);
+    throw new ERR_BUFFER_TOO_LARGE(self._maxOutputLength);
+  }
+  if (failure !== undefined) handle.onerror(failure[0], failure[1], failure[2]);
+  if (error)
+    throw error;
+  else if (self[kError])
+    throw self[kError];
+
+  if (left > 0 && self._rejectGarbageAfterEnd) {
+    _close(self);
+    throw new ERR_TRAILING_JUNK_AFTER_STREAM_END();
+  }
+
+  self.bytesWritten = chunk.byteLength - left;
+  _close(self);
+  return new FastBuffer(output.buffer, output.byteOffset, output.byteLength) as Buffer;
+}
+
+function processChunk(self: ZlibBase, chunk: Uint8Array, flushFlag: number, cb: TransformCallback): void {
+  const handle = self._handle;
+  if (!handle) return process.nextTick(cb);
+
+  handle.buffer = chunk;
+  handle.cb = cb;
+  handle.availOutBefore = self._chunkSize - self._outOffset;
+  handle.availInBefore = chunk.byteLength;
+  handle.inOff = 0;
+  handle.flushFlag = flushFlag;
+
+  handle.write(flushFlag,
+               chunk, // in
+               0, // in_off
+               handle.availInBefore, // in_len
+               self._outBuffer, // out
+               self._outOffset, // out_off
+               handle.availOutBefore); // out_len
+}
+
+function processCallback(handle: CompressionStream): void {
+  // `handle` is the `_handle` (ZCtx) object. It is
+  // important to null out the values once they are no longer needed since
+  // `_handle` can stay in memory long after the buffer is needed.
+  const self = handle[owner_symbol];
+  const state = self._writeState;
+
+  if (self.destroyed) {
+    handle.buffer = null;
+    handle.cb();
+    return;
+  }
+
+  const availOutAfter = state[0];
+  const availInAfter = state[1];
+
+  const inDelta = handle.availInBefore - availInAfter;
+  self.bytesWritten += inDelta;
+
+  const have = handle.availOutBefore - availOutAfter;
+  let streamBufferIsFull = false;
+  if (have > 0) {
+    const out = self._outBuffer.slice(self._outOffset, self._outOffset + have);
+    self._outOffset += have;
+    streamBufferIsFull = !self.push(out);
+  } else {
+    assert(have === 0, 'have should not go down');
+  }
+
+  if (self.destroyed) {
+    handle.cb();
+    return;
+  }
+
+  // Exhausted the output buffer, or used all the input create a new one.
+  if (availOutAfter === 0 || self._outOffset >= self._chunkSize) {
+    handle.availOutBefore = self._chunkSize;
+    self._outOffset = 0;
+    self._outBuffer = Buffer.allocUnsafe(self._chunkSize);
+  }
+
+  if (availOutAfter === 0) {
+    // Not actually done. Need to reprocess.
+    // Also, update the availInBefore to the availInAfter value,
+    // so that if we have to hit it a third (fourth, etc.) time,
+    // it'll have the correct byte counts.
+    handle.inOff += inDelta;
+    handle.availInBefore = availInAfter;
+    const chunk = handle.buffer;
+    if (chunk === null) return;
+
+    if (!streamBufferIsFull) {
+      handle.write(handle.flushFlag,
+                 chunk, // in
+                 handle.inOff, // in_off
+                 handle.availInBefore, // in_len
+                 self._outBuffer, // out
+                 self._outOffset, // out_off
+                 self._chunkSize); // out_len
+    } else {
+      const oldRead = self._read;
+      self._read = (n: number) => {
+        self._read = oldRead;
+        handle.write(handle.flushFlag,
+                   chunk, // in
+                   handle.inOff, // in_off
+                   handle.availInBefore, // in_len
+                   self._outBuffer, // out
+                   self._outOffset, // out_off
+                   self._chunkSize); // out_len
+        self._read(n);
+      };
+    }
+    return;
+  }
+
+  if (availInAfter > 0) {
+    // If we have more input that should be written, but we also have output
+    // space available, that means that the compression library was not
+    // interested in receiving more data, and in particular that the input
+    // stream has ended early.
+    // This applies to streams where we don't check data past the end of
+    // what was consumed; that is, everything except Gunzip/Unzip.
+
+    if (self._rejectGarbageAfterEnd) {
+      const err = new ERR_TRAILING_JUNK_AFTER_STREAM_END();
+      self.destroy(err);
+      handle.cb(err);
+      return;
+    }
+
+    self.push(null);
+  }
+
+  // Finished with the chunk.
+  handle.buffer = null;
+  handle.cb();
+}
+
+function _close(engine: ZlibBase): void {
+  // Caller may invoke .close after a zlib error (which will null _handle)
+  engine._handle?.close();
+  engine._handle = null;
+}
+
+const zlibDefaultOpts = {
+  flush: Z_NO_FLUSH,
+  finishFlush: Z_FINISH,
+  fullFlush: Z_FULL_FLUSH,
+};
+// Base class for all streams actually backed by zlib and using zlib-specific
+// parameters.
+const Zlib = function(this: ZlibBase, opts: ZlibOptions | undefined, mode: number): void {
+  let windowBits: number = Z_DEFAULT_WINDOWBITS;
+  let level: number = Z_DEFAULT_COMPRESSION;
+  let memLevel: number = Z_DEFAULT_MEMLEVEL;
+  let strategy: number = Z_DEFAULT_STRATEGY;
+  let dictionary: ArrayBufferView | ArrayBufferLike | undefined;
+
+  if (opts) {
+    // windowBits is special. On the compression side, 0 is an invalid value.
+    // But on the decompression side, a value of 0 for windowBits tells zlib
+    // to use the window size in the zlib header of the compressed stream.
+    if ((opts.windowBits == null || opts.windowBits === 0) &&
+        (mode === INFLATE ||
+         mode === GUNZIP ||
+         mode === UNZIP)) {
+      windowBits = 0;
+    } else {
+      // `{ windowBits: 8 }` is valid for deflate but not gzip.
+      const min = Z_MIN_WINDOWBITS + (mode === GZIP ? 1 : 0);
+      windowBits = checkRangesOrGetDefault(
+        opts.windowBits, 'options.windowBits',
+        min, Z_MAX_WINDOWBITS, Z_DEFAULT_WINDOWBITS);
+    }
+
+    level = checkRangesOrGetDefault(
+      opts.level, 'options.level',
+      Z_MIN_LEVEL, Z_MAX_LEVEL, Z_DEFAULT_COMPRESSION);
+
+    memLevel = checkRangesOrGetDefault(
+      opts.memLevel, 'options.memLevel',
+      Z_MIN_MEMLEVEL, Z_MAX_MEMLEVEL, Z_DEFAULT_MEMLEVEL);
+
+    strategy = checkRangesOrGetDefault(
+      opts.strategy, 'options.strategy',
+      Z_DEFAULT_STRATEGY, Z_FIXED, Z_DEFAULT_STRATEGY);
+
+    dictionary = opts.dictionary;
+    if (dictionary !== undefined && !isArrayBufferView(dictionary)) {
+      if (isAnyArrayBuffer(dictionary)) {
+        dictionary = Buffer.from(dictionary);
+      } else {
+        throw new ERR_INVALID_ARG_TYPE(
+          'options.dictionary',
+          ['Buffer', 'TypedArray', 'DataView', 'ArrayBuffer'],
+          dictionary,
         );
       }
-      return new Ctor(opts);
     }
-    const validated = validateOptions(opts, mode);
-    const streamOpts: TransformOptions | undefined =
-      opts && typeof opts === 'object' ? { ...opts, flush: undefined } : undefined;
-    Transform.call(this, streamOpts);
-    this._mode = mode;
-    this._level = validated.level;
-    this._maxOutputLength = validated.maxOutputLength;
-    this._chunks = [];
-    this._bytesWritten = 0;
-    this._closed = false;
-    this._handle = {};
-    return this;
-  } as ZlibSubConstructor;
-  ObjectSetPrototypeOf(Ctor.prototype, ZlibBase.prototype);
-  ObjectSetPrototypeOf(Ctor, ZlibBase);
-  ObjectDefineProperty(Ctor, 'name', { __proto__: null, value: name, configurable: true });
-  return Ctor;
+  }
+
+  // Ideally, we could let ZlibBase() set up _writeState. I haven't been able
+  // to come up with a good solution that doesn't break our internal API,
+  // and with it all supported npm versions at the time of writing.
+  this._writeState = new Uint32Array(2);
+  const handle = new binding.Zlib(
+    host.openZlib(mode, windowBits, level, memLevel, strategy, bytesOf(dictionary), opts?.rejectGarbageAfterEnd === true),
+    this._writeState,
+  );
+
+  FunctionPrototypeCall(ZlibBase, this, opts, mode, handle, zlibDefaultOpts);
+
+  this._level = level;
+  this._strategy = strategy;
+  this._mode = mode;
+} as Function as { prototype: ZlibBase } & Function;
+ObjectSetPrototypeOf(Zlib.prototype, ZlibBase.prototype);
+ObjectSetPrototypeOf(Zlib, ZlibBase);
+
+/** The bytes of a dictionary. */
+function bytesOf(dictionary: ArrayBufferView | ArrayBufferLike | undefined): Uint8Array | undefined {
+  if (dictionary === undefined || isUint8Array(dictionary)) return dictionary;
+  return isArrayBufferView(dictionary) ?
+    new Uint8Array(dictionary.buffer, dictionary.byteOffset, dictionary.byteLength) :
+    new Uint8Array(dictionary);
 }
 
-export const Deflate: ZlibSubConstructor = makeZlibConstructor(constants.DEFLATE, 'Deflate');
-export const Inflate: ZlibSubConstructor = makeZlibConstructor(constants.INFLATE, 'Inflate');
-export const Gzip: ZlibSubConstructor = makeZlibConstructor(constants.GZIP, 'Gzip');
-export const Gunzip: ZlibSubConstructor = makeZlibConstructor(constants.GUNZIP, 'Gunzip');
-export const DeflateRaw: ZlibSubConstructor = makeZlibConstructor(constants.DEFLATERAW, 'DeflateRaw');
-export const InflateRaw: ZlibSubConstructor = makeZlibConstructor(constants.INFLATERAW, 'InflateRaw');
-export const Unzip: ZlibSubConstructor = makeZlibConstructor(constants.UNZIP, 'Unzip');
-export const BrotliCompress: ZlibSubConstructor = makeZlibConstructor(constants.BROTLI_ENCODE, 'BrotliCompress');
-export const BrotliDecompress: ZlibSubConstructor = makeZlibConstructor(constants.BROTLI_DECODE, 'BrotliDecompress');
-export const ZstdCompress: ZlibSubConstructor = makeZlibConstructor(constants.ZSTD_COMPRESS, 'ZstdCompress');
-export const ZstdDecompress: ZlibSubConstructor = makeZlibConstructor(constants.ZSTD_DECOMPRESS, 'ZstdDecompress');
-
-export function createDeflate(opts?: ZlibOptions): ZlibBase {
-  return new Deflate(opts);
-}
-
-export function createInflate(opts?: ZlibOptions): ZlibBase {
-  return new Inflate(opts);
-}
-
-export function createGzip(opts?: ZlibOptions): ZlibBase {
-  return new Gzip(opts);
-}
-
-export function createGunzip(opts?: ZlibOptions): ZlibBase {
-  return new Gunzip(opts);
-}
-
-export function createDeflateRaw(opts?: ZlibOptions): ZlibBase {
-  return new DeflateRaw(opts);
-}
-
-export function createInflateRaw(opts?: ZlibOptions): ZlibBase {
-  return new InflateRaw(opts);
-}
-
-export function createUnzip(opts?: ZlibOptions): ZlibBase {
-  return new Unzip(opts);
-}
-
-export function createBrotliCompress(opts?: ZlibOptions): ZlibBase {
-  return new BrotliCompress(opts);
-}
-
-export function createBrotliDecompress(opts?: ZlibOptions): ZlibBase {
-  return new BrotliDecompress(opts);
-}
-
-export function createZstdCompress(opts?: ZlibOptions): ZlibBase {
-  return new ZstdCompress(opts);
-}
-
-export function createZstdDecompress(opts?: ZlibOptions): ZlibBase {
-  return new ZstdDecompress(opts);
-}
-
-function createEngineForMode(mode: number, opts?: ZlibOptions): ZlibBase {
-  switch (mode) {
-    case constants.DEFLATE: return new Deflate(opts);
-    case constants.INFLATE: return new Inflate(opts);
-    case constants.GZIP: return new Gzip(opts);
-    case constants.GUNZIP: return new Gunzip(opts);
-    case constants.DEFLATERAW: return new DeflateRaw(opts);
-    case constants.INFLATERAW: return new InflateRaw(opts);
-    case constants.BROTLI_ENCODE: return new BrotliCompress(opts);
-    case constants.BROTLI_DECODE: return new BrotliDecompress(opts);
-    case constants.ZSTD_COMPRESS: return new ZstdCompress(opts);
-    case constants.ZSTD_DECOMPRESS: return new ZstdDecompress(opts);
-    default: return new Unzip(opts);
+// This callback is used by `.params()` to wait until a full flush happened
+// before adjusting the parameters. In particular, the call to the native
+// `params()` function should not happen while a write is currently in progress
+// on the threadpool.
+function paramsAfterFlushCallback(this: ZlibBase, level: number, strategy: number, callback?: () => void): void {
+  const { _handle: handle } = this;
+  assert(handle, 'zlib binding closed');
+  handle.params(level, strategy);
+  if (!this.destroyed) {
+    this._level = level;
+    this._strategy = strategy;
+    if (callback) callback();
   }
 }
 
-function zlibBufferSync(
-  mode: number,
-  input: InputType,
-  opts?: ZlibOptions,
-): Buffer | { buffer: Buffer; engine: ZlibBase } {
-  const { level, maxOutputLength, info } = validateOptions(opts, mode);
-  const bytes = toBytes(input);
-  const [code, message, outBytes] = hostProcess(mode, bytes, level, maxOutputLength);
-  if (code === -7) {
-    throw new ERR_BUFFER_TOO_LARGE(maxOutputLength);
-  }
-  if (code !== 0) {
-    throw makeZlibError(code, message);
-  }
-  if (outBytes.length > maxOutputLength) {
-    throw new ERR_BUFFER_TOO_LARGE(maxOutputLength);
-  }
-  const buffer = fromBytes(outBytes);
-  if (info) {
-    const engine = createEngineForMode(mode, opts);
-    engine._bytesWritten = bytes.length;
-    return { buffer, engine };
-  }
-  return buffer;
-}
+Zlib.prototype.params = function params(this: ZlibBase, level: number, strategy: number, callback: () => void): void {
+  checkRangesOrGetDefault(level, 'level', Z_MIN_LEVEL, Z_MAX_LEVEL, undefined);
+  checkRangesOrGetDefault(strategy, 'strategy', Z_DEFAULT_STRATEGY, Z_FIXED, undefined);
 
-function zlibBufferAsync(
-  mode: number,
-  input: InputType,
-  optsOrCb: ZlibOptions | CompressCallback,
-  maybeCb?: CompressCallback,
-): void {
-  let opts: ZlibOptions | undefined;
-  let callback: CompressCallback;
-  if (typeof optsOrCb === 'function') {
-    callback = optsOrCb;
+  if (this._level !== level || this._strategy !== strategy) {
+    this.flush(
+      Z_SYNC_FLUSH,
+      FunctionPrototypeBind(paramsAfterFlushCallback, this, level, strategy, callback),
+    );
   } else {
-    opts = optsOrCb;
-    if (typeof maybeCb !== 'function') {
-      throw new ERR_INVALID_ARG_TYPE('callback', 'Function', maybeCb);
-    }
-    callback = maybeCb;
+    process.nextTick(callback);
   }
+};
 
-  const { level, maxOutputLength, info } = validateOptions(opts, mode);
-  const bytes = toBytes(input);
-  hostProcessAsync(mode, bytes, level, maxOutputLength).then(
-    ([code, message, outBytes]) => {
-      process.nextTick(() => {
-        if (code === -7) {
-          callback(new ERR_BUFFER_TOO_LARGE(maxOutputLength));
-          return;
-        }
-        if (code !== 0) {
-          callback(makeZlibError(code, message));
-          return;
-        }
-        if (outBytes.length > maxOutputLength) {
-          callback(new ERR_BUFFER_TOO_LARGE(maxOutputLength));
-          return;
-        }
-        const buffer = fromBytes(outBytes);
-        if (info) {
-          const engine = createEngineForMode(mode, opts);
-          engine._bytesWritten = bytes.length;
-          callback(null, { buffer, engine });
-        } else {
-          callback(null, buffer);
-        }
-      });
-    },
-    (err: unknown) => {
-      process.nextTick(() => {
-        callback(err instanceof Error ? err : new Error(String(err)));
-      });
-    },
+const Deflate = function(this: unknown, opts?: ZlibOptions): ZlibBase | void {
+  if (!(this instanceof Deflate)) {
+    return deprecateInstantiation(Deflate, 'DEP0184', opts);
+  }
+  FunctionPrototypeCall(Zlib, this, opts, DEFLATE);
+} as ZlibConstructor;
+ObjectSetPrototypeOf(Deflate.prototype, Zlib.prototype);
+ObjectSetPrototypeOf(Deflate, Zlib);
+
+const Inflate = function(this: unknown, opts?: ZlibOptions): ZlibBase | void {
+  if (!(this instanceof Inflate)) {
+    return deprecateInstantiation(Inflate, 'DEP0184', opts);
+  }
+  FunctionPrototypeCall(Zlib, this, opts, INFLATE);
+} as ZlibConstructor;
+ObjectSetPrototypeOf(Inflate.prototype, Zlib.prototype);
+ObjectSetPrototypeOf(Inflate, Zlib);
+
+const Gzip = function(this: unknown, opts?: ZlibOptions): ZlibBase | void {
+  if (!(this instanceof Gzip)) {
+    return deprecateInstantiation(Gzip, 'DEP0184', opts);
+  }
+  FunctionPrototypeCall(Zlib, this, opts, GZIP);
+} as ZlibConstructor;
+ObjectSetPrototypeOf(Gzip.prototype, Zlib.prototype);
+ObjectSetPrototypeOf(Gzip, Zlib);
+
+const Gunzip = function(this: unknown, opts?: ZlibOptions): ZlibBase | void {
+  if (!(this instanceof Gunzip)) {
+    return deprecateInstantiation(Gunzip, 'DEP0184', opts);
+  }
+  FunctionPrototypeCall(Zlib, this, opts, GUNZIP);
+} as ZlibConstructor;
+ObjectSetPrototypeOf(Gunzip.prototype, Zlib.prototype);
+ObjectSetPrototypeOf(Gunzip, Zlib);
+
+const DeflateRaw = function(this: unknown, opts?: ZlibOptions): ZlibBase | void {
+  if (opts && opts.windowBits === 8) opts.windowBits = 9;
+  if (!(this instanceof DeflateRaw)) {
+    return deprecateInstantiation(DeflateRaw, 'DEP0184', opts);
+  }
+  FunctionPrototypeCall(Zlib, this, opts, DEFLATERAW);
+} as ZlibConstructor;
+ObjectSetPrototypeOf(DeflateRaw.prototype, Zlib.prototype);
+ObjectSetPrototypeOf(DeflateRaw, Zlib);
+
+const InflateRaw = function(this: unknown, opts?: ZlibOptions): ZlibBase | void {
+  if (!(this instanceof InflateRaw)) {
+    return deprecateInstantiation(InflateRaw, 'DEP0184', opts);
+  }
+  FunctionPrototypeCall(Zlib, this, opts, INFLATERAW);
+} as ZlibConstructor;
+ObjectSetPrototypeOf(InflateRaw.prototype, Zlib.prototype);
+ObjectSetPrototypeOf(InflateRaw, Zlib);
+
+const Unzip = function(this: unknown, opts?: ZlibOptions): ZlibBase | void {
+  if (!(this instanceof Unzip)) {
+    return deprecateInstantiation(Unzip, 'DEP0184', opts);
+  }
+  FunctionPrototypeCall(Zlib, this, opts, UNZIP);
+} as ZlibConstructor;
+ObjectSetPrototypeOf(Unzip.prototype, Zlib.prototype);
+ObjectSetPrototypeOf(Unzip, Zlib);
+
+type SyncMethod = (buffer: InputType, opts?: ZlibOptions) => Buffer | BufferAndEngine;
+interface AsyncMethod {
+  (buffer: InputType, callback: CompressCallback): void;
+  (buffer: InputType, opts: ZlibOptions | undefined, callback: CompressCallback): void;
+}
+type ZlibClass = new (opts?: ZlibOptions) => ZlibBase;
+
+function createSyncMethod(ctor: ZlibClass): SyncMethod {
+  return function syncBufferWrapper(buffer, opts) {
+    return zlibBufferSync(new ctor(opts), buffer);
+  };
+}
+
+function createAsyncMethod(
+  ctor: ZlibClass,
+  prepareOpts?: (buffer: InputType, opts: ZlibOptions | undefined) => ZlibOptions | undefined,
+): AsyncMethod {
+  return function asyncBufferWrapper(buffer: InputType, opts: ZlibOptions | CompressCallback | undefined, callback?: CompressCallback): void {
+    if (typeof opts === 'function') {
+      callback = opts;
+      opts = {};
+    }
+    if (prepareOpts !== undefined) {
+      opts = prepareOpts(buffer, opts);
+    }
+    return zlibBuffer(new ctor(opts), buffer, callback as CompressCallback);
+  };
+}
+
+// zstdCompress() writes the input and ends the frame in separate calls, so
+// unlike zstdCompressSync() zstd cannot infer the input size and sizes its
+// tables for an unbounded stream. Pledge the size, which is known up front.
+function withPledgedSrcSize(buffer: InputType, opts: ZlibOptions | undefined): ZlibOptions | undefined {
+  if (opts?.pledgedSrcSize !== undefined) {
+    return opts;
+  }
+  let pledgedSrcSize: number;
+  if (typeof buffer === 'string') {
+    // The stream encodes strings with defaultEncoding, so only a UTF-8 length
+    // is known to match what gets written.
+    const encoding = opts?.defaultEncoding;
+    if (encoding != null && encoding !== 'utf8' && encoding !== 'utf-8') {
+      return opts;
+    }
+    pledgedSrcSize = Buffer.byteLength(buffer);
+  } else if (isArrayBufferView(buffer) || isAnyArrayBuffer(buffer)) {
+    pledgedSrcSize = buffer.byteLength;
+  } else {
+    // Leave invalid input to the existing validation.
+    return opts;
+  }
+  return { ...opts, pledgedSrcSize };
+}
+
+function maxOf(prefix: string): number {
+  let max = 0;
+  for (const { 0: key, 1: value } of ObjectEntries(constants)) {
+    if (value !== null && StringPrototypeStartsWith(key, prefix)) max = MathMax(max, value);
+  }
+  return max;
+}
+
+const kMaxBrotliParam = maxOf('BROTLI_PARAM_');
+const brotliInitParamsArray = new Uint32Array(kMaxBrotliParam + 1);
+
+/** Fills `params` with those of `opts`, by key; one that is not given is -1. */
+function initParams(
+  opts: ZlibOptions | undefined,
+  params: Uint32Array,
+  maxParam: number,
+  InvalidParam: new (key: string) => Error,
+): void {
+  TypedArrayPrototypeFill(params, -1);
+  const given = opts?.params;
+  if (!given) return;
+  const keys = ObjectKeys(given);
+  for (let i = 0; i < keys.length; i++) {
+    const origKey = keys[i];
+    const key = +origKey;
+    if (NumberIsNaN(key) || key < 0 || key > maxParam ||
+        (params[key] | 0) !== -1) {
+      throw new InvalidParam(origKey);
+    }
+
+    const value = given[origKey];
+    if (typeof value !== 'number' && typeof value !== 'boolean') {
+      throw new ERR_INVALID_ARG_TYPE('options.params[key]',
+                                     'number', value);
+    }
+    params[key] = +value;
+  }
+}
+
+function checkedDictionary(opts: ZlibOptions | undefined): Uint8Array | undefined {
+  const dictionary = opts?.dictionary;
+  if (dictionary !== undefined && !isArrayBufferView(dictionary) && !isAnyArrayBuffer(dictionary)) {
+    throw new ERR_INVALID_ARG_TYPE(
+      'options.dictionary',
+      ['Buffer', 'TypedArray', 'DataView', 'ArrayBuffer'],
+      dictionary,
+    );
+  }
+  return bytesOf(dictionary);
+}
+
+/** A native engine of brotli or zstd, or node_zlib.cc's error. */
+function openEngine(mode: number, params: Uint32Array, opts: ZlibOptions | undefined, size?: number): number {
+  const { 0: id, 1: failure } = host.open(mode, params, size, checkedDictionary(opts), opts?.rejectGarbageAfterEnd === true);
+  if (failure !== undefined) throw new ERR_ZLIB_INITIALIZATION_FAILED(failure[0]);
+  return id;
+}
+
+const brotliDefaultOpts = {
+  flush: BROTLI_OPERATION_PROCESS,
+  finishFlush: BROTLI_OPERATION_FINISH,
+  fullFlush: BROTLI_OPERATION_FLUSH,
+};
+const Brotli = function(this: ZlibBase, opts: ZlibOptions | undefined, mode: number): void {
+  assert(mode === BROTLI_DECODE || mode === BROTLI_ENCODE);
+
+  initParams(opts, brotliInitParamsArray, kMaxBrotliParam, ERR_BROTLI_INVALID_PARAM);
+  const id = openEngine(mode, brotliInitParamsArray, opts);
+  this._writeState = new Uint32Array(2);
+  const handle = mode === BROTLI_DECODE ?
+    new binding.BrotliDecoder(id, this._writeState) : new binding.BrotliEncoder(id, this._writeState);
+
+  FunctionPrototypeCall(ZlibBase, this, opts, mode, handle, brotliDefaultOpts);
+} as Function as { prototype: ZlibBase } & Function;
+ObjectSetPrototypeOf(Brotli.prototype, Zlib.prototype);
+ObjectSetPrototypeOf(Brotli, Zlib);
+
+const BrotliCompress = function(this: unknown, opts?: ZlibOptions): ZlibBase | void {
+  if (!(this instanceof BrotliCompress)) {
+    return deprecateInstantiation(BrotliCompress, 'DEP0184', opts);
+  }
+  FunctionPrototypeCall(Brotli, this, opts, BROTLI_ENCODE);
+} as ZlibConstructor;
+ObjectSetPrototypeOf(BrotliCompress.prototype, Brotli.prototype);
+ObjectSetPrototypeOf(BrotliCompress, Brotli);
+
+const BrotliDecompress = function(this: unknown, opts?: ZlibOptions): ZlibBase | void {
+  if (!(this instanceof BrotliDecompress)) {
+    return deprecateInstantiation(BrotliDecompress, 'DEP0184', opts);
+  }
+  FunctionPrototypeCall(Brotli, this, opts, BROTLI_DECODE);
+} as ZlibConstructor;
+ObjectSetPrototypeOf(BrotliDecompress.prototype, Brotli.prototype);
+ObjectSetPrototypeOf(BrotliDecompress, Brotli);
+
+const zstdDefaultOpts = {
+  flush: ZSTD_e_continue,
+  finishFlush: ZSTD_e_end,
+  fullFlush: ZSTD_e_flush,
+};
+class Zstd extends (ZlibBase as Function as new (
+  opts: ZlibOptions | undefined, mode: number, handle: CompressionStream, flags: FlushFlags,
+) => ZlibBase) {
+  constructor(opts: ZlibOptions | undefined, mode: number, initParamsArray: Uint32Array, maxParam: number) {
+    assert(mode === ZSTD_COMPRESS || mode === ZSTD_DECOMPRESS);
+
+    initParams(opts, initParamsArray, maxParam, ERR_ZSTD_INVALID_PARAM);
+    const id = openEngine(mode, initParamsArray, opts, opts?.pledgedSrcSize);
+    const writeState = new Uint32Array(2);
+    const handle = mode === ZSTD_COMPRESS ?
+      new binding.ZstdCompress(id, writeState) : new binding.ZstdDecompress(id, writeState);
+
+    super(opts, mode, handle, zstdDefaultOpts);
+    this._writeState = writeState;
+  }
+}
+
+const kMaxZstdCParam = maxOf('ZSTD_c_');
+const zstdInitCParamsArray = new Uint32Array(kMaxZstdCParam + 1);
+
+class ZstdCompress extends Zstd {
+  constructor(opts?: ZlibOptions) {
+    super(opts, ZSTD_COMPRESS, zstdInitCParamsArray, kMaxZstdCParam);
+  }
+}
+
+const kMaxZstdDParam = maxOf('ZSTD_d_');
+const zstdInitDParamsArray = new Uint32Array(kMaxZstdDParam + 1);
+
+class ZstdDecompress extends Zstd {
+  constructor(opts?: ZlibOptions) {
+    super(opts, ZSTD_DECOMPRESS, zstdInitDParamsArray, kMaxZstdDParam);
+  }
+}
+
+function createFunction(ctor: ZlibClass): (options?: ZlibOptions) => ZlibBase {
+  return assignFunctionName(`create${ctor.name}`, function(options?: ZlibOptions) {
+    return new ctor(options);
+  });
+}
+
+function crc32(data: string | ArrayBufferView, value = 0): number {
+  if (typeof data !== 'string' && !isArrayBufferView(data)) {
+    throw new ERR_INVALID_ARG_TYPE('data', ['Buffer', 'TypedArray', 'DataView', 'string'], data);
+  }
+  validateUint32(value, 'value');
+  return host.crc32(
+    typeof data === 'string' ? Buffer.from(data) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength),
+    value,
   );
 }
 
-export function deflateSync(buf: InputType, opts?: ZlibOptions): Buffer | { buffer: Buffer; engine: ZlibBase } {
-  return zlibBufferSync(constants.DEFLATE, buf, opts);
-}
-
-export function inflateSync(buf: InputType, opts?: ZlibOptions): Buffer | { buffer: Buffer; engine: ZlibBase } {
-  return zlibBufferSync(constants.INFLATE, buf, opts);
-}
-
-export function gzipSync(buf: InputType, opts?: ZlibOptions): Buffer | { buffer: Buffer; engine: ZlibBase } {
-  return zlibBufferSync(constants.GZIP, buf, opts);
-}
-
-export function gunzipSync(buf: InputType, opts?: ZlibOptions): Buffer | { buffer: Buffer; engine: ZlibBase } {
-  return zlibBufferSync(constants.GUNZIP, buf, opts);
-}
-
-export function deflateRawSync(buf: InputType, opts?: ZlibOptions): Buffer | { buffer: Buffer; engine: ZlibBase } {
-  return zlibBufferSync(constants.DEFLATERAW, buf, opts);
-}
-
-export function inflateRawSync(buf: InputType, opts?: ZlibOptions): Buffer | { buffer: Buffer; engine: ZlibBase } {
-  return zlibBufferSync(constants.INFLATERAW, buf, opts);
-}
-
-export function unzipSync(buf: InputType, opts?: ZlibOptions): Buffer | { buffer: Buffer; engine: ZlibBase } {
-  return zlibBufferSync(constants.UNZIP, buf, opts);
-}
-
-export function brotliCompressSync(buf: InputType, opts?: ZlibOptions): Buffer | { buffer: Buffer; engine: ZlibBase } {
-  return zlibBufferSync(constants.BROTLI_ENCODE, buf, opts);
-}
-
-export function brotliDecompressSync(buf: InputType, opts?: ZlibOptions): Buffer | { buffer: Buffer; engine: ZlibBase } {
-  return zlibBufferSync(constants.BROTLI_DECODE, buf, opts);
-}
-
-export function zstdCompressSync(buf: InputType, opts?: ZlibOptions): Buffer | { buffer: Buffer; engine: ZlibBase } {
-  return zlibBufferSync(constants.ZSTD_COMPRESS, buf, opts);
-}
-
-export function zstdDecompressSync(buf: InputType, opts?: ZlibOptions): Buffer | { buffer: Buffer; engine: ZlibBase } {
-  return zlibBufferSync(constants.ZSTD_DECOMPRESS, buf, opts);
-}
-
-export function deflate(buf: InputType, optsOrCb: ZlibOptions | CompressCallback, cb?: CompressCallback): void {
-  zlibBufferAsync(constants.DEFLATE, buf, optsOrCb, cb);
-}
-
-export function inflate(buf: InputType, optsOrCb: ZlibOptions | CompressCallback, cb?: CompressCallback): void {
-  zlibBufferAsync(constants.INFLATE, buf, optsOrCb, cb);
-}
-
-export function gzip(buf: InputType, optsOrCb: ZlibOptions | CompressCallback, cb?: CompressCallback): void {
-  zlibBufferAsync(constants.GZIP, buf, optsOrCb, cb);
-}
-
-export function gunzip(buf: InputType, optsOrCb: ZlibOptions | CompressCallback, cb?: CompressCallback): void {
-  zlibBufferAsync(constants.GUNZIP, buf, optsOrCb, cb);
-}
-
-export function deflateRaw(buf: InputType, optsOrCb: ZlibOptions | CompressCallback, cb?: CompressCallback): void {
-  zlibBufferAsync(constants.DEFLATERAW, buf, optsOrCb, cb);
-}
-
-export function inflateRaw(buf: InputType, optsOrCb: ZlibOptions | CompressCallback, cb?: CompressCallback): void {
-  zlibBufferAsync(constants.INFLATERAW, buf, optsOrCb, cb);
-}
-
-export function unzip(buf: InputType, optsOrCb: ZlibOptions | CompressCallback, cb?: CompressCallback): void {
-  zlibBufferAsync(constants.UNZIP, buf, optsOrCb, cb);
-}
-
-export function brotliCompress(buf: InputType, optsOrCb: ZlibOptions | CompressCallback, cb?: CompressCallback): void {
-  zlibBufferAsync(constants.BROTLI_ENCODE, buf, optsOrCb, cb);
-}
-
-export function brotliDecompress(buf: InputType, optsOrCb: ZlibOptions | CompressCallback, cb?: CompressCallback): void {
-  zlibBufferAsync(constants.BROTLI_DECODE, buf, optsOrCb, cb);
-}
-
-export function zstdCompress(buf: InputType, optsOrCb: ZlibOptions | CompressCallback, cb?: CompressCallback): void {
-  zlibBufferAsync(constants.ZSTD_COMPRESS, buf, optsOrCb, cb);
-}
-
-export function zstdDecompress(buf: InputType, optsOrCb: ZlibOptions | CompressCallback, cb?: CompressCallback): void {
-  zlibBufferAsync(constants.ZSTD_DECOMPRESS, buf, optsOrCb, cb);
-}
-
-export function crc32(data: string | ArrayBufferView, value = 0): number {
-  if (typeof data !== 'string' && !isArrayBufferView(data)) {
-    throw new ERR_INVALID_ARG_TYPE('data', ['string', 'Buffer', 'TypedArray', 'DataView'], data);
-  }
-  if (typeof value !== 'number') {
-    throw new ERR_INVALID_ARG_TYPE('value', 'number', value);
-  }
-  if (!NumberIsInteger(value) || value < 0 || value > 0xffff_ffff) {
-    throw new ERR_OUT_OF_RANGE('value', '>= 0 and <= 4294967295', value);
-  }
-  const bytes = toBytes(data, 'data');
-  return hostCrc32(bytes, value) >>> 0;
-}
-
-const zlibExport = {
+const zlib = {
+  crc32,
   Deflate,
   Inflate,
   Gzip,
@@ -886,95 +1290,69 @@ const zlibExport = {
   BrotliDecompress,
   ZstdCompress,
   ZstdDecompress,
-  createDeflate,
-  createInflate,
-  createGzip,
-  createGunzip,
-  createDeflateRaw,
-  createInflateRaw,
-  createUnzip,
-  createBrotliCompress,
-  createBrotliDecompress,
-  createZstdCompress,
-  createZstdDecompress,
-  deflate,
-  deflateSync,
-  inflate,
-  inflateSync,
-  gzip,
-  gzipSync,
-  gunzip,
-  gunzipSync,
-  deflateRaw,
-  deflateRawSync,
-  inflateRaw,
-  inflateRawSync,
-  unzip,
-  unzipSync,
-  brotliCompress,
-  brotliCompressSync,
-  brotliDecompress,
-  brotliDecompressSync,
-  zstdCompress,
-  zstdCompressSync,
-  zstdDecompress,
-  zstdDecompressSync,
-  crc32,
-  codes,
+
+  // Convenience methods.
+  // compress/decompress a string or buffer in one step.
+  deflate: createAsyncMethod(Deflate),
+  deflateSync: createSyncMethod(Deflate),
+  gzip: createAsyncMethod(Gzip),
+  gzipSync: createSyncMethod(Gzip),
+  deflateRaw: createAsyncMethod(DeflateRaw),
+  deflateRawSync: createSyncMethod(DeflateRaw),
+  unzip: createAsyncMethod(Unzip),
+  unzipSync: createSyncMethod(Unzip),
+  inflate: createAsyncMethod(Inflate),
+  inflateSync: createSyncMethod(Inflate),
+  gunzip: createAsyncMethod(Gunzip),
+  gunzipSync: createSyncMethod(Gunzip),
+  inflateRaw: createAsyncMethod(InflateRaw),
+  inflateRawSync: createSyncMethod(InflateRaw),
+  brotliCompress: createAsyncMethod(BrotliCompress),
+  brotliCompressSync: createSyncMethod(BrotliCompress),
+  brotliDecompress: createAsyncMethod(BrotliDecompress),
+  brotliDecompressSync: createSyncMethod(BrotliDecompress),
+  zstdCompress: createAsyncMethod(ZstdCompress, withPledgedSrcSize),
+  zstdCompressSync: createSyncMethod(ZstdCompress),
+  zstdDecompress: createAsyncMethod(ZstdDecompress),
+  zstdDecompressSync: createSyncMethod(ZstdDecompress),
+
+  createDeflate: createFunction(Deflate),
+  createInflate: createFunction(Inflate),
+  createDeflateRaw: createFunction(DeflateRaw),
+  createInflateRaw: createFunction(InflateRaw),
+  createGzip: createFunction(Gzip),
+  createGunzip: createFunction(Gunzip),
+  createUnzip: createFunction(Unzip),
+  createBrotliCompress: createFunction(BrotliCompress),
+  createBrotliDecompress: createFunction(BrotliDecompress),
+  createZstdCompress: createFunction(ZstdCompress),
+  createZstdDecompress: createFunction(ZstdDecompress),
   constants,
-  Z_NO_FLUSH,
-  Z_PARTIAL_FLUSH,
-  Z_SYNC_FLUSH,
-  Z_FULL_FLUSH,
-  Z_FINISH,
-  Z_BLOCK,
-  Z_TREES,
-  Z_OK,
-  Z_STREAM_END,
-  Z_NEED_DICT,
-  Z_ERRNO,
-  Z_STREAM_ERROR,
-  Z_DATA_ERROR,
-  Z_MEM_ERROR,
-  Z_BUF_ERROR,
-  Z_VERSION_ERROR,
-  Z_NO_COMPRESSION,
-  Z_BEST_SPEED,
-  Z_BEST_COMPRESSION,
-  Z_DEFAULT_COMPRESSION,
-  Z_FILTERED,
-  Z_HUFFMAN_ONLY,
-  Z_RLE,
-  Z_FIXED,
-  Z_DEFAULT_STRATEGY,
-  Z_DEFAULT_WINDOWBITS,
-  Z_MIN_WINDOWBITS,
-  Z_MAX_WINDOWBITS,
-  Z_DEFAULT_CHUNK,
-  Z_MIN_CHUNK,
-  Z_MAX_CHUNK,
-  Z_DEFAULT_MEMLEVEL,
-  Z_MIN_MEMLEVEL,
-  Z_MAX_MEMLEVEL,
-  Z_MIN_LEVEL,
-  Z_MAX_LEVEL,
-  Z_DEFAULT_LEVEL,
-  DEFLATE,
-  INFLATE,
-  GZIP,
-  GUNZIP,
-  DEFLATERAW,
-  INFLATERAW,
-  UNZIP,
+  codes: ObjectFreeze(codes),
 };
 
-ObjectDefineProperty(zlibExport, 'codes', {
-  __proto__: null,
-  value: codes,
-  writable: false,
-  enumerable: true,
-  configurable: false,
+for (const { 0: key, 1: { value } } of ObjectEntries(ObjectGetOwnPropertyDescriptors(zlib))) {
+  if (StringPrototypeStartsWith(key, 'create')) {
+    ObjectDefineProperty(zlib, key, { __proto__: null, writable: false, value });
+  }
+}
+ObjectDefineProperties(zlib, {
+  constants: { __proto__: null, configurable: false, writable: false },
+  codes: { __proto__: null, configurable: false, writable: false },
 });
 
-export default zlibExport;
-export { zlibExport as 'module.exports' };
+// These should be considered deprecated
+// expose all the zlib constants
+for (const { 0: key, 1: value } of ObjectEntries(constants)) {
+  if (StringPrototypeStartsWith(key, 'BROTLI')) continue;
+  ObjectDefineProperty(zlib, key, {
+    __proto__: null,
+    configurable: false,
+    enumerable: false,
+    value,
+    writable: false,
+  });
+}
+
+export type { Constants };
+export default zlib;

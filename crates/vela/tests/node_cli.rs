@@ -86,6 +86,27 @@ fn sorting_compares_the_same_pairs() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/sort_orders.txt"), "{output:?}");
 }
 
+/// Every compressor: streams, one-shot calls, options, errors and closing. The expected
+/// output is Node's.
+#[test]
+fn zlib_does_what_nodes_does() {
+    let output = vela().args(["--no-warnings", "tests/fixtures/zlib_streams.cjs"]).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/zlib_streams.txt"), "{output:?}");
+}
+
+/// 8000 deflaters that nobody closes would take 2 GB if their engines were kept.
+#[test]
+fn a_forgotten_zlib_stream_is_freed() {
+    let script = "const before = process.memoryUsage().rss; let made = 0;
+      (function more() {
+        for (let i = 0; i < 100; i++) require('zlib').createDeflate({ chunkSize: 64 }).write('abc');
+        if ((made += 100) < 8000) setTimeout(more, 1);
+        else console.log(process.memoryUsage().rss - before < 1.2e9);
+      })();";
+    let output = vela().args(["-e", script]).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "true\n", "{output:?}");
+}
+
 /// The expected output is Node's.
 #[test]
 fn stack_traces_name_frames_as_node_does() {

@@ -832,18 +832,47 @@ declare module 'vela:node/dns' {
 }
 
 declare module 'vela:node/zlib' {
-  export function process(
+  /** Message, errno, code. */
+  export type Failure = [string, number, string];
+  /** How much input is left, and the output. */
+  export type Written = [number, Uint8Array, Failure | undefined];
+  export function openZlib(
     mode: number,
-    data: Uint8Array,
+    windowBits: number,
     level: number,
-    maxOutputLength: number,
-  ): [number, string, Uint8Array];
-  export function processAsync(
+    memLevel: number,
+    strategy: number,
+    dictionary: Uint8Array | undefined,
+    rejectsGarbage: boolean,
+  ): number;
+  /** Brotli and zstd: `params` by key, -1 where there is none. */
+  export function open(
     mode: number,
-    data: Uint8Array,
-    level: number,
-    maxOutputLength: number,
-  ): Promise<[number, string, Uint8Array]>;
+    params: Uint32Array,
+    size: number | undefined,
+    dictionary: Uint8Array | undefined,
+    rejectsGarbage: boolean,
+  ): [number, Failure | undefined];
+  /** On the pool, one at a time. Without input it goes on with what is left of the last. */
+  export function write(id: number, flush: number, input: Uint8Array | undefined, room: number): Promise<Written>;
+  /** All of the input, and its output up to a byte past `limit`. */
+  export function writeAll(id: number, flush: number, input: Uint8Array, limit: number): Written;
+  /** Closes the stream when `object` is collected. */
+  export function closeWith(id: number, object: object): void;
+  /** `state` is the room for output; it gets the room and the input that are left. */
+  export function writeSync(
+    id: number,
+    flush: number,
+    input: Uint8Array,
+    inputOffset: number,
+    inputLength: number,
+    output: Uint8Array,
+    outputOffset: number,
+    state: Uint32Array,
+  ): Failure | undefined;
+  export function params(id: number, level: number, strategy: number): Failure | undefined;
+  export function reset(id: number): Failure | undefined;
+  export function close(id: number): void;
   export function crc32(data: Uint8Array, initial: number): number;
 }
 
