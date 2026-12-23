@@ -35,7 +35,8 @@ const missing = {
 };
 for (const name of classes) {
   const C = globalThis[name];
-  describe(name, C, missing[name]);
+  // (Node's MessagePort is a function, whose `prototype` can be written; ours is a class.)
+  describe(name, C, name === 'MessagePort' ? ['prototype'] : missing[name]);
   describe(name + '.prototype', C.prototype, missing[name]);
 }
 const uint8 = ['fromBase64', 'fromHex', 'toBase64', 'toHex', 'setFromBase64', 'setFromHex'];

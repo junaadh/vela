@@ -25,6 +25,7 @@ const {
   ArrayPrototypeShift,
   ObjectAssign,
   ObjectCreate,
+  ObjectDefineProperty,
   SafeMap,
   SafeSet,
   SafeWeakSet,
@@ -176,8 +177,12 @@ export class MessagePort extends NodeEventTarget {
     return createMessageEvent(nodeValue);
   }
 
-  postMessage(value: unknown, optionsOrTransferList?: Iterable<unknown> | { transfer?: Iterable<unknown> }): void {
+  // `length` is 0, as Node's function is native.
+  postMessage(...args: [value: unknown, optionsOrTransferList?: Iterable<unknown> | { transfer?: Iterable<unknown> }]): void {
+    if (args.length === 0) throw new ERR_MISSING_ARGS('value');
     if (this.#closed) return;
+    const value = args[0];
+    const optionsOrTransferList = args[1];
     let transferList: unknown[] | undefined;
     // Node ignores a null or undefined transfer list (`GetTransferList`).
     if (optionsOrTransferList !== undefined && optionsOrTransferList !== null) {
@@ -240,25 +245,27 @@ export class MessagePort extends NodeEventTarget {
     this.#keepAlive();
   }
 
-  hasRef(): boolean {
-    return this.#held;
-  }
-
-  [inspect.custom](): object {
-    // What this returns, which `inspect` shows in turn.
-    if (!(#closed in this)) return this;
-    const shown: object = ObjectCreate(MessagePort.prototype);
-    return ObjectAssign(shown, this.#closed ? { active: false } : { active: true, refed: this.#refed }, this);
-  }
-
   declare onmessage: ((ev: MessageEvent) => void) | null;
   declare onmessageerror: ((ev: MessageEvent) => void) | null;
+  declare hasRef: () => boolean;
   declare close: (callback?: () => void) => void;
 
   static {
-    // Here for its place among the members.
+    // Here for their places among the members.
+    MessagePort.prototype.hasRef = function hasRef(this: MessagePort): boolean {
+      return this.#held;
+    };
     defineEventHandler(MessagePort.prototype, 'message');
     defineEventHandler(MessagePort.prototype, 'messageerror');
+    ObjectDefineProperty(MessagePort.prototype, inspect.custom, {
+      __proto__: null,
+      value: function inspect(this: MessagePort): object {
+        // What this returns, which `inspect` shows in turn.
+        if (!(#closed in this)) return this;
+        const shown: object = ObjectCreate(MessagePort.prototype);
+        return ObjectAssign(shown, this.#closed ? { active: false } : { active: true, refed: this.#refed }, this);
+      },
+    });
     MessagePort.prototype.close = function close(this: MessagePort, callback?: () => void): void {
       if (typeof callback === 'function') this.once('close', callback);
       if (!this.#closed) this.#remote?.close();

@@ -32,7 +32,7 @@ Blob: length number 001, name string 001, prototype object 000
 Blob.prototype: Symbol(Symbol.toStringTag) string 001, Symbol(nodejs.util.inspect.custom) function 101 2 [nodejs.util.inspect.custom], arrayBuffer function 111 0 arrayBuffer, bytes function 111 0 bytes, constructor function 101 0 Blob +prototype, size get 11, slice function 111 0 slice, stream function 111 0 stream, text function 111 0 text, textStream function 111 0 textStream, type get 11
 File: length number 001, name string 001, prototype object 000
 File.prototype: Symbol(Symbol.toStringTag) string 001, Symbol(nodejs.util.inspect.custom) function 101 2 [nodejs.util.inspect.custom], constructor function 101 2 File +prototype, lastModified get 11, name get 11
-MessagePort: length number 001, name string 001, prototype object 100
+MessagePort: length number 001, name string 001
 MessagePort.prototype: Symbol(Symbol.toStringTag) string 001, Symbol(nodejs.util.inspect.custom) function 000 0 inspect +prototype, close function 111 1 close +prototype, constructor function 101 0 MessagePort +prototype, hasRef function 111 0 hasRef +prototype, onmessage getset 11, onmessageerror getset 11, postMessage function 111 0 postMessage, ref function 111 0 ref, start function 111 0 start, unref function 111 0 unref
 MessageChannel: length number 001, name string 001, prototype object 100
 MessageChannel.prototype: Symbol(Symbol.toStringTag) string 001, constructor function 101 0 MessageChannel +prototype

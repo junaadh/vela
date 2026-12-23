@@ -966,6 +966,7 @@ fn segments_lists_and_sorting_match_node() {
 fn web_classes_have_nodes_shapes() {
     agree_with_file("web_shapes.cjs");
     agree_with_file("uint8_base64.cjs");
+}
 
 /// Every operation on every kind of array, and what each refuses.
 #[cfg(feature = "node")]
