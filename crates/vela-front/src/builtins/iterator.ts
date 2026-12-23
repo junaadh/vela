@@ -124,9 +124,17 @@ class StringIterator extends IteratorBase<string> {
 }
 
 // GetIterator: what `for...of`, spread and array patterns call on what is not an array.
-const getIterator = (value: unknown): Iterator<unknown> => {
+const getIterator = (value: unknown, lastSpread?: boolean): Iterator<unknown> => {
   const method = value === undefined || value === null ? undefined : (value as Properties)[Symbol.iterator];
   if (typeof method !== "function") {
+    if (lastSpread) {
+      if (value === undefined || value === null) {
+        const kind = value === null ? "null" : "undefined";
+        const written = __vela_native("iterated", value);
+        throw new TypeError((written !== undefined ? written : kind) + " is not iterable (cannot read property " + kind + ")");
+      }
+      throw new TypeError("Spread syntax requires ...iterable[Symbol.iterator] to be a function");
+    }
     const written = __vela_native("iterated", value);
     if (written !== undefined) throw new TypeError(written + " is not iterable");
     const shown = value === null ? "object null" : typeof value === "undefined" ? "undefined" : typeof value === "object" || typeof value === "function" || typeof value === "symbol" ? typeof value : typeof value + " " + shownText(value);
@@ -241,7 +249,7 @@ function eachOf(iterable: unknown, visit: (item: unknown, index: number) => void
 // What `value`'s iterator gives, in an array: everything for spread and an array pattern
 // with a rest element, else the first `count` (an array pattern's length), the iterator
 // then closed through its `return` if it is not done.
-const iterableOf = (value: unknown, count?: number): unknown[] => {
+const iterableOf = (value: unknown, count?: number, lastSpread?: boolean): unknown[] => {
   const plain = __vela_native("plainIterable", value, count);
   if (plain !== undefined) {
     return plain as unknown[];
@@ -257,7 +265,7 @@ const iterableOf = (value: unknown, count?: number): unknown[] => {
       __vela_native("drainInto", value, out);
     }
   }
-  const iterator = getIterator(value);
+  const iterator = getIterator(value, lastSpread);
   const next: unknown = iterator.next;
   if (typeof next !== "function" && count !== 0) throw new TypeError(shownText(next) + " is not a function");
   if (count === undefined && drainHelper(iterator, next, out)) {

@@ -121,8 +121,8 @@ enum Target {
 impl Desugar {
     /// What a spread in an array literal, a call or `new` reads: as `iterable_taking`, but
     /// an array literal is checked too, and the check is `%spread_array`.
-    fn spread_value(&mut self, src: Box<ast::Expr>) -> Box<ast::Expr> {
-        self.chosen(src, None, false, "%spread_array")
+    fn spread_value(&mut self, src: Box<ast::Expr>, last_spread: bool) -> Box<ast::Expr> {
+        self.chosen(src, None, false, "%spread_array", last_spread)
     }
 
     /// What an array pattern reads: `src` when it is an array, else what its iterator gives,
@@ -131,12 +131,12 @@ impl Desugar {
     /// `iteration`. Parameter lists are arrays already.
     fn iterable_taking(&mut self, src: Box<ast::Expr>, count: Option<usize>) -> Box<ast::Expr> {
         // All of it: the rest is copied at once, which only a plain array allows.
-        self.chosen(src, count, true, if count.is_some() { "%is_array" } else { "%spread_array" })
+        self.chosen(src, count, true, if count.is_some() { "%is_array" } else { "%spread_array" }, false)
     }
 
     /// `src` when `check` says so, else what its iterator gives. Array patterns skip an
     /// array literal; spread does not.
-    fn chosen(&mut self, src: Box<ast::Expr>, count: Option<usize>, skip_array: bool, check: &str) -> Box<ast::Expr> {
+    fn chosen(&mut self, src: Box<ast::Expr>, count: Option<usize>, skip_array: bool, check: &str, last_spread: bool) -> Box<ast::Expr> {
         if !self.iteration {
             return src;
         }
@@ -181,9 +181,21 @@ impl Desugar {
             span: DUMMY_SP,
             test: call(check, [ident(&name)]),
             cons: ident(&name),
-            alt: match count {
-                Some(count) => call_at(span, "%iterable", vec![ident(&name), number(count as f64)]),
-                None => call_at(span, "%iterable", vec![ident(&name)]),
+            alt: match (count, last_spread) {
+                (Some(count), _) => call_at(span, "%iterable", vec![ident(&name), number(count as f64)]),
+                (None, true) => {
+                    let void_zero = Box::new(ast::Expr::Unary(ast::UnaryExpr {
+                        span: DUMMY_SP,
+                        op: ast::UnaryOp::Void,
+                        arg: number(0.0),
+                    }));
+                    let yes = Box::new(ast::Expr::Lit(ast::Lit::Bool(ast::Bool {
+                        span: DUMMY_SP,
+                        value: true,
+                    })));
+                    call_at(span, "%iterable", vec![ident(&name), void_zero, yes])
+                }
+                (None, false) => call_at(span, "%iterable", vec![ident(&name)]),
             },
         }));
         match assign {
@@ -784,15 +796,18 @@ impl VisitMut for Desugar {
         expression.visit_mut_children_with(self);
         // Spread over anything but an array goes through the iterator protocol.
         if self.iteration {
-            let spreads: Vec<&mut ast::ExprOrSpread> = match expression {
-                ast::Expr::Array(array) => array.elems.iter_mut().flatten().collect(),
-                ast::Expr::Call(call) => call.args.iter_mut().collect(),
-                ast::Expr::New(new) => new.args.iter_mut().flatten().collect(),
-                _ => Vec::new(),
+            let (is_call, spreads): (bool, Vec<&mut ast::ExprOrSpread>) = match expression {
+                ast::Expr::Array(array) => (false, array.elems.iter_mut().flatten().collect()),
+                ast::Expr::Call(call) => (true, call.args.iter_mut().collect()),
+                ast::Expr::New(new) => (true, new.args.iter_mut().flatten().collect()),
+                _ => (false, Vec::new()),
             };
+            let last_spread = is_call
+                && spreads.last().is_some_and(|arg| arg.spread.is_some())
+                && spreads[..spreads.len() - 1].iter().all(|arg| arg.spread.is_none());
             for arg in spreads.into_iter().filter(|arg| arg.spread.is_some()) {
                 let value = std::mem::replace(&mut arg.expr, ident("%unused"));
-                arg.expr = self.spread_value(value);
+                arg.expr = self.spread_value(value, last_spread);
             }
         }
         let ast::Expr::Assign(assign) = expression else {

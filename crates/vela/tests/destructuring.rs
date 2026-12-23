@@ -130,7 +130,8 @@ fn errors() {
     fails("const [a] = 5;", "not iterable");
     fails("const [a] = {};", "not iterable");
     fails("const x = [...5];", "not iterable");
-    fails("function f(a) { return a; } f(...{});", "not iterable");
+    fails("function f(a) { return a; } f(...{});", "Spread syntax requires ...iterable[Symbol.iterator] to be a function");
+    fails("function f(a) { return a; } f(...{}, 1);", "not iterable");
 }
 
 #[test]
