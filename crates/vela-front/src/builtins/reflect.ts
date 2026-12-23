@@ -220,8 +220,12 @@ const Reflect = {
     if ((typeof args !== "object" && typeof args !== "function") || args === null) {
       throw new TypeError("CreateListFromArrayLike called on non-object");
     }
+    const list = argumentList(args);
     if (__vela_native("proxyRecord", target) !== undefined) {
-      return invokeProxy(target as object, undefined, argumentList(args), made as object) as object;
+      return invokeProxy(target as object, undefined, list, made as object) as object;
+    }
+    if (made === target) {
+      return new (target as new (...args: unknown[]) => object)(...list);
     }
     let proto: unknown = (made as { prototype?: unknown }).prototype;
     if ((typeof proto !== "object" && typeof proto !== "function") || proto === null) {
@@ -230,7 +234,7 @@ const Reflect = {
     const object: object = Object.create(proto as object);
     __vela_native("noteConstructor", object, made);
     __vela_native("armNewTarget", object, made);
-    const result = __vela_call(target, object, ...argumentList(args));
+    const result = __vela_call(target, object, ...list);
     return (typeof result === "object" && result !== null) || typeof result === "function" ? (result as object) : object;
   },
   defineProperty(target: unknown, key: PropertyKey, attributes: PropertyDescriptor): boolean {

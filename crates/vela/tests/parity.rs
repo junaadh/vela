@@ -339,6 +339,12 @@ fn arrays_have_attributes_and_spec_steps() {
 }
 
 #[test]
+fn construct_frames() {
+    agree_with_file("new_frames.cjs");
+    agree_with_file("reflect_construct.cjs");
+}
+
+#[test]
 fn functions_are_new_each_time() {
     agree_with_file("function_identity.cjs");
 }

@@ -404,16 +404,17 @@ fn stack_text(header: &str, frames: &[StackFrame]) -> String {
 /// program (by where its functions' ids start) and a pc in it always mean the same line.
 #[derive(Default)]
 struct StackLines {
-    /// By program and pc: the place in `texts`, or `None` for code no trace shows.
-    known: FastMap<(u32, usize), Option<u32>>,
+    /// By program, pc and whether `new` made the call: the place in `texts`, or `None`
+    /// for code no trace shows.
+    known: FastMap<(u32, usize, bool), Option<u32>>,
     texts: Vec<Box<str>>,
 }
 
 impl StackLines {
-    fn line(&mut self, program: &Program, pc: usize) -> Option<StackLine> {
+    fn line(&mut self, program: &Program, pc: usize, made: bool) -> Option<StackLine> {
         let texts = &mut self.texts;
-        let at = *self.known.entry((program.func_base, pc)).or_insert_with(|| {
-            texts.push(stack_text("", &[program.frame(pc)?]).into());
+        let at = *self.known.entry((program.func_base, pc, made)).or_insert_with(|| {
+            texts.push(stack_text("", &[program.call_frame(pc, made)?]).into());
             Some(texts.len() as u32 - 1)
         });
         at.map(StackLine::Known)
@@ -761,6 +762,32 @@ impl Program {
             });
         }
         self.with_debug(pc, |debug, pc| debug.frame(pc))
+    }
+
+    /// `frame`, of a call `new` made (`made`) or not: `new F`, as a class is always named.
+    fn call_frame(&self, pc: usize, made: bool) -> Option<StackFrame> {
+        let mut frame = self.frame(pc)?;
+        if made && !frame.function.starts_with("new ") {
+            frame.function.insert_str(0, "new ");
+        }
+        Some(frame)
+    }
+
+    /// Whether the call at `pc` constructs: `new f()` or `super()`.
+    fn constructs(&self, pc: usize) -> bool {
+        matches!(self.code.get(pc + 1).map(|insn| insn.get()), Some(load::Insn::ConstructResult { .. }))
+            || self.arms_super(pc)
+    }
+
+    /// Whether the `CallThis`/`CallSpread` at `pc` is `super(...)`.
+    fn arms_super(&self, pc: usize) -> bool {
+        match self.code.get(pc.wrapping_sub(1)).map(|insn| insn.get()) {
+            Some(load::Insn::ArmSuper {}) => true,
+            Some(load::Insn::Native { args, .. }) => {
+                self.operands.get(args as usize).copied() == Some(crate::native::id::ARM_NEW_TARGET)
+            }
+            _ => false,
+        }
     }
 
     /// Where a call of `f` by `array.forEach(f)` (`each`) returns to.
@@ -5011,7 +5038,7 @@ impl Vm {
                 )
             }
             (Fault::NotFunction | Fault::NotConstructor, Insn::CallThis { args, .. } | Insn::CallSpread { args, .. })
-                if self.super_armed_call(program, at) =>
+                if program.arms_super(at) =>
             {
                 format!(
                     "Super constructor {} of {} is not a constructor",
@@ -5229,17 +5256,6 @@ impl Vm {
         format!("{kind} {}", self.function_name(program, value)).trim_end().into()
     }
 
-    /// Whether the failing `CallThis`/`CallSpread` is `super(...)`.
-    fn super_armed_call(&self, program: &Program, at: usize) -> bool {
-        match program.code.get(at.wrapping_sub(1)).map(|insn| insn.get()) {
-            Some(load::Insn::ArmSuper {}) => true,
-            Some(load::Insn::Native { args, .. }) => {
-                program.operands.get(args as usize).copied() == Some(crate::native::id::ARM_NEW_TARGET)
-            }
-            _ => false,
-        }
-    }
-
     /// `X` in `Super constructor X of Q is not a constructor`: `#<Object>`, `null` for
     /// `null` and for an anonymous function.
     fn super_constructor_text(&self, program: &Program, value: Val) -> String {
@@ -5318,7 +5334,7 @@ impl Vm {
             _ => None,
         };
         let mut memo = std::mem::take(&mut self.stack_lines);
-        let lines = self.trace(program, None, limit, skip, |program, pc| memo.line(program, pc), |frame| {
+        let lines = self.trace(program, None, limit, skip, |program, pc, made| memo.line(program, pc, made), |frame| {
             StackLine::Other(stack_text("", &[frame]))
         });
         let mut text = String::new();
@@ -5361,25 +5377,25 @@ impl Vm {
 
     /// The frames of the stack, for a program to be told of.
     fn stack_frames(&mut self, program: &Program, pc: Option<usize>, limit: usize) -> Vec<StackFrame> {
-        self.trace(program, pc, limit, None, Program::frame, |frame| frame)
+        self.trace(program, pc, limit, None, Program::call_frame, |frame| frame)
     }
 
     /// Drop frames through the requested function before counting visible frames. What
-    /// `frame` makes of a program's pc, and `other` of an async part, is what is given.
+    /// `frame` makes of a program's pc (and whether `new` made that call), and `other` of an async part, is what is given.
     fn trace<T>(
         &mut self,
         program: &Program,
         pc: Option<usize>,
         limit: usize,
         mut skip: Option<(u32, u64)>,
-        mut frame: impl FnMut(&Program, usize) -> Option<T>,
+        mut frame: impl FnMut(&Program, usize, bool) -> Option<T>,
         other: impl FnMut(StackFrame) -> T,
     ) -> Vec<T> {
         let skip_promise = skip.is_some_and(|(func, _)| {
             self.heap.direct(func).is_some_and(|entry| entry.direct == Direct::NewPromise)
         });
         let mut frames = Vec::new();
-        let mut visit = |program: &Program, (pc, closure): (u32, u64)| {
+        let mut visit = |program: &Program, (pc, closure): (u32, u64), made: bool| {
             let pc = pc as usize;
             if let Some((func, identity)) = skip {
                 if skip_promise && program.is_promise_pc(pc) {
@@ -5398,11 +5414,16 @@ impl Vm {
                 }
                 return None;
             }
-            frame(program, pc)
+            frame(program, pc, made)
         };
         let sites = self.call_sites(program, pc.unwrap_or_default() as u32);
-        let sites = sites.skip(usize::from(pc.is_none()));
-        frames.extend(sites.filter_map(|(program, site)| visit(program, site)).take(limit));
+        let mut sites = sites.skip(usize::from(pc.is_none())).peekable();
+        let calls = std::iter::from_fn(move || {
+            let (program, site) = sites.next()?;
+            let made = sites.peek().is_some_and(|(program, (pc, _))| program.constructs(*pc as usize));
+            Some((program, site, made))
+        });
+        frames.extend(calls.filter_map(|(program, site, made)| visit(program, site, made)).take(limit));
         if skip.is_none() && frames.len() < limit {
             frames.extend(self.async_frames(program, limit - frames.len()).into_iter().map(other));
         }

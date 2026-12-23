@@ -1,0 +1,13 @@
+order [["len","0","1","nt prototype","nt name"],[true,1]]
+getter calls {"a":[true],"nt":"F"}
+same [{"a":[1,2],"nt":"K"},{"a":[1],"nt":"K"},true,"N"]
+holes [false,true,false]
+builtin [3,0,1,true,true,2,true]
+returns prim {"x":1}
+no proto true
+not ctor TypeError () => {} is not a constructor
+not nt TypeError () => {} is not a constructor
+num TypeError 5 is not a constructor
+async TypeError async () => {} is not a constructor
+proxy {"a":[1,2],"same":false}
+abstract nt [{"n":"B"},{"n":"B"},{"n":"N"}]

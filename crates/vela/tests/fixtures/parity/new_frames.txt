@@ -1,0 +1,24 @@
+new at new Boom:5:25) | at:5:291 | at t:5:126)
+class at new K:5:78) | at:5:321 | at t:5:126)
+reflect at new Boom:5:25) | at:5:358 | at t:5:126)
+reflect class at new K:5:78) | at:5:413 | at t:5:126)
+reflect nt at new Boom:5:25) | at:5:462 | at t:5:126)
+bound at new Boom:5:25) | at:5:504 | at t:5:126)
+bound class at new K:5:78) | at:5:549 | at t:5:126)
+sub at new K:5:78) | at new S:5:585) | at:5:606
+proxy at new Boom:5:25) | at:5:636 | at t:5:126)
+extends fn at new Base:5:690) | at new S:5:840) | at:5:864
+extends fn own at new Base:5:690) | at new S:5:944) | at:5:958
+member at new F:5:743) | at:5:989 | at t:5:126)
+anon2 at new <anonymous>:5:1044) | at:5:1019 | at t:5:126)
+in ctor at inner:5:1140) | at new In:5:1104) | at:5:1158
+arg at arg:5:1228) | at:5:1252 | at t:5:126)
+getter at get x:5:1348) | at new A:5:1311) | at:5:1369
+spread at new Base:5:690) | at:5:1400 | at t:5:126)
+each at:5:1481 | at Array.forEach (<anonymous>) | at new E:5:1459)
+plain at Base:5:690) | at:5:1533 | at t:5:126)
+at Base
+at new Base
+capture at new C:5:1763) | at:5:1796 | at t:5:126)
+capture skip at new D:5:1921) | at:5:1932 | at t:5:126)
+vm fault at new V:5:1987) | at:5:1992 | at t:5:126)
