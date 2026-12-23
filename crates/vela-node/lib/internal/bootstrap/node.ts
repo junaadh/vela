@@ -859,7 +859,7 @@ defineLazyProperties(
 {
   const { Buffer } = require('node:buffer');
   let _Buffer = Buffer;
-  setLibrary(primordials, Buffer.prototype);
+  setLibrary(() => primordials, Buffer.prototype);
   ObjectDefineProperty(globalThis, 'Buffer', {
     __proto__: null,
     get(): typeof Buffer {

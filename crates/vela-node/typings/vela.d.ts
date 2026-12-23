@@ -881,7 +881,7 @@ declare module 'vela:addons' {
   export function version(): string;
   export function load(path: string, global: typeof globalThis, node: number): unknown;
   /** What Node-API uses of the library, whatever the program does to `globalThis` later. */
-  export function setLibrary(library: typeof primordials, bufferPrototype: Buffer): void;
+  export function setLibrary(library: () => typeof primordials, bufferPrototype: Buffer): void;
 }
 
 declare module 'vela:node/shared' {

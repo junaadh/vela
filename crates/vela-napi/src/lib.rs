@@ -163,6 +163,8 @@ pub type Script = std::rc::Rc<dyn Fn(&mut Cx<'_>, String) -> std::result::Result
 /// program then puts in the place of a built-in on `globalThis` changes nothing.
 #[derive(Clone, Copy)]
 pub struct Library {
+    /// Gives `primordials`. A function, as making them all takes a tenth of the time a
+    /// program takes to start, and few load an addon.
     primordials: Root,
     /// `Buffer.prototype`.
     pub(crate) buffer_proto: Root,
@@ -477,7 +479,10 @@ pub(crate) fn builtin(env: &Env, cx: &mut Cx<'_>, which: Builtin) -> Result<Hand
             let (name, path) = BUILTINS[which as usize];
             let value = match env.library {
                 Some(library) => {
-                    let primordials = cx.rooted(library.primordials)?;
+                    let give = cx.rooted(library.primordials)?;
+                    let give = cx.push_handle(give)?;
+                    let primordials = call(cx, give, None, &[])?;
+                    let primordials = cx.handle_at(primordials)?;
                     cx.get(primordials, name)?
                 }
                 None => {
