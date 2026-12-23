@@ -5,6 +5,7 @@
 //! instead of aliased.
 
 use super::{Heap, NO_HOST, V, Val};
+use crate::api::NativeFn;
 use std::any::{Any, TypeId};
 
 /// The slots of host values.
@@ -21,6 +22,8 @@ enum Slot {
     /// Taken out by a host call in progress, of the type given.
     Taken(TypeId),
     Value(Box<dyn Any>),
+    /// The body of a native function.
+    Body(NativeFn),
 }
 
 /// Why a host value could not be taken.
@@ -39,14 +42,14 @@ impl Hosted {
         self.classes.clear();
     }
 
-    fn alloc(&mut self, value: Box<dyn Any>) -> u32 {
+    fn alloc(&mut self, slot: Slot) -> u32 {
         match self.free.pop() {
             Some(index) => {
-                self.slots[index as usize] = Slot::Value(value);
+                self.slots[index as usize] = slot;
                 index
             }
             None => {
-                self.slots.push(Slot::Value(value));
+                self.slots.push(slot);
                 (self.slots.len() - 1) as u32
             }
         }
@@ -91,6 +94,17 @@ impl Heap {
     /// Gives `object` `value` to carry: false if it is not an object or already
     /// carries one.
     pub(crate) fn attach(&mut self, object: Val, value: Box<dyn Any>) -> bool {
+        let size = std::mem::size_of_val(&*value);
+        self.attach_slot(object, Slot::Value(value), size)
+    }
+
+    /// Gives `object` the body of a native function to carry, as [Heap::attach] does.
+    pub(crate) fn attach_body(&mut self, object: Val, body: NativeFn) -> bool {
+        let size = std::mem::size_of_val(&*body);
+        self.attach_slot(object, Slot::Body(body), size)
+    }
+
+    fn attach_slot(&mut self, object: Val, slot: Slot, size: usize) -> bool {
         let Some(index) = self.host_object(object) else {
             return false;
         };
@@ -98,10 +112,19 @@ impl Heap {
             Some(rec) if rec.host == NO_HOST => {}
             _ => return false,
         }
-        self.allocated += std::mem::size_of_val(&*value);
-        let slot = self.hosted.alloc(value);
+        self.allocated += size;
+        let slot = self.hosted.alloc(slot);
         self.objects.items[index as usize].host = slot;
         true
+    }
+
+    /// The body of a native function `object` carries.
+    #[inline(always)]
+    pub(crate) fn body(&self, object: Val) -> Option<&NativeFn> {
+        match self.hosted.slots.get(self.host_slot(object)? as usize)? {
+            Slot::Body(body) => Some(body),
+            _ => None,
+        }
     }
 
     /// Takes out the `T` `object` carries, for [Heap::put_back].
@@ -119,14 +142,6 @@ impl Heap {
         Ok(value.downcast().expect("checked above"))
     }
 
-    /// The `T` `object` carries, in place, unless a call in progress took it out.
-    pub(crate) fn hosted<T: Any>(&self, object: Val) -> Option<&T> {
-        match self.hosted.slots.get(self.host_slot(object)? as usize)? {
-            Slot::Value(value) => value.downcast_ref(),
-            _ => None,
-        }
-    }
-
     /// Puts back what [Heap::take_hosted] took from `object`.
     pub(crate) fn put_back<T: Any>(&mut self, object: Val, value: Box<T>) {
         if let Some(slot) = self.host_slot(object)
@@ -142,7 +157,7 @@ impl Heap {
         self.host_slot(object).is_some_and(|slot| match &self.hosted.slots[slot as usize] {
             Slot::Value(value) => value.is::<T>(),
             Slot::Taken(id) => *id == TypeId::of::<T>(),
-            Slot::Free => false,
+            Slot::Free | Slot::Body(_) => false,
         })
     }
 

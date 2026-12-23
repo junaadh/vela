@@ -20,7 +20,7 @@ import { StdioWriteStream } from 'node:internal/process/stdio';
 import { setHost as setLoaderHost } from 'node:internal/modules/cjs/loader';
 import { emitWarning, onWarning } from 'node:internal/process/warning';
 import { parseFileMode, validateInteger, validateString } from 'node:internal/validators';
-import { load as hostLoadAddon, version as napiVersion } from 'vela:addons';
+import { load as hostLoadAddon, setLibrary, version as napiVersion } from 'vela:addons';
 import { compileWrapper, evalCode as hostEvalCode, evalGlobal as hostEvalGlobal, evalScript as hostEvalScript, resolveImport, resolveRequire as hostResolveRequire } from 'vela:eval';
 import {
   abort as hostAbort,
@@ -859,6 +859,7 @@ defineLazyProperties(
 {
   const { Buffer } = require('node:buffer');
   let _Buffer = Buffer;
+  setLibrary(primordials, Buffer.prototype);
   ObjectDefineProperty(globalThis, 'Buffer', {
     __proto__: null,
     get(): typeof Buffer {

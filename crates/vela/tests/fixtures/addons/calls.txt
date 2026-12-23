@@ -1,0 +1,101 @@
+receiver and arguments: [true, 3, 1, "two", null]
+no arguments: [true, 0]
+fewer than its parameters: [1, undefined, "default"]
+rest: [1, [2, 3]]
+sloppy receiver: "objecttrue"
+strict receiver: "number"
+closure: [1, 2, 2]
+bound: [true, 2, "bound", 1]
+proxy: ["trap", 2]
+built-in: 9
+built-in calling back: [2, 4, 6]
+generator: [1, 2]
+native: [5, 1, 2, 3, Object{"name":"self"}]
+native from native: [1, "a", undefined, undefined, Object{"name":"self"}]
+class: throws TypeError: Class constructor A cannot be invoked without 'new'
+not a function: -1
+given none: [0, undefined, undefined, undefined, true]
+given more: [5, 1, 2, 3, Object{"name":"self"}]
+given spread: [3, 1, undefined, 3, Object{"name":"self"}]
+spread: [2, 7, 8, undefined, Object{"name":"self"}]
+method: [1, 1, undefined, undefined, Object{"name":"object"}]
+as an accessor: [0, undefined, undefined, undefined, Object{"name":"it"}]
+as a callback: [[3, 0], [3, 1]]
+sort by it: [1, 2, 3]
+returns nothing: undefined
+new.target: [null, true, function Array]
+first class: Point{"x":1,"y":2}
+first derived: Point3{"x":1,"y":2,"z":3,"sum":6}
+first extending a built-in: [true, 3, 3]
+first returning an object: true
+first returning undefined: Primitive{"a":1}
+first function: Old{"a":"a"}
+again class: Point{"x":1,"y":2}
+again derived: Point3{"x":1,"y":2,"z":3,"sum":6}
+again extending a built-in: [true, 3, 3]
+again returning an object: true
+again returning undefined: Primitive{"a":1}
+again function: Old{"a":"a"}
+its new.target: [Target{"same":true}, Target{"same":true}]
+a replaced prototype: Replaced{"same":true}
+a primitive prototype: true
+a getter as prototype: [["read"], false, true]
+bound class: Point{"x":8,"y":9}
+proxy class: Object{"trapped":2}
+built-in class: [2, 5, Error: made]
+arrow: "TypeError"
+async function: "TypeError"
+construct no function: -1
+constructor that throws: throws RangeError: no
+derived without super: "ReferenceError"
+construct inside construct: Outer{"inner":{"x":1,"y":true}}
+call inside construct: Outer{"after":true}
+throw through: throws TypeError: through
+throw a value: ["caught", 17]
+attempt: [[true, "x"], [false, "fine"]]
+finally: ["finally", "catch"]
+throw two deep: [true, Error: deep]
+after throws: 4950
+many calls: 999000
+many that collect: 1000000
+callback that fails late: throws Error: at 500
+inside a generator: [1, "middle", 5]
+resuming a generator: [1, 2, true]
+recursion: 200
+overflow: true
+after the overflow: "fine"
+stack: ["inner", "middle", "outer"]
+stack through a constructor: ["inner", "Built"]
+stack of a thrown error: ["middle", "outer"]
+stack position: ["118:28", "118:17"]
+has: [true, true, true, true, true, false, true]
+has in an array: [true, false, true, true, true]
+has of a function: [true, false, true]
+has with a trap: [true, false]
+has with a trap that throws: throws Error: trap
+has on a chain with a proxy: true
+has calls no getter: true
+has by object: true
+has of primitives: [false, false, false]
+has of undefined: throws TypeError: Cannot convert undefined or null to object
+has of null: throws TypeError: Cannot convert undefined or null to object
+edit a primitive: [[undefined, false, true, ["0", "1", "2", "3", "length"]], [undefined, false, true, []]]
+status and exception of undefined: [true, "TypeError"]
+instanceof: [[0, true], [0, false], [5, false, "ERR_NAPI_CONS_FUNCTION"], [5, false, "ERR_NAPI_CONS_FUNCTION"], [2, false, undefined]]
+receiver of a primitive: [["object", "Number"], ["object", "String"]]
+text "" 8: [0, 0, 0, 238]
+text "hello" 64: [5, 5, 104, 101, 108, 108, 111, 0, 238]
+text "hello" 6: [5, 5, 104, 101, 108, 108, 111, 0, 238]
+text "hello" 5: [5, 4, 104, 101, 108, 108, 0, 238]
+text "hello" 1: [5, 0, 0, 238]
+text "héé" 4: [5, 3, 104, 195, 169, 0, 238]
+text "héé" 3: [5, 1, 104, 0, 238]
+text "π≈3" 5: [6, 2, 207, 128, 0, 238]
+text "a😀b" 5: [6, 1, 97, 0, 238]
+text "a😀b" 6: [6, 5, 97, 240, 159, 152, 128, 0, 238]
+text "\ud83d" 8: [3, 3, 239, 191, 189, 0, 238]
+text "x\ude00y" 8: [5, 5, 120, 239, 191, 189, 121, 0, 238]
+text "xxxxxxxxxxxxxxxxxxxxé" 22: [22, 20, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 120, 0, 238]
+text "babababcd" 12: [9, 9, 98, 97, 98, 97, 98, 97, 98, 99, 100, 0, 238]
+text of a number: -3
+replaced globals: [[2, true, true, ["a"]], true, true, Point{"x":1,"y":2}]

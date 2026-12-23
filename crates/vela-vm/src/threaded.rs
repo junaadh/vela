@@ -9,7 +9,7 @@ use crate::heap::direct::Each;
 use crate::{
     Fault, Exit, Host, Limits, Program, RunError, Vm,
     load::Insn,
-    heap::{ClosureRec, direct::{Entry, Leaf}},
+    heap::{ClosureRec, direct::{Direct, Entry, Leaf}},
     value::{V, Val},
     Call, Frame, Made,
 };
@@ -102,6 +102,15 @@ impl<'a> Cx<'a> {
     }
 }
 
+impl Cx<'_> {
+    /// [Drop] for a run that ended, whose outcome was taken: nothing else is left to drop.
+    #[inline(always)]
+    fn close(self) {
+        self.vm.budget += self.steps;
+        core::mem::forget(self);
+    }
+}
+
 impl Drop for Cx<'_> {
     fn drop(&mut self) {
         // What the run took from the budget and did not spend goes back.
@@ -121,7 +130,9 @@ pub(crate) fn run_threaded(
     let info = program.funcs[func as usize].get();
     let (pc, top) = vm.resume_at.take().unwrap_or((info.entry as usize, base + info.frame as usize));
     let mut cx = Cx::new(vm, program, host, limits);
-    cx.run(pc, base, top)
+    let result = cx.run(pc, base, top);
+    cx.close();
+    result
 }
 
 /// `a + b` when they are not both numbers: string concatenation if either is a
@@ -1569,6 +1580,28 @@ handler! {
 }
 
 handler! {
+    /// Makes `cx.call`, a step spent for it, of a function with a native body.
+    #[inline(never)]
+    fn op_call_body(code, pc, cx) {
+        let call = cx.call;
+        let (base, top) = (cx.base, cx.top);
+        // For a stack captured in what is called.
+        cx.vm.fault_pc = pc;
+        match cx.vm.call_body_here(cx.program, cx.host, cx.limits, call.callee, call.this, call.args, base, top) {
+            Ok(Some(value)) => {
+                refresh!();
+                w!(call.dst, value);
+                safepoint!();
+                next!(pc + 1)
+            }
+            // `new`.
+            Ok(None) => slow!(op_make_call),
+            Err(error) => fail!(error),
+        }
+    }
+}
+
+handler! {
     /// Makes `cx.call`, a step spent for it, through `cx.leaf`.
     #[inline(never)]
     fn op_call_leaf(code, pc, cx) {
@@ -1731,7 +1764,8 @@ handler! {
     fn op_return_last(code, pc, cx) {
         decode!(Insn::Return { src });
         let value = r!(src);
-        let (pc, base, top) = match cx.vm.return_from_task(cx.program.func_base, value) {
+        let resumer = if cx.vm.in_task() { cx.vm.return_from_task(cx.program.func_base, value) } else { None };
+        let (pc, base, top) = match resumer {
             Some(Ok(next)) => next,
             Some(Err(error)) => fail!(error),
             None => {
@@ -3175,6 +3209,10 @@ handlers! {
                 cx.leaf = leaf;
                 slow!(op_call_leaf)
             }
+            Some(Entry { direct: Direct::Body, .. }) => {
+                cx.call = Call { callee: r!(callee), this: Val::UNDEFINED, args: args + 1, dst, left: false };
+                slow!(op_call_body)
+            }
             Some(_) => None,
         };
         let Some(entry) = entered else {
@@ -3834,6 +3872,10 @@ handlers! {
                 cx.call = Call { callee, this: target, args: args + 1, dst, left: false };
                 cx.leaf = leaf;
                 slow!(op_call_leaf)
+            }
+            Some(Entry { direct: Direct::Body, .. }) => {
+                cx.call = Call { callee, this: target, args: args + 1, dst, left: false };
+                slow!(op_call_body)
             }
             Some(_) => None,
         };

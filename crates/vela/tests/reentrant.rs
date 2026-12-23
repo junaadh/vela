@@ -34,8 +34,8 @@ fn rt(stress: bool) -> Rt {
         .function("make", |cx: &mut Cx, name: String| -> Result<JsValue, Throw> {
             let function = cx.new_function(&name, 2, |cx, call| {
                 let mut sum = 0.0;
-                for &arg in call.args {
-                    sum += cx.as_number(arg)?.unwrap_or(0.0);
+                for index in 0..call.args.len() {
+                    sum += cx.as_number(cx.argument(call.args, index)?)?.unwrap_or(0.0);
                 }
                 let construct = cx.kind(call.new_target)? != vela::Kind::Undefined;
                 if construct {
@@ -43,9 +43,8 @@ fn rt(stress: bool) -> Rt {
                     cx.set(call.this, "sum", cx.number(sum))?;
                     return Ok(cx.undefined());
                 }
-                if let Some(&last) = call.args.last()
-                    && cx.as_function(last)?.is_some()
-                {
+                let last = cx.argument(call.args, call.args.len().wrapping_sub(1))?;
+                if cx.as_function(last)?.is_some() {
                     let this = call.this;
                     return cx.call(last, this, &[cx.number(sum)]);
                 }
@@ -57,9 +56,9 @@ fn rt(stress: bool) -> Rt {
         // `maker()`: a native function that makes native functions.
         .function("maker", |cx: &mut Cx| -> Result<JsValue, Throw> {
             let outer = cx.new_function("maker", 0, |cx, call| {
-                let base = cx.as_number(call.args.first().copied().unwrap_or(cx.undefined()))?.unwrap_or(0.0);
+                let base = cx.as_number(cx.argument(call.args, 0)?)?.unwrap_or(0.0);
                 let inner = cx.new_function("adder", 1, move |cx, call| {
-                    let x = cx.as_number(call.args.first().copied().unwrap_or(cx.undefined()))?.unwrap_or(0.0);
+                    let x = cx.as_number(cx.argument(call.args, 0)?)?.unwrap_or(0.0);
                     Ok(cx.number(base + x))
                 })?;
                 Ok(inner.value())

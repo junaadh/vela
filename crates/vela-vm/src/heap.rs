@@ -3165,8 +3165,7 @@ impl Heap {
             _ => {}
         }
         let named = |heap: &mut Self, name: &str| -> Result<u32, RunError> {
-            let units: Vec<u16> = name.encode_utf16().collect();
-            let name = heap.alloc_str(&units)?;
+            let name = heap.alloc_utf8(name)?;
             heap.key(pool, name)
         };
         self.add_property(index, LENGTH, Val::num(f64::from(length)), shape::CONFIGURABLE)?;
@@ -6916,6 +6915,20 @@ impl Heap {
         }
     }
 
+    /// Whether `proto` is on `value`'s prototype chain, as far as that is plain objects.
+    pub(crate) fn on_chain(&self, value: Val, proto: Val) -> bool {
+        let (Some(mut index), Some(proto)) = (value.as_object(), proto.as_object()) else {
+            return false;
+        };
+        while let Some(rec) = self.objects.get(index).filter(|rec| rec.proxy == NO_PROXY) {
+            index = self.shapes.proto(rec.shape);
+            if index == proto {
+                return true;
+            }
+        }
+        false
+    }
+
     /// OrdinaryHasInstance: false for a `class` that is not callable; a bound function's
     /// target decides for it; else whether `class.prototype` is on `value`'s chain.
     pub(crate) fn ordinary_has_instance(
@@ -7194,6 +7207,16 @@ impl Heap {
             return None;
         }
         self.found(rec, ic)
+    }
+
+    /// The value of `target`'s own property `atom`, when it is a data property of an object
+    /// or of a function that has its properties already.
+    pub(crate) fn own_data(&mut self, target: Val, atom: u32) -> Option<Val> {
+        let index = target.as_object().or_else(|| self.function_props(target))?;
+        let rec = self.objects.get(index).filter(|rec| rec.proxy == NO_PROXY)?;
+        let (shape, start) = (rec.shape, rec.start);
+        let (slot, _) = self.shapes.property(shape, atom).filter(|(_, flags)| flags & shape::ACCESSOR == 0)?;
+        self.slots.data.get((start + slot) as usize).copied()
     }
 
     /// The object with the properties of function `f`, if it has one yet.

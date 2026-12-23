@@ -71,7 +71,7 @@ pub fn number_text(n: f64) -> String {
     String::from_utf16_lossy(&units)
 }
 pub use api::{
-    Array, ArrayBuffer, Cx, Element, ElementKind, Function, Handle, Invocation, JsString, JsValue, Key, Kind, NativeFn,
+    Arguments, Array, ArrayBuffer, Cx, Element, ElementKind, Function, Handle, Invocation, JsString, JsValue, Key, Kind, NativeFn,
     Object, Root, Throw, TypedArray, Unhosted, ViewInfo, WeakRoot, with_utf8,
 };
 use heap::bigint::Arith;
@@ -1303,7 +1303,6 @@ struct Interrupted {
     callee: Val,
     resume_mode: Val,
     fault_pc: usize,
-    awaiting: Vec<Awaiting>,
     pending: Option<heap::Pending>,
     uncaught_frames: Vec<StackFrame>,
 }
@@ -1803,20 +1802,11 @@ impl Vm {
             }
         }
         let result = if self.preview_functions.is_some() {
-            // Route every preview call through the checked frame entry below.
+            // Route every preview call through the checked frame entry below. Not the calls
+            // of a function the host allowed itself, which are nested runs.
             self.run::<_, false>(program, func, host, limits, base)
-        } else if self.counting {
-            self.run::<_, true>(program, func, host, limits, base)
         } else {
-            #[cfg(feature = "threaded")]
-            {
-                threaded::run_threaded(self, program, func, host, limits, base)
-            }
-
-            #[cfg(not(feature = "threaded"))]
-            {
-                self.run::<_, false>(program, func, host, limits, base)
-            }
+            self.run_loop(program, func, host, limits, base)
         };
         self.entry_base = prev_base;
         self.main_program = prev_main;
@@ -1826,6 +1816,7 @@ impl Vm {
 
     /// Sets `active_host`, `entry_base` and `main_program` for a run in `program` at `base`;
     /// `leave_dyn` must run before `host` or `program` is dropped.
+    #[inline(always)]
     fn enter_dyn(&mut self, program: &Program, host: &dyn Host, base: usize) -> DynRun {
         let saved = DynRun {
             host: self.active_host,
@@ -1845,32 +1836,33 @@ impl Vm {
         saved
     }
 
+    /// Runs `func` in the loop this run needs.
+    #[inline(always)]
+    fn run_loop<H: Host>(&mut self, program: &Program, func: u32, host: &H, limits: Limits, base: usize) -> Result<Val, RunError> {
+        if self.counting {
+            return self.run::<_, true>(program, func, host, limits, base);
+        }
+        #[cfg(feature = "threaded")]
+        {
+            threaded::run_threaded(self, program, func, host, limits, base)
+        }
+        #[cfg(not(feature = "threaded"))]
+        {
+            self.run::<_, false>(program, func, host, limits, base)
+        }
+    }
+
+    #[inline(always)]
     fn leave_dyn(&mut self, saved: DynRun) {
         self.entry_base = saved.base;
         self.main_program = saved.main;
         self.active_host = saved.host;
     }
 
+    #[inline(always)]
     fn run_any_dyn(&mut self, program: &Program, func: u32, host: &dyn Host, limits: Limits, base: usize) -> Result<Val, RunError> {
         let saved = self.enter_dyn(program, host, base);
-        let result = {
-            #[cfg(feature = "threaded")]
-            {
-                threaded::run_threaded(self, program, func, host, limits, base)
-            }
-            #[cfg(not(feature = "threaded"))]
-            {
-                struct DynHost<'a>(&'a dyn Host);
-                impl Host for DynHost<'_> {
-                    fn resolve(&self, module: &str, name: &str) -> Option<u32> { self.0.resolve(module, name) }
-                    fn call(&self, id: u32, cx: &mut Cx, args: &[JsValue]) -> Result<JsValue, Throw> { self.0.call(id, cx, args) }
-                    fn is_async(&self, id: u32) -> bool { self.0.is_async(id) }
-                    fn call_async(&self, id: u32, cx: &mut Cx, args: &[JsValue], slot: u32) -> Result<(), Throw> { self.0.call_async(id, cx, args, slot) }
-                    fn interrupted(&self) -> bool { self.0.interrupted() }
-                }
-                self.run::<_, false>(program, func, &DynHost(host), limits, base)
-            }
-        };
+        let result = self.run_loop(program, func, &host, limits, base);
         self.leave_dyn(saved);
         result
     }
@@ -1925,6 +1917,7 @@ impl Vm {
     /// [`call_foreign_values`](Self::call_foreign_values) once the `argc` arguments are at
     /// `top`.
     #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
     fn call_foreign(
         &mut self,
         current: &Program,
@@ -1940,6 +1933,26 @@ impl Vm {
         if stacker::remaining_stack().is_some_and(|left| left < NEST_STACK) {
             return Err(RunError::CallLimit);
         }
+        let result = self.call_apart(current, host, limits, top, global_func, callee, captures, this, argc);
+        self.nested_result(result)
+    }
+
+    /// [`call_foreign`](Self::call_foreign) with enough of the native stack left: a throw
+    /// out of it is `Fault::NestedThrow`.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn call_apart(
+        &mut self,
+        current: &Program,
+        host: &dyn Host,
+        limits: Limits,
+        top: usize,
+        global_func: u32,
+        callee: Val,
+        captures: Option<ClosureRec>,
+        this: Val,
+        argc: usize,
+    ) -> Result<Val, RunError> {
         let (target, func) = self.foreign(current, global_func)?;
         let saved = self.interrupt(current, captures, this, callee);
         let result = self.run_passed(target, func, host, limits, top, callee, captures, this, argc);
@@ -1948,6 +1961,7 @@ impl Vm {
     }
 
     /// The program of function `global_func`, compiled if it was not, and its place there.
+    #[inline(always)]
     fn foreign<'a>(&mut self, current: &'a Program, global_func: u32) -> Result<(&'a Program, u32), RunError> {
         let compiled = self.compiled(self.resolve_foreign(current, global_func)?.0, global_func)?;
         self.resolve_foreign(current, compiled)
@@ -1955,6 +1969,7 @@ impl Vm {
 
     /// Sets aside the run of `current`, whose call instruction at `fault_pc` enters a
     /// function of another program: [`restore`](Self::restore) puts it back.
+    #[inline(always)]
     fn interrupt(&mut self, current: &Program, captures: Option<ClosureRec>, this: Val, callee_val: Val) -> Interrupted {
         // The frames above are this program's callers. The function making the foreign
         // call is the one running, so it has no frame yet: its call instruction is
@@ -1987,7 +2002,6 @@ impl Vm {
             callee: self.callee,
             resume_mode: self.resume_mode,
             fault_pc: self.fault_pc,
-            awaiting: Vec::new(),
             pending: self.heap.pending.take(),
             uncaught_frames: std::mem::take(&mut self.uncaught_frames),
         };
@@ -1997,6 +2011,7 @@ impl Vm {
         saved
     }
 
+    #[inline(always)]
     fn restore(&mut self, saved: Interrupted) {
         self.nesting -= 1;
         let (frames, awaiting) = self
@@ -2036,7 +2051,8 @@ impl Vm {
         values: &[Val],
     ) -> Result<Val, RunError> {
         let argc = self.pass_values(values, base);
-        self.run_passed(target, func, host, limits, base, callee, captures, this, argc)
+        let result = self.run_passed(target, func, host, limits, base, callee, captures, this, argc);
+        self.nested_result(result)
     }
 
     /// Opens a frame at `base` and sets per-call receiver, callee and realm.
@@ -2066,17 +2082,18 @@ impl Vm {
     #[inline(always)]
     fn nested_result(&mut self, result: Result<Val, RunError>) -> Result<Val, RunError> {
         match result {
-            Err(error) if matches!(error.inner(), RunError::Fault(Fault::NestedThrow)) => {
-                let thrown = self.nested_thrown.take().unwrap_or(Val::UNDEFINED);
+            Ok(value) => Ok(value),
+            Err(error) => {
+                let thrown = self.nested_throw(error)?;
                 self.thrown = Some(thrown);
                 Err(RunError::Fault(Fault::HostThrow))
             }
-            result => result,
         }
     }
 
     /// [`run_call`](Self::run_call) once the `argc` arguments are at `base`.
     #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
     fn run_passed(
         &mut self,
         target: &Program,
@@ -2093,8 +2110,7 @@ impl Vm {
         self.enter_realm(target, func + target.func_base, captures, false);
         let realm = self.current_realm;
         self.prepare_call(info, captures, base, argc, callee, this, realm)?;
-        let result = self.run_any_dyn(target, func, host, limits, base);
-        self.nested_result(result)
+        self.run_any_dyn(target, func, host, limits, base)
     }
 
     /// `array.map(f)` and its kin, the `argc` arguments at `top`: the loop's frame pushed
@@ -3004,10 +3020,10 @@ impl Vm {
 
     /// A call of a function with a native body: `vals` is `[callee, this, new.target,
     /// arguments]`, from `NATIVE`.
-    fn native_call<H: Host>(
+    fn native_call(
         &mut self,
         program: &Program,
-        host: &H,
+        host: &dyn Host,
         vals: &[JsValue],
         limits: Limits,
         top: usize,
@@ -3016,63 +3032,75 @@ impl Vm {
         let &[callee, this, new_target, list] = vals else {
             return Err(broken());
         };
-        let [callee, this, new_target, list] = [callee.val, this.val, new_target.val, list.val];
-        let V::Closure(index) = callee.unpack() else {
+        let V::Closure(index) = callee.val.unpack() else {
             return Err(broken());
         };
         let rec = self.heap.closure(index).ok_or_else(broken)?;
-        let V::Array(list) = list.unpack() else {
-            return Err(broken());
-        };
-        let epoch = self.epoch;
-        let args: Vec<JsValue> = self.heap.elements(list).iter().map(|&val| JsValue { val, epoch }).collect();
-        self.run_body(program, host, limits, top, callee, rec, this, new_target, &args)
+        let argc = self.pass_spread(program, list.val, top).map_err(Throw::Vm)?;
+        self.hand_over(this.val, argc, top);
+        self.run_body(program, host, limits, callee.val, rec, this.val, new_target.val, argc, top)
     }
 
-    /// The native body of `callee`, a closure of `NATIVE`, called. Its first captured cell
+    /// The native body of `callee`, a closure of `NATIVE`, called in the scope that `this`
+    /// and the `argc` arguments after it on the handle stack begin. Its first captured cell
     /// holds the object that carries the body, its second what the body keeps.
     #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
     fn run_body(
         &mut self,
         program: &Program,
         host: &dyn Host,
         limits: Limits,
-        top: usize,
         callee: Val,
         rec: ClosureRec,
         this: Val,
         new_target: Val,
-        args: &[JsValue],
+        argc: usize,
+        top: usize,
     ) -> Result<Val, Throw> {
         let broken = || Throw::Vm(RunError::Fault(Fault::NativeWithoutBody));
         let &[carrier, held] = self.heap.captures(rec).ok_or_else(broken)? else {
             return Err(broken());
         };
-        let carrier = *self.heap.cell_mut(carrier).ok_or_else(broken)?;
-        let held = *self.heap.cell_mut(held).ok_or_else(broken)?;
+        let carrier = *self.heap.cells.get(carrier).ok_or_else(broken)?;
+        let held = *self.heap.cells.get(held).ok_or_else(broken)?;
         // A clone of the `Rc`: the function may be collected while its body runs.
-        let body = self.heap.hosted::<NativeFn>(carrier).ok_or_else(broken)?.clone();
+        let body = self.heap.body(carrier).ok_or_else(broken)?.clone();
         let epoch = self.epoch;
         let handle = |val| JsValue { val, epoch };
+        let scope = self.heap.handles.len() - argc - 1;
         let call = Invocation {
             callee: handle(callee),
             this: handle(this),
             new_target: handle(new_target),
             held: handle(held),
-            args,
+            args: api::Arguments { this: scope as u32, len: argc as u32 },
         };
         let mut cx = Cx {
             vm: self,
             program,
             inside: Some(api::Inside { host, limits, top }),
         };
-        body(&mut cx, call).and_then(|value| cx.val(value))
+        let result = match body(&mut cx, call) {
+            Ok(value) => cx.val(value),
+            Err(thrown) => Err(thrown),
+        };
+        self.heap.handles.truncate(scope);
+        result
+    }
+
+    /// Begins a scope on the handle stack with `this` and the `argc` arguments at `top`, for
+    /// [`run_body`](Self::run_body).
+    fn hand_over(&mut self, this: Val, argc: usize, top: usize) {
+        self.heap.handles.push(this);
+        self.heap.handles.extend_from_slice(&self.regs[top..top + argc]);
     }
 
     /// A call, not `new`, of `callee`, a function with a native body: as `NATIVE`'s code
     /// does it, without its frame or an array of the arguments. `None` for `new`.
     #[allow(clippy::too_many_arguments)]
-    fn call_body(
+    #[inline(always)]
+    pub(crate) fn call_body(
         &mut self,
         program: &Program,
         host: &dyn Host,
@@ -3086,20 +3114,56 @@ impl Vm {
         let Some(rec) = captures.filter(|_| !self.heap.construct_call) else {
             return Ok(None);
         };
-        // Below what JavaScript it calls runs in, where a collection sees them.
-        let end = top + argc;
-        self.reserve(end + 2);
-        self.regs[end] = callee;
-        self.regs[end + 1] = this;
-        let mut args = std::mem::take(&mut self.host_values);
-        args.clear();
-        let epoch = self.epoch;
-        args.extend(self.regs[top..end].iter().map(|&val| JsValue { val, epoch }));
-        let result = self.run_body(program, host, limits, end + 2, callee, rec, this, Val::UNDEFINED, &args);
-        self.host_values = args;
+        self.hand_over(this, argc, top);
+        self.finish_body(program, host, limits, callee, rec, this, argc, top)
+    }
+
+    /// [`call_body`](Self::call_body) for a call an instruction makes, whose operand list
+    /// `args` names the arguments in the frame at `base`.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    pub(crate) fn call_body_here(
+        &mut self,
+        program: &Program,
+        host: &dyn Host,
+        limits: Limits,
+        callee: Val,
+        this: Val,
+        args: u32,
+        base: usize,
+        top: usize,
+    ) -> Result<Option<Val>, RunError> {
+        let Some((_, Some(rec))) = self.function(callee).filter(|_| !self.heap.construct_call) else {
+            return Ok(None);
+        };
+        let slots = &program.operands[args as usize + 1..][..program.operands[args as usize] as usize];
+        self.heap.handles.push(this);
+        for &slot in slots {
+            self.heap.handles.push(self.regs[base + slot as usize]);
+        }
+        self.finish_body(program, host, limits, callee, rec, this, slots.len(), top)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn finish_body(
+        &mut self,
+        program: &Program,
+        host: &dyn Host,
+        limits: Limits,
+        callee: Val,
+        rec: ClosureRec,
+        this: Val,
+        argc: usize,
+        top: usize,
+    ) -> Result<Option<Val>, RunError> {
+        let result = self.run_body(program, host, limits, callee, rec, this, Val::UNDEFINED, argc, top);
         // The call's handles are spent.
         self.epoch = self.epoch.wrapping_add(1);
-        result.map(Some).map_err(|thrown| self.throw(thrown))
+        match result {
+            Ok(value) => Ok(Some(value)),
+            Err(thrown) => Err(self.throw(thrown)),
+        }
     }
 
     /// The error that throws `thrown` where the host was called.
@@ -3125,80 +3189,91 @@ impl Vm {
         }
     }
 
-    /// Calls `callee` with `this` and `args` from inside a host call, whose caller's frame
-    /// ends at `top`: JavaScript runs in frames above it, and the host call goes on once
-    /// the callee returns. What the callee returns, or (`Err`) what it throws, as
-    /// JavaScript would see it; errors JavaScript cannot catch (limits, interrupts) end
-    /// the call and the run.
+    /// Calls `callee` with `this` and the `argc` arguments at `top`, where the frame of the
+    /// caller of the host call this is in ends: JavaScript runs in frames from there, and the
+    /// host call goes on once the callee returns. What the callee returns, or (`Err`) what it
+    /// throws, as JavaScript would see it; errors JavaScript cannot catch (limits, interrupts)
+    /// end the call and the run.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn call_nested<H: Host>(
+    pub(crate) fn call_nested(
         &mut self,
         program: &Program,
-        host: &H,
+        host: &dyn Host,
         limits: Limits,
         top: usize,
         callee: Val,
         this: Val,
-        args: &[Val],
+        argc: usize,
     ) -> Result<Result<Val, Val>, RunError> {
         if stacker::remaining_stack().is_some_and(|left| left < NEST_STACK) {
             let error = self.heap.error_value(program.pool(), ErrorKind::RangeError, "Maximum call stack size exceeded")?;
             return Ok(Err(error));
         }
-        let main_prog = self.main_program_ref(program);
-        let func = *main_prog
-            .names
-            .get(APPLY)
-            .ok_or(Fault::WithoutApply)?;
-        let info = main_prog.funcs[func as usize].get();
-        let list = self.heap.new_array(args.iter().copied())?;
-        // `APPLY(callee, this, list)`, in a frame above the caller's.
-        let base = top;
-        let argc = self.pass_values(&[callee, this, list], base);
-        self.open_frame(info, None, base, argc)?;
-        let frames = std::mem::take(&mut self.frames);
-        let saved = Interrupted {
-            handlers: std::mem::take(&mut self.handlers),
-            outer_depth: self.outer_depth,
-            task_floor: self.task_floor,
-            this_arg: self.this_arg,
-            current_realm: self.current_realm,
-            run_realm: self.run_realm,
-            callee: self.callee,
-            resume_mode: self.resume_mode,
-            fault_pc: self.fault_pc,
-            awaiting: std::mem::take(&mut self.awaiting),
-            pending: self.heap.pending.take(),
-            uncaught_frames: std::mem::take(&mut self.uncaught_frames),
+        let plain = self
+            .function(callee)
+            .filter(|&(func, _)| self.heap.direct(func).is_none() && self.preview_functions.is_none());
+        let (func, captures, callee, this, argc) = match plain {
+            Some((func, captures)) => (func, captures, callee, this, argc),
+            // Classes, bound and built-in functions: `APPLY(callee, this, list)` tells them apart.
+            None => {
+                let func = *self.main_program_ref(program).names.get(APPLY).ok_or(Fault::WithoutApply)?;
+                let list = self.heap.new_array(self.regs[top..top + argc].iter().copied())?;
+                let argc = self.pass_values(&[callee, this, list], top);
+                (func, None, Val::function(func), Val::UNDEFINED, argc)
+            }
         };
-        // The interrupted frames count against the call depth.
-        self.outer_depth += frames.len() + 1;
-        self.task_floor = self.heap.tasks.running.len();
-        self.nesting += 1;
         // JavaScript runs: the host's handles are spent.
         self.epoch = self.epoch.wrapping_add(1);
-        let result = self.run_any(main_prog, func, host, limits, base);
-        self.nesting -= 1;
-        self.frames = frames;
-        self.handlers = saved.handlers;
-        self.outer_depth = saved.outer_depth;
-        self.task_floor = saved.task_floor;
-        self.this_arg = saved.this_arg;
-        self.current_realm = saved.current_realm;
-        self.run_realm = saved.run_realm;
-        self.callee = saved.callee;
-        self.resume_mode = saved.resume_mode;
-        self.fault_pc = saved.fault_pc;
-        self.awaiting = saved.awaiting;
-        self.heap.pending = saved.pending;
-        self.uncaught_frames = saved.uncaught_frames;
-        match result {
+        match self.call_apart(program, host, limits, top, func, callee, captures, this, argc) {
             Ok(value) => Ok(Ok(value)),
-            Err(error) if matches!(error.inner(), RunError::Fault(Fault::NestedThrow)) => {
-                Ok(Err(self.nested_thrown.take().unwrap_or(Val::UNDEFINED)))
-            }
-            Err(error) => Err(error),
+            Err(error) => self.nested_throw(error).map(Err),
         }
+    }
+
+    /// What a run from inside a host call threw, when `error` is that.
+    #[cold]
+    fn nested_throw(&mut self, error: RunError) -> Result<Val, RunError> {
+        if matches!(error.inner(), RunError::Fault(Fault::NestedThrow)) {
+            return Ok(self.nested_thrown.take().unwrap_or(Val::UNDEFINED));
+        }
+        Err(error)
+    }
+
+    /// `new class(...)` from inside a host call, as [`call_nested`](Self::call_nested): the
+    /// class is at `top`, its `argc` arguments above it.
+    pub(crate) fn construct_nested(
+        &mut self,
+        program: &Program,
+        host: &dyn Host,
+        limits: Limits,
+        top: usize,
+        argc: usize,
+    ) -> Result<Result<Val, Val>, RunError> {
+        let class = self.regs[top];
+        let Some((ctor, object)) = self.instance(program, class) else {
+            let construct = self.heap.intrinsics[heap::CONSTRUCT];
+            return self.call_nested(program, host, limits, top, construct, Val::UNDEFINED, argc + 1);
+        };
+        self.regs[top] = object;
+        self.heap.constructing = Some((object, class));
+        let result = self.call_nested(program, host, limits, top + 1, ctor, object, argc);
+        self.heap.constructing = None;
+        self.heap.construct_call = false;
+        Ok(result?.map(|value| match value.unpack() {
+            V::Object(_) | V::Array(_) | V::Fn(_) | V::Closure(_) => value,
+            _ => self.regs[top],
+        }))
+    }
+
+    /// The function `new class` calls and the object it calls it on, when `new` has made
+    /// instances of `class` before and the function is JavaScript.
+    fn instance(&mut self, program: &Program, class: Val) -> Option<(Val, Val)> {
+        let pool = program.pool();
+        let ctor = self.heap.ctor(pool, class).filter(|ctor| self.heap.direct(ctor.func).is_none())?;
+        let proto = self.heap.own_data(class, value::PROTOTYPE)?;
+        let root = self.heap.instance_root(proto)?;
+        let object = self.heap.try_new_object_with(root, self.heap.shapes.widest(root), ctor.func)?;
+        Some((self.heap.constructor(class).unwrap_or(class), object))
     }
 
     /// Calls `function` with `this` and `args` in the heap the last [Vm::start] made,
@@ -3413,7 +3488,12 @@ impl Vm {
             self.regs[base + fixed] = self.heap.new_array(rest)?;
         }
         let locals = &mut self.regs[base + params..][..info.cleared as usize];
-        locals.fill(Val::UNINIT);
+        // Not `fill`, a call even for none: a conditional store is no `memset`.
+        for local in locals.iter_mut() {
+            if *local != Val::UNINIT {
+                *local = Val::UNINIT;
+            }
+        }
         if let Some(rec) = captures {
             let caps = self.heap.captures(rec).ok_or(Fault::ClosureRange)?;
             for (local, &cell) in locals.iter_mut().zip(caps) {
@@ -4254,7 +4334,8 @@ impl Vm {
                 let base = self.frames.last().map_or(self.entry_base, |frame| frame.top as usize);
                 let frame = program.frame_at(self.fault_pc).unwrap_or(0) as usize;
                 let top = base + frame;
-                match self.call_nested(program, &host, limits, top, call.function, call.this, call.args())? {
+                let argc = self.pass_values(call.args(), top);
+                match self.call_nested(program, host, limits, top, call.function, call.this, argc)? {
                     Ok(value) => value,
                     Err(_) => return Ok(None),
                 }
@@ -4338,8 +4419,7 @@ impl Vm {
     /// resumed it. The resumption, as the frame a return goes back to; `None` when no
     /// generator is running.
     fn leave_task(&mut self) -> Option<Frame> {
-        // Below the floor: generators a host call into JavaScript interrupted.
-        if self.heap.tasks.running.len() <= self.task_floor {
+        if !self.in_task() {
             return None;
         }
         let index = self.heap.tasks.running.pop()?;
@@ -4385,6 +4465,13 @@ impl Vm {
         let helper = self.heap.intrinsic(heap::ASYNC_STEPS + list[0] as usize);
         let values: Vec<Val> = list[2..][..list[1] as usize].iter().map(|&slot| self.regs[base + slot as usize]).collect();
         self.enter_spread(program, helper, Val::UNDEFINED, &values, base, top, ret_pc, dst.into(), limits)
+    }
+
+    /// Whether a generator of this run is running, not one a host call into JavaScript
+    /// interrupted.
+    #[inline(always)]
+    pub(crate) fn in_task(&self) -> bool {
+        self.heap.tasks.running.len() > self.task_floor
     }
 
     /// `return value` from the bottom of a task's stack: where its resumer goes on, or the
@@ -5661,6 +5748,7 @@ impl Vm {
 
     /// A resumed task owns its bottom frame. Foreign calls above it start
     /// another stack, whose root is the callee saved at the program boundary.
+    #[inline(always)]
     fn stack_root(&self) -> u64 {
         let tasks = &self.heap.tasks;
         match tasks.running.get(self.task_floor..).and_then(|active| active.last()) {

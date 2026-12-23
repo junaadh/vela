@@ -54,13 +54,17 @@ fn object_of(cx: &Cx<'_>, value: napi_value) -> Result<JsValue> {
     }
 }
 
-/// The value behind `value` as a target for a property access: anything but `undefined`
-/// and `null`, as ToObject allows.
-fn target_of(cx: &Cx<'_>, value: napi_value) -> Result<JsValue> {
-    let value = from_napi(cx, value)?;
-    match cx.kind(value)? {
-        Kind::Undefined | Kind::Null => Err(status(NAPI_OBJECT_EXPECTED)),
-        _ => Ok(value),
+/// `object` as a property access takes it, Node's CHECK_TO_OBJECT: a primitive's wrapper,
+/// and for `undefined` and `null` both V8's exception and a status that is not "pending".
+#[inline]
+fn object_in(env: &Env, cx: &mut Cx<'_>, object: napi_value) -> Result<Handle> {
+    let object = handle_of(object)?;
+    match to_object(env, cx, object) {
+        Err(Fail::Thrown(thrown)) => {
+            env.throw(cx, thrown);
+            Err(status(NAPI_OBJECT_EXPECTED))
+        }
+        made => made,
     }
 }
 
@@ -92,7 +96,7 @@ pub unsafe extern "C" fn napi_get_last_error_info(env: napi_env, result: *mut *c
     }
 }
 
-fn make_error(env: &Env, cx: &mut Cx<'_>, class: &str, code: napi_value, msg: napi_value, result: *mut napi_value) -> Result<()> {
+fn make_error(env: &Env, cx: &mut Cx<'_>, class: Builtin, code: napi_value, msg: napi_value, result: *mut napi_value) -> Result<()> {
     let message = from_napi(cx, msg)?;
     if cx.kind(message)? != Kind::String {
         return Err(status(NAPI_STRING_EXPECTED));
@@ -104,10 +108,7 @@ fn make_error(env: &Env, cx: &mut Cx<'_>, class: &str, code: napi_value, msg: na
         }
     }
     let msg = handle_of(msg)?;
-    let class = builtin(env, cx, &[class])?;
-    let args = cx.array_of(&[cx.handle_at(msg)?])?;
-    let args = cx.push_handle(args)?;
-    let error = call_builtin(env, cx, &["Reflect", "construct"], &[class, args])?;
+    let error = construct_builtin(env, cx, class, &[msg])?;
     if !code.is_null() {
         let code = from_napi(cx, code)?;
         let error = cx.handle_at(error)?;
@@ -118,26 +119,26 @@ fn make_error(env: &Env, cx: &mut Cx<'_>, class: &str, code: napi_value, msg: na
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_create_error(env: napi_env, code: napi_value, msg: napi_value, result: *mut napi_value) -> napi_status {
-    run(env, |env, cx| make_error(env, cx, "Error", code, msg, result))
+    run(env, |env, cx| make_error(env, cx, Builtin::Error, code, msg, result))
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_create_type_error(env: napi_env, code: napi_value, msg: napi_value, result: *mut napi_value) -> napi_status {
-    run(env, |env, cx| make_error(env, cx, "TypeError", code, msg, result))
+    run(env, |env, cx| make_error(env, cx, Builtin::TypeError, code, msg, result))
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_create_range_error(env: napi_env, code: napi_value, msg: napi_value, result: *mut napi_value) -> napi_status {
-    run(env, |env, cx| make_error(env, cx, "RangeError", code, msg, result))
+    run(env, |env, cx| make_error(env, cx, Builtin::RangeError, code, msg, result))
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn node_api_create_syntax_error(env: napi_env, code: napi_value, msg: napi_value, result: *mut napi_value) -> napi_status {
-    run(env, |env, cx| make_error(env, cx, "SyntaxError", code, msg, result))
+    run(env, |env, cx| make_error(env, cx, Builtin::SyntaxError, code, msg, result))
 }
 
 /// Makes the error `class(msg)` with `code` the pending exception.
-fn throw_new(env: &Env, cx: &mut Cx<'_>, class: &str, code: *const c_char, msg: *const c_char) -> Result<()> {
+fn throw_new(env: &Env, cx: &mut Cx<'_>, class: Builtin, code: *const c_char, msg: *const c_char) -> Result<()> {
     if msg.is_null() {
         return Err(status(NAPI_INVALID_ARG));
     }
@@ -167,29 +168,29 @@ pub unsafe extern "C" fn napi_throw(env: napi_env, error: napi_value) -> napi_st
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_throw_error(env: napi_env, code: *const c_char, msg: *const c_char) -> napi_status {
-    run(env, |env, cx| throw_new(env, cx, "Error", code, msg))
+    run(env, |env, cx| throw_new(env, cx, Builtin::Error, code, msg))
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_throw_type_error(env: napi_env, code: *const c_char, msg: *const c_char) -> napi_status {
-    run(env, |env, cx| throw_new(env, cx, "TypeError", code, msg))
+    run(env, |env, cx| throw_new(env, cx, Builtin::TypeError, code, msg))
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_throw_range_error(env: napi_env, code: *const c_char, msg: *const c_char) -> napi_status {
-    run(env, |env, cx| throw_new(env, cx, "RangeError", code, msg))
+    run(env, |env, cx| throw_new(env, cx, Builtin::RangeError, code, msg))
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn node_api_throw_syntax_error(env: napi_env, code: *const c_char, msg: *const c_char) -> napi_status {
-    run(env, |env, cx| throw_new(env, cx, "SyntaxError", code, msg))
+    run(env, |env, cx| throw_new(env, cx, Builtin::SyntaxError, code, msg))
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_is_error(env: napi_env, value: napi_value, result: *mut bool) -> napi_status {
     run(env, |env, cx| {
         let value = handle_of(value)?;
-        let class = builtin(env, cx, &["Error"])?;
+        let class = builtin(env, cx, Builtin::Error)?;
         let (value, class) = (cx.handle_at(value)?, cx.handle_at(class)?);
         let is = matches!(cx.kind(value)?, Kind::Object | Kind::Array | Kind::Function) && cx.instance_of(value, class)?;
         write(result, is)
@@ -306,7 +307,7 @@ pub unsafe extern "C" fn napi_create_array_with_length(env: napi_env, length: us
     run_js(env, |env, cx| {
         let length = cx.number(length as f64);
         let length = cx.push_handle(length)?;
-        let array = call_builtin(env, cx, &["Array"], &[length])?;
+        let array = call_builtin(env, cx, Builtin::Array, &[length])?;
         write_handle(result, array)
     })
 }
@@ -325,21 +326,21 @@ pub unsafe extern "C" fn node_api_create_object_with_properties(
             return Err(status(NAPI_INVALID_ARG));
         }
         let prototype = if prototype_or_null.is_null() { cx.push_handle(cx.null())? } else { handle_of(prototype_or_null)? };
-        let names = arguments(property_count, property_names)?;
-        let values = arguments(property_count, property_values)?;
-        for name in &names {
-            let name = cx.handle_at(*name)?;
+        let names = values_at(property_count, property_names)?;
+        let values = values_at(property_count, property_values)?;
+        for &name in names {
+            let name = from_napi(cx, name)?;
             if !matches!(cx.kind(name)?, Kind::String | Kind::Symbol) {
                 return Err(status(NAPI_NAME_EXPECTED));
             }
         }
         // Without a prototype there is no setter for a property to meet.
         let null = cx.push_handle(cx.null())?;
-        let object = call_builtin(env, cx, &["Object", "create"], &[null])?;
-        for (name, value) in names.into_iter().zip(values) {
-            set_property(env, cx, object, name, value)?;
+        let object = call_builtin(env, cx, Builtin::ObjectCreate, &[null])?;
+        for (&name, &value) in names.iter().zip(values) {
+            set_property(env, cx, object, handle_of(name)?, handle_of(value)?)?;
         }
-        call_builtin(env, cx, &["Reflect", "setPrototypeOf"], &[object, prototype])?;
+        call_builtin(env, cx, Builtin::ReflectSetPrototypeOf, &[object, prototype])?;
         write_handle(result, object)
     })
 }
@@ -533,7 +534,7 @@ pub unsafe extern "C" fn napi_create_symbol(env: napi_env, description: napi_val
             }
             vec![handle_of(description)?]
         };
-        let symbol = call_builtin(env, cx, &["Symbol"], &args)?;
+        let symbol = call_builtin(env, cx, Builtin::Symbol, &args)?;
         write_handle(result, symbol)
     })
 }
@@ -543,7 +544,7 @@ pub unsafe extern "C" fn node_api_symbol_for(env: napi_env, description: *const 
     run_js(env, |env, cx| {
         let text = cx.string(&c_text(description, length)?)?;
         let text = cx.push_handle(text)?;
-        let symbol = call_builtin(env, cx, &["Symbol", "for"], &[text])?;
+        let symbol = call_builtin(env, cx, Builtin::SymbolFor, &[text])?;
         write_handle(result, symbol)
     })
 }
@@ -551,18 +552,16 @@ pub unsafe extern "C" fn node_api_symbol_for(env: napi_env, description: *const 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_create_date(env: napi_env, time: f64, result: *mut napi_value) -> napi_status {
     run_js(env, |env, cx| {
-        let date = builtin(env, cx, &["Date"])?;
-        let args = cx.array_of(&[cx.number(time)])?;
-        let args = cx.push_handle(args)?;
-        let made = call_builtin(env, cx, &["Reflect", "construct"], &[date, args])?;
+        let time = cx.push_handle(cx.number(time))?;
+        let made = construct_builtin(env, cx, Builtin::Date, &[time])?;
         write_handle(result, made)
     })
 }
 
-/// Whether `value` is an instance of the built-in class at `path`.
-fn instance_of_builtin(env: &Env, cx: &mut Cx<'_>, value: napi_value, path: &[&str]) -> Result<bool> {
+/// Whether `value` is an instance of the class `which`.
+fn instance_of_builtin(env: &Env, cx: &mut Cx<'_>, value: napi_value, which: Builtin) -> Result<bool> {
     let value = handle_of(value)?;
-    let class = builtin(env, cx, path)?;
+    let class = builtin(env, cx, which)?;
     let (value, class) = (cx.handle_at(value)?, cx.handle_at(class)?);
     if !matches!(cx.kind(value)?, Kind::Object | Kind::Array | Kind::Function) {
         return Ok(false);
@@ -573,7 +572,7 @@ fn instance_of_builtin(env: &Env, cx: &mut Cx<'_>, value: napi_value, path: &[&s
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_is_date(env: napi_env, value: napi_value, result: *mut bool) -> napi_status {
     run(env, |env, cx| {
-        let is = instance_of_builtin(env, cx, value, &["Date"])?;
+        let is = instance_of_builtin(env, cx, value, Builtin::Date)?;
         write(result, is)
     })
 }
@@ -581,11 +580,15 @@ pub unsafe extern "C" fn napi_is_date(env: napi_env, value: napi_value, result: 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_get_date_value(env: napi_env, value: napi_value, result: *mut f64) -> napi_status {
     run_js(env, |env, cx| {
-        if !instance_of_builtin(env, cx, value, &["Date"])? {
+        if !instance_of_builtin(env, cx, value, Builtin::Date)? {
             return Err(status(NAPI_DATE_EXPECTED));
         }
-        let value_of = builtin(env, cx, &["Date", "prototype", "valueOf"])?;
-        let time = call(cx, value_of, Some(handle_of(value)?), &[])?;
+        let time = {
+            // Its receiver is the argument when it is from `primordials`.
+            let value_of = builtin(env, cx, Builtin::DatePrototypeValueOf)?;
+            let value = handle_of(value)?;
+            call(cx, value_of, Some(value), &[value])?
+        };
         let time = cx.handle_at(time)?;
         write(result, cx.as_number(time)?.unwrap_or(f64::NAN))
     })
@@ -657,9 +660,8 @@ pub unsafe extern "C" fn napi_get_array_length(env: napi_env, value: napi_value,
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_get_prototype(env: napi_env, object: napi_value, result: *mut napi_value) -> napi_status {
     run_js(env, |env, cx| {
-        target_of(cx, object)?;
-        let target = to_object(env, cx, handle_of(object)?)?;
-        let proto = call_builtin(env, cx, &["Reflect", "getPrototypeOf"], &[target])?;
+        let target = object_in(env, cx, object)?;
+        let proto = call_builtin(env, cx, Builtin::ReflectGetPrototypeOf, &[target])?;
         write_handle(result, proto)
     })
 }
@@ -667,8 +669,8 @@ pub unsafe extern "C" fn napi_get_prototype(env: napi_env, object: napi_value, r
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn node_api_set_prototype(env: napi_env, object: napi_value, value: napi_value) -> napi_status {
     run_js(env, |env, cx| {
-        object_of(cx, object)?;
-        call_builtin(env, cx, &["Object", "setPrototypeOf"], &[handle_of(object)?, handle_of(value)?])?;
+        let object = object_in(env, cx, object)?;
+        call_builtin(env, cx, Builtin::ObjectSetPrototypeOf, &[object, handle_of(value)?])?;
         Ok(())
     })
 }
@@ -820,30 +822,18 @@ pub unsafe extern "C" fn napi_get_value_string_utf8(
     run(env, |_, cx| {
         let value = from_napi(cx, value)?;
         let string = cx.as_string(value)?.ok_or(status(NAPI_STRING_EXPECTED))?;
-        let copy = |text: &str| {
-            if buf.is_null() {
-                return write(result, text.len());
-            }
-            if bufsize == 0 {
-                return if result.is_null() { Ok(()) } else { write(result, 0) };
-            }
-            // Whole characters only, as many as fit before the NUL.
-            let mut count = text.len().min(bufsize - 1);
-            while !text.is_char_boundary(count) {
-                count -= 1;
-            }
-            // SAFETY: room for `bufsize` bytes; `count < bufsize`.
-            unsafe {
-                std::ptr::copy_nonoverlapping(text.as_ptr(), buf.cast::<u8>(), count);
-                *buf.add(count) = 0;
-            }
-            if result.is_null() { Ok(()) } else { write(result, count) }
-        };
-        // In place when it can be; a lone surrogate is written as U+FFFD.
-        match cx.with_str(string, &copy)? {
-            Some(copied) => copied,
-            None => copy(&cx.to_rust_string(string)?),
+        if buf.is_null() {
+            return write(result, cx.utf8_len(string)?);
         }
+        let mut count = 0;
+        if bufsize > 0 {
+            // Whole characters only, as many as fit before the NUL.
+            // SAFETY: the addon's room for `bufsize` bytes.
+            let room = unsafe { std::slice::from_raw_parts_mut(buf.cast::<u8>(), bufsize) };
+            count = cx.write_utf8(string, &mut room[..bufsize - 1])?;
+            room[count] = 0;
+        }
+        if result.is_null() { Ok(()) } else { write(result, count) }
     })
 }
 
@@ -878,7 +868,7 @@ pub unsafe extern "C" fn napi_get_value_string_utf16(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_coerce_to_bool(env: napi_env, value: napi_value, result: *mut napi_value) -> napi_status {
     run_js(env, |env, cx| {
-        let coerced = call_builtin(env, cx, &["Boolean"], &[handle_of(value)?])?;
+        let coerced = call_builtin(env, cx, Builtin::Boolean, &[handle_of(value)?])?;
         write_handle(result, coerced)
     })
 }
@@ -890,18 +880,19 @@ pub unsafe extern "C" fn napi_coerce_to_number(env: napi_env, value: napi_value,
         if cx.kind(original)? == Kind::BigInt {
             return Err(Fail::Thrown(Throw::type_error("Cannot convert a BigInt value to a number")));
         }
-        let coerced = call_builtin(env, cx, &["Number"], &[handle_of(value)?])?;
+        let coerced = call_builtin(env, cx, Builtin::Number, &[handle_of(value)?])?;
         write_handle(result, coerced)
     })
 }
 
 /// ToObject: `value` itself if it is an object, else its wrapper.
+#[inline]
 fn to_object(env: &Env, cx: &mut Cx<'_>, value: Handle) -> Result<Handle> {
     let original = cx.handle_at(value)?;
     match cx.kind(original)? {
         Kind::Object | Kind::Array | Kind::Function => Ok(value),
         Kind::Undefined | Kind::Null => Err(Fail::Thrown(Throw::type_error("Cannot convert undefined or null to object"))),
-        _ => call_builtin(env, cx, &["Object"], &[value]),
+        _ => call_builtin(env, cx, Builtin::Object, &[value]),
     }
 }
 
@@ -920,7 +911,7 @@ pub unsafe extern "C" fn napi_coerce_to_string(env: napi_env, value: napi_value,
         if cx.kind(original)? == Kind::Symbol {
             return Err(Fail::Thrown(Throw::type_error("Cannot convert a Symbol value to a string")));
         }
-        let coerced = call_builtin(env, cx, &["String"], &[handle_of(value)?])?;
+        let coerced = call_builtin(env, cx, Builtin::String, &[handle_of(value)?])?;
         write_handle(result, coerced)
     })
 }
@@ -952,10 +943,13 @@ pub unsafe extern "C" fn napi_typeof(env: napi_env, value: napi_value, result: *
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_instanceof(env: napi_env, object: napi_value, constructor: napi_value, result: *mut bool) -> napi_status {
-    run_js(env, |_, cx| {
-        let class = from_napi(cx, constructor)?;
+    run_js(env, |env, cx| {
+        let class = object_in(env, cx, constructor)?;
+        let class = cx.handle_at(class)?;
         if !is_function(cx, class)? {
-            return Err(Fail::Thrown(Throw::type_error("Constructor must be a function")));
+            let error = coded_error(cx, ErrorKind::TypeError, "Constructor must be a function", "ERR_NAPI_CONS_FUNCTION");
+            env.throw(cx, error);
+            return Err(status(NAPI_FUNCTION_EXPECTED));
         }
         let value = from_napi(cx, object)?;
         write(result, cx.instance_of(value, class)?)
@@ -981,8 +975,8 @@ pub unsafe extern "C" fn napi_strict_equals(env: napi_env, lhs: napi_value, rhs:
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_object_freeze(env: napi_env, object: napi_value) -> napi_status {
     run_js(env, |env, cx| {
-        object_of(cx, object)?;
-        call_builtin(env, cx, &["Object", "freeze"], &[handle_of(object)?])?;
+        let object = object_in(env, cx, object)?;
+        call_builtin(env, cx, Builtin::ObjectFreeze, &[object])?;
         Ok(())
     })
 }
@@ -990,8 +984,8 @@ pub unsafe extern "C" fn napi_object_freeze(env: napi_env, object: napi_value) -
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_object_seal(env: napi_env, object: napi_value) -> napi_status {
     run_js(env, |env, cx| {
-        object_of(cx, object)?;
-        call_builtin(env, cx, &["Object", "seal"], &[handle_of(object)?])?;
+        let object = object_in(env, cx, object)?;
+        call_builtin(env, cx, Builtin::ObjectSeal, &[object])?;
         Ok(())
     })
 }
@@ -1012,7 +1006,7 @@ fn get_property(env: &Env, cx: &mut Cx<'_>, object: Handle, key: Handle) -> Resu
     let key_value = cx.handle_at(key)?;
     if matches!(cx.kind(key_value)?, Kind::Object | Kind::Array | Kind::Function) {
         let target = to_object(env, cx, object)?;
-        return call_builtin(env, cx, &["Reflect", "get"], &[target, key]);
+        return call_builtin(env, cx, Builtin::ReflectGet, &[target, key]);
     }
     let target = cx.handle_at(object)?;
     let value = cx.get_value(target, key_value)?;
@@ -1022,7 +1016,7 @@ fn get_property(env: &Env, cx: &mut Cx<'_>, object: Handle, key: Handle) -> Resu
 fn set_property(env: &Env, cx: &mut Cx<'_>, object: Handle, key: Handle, value: Handle) -> Result<()> {
     let key_value = cx.handle_at(key)?;
     if matches!(cx.kind(key_value)?, Kind::Object | Kind::Array | Kind::Function) {
-        call_builtin(env, cx, &["Reflect", "set"], &[object, key, value])?;
+        call_builtin(env, cx, Builtin::ReflectSet, &[object, key, value])?;
         return Ok(());
     }
     let (target, value) = (cx.handle_at(object)?, cx.handle_at(value)?);
@@ -1032,16 +1026,16 @@ fn set_property(env: &Env, cx: &mut Cx<'_>, object: Handle, key: Handle, value: 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_set_property(env: napi_env, object: napi_value, key: napi_value, value: napi_value) -> napi_status {
     run_js(env, |env, cx| {
-        object_of(cx, object)?;
-        set_property(env, cx, handle_of(object)?, handle_of(key)?, handle_of(value)?)
+        let object = object_in(env, cx, object)?;
+        set_property(env, cx, object, handle_of(key)?, handle_of(value)?)
     })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_get_property(env: napi_env, object: napi_value, key: napi_value, result: *mut napi_value) -> napi_status {
     run_js(env, |env, cx| {
-        target_of(cx, object)?;
-        let value = get_property(env, cx, handle_of(object)?, handle_of(key)?)?;
+        let object = object_in(env, cx, object)?;
+        let value = get_property(env, cx, object, handle_of(key)?)?;
         write_handle(result, value)
     })
 }
@@ -1049,9 +1043,13 @@ pub unsafe extern "C" fn napi_get_property(env: napi_env, object: napi_value, ke
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_has_property(env: napi_env, object: napi_value, key: napi_value, result: *mut bool) -> napi_status {
     run_js(env, |env, cx| {
-        target_of(cx, object)?;
-        let target = to_object(env, cx, handle_of(object)?)?;
-        let has = call_builtin(env, cx, &["Reflect", "has"], &[target, handle_of(key)?])?;
+        let target = object_in(env, cx, object)?;
+        let key_value = from_napi(cx, key)?;
+        if !matches!(cx.kind(key_value)?, Kind::Object | Kind::Array | Kind::Function) {
+            let target = cx.handle_at(target)?;
+            return write(result, cx.has_value(target, key_value)?);
+        }
+        let has = call_builtin(env, cx, Builtin::ReflectHas, &[target, handle_of(key)?])?;
         let has = cx.handle_at(has)?;
         write(result, cx.as_bool(has)?.unwrap_or(false))
     })
@@ -1060,9 +1058,8 @@ pub unsafe extern "C" fn napi_has_property(env: napi_env, object: napi_value, ke
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_delete_property(env: napi_env, object: napi_value, key: napi_value, result: *mut bool) -> napi_status {
     run_js(env, |env, cx| {
-        target_of(cx, object)?;
-        let target = to_object(env, cx, handle_of(object)?)?;
-        let deleted = call_builtin(env, cx, &["Reflect", "deleteProperty"], &[target, handle_of(key)?])?;
+        let target = object_in(env, cx, object)?;
+        let deleted = call_builtin(env, cx, Builtin::ReflectDeleteProperty, &[target, handle_of(key)?])?;
         let deleted = cx.handle_at(deleted)?;
         if !result.is_null() {
             write(result, cx.as_bool(deleted)?.unwrap_or(false))?;
@@ -1074,50 +1071,49 @@ pub unsafe extern "C" fn napi_delete_property(env: napi_env, object: napi_value,
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_has_own_property(env: napi_env, object: napi_value, key: napi_value, result: *mut bool) -> napi_status {
     run_js(env, |env, cx| {
-        object_of(cx, object)?;
+        let object = object_in(env, cx, object)?;
         let key = name_of(cx, key)?;
-        let has = call_builtin(env, cx, &["Object", "hasOwn"], &[handle_of(object)?, key])?;
+        let has = call_builtin(env, cx, Builtin::ObjectHasOwn, &[object, key])?;
         let has = cx.handle_at(has)?;
         write(result, cx.as_bool(has)?.unwrap_or(false))
     })
 }
 
-/// A key from a NUL-terminated UTF-8 name, on the handle stack.
-fn named_key(cx: &mut Cx<'_>, name: *const c_char) -> Result<Handle> {
+/// A key from a NUL-terminated UTF-8 name.
+fn key_named(cx: &mut Cx<'_>, name: *const c_char) -> Result<JsValue> {
     if name.is_null() {
         return Err(status(NAPI_INVALID_ARG));
     }
-    let key = cx.string(&c_name(name))?;
-    Ok(cx.push_handle(key)?)
+    Ok(cx.string(&c_name(name))?.value())
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_set_named_property(env: napi_env, object: napi_value, name: *const c_char, value: napi_value) -> napi_status {
     run_js(env, |env, cx| {
-        object_of(cx, object)?;
-        let key = named_key(cx, name)?;
-        set_property(env, cx, handle_of(object)?, key, handle_of(value)?)
+        let object = object_in(env, cx, object)?;
+        let key = key_named(cx, name)?;
+        let key = cx.push_handle(key)?;
+        set_property(env, cx, object, key, handle_of(value)?)
     })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_has_named_property(env: napi_env, object: napi_value, name: *const c_char, result: *mut bool) -> napi_status {
     run_js(env, |env, cx| {
-        target_of(cx, object)?;
-        let key = named_key(cx, name)?;
-        let target = to_object(env, cx, handle_of(object)?)?;
-        let has = call_builtin(env, cx, &["Reflect", "has"], &[target, key])?;
-        let has = cx.handle_at(has)?;
-        write(result, cx.as_bool(has)?.unwrap_or(false))
+        let target = object_in(env, cx, object)?;
+        let key = key_named(cx, name)?;
+        let target = cx.handle_at(target)?;
+        write(result, cx.has_value(target, key)?)
     })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_get_named_property(env: napi_env, object: napi_value, name: *const c_char, result: *mut napi_value) -> napi_status {
     run_js(env, |env, cx| {
-        target_of(cx, object)?;
-        let key = named_key(cx, name)?;
-        let value = get_property(env, cx, handle_of(object)?, key)?;
+        let object = object_in(env, cx, object)?;
+        let key = key_named(cx, name)?;
+        let key = cx.push_handle(key)?;
+        let value = get_property(env, cx, object, key)?;
         write_handle(result, value)
     })
 }
@@ -1130,29 +1126,28 @@ fn index_key(cx: &mut Cx<'_>, index: u32) -> Result<Handle> {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_set_element(env: napi_env, object: napi_value, index: u32, value: napi_value) -> napi_status {
     run_js(env, |env, cx| {
-        object_of(cx, object)?;
+        let object = object_in(env, cx, object)?;
         let key = index_key(cx, index)?;
-        set_property(env, cx, handle_of(object)?, key, handle_of(value)?)
+        set_property(env, cx, object, key, handle_of(value)?)
     })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_has_element(env: napi_env, object: napi_value, index: u32, result: *mut bool) -> napi_status {
     run_js(env, |env, cx| {
-        object_of(cx, object)?;
+        let object = object_in(env, cx, object)?;
         let key = index_key(cx, index)?;
-        let has = call_builtin(env, cx, &["Reflect", "has"], &[handle_of(object)?, key])?;
-        let has = cx.handle_at(has)?;
-        write(result, cx.as_bool(has)?.unwrap_or(false))
+        let (object, key) = (cx.handle_at(object)?, cx.handle_at(key)?);
+        write(result, cx.has_value(object, key)?)
     })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_get_element(env: napi_env, object: napi_value, index: u32, result: *mut napi_value) -> napi_status {
     run_js(env, |env, cx| {
-        target_of(cx, object)?;
+        let object = object_in(env, cx, object)?;
         let key = index_key(cx, index)?;
-        let value = get_property(env, cx, handle_of(object)?, key)?;
+        let value = get_property(env, cx, object, key)?;
         write_handle(result, value)
     })
 }
@@ -1160,9 +1155,9 @@ pub unsafe extern "C" fn napi_get_element(env: napi_env, object: napi_value, ind
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_delete_element(env: napi_env, object: napi_value, index: u32, result: *mut bool) -> napi_status {
     run_js(env, |env, cx| {
-        object_of(cx, object)?;
+        let object = object_in(env, cx, object)?;
         let key = index_key(cx, index)?;
-        let deleted = call_builtin(env, cx, &["Reflect", "deleteProperty"], &[handle_of(object)?, key])?;
+        let deleted = call_builtin(env, cx, Builtin::ReflectDeleteProperty, &[object, key])?;
         let deleted = cx.handle_at(deleted)?;
         if !result.is_null() {
             write(result, cx.as_bool(deleted)?.unwrap_or(false))?;
@@ -1184,7 +1179,7 @@ fn property_names(env: &Env, cx: &mut Cx<'_>, object: Handle, prototypes: bool, 
     let mut seen: Vec<Handle> = Vec::new();
     let mut current = object;
     loop {
-        let keys = call_builtin(env, cx, &["Reflect", "ownKeys"], &[current])?;
+        let keys = call_builtin(env, cx, Builtin::ReflectOwnKeys, &[current])?;
         let count = {
             let keys = cx.handle_at(keys)?;
             let array = cx.as_array(keys)?.ok_or(status(NAPI_GENERIC_FAILURE))?;
@@ -1215,7 +1210,7 @@ fn property_names(env: &Env, cx: &mut Cx<'_>, object: Handle, prototypes: bool, 
                 continue;
             }
             if filter & (WRITABLE_ONLY | ENUMERABLE_ONLY | CONFIGURABLE_ONLY) != 0 {
-                let descriptor = call_builtin(env, cx, &["Reflect", "getOwnPropertyDescriptor"], &[current, key])?;
+                let descriptor = call_builtin(env, cx, Builtin::ReflectGetOwnPropertyDescriptor, &[current, key])?;
                 let descriptor = cx.handle_at(descriptor)?;
                 let flag = |cx: &mut Cx<'_>, name: &str| -> Result<bool> {
                     let value = cx.get(descriptor, name)?;
@@ -1248,7 +1243,7 @@ fn property_names(env: &Env, cx: &mut Cx<'_>, object: Handle, prototypes: bool, 
         if !prototypes {
             break;
         }
-        let proto = call_builtin(env, cx, &["Reflect", "getPrototypeOf"], &[current])?;
+        let proto = call_builtin(env, cx, Builtin::ReflectGetPrototypeOf, &[current])?;
         if cx.kind(cx.handle_at(proto)?)? == Kind::Null {
             break;
         }
@@ -1260,8 +1255,7 @@ fn property_names(env: &Env, cx: &mut Cx<'_>, object: Handle, prototypes: bool, 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_get_property_names(env: napi_env, object: napi_value, result: *mut napi_value) -> napi_status {
     run_js(env, |env, cx| {
-        target_of(cx, object)?;
-        let target = to_object(env, cx, handle_of(object)?)?;
+        let target = object_in(env, cx, object)?;
         // As `for...in`: enumerable string keys, the prototypes' too, all as strings.
         let names = property_names(env, cx, target, true, (1 << 1) | (1 << 4), false)?;
         write_handle(result, names)
@@ -1278,8 +1272,7 @@ pub unsafe extern "C" fn napi_get_all_property_names(
     result: *mut napi_value,
 ) -> napi_status {
     run_js(env, |env, cx| {
-        target_of(cx, object)?;
-        let target = to_object(env, cx, handle_of(object)?)?;
+        let target = object_in(env, cx, object)?;
         let names = property_names(env, cx, target, key_mode == 0, key_filter, key_conversion == 0)?;
         write_handle(result, names)
     })
@@ -1290,19 +1283,20 @@ fn define(env: &Env, cx: &mut Cx<'_>, target: Handle, descriptors: &[napi_proper
     define_on(env, cx, target, descriptors, None)
 }
 
-/// [define], the functions it makes checking their receiver is an instance of `class`.
+/// [define], the functions it makes checking their receiver inherits from `proto`.
 fn define_on(
     env: &Env,
     cx: &mut Cx<'_>,
     target: Handle,
     descriptors: &[napi_property_descriptor],
-    class: Option<Handle>,
+    proto: Option<Handle>,
 ) -> Result<()> {
     for property in descriptors {
         let key = if property.utf8name.is_null() {
             name_of(cx, property.name)?
         } else {
-            named_key(cx, property.utf8name)?
+            let key = key_named(cx, property.utf8name)?;
+            cx.push_handle(key)?
         };
         // Node names none of the functions it makes for properties.
         let name = "";
@@ -1315,16 +1309,16 @@ fn define_on(
         flag(cx, "configurable", property.attributes & CONFIGURABLE != 0)?;
         if property.getter.is_some() || property.setter.is_some() {
             if property.getter.is_some() {
-                let getter = method(env, cx, name, property.getter, property.data, class)?;
+                let getter = method(env, cx, name, property.getter, property.data, proto)?;
                 cx.set(descriptor, "get", getter)?;
             }
             if property.setter.is_some() {
-                let setter = method(env, cx, name, property.setter, property.data, class)?;
+                let setter = method(env, cx, name, property.setter, property.data, proto)?;
                 cx.set(descriptor, "set", setter)?;
             }
         } else {
             let value = if property.method.is_some() {
-                method(env, cx, name, property.method, property.data, class)?
+                method(env, cx, name, property.method, property.data, proto)?
             } else {
                 from_napi(cx, property.value)?
             };
@@ -1332,7 +1326,7 @@ fn define_on(
             flag(cx, "writable", property.attributes & WRITABLE != 0)?;
         }
         let descriptor = cx.push_handle(descriptor)?;
-        call_builtin(env, cx, &["Object", "defineProperty"], &[target, key, descriptor])?;
+        call_builtin(env, cx, Builtin::ObjectDefineProperty, &[target, key, descriptor])?;
     }
     Ok(())
 }
@@ -1357,8 +1351,8 @@ pub unsafe extern "C" fn napi_define_properties(
     properties: *const napi_property_descriptor,
 ) -> napi_status {
     run_js(env, |env, cx| {
-        object_of(cx, object)?;
-        define(env, cx, handle_of(object)?, descriptors(property_count, properties)?)
+        let object = object_in(env, cx, object)?;
+        define(env, cx, object, descriptors(property_count, properties)?)
     })
 }
 
@@ -1380,6 +1374,21 @@ pub unsafe extern "C" fn napi_create_function(
     })
 }
 
+/// The receiver a native function sees, as a sloppy function does: the global object for
+/// `undefined` and `null`, else ToObject.
+#[inline]
+fn receiver(env: &Env, cx: &mut Cx<'_>, this: Handle) -> Result<Handle> {
+    let value = cx.handle_at(this)?;
+    match cx.kind(value)? {
+        Kind::Object | Kind::Array | Kind::Function => Ok(this),
+        Kind::Undefined | Kind::Null => {
+            let global = cx.rooted(env.global)?;
+            Ok(cx.push_handle(global)?)
+        }
+        _ => to_object(env, cx, this),
+    }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_get_cb_info(
     env: napi_env,
@@ -1389,7 +1398,7 @@ pub unsafe extern "C" fn napi_get_cb_info(
     this_arg: *mut napi_value,
     data: *mut *mut c_void,
 ) -> napi_status {
-    run(env, |_, cx| {
+    run(env, |env, cx| {
         // SAFETY: the callback information this crate passed the addon.
         let info = unsafe { cbinfo.as_ref() }.ok_or(status(NAPI_INVALID_ARG))?;
         if !argv.is_null() {
@@ -1398,23 +1407,25 @@ pub unsafe extern "C" fn napi_get_cb_info(
             }
             // SAFETY: the addon's room for `*argc` values.
             let room = unsafe { *argc };
-            let undefined = if room > info.args.len() {
-                let undefined = cx.undefined();
-                Some(cx.push_handle(undefined)?)
-            } else {
-                None
-            };
-            for i in 0..room {
-                let handle = info.args.get(i).copied().or(undefined).ok_or(status(NAPI_GENERIC_FAILURE))?;
+            let given = room.min(info.args.len());
+            for i in 0..given {
+                // They follow the receiver on the handle stack.
                 // SAFETY: `i < room`.
-                unsafe { *argv.add(i) = (handle.0 as usize + 1) as napi_value };
+                unsafe { *argv.add(i) = (info.args.this().0 as usize + 2 + i) as napi_value };
+            }
+            if room > given {
+                let undefined = to_napi(cx, cx.undefined())?;
+                for i in given..room {
+                    // SAFETY: `i < room`.
+                    unsafe { *argv.add(i) = undefined };
+                }
             }
         }
         if !argc.is_null() {
             write(argc, info.args.len())?;
         }
         if !this_arg.is_null() {
-            write_handle(this_arg, info.this)?;
+            write_handle(this_arg, receiver(env, cx, info.args.this())?)?;
         }
         if !data.is_null() {
             write(data, info.data)?;
@@ -1435,17 +1446,25 @@ pub unsafe extern "C" fn napi_get_new_target(env: napi_env, cbinfo: napi_callbac
     })
 }
 
-/// The arguments an addon passes, on the handle stack.
-fn arguments(argc: usize, argv: *const napi_value) -> Result<Vec<Handle>> {
-    if argc == 0 {
-        return Ok(Vec::new());
+/// The `count` values at `values`, an addon's.
+fn values_at<'a>(count: usize, values: *const napi_value) -> Result<&'a [napi_value]> {
+    if count == 0 {
+        return Ok(&[]);
     }
-    if argv.is_null() {
+    if values.is_null() {
         return Err(status(NAPI_INVALID_ARG));
     }
-    // SAFETY: the addon passes `argc` values.
-    let values = unsafe { std::slice::from_raw_parts(argv, argc) };
-    values.iter().map(|&value| handle_of(value)).collect()
+    // SAFETY: the addon passes `count` values, good until it is returned to.
+    Ok(unsafe { std::slice::from_raw_parts(values, count) })
+}
+
+/// Puts the arguments an addon passes in place for the call made next.
+#[inline]
+fn pass(cx: &mut Cx<'_>, argc: usize, argv: *const napi_value) -> Result<()> {
+    for (index, &value) in values_at(argc, argv)?.iter().enumerate() {
+        cx.pass(index, from_napi(cx, value)?)?;
+    }
+    Ok(())
 }
 
 #[unsafe(no_mangle)]
@@ -1460,12 +1479,13 @@ pub unsafe extern "C" fn napi_call_function(
     run_js(env, |_, cx| {
         let function = from_napi(cx, func)?;
         if !is_function(cx, function)? {
-            return Err(status(NAPI_FUNCTION_EXPECTED));
+            return Err(status(NAPI_INVALID_ARG));
         }
-        let args = arguments(argc, argv)?;
-        let returned = call(cx, handle_of(func)?, Some(handle_of(recv)?), &args)?;
+        let this = from_napi(cx, recv)?;
+        pass(cx, argc, argv)?;
+        let returned = cx.call_passed(function, this, argc)?;
         if !result.is_null() {
-            write_handle(result, returned)?;
+            write(result, to_napi(cx, returned)?)?;
         }
         Ok(())
     })
@@ -1479,20 +1499,14 @@ pub unsafe extern "C" fn napi_new_instance(
     argv: *const napi_value,
     result: *mut napi_value,
 ) -> napi_status {
-    run_js(env, |env, cx| {
+    run_js(env, |_, cx| {
         let class = from_napi(cx, constructor)?;
         if !is_function(cx, class)? {
-            return Err(status(NAPI_FUNCTION_EXPECTED));
+            return Err(status(NAPI_INVALID_ARG));
         }
-        let args = arguments(argc, argv)?;
-        let mut values = Vec::with_capacity(args.len());
-        for &arg in &args {
-            values.push(cx.handle_at(arg)?);
-        }
-        let list = cx.array_of(&values)?;
-        let list = cx.push_handle(list)?;
-        let made = call_builtin(env, cx, &["Reflect", "construct"], &[handle_of(constructor)?, list])?;
-        write_handle(result, made)
+        pass(cx, argc, argv)?;
+        let made = cx.construct_passed(class, argc)?;
+        write(result, to_napi(cx, made)?)
     })
 }
 
@@ -1523,7 +1537,7 @@ pub unsafe extern "C" fn napi_define_class(
                 .map(|property| napi_property_descriptor { ..*property })
                 .collect()
         };
-        define_on(env, cx, proto, &copy(members), Some(class))?;
+        define_on(env, cx, proto, &copy(members), Some(proto))?;
         define(env, cx, class, &copy(statics))?;
         write_handle(result, class)
     })
@@ -1573,15 +1587,12 @@ pub unsafe extern "C" fn napi_create_promise(env: napi_env, deferred: *mut napi_
         let keep = settlers.clone();
         let executor = cx.new_function("", 2, move |cx, call| {
             let undefined = cx.undefined();
-            let resolve = call.args.first().copied().unwrap_or(undefined);
-            let reject = call.args.get(1).copied().unwrap_or(undefined);
+            let (resolve, reject) = (cx.argument(call.args, 0)?, cx.argument(call.args, 1)?);
             keep.set(Some((cx.root(resolve)?, cx.root(reject)?)));
             Ok(undefined)
         })?;
-        let class = builtin(env, cx, &["Promise"])?;
-        let args = cx.array_of(&[executor.value()])?;
-        let args = cx.push_handle(args)?;
-        let made = call_builtin(env, cx, &["Reflect", "construct"], &[class, args])?;
+        let executor = cx.push_handle(executor)?;
+        let made = construct_builtin(env, cx, Builtin::Promise, &[executor])?;
         let made = cx.handle_at(made)?;
         let (resolve, reject) = settlers.take().ok_or(status(NAPI_GENERIC_FAILURE))?;
         let parts = Deferred { resolve, reject };
@@ -1619,7 +1630,7 @@ pub unsafe extern "C" fn napi_reject_deferred(env: napi_env, deferred: napi_defe
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_is_promise(env: napi_env, value: napi_value, is_promise: *mut bool) -> napi_status {
     run(env, |env, cx| {
-        let is = instance_of_builtin(env, cx, value, &["Promise"])?;
+        let is = instance_of_builtin(env, cx, value, Builtin::Promise)?;
         write(is_promise, is)
     })
 }
@@ -1934,19 +1945,9 @@ pub unsafe extern "C" fn napi_get_dataview_info(
 }
 
 /// `Buffer.prototype`; nothing for an embedder without the Node library, whose buffers are
-/// plain `Uint8Array`s. What was at hand before this has to be on the handle stack.
-fn buffer_proto(env: &Env, cx: &mut Cx<'_>) -> Result<Option<JsValue>> {
-    if let Some(root) = env.buffer_proto.get() {
-        return Ok(Some(cx.rooted(root)?));
-    }
-    let class = builtin(env, cx, &["Buffer"])?;
-    if cx.kind(cx.handle_at(class)?)? != Kind::Function {
-        return Ok(None);
-    }
-    let proto = builtin(env, cx, &["Buffer", "prototype"])?;
-    let proto = cx.handle_at(proto)?;
-    env.buffer_proto.set(Some(cx.root(proto)?));
-    Ok(Some(proto))
+/// plain `Uint8Array`s.
+fn buffer_proto(env: &Env, cx: &Cx<'_>) -> Result<Option<JsValue>> {
+    Ok(env.library.map(|library| cx.rooted(library.buffer_proto)).transpose()?)
 }
 
 /// A Buffer over `length` bytes of `buffer`, given [buffer_proto].

@@ -307,6 +307,8 @@ impl Rt {
     /// from `vela-napi`.
     #[cfg(feature = "napi")]
     fn register_addons(&mut self) {
+        let library = std::rc::Rc::new(std::cell::Cell::new(None));
+        let given = library.clone();
         let scripts = self.runtime_loader.clone();
         let script: vela_napi::Script = std::rc::Rc::new(move |cx, code| {
             let kind = Some((ScriptKind::Vm, Bounds::default()));
@@ -315,11 +317,16 @@ impl Rt {
         self.host
             .module("vela:addons")
             .function("load", move |cx: &mut Cx, path: String, global: JsValue, node: f64| {
-                vela_napi::load(cx, &path, global, node as u32, script.clone())
+                vela_napi::load(cx, &path, global, library.get(), node as u32, script.clone())
             })
             .expect("vela:addons registers once")
             .function("version", |_: &mut Cx| vela_napi::NAPI_VERSION.to_string())
-            .expect("vela:addons version registers once");
+            .expect("vela:addons version registers once")
+            .function("setLibrary", move |cx: &mut Cx, primordials: JsValue, buffer_proto: JsValue| -> Result<(), Throw> {
+                given.set(Some(vela_napi::Library::new(cx, primordials, buffer_proto)?));
+                Ok(())
+            })
+            .expect("vela:addons setLibrary registers once");
     }
 
     pub fn set_options(&mut self, options: Options) {
@@ -604,4 +611,16 @@ fn prelude_base(rt: &Rt) -> Result<&'static vela_vm::Base, Error> {
     })
     .as_ref()
     .map_err(|message| message.clone().into())
+}
+
+#[cfg(all(test, feature = "node"))]
+mod tests {
+    /// Otherwise every program compiles Node's library again, and an interactive session
+    /// gets modules of its own beside the ones its bootstrap ran.
+    #[test]
+    fn the_library_of_the_build_is_the_one_programs_use() {
+        let rt = super::Rt::new();
+        let library = vela_front::Library::preset_one().expect("the build has a library");
+        assert!(library.fits(&rt.loader_config(), rt.options), "build.rs and Rt tell the compiler different things");
+    }
 }

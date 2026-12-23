@@ -811,6 +811,63 @@ impl<'a> Units<'a> {
         }
     }
 
+    /// Writes as many whole characters as fit `out`, in UTF-8, lone surrogates as U+FFFD:
+    /// how many bytes.
+    pub(crate) fn write_utf8(&self, out: &mut [u8]) -> usize {
+        // ASCII, nearly all there is, a unit a byte.
+        let count = self.len().min(out.len());
+        let ascii = match self.view() {
+            View::One(units) => {
+                let ascii = units[..count].is_ascii();
+                if ascii {
+                    out[..count].copy_from_slice(&units[..count]);
+                }
+                ascii
+            }
+            View::Two(units) => {
+                let ascii = units[..count].iter().fold(0, |seen, unit| seen | unit) < 0x80;
+                if ascii {
+                    for (to, &unit) in out.iter_mut().zip(units) {
+                        *to = unit as u8;
+                    }
+                }
+                ascii
+            }
+        };
+        if ascii {
+            return count;
+        }
+        let mut len = 0;
+        self.each_char(|ch| {
+            let fits = len + ch.len_utf8() <= out.len();
+            if fits {
+                len += ch.encode_utf8(&mut out[len..]).len();
+            }
+            fits
+        });
+        len
+    }
+
+    /// How many bytes the text has in UTF-8, lone surrogates as U+FFFD.
+    pub(crate) fn utf8_len(&self) -> usize {
+        let mut len = 0;
+        self.each_char(|ch| {
+            len += ch.len_utf8();
+            true
+        });
+        len
+    }
+
+    /// Gives `f` the characters, lone surrogates as U+FFFD, for as long as it says so.
+    fn each_char(&self, f: impl FnMut(char) -> bool) {
+        match self.view() {
+            View::One(units) => units.iter().map(|&unit| char::from(unit)).all(f),
+            View::Two(units) => char::decode_utf16(units.iter().copied())
+                .map(|ch| ch.unwrap_or(char::REPLACEMENT_CHARACTER))
+                .all(f),
+        };
+    }
+
     /// As Rust's UTF-8; lone surrogates become U+FFFD.
     pub(crate) fn lossy(&self) -> String {
         match self.view() {

@@ -1930,14 +1930,18 @@ impl Library {
         for host in &self.hosts {
             host.hash(&mut hasher);
             loader.prelude_hosts.as_ref().map(|hosts| hosts.contains(host)).hash(&mut hasher);
-            loader.host_exports.as_ref().and_then(|exports| exports.get(host)).hash(&mut hasher);
+            // In no order: build.rs lists by hand what a runtime collects.
+            let mut exports: Option<Vec<&String>> =
+                loader.host_exports.as_ref().and_then(|exports| exports.get(host)).map(|names| names.iter().collect());
+            exports.iter_mut().for_each(|names| names.sort_unstable());
+            exports.hash(&mut hasher);
         }
         hasher.finish()
     }
 
     /// Built-ins always see the complete prelude. The entry and runtime
     /// imports must use the same library slots, including for older targets.
-    fn fits(&self, loader: &LoaderConfig, options: Options) -> bool {
+    pub fn fits(&self, loader: &LoaderConfig, options: Options) -> bool {
         !self.units.is_empty()
             && !self.hosts.iter().any(|host| loader.host_sources.contains_key(host))
             && self.fingerprint(loader, options) == self.fingerprint

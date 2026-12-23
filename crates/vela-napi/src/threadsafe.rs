@@ -89,7 +89,7 @@ pub unsafe extern "C" fn napi_create_threadsafe_function(
         } else {
             let f = from_napi(cx, func)?;
             if cx.kind(f)? != Kind::Function {
-                return Err(Fail::Status(NAPI_FUNCTION_EXPECTED));
+                return Err(Fail::Status(NAPI_INVALID_ARG));
             }
             Some(cx.root(f)?)
         };

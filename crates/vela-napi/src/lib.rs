@@ -26,7 +26,7 @@ use std::cell::{Cell, RefCell, UnsafeCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::{CString, c_char, c_int, c_void};
 use vela_vm::api::ErrorKind;
-use vela_vm::{Cx, Handle, Invocation, JsValue, Kind, Root, Throw, WeakRoot};
+use vela_vm::{Arguments, Cx, Handle, Invocation, JsValue, Kind, Root, Throw, WeakRoot};
 
 use life::{Finalizers, Key, OnDrop, Reference, Slab, with_native};
 pub use life::*;
@@ -159,11 +159,25 @@ const EXPERIMENTAL: i32 = i32::MAX;
 /// compiler.
 pub type Script = std::rc::Rc<dyn Fn(&mut Cx<'_>, String) -> std::result::Result<JsValue, Throw>>;
 
+/// What Node-API uses of the Node library, which gives it as the program starts: what a
+/// program then puts in the place of a built-in on `globalThis` changes nothing.
+#[derive(Clone, Copy)]
+pub struct Library {
+    primordials: Root,
+    /// `Buffer.prototype`.
+    pub(crate) buffer_proto: Root,
+}
+
+impl Library {
+    pub fn new(cx: &mut Cx<'_>, primordials: JsValue, buffer_proto: JsValue) -> std::result::Result<Library, Throw> {
+        Ok(Library { primordials: cx.root(primordials)?, buffer_proto: cx.root(buffer_proto)? })
+    }
+}
+
 /// What a call of a native function gives `napi_get_cb_info`: its handles.
 pub struct CallbackInfo {
-    this: Handle,
+    args: Arguments,
     new_target: Option<Handle>,
-    args: Vec<Handle>,
     data: *mut c_void,
 }
 
@@ -198,8 +212,11 @@ pub struct Env {
     /// The JavaScript context of the call into the addon in progress: a `*mut Cx`, or
     /// null when none is.
     cx: Cell<*mut c_void>,
-    /// `globalThis`, through which built-ins are called.
     pub(crate) global: Root,
+    /// What it has of the Node library, if the program has that.
+    pub(crate) library: Option<Library>,
+    /// The [Builtin]s used so far, by their number.
+    builtins: [Cell<Option<Root>>; BUILTINS.len()],
     /// The target Node version: `major * 10000 + minor * 100 + patch`.
     pub(crate) node: u32,
     pub(crate) filename: CString,
@@ -215,8 +232,6 @@ pub struct Env {
     pub(crate) references: RefCell<Slab<Reference>>,
     pub(crate) instance_data: Cell<(*mut c_void, Option<Key>)>,
     pub(crate) finalizers: RefCell<Finalizers>,
-    /// `Buffer.prototype`, once it was needed.
-    pub(crate) buffer_proto: Cell<Option<Root>>,
     /// The function that runs the finalizers that wait.
     pub(crate) finisher: Root,
     /// The program ended: JavaScript is not called any more.
@@ -256,15 +271,17 @@ impl Env {
         // SAFETY: only the addon's thread touches it, between Node-API calls.
         let info = unsafe { &mut *self.last_error.get() };
         info.error_code = status;
-        info.error_message = if status == NAPI_OK {
-            std::ptr::null()
-        } else {
-            MESSAGES.get(status as usize).map_or(c"Unknown failure", |message| *message).as_ptr()
-        };
         status
     }
 
     pub(crate) fn last_error(&self) -> *const napi_extended_error_info {
+        // SAFETY: as in [Env::status].
+        let info = unsafe { &mut *self.last_error.get() };
+        info.error_message = if info.error_code == NAPI_OK {
+            std::ptr::null()
+        } else {
+            MESSAGES.get(info.error_code as usize).map_or(c"Unknown failure", |message| *message).as_ptr()
+        };
         self.last_error.get()
     }
 
@@ -285,6 +302,18 @@ impl Env {
 
     pub(crate) fn has_pending(&self) -> bool {
         self.pending.borrow().is_some() || self.fatal.borrow().is_some()
+    }
+
+    /// Takes what is pending, when something is.
+    #[cold]
+    fn take_thrown(&self, cx: &mut Cx<'_>) -> Throw {
+        if let Some(fatal) = self.fatal.borrow_mut().take() {
+            return fatal;
+        }
+        match self.take_pending(cx) {
+            Ok(exception) => Throw::Value(exception.unwrap_or(cx.undefined())),
+            Err(error) => error,
+        }
     }
 
     /// Takes the pending exception.
@@ -395,14 +424,74 @@ pub(crate) fn run_js(env: napi_env, body: impl FnOnce(&Env, &mut Cx<'static>) ->
     run(env, body)
 }
 
-/// A built-in reached from `globalThis` along `path` (`["Reflect", "get"]`), on the
-/// handle stack.
-pub(crate) fn builtin(env: &Env, cx: &mut Cx<'_>, path: &[&str]) -> Result<Handle> {
-    let mut value = cx.rooted(env.global)?;
-    for &name in path {
-        let key = cx.string(name)?;
-        value = cx.get_value(value, key)?;
-    }
+macro_rules! builtins {
+    ($($name:ident: $($step:ident).+;)*) => {
+        /// The built-ins Node-API functions call: a number, by their name in `primordials`
+        /// and their path from `globalThis`.
+        #[derive(Clone, Copy)]
+        pub(crate) enum Builtin {
+            $($name,)*
+        }
+
+        const BUILTINS: &[(&str, &[&str])] = &[$((stringify!($name), &[$(stringify!($step)),+]),)*];
+    };
+}
+
+builtins! {
+    Array: Array;
+    Boolean: Boolean;
+    Date: Date;
+    DatePrototypeValueOf: Date.prototype.valueOf;
+    Error: Error;
+    Number: Number;
+    Object: Object;
+    ObjectCreate: Object.create;
+    ObjectDefineProperty: Object.defineProperty;
+    ObjectFreeze: Object.freeze;
+    ObjectHasOwn: Object.hasOwn;
+    ObjectSeal: Object.seal;
+    ObjectSetPrototypeOf: Object.setPrototypeOf;
+    Promise: Promise;
+    RangeError: RangeError;
+    ReflectDeleteProperty: Reflect.deleteProperty;
+    ReflectGet: Reflect.get;
+    ReflectGetOwnPropertyDescriptor: Reflect.getOwnPropertyDescriptor;
+    ReflectGetPrototypeOf: Reflect.getPrototypeOf;
+    ReflectHas: Reflect.has;
+    ReflectOwnKeys: Reflect.ownKeys;
+    ReflectSet: Reflect.set;
+    ReflectSetPrototypeOf: Reflect.setPrototypeOf;
+    String: String;
+    Symbol: Symbol;
+    SymbolFor: Symbol.for;
+    SyntaxError: SyntaxError;
+    TypeError: TypeError;
+}
+
+/// `which`, on the handle stack.
+pub(crate) fn builtin(env: &Env, cx: &mut Cx<'_>, which: Builtin) -> Result<Handle> {
+    let known = &env.builtins[which as usize];
+    let value = match known.get() {
+        Some(root) => cx.rooted(root)?,
+        None => {
+            let (name, path) = BUILTINS[which as usize];
+            let value = match env.library {
+                Some(library) => {
+                    let primordials = cx.rooted(library.primordials)?;
+                    cx.get(primordials, name)?
+                }
+                None => {
+                    let mut value = cx.rooted(env.global)?;
+                    for step in path {
+                        value = cx.get(value, step)?;
+                    }
+                    value
+                }
+            };
+            known.set(Some(cx.root(value)?));
+            value
+        }
+    };
     Ok(cx.push_handle(value)?)
 }
 
@@ -413,18 +502,28 @@ pub(crate) fn call(cx: &mut Cx<'_>, function: Handle, this: Option<Handle>, args
         Some(this) => cx.handle_at(this)?,
         None => cx.undefined(),
     };
-    let mut values = Vec::with_capacity(args.len());
-    for &arg in args {
-        values.push(cx.handle_at(arg)?);
+    for (index, &arg) in args.iter().enumerate() {
+        cx.pass(index, cx.handle_at(arg)?)?;
     }
-    let result = cx.call(function, this, &values)?;
+    let result = cx.call_passed(function, this, args.len())?;
     Ok(cx.push_handle(result)?)
 }
 
-/// Calls the built-in at `path` with `args`.
-pub(crate) fn call_builtin(env: &Env, cx: &mut Cx<'_>, path: &[&str], args: &[Handle]) -> Result<Handle> {
-    let function = builtin(env, cx, path)?;
+/// Calls `which` with `args`.
+pub(crate) fn call_builtin(env: &Env, cx: &mut Cx<'_>, which: Builtin, args: &[Handle]) -> Result<Handle> {
+    let function = builtin(env, cx, which)?;
     call(cx, function, None, args)
+}
+
+/// `new which(...args)`.
+pub(crate) fn construct_builtin(env: &Env, cx: &mut Cx<'_>, which: Builtin, args: &[Handle]) -> Result<Handle> {
+    let class = builtin(env, cx, which)?;
+    let class = cx.handle_at(class)?;
+    for (index, &arg) in args.iter().enumerate() {
+        cx.pass(index, cx.handle_at(arg)?)?;
+    }
+    let made = cx.construct_passed(class, args.len())?;
+    Ok(cx.push_handle(made)?)
 }
 
 /// A function whose body is the addon's `cb`, called with `data`.
@@ -438,8 +537,8 @@ pub(crate) fn native_function(
     method(env, cx, name, cb, data, None)
 }
 
-/// [native_function] for a class's prototype: called on anything but an instance of
-/// `class`, it throws a TypeError before the addon sees the call, as V8's signature check
+/// [native_function] for `proto`, a class's prototype: called on anything that does not
+/// inherit from it, it throws a TypeError before the addon sees the call, as V8's signature check
 /// does.
 pub(crate) fn method(
     env: &Env,
@@ -447,21 +546,18 @@ pub(crate) fn method(
     name: &str,
     cb: napi_callback,
     data: *mut c_void,
-    class: Option<Handle>,
+    proto: Option<Handle>,
 ) -> Result<JsValue> {
     let cb = cb.ok_or(Fail::Status(NAPI_INVALID_ARG))?;
     let (env, data) = (env as *const Env as usize, data as usize);
-    let checked = class.is_some();
-    let held = match class {
-        Some(class) => cx.handle_at(class)?,
+    let checked = proto.is_some();
+    let held = match proto {
+        Some(proto) => cx.handle_at(proto)?,
         None => cx.undefined(),
     };
     let function = cx.new_function_with(name, 0, held, move |cx, call| {
-        if checked {
-            let object = matches!(cx.kind(call.this)?, Kind::Object | Kind::Array | Kind::Function);
-            if !object || !cx.instance_of(call.this, call.held)? {
-                return Err(Throw::type_error("Illegal invocation"));
-            }
+        if checked && !cx.inherits(call.this, call.held)? {
+            return Err(Throw::type_error("Illegal invocation"));
         }
         // SAFETY: environments are never freed; `cb` and `data` are the addon's.
         unsafe { invoke(env as *const Env, cb, data as *mut c_void, cx, call) }
@@ -469,51 +565,36 @@ pub(crate) fn method(
     Ok(function.value())
 }
 
-/// A call of a native function: its arguments on the handle stack in a scope of their
-/// own, the addon's `cb` called, and what it returned, or the exception it left pending,
+/// A call of a native function, in the scope the VM opened for its arguments: the addon's `cb` called, and what it returned, or the exception it left pending,
 /// handed back.
+#[inline(always)]
 unsafe fn invoke(
     env: *const Env,
     cb: unsafe extern "C" fn(napi_env, napi_callback_info) -> napi_value,
     data: *mut c_void,
     cx: &mut Cx<'_>,
-    call: Invocation<'_>,
+    call: Invocation,
 ) -> std::result::Result<JsValue, Throw> {
     // SAFETY: environments are never freed.
     let env = unsafe { &*env };
-    let scope = cx.handles_len();
-    let this = cx.push_handle(call.this)?;
     let new_target = if cx.kind(call.new_target)? == Kind::Undefined {
         None
     } else {
         Some(cx.push_handle(call.new_target)?)
     };
-    let mut args = Vec::with_capacity(call.args.len());
-    for &arg in call.args {
-        args.push(cx.push_handle(arg)?);
-    }
-    let info = CallbackInfo {
-        this,
-        new_target,
-        args,
-        data,
-    };
+    let info = CallbackInfo { args: call.args, new_target, data };
     let previous = env.enter(cx);
     // SAFETY: the addon's callback, with its environment and this call's information.
     let returned = unsafe { cb(env.ptr(), &info) };
     env.leave(previous);
-    let result = finish(env, cx, returned);
-    cx.truncate_handles(scope);
-    result
+    finish(env, cx, returned)
 }
 
 /// What a call into the addon that returned `returned` gives JavaScript.
+#[inline(always)]
 fn finish(env: &Env, cx: &mut Cx<'_>, returned: napi_value) -> std::result::Result<JsValue, Throw> {
-    if let Some(fatal) = env.fatal.borrow_mut().take() {
-        return Err(fatal);
-    }
-    if let Some(exception) = env.take_pending(cx)? {
-        return Err(Throw::Value(exception));
+    if env.has_pending() {
+        return Err(env.take_thrown(cx));
     }
     if returned.is_null() {
         return Ok(cx.undefined());
@@ -542,7 +623,7 @@ thread_local! {
 }
 
 /// An Error with `code`, thrown.
-fn coded_error(cx: &mut Cx<'_>, kind: ErrorKind, message: &str, code: &str) -> Throw {
+pub(crate) fn coded_error(cx: &mut Cx<'_>, kind: ErrorKind, message: &str, code: &str) -> Throw {
     let error = match cx.new_error(kind, message) {
         Ok(error) => error,
         Err(thrown) => return thrown,
@@ -556,7 +637,7 @@ fn coded_error(cx: &mut Cx<'_>, kind: ErrorKind, message: &str, code: &str) -> T
 /// Loads the addon at `path` (`require` of a `.node` file, through `vela:addons`):
 /// its exports. `global` is `globalThis`; `node` the target Node version.
 /// [Env::script] for `napi_run_script`.
-pub fn load(cx: &mut Cx<'_>, path: &str, global: JsValue, node: u32, script: Script) -> std::result::Result<JsValue, Throw> {
+pub fn load(cx: &mut Cx<'_>, path: &str, global: JsValue, node_library: Option<Library>, node: u32, script: Script) -> std::result::Result<JsValue, Throw> {
     let Ok(c_path) = CString::new(path) else {
         return Err(coded_error(cx, ErrorKind::Error, &format!("invalid path: {path}"), "ERR_DLOPEN_FAILED"));
     };
@@ -629,7 +710,8 @@ pub fn load(cx: &mut Cx<'_>, path: &str, global: JsValue, node: u32, script: Scr
         escaped: RefCell::default(),
         external_memory: Cell::new(0),
         completer: Cell::new(None),
-        buffer_proto: Cell::new(None),
+        library: node_library,
+        builtins: [const { Cell::new(None) }; BUILTINS.len()],
         finisher,
         closing: Cell::new(false),
     }));

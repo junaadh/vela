@@ -263,16 +263,44 @@ pub struct ViewInfo {
 /// A call of a function whose body is native code ([Cx::new_function]): the function,
 /// its receiver, `new.target` (`undefined` for a plain call), what it was made to keep
 /// ([Cx::new_function_with]) and its arguments.
-pub struct Invocation<'a> {
+pub struct Invocation {
     pub callee: JsValue,
     pub this: JsValue,
     pub new_target: JsValue,
     pub held: JsValue,
-    pub args: &'a [JsValue],
+    pub args: Arguments,
+}
+
+/// The arguments of an [Invocation], on the handle stack until the body returns.
+#[derive(Clone, Copy, Debug)]
+pub struct Arguments {
+    /// Where the receiver is; the arguments follow it.
+    pub(crate) this: u32,
+    pub(crate) len: u32,
+}
+
+impl Arguments {
+    pub fn len(self) -> usize {
+        self.len as usize
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.len == 0
+    }
+
+    /// The receiver.
+    pub fn this(self) -> Handle {
+        Handle(self.this)
+    }
+
+    /// Argument `index`, if the call has that many.
+    pub fn get(self, index: usize) -> Option<Handle> {
+        (index < self.len()).then(|| Handle(self.this + 1 + index as u32))
+    }
 }
 
 /// The body of a function made with [Cx::new_function], which goes when the function does.
-pub type NativeFn = std::rc::Rc<dyn Fn(&mut Cx<'_>, Invocation<'_>) -> Result<JsValue, Throw>>;
+pub type NativeFn = std::rc::Rc<dyn Fn(&mut Cx<'_>, Invocation) -> Result<JsValue, Throw>>;
 
 /// A place on the handle stack ([Cx::push_handle]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -345,18 +373,52 @@ impl<'a> Cx<'a> {
     /// spends every handle made before: keep what is needed after on the handle stack
     /// ([Cx::push_handle]) or rooted ([Cx::root]).
     pub fn call(&mut self, function: impl Into<JsValue>, this: impl Into<JsValue>, args: &[JsValue]) -> Result<JsValue, Throw> {
-        let Some(inside) = self.inside else {
-            return Err(Throw::Vm(RunError::Fault(Fault::CallOutsideHost)));
-        };
-        let callee = self.val(function)?;
-        let this = self.val(this)?;
-        let mut vals = Vec::with_capacity(args.len());
-        for &arg in args {
-            vals.push(self.val(arg)?);
+        self.inside()?;
+        for (index, &arg) in args.iter().enumerate() {
+            self.pass(index, arg)?;
         }
-        let outcome = self
-            .vm
-            .call_nested(self.program, &inside.host, inside.limits, inside.top, callee, this, &vals)?;
+        self.call_passed(function, this, args.len())
+    }
+
+    /// Puts argument `index` of the call that [Cx::call_passed] or [Cx::construct_passed]
+    /// makes next in place: every one of them, in order, and nothing else in between.
+    #[inline]
+    pub fn pass(&mut self, index: usize, value: impl Into<JsValue>) -> Result<(), Throw> {
+        let value = self.val(value)?;
+        // One place is left for the class of [Cx::construct_passed].
+        let at = self.inside()?.top + 1 + index;
+        self.vm.reserve(at + 1);
+        self.vm.regs[at] = value;
+        Ok(())
+    }
+
+    /// [Cx::call] with the `argc` arguments [Cx::pass] put in place.
+    pub fn call_passed(&mut self, function: impl Into<JsValue>, this: impl Into<JsValue>, argc: usize) -> Result<JsValue, Throw> {
+        let (callee, this) = (self.val(function)?, self.val(this)?);
+        let inside = self.inside()?;
+        let outcome = self.vm.call_nested(self.program, inside.host, inside.limits, inside.top + 1, callee, this, argc)?;
+        self.outcome(outcome)
+    }
+
+    /// `new class(...)` with the `argc` arguments [Cx::pass] put in place, as [Cx::call].
+    pub fn construct_passed(&mut self, class: impl Into<JsValue>, argc: usize) -> Result<JsValue, Throw> {
+        let class = self.val(class)?;
+        let inside = self.inside()?;
+        self.vm.reserve(inside.top + 1);
+        self.vm.regs[inside.top] = class;
+        let outcome = self.vm.construct_nested(self.program, inside.host, inside.limits, inside.top, argc)?;
+        self.outcome(outcome)
+    }
+
+    #[inline(always)]
+    fn inside(&self) -> Result<Inside<'a>, Throw> {
+        match self.inside {
+            Some(inside) => Ok(inside),
+            None => Err(Throw::Vm(RunError::Fault(Fault::CallOutsideHost))),
+        }
+    }
+
+    fn outcome(&self, outcome: Result<Val, Val>) -> Result<JsValue, Throw> {
         match outcome {
             Ok(value) => Ok(self.handle(value)),
             Err(value) => Err(Throw::Value(self.handle(value))),
@@ -370,7 +432,7 @@ impl<'a> Cx<'a> {
         &mut self,
         name: &str,
         length: u32,
-        body: impl Fn(&mut Cx<'_>, Invocation<'_>) -> Result<JsValue, Throw> + 'static,
+        body: impl Fn(&mut Cx<'_>, Invocation) -> Result<JsValue, Throw> + 'static,
     ) -> Result<Function, Throw> {
         let nothing = self.undefined();
         self.native_function(crate::NATIVE, name, length, nothing, std::rc::Rc::new(body))
@@ -383,7 +445,7 @@ impl<'a> Cx<'a> {
         name: &str,
         length: u32,
         held: JsValue,
-        body: impl Fn(&mut Cx<'_>, Invocation<'_>) -> Result<JsValue, Throw> + 'static,
+        body: impl Fn(&mut Cx<'_>, Invocation) -> Result<JsValue, Throw> + 'static,
     ) -> Result<Function, Throw> {
         self.native_function(crate::NATIVE, name, length, held, std::rc::Rc::new(body))
     }
@@ -393,7 +455,7 @@ impl<'a> Cx<'a> {
         &mut self,
         name: &str,
         length: u32,
-        body: impl Fn(&mut Cx<'_>, Invocation<'_>) -> Result<JsValue, Throw> + 'static,
+        body: impl Fn(&mut Cx<'_>, Invocation) -> Result<JsValue, Throw> + 'static,
     ) -> Result<Function, Throw> {
         let nothing = self.undefined();
         self.native_function(crate::NATIVE_METHOD, name, length, nothing, std::rc::Rc::new(body))
@@ -419,7 +481,7 @@ impl<'a> Cx<'a> {
         let entry = crate::heap::direct::Entry { direct: crate::heap::direct::Direct::Body, leaf: None };
         heap.make_direct(func, entry);
         let carrier = heap.new_object(0)?;
-        heap.attach(carrier, Box::new(body));
+        heap.attach_body(carrier, body);
         let cells = [carrier, held].map(|value| {
             let V::Cell(cell) = heap.new_cell().unpack() else {
                 unreachable!("new_cell makes a cell")
@@ -433,9 +495,8 @@ impl<'a> Cx<'a> {
         heap.function_object(pool, function)?;
         let length_atom = crate::value::LENGTH;
         heap.define(pool, function, length_atom, Val::num(f64::from(length)), crate::shape::CONFIGURABLE)?;
-        let units: Vec<u16> = name.encode_utf16().collect();
-        let name = heap.alloc_str(&units)?;
-        let key = heap.alloc_str(&"name".encode_utf16().collect::<Vec<u16>>())?;
+        let name = heap.alloc_utf8(name)?;
+        let key = heap.alloc_utf8("name")?;
         let name_atom = heap.key(pool, key)?;
         heap.define(pool, function, name_atom, name, crate::shape::CONFIGURABLE)?;
         Ok(Function(self.handle(function)))
@@ -479,6 +540,28 @@ impl<'a> Cx<'a> {
         }
     }
 
+    /// `key in object`, for a `key` as [Cx::get_value] takes it and any object or primitive.
+    pub fn has_value(&mut self, object: impl Into<JsValue>, key: impl Into<JsValue>) -> Result<bool, Throw> {
+        let target = self.val(object)?;
+        let key = self.val(key)?;
+        let pool = self.program.pool();
+        let atom = self.vm.heap.key(pool, key)?;
+        match self.vm.heap.has(pool, target, atom) {
+            Ok(has) => Ok(has),
+            // A proxy's `has` trap.
+            Err(RunError::Fault(Fault::AccessorCall)) => {
+                let has = self.call_pending()?;
+                Ok(self.as_bool(has)?.unwrap_or(false))
+            }
+            Err(error) => Err(Throw::Vm(error)),
+        }
+    }
+
+    /// Argument `index` of a call: `undefined` when it has fewer.
+    pub fn argument(&self, args: Arguments, index: usize) -> Result<JsValue, Throw> {
+        args.get(index).map_or(Ok(self.undefined()), |handle| self.handle_at(handle))
+    }
+
     /// Calls the getter, setter or `Symbol.hasInstance` the heap's last answer needs.
     fn call_pending(&mut self) -> Result<JsValue, Throw> {
         let pending = self.vm.heap.pending.take().ok_or(Throw::Vm(RunError::Fault(Fault::AccessorCall)))?;
@@ -500,6 +583,11 @@ impl<'a> Cx<'a> {
             }
             Err(error) => Err(Throw::Vm(error)),
         }
+    }
+
+    /// Whether `proto` is on `value`'s prototype chain; false for anything but objects.
+    pub fn inherits(&self, value: impl Into<JsValue>, proto: impl Into<JsValue>) -> Result<bool, Throw> {
+        Ok(self.vm.heap.on_chain(self.val(value)?, self.val(proto)?))
     }
 
     /// `a === b`.
@@ -997,6 +1085,17 @@ impl<'a> Cx<'a> {
     /// The string as Rust's UTF-8; lone surrogates become U+FFFD.
     pub fn to_rust_string(&self, string: JsString) -> Result<String, Throw> {
         Ok(self.stored(string)?.lossy())
+    }
+
+    /// Writes the string to `out` as UTF-8, as many whole characters as fit, lone surrogates
+    /// as U+FFFD: how many bytes.
+    pub fn write_utf8(&self, string: JsString, out: &mut [u8]) -> Result<usize, Throw> {
+        Ok(self.stored(string)?.write_utf8(out))
+    }
+
+    /// How many bytes [Cx::write_utf8] needs for all of the string.
+    pub fn utf8_len(&self, string: JsString) -> Result<usize, Throw> {
+        Ok(self.stored(string)?.utf8_len())
     }
 
     /// `f` with the string as `&str`, decoded on the stack when it is short. `None` when

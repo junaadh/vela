@@ -40,6 +40,14 @@ uncaught exception none of them do. An addon's Node-API version
 (`node_api_module_get_api_version_v1`) is read: one above 10 is refused, and before 10
 only objects, functions and symbols can be referenced.
 
+Calls (2026-12-23). A native function's receiver and arguments wait on the heap's handle
+stack, where `napi_get_cb_info` finds them, and a call from native code enters a plain
+JavaScript function or constructor directly, with no array of arguments between. The
+built-ins Node-API needs come from the library's `primordials`, so what a program puts in
+their place on `globalThis` changes nothing. A benchmark of each
+operation has all of them at jitless Node's speed or better except a call with arguments read
+back (`add`) and `napi_new_instance`, which take about 15% longer.
+
 `napi_run_script` runs a classic script, whose `let` and `const` later scripts see, through
 the same path as `vm`. An asynchronous cleanup hook holds the process until its handle is
 removed, from any thread.
@@ -139,8 +147,9 @@ return `napi_generic_failure` with a last-error message saying so.
   `Cx::set_value` (any key, getters and setters called), `Cx::instance_of`
   (`Symbol.hasInstance` called), `Cx::strict_equals`, `Cx::catch` (what a `catch`
   would see of a `Throw`) and `Cx::set_handle` (an escapable scope's slot). The rest
-  (`Reflect.ownKeys`, `Object.defineProperty`, `new Promise`, ...) `vela-napi` calls
-  through `globalThis`, so it behaves as the built-ins do, as the target Node has them.
+  (`Reflect.ownKeys`, `Object.defineProperty`, `new Promise`, ...) `vela-napi` calls as
+  the library's `primordials` have them (`Builtin`), or through `globalThis` when the
+  program runs without the Node library.
 
 None of this may slow the paths that do not use it: the threaded handlers keep their
 frameless fast paths, and the checks go on slow paths only.

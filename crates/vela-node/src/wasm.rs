@@ -13,7 +13,7 @@ use std::sync::{Arc, OnceLock};
 use vela_host::{Registry, Resolver, Typed};
 use store::{Calls, Memories, Shared};
 use vela_sys::region::Region;
-use vela_vm::{ArrayBuffer, Cx, Invocation, JsValue, Kind, Root, Throw, TypedArray};
+use vela_vm::{Arguments, ArrayBuffer, Cx, Invocation, JsValue, Kind, Root, Throw, TypedArray};
 use wasmparser::{Parser, Payload, TypeRef, Validator, WasmFeatures};
 use wasmtime::{
     AsContext, AsContextMut, Config, Engine, ExnRef, ExnRefPre, ExnType, Extern, ExternRef, ExternType, Func, FuncType,
@@ -424,7 +424,7 @@ fn function(cx: &mut Cx<'_>, state: &State, store: impl AsContext, func: Func, n
     let name = name.map(|name| name.to_string()).unwrap_or_default();
     let vm = state.vm;
     let types = params.clone();
-    let made = cx.new_method(&name, params.len() as u32, move |cx: &mut Cx<'_>, call: Invocation<'_>| {
+    let made = cx.new_method(&name, params.len() as u32, move |cx: &mut Cx<'_>, call: Invocation| {
         let state = state_of(vm).ok_or_else(incompatible)?;
         invoke(cx, &state, func, &types, results, call.args)
     })?;
@@ -436,10 +436,21 @@ fn function(cx: &mut Cx<'_>, state: &State, store: impl AsContext, func: Func, n
 }
 
 /// Calls `func` from JavaScript.
-fn invoke(cx: &mut Cx<'_>, state: &State, func: Func, params: &[ValType], results: usize, args: &[JsValue]) -> Result<JsValue, Throw> {
+fn invoke(cx: &mut Cx<'_>, state: &State, func: Func, params: &[ValType], results: usize, args: Arguments) -> Result<JsValue, Throw> {
     enough_stack()?;
     let mut scope = RootScope::new(state.store());
-    let args = to_wasm(cx, state, &mut scope, args, params)?;
+    let mut few = [cx.undefined(); 8];
+    let mut many = Vec::new();
+    let given = if params.len() <= few.len() {
+        &mut few[..params.len()]
+    } else {
+        many.resize(params.len(), cx.undefined());
+        &mut many[..]
+    };
+    for (index, value) in given.iter_mut().enumerate() {
+        *value = cx.argument(args, index)?;
+    }
+    let args = to_wasm(cx, state, &mut scope, given, params)?;
     let mut out = vec![Val::I32(0); results];
     let result = state.calls.enter(cx, || func.call(&mut scope, &args, &mut out));
     match result {

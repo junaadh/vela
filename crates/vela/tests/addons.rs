@@ -167,6 +167,14 @@ fn buffers_are_on_the_addons_memory_as_in_node() {
     prints_as_node("buffers");
 }
 
+/// Calls and constructions both ways, what they throw, the stacks they show, and properties
+/// and text read from C, also after a program replaced the globals.
+#[cfg(feature = "node")]
+#[test]
+fn calls_cross_as_in_node() {
+    prints_as_node("calls");
+}
+
 /// `napi_run_script`, objects made with their properties, and cleanup hooks that end later.
 #[cfg(feature = "node")]
 #[test]
