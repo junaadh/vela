@@ -62,7 +62,7 @@ export interface NumberFormatPart {
   source?: string;
 }
 
-interface Slots {
+export interface Slots {
   locale: string;
   numberingSystem: string;
   style: string;
@@ -86,6 +86,18 @@ interface Slots {
   trailingZeroDisplay: string;
   roundingType: 'fractionDigits' | 'significantDigits' | 'morePrecision' | 'lessPrecision';
   boundFormat: ((value?: unknown) => string) | undefined;
+  /** What the VM writes a number by; null where it cannot, undefined until one is formatted. */
+  simple: SimpleFormat | null | undefined;
+}
+
+interface SimpleFormat {
+  least: number;
+  most: number;
+  percent: number;
+  grouped: boolean;
+  prefix: string;
+  suffix: string;
+  halfEven: boolean;
 }
 
 const slots = new SafeWeakMap<object, Slots>();
@@ -95,7 +107,7 @@ const ROUNDING_MODES: RoundingMode[] = [
 ];
 const INCREMENTS = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000];
 
-function defaultFractionDigits(style: string, currency: string | undefined, notation: string): { min: number; max: number } {
+export function defaultFractionDigits(style: string, currency: string | undefined, notation: string): { min: number; max: number } {
   // A currency's own digits are the default only in standard notation.
   if (style === 'currency' && currency !== undefined && notation === 'standard') {
     const digits = currencyData(currency).digits;
@@ -105,7 +117,13 @@ function defaultFractionDigits(style: string, currency: string | undefined, nota
   return { min: 0, max: 3 };
 }
 
-function setDigitOptions(slotsOut: Slots, options: object, mnfdDefault: number, mxfdDefault: number): void {
+export function setDigitOptions(
+  slotsOut: Slots,
+  options: object,
+  mnfdDefault: number,
+  mxfdDefault: number,
+  service: string = 'NumberFormat',
+): void {
   const mnid = getNumberOption(options, 'minimumIntegerDigits', 1, 21, 1) as number;
   let mnfd = getNumberOption(options, 'minimumFractionDigits', 0, 100, undefined);
   let mxfd = getNumberOption(options, 'maximumFractionDigits', 0, 100, undefined);
@@ -117,9 +135,9 @@ function setDigitOptions(slotsOut: Slots, options: object, mnfdDefault: number, 
   for (let i = 0; i < INCREMENTS.length; i++) if (INCREMENTS[i] === roundingIncrement) allowed = true;
   if (!allowed) throw new RangeError('roundingIncrement value is out of range.');
   slotsOut.roundingIncrement = roundingIncrement;
-  slotsOut.roundingMode = getStringOption(options, 'roundingMode', ROUNDING_MODES, 'halfExpand', 'NumberFormat') as RoundingMode;
-  slotsOut.roundingPriority = getStringOption(options, 'roundingPriority', ['auto', 'morePrecision', 'lessPrecision'], 'auto', 'NumberFormat') as string;
-  slotsOut.trailingZeroDisplay = getStringOption(options, 'trailingZeroDisplay', ['auto', 'stripIfInteger'], 'auto', 'NumberFormat') as string;
+  slotsOut.roundingMode = getStringOption(options, 'roundingMode', ROUNDING_MODES, 'halfExpand', service) as RoundingMode;
+  slotsOut.roundingPriority = getStringOption(options, 'roundingPriority', ['auto', 'morePrecision', 'lessPrecision'], 'auto', service) as string;
+  slotsOut.trailingZeroDisplay = getStringOption(options, 'trailingZeroDisplay', ['auto', 'stripIfInteger'], 'auto', service) as string;
 
   if (slotsOut.roundingPriority === 'auto') {
     if (mnsd !== undefined || mxsd !== undefined) {
@@ -268,6 +286,7 @@ export function initializeNumberFormat(locales: unknown, options: unknown): Slot
     trailingZeroDisplay: 'auto',
     roundingType: 'fractionDigits',
     boundFormat: undefined,
+    simple: undefined,
   };
   setDigitOptions(created, opts, defaults.min, defaults.max);
   created.compactDisplay = getStringOption(opts, 'compactDisplay', ['short', 'long'], 'short', 'NumberFormat') as string;
@@ -527,8 +546,8 @@ function formatParts(s: Slots, value: unknown): NumberFormatPart[] {
       const data = currencyData(s.currency);
       const raw = s.currencyDisplay === 'code' ? s.currency : s.currencyDisplay === 'narrowSymbol' ? data.narrow : data.symbol;
       const split = splitCurrencySymbol(s.currencyDisplay === 'code' ? s.currency + '\u00a0' : raw);
+      // ICU puts its space only before a digit.
       ArrayPrototypePush(parts, { type: 'currency', value: split.currency });
-      if (split.space !== undefined) ArrayPrototypePush(parts, { type: 'literal', value: split.space });
     }
     ArrayPrototypePush(parts, { type: mv.kind === 'nan' ? 'nan' : 'infinity', value: mv.kind === 'nan' ? 'NaN' : '∞' });
     if (s.style === 'percent') ArrayPrototypePush(parts, { type: 'percentSign', value: '%' });
@@ -647,7 +666,50 @@ function markSource(parts: NumberFormatPart[], source: string): NumberFormatPart
   return out;
 }
 
+declare function __vela_native(
+  name: 'numberFormat', value: number, least: number, most: number, percent: number, grouped: boolean, prefix: string, suffix: string,
+  halfEven: boolean,
+): string | undefined;
+
+// Most formatters only round to the nearest, group thousands and put a sign or symbol around.
+function simpleFormat(s: Slots): SimpleFormat | null {
+  const least = s.minimumFractionDigits;
+  const most = s.maximumFractionDigits;
+  const styled = s.style === 'decimal' || s.style === 'percent' ||
+    (s.style === 'currency' && s.currencyDisplay !== 'name' && s.currencySign === 'standard');
+  if (
+    !styled || least === undefined || most === undefined || s.notation !== 'standard' || s.signDisplay !== 'auto' ||
+    s.useGrouping === 'min2' || s.minimumIntegerDigits !== 1 || s.roundingType !== 'fractionDigits' ||
+    s.roundingIncrement !== 1 || (s.roundingMode !== 'halfExpand' && s.roundingMode !== 'halfEven') || s.trailingZeroDisplay !== 'auto'
+  ) return null;
+  // What stands around a number, from one formatted in full.
+  const parts = formatParts(s, 1);
+  let prefix = '';
+  let suffix = '';
+  let seen = false;
+  for (let i = 0; i < parts.length; i++) {
+    const { type, value } = parts[i];
+    if (type === 'integer' || type === 'decimal' || type === 'fraction') seen = true;
+    else if (seen) suffix += value;
+    else prefix += value;
+  }
+  return { least, most, percent: s.style === 'percent' ? 2 : 0, grouped: s.useGrouping !== false, prefix, suffix, halfEven: s.roundingMode === 'halfEven' };
+}
+
 export function formatNumber(s: Slots, value: unknown): string {
+  if (typeof value === 'number') {
+    let simple = s.simple;
+    if (simple === undefined) {
+      simple = simpleFormat(s);
+      s.simple = simple;
+    }
+    if (simple !== null) {
+      const text = __vela_native(
+        'numberFormat', value, simple.least, simple.most, simple.percent, simple.grouped, simple.prefix, simple.suffix, simple.halfEven,
+      );
+      if (text !== undefined) return text;
+    }
+  }
   return joinParts(formatParts(s, value));
 }
 
@@ -763,8 +825,7 @@ export function installNumberFormatPrototype(prototype: object, NumberFormat: Fu
     format(this: unknown): (value?: unknown) => string {
       const s = unwrapFormat(this);
       if (s.boundFormat === undefined) {
-        const self = this;
-        const bound = (value?: unknown): string => formatNumber(unwrap(self, 'format'), value);
+        const bound = (value?: unknown): string => formatNumber(s, value);
         ObjectDefineProperty(bound, 'name', { __proto__: null, value: '' });
         s.boundFormat = bound;
       }

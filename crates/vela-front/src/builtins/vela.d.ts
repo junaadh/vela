@@ -57,6 +57,7 @@ declare function __vela_native(name: "toUpperCase", text: unknown): string;
 declare function __vela_native(name: "trim", text: unknown): string;
 declare function __vela_native(name: "trimEnd", text: unknown): string;
 declare function __vela_native(name: "trimStart", text: unknown): string;
+declare function __vela_native(name: "collate", a: string, b: string, options: number): number;
 declare function __vela_native(name: "normalize", text: unknown, form: number): string;
 
 // Objects and properties. `flags`: writable 1, enumerable 2, configurable 4, accessor 8.

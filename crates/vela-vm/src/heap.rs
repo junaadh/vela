@@ -33,6 +33,7 @@ mod mark;
 mod promise;
 pub(crate) mod date;
 pub(crate) mod json;
+mod locale;
 pub(crate) mod regexp;
 mod timers;
 
@@ -583,7 +584,7 @@ const BOUND_CTOR_TEMPLATE: usize = 105;
 const BOUND_ARROW_TEMPLATE: usize = 106;
 /// The prelude's `setArrayLength`.
 const SET_ARRAY_LENGTH: usize = 107;
-const INTRINSICS: usize = 113;
+const INTRINSICS: usize = 114;
 /// The most bytes `concat_few` joins on the stack.
 const FEW: usize = 96;
 
@@ -1001,6 +1002,7 @@ pub(crate) struct Heap {
     legacy_captures: [Vec<u16>; 9],
     /// The local time zone `Date` uses, read from the system the first time it needs it.
     zone: Option<jiff::tz::TimeZone>,
+    collators: locale::Collators,
     /// What the prelude registered (see [`ARRAY_PROTO`]); `undefined` before. Roots.
     pub(crate) intrinsics: Intrinsics,
     /// See [Heap::iterates_plainly].

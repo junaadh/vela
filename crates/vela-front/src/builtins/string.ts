@@ -134,10 +134,13 @@ class String {
   localeCompare(that: string): number {
     const source: string = typeof this === "string" ? this : searchReceiver(this, "localeCompare");
     const text = typeof that === "string" ? that : stringOf(that);
-    if (source < text) {
-      return -1;
+    if (arguments[1] !== undefined || arguments[2] !== undefined) {
+      const hook = __vela_native("getIntrinsic", 113);
+      if (typeof hook === "function") {
+        return __vela_call(hook, undefined, source, text, arguments[1], arguments[2]) as number;
+      }
     }
-    return source > text ? 1 : 0;
+    return __vela_native("collate", source, text, 0);
   }
   padEnd(maxLength: number, fillString?: string): string {
     const source: string = typeof this === "string" ? this : searchReceiver(this, "padEnd");

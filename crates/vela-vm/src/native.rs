@@ -180,6 +180,8 @@ natives! {
     DATE_ZONE_NAME = "dateZoneName",
     ZONE_INFO = "zoneInfo",
     DATE_FORMAT = "dateFormat",
+    COLLATE = "collate",
+    NUMBER_FORMAT = "numberFormat",
     DATE_PARSE = "dateParse",
     DATE_ISO = "dateIso",
     JSON_PARSE = "jsonParse",
@@ -721,6 +723,11 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
         id::DATE_ZONE_NAME => heap.date_zone_name(pool, arg(0)),
         id::ZONE_INFO => heap.zone_info(pool, arg(0), arg(1)),
         id::DATE_FORMAT => heap.date_format(pool, arg(0), arg(1), arg(2), [arg(3), arg(4)]),
+        id::COLLATE => heap.collate(pool, arg(0), arg(1), num(heap, 2)? as usize),
+        id::NUMBER_FORMAT => {
+            let places = [num(heap, 1)? as usize, num(heap, 2)? as usize, num(heap, 3)? as usize];
+            heap.number_format(pool, num(heap, 0)?, places, arg(4) == Val::TRUE, arg(7) == Val::TRUE, [arg(5), arg(6)])
+        }
         id::DATE_PARSE => heap.date_parse(pool, arg(0)),
         id::DATE_ISO => heap.alloc_bytes(crate::heap::date::iso_text(num(heap, 0)?).as_bytes()),
         id::JSON_PARSE => heap.json_parse(pool, arg(0), arg(1)),

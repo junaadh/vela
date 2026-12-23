@@ -1,0 +1,15 @@
+keys => ["getCanonicalLocales","supportedValuesOf","DateTimeFormat","NumberFormat","Collator","PluralRules","RelativeTimeFormat","ListFormat","Locale","DisplayNames","Segmenter","Symbol(Symbol.toStringTag)"]
+plural => ["one","other","other",{"locale":"en","type":"cardinal","notation":"standard","minimumIntegerDigits":1,"minimumFractionDigits":0,"maximumFractionDigits":3,"pluralCategories":["one","other"],"roundingIncrement":1,"roundingMode":"halfExpand","roundingPriority":"auto","trailingZeroDisplay":"auto"},"one"]
+plural range => "other"
+rtf => ["yesterday","now","in 1.5 hours",[{"type":"literal","value":"in "},{"type":"integer","value":"2","unit":"day"},{"type":"literal","value":" days"}],{"locale":"en-US","style":"long","numeric":"auto","numberingSystem":"latn"}]
+list => ["a, b, and c",[{"type":"element","value":"a"},{"type":"literal","value":" and "},{"type":"element","value":"b"}],"a, b and c","a b"]
+collator => [-1,-1,{"locale":"en-US","usage":"sort","sensitivity":"variant","ignorePunctuation":false,"collation":"default","numeric":false,"caseFirst":"false"},"",2]
+ascii sort => ["_","-","10","2","a","a","A","ä","b"]
+numeric sort => ["file1.txt","file2.txt","file10.txt"]
+localeCompare => [0,-1,0]
+locale => ["en-Latn-US","en","US","en-Latn-US","he",["en-US","he"]]
+names => ["United States","United Kingdom","Unknown Region","American English"]
+segment => [["can't",true],[" ",false],["stop",true]]
+supported => [18,["en","en-US"]]
+bad plural => ! RangeError Invalid language tag: en_US
+bad localeCompare => ! RangeError Invalid language tag: en_US

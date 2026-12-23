@@ -1,6 +1,19 @@
-// Number.prototype.toLocaleString and BigInt.prototype.toLocaleString. They load Intl only
-// when called, and do not read globalThis.Intl.
-const { BigInt, BigIntPrototypeValueOf, Number, NumberPrototypeValueOf, ObjectDefineProperty, TypeError } = primordials;
+// Number.prototype.toLocaleString, BigInt.prototype.toLocaleString, and what the prelude's Date
+// methods and String.prototype.localeCompare ask when given locales or options. They load Intl
+// only when called, and do not read globalThis.Intl.
+const {
+  BigInt,
+  BigIntPrototypeValueOf,
+  Number,
+  NumberPrototypeValueOf,
+  ObjectDefineProperty,
+  TypeError,
+} = primordials;
+
+declare function __vela_native(name: 'setIntrinsic', index: number, value: unknown): void;
+declare function __vela_native(
+  name: 'numberFormat', value: number, least: number, most: number, percent: number, grouped: boolean,
+): string | undefined;
 
 const numberLocale = {
   toLocaleString(this: unknown, locales?: unknown, options?: unknown): string {
@@ -12,6 +25,10 @@ const numberLocale = {
       } catch {
         throw new TypeError("Number.prototype.toLocaleString requires that 'this' be a Number");
       }
+    }
+    if (locales === undefined && options === undefined) {
+      const text = __vela_native('numberFormat', value, 0, 3, 0, true);
+      if (text !== undefined) return text;
     }
     const intl = require('node:internal/intl') as {
       numberToLocaleString(value: number, locales: unknown, options: unknown): string;
@@ -56,7 +73,6 @@ ObjectDefineProperty(bigintLocale.toLocaleString, 'length', { __proto__: null, v
 // Date.prototype keeps the prelude methods (redefining them would break the
 // protoGuard JSON.stringify uses). Node registers the Intl path once; the
 // methods call it when it is present.
-declare function __vela_native(name: 'setIntrinsic', index: number, value: unknown): void;
 
 const dateLocale = {
   format(
@@ -77,3 +93,23 @@ const dateLocale = {
   },
 };
 __vela_native('setIntrinsic', 112, dateLocale.format);
+
+let lastLocales: string | undefined;
+let lastCompare: ((a: string, b: string) => number) | undefined;
+
+const stringLocale = {
+  compare(left: string, right: string, locales: unknown, options: unknown): number {
+    // A sort asks with the same locale each time.
+    if (options === undefined && lastCompare !== undefined && locales === lastLocales) return lastCompare(left, right);
+    const collator = require('node:internal/intl/collator') as {
+      localeComparer(locales: unknown, options: unknown): (a: string, b: string) => number;
+    };
+    const compare = collator.localeComparer(locales, options);
+    if (options === undefined && typeof locales === 'string') {
+      lastLocales = locales;
+      lastCompare = compare;
+    }
+    return compare(left, right);
+  },
+};
+__vela_native('setIntrinsic', 113, stringLocale.compare);

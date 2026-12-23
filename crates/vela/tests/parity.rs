@@ -906,3 +906,16 @@ fn intl_date_matches_node() {
 fn intl_date_layouts_match_node() {
     agree_with_file("intl_date_layouts.cjs");
 }
+
+#[cfg(feature = "node")]
+#[test]
+fn intl_rest_matches_node() {
+    agree_with_file("intl_rest.mjs");
+}
+
+#[cfg(feature = "node")]
+#[test]
+fn intl_collation_and_numbers_match_node() {
+    agree_with_file("intl_collation.cjs");
+    agree_with_file("intl_numbers_written.cjs");
+}

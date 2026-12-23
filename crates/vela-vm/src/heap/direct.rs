@@ -42,6 +42,8 @@ pub(crate) enum Direct {
     ObjectAssign,
     StartsWith,
     EndsWith,
+    /// `localeCompare` with no locale or options given.
+    LocaleCompare,
     CharAt,
     CharCodeAt,
     ToLowerCase,
@@ -299,7 +301,7 @@ impl Each {
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 167] = [
+const ALL: [Direct; 168] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -467,6 +469,7 @@ const ALL: [Direct; 167] = [
     Direct::Each(Each::ReduceRight),
     Direct::Each(Each::FindLast),
     Direct::Each(Each::FindLastIndex),
+    Direct::LocaleCompare,
 ];
 
 /// A built-in function's own entry: its receiver and its arguments, where every call leaves
@@ -506,7 +509,7 @@ const LEAVES: [Leaf; ALL.len()] = leaves!(
     76 77 78 79 80 81 82 83 84 85 86 87 88 89 90 91
     92 93 94 95 96 97 98 99 100 101 102 103 104 105 106 107 108 109 110 111 112 113 114 115 116 117 118 119 120 121 122 123 124 125
     126 127 128 129 130 131 132 133 134 135 136 137 138 139 140
-    141 142 143 144 145 146 147 148 149 150 151 152 153 154 155 156 157 158 159 160 161 162 163 164 165 166
+    141 142 143 144 145 146 147 148 149 150 151 152 153 154 155 156 157 158 159 160 161 162 163 164 165 166 167
 );
 
 impl Heap {
@@ -865,6 +868,10 @@ impl Heap {
                     let at = if direct == Direct::EndsWith { text.len().checked_sub(part.len()) } else { Some(0) };
                     Some(Val::bool(at.is_some_and(|at| text.has_at(&part, at))))
                 }
+                _ => None,
+            },
+            Direct::LocaleCompare => match (target.unpack(), arg(0).unpack(), arg(1).unpack(), arg(2).unpack()) {
+                (V::Str(_), V::Str(_), V::Undefined, V::Undefined) => Some(self.collate(pool, target, arg(0), 0)?),
                 _ => None,
             },
             Direct::CharAt | Direct::CharCodeAt => {

@@ -8,6 +8,7 @@ const {
   Number,
   NumberPrototypeToString,
   ObjectCreate,
+  ObjectPrototypeToString,
   ReflectGet,
   String,
   StringPrototypeCharAt,
@@ -15,6 +16,7 @@ const {
   StringPrototypeSlice,
   StringPrototypeToLowerCase,
   StringPrototypeToUpperCase,
+  SymbolToStringTag,
   TypeError,
   RangeError,
 } = primordials;
@@ -106,7 +108,8 @@ export function getStringOption(
   if (raw === undefined) return fallback;
   const value = toStringOption(raw);
   if (values !== undefined && !includes(values, value)) {
-    throw new RangeError(`Value ${value} out of range for Intl.${service} options property ${name}`);
+    const owner = StringPrototypeIndexOf(service, '.') >= 0 ? service : 'Intl.' + service;
+    throw new RangeError(`Value ${value} out of range for ${owner} options property ${name}`);
   }
   return value;
 }
@@ -161,7 +164,7 @@ function isLanguageTag(tag: string): boolean {
   return true;
 }
 
-function canonicalizeTag(tag: string): string {
+function splitTag(tag: string): string[] {
   const parts: string[] = [];
   let current = '';
   for (let i = 0; i <= tag.length; i++) {
@@ -172,21 +175,131 @@ function canonicalizeTag(tag: string): string {
       current += char(tag, i);
     }
   }
-  if (parts.length === 0) return tag;
-  parts[0] = StringPrototypeToLowerCase(parts[0]);
-  for (let i = 1; i < parts.length; i++) {
-    const p = parts[i];
-    if (p.length === 4) {
-      parts[i] = StringPrototypeToUpperCase(char(p, 0)) + StringPrototypeToLowerCase(StringPrototypeSlice(p, 1));
-    } else if (p.length === 2) {
-      parts[i] = StringPrototypeToUpperCase(p);
-    } else {
-      parts[i] = StringPrototypeToLowerCase(p);
+  return parts;
+}
+
+function languageAlias(language: string): string {
+  if (language === 'iw') return 'he';
+  if (language === 'in') return 'id';
+  if (language === 'ji') return 'yi';
+  return language;
+}
+
+function isSingleton(part: string): boolean {
+  return part.length === 1;
+}
+
+function sortKeys(keys: string[]): void {
+  for (let i = 1; i < keys.length; i++) {
+    const item = keys[i];
+    let j = i;
+    while (j > 0 && keys[j - 1] > item) {
+      keys[j] = keys[j - 1];
+      j--;
+    }
+    keys[j] = item;
+  }
+}
+
+function canonicalizeUnicode(parts: string[], start: number, end: number): string[] {
+  const attributes: string[] = [];
+  const keys: string[] = [];
+  const types: string[] = [];
+  let i = start;
+  while (i < end && parts[i].length !== 2) {
+    ArrayPrototypePush(attributes, StringPrototypeToLowerCase(parts[i]));
+    i++;
+  }
+  sortKeys(attributes);
+  while (i < end) {
+    const key = StringPrototypeToLowerCase(parts[i]);
+    i++;
+    let type = '';
+    while (i < end && parts[i].length !== 2) {
+      type = type === '' ? StringPrototypeToLowerCase(parts[i]) : type + '-' + StringPrototypeToLowerCase(parts[i]);
+      i++;
+    }
+    if (key === 'kn' && (type === '' || type === 'true')) type = '';
+    ArrayPrototypePush(keys, key);
+    ArrayPrototypePush(types, type);
+  }
+  for (let a = 1; a < keys.length; a++) {
+    const key = keys[a];
+    const type = types[a];
+    let b = a;
+    while (b > 0 && keys[b - 1] > key) {
+      keys[b] = keys[b - 1];
+      types[b] = types[b - 1];
+      b--;
+    }
+    keys[b] = key;
+    types[b] = type;
+  }
+  const out: string[] = [];
+  for (let a = 0; a < attributes.length; a++) ArrayPrototypePush(out, attributes[a]);
+  for (let a = 0; a < keys.length; a++) {
+    ArrayPrototypePush(out, keys[a]);
+    if (types[a] !== '') {
+      const bits = splitTag(types[a]);
+      for (let b = 0; b < bits.length; b++) ArrayPrototypePush(out, bits[b]);
     }
   }
-  let out = parts[0];
-  for (let i = 1; i < parts.length; i++) out += '-' + parts[i];
   return out;
+}
+
+function canonicalizeTag(tag: string): string {
+  const parts = splitTag(tag);
+  if (parts.length === 0) return tag;
+  const language = languageAlias(StringPrototypeToLowerCase(parts[0]));
+  let script = '';
+  let region = '';
+  const variants: string[] = [];
+  let i = 1;
+  if (i < parts.length && parts[i].length === 4 && !(char(parts[i], 0) >= '0' && char(parts[i], 0) <= '9')) {
+    script = StringPrototypeToUpperCase(char(parts[i], 0)) + StringPrototypeToLowerCase(StringPrototypeSlice(parts[i], 1));
+    i++;
+  }
+  if (i < parts.length && (parts[i].length === 2 || parts[i].length === 3) && !isSingleton(parts[i])) {
+    region = StringPrototypeToUpperCase(parts[i]);
+    i++;
+  }
+  while (i < parts.length && !isSingleton(parts[i])) {
+    ArrayPrototypePush(variants, StringPrototypeToLowerCase(parts[i]));
+    i++;
+  }
+  let out = language;
+  if (script !== '') out += '-' + script;
+  if (region !== '') out += '-' + region;
+  for (let v = 0; v < variants.length; v++) out += '-' + variants[v];
+  while (i < parts.length) {
+    const singleton = StringPrototypeToLowerCase(parts[i]);
+    i++;
+    const start = i;
+    while (i < parts.length && !isSingleton(parts[i])) i++;
+    if (singleton === 'x') {
+      out += '-x';
+      for (let p = start; p < i; p++) out += '-' + StringPrototypeToLowerCase(parts[p]);
+      break;
+    }
+    if (singleton === 'u') {
+      const uni = canonicalizeUnicode(parts, start, i);
+      if (uni.length > 0) {
+        out += '-u';
+        for (let p = 0; p < uni.length; p++) out += '-' + uni[p];
+      }
+    } else {
+      out += '-' + singleton;
+      for (let p = start; p < i; p++) out += '-' + StringPrototypeToLowerCase(parts[p]);
+    }
+  }
+  return out;
+}
+
+export function isLocaleObject(value: unknown): boolean {
+  if (value === null || (typeof value !== 'object' && typeof value !== 'function')) return false;
+  const tag = ReflectGet(value as object, SymbolToStringTag);
+  if (tag === 'Intl.Locale') return true;
+  return ObjectPrototypeToString(value) === '[object Intl.Locale]';
 }
 
 export function canonicalizeLocaleList(locales: unknown): string[] {
@@ -201,7 +314,7 @@ export function canonicalizeLocaleList(locales: unknown): string[] {
     const canonical = canonicalizeTag(tag);
     if (!includes(seen, canonical)) ArrayPrototypePush(seen, canonical);
   };
-  if (typeof locales === 'string') {
+  if (typeof locales === 'string' || isLocaleObject(locales)) {
     add(locales);
     return seen;
   }

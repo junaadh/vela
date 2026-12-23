@@ -1,0 +1,1276 @@
+undefined 0 0 true
+undefined 0 -0 true
+undefined 1 1 true
+undefined -1 -1 true
+undefined 0.5 0.5 true
+undefined -0.5 -0.5 true
+undefined 1.5 1.5 true
+undefined 2.5 2.5 true
+undefined 0.0005 0.001 true
+undefined 0.0004999 0 true
+undefined -0.0001 -0 true
+undefined 1e+21 1,000,000,000,000,000,000,000 true
+undefined 1.23e+25 12,300,000,000,000,000,000,000,000 true
+undefined 5e-324 0 true
+undefined 1.7976931348623157e+308 179,769,313,486,231,570,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000 true
+undefined NaN NaN true
+undefined Infinity ∞ true
+undefined -Infinity -∞ true
+undefined 999.9995 1,000 true
+undefined 999999.9999 1,000,000 true
+undefined 1.005 1.005 true
+undefined 8.345 8.345 true
+undefined 1e-7 0 true
+undefined 123456789.12345 123,456,789.123 true
+undefined 1000 1,000 true
+undefined 999 999 true
+undefined 0.30000000000000004 0.3 true
+undefined -82.3232 -82.323 true
+undefined -0.540416 -0.54 true
+undefined -793408 -793,408 true
+undefined -2551.6800000000003 -2,551.68 true
+undefined -34009.6 -34,009.6 true
+undefined -300.992 -300.992 true
+undefined -84620.8 -84,620.8 true
+undefined -814400 -814,400 true
+undefined -1.2536 -1.254 true
+undefined -6263.68 -6,263.68 true
+undefined -782464 -782,464 true
+undefined -3987.2 -3,987.2 true
+undefined -678.4000000000001 -678.4 true
+undefined -3337.6 -3,337.6 true
+undefined -971.52 -971.52 true
+undefined -3.44128 -3.441 true
+undefined -87.23839999999998 -87.238 true
+undefined -44729.6 -44,729.6 true
+undefined -123.776 -123.776 true
+undefined -5.63904 -5.639 true
+undefined -4714240 -4,714,240 true
+undefined -178.048 -178.048 true
+undefined -93337.6 -93,337.6 true
+undefined -6564.4800000000005 -6,564.48 true
+undefined -852.096 -852.096 true
+undefined -81395.2 -81,395.2 true
+undefined -45760 -45,760 true
+undefined -92.192 -92.192 true
+undefined -92274400 -92,274,400 true
+undefined -94790.4 -94,790.4 true
+undefined -859.52 -859.52 true
+undefined -34630.4 -34,630.4 true
+undefined -4.6624 -4.662 true
+undefined -50.4704 -50.47 true
+undefined -47.5776 -47.578 true
+undefined -59.424 -59.424 true
+undefined -4088.96 -4,088.96 true
+undefined -71027.20000000001 -71,027.2 true
+undefined -3090500 -3,090,500 true
+undefined -589568 -589,568 true
+{"maximumFractionDigits":0} 0 0 true
+{"maximumFractionDigits":0} 0 -0 true
+{"maximumFractionDigits":0} 1 1 true
+{"maximumFractionDigits":0} -1 -1 true
+{"maximumFractionDigits":0} 0.5 1 true
+{"maximumFractionDigits":0} -0.5 -1 true
+{"maximumFractionDigits":0} 1.5 2 true
+{"maximumFractionDigits":0} 2.5 3 true
+{"maximumFractionDigits":0} 0.0005 0 true
+{"maximumFractionDigits":0} 0.0004999 0 true
+{"maximumFractionDigits":0} -0.0001 -0 true
+{"maximumFractionDigits":0} 1e+21 1,000,000,000,000,000,000,000 true
+{"maximumFractionDigits":0} 1.23e+25 12,300,000,000,000,000,000,000,000 true
+{"maximumFractionDigits":0} 5e-324 0 true
+{"maximumFractionDigits":0} 1.7976931348623157e+308 179,769,313,486,231,570,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000 true
+{"maximumFractionDigits":0} NaN NaN true
+{"maximumFractionDigits":0} Infinity ∞ true
+{"maximumFractionDigits":0} -Infinity -∞ true
+{"maximumFractionDigits":0} 999.9995 1,000 true
+{"maximumFractionDigits":0} 999999.9999 1,000,000 true
+{"maximumFractionDigits":0} 1.005 1 true
+{"maximumFractionDigits":0} 8.345 8 true
+{"maximumFractionDigits":0} 1e-7 0 true
+{"maximumFractionDigits":0} 123456789.12345 123,456,789 true
+{"maximumFractionDigits":0} 1000 1,000 true
+{"maximumFractionDigits":0} 999 999 true
+{"maximumFractionDigits":0} 0.30000000000000004 0 true
+{"maximumFractionDigits":0} -82.3232 -82 true
+{"maximumFractionDigits":0} -0.540416 -1 true
+{"maximumFractionDigits":0} -793408 -793,408 true
+{"maximumFractionDigits":0} -2551.6800000000003 -2,552 true
+{"maximumFractionDigits":0} -34009.6 -34,010 true
+{"maximumFractionDigits":0} -300.992 -301 true
+{"maximumFractionDigits":0} -84620.8 -84,621 true
+{"maximumFractionDigits":0} -814400 -814,400 true
+{"maximumFractionDigits":0} -1.2536 -1 true
+{"maximumFractionDigits":0} -6263.68 -6,264 true
+{"maximumFractionDigits":0} -782464 -782,464 true
+{"maximumFractionDigits":0} -3987.2 -3,987 true
+{"maximumFractionDigits":0} -678.4000000000001 -678 true
+{"maximumFractionDigits":0} -3337.6 -3,338 true
+{"maximumFractionDigits":0} -971.52 -972 true
+{"maximumFractionDigits":0} -3.44128 -3 true
+{"maximumFractionDigits":0} -87.23839999999998 -87 true
+{"maximumFractionDigits":0} -44729.6 -44,730 true
+{"maximumFractionDigits":0} -123.776 -124 true
+{"maximumFractionDigits":0} -5.63904 -6 true
+{"maximumFractionDigits":0} -4714240 -4,714,240 true
+{"maximumFractionDigits":0} -178.048 -178 true
+{"maximumFractionDigits":0} -93337.6 -93,338 true
+{"maximumFractionDigits":0} -6564.4800000000005 -6,564 true
+{"maximumFractionDigits":0} -852.096 -852 true
+{"maximumFractionDigits":0} -81395.2 -81,395 true
+{"maximumFractionDigits":0} -45760 -45,760 true
+{"maximumFractionDigits":0} -92.192 -92 true
+{"maximumFractionDigits":0} -92274400 -92,274,400 true
+{"maximumFractionDigits":0} -94790.4 -94,790 true
+{"maximumFractionDigits":0} -859.52 -860 true
+{"maximumFractionDigits":0} -34630.4 -34,630 true
+{"maximumFractionDigits":0} -4.6624 -5 true
+{"maximumFractionDigits":0} -50.4704 -50 true
+{"maximumFractionDigits":0} -47.5776 -48 true
+{"maximumFractionDigits":0} -59.424 -59 true
+{"maximumFractionDigits":0} -4088.96 -4,089 true
+{"maximumFractionDigits":0} -71027.20000000001 -71,027 true
+{"maximumFractionDigits":0} -3090500 -3,090,500 true
+{"maximumFractionDigits":0} -589568 -589,568 true
+{"minimumFractionDigits":2} 0 0.00 true
+{"minimumFractionDigits":2} 0 -0.00 true
+{"minimumFractionDigits":2} 1 1.00 true
+{"minimumFractionDigits":2} -1 -1.00 true
+{"minimumFractionDigits":2} 0.5 0.50 true
+{"minimumFractionDigits":2} -0.5 -0.50 true
+{"minimumFractionDigits":2} 1.5 1.50 true
+{"minimumFractionDigits":2} 2.5 2.50 true
+{"minimumFractionDigits":2} 0.0005 0.001 true
+{"minimumFractionDigits":2} 0.0004999 0.00 true
+{"minimumFractionDigits":2} -0.0001 -0.00 true
+{"minimumFractionDigits":2} 1e+21 1,000,000,000,000,000,000,000.00 true
+{"minimumFractionDigits":2} 1.23e+25 12,300,000,000,000,000,000,000,000.00 true
+{"minimumFractionDigits":2} 5e-324 0.00 true
+{"minimumFractionDigits":2} 1.7976931348623157e+308 179,769,313,486,231,570,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000.00 true
+{"minimumFractionDigits":2} NaN NaN true
+{"minimumFractionDigits":2} Infinity ∞ true
+{"minimumFractionDigits":2} -Infinity -∞ true
+{"minimumFractionDigits":2} 999.9995 1,000.00 true
+{"minimumFractionDigits":2} 999999.9999 1,000,000.00 true
+{"minimumFractionDigits":2} 1.005 1.005 true
+{"minimumFractionDigits":2} 8.345 8.345 true
+{"minimumFractionDigits":2} 1e-7 0.00 true
+{"minimumFractionDigits":2} 123456789.12345 123,456,789.123 true
+{"minimumFractionDigits":2} 1000 1,000.00 true
+{"minimumFractionDigits":2} 999 999.00 true
+{"minimumFractionDigits":2} 0.30000000000000004 0.30 true
+{"minimumFractionDigits":2} -82.3232 -82.323 true
+{"minimumFractionDigits":2} -0.540416 -0.54 true
+{"minimumFractionDigits":2} -793408 -793,408.00 true
+{"minimumFractionDigits":2} -2551.6800000000003 -2,551.68 true
+{"minimumFractionDigits":2} -34009.6 -34,009.60 true
+{"minimumFractionDigits":2} -300.992 -300.992 true
+{"minimumFractionDigits":2} -84620.8 -84,620.80 true
+{"minimumFractionDigits":2} -814400 -814,400.00 true
+{"minimumFractionDigits":2} -1.2536 -1.254 true
+{"minimumFractionDigits":2} -6263.68 -6,263.68 true
+{"minimumFractionDigits":2} -782464 -782,464.00 true
+{"minimumFractionDigits":2} -3987.2 -3,987.20 true
+{"minimumFractionDigits":2} -678.4000000000001 -678.40 true
+{"minimumFractionDigits":2} -3337.6 -3,337.60 true
+{"minimumFractionDigits":2} -971.52 -971.52 true
+{"minimumFractionDigits":2} -3.44128 -3.441 true
+{"minimumFractionDigits":2} -87.23839999999998 -87.238 true
+{"minimumFractionDigits":2} -44729.6 -44,729.60 true
+{"minimumFractionDigits":2} -123.776 -123.776 true
+{"minimumFractionDigits":2} -5.63904 -5.639 true
+{"minimumFractionDigits":2} -4714240 -4,714,240.00 true
+{"minimumFractionDigits":2} -178.048 -178.048 true
+{"minimumFractionDigits":2} -93337.6 -93,337.60 true
+{"minimumFractionDigits":2} -6564.4800000000005 -6,564.48 true
+{"minimumFractionDigits":2} -852.096 -852.096 true
+{"minimumFractionDigits":2} -81395.2 -81,395.20 true
+{"minimumFractionDigits":2} -45760 -45,760.00 true
+{"minimumFractionDigits":2} -92.192 -92.192 true
+{"minimumFractionDigits":2} -92274400 -92,274,400.00 true
+{"minimumFractionDigits":2} -94790.4 -94,790.40 true
+{"minimumFractionDigits":2} -859.52 -859.52 true
+{"minimumFractionDigits":2} -34630.4 -34,630.40 true
+{"minimumFractionDigits":2} -4.6624 -4.662 true
+{"minimumFractionDigits":2} -50.4704 -50.47 true
+{"minimumFractionDigits":2} -47.5776 -47.578 true
+{"minimumFractionDigits":2} -59.424 -59.424 true
+{"minimumFractionDigits":2} -4088.96 -4,088.96 true
+{"minimumFractionDigits":2} -71027.20000000001 -71,027.20 true
+{"minimumFractionDigits":2} -3090500 -3,090,500.00 true
+{"minimumFractionDigits":2} -589568 -589,568.00 true
+{"style":"percent"} 0 0% true
+{"style":"percent"} 0 -0% true
+{"style":"percent"} 1 100% true
+{"style":"percent"} -1 -100% true
+{"style":"percent"} 0.5 50% true
+{"style":"percent"} -0.5 -50% true
+{"style":"percent"} 1.5 150% true
+{"style":"percent"} 2.5 250% true
+{"style":"percent"} 0.0005 0% true
+{"style":"percent"} 0.0004999 0% true
+{"style":"percent"} -0.0001 -0% true
+{"style":"percent"} 1e+21 100,000,000,000,000,000,000,000% true
+{"style":"percent"} 1.23e+25 1,230,000,000,000,000,000,000,000,000% true
+{"style":"percent"} 5e-324 0% true
+{"style":"percent"} 1.7976931348623157e+308 17,976,931,348,623,157,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000% true
+{"style":"percent"} NaN NaN% true
+{"style":"percent"} Infinity ∞% true
+{"style":"percent"} -Infinity -∞% true
+{"style":"percent"} 999.9995 100,000% true
+{"style":"percent"} 999999.9999 100,000,000% true
+{"style":"percent"} 1.005 101% true
+{"style":"percent"} 8.345 835% true
+{"style":"percent"} 1e-7 0% true
+{"style":"percent"} 123456789.12345 12,345,678,912% true
+{"style":"percent"} 1000 100,000% true
+{"style":"percent"} 999 99,900% true
+{"style":"percent"} 0.30000000000000004 30% true
+{"style":"percent"} -82.3232 -8,232% true
+{"style":"percent"} -0.540416 -54% true
+{"style":"percent"} -793408 -79,340,800% true
+{"style":"percent"} -2551.6800000000003 -255,168% true
+{"style":"percent"} -34009.6 -3,400,960% true
+{"style":"percent"} -300.992 -30,099% true
+{"style":"percent"} -84620.8 -8,462,080% true
+{"style":"percent"} -814400 -81,440,000% true
+{"style":"percent"} -1.2536 -125% true
+{"style":"percent"} -6263.68 -626,368% true
+{"style":"percent"} -782464 -78,246,400% true
+{"style":"percent"} -3987.2 -398,720% true
+{"style":"percent"} -678.4000000000001 -67,840% true
+{"style":"percent"} -3337.6 -333,760% true
+{"style":"percent"} -971.52 -97,152% true
+{"style":"percent"} -3.44128 -344% true
+{"style":"percent"} -87.23839999999998 -8,724% true
+{"style":"percent"} -44729.6 -4,472,960% true
+{"style":"percent"} -123.776 -12,378% true
+{"style":"percent"} -5.63904 -564% true
+{"style":"percent"} -4714240 -471,424,000% true
+{"style":"percent"} -178.048 -17,805% true
+{"style":"percent"} -93337.6 -9,333,760% true
+{"style":"percent"} -6564.4800000000005 -656,448% true
+{"style":"percent"} -852.096 -85,210% true
+{"style":"percent"} -81395.2 -8,139,520% true
+{"style":"percent"} -45760 -4,576,000% true
+{"style":"percent"} -92.192 -9,219% true
+{"style":"percent"} -92274400 -9,227,440,000% true
+{"style":"percent"} -94790.4 -9,479,040% true
+{"style":"percent"} -859.52 -85,952% true
+{"style":"percent"} -34630.4 -3,463,040% true
+{"style":"percent"} -4.6624 -466% true
+{"style":"percent"} -50.4704 -5,047% true
+{"style":"percent"} -47.5776 -4,758% true
+{"style":"percent"} -59.424 -5,942% true
+{"style":"percent"} -4088.96 -408,896% true
+{"style":"percent"} -71027.20000000001 -7,102,720% true
+{"style":"percent"} -3090500 -309,050,000% true
+{"style":"percent"} -589568 -58,956,800% true
+{"style":"percent","maximumFractionDigits":1} 0 0% true
+{"style":"percent","maximumFractionDigits":1} 0 -0% true
+{"style":"percent","maximumFractionDigits":1} 1 100% true
+{"style":"percent","maximumFractionDigits":1} -1 -100% true
+{"style":"percent","maximumFractionDigits":1} 0.5 50% true
+{"style":"percent","maximumFractionDigits":1} -0.5 -50% true
+{"style":"percent","maximumFractionDigits":1} 1.5 150% true
+{"style":"percent","maximumFractionDigits":1} 2.5 250% true
+{"style":"percent","maximumFractionDigits":1} 0.0005 0.1% true
+{"style":"percent","maximumFractionDigits":1} 0.0004999 0% true
+{"style":"percent","maximumFractionDigits":1} -0.0001 -0% true
+{"style":"percent","maximumFractionDigits":1} 1e+21 100,000,000,000,000,000,000,000% true
+{"style":"percent","maximumFractionDigits":1} 1.23e+25 1,230,000,000,000,000,000,000,000,000% true
+{"style":"percent","maximumFractionDigits":1} 5e-324 0% true
+{"style":"percent","maximumFractionDigits":1} 1.7976931348623157e+308 17,976,931,348,623,157,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000% true
+{"style":"percent","maximumFractionDigits":1} NaN NaN% true
+{"style":"percent","maximumFractionDigits":1} Infinity ∞% true
+{"style":"percent","maximumFractionDigits":1} -Infinity -∞% true
+{"style":"percent","maximumFractionDigits":1} 999.9995 100,000% true
+{"style":"percent","maximumFractionDigits":1} 999999.9999 100,000,000% true
+{"style":"percent","maximumFractionDigits":1} 1.005 100.5% true
+{"style":"percent","maximumFractionDigits":1} 8.345 834.5% true
+{"style":"percent","maximumFractionDigits":1} 1e-7 0% true
+{"style":"percent","maximumFractionDigits":1} 123456789.12345 12,345,678,912.3% true
+{"style":"percent","maximumFractionDigits":1} 1000 100,000% true
+{"style":"percent","maximumFractionDigits":1} 999 99,900% true
+{"style":"percent","maximumFractionDigits":1} 0.30000000000000004 30% true
+{"style":"percent","maximumFractionDigits":1} -82.3232 -8,232.3% true
+{"style":"percent","maximumFractionDigits":1} -0.540416 -54% true
+{"style":"percent","maximumFractionDigits":1} -793408 -79,340,800% true
+{"style":"percent","maximumFractionDigits":1} -2551.6800000000003 -255,168% true
+{"style":"percent","maximumFractionDigits":1} -34009.6 -3,400,960% true
+{"style":"percent","maximumFractionDigits":1} -300.992 -30,099.2% true
+{"style":"percent","maximumFractionDigits":1} -84620.8 -8,462,080% true
+{"style":"percent","maximumFractionDigits":1} -814400 -81,440,000% true
+{"style":"percent","maximumFractionDigits":1} -1.2536 -125.4% true
+{"style":"percent","maximumFractionDigits":1} -6263.68 -626,368% true
+{"style":"percent","maximumFractionDigits":1} -782464 -78,246,400% true
+{"style":"percent","maximumFractionDigits":1} -3987.2 -398,720% true
+{"style":"percent","maximumFractionDigits":1} -678.4000000000001 -67,840% true
+{"style":"percent","maximumFractionDigits":1} -3337.6 -333,760% true
+{"style":"percent","maximumFractionDigits":1} -971.52 -97,152% true
+{"style":"percent","maximumFractionDigits":1} -3.44128 -344.1% true
+{"style":"percent","maximumFractionDigits":1} -87.23839999999998 -8,723.8% true
+{"style":"percent","maximumFractionDigits":1} -44729.6 -4,472,960% true
+{"style":"percent","maximumFractionDigits":1} -123.776 -12,377.6% true
+{"style":"percent","maximumFractionDigits":1} -5.63904 -563.9% true
+{"style":"percent","maximumFractionDigits":1} -4714240 -471,424,000% true
+{"style":"percent","maximumFractionDigits":1} -178.048 -17,804.8% true
+{"style":"percent","maximumFractionDigits":1} -93337.6 -9,333,760% true
+{"style":"percent","maximumFractionDigits":1} -6564.4800000000005 -656,448% true
+{"style":"percent","maximumFractionDigits":1} -852.096 -85,209.6% true
+{"style":"percent","maximumFractionDigits":1} -81395.2 -8,139,520% true
+{"style":"percent","maximumFractionDigits":1} -45760 -4,576,000% true
+{"style":"percent","maximumFractionDigits":1} -92.192 -9,219.2% true
+{"style":"percent","maximumFractionDigits":1} -92274400 -9,227,440,000% true
+{"style":"percent","maximumFractionDigits":1} -94790.4 -9,479,040% true
+{"style":"percent","maximumFractionDigits":1} -859.52 -85,952% true
+{"style":"percent","maximumFractionDigits":1} -34630.4 -3,463,040% true
+{"style":"percent","maximumFractionDigits":1} -4.6624 -466.2% true
+{"style":"percent","maximumFractionDigits":1} -50.4704 -5,047% true
+{"style":"percent","maximumFractionDigits":1} -47.5776 -4,757.8% true
+{"style":"percent","maximumFractionDigits":1} -59.424 -5,942.4% true
+{"style":"percent","maximumFractionDigits":1} -4088.96 -408,896% true
+{"style":"percent","maximumFractionDigits":1} -71027.20000000001 -7,102,720% true
+{"style":"percent","maximumFractionDigits":1} -3090500 -309,050,000% true
+{"style":"percent","maximumFractionDigits":1} -589568 -58,956,800% true
+{"style":"currency","currency":"USD"} 0 $0.00 true
+{"style":"currency","currency":"USD"} 0 -$0.00 true
+{"style":"currency","currency":"USD"} 1 $1.00 true
+{"style":"currency","currency":"USD"} -1 -$1.00 true
+{"style":"currency","currency":"USD"} 0.5 $0.50 true
+{"style":"currency","currency":"USD"} -0.5 -$0.50 true
+{"style":"currency","currency":"USD"} 1.5 $1.50 true
+{"style":"currency","currency":"USD"} 2.5 $2.50 true
+{"style":"currency","currency":"USD"} 0.0005 $0.00 true
+{"style":"currency","currency":"USD"} 0.0004999 $0.00 true
+{"style":"currency","currency":"USD"} -0.0001 -$0.00 true
+{"style":"currency","currency":"USD"} 1e+21 $1,000,000,000,000,000,000,000.00 true
+{"style":"currency","currency":"USD"} 1.23e+25 $12,300,000,000,000,000,000,000,000.00 true
+{"style":"currency","currency":"USD"} 5e-324 $0.00 true
+{"style":"currency","currency":"USD"} 1.7976931348623157e+308 $179,769,313,486,231,570,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000.00 true
+{"style":"currency","currency":"USD"} NaN $NaN true
+{"style":"currency","currency":"USD"} Infinity $∞ true
+{"style":"currency","currency":"USD"} -Infinity -$∞ true
+{"style":"currency","currency":"USD"} 999.9995 $1,000.00 true
+{"style":"currency","currency":"USD"} 999999.9999 $1,000,000.00 true
+{"style":"currency","currency":"USD"} 1.005 $1.01 true
+{"style":"currency","currency":"USD"} 8.345 $8.35 true
+{"style":"currency","currency":"USD"} 1e-7 $0.00 true
+{"style":"currency","currency":"USD"} 123456789.12345 $123,456,789.12 true
+{"style":"currency","currency":"USD"} 1000 $1,000.00 true
+{"style":"currency","currency":"USD"} 999 $999.00 true
+{"style":"currency","currency":"USD"} 0.30000000000000004 $0.30 true
+{"style":"currency","currency":"USD"} -82.3232 -$82.32 true
+{"style":"currency","currency":"USD"} -0.540416 -$0.54 true
+{"style":"currency","currency":"USD"} -793408 -$793,408.00 true
+{"style":"currency","currency":"USD"} -2551.6800000000003 -$2,551.68 true
+{"style":"currency","currency":"USD"} -34009.6 -$34,009.60 true
+{"style":"currency","currency":"USD"} -300.992 -$300.99 true
+{"style":"currency","currency":"USD"} -84620.8 -$84,620.80 true
+{"style":"currency","currency":"USD"} -814400 -$814,400.00 true
+{"style":"currency","currency":"USD"} -1.2536 -$1.25 true
+{"style":"currency","currency":"USD"} -6263.68 -$6,263.68 true
+{"style":"currency","currency":"USD"} -782464 -$782,464.00 true
+{"style":"currency","currency":"USD"} -3987.2 -$3,987.20 true
+{"style":"currency","currency":"USD"} -678.4000000000001 -$678.40 true
+{"style":"currency","currency":"USD"} -3337.6 -$3,337.60 true
+{"style":"currency","currency":"USD"} -971.52 -$971.52 true
+{"style":"currency","currency":"USD"} -3.44128 -$3.44 true
+{"style":"currency","currency":"USD"} -87.23839999999998 -$87.24 true
+{"style":"currency","currency":"USD"} -44729.6 -$44,729.60 true
+{"style":"currency","currency":"USD"} -123.776 -$123.78 true
+{"style":"currency","currency":"USD"} -5.63904 -$5.64 true
+{"style":"currency","currency":"USD"} -4714240 -$4,714,240.00 true
+{"style":"currency","currency":"USD"} -178.048 -$178.05 true
+{"style":"currency","currency":"USD"} -93337.6 -$93,337.60 true
+{"style":"currency","currency":"USD"} -6564.4800000000005 -$6,564.48 true
+{"style":"currency","currency":"USD"} -852.096 -$852.10 true
+{"style":"currency","currency":"USD"} -81395.2 -$81,395.20 true
+{"style":"currency","currency":"USD"} -45760 -$45,760.00 true
+{"style":"currency","currency":"USD"} -92.192 -$92.19 true
+{"style":"currency","currency":"USD"} -92274400 -$92,274,400.00 true
+{"style":"currency","currency":"USD"} -94790.4 -$94,790.40 true
+{"style":"currency","currency":"USD"} -859.52 -$859.52 true
+{"style":"currency","currency":"USD"} -34630.4 -$34,630.40 true
+{"style":"currency","currency":"USD"} -4.6624 -$4.66 true
+{"style":"currency","currency":"USD"} -50.4704 -$50.47 true
+{"style":"currency","currency":"USD"} -47.5776 -$47.58 true
+{"style":"currency","currency":"USD"} -59.424 -$59.42 true
+{"style":"currency","currency":"USD"} -4088.96 -$4,088.96 true
+{"style":"currency","currency":"USD"} -71027.20000000001 -$71,027.20 true
+{"style":"currency","currency":"USD"} -3090500 -$3,090,500.00 true
+{"style":"currency","currency":"USD"} -589568 -$589,568.00 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} 0 EUR 0.00 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} 0 -EUR 0.00 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} 1 EUR 1.00 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} -1 -EUR 1.00 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} 0.5 EUR 0.50 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} -0.5 -EUR 0.50 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} 1.5 EUR 1.50 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} 2.5 EUR 2.50 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} 0.0005 EUR 0.00 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} 0.0004999 EUR 0.00 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} -0.0001 -EUR 0.00 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} 1e+21 EUR 1,000,000,000,000,000,000,000.00 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} 1.23e+25 EUR 12,300,000,000,000,000,000,000,000.00 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} 5e-324 EUR 0.00 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} 1.7976931348623157e+308 EUR 179,769,313,486,231,570,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000.00 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} NaN EURNaN true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} Infinity EUR∞ true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} -Infinity -EUR∞ true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} 999.9995 EUR 1,000.00 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} 999999.9999 EUR 1,000,000.00 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} 1.005 EUR 1.01 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} 8.345 EUR 8.35 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} 1e-7 EUR 0.00 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} 123456789.12345 EUR 123,456,789.12 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} 1000 EUR 1,000.00 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} 999 EUR 999.00 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} 0.30000000000000004 EUR 0.30 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} -82.3232 -EUR 82.32 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} -0.540416 -EUR 0.54 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} -793408 -EUR 793,408.00 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} -2551.6800000000003 -EUR 2,551.68 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} -34009.6 -EUR 34,009.60 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} -300.992 -EUR 300.99 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} -84620.8 -EUR 84,620.80 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} -814400 -EUR 814,400.00 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} -1.2536 -EUR 1.25 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} -6263.68 -EUR 6,263.68 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} -782464 -EUR 782,464.00 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} -3987.2 -EUR 3,987.20 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} -678.4000000000001 -EUR 678.40 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} -3337.6 -EUR 3,337.60 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} -971.52 -EUR 971.52 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} -3.44128 -EUR 3.44 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} -87.23839999999998 -EUR 87.24 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} -44729.6 -EUR 44,729.60 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} -123.776 -EUR 123.78 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} -5.63904 -EUR 5.64 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} -4714240 -EUR 4,714,240.00 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} -178.048 -EUR 178.05 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} -93337.6 -EUR 93,337.60 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} -6564.4800000000005 -EUR 6,564.48 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} -852.096 -EUR 852.10 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} -81395.2 -EUR 81,395.20 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} -45760 -EUR 45,760.00 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} -92.192 -EUR 92.19 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} -92274400 -EUR 92,274,400.00 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} -94790.4 -EUR 94,790.40 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} -859.52 -EUR 859.52 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} -34630.4 -EUR 34,630.40 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} -4.6624 -EUR 4.66 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} -50.4704 -EUR 50.47 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} -47.5776 -EUR 47.58 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} -59.424 -EUR 59.42 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} -4088.96 -EUR 4,088.96 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} -71027.20000000001 -EUR 71,027.20 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} -3090500 -EUR 3,090,500.00 true
+{"style":"currency","currency":"EUR","currencyDisplay":"code"} -589568 -EUR 589,568.00 true
+{"style":"currency","currency":"JPY"} 0 ¥0 true
+{"style":"currency","currency":"JPY"} 0 -¥0 true
+{"style":"currency","currency":"JPY"} 1 ¥1 true
+{"style":"currency","currency":"JPY"} -1 -¥1 true
+{"style":"currency","currency":"JPY"} 0.5 ¥1 true
+{"style":"currency","currency":"JPY"} -0.5 -¥1 true
+{"style":"currency","currency":"JPY"} 1.5 ¥2 true
+{"style":"currency","currency":"JPY"} 2.5 ¥3 true
+{"style":"currency","currency":"JPY"} 0.0005 ¥0 true
+{"style":"currency","currency":"JPY"} 0.0004999 ¥0 true
+{"style":"currency","currency":"JPY"} -0.0001 -¥0 true
+{"style":"currency","currency":"JPY"} 1e+21 ¥1,000,000,000,000,000,000,000 true
+{"style":"currency","currency":"JPY"} 1.23e+25 ¥12,300,000,000,000,000,000,000,000 true
+{"style":"currency","currency":"JPY"} 5e-324 ¥0 true
+{"style":"currency","currency":"JPY"} 1.7976931348623157e+308 ¥179,769,313,486,231,570,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000 true
+{"style":"currency","currency":"JPY"} NaN ¥NaN true
+{"style":"currency","currency":"JPY"} Infinity ¥∞ true
+{"style":"currency","currency":"JPY"} -Infinity -¥∞ true
+{"style":"currency","currency":"JPY"} 999.9995 ¥1,000 true
+{"style":"currency","currency":"JPY"} 999999.9999 ¥1,000,000 true
+{"style":"currency","currency":"JPY"} 1.005 ¥1 true
+{"style":"currency","currency":"JPY"} 8.345 ¥8 true
+{"style":"currency","currency":"JPY"} 1e-7 ¥0 true
+{"style":"currency","currency":"JPY"} 123456789.12345 ¥123,456,789 true
+{"style":"currency","currency":"JPY"} 1000 ¥1,000 true
+{"style":"currency","currency":"JPY"} 999 ¥999 true
+{"style":"currency","currency":"JPY"} 0.30000000000000004 ¥0 true
+{"style":"currency","currency":"JPY"} -82.3232 -¥82 true
+{"style":"currency","currency":"JPY"} -0.540416 -¥1 true
+{"style":"currency","currency":"JPY"} -793408 -¥793,408 true
+{"style":"currency","currency":"JPY"} -2551.6800000000003 -¥2,552 true
+{"style":"currency","currency":"JPY"} -34009.6 -¥34,010 true
+{"style":"currency","currency":"JPY"} -300.992 -¥301 true
+{"style":"currency","currency":"JPY"} -84620.8 -¥84,621 true
+{"style":"currency","currency":"JPY"} -814400 -¥814,400 true
+{"style":"currency","currency":"JPY"} -1.2536 -¥1 true
+{"style":"currency","currency":"JPY"} -6263.68 -¥6,264 true
+{"style":"currency","currency":"JPY"} -782464 -¥782,464 true
+{"style":"currency","currency":"JPY"} -3987.2 -¥3,987 true
+{"style":"currency","currency":"JPY"} -678.4000000000001 -¥678 true
+{"style":"currency","currency":"JPY"} -3337.6 -¥3,338 true
+{"style":"currency","currency":"JPY"} -971.52 -¥972 true
+{"style":"currency","currency":"JPY"} -3.44128 -¥3 true
+{"style":"currency","currency":"JPY"} -87.23839999999998 -¥87 true
+{"style":"currency","currency":"JPY"} -44729.6 -¥44,730 true
+{"style":"currency","currency":"JPY"} -123.776 -¥124 true
+{"style":"currency","currency":"JPY"} -5.63904 -¥6 true
+{"style":"currency","currency":"JPY"} -4714240 -¥4,714,240 true
+{"style":"currency","currency":"JPY"} -178.048 -¥178 true
+{"style":"currency","currency":"JPY"} -93337.6 -¥93,338 true
+{"style":"currency","currency":"JPY"} -6564.4800000000005 -¥6,564 true
+{"style":"currency","currency":"JPY"} -852.096 -¥852 true
+{"style":"currency","currency":"JPY"} -81395.2 -¥81,395 true
+{"style":"currency","currency":"JPY"} -45760 -¥45,760 true
+{"style":"currency","currency":"JPY"} -92.192 -¥92 true
+{"style":"currency","currency":"JPY"} -92274400 -¥92,274,400 true
+{"style":"currency","currency":"JPY"} -94790.4 -¥94,790 true
+{"style":"currency","currency":"JPY"} -859.52 -¥860 true
+{"style":"currency","currency":"JPY"} -34630.4 -¥34,630 true
+{"style":"currency","currency":"JPY"} -4.6624 -¥5 true
+{"style":"currency","currency":"JPY"} -50.4704 -¥50 true
+{"style":"currency","currency":"JPY"} -47.5776 -¥48 true
+{"style":"currency","currency":"JPY"} -59.424 -¥59 true
+{"style":"currency","currency":"JPY"} -4088.96 -¥4,089 true
+{"style":"currency","currency":"JPY"} -71027.20000000001 -¥71,027 true
+{"style":"currency","currency":"JPY"} -3090500 -¥3,090,500 true
+{"style":"currency","currency":"JPY"} -589568 -¥589,568 true
+{"style":"currency","currency":"CHF"} 0 CHF 0.00 true
+{"style":"currency","currency":"CHF"} 0 -CHF 0.00 true
+{"style":"currency","currency":"CHF"} 1 CHF 1.00 true
+{"style":"currency","currency":"CHF"} -1 -CHF 1.00 true
+{"style":"currency","currency":"CHF"} 0.5 CHF 0.50 true
+{"style":"currency","currency":"CHF"} -0.5 -CHF 0.50 true
+{"style":"currency","currency":"CHF"} 1.5 CHF 1.50 true
+{"style":"currency","currency":"CHF"} 2.5 CHF 2.50 true
+{"style":"currency","currency":"CHF"} 0.0005 CHF 0.00 true
+{"style":"currency","currency":"CHF"} 0.0004999 CHF 0.00 true
+{"style":"currency","currency":"CHF"} -0.0001 -CHF 0.00 true
+{"style":"currency","currency":"CHF"} 1e+21 CHF 1,000,000,000,000,000,000,000.00 true
+{"style":"currency","currency":"CHF"} 1.23e+25 CHF 12,300,000,000,000,000,000,000,000.00 true
+{"style":"currency","currency":"CHF"} 5e-324 CHF 0.00 true
+{"style":"currency","currency":"CHF"} 1.7976931348623157e+308 CHF 179,769,313,486,231,570,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000.00 true
+{"style":"currency","currency":"CHF"} NaN CHFNaN true
+{"style":"currency","currency":"CHF"} Infinity CHF∞ true
+{"style":"currency","currency":"CHF"} -Infinity -CHF∞ true
+{"style":"currency","currency":"CHF"} 999.9995 CHF 1,000.00 true
+{"style":"currency","currency":"CHF"} 999999.9999 CHF 1,000,000.00 true
+{"style":"currency","currency":"CHF"} 1.005 CHF 1.01 true
+{"style":"currency","currency":"CHF"} 8.345 CHF 8.35 true
+{"style":"currency","currency":"CHF"} 1e-7 CHF 0.00 true
+{"style":"currency","currency":"CHF"} 123456789.12345 CHF 123,456,789.12 true
+{"style":"currency","currency":"CHF"} 1000 CHF 1,000.00 true
+{"style":"currency","currency":"CHF"} 999 CHF 999.00 true
+{"style":"currency","currency":"CHF"} 0.30000000000000004 CHF 0.30 true
+{"style":"currency","currency":"CHF"} -82.3232 -CHF 82.32 true
+{"style":"currency","currency":"CHF"} -0.540416 -CHF 0.54 true
+{"style":"currency","currency":"CHF"} -793408 -CHF 793,408.00 true
+{"style":"currency","currency":"CHF"} -2551.6800000000003 -CHF 2,551.68 true
+{"style":"currency","currency":"CHF"} -34009.6 -CHF 34,009.60 true
+{"style":"currency","currency":"CHF"} -300.992 -CHF 300.99 true
+{"style":"currency","currency":"CHF"} -84620.8 -CHF 84,620.80 true
+{"style":"currency","currency":"CHF"} -814400 -CHF 814,400.00 true
+{"style":"currency","currency":"CHF"} -1.2536 -CHF 1.25 true
+{"style":"currency","currency":"CHF"} -6263.68 -CHF 6,263.68 true
+{"style":"currency","currency":"CHF"} -782464 -CHF 782,464.00 true
+{"style":"currency","currency":"CHF"} -3987.2 -CHF 3,987.20 true
+{"style":"currency","currency":"CHF"} -678.4000000000001 -CHF 678.40 true
+{"style":"currency","currency":"CHF"} -3337.6 -CHF 3,337.60 true
+{"style":"currency","currency":"CHF"} -971.52 -CHF 971.52 true
+{"style":"currency","currency":"CHF"} -3.44128 -CHF 3.44 true
+{"style":"currency","currency":"CHF"} -87.23839999999998 -CHF 87.24 true
+{"style":"currency","currency":"CHF"} -44729.6 -CHF 44,729.60 true
+{"style":"currency","currency":"CHF"} -123.776 -CHF 123.78 true
+{"style":"currency","currency":"CHF"} -5.63904 -CHF 5.64 true
+{"style":"currency","currency":"CHF"} -4714240 -CHF 4,714,240.00 true
+{"style":"currency","currency":"CHF"} -178.048 -CHF 178.05 true
+{"style":"currency","currency":"CHF"} -93337.6 -CHF 93,337.60 true
+{"style":"currency","currency":"CHF"} -6564.4800000000005 -CHF 6,564.48 true
+{"style":"currency","currency":"CHF"} -852.096 -CHF 852.10 true
+{"style":"currency","currency":"CHF"} -81395.2 -CHF 81,395.20 true
+{"style":"currency","currency":"CHF"} -45760 -CHF 45,760.00 true
+{"style":"currency","currency":"CHF"} -92.192 -CHF 92.19 true
+{"style":"currency","currency":"CHF"} -92274400 -CHF 92,274,400.00 true
+{"style":"currency","currency":"CHF"} -94790.4 -CHF 94,790.40 true
+{"style":"currency","currency":"CHF"} -859.52 -CHF 859.52 true
+{"style":"currency","currency":"CHF"} -34630.4 -CHF 34,630.40 true
+{"style":"currency","currency":"CHF"} -4.6624 -CHF 4.66 true
+{"style":"currency","currency":"CHF"} -50.4704 -CHF 50.47 true
+{"style":"currency","currency":"CHF"} -47.5776 -CHF 47.58 true
+{"style":"currency","currency":"CHF"} -59.424 -CHF 59.42 true
+{"style":"currency","currency":"CHF"} -4088.96 -CHF 4,088.96 true
+{"style":"currency","currency":"CHF"} -71027.20000000001 -CHF 71,027.20 true
+{"style":"currency","currency":"CHF"} -3090500 -CHF 3,090,500.00 true
+{"style":"currency","currency":"CHF"} -589568 -CHF 589,568.00 true
+{"useGrouping":false} 0 0 true
+{"useGrouping":false} 0 -0 true
+{"useGrouping":false} 1 1 true
+{"useGrouping":false} -1 -1 true
+{"useGrouping":false} 0.5 0.5 true
+{"useGrouping":false} -0.5 -0.5 true
+{"useGrouping":false} 1.5 1.5 true
+{"useGrouping":false} 2.5 2.5 true
+{"useGrouping":false} 0.0005 0.001 true
+{"useGrouping":false} 0.0004999 0 true
+{"useGrouping":false} -0.0001 -0 true
+{"useGrouping":false} 1e+21 1000000000000000000000 true
+{"useGrouping":false} 1.23e+25 12300000000000000000000000 true
+{"useGrouping":false} 5e-324 0 true
+{"useGrouping":false} 1.7976931348623157e+308 179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 true
+{"useGrouping":false} NaN NaN true
+{"useGrouping":false} Infinity ∞ true
+{"useGrouping":false} -Infinity -∞ true
+{"useGrouping":false} 999.9995 1000 true
+{"useGrouping":false} 999999.9999 1000000 true
+{"useGrouping":false} 1.005 1.005 true
+{"useGrouping":false} 8.345 8.345 true
+{"useGrouping":false} 1e-7 0 true
+{"useGrouping":false} 123456789.12345 123456789.123 true
+{"useGrouping":false} 1000 1000 true
+{"useGrouping":false} 999 999 true
+{"useGrouping":false} 0.30000000000000004 0.3 true
+{"useGrouping":false} -82.3232 -82.323 true
+{"useGrouping":false} -0.540416 -0.54 true
+{"useGrouping":false} -793408 -793408 true
+{"useGrouping":false} -2551.6800000000003 -2551.68 true
+{"useGrouping":false} -34009.6 -34009.6 true
+{"useGrouping":false} -300.992 -300.992 true
+{"useGrouping":false} -84620.8 -84620.8 true
+{"useGrouping":false} -814400 -814400 true
+{"useGrouping":false} -1.2536 -1.254 true
+{"useGrouping":false} -6263.68 -6263.68 true
+{"useGrouping":false} -782464 -782464 true
+{"useGrouping":false} -3987.2 -3987.2 true
+{"useGrouping":false} -678.4000000000001 -678.4 true
+{"useGrouping":false} -3337.6 -3337.6 true
+{"useGrouping":false} -971.52 -971.52 true
+{"useGrouping":false} -3.44128 -3.441 true
+{"useGrouping":false} -87.23839999999998 -87.238 true
+{"useGrouping":false} -44729.6 -44729.6 true
+{"useGrouping":false} -123.776 -123.776 true
+{"useGrouping":false} -5.63904 -5.639 true
+{"useGrouping":false} -4714240 -4714240 true
+{"useGrouping":false} -178.048 -178.048 true
+{"useGrouping":false} -93337.6 -93337.6 true
+{"useGrouping":false} -6564.4800000000005 -6564.48 true
+{"useGrouping":false} -852.096 -852.096 true
+{"useGrouping":false} -81395.2 -81395.2 true
+{"useGrouping":false} -45760 -45760 true
+{"useGrouping":false} -92.192 -92.192 true
+{"useGrouping":false} -92274400 -92274400 true
+{"useGrouping":false} -94790.4 -94790.4 true
+{"useGrouping":false} -859.52 -859.52 true
+{"useGrouping":false} -34630.4 -34630.4 true
+{"useGrouping":false} -4.6624 -4.662 true
+{"useGrouping":false} -50.4704 -50.47 true
+{"useGrouping":false} -47.5776 -47.578 true
+{"useGrouping":false} -59.424 -59.424 true
+{"useGrouping":false} -4088.96 -4088.96 true
+{"useGrouping":false} -71027.20000000001 -71027.2 true
+{"useGrouping":false} -3090500 -3090500 true
+{"useGrouping":false} -589568 -589568 true
+{"style":"currency","currency":"USD","currencySign":"accounting"} 0 $0.00 true
+{"style":"currency","currency":"USD","currencySign":"accounting"} 0 ($0.00) true
+{"style":"currency","currency":"USD","currencySign":"accounting"} 1 $1.00 true
+{"style":"currency","currency":"USD","currencySign":"accounting"} -1 ($1.00) true
+{"style":"currency","currency":"USD","currencySign":"accounting"} 0.5 $0.50 true
+{"style":"currency","currency":"USD","currencySign":"accounting"} -0.5 ($0.50) true
+{"style":"currency","currency":"USD","currencySign":"accounting"} 1.5 $1.50 true
+{"style":"currency","currency":"USD","currencySign":"accounting"} 2.5 $2.50 true
+{"style":"currency","currency":"USD","currencySign":"accounting"} 0.0005 $0.00 true
+{"style":"currency","currency":"USD","currencySign":"accounting"} 0.0004999 $0.00 true
+{"style":"currency","currency":"USD","currencySign":"accounting"} -0.0001 ($0.00) true
+{"style":"currency","currency":"USD","currencySign":"accounting"} 1e+21 $1,000,000,000,000,000,000,000.00 true
+{"style":"currency","currency":"USD","currencySign":"accounting"} 1.23e+25 $12,300,000,000,000,000,000,000,000.00 true
+{"style":"currency","currency":"USD","currencySign":"accounting"} 5e-324 $0.00 true
+{"style":"currency","currency":"USD","currencySign":"accounting"} 1.7976931348623157e+308 $179,769,313,486,231,570,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000.00 true
+{"style":"currency","currency":"USD","currencySign":"accounting"} NaN $NaN true
+{"style":"currency","currency":"USD","currencySign":"accounting"} Infinity $∞ true
+{"style":"currency","currency":"USD","currencySign":"accounting"} -Infinity ($∞) true
+{"style":"currency","currency":"USD","currencySign":"accounting"} 999.9995 $1,000.00 true
+{"style":"currency","currency":"USD","currencySign":"accounting"} 999999.9999 $1,000,000.00 true
+{"style":"currency","currency":"USD","currencySign":"accounting"} 1.005 $1.01 true
+{"style":"currency","currency":"USD","currencySign":"accounting"} 8.345 $8.35 true
+{"style":"currency","currency":"USD","currencySign":"accounting"} 1e-7 $0.00 true
+{"style":"currency","currency":"USD","currencySign":"accounting"} 123456789.12345 $123,456,789.12 true
+{"style":"currency","currency":"USD","currencySign":"accounting"} 1000 $1,000.00 true
+{"style":"currency","currency":"USD","currencySign":"accounting"} 999 $999.00 true
+{"style":"currency","currency":"USD","currencySign":"accounting"} 0.30000000000000004 $0.30 true
+{"style":"currency","currency":"USD","currencySign":"accounting"} -82.3232 ($82.32) true
+{"style":"currency","currency":"USD","currencySign":"accounting"} -0.540416 ($0.54) true
+{"style":"currency","currency":"USD","currencySign":"accounting"} -793408 ($793,408.00) true
+{"style":"currency","currency":"USD","currencySign":"accounting"} -2551.6800000000003 ($2,551.68) true
+{"style":"currency","currency":"USD","currencySign":"accounting"} -34009.6 ($34,009.60) true
+{"style":"currency","currency":"USD","currencySign":"accounting"} -300.992 ($300.99) true
+{"style":"currency","currency":"USD","currencySign":"accounting"} -84620.8 ($84,620.80) true
+{"style":"currency","currency":"USD","currencySign":"accounting"} -814400 ($814,400.00) true
+{"style":"currency","currency":"USD","currencySign":"accounting"} -1.2536 ($1.25) true
+{"style":"currency","currency":"USD","currencySign":"accounting"} -6263.68 ($6,263.68) true
+{"style":"currency","currency":"USD","currencySign":"accounting"} -782464 ($782,464.00) true
+{"style":"currency","currency":"USD","currencySign":"accounting"} -3987.2 ($3,987.20) true
+{"style":"currency","currency":"USD","currencySign":"accounting"} -678.4000000000001 ($678.40) true
+{"style":"currency","currency":"USD","currencySign":"accounting"} -3337.6 ($3,337.60) true
+{"style":"currency","currency":"USD","currencySign":"accounting"} -971.52 ($971.52) true
+{"style":"currency","currency":"USD","currencySign":"accounting"} -3.44128 ($3.44) true
+{"style":"currency","currency":"USD","currencySign":"accounting"} -87.23839999999998 ($87.24) true
+{"style":"currency","currency":"USD","currencySign":"accounting"} -44729.6 ($44,729.60) true
+{"style":"currency","currency":"USD","currencySign":"accounting"} -123.776 ($123.78) true
+{"style":"currency","currency":"USD","currencySign":"accounting"} -5.63904 ($5.64) true
+{"style":"currency","currency":"USD","currencySign":"accounting"} -4714240 ($4,714,240.00) true
+{"style":"currency","currency":"USD","currencySign":"accounting"} -178.048 ($178.05) true
+{"style":"currency","currency":"USD","currencySign":"accounting"} -93337.6 ($93,337.60) true
+{"style":"currency","currency":"USD","currencySign":"accounting"} -6564.4800000000005 ($6,564.48) true
+{"style":"currency","currency":"USD","currencySign":"accounting"} -852.096 ($852.10) true
+{"style":"currency","currency":"USD","currencySign":"accounting"} -81395.2 ($81,395.20) true
+{"style":"currency","currency":"USD","currencySign":"accounting"} -45760 ($45,760.00) true
+{"style":"currency","currency":"USD","currencySign":"accounting"} -92.192 ($92.19) true
+{"style":"currency","currency":"USD","currencySign":"accounting"} -92274400 ($92,274,400.00) true
+{"style":"currency","currency":"USD","currencySign":"accounting"} -94790.4 ($94,790.40) true
+{"style":"currency","currency":"USD","currencySign":"accounting"} -859.52 ($859.52) true
+{"style":"currency","currency":"USD","currencySign":"accounting"} -34630.4 ($34,630.40) true
+{"style":"currency","currency":"USD","currencySign":"accounting"} -4.6624 ($4.66) true
+{"style":"currency","currency":"USD","currencySign":"accounting"} -50.4704 ($50.47) true
+{"style":"currency","currency":"USD","currencySign":"accounting"} -47.5776 ($47.58) true
+{"style":"currency","currency":"USD","currencySign":"accounting"} -59.424 ($59.42) true
+{"style":"currency","currency":"USD","currencySign":"accounting"} -4088.96 ($4,088.96) true
+{"style":"currency","currency":"USD","currencySign":"accounting"} -71027.20000000001 ($71,027.20) true
+{"style":"currency","currency":"USD","currencySign":"accounting"} -3090500 ($3,090,500.00) true
+{"style":"currency","currency":"USD","currencySign":"accounting"} -589568 ($589,568.00) true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} 0 0.00000000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} 0 -0.00000000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} 1 1.00000000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} -1 -1.00000000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} 0.5 0.50000000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} -0.5 -0.50000000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} 1.5 1.50000000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} 2.5 2.50000000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} 0.0005 0.00050000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} 0.0004999 0.00049990000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} -0.0001 -0.00010000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} 1e+21 1,000,000,000,000,000,000,000.00000000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} 1.23e+25 12,300,000,000,000,000,000,000,000.00000000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} 5e-324 0.00000000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} 1.7976931348623157e+308 179,769,313,486,231,570,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000.00000000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} NaN NaN true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} Infinity ∞ true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} -Infinity -∞ true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} 999.9995 999.99950000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} 999999.9999 999,999.99990000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} 1.005 1.00500000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} 8.345 8.34500000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} 1e-7 0.00000010000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} 123456789.12345 123,456,789.12345000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} 1000 1,000.00000000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} 999 999.00000000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} 0.30000000000000004 0.30000000000000004000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} -82.3232 -82.32320000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} -0.540416 -0.54041600000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} -793408 -793,408.00000000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} -2551.6800000000003 -2,551.68000000000030000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} -34009.6 -34,009.60000000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} -300.992 -300.99200000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} -84620.8 -84,620.80000000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} -814400 -814,400.00000000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} -1.2536 -1.25360000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} -6263.68 -6,263.68000000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} -782464 -782,464.00000000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} -3987.2 -3,987.20000000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} -678.4000000000001 -678.40000000000010000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} -3337.6 -3,337.60000000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} -971.52 -971.52000000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} -3.44128 -3.44128000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} -87.23839999999998 -87.23839999999998000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} -44729.6 -44,729.60000000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} -123.776 -123.77600000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} -5.63904 -5.63904000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} -4714240 -4,714,240.00000000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} -178.048 -178.04800000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} -93337.6 -93,337.60000000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} -6564.4800000000005 -6,564.48000000000050000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} -852.096 -852.09600000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} -81395.2 -81,395.20000000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} -45760 -45,760.00000000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} -92.192 -92.19200000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} -92274400 -92,274,400.00000000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} -94790.4 -94,790.40000000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} -859.52 -859.52000000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} -34630.4 -34,630.40000000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} -4.6624 -4.66240000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} -50.4704 -50.47040000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} -47.5776 -47.57760000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} -59.424 -59.42400000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} -4088.96 -4,088.96000000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} -71027.20000000001 -71,027.20000000001000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} -3090500 -3,090,500.00000000000000000000 true
+{"minimumFractionDigits":20,"maximumFractionDigits":20} -589568 -589,568.00000000000000000000 true
+{"maximumFractionDigits":100} 0 0 true
+{"maximumFractionDigits":100} 0 -0 true
+{"maximumFractionDigits":100} 1 1 true
+{"maximumFractionDigits":100} -1 -1 true
+{"maximumFractionDigits":100} 0.5 0.5 true
+{"maximumFractionDigits":100} -0.5 -0.5 true
+{"maximumFractionDigits":100} 1.5 1.5 true
+{"maximumFractionDigits":100} 2.5 2.5 true
+{"maximumFractionDigits":100} 0.0005 0.0005 true
+{"maximumFractionDigits":100} 0.0004999 0.0004999 true
+{"maximumFractionDigits":100} -0.0001 -0.0001 true
+{"maximumFractionDigits":100} 1e+21 1,000,000,000,000,000,000,000 true
+{"maximumFractionDigits":100} 1.23e+25 12,300,000,000,000,000,000,000,000 true
+{"maximumFractionDigits":100} 5e-324 0 true
+{"maximumFractionDigits":100} 1.7976931348623157e+308 179,769,313,486,231,570,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000 true
+{"maximumFractionDigits":100} NaN NaN true
+{"maximumFractionDigits":100} Infinity ∞ true
+{"maximumFractionDigits":100} -Infinity -∞ true
+{"maximumFractionDigits":100} 999.9995 999.9995 true
+{"maximumFractionDigits":100} 999999.9999 999,999.9999 true
+{"maximumFractionDigits":100} 1.005 1.005 true
+{"maximumFractionDigits":100} 8.345 8.345 true
+{"maximumFractionDigits":100} 1e-7 0.0000001 true
+{"maximumFractionDigits":100} 123456789.12345 123,456,789.12345 true
+{"maximumFractionDigits":100} 1000 1,000 true
+{"maximumFractionDigits":100} 999 999 true
+{"maximumFractionDigits":100} 0.30000000000000004 0.30000000000000004 true
+{"maximumFractionDigits":100} -82.3232 -82.3232 true
+{"maximumFractionDigits":100} -0.540416 -0.540416 true
+{"maximumFractionDigits":100} -793408 -793,408 true
+{"maximumFractionDigits":100} -2551.6800000000003 -2,551.6800000000003 true
+{"maximumFractionDigits":100} -34009.6 -34,009.6 true
+{"maximumFractionDigits":100} -300.992 -300.992 true
+{"maximumFractionDigits":100} -84620.8 -84,620.8 true
+{"maximumFractionDigits":100} -814400 -814,400 true
+{"maximumFractionDigits":100} -1.2536 -1.2536 true
+{"maximumFractionDigits":100} -6263.68 -6,263.68 true
+{"maximumFractionDigits":100} -782464 -782,464 true
+{"maximumFractionDigits":100} -3987.2 -3,987.2 true
+{"maximumFractionDigits":100} -678.4000000000001 -678.4000000000001 true
+{"maximumFractionDigits":100} -3337.6 -3,337.6 true
+{"maximumFractionDigits":100} -971.52 -971.52 true
+{"maximumFractionDigits":100} -3.44128 -3.44128 true
+{"maximumFractionDigits":100} -87.23839999999998 -87.23839999999998 true
+{"maximumFractionDigits":100} -44729.6 -44,729.6 true
+{"maximumFractionDigits":100} -123.776 -123.776 true
+{"maximumFractionDigits":100} -5.63904 -5.63904 true
+{"maximumFractionDigits":100} -4714240 -4,714,240 true
+{"maximumFractionDigits":100} -178.048 -178.048 true
+{"maximumFractionDigits":100} -93337.6 -93,337.6 true
+{"maximumFractionDigits":100} -6564.4800000000005 -6,564.4800000000005 true
+{"maximumFractionDigits":100} -852.096 -852.096 true
+{"maximumFractionDigits":100} -81395.2 -81,395.2 true
+{"maximumFractionDigits":100} -45760 -45,760 true
+{"maximumFractionDigits":100} -92.192 -92.192 true
+{"maximumFractionDigits":100} -92274400 -92,274,400 true
+{"maximumFractionDigits":100} -94790.4 -94,790.4 true
+{"maximumFractionDigits":100} -859.52 -859.52 true
+{"maximumFractionDigits":100} -34630.4 -34,630.4 true
+{"maximumFractionDigits":100} -4.6624 -4.6624 true
+{"maximumFractionDigits":100} -50.4704 -50.4704 true
+{"maximumFractionDigits":100} -47.5776 -47.5776 true
+{"maximumFractionDigits":100} -59.424 -59.424 true
+{"maximumFractionDigits":100} -4088.96 -4,088.96 true
+{"maximumFractionDigits":100} -71027.20000000001 -71,027.20000000001 true
+{"maximumFractionDigits":100} -3090500 -3,090,500 true
+{"maximumFractionDigits":100} -589568 -589,568 true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} 0 0.00 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} 0 -0.00 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} 1 1.00 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} -1 -1.00 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} 0.5 0.50 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} -0.5 -0.50 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} 1.5 1.50 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} 2.5 2.50 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} 0.0005 0.00 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} 0.0004999 0.00 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} -0.0001 -0.00 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} 1e+21 1,000,000,000,000,000,000,000.00 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} 1.23e+25 12,300,000,000,000,000,000,000,000.00 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} 5e-324 0.00 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} 1.7976931348623157e+308 179,769,313,486,231,570,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000.00 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} NaN NaN US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} Infinity ∞ US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} -Infinity -∞ US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} 999.9995 1,000.00 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} 999999.9999 1,000,000.00 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} 1.005 1.01 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} 8.345 8.35 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} 1e-7 0.00 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} 123456789.12345 123,456,789.12 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} 1000 1,000.00 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} 999 999.00 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} 0.30000000000000004 0.30 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} -82.3232 -82.32 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} -0.540416 -0.54 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} -793408 -793,408.00 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} -2551.6800000000003 -2,551.68 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} -34009.6 -34,009.60 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} -300.992 -300.99 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} -84620.8 -84,620.80 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} -814400 -814,400.00 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} -1.2536 -1.25 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} -6263.68 -6,263.68 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} -782464 -782,464.00 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} -3987.2 -3,987.20 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} -678.4000000000001 -678.40 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} -3337.6 -3,337.60 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} -971.52 -971.52 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} -3.44128 -3.44 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} -87.23839999999998 -87.24 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} -44729.6 -44,729.60 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} -123.776 -123.78 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} -5.63904 -5.64 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} -4714240 -4,714,240.00 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} -178.048 -178.05 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} -93337.6 -93,337.60 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} -6564.4800000000005 -6,564.48 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} -852.096 -852.10 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} -81395.2 -81,395.20 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} -45760 -45,760.00 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} -92.192 -92.19 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} -92274400 -92,274,400.00 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} -94790.4 -94,790.40 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} -859.52 -859.52 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} -34630.4 -34,630.40 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} -4.6624 -4.66 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} -50.4704 -50.47 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} -47.5776 -47.58 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} -59.424 -59.42 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} -4088.96 -4,088.96 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} -71027.20000000001 -71,027.20 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} -3090500 -3,090,500.00 US dollars true
+{"style":"currency","currency":"USD","currencyDisplay":"name"} -589568 -589,568.00 US dollars true
+{"minimumIntegerDigits":3} 0 000 true
+{"minimumIntegerDigits":3} 0 -000 true
+{"minimumIntegerDigits":3} 1 001 true
+{"minimumIntegerDigits":3} -1 -001 true
+{"minimumIntegerDigits":3} 0.5 000.5 true
+{"minimumIntegerDigits":3} -0.5 -000.5 true
+{"minimumIntegerDigits":3} 1.5 001.5 true
+{"minimumIntegerDigits":3} 2.5 002.5 true
+{"minimumIntegerDigits":3} 0.0005 000.001 true
+{"minimumIntegerDigits":3} 0.0004999 000 true
+{"minimumIntegerDigits":3} -0.0001 -000 true
+{"minimumIntegerDigits":3} 1e+21 1,000,000,000,000,000,000,000 true
+{"minimumIntegerDigits":3} 1.23e+25 12,300,000,000,000,000,000,000,000 true
+{"minimumIntegerDigits":3} 5e-324 000 true
+{"minimumIntegerDigits":3} 1.7976931348623157e+308 179,769,313,486,231,570,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000 true
+{"minimumIntegerDigits":3} NaN NaN true
+{"minimumIntegerDigits":3} Infinity ∞ true
+{"minimumIntegerDigits":3} -Infinity -∞ true
+{"minimumIntegerDigits":3} 999.9995 1,000 true
+{"minimumIntegerDigits":3} 999999.9999 1,000,000 true
+{"minimumIntegerDigits":3} 1.005 001.005 true
+{"minimumIntegerDigits":3} 8.345 008.345 true
+{"minimumIntegerDigits":3} 1e-7 000 true
+{"minimumIntegerDigits":3} 123456789.12345 123,456,789.123 true
+{"minimumIntegerDigits":3} 1000 1,000 true
+{"minimumIntegerDigits":3} 999 999 true
+{"minimumIntegerDigits":3} 0.30000000000000004 000.3 true
+{"minimumIntegerDigits":3} -82.3232 -082.323 true
+{"minimumIntegerDigits":3} -0.540416 -000.54 true
+{"minimumIntegerDigits":3} -793408 -793,408 true
+{"minimumIntegerDigits":3} -2551.6800000000003 -2,551.68 true
+{"minimumIntegerDigits":3} -34009.6 -34,009.6 true
+{"minimumIntegerDigits":3} -300.992 -300.992 true
+{"minimumIntegerDigits":3} -84620.8 -84,620.8 true
+{"minimumIntegerDigits":3} -814400 -814,400 true
+{"minimumIntegerDigits":3} -1.2536 -001.254 true
+{"minimumIntegerDigits":3} -6263.68 -6,263.68 true
+{"minimumIntegerDigits":3} -782464 -782,464 true
+{"minimumIntegerDigits":3} -3987.2 -3,987.2 true
+{"minimumIntegerDigits":3} -678.4000000000001 -678.4 true
+{"minimumIntegerDigits":3} -3337.6 -3,337.6 true
+{"minimumIntegerDigits":3} -971.52 -971.52 true
+{"minimumIntegerDigits":3} -3.44128 -003.441 true
+{"minimumIntegerDigits":3} -87.23839999999998 -087.238 true
+{"minimumIntegerDigits":3} -44729.6 -44,729.6 true
+{"minimumIntegerDigits":3} -123.776 -123.776 true
+{"minimumIntegerDigits":3} -5.63904 -005.639 true
+{"minimumIntegerDigits":3} -4714240 -4,714,240 true
+{"minimumIntegerDigits":3} -178.048 -178.048 true
+{"minimumIntegerDigits":3} -93337.6 -93,337.6 true
+{"minimumIntegerDigits":3} -6564.4800000000005 -6,564.48 true
+{"minimumIntegerDigits":3} -852.096 -852.096 true
+{"minimumIntegerDigits":3} -81395.2 -81,395.2 true
+{"minimumIntegerDigits":3} -45760 -45,760 true
+{"minimumIntegerDigits":3} -92.192 -092.192 true
+{"minimumIntegerDigits":3} -92274400 -92,274,400 true
+{"minimumIntegerDigits":3} -94790.4 -94,790.4 true
+{"minimumIntegerDigits":3} -859.52 -859.52 true
+{"minimumIntegerDigits":3} -34630.4 -34,630.4 true
+{"minimumIntegerDigits":3} -4.6624 -004.662 true
+{"minimumIntegerDigits":3} -50.4704 -050.47 true
+{"minimumIntegerDigits":3} -47.5776 -047.578 true
+{"minimumIntegerDigits":3} -59.424 -059.424 true
+{"minimumIntegerDigits":3} -4088.96 -4,088.96 true
+{"minimumIntegerDigits":3} -71027.20000000001 -71,027.2 true
+{"minimumIntegerDigits":3} -3090500 -3,090,500 true
+{"minimumIntegerDigits":3} -589568 -589,568 true
+{"notation":"compact"} 0 0 true
+{"notation":"compact"} 0 -0 true
+{"notation":"compact"} 1 1 true
+{"notation":"compact"} -1 -1 true
+{"notation":"compact"} 0.5 0.5 true
+{"notation":"compact"} -0.5 -0.5 true
+{"notation":"compact"} 1.5 1.5 true
+{"notation":"compact"} 2.5 2.5 true
+{"notation":"compact"} 0.0005 0.0005 true
+{"notation":"compact"} 0.0004999 0.0005 true
+{"notation":"compact"} -0.0001 -0.0001 true
+{"notation":"compact"} 1e+21 1,000,000,000T true
+{"notation":"compact"} 1.23e+25 12,300,000,000,000T true
+{"notation":"compact"} 5e-324 0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005 true
+{"notation":"compact"} 1.7976931348623157e+308 179,769,313,486,231,570,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000T true
+{"notation":"compact"} NaN NaN true
+{"notation":"compact"} Infinity ∞ true
+{"notation":"compact"} -Infinity -∞ true
+{"notation":"compact"} 999.9995 1K true
+{"notation":"compact"} 999999.9999 1M true
+{"notation":"compact"} 1.005 1 true
+{"notation":"compact"} 8.345 8.3 true
+{"notation":"compact"} 1e-7 0.0000001 true
+{"notation":"compact"} 123456789.12345 123M true
+{"notation":"compact"} 1000 1K true
+{"notation":"compact"} 999 999 true
+{"notation":"compact"} 0.30000000000000004 0.3 true
+{"notation":"compact"} -82.3232 -82 true
+{"notation":"compact"} -0.540416 -0.54 true
+{"notation":"compact"} -793408 -793K true
+{"notation":"compact"} -2551.6800000000003 -2.6K true
+{"notation":"compact"} -34009.6 -34K true
+{"notation":"compact"} -300.992 -301 true
+{"notation":"compact"} -84620.8 -85K true
+{"notation":"compact"} -814400 -814K true
+{"notation":"compact"} -1.2536 -1.3 true
+{"notation":"compact"} -6263.68 -6.3K true
+{"notation":"compact"} -782464 -782K true
+{"notation":"compact"} -3987.2 -4K true
+{"notation":"compact"} -678.4000000000001 -678 true
+{"notation":"compact"} -3337.6 -3.3K true
+{"notation":"compact"} -971.52 -972 true
+{"notation":"compact"} -3.44128 -3.4 true
+{"notation":"compact"} -87.23839999999998 -87 true
+{"notation":"compact"} -44729.6 -45K true
+{"notation":"compact"} -123.776 -124 true
+{"notation":"compact"} -5.63904 -5.6 true
+{"notation":"compact"} -4714240 -4.7M true
+{"notation":"compact"} -178.048 -178 true
+{"notation":"compact"} -93337.6 -93K true
+{"notation":"compact"} -6564.4800000000005 -6.6K true
+{"notation":"compact"} -852.096 -852 true
+{"notation":"compact"} -81395.2 -81K true
+{"notation":"compact"} -45760 -46K true
+{"notation":"compact"} -92.192 -92 true
+{"notation":"compact"} -92274400 -92M true
+{"notation":"compact"} -94790.4 -95K true
+{"notation":"compact"} -859.52 -860 true
+{"notation":"compact"} -34630.4 -35K true
+{"notation":"compact"} -4.6624 -4.7 true
+{"notation":"compact"} -50.4704 -50 true
+{"notation":"compact"} -47.5776 -48 true
+{"notation":"compact"} -59.424 -59 true
+{"notation":"compact"} -4088.96 -4.1K true
+{"notation":"compact"} -71027.20000000001 -71K true
+{"notation":"compact"} -3090500 -3.1M true
+{"notation":"compact"} -589568 -590K true
+{"roundingMode":"halfEven"} 0 0 true
+{"roundingMode":"halfEven"} 0 -0 true
+{"roundingMode":"halfEven"} 1 1 true
+{"roundingMode":"halfEven"} -1 -1 true
+{"roundingMode":"halfEven"} 0.5 0.5 true
+{"roundingMode":"halfEven"} -0.5 -0.5 true
+{"roundingMode":"halfEven"} 1.5 1.5 true
+{"roundingMode":"halfEven"} 2.5 2.5 true
+{"roundingMode":"halfEven"} 0.0005 0 true
+{"roundingMode":"halfEven"} 0.0004999 0 true
+{"roundingMode":"halfEven"} -0.0001 -0 true
+{"roundingMode":"halfEven"} 1e+21 1,000,000,000,000,000,000,000 true
+{"roundingMode":"halfEven"} 1.23e+25 12,300,000,000,000,000,000,000,000 true
+{"roundingMode":"halfEven"} 5e-324 0 true
+{"roundingMode":"halfEven"} 1.7976931348623157e+308 179,769,313,486,231,570,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000 true
+{"roundingMode":"halfEven"} NaN NaN true
+{"roundingMode":"halfEven"} Infinity ∞ true
+{"roundingMode":"halfEven"} -Infinity -∞ true
+{"roundingMode":"halfEven"} 999.9995 1,000 true
+{"roundingMode":"halfEven"} 999999.9999 1,000,000 true
+{"roundingMode":"halfEven"} 1.005 1.005 true
+{"roundingMode":"halfEven"} 8.345 8.345 true
+{"roundingMode":"halfEven"} 1e-7 0 true
+{"roundingMode":"halfEven"} 123456789.12345 123,456,789.123 true
+{"roundingMode":"halfEven"} 1000 1,000 true
+{"roundingMode":"halfEven"} 999 999 true
+{"roundingMode":"halfEven"} 0.30000000000000004 0.3 true
+{"roundingMode":"halfEven"} -82.3232 -82.323 true
+{"roundingMode":"halfEven"} -0.540416 -0.54 true
+{"roundingMode":"halfEven"} -793408 -793,408 true
+{"roundingMode":"halfEven"} -2551.6800000000003 -2,551.68 true
+{"roundingMode":"halfEven"} -34009.6 -34,009.6 true
+{"roundingMode":"halfEven"} -300.992 -300.992 true
+{"roundingMode":"halfEven"} -84620.8 -84,620.8 true
+{"roundingMode":"halfEven"} -814400 -814,400 true
+{"roundingMode":"halfEven"} -1.2536 -1.254 true
+{"roundingMode":"halfEven"} -6263.68 -6,263.68 true
+{"roundingMode":"halfEven"} -782464 -782,464 true
+{"roundingMode":"halfEven"} -3987.2 -3,987.2 true
+{"roundingMode":"halfEven"} -678.4000000000001 -678.4 true
+{"roundingMode":"halfEven"} -3337.6 -3,337.6 true
+{"roundingMode":"halfEven"} -971.52 -971.52 true
+{"roundingMode":"halfEven"} -3.44128 -3.441 true
+{"roundingMode":"halfEven"} -87.23839999999998 -87.238 true
+{"roundingMode":"halfEven"} -44729.6 -44,729.6 true
+{"roundingMode":"halfEven"} -123.776 -123.776 true
+{"roundingMode":"halfEven"} -5.63904 -5.639 true
+{"roundingMode":"halfEven"} -4714240 -4,714,240 true
+{"roundingMode":"halfEven"} -178.048 -178.048 true
+{"roundingMode":"halfEven"} -93337.6 -93,337.6 true
+{"roundingMode":"halfEven"} -6564.4800000000005 -6,564.48 true
+{"roundingMode":"halfEven"} -852.096 -852.096 true
+{"roundingMode":"halfEven"} -81395.2 -81,395.2 true
+{"roundingMode":"halfEven"} -45760 -45,760 true
+{"roundingMode":"halfEven"} -92.192 -92.192 true
+{"roundingMode":"halfEven"} -92274400 -92,274,400 true
+{"roundingMode":"halfEven"} -94790.4 -94,790.4 true
+{"roundingMode":"halfEven"} -859.52 -859.52 true
+{"roundingMode":"halfEven"} -34630.4 -34,630.4 true
+{"roundingMode":"halfEven"} -4.6624 -4.662 true
+{"roundingMode":"halfEven"} -50.4704 -50.47 true
+{"roundingMode":"halfEven"} -47.5776 -47.578 true
+{"roundingMode":"halfEven"} -59.424 -59.424 true
+{"roundingMode":"halfEven"} -4088.96 -4,088.96 true
+{"roundingMode":"halfEven"} -71027.20000000001 -71,027.2 true
+{"roundingMode":"halfEven"} -3090500 -3,090,500 true
+{"roundingMode":"halfEven"} -589568 -589,568 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} 0 0 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} 0 -0 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} 1 1 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} -1 -1 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} 0.5 0 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} -0.5 -0 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} 1.5 2 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} 2.5 2 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} 0.0005 0 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} 0.0004999 0 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} -0.0001 -0 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} 1e+21 1,000,000,000,000,000,000,000 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} 1.23e+25 12,300,000,000,000,000,000,000,000 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} 5e-324 0 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} 1.7976931348623157e+308 179,769,313,486,231,570,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} NaN NaN true
+{"roundingMode":"halfEven","maximumFractionDigits":0} Infinity ∞ true
+{"roundingMode":"halfEven","maximumFractionDigits":0} -Infinity -∞ true
+{"roundingMode":"halfEven","maximumFractionDigits":0} 999.9995 1,000 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} 999999.9999 1,000,000 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} 1.005 1 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} 8.345 8 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} 1e-7 0 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} 123456789.12345 123,456,789 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} 1000 1,000 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} 999 999 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} 0.30000000000000004 0 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} -82.3232 -82 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} -0.540416 -1 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} -793408 -793,408 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} -2551.6800000000003 -2,552 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} -34009.6 -34,010 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} -300.992 -301 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} -84620.8 -84,621 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} -814400 -814,400 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} -1.2536 -1 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} -6263.68 -6,264 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} -782464 -782,464 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} -3987.2 -3,987 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} -678.4000000000001 -678 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} -3337.6 -3,338 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} -971.52 -972 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} -3.44128 -3 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} -87.23839999999998 -87 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} -44729.6 -44,730 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} -123.776 -124 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} -5.63904 -6 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} -4714240 -4,714,240 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} -178.048 -178 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} -93337.6 -93,338 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} -6564.4800000000005 -6,564 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} -852.096 -852 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} -81395.2 -81,395 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} -45760 -45,760 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} -92.192 -92 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} -92274400 -92,274,400 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} -94790.4 -94,790 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} -859.52 -860 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} -34630.4 -34,630 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} -4.6624 -5 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} -50.4704 -50 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} -47.5776 -48 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} -59.424 -59 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} -4088.96 -4,089 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} -71027.20000000001 -71,027 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} -3090500 -3,090,500 true
+{"roundingMode":"halfEven","maximumFractionDigits":0} -589568 -589,568 true
+0 0 0%
+0 -0 -0%
+1 1 100%
+-1 -1 -100%
+0.5 0.5 50%
+-0.5 -0.5 -50%
+1.5 1.5 150%
+2.5 2.5 250%
+0.0005 0.001 0%
+0.0004999 0 0%
+-0.0001 -0 -0%
+1e+21 1,000,000,000,000,000,000,000 100,000,000,000,000,000,000,000%
+1.23e+25 12,300,000,000,000,000,000,000,000 1,230,000,000,000,000,000,000,000,000%
+5e-324 0 0%
+1.7976931348623157e+308 179,769,313,486,231,570,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000 17,976,931,348,623,157,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000%
+NaN NaN NaN%
+Infinity ∞ ∞%
+-Infinity -∞ -∞%
+999.9995 1,000 100,000%
+999999.9999 1,000,000 100,000,000%
+1.005 1.005 101%
+8.345 8.345 835%
+1e-7 0 0%
+123456789.12345 123,456,789.123 12,345,678,912%
+1000 1,000 100,000%
+999 999 99,900%
+0.30000000000000004 0.3 30%
+-82.3232 -82.323 -8,232%
+-0.540416 -0.54 -54%
+-793408 -793,408 -79,340,800%
+-2551.6800000000003 -2,551.68 -255,168%
+-34009.6 -34,009.6 -3,400,960%
+-300.992 -300.992 -30,099%
+-84620.8 -84,620.8 -8,462,080%
+-814400 -814,400 -81,440,000%
+-1.2536 -1.254 -125%
+-6263.68 -6,263.68 -626,368%
+-782464 -782,464 -78,246,400%
+-3987.2 -3,987.2 -398,720%
+-678.4000000000001 -678.4 -67,840%
+-3337.6 -3,337.6 -333,760%
+-971.52 -971.52 -97,152%
+-3.44128 -3.441 -344%
+-87.23839999999998 -87.238 -8,724%
+-44729.6 -44,729.6 -4,472,960%
+-123.776 -123.776 -12,378%
+-5.63904 -5.639 -564%
+-4714240 -4,714,240 -471,424,000%
+-178.048 -178.048 -17,805%
+-93337.6 -93,337.6 -9,333,760%
+-6564.4800000000005 -6,564.48 -656,448%
+-852.096 -852.096 -85,210%
+-81395.2 -81,395.2 -8,139,520%
+-45760 -45,760 -4,576,000%
+-92.192 -92.192 -9,219%
+-92274400 -92,274,400 -9,227,440,000%
+-94790.4 -94,790.4 -9,479,040%
+-859.52 -859.52 -85,952%
+-34630.4 -34,630.4 -3,463,040%
+-4.6624 -4.662 -466%
+-50.4704 -50.47 -5,047%
+-47.5776 -47.578 -4,758%
+-59.424 -59.424 -5,942%
+-4088.96 -4,088.96 -408,896%
+-71027.20000000001 -71,027.2 -7,102,720%
+-3090500 -3,090,500 -309,050,000%
+-589568 -589,568 -58,956,800%
+other,other,one,one,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other one,other,other,other,other,other,other,other,other,other,other,other
+other,other,one,one,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other,other one,two,few,other,other,other,other,one,two,few,one,other
+in 0 days|0 days ago|in 1 day|1 day ago|in 0.5 days|0.5 days ago|in 1.5 days|in 2.5 days|in 0 days|in 0 days|0 days ago|in 1,000,000,000,000,000,000,000 days|in 12,300,000,000,000,000,000,000,000 days|in 0 days|in 179,769,313,486,231,570,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000 days|in 1,000 days|in 1,000,000 days|in 1.005 days|in 8.345 days|in 0 days|in 123,456,789.123 days|in 1,000 days|in 999 days|in 0.3 days|82.323 days ago|0.54 days ago|793,408 days ago|2,551.68 days ago|34,009.6 days ago|300.992 days ago|84,620.8 days ago|814,400 days ago|1.254 days ago|6,263.68 days ago|782,464 days ago|3,987.2 days ago|678.4 days ago|3,337.6 days ago|971.52 days ago|3.441 days ago|87.238 days ago|44,729.6 days ago|123.776 days ago|5.639 days ago|4,714,240 days ago|178.048 days ago|93,337.6 days ago|6,564.48 days ago|852.096 days ago|81,395.2 days ago|45,760 days ago|92.192 days ago|92,274,400 days ago|94,790.4 days ago|859.52 days ago|34,630.4 days ago|4.662 days ago|50.47 days ago|47.578 days ago|59.424 days ago|4,088.96 days ago|71,027.2 days ago|3,090,500 days ago|589,568 days ago

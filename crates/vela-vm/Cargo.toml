@@ -29,3 +29,4 @@ stacker = "0.1"
 vela-ir = { path = "../vela-ir" }
 # Reserved address space for the heap's arenas.
 vela-sys = { path = "../vela-sys" }
+icu_collator = "2"
