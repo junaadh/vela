@@ -175,7 +175,7 @@ impl Vm {
     /// the compiler makes (`for (const x of o.f)`). V8 names a pattern's only when `value`
     /// is `undefined` or `null`.
     pub(crate) fn iterated(&self, program: &Program, value: Val) -> Option<String> {
-        let calls = self.call_sites(program, 0).skip(1).map(|(program, (pc, _))| (program, pc as usize));
+        let calls = self.call_sites(program, 0).skip(1).map(|site| (site.program, site.pc as usize));
         let (program, pc) = { calls }.find(|(program, pc)| program.frame(*pc).is_some())?;
         let Insn::CallValue { args, .. } = program.code.get(pc)?.get() else {
             return None;

@@ -5030,6 +5030,8 @@ struct Builder<'a> {
     /// The next closure's `name` when it is not what `name_hint` ends in (`"a.b"`, a
     /// class's `get x`); set with `name_hint` by `name_next`.
     js_name_next: Option<String>,
+    /// Trace-only name inferred from an enclosing member assignment (`a.b = () => ...`).
+    inferred_name: Option<String>,
     /// The local whose `this` only `super()` sets (see `Function::derived_this`).
     derived_this: Option<u32>,
     /// See `Function::parent_cell`.
@@ -5352,6 +5354,7 @@ impl<'a> Builder<'a> {
             loc: Loc::default(),
             name_hint: None,
             js_name_next: None,
+            inferred_name: None,
             derived_this: None,
             parent_cell: None,
             forwarding: false,
@@ -7815,22 +7818,33 @@ impl<'a> Builder<'a> {
     }
 
     /// `a && b`, `a || b` and `a ?? b`: `b` is evaluated only when it decides the result.
-    fn logical(&mut self, binary: &ast::BinExpr) -> Result<ExprValue> {
+    fn logical(&mut self, binary: &ast::BinExpr, inferred: Option<String>) -> Result<ExprValue> {
+        self.inferred_name = inferred.clone();
         let left = self.expr(&binary.left)?;
-        self.short_circuit(binary.op, left, |this| this.expr(&binary.right))
+        self.short_circuit(binary.op, left, |this| {
+            this.inferred_name = inferred;
+            this.expr(&binary.right)
+        })
     }
 
     /// `x &&= y`, `x ||= y` and `x ??= y`: assigns only when `x && y` (and so on) would
     /// evaluate `y`.
-    fn logical_assignment(&mut self, assignment: &ast::AssignExpr) -> Result<ExprValue> {
+    fn logical_assignment(&mut self, assignment: &ast::AssignExpr, inferred: Option<String>) -> Result<ExprValue> {
         let op = match assignment.op {
             ast::AssignOp::AndAssign => ast::BinaryOp::LogicalAnd,
             ast::AssignOp::OrAssign => ast::BinaryOp::LogicalOr,
             _ => ast::BinaryOp::NullishCoalescing,
         };
+        let next_inferred = match &assignment.left {
+            ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(member)) => {
+                self.member_inferred(inferred, member)
+            }
+            _ => None,
+        };
         let place = self.place(&assignment.left, assignment)?;
         let current = self.load(&place)?;
         self.short_circuit(op, current, |this| {
+            this.inferred_name = next_inferred;
             let value = this.expr(&assignment.right)?;
             Ok(this.assign(&place, value))
         })
@@ -7897,13 +7911,14 @@ impl<'a> Builder<'a> {
     }
 
     /// `test ? consequent : alternate`.
-    fn conditional(&mut self, conditional: &ast::CondExpr) -> Result<ExprValue> {
+    fn conditional(&mut self, conditional: &ast::CondExpr, inferred: Option<String>) -> Result<ExprValue> {
         let (yes, no, join) = (self.block(), self.block(), self.block());
         let ways = self.branch_on(&conditional.test, yes, no)?;
         let mut arms = Vec::new();
         for (way, arm) in ways.into_iter().zip([&conditional.cons, &conditional.alt]) {
             let kept = way.live.len();
             self.follow(way);
+            self.inferred_name = inferred.clone();
             let value = self.expr(arm)?;
             arms.push(self.arm_end(kept, value, join));
         }
@@ -8063,7 +8078,7 @@ impl<'a> Builder<'a> {
     }
 
     /// `x op= y` on a local.
-    fn compound_assignment(&mut self, assignment: &ast::AssignExpr) -> Result<ExprValue> {
+    fn compound_assignment(&mut self, assignment: &ast::AssignExpr, inferred: Option<String>) -> Result<ExprValue> {
         use ast::AssignOp::*;
         let op = match assignment.op {
             AddAssign => ast::BinaryOp::Add,
@@ -8079,7 +8094,7 @@ impl<'a> Builder<'a> {
             RShiftAssign => ast::BinaryOp::RShift,
             ZeroFillRShiftAssign => ast::BinaryOp::ZeroFillRShift,
             AndAssign | OrAssign | NullishAssign => {
-                return self.logical_assignment(assignment);
+                return self.logical_assignment(assignment, inferred);
             }
             Assign => unreachable!("plain assignment is lowered by `expr`"),
         };
@@ -9251,8 +9266,9 @@ impl<'a> Builder<'a> {
         // A class's inner name is bound inside the class body (both for static fields/blocks
         // and for named class expressions like `var A = class B { clone() { return new B(); } }`).
         let inner_slot = inner_name.map(|name| self.hidden_binding(name.sym.as_str()));
-        // A class names itself below; its constructor is named by `name_hint` alone.
-        self.js_name_next = None;
+        // A class names itself below; `exact_class_name` is `Some("")` for an inferred
+        // member assignment so `cls.name` stays `""` while traces show `class_name`.
+        let exact_class_name = self.js_name_next.take();
         let class_name = self
             .name_hint
             .take()
@@ -9366,6 +9382,9 @@ impl<'a> Builder<'a> {
         inits.extend(fields);
         let fields = inits;
         self.name_hint = Some(format!("new {class_name}"));
+        if exact_class_name.as_deref() == Some("") {
+            self.js_name_next = Some(String::new());
+        }
         self.source_next = Some(class.span);
         let ctor = if instance_home {
             self.with_home(prototype, |this| this.class_constructor(constructor, &fields, derived, class.span))?
@@ -9396,7 +9415,11 @@ impl<'a> Builder<'a> {
         });
         let length = self.emit(Op::ConstNumber(length as f64));
         self.define_with(cls, Key::Name(units("length")), length, 4);
-        let shown = if class_name == "<anonymous>" { "" } else { class_name.as_str() };
+        let shown = match exact_class_name.as_deref() {
+            Some(exact) => exact,
+            None if class_name == "<anonymous>" => "",
+            None => class_name.as_str(),
+        };
         let name = self.emit(Op::ConstString(units(shown)));
         self.define_with(cls, Key::Name(units("name")), name, 4);
         self.define_with(cls, Key::Name(units("prototype")), prototype, 0);
@@ -9880,7 +9903,7 @@ impl<'a> Builder<'a> {
     fn call_array(&mut self, args: &[ast::ExprOrSpread]) -> Result<Reg> {
         match args {
             [only] if only.spread.is_some() => Ok(self.expr(&only.expr)?.reg),
-            _ => self.spread_array(args.iter().map(Some)),
+            _ => self.spread_array(args.iter().map(Some), None),
         }
     }
 
@@ -9888,6 +9911,7 @@ impl<'a> Builder<'a> {
     fn spread_array<'e>(
         &mut self,
         items: impl Iterator<Item = Option<&'e ast::ExprOrSpread>>,
+        inferred: Option<&str>,
     ) -> Result<Reg> {
         let mut leading = Vec::new();
         let mut array = None;
@@ -9909,6 +9933,9 @@ impl<'a> Builder<'a> {
                 });
                 continue;
             };
+            if item.spread.is_none() {
+                self.inferred_name = inferred.map(str::to_string);
+            }
             let value = self.expr(&item.expr)?.reg;
             match (array, item.spread.is_some()) {
                 (None, false) if leading.len() >= 256 => {
@@ -10103,14 +10130,14 @@ impl<'a> Builder<'a> {
     }
 
     /// `[a, b]`: elements in order. With holes, spread, or very large literals, built step by step.
-    fn array_literal(&mut self, literal: &ast::ArrayLit) -> Result<ExprValue> {
+    fn array_literal(&mut self, literal: &ast::ArrayLit, inferred: Option<String>) -> Result<ExprValue> {
         if literal.elems.len() > 256
             || literal
                 .elems
                 .iter()
                 .any(|element| element.as_ref().is_none_or(|element| element.spread.is_some()))
         {
-            let array = self.spread_array(literal.elems.iter().map(Option::as_ref))?;
+            let array = self.spread_array(literal.elems.iter().map(Option::as_ref), inferred.as_deref())?;
             return Ok(ExprValue {
                 reg: array,
                 ty: Type::Value,
@@ -10121,9 +10148,42 @@ impl<'a> Builder<'a> {
             if element.spread.is_some() {
                 return Err(self.error(element, "array spread is unsupported"));
             }
+            self.inferred_name = inferred.clone();
             items.push(self.expr(&element.expr)?.reg);
         }
         Ok(self.value(Op::NewArray(items), Type::Value))
+    }
+
+    /// Constructor-like enclosing function name (upper-case first letter, or a class
+    /// constructor without `"new "`), prefixed onto inferred member-assignment names.
+    fn enclosing_ctor_prefix(&self) -> Option<&str> {
+        if let Some(class_name) = self.display.strip_prefix("new ") {
+            let last = class_name.rsplit('.').next().unwrap_or(class_name);
+            return (class_name != "<anonymous>" && last.starts_with(|c: char| c.is_uppercase()))
+                .then_some(class_name);
+        }
+        (!self.display.contains('.')
+            && !self.display.contains(' ')
+            && self.display.starts_with(|c: char| c.is_uppercase()))
+        .then_some(self.display.as_str())
+    }
+
+    /// Dotted trace name inferred from assigning to `member`, chained onto `outer` (or
+    /// prefixed with the enclosing constructor's name).
+    fn member_inferred(&self, outer: Option<String>, member: &ast::MemberExpr) -> Option<String> {
+        let mut parts = Vec::new();
+        inferred_member_segments(member, &mut parts);
+        if parts.is_empty() {
+            return outer;
+        }
+        let joined = parts.join(".");
+        Some(match outer {
+            Some(prefix) => format!("{prefix}.{joined}"),
+            None => match self.enclosing_ctor_prefix() {
+                Some(ctor) => format!("{ctor}.{joined}"),
+                None => joined,
+            },
+        })
     }
 
     /// `object.name` or `object[key]`, with the object and key evaluated.
@@ -10527,6 +10587,8 @@ impl<'a> Builder<'a> {
     }
 
     fn expr_at(&mut self, expression: &ast::Expr) -> Result<ExprValue> {
+        // Consumed only by anonymous functions/arrows/classes or passed through wrappers.
+        let inferred = self.inferred_name.take();
         let (op, ty) = match expression {
             ast::Expr::Ident(ident) => self.read(ident)?,
             ast::Expr::Lit(ast::Lit::Num(value)) => (Op::ConstNumber(value.value), Type::Number),
@@ -10550,9 +10612,22 @@ impl<'a> Builder<'a> {
                     Type::Value,
                 )
             }
-            ast::Expr::Paren(value) => return self.expr(&value.expr),
-            ast::Expr::TsAs(value) => return self.expr(&value.expr),
-            ast::Expr::TsNonNull(value) => return self.expr(&value.expr),
+            ast::Expr::Paren(value) => {
+                self.inferred_name = inferred;
+                return self.expr(&value.expr);
+            }
+            ast::Expr::TsAs(value) => {
+                self.inferred_name = inferred;
+                return self.expr(&value.expr);
+            }
+            ast::Expr::TsNonNull(value) => {
+                self.inferred_name = inferred;
+                return self.expr(&value.expr);
+            }
+            ast::Expr::TsSatisfies(value) => {
+                self.inferred_name = inferred;
+                return self.expr(&value.expr);
+            }
             ast::Expr::Unary(unary) if unary.op == ast::UnaryOp::Delete => {
                 return self.delete(unary);
             }
@@ -10603,7 +10678,7 @@ impl<'a> Builder<'a> {
                     _ => return Err(self.error(unary, "unsupported unary operator")),
                 }
             }
-            ast::Expr::Cond(conditional) => return self.conditional(conditional),
+            ast::Expr::Cond(conditional) => return self.conditional(conditional, inferred),
             ast::Expr::Yield(expression) => return self.yield_expr(expression),
             ast::Expr::Await(expression) => return self.await_expr(expression),
             ast::Expr::Tpl(template) => return self.template(template),
@@ -10621,10 +10696,17 @@ impl<'a> Builder<'a> {
                 for expression in before {
                     self.effect(expression)?;
                 }
+                self.inferred_name = inferred;
                 return self.expr(last);
             }
             ast::Expr::Update(update) => return self.update(update),
             ast::Expr::Arrow(arrow) if !arrow.is_generator => {
+                if self.name_hint.is_none()
+                    && let Some(name) = inferred
+                {
+                    self.name_hint = Some(name);
+                    self.js_name_next = Some(String::new());
+                }
                 let params: Vec<_> = arrow.params.iter().collect();
                 let names = self.context.names;
                 let mentions: Option<NameSet> = match names.arrow(arrow) {
@@ -10639,7 +10721,15 @@ impl<'a> Builder<'a> {
                 return self.closure_of(Some(arrow.into()), &params, mentions, false, &|child| child.arrow_body(arrow));
             }
             ast::Expr::Fn(function) => match &function.ident {
-                None => return self.function_expr(&function.function),
+                None => {
+                    if self.name_hint.is_none()
+                        && let Some(name) = inferred
+                    {
+                        self.name_hint = Some(name);
+                        self.js_name_next = Some(String::new());
+                    }
+                    return self.function_expr(&function.function);
+                }
                 Some(name) => return self.named_function_expr(name, &function.function),
             },
             ast::Expr::Bin(binary)
@@ -10650,7 +10740,7 @@ impl<'a> Builder<'a> {
                         | ast::BinaryOp::NullishCoalescing
                 ) =>
             {
-                return self.logical(binary);
+                return self.logical(binary, inferred);
             }
             // `#x in object`: whether the object has that private member.
             ast::Expr::Bin(binary)
@@ -10680,12 +10770,15 @@ impl<'a> Builder<'a> {
             }
             ast::Expr::Assign(assignment) if assignment.op == ast::AssignOp::Assign => {
                 let place = self.place(&assignment.left, assignment)?;
+                if let ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(member)) = &assignment.left {
+                    self.inferred_name = self.member_inferred(inferred, member);
+                }
                 let value = self.expr(&assignment.right)?;
                 self.loc = self.context.source.position(expression).unwrap_or(self.loc);
                 return Ok(self.assign(&place, value));
             }
             ast::Expr::Object(literal) => return self.object_literal(literal),
-            ast::Expr::Array(literal) => return self.array_literal(literal),
+            ast::Expr::Array(literal) => return self.array_literal(literal, inferred),
             ast::Expr::This(_) => {
                 let this = self.this_value();
                 // Live like any value, so a later `?:` or `&&` in the statement carries it.
@@ -10706,6 +10799,11 @@ impl<'a> Builder<'a> {
             ast::Expr::Class(class) => {
                 if let Some(name) = &class.ident {
                     self.name_hint = Some(name.sym.to_string());
+                } else if self.name_hint.is_none()
+                    && let Some(name) = inferred
+                {
+                    self.name_hint = Some(name);
+                    self.js_name_next = Some(String::new());
                 }
                 return self.class(&class.class, class.ident.as_ref());
             }
@@ -10714,7 +10812,7 @@ impl<'a> Builder<'a> {
                 let args = new.args.as_deref().unwrap_or_default();
                 let spread = has_spread(args);
                 let regs = if spread {
-                    vec![self.spread_array(args.iter().map(Some))?]
+                    vec![self.spread_array(args.iter().map(Some), None)?]
                 } else {
                     self.arguments(args)?
                 };
@@ -10741,7 +10839,7 @@ impl<'a> Builder<'a> {
                 return self.load(&place);
             }
             ast::Expr::OptChain(chain) => return self.opt_chain(chain),
-            ast::Expr::Assign(assignment) => return self.compound_assignment(assignment),
+            ast::Expr::Assign(assignment) => return self.compound_assignment(assignment, inferred),
             ast::Expr::Call(call) => {
                 if let ast::Callee::Super(_) = &call.callee {
                     return self.super_call(call);
@@ -10874,6 +10972,47 @@ impl<'a> Builder<'a> {
             _ => return Err(self.error(expression, "unsupported expression")),
         };
         Ok(self.value(op, ty))
+    }
+}
+
+/// Segments of a member target for inferred trace names: drops `this` and `prototype`,
+/// unwraps calls to their callee chain, and uses `<computed>` for non-string computed keys.
+fn inferred_member_segments(member: &ast::MemberExpr, out: &mut Vec<String>) {
+    inferred_expr_segments(&member.obj, out);
+    match &member.prop {
+        ast::MemberProp::Ident(ident) => {
+            if ident.sym != "prototype" {
+                out.push(ident.sym.to_string());
+            }
+        }
+        ast::MemberProp::PrivateName(name) => out.push(format!("#{}", name.name)),
+        ast::MemberProp::Computed(computed) => match computed.expr.unwrap_parens() {
+            ast::Expr::Lit(ast::Lit::Str(s)) => {
+                let text = s.value.to_string_lossy();
+                if text != "prototype" {
+                    out.push(text.into_owned());
+                }
+            }
+            _ => out.push("<computed>".into()),
+        },
+    }
+}
+
+fn inferred_expr_segments(expr: &ast::Expr, out: &mut Vec<String>) {
+    match expr {
+        ast::Expr::Ident(ident) => out.push(ident.sym.to_string()),
+        ast::Expr::This(_) => {}
+        ast::Expr::Paren(p) => inferred_expr_segments(&p.expr, out),
+        ast::Expr::TsAs(t) => inferred_expr_segments(&t.expr, out),
+        ast::Expr::TsNonNull(t) => inferred_expr_segments(&t.expr, out),
+        ast::Expr::TsSatisfies(t) => inferred_expr_segments(&t.expr, out),
+        ast::Expr::Call(call) => {
+            if let ast::Callee::Expr(callee) = &call.callee {
+                inferred_expr_segments(callee, out);
+            }
+        }
+        ast::Expr::Member(member) => inferred_member_segments(member, out),
+        _ => {}
     }
 }
 

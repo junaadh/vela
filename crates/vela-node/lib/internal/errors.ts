@@ -93,6 +93,28 @@ const MainContextError = Error;
 const overrideStackTrace: WeakMap<object, PrepareStackTrace> = new SafeWeakMap();
 let internalPrepareStackTrace: PrepareStackTrace = defaultPrepareStackTrace;
 
+// A captured frame: its text, then the type, function and method names, file, line and
+// column, whether it is a constructor, top level, async or eval, and its promise's index.
+export type FrameParts = [
+  string,
+  string | null,
+  string | null,
+  string | null,
+  string | null,
+  number | null,
+  number | null,
+  boolean,
+  boolean,
+  boolean,
+  boolean,
+  number | null,
+];
+
+const {
+  formatFrames,
+  frameParts,
+} = internalBinding('errors');
+
 /**
  * The default implementation of `Error.prepareStackTrace` with simple
  * concatenation of stack frames.
@@ -113,6 +135,9 @@ function defaultPrepareStackTrace(error: ErrorLike, trace: unknown[]): string {
   }
   if (trace.length === 0) {
     return errorString;
+  }
+  if (typeof trace[0] === 'number') {
+    return `${errorString}${formatFrames(trace as number[])}`;
   }
   return `${errorString}\n    at ${ArrayPrototypeJoin(trace, '\n    at ')}`;
 }
@@ -137,54 +162,46 @@ function setInternalPrepareStackTrace(callback: PrepareStackTrace): void {
  * @returns {string}
  */
 function makeCallSite(frame: unknown): unknown {
-  if (typeof frame !== 'string') return frame;
-  const raw = frame;
-  let fnName: string | null = null;
-  let loc = raw;
-  const parenIdx = raw.lastIndexOf(' (');
-  if (parenIdx >= 0 && raw.endsWith(')')) {
-    fnName = raw.slice(0, parenIdx) || null;
-    loc = raw.slice(parenIdx + 2, -1);
-  }
-  let fileName: string | null = loc || null;
-  let lineNumber: number | null = null;
-  let columnNumber: number | null = null;
-  const lastColon = loc.lastIndexOf(':');
-  if (lastColon > 0) {
-    const col = Number(loc.slice(lastColon + 1));
-    const prevColon = loc.lastIndexOf(':', lastColon - 1);
-    if (!Number.isNaN(col) && prevColon > 0) {
-      const line = Number(loc.slice(prevColon + 1, lastColon));
-      if (!Number.isNaN(line)) {
-        fileName = loc.slice(0, prevColon);
-        lineNumber = line;
-        columnNumber = col;
-      }
-    }
-  }
-  return new CallSite(raw, fnName, fileName, lineNumber, columnNumber);
+  if (typeof frame !== 'number') return frame;
+  const parts = frameParts(frame) as FrameParts | undefined;
+  if (parts === undefined) return frame;
+  return new CallSite(parts);
 }
 
 // Stack mappers copy the methods defined on CallSite.prototype, then
 // forward them with the original frame as the receiver.
 class CallSite {
   #raw: string;
+  #typeName: string | null;
   #fnName: string | null;
+  #methodName: string | null;
   #fileName: string | null;
   #lineNumber: number | null;
   #columnNumber: number | null;
-  constructor(raw: string, fn: string | null, file: string | null, line: number | null, column: number | null) {
-    this.#raw = raw;
-    this.#fnName = fn;
-    this.#fileName = file;
-    this.#lineNumber = line;
-    this.#columnNumber = column;
+  #isConstructor: boolean;
+  #isToplevel: boolean;
+  #isAsync: boolean;
+  #isEval: boolean;
+  #promiseIndex: number | null;
+  constructor(parts: FrameParts) {
+    this.#raw = parts[0];
+    this.#typeName = parts[1];
+    this.#fnName = parts[2];
+    this.#methodName = parts[3];
+    this.#fileName = parts[4];
+    this.#lineNumber = parts[5];
+    this.#columnNumber = parts[6];
+    this.#isConstructor = parts[7];
+    this.#isToplevel = parts[8];
+    this.#isAsync = parts[9];
+    this.#isEval = parts[10];
+    this.#promiseIndex = parts[11];
   }
   getThis() { return undefined; }
-  getTypeName() { return null; }
+  getTypeName() { return this.#typeName; }
   getFunction() { return undefined; }
   getFunctionName() { return this.#fnName; }
-  getMethodName() { return null; }
+  getMethodName() { return this.#methodName; }
   getFileName() { return this.#fileName; }
   getScriptNameOrSourceURL() { return this.#fileName; }
   getScriptHash() { return ''; }
@@ -194,13 +211,13 @@ class CallSite {
   getEnclosingColumnNumber() { return this.#columnNumber; }
   getPosition() { return 0; }
   getEvalOrigin() { return undefined; }
-  isToplevel() { return this.#fnName === null; }
-  isEval() { return false; }
+  isToplevel() { return this.#isToplevel; }
+  isEval() { return this.#isEval; }
   isNative() { return false; }
-  isConstructor() { return false; }
-  isAsync() { return false; }
-  isPromiseAll() { return false; }
-  getPromiseIndex() { return null; }
+  isConstructor() { return this.#isConstructor; }
+  isAsync() { return this.#isAsync; }
+  isPromiseAll() { return this.#isAsync && this.#typeName === 'Promise' && this.#fnName === 'all'; }
+  getPromiseIndex() { return this.#promiseIndex; }
   toString() { return this.#raw; }
 }
 

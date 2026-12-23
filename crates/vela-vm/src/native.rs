@@ -243,6 +243,8 @@ natives! {
     BIGINT_TO_STRING = "bigintToString",
     BIGINT_AS_N = "bigintAsN",
     CAPTURE_FRAMES = "captureFrames",
+    FORMAT_FRAMES = "formatFrames",
+    FRAME_PARTS = "frameParts",
     CURRENT_REALM = "currentRealm",
     SET_REALM = "setRealm",
     PLAIN_SET_STORE = "plainSetStore",
@@ -396,6 +398,8 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
     let num = |heap: &Heap, i: usize| to_number(pool, heap, arg(i));
     match id {
         id::CAPTURE_FRAMES => vm.capture_frames(program, arg(0)),
+        id::FORMAT_FRAMES => vm.heap.format_frames(arg(0)),
+        id::FRAME_PARTS => vm.heap.frame_parts(arg(0)),
         id::ITERATED => match vm.iterated(program, arg(0)) {
             Some(text) => vm.heap.alloc_utf8(&text),
             None => Ok(Val::UNDEFINED),

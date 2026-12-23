@@ -1,0 +1,126 @@
+exports | at exports.thrower (F)
+module.exports | at module.exports.zz (F)
+a.b.c | at a.b.c (F)
+arrow member | at a.b.d (F)
+string key | at a.q r (F)
+computed | at a.<computed> [as z] (F)
+index | at a.<computed> (F)
+conditional | at a.cond (F)
+or | at a.or (F)
+or assign | at a.log (F)
+comma | at a.comma (F)
+chain | at a.x.b.y [as x] (F)
+chain other | at a.x.b.y (F)
+array literal | at a.arr (F)
+call argument | at Object.w (F)
+from iife | at Object.iife (F)
+prototype | at P.go (F)
+this in ctor | at F.m (F)
+member in ctor | at F.a.inF (F)
+this in lower | at n (F)
+class ctor this | at C.h (F)
+method this | at i (F)
+new member | at new a.K (F)
+new class member | at new a.Cl (F)
+class member method | at a.Cm.m (F)
+class member static | at a.Cm.s (F)
+names ["","","","",""]
+inherited | at Derived.run (F)
+static | at Base.make (F)
+static inherited | at Derived.make (F)
+getter | at get x (F)
+setter | at set y (F)
+null proto | at n.go (F)
+top level | at run (F)
+literal | at Object.run (F)
+shorthand | at Object.go (F)
+renamed | at Object.run [as method] (F)
+two names | at Object.run (F)
+alias | at Derived.run (F)
+array | at Array.run [as go] (F)
+function | at fn.run [as go] (F)
+class const | at C2.run [as z] (F)
+anonymous class | at Object.run [as z] (F)
+tag | at Tagged.run [as z] (F)
+map | at Map.run [as z] (F)
+create | at Derived.run (F)
+created plain | at Object.run [as go] (F)
+call object | at Object.run (F)
+call null | at run (F)
+global | at run (F)
+number strict | at Number.boom (F)
+string sloppy | at String.boom (F)
+receiver reused | at Object.go (F)
+nested receivers | at Derived.run (F) | at Object.go (F)
+sort | at F | at Array.sort (<anonymous>)
+sort named | at cmp (F) | at Array.sort (<anonymous>)
+toSorted | at F | at Array.toSorted (<anonymous>)
+sort member | at a.b.c (F) | at Array.sort (<anonymous>)
+sort caught inside | at F
+plain | null null null "stack-names-edges.js" "90" "24" "false" "true" "false" "false" "false" | stack-names-edges.js:90:24
+plain | null "plainFn" null "stack-names-edges.js" "93" "33" "false" "true" "false" "false" "false" | plainFn (stack-names-edges.js:93:33)
+method | null null null "stack-names-edges.js" "90" "24" "false" "true" "false" "false" "false" | stack-names-edges.js:90:24
+method | "Object" "method" "method" "stack-names-edges.js" "94" "37" "false" "false" "false" "false" "false" | Object.method (stack-names-edges.js:94:37)
+renamed | null null null "stack-names-edges.js" "90" "24" "false" "true" "false" "false" "false" | stack-names-edges.js:90:24
+renamed | "Object" "plainFn" "renamed" "stack-names-edges.js" "93" "33" "false" "false" "false" "false" "false" | Object.plainFn [as renamed] (stack-names-edges.js:93:33)
+class method | null null null "stack-names-edges.js" "90" "24" "false" "true" "false" "false" "false" | stack-names-edges.js:90:24
+class method | "K" "m" "m" "stack-names-edges.js" "96" "28" "false" "false" "false" "false" "false" | K.m (stack-names-edges.js:96:28)
+inherited | null null null "stack-names-edges.js" "90" "24" "false" "true" "false" "false" "false" | stack-names-edges.js:90:24
+inherited | "L" "m" "m" "stack-names-edges.js" "96" "28" "false" "false" "false" "false" "false" | L.m (stack-names-edges.js:96:28)
+static | null null null "stack-names-edges.js" "90" "24" "false" "true" "false" "false" "false" | stack-names-edges.js:90:24
+static | "K" "s" "s" "stack-names-edges.js" "96" "61" "false" "false" "false" "false" "false" | K.s (stack-names-edges.js:96:61)
+static inherited | null null null "stack-names-edges.js" "90" "24" "false" "true" "false" "false" "false" | stack-names-edges.js:90:24
+static inherited | "L" "s" "s" "stack-names-edges.js" "96" "61" "false" "false" "false" "false" "false" | L.s (stack-names-edges.js:96:61)
+private | null null null "stack-names-edges.js" "90" "24" "false" "true" "false" "false" "false" | stack-names-edges.js:90:24
+private | "K" "#p" null "stack-names-edges.js" "96" "127" "false" "false" "false" "false" "false" | #p (stack-names-edges.js:96:127)
+constructor | null null null "stack-names-edges.js" "90" "24" "false" "true" "false" "false" "false" | stack-names-edges.js:90:24
+constructor | null "K" null "stack-names-edges.js" "96" "100" "true" "false" "false" "false" "false" | new K (stack-names-edges.js:96:100)
+derived constructor | null null null "stack-names-edges.js" "90" "24" "false" "true" "false" "false" "false" | stack-names-edges.js:90:24
+derived constructor | null "K" null "stack-names-edges.js" "96" "100" "true" "false" "false" "false" "false" | new K (stack-names-edges.js:96:100)
+derived constructor | null "L" null "stack-names-edges.js" "97" "1" "true" "true" "false" "false" "false" | new L (stack-names-edges.js:97:1)
+function constructor | null null null "stack-names-edges.js" "90" "24" "false" "true" "false" "false" "false" | stack-names-edges.js:90:24
+function constructor | null "Old" null "stack-names-edges.js" "98" "22" "true" "false" "false" "false" "false" | new Old (stack-names-edges.js:98:22)
+inferred | null null null "stack-names-edges.js" "90" "24" "false" "true" "false" "false" "false" | stack-names-edges.js:90:24
+inferred | "Object" "inferred.arrow" "arrow" "stack-names-edges.js" "99" "49" "false" "false" "false" "false" "false" | inferred.arrow (stack-names-edges.js:99:49)
+null proto | null null null "stack-names-edges.js" "90" "24" "false" "true" "false" "false" "false" | stack-names-edges.js:90:24
+null proto | "Object" "plainFn" "go" "stack-names-edges.js" "93" "33" "false" "false" "false" "false" "false" | Object.plainFn [as go] (stack-names-edges.js:93:33)
+primitive | null null null "stack-names-edges.js" "90" "24" "false" "true" "false" "false" "false" | stack-names-edges.js:90:24
+primitive | "Number" "Number.go" "go" "stack-names-edges.js" "113" "75" "false" "false" "false" "false" "false" | Number.go (stack-names-edges.js:113:75)
+forEach thisArg | null null null "stack-names-edges.js" "90" "24" "false" "true" "false" "false" "false" | stack-names-edges.js:90:24
+forEach thisArg | "Object" "each" null "stack-names-edges.js" "114" "65" "false" "false" "false" "false" "false" | Object.each (stack-names-edges.js:114:65)
+forEach thisArg | "Array" "forEach" "forEach" null null null "false" "false" "false" "false" "false" | Array.forEach (<anonymous>)
+sort | null null null "stack-names-edges.js" "90" "24" "false" "true" "false" "false" "false" | stack-names-edges.js:90:24
+sort | null "cmp" null "stack-names-edges.js" "115" "53" "false" "true" "false" "false" "false" | cmp (stack-names-edges.js:115:53)
+sort | "Array" "sort" "sort" null null null "false" "false" "false" "false" "false" | Array.sort (<anonymous>)
+cross method | null null null "stack-names-edges.js" "90" "24" "false" "true" "false" "false" "false" | stack-names-edges.js:90:24
+cross method | "Object" "method" "method" "stack-names-lib-b.js" "7" "37" "false" "false" "false" "false" "false" | Object.method (stack-names-lib-b.js:7:37)
+cross method | "Object" "callMethod" "callMethod" "stack-names-lib-a.js" "4" "35" "false" "false" "false" "false" "false" | Object.callMethod (stack-names-lib-a.js:4:35)
+cross class | null null null "stack-names-edges.js" "90" "24" "false" "true" "false" "false" "false" | stack-names-edges.js:90:24
+cross class | "Child" "run" "run" "stack-names-lib-b.js" "3" "35" "false" "false" "false" "false" "false" | Child.run (stack-names-lib-b.js:3:35)
+cross class | "Object" "callClass" "callClass" "stack-names-lib-a.js" "5" "42" "false" "false" "false" "false" "false" | Object.callClass (stack-names-lib-a.js:5:42)
+cross static | null null null "stack-names-edges.js" "90" "24" "false" "true" "false" "false" "false" | stack-names-edges.js:90:24
+cross static | "Child" "make" "make" "stack-names-lib-b.js" "3" "71" "false" "false" "false" "false" "false" | Child.make (stack-names-lib-b.js:3:71)
+cross static | "Object" "callStatic" "callStatic" "stack-names-lib-a.js" "6" "37" "false" "false" "false" "false" "false" | Object.callStatic (stack-names-lib-a.js:6:37)
+cross new | null null null "stack-names-edges.js" "90" "24" "false" "true" "false" "false" "false" | stack-names-edges.js:90:24
+cross new | null "Thing" null "stack-names-lib-b.js" "5" "44" "true" "false" "false" "false" "false" | new Thing (stack-names-lib-b.js:5:44)
+cross new | "Object" "callNew" "callNew" "stack-names-lib-a.js" "7" "26" "false" "false" "false" "false" "false" | Object.callNew (stack-names-lib-a.js:7:26)
+cross plain | null null null "stack-names-edges.js" "90" "24" "false" "true" "false" "false" "false" | stack-names-edges.js:90:24
+cross plain | "Object" "plain" "plain" "stack-names-lib-b.js" "2" "31" "false" "false" "false" "false" "false" | Object.plain (stack-names-lib-b.js:2:31)
+cross plain | "Object" "callPlain" "callPlain" "stack-names-lib-a.js" "8" "30" "false" "false" "false" "false" "false" | Object.callPlain (stack-names-lib-a.js:8:30)
+cross renamed | null null null "stack-names-edges.js" "90" "24" "false" "true" "false" "false" "false" | stack-names-edges.js:90:24
+cross renamed | "Object" "shared" "other" "stack-names-lib-b.js" "6" "32" "false" "false" "false" "false" "false" | Object.shared [as other] (stack-names-lib-b.js:6:32)
+cross renamed | "Object" "callRenamed" "callRenamed" "stack-names-lib-a.js" "9" "36" "false" "false" "false" "false" "false" | Object.callRenamed (stack-names-lib-a.js:9:36)
+cross map thisArg | "Object" null "site" "stack-names-edges.js" "90" "24" "false" "false" "false" "false" "false" | Object.site (stack-names-edges.js:90:24)
+cross map thisArg | "Object" "cb" "cb" "stack-names-lib-b.js" "7" "81" "false" "false" "false" "false" "false" | Object.cb (stack-names-lib-b.js:7:81)
+cross map thisArg | "Array" "map" "map" null null null "false" "false" "false" "false" "false" | Array.map (<anonymous>)
+cross map thisArg | "Object" "callEach" "callEach" "stack-names-lib-a.js" "10" "31" "false" "false" "false" "false" "false" | Object.callEach (stack-names-lib-a.js:10:31)
+vm error | "Object" "obj.fail" "fail" "stack-names-edges.js" "125" "37" "false" "false" "false" "false" "false" | obj.fail (stack-names-edges.js:125:37)
+module top | "Object" null null "stack-names-edges.js" "126" "20" "false" "false" "false" "false" "false" | Object.<anonymous> (stack-names-edges.js:126:20)
+cross text at stack-names-edges.js:129:37 | at Object.method (stack-names-lib-b.js:7:37) | at Object.callMethod (stack-names-lib-a.js:4:35)
+alternating at Object.run (stack-names-edges.js:130:36) ; at K.run (stack-names-edges.js:130:36) ; at Object.run (stack-names-edges.js:130:36) ; at K.run (stack-names-edges.js:130:36)
+async resumed | "B" "go" "go" "stack-names-edges.js" "133" "44" "false" "false" "false" "false" "false" | B.go (stack-names-edges.js:133:44)
+async resumed | "Object" "run" "run" "stack-names-edges.js" "135" "33" "false" "false" "true" "false" "false" | async Object.run (stack-names-edges.js:135:33)
+async resumed | null null null "stack-names-edges.js" "137" "11" "false" "true" "true" "false" "false" | async stack-names-edges.js:137:11
+async object | "Object" "f" "f" "stack-names-edges.js" "136" "120" "false" "false" "false" "false" "false" | Object.f (stack-names-edges.js:136:120)
+async object | null null null "stack-names-edges.js" "137" "11" "false" "true" "true" "false" "false" | async stack-names-edges.js:137:11
+generator | "Object" "items" "items" "stack-names-edges.js" "139" "43" "false" "false" "false" "false" "false" | Object.items (stack-names-edges.js:139:43)

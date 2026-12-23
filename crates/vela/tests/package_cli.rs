@@ -217,7 +217,7 @@ fn files_loaded_at_runtime_share_one_program() {
     let out = invoke(&dir, VELA, &["start.cjs"]);
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    assert_eq!(text.lines().next(), Some("done 90250 fail true 0,1.5,3 42n"), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(text.lines().next(), Some("done 90250 Object.fail true 0,1.5,3 42n"), "{}", String::from_utf8_lossy(&out.stderr));
 }
 
 #[test]

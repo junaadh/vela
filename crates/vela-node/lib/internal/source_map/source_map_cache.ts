@@ -1,13 +1,14 @@
 // Adapted from Node.js v26.12.1 lib/internal/source_map/source_map_cache.js
 // and prepare_stack_trace.js (MIT, see crates/vela-node/LICENSE).
 import { validateBoolean, validateObject } from 'node:internal/validators';
-import { defaultPrepareStackTrace, setInternalPrepareStackTrace } from 'node:internal/errors';
+import { defaultPrepareStackTrace, setInternalPrepareStackTrace, type FrameParts } from 'node:internal/errors';
 import { SourceMap, type Payload } from 'node:internal/source_map/source_map';
 
 const {
   ArrayPrototypeMap, JSONParse, ObjectFreeze, RegExpPrototypeExec, SafeMap,
-  StringPrototypeIncludes, StringPrototypeStartsWith, StringPrototypeSplit,
+  StringPrototypeEndsWith, StringPrototypeIncludes, StringPrototypeSlice, StringPrototypeStartsWith, StringPrototypeSplit,
 } = primordials;
+const { frameParts } = internalBinding('errors');
 
 interface Options { nodeModules?: boolean; generatedCode?: boolean }
 interface Support { enabled: boolean; nodeModules: boolean; generatedCode: boolean }
@@ -90,16 +91,23 @@ export function findSourceMap(name: string): SourceMap | undefined {
   return lookup(name, false);
 }
 
+// A captured frame's text, at its place in the source it was made from.
 function mapFrame(frame: unknown): unknown {
-  if (typeof frame !== 'string') return frame;
-  const parts = RegExpPrototypeExec(/^(?:(.*) \()?((?:file:)?\/.*):(\d+):(\d+)\)?$/, frame);
-  if (!parts) return frame;
-  const entry = lookup(parts[2], true)?.findEntry(+parts[3] - 1, +parts[4] - 1);
-  if (!entry?.originalSource || entry.originalLine === undefined || entry.originalColumn === undefined) return frame;
+  const parts = typeof frame === 'number' ? frameParts(frame) as FrameParts | undefined : undefined;
+  if (parts === undefined) return frame;
+  const { 0: text, 4: name, 5: line, 6: column } = parts;
+  if (name === null || line === null || column === null) return text;
+  if (!StringPrototypeStartsWith(name, '/') && !StringPrototypeStartsWith(name, 'file:')) return text;
+  const entry = lookup(name, true)?.findEntry(line - 1, column - 1);
+  if (!entry?.originalSource || entry.originalLine === undefined || entry.originalColumn === undefined) return text;
   let file = entry.originalSource;
   if (StringPrototypeStartsWith(file, 'file:')) {
-    try { file = require('node:url').fileURLToPath(file); } catch { return frame; }
+    try { file = require('node:url').fileURLToPath(file); } catch { return text; }
   }
   const location = `${file}:${entry.originalLine + 1}:${entry.originalColumn + 1}`;
-  return parts[1] ? `${parts[1]} (${location})` : location;
+  const place = `${name}:${line}:${column}`;
+  if (StringPrototypeEndsWith(text, ` (${place})`)) {
+    return `${StringPrototypeSlice(text, 0, -place.length - 2)}(${location})`;
+  }
+  return StringPrototypeEndsWith(text, place) ? StringPrototypeSlice(text, 0, -place.length) + location : text;
 }

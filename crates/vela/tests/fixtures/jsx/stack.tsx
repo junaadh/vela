@@ -7,4 +7,4 @@ try {
 } catch (e) {
   where = String((e as Error).stack).split("\n")[1].trim();
 }
-where.slice(0, 9) + where.slice(where.lastIndexOf("stack.tsx"));
+where.slice(0, where.indexOf("(") + 1) + where.slice(where.lastIndexOf("stack.tsx"));

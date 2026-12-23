@@ -284,6 +284,11 @@ impl Shapes {
             .and_then(|(slot, flags)| Some((slot.checked_sub(skipped)?, flags)))
     }
 
+    /// [`property`](Self::property) by walking, building no lookup table: for stack traces.
+    pub(crate) fn peek(&self, shape: u32, atom: u32) -> Option<(u32, u8)> {
+        self.reverse(shape).find_map(|(slot, key, flags)| (key == atom).then_some((slot, flags)))
+    }
+
     fn build(&self, shape: u32) -> HashMap<u32, (u32, u8)> {
         let mut table = HashMap::with_capacity_and_hasher(self.shapes[shape as usize].len as usize, Default::default());
         for (slot, atom, flags) in self.reverse(shape) {

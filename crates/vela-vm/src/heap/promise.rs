@@ -149,9 +149,9 @@ impl PromiseRec {
 
 /// A step of an async stack trace (`Heap::async_trace_step`).
 pub(crate) enum AsyncStep {
-    /// A suspended async function's `await`, where its task continues (`pc`), and the
+    /// A suspended async function's `await`, its task, where it continues (`pc`), and the
     /// promise to go on from, if any.
-    Await { pc: u32, next: Option<Val> },
+    Await { task: u32, pc: u32, next: Option<Val> },
     /// An async function awaiting while it runs (no frame: it is on the stack).
     Executing { next: Val },
     /// `Promise.all` (0), `allSettled` (1) or `any` (2), at an index.
@@ -725,7 +725,7 @@ impl Heap {
                 return Some(AsyncStep::Executing { next: next? });
             }
             let pc = self.tasks.items[task as usize].pc;
-            return Some(AsyncStep::Await { pc, next });
+            return Some(AsyncStep::Await { task, pc, next });
         }
         for handler in [reaction.on_fulfilled, reaction.on_rejected] {
             if let V::Closure(closure) = handler.unpack()

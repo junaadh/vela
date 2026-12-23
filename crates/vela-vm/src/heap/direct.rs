@@ -208,10 +208,13 @@ pub(crate) enum Each {
     ReplaceAll,
     /// `replaceAll` with a regular expression, which hands it to `RegExp.prototype`.
     ReplaceMatches,
+    /// Synthetic stack-trace frames for `Array.prototype.sort` and `toSorted`.
+    Sort,
+    ToSorted,
 }
 
 impl Each {
-    pub(crate) const ALL: [Each; 13] = [
+    pub(crate) const ALL: [Each; 15] = [
         Each::Map,
         Each::Visit,
         Each::Filter,
@@ -225,6 +228,8 @@ impl Each {
         Each::Replace,
         Each::ReplaceAll,
         Each::ReplaceMatches,
+        Each::Sort,
+        Each::ToSorted,
     ];
 
     /// Whether it joins what the callback gives into a string.
@@ -253,6 +258,8 @@ impl Each {
             Each::Replace => "String.replace",
             Each::ReplaceAll => "String.replaceAll",
             Each::ReplaceMatches => "[Symbol.replace]",
+            Each::Sort => "Array.sort",
+            Each::ToSorted => "Array.toSorted",
         }
     }
 }

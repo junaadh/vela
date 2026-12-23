@@ -172,8 +172,12 @@ interface VelaInternalBindings {
     compare(a: unknown, b: unknown): -1 | 0 | 1;
   };
   errors: {
-    /** V8's SetPrepareStackTraceCallback. The trace is the frames' text for now. */
-    setPrepareStackTraceCallback(callback: (global: object, error: Error, trace: string[]) => unknown): void;
+    /** V8's SetPrepareStackTraceCallback. The trace is the frames' record ids. */
+    setPrepareStackTraceCallback(callback: (global: object, error: Error, trace: number[]) => unknown): void;
+    /** The `\n    at ...` lines of those frames. */
+    formatFrames(ids: number[]): string;
+    /** One frame's text and parts (see `CallSite` in internal/errors). */
+    frameParts(id: number): unknown[] | undefined;
     /** Bootstrap installs how `triggerUncaughtException` reports. True when a listener handled it. */
     setTriggerUncaughtException(report: (error: unknown, fromPromise: boolean) => boolean): void;
     /**

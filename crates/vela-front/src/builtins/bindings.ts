@@ -115,6 +115,8 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
     },
     errors: {
       setPrepareStackTraceCallback,
+      formatFrames: (ids: number[]): string => __vela_native("formatFrames", ids),
+      frameParts: (id: number): unknown[] | undefined => __vela_native("frameParts", id),
       // Node's C++ TriggerUncaughtException: `error` goes uncaught, as a throw nothing
       // catches does ('uncaughtException' listeners, else the process exits).
       // Bootstrap installs the reporter; until then a throw is the report.
@@ -257,37 +259,42 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
         return defaultValue === true;
       },
       getCallSites: (frameCount: number): object[] => {
-        const lines = ("" + (new Error().stack ?? "")).split("\n");
+        const ids = __vela_native("captureFrames", undefined);
         const sites: object[] = [];
-        // lines[0] is the message; the prelude's own frames are not in a stack, so the
-        // sites start after util.getCallSites's frame.
-        let first = 1;
-        while (first < lines.length && !lines[first].trim().startsWith("at getCallSites ")) {
+        if (ids === undefined) {
+          return sites;
+        }
+        // The prelude's own frames are not in a stack, so the sites start after
+        // util.getCallSites's frame.
+        let first = 0;
+        while (first < ids.length) {
+          const parts = __vela_native("frameParts", ids[first]);
+          if (parts !== undefined && parts[2] === "getCallSites") {
+            first++;
+            break;
+          }
           first++;
         }
-        first = first < lines.length ? first + 1 : 1;
-        for (let i = first; i < lines.length && sites.length < frameCount; i++) {
-          const line = lines[i].trim();
-          if (!line.startsWith("at ")) {
+        if (first >= ids.length) {
+          first = 0;
+        }
+        for (let i = first; i < ids.length && sites.length < frameCount; i++) {
+          const parts = __vela_native("frameParts", ids[i]);
+          if (parts === undefined) {
             continue;
           }
-          let rest = line.slice(3);
-          let functionName = "";
-          const open = rest.lastIndexOf(" (");
-          if (open >= 0 && rest.endsWith(")")) {
-            functionName = rest.slice(0, open);
-            rest = rest.slice(open + 2, -1);
-          }
-          const column = rest.lastIndexOf(":");
-          const row = rest.lastIndexOf(":", column - 1);
-          const columnNumber = column > 0 ? +rest.slice(column + 1) : 0;
+          const fnName = parts[2];
+          const fileName = parts[4];
+          const lineNumber = parts[5];
+          const columnNumber = parts[6];
+          const col = typeof columnNumber === "number" ? columnNumber : 0;
           sites.push({
-            functionName,
+            functionName: typeof fnName === "string" ? fnName : "",
             scriptId: "0",
-            scriptName: row > 0 ? rest.slice(0, row) : rest,
-            lineNumber: row > 0 ? +rest.slice(row + 1, column) : 0,
-            columnNumber,
-            column: columnNumber,
+            scriptName: typeof fileName === "string" ? fileName : "",
+            lineNumber: typeof lineNumber === "number" ? lineNumber : 0,
+            columnNumber: col,
+            column: col,
           });
         }
         return sites;

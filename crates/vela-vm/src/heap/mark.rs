@@ -99,6 +99,7 @@ impl Heap {
             values.extend_from_slice(task.live());
             values.push(task.data);
             values.push(task.realm);
+            task.receiver.trace(&mut values);
         }
         if rec.promise != NO_PROMISE {
             self.promises.trace(rec.promise, &mut values);

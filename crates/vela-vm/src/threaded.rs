@@ -3383,7 +3383,7 @@ handlers! {
     Suspend { dst, src } => fn op_suspend(code, pc, cx) {
         check!(src);
         let value = r!(src);
-        let (pc, base, top) = match cx.vm.suspend(cx.program.func_base, value, dst, pc + 1, cx.base, cx.top) {
+        let (pc, base, top) = match cx.vm.suspend(cx.program, value, dst, pc + 1, cx.base, cx.top) {
             Ok(Some(frame)) => frame,
             Ok(None) => {
                 cx.outcome = Some(Ok(value));

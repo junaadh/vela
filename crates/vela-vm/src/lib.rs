@@ -399,32 +399,28 @@ fn stack_text(header: &str, frames: &[StackFrame]) -> String {
     text
 }
 
-/// The lines of `stack` errors were made with since the host called in: a program throws
-/// from few places, often. Code loaded meanwhile is added after what there is, so a
-/// program (by where its functions' ids start) and a pc in it always mean the same line.
+/// Static per-site info memoized across captures since the host called in.
+struct SiteMemo {
+    default_id: u32,
+    /// Function name for method frames (empty if anonymous).
+    fn_name: Box<str>,
+    /// Pre-looked-up atoms of `fn_name` and its last `.` segment.
+    fn_atoms: [Option<u32>; 2],
+    file: Box<str>,
+    line: u32,
+    column: u32,
+    len: u32,
+    is_async: bool,
+    is_eval: bool,
+}
+
+/// Two-level stack-frame memo: `(func_base, pc, made, is_async)` -> static site info,
+/// then `(site_idx, receiver_type, method_atom)` -> heap frame record id.
 #[derive(Default)]
-struct StackLines {
-    /// By program, pc and whether `new` made the call: the place in `texts`, or `None`
-    /// for code no trace shows.
-    known: FastMap<(u32, usize, bool), Option<u32>>,
-    texts: Vec<Box<str>>,
-}
-
-impl StackLines {
-    fn line(&mut self, program: &Program, pc: usize, made: bool) -> Option<StackLine> {
-        let texts = &mut self.texts;
-        let at = *self.known.entry((program.func_base, pc, made)).or_insert_with(|| {
-            texts.push(stack_text("", &[program.call_frame(pc, made)?]).into());
-            Some(texts.len() as u32 - 1)
-        });
-        at.map(StackLine::Known)
-    }
-}
-
-/// A line of a stack being written.
-enum StackLine {
-    Known(u32),
-    Other(String),
+struct StackMemo {
+    known: FastMap<(u32, usize, bool, bool), Option<u32>>,
+    entries: Vec<SiteMemo>,
+    methods: FastMap<(u32, heap::ReceiverTypeKey, Option<u32>), u32>,
 }
 
 /// A typed instruction found a value of another type. Verified front-end IR never does this;
@@ -744,33 +740,41 @@ impl Program {
     /// What a trace shows for the code at `pc`.
     fn frame(&self, pc: usize) -> Option<StackFrame> {
         if let Some(each) = self.each_at_pc(pc) {
-            return Some(StackFrame {
-                function: each.name().into(),
-                file: "<anonymous>".into(),
-                line: 0,
-                column: 0,
-                len: 0,
-            });
+            let name = each.name();
+            let (type_name, method) = match name.split_once('.') {
+                Some((ty, m)) if !ty.starts_with('[') => (Some(ty.to_string()), m.to_string()),
+                _ => (None, name.to_string()),
+            };
+            return Some(StackFrame::from_parts(
+                type_name,
+                Some(method.clone()),
+                Some(method),
+                "<anonymous>".into(),
+                0,
+                0,
+                0,
+                false,
+                false,
+                false,
+                false,
+            ));
         }
         if self.is_promise_pc(pc) {
-            return Some(StackFrame {
-                function: "new Promise".into(),
-                file: "<anonymous>".into(),
-                line: 0,
-                column: 0,
-                len: 0,
-            });
+            return Some(StackFrame::from_parts(
+                None,
+                Some("Promise".into()),
+                None,
+                "<anonymous>".into(),
+                0,
+                0,
+                0,
+                true,
+                false,
+                false,
+                false,
+            ));
         }
         self.with_debug(pc, |debug, pc| debug.frame(pc))
-    }
-
-    /// `frame`, of a call `new` made (`made`) or not: `new F`, as a class is always named.
-    fn call_frame(&self, pc: usize, made: bool) -> Option<StackFrame> {
-        let mut frame = self.frame(pc)?;
-        if made && !frame.function.starts_with("new ") {
-            frame.function.insert_str(0, "new ");
-        }
-        Some(frame)
     }
 
     /// Whether the call at `pc` constructs: `new f()` or `super()`.
@@ -941,6 +945,14 @@ impl Program {
             .map(|(_, at)| at)
     }
 
+    /// Where the code of the function holding `pc` starts.
+    fn start_of(&self, pc: usize) -> Option<usize> {
+        self.with_debug(pc, |debug, at| {
+            let func = debug.starts.partition_point(|&start| start as usize <= at);
+            Some(pc - at + *debug.starts.get(func.checked_sub(1)?)? as usize)
+        })
+    }
+
     /// The frame size of the function holding `pc`.
     fn frame_at(&self, pc: usize) -> Option<u32> {
         if self.each_at_pc(pc).is_some() {
@@ -1070,18 +1082,69 @@ fn caller_pc(frame: &Frame, task: usize, awaiting: &[Awaiting]) -> u32 {
     if reruns { frame.ret_pc } else { frame.ret_pc.saturating_sub(1) }
 }
 
-/// Pair each call site with the closure running there. The return PC belongs
-/// to the caller, so its identity comes from the next frame down.
+/// Where to read a call site's receiver and callee from, without running user code.
+#[derive(Clone, Copy)]
+enum ReceiverSource<'a> {
+    Caller {
+        program: &'a Program,
+        caller: &'a Frame,
+        task: usize,
+        awaiting: &'a [Awaiting],
+        regs: &'a [Val],
+    },
+    Direct {
+        this: Val,
+        callee: Val,
+    },
+    TaskMethod {
+        program: &'a Program,
+        obj: Val,
+        site_idx: u32,
+        first_arg: Val,
+        has_arg: bool,
+        is_spread: bool,
+    },
+    None,
+}
+
+/// One active call site yielded by [`Vm::call_sites`].
+pub(crate) struct TraceSite<'a> {
+    pub(crate) program: &'a Program,
+    pub(crate) pc: u32,
+    pub(crate) closure: u64,
+    receiver: ReceiverSource<'a>,
+}
+
+/// Pair each call site with its closure and where its receiver lives.
+#[allow(clippy::too_many_arguments)]
 fn stack_sites<'a>(
+    program: &'a Program,
     frames: &'a [Frame],
     pc: u32,
     root: u64,
+    root_receiver: ReceiverSource<'a>,
     task: usize,
     awaiting: &'a [Awaiting],
-) -> impl Iterator<Item = (u32, u64)> + 'a {
-    let callers = frames.iter().rev().map(move |frame| caller_pc(frame, task, awaiting));
-    let closures = frames.iter().rev().map(|frame| frame.closure);
-    std::iter::once(pc).chain(callers).zip(closures.chain(std::iter::once(root)))
+    regs: &'a [Val],
+) -> impl Iterator<Item = TraceSite<'a>> + 'a {
+    let n = frames.len();
+    (0..=n).map(move |i| {
+        let site_pc = if i == 0 {
+            pc
+        } else {
+            caller_pc(&frames[n - i], task, awaiting)
+        };
+        let (closure, receiver) = if i < n {
+            let caller = &frames[n - 1 - i];
+            (
+                caller.closure,
+                ReceiverSource::Caller { program, caller, task, awaiting, regs },
+            )
+        } else {
+            (root, root_receiver)
+        };
+        TraceSite { program, pc: site_pc, closure, receiver }
+    })
 }
 
 struct SavedStack {
@@ -1095,6 +1158,9 @@ struct SavedStack {
     root: u64,
     /// The closure entered by the foreign call above this stack.
     callee: u64,
+    /// Receiver and callee of the foreign call, for the nested run's root frame.
+    this: Val,
+    callee_val: Val,
 }
 
 /// An active `try` region: where a `throw` resumes, and the frame it unwinds to.
@@ -1213,7 +1279,7 @@ pub struct Vm {
     active_host: Option<*const (dyn Host + 'static)>,
     /// Outer program call stacks saved across nested/foreign calls, for complete stack traces.
     saved_call_stacks: Vec<SavedStack>,
-    stack_lines: StackLines,
+    stack_memo: StackMemo,
     /// The room the last call across programs had for its frames, for the next one.
     spare_frames: Vec<Frame>,
 }
@@ -1674,7 +1740,7 @@ impl Vm {
         }
         // JavaScript runs: the host's handles are spent.
         self.epoch = self.epoch.wrapping_add(1);
-        self.stack_lines = StackLines::default();
+        self.stack_memo = StackMemo::default();
         self.handlers.clear();
         self.frames.clear();
         self.outer_depth = 0;
@@ -1720,6 +1786,8 @@ impl Vm {
         roots.extend(self.frames.iter().map(|frame| frame.realm));
         for stack in &self.saved_call_stacks {
             roots.extend(stack.frames.iter().map(|frame| frame.realm));
+            roots.push(stack.this);
+            roots.push(stack.callee_val);
         }
         self.heap.collect(&roots, limit)
     }
@@ -1876,7 +1944,7 @@ impl Vm {
             return Err(RunError::CallLimit);
         }
         let (target, func) = self.foreign(current, global_func)?;
-        let saved = self.interrupt(current, captures);
+        let saved = self.interrupt(current, captures, this, callee);
         let result = self.run_passed(target, func, host, limits, top, callee, captures, this, argc);
         self.restore(saved);
         result
@@ -1890,7 +1958,7 @@ impl Vm {
 
     /// Sets aside the run of `current`, whose call instruction at `fault_pc` enters a
     /// function of another program: [`restore`](Self::restore) puts it back.
-    fn interrupt(&mut self, current: &Program, captures: Option<ClosureRec>) -> Interrupted {
+    fn interrupt(&mut self, current: &Program, captures: Option<ClosureRec>, this: Val, callee_val: Val) -> Interrupted {
         // The frames above are this program's callers. The function making the foreign
         // call is the one running, so it has no frame yet: its call instruction is
         // `fault_pc` (the threaded handlers set it before they get here). Without it,
@@ -1909,6 +1977,8 @@ impl Vm {
             pc: self.fault_pc as u32,
             root,
             callee: captures.map_or(0, |rec| rec.identity),
+            this,
+            callee_val,
         });
         let saved = Interrupted {
             handlers: std::mem::take(&mut self.handlers),
@@ -2105,7 +2175,7 @@ impl Vm {
             Each::Every => Val::bool(true),
             Each::FindIndex => Val::num(-1.0),
             Each::Visit | Each::Find => Val::UNDEFINED,
-            Each::Replace | Each::ReplaceAll | Each::ReplaceMatches => return Ok(None),
+            Each::Replace | Each::ReplaceAll | Each::ReplaceMatches | Each::Sort | Each::ToSorted => return Ok(None),
         };
         self.each_start(program, host, limits, each, target, result, Val::UNDEFINED, callee, this, len, base, top, ret_pc, dst)
     }
@@ -2535,7 +2605,16 @@ impl Vm {
             return Ok(Some(Val::UNDEFINED));
         }
         let base = top + argc;
-        let saved = self.interrupt(current, captures);
+        let saved = self.interrupt(current, captures, Val::UNDEFINED, Val::UNDEFINED);
+        // Show `Array.sort` / `Array.toSorted` under a throwing comparator at zero per-compare cost.
+        if let Some(each) = match kind {
+            sort::Kind::Array => Some(Each::Sort),
+            sort::Kind::Copy => Some(Each::ToSorted),
+            sort::Kind::Typed => None,
+        } && let Some(stack) = self.saved_call_stacks.last_mut()
+        {
+            stack.pc = (current.each_pc(each) - 1) as u32;
+        }
         let to_num = |vm: &mut Vm, order: Val| -> Result<f64, RunError> {
             if let V::Num(order) = order.unpack() {
                 return Ok(order);
@@ -4044,7 +4123,7 @@ impl Vm {
         };
         let value = self.heap.error_value(program.pool(), kind, &message)?;
         // The header comes when `stack` is first read, as for any error.
-        if !self.heap.set_stack_frames(program.pool(), value, &stack_text("", &frames))? {
+        if !self.heap.set_stack_frames(program.pool(), value, &frames)? {
             let header = format!("{}: {message}", kind.name());
             self.heap
                 .set_named(program.pool(), value, "stack", &stack_text(&header, &frames))?;
@@ -4279,13 +4358,14 @@ impl Vm {
     /// suspension to its caller, moving its frame to a stack of its own. Where to go on.
     fn suspend(
         &mut self,
-        program_base: u32,
+        program: &Program,
         value: Val,
         dst: u16,
         pc: usize,
         base: usize,
         top: usize,
     ) -> Result<Option<(usize, usize, usize)>, RunError> {
+        let program_base = program.func_base;
         if self.frames.is_empty()
             && self.heap.tasks.running.len() > self.task_floor
             && let Some(index) = self.heap.tasks.running.pop()
@@ -4321,6 +4401,13 @@ impl Vm {
             return Err(RunError::Fault(Fault::OutermostSuspend));
         }
         let closure = frame.map_or_else(|| self.stack_root(), |frame| frame.closure);
+        let receiver = match frame {
+            Some(caller) => self.capture_task_receiver(program, &caller),
+            None => match self.saved_call_stacks.last() {
+                Some(stack) => task::TaskReceiver::Direct { this: stack.this, callee: stack.callee_val },
+                None => task::TaskReceiver::None,
+            },
+        };
         let index = self
             .heap
             .new_task(value)
@@ -4329,6 +4416,7 @@ impl Vm {
         task.program_base = program_base;
         task.closure = closure;
         task.realm = self.current_realm;
+        task.receiver = receiver;
         task.regs.extend_from_slice(&self.regs[base..top]);
         // Its `try` regions go with it, to the bottom of the new stack.
         let depth = self.frames.len();
@@ -4381,7 +4469,7 @@ impl Vm {
             }
         }
         let result = self.heap.new_iterator_result(program.pool(), value, false)?;
-        match self.suspend(program.func_base, result, dst, pc, base, top)? {
+        match self.suspend(program, result, dst, pc, base, top)? {
             Some((next_pc, next_base, next_top)) => Ok(YieldStep::Suspended(next_pc, next_base, next_top)),
             None => Ok(YieldStep::Return(result)),
         }
@@ -5537,138 +5625,649 @@ impl Vm {
             V::Fn(func) => Some((func, 0)),
             _ => None,
         };
-        let mut memo = std::mem::take(&mut self.stack_lines);
-        let lines = self.trace(program, None, limit, skip, |program, pc, made| memo.line(program, pc, made), |frame| {
-            StackLine::Other(stack_text("", &[frame]))
-        });
-        let mut text = String::new();
-        for line in &lines {
-            text.push_str(match line {
-                StackLine::Known(at) => &memo.texts[*at as usize],
-                StackLine::Other(line) => line,
-            });
-        }
-        self.stack_lines = memo;
-        self.heap.alloc_utf8(&text)
+        let entries = self.trace_entries(program, None, limit, skip);
+        self.heap
+            .new_array(entries.into_iter().map(|(id, _)| Val::num(f64::from(id))))
     }
 
-    /// Every call running, from `pc` outward: its program, where it is and its closure.
+    /// The register stack active at generator nesting depth `task_depth`.
+    fn regs_at_task(&self, task_depth: usize) -> &[Val] {
+        if let Some(&index) = self.heap.tasks.running.get(task_depth) {
+            &self.heap.tasks.items[index as usize].regs
+        } else {
+            &self.regs
+        }
+    }
+
+    fn program_by_base<'a>(&self, current: &'a Program, base: u32) -> &'a Program {
+        if current.func_base == base {
+            return current;
+        }
+        self.resolve_foreign(current, base).map(|(prog, _)| prog).unwrap_or(current)
+    }
+
+    fn task_receiver_source<'a>(&self, current: &'a Program, task: &task::Task) -> ReceiverSource<'a> {
+        match task.receiver {
+            task::TaskReceiver::None => ReceiverSource::None,
+            task::TaskReceiver::Direct { this, callee } => ReceiverSource::Direct { this, callee },
+            task::TaskReceiver::Method { obj, site_idx, first_arg, has_arg, is_spread } => {
+                let program = self.program_by_base(current, task.program_base);
+                ReceiverSource::TaskMethod { program, obj, site_idx, first_arg, has_arg, is_spread }
+            }
+        }
+    }
+
+    /// Captures raw caller receiver info at a task's first suspension (no property lookups).
+    fn capture_task_receiver(&self, program: &Program, caller: &Frame) -> task::TaskReceiver {
+        let call_pc = caller_pc(caller, self.heap.tasks.running.len(), &self.awaiting) as usize;
+        let caller_base = caller.base as usize;
+        let Some(insn) = program.code.get(call_pc).map(Cell::get) else {
+            return task::TaskReceiver::None;
+        };
+        let ops = &program.operands;
+        match insn {
+            Insn::CallThis { args, .. } | Insn::CallSpread { args, .. } => {
+                let at = args as usize;
+                let (Some(&callee_slot), Some(&this_slot)) = (ops.get(at), ops.get(at + 1)) else {
+                    return task::TaskReceiver::None;
+                };
+                let (Some(&callee), Some(&this)) = (
+                    self.regs.get(caller_base + callee_slot as usize),
+                    self.regs.get(caller_base + this_slot as usize),
+                ) else {
+                    return task::TaskReceiver::None;
+                };
+                task::TaskReceiver::Direct { this, callee }
+            }
+            Insn::EachNext { .. } => {
+                let (Some(&callee), Some(&this)) = (
+                    self.regs.get(caller_base + each_reg::CALLEE),
+                    self.regs.get(caller_base + each_reg::THIS),
+                ) else {
+                    return task::TaskReceiver::None;
+                };
+                task::TaskReceiver::Direct { this, callee }
+            }
+            Insn::CallMethod { args, .. } => {
+                let at = args as usize;
+                let Some(&site_idx) = ops.get(at) else {
+                    return task::TaskReceiver::None;
+                };
+                let Some(site) = self.sites.get(site_idx as usize).or_else(|| program.sites.get(site_idx as usize)) else {
+                    return task::TaskReceiver::None;
+                };
+                let Some(&obj) = self.regs.get(caller_base + site.obj as usize) else {
+                    return task::TaskReceiver::None;
+                };
+                let argc = ops.get(at + 1).copied().unwrap_or(0) as usize;
+                let first_arg = if argc > 0 {
+                    ops.get(at + 2)
+                        .and_then(|&slot| self.regs.get(caller_base + slot as usize))
+                        .copied()
+                        .unwrap_or(Val::UNDEFINED)
+                } else {
+                    Val::UNDEFINED
+                };
+                task::TaskReceiver::Method { obj, site_idx, first_arg, has_arg: argc > 0, is_spread: false }
+            }
+            Insn::CallMethodSpread { args, .. } => {
+                let at = args as usize;
+                let Some(&site_idx) = ops.get(at) else {
+                    return task::TaskReceiver::None;
+                };
+                let Some(site) = self.sites.get(site_idx as usize).or_else(|| program.sites.get(site_idx as usize)) else {
+                    return task::TaskReceiver::None;
+                };
+                let Some(&obj) = self.regs.get(caller_base + site.obj as usize) else {
+                    return task::TaskReceiver::None;
+                };
+                task::TaskReceiver::Method { obj, site_idx, first_arg: Val::UNDEFINED, has_arg: false, is_spread: true }
+            }
+            _ => task::TaskReceiver::None,
+        }
+    }
+
+    /// Every call running, from `pc` outward: its program, pc, closure and receiver source.
     /// Through the calls that resumed a generator, and those between programs.
-    pub(crate) fn call_sites<'a>(&'a self, program: &'a Program, pc: u32) -> impl Iterator<Item = (&'a Program, (u32, u64))> + 'a {
+    pub(crate) fn call_sites<'a>(&'a self, program: &'a Program, pc: u32) -> impl Iterator<Item = TraceSite<'a>> + 'a {
         let tasks = &self.heap.tasks;
         let running = tasks.running.get(self.task_floor..).unwrap_or_default();
         let current_task = tasks.running.len();
         let awaiting = &self.awaiting[..];
-        let callee = self.saved_call_stacks.last().map_or(0, |stack| stack.callee);
+        let saved_callee = self.saved_call_stacks.last().map_or(0, |stack| stack.callee);
+        let saved_receiver = self.saved_call_stacks.last().map_or(ReceiverSource::None, |stack| {
+            ReceiverSource::Direct { this: stack.this, callee: stack.callee_val }
+        });
+        let current_root_receiver = match running.last() {
+            Some(&index) => self.task_receiver_source(program, &tasks.items[index as usize]),
+            None => saved_receiver,
+        };
         let resumers = (0..running.len()).rev().flat_map(move |at| {
             let task = &tasks.items[running[at] as usize];
             let task_depth = self.task_floor + at;
-            let root = at.checked_sub(1).map_or(callee, |below| tasks.items[running[below] as usize].closure);
+            let root = at.checked_sub(1).map_or(saved_callee, |below| tasks.items[running[below] as usize].closure);
+            let root_receiver = at.checked_sub(1).map_or(saved_receiver, |below| {
+                self.task_receiver_source(program, &tasks.items[running[below] as usize])
+            });
             let resumer_pc = caller_pc(&task.resumer, task_depth, awaiting);
-            stack_sites(&task.frames, resumer_pc, root, task_depth, awaiting)
+            stack_sites(program, &task.frames, resumer_pc, root, root_receiver, task_depth, awaiting, &task.regs)
         });
-        let outer = self.saved_call_stacks.iter().rev().flat_map(|stack| {
+        let outer = (0..self.saved_call_stacks.len()).rev().flat_map(move |idx| {
+            let stack = &self.saved_call_stacks[idx];
             // SAFETY: call_foreign_values keeps the program alive until it pops this stack.
-            let program = unsafe { &*stack.program };
-            stack_sites(&stack.frames, stack.pc, stack.root, stack.task, &stack.awaiting)
-                .map(move |site| (program, site))
+            let stack_prog = unsafe { &*stack.program };
+            let regs = self.regs_at_task(stack.task);
+            let prev_task = idx.checked_sub(1).map_or(0, |i| self.saved_call_stacks[i].task);
+            let root_receiver = if stack.task > prev_task
+                && let Some(&task_id) = tasks.running.get(stack.task - 1)
+            {
+                self.task_receiver_source(stack_prog, &tasks.items[task_id as usize])
+            } else if let Some(prev) = idx.checked_sub(1).map(|i| &self.saved_call_stacks[i]) {
+                ReceiverSource::Direct { this: prev.this, callee: prev.callee_val }
+            } else {
+                ReceiverSource::None
+            };
+            stack_sites(stack_prog, &stack.frames, stack.pc, stack.root, root_receiver, stack.task, &stack.awaiting, regs)
         });
-        stack_sites(&self.frames, pc, self.stack_root(), current_task, awaiting)
+        stack_sites(program, &self.frames, pc, self.stack_root(), current_root_receiver, current_task, awaiting, &self.regs)
             .chain(resumers)
-            .map(move |site| (program, site))
             .chain(outer)
     }
 
     /// The frames of the stack, for a program to be told of.
     fn stack_frames(&mut self, program: &Program, pc: Option<usize>, limit: usize) -> Vec<StackFrame> {
-        self.trace(program, pc, limit, None, Program::call_frame, |frame| frame)
+        let entries = self.trace_entries(program, pc, limit, None);
+        entries
+            .into_iter()
+            .filter_map(|(id, len)| self.heap.frames.get(id).map(|(rec, _)| rec.to_frame(len)))
+            .collect()
     }
 
-    /// Drop frames through the requested function before counting visible frames. What
-    /// `frame` makes of a program's pc (and whether `new` made that call), and `other` of an async part, is what is given.
-    fn trace<T>(
+    /// Whether `callee` is a function or closure whose code in `program` contains `frame_pc`.
+    fn callee_matches_pc(&self, program: &Program, callee: Val, frame_pc: usize) -> bool {
+        let resolved = self.heap.constructor(callee).unwrap_or(callee);
+        let func = match resolved.unpack() {
+            V::Fn(func) => func,
+            V::Closure(index) => match self.heap.closure(index) {
+                Some(rec) => rec.func,
+                None => return false,
+            },
+            _ => return false,
+        };
+        let Some(local) = program.is_local_func(self.late.home(func)) else {
+            return false;
+        };
+        let entry = program.funcs[local as usize].get().entry;
+        entry != FuncInfo::LATER
+            && !program.is_promise_pc(frame_pc)
+            && program.each_at_pc(frame_pc).is_none()
+            && program.start_of(frame_pc) == Some(entry as usize)
+    }
+
+    /// Resolves `(this, callee)` for a `CallMethod` / `CallMethodSpread` site without running user code.
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_method_receiver(
+        &self,
+        caller_prog: &Program,
+        frame_prog: &Program,
+        obj: Val,
+        site_idx: u32,
+        first_arg: Val,
+        has_arg: bool,
+        is_spread: bool,
+        frame_pc: usize,
+    ) -> Option<(Val, Val)> {
+        let site = self.sites.get(site_idx as usize).or_else(|| caller_prog.sites.get(site_idx as usize))?;
+        // `fn.call(this, ...)` / `fn.apply(this, ...)` redirected directly to `fn`.
+        if self.callee_matches_pc(frame_prog, obj, frame_pc) {
+            if !is_spread {
+                let method = self
+                    .heap
+                    .value_cached(obj, site.ic)
+                    .or_else(|| self.heap.data_get_readonly(obj, site.atom))?;
+                let (func, _) = self.function(method)?;
+                if matches!(self.heap.direct(func).map(|e| e.direct), Some(Direct::Call | Direct::Apply)) {
+                    let this = if has_arg { first_arg } else { Val::UNDEFINED };
+                    return Some((this, obj));
+                }
+            }
+            return None;
+        }
+        let callee = self
+            .heap
+            .value_cached(obj, site.ic)
+            .or_else(|| self.heap.data_get_readonly(obj, site.atom))?;
+        self.callee_matches_pc(frame_prog, callee, frame_pc).then_some((obj, callee))
+    }
+
+    /// Resolves `(this, callee)` from a `ReceiverSource` for a frame at `frame_pc`.
+    fn resolve_receiver(&self, frame_prog: &Program, source: ReceiverSource<'_>, frame_pc: usize) -> Option<(Val, Val)> {
+        match source {
+            ReceiverSource::None => None,
+            ReceiverSource::Direct { this, callee } => {
+                self.callee_matches_pc(frame_prog, callee, frame_pc).then_some((this, callee))
+            }
+            ReceiverSource::TaskMethod { program, obj, site_idx, first_arg, has_arg, is_spread } => {
+                self.resolve_method_receiver(program, frame_prog, obj, site_idx, first_arg, has_arg, is_spread, frame_pc)
+            }
+            ReceiverSource::Caller { program, caller, task, awaiting, regs } => {
+                let call_pc = caller_pc(caller, task, awaiting) as usize;
+                let caller_base = caller.base as usize;
+                let insn = program.code.get(call_pc)?.get();
+                let ops = &program.operands;
+                match insn {
+                    Insn::CallThis { args, .. } | Insn::CallSpread { args, .. } => {
+                        let at = args as usize;
+                        let callee = *regs.get(caller_base + *ops.get(at)? as usize)?;
+                        let this = *regs.get(caller_base + *ops.get(at + 1)? as usize)?;
+                        self.callee_matches_pc(frame_prog, callee, frame_pc).then_some((this, callee))
+                    }
+                    Insn::EachNext { .. } => {
+                        let callee = *regs.get(caller_base + each_reg::CALLEE)?;
+                        let this = *regs.get(caller_base + each_reg::THIS)?;
+                        self.callee_matches_pc(frame_prog, callee, frame_pc).then_some((this, callee))
+                    }
+                    Insn::CallMethod { args, .. } => {
+                        let at = args as usize;
+                        let site_idx = *ops.get(at)?;
+                        let site = self.sites.get(site_idx as usize).or_else(|| program.sites.get(site_idx as usize))?;
+                        let obj = *regs.get(caller_base + site.obj as usize)?;
+                        let argc = *ops.get(at + 1)? as usize;
+                        let first_arg = if argc > 0 {
+                            *regs.get(caller_base + *ops.get(at + 2)? as usize)?
+                        } else {
+                            Val::UNDEFINED
+                        };
+                        self.resolve_method_receiver(program, frame_prog, obj, site_idx, first_arg, argc > 0, false, frame_pc)
+                    }
+                    Insn::CallMethodSpread { args, .. } => {
+                        let at = args as usize;
+                        let site_idx = *ops.get(at)?;
+                        let site = self.sites.get(site_idx as usize).or_else(|| program.sites.get(site_idx as usize))?;
+                        let obj = *regs.get(caller_base + site.obj as usize)?;
+                        self.resolve_method_receiver(program, frame_prog, obj, site_idx, Val::UNDEFINED, false, true, frame_pc)
+                    }
+                    _ => None,
+                }
+            }
+        }
+    }
+
+    /// Trace name of global function `func` (own name or inferred display, without `"new "`).
+    fn trace_fn_name_by_func(&self, current: &Program, func: u32) -> Option<String> {
+        if let Some(meta) = self.heap.fn_meta(current.pool(), func)
+            && !meta.name.is_empty()
+        {
+            let name = String::from_utf16_lossy(&meta.name);
+            if name != "<anonymous>" && name != "<module>" {
+                return Some(name);
+            }
+        }
+        let func = self.late.home(func);
+        let (prog, local) = if let Some(local) = current.is_local_func(func) {
+            (current, local)
+        } else {
+            self.resolve_foreign(current, func).ok()?
+        };
+        let entry = prog.funcs.get(local as usize)?.get().entry as usize;
+        if entry == FuncInfo::LATER as usize {
+            return None;
+        }
+        let frame = prog.frame(entry)?;
+        let label = frame.function_name.as_deref()?;
+        if label.is_empty() || label == "<anonymous>" || label == "<module>" {
+            None
+        } else {
+            Some(label.to_string())
+        }
+    }
+
+    fn receiver_type_text(&self, program: &Program, key: heap::ReceiverTypeKey) -> String {
+        let pool = program.pool();
+        match key {
+            heap::ReceiverTypeKey::Proxy => "Proxy".into(),
+            heap::ReceiverTypeKey::Array => "Array".into(),
+            heap::ReceiverTypeKey::Object => "Object".into(),
+            heap::ReceiverTypeKey::Function => "Function".into(),
+            heap::ReceiverTypeKey::FnId(func) => {
+                self.trace_fn_name_by_func(program, func).unwrap_or_else(|| "Function".into())
+            }
+            heap::ReceiverTypeKey::TagConst(id) => String::from_utf16_lossy(pool.get(id)),
+            heap::ReceiverTypeKey::TagShort(buf) => {
+                units(pool, &self.heap, value::S::Short(value::Short::from_padded(buf))).lossy()
+            }
+            heap::ReceiverTypeKey::TagAtom(atom) => {
+                String::from_utf16_lossy(self.heap.atoms.name(pool, atom))
+            }
+        }
+    }
+
+    /// Memoizes static per-site information independent of receiver.
+    fn site_entry(
+        &self,
+        memo: &mut StackMemo,
+        table: &mut heap::FrameTable,
+        program: &Program,
+        pc: usize,
+        made: bool,
+        is_async: bool,
+    ) -> Option<u32> {
+        let key = (program.func_base, pc, made, is_async);
+        if let Some(&cached) = memo.known.get(&key) {
+            return cached;
+        }
+        let Some(raw) = program.frame(pc) else {
+            memo.known.insert(key, None);
+            return None;
+        };
+        let pool = program.pool();
+        let local = program.func_at(pc);
+        let global = local.map(|l| l + program.func_base);
+        let own_name = global
+            .and_then(|g| self.heap.fn_meta(pool, g))
+            .filter(|m| !m.name.is_empty())
+            .map(|m| String::from_utf16_lossy(&m.name))
+            .filter(|name| name != "<anonymous>");
+        let is_derived = local
+            .and_then(|l| program.funcs.get(l as usize))
+            .is_some_and(|info| info.get().parent_cell.is_some());
+        let label = raw.function_name.as_deref().unwrap_or("");
+        // A CommonJS module's own code, which Node shows as a method without a name.
+        let (label, module) = match label {
+            "Object.<anonymous>" => ("", true),
+            label => (label, false),
+        };
+        let default_record = if module {
+            heap::FrameRecord {
+                type_name: Some("Object".into()),
+                function_name: None,
+                method_name: None,
+                file: raw.file.as_str().into(),
+                line: raw.line,
+                column: raw.column,
+                is_constructor: false,
+                is_async,
+                is_toplevel: false,
+                is_eval: raw.is_eval,
+            }
+        } else if raw.type_name.is_some() {
+            heap::FrameRecord {
+                type_name: raw.type_name.as_deref().map(Box::from),
+                function_name: raw.function_name.as_deref().map(Box::from),
+                method_name: raw.method_name.as_deref().map(Box::from),
+                file: raw.file.as_str().into(),
+                line: raw.line,
+                column: raw.column,
+                is_constructor: raw.is_constructor,
+                is_async,
+                is_toplevel: raw.is_toplevel,
+                is_eval: raw.is_eval,
+            }
+        } else if made || raw.is_constructor {
+            let name = label.strip_prefix("new ").unwrap_or(label);
+            let function_name =
+                (!name.is_empty() && name != "<anonymous>" && name != "<module>").then(|| Box::from(name));
+            heap::FrameRecord {
+                type_name: None,
+                function_name,
+                method_name: None,
+                file: raw.file.as_str().into(),
+                line: raw.line,
+                column: raw.column,
+                is_constructor: true,
+                is_async,
+                is_toplevel: is_derived,
+                is_eval: raw.is_eval,
+            }
+        } else if let Some(own) = own_name.as_deref()
+            && let Some(class_name) = label.strip_suffix(own).and_then(|s| s.strip_suffix('.'))
+            && !class_name.is_empty()
+        {
+            heap::FrameRecord {
+                type_name: Some(class_name.into()),
+                function_name: Some(own.into()),
+                method_name: None,
+                file: raw.file.as_str().into(),
+                line: raw.line,
+                column: raw.column,
+                is_constructor: false,
+                is_async,
+                is_toplevel: false,
+                is_eval: raw.is_eval,
+            }
+        } else {
+            // `<module>` is kept for diagnostics; it is no name to a trace.
+            let function_name = (!label.is_empty() && label != "<anonymous>").then(|| Box::from(label));
+            heap::FrameRecord {
+                type_name: None,
+                function_name,
+                method_name: None,
+                file: raw.file.as_str().into(),
+                line: raw.line,
+                column: raw.column,
+                is_constructor: false,
+                is_async,
+                is_toplevel: true,
+                is_eval: raw.is_eval,
+            }
+        };
+        let default_id = table.intern(default_record);
+        let fn_name: Box<str> = match own_name {
+            Some(name) if !module => name.into(),
+            _ if label.is_empty() || label == "<anonymous>" || label == "<module>" => Box::from(""),
+            _ => Box::from(label),
+        };
+        let fn_atoms = {
+            let last = fn_name.rsplit('.').next().unwrap_or(&fn_name);
+            let lookup = |s: &str| {
+                if s.is_empty() {
+                    None
+                } else {
+                    let u: Vec<u16> = s.encode_utf16().collect();
+                    self.heap.lookup_atom(pool, &u)
+                }
+            };
+            [lookup(&fn_name), (last != &*fn_name).then(|| lookup(last)).flatten()]
+        };
+        let idx = memo.entries.len() as u32;
+        memo.entries.push(SiteMemo {
+            default_id,
+            fn_name,
+            fn_atoms,
+            file: raw.file.into(),
+            line: raw.line,
+            column: raw.column,
+            len: raw.len,
+            is_async,
+            is_eval: raw.is_eval,
+        });
+        memo.known.insert(key, Some(idx));
+        Some(idx)
+    }
+
+    /// Resolves one call site to `(heap_frame_id, source_len)` with zero allocation on repeat hits.
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_frame_id(
+        &self,
+        memo: &mut StackMemo,
+        table: &mut heap::FrameTable,
+        program: &Program,
+        pc: usize,
+        made: bool,
+        is_async: bool,
+        receiver: ReceiverSource<'_>,
+    ) -> Option<(u32, u32)> {
+        let site_idx = self.site_entry(memo, table, program, pc, made, is_async)?;
+        let entry_len = memo.entries[site_idx as usize].len;
+        let default_id = memo.entries[site_idx as usize].default_id;
+        if made {
+            return Some((default_id, entry_len));
+        }
+        let Some((recv, callee)) = self.resolve_receiver(program, receiver, pc) else {
+            return Some((default_id, entry_len));
+        };
+        if recv.is_nullish() || self.heap.is_global_object(recv) {
+            return Some((default_id, entry_len));
+        }
+        let pool = program.pool();
+        let fn_atoms = memo.entries[site_idx as usize].fn_atoms;
+        let method_atom = self.heap.find_method_atom(pool, recv, callee, fn_atoms);
+        match self
+            .heap
+            .receiver_type_key(pool, recv, |func| {
+                self.heap.fn_meta(pool, func).is_some_and(|meta| !meta.name.is_empty())
+                    || self.trace_fn_name_by_func(program, func).is_some()
+            })
+        {
+            Ok(type_key) => {
+                let method_key = (site_idx, type_key, method_atom);
+                if let Some(&id) = memo.methods.get(&method_key) {
+                    return Some((id, entry_len));
+                }
+                let type_name = self.receiver_type_text(program, type_key);
+                let entry = &memo.entries[site_idx as usize];
+                let method_name = method_atom.map(|a| String::from_utf16_lossy(self.heap.atoms.name(pool, a)).into());
+                let function_name = (!entry.fn_name.is_empty()).then(|| entry.fn_name.clone());
+                let id = table.intern(heap::FrameRecord {
+                    type_name: Some(type_name.into()),
+                    function_name,
+                    method_name,
+                    file: entry.file.clone(),
+                    line: entry.line,
+                    column: entry.column,
+                    is_constructor: false,
+                    is_async: entry.is_async,
+                    is_toplevel: false,
+                    is_eval: entry.is_eval,
+                });
+                memo.methods.insert(method_key, id);
+                Some((id, entry_len))
+            }
+            Err(tag_val) => {
+                let type_name = match tag_val.unpack() {
+                    V::Str(s) => units(pool, &self.heap, s).lossy(),
+                    _ => "Object".into(),
+                };
+                let entry = &memo.entries[site_idx as usize];
+                let method_name = method_atom.map(|a| String::from_utf16_lossy(self.heap.atoms.name(pool, a)).into());
+                let function_name = (!entry.fn_name.is_empty()).then(|| entry.fn_name.clone());
+                let id = table.intern(heap::FrameRecord {
+                    type_name: Some(type_name.into()),
+                    function_name,
+                    method_name,
+                    file: entry.file.clone(),
+                    line: entry.line,
+                    column: entry.column,
+                    is_constructor: false,
+                    is_async: entry.is_async,
+                    is_toplevel: false,
+                    is_eval: entry.is_eval,
+                });
+                Some((id, entry_len))
+            }
+        }
+    }
+
+    /// Captures up to `limit` frames as `(heap_frame_id, source_len)`, dropping frames
+    /// through `skip` when requested, followed by async frames.
+    fn trace_entries(
         &mut self,
         program: &Program,
         pc: Option<usize>,
         limit: usize,
         mut skip: Option<(u32, u64)>,
-        mut frame: impl FnMut(&Program, usize, bool) -> Option<T>,
-        other: impl FnMut(StackFrame) -> T,
-    ) -> Vec<T> {
+    ) -> Vec<(u32, u32)> {
         let skip_promise = skip.is_some_and(|(func, _)| {
             self.heap.direct(func).is_some_and(|entry| entry.direct == Direct::NewPromise)
         });
-        let mut frames = Vec::new();
-        let mut visit = |program: &Program, (pc, closure): (u32, u64), made: bool| {
-            let pc = pc as usize;
+        let skip_first = usize::from(pc.is_none());
+        let mut out = Vec::new();
+        let mut memo = std::mem::take(&mut self.stack_memo);
+        let mut table = std::mem::take(&mut self.heap.frames);
+        let sites = self.call_sites(program, pc.unwrap_or_default() as u32);
+        let mut sites = sites.skip(skip_first).peekable();
+        while out.len() < limit {
+            let Some(site) = sites.next() else {
+                break;
+            };
+            let made = sites.peek().is_some_and(|next| next.program.constructs(next.pc as usize));
+            let frame_pc = site.pc as usize;
             if let Some((func, identity)) = skip {
-                if skip_promise && program.is_promise_pc(pc) {
+                if skip_promise && site.program.is_promise_pc(frame_pc) {
                     skip = None;
                 } else if identity != 0 {
-                    if closure == identity {
+                    if site.closure == identity {
                         skip = None;
                     }
-                } else if let Some(local) = program.is_local_func(func) {
+                } else if let Some(local) = site.program.is_local_func(func) {
                     let i = local as usize;
-                    if program.funcs[i].get().entry as usize <= pc
-                        && program.funcs.get(i + 1).is_none_or(|next| pc < next.get().entry as usize)
+                    if site.program.funcs[i].get().entry as usize <= frame_pc
+                        && site.program.funcs.get(i + 1).is_none_or(|next| frame_pc < next.get().entry as usize)
                     {
                         skip = None;
                     }
                 }
-                return None;
+                continue;
             }
-            frame(program, pc, made)
-        };
-        let sites = self.call_sites(program, pc.unwrap_or_default() as u32);
-        let mut sites = sites.skip(usize::from(pc.is_none())).peekable();
-        let calls = std::iter::from_fn(move || {
-            let (program, site) = sites.next()?;
-            let made = sites.peek().is_some_and(|(program, (pc, _))| program.constructs(*pc as usize));
-            Some((program, site, made))
-        });
-        frames.extend(calls.filter_map(|(program, site, made)| visit(program, site, made)).take(limit));
-        if skip.is_none() && frames.len() < limit {
-            frames.extend(self.async_frames(program, limit - frames.len()).into_iter().map(other));
+            if let Some(entry) =
+                self.resolve_frame_id(&mut memo, &mut table, site.program, frame_pc, made, false, site.receiver)
+            {
+                out.push(entry);
+            }
         }
-        frames
+        drop(sites);
+        self.stack_memo = memo;
+        self.heap.frames = table;
+        if skip.is_none() && out.len() < limit {
+            self.async_frames(program, limit, &mut out);
+        }
+        out
     }
 
-    /// The async part of a stack trace, as V8 gives it: from the promise of the async
-    /// function the running job resumed (or of the reaction it runs), each pending
-    /// promise's one reaction, while it leads on: an `await` (`at async f`, where it
-    /// waits), `Promise.all` and its kin (`at async Promise.all (index 0)`), or a
-    /// reaction that passes the outcome on.
-    fn async_frames(&mut self, program: &Program, limit: usize) -> Vec<StackFrame> {
+    /// Appends the async part of a stack trace to `out` up to `limit` total entries.
+    fn async_frames(&mut self, program: &Program, limit: usize, out: &mut Vec<(u32, u32)>) {
         let pool = program.pool();
-        let mut frames = Vec::new();
         if self.heap.in_finally() {
-            frames.push(StackFrame {
-                function: "<anonymous>".into(),
-                file: String::new(),
+            let id = self.heap.frames.intern(heap::FrameRecord {
+                type_name: None,
+                function_name: None,
+                method_name: None,
+                file: Box::from(""),
                 line: 0,
                 column: 0,
-                len: 0,
+                is_constructor: false,
+                is_async: false,
+                is_toplevel: true,
+                is_eval: false,
             });
+            out.push((id, 0));
         }
         let Some(mut promise) = self.heap.async_trace_start(pool) else {
-            return frames;
+            return;
         };
-        // A chain cannot loop (a promise resolved with itself rejects), but a bound keeps
-        // a bug from hanging the trace.
         for _ in 0..10_000 {
-            if frames.len() >= limit {
+            if out.len() >= limit {
                 break;
             }
             let Some(step) = self.heap.async_trace_step(pool, promise) else {
                 break;
             };
             promise = match step {
-                heap::AsyncStep::Await { pc, next } => {
-                    if let Some(mut frame) = program.frame((pc as usize).saturating_sub(1)) {
-                        frame.function = format!("async {}", frame.function);
-                        frames.push(frame);
+                heap::AsyncStep::Await { task, pc, next } => {
+                    let mut memo = std::mem::take(&mut self.stack_memo);
+                    let mut table = std::mem::take(&mut self.heap.frames);
+                    if let Some(task_rec) = self.heap.tasks.items.get(task as usize) {
+                        let task_prog = self.program_by_base(program, task_rec.program_base);
+                        let receiver = self.task_receiver_source(program, task_rec);
+                        let await_pc = (pc as usize).saturating_sub(1);
+                        if let Some(entry) =
+                            self.resolve_frame_id(&mut memo, &mut table, task_prog, await_pc, false, true, receiver)
+                        {
+                            out.push(entry);
+                        }
                     }
+                    self.stack_memo = memo;
+                    self.heap.frames = table;
                     match next {
                         Some(next) => next,
                         None => break,
@@ -5677,18 +6276,23 @@ impl Vm {
                 heap::AsyncStep::Executing { next } | heap::AsyncStep::Forward { next } => next,
                 heap::AsyncStep::Combination { which, index, next } => {
                     let name = ["all", "allSettled", "any"].get(which as usize).copied().unwrap_or("all");
-                    frames.push(StackFrame {
-                        function: format!("async Promise.{name}"),
-                        file: format!("index {index}"),
+                    let id = self.heap.frames.intern(heap::FrameRecord {
+                        type_name: Some(Box::from("Promise")),
+                        function_name: Some(Box::from(name)),
+                        method_name: Some(Box::from(name)),
+                        file: format!("index {index}").into(),
                         line: 0,
                         column: 0,
-                        len: 0,
+                        is_constructor: false,
+                        is_async: true,
+                        is_toplevel: false,
+                        is_eval: false,
                     });
+                    out.push((id, 0));
                     next
                 }
             };
         }
-        frames
     }
 
     #[inline(always)]
@@ -6522,7 +7126,7 @@ impl Vm {
                 Insn::ResumeMode { dst } => r!(dst) = self.resume_mode,
                 Insn::Suspend { dst, src } => {
                     let value = r!(src);
-                    let Some(next) = self.suspend(program.func_base, value, dst, pc, base, top)? else {
+                    let Some(next) = self.suspend(program, value, dst, pc, base, top)? else {
                         return Ok(Exit::Return(value));
                     };
                     (pc, base, top) = next;

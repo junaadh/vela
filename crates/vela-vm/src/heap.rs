@@ -870,6 +870,116 @@ pub(crate) struct ClosureRec {
     pub realm: crate::value::Val,
 }
 
+/// Structured V8 CallSite parts interned on the heap for one run.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct FrameRecord {
+    pub type_name: Option<Box<str>>,
+    pub function_name: Option<Box<str>>,
+    pub method_name: Option<Box<str>>,
+    pub file: Box<str>,
+    pub line: u32,
+    pub column: u32,
+    pub is_constructor: bool,
+    pub is_async: bool,
+    pub is_toplevel: bool,
+    pub is_eval: bool,
+}
+
+impl FrameRecord {
+    pub(crate) fn from_frame(frame: &crate::StackFrame) -> Self {
+        Self {
+            type_name: frame.type_name.as_deref().map(Box::from),
+            function_name: frame.function_name.as_deref().map(Box::from),
+            method_name: frame.method_name.as_deref().map(Box::from),
+            file: frame.file.as_str().into(),
+            line: frame.line,
+            column: frame.column,
+            is_constructor: frame.is_constructor,
+            is_async: frame.is_async,
+            is_toplevel: frame.is_toplevel,
+            is_eval: frame.is_eval,
+        }
+    }
+
+    pub(crate) fn to_frame(&self, len: u32) -> crate::StackFrame {
+        crate::StackFrame::from_parts(
+            self.type_name.as_deref().map(str::to_string),
+            self.function_name.as_deref().map(str::to_string),
+            self.method_name.as_deref().map(str::to_string),
+            self.file.to_string(),
+            self.line,
+            self.column,
+            len,
+            self.is_constructor,
+            self.is_async,
+            self.is_toplevel,
+            self.is_eval,
+        )
+    }
+}
+
+/// Interned stack frame records and their pre-formatted V8 text, alive for one heap.
+#[derive(Default)]
+pub(crate) struct FrameTable {
+    items: Vec<(FrameRecord, Box<str>)>,
+    index: HashMap<FrameRecord, u32>,
+}
+
+impl FrameTable {
+    pub(crate) fn clear(&mut self) {
+        self.items.clear();
+        self.index.clear();
+    }
+
+    pub(crate) fn intern(&mut self, record: FrameRecord) -> u32 {
+        if let Some(&id) = self.index.get(&record) {
+            return id;
+        }
+        let text = crate::StackFrame::format_parts(
+            record.type_name.as_deref(),
+            record.function_name.as_deref(),
+            record.method_name.as_deref(),
+            &record.file,
+            record.line,
+            record.column,
+            record.is_constructor,
+            record.is_async,
+            record.is_toplevel,
+        );
+        let id = self.items.len() as u32;
+        self.items.push((record.clone(), text.into()));
+        self.index.insert(record, id);
+        id
+    }
+
+    pub(crate) fn intern_frame(&mut self, frame: &crate::StackFrame) -> u32 {
+        self.intern(FrameRecord::from_frame(frame))
+    }
+
+    pub(crate) fn get(&self, id: u32) -> Option<(&FrameRecord, &str)> {
+        self.items.get(id as usize).map(|(rec, text)| (rec, text.as_ref()))
+    }
+
+    pub(crate) fn text(&self, id: u32) -> Option<&str> {
+        self.items.get(id as usize).map(|(_, text)| text.as_ref())
+    }
+}
+
+/// Allocation-free key identifying a method frame's receiver type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum ReceiverTypeKey {
+    Proxy,
+    Array,
+    Object,
+    Function,
+    /// A function or class constructor by global function id.
+    FnId(u32),
+    /// A `Symbol.toStringTag` string: program constant, inline short string, or interned atom.
+    TagConst(u32),
+    TagShort([u8; MAX_SHORT]),
+    TagAtom(u32),
+}
+
 /// Everything an execution allocates. Reset at the start of each top-level call, keeping
 /// capacity, so a warmed-up VM does not allocate.
 #[derive(Default)]
@@ -1020,6 +1130,8 @@ pub(crate) struct Heap {
     block_limit: usize,
     /// Collect at every safe point: for testing the collector.
     pub(crate) stress: bool,
+    /// Interned stack frame records and their formatted text, alive for this heap.
+    pub(crate) frames: FrameTable,
     /// Marking's to-do list, kept for its capacity.
     work: Vec<Val>,
     pub(crate) collections: u64,
@@ -1177,6 +1289,7 @@ impl Heap {
         self.interactive_cells.clear();
         self.literals.clear();
         self.dyn_fn_meta.clear();
+        self.frames.clear();
         self.allocated = 0;
         self.live = 0;
         self.allocated_before = 0;
@@ -6007,10 +6120,10 @@ impl Heap {
         Ok(object)
     }
 
-    /// Gives `object` the own `stack` accessor errors have, with `frames` (lines, each
-    /// starting with a line break) for the header to come before at the first read. False
-    /// before the prelude registered it.
-    pub(crate) fn install_stack(&mut self, pool: Pool<'_>, object: Val, frames: &[u16]) -> Result<bool, RunError> {
+    /// Gives `object` the own `stack` accessor errors have, with `frames` (interned frame
+    /// record ids) for the header to come before at the first read. False before the prelude
+    /// registered it.
+    pub(crate) fn install_stack(&mut self, pool: Pool<'_>, object: Val, frames: &[u32]) -> Result<bool, RunError> {
         let getter = self.intrinsics[STACK_GETTER];
         if getter == Val::UNDEFINED {
             return Ok(false);
@@ -6021,7 +6134,7 @@ impl Heap {
         let setter = self.intrinsics[STACK_SETTER];
         self.define_accessor(pool, object, atom, getter, setter, 3, 4)?;
         self.private_add(pool, object, self.intrinsics[STACK_VALUE], Val::UNDEFINED, false)?;
-        let frames = self.alloc_str(frames)?;
+        let frames = self.new_array(frames.iter().map(|&id| Val::num(f64::from(id))))?;
         self.private_add(pool, object, self.intrinsics[STACK_FRAMES], frames, false)?;
         let error_data = self.intrinsics[ERROR_DATA];
         if error_data != Val::UNDEFINED {
@@ -6031,18 +6144,111 @@ impl Heap {
     }
 
     /// Sets the frames of an error `install_stack` set up; false for any other value.
-    pub(crate) fn set_stack_frames(&mut self, pool: Pool<'_>, object: Val, frames: &str) -> Result<bool, RunError> {
+    pub(crate) fn set_stack_frames(
+        &mut self,
+        pool: Pool<'_>,
+        object: Val,
+        frames: &[crate::StackFrame],
+    ) -> Result<bool, RunError> {
         let slot = self.intrinsics[STACK_FRAMES];
         if slot == Val::UNDEFINED || !matches!(object.unpack(), V::Object(_)) || !self.private_has(pool, object, slot)? {
             return Ok(false);
         }
         let frames = if self.stack_limit(pool).is_some() {
-            self.alloc_str(&frames.encode_utf16().collect::<Vec<_>>())?
+            let ids: Vec<Val> = frames
+                .iter()
+                .map(|frame| Val::num(f64::from(self.frames.intern_frame(frame))))
+                .collect();
+            self.new_array(ids.into_iter())?
         } else {
             Val::UNDEFINED
         };
         self.private_set(pool, object, slot, frames)?;
         Ok(true)
+    }
+
+    /// Formats an array of interned frame record ids into `\n    at ...` lines.
+    fn format_frame_ids(&self, index: u32) -> String {
+        let mut out = String::new();
+        for &id in self.elements(index) {
+            if let Some(n) = id.as_num()
+                && let Some(text) = self.frames.text(n as u32)
+            {
+                out.push_str("\n    at ");
+                out.push_str(text);
+            }
+        }
+        out
+    }
+
+    /// `formatFrames(ids)`: joins interned frame record ids into `\n    at ...` text.
+    pub(crate) fn format_frames(&mut self, ids: Val) -> Result<Val, RunError> {
+        let V::Array(index) = ids.unpack() else {
+            return Ok(Val::str(crate::value::EMPTY));
+        };
+        let text = self.format_frame_ids(index);
+        self.alloc_utf8(&text)
+    }
+
+    /// `frameParts(id)`: returns `[raw, typeName, functionName, methodName, fileName, line,
+    /// column, isConstructor, isToplevel, isAsync, isEval, promiseIndex]` for one record id.
+    pub(crate) fn frame_parts(&mut self, id: Val) -> Result<Val, RunError> {
+        let Some(id) = id.as_num().map(|n| n as u32) else {
+            return Ok(Val::UNDEFINED);
+        };
+        let Some((rec, text)) = self.frames.get(id) else {
+            return Ok(Val::UNDEFINED);
+        };
+        let text = text.to_string();
+        let type_name = rec.type_name.clone();
+        let function_name = rec.function_name.clone();
+        let method_name = rec.method_name.clone();
+        let file = rec.file.clone();
+        let line = rec.line;
+        let column = rec.column;
+        let is_constructor = rec.is_constructor;
+        let is_toplevel = rec.is_toplevel;
+        let is_async = rec.is_async;
+        let is_eval = rec.is_eval;
+        let opt_str = |heap: &mut Self, s: Option<&str>| -> Result<Val, RunError> {
+            match s {
+                Some(s) => heap.alloc_utf8(s),
+                None => Ok(Val::NULL),
+            }
+        };
+        let raw = self.alloc_utf8(&text)?;
+        let ty = opt_str(self, type_name.as_deref())?;
+        let fn_name = opt_str(self, function_name.as_deref().filter(|&name| name != "<module>"))?;
+        let method = opt_str(self, method_name.as_deref())?;
+        let (file_val, line_val, col_val, promise_idx) = if line > 0 {
+            (
+                self.alloc_utf8(&file)?,
+                Val::num(f64::from(line)),
+                Val::num(f64::from(column)),
+                Val::NULL,
+            )
+        } else {
+            let idx = file
+                .strip_prefix("index ")
+                .and_then(|s| s.parse::<u32>().ok())
+                .map_or(Val::NULL, |n| Val::num(f64::from(n)));
+            (Val::NULL, Val::NULL, Val::NULL, idx)
+        };
+        let items = [
+            raw,
+            ty,
+            fn_name,
+            method,
+            file_val,
+            line_val,
+            col_val,
+            Val::bool(is_constructor),
+            Val::bool(is_toplevel),
+            Val::bool(is_async),
+            Val::bool(is_eval),
+            promise_idx,
+        ];
+        self.new_array(items.into_iter())
     }
 
     /// An error's `stack` text without running its getter: the frames under a stand-in
@@ -6051,8 +6257,8 @@ impl Heap {
         let slot = self.intrinsics[STACK_FRAMES];
         if slot != Val::UNDEFINED && matches!(object.unpack(), V::Object(_)) && self.private_has(pool, object, slot)? {
             let frames = self.private_get(pool, object, slot)?;
-            if let V::Str(s) = frames.unpack() {
-                return Ok(Some(format!("Error{}", units(pool, self, s).lossy())));
+            if let V::Array(index) = frames.unpack() {
+                return Ok(Some(format!("Error{}", self.format_frame_ids(index))));
             }
             let value = self.private_get(pool, object, self.intrinsics[STACK_VALUE])?;
             return Ok(match value.unpack() {
@@ -6609,6 +6815,208 @@ impl Heap {
             _ => return None,
         };
         (object != NO_OBJECT).then_some(object)
+    }
+
+    /// Whether `value` is the main realm's global object.
+    pub(crate) fn is_global_object(&self, value: Val) -> bool {
+        value != Val::UNDEFINED && value == self.intrinsics[GLOBAL_OBJECT]
+    }
+
+    /// Read-only lookup of an already-interned atom.
+    pub(crate) fn lookup_atom(&self, pool: Pool<'_>, name: &[u16]) -> Option<u32> {
+        pool.atom_ids.get(name).or_else(|| self.atoms.ids.get(name)).copied()
+    }
+
+    /// Walks `receiver` and its prototype chain without running user code (stops at proxies).
+    /// Handles arrays whose `props` object has `NO_PROTO` by continuing to `Array.prototype`.
+    fn walk_receiver_protos<R>(
+        &self,
+        receiver: Val,
+        mut visit: impl FnMut(u32, ObjectRec) -> Option<R>,
+    ) -> Option<R> {
+        let intrinsic = |which: usize| match self.intrinsics[which].unpack() {
+            V::Object(index) => Some(index),
+            _ => None,
+        };
+        let (mut holder, mut fallback_proto) = match receiver.unpack() {
+            V::Object(index) => (index, NO_PROTO),
+            V::Array(index) => {
+                let rec = self.arrays.get(index)?;
+                let array_proto = intrinsic(ARRAY_PROTO).unwrap_or(NO_PROTO);
+                if rec.props != NO_OBJECT {
+                    let next = if rec.flags & CUSTOM_PROTO == 0 { array_proto } else { NO_PROTO };
+                    (rec.props, next)
+                } else if array_proto != NO_PROTO {
+                    (array_proto, NO_PROTO)
+                } else {
+                    return None;
+                }
+            }
+            V::Fn(_) | V::Closure(_) => {
+                if let Some(props) = self.function_props(receiver) {
+                    (props, NO_PROTO)
+                } else {
+                    (intrinsic(FUNCTION_PROTO)?, NO_PROTO)
+                }
+            }
+            V::Num(_) => (intrinsic(NUMBER_PROTO)?, NO_PROTO),
+            V::Str(_) => (intrinsic(STRING_PROTO)?, NO_PROTO),
+            V::Bool(_) => (intrinsic(BOOLEAN_PROTO)?, NO_PROTO),
+            V::Symbol(_) => (intrinsic(SYMBOL_PROTO)?, NO_PROTO),
+            V::BigInt(_) => (intrinsic(BIGINT_PROTO)?, NO_PROTO),
+            _ => return None,
+        };
+        for _ in 0..64 {
+            let rec = *self.objects.get(holder)?;
+            if rec.proxy != NO_PROXY {
+                return None;
+            }
+            if let Some(done) = visit(holder, rec) {
+                return Some(done);
+            }
+            holder = self.shapes.proto(rec.shape);
+            if holder == NO_PROTO {
+                if fallback_proto != NO_PROTO {
+                    holder = fallback_proto;
+                    fallback_proto = NO_PROTO;
+                } else {
+                    break;
+                }
+            }
+        }
+        None
+    }
+
+    /// Read-only data property lookup on `receiver` and its prototype chain (no getters, no
+    /// proxy traps, no allocation).
+    pub(crate) fn data_get_readonly(&self, receiver: Val, atom: u32) -> Option<Val> {
+        self.walk_receiver_protos(receiver, |_, rec| {
+            let (slot, flags) = self.shapes.peek(rec.shape, atom)?;
+            if flags & shape::ACCESSOR != 0 {
+                return Some(None);
+            }
+            Some(Some(self.slots.data[(rec.start + slot) as usize]))
+        })
+        .flatten()
+    }
+
+    /// Lightweight receiver type key (no allocation, no user code). Returns `Ok(key)` when
+    /// cacheable, or `Err(tag_val)` for a heap `Symbol.toStringTag` without an interned atom.
+    pub(crate) fn receiver_type_key(
+        &self,
+        pool: Pool<'_>,
+        receiver: Val,
+        mut has_fn_name: impl FnMut(u32) -> bool,
+    ) -> Result<ReceiverTypeKey, Val> {
+        const CONSTRUCTOR_U16: &[u16] = &[
+            b'c' as u16, b'o' as u16, b'n' as u16, b's' as u16, b't' as u16, b'r' as u16,
+            b'u' as u16, b'c' as u16, b't' as u16, b'o' as u16, b'r' as u16,
+        ];
+        if self.proxy_id(receiver).is_some() {
+            return Ok(ReceiverTypeKey::Proxy);
+        }
+        if receiver.is_function() || self.constructor(receiver).is_some() {
+            return Ok(match self.ctor_func(receiver) {
+                Some(func) if has_fn_name(func) => ReceiverTypeKey::FnId(func),
+                _ => ReceiverTypeKey::Function,
+            });
+        }
+        let ctor_atom = self.lookup_atom(pool, CONSTRUCTOR_U16);
+        let tag_atom = match self.intrinsics[TO_STRING_TAG].unpack() {
+            V::Symbol(id) => self.symbols.get(id as usize).map(|&(_, atom)| atom),
+            _ => None,
+        };
+        if let Some(found) = self.walk_receiver_protos(receiver, |_, rec| {
+            if let Some(tag_atom) = tag_atom
+                && let Some((slot, flags)) = self.shapes.peek(rec.shape, tag_atom)
+                && flags & shape::ACCESSOR == 0
+            {
+                let tag_val = self.slots.data[(rec.start + slot) as usize];
+                if let V::Str(s) = tag_val.unpack()
+                    && units(pool, self, s).len() > 0
+                {
+                    return Some(match s {
+                        S::Const(id) => Ok(ReceiverTypeKey::TagConst(id)),
+                        S::Short(short) => {
+                            let mut buf = [0u8; MAX_SHORT];
+                            let bytes = short.bytes();
+                            buf[..bytes.len()].copy_from_slice(bytes);
+                            Ok(ReceiverTypeKey::TagShort(buf))
+                        }
+                        S::Heap { block, len } => {
+                            let b = self.blocks.items[block as usize];
+                            if b.atom != NO_ATOM && len == b.used {
+                                Ok(ReceiverTypeKey::TagAtom(b.atom))
+                            } else {
+                                Err(tag_val)
+                            }
+                        }
+                    });
+                }
+            }
+            if let Some(ctor_atom) = ctor_atom
+                && let Some((slot, flags)) = self.shapes.peek(rec.shape, ctor_atom)
+                && flags & shape::ACCESSOR == 0
+            {
+                let ctor = self.slots.data[(rec.start + slot) as usize];
+                if (ctor.is_function() || self.constructor(ctor).is_some())
+                    && let Some(func) = self.ctor_func(ctor)
+                    && has_fn_name(func)
+                {
+                    return Some(Ok(ReceiverTypeKey::FnId(func)));
+                }
+            }
+            None
+        }) {
+            return found;
+        }
+        Ok(if receiver.is_array() { ReceiverTypeKey::Array } else { ReceiverTypeKey::Object })
+    }
+
+    /// Atom of the property on `receiver` (or its prototypes, data properties only) holding
+    /// `callee`: tries `hint_atoms` first (no allocation), else scans for the unique
+    /// non-index string key holding `callee`; `None` if zero or two+ keys hold it.
+    pub(crate) fn find_method_atom(
+        &self,
+        pool: Pool<'_>,
+        receiver: Val,
+        callee: Val,
+        hint_atoms: [Option<u32>; 2],
+    ) -> Option<u32> {
+        for atom in hint_atoms.into_iter().flatten() {
+            if self.data_get_readonly(receiver, atom) == Some(callee) {
+                return Some(atom);
+            }
+        }
+        let mut found: Option<u32> = None;
+        let mut ambiguous = false;
+        self.walk_receiver_protos(receiver, |_, rec| {
+            for (slot, (atom, flags)) in self.shapes.properties(rec.shape).into_iter().enumerate() {
+                if flags & shape::ACCESSOR != 0 || self.is_symbol_atom(atom) {
+                    continue;
+                }
+                if self.slots.data[rec.start as usize + slot] != callee {
+                    continue;
+                }
+                let name = self.atoms.name(pool, atom);
+                if index_name(name).is_some() {
+                    continue;
+                }
+                if self.data_get_readonly(receiver, atom) != Some(callee) {
+                    continue;
+                }
+                match found {
+                    None => found = Some(atom),
+                    Some(prev) if prev == atom => {}
+                    Some(_) => {
+                        ambiguous = true;
+                        return Some(());
+                    }
+                }
+            }
+            None
+        });
+        if ambiguous { None } else { found }
     }
 
     /// [`value_cached`](Self::value_cached) for an object's own property only, the commonest

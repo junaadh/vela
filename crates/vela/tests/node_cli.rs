@@ -88,6 +88,13 @@ fn sorting_compares_the_same_pairs() {
 
 /// The expected output is Node's.
 #[test]
+fn stack_traces_name_frames_as_node_does() {
+    let output = vela().arg("tests/fixtures/stack_names/stack-names-edges.js").output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/stack_names/expected.txt"), "{output:?}");
+}
+
+/// The expected output is Node's.
+#[test]
 fn finally_waits_and_passes_on_as_in_node() {
     let output = vela().arg("tests/fixtures/promise_finally.cjs").output().unwrap();
     assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/promise_finally.txt"), "{output:?}");

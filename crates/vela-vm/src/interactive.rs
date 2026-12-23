@@ -251,9 +251,7 @@ impl Vm {
             let Ok(value) = self.heap.error_value(program.pool(), kind, &message) else {
                 return;
             };
-            let _ = self
-                .heap
-                .set_stack_frames(program.pool(), value, &stack_text("", frames));
+            let _ = self.heap.set_stack_frames(program.pool(), value, frames);
             value
         } else if program.has_function(vela_ir::ASYNC_ENTRY)
             && let Some(Err(reason)) = self.heap.settled(self.heap.held())

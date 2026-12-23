@@ -19,6 +19,38 @@ pub(crate) enum TaskState {
     Free,
 }
 
+/// Caller receiver info saved on a task's first suspension (no property lookups).
+#[derive(Clone, Copy)]
+pub(crate) enum TaskReceiver {
+    None,
+    /// Direct `(this, callee)` from `CallThis`, `CallSpread`, `EachNext`, or `call_foreign`.
+    Direct { this: Val, callee: Val },
+    /// Raw `CallMethod`/`CallMethodSpread` state, resolved lazily if a trace is captured.
+    Method {
+        obj: Val,
+        site_idx: u32,
+        first_arg: Val,
+        has_arg: bool,
+        is_spread: bool,
+    },
+}
+
+impl TaskReceiver {
+    pub(crate) fn trace(&self, out: &mut Vec<Val>) {
+        match *self {
+            TaskReceiver::None => {}
+            TaskReceiver::Direct { this, callee } => {
+                out.push(this);
+                out.push(callee);
+            }
+            TaskReceiver::Method { obj, first_arg, .. } => {
+                out.push(obj);
+                out.push(first_arg);
+            }
+        }
+    }
+}
+
 /// A suspendable frame and the stack it runs on.
 pub(crate) struct Task {
     /// Suspended: its stack, the frame at the bottom (`0..top`). Running: the stack of
@@ -53,6 +85,8 @@ pub(crate) struct Task {
     /// For an async generator, its prelude state/queue record; for a sync generator
     /// being drained, the sink array (cleared on suspend/finish).
     pub data: Val,
+    /// Caller receiver info saved at first suspension, for resumed and async stack traces.
+    pub receiver: TaskReceiver,
 }
 
 impl Task {
@@ -106,6 +140,7 @@ impl Tasks {
             asynchronous: false,
             by_job: false,
             data: Val::UNDEFINED,
+            receiver: TaskReceiver::None,
         };
         match self.free.pop() {
             Some(index) => {
@@ -125,6 +160,7 @@ impl Tasks {
         task.state = TaskState::Done;
         task.top = 0;
         task.realm = Val::UNDEFINED;
+        task.receiver = TaskReceiver::None;
         if !task.asynchronous {
             task.data = Val::UNDEFINED;
         }

@@ -54,5 +54,5 @@ fn pragmas_pick_the_runtime() {
 
 #[test]
 fn errors_point_into_the_jsx_file() {
-    agree("stack.tsx", "at Boom (stack.tsx:2:9)");
+    agree("stack.tsx", "at Object.Boom [as type] (stack.tsx:2:9)");
 }

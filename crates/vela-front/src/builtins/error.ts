@@ -11,11 +11,10 @@ const stackFrames = __vela_native("newPrivateSymbol", "stack frames");
 // `Error`'s constructor (and VM-raised errors), never by `Error.captureStackTrace`.
 const errorData = __vela_native("newPrivateSymbol", "error data");
 // V8's `SetPrepareStackTraceCallback`: what writes `stack` when it is first read, given
-// the realm's global, the error and its frames. Node's bootstrap sets it (through
-// `internalBinding('errors')` there; here the built-ins call this directly). The frames
-// are their text (`fn (file:1:2)`) for now, where V8 gives CallSite objects.
-let prepareStackTraceCallback: ((global: object, error: object, trace: string[]) => unknown) | undefined;
-function setPrepareStackTraceCallback(callback: (global: object, error: object, trace: string[]) => unknown): void {
+// the realm's global, the error and its interned frame record ids. Node's bootstrap sets
+// it (through `internalBinding('errors')` there; here the built-ins call this directly).
+let prepareStackTraceCallback: ((global: object, error: object, trace: number[]) => unknown) | undefined;
+function setPrepareStackTraceCallback(callback: (global: object, error: object, trace: number[]) => unknown): void {
   prepareStackTraceCallback = callback;
 }
 const stackGetter = function (this: unknown): unknown {
@@ -26,12 +25,11 @@ const stackGetter = function (this: unknown): unknown {
   if (frames !== undefined) {
     let text: unknown;
     if (prepareStackTraceCallback === undefined) {
-      text = describe(this as ErrorLike) + frames;
+      text = describe(this as ErrorLike) + __vela_native("formatFrames", frames as number[]);
     } else {
       // Taken before the callback runs, so a read of `stack` inside it finds no frames.
       __vela_native("privateSet", this, stackFrames, undefined);
-      const trace = (frames as string) === "" ? [] : (frames as string).slice("\n    at ".length).split("\n    at ");
-      text = prepareStackTraceCallback(globalObject, this as object, trace);
+      text = prepareStackTraceCallback(globalObject, this as object, frames as number[]);
     }
     __vela_native("privateSet", this, stackFrames, undefined);
     __vela_native("privateSet", this, stackValue, text);

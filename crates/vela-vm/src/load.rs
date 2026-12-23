@@ -703,37 +703,193 @@ impl Locs {
     }
 }
 
-/// One line of a stack trace.
+/// One line of a stack trace, with V8's structured CallSite parts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StackFrame {
+    /// Composed head (`Object.run`, `new K`, `async B.go`, `<anonymous>`), for diagnostics.
     pub function: String,
     pub file: String,
     pub line: u32,
     pub column: u32,
     /// Characters the code covers on its line.
     pub len: u32,
+    pub type_name: Option<String>,
+    pub function_name: Option<String>,
+    pub method_name: Option<String>,
+    pub is_constructor: bool,
+    pub is_async: bool,
+    pub is_toplevel: bool,
+    pub is_eval: bool,
+}
+
+/// Whether `name` ends with `method` (at the start or after `.`).
+fn ends_with_method(name: &str, method: &str) -> bool {
+    name == method
+        || (name.len() > method.len()
+            && name.ends_with(method)
+            && name.as_bytes()[name.len() - method.len() - 1] == b'.')
 }
 
 impl StackFrame {
-    /// The frame as V8 writes it after `at `, with `file` for its file: `f (file:1:2)`,
-    /// an anonymous function's position alone (`file:1:2`, `async file:1:2`), and a
-    /// frame without a position as `async Promise.all (index 0)`.
-    pub fn describe(&self, file: &str) -> String {
-        if self.line == 0 {
-            if self.file.is_empty() {
-                return self.function.clone();
+    /// Composes the head before ` (place)` from structured parts (V8 `SerializeJSStackFrame`).
+    pub(crate) fn format_head(
+        type_name: Option<&str>,
+        function_name: Option<&str>,
+        method_name: Option<&str>,
+        is_constructor: bool,
+        is_async: bool,
+        is_toplevel: bool,
+    ) -> String {
+        let function_name = function_name.filter(|&name| name != "<module>");
+        let mut out = String::new();
+        if is_async {
+            out.push_str("async ");
+        }
+        if !is_toplevel && !is_constructor {
+            if let Some(f) = function_name {
+                if !f.contains('.') && !f.starts_with('#')
+                    && let Some(ty) = type_name
+                {
+                    out.push_str(ty);
+                    out.push('.');
+                }
+                out.push_str(f);
+                if let Some(m) = method_name
+                    && !ends_with_method(f, m)
+                {
+                    out.push_str(" [as ");
+                    out.push_str(m);
+                    out.push(']');
+                }
+            } else if let Some(ty) = type_name {
+                out.push_str(ty);
+                out.push('.');
+                out.push_str(method_name.unwrap_or("<anonymous>"));
+            } else if let Some(m) = method_name {
+                out.push_str(m);
             }
-            return format!("{} ({file})", self.function);
+        } else if is_constructor {
+            out.push_str("new ");
+            out.push_str(function_name.unwrap_or("<anonymous>"));
+        } else if let Some(f) = function_name {
+            out.push_str(f);
         }
-        let anonymous = match self.function.strip_prefix("async ") {
-            Some(rest) => (rest == "<anonymous>").then_some("async "),
-            // A module's top level shows only where it is, as Node writes it.
-            None => (self.function == "<anonymous>" || self.function == "<module>").then_some(""),
+        out
+    }
+
+    /// Formats one frame as V8 writes it after `at ` (`SerializeJSStackFrame`).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn format_parts(
+        type_name: Option<&str>,
+        function_name: Option<&str>,
+        method_name: Option<&str>,
+        file: &str,
+        line: u32,
+        column: u32,
+        is_constructor: bool,
+        is_async: bool,
+        is_toplevel: bool,
+    ) -> String {
+        let mut out = Self::format_head(
+            type_name,
+            function_name,
+            method_name,
+            is_constructor,
+            is_async,
+            is_toplevel,
+        );
+        let has_head = if is_async { out.len() > "async ".len() } else { !out.is_empty() };
+        if line > 0 {
+            if has_head {
+                out.push_str(" (");
+                out.push_str(file);
+                out.push(':');
+                out.push_str(&line.to_string());
+                out.push(':');
+                out.push_str(&column.to_string());
+                out.push(')');
+            } else {
+                out.push_str(file);
+                out.push(':');
+                out.push_str(&line.to_string());
+                out.push(':');
+                out.push_str(&column.to_string());
+            }
+        } else if !file.is_empty() {
+            if has_head {
+                out.push_str(" (");
+                out.push_str(file);
+                out.push(')');
+            } else {
+                out.push_str(file);
+            }
+        } else if !has_head {
+            out.push_str("<anonymous>");
+        }
+        out
+    }
+
+    /// Builds a `StackFrame` from structured parts, deriving `function` from them.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn from_parts(
+        type_name: Option<String>,
+        function_name: Option<String>,
+        method_name: Option<String>,
+        file: String,
+        line: u32,
+        column: u32,
+        len: u32,
+        is_constructor: bool,
+        is_async: bool,
+        is_toplevel: bool,
+        is_eval: bool,
+    ) -> Self {
+        let head = Self::format_head(
+            type_name.as_deref(),
+            function_name.as_deref(),
+            method_name.as_deref(),
+            is_constructor,
+            is_async,
+            is_toplevel,
+        );
+        let function = if head.is_empty() && function_name.as_deref() == Some("<module>") {
+            "<module>".to_string()
+        } else if head.is_empty() {
+            "<anonymous>".to_string()
+        } else if is_async && head == "async " {
+            "async <anonymous>".to_string()
+        } else {
+            head
         };
-        match anonymous {
-            Some(prefix) => format!("{prefix}{file}:{}:{}", self.line, self.column),
-            None => format!("{} ({file}:{}:{})", self.function, self.line, self.column),
+        Self {
+            function,
+            file,
+            line,
+            column,
+            len,
+            type_name,
+            function_name,
+            method_name,
+            is_constructor,
+            is_async,
+            is_toplevel,
+            is_eval,
         }
+    }
+
+    /// The frame as V8 writes it after `at `, with `file` for its file.
+    pub fn describe(&self, file: &str) -> String {
+        Self::format_parts(
+            self.type_name.as_deref(),
+            self.function_name.as_deref(),
+            self.method_name.as_deref(),
+            file,
+            self.line,
+            self.column,
+            self.is_constructor,
+            self.is_async,
+            self.is_toplevel,
+        )
     }
 
     /// The frames of a `stack` string as `describe` writes them, after its message;
@@ -742,33 +898,48 @@ impl StackFrame {
         let mut frames = Vec::new();
         for line in stack.lines().skip_while(|line| !line.starts_with("    at ")) {
             let Some(text) = line.strip_prefix("    at ") else { break };
-            let (function, place) = match text.strip_suffix(')').and_then(|text| text.rsplit_once(" (")) {
-                Some((function, place)) => (function.to_string(), place),
+            let (head, place) = match text.strip_suffix(')').and_then(|text| text.rsplit_once(" (")) {
+                Some((head, place)) => (Some(head), place),
                 None => match text.strip_prefix("async ") {
-                    Some(place) => ("async <anonymous>".to_string(), place),
-                    None => ("<anonymous>".to_string(), text),
+                    Some(place) => (Some("async "), place),
+                    None => (None, text),
                 },
             };
-            let position = place.rsplit_once(':').and_then(|(rest, column)| {
+            let (file, line_no, column) = match place.rsplit_once(':').and_then(|(rest, column)| {
                 let (file, line) = rest.rsplit_once(':')?;
                 Some((file, line.parse::<u32>().ok()?, column.parse::<u32>().ok()?))
-            });
-            frames.push(match position {
-                Some((file, line, column)) => StackFrame {
-                    function,
-                    file: file.to_string(),
-                    line,
-                    column,
-                    len: 0,
+            }) {
+                Some((file, line, column)) => (file.to_string(), line, column),
+                None => (place.to_string(), 0, 0),
+            };
+            let (is_async, rest) = match head {
+                Some(h) => match h.strip_prefix("async ") {
+                    Some(r) => (true, r),
+                    None => (false, h),
                 },
-                None => StackFrame {
-                    function,
-                    file: place.to_string(),
-                    line: 0,
-                    column: 0,
-                    len: 0,
-                },
-            });
+                None => (false, ""),
+            };
+            let (is_constructor, function_name, is_toplevel) = if let Some(ctor) = rest.strip_prefix("new ") {
+                let name = (!ctor.is_empty() && ctor != "<anonymous>").then(|| ctor.to_string());
+                (true, name, false)
+            } else if rest.is_empty() || rest == "<anonymous>" || rest == "<module>" {
+                (false, None, true)
+            } else {
+                (false, Some(rest.to_string()), true)
+            };
+            frames.push(StackFrame::from_parts(
+                None,
+                function_name,
+                None,
+                file,
+                line_no,
+                column,
+                0,
+                is_constructor,
+                is_async,
+                is_toplevel,
+                false,
+            ));
         }
         frames
     }
@@ -854,13 +1025,28 @@ impl DebugInfo {
             return None;
         }
         let loc = self.locs.get(pc);
-        Some(StackFrame {
-            function: function.to_string(),
-            file: file.to_string(),
-            line: loc.line,
-            column: loc.column,
-            len: loc.len,
-        })
+        let label = function.as_ref();
+        let (is_constructor, fn_name, is_toplevel) = if let Some(rest) = label.strip_prefix("new ") {
+            let name = (!rest.is_empty() && rest != "<anonymous>").then(|| rest.to_string());
+            (true, name, false)
+        } else if label.is_empty() || label == "<anonymous>" {
+            (false, None, true)
+        } else {
+            (false, Some(label.to_string()), true)
+        };
+        Some(StackFrame::from_parts(
+            None,
+            fn_name,
+            None,
+            file.to_string(),
+            loc.line,
+            loc.column,
+            loc.len,
+            is_constructor,
+            false,
+            is_toplevel,
+            false,
+        ))
     }
 }
 

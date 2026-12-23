@@ -325,9 +325,17 @@ impl Shown {
         for (frame, &origin) in self.frames.iter().zip(origins) {
             if origin == nearest {
                 // Node's name for a CommonJS module's own code.
-                let frame = match frame.function.as_str() {
-                    "Object.<anonymous>" => &StackFrame { function: "<module>".into(), ..frame.clone() },
-                    _ => frame,
+                let mut module_frame;
+                let frame = if frame.function == "Object.<anonymous>" {
+                    module_frame = frame.clone();
+                    module_frame.function = "<module>".into();
+                    module_frame.type_name = None;
+                    module_frame.function_name = None;
+                    module_frame.method_name = None;
+                    module_frame.is_toplevel = true;
+                    &module_frame
+                } else {
+                    frame
                 };
                 lines.push(format!("at {}", frame.describe(&shown(&frame.file))));
                 continue;

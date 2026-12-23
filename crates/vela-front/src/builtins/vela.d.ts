@@ -244,7 +244,9 @@ declare const __vela_node_version: number;
 declare function __vela_resume(generator: unknown, value: unknown, mode: number): unknown;
 /** The JavaScript stack at the call. */
 declare function __vela_native(name: "iterated", value: unknown): string | undefined;
-declare function __vela_native(name: "captureFrames", constructorOpt?: unknown): string | undefined;
+declare function __vela_native(name: "captureFrames", constructorOpt?: unknown): number[] | undefined;
+declare function __vela_native(name: "formatFrames", ids: number[]): string;
+declare function __vela_native(name: "frameParts", id: number): unknown[] | undefined;
 /** What the host reports of a throw nothing handled: see `uncaughtReport`. */
 declare function __vela_native(name: "uncaughtReport", report: unknown[]): void;
 declare function __vela_stack(): string;

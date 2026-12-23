@@ -24,6 +24,13 @@ pub(crate) struct Late {
     moved: FastMap<u32, u32>,
 }
 
+impl Late {
+    /// The id that has `func`'s code.
+    pub(crate) fn home(&self, func: u32) -> u32 {
+        self.moved.get(&func).copied().unwrap_or(func)
+    }
+}
+
 /// How the code of one file names things.
 #[derive(Default)]
 struct File {
