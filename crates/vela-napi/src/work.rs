@@ -15,13 +15,13 @@ type Execute = unsafe extern "C" fn(napi_env, *mut c_void);
 type Complete = unsafe extern "C" fn(napi_env, napi_status, *mut c_void);
 
 /// Where a work is: [Ticket] holds one of these while it is with the pool.
-const WAITING: u8 = 0;
-const RUNNING: u8 = 1;
-const CANCELLED: u8 = 2;
+pub(crate) const WAITING: u8 = 0;
+pub(crate) const RUNNING: u8 = 1;
+pub(crate) const CANCELLED: u8 = 2;
 
 /// The pool's, of the size libuv's has: addons see it, for work that has begun cannot be
 /// cancelled.
-static POOL: LazyLock<Pool> = LazyLock::new(|| {
+pub(crate) static POOL: LazyLock<Pool> = LazyLock::new(|| {
     let size = std::env::var("UV_THREADPOOL_SIZE").map_or(4, |size| size.trim().parse().unwrap_or(1));
     Pool::new(size.clamp(1, 1024))
 });

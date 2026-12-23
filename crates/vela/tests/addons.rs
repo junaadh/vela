@@ -23,6 +23,16 @@ fn node_headers() -> Option<PathBuf> {
         .find(|dir| dir.join("node_api.h").is_file())
 }
 
+/// The directory holding libuv 1.53's `uv.h`, which not every Node comes with:
+/// `$VELA_UV_INCLUDE`, else where it is installed.
+fn uv_headers() -> Option<PathBuf> {
+    let installed = ["/opt/homebrew/include", "/usr/local/include", "/usr/include"].map(PathBuf::from);
+    std::env::var_os("VELA_UV_INCLUDE").map(PathBuf::from).into_iter().chain(installed).find(|dir| {
+        let version = std::fs::read_to_string(dir.join("uv/version.h")).unwrap_or_default();
+        version.lines().any(|line| line.split_whitespace().eq(["#define", "UV_VERSION_MINOR", "53"]))
+    })
+}
+
 /// Builds `fixtures/addons/<name>.c` into a directory of its own, with the fixture's
 /// script beside it: that directory, or `None` when it cannot be built here.
 fn build(name: &str) -> Option<PathBuf> {
@@ -35,7 +45,16 @@ fn build(name: &str) -> Option<PathBuf> {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::copy(fixtures.join(format!("{name}.cjs")), dir.join(format!("{name}.cjs"))).unwrap();
     let mut cc = Command::new("cc");
-    cc.arg("-shared").arg("-fPIC").arg("-I").arg(&headers);
+    cc.arg("-shared").arg("-fPIC");
+    if name == "uv" {
+        let Some(uv) = uv_headers() else {
+            eprintln!("skipped: no uv.h of libuv 1.53 (set VELA_UV_INCLUDE)");
+            return None;
+        };
+        // Before Node's, which may hold an older one.
+        cc.arg("-I").arg(uv);
+    }
+    cc.arg("-I").arg(&headers);
     if cfg!(target_os = "macos") {
         // Node-API's symbols come from the executable that loads the addon.
         cc.args(["-undefined", "dynamic_lookup"]);
@@ -172,6 +191,17 @@ fn buffers_are_on_the_addons_memory_as_in_node() {
 #[test]
 fn classes_and_closed_scopes_are_as_in_node() {
     prints_as_node("classes");
+}
+
+/// libuv's functions on the program's own loop: handles in Node's phases, what they keep alive,
+/// other threads, and what a callback throws.
+#[cfg(feature = "node")]
+#[test]
+fn libuv_handles_run_on_the_loop_as_in_node() {
+    prints_as_node("uv");
+    let Some(dir) = build("uv") else { return };
+    let output = run(&dir, "uv", &["throws"]);
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "loop 0, the default 1\nidle 0\ncaught from idle 0\ntimer 3, active 0\n", "{output:?}");
 }
 
 /// `tty` streams on a terminal an addon opened, as node-pty's.

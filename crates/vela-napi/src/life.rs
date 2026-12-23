@@ -304,6 +304,14 @@ pub(crate) fn opened(env: &'static Env) {
     CLEANUP.with_borrow_mut(|cleanup| cleanup.push(Cleanup::Env(env)));
 }
 
+/// The environments of this run.
+pub(crate) fn environments(cx: &Cx<'_>) -> Vec<&'static Env> {
+    CLEANUP.with_borrow(|cleanup| {
+        let envs = cleanup.iter().filter(|item| matches!(item, Cleanup::Env(_)));
+        envs.map(Cleanup::env).filter(|env| env.is_current(cx)).collect()
+    })
+}
+
 /// The program ended by itself: runs the cleanup hooks and the finalizers that are left.
 pub fn close(cx: &mut Cx<'_>) {
     CLEANUP.with_borrow_mut(|cleanup| {

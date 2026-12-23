@@ -1,0 +1,105 @@
+//! libuv's error numbers, names and messages, which Node shows for system errors.
+
+/// libuv's errors: name, errno on Linux, errno on macOS (libuv's own codes, negative, the
+/// same on both), and `uv_strerror`'s message. libuv's error number is minus the errno.
+pub const UV_ERRORS: &[(&str, i32, i32, &str)] = &[
+    ("E2BIG", 7, 7, "argument list too long"),
+    ("EACCES", 13, 13, "permission denied"),
+    ("EADDRINUSE", 98, 48, "address already in use"),
+    ("EADDRNOTAVAIL", 99, 49, "address not available"),
+    ("EAFNOSUPPORT", 97, 47, "address family not supported"),
+    ("EAGAIN", 11, 35, "resource temporarily unavailable"),
+    ("EAI_ADDRFAMILY", -3000, -3000, "address family not supported"),
+    ("EAI_AGAIN", -3001, -3001, "temporary failure"),
+    ("EAI_BADFLAGS", -3002, -3002, "bad ai_flags value"),
+    ("EAI_BADHINTS", -3013, -3013, "invalid value for hints"),
+    ("EAI_CANCELED", -3003, -3003, "request canceled"),
+    ("EAI_FAIL", -3004, -3004, "permanent failure"),
+    ("EAI_FAMILY", -3005, -3005, "ai_family not supported"),
+    ("EAI_MEMORY", -3006, -3006, "out of memory"),
+    ("EAI_NODATA", -3007, -3007, "no address"),
+    ("EAI_NONAME", -3008, -3008, "unknown node or service"),
+    ("EAI_OVERFLOW", -3009, -3009, "argument buffer overflow"),
+    ("EAI_PROTOCOL", -3014, -3014, "resolved protocol is unknown"),
+    ("EAI_SERVICE", -3010, -3010, "service not available for socket type"),
+    ("EAI_SOCKTYPE", -3011, -3011, "socket type not supported"),
+    ("EALREADY", 114, 37, "connection already in progress"),
+    ("EBADF", 9, 9, "bad file descriptor"),
+    ("EBUSY", 16, 16, "resource busy or locked"),
+    ("ECANCELED", 125, 89, "operation canceled"),
+    ("ECHARSET", -4080, -4080, "invalid Unicode character"),
+    ("ECONNABORTED", 103, 53, "software caused connection abort"),
+    ("ECONNREFUSED", 111, 61, "connection refused"),
+    ("ECONNRESET", 104, 54, "connection reset by peer"),
+    ("EDESTADDRREQ", 89, 39, "destination address required"),
+    ("EEXIST", 17, 17, "file already exists"),
+    ("EFAULT", 14, 14, "bad address in system call argument"),
+    ("EFBIG", 27, 27, "file too large"),
+    ("EHOSTUNREACH", 113, 65, "host is unreachable"),
+    ("EINTR", 4, 4, "interrupted system call"),
+    ("EINVAL", 22, 22, "invalid argument"),
+    ("EIO", 5, 5, "i/o error"),
+    ("EISCONN", 106, 56, "socket is already connected"),
+    ("EISDIR", 21, 21, "illegal operation on a directory"),
+    ("ELOOP", 40, 62, "too many symbolic links encountered"),
+    ("EMFILE", 24, 24, "too many open files"),
+    ("EMSGSIZE", 90, 40, "message too long"),
+    ("ENAMETOOLONG", 36, 63, "name too long"),
+    ("ENETDOWN", 100, 50, "network is down"),
+    ("ENETUNREACH", 101, 51, "network is unreachable"),
+    ("ENFILE", 23, 23, "file table overflow"),
+    ("ENOBUFS", 105, 55, "no buffer space available"),
+    ("ENODEV", 19, 19, "no such device"),
+    ("ENOENT", 2, 2, "no such file or directory"),
+    ("ENOMEM", 12, 12, "not enough memory"),
+    ("ENONET", 64, -4056, "machine is not on the network"),
+    ("ENOPROTOOPT", 92, 42, "protocol not available"),
+    ("ENOSPC", 28, 28, "no space left on device"),
+    ("ENOSYS", 38, 78, "function not implemented"),
+    ("ENOTCONN", 107, 57, "socket is not connected"),
+    ("ENOTDIR", 20, 20, "not a directory"),
+    ("ENOTEMPTY", 39, 66, "directory not empty"),
+    ("ENOTSOCK", 88, 38, "socket operation on non-socket"),
+    ("ENOTSUP", 95, 45, "operation not supported on socket"),
+    ("EOVERFLOW", 75, 84, "value too large for defined data type"),
+    ("EPERM", 1, 1, "operation not permitted"),
+    ("EPIPE", 32, 32, "broken pipe"),
+    ("EPROTO", 71, 100, "protocol error"),
+    ("EPROTONOSUPPORT", 93, 43, "protocol not supported"),
+    ("EPROTOTYPE", 91, 41, "protocol wrong type for socket"),
+    ("ERANGE", 34, 34, "result too large"),
+    ("EROFS", 30, 30, "read-only file system"),
+    ("ESHUTDOWN", 108, 58, "cannot send after transport endpoint shutdown"),
+    ("ESPIPE", 29, 29, "invalid seek"),
+    ("ESRCH", 3, 3, "no such process"),
+    ("ETIMEDOUT", 110, 60, "connection timed out"),
+    ("ETXTBSY", 26, 26, "text file is busy"),
+    ("EXDEV", 18, 18, "cross-device link not permitted"),
+    ("UNKNOWN", -4094, -4094, "unknown error"),
+    ("EOF", -4095, -4095, "end of file"),
+    ("ENXIO", 6, 6, "no such device or address"),
+    ("EMLINK", 31, 31, "too many links"),
+    ("EHOSTDOWN", 112, 64, "host is down"),
+    ("EREMOTEIO", 121, -4030, "remote I/O error"),
+    ("ENOTTY", 25, 25, "inappropriate ioctl for device"),
+    ("EFTYPE", -4028, 79, "inappropriate file type or format"),
+    ("EILSEQ", 84, 92, "illegal byte sequence"),
+    ("ESOCKTNOSUPPORT", 94, 44, "socket type not supported"),
+    ("ENODATA", 61, 96, "no data available"),
+    ("EUNATCH", 49, -4023, "protocol driver not attached"),
+    ("ENOEXEC", 8, 8, "exec format error"),
+];
+
+/// libuv's error number for `errno`'s row: minus the platform's errno.
+pub fn uv_code(linux: i32, macos: i32) -> i32 {
+    let errno = if cfg!(target_os = "macos") { macos } else { linux };
+    if errno < 0 { errno } else { -errno }
+}
+
+/// libuv's error for system error `errno`: its (negative) number, name and message.
+pub fn uv_error(errno: i32) -> (i32, &'static str, &'static str) {
+    UV_ERRORS
+        .iter()
+        .find(|&&(_, linux, macos, _)| if cfg!(target_os = "macos") { macos } else { linux } == errno)
+        .map_or((-errno, "UNKNOWN", "unknown error"), |&(name, linux, macos, message)| (uv_code(linux, macos), name, message))
+}

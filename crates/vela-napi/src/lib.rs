@@ -21,11 +21,14 @@ mod life;
 mod napi;
 mod scope;
 mod threadsafe;
+pub mod uv;
+mod uv_missing;
+mod uv_threads;
 mod work;
 
 use std::cell::{Cell, RefCell, UnsafeCell};
-use std::collections::{HashMap, HashSet, VecDeque};
-use std::ffi::{CString, c_char, c_int, c_void};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use vela_vm::api::ErrorKind;
 use vela_vm::{Arguments, Cx, Handle, Invocation, JsValue, Kind, Root, Throw, WeakRoot};
 
@@ -353,10 +356,10 @@ impl Env {
     }
 }
 
-/// Whether an addon keeps the loop going: async work queued, a referenced thread-safe
-/// function, or finalizers to run.
+/// Whether an addon keeps the loop going: libuv's handles, async work queued, a referenced
+/// thread-safe function, or finalizers to run.
 pub fn alive(cx: &mut Cx<'_>) -> bool {
-    work::alive(cx) || threadsafe::alive(cx) || life::alive(cx)
+    uv::alive() || work::alive(cx) || threadsafe::alive(cx) || life::alive(cx)
 }
 
 /// The next function the loop has to call for an addon, if there is one.
@@ -736,6 +739,7 @@ pub fn load(cx: &mut Cx<'_>, path: &str, global: JsValue, node_library: Option<L
         closing: Cell::new(false),
     }));
     life::opened(env);
+    uv::renew(cx)?;
     let scope = cx.handles_len();
     let exports = cx.new_object()?;
     let exports = cx.push_handle(exports)?;

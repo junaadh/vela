@@ -9,6 +9,8 @@
 
 use crate::{Completion, Cx, Error, FromJs, IntoArgs, IntoJs, Registry, Resolver, Rt, Task, Value};
 use std::time::Instant;
+#[cfg(feature = "napi")]
+use vela_napi::uv;
 use vela_vm::{Program, RunError};
 
 /// What [Run::poll] leaves to do.
@@ -276,8 +278,20 @@ impl<'rt> Run<'rt> {
                         }
                         return Ok(Poll::Idle);
                     }
+                    // Those of addons that are due before the program's.
+                    #[cfg(feature = "napi")]
+                    {
+                        let due = self.rt.vm()?.next_timer();
+                        if due.is_some() {
+                            self.addon_phase(uv::Phase::Timers(due))?;
+                        }
+                    }
                     if self.first || self.rt.vm()?.next_timer().is_some_and(|d| d <= Instant::now()) {
                         self.turn(0)?;
+                    }
+                    #[cfg(feature = "napi")]
+                    for phase in [uv::Phase::Timers(None), uv::Phase::Idle, uv::Phase::Prepare] {
+                        self.addon_phase(phase)?;
                     }
                     self.first = false;
                     self.phase = Phase::Poll;
@@ -292,7 +306,7 @@ impl<'rt> Run<'rt> {
                             self.call::<crate::JsValue>(callback, ())?;
                             called += 1;
                         }
-                        called > 0
+                        self.addon_phase(uv::Phase::Poll)? || called > 0
                     };
                     // Finalizers run in the check phase.
                     #[cfg(feature = "napi")]
@@ -319,10 +333,19 @@ impl<'rt> Run<'rt> {
                         self.phase = Phase::Check;
                         continue;
                     }
-                    match self.rt.vm()?.next_timer() {
+                    let deadline = self.rt.vm()?.next_timer();
+                    #[cfg(feature = "napi")]
+                    let deadline = match uv::wakes() {
+                        // The addons' idle handles have the loop go round.
+                        (true, _) => Some(Instant::now()),
+                        (false, until) => deadline.into_iter().chain(until).min(),
+                    };
+                    match deadline {
                         Some(deadline) if deadline <= Instant::now() => self.phase = Phase::Check,
                         deadline => {
                             self.slept = true;
+                            #[cfg(feature = "napi")]
+                            uv::sleeps();
                             return Ok(Poll::Wait(deadline));
                         }
                     }
@@ -332,9 +355,13 @@ impl<'rt> Run<'rt> {
                     while let Some(finalize) = self.enter(|cx| vela_napi::finalizing(cx))? {
                         self.call::<crate::JsValue>(finalize, ())?;
                     }
+                    #[cfg(feature = "napi")]
+                    self.addon_phase(uv::Phase::Check)?;
                     if self.left & IMMEDIATES != 0 {
                         self.turn(1)?;
                     }
+                    #[cfg(feature = "napi")]
+                    self.addon_phase(uv::Phase::Closing)?;
                     self.phase = Phase::Timers;
                     if self.interactive && !self.alive()? {
                         return Ok(Poll::Idle);
@@ -343,6 +370,18 @@ impl<'rt> Run<'rt> {
                 }
             }
         }
+    }
+
+    /// Calls what addons' libuv handles have due in `phase`: whether there was something.
+    #[cfg(feature = "napi")]
+    fn addon_phase(&mut self, phase: uv::Phase) -> Result<bool, Error> {
+        if !uv::begin(phase) {
+            return Ok(false);
+        }
+        while let Some(callback) = self.enter(|cx| uv::next(cx))? {
+            self.call::<crate::JsValue>(callback, ())?;
+        }
+        Ok(true)
     }
 
     /// Whether callbacks of `FinalizationRegistry`s wait.

@@ -62,9 +62,31 @@ and ids are the library's, so an embedder without it has none.
 the same path as `vm`. An asynchronous cleanup hook holds the process until its handle is
 removed, from any thread.
 
-`napi_get_uv_event_loop` always fails with `napi_generic_failure`: Vela's loop is not
-libuv's, and a loop that nobody runs would only hang the addon. An addon can expect async
-work, thread-safe functions and cleanup hooks to work instead.
+libuv (2026-12-23, `vela-napi/src/uv.rs`). An addon's `uv_*` calls work on Vela's own loop:
+there is no libuv and no second loop. `napi_get_uv_event_loop` and `uv_default_loop` give a
+`uv_loop_t` that stands for it. The structs are laid out as `uv.h` of libuv 1.53 has them, in the
+addon's memory; the state is in a table of the loop's thread, and a handle is known by its
+address. The loop asks for the callbacks of each phase in Node's order: timers (merged with the
+program's by when they are due), idle, prepare, poll, check (ahead of the immediates) and closing.
+Active handles keep the program alive as `uv_ref` and `uv_unref` say. Only `uv_async_send` may be
+called from another thread. What there is:
+
+- loop: `uv_default_loop`, `uv_loop_alive`, `uv_loop_size`, its data, `uv_now`, `uv_update_time`,
+  `uv_walk`, `uv_backend_timeout`; `uv_loop_close` says `UV_EBUSY`
+- handles: the functions of every handle, `uv_async_*`, `uv_check_*`, `uv_idle_*`, `uv_poll_*`,
+  `uv_prepare_*`, `uv_timer_*`, `uv_fileno` of a poll handle
+- `uv_queue_work` and `uv_cancel`, on the pool async work has
+- threads, mutexes, read-write locks, conditions, semaphores, barriers, `uv_once` and keys
+- errors, names, sizes, versions, `uv_hrtime`, `uv_sleep`, `uv_buf_init`, `uv_os_getpid`,
+  `uv_os_getppid`, `uv_available_parallelism`
+
+Every other function of `uv.h` is there and says it is missing (`uv_missing.rs`): `UV_ENOSYS` where
+libuv returns an error, among them files, streams, TCP, UDP, pipes, terminals, processes, signals,
+addresses, and `uv_loop_init` and `uv_run`, for an addon cannot run a loop here. The few that can
+tell no error (`uv_stop`, `uv_pipe_connect`, `uv_print_all_handles`, ...) end the process with a
+message. Differences that remain: the ticks and jobs run after a callback of the loop, not after
+each `napi_make_callback` within one; and in a worker, which is another process, the default loop
+is the worker's own, where Node's is the main thread's.
 
 Buffers and array buffers can be on
 the addon's own memory (`napi_create_external_buffer` and the rest): nothing is copied,
@@ -74,8 +96,7 @@ moves such a buffer and a message does not. A `SharedArrayBuffer` on an addon's 
 cannot go to a worker, which is another process. A function an addon made is freed, with
 its body, when nothing uses it.
 
-Remaining limitation: libuv. `napi_get_uv_event_loop` fails, and there are no `uv_*`
-functions.
+Remaining limitation: the rest of libuv's functions, as above.
 
 ## What an addon expects
 

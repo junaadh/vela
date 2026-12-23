@@ -1,0 +1,161 @@
+loop 0, the default 1
+-- facts
+sizes: loop 1, work 1
+handle sizes right 16, unknown -1
+request sizes right 10, unknown -1
+E2BIG argument list too long
+EACCES permission denied
+EADDRINUSE address already in use
+EADDRNOTAVAIL address not available
+EAFNOSUPPORT address family not supported
+EAGAIN resource temporarily unavailable
+EAI_ADDRFAMILY address family not supported
+EAI_AGAIN temporary failure
+EAI_BADFLAGS bad ai_flags value
+EAI_BADHINTS invalid value for hints
+EAI_CANCELED request canceled
+EAI_FAIL permanent failure
+EAI_FAMILY ai_family not supported
+EAI_MEMORY out of memory
+EAI_NODATA no address
+EAI_NONAME unknown node or service
+EAI_OVERFLOW argument buffer overflow
+EAI_PROTOCOL resolved protocol is unknown
+EAI_SERVICE service not available for socket type
+EAI_SOCKTYPE socket type not supported
+EALREADY connection already in progress
+EBADF bad file descriptor
+EBUSY resource busy or locked
+ECANCELED operation canceled
+ECHARSET invalid Unicode character
+ECONNABORTED software caused connection abort
+ECONNREFUSED connection refused
+ECONNRESET connection reset by peer
+EDESTADDRREQ destination address required
+EEXIST file already exists
+EFAULT bad address in system call argument
+EFBIG file too large
+EHOSTUNREACH host is unreachable
+EINTR interrupted system call
+EINVAL invalid argument
+EIO i/o error
+EISCONN socket is already connected
+EISDIR illegal operation on a directory
+ELOOP too many symbolic links encountered
+EMFILE too many open files
+EMSGSIZE message too long
+ENAMETOOLONG name too long
+ENETDOWN network is down
+ENETUNREACH network is unreachable
+ENFILE file table overflow
+ENOBUFS no buffer space available
+ENODEV no such device
+ENOENT no such file or directory
+ENOMEM not enough memory
+ENONET machine is not on the network
+ENOPROTOOPT protocol not available
+ENOSPC no space left on device
+ENOSYS function not implemented
+ENOTCONN socket is not connected
+ENOTDIR not a directory
+ENOTEMPTY directory not empty
+ENOTSOCK socket operation on non-socket
+ENOTSUP operation not supported on socket
+EOVERFLOW value too large for defined data type
+EPERM operation not permitted
+EPIPE broken pipe
+EPROTO protocol error
+EPROTONOSUPPORT protocol not supported
+EPROTOTYPE protocol wrong type for socket
+ERANGE result too large
+EROFS read-only file system
+ESHUTDOWN cannot send after transport endpoint shutdown
+ESPIPE invalid seek
+ESRCH no such process
+ETIMEDOUT connection timed out
+ETXTBSY text file is busy
+EXDEV cross-device link not permitted
+UNKNOWN unknown error
+EOF end of file
+ENXIO no such device or address
+EMLINK too many links
+EHOSTDOWN host is down
+EREMOTEIO remote I/O error
+ENOTTY inappropriate ioctl for device
+EFTYPE inappropriate file type or format
+EILSEQ illegal byte sequence
+ESOCKTNOSUPPORT socket type not supported
+ENODATA no data available
+EUNATCH protocol driver not attached
+ENOEXEC exec format error
+Unknown system error -12345; Unknown system error -12345; -2
+1.53.0 1
+buffer 1 7
+made: active 0, referenced 1
+again -22, no callback -22
+closing 0, referenced 0
+type 1, loop 1
+closing 1, active 0
+closed timer never started
+-- phases
+idle 0
+  job of idle 0
+prepare 0
+check 0
+  job of check 0
+immediate
+idle 1
+  job of idle 1
+prepare 1
+check 1
+  job of check 1
+immediate
+idle 2
+  job of idle 2
+prepare 2
+check 2
+  job of check 2
+immediate
+closed prepare p
+closed check c
+closed idle i
+-- timers
+repeat 5
+now stays 1, high moves 1
+now moves 1, alive 1
+timer 3, active 0
+timer 1, active 0
+  job of timer 1, active 0
+timer 2, active 0
+timer 0, active 0
+9 tick, due in 1
+9 tick, due in 1
+9 tick, due in 1
+-- threads
+timed out 1
+counted 4004, once 1
+semaphore empty 1, same thread 1
+held 1
+held 1
+-- async
+async active 1
+async heard
+closed async async
+-- queue
+without work -22
+cancel 0
+work 8, status -89
+work 7, status 0
+work 7, status 0
+work 7, status 0
+work 7, status 0
+work 42, status 0
+-- polls
+poll init 0, bad -9
+poll start 0, descriptor 1
+poll status 0, events 1
+read 5
+poll status 0, events 1
+read 0
+stopped: active 0
+closed poll poll

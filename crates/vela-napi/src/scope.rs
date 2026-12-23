@@ -73,13 +73,15 @@ impl Resource {
 
     /// Opens a callback scope of it, which [leave] closes.
     pub(crate) fn enter(self, env: &Env, cx: &mut Cx<'_>) -> std::result::Result<(), Throw> {
-        enter(env, cx, self, cx.undefined())
+        enter(env, cx, self, None)
     }
 }
 
-fn enter(env: &Env, cx: &mut Cx<'_>, resource: Resource, receiver: JsValue) -> std::result::Result<(), Throw> {
+fn enter(env: &Env, cx: &mut Cx<'_>, resource: Resource, receiver: Option<Handle>) -> std::result::Result<(), Throw> {
+    // The first one loads the library, which ends the values had before.
     if let Some(enter) = function(env, cx, Function::Enter)? {
         let made = resource.0.map(|root| cx.rooted(root)).transpose()?.unwrap_or(cx.undefined());
+        let receiver = receiver.map(|at| cx.handle_at(at)).transpose()?.unwrap_or(cx.undefined());
         cx.call(enter, cx.undefined(), &[made, receiver])?;
     }
     Ok(())
@@ -188,7 +190,7 @@ pub unsafe extern "C" fn napi_make_callback(
             return Err(Fail::Status(NAPI_INVALID_ARG));
         }
         let resource = if context.is_null() { Resource(None) } else { context_at(env, context)? };
-        enter(env, cx, resource, cx.handle_at(recv)?)?;
+        enter(env, cx, resource, Some(recv))?;
         let returned = pass(cx, argc, argv)
             .and_then(|()| Ok(cx.call_passed(cx.handle_at(function)?, cx.handle_at(recv)?, argc)?))
             .and_then(|returned| to_napi(cx, returned));

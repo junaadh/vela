@@ -2128,9 +2128,8 @@ pub unsafe extern "C" fn napi_run_script(env: napi_env, script: napi_value, resu
     })
 }
 
-/// Vela's loop is not libuv's, and nothing here could stand in for a `uv_loop_t`, so this
-/// always fails. An addon that wants the loop can use async work and thread-safe functions.
+/// Vela's loop, as libuv's functions know it (see `uv.rs`).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_get_uv_event_loop(env: napi_env, uv_loop: *mut *mut c_void) -> napi_status {
-    basic(env, |_| Err(status(if uv_loop.is_null() { NAPI_INVALID_ARG } else { NAPI_GENERIC_FAILURE })))
+pub unsafe extern "C" fn napi_get_uv_event_loop(env: napi_env, uv_loop: *mut *mut crate::uv::uv_loop_t) -> napi_status {
+    basic(env, |_| write(uv_loop, crate::uv::current()))
 }

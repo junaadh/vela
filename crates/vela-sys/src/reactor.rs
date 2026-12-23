@@ -96,6 +96,21 @@ pub fn poll_writable(fd: i32) -> io::Result<()> {
     }
 }
 
+/// Which of `events` (`POLLIN`, `POLLOUT`, ...) each descriptor has now, without waiting.
+pub fn poll_now(watched: &[(i32, i16)]) -> io::Result<Vec<i16>> {
+    let mut fds: Vec<_> = watched.iter().map(|&(fd, events)| libc::pollfd { fd, events, revents: 0 }).collect();
+    loop {
+        // SAFETY: `fds` holds as many entries as it says.
+        if unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, 0) } >= 0 {
+            return Ok(fds.iter().map(|fd| fd.revents).collect());
+        }
+        let err = io::Error::last_os_error();
+        if err.kind() != io::ErrorKind::Interrupted {
+            return Err(err);
+        }
+    }
+}
+
 fn init_reactor() -> io::Result<Reactor> {
     let fd = platform::create()?;
     let reactor = Reactor {

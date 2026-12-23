@@ -6,6 +6,7 @@
 //! Errors are `std::io::Error`s carrying the system's errno, as libuv's `UV__ERR(errno)`.
 
 pub mod compress;
+pub mod errors;
 pub mod fs;
 pub mod pages;
 pub mod process;
