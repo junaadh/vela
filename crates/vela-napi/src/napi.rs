@@ -57,7 +57,7 @@ fn object_of(cx: &Cx<'_>, value: napi_value) -> Result<JsValue> {
 /// `object` as a property access takes it, Node's CHECK_TO_OBJECT: a primitive's wrapper,
 /// and for `undefined` and `null` both V8's exception and a status that is not "pending".
 #[inline]
-fn object_in(env: &Env, cx: &mut Cx<'_>, object: napi_value) -> Result<Handle> {
+pub(crate) fn object_in(env: &Env, cx: &mut Cx<'_>, object: napi_value) -> Result<Handle> {
     let object = handle_of(object)?;
     match to_object(env, cx, object) {
         Err(Fail::Thrown(thrown)) => {
@@ -904,14 +904,30 @@ pub unsafe extern "C" fn napi_coerce_to_object(env: napi_env, value: napi_value,
     })
 }
 
+/// ToString: `value` itself if it is a string.
+fn to_string(env: &Env, cx: &mut Cx<'_>, value: Handle) -> Result<Handle> {
+    match cx.kind(cx.handle_at(value)?)? {
+        Kind::String => Ok(value),
+        Kind::Symbol => Err(Fail::Thrown(Throw::type_error("Cannot convert a Symbol value to a string"))),
+        _ => call_builtin(env, cx, Builtin::String, &[value]),
+    }
+}
+
+/// Node's CHECK_TO_STRING: like [object_in], an exception and a status that is not "pending".
+pub(crate) fn string_in(env: &Env, cx: &mut Cx<'_>, value: napi_value) -> Result<Handle> {
+    match to_string(env, cx, handle_of(value)?) {
+        Err(Fail::Thrown(thrown)) => {
+            env.throw(cx, thrown);
+            Err(status(NAPI_STRING_EXPECTED))
+        }
+        made => made,
+    }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_coerce_to_string(env: napi_env, value: napi_value, result: *mut napi_value) -> napi_status {
     run_js(env, |env, cx| {
-        let original = from_napi(cx, value)?;
-        if cx.kind(original)? == Kind::Symbol {
-            return Err(Fail::Thrown(Throw::type_error("Cannot convert a Symbol value to a string")));
-        }
-        let coerced = call_builtin(env, cx, Builtin::String, &[handle_of(value)?])?;
+        let coerced = to_string(env, cx, handle_of(value)?)?;
         write_handle(result, coerced)
     })
 }
@@ -1460,7 +1476,7 @@ fn values_at<'a>(count: usize, values: *const napi_value) -> Result<&'a [napi_va
 
 /// Puts the arguments an addon passes in place for the call made next.
 #[inline]
-fn pass(cx: &mut Cx<'_>, argc: usize, argv: *const napi_value) -> Result<()> {
+pub(crate) fn pass(cx: &mut Cx<'_>, argc: usize, argv: *const napi_value) -> Result<()> {
     for (index, &value) in values_at(argc, argv)?.iter().enumerate() {
         cx.pass(index, from_napi(cx, value)?)?;
     }
@@ -2087,41 +2103,6 @@ pub unsafe extern "C" fn napi_run_script(env: napi_env, script: napi_value, resu
             }
         }
     })
-}
-
-// Callback scopes and async contexts: Vela has no async hooks, so they carry nothing.
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_async_init(env: napi_env, _resource: napi_value, _name: napi_value, result: *mut *mut c_void) -> napi_status {
-    run(env, |_, _| write(result, std::ptr::NonNull::<c_void>::dangling().as_ptr()))
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_async_destroy(env: napi_env, _context: *mut c_void) -> napi_status {
-    run(env, |_, _| Ok(()))
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_open_callback_scope(env: napi_env, _resource: napi_value, _context: *mut c_void, result: *mut *mut c_void) -> napi_status {
-    run(env, |_, _| write(result, std::ptr::NonNull::<c_void>::dangling().as_ptr()))
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_close_callback_scope(env: napi_env, _scope: *mut c_void) -> napi_status {
-    run(env, |_, _| Ok(()))
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_make_callback(
-    env: napi_env,
-    _context: *mut c_void,
-    recv: napi_value,
-    func: napi_value,
-    argc: usize,
-    argv: *const napi_value,
-    result: *mut napi_value,
-) -> napi_status {
-    unsafe { napi_call_function(env, recv, func, argc, argv, result) }
 }
 
 /// Vela's loop is not libuv's, and nothing here could stand in for a `uv_loop_t`, so this

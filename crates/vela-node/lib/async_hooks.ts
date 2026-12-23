@@ -78,6 +78,8 @@ function pushAsyncContext(asyncId: number, triggerId: number, resource: object):
 }
 
 function popAsyncContext(): void {
+  // An uncaught exception emptied the stacks meanwhile.
+  if (depth === 0) return;
   resourceStack[depth] = topLevelResource;
   depth--;
 }
@@ -278,8 +280,8 @@ function syncTimerAsyncHooks(): void {
           emitBefore(asyncId);
         }
         // As Node's InternalCallbackScope: an error that escapes the callback reaches the
-        // uncaught-exception handlers while the callback's context is still current (the
-        // REPL finds its owner through it). Those handlers reset the context afterwards.
+        // uncaught-exception handlers while the callback's context and ids are still current
+        // (the REPL finds its owner through them); `uncaughtHandled` ends them afterwards.
         let escaped = false;
         try {
           fn();
@@ -290,10 +292,12 @@ function syncTimerAsyncHooks(): void {
             throw err;
           }
         } finally {
-          if (!escaped) setAsyncContext(prevCtx);
-          if (hasHooks) {
-            emitAfter(asyncId);
-            popAsyncContext();
+          if (!escaped) {
+            setAsyncContext(prevCtx);
+            if (hasHooks) {
+              emitAfter(asyncId);
+              popAsyncContext();
+            }
           }
         }
       },
@@ -302,6 +306,74 @@ function syncTimerAsyncHooks(): void {
     loop.setAsyncContextHooks(undefined, undefined);
   }
 }
+
+/** What an addon's callbacks run in: Node's `AsyncResource` and `AsyncContext` (src/node_api.cc). */
+interface NativeResource {
+  readonly asyncId: number;
+  readonly triggerId: number;
+  readonly resource: object;
+  /** The storages' values where it was made. */
+  readonly context: unknown;
+}
+
+// Node's `InternalCallbackScope`s (src/api/callback.cc) that are open.
+// Of each its id, and the storages' values to go back to.
+const nativeScopeIds: number[] = [];
+const nativeScopeContexts: unknown[] = [];
+let nativeScopeCount = 0;
+
+function newNativeResource(resource: object, type: string): NativeResource {
+  const made = { asyncId: nextAsyncId++, triggerId: executionAsyncId(), resource, context: getAsyncContext() };
+  emitInit(made.asyncId, type, made.triggerId, resource);
+  return made;
+}
+
+function destroyNativeResource(made: NativeResource): void {
+  emitDestroy(made.asyncId);
+}
+
+/**
+ * A scope of `made`, without the storages' values: Node's `CallbackScope` loses them. For
+ * `napi_make_callback` on `receiver` they are those of `made`, which may be none at all.
+ */
+function enterNativeScope(made: NativeResource | undefined, receiver: object | undefined): void {
+  const asyncId = made === undefined ? 0 : made.asyncId;
+  const resource = made === undefined ? receiver : made.resource;
+  pushAsyncContext(asyncId, made === undefined ? 0 : made.triggerId, resource ?? topLevelResource);
+  nativeScopeIds[nativeScopeCount] = asyncId;
+  // Without a storage there are no values.
+  nativeScopeContexts[nativeScopeCount] = alsActive ?
+    setAsyncContext(made === undefined || receiver === undefined ? undefined : made.context) :
+    undefined;
+  nativeScopeCount++;
+  if (asyncId !== 0 && activeHooks.length > 0) emitBefore(asyncId);
+}
+
+function leaveNativeScope(failed: boolean): void {
+  if (nativeScopeCount === 0) return;
+  const asyncId = nativeScopeIds[--nativeScopeCount];
+  if (!failed && asyncId !== 0 && activeHooks.length > 0) emitAfter(asyncId);
+  popAsyncContext();
+  if (alsActive) {
+    setAsyncContext(nativeScopeContexts[nativeScopeCount]);
+    nativeScopeContexts[nativeScopeCount] = undefined;
+  }
+}
+
+// The end of `createOnGlobalUncaughtException` (lib/internal/process/execution.js): the
+// `after` hooks of all that ran. An addon's scopes then close, and tell it once more.
+internalBinding('vela_loop').setUncaughtHandledHook(function uncaughtHandled(): void {
+  while (depth > 0) {
+    const asyncId = executionAsyncId();
+    if (asyncId !== 0) emitAfter(asyncId);
+    popAsyncContext();
+  }
+  while (nativeScopeCount > 0) {
+    const asyncId = nativeScopeIds[--nativeScopeCount];
+    nativeScopeContexts[nativeScopeCount] = undefined;
+    if (asyncId !== 0) emitAfter(asyncId);
+  }
+});
 
 class AsyncHook {
   [initSymbol]: HookCallbacks['init'];
@@ -716,6 +788,10 @@ export {
   asyncWrapProviders,
   enabledHooksExist,
   newAsyncId,
+  newNativeResource,
+  destroyNativeResource,
+  enterNativeScope,
+  leaveNativeScope,
   asyncIdSymbol,
   triggerAsyncIdSymbol,
   asyncLocalStorageContextSymbol,

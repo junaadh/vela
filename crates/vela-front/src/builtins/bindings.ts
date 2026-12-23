@@ -518,6 +518,12 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
         timerAsyncHooks.capture = capture;
         timerAsyncHooks.run = run;
       },
+      setUncaughtHandledHook: (handled: () => void): void => {
+        timerAsyncHooks.handled = handled;
+      },
+      uncaughtHandled: (): void => {
+        if (timerAsyncHooks.handled !== undefined) timerAsyncHooks.handled();
+      },
       // `vm` restores the context a timer or immediate was scheduled in.
       setVmContextHooks: (
         capture: (() => unknown) | undefined,

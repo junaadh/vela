@@ -1,0 +1,92 @@
+no hooks: true
+after it: main by none store=undefined
+init: First by main {"mine":true}
+before: First
+after: First
+make: receiver 1 two First by main store=made in true
+back: main by none store=undefined
+before: First
+after: First
+in a store: First by main store=made in then main by none store=outer
+no context: 0 0 undefined true then main by none store=outer
+before: First
+after: First
+primitive receiver: object
+undefined receiver: throws TypeError: Cannot convert undefined or null to object
+no function: -1
+before: First
+throws: throws TypeError: inside
+after the throw: main by none store=undefined
+before: First
+init: Second by First {}
+after: First
+before: First
+before: Second
+after: Second
+after: First
+nested: Second by First store=made in in First by main store=made in
+before: First
+after: First
+enterWith inside: First by main store=entered then main by none store=undefined
+before: First
+after: First
+ticks wait for the outermost: 0
+init: Third by main "text"
+resource converted: true
+init: Fourth by main {}
+name converted: true
+name refused: throws TypeError: Cannot convert a Symbol value to a string
+resource refused: throws TypeError: Cannot convert undefined or null to object
+close with none open: 14
+before: First
+after: First
+scope: First by main store=undefined true
+after the scope: main by none store=outer
+before: First
+before: Second
+after: Second
+after: First
+scope in a scope: Second by First store=undefined in First by main store=undefined
+before: First
+after: First
+scope that throws: throws RangeError: in the scope
+after it threw: main by none store=outer
+destroy: 0 0
+destroy: First
+destroy: Second
+init: Worked by other {"job":1}
+work: 0
+before: Worked
+complete: Worked by other store=undefined
+after: Worked
+tick after complete: undefined
+destroy: Worked
+init: Called by other {}
+thread-safe: 0
+before: Called
+called: Called by other store=undefined
+after: Called
+before: Called
+called: Called by other store=undefined
+after: Called
+before: Called
+finalized: Called by other store=undefined
+after: Called
+destroy: Called
+work with no name: throws TypeError: Cannot convert a Symbol value to a string
+init: Failing by other {}
+before: Failing
+uncaught: from complete Failing by other store=undefined
+after: Failing
+after: Failing
+destroy: Failing
+init: Warning by other {}
+before: Warning
+after: Warning
+warning: DeprecationWarning DEP0168 Uncaught Node-API callback exception detected, please run node with option --force-node-api-uncaught-exceptions-policy=true to handle those exceptions properly.
+before: Warning
+after: Warning
+before: Warning
+after: Warning
+destroy: Warning
+uncaught: from a timer true

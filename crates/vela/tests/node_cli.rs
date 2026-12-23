@@ -388,6 +388,20 @@ fn invalid_startup_flags_do_not_execute() {
     );
 }
 
+/// Node ignores what follows `=` for a switch, and its warning DEP0168 has one spelt so.
+#[test]
+fn a_switch_takes_a_value_and_ignores_it() {
+    let source = "process.emitWarning('told'); console.log('ran')";
+    for (switch, told) in [("--no-warnings=true", false), ("--no-warnings=false", false), ("--warnings=false", true)] {
+        let output = vela()
+            .args(["--force-node-api-uncaught-exceptions-policy=true", switch, "-e", source])
+            .output()
+            .unwrap();
+        assert_eq!(output.stdout, b"ran\n", "{switch}: {output:?}");
+        assert_eq!(String::from_utf8_lossy(&output.stderr).contains("told"), told, "{switch}: {output:?}");
+    }
+}
+
 #[test]
 fn watch_restarts_after_a_dependency_changes() {
     for flag in ["--watch", "--watch-path=."] {

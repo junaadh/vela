@@ -23,7 +23,8 @@ const timerVmCtx: unique symbol = __vela_native("newPrivateSymbol", "vmCtx");
 const timerAsyncHooks: {
   capture: (() => unknown) | undefined;
   run: ((ctx: unknown, asyncId: number, triggerAsyncId: number, fn: () => void) => void) | undefined;
-} = { capture: undefined, run: undefined };
+  handled: (() => void) | undefined;
+} = { capture: undefined, run: undefined, handled: undefined };
 
 // A timer scheduled inside a `vm` context runs its callback in that context.
 // `vm` installs the hooks; they stay off until then.

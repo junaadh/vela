@@ -1,5 +1,6 @@
 //! Workers only enqueue opaque pointers. The owning loop calls JavaScript and
 //! runs finalizers with a live addon environment, outside the queue lock.
+use crate::scope::{Resource, leave, throws_uncaught};
 use crate::*;
 use std::sync::{
     Arc, Condvar, LazyLock, Mutex,
@@ -69,7 +70,7 @@ pub(crate) fn ready(cx: &mut Cx<'_>) -> Option<JsValue> {
 pub unsafe extern "C" fn napi_create_threadsafe_function(
     env: napi_env,
     func: napi_value,
-    _resource: napi_value,
+    resource: napi_value,
     name: napi_value,
     limit: usize,
     users: usize,
@@ -93,6 +94,7 @@ pub unsafe extern "C" fn napi_create_threadsafe_function(
             }
             Some(cx.root(f)?)
         };
+        let resource = Resource::new(env, cx, resource, name)?;
         let q = Arc::new(Queue {
             owner: thread::current(),
             context: context as usize,
@@ -119,6 +121,11 @@ pub unsafe extern "C" fn napi_create_threadsafe_function(
                 (data, s.aborted, s.users == 0 && data.is_none())
             };
             queue.space.notify_one();
+            // What is told of an abort, and nothing at all, run in no scope.
+            let scoped = if item.is_some() { !aborted } else { done && finalize.is_some() };
+            if scoped {
+                resource.enter(env, cx)?;
+            }
             let scope = cx.handles_len();
             let js = function.map(|root| cx.rooted(root)).transpose()?;
             let handle = if let Some(f) = js {
@@ -127,7 +134,6 @@ pub unsafe extern "C" fn napi_create_threadsafe_function(
                 std::ptr::null_mut()
             };
             let previous = env.enter(cx);
-            let mut outcome = Ok(());
             if let Some(data) = item {
                 if let Some(call) = call_js {
                     // SAFETY: data and context are supplied by the addon for this callback.
@@ -144,7 +150,9 @@ pub unsafe extern "C" fn napi_create_threadsafe_function(
                         }
                     }
                 } else if !aborted && let Some(f) = js {
-                    outcome = cx.call(f, cx.undefined(), &[]).map(|_| ());
+                    if let Err(thrown) = cx.call(f, cx.undefined(), &[]) {
+                        env.throw(cx, thrown);
+                    }
                 }
             } else if done {
                 QUEUES.lock().unwrap().remove(&id);
@@ -167,10 +175,21 @@ pub unsafe extern "C" fn napi_create_threadsafe_function(
                 }
             }
             env.leave(previous);
-            let result = finish(env, cx, std::ptr::null_mut());
             cx.truncate_handles(scope);
-            outcome?;
-            result
+            if item.is_none() && done {
+                resource.destroy(env, cx)?;
+            }
+            if env.has_pending() {
+                let thrown = env.fatal.borrow().is_some() || throws_uncaught(env, cx)?;
+                let outcome = finish(env, cx, std::ptr::null_mut());
+                if thrown {
+                    return outcome;
+                }
+            }
+            if scoped {
+                leave(env, cx, false)?;
+            }
+            Ok(cx.undefined())
         })?;
         let root = cx.root(dispatcher)?;
         QUEUES.lock().unwrap().insert(id, q.clone());

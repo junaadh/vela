@@ -568,10 +568,12 @@ let uncaughtOrigin = 'uncaughtException';
 // uncaught-exception path that runs while that script is still on the stack.
 const runtimeProcess = process;
 function onGlobalUncaughtException(er: unknown): number {
-  // The callback that threw left its async context current for the handlers below
-  // (async_hooks.ts); the loop goes on from the empty one.
+  // The callback that threw left its async context and ids current for the handlers below
+  // (async_hooks.ts); the loop goes on from the empty ones.
   try {
-    return handleGlobalUncaughtException(er);
+    const code = handleGlobalUncaughtException(er);
+    if (code < 0) internalBinding('vela_loop').uncaughtHandled();
+    return code;
   } finally {
     setAsyncContext(undefined);
   }
@@ -859,7 +861,7 @@ defineLazyProperties(
 {
   const { Buffer } = require('node:buffer');
   let _Buffer = Buffer;
-  setLibrary(() => primordials, Buffer.prototype);
+  setLibrary(() => primordials, Buffer.prototype, () => require('node:internal/node_api').nodeApi);
   ObjectDefineProperty(globalThis, 'Buffer', {
     __proto__: null,
     get(): typeof Buffer {

@@ -235,6 +235,9 @@ interface VelaInternalBindings {
     setResourceInitHook(init: ((resource: object, type: string) => number) | undefined): void;
     /** `TickObject` destroy after `process.nextTick`, for `async_hooks`. */
     setNativeImmediate(callback: () => void): void;
+    /** What to do once listeners took an uncaught exception, which `uncaughtHandled` does. */
+    setUncaughtHandledHook(handled: () => void): void;
+    uncaughtHandled(): void;
     setResourceDestroyHook(destroy: ((asyncId: number) => void) | undefined): void;
   };
 }
@@ -277,6 +280,7 @@ interface VelaBuiltins {
   'node:internal/util/colors': typeof import('node:internal/util/colors');
   'node:internal/util/comparisons': typeof import('node:internal/util/comparisons');
   'node:path': typeof import('node:path');
+  'node:internal/node_api': typeof import('node:internal/node_api');
   'node:internal/util/inspect': typeof import('node:internal/util/inspect');
   'node:internal/console/global': typeof import('node:internal/console/global');
   'node:internal/process/warning': typeof import('node:internal/process/warning');
@@ -881,7 +885,7 @@ declare module 'vela:addons' {
   export function version(): string;
   export function load(path: string, global: typeof globalThis, node: number): unknown;
   /** What Node-API uses of the library, whatever the program does to `globalThis` later. */
-  export function setLibrary(library: () => typeof primordials, bufferPrototype: Buffer): void;
+  export function setLibrary(library: () => typeof primordials, bufferPrototype: Buffer, nodeApi: () => object): void;
 }
 
 declare module 'vela:node/shared' {

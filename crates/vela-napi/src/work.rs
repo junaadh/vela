@@ -4,6 +4,7 @@
 //! A `napi_async_work` is an id in the table of the thread that made it. The pool's
 //! threads see only the addon's function and data and tell the loop the id, so deleting a
 //! work that runs frees nothing they use.
+use crate::scope::{Resource, leave};
 use crate::*;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -43,6 +44,7 @@ struct Work {
     execute: Execute,
     complete: Option<Complete>,
     data: *mut c_void,
+    resource: Resource,
     /// While it is queued: how far it is.
     ticket: Option<Arc<AtomicU8>>,
 }
@@ -107,25 +109,28 @@ impl Works {
 
 /// Calls the `complete` of the work that ended first, one of `env`'s.
 fn complete_next(env: &Env, cx: &mut Cx<'_>) -> std::result::Result<JsValue, Throw> {
-    let Some((complete, data, cancelled)) = WORKS.with_borrow_mut(|works| {
+    let Some((complete, data, resource, cancelled)) = WORKS.with_borrow_mut(|works| {
         let (work, cancelled) = works.end()?;
-        Some((work.complete?, work.data, cancelled))
+        Some((work.complete?, work.data, work.resource, cancelled))
     }) else {
         return Ok(cx.undefined());
     };
     let status = if cancelled { NAPI_CANCELLED } else { NAPI_OK };
+    resource.enter(env, cx)?;
     // It may delete the work or queue it again.
     env.call_into(cx, |env| {
         // SAFETY: the addon's function, with the data it gave, on the thread of its loop.
         unsafe { complete(env, status, data) };
         std::ptr::null_mut()
-    })
+    })?;
+    leave(env, cx, false)?;
+    Ok(cx.undefined())
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_create_async_work(
     env: napi_env,
-    _async_resource: napi_value,
+    async_resource: napi_value,
     async_resource_name: napi_value,
     execute: Option<Execute>,
     complete: Option<Complete>,
@@ -144,10 +149,11 @@ pub unsafe extern "C" fn napi_create_async_work(
             })?;
             env.completer.set(Some(cx.root(completer)?));
         }
+        let resource = Resource::new(env, cx, async_resource, async_resource_name)?;
         let id = WORKS.with_borrow_mut(|works| {
             let id = works.next;
             works.next += 1;
-            works.made.insert(id, Work { env, execute, complete, data, ticket: None });
+            works.made.insert(id, Work { env, execute, complete, data, resource, ticket: None });
             id
         });
         write(result, id as napi_async_work)
@@ -156,8 +162,8 @@ pub unsafe extern "C" fn napi_create_async_work(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_delete_async_work(env: napi_env, work: napi_async_work) -> napi_status {
-    run(env, |_, _| match WORKS.with_borrow_mut(|works| works.made.remove(&(work as usize))) {
-        Some(_) => Ok(()),
+    run(env, |env, cx| match WORKS.with_borrow_mut(|works| works.made.remove(&(work as usize))) {
+        Some(work) => Ok(work.resource.destroy(env, cx)?),
         None => Err(Fail::Status(NAPI_INVALID_ARG)),
     })
 }

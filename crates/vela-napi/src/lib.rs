@@ -19,6 +19,7 @@
 
 mod life;
 mod napi;
+mod scope;
 mod threadsafe;
 mod work;
 
@@ -31,6 +32,7 @@ use vela_vm::{Arguments, Cx, Handle, Invocation, JsValue, Kind, Root, Throw, Wea
 use life::{Finalizers, Key, OnDrop, Reference, Slab, with_native};
 pub use life::*;
 pub use napi::*;
+pub use scope::*;
 pub use threadsafe::*;
 pub use work::*;
 
@@ -43,6 +45,8 @@ pub type napi_escapable_handle_scope = *mut c_void;
 pub type napi_callback_info = *const CallbackInfo;
 pub type napi_deferred = *mut c_void;
 pub type napi_async_work = *mut c_void;
+pub type napi_async_context = *mut c_void;
+pub type napi_callback_scope = *mut c_void;
 pub type napi_callback = Option<unsafe extern "C" fn(napi_env, napi_callback_info) -> napi_value>;
 pub type napi_finalize = Option<unsafe extern "C" fn(napi_env, *mut c_void, *mut c_void)>;
 pub type napi_addon_register_func = Option<unsafe extern "C" fn(napi_env, napi_value) -> napi_value>;
@@ -61,6 +65,7 @@ pub const NAPI_PENDING_EXCEPTION: napi_status = 10;
 pub const NAPI_CANCELLED: napi_status = 11;
 pub const NAPI_ESCAPE_CALLED_TWICE: napi_status = 12;
 pub const NAPI_HANDLE_SCOPE_MISMATCH: napi_status = 13;
+pub const NAPI_CALLBACK_SCOPE_MISMATCH: napi_status = 14;
 pub const NAPI_BIGINT_EXPECTED: napi_status = 17;
 pub const NAPI_DATE_EXPECTED: napi_status = 18;
 pub const NAPI_ARRAYBUFFER_EXPECTED: napi_status = 19;
@@ -168,11 +173,13 @@ pub struct Library {
     primordials: Root,
     /// `Buffer.prototype`.
     pub(crate) buffer_proto: Root,
+    /// Gives internal/node_api.ts, loaded when an addon first needs it.
+    pub(crate) node_api: Root,
 }
 
 impl Library {
-    pub fn new(cx: &mut Cx<'_>, primordials: JsValue, buffer_proto: JsValue) -> std::result::Result<Library, Throw> {
-        Ok(Library { primordials: cx.root(primordials)?, buffer_proto: cx.root(buffer_proto)? })
+    pub fn new(cx: &mut Cx<'_>, primordials: JsValue, buffer_proto: JsValue, node_api: JsValue) -> std::result::Result<Library, Throw> {
+        Ok(Library { primordials: cx.root(primordials)?, buffer_proto: cx.root(buffer_proto)?, node_api: cx.root(node_api)? })
     }
 }
 
@@ -243,6 +250,11 @@ pub struct Env {
     pub(crate) external_memory: Cell<i64>,
     /// The function that completes this addon's async work, once it made some.
     pub(crate) completer: Cell<Option<Root>>,
+    /// The library's functions for async contexts, once something needed one.
+    pub(crate) async_functions: Cell<Option<scope::Functions>>,
+    pub(crate) async_contexts: RefCell<Slab<scope::Resource>>,
+    /// How many callback scopes the addon has open.
+    pub(crate) callback_scopes: Cell<usize>,
 }
 
 impl Env {
@@ -715,6 +727,9 @@ pub fn load(cx: &mut Cx<'_>, path: &str, global: JsValue, node_library: Option<L
         escaped: RefCell::default(),
         external_memory: Cell::new(0),
         completer: Cell::new(None),
+        async_functions: Cell::new(None),
+        async_contexts: RefCell::default(),
+        callback_scopes: Cell::new(0),
         library: node_library,
         builtins: [const { Cell::new(None) }; BUILTINS.len()],
         finisher,

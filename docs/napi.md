@@ -48,6 +48,16 @@ their place on `globalThis` changes nothing. A benchmark of each
 operation has all of them at jitless Node's speed or better except a call with arguments read
 back (`add`) and `napi_new_instance`, which take about 15% longer.
 
+Async context (2026-12-23, `vela-napi/src/scope.rs`). `async_hooks` sees an addon's async
+contexts, async work and thread-safe functions as resources of the name it gave, and their
+callbacks run with their ids. As in Node, only `napi_make_callback` with a context brings
+back the values of the `AsyncLocalStorage`s where that was made; in the others' callbacks
+there are none. The loop runs the ticks and jobs after each callback it calls. What the
+`complete` of async work throws is an uncaught exception; what a thread-safe function
+throws is one for an addon of Node-API 10 or with
+`--force-node-api-uncaught-exceptions-policy`, and else the warning `DEP0168`. The hooks
+and ids are the library's, so an embedder without it has none.
+
 `napi_run_script` runs a classic script, whose `let` and `const` later scripts see, through
 the same path as `vm`. An asynchronous cleanup hook holds the process until its handle is
 removed, from any thread.
@@ -64,9 +74,8 @@ moves such a buffer and a message does not. A `SharedArrayBuffer` on an addon's 
 cannot go to a worker, which is another process. A function an addon made is freed, with
 its body, when nothing uses it.
 
-Remaining limitations: async context (`napi_async_init`, callback scopes and
-`napi_make_callback` carry none), and libuv: `napi_get_uv_event_loop` fails, and there are
-no `uv_*` functions.
+Remaining limitation: libuv. `napi_get_uv_event_loop` fails, and there are no `uv_*`
+functions.
 
 ## What an addon expects
 

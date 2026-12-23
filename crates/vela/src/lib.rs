@@ -322,8 +322,8 @@ impl Rt {
             .expect("vela:addons registers once")
             .function("version", |_: &mut Cx| vela_napi::NAPI_VERSION.to_string())
             .expect("vela:addons version registers once")
-            .function("setLibrary", move |cx: &mut Cx, primordials: JsValue, buffer_proto: JsValue| -> Result<(), Throw> {
-                given.set(Some(vela_napi::Library::new(cx, primordials, buffer_proto)?));
+            .function("setLibrary", move |cx: &mut Cx, primordials: JsValue, buffer_proto: JsValue, node_api: JsValue| -> Result<(), Throw> {
+                given.set(Some(vela_napi::Library::new(cx, primordials, buffer_proto, node_api)?));
                 Ok(())
             })
             .expect("vela:addons setLibrary registers once");

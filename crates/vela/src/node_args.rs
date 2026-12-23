@@ -25,12 +25,15 @@ macro_rules! switches {
         #[derive(Args, Default)]
         pub struct NodeFlags {
             $(
+                // On whatever `=value` follows it, as in Node.
                 #[doc = $help]
-                #[arg(long, alias = stringify!($on), overrides_with = stringify!($off), hide = $hide)]
-                pub $on: bool,
+                #[arg(long, alias = stringify!($on), overrides_with = stringify!($off), hide = $hide,
+                    num_args = 0..=1, require_equals = true, default_missing_value = "", value_name = "VALUE")]
+                pub $on: Option<String>,
                 #[doc = $help]
-                #[arg(long, alias = stringify!($off), overrides_with = stringify!($on), hide = !$hide)]
-                pub $off: bool,
+                #[arg(long, alias = stringify!($off), overrides_with = stringify!($on), hide = !$hide,
+                    num_args = 0..=1, require_equals = true, default_missing_value = "", value_name = "VALUE")]
+                pub $off: Option<String>,
             )*
             /// Set the initial Error.stackTraceLimit.
             #[arg(long, alias = "stack_trace_limit", require_equals = true, value_name = "N", value_parser = stack_limit)]
@@ -47,8 +50,8 @@ macro_rules! switches {
             pub fn values(&self) -> Vec<String> {
                 let mut values = Vec::new();
                 $(
-                    if self.$on || self.$off {
-                        values.extend([concat!("--", $key).into(), self.$on.to_string()]);
+                    if self.$on.is_some() || self.$off.is_some() {
+                        values.extend([concat!("--", $key).into(), self.$on.is_some().to_string()]);
                     }
                 )*
                 if let Some(limit) = self.stack_trace_limit {
@@ -79,6 +82,7 @@ switches! {
     expose_internals, no_expose_internals, "expose-internals", "Allow imports of internal Node modules.", false;
     experimental_websocket, no_experimental_websocket, "experimental-websocket", "Provide the WebSocket global.", true;
     experimental_webstorage, no_experimental_webstorage, "experimental-webstorage", "Provide the Web Storage globals.", true;
+    force_node_api_uncaught_exceptions_policy, no_force_node_api_uncaught_exceptions_policy, "force-node-api-uncaught-exceptions-policy", "Report what thread-safe functions of addons throw as uncaught.", false;
     use_system_ca, no_use_system_ca, "use-system-ca", "Use the system CA store.", false;
     use_openssl_ca, no_use_openssl_ca, "use-openssl-ca", "Use OpenSSL's default CA store.", false;
 }

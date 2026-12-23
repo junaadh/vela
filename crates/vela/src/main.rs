@@ -477,7 +477,7 @@ fn run_node_compat(direct: Direct, raw: &[String], style: Style) -> Result<i32, 
         (eval_code, entry_file)
     };
     #[cfg(feature = "node")]
-    let expose_internals = direct.runtime.flags.expose_internals;
+    let expose_internals = direct.runtime.flags.expose_internals.is_some();
     // Node's SelectLoadMode: `-i` without a script starts Node's REPL, after which the
     // `-e` source, if any, runs. The bootstrap starts it when told `--interactive`.
     #[cfg(feature = "node")]
@@ -673,7 +673,7 @@ fn run(command: Command, lints: LintConfig, style: Style, invocation: &[String])
             }
             #[cfg(feature = "node")]
             {
-                expose_internals = runtime.flags.expose_internals;
+                expose_internals = runtime.flags.expose_internals.is_some();
                 vela_node::set_node_flags(runtime.values());
                 vela_node::set_exec_argv(run_exec_argv(invocation), None);
             }

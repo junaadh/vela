@@ -175,6 +175,14 @@ fn calls_cross_as_in_node() {
     prints_as_node("calls");
 }
 
+/// Async contexts, callback scopes, async work and thread-safe functions, as `async_hooks` and
+/// `AsyncLocalStorage` see them, and what callbacks that throw do.
+#[cfg(feature = "node")]
+#[test]
+fn callbacks_run_in_their_async_context_as_in_node() {
+    prints_as_node("async");
+}
+
 /// `napi_run_script`, objects made with their properties, and cleanup hooks that end later.
 #[cfg(feature = "node")]
 #[test]
