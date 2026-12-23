@@ -324,10 +324,13 @@ fn only_stores(cx: &mut Cx<'_>, entry: u32, object: Val, args: u32) -> Option<()
 /// [Insn::EachNext]'s usual step, for an array with the next element there and an `f` of
 /// this program that needs nothing [Vm::enter] alone does: what `f` gave taken and `f`
 /// entered for that element, like a call by [enter_with]. Where `f` starts. `None`, with
-/// nothing changed, for anything else, which [Vm::each_next] does.
+/// nothing changed, for anything else, which [Vm::each_next] does. `BACK` is
+/// `each.backwards()`, so that neither direction pays for the other.
 #[inline(always)]
-fn each_fast(cx: &mut Cx<'_>, each: Each, ret_pc: usize) -> Option<usize> {
+fn each_fast<const BACK: bool>(cx: &mut Cx<'_>, each: Each, ret_pc: usize) -> Option<usize> {
     use crate::each_reg::*;
+    let finds = if BACK { each.finds() } else { matches!(each, Each::Find | Each::FindIndex) };
+    let reduces = each == if BACK { Each::ReduceRight } else { Each::Reduce };
     let program = cx.program;
     let vm = &mut *cx.vm;
     let (at, top) = (cx.base, cx.top);
@@ -339,17 +342,20 @@ fn each_fast(cx: &mut Cx<'_>, each: Each, ret_pc: usize) -> Option<usize> {
     let replaces = each.replaces();
     // The steps that end the loop are the slow path's.
     let truth = match each {
-        Each::Some | Each::Find | Each::FindIndex | Each::Every | Each::Filter => given.plain_truth()?,
+        Each::Some | Each::Every | Each::Filter => given.plain_truth()?,
+        _ if finds => given.plain_truth()?,
         _ => false,
     };
     let ends = match each {
-        Each::Some | Each::Find | Each::FindIndex => truth,
+        Each::Some => truth,
+        _ if finds => truth,
         Each::Every => !truth,
         _ => false,
     };
     let (index, len) = (index.as_int()?, len.as_int()?);
-    let next = index.checked_add(1)?;
-    if ends || index < 0 || next >= len {
+    // Before the first element, going back, is past every length.
+    let next = if BACK { index.wrapping_sub(1) } else { index.wrapping_add(1) };
+    if ends || index < 0 || next as u32 >= len as u32 {
         return None;
     }
     let (index, at_next, next) = (index as u32, Val::int(next), next as u32);
@@ -424,7 +430,7 @@ fn each_fast(cx: &mut Cx<'_>, each: Each, ret_pc: usize) -> Option<usize> {
         }
         _ => {}
     }
-    let acc = if each == Each::Reduce { given } else { result };
+    let acc = if reduces { given } else { result };
     let caps = captures.and_then(|rec| vm.heap.captures(rec)).unwrap_or(&[]);
     // In range, checked above. Not `[]`: a panic is a call.
     let (held, frame) = vm.regs.get_mut(at..new_top)?.split_first_chunk_mut::<FRAME>()?;
@@ -439,7 +445,7 @@ fn each_fast(cx: &mut Cx<'_>, each: Each, ret_pc: usize) -> Option<usize> {
             *reg = elems.get(i).copied().unwrap_or(Val::UNDEFINED);
         }
     } else {
-        let first = usize::from(each != Each::Reduce);
+        let first = usize::from(!reduces);
         for (i, reg) in callee_params.iter_mut().enumerate() {
             *reg = match i + first {
                 0 => acc,
@@ -1721,6 +1727,22 @@ handler! {
             slow!(op_set_index_slow)
         }
         next!(pc + 1)
+    }
+}
+
+handler! {
+    /// `op_each_next` for `reduceRight`, `findLast` and `findLastIndex`.
+    #[inline(never)]
+    fn op_each_back(code, pc, cx) {
+        decode!(Insn::EachNext { kind });
+        let each = Each::ALL[kind as usize % Each::ALL.len()];
+        if !cx.vm.heap.due()
+            && let Some(entry) = each_fast::<true>(cx, each, pc)
+        {
+            refresh!();
+            next!(entry)
+        }
+        slow!(op_each_next_slow)
     }
 }
 
@@ -3469,8 +3491,11 @@ handlers! {
     EachNext { kind } => fn op_each_next(code, pc, cx) {
         spend!();
         let each = Each::ALL[kind as usize % Each::ALL.len()];
+        if each.backwards() {
+            slow!(op_each_back)
+        }
         if !cx.vm.heap.due()
-            && let Some(entry) = each_fast(cx, each, pc)
+            && let Some(entry) = each_fast::<false>(cx, each, pc)
         {
             refresh!();
             next!(entry)

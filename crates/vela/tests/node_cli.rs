@@ -95,6 +95,13 @@ fn stack_traces_name_frames_as_node_does() {
 
 /// The expected output is Node's.
 #[test]
+fn loops_from_the_end_match_node() {
+    let output = vela().arg("tests/fixtures/loops_back.js").output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/loops_back.txt"), "{output:?}");
+}
+
+/// The expected output is Node's.
+#[test]
 fn finally_waits_and_passes_on_as_in_node() {
     let output = vela().arg("tests/fixtures/promise_finally.cjs").output().unwrap();
     assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/promise_finally.txt"), "{output:?}");

@@ -1,0 +1,253 @@
+reduceRight 1 plain none ["s,4,3,2,1",[[4,3],[3,2],[2,1],[1,0]],4]
+reduceRight 1 plain shrink ["s,4,1",[[4,3],[1,0]],1]
+reduceRight 1 plain grow ["s,4,3,2,1",[[4,3],[3,2],[2,1],[1,0]],8]
+reduceRight 1 plain drop ["s,4,2",[[4,3],[2,1]],4]
+reduceRight 1 plain write ["s,4,w3,w2,w1",[[4,3],["w3",2],["w2",1],["w1",0]],4]
+reduceRight 1 plain getter ["s,4,3,got,1",[[4,3],[3,2],["got",1],[1,0]],4]
+reduceRight 1 plain pop ["s,4,3,2,1",[[4,3],[3,2],[2,1],[1,0]],0]
+reduceRight 1 empty none ["s",[],0]
+reduceRight 1 empty shrink ["s",[],0]
+reduceRight 1 empty grow ["s",[],0]
+reduceRight 1 empty drop ["s",[],0]
+reduceRight 1 empty write ["s",[],0]
+reduceRight 1 empty getter ["s",[],0]
+reduceRight 1 empty pop ["s",[],0]
+reduceRight 1 one none ["s,7",[[7,0]],1]
+reduceRight 1 one shrink ["s,7",[[7,0]],1]
+reduceRight 1 one grow ["s,7",[[7,0]],2]
+reduceRight 1 one drop ["s,7",[[7,0]],1]
+reduceRight 1 one write ["s,7",[[7,0]],1]
+reduceRight 1 one getter ["s,7",[[7,0]],1]
+reduceRight 1 one pop ["s,7",[[7,0]],0]
+reduceRight 1 holes none ["s,4,2",[[4,3],[2,1]],5]
+reduceRight 1 holes shrink ["s,4",[[4,3]],1]
+reduceRight 1 holes grow ["s,4,2",[[4,3],[2,1]],7]
+reduceRight 1 holes drop ["s,4,2",[[4,3],[2,1]],5]
+reduceRight 1 holes write ["s,4,w3,w2,w1",[[4,3],["w3",2],["w2",1],["w1",0]],5]
+reduceRight 1 holes getter ["s,4,got",[[4,3],["got",1]],5]
+reduceRight 1 holes pop ["s,4,2",[[4,3],[2,1]],3]
+reduceRight 1 allHoles none ["s",[],3]
+reduceRight 1 allHoles shrink ["s",[],3]
+reduceRight 1 allHoles grow ["s",[],3]
+reduceRight 1 allHoles drop ["s",[],3]
+reduceRight 1 allHoles write ["s",[],3]
+reduceRight 1 allHoles getter ["s",[],3]
+reduceRight 1 allHoles pop ["s",[],3]
+reduceRight 1 undef none ["s,undefined,1,undefined",[["undef",2],[1,1],["undef",0]],3]
+reduceRight 1 undef shrink ["s,undefined,1,undefined",[["undef",2],[1,1],["undef",0]],3]
+reduceRight 1 undef grow ["s,undefined,1,undefined",[["undef",2],[1,1],["undef",0]],6]
+reduceRight 1 undef drop ["s,undefined,undefined",[["undef",2],["undef",0]],3]
+reduceRight 1 undef write ["s,undefined,w2,w1",[["undef",2],["w2",1],["w1",0]],3]
+reduceRight 1 undef getter ["s,undefined,1,undefined",[["undef",2],[1,1],["undef",0]],3]
+reduceRight 1 undef pop ["s,undefined,1,undefined",[["undef",2],[1,1],["undef",0]],0]
+reduceRight 0 plain none ["4,3,2,1",[[3,2],[2,1],[1,0]],4]
+reduceRight 0 plain shrink ["4,3,2,1",[[3,2],[2,1],[1,0]],4]
+reduceRight 0 plain grow ["4,3,2,1",[[3,2],[2,1],[1,0]],7]
+reduceRight 0 plain drop ["4,3,1",[[3,2],[1,0]],4]
+reduceRight 0 plain write ["4,3,w2,w1",[[3,2],["w2",1],["w1",0]],4]
+reduceRight 0 plain getter ["4,3,2,1",[[3,2],[2,1],[1,0]],4]
+reduceRight 0 plain pop ["4,3,2,1",[[3,2],[2,1],[1,0]],1]
+reduceRight 0 empty none TypeError: Reduce of empty array with no initial value
+reduceRight 0 empty shrink TypeError: Reduce of empty array with no initial value
+reduceRight 0 empty grow TypeError: Reduce of empty array with no initial value
+reduceRight 0 empty drop TypeError: Reduce of empty array with no initial value
+reduceRight 0 empty write TypeError: Reduce of empty array with no initial value
+reduceRight 0 empty getter TypeError: Reduce of empty array with no initial value
+reduceRight 0 empty pop TypeError: Reduce of empty array with no initial value
+reduceRight 0 one none [7,[],1]
+reduceRight 0 one shrink [7,[],1]
+reduceRight 0 one grow [7,[],1]
+reduceRight 0 one drop [7,[],1]
+reduceRight 0 one write [7,[],1]
+reduceRight 0 one getter [7,[],1]
+reduceRight 0 one pop [7,[],1]
+reduceRight 0 holes none ["4,2",[[2,1]],5]
+reduceRight 0 holes shrink ["4,2",[[2,1]],5]
+reduceRight 0 holes grow ["4,2",[[2,1]],6]
+reduceRight 0 holes drop ["4,2",[[2,1]],5]
+reduceRight 0 holes write ["4,2,w1",[[2,1],["w1",0]],5]
+reduceRight 0 holes getter ["4,2",[[2,1]],5]
+reduceRight 0 holes pop ["4,2",[[2,1]],4]
+reduceRight 0 allHoles none TypeError: Reduce of empty array with no initial value
+reduceRight 0 allHoles shrink TypeError: Reduce of empty array with no initial value
+reduceRight 0 allHoles grow TypeError: Reduce of empty array with no initial value
+reduceRight 0 allHoles drop TypeError: Reduce of empty array with no initial value
+reduceRight 0 allHoles write TypeError: Reduce of empty array with no initial value
+reduceRight 0 allHoles getter TypeError: Reduce of empty array with no initial value
+reduceRight 0 allHoles pop TypeError: Reduce of empty array with no initial value
+reduceRight 0 undef none ["undefined,1,undefined",[[1,1],["undef",0]],3]
+reduceRight 0 undef shrink ["undefined,1,undefined",[[1,1],["undef",0]],3]
+reduceRight 0 undef grow ["undefined,1,undefined",[[1,1],["undef",0]],5]
+reduceRight 0 undef drop ["undefined,1",[[1,1]],3]
+reduceRight 0 undef write ["undefined,1,w1",[[1,1],["w1",0]],3]
+reduceRight 0 undef getter ["undefined,1,undefined",[[1,1],["undef",0]],3]
+reduceRight 0 undef pop ["undefined,1,undefined",[[1,1],["undef",0]],1]
+findLast 0 plain none ["undef",[[4,3],[3,2],[2,1],[1,0]],4]
+findLast 0 plain shrink ["undef",[[4,3],["undef",2],["undef",1],[1,0]],1]
+findLast 0 plain grow ["undef",[[4,3],[3,2],[2,1],[1,0]],8]
+findLast 0 plain drop ["undef",[[4,3],["undef",2],["undef",1],["undef",0]],4]
+findLast 0 plain write ["undef",[[4,3],["w3",2],["w2",1],["w1",0]],4]
+findLast 0 plain getter ["undef",[[4,3],[3,2],["got",1],[1,0]],4]
+findLast 0 plain pop ["undef",[[4,3],[3,2],[2,1],[1,0]],0]
+findLast 0 empty none ["undef",[],0]
+findLast 0 empty shrink ["undef",[],0]
+findLast 0 empty grow ["undef",[],0]
+findLast 0 empty drop ["undef",[],0]
+findLast 0 empty write ["undef",[],0]
+findLast 0 empty getter ["undef",[],0]
+findLast 0 empty pop ["undef",[],0]
+findLast 0 one none ["undef",[[7,0]],1]
+findLast 0 one shrink ["undef",[[7,0]],1]
+findLast 0 one grow ["undef",[[7,0]],2]
+findLast 0 one drop ["undef",[[7,0]],1]
+findLast 0 one write ["undef",[[7,0]],1]
+findLast 0 one getter ["undef",[[7,0]],1]
+findLast 0 one pop ["undef",[[7,0]],0]
+findLast 0 holes none ["undef",[["undef",4],[4,3],["undef",2],[2,1],["undef",0]],5]
+findLast 0 holes shrink ["undef",[["undef",4],[4,3],["undef",2],["undef",1],["undef",0]],1]
+findLast 0 holes grow ["undef",[["undef",4],[4,3],["undef",2],[2,1],["undef",0]],8]
+findLast 0 holes drop ["undef",[["undef",4],["undef",3],["undef",2],["undef",1],["undef",0]],5]
+findLast 0 holes write ["undef",[["undef",4],["w4",3],["w3",2],["w2",1],["w1",0]],5]
+findLast 0 holes getter ["undef",[["undef",4],[4,3],["undef",2],["got",1],["undef",0]],5]
+findLast 0 holes pop ["undef",[["undef",4],[4,3],["undef",2],[2,1],["undef",0]],0]
+findLast 0 allHoles none ["undef",[["undef",2],["undef",1],["undef",0]],3]
+findLast 0 allHoles shrink ["undef",[["undef",2],["undef",1],["undef",0]],3]
+findLast 0 allHoles grow ["undef",[["undef",2],["undef",1],["undef",0]],6]
+findLast 0 allHoles drop ["undef",[["undef",2],["undef",1],["undef",0]],3]
+findLast 0 allHoles write ["undef",[["undef",2],["w2",1],["w1",0]],3]
+findLast 0 allHoles getter ["undef",[["undef",2],["undef",1],["undef",0]],3]
+findLast 0 allHoles pop ["undef",[["undef",2],["undef",1],["undef",0]],0]
+findLast 0 undef none ["undef",[["undef",2],[1,1],["undef",0]],3]
+findLast 0 undef shrink ["undef",[["undef",2],[1,1],["undef",0]],3]
+findLast 0 undef grow ["undef",[["undef",2],[1,1],["undef",0]],6]
+findLast 0 undef drop ["undef",[["undef",2],["undef",1],["undef",0]],3]
+findLast 0 undef write ["undef",[["undef",2],["w2",1],["w1",0]],3]
+findLast 0 undef getter ["undef",[["undef",2],[1,1],["undef",0]],3]
+findLast 0 undef pop ["undef",[["undef",2],[1,1],["undef",0]],0]
+findLastIndex 0 plain none [-1,[[4,3],[3,2],[2,1],[1,0]],4]
+findLastIndex 0 plain shrink [-1,[[4,3],["undef",2],["undef",1],[1,0]],1]
+findLastIndex 0 plain grow [-1,[[4,3],[3,2],[2,1],[1,0]],8]
+findLastIndex 0 plain drop [-1,[[4,3],["undef",2],["undef",1],["undef",0]],4]
+findLastIndex 0 plain write [-1,[[4,3],["w3",2],["w2",1],["w1",0]],4]
+findLastIndex 0 plain getter [-1,[[4,3],[3,2],["got",1],[1,0]],4]
+findLastIndex 0 plain pop [-1,[[4,3],[3,2],[2,1],[1,0]],0]
+findLastIndex 0 empty none [-1,[],0]
+findLastIndex 0 empty shrink [-1,[],0]
+findLastIndex 0 empty grow [-1,[],0]
+findLastIndex 0 empty drop [-1,[],0]
+findLastIndex 0 empty write [-1,[],0]
+findLastIndex 0 empty getter [-1,[],0]
+findLastIndex 0 empty pop [-1,[],0]
+findLastIndex 0 one none [-1,[[7,0]],1]
+findLastIndex 0 one shrink [-1,[[7,0]],1]
+findLastIndex 0 one grow [-1,[[7,0]],2]
+findLastIndex 0 one drop [-1,[[7,0]],1]
+findLastIndex 0 one write [-1,[[7,0]],1]
+findLastIndex 0 one getter [-1,[[7,0]],1]
+findLastIndex 0 one pop [-1,[[7,0]],0]
+findLastIndex 0 holes none [-1,[["undef",4],[4,3],["undef",2],[2,1],["undef",0]],5]
+findLastIndex 0 holes shrink [-1,[["undef",4],[4,3],["undef",2],["undef",1],["undef",0]],1]
+findLastIndex 0 holes grow [-1,[["undef",4],[4,3],["undef",2],[2,1],["undef",0]],8]
+findLastIndex 0 holes drop [-1,[["undef",4],["undef",3],["undef",2],["undef",1],["undef",0]],5]
+findLastIndex 0 holes write [-1,[["undef",4],["w4",3],["w3",2],["w2",1],["w1",0]],5]
+findLastIndex 0 holes getter [-1,[["undef",4],[4,3],["undef",2],["got",1],["undef",0]],5]
+findLastIndex 0 holes pop [-1,[["undef",4],[4,3],["undef",2],[2,1],["undef",0]],0]
+findLastIndex 0 allHoles none [-1,[["undef",2],["undef",1],["undef",0]],3]
+findLastIndex 0 allHoles shrink [-1,[["undef",2],["undef",1],["undef",0]],3]
+findLastIndex 0 allHoles grow [-1,[["undef",2],["undef",1],["undef",0]],6]
+findLastIndex 0 allHoles drop [-1,[["undef",2],["undef",1],["undef",0]],3]
+findLastIndex 0 allHoles write [-1,[["undef",2],["w2",1],["w1",0]],3]
+findLastIndex 0 allHoles getter [-1,[["undef",2],["undef",1],["undef",0]],3]
+findLastIndex 0 allHoles pop [-1,[["undef",2],["undef",1],["undef",0]],0]
+findLastIndex 0 undef none [-1,[["undef",2],[1,1],["undef",0]],3]
+findLastIndex 0 undef shrink [-1,[["undef",2],[1,1],["undef",0]],3]
+findLastIndex 0 undef grow [-1,[["undef",2],[1,1],["undef",0]],6]
+findLastIndex 0 undef drop [-1,[["undef",2],["undef",1],["undef",0]],3]
+findLastIndex 0 undef write [-1,[["undef",2],["w2",1],["w1",0]],3]
+findLastIndex 0 undef getter [-1,[["undef",2],[1,1],["undef",0]],3]
+findLastIndex 0 undef pop [-1,[["undef",2],[1,1],["undef",0]],0]
+proto reduceRight 1 holes ["s,4,2",[[4,3],[2,1]],5]
+proto shrink reduceRight 1 holes ["s,4,proto1",[[4,3],["proto1",1]],1]
+proto reduceRight 1 allHoles ["s,proto1",[["proto1",1]],3]
+proto shrink reduceRight 1 allHoles ["s,proto1",[["proto1",1]],3]
+proto reduceRight 1 plain ["s,4,3,2,1",[[4,3],[3,2],[2,1],[1,0]],4]
+proto shrink reduceRight 1 plain ["s,4,proto1,1",[[4,3],["proto1",1],[1,0]],1]
+proto reduceRight 0 holes ["4,2",[[2,1]],5]
+proto shrink reduceRight 0 holes ["4,2",[[2,1]],5]
+proto reduceRight 0 allHoles ["proto1",[],3]
+proto shrink reduceRight 0 allHoles ["proto1",[],3]
+proto reduceRight 0 plain ["4,3,2,1",[[3,2],[2,1],[1,0]],4]
+proto shrink reduceRight 0 plain ["4,3,2,1",[[3,2],[2,1],[1,0]],4]
+proto findLast 0 holes ["undef",[["undef",4],[4,3],["undef",2],[2,1],["undef",0]],5]
+proto shrink findLast 0 holes ["undef",[["undef",4],[4,3],["undef",2],["proto1",1],["undef",0]],1]
+proto findLast 0 allHoles ["undef",[["undef",2],["proto1",1],["undef",0]],3]
+proto shrink findLast 0 allHoles ["undef",[["undef",2],["proto1",1],["undef",0]],3]
+proto findLast 0 plain ["undef",[[4,3],[3,2],[2,1],[1,0]],4]
+proto shrink findLast 0 plain ["undef",[[4,3],["undef",2],["proto1",1],[1,0]],1]
+proto findLastIndex 0 holes [-1,[["undef",4],[4,3],["undef",2],[2,1],["undef",0]],5]
+proto shrink findLastIndex 0 holes [-1,[["undef",4],[4,3],["undef",2],["proto1",1],["undef",0]],1]
+proto findLastIndex 0 allHoles [-1,[["undef",2],["proto1",1],["undef",0]],3]
+proto shrink findLastIndex 0 allHoles [-1,[["undef",2],["proto1",1],["undef",0]],3]
+proto findLastIndex 0 plain [-1,[[4,3],[3,2],[2,1],[1,0]],4]
+proto shrink findLastIndex 0 plain [-1,[[4,3],["undef",2],["proto1",1],[1,0]],1]
+objproto reduceRight 1 ["s,object2:3,0",[["object2:3",2],[0,0]],3]
+objproto reduceRight 0 ["object2:3,0",[[0,0]],3]
+objproto findLast 0 [null,[["object2:3",2],[null,1],[0,0]],3]
+objproto findLastIndex 0 [-1,[["object2:3",2],[null,1],[0,0]],3]
+objproto reduceRight 1 RangeError: getter
+objproto reduceRight 0 RangeError: getter
+objproto findLast 0 RangeError: getter
+objproto findLastIndex 0 RangeError: getter
+findLast value [2,3]
+findLast none ["undef",-1,"undef",-1]
+findLast truthy [2,1,2,"undef"]
+findLast item kept 2
+thisArg [true,"s","undef","undef"]
+same array ["undef",2]
+argument count [1,4,4]
+rest 4
+initial undefined "undefined21"
+acc kinds [[[null,3],2],1]
+built-in callback [2,1,"za0a"]
+max null
+bound 1
+class as callback TypeError: Class constructor A cannot be invoked without 'new'
+proxy callback 1
+async callback 1
+generator callback 2
+closure 321
+nested 50
+long [12497500,3,-1]
+deep 0
+endless "RangeError"
+not callable reduceRight TypeError: number 5 is not a function
+not callable empty reduceRight TypeError: undefined is not a function
+null receiver reduceRight TypeError: Array.prototype.reduceRight called on null or undefined
+array-like reduceRight "-ca"
+thrown reduceRight SyntaxError: in reduceRight
+stack reduceRight at cb | at Array.reduceRight (<anonymous>)
+stack second reduceRight at cb | at Array.reduceRight (<anonymous>)
+not callable findLast TypeError: number 5 is not a function
+not callable empty findLast TypeError: undefined is not a function
+null receiver findLast TypeError: Array.prototype.findLast called on null or undefined
+array-like findLast "undef"
+thrown findLast SyntaxError: in findLast
+stack findLast at Number.cb | at Array.findLast (<anonymous>)
+stack second findLast at Number.cb | at Array.findLast (<anonymous>)
+not callable findLastIndex TypeError: number 5 is not a function
+not callable empty findLastIndex TypeError: undefined is not a function
+null receiver findLastIndex TypeError: Array.prototype.findLastIndex called on null or undefined
+array-like findLastIndex -1
+thrown findLastIndex SyntaxError: in findLastIndex
+stack findLastIndex at Number.cb | at Array.findLastIndex (<anonymous>)
+stack second findLastIndex at Number.cb | at Array.findLastIndex (<anonymous>)
+reduceRight empty TypeError: Reduce of empty array with no initial value
+reduceRight holes only TypeError: Reduce of empty array with no initial value
+empty with initial "i"
+caught inside 4
+generator body [1,"21"]
+frozen "21"
+subclass [2,1,3]
+patched "patched"
+restored 1
+name and length [["reduceRight",1],["findLast",1],["findLastIndex",1]]

@@ -211,10 +211,13 @@ pub(crate) enum Each {
     /// Synthetic stack-trace frames for `Array.prototype.sort` and `toSorted`.
     Sort,
     ToSorted,
+    ReduceRight,
+    FindLast,
+    FindLastIndex,
 }
 
 impl Each {
-    pub(crate) const ALL: [Each; 15] = [
+    pub(crate) const ALL: [Each; 18] = [
         Each::Map,
         Each::Visit,
         Each::Filter,
@@ -230,11 +233,39 @@ impl Each {
         Each::ReplaceMatches,
         Each::Sort,
         Each::ToSorted,
+        Each::ReduceRight,
+        Each::FindLast,
+        Each::FindLastIndex,
     ];
 
     /// Whether it joins what the callback gives into a string.
     pub(crate) fn replaces(self) -> bool {
         matches!(self, Each::Replace | Each::ReplaceAll | Each::ReplaceMatches)
+    }
+
+    /// Whether it iterates from the end of the array downward.
+    pub(crate) const fn backwards(self) -> bool {
+        matches!(self, Each::ReduceRight | Each::FindLast | Each::FindLastIndex)
+    }
+
+    /// Whether it passes `(acc, item, index, array)` with no `thisArg`.
+    pub(crate) const fn reduces(self) -> bool {
+        matches!(self, Each::Reduce | Each::ReduceRight)
+    }
+
+    /// Whether it visits holes as `undefined`.
+    pub(crate) const fn finds(self) -> bool {
+        matches!(self, Each::Find | Each::FindIndex | Each::FindLast | Each::FindLastIndex)
+    }
+
+    /// The element after `index`, within `0..len`.
+    pub(crate) const fn after(self, index: i64, len: u32) -> Option<u32> {
+        if self.backwards() {
+            if index > 0 { Some((index - 1) as u32) } else { None }
+        } else {
+            let next = index + 1;
+            if next >= 0 && next < len as i64 { Some(next as u32) } else { None }
+        }
     }
 
     /// Its place in [Each::ALL]: which of a program's [crate::load::Insn::EachNext] it returns to.
@@ -260,12 +291,15 @@ impl Each {
             Each::ReplaceMatches => "[Symbol.replace]",
             Each::Sort => "Array.sort",
             Each::ToSorted => "Array.toSorted",
+            Each::ReduceRight => "Array.reduceRight",
+            Each::FindLast => "Array.findLast",
+            Each::FindLastIndex => "Array.findLastIndex",
         }
     }
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 164] = [
+const ALL: [Direct; 167] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -430,6 +464,9 @@ const ALL: [Direct; 164] = [
     Direct::ArrayToSpliced,
     Direct::ArraySplice,
     Direct::ObjectToString,
+    Direct::Each(Each::ReduceRight),
+    Direct::Each(Each::FindLast),
+    Direct::Each(Each::FindLastIndex),
 ];
 
 /// A built-in function's own entry: its receiver and its arguments, where every call leaves
@@ -469,7 +506,7 @@ const LEAVES: [Leaf; ALL.len()] = leaves!(
     76 77 78 79 80 81 82 83 84 85 86 87 88 89 90 91
     92 93 94 95 96 97 98 99 100 101 102 103 104 105 106 107 108 109 110 111 112 113 114 115 116 117 118 119 120 121 122 123 124 125
     126 127 128 129 130 131 132 133 134 135 136 137 138 139 140
-    141 142 143 144 145 146 147 148 149 150 151 152 153 154 155 156 157 158 159 160 161 162 163
+    141 142 143 144 145 146 147 148 149 150 151 152 153 154 155 156 157 158 159 160 161 162 163 164 165 166
 );
 
 impl Heap {

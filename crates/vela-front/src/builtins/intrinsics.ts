@@ -248,5 +248,8 @@ const directFunctions: unknown[] = [
   Array.prototype.toSpliced,
   Array.prototype.splice,
   Object.prototype.toString,
+  Array.prototype.reduceRight,
+  Array.prototype.findLast,
+  Array.prototype.findLastIndex,
 ];
 for (let i = 0; i < directFunctions.length; i++) __vela_native("setDirect", i, directFunctions[i]);
