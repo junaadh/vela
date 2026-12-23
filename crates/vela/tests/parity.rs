@@ -372,6 +372,11 @@ fn array_positions_and_kinds() {
 }
 
 #[test]
+fn objects_convert_as_operators_and_keys_ask() {
+    agree_with_file("object_conversions.cjs");
+}
+
+#[test]
 fn json_text_of_values() {
     agree_with_file("json_layout.cjs");
     agree_with_file("json_plain.cjs");

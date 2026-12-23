@@ -16,7 +16,7 @@ use bytemuck::AnyBitPattern;
 use vela_sys::pages::Pages;
 use crate::shape::{self, Listing, NO_PROTO, ROOT, Shapes};
 use crate::value::{
-    INCLUDES, INDEX_OF, JOIN, LENGTH, NEXT, OBJECT_STRING, POP, PROTOTYPE, PUSH, Pool, S, SLICE,
+    INCLUDES, INDEX_OF, JOIN, LENGTH, NEXT, DEFAULT_STRING, OBJECT_STRING, TYPE_NAME_IDS, TYPE_NAMES, POP, PROTOTYPE, PUSH, Pool, S, SLICE,
     TO_STRING, V, VALUE_OF, Val, View, MAX_SHORT, Short, Units, is_narrow, narrow, strict_eq,
     to_number, units, widen,
 };
@@ -490,11 +490,43 @@ const TO_PRIMITIVE_SYMBOL: usize = 97;
 /// `Object.prototype.toString` and `toPrimitiveRest`, for direct object-operator conversion.
 const OBJECT_TO_STRING: usize = 98;
 pub(crate) const TO_PRIMITIVE_REST: usize = 99;
+/// The private symbols a wrapper object and a regular expression keep what they are under.
+const PRIMITIVE_SLOT: usize = 108;
+const REGEXP_MATCHER: usize = 109;
 /// `Date.prototype`'s guard and private time slot, for `Heap::json_plain`.
 const DATE_GUARD: usize = 100;
 const DATE_VALUE: usize = 101;
 /// Original `%GeneratorPrototype%.next`, for draining sync generators in `iterableOf`.
 const GENERATOR_NEXT: usize = 102;
+
+/// What an object is wanted as when it converts to a primitive.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Hint {
+    Default,
+    Number,
+    String,
+}
+
+impl Hint {
+    /// The string `[Symbol.toPrimitive]` is called with.
+    pub(crate) fn text(self) -> Val {
+        let name = |name: &str| TYPE_NAME_IDS + TYPE_NAMES.iter().position(|known| *known == name).unwrap_or(0) as u32;
+        Val::str(match self {
+            Self::Default => DEFAULT_STRING,
+            Self::Number => name("number"),
+            Self::String => name("string"),
+        })
+    }
+}
+
+/// How an object converts to a primitive.
+pub(crate) enum Conversion {
+    /// By what `method` returns, called with `hint` if there is one. `second`: nothing is
+    /// left to try when that is an object.
+    Call { method: Val, hint: Option<Hint>, second: bool },
+    /// It is this text.
+    Text(Val),
+}
 
 /// What turning a plain array to text does, while `Array.prototype` and `Object.prototype`
 /// keep their shapes and original `join`, `toString` and `valueOf`.
@@ -548,7 +580,7 @@ const BOUND_CTOR_TEMPLATE: usize = 105;
 const BOUND_ARROW_TEMPLATE: usize = 106;
 /// The prelude's `setArrayLength`.
 const SET_ARRAY_LENGTH: usize = 107;
-const INTRINSICS: usize = 108;
+const INTRINSICS: usize = 110;
 
 /// Fixed-size table of prelude-registered intrinsics (`[Val; INTRINSICS]` exceeds std's
 /// 32-element `Default` impl).
@@ -961,6 +993,9 @@ pub(crate) struct Heap {
     /// pattern engine: a loop over one string's matches widens it once. Until the next
     /// collection, which may give its block to another string.
     regexp_text: (u64, Vec<u16>),
+    /// The last structure found to have none of the slots built-in classes tell their objects
+    /// by (see `object_tag`).
+    untagged: u32,
     /// Flat match ranges reused by `Heap::replaced`.
     pub(crate) replace_matches: Vec<usize>,
     /// Reusable narrow-or-wide string builder for `replace` / `replaceAll`.
@@ -1093,6 +1128,7 @@ impl Heap {
         self.text_buf.clear();
         self.direct.clear();
         self.stepped = (NO_SHAPE, [0; 3]);
+        self.untagged = NO_SHAPE;
         self.failed = None;
         self.proto_indices = false;
         self.key_atoms.clear();
@@ -2365,6 +2401,12 @@ impl Heap {
         RunError::Fault(Fault::AccessorCall)
     }
 
+    /// The error by which an instruction calls `function` and runs again with the result.
+    pub(crate) fn ask_again(&mut self, function: Val, this: Val, args: &[Val]) -> RunError {
+        self.pending = Some(Pending { again: true, ..Pending::call(function, this, args) });
+        RunError::Fault(Fault::AccessorCall)
+    }
+
     /// The atom of `key` when finding it costs nothing: a symbol's own, or a string's met
     /// lately (`known_key`). For the caches all sites share.
     #[inline(always)]
@@ -3199,59 +3241,74 @@ impl Heap {
         matches!(self.intrinsics[intrinsic].unpack(), V::Object(_))
     }
 
-    /// The user-enterable `valueOf` or `toString` method for OrdinaryToPrimitive on plain
-    /// object `value` (`prefer_string`: `"string"` hint, else `"number"`/`"default"`), and
-    /// whether the chosen method is already the second one (`true` when `Object.prototype.valueOf`
-    /// was skipped). `None` for proxies, `[Symbol.toPrimitive]`, getters, classes,
-    /// `Object.prototype.toString`, or non-functions.
-    pub(crate) fn primitive_method(&mut self, pool: Pool<'_>, value: Val, prefer_string: bool) -> Option<(Val, bool)> {
+    /// ToPrimitive of the plain object `value` with `hint`: the function to call for it, or
+    /// what it is. `None` for proxies, getters, classes and what is not a function, which
+    /// the prelude tells apart.
+    pub(crate) fn conversion(&mut self, pool: Pool<'_>, value: Val, hint: Hint) -> Result<Option<Conversion>, RunError> {
         let V::Object(index) = value.unpack() else {
-            return None;
+            return Ok(None);
         };
-        if self.objects.get(index)?.proxy != NO_PROXY {
-            return None;
+        if self.object(index)?.proxy != NO_PROXY {
+            return Ok(None);
         }
-        let to_primitive_sym = self.intrinsics[TO_PRIMITIVE_SYMBOL];
-        let obj_value_of = self.intrinsics[OBJECT_VALUE_OF];
-        let obj_to_string = self.intrinsics[OBJECT_TO_STRING];
-        if to_primitive_sym == Val::UNDEFINED
-            || obj_value_of == Val::UNDEFINED
-            || obj_to_string == Val::UNDEFINED
-        {
-            return None;
+        let symbol = self.intrinsics[TO_PRIMITIVE_SYMBOL];
+        let (value_of, to_string) = (self.intrinsics[OBJECT_VALUE_OF], self.intrinsics[OBJECT_TO_STRING]);
+        if [symbol, value_of, to_string].contains(&Val::UNDEFINED) {
+            return Ok(None);
         }
-        let to_primitive_atom = self.key(pool, to_primitive_sym).ok()?;
-        let exotic = self.data_get(value, to_primitive_atom)?;
-        if !matches!(exotic.unpack(), V::Undefined | V::Null) {
-            return None;
+        let exotic = self.key(pool, symbol)?;
+        let Some(exotic) = self.data_get(value, exotic) else { return Ok(None) };
+        if !exotic.is_nullish() {
+            return Ok(self.enterable(exotic).then_some(Conversion::Call { method: exotic, hint: Some(hint), second: true }));
         }
-        if prefer_string {
-            let to_string = self.data_get(value, TO_STRING)?;
-            if to_string == obj_to_string
-                || !to_string.is_function()
-                || self.needs_new(to_string)
-                || self.proxy_id(to_string).is_some()
-            {
-                return None;
+        let first = if hint == Hint::String { TO_STRING } else { VALUE_OF };
+        let Some(mut method) = self.data_get(value, first) else { return Ok(None) };
+        // `Object.prototype.valueOf` gives the object: `toString` is next.
+        let second = hint != Hint::String && method == value_of;
+        if second {
+            let Some(next) = self.data_get(value, TO_STRING) else { return Ok(None) };
+            method = next;
+        }
+        if method == to_string {
+            return Ok(self.object_tag(pool, value)?.map(Conversion::Text));
+        }
+        Ok(self.enterable(method).then_some(Conversion::Call { method, hint: None, second }))
+    }
+
+    /// Whether `method` is a function a call enters as it is.
+    fn enterable(&self, method: Val) -> bool {
+        method.is_function() && !self.needs_new(method) && self.proxy_id(method).is_none()
+    }
+
+    /// `Object.prototype.toString` of a plain object or array. `None` when only the prelude
+    /// can tell: for a proxy, a getter, and what a built-in class made.
+    pub(crate) fn object_tag(&mut self, pool: Pool<'_>, value: Val) -> Result<Option<Val>, RunError> {
+        let symbol = self.intrinsics[TO_STRING_TAG];
+        // The last the prelude registers.
+        if self.intrinsics[REGEXP_MATCHER] == Val::UNDEFINED || self.constructor(value).is_some() {
+            return Ok(None);
+        }
+        if let V::Object(index) = value.unpack() {
+            let shape = self.object(index)?.shape;
+            if self.untagged != shape {
+                for slot in [PRIMITIVE_SLOT, ERROR_DATA, REGEXP_MATCHER, DATE_VALUE] {
+                    let slot = self.key(pool, self.intrinsics[slot])?;
+                    if self.shapes.property(shape, slot).is_some() {
+                        return Ok(None);
+                    }
+                }
+                self.untagged = shape;
             }
-            return Some((to_string, false));
         }
-        let value_of = self.data_get(value, VALUE_OF)?;
-        if value_of == obj_value_of {
-            let to_string = self.data_get(value, TO_STRING)?;
-            if to_string == obj_to_string
-                || !to_string.is_function()
-                || self.needs_new(to_string)
-                || self.proxy_id(to_string).is_some()
-            {
-                return None;
-            }
-            return Some((to_string, true));
-        }
-        if !value_of.is_function() || self.needs_new(value_of) || self.proxy_id(value_of).is_some() {
-            return None;
-        }
-        Some((value_of, false))
+        let tag = self.key(pool, symbol)?;
+        let Some(tag) = self.data_get(value, tag) else { return Ok(None) };
+        let V::Str(tag) = tag.unpack() else {
+            return if self.is_array(value)? { self.alloc_bytes(b"[object Array]").map(Some) } else { Ok(Some(Val::str(OBJECT_STRING))) };
+        };
+        let mut text: Vec<u16> = "[object ".encode_utf16().collect();
+        units(pool, self, tag).append_to(&mut text);
+        text.push(u16::from(b']'));
+        self.alloc_str(&text).map(Some)
     }
 
     /// The prelude function that applies an operator to `a` and `b` when one is an

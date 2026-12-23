@@ -193,7 +193,7 @@ impl Vm {
         let mut strs = Vec::with_capacity(lowered.strs.len());
         for (i, s) in lowered.strs.iter().enumerate() {
             let units = &lowered.pool[s.start as usize..(s.start + s.len) as usize];
-            strs.push(if i as u32 <= value::OBJECT_STRING {
+            strs.push(if i as u32 <= value::DEFAULT_STRING {
                 Val::str(i as u32)
             } else {
                 self.heap.literal(units)?

@@ -60,7 +60,7 @@ pub use load::StackFrame;
 /// An arbitrary-precision integer: what a JavaScript BigInt crosses as.
 pub use num_bigint::BigInt;
 pub use value::{Wide, run_while, utf8_text};
-use heap::{ClassCall, ClosureRec, ErrorKind, Heap, number_units};
+use heap::{ClassCall, ClosureRec, Conversion, ErrorKind, Heap, Hint, number_units};
 
 pub mod api;
 
@@ -1267,6 +1267,11 @@ enum AwaitingStage {
     Second { a: Option<u64>, second: bool },
     /// Converting the argument of `String(x)` / `stringOf(x)` / `templatePart(x)`.
     Text { second: bool },
+}
+
+/// What operator `code` (`operator_operands`) wants of an object.
+fn operator_hint(code: f64) -> Hint {
+    if code == 0.0 || code == LOOSE_EQ { Hint::Default } else { Hint::Number }
 }
 
 /// An instruction that called JavaScript for something it needs (a method a getter gives, a
@@ -4586,33 +4591,7 @@ impl Vm {
                             limits,
                         );
                     }
-                    let a_prim = result;
-                    if b.converts() && refuses_symbol(code, a_prim) {
-                        return Err(RunError::Fault(Fault::SymbolToNumber));
-                    }
-                    if unary || !b.converts() {
-                        return self.apply_operator(program.pool(), insn, a_prim, b, base, dst);
-                    }
-                    // Two object operands: hold `a_prim` only if it is a Number (no GC root).
-                    if let Some(n) = a_prim.as_num()
-                        && let Some((method, second)) = self.heap.primitive_method(program.pool(), b, false)
-                    {
-                        return self.enter_primitive_method(
-                            program,
-                            method,
-                            b,
-                            here,
-                            base,
-                            top,
-                            scratch,
-                            AwaitingStage::Second { a: Some(n.to_bits()), second },
-                            limits,
-                        );
-                    }
-                    let helper = self.heap.intrinsics[heap::OBJECT_OPERATOR];
-                    return self.enter_operator_helper(
-                        program, helper, code, a_prim, b, here, ret, base, top, dst, scratch, limits,
-                    );
+                    return self.convert_second(program, insn, result, b, here, ret, base, top, limits);
                 }
                 AwaitingStage::Second { a: saved_a, second } => {
                     if result.converts() {
@@ -4664,37 +4643,54 @@ impl Vm {
                 return self.apply_operator(program.pool(), insn, a_prim, b_prim, base, dst);
             }
         }
-        if a.converts() {
-            if let Some((method, second)) = self.heap.primitive_method(program.pool(), a, false) {
-                return self.enter_primitive_method(
-                    program,
-                    method,
-                    a,
-                    here,
-                    base,
-                    top,
-                    scratch,
-                    AwaitingStage::First { second },
-                    limits,
-                );
-            }
-        } else if refuses_symbol(code, a) {
-            return Err(RunError::Fault(Fault::SymbolToNumber));
-        } else if !unary && b.converts()
-            && let Some((method, second)) = self.heap.primitive_method(program.pool(), b, false)
-        {
-            return self.enter_primitive_method(
-                program,
-                method,
-                b,
-                here,
-                base,
-                top,
-                scratch,
-                AwaitingStage::Second { a: None, second },
-                limits,
-            );
+        if !a.converts() {
+            return self.convert_second(program, insn, a, b, here, ret, base, top, limits);
         }
+        match self.heap.conversion(program.pool(), a, operator_hint(code))? {
+            Some(Conversion::Call { method, hint, second }) => {
+                self.enter_primitive_method(program, method, a, hint, here, base, top, scratch, AwaitingStage::First { second }, limits)
+            }
+            Some(Conversion::Text(text)) => self.convert_second(program, insn, text, b, here, ret, base, top, limits),
+            None => self.enter_operator_helper(program, helper, code, a, b, here, ret, base, top, dst, scratch, limits),
+        }
+    }
+
+    /// The rest of `step_operator` once the first operand is the primitive `a`: converts
+    /// `b` if it has to, then applies the operator.
+    #[allow(clippy::too_many_arguments)]
+    fn convert_second(
+        &mut self,
+        program: &Program,
+        insn: Insn,
+        a: Val,
+        b: Val,
+        here: usize,
+        ret: usize,
+        base: usize,
+        top: usize,
+        limits: &Limits,
+    ) -> Result<OpStep, RunError> {
+        let Some((code, a_slot, _, dst)) = operator_operands(insn) else {
+            return Ok(OpStep::None);
+        };
+        let unary = matches!(code as u32, 9 | 10 | 17 | 18 | 19 | 20);
+        if unary || !b.converts() {
+            return self.apply_operator(program.pool(), insn, a, b, base, dst);
+        }
+        if refuses_symbol(code, a) {
+            return Err(RunError::Fault(Fault::SymbolToNumber));
+        }
+        let scratch = (top - base - 1) as u32;
+        // What `a` converted to has no root while `b` converts: only a number is held.
+        let held = if self.regs[base + a_slot as usize] == a { Some(None) } else { a.as_num().map(|n| Some(n.to_bits())) };
+        match self.heap.conversion(program.pool(), b, operator_hint(code))? {
+            Some(Conversion::Text(text)) => return self.apply_operator(program.pool(), insn, a, text, base, dst),
+            Some(Conversion::Call { method, hint, second }) if let Some(a) = held => {
+                return self.enter_primitive_method(program, method, b, hint, here, base, top, scratch, AwaitingStage::Second { a, second }, limits);
+            }
+            _ => {}
+        }
+        let helper = self.heap.intrinsics[heap::OBJECT_OPERATOR];
         self.enter_operator_helper(program, helper, code, a, b, here, ret, base, top, dst, scratch, limits)
     }
 
@@ -4765,13 +4761,16 @@ impl Vm {
             };
             return Ok(Some(Made::Value(text)));
         }
-        let Some((method, second)) = self.heap.primitive_method(program.pool(), arg, true) else {
-            return Ok(None);
+        let (method, hint, second) = match self.heap.conversion(program.pool(), arg, Hint::String)? {
+            Some(Conversion::Call { method, hint, second }) => (method, hint, second),
+            Some(Conversion::Text(text)) => return Ok(Some(Made::Value(text))),
+            None => return Ok(None),
         };
         let OpStep::Entered { base, top, pc } = self.enter_primitive_method(
             program,
             method,
             arg,
+            hint,
             here,
             base,
             top,
@@ -4791,6 +4790,7 @@ impl Vm {
         program: &Program,
         method: Val,
         receiver: Val,
+        hint: Option<Hint>,
         here: usize,
         base: usize,
         top: usize,
@@ -4801,7 +4801,7 @@ impl Vm {
         self.fault_pc = here;
         let task = self.heap.tasks.running.len();
         let (new_base, new_top, pc) =
-            self.enter_spread(program, method, receiver, &[], base, top, here, scratch, limits)?;
+            self.enter_spread(program, method, receiver, hint.map(Hint::text).as_slice(), base, top, here, scratch, limits)?;
         self.awaiting.push(Awaiting { task, base, pc: here, stage });
         Ok(OpStep::Entered { base: new_base, top: new_top, pc })
     }
@@ -5111,14 +5111,28 @@ impl Vm {
     /// The key an index instruction uses. An object is converted first: the error is the
     /// call that does it (`Fault::AccessorCall`), after which the instruction runs again.
     #[inline]
-    pub(crate) fn index_key(&mut self, pc: usize, base: usize, top: usize, key: Val) -> Result<Val, RunError> {
+    pub(crate) fn index_key(&mut self, pool: Pool<'_>, pc: usize, base: usize, top: usize, key: Val) -> Result<Val, RunError> {
         if !key.converts() {
             return Ok(key);
         }
-        match self.awaited(pc, base, top) {
-            Some(key) => Ok(key),
-            None => Err(self.heap.convert_key(key, true)),
+        self.object_key(pool, pc, base, top, key)
+    }
+
+    #[inline(never)]
+    fn object_key(&mut self, pool: Pool<'_>, pc: usize, base: usize, top: usize, key: Val) -> Result<Val, RunError> {
+        if let Some(made) = self.awaited(pc, base, top) {
+            if !made.converts() {
+                return Ok(made);
+            }
+            // Its `toString` gave an object. What this calls gives a primitive or throws.
+            let rest = self.heap.intrinsics[heap::TO_PRIMITIVE_REST];
+            return Err(self.heap.ask_again(rest, Val::UNDEFINED, &[key, Val::bool(true)]));
         }
+        Err(match self.heap.conversion(pool, key, Hint::String)? {
+            Some(Conversion::Text(text)) => return Ok(text),
+            Some(Conversion::Call { method, hint: None, .. }) => self.heap.ask_again(method, key, &[]),
+            _ => self.heap.convert_key(key, true),
+        })
     }
 
     /// `error` told with what it was about, from the instruction that raised it and its
@@ -6360,12 +6374,12 @@ impl Vm {
                 }
                 Insn::GetIndex { dst, obj, key } => {
                     let (target, key) = (r!(obj), r!(key));
-                    let key = if target.is_nullish() { key } else { self.index_key(here, base, top, key)? };
+                    let key = if target.is_nullish() { key } else { self.index_key(program.pool(), here, base, top, key)? };
                     r!(dst) = self.heap.get_index(pool, target, key)?;
                 }
                 Insn::SetIndex { obj, key, src } => {
                     let (target, key) = (r!(obj), r!(key));
-                    let key = if target.is_nullish() { key } else { self.index_key(here, base, top, key)? };
+                    let key = if target.is_nullish() { key } else { self.index_key(program.pool(), here, base, top, key)? };
                     self.heap.set_index(pool, target, key, r!(src))?;
                 }
                 Insn::PrivateGet { dst, obj, key } => r!(dst) = self.heap.private_get(pool, r!(obj), r!(key))?,
@@ -6373,7 +6387,7 @@ impl Vm {
                 Insn::PrivateAdd { obj, key, src } => self.heap.private_add(pool, r!(obj), r!(key), r!(src), false)?,
                 Insn::HasProp { dst, key, obj } => {
                     let (target, key) = (r!(obj), r!(key));
-                    let key = if target.converts() { self.index_key(here, base, top, key)? } else { key };
+                    let key = if target.converts() { self.index_key(program.pool(), here, base, top, key)? } else { key };
                     let atom = self.heap.key(pool, key)?;
                     r!(dst) = Val::bool(self.heap.has(pool, target, atom)?);
                 }

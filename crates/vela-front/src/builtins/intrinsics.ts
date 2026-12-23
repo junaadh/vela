@@ -77,6 +77,8 @@ const boundArrowTemplate = __vela_call(Function.prototype.bind, () => undefined)
 __vela_native("setIntrinsic", 105, boundCtorTemplate);
 __vela_native("setIntrinsic", 106, boundArrowTemplate);
 __vela_native("setIntrinsic", 107, setArrayLength);
+__vela_native("setIntrinsic", 108, primitiveSlot);
+__vela_native("setIntrinsic", 109, regexpMatcher);
 
 // The functions the VM can do itself, in the order of `ALL` in heap/direct.rs.
 const sampleResolving = resolvingFunctions(undefined);
@@ -245,5 +247,6 @@ const directFunctions: unknown[] = [
   Array.prototype.with,
   Array.prototype.toSpliced,
   Array.prototype.splice,
+  Object.prototype.toString,
 ];
 for (let i = 0; i < directFunctions.length; i++) __vela_native("setDirect", i, directFunctions[i]);

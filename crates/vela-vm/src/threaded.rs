@@ -2072,7 +2072,7 @@ handler! {
         let pool = cx.program.pool();
         let (target, mut key) = (r!(obj), r!(key));
         if key.converts() && !target.is_nullish() {
-            key = match cx.vm.index_key(pc, cx.base, cx.top, key) {
+            key = match cx.vm.index_key(cx.program.pool(), pc, cx.base, cx.top, key) {
                 Ok(key) => key,
                 Err(error) => fail!(error),
             };
@@ -2096,7 +2096,7 @@ handler! {
         let pool = cx.program.pool();
         let (target, value, mut key) = (r!(obj), r!(src), r!(key));
         if key.converts() && !target.is_nullish() {
-            key = match cx.vm.index_key(pc, cx.base, cx.top, key) {
+            key = match cx.vm.index_key(cx.program.pool(), pc, cx.base, cx.top, key) {
                 Ok(key) => key,
                 Err(error) => fail!(error),
             };
@@ -2118,7 +2118,7 @@ handler! {
         let pool = cx.program.pool();
         let (target, mut key) = (r!(obj), r!(key));
         if key.converts() && target.converts() {
-            key = match cx.vm.index_key(pc, cx.base, cx.top, key) {
+            key = match cx.vm.index_key(cx.program.pool(), pc, cx.base, cx.top, key) {
                 Ok(key) => key,
                 Err(error) => fail!(error),
             };

@@ -23,6 +23,9 @@ pub(crate) const EMPTY: u32 = 0;
 pub(crate) const TYPE_NAME_IDS: u32 = 1;
 /// `"[object Object]"`, after the `TYPE_NAMES`: what an object converts to.
 pub(crate) const OBJECT_STRING: u32 = TYPE_NAME_IDS + TYPE_NAMES.len() as u32;
+/// `"default"`, the hint `+` and `==` convert an object with: the last of the strings every
+/// program starts with.
+pub(crate) const DEFAULT_STRING: u32 = OBJECT_STRING + 1;
 /// Interned property names the VM itself uses, first in every program's table.
 pub(crate) const LENGTH: u32 = 0;
 pub(crate) const PUSH: u32 = 1;
@@ -932,7 +935,7 @@ pub(crate) fn quick_eq(a: Val, b: Val) -> Option<bool> {
             // Two short ones are equal exactly when their bits are.
             (S::Short(_), S::Short(_)) => Some(false),
             // Nor are two of those every program starts with.
-            (S::Const(x), S::Const(y)) if x.max(y) <= OBJECT_STRING => Some(false),
+            (S::Const(x), S::Const(y)) if x.max(y) <= DEFAULT_STRING => Some(false),
             // One too long for its length to be here is longer than any whose is.
             (S::Heap { len: x, .. }, S::Heap { len: y, .. }) if x != y => Some(false),
             (S::Heap { len, .. }, S::Short(text)) | (S::Short(text), S::Heap { len, .. }) if len != text.len() => Some(false),
