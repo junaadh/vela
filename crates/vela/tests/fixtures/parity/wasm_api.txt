@@ -200,6 +200,16 @@ validate view throws TypeError TypeError WebAssembly.validate(): Argument 0 must
 validate empty false
 validate part true
 validate none throws TypeError TypeError WebAssembly.validate(): Argument 0 must be a buffer source
+module of 1 throws CompileError CompileError WebAssembly.Module(): expected 4 bytes, fell off end @+0
+module of 3 throws CompileError CompileError WebAssembly.Module(): expected 4 bytes, fell off end @+0
+module of 4 throws CompileError CompileError WebAssembly.Module(): expected 4 bytes, fell off end @+4
+module of 7 throws CompileError CompileError WebAssembly.Module(): expected 4 bytes, fell off end @+4
+module of 8 [object WebAssembly.Module]
+module of 9 throws CompileError CompileError WebAssembly.Module(): reached end while decoding section length @+9
+module of 10 throws CompileError CompileError WebAssembly.Module(): section (code 1, "Type") extends past end of the module (length 6, remaining bytes 0) @+8
+module of 14 throws CompileError CompileError WebAssembly.Module(): section (code 1, "Type") extends past end of the module (length 6, remaining bytes 4) @+8
+module of 25 throws CompileError CompileError WebAssembly.Module(): section (code 7, "Export") extends past end of the module (length 5, remaining bytes 3) @+20
+module of 33 throws CompileError CompileError WebAssembly.Module(): section (code 10, "Code") extends past end of the module (length 6, remaining bytes 4) @+27
 member compile [function compile/1,true,true,true]
 member validate [function validate/1,true,true,true]
 member instantiate [function instantiate/1,true,true,true]
@@ -214,6 +224,8 @@ member Exception [function Exception/2,true,false,true]
 member CompileError [function CompileError/1,true,false,true]
 member LinkError [function LinkError/1,true,false,true]
 member RuntimeError [function RuntimeError/1,true,false,true]
+member compileStreaming [function compileStreaming/1,true,true,true]
+member instantiateStreaming [function instantiateStreaming/1,true,true,true]
 member Symbol(Symbol.toStringTag) [WebAssembly,false,false,true]
 Module constructor [function Module/1,,true,false,true]
 Module Symbol(Symbol.toStringTag) [WebAssembly.Module,,false,false,true]

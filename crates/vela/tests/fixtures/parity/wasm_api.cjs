@@ -139,9 +139,12 @@ show('validate empty', () => WebAssembly.validate(new Uint8Array()));
 show('validate part', () => WebAssembly.validate(new Uint8Array([1, ...id(I)]).subarray(1)));
 show('validate none', () => WebAssembly.validate());
 
+// Modules cut short.
+for (const n of [1, 3, 4, 7, 8, 9, 10, 14, 25, 33]) show('module of ' + n, () => new M(id(I).slice(0, n)));
+
 // The shape of the namespace.
 // Those that Vela does not have yet are left out.
-const missing = ['compileStreaming', 'instantiateStreaming', 'Suspending', 'promising', 'SuspendError'];
+const missing = ['Suspending', 'promising', 'SuspendError'];
 for (const k of Reflect.ownKeys(WebAssembly).filter((k) => !missing.includes(k))) show('member ' + String(k), () => { const d = Object.getOwnPropertyDescriptor(WebAssembly, k); return [d.value, d.writable, d.enumerable, d.configurable]; });
 for (const k of ['Module', 'Instance', 'Memory', 'Table', 'Global', 'CompileError', 'LinkError', 'RuntimeError']) for (const p of Reflect.ownKeys(WebAssembly[k].prototype)) show(k + ' ' + String(p), () => { const d = Object.getOwnPropertyDescriptor(WebAssembly[k].prototype, p); return [d.value ?? d.get, d.set ?? '', d.writable ?? '', d.enumerable, d.configurable]; });
 // Methods and accessors on other objects.

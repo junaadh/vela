@@ -24,6 +24,7 @@ brotli = { version = "7", default-features = false, features = ["std"] }
 ruzstd = "0.8"
 # WebAssembly. Pinned: `src/wasm.rs` nests calls into one store.
 wasmtime = { version = "=52.0.1", default-features = false, features = ["runtime", "std", "cranelift", "async", "gc", "gc-drc", "threads", "parallel-compilation", "debug"] }
+wasmparser = "0.264"
 stacker = "0.1"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-pemfile = "2"

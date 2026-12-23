@@ -14,6 +14,7 @@ use vela_host::{Registry, Resolver, Typed};
 use store::{Calls, Memories, Shared};
 use vela_sys::region::Region;
 use vela_vm::{ArrayBuffer, Cx, Invocation, JsValue, Kind, Root, Throw, TypedArray};
+use wasmparser::{Parser, Payload, TypeRef, Validator, WasmFeatures};
 use wasmtime::{
     AsContext, AsContextMut, Config, Engine, ExnRef, ExnRefPre, ExnType, Extern, ExternRef, ExternType, Func, FuncType,
     Global, GlobalType, HeapType, ImportType, Instance, Memory, MemoryType, Module,
@@ -771,50 +772,23 @@ fn leb(bytes: &[u8], at: &mut usize) -> Option<usize> {
     None
 }
 
-/// The sections of a valid module: id and contents.
-fn sections(bytes: &[u8]) -> impl Iterator<Item = (u8, &[u8])> {
-    let mut at = 8;
-    std::iter::from_fn(move || {
-        let id = *bytes.get(at)?;
-        at += 1;
-        let len = leb(bytes, &mut at)?;
-        let contents = bytes.get(at..at.checked_add(len)?)?;
-        at += len;
-        Some((id, contents))
-    })
-}
-
-/// A name at `at`, which moves past it.
-fn name<'a>(bytes: &'a [u8], at: &mut usize) -> Option<&'a [u8]> {
-    let len = leb(bytes, at)?;
-    let name = bytes.get(*at..at.checked_add(len)?)?;
-    *at += len;
-    Some(name)
+/// The parts of a valid module.
+fn payloads(bytes: &[u8]) -> impl Iterator<Item = Payload<'_>> {
+    Parser::new(0).parse_all(bytes).map_while(Result::ok)
 }
 
 /// The index each export has among what is of its kind, in order.
 fn export_indices(bytes: &[u8]) -> Vec<u32> {
-    let mut out = Vec::new();
-    for (_, contents) in sections(bytes).filter(|(id, _)| *id == 7) {
-        let mut at = 0;
-        let count = leb(contents, &mut at).unwrap_or(0);
-        for _ in 0..count {
-            let index = name(contents, &mut at).and_then(|_| {
-                at += 1;
-                leb(contents, &mut at)
-            });
-            out.push(index.unwrap_or(0) as u32);
-        }
-    }
-    out
+    let section = payloads(bytes).find_map(|payload| match payload {
+        Payload::ExportSection(section) => Some(section),
+        _ => None,
+    });
+    section.into_iter().flatten().map(|export| export.map_or(0, |export| export.index)).collect()
 }
 
 /// V8's words for what is wrong with `bytes`, which wasmtime refused.
 fn compile_error(bytes: &[u8], error: &wasmtime::Error) -> String {
     let hex = |bytes: &[u8]| bytes.iter().map(|byte| format!("{byte:02x}")).collect::<Vec<_>>().join(" ");
-    if bytes.is_empty() {
-        return "BufferSource argument is empty".into();
-    }
     for (at, what, want) in [(0, "magic word", *b"\0asm"), (4, "version", [1, 0, 0, 0])] {
         match bytes.get(at..at + 4) {
             Some(found) if found == want => {}
@@ -822,15 +796,59 @@ fn compile_error(bytes: &[u8], error: &wasmtime::Error) -> String {
             None => return format!("expected 4 bytes, fell off end @+{at}"),
         }
     }
-    let text = error.root_cause().to_string();
-    // "... (at offset 0x1f)"
-    match text.rsplit_once(" (at offset 0x") {
-        Some((text, at)) => match u64::from_str_radix(at.trim_end_matches(')'), 16) {
-            Ok(at) => format!("{text} @+{at}"),
-            Err(_) => text.into(),
-        },
-        None => text,
+    if let Some(message) = cut_short(bytes) {
+        return message;
     }
+    let Err(error) = Validator::new_with_features(WasmFeatures::all()).validate_all(bytes) else {
+        return error.root_cause().to_string();
+    };
+    let (message, offset) = (error.message(), error.offset());
+    match function_at(bytes, offset) {
+        Some(function) => format!("Compiling function #{function} failed: {message} @+{offset}"),
+        None => format!("{message} @+{offset}"),
+    }
+}
+
+/// What is wrong when a section goes on after the end of `bytes`.
+fn cut_short(bytes: &[u8]) -> Option<String> {
+    const NAMES: [&str; 14] = [
+        "Unknown", "Type", "Import", "Function", "Table", "Memory", "Global", "Export", "Start", "Element", "Code",
+        "Data", "DataCount", "Tag",
+    ];
+    let mut at = 8;
+    while let Some(&id) = bytes.get(at) {
+        let start = at;
+        at += 1;
+        let Some(len) = leb(bytes, &mut at) else {
+            return Some(format!("reached end while decoding section length @+{}", bytes.len()));
+        };
+        let left = bytes.len() - at;
+        if len > left {
+            let name = NAMES.get(usize::from(id))?;
+            return Some(format!(
+                "section (code {id}, \"{name}\") extends past end of the module (length {len}, remaining bytes {left}) @+{start}"
+            ));
+        }
+        at += len;
+    }
+    None
+}
+
+/// The index of the function whose code has the byte at `offset`.
+fn function_at(bytes: &[u8], offset: u64) -> Option<usize> {
+    let mut function = 0;
+    for payload in payloads(bytes) {
+        match payload {
+            Payload::ImportSection(section) => {
+                let imports = section.into_imports().filter_map(Result::ok);
+                function += imports.filter(|import| matches!(import.ty, TypeRef::Func(_))).count();
+            }
+            Payload::CodeSectionEntry(body) if body.range().contains(&offset) => return Some(function),
+            Payload::CodeSectionEntry(_) => function += 1,
+            _ => {}
+        }
+    }
+    None
 }
 
 fn value_type(name: &str) -> Option<ValType> {
@@ -1088,10 +1106,11 @@ pub(crate) fn install(registry: &mut Registry) {
             .function("customSections", |cx: &mut Cx, id: f64, wanted: String| -> Result<Vec<ArrayBuffer>, Throw> {
                 let compiled = self::module(id)?;
                 let mut out = Vec::new();
-                for (_, contents) in sections(&compiled.bytes).filter(|(id, _)| *id == 0) {
-                    let mut at = 0;
-                    if name(contents, &mut at) == Some(wanted.as_bytes()) {
-                        out.push(cx.new_array_buffer(&contents[at..])?);
+                for payload in payloads(&compiled.bytes) {
+                    if let Payload::CustomSection(section) = payload
+                        && section.name() == wanted
+                    {
+                        out.push(cx.new_array_buffer(section.data())?);
                     }
                 }
                 Ok(out)

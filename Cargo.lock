@@ -3041,6 +3041,7 @@ dependencies = [
  "vela-host",
  "vela-sys",
  "vela-vm",
+ "wasmparser",
  "wasmtime",
  "webpki-roots 0.26.11",
  "x509-parser",

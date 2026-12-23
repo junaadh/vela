@@ -1,0 +1,42 @@
+// WebAssembly.compileStreaming and instantiateStreaming.
+import http from 'node:http';
+const out = [];
+const bytes = (...s) => new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, ...s]);
+// (func (export "f") (param i32) (result i32) local.get 0)
+const id = bytes(1, 6, 1, 96, 1, 127, 1, 127, 3, 2, 1, 0, 7, 5, 1, 1, 102, 0, 0, 10, 6, 1, 4, 0, 32, 0, 11);
+// (import "m" "f" (func))
+const need = bytes(1, 4, 1, 96, 0, 0, 2, 7, 1, 1, 109, 1, 102, 0, 0);
+const show = async (n, f) => { try { out.push(n + ' ' + String(await f())); } catch (e) { out.push([n, 'rejects', e?.name, e?.code, e?.message ?? e].join(' ')); } };
+const wasm = { headers: { 'content-type': 'application/wasm' } };
+const { compileStreaming, instantiateStreaming } = WebAssembly;
+await show('shape', () => [compileStreaming, instantiateStreaming].map((f) => f.name + f.length));
+await show('compile', async () => (await compileStreaming(new Response(id, wasm))) instanceof WebAssembly.Module);
+await show('compile promise', async () => (await compileStreaming(Promise.resolve(new Response(id, wasm)))) instanceof WebAssembly.Module);
+await show('instantiate', async () => { const r = await instantiateStreaming(new Response(id, wasm)); return [Object.keys(r), r.instance.exports.f(4)]; });
+await show('instantiate imports', async () => (await instantiateStreaming(new Response(need, wasm), { m: { f() {} } })).instance);
+await show('instantiate no imports', () => instantiateStreaming(new Response(need, wasm)));
+await show('instantiate bad imports', () => instantiateStreaming(new Response(id, wasm), 5));
+await show('instantiate link error', () => instantiateStreaming(new Response(need, wasm), { m: {} }));
+await show('nothing', () => compileStreaming());
+await show('bytes', () => compileStreaming(id));
+await show('rejected', () => compileStreaming(Promise.reject(new RangeError('mine'))));
+await show('no type', () => compileStreaming(new Response(id)));
+await show('other type', () => compileStreaming(new Response(id, { headers: { 'content-type': 'application/wasm; charset=utf-8' } })));
+await show('status', () => compileStreaming(new Response(id, { ...wasm, status: 404 })));
+await show('used', async () => { const r = new Response(id, wasm); await r.arrayBuffer(); return compileStreaming(r); });
+await show('empty', () => compileStreaming(new Response(null, wasm)));
+await show('bad bytes', () => compileStreaming(new Response(new Uint8Array(8), wasm)));
+await show('bad bytes instantiate', () => instantiateStreaming(new Response(new Uint8Array(8), wasm)));
+const chunks = (...list) => new Response(new ReadableStream({ start(c) { for (const x of list) { if (x instanceof Error) return c.error(x); c.enqueue(x); } c.close(); } }), wasm);
+await show('chunks', async () => (await instantiateStreaming(chunks(id.slice(0, 3), id.slice(3, 20), id.slice(20)))).instance.exports.f(5));
+await show('buffer chunks', async () => (await instantiateStreaming(chunks(id.slice(0, 9).buffer, new DataView(id.slice(9).buffer)))).instance.exports.f(6));
+await show('text chunk', () => compileStreaming(chunks('text')));
+await show('broken stream', () => compileStreaming(chunks(id.slice(0, 9), new RangeError('broken'))));
+const server = http.createServer((req, res) => { res.writeHead(req.url === '/no' ? 404 : 200, { 'content-type': 'application/wasm' }); res.write(id.slice(0, 10)); setTimeout(() => res.end(id.slice(10)), 5); });
+await new Promise((done) => server.listen(0, '127.0.0.1', done));
+const at = 'http://127.0.0.1:' + server.address().port;
+await show('fetch', async () => (await instantiateStreaming(fetch(at + '/yes'))).instance.exports.f(7));
+await show('fetch 404', () => compileStreaming(fetch(at + '/no')));
+server.closeAllConnections();
+server.close();
+console.log(out.join('\n'));

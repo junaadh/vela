@@ -484,6 +484,7 @@ function sourceBytes(where: string, source: unknown, wanted = 'a buffer source')
   if (!codeGenerationAllowed()) {
     throw new CompileError(`${where}: Wasm code generation disallowed by embedder`);
   }
+  if (bytes.byteLength === 0) throw new CompileError(`${where}: BufferSource argument is empty`);
   return bytes;
 }
 
@@ -618,6 +619,31 @@ function compile(source?: unknown): Promise<Module> {
   }
 }
 
+/** [compileStreaming]'s and [instantiateStreaming]'s module. */
+async function streamed(where: string, source: unknown): Promise<number> {
+  if (!codeGenerationAllowed()) {
+    throw new CompileError(`${where}: Wasm code generation disallowed by embedder`);
+  }
+  // Loads `fetch`: only for programs that stream.
+  const { responseBytes } = require('node:internal/wasm_web_api') as typeof import('node:internal/wasm_web_api');
+  return compiled(where, await compileAsync(await responseBytes(source)));
+}
+
+async function compileStreaming(source?: unknown): Promise<Module> {
+  return new Module(adopt, await streamed('WebAssembly.compileStreaming()', source));
+}
+
+async function instantiateStreaming(source?: unknown, imports?: unknown): Promise<Instantiated> {
+  const where = 'WebAssembly.instantiateStreaming()';
+  if (imports !== undefined && !isObject(imports)) {
+    throw new TypeError(`${where}: Argument 1 must be an object`);
+  }
+  const module = await streamed(where, source);
+  // V8 names `instantiate` in what this throws.
+  const exports = instantiateFor('WebAssembly.instantiate()', module, imports);
+  return { module: new Module(adopt, module), instance: new Instance(adopt, undefined, exports) };
+}
+
 type Instantiated = Instance | { module: Module; instance: Instance };
 
 function instantiate(source?: unknown, imports?: unknown): Promise<Instantiated> {
@@ -685,6 +711,10 @@ ObjectDefineProperty(instantiate, 'length', { __proto__: null, value: 1, configu
 ObjectDefineProperty(WebAssembly, 'CompileError', { ...hidden, value: CompileError });
 ObjectDefineProperty(WebAssembly, 'LinkError', { ...hidden, value: LinkError });
 ObjectDefineProperty(WebAssembly, 'RuntimeError', { ...hidden, value: RuntimeError });
+for (const [name, value] of [['compileStreaming', compileStreaming], ['instantiateStreaming', instantiateStreaming]] as const) {
+  ObjectDefineProperty(value, 'length', { __proto__: null, value: 1, configurable: true });
+  ObjectDefineProperty(WebAssembly, name, { ...shown, value });
+}
 ObjectDefineProperty(WebAssembly, SymbolToStringTag, { __proto__: null, value: 'WebAssembly', configurable: true });
 
 export default { WebAssembly };

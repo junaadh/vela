@@ -474,6 +474,14 @@ fn wasm_promises_settle_as_in_node() {
     assert_eq!(output.status.code(), Some(0));
 }
 
+/// The expected output is Node's.
+#[test]
+fn wasm_streams_from_responses() {
+    let output = vela().arg("tests/fixtures/wasm_streaming.mjs").output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), include_str!("fixtures/wasm_streaming.txt"), "{output:?}");
+    assert_eq!(output.status.code(), Some(0));
+}
+
 #[test]
 fn wasm_growth_detaches_cached_views() {
     let out = vela()

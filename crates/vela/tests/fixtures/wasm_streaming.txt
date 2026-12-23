@@ -1,0 +1,24 @@
+shape compileStreaming1,instantiateStreaming1
+compile true
+compile promise true
+instantiate module,instance,4
+instantiate imports [object WebAssembly.Instance]
+instantiate no imports rejects TypeError  WebAssembly.instantiate(): Imports argument must be present and must be an object
+instantiate bad imports rejects TypeError  WebAssembly.instantiateStreaming(): Argument 1 must be an object
+instantiate link error rejects LinkError  WebAssembly.instantiate(): Import #0 "m" "f": function import requires a callable
+nothing rejects TypeError ERR_INVALID_ARG_TYPE The "source" argument must be an instance of Response or an Promise resolving to Response. Received undefined
+bytes rejects TypeError ERR_INVALID_ARG_TYPE The "source" argument must be an instance of Response or an Promise resolving to Response. Received an instance of Uint8Array
+rejected rejects RangeError  mine
+no type rejects TypeError ERR_WEBASSEMBLY_RESPONSE WebAssembly response has unsupported MIME type 'null'
+other type rejects TypeError ERR_WEBASSEMBLY_RESPONSE WebAssembly response has unsupported MIME type 'application/wasm; charset=utf-8'
+status rejects TypeError ERR_WEBASSEMBLY_RESPONSE WebAssembly response has status code 404
+used rejects TypeError ERR_WEBASSEMBLY_RESPONSE WebAssembly response body has already been used
+empty rejects CompileError  WebAssembly.compileStreaming(): expected 4 bytes, fell off end @+0
+bad bytes rejects CompileError  WebAssembly.compileStreaming(): expected magic word 00 61 73 6d, found 00 00 00 00 @+0
+bad bytes instantiate rejects CompileError  WebAssembly.instantiateStreaming(): expected magic word 00 61 73 6d, found 00 00 00 00 @+0
+chunks 5
+buffer chunks 6
+text chunk rejects TypeError ERR_INVALID_ARG_TYPE chunk must be an ArrayBufferView or an ArrayBuffer
+broken stream rejects RangeError  broken
+fetch 7
+fetch 404 rejects TypeError ERR_WEBASSEMBLY_RESPONSE WebAssembly response has status code 404
