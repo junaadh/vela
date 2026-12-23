@@ -375,6 +375,8 @@ pub(crate) struct View {
     made: u32,
     /// Whether it follows a resizable buffer's length instead.
     tracks: bool,
+    /// Whether the program has seen its buffer: V8 makes a small typed array's only then.
+    shown: bool,
 }
 
 // It is looked up for each element that is read.
@@ -837,6 +839,24 @@ impl Heap {
         self.view(value).is_some_and(|view| view.tracks)
     }
 
+    /// The program sees the buffer of view `value`.
+    pub(crate) fn view_show(&mut self, value: Val) {
+        if let Some(host) = self.host_of(value)
+            && host & TAG_MASK == VIEW_TAG
+            && let Some(Some(view)) = self.buffers.views.get_mut((host & !TAG_MASK) as usize)
+        {
+            view.shown = true;
+        }
+    }
+
+    /// V8's `ArrayBufferView::HasBuffer`: a view of at most 64 bytes with storage of its own
+    /// has no buffer until the program sees it.
+    pub(crate) fn view_has_buffer(&self, value: Val) -> bool {
+        self.view(value).is_some_and(|view| {
+            view.shown || view.length as usize * ElementKind::from_code(view.kind).map_or(1, ElementKind::size) > 64
+        })
+    }
+
     /// The byte length of `ArrayBuffer` `value`.
     pub(crate) fn buffer_len(&self, value: Val) -> Option<usize> {
         let index = self.buffer_index(value)?;
@@ -1005,6 +1025,7 @@ impl Heap {
             length: length as u32,
             made: length as u32,
             tracks: track,
+            shown: kind == DATA_VIEW,
         };
         let index = match self.buffers.free_views.pop() {
             Some(index) => {

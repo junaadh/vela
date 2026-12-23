@@ -1251,6 +1251,7 @@ fn evaluated_code_is_a_global_script() {
 #[test]
 fn direct_buffers_and_regexps_are_nodes() {
     for (name, expected) in [
+        ("typed_construct", include_str!("fixtures/typed_construct.txt")),
         ("regexp_paths", include_str!("fixtures/regexp_paths.txt")),
     ] {
         fixture_agrees(name, expected);

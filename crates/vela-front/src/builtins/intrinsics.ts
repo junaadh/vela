@@ -267,5 +267,6 @@ const directFunctions: unknown[] = [
   Object.getOwnPropertyDescriptor(TypedArray.prototype, "byteLength")?.get,
   Object.getOwnPropertyDescriptor(TypedArray.prototype, "byteOffset")?.get,
   Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength")?.get,
+  ...typedClasses,
 ];
 for (let i = 0; i < directFunctions.length; i++) __vela_native("setDirect", i, directFunctions[i]);

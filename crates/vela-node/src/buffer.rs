@@ -8,7 +8,7 @@
 //! which is given only arguments in range; out of range ones are clamped here, never read.
 
 use vela_host::{Registry, Typed};
-use vela_vm::{ArrayBuffer, Cx, JsString, JsValue, Throw, TypedArray, run_while, utf8_text};
+use vela_vm::{ArrayBuffer, Cx, JsString, JsValue, Kind, Throw, TypedArray, run_while, utf8_text};
 
 /// Node's `enum encoding` (src/node.h), the numbers `encodingsMap` gives each name.
 const ASCII: u8 = 0;
@@ -31,6 +31,33 @@ fn bytes_of(cx: &Cx, array: TypedArray<u8>, start: f64, end: f64) -> Result<Vec<
     let start = clamp(start, end);
     Ok(bytes[start..end].to_vec())
 }
+
+/// `value` as an index, `fallback` for undefined; `None` for what the binding has to
+/// convert or refuse.
+fn plain_index(cx: &Cx, value: JsValue, fallback: usize) -> Result<Option<usize>, Throw> {
+    if cx.kind(value)? == Kind::Undefined {
+        return Ok(Some(fallback));
+    }
+    let index = cx.as_number(value)?.filter(|n| (0.0..=f64::from(u32::MAX)).contains(n) && n.fract() == 0.0);
+    Ok(index.map(|n| n as usize))
+}
+
+/// The bytes from `start` to `end` of `array`, for a string of at most `units` of their
+/// count. `None` for arguments that Node's checks (vela/buffer_binding.ts) convert or refuse.
+fn plain_range<'a>(cx: &'a Cx, array: JsValue, start: JsValue, end: JsValue, units: fn(usize) -> usize) -> Result<Option<&'a [u8]>, Throw> {
+    let Some(array) = cx.as_typed_array::<u8>(array)? else { return Ok(None) };
+    let bytes = cx.slice(array)?;
+    if bytes.is_empty() {
+        return Ok(Some(bytes));
+    }
+    let (Some(start), Some(end)) = (plain_index(cx, start, 0)?, plain_index(cx, end, bytes.len())?) else {
+        return Ok(None);
+    };
+    Ok(bytes.get(start..end.max(start)).filter(|bytes| units(bytes.len()) <= MAX_STRING))
+}
+
+/// `buffer.constants.MAX_STRING_LENGTH`.
+const MAX_STRING: usize = (1 << 29) - 24;
 
 /// Writes `bytes` into `array` at `offset`, as far as it has room: the count written.
 fn put(cx: &mut Cx, array: TypedArray<u8>, offset: f64, bytes: &[u8]) -> Result<f64, Throw> {
@@ -692,67 +719,78 @@ pub fn install(registry: &mut Registry) {
             })
         })
         .and_then(|module| {
-            module.function("asciiSlice", |cx: &mut Cx, buf: TypedArray<u8>, start: f64, end: f64| -> Result<JsString, Throw> {
-                let bytes: Vec<u8> = bytes_of(cx, buf, start, end)?.into_iter().map(|b| b & 0x7F).collect();
-                cx.string_from_latin1(&bytes)
+            module.function("asciiSlice", |cx: &mut Cx, buf: JsValue, start: JsValue, end: JsValue| -> Result<Option<JsString>, Throw> {
+                let Some(bytes) = plain_range(cx, buf, start, end, |n| n)? else { return Ok(None) };
+                let bytes: Vec<u8> = bytes.iter().map(|b| b & 0x7F).collect();
+                cx.string_from_latin1(&bytes).map(Some)
             })
         })
         .and_then(|module| {
-            module.function("latin1Slice", |cx: &mut Cx, buf: TypedArray<u8>, start: f64, end: f64| -> Result<JsString, Throw> {
-                let bytes: Vec<u8> = bytes_of(cx, buf, start, end)?.into_iter().collect();
-                cx.string_from_latin1(&bytes)
+            module.function("latin1Slice", |cx: &mut Cx, buf: JsValue, start: JsValue, end: JsValue| -> Result<Option<JsString>, Throw> {
+                let Some(bytes) = plain_range(cx, buf, start, end, |n| n)? else { return Ok(None) };
+                let bytes = bytes.to_vec();
+                cx.string_from_latin1(&bytes).map(Some)
             })
         })
         .and_then(|module| {
             // An odd last byte is left out.
-            module.function("ucs2Slice", |cx: &mut Cx, buf: TypedArray<u8>, start: f64, end: f64| -> Result<JsString, Throw> {
-                let bytes = bytes_of(cx, buf, start, end)?;
+            module.function("ucs2Slice", |cx: &mut Cx, buf: JsValue, start: JsValue, end: JsValue| -> Result<Option<JsString>, Throw> {
+                let Some(bytes) = plain_range(cx, buf, start, end, |n| n / 2)? else { return Ok(None) };
                 let units: Vec<u16> = bytes.as_chunks::<2>().0.iter().map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect();
-                cx.string_from_units(&units)
+                cx.string_from_units(&units).map(Some)
             })
         })
         .and_then(|module| {
             // Invalid UTF-8 decodes to U+FFFD, one for each maximal subpart (WHATWG's
             // decoder, as V8's).
-            module.function("utf8Slice", |cx: &mut Cx, buf: TypedArray<u8>, start: f64, end: f64| -> Result<String, Throw> {
-                let bytes = cx.slice(buf)?;
-                let end = clamp(end, bytes.len());
-                let start = clamp(start, end);
-                Ok(utf8_text(&bytes[start..end]).into_owned())
+            module.function("utf8Slice", |cx: &mut Cx, buf: JsValue, start: JsValue, end: JsValue| -> Result<Option<String>, Throw> {
+                let Some(bytes) = plain_range(cx, buf, start, end, |n| n)? else { return Ok(None) };
+                Ok(Some(utf8_text(bytes).into_owned()))
             })
         })
         .and_then(|module| {
-            module.function("hexSlice", |cx: &mut Cx, buf: TypedArray<u8>, start: f64, end: f64| -> Result<String, Throw> {
+            module.function("hexSlice", |cx: &mut Cx, buf: JsValue, start: JsValue, end: JsValue| -> Result<Option<String>, Throw> {
+                let Some(bytes) = plain_range(cx, buf, start, end, |n| n * 2)? else { return Ok(None) };
                 const DIGITS: &[u8; 16] = b"0123456789abcdef";
-                let bytes = cx.slice(buf)?;
-                let end = clamp(end, bytes.len());
-                let start = clamp(start, end);
-                let mut out = String::with_capacity((end - start) * 2);
-                for &byte in &bytes[start..end] {
+                let mut out = String::with_capacity(bytes.len() * 2);
+                for &byte in bytes {
                     out.push(DIGITS[usize::from(byte >> 4)] as char);
                     out.push(DIGITS[usize::from(byte & 15)] as char);
                 }
-                Ok(out)
+                Ok(Some(out))
             })
         })
         .and_then(|module| {
-            module.function("base64Slice", |cx: &mut Cx, buf: TypedArray<u8>, start: f64, end: f64| -> Result<String, Throw> {
-                Ok(base64_encode(&bytes_of(cx, buf, start, end)?, false))
+            module.function("base64Slice", |cx: &mut Cx, buf: JsValue, start: JsValue, end: JsValue| -> Result<Option<String>, Throw> {
+                let Some(bytes) = plain_range(cx, buf, start, end, |n| n.div_ceil(3) * 4)? else { return Ok(None) };
+                Ok(Some(base64_encode(bytes, false)))
             })
         })
         .and_then(|module| {
-            module.function("base64urlSlice", |cx: &mut Cx, buf: TypedArray<u8>, start: f64, end: f64| -> Result<String, Throw> {
-                Ok(base64_encode(&bytes_of(cx, buf, start, end)?, true))
+            module.function("base64urlSlice", |cx: &mut Cx, buf: JsValue, start: JsValue, end: JsValue| -> Result<Option<String>, Throw> {
+                let Some(bytes) = plain_range(cx, buf, start, end, |n| (n * 4).div_ceil(3))? else { return Ok(None) };
+                Ok(Some(base64_encode(bytes, true)))
             })
         })
         .and_then(|module| {
             // Node's StringBytes::Write: `string` as `encoding` into `buf` at `offset`, at
-            // most `length` bytes: the count written.
+            // most `length` bytes: the count written, or -1 for arguments to check or convert
+            // first (see [plain_range]).
             module.function(
                 "write",
-                |cx: &mut Cx, buf: TypedArray<u8>, string: JsString, offset: f64, length: f64, encoding: f64| -> Result<f64, Throw> {
-                    let room = cx.slice(buf)?.len().saturating_sub(clamp(offset, usize::MAX));
-                    let (encoding, max) = (encoding as u8, clamp(length, room));
+                |cx: &mut Cx, buf: JsValue, string: JsValue, offset: JsValue, length: JsValue, encoding: f64| -> Result<f64, Throw> {
+                    let (Some(buf), Some(string)) = (cx.as_typed_array::<u8>(buf)?, cx.as_string(string)?) else {
+                        return Ok(-1.0);
+                    };
+                    let total = cx.slice(buf)?.len();
+                    let Some(offset) = plain_index(cx, offset, 0)?.filter(|&offset| offset <= total) else {
+                        return Ok(-1.0);
+                    };
+                    let room = total - offset;
+                    let Some(length) = plain_index(cx, length, room)? else {
+                        return Ok(-1.0);
+                    };
+                    let (encoding, max) = (encoding as u8, length.min(room));
                     let latin1 = match encoding {
                         UTF8 => cx.with_latin1(string, |text| utf8_from_latin1(text, max))?,
                         _ => None,
@@ -761,7 +799,7 @@ pub fn install(registry: &mut Registry) {
                         Some(bytes) => bytes,
                         None => encode(&cx.units(string)?, encoding, max),
                     };
-                    put(cx, buf, offset, &bytes)
+                    put(cx, buf, offset as f64, &bytes)
                 },
             )
         })

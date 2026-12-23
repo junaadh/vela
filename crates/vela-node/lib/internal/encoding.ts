@@ -1,7 +1,8 @@
 // Ported from Node.js v26.12.1, lib/internal/encoding.js
 // (MIT: see crates/vela-node/LICENSE).
 
-import { encodeUtf8, isUtf8, stringLengthUtf8, utf8Slice, write } from 'vela:node/buffer';
+import { encodeUtf8, isUtf8, stringLengthUtf8, write } from 'vela:node/buffer';
+import { utf8Slice } from 'vela:node/buffer_binding';
 import { FastBuffer } from 'node:internal/buffer';
 import { codes } from 'node:internal/errors';
 import {

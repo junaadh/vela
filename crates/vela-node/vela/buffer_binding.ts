@@ -80,10 +80,13 @@ function stringTooLong(): NativeError {
 type Slice = (buf: unknown, start?: unknown, end?: unknown) => string;
 
 // Node's StringSlice: the string `slice` makes of `buf[start, end)`, too long when
-// `lengthOf` the bytes passes V8's limit (UTF-8 is checked once decoded).
-function makeSlice(slice: (buf: Uint8Array, start: number, end: number) => string,
+// `lengthOf` the bytes passes V8's limit. The host makes it at once when no argument has to
+// be converted or refused, and else gives undefined.
+function makeSlice(slice: (buf: unknown, start: unknown, end: unknown) => string | undefined,
                    lengthOf: (bytes: number) => number): Slice {
   return function(buf, start, end) {
+    const plain = slice(buf, start, end);
+    if (plain !== undefined) return plain;
     const bytes = viewOf(buf);
     const length = bytes.byteLength;
     if (length === 0) return '';
@@ -95,7 +98,7 @@ function makeSlice(slice: (buf: Uint8Array, start: number, end: number) => strin
     }
     if (lengthOf(to - from) > kStringMaxLength) throw stringTooLong();
     const string = slice(bytes, from, to);
-    if (string.length > kStringMaxLength) throw stringTooLong();
+    if (string === undefined) throw stringTooLong();
     return string;
   };
 }
@@ -118,6 +121,8 @@ type Write = (buf: unknown, string: unknown, offset?: unknown, length?: unknown)
 // bytes (and no further than the end): the count written.
 function makeWrite(encoding: number): Write {
   return function(buf, string, offset, length) {
+    const written = host.write(buf, string, offset, length, encoding);
+    if (written >= 0) return written;
     const bytes = viewOf(buf);
     if (typeof string !== 'string') {
       throw nativeError(TypeError, 'ERR_INVALID_ARG_TYPE', 'argument must be a string');

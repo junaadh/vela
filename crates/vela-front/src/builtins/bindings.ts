@@ -208,12 +208,7 @@ const internalBinding = (function makeInternalBinding(): (name: string) => objec
         if (!ArrayBuffer.isView(view)) {
           throw new TypeError("arrayBufferViewHasBuffer expects an ArrayBufferView");
         }
-        const marked = bufferMaterializedSymbol();
-        if ((view as Properties)[marked] !== undefined) {
-          return true;
-        }
-        const bytes = (view as { byteLength?: number }).byteLength;
-        return typeof bytes === "number" && bytes > 64;
+        return __vela_native("viewHasBuffer", view);
       },
       privateSymbols: {
         arrow_message_private_symbol: arrowMessagePrivateSymbol,

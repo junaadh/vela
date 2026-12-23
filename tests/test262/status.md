@@ -6,19 +6,19 @@ TC39's test262 at the commit in `tests/test262/fetch.sh`, run by
 | | tests |
 |---|---|
 | total | 52505 |
-| pass | 44323 |
+| pass | 44443 |
 | skip | 1125 |
-| fail or not run | 7057 |
+| fail or not run | 6937 |
 
-## Commonest failures under test/intl402/PluralRules (last report)
+## Commonest failures under test/built-ins/ArrayBuffer (last report)
 
 | tests | reason | e.g. |
 |---|---|---|
-| 2 | runtime TypeError: Cannot convert a BigInt value to a number | intl402/PluralRules/prototype/select/bigint.js |
-| 1 | runtime TestNError: Actual [one, other] and expected [zero, one, two, few, many, other] should have the same contents. pluralCategories orde | intl402/PluralRules/prototype/resolvedOptions/plural-categories-order.js |
-| 1 | runtime TestNError: N.N as a String rounds up to N Expected SameValue(«», «») to be true | intl402/PluralRules/prototype/select/string-rounding-mode.js |
-| 1 | runtime TestNError: standard notation: N Expected SameValue(«», «») to be true | intl402/PluralRules/prototype/select/notation.js |
-| 1 | runtime TypeError: undefined is not a constructor | intl402/PluralRules/proto-from-ctor-realm.js |
+| 1 | runtime TestNError: Expected a RangeError but got a TestNError | built-ins/ArrayBuffer/options-maxbytelength-compared-before-object-creation.js |
+| 1 | runtime TestNError: `` option is N PiB Expected a RangeError to be thrown but no exception was thrown at all | built-ins/ArrayBuffer/options-maxbytelength-allocation-limit.js |
+| 1 | runtime TestNError: length descriptor value should be N; length value should be N | built-ins/ArrayBuffer/length.js |
+| 1 | runtime TestNError: newTarget.prototype is undefined Expected SameValue(«», «») to be true | built-ins/ArrayBuffer/newtarget-prototype-is-not-object.js |
+| 1 | runtime TypeError: undefined is not a constructor | built-ins/ArrayBuffer/proto-from-ctor-realm.js |
 
 ## By area
 
@@ -29,7 +29,7 @@ TC39's test262 at the commit in `tests/test262/fetch.sh`, run by
 | built-ins/AbstractModuleSource | 0 | 8 | 8 |
 | built-ins/AggregateError | 21 | 0 | 25 |
 | built-ins/Array | 2861 | 0 | 3094 |
-| built-ins/ArrayBuffer | 144 | 29 | 222 |
+| built-ins/ArrayBuffer | 188 | 29 | 222 |
 | built-ins/ArrayIteratorPrototype | 26 | 0 | 28 |
 | built-ins/AsyncDisposableStack | 99 | 0 | 104 |
 | built-ins/AsyncFromSyncIteratorPrototype | 38 | 0 | 38 |
@@ -73,8 +73,8 @@ TC39's test262 at the commit in `tests/test262/fetch.sh`, run by
 | built-ins/Symbol | 78 | 0 | 98 |
 | built-ins/Temporal | 4603 | 0 | 4628 |
 | built-ins/ThrowTypeError | 11 | 0 | 14 |
-| built-ins/TypedArray | 1306 | 8 | 1453 |
-| built-ins/TypedArrayConstructors | 633 | 8 | 744 |
+| built-ins/TypedArray | 1378 | 8 | 1453 |
+| built-ins/TypedArrayConstructors | 637 | 8 | 744 |
 | built-ins/Uint8Array | 8 | 2 | 70 |
 | built-ins/WeakMap | 111 | 0 | 141 |
 | built-ins/WeakRef | 24 | 0 | 29 |

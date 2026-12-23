@@ -308,24 +308,6 @@ function typedCreate(like: unknown, count: number): TypedArray {
   return made;
 }
 
-// V8 leaves a small typed array's buffer unmaterialized until `.buffer` is read.
-// Views over an existing buffer, and allocations larger than 64 bytes, already have one.
-// `globalThis` is not initialized until global.ts, which loads after this file, so the
-// symbol is kept on this prelude function. bindings.ts reads it through the same function.
-function bufferMaterializedSymbol(): symbol {
-  const holder = bufferMaterializedSymbol as unknown as Properties;
-  let slot = holder.slot as symbol | undefined;
-  if (slot === undefined) {
-    slot = __vela_native("newPrivateSymbol", "bufferMaterialized") as symbol;
-    holder.slot = slot;
-  }
-  return slot;
-}
-
-function markBufferMaterialized(view: object): void {
-  __vela_native("defineProperty", view, bufferMaterializedSymbol(), 1, 0);
-}
-
 // Makes `target` a typed array of `kind` over a new buffer of `count` elements.
 function typedAllocate(target: object, kind: number, count: number): void {
   const bytes = count * typedSizes[kind];
@@ -335,11 +317,16 @@ function typedAllocate(target: object, kind: number, count: number): void {
   __vela_native("viewNew", target, kind, new ArrayBuffer(bytes), 0, count);
 }
 
-// The typed array constructors' work: from a length, a buffer, a typed array, an
+// Whether `value` is an index as it is: no message about it is needed then.
+function isIndex(value: unknown): value is number {
+  return typeof value === "number" && value >>> 0 === value;
+}
+
+// The typed array constructors' work, past what `Heap::construct_typed` does: from a length, a buffer, a typed array, an
 // iterable or an array-like.
 function typedInit(target: object, kind: number, source: unknown, byteOffset: unknown, count: unknown): void {
   if (source === null || (typeof source !== "object" && typeof source !== "function")) {
-    typedAllocate(target, kind, toIndex(source, "Invalid typed array length: " + shownText(source)));
+    typedAllocate(target, kind, isIndex(source) ? source : toIndex(source, "Invalid typed array length: " + shownText(source)));
     return;
   }
   const size = typedSizes[kind];
@@ -348,7 +335,7 @@ function typedInit(target: object, kind: number, source: unknown, byteOffset: un
     if (__vela_native("bufferDetached", source) === 1) {
       throw new TypeError("Cannot perform Construct on a detached ArrayBuffer");
     }
-    const offset = toIndex(byteOffset, "Start offset " + shownText(byteOffset) + " is outside the bounds of the buffer");
+    const offset = isIndex(byteOffset) ? byteOffset : toIndex(byteOffset, "Start offset " + shownText(byteOffset) + " is outside the bounds of the buffer");
     if (offset % size !== 0) {
       throw new RangeError("start offset of " + typedNames[kind] + " should be a multiple of " + size);
     }
@@ -364,13 +351,13 @@ function typedInit(target: object, kind: number, source: unknown, byteOffset: un
       }
       elements = Math.floor((total - offset) / size);
     } else {
-      elements = toIndex(count, "Invalid typed array length: " + shownText(count));
+      elements = isIndex(count) ? count : toIndex(count, "Invalid typed array length: " + shownText(count));
       if (offset + elements * size > total) {
         throw new RangeError("Invalid typed array length: " + elements);
       }
     }
     __vela_native("viewNew", target, kind, source, offset, elements, track);
-    markBufferMaterialized(target);
+    __vela_native("viewShow", target);
     return;
   }
   const sourceKind: number = __vela_native("viewKind", source);
@@ -475,7 +462,7 @@ class TypedArray {
   }
   get buffer(): ArrayBuffer {
     typedKindFor(this, "buffer");
-    markBufferMaterialized(this);
+    __vela_native("viewShow", this);
     return __vela_native("viewBuffer", this);
   }
   get byteLength(): number {
@@ -1233,11 +1220,11 @@ class DataView {
     }
     const track = byteLength === undefined && bufferMaxBytes.has(buffer as object);
     __vela_native("viewNew", this, DATA_VIEW_KIND, buffer, offset, count, track);
-    markBufferMaterialized(this);
+    __vela_native("viewShow", this);
   }
   get buffer(): ArrayBuffer {
     dataViewFor(this, "buffer");
-    markBufferMaterialized(this);
+    __vela_native("viewShow", this);
     return __vela_native("viewBuffer", this);
   }
   get byteLength(): number {

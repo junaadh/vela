@@ -240,7 +240,7 @@ impl Heap {
         }
     }
 
-    fn intrinsic_weak_store(&mut self, pool: Pool<'_>, obj_which: usize, slot_which: usize) -> Result<Option<Val>, RunError> {
+    pub(super) fn intrinsic_weak_store(&mut self, pool: Pool<'_>, obj_which: usize, slot_which: usize) -> Result<Option<Val>, RunError> {
         let obj = self.intrinsics[obj_which];
         let Some(atom) = self.intrinsic_symbol_atom(pool, slot_which)? else {
             return Ok(None);

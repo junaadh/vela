@@ -608,19 +608,21 @@ declare module 'vela:node/buffer' {
   export function atob(input: string): string | -1 | -2;
   /** Base64 of the string's latin1 bytes; -1 when a character is past U+00FF. */
   export function btoa(input: string): string | -1;
-  export function asciiSlice(buf: Uint8Array, start: number, end: number): string;
-  export function latin1Slice(buf: Uint8Array, start: number, end: number): string;
-  export function ucs2Slice(buf: Uint8Array, start: number, end: number): string;
-  export function utf8Slice(buf: Uint8Array, start: number, end: number): string;
-  export function hexSlice(buf: Uint8Array, start: number, end: number): string;
-  export function base64Slice(buf: Uint8Array, start: number, end: number): string;
-  export function base64urlSlice(buf: Uint8Array, start: number, end: number): string;
+  // The slices give undefined, and `write` -1, for arguments that Node's own checks convert
+  // or refuse (see vela/buffer_binding.ts).
+  export function asciiSlice(buf: unknown, start: unknown, end: unknown): string | undefined;
+  export function latin1Slice(buf: unknown, start: unknown, end: unknown): string | undefined;
+  export function ucs2Slice(buf: unknown, start: unknown, end: unknown): string | undefined;
+  export function utf8Slice(buf: unknown, start: unknown, end: unknown): string | undefined;
+  export function hexSlice(buf: unknown, start: unknown, end: unknown): string | undefined;
+  export function base64Slice(buf: unknown, start: unknown, end: unknown): string | undefined;
+  export function base64urlSlice(buf: unknown, start: unknown, end: unknown): string | undefined;
   /**
    * Node's `StringBytes::Write`: `string` as `encoding` into `buf` at `offset`, at most
    * `length` bytes (UTF-8 and UCS-2 whole characters; hex up to the first bad pair;
    * base64 and base64url leniently): the count written.
    */
-  export function write(buf: Uint8Array, string: string, offset: number, length: number, encoding: number): number;
+  export function write(buf: unknown, string: unknown, offset: unknown, length: unknown, encoding: number): number;
   /** How far into `buffer` its bytes start at a multiple of `alignment`. */
   export function arrayBufferAlignedOffset(buffer: ArrayBuffer, alignment: number): number;
 }

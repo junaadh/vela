@@ -256,6 +256,8 @@ natives! {
     VIEW_OFFSET = "viewOffset",
     VIEW_LENGTH = "viewLength",
     VIEW_TRACKS = "viewTracks",
+    VIEW_SHOW = "viewShow",
+    VIEW_HAS_BUFFER = "viewHasBuffer",
     TYPED_SET = "typedSet",
     TYPED_COPY = "typedCopy",
     TYPED_FILL = "typedFill",
@@ -845,6 +847,11 @@ pub(crate) fn call(vm: &mut crate::Vm, program: &crate::Program, id: u32, args: 
         id::VIEW_OFFSET => Ok(Val::num(heap.view(arg(0)).map_or(0.0, |view| f64::from(view.offset)))),
         id::VIEW_LENGTH => Ok(Val::num(heap.view(arg(0)).map_or(0.0, |view| f64::from(view.length)))),
         id::VIEW_TRACKS => Ok(Val::bool(heap.view_tracks(arg(0)))),
+        id::VIEW_SHOW => {
+            heap.view_show(arg(0));
+            Ok(Val::UNDEFINED)
+        }
+        id::VIEW_HAS_BUFFER => Ok(Val::bool(heap.view_has_buffer(arg(0)))),
         // The value is converted for the kind already (`typedArraySetter`).
         id::TYPED_SET => {
             let index = num(heap, 1)?;

@@ -2,10 +2,11 @@
 //! prelude's function, which does the same and the rest, is not entered.
 
 use super::{
-    ARRAY, ARRAY_ITERATOR_NEXT, ARRAY_ITERATOR_PROTO, ARRAY_PROTO, ARRAY_VALUES, ArrayIteration, CUSTOM_PROTO, DATE_GUARD, DateNumeric, GLOBAL_OBJECT, HOLEY, ITERATOR_PROTO, ITERATOR_SELF, ITERATOR_SYMBOL, Heap, INDEX_PROPS, MAP_ENTRIES, MAP_ITERATOR_NEXT, MAP_ITERATOR_PROTO, MAP_PROTO, MAP_SET, MAP_STORE, MAX_ARRAY, NO_HOST, NO_OBJECT, NO_PROXY, NO_SHAPE, OBJECT_PROTO, PLAIN_DATE, PLAIN_ARGUMENTS, MAPPED_ARGUMENTS, PLAIN_MAP, PLAIN_REGEXP, PLAIN_SET, PLAIN_WEAK_MAP, PLAIN_WEAK_SET, SET_ADD, SET_ITERATOR_NEXT, SET_ITERATOR_PROTO, SET_PROTO, SET_STORE, SET_VALUES, CollectionIteration, TO_PRIMITIVE_SYMBOL, WEAK_MAP_STORE, WEAK_SET_STORE,
+    ARRAY, ARRAY_ITERATOR_NEXT, ARRAY_ITERATOR_PROTO, ARRAY_PROTO, ARRAY_VALUES, BUFFER_MAX_BYTES, ArrayIteration, CUSTOM_PROTO, DATE_GUARD, DateNumeric, GLOBAL_OBJECT, HOLEY, ITERATOR_PROTO, ITERATOR_SELF, ITERATOR_SYMBOL, Heap, INDEX_PROPS, MAP_ENTRIES, MAP_ITERATOR_NEXT, MAP_ITERATOR_PROTO, MAP_PROTO, MAP_SET, MAP_STORE, MAX_ARRAY, NO_HOST, NO_OBJECT, NO_PROXY, NO_SHAPE, OBJECT_PROTO, PLAIN_DATE, PLAIN_ARGUMENTS, MAPPED_ARGUMENTS, PLAIN_MAP, PLAIN_REGEXP, PLAIN_SET, PLAIN_WEAK_MAP, PLAIN_WEAK_SET, SET_ADD, SET_ITERATOR_NEXT, SET_ITERATOR_PROTO, SET_PROTO, SET_STORE, SET_VALUES, CollectionIteration, TO_PRIMITIVE_SYMBOL, WEAK_MAP_STORE, WEAK_SET_STORE,
     BOUND_ARROW_TEMPLATE, BOUND_CTOR_TEMPLATE, FUNCTION_PROTO,
     SPREADABLE_SYMBOL, STRING_ITERATOR, STRING_ITERATOR_NEXT, STRING_ITERATOR_PROTO, STRING_PROTO,
 };
+use super::buffers::ElementKind;
 use crate::shape;
 use crate::value::{
     ADD, CONFIGURABLE, ENUMERABLE, GET, INCLUDES, INDEX_OF, JOIN, LENGTH, POP, NEXT, PUSH, Pool, RETURN, S, SET, Short, SLICE, Units, V, VALUE, VALUE_OF, Val,
@@ -104,6 +105,8 @@ pub(crate) enum Direct {
     NewSet,
     NewWeakMap,
     NewWeakSet,
+    /// A typed array of the kind with this code.
+    NewTyped(u8),
     MapDelete,
     SetDelete,
     ObjectFromEntries,
@@ -315,7 +318,7 @@ impl Each {
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 183] = [
+const ALL: [Direct; 195] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -499,6 +502,18 @@ const ALL: [Direct; 183] = [
     Direct::TypedByteLength,
     Direct::TypedByteOffset,
     Direct::BufferByteLength,
+    Direct::NewTyped(0),
+    Direct::NewTyped(1),
+    Direct::NewTyped(2),
+    Direct::NewTyped(3),
+    Direct::NewTyped(4),
+    Direct::NewTyped(5),
+    Direct::NewTyped(6),
+    Direct::NewTyped(7),
+    Direct::NewTyped(8),
+    Direct::NewTyped(9),
+    Direct::NewTyped(10),
+    Direct::NewTyped(11),
 ];
 
 /// A built-in function's own entry: its receiver and its arguments, where every call leaves
@@ -539,7 +554,7 @@ const LEAVES: [Leaf; ALL.len()] = leaves!(
     92 93 94 95 96 97 98 99 100 101 102 103 104 105 106 107 108 109 110 111 112 113 114 115 116 117 118 119 120 121 122 123 124 125
     126 127 128 129 130 131 132 133 134 135 136 137 138 139 140
     141 142 143 144 145 146 147 148 149 150 151 152 153 154 155 156 157 158 159 160 161 162 163 164 165 166 167 168 169
-    170 171 172 173 174 175 176 177 178 179 180 181 182
+    170 171 172 173 174 175 176 177 178 179 180 181 182 183 184 185 186 187 188 189 190 191 192 193 194
 );
 
 impl Heap {
@@ -670,7 +685,7 @@ impl Heap {
                 .then(|| self.buffer_len(target))
                 .flatten()
                 .map(|len| Val::num(len as f64)),
-            Direct::NewRegExp | Direct::NewDate | Direct::NewPromise | Direct::NewMap | Direct::NewSet | Direct::NewWeakMap | Direct::NewWeakSet => None,
+            Direct::NewRegExp | Direct::NewDate | Direct::NewPromise | Direct::NewMap | Direct::NewSet | Direct::NewWeakMap | Direct::NewWeakSet | Direct::NewTyped(_) => None,
             // `Vm::make_call` does these.
             Direct::Call
             | Direct::Apply
@@ -1510,8 +1525,60 @@ impl Heap {
             Direct::NewSet => self.construct_collection(pool, this, args, PLAIN_SET, 1, Some(SET_ADD)),
             Direct::NewWeakMap => self.construct_collection(pool, this, args, PLAIN_WEAK_MAP, 2, None),
             Direct::NewWeakSet => self.construct_collection(pool, this, args, PLAIN_WEAK_SET, 1, None),
+            Direct::NewTyped(kind) => self.construct_typed(pool, this, args, kind),
             _ => Ok(false),
         }
+    }
+
+    /// A typed array of `kind` from a length, or over a buffer it fits in, given as plain
+    /// numbers. False, with nothing done, when only the prelude's constructor can tell.
+    fn construct_typed(&mut self, pool: Pool<'_>, this: Val, args: &[Val], kind: u8) -> Result<bool, RunError> {
+        let (Some(element), V::Object(_)) = (ElementKind::from_code(kind), this.unpack()) else {
+            return Ok(false);
+        };
+        let size = element.size();
+        let arg = |at: usize| args.get(at).copied().unwrap_or(Val::UNDEFINED);
+        let index = |value: Val| value.as_num().filter(|n| (0.0..=f64::from(u32::MAX)).contains(n) && n.fract() == 0.0).map(|n| n as usize);
+        let source = arg(0);
+        if let Some(count) = if source == Val::UNDEFINED { Some(0) } else { index(source) } {
+            // More than this and the prelude checks the length first.
+            if count > (1 << 30) / size {
+                return Ok(false);
+            }
+            let Some(buffer) = self.host_buffer(count * size, false)? else {
+                return Ok(false);
+            };
+            self.view_make(this, kind, buffer, 0.0, count as f64, false)?;
+            return Ok(true);
+        }
+        let (Some(total), Some(false)) = (self.buffer_len(source), self.buffer_detached(source)) else {
+            return Ok(false);
+        };
+        let Some(offset) = (if arg(1) == Val::UNDEFINED { Some(0) } else { index(arg(1)) }) else {
+            return Ok(false);
+        };
+        if offset % size != 0 || offset > total {
+            return Ok(false);
+        }
+        let count = if arg(2) == Val::UNDEFINED {
+            // A view of a resizable buffer follows the buffer's length.
+            let resizable = match self.intrinsic_weak_store(pool, BUFFER_MAX_BYTES, WEAK_MAP_STORE)? {
+                Some(store) => self.collection_has(pool, store, source)?,
+                None => true,
+            };
+            if resizable || total % size != 0 {
+                return Ok(false);
+            }
+            (total - offset) / size
+        } else {
+            match index(arg(2)) {
+                Some(count) if count <= (total - offset) / size => count,
+                _ => return Ok(false),
+            }
+        };
+        self.view_make(this, kind, source, offset as f64, count as f64, false)?;
+        self.view_show(this);
+        Ok(true)
     }
 
     /// `new Map()`, `new Set()`, `new WeakMap()` or `new WeakSet()` with no entries,
