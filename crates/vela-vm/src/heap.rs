@@ -489,6 +489,8 @@ const ARRAY_TO_STRING: usize = 94;
 pub(crate) const TO_PROPERTY_KEY: usize = 95;
 /// The prelude's `proxyGetRefused`.
 pub(crate) const PROXY_GET_REFUSED: usize = 120;
+/// What `matchAll` returns, for `Heap::match_all`.
+const PLAIN_MATCH_ITERATOR: usize = 121;
 /// `Object.prototype.valueOf` and `Symbol.toPrimitive`, for plain array-to-string conversion.
 const OBJECT_VALUE_OF: usize = 96;
 const TO_PRIMITIVE_SYMBOL: usize = 97;
@@ -593,7 +595,7 @@ pub(super) const REGEXP_CLASS: usize = 115;
 pub(super) const REGEXP_SPECIES_GETTER: usize = 116;
 /// `bufferMaxBytes` (WeakMap), for `structuredClonePlain`.
 pub(super) const BUFFER_MAX_BYTES: usize = 117;
-const INTRINSICS: usize = 121;
+const INTRINSICS: usize = 122;
 /// The most bytes `concat_few` joins on the stack.
 const FEW: usize = 96;
 

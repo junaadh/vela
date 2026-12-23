@@ -6,15 +6,14 @@ TC39's test262 at the commit in `tests/test262/fetch.sh`, run by
 | | tests |
 |---|---|
 | total | 52505 |
-| pass | 44655 |
+| pass | 44778 |
 | skip | 1125 |
-| fail or not run | 6725 |
+| fail or not run | 6602 |
 
-## Commonest failures under test/annexB/built-ins (last report)
+## Commonest failures under test/built-ins/RegExpStringIteratorPrototype (last report)
 
 | tests | reason | e.g. |
 |---|---|---|
-| 2 | runtime TestNError: Code unit: dN Expected SameValue(«», «») to be true | annexB/built-ins/RegExp/RegExp-leading-escape-BMP.js |
 
 ## By area
 
@@ -58,12 +57,12 @@ TC39's test262 at the commit in `tests/test262/fetch.sh`, run by
 | built-ins/Proxy | 272 | 1 | 311 |
 | built-ins/Reflect | 134 | 0 | 153 |
 | built-ins/RegExp | 1865 | 0 | 1897 |
-| built-ins/RegExpStringIteratorPrototype | 16 | 0 | 17 |
+| built-ins/RegExpStringIteratorPrototype | 17 | 0 | 17 |
 | built-ins/Set | 381 | 0 | 384 |
 | built-ins/SetIteratorPrototype | 5 | 0 | 11 |
 | built-ins/ShadowRealm | 0 | 64 | 64 |
 | built-ins/SharedArrayBuffer | 100 | 0 | 105 |
-| built-ins/String | 1102 | 0 | 1238 |
+| built-ins/String | 1224 | 0 | 1238 |
 | built-ins/StringIteratorPrototype | 6 | 0 | 7 |
 | built-ins/SuppressedError | 18 | 0 | 22 |
 | built-ins/Symbol | 78 | 0 | 98 |

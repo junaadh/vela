@@ -1261,6 +1261,7 @@ fn direct_buffers_and_regexps_are_nodes() {
         ("direct_groupby", include_str!("fixtures/direct_groupby.txt")),
         ("direct_proxy", include_str!("fixtures/direct_proxy.txt")),
         ("shown_values", include_str!("fixtures/shown_values.txt")),
+        ("match_all", include_str!("fixtures/match_all.txt")),
         ("date_locale_kept", include_str!("fixtures/date_locale_kept.txt")),
         ("regexp_paths", include_str!("fixtures/regexp_paths.txt")),
     ] {

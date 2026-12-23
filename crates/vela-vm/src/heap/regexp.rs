@@ -58,6 +58,9 @@ pub(crate) struct Regexps {
 impl Regexps {
     /// Clears cached `(source, flags)` literal bits on heap reset (const ids depend on the program).
     pub(crate) fn clear_literals(&mut self) {
+        for pattern in &mut self.items {
+            pattern.groups_shape = super::NO_SHAPE;
+        }
         for entry in &mut self.literals {
             entry.2 = u32::MAX;
         }
@@ -91,9 +94,47 @@ struct Pattern {
     sticky_or_indices: bool,
     /// Conservative flag: false when `source` cannot contain a named capture group `(?<name>...)`.
     has_named: bool,
+    /// The named groups with their places among the captures; `None` when only the engine can tell.
+    names: Option<Names>,
+    /// The structure of a match's `groups`, once one was made; for names that differ.
+    groups_shape: u32,
     starts: Option<Starts>,
     /// What matches it instead of `regex`, if it is simple enough.
     sequence: Option<Sequence>,
+}
+
+type Names = Box<[(Box<[u16]>, usize)]>;
+
+/// The named groups of the valid pattern `source`, in order, with their places among all the
+/// groups. `None` for a name with an escape, and for `v`, whose classes nest.
+fn group_names(source: &[u16], flags: &str) -> Option<Names> {
+    if flags.contains('v') {
+        return None;
+    }
+    let is = |at: usize, unit: u8| source.get(at) == Some(&u16::from(unit));
+    let (mut names, mut groups, mut class, mut at) = (Vec::new(), 0, false, 0);
+    while at < source.len() {
+        if is(at, b'\\') {
+            at += 1;
+        } else if class {
+            class = !is(at, b']');
+        } else if is(at, b'[') {
+            class = true;
+        } else if is(at, b'(') && !is(at + 1, b'?') {
+            groups += 1;
+        } else if is(at, b'(') && is(at + 2, b'<') && !is(at + 3, b'=') && !is(at + 3, b'!') {
+            let name = &source[at + 3..];
+            let name = &name[..name.iter().position(|&unit| unit == u16::from(b'>'))?];
+            if name.contains(&u16::from(b'\\')) {
+                return None;
+            }
+            names.push((name.into(), groups));
+            groups += 1;
+            at += 3 + name.len();
+        }
+        at += 1;
+    }
+    Some(names.into())
 }
 
 /// From this many units on, looking for how a match starts first pays off.
@@ -321,8 +362,8 @@ struct Matcher {
 }
 
 /// Adds the replacement text `with` for match `entry` (`[start, end, cap0_start, cap0_end, ...]`)
-/// in `text` to `out`, its `$` patterns filled in (GetSubstitution, without named groups).
-fn substitute(with: &[u16], text: Units<'_>, entry: &[usize], out: &mut super::TextBuf) {
+/// in `text` to `out`, its `$` patterns filled in (GetSubstitution); `names` are the pattern's.
+fn substitute(with: &[u16], text: Units<'_>, entry: &[usize], names: &[(Box<[u16]>, usize)], out: &mut super::TextBuf) {
     let (m_start, m_end, caps) = (entry[0], entry[1], &entry[2..]);
     let cap_count = caps.len() / 2;
     let digit = |at: usize| with.get(at).and_then(|&unit| char::from_u32(unit.into())?.to_digit(10)).map(|digit| digit as usize);
@@ -340,6 +381,12 @@ fn substitute(with: &[u16], text: Units<'_>, entry: &[usize], out: &mut super::T
             (b'&', _) => Some((m_start..m_end, 2)),
             (b'`', _) => Some((0..m_start, 2)),
             (b'\'', _) => Some((m_end..text.len(), 2)),
+            (b'<', _) if !names.is_empty() => with[at..].iter().position(|&unit| unit == u16::from(b'>')).map(|end| {
+                // Of groups with one name, at most one took part.
+                let name = &with[at + 2..at + end];
+                let place = names.iter().filter(|known| *known.0 == *name).map(|known| known.1 * 2).find(|&i| caps[i] != usize::MAX);
+                (place.map_or(0..0, |i| caps[i]..caps[i + 1]), end + 1)
+            }),
             (_, Some(one)) => {
                 let two = digit(at + 2).map(|next| one * 10 + next).filter(|&two| two <= cap_count);
                 let (index, used) = two.map_or((one, 2), |two| (two, 3));
@@ -607,6 +654,8 @@ impl Heap {
                     global: text.contains('g'),
                     sticky_or_indices: text.contains(['y', 'd']),
                     has_named,
+                    names: if has_named { group_names(&source, &text) } else { Some(Box::default()) },
+                    groups_shape: super::NO_SHAPE,
                     starts: Starts::of(&source, &text),
                     sequence: Sequence::of(&source, &text),
                     source: (*source).into(),
@@ -765,13 +814,15 @@ impl Heap {
     /// What `subject.replace(pattern, ...)` replaces, or with `every` `replaceAll`: writes
     /// each match flat into `out` as `[start, end, cap0_start, cap0_end, ...]` (`usize::MAX`
     /// for a missing capture) and returns the capture count per match. `None`, with nothing
-    /// done, when only the prelude can tell. For a pattern with `g`, `lastIndex` is 0 after it.
+    /// done, when only the prelude can tell; so too for a pattern with named groups, unless
+    /// `named`. For a pattern with `g`, `lastIndex` is 0 after it.
     pub(crate) fn replaced(
         &mut self,
         pool: Pool<'_>,
         subject: Val,
         pattern: Val,
         every: bool,
+        named: bool,
         out: &mut Vec<usize>,
     ) -> Result<Option<usize>, RunError> {
         out.clear();
@@ -796,15 +847,13 @@ impl Heap {
         let Some(matcher) = self.matcher(pattern).filter(|matcher| matcher.global || !every) else {
             return Ok(None);
         };
+        if matcher.has_named && self.names_of(matcher.pattern).is_none_or(|names| !named && !names.is_empty()) {
+            return Ok(None);
+        }
         let mut captures = 0usize;
-        let mut has_named = false;
         let mut last: Option<Found> = None;
         self.regexp_search(pool, matcher.pattern, subject, 0, |found| {
             if last.is_none() {
-                if matcher.has_named && found.named_groups().next().is_some() {
-                    has_named = true;
-                    return false;
-                }
                 captures = found.captures().len();
             }
             out.push(found.range.start);
@@ -824,10 +873,6 @@ impl Heap {
             last = Some(found);
             matcher.global
         })?;
-        if has_named {
-            out.clear();
-            return Ok(None);
-        }
         if matcher.global {
             self.slots.data[matcher.start] = Val::num(0.0);
         }
@@ -963,6 +1008,11 @@ impl Heap {
         Ok(first)
     }
 
+    /// The named groups of compiled `pattern`; `None` when only the engine can tell.
+    fn names_of(&self, pattern: Val) -> Option<&[(Box<[u16]>, usize)]> {
+        self.regexps.items.get(pattern.as_num()? as usize)?.names.as_deref()
+    }
+
     /// How to match with `regexp`, if it is as `regexp_plain` tells and has no `y` or `d`.
     fn matcher(&self, regexp: Val) -> Option<Matcher> {
         // Its structure is that of a `RegExp` just made, so it is not frozen either.
@@ -996,7 +1046,7 @@ impl Heap {
             return Ok(None);
         };
         let mut all = std::mem::take(&mut self.replace_matches);
-        let captures = match self.replaced(pool, subject, pattern, every, &mut all) {
+        let captures = match self.replaced(pool, subject, pattern, every, true, &mut all) {
             Ok(Some(c)) => c,
             Ok(None) => {
                 self.put_replace_matches(all);
@@ -1022,11 +1072,12 @@ impl Heap {
             let (t, w) = (super::units(pool, self, text), super::units(pool, self, with));
             // Widened once, only for `$` patterns.
             let patterns = has_dollar.then(|| w.wide());
+            let names = if has_dollar { self.matcher(pattern).and_then(|matcher| self.names_of(matcher.pattern)).unwrap_or_default() } else { &[] };
             let mut next = 0;
             for entry in all.chunks_exact(stride) {
                 out.push_part(t, next..entry[0]);
                 match &patterns {
-                    Some(patterns) => substitute(patterns, t, entry, &mut out),
+                    Some(patterns) => substitute(patterns, t, entry, names, &mut out),
                     None => out.push_str(w),
                 }
                 next = entry[1];
@@ -1176,7 +1227,7 @@ impl Heap {
         let V::Str(text) = subject.unpack() else {
             return Ok(None);
         };
-        let Some(Matcher { start, last, pattern, global, has_named }) = self.matcher(regexp) else {
+        let Some(Matcher { start, last, pattern, global, .. }) = self.matcher(regexp) else {
             return Ok(None);
         };
         if global && direct == Direct::StringMatch {
@@ -1213,25 +1264,137 @@ impl Heap {
             }
             return Ok(Some(if test { Val::bool(false) } else { Val::NULL }));
         };
-        if !test && has_named && found.named_groups().next().is_some() {
-            return Ok(None);
-        }
         self.remember_legacy(subject, &found);
-        let matched = if test { Val::bool(true) } else { self.regexp_match(pool, subject, text, &found)? };
+        let matched = if test { Val::bool(true) } else { self.regexp_match(pool, pattern, subject, text, &found)? };
         if global {
             self.slots.data[start] = Val::num(found.range.end as f64);
         }
         Ok(Some(matched))
     }
 
-    /// What `exec` returns for `found`, which has no named groups: the match and its groups,
-    /// with `index`, `input` and `groups`.
-    fn regexp_match(&mut self, pool: Pool<'_>, subject: Val, text: S, found: &Found) -> Result<Val, RunError> {
+    /// `matchAll` of string `subject` with a plain, global `regexp`: the iterator, which has a
+    /// `RegExp` of its own.
+    pub(super) fn match_all(&mut self, pool: Pool<'_>, subject: Val, regexp: Val) -> Result<Option<Val>, RunError> {
+        let Some(Matcher { start, last, global: true, .. }) = self.matcher(regexp) else {
+            return Ok(None);
+        };
+        if !matches!(subject.unpack(), V::Str(_))
+            || !self.plain_species(regexp, self.intrinsics[super::REGEXP_CLASS], self.intrinsics[super::REGEXP_SPECIES_GETTER])
+        {
+            return Ok(None);
+        }
+        let mut slots = [Val::UNDEFINED; 4];
+        slots.copy_from_slice(&self.slots.data[start..start + 4]);
+        // ToLength.
+        slots[0] = Val::num(if last >= 1.0 { last.trunc().min(9_007_199_254_740_991.0) } else { 0.0 });
+        let V::Str(flags) = slots[3].unpack() else {
+            return Ok(None);
+        };
+        let unicode = super::units(pool, self, flags).wide().iter().any(|&flag| flag == u16::from(b'u') || flag == u16::from(b'v'));
+        let own = self.new_object(slots.len())?;
+        let out = self.new_object(3)?;
+        let state = Val::num(if unicode { 3.0 } else { 2.0 });
+        if !self.fill(own, self.intrinsics[super::PLAIN_REGEXP], &slots)?
+            || !self.fill(out, self.intrinsics[super::PLAIN_MATCH_ITERATOR], &[own, subject, state])?
+        {
+            return Ok(None);
+        }
+        Ok(Some(out))
+    }
+
+    /// `next` of a `matchAll` iterator whose `RegExp` is still plain. Its slots are those of
+    /// the prelude's `RegExpStringIterator`.
+    pub(super) fn match_iterator_next(&mut self, pool: Pool<'_>, target: Val) -> Result<Option<Val>, RunError> {
+        let (V::Object(index), V::Object(made)) = (target.unpack(), self.intrinsics[super::PLAIN_MATCH_ITERATOR].unpack()) else {
+            return Ok(None);
+        };
+        let (rec, shape) = (self.object(index)?, self.object(made)?.shape);
+        if rec.shape != shape || rec.proxy != super::NO_PROXY {
+            return Ok(None);
+        }
+        let start = rec.start as usize;
+        let [regexp, subject, state] = self.slots.data[start..start + 3] else {
+            return Ok(None);
+        };
+        let state = state.as_num().unwrap_or(0.0);
+        if state == 0.0 {
+            return self.new_iterator_result(pool, Val::UNDEFINED, true).map(Some);
+        }
+        let Some(matched) = self.regexp_call(pool, Direct::RegExpExec, regexp, &[subject])? else {
+            return Ok(None);
+        };
+        let done = matched == Val::NULL;
+        if done || state == 1.0 {
+            self.slots.data[start + 2] = Val::num(0.0);
+        } else if let (V::Array(items), V::Str(text), V::Object(regexp)) = (matched.unpack(), subject.unpack(), regexp.unpack())
+            && let Some(V::Str(whole)) = self.elements(items).first().map(|item| item.unpack())
+            && super::units(pool, self, whole).len() == 0
+        {
+            // AdvanceStringIndex, past an empty match.
+            let last = self.object(regexp)?.start as usize;
+            let at = self.slots.data[last].as_num().unwrap_or(0.0);
+            let text = super::units(pool, self, text);
+            let unit = |i: usize| text.get(i).unwrap_or(0);
+            let pair = state == 3.0 && (0xD800..0xDC00).contains(&unit(at as usize)) && (0xDC00..0xE000).contains(&unit(at as usize + 1));
+            self.slots.data[last] = Val::num(at + if pair { 2.0 } else { 1.0 });
+        }
+        self.new_iterator_result(pool, if done { Val::UNDEFINED } else { matched }, done).map(Some)
+    }
+
+    /// The `groups` of `found`, a match of compiled `pattern`: `undefined` without a named one.
+    fn named_captures(&mut self, pool: Pool<'_>, pattern: Val, text: S, found: &Found) -> Result<Val, RunError> {
+        let place = pattern.as_num().unwrap_or(0.0) as usize;
+        let Some((shape, count)) = self.regexps.items.get(place).map(|known| (known.groups_shape, known.names.as_ref().map(|names| names.len()))) else {
+            return Err(RunError::Fault(Fault::RegExpPattern));
+        };
+        if count == Some(0) {
+            return Ok(Val::UNDEFINED);
+        }
+        if shape != super::NO_SHAPE
+            && let Some(count) = count
+            && let Some(made) = self.try_new_object_with(shape, count as u32, super::NO_MADE_FUNC)
+            && let V::Object(index) = made.unpack()
+        {
+            let start = self.object(index)?.start as usize;
+            for i in 0..count {
+                let group = self.regexps.items[place].names.as_ref().and_then(|names| found.captures().get(names[i].1)?.clone());
+                self.slots.data[start + i] = match group {
+                    Some(range) => self.substring(pool, text, range.start, range.end)?,
+                    None => Val::UNDEFINED,
+                };
+            }
+            return Ok(made);
+        }
+        let mut groups = Val::UNDEFINED;
+        for (name, range) in found.named_groups() {
+            if groups == Val::UNDEFINED {
+                groups = self.new_object_proto(Val::NULL)?;
+            }
+            let units: Vec<u16> = name.encode_utf16().collect();
+            let atom = self.atom(pool, &units);
+            let value = match range {
+                Some(range) => self.substring(pool, text, range.start, range.end)?,
+                None => Val::UNDEFINED,
+            };
+            self.define(pool, groups, atom, value, crate::shape::DATA)?;
+        }
+        if let V::Object(index) = groups.unpack() {
+            let shape = self.object(index)?.shape;
+            if Some(self.shapes.len(shape) as usize) == count {
+                self.regexps.items[place].groups_shape = shape;
+            }
+        }
+        Ok(groups)
+    }
+
+    /// What `exec` returns for `found`: the match and its groups, with `index`, `input` and
+    /// `groups`.
+    fn regexp_match(&mut self, pool: Pool<'_>, pattern: Val, subject: Val, text: S, found: &Found) -> Result<Val, RunError> {
         let V::Array(made) = self.intrinsics[super::PLAIN_MATCH].unpack() else {
             return Err(RunError::Fault(Fault::ArrayRange));
         };
         let shape = self.object(self.array(made)?.props)?.shape;
-        let named = [Val::num(found.range.start as f64), subject, Val::UNDEFINED];
+        let named = [Val::num(found.range.start as f64), subject, self.named_captures(pool, pattern, text, found)?];
         if self.shapes.len(shape) as usize != named.len() {
             return Err(RunError::Fault(Fault::ObjectRange));
         }

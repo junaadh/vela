@@ -1,0 +1,63 @@
+/\d/g [["1",1,"a1b2c3","none"],["2",3,"a1b2c3","none"],["3",5,"a1b2c3","none"]]
+/x/g []
+/(?:)/g [["",0,"","none"]]
+/(?:)/g [["",0,"abc","none"],["",1,"abc","none"],["",2,"abc","none"],["",3,"abc","none"]]
+/(?:)/g [["",0,"a😀b","none"],["",1,"a😀b","none"],["",2,"a😀b","none"],["",3,"a😀b","none"],["",4,"a😀b","none"]]
+/(?:)/gu [["",0,"a😀b","none"],["",1,"a😀b","none"],["",3,"a😀b","none"],["",4,"a😀b","none"]]
+/(?<y>\d+)-(?<m>\d+)/g [["2024-05","2024","05",0,"2024-05 2025-06",[null,["y","m"],{"y":"2024","m":"05"}]],["2025-06","2025","06",8,"2024-05 2025-06",[null,["y","m"],{"y":"2025","m":"06"}]]]
+/(?<a>a)|(?<b>b)/g [["a","a",null,0,"ab",[null,["a","b"],{"a":"a"}]],["b",null,"b",1,"ab",[null,["a","b"],{"b":"b"}]]]
+/a/gy [["a",0,"aaa","none"],["a",1,"aaa","none"],["a",2,"aaa","none"]]
+/x/gi [["X",1,"aXbx","none"],["x",3,"aXbx","none"]]
+/(a)(b)/dg [["ab","a","b",0,"ab ab","none"],["ab","a","b",3,"ab ab","none"]]
+/é/g [["é",0,"é中é","none"],["é",2,"é中é","none"]]
+/(?<__proto__>\d)/g [["1","1",1,"a1",[null,["__proto__"],{"__proto__":"1"}]]]
+/(?<b>x)(?<a>y)/g [["xy","x","y",0,"xy",[null,["b","a"],{"b":"x","a":"y"}]]]
+for of break 2
+lastIndex kept [[2,3],2]
+lastIndex -1 [0,1,2,3]
+lastIndex 1.7 [1,2,3]
+lastIndex NaN [0,1,2,3]
+lastIndex Infinity []
+lastIndex 99 []
+lastIndex 1 [1,2,3]
+lastIndex null [0,1,2,3]
+changed while running 1
+no g TypeError: String.prototype.matchAll called with a non-global RegExp argument
+symbol, no g [["a",0,"aaa","none"]]
+text 3
+undefined 3
+null TypeError: String.prototype.matchAll called on null or undefined
+number 2
+done [[false,false,true,true],["value","done"],true]
+tag ["[object RegExp String Iterator]",true,[],["next"],0]
+receiver TypeError: Method %RegExpStringIterator%.prototype.next called on incompatible receiver #<Object>
+inherits TypeError: Method %RegExpStringIterator%.prototype.next called on incompatible receiver [object RegExp String Iterator]
+subclass ["B","B"]
+own exec 2
+own flags 2
+own constructor [["b"],["g"]]
+legacy ["22","y22","x1"]
+legacy lazy 1
+next patched 3
+exec patched midway [2,3]
+setter q
+exec ["2024-","2024",null,0,"2024-",[null,["y","m"],{"y":"2024"}]]
+match ["k=v","k","v",0,"k=v",[null,["k","v"],{"k":"k","v":"v"}]]
+dup {"n":"b"}
+dup first {"n":"a"}
+unicode name {"é𝒜":"z"}
+groups writable {"a":{"value":"z","writable":true,"enumerable":true,"configurable":true}}
+replace ["05/2024","{\"a\":\"1\",\"b\":\"2\"} {\"a\":\"3\",\"b\":\"4\"}"]
+split ["a","1","b","2",""]
+/(?<y>\d+)-(?<m>\d+)/ ["[05|2024||2024|2024-05|$<m>||05>]","","{\"y\":\"2024\",\"m\":\"05\"}"]
+/(?<n>a)|(?<n>b)/g ["<a><b> <a><b>","<a><b> <a><b>","{\"n\":\"a\"}{\"n\":\"b\"} {\"n\":\"a\"}{\"n\":\"b\"}"]
+/(?<a>x)(?<b>y)?/ ["x","","{\"a\":\"x\"}"]
+/\((?<p>b)/ ["ab","","a{\"p\":\"b\"}"]
+/[(?<z>]|(\d)/g ["x$<z>1","x$<z>1","xno groups"]
+/(?:(?<=x)|(?<!x))(k)(?<w>)/ ["--k","","{\"w\":\"\"}"]
+/(?<é>é)/ ["zéé","","z{\"é\":\"é\"}"]
+/n/ ["$<n>","","no groups"]
+/\(\((?<v>a)/ ["a","","{\"v\":\"a\"}"]
+/(?<\u{61}b>a)(b)/ ["ab","","{\"ab\":\"a\"}"]
+/(?<v>[[a-z]&&[a]])/v ["aaé","","{\"v\":\"a\"}é"]
+same groups again [{"b":"q","c":1},{"a":"r"},{"a":"u","b":"v"},["a","b"]]

@@ -2301,7 +2301,7 @@ impl Vm {
             );
         }
         let mut all = std::mem::take(&mut self.heap.replace_matches);
-        let captures = match self.heap.replaced(pool, target, pattern, every, &mut all) {
+        let captures = match self.heap.replaced(pool, target, pattern, every, false, &mut all) {
             Ok(Some(c)) => c,
             Ok(None) => {
                 self.heap.put_replace_matches(all);

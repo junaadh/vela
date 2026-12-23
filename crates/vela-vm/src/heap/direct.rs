@@ -64,6 +64,9 @@ pub(crate) enum Direct {
     StringMatch,
     StringReplaceAll,
     StringSplit,
+    /// `matchAll` with a `RegExp`, and its iterator's `next`.
+    MatchAll,
+    MatchAllNext,
     DateNow,
     DateGetTime,
     DateToISOString,
@@ -333,7 +336,7 @@ impl Each {
 }
 
 /// By the number `setDirect` gets.
-const ALL: [Direct; 237] = [
+const ALL: [Direct; 239] = [
     Direct::RegExpExec,
     Direct::RegExpTest,
     Direct::StringReplace,
@@ -571,6 +574,8 @@ const ALL: [Direct; 237] = [
     Direct::DataViewGet(11),
     Direct::DataViewSet(11),
     Direct::Each(Each::GroupBy),
+    Direct::MatchAll,
+    Direct::MatchAllNext,
 ];
 
 /// A built-in function's own entry: its receiver and its arguments, where every call leaves
@@ -612,7 +617,7 @@ const LEAVES: [Leaf; ALL.len()] = leaves!(
     126 127 128 129 130 131 132 133 134 135 136 137 138 139 140
     141 142 143 144 145 146 147 148 149 150 151 152 153 154 155 156 157 158 159 160 161 162 163 164 165 166 167 168 169
     170 171 172 173 174 175 176 177 178 179 180 181 182 183 184 185 186 187 188 189 190 191 192 193 194
-    195 196 197 198 199 200 201 202 203 204 205 206 207 208 209 210 211 212 213 214 215 216 217 218 219 220 221 222 223 224 225 226 227 228 229 230 231 232 233 234 235 236
+    195 196 197 198 199 200 201 202 203 204 205 206 207 208 209 210 211 212 213 214 215 216 217 218 219 220 221 222 223 224 225 226 227 228 229 230 231 232 233 234 235 236 237 238
 );
 
 /// `args` as the fields of a `Date`, when they are all numbers.
@@ -735,6 +740,8 @@ impl Heap {
                     _ => None,
                 }
             }
+            Direct::MatchAll => self.match_all(pool, target, arg(0))?,
+            Direct::MatchAllNext => self.match_iterator_next(pool, target)?,
             Direct::StringSearch => self.search_regexp(pool, target, arg(0))?,
             Direct::PadStart => return self.pad_string(pool, target, arg(0), arg(1), true),
             Direct::PadEnd => return self.pad_string(pool, target, arg(0), arg(1), false),

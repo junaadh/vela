@@ -310,5 +310,7 @@ const directFunctions: unknown[] = [
   DataView.prototype.getBigUint64,
   DataView.prototype.setBigUint64,
   Object.groupBy,
+  String.prototype.matchAll,
+  RegExpStringIterator.prototype.next,
 ];
 for (let i = 0; i < directFunctions.length; i++) __vela_native("setDirect", i, directFunctions[i]);
