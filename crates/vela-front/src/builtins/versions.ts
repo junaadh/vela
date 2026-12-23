@@ -6,12 +6,12 @@
 // vela-front/src/target.rs. Versions are MDN's browser-compat-data's.
 // Part of the prelude: see `builtins` in vela-front/src/lib.rs for the order.
 
-function withdraw(since: number, owner: object, names: string[]): void {
+function withdraw(since: number, owner: object, names: PropertyKey[]): void {
   if (__vela_node_version >= since) {
     return;
   }
   for (const name of names) {
-    delete (owner as Record<string, unknown>)[name];
+    delete (owner as Record<PropertyKey, unknown>)[name];
   }
 }
 
@@ -39,3 +39,21 @@ withdraw(240000, Math, ["f16round"]);
 withdraw(260000, Map.prototype, ["getOrInsert", "getOrInsertComputed"]);
 withdraw(260000, WeakMap.prototype, ["getOrInsert", "getOrInsertComputed"]);
 withdraw(240000, globalObject, ["Float16Array", "SuppressedError", "DisposableStack", "AsyncDisposableStack"]);
+withdraw(220000, IteratorBase.prototype, [
+  "constructor",
+  "reduce",
+  "toArray",
+  "forEach",
+  "some",
+  "every",
+  "find",
+  "map",
+  "filter",
+  "take",
+  "drop",
+  "flatMap",
+  Symbol.toStringTag,
+]);
+withdraw(220000, globalObject, ["Iterator"]);
+withdraw(240000, IteratorBase.prototype, [Symbol.dispose]);
+withdraw(260000, Iterator, ["concat"]);

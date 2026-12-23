@@ -1,0 +1,92 @@
+Iterator.length --c 
+Iterator.name --c 
+Iterator.prototype --- 
+Iterator.from w-c from/1
+Iterator.concat w-c concat/0
+Iterator.prototype.constructor gs-c get constructor set constructor
+Iterator.prototype.reduce w-c reduce/1
+Iterator.prototype.toArray w-c toArray/0
+Iterator.prototype.forEach w-c forEach/1
+Iterator.prototype.some w-c some/1
+Iterator.prototype.every w-c every/1
+Iterator.prototype.find w-c find/1
+Iterator.prototype.map w-c map/1
+Iterator.prototype.filter w-c filter/1
+Iterator.prototype.take w-c take/1
+Iterator.prototype.drop w-c drop/1
+Iterator.prototype.flatMap w-c flatMap/1
+Iterator.prototype.Symbol(Symbol.iterator) w-c [Symbol.iterator]/0
+Iterator.prototype.Symbol(Symbol.toStringTag) gs-c get [Symbol.toStringTag] set [Symbol.toStringTag]
+Iterator.prototype.Symbol(Symbol.dispose) w-c [Symbol.dispose]/0
+Helper.next w-c next/0
+Helper.return w-c return/0
+Helper.Symbol(Symbol.toStringTag) --c 
+Wrap.next w-c next/0
+Wrap.return w-c return/0
+same proto true
+helper chain [true,true,"[object Iterator Helper]","undefined"]
+new Iterator ! TypeError Abstract class Iterator not directly constructable
+Iterator() ! TypeError Constructor Iterator requires 'new'
+subclass [true,[]]
+instanceof [true,false]
+constructor set prim ! TypeError set Iterator.prototype.constructor called on non-object
+constructor set home ! TypeError Cannot assign to read only property 'constructor' of object '[object Object]'
+constructor set plain [3,"wec"]
+constructor inherit assign ["T",1]
+Symbol(Symbol.toStringTag) set prim ! TypeError set Iterator.prototype[Symbol.toStringTag] called on non-object
+Symbol(Symbol.toStringTag) set home ! TypeError Cannot assign to read only property 'Symbol(Symbol.toStringTag)' of object '[object Object]'
+Symbol(Symbol.toStringTag) set plain [3,"wec"]
+Symbol(Symbol.toStringTag) inherit assign ["T",0]
+return
+map bad arg ! TypeError object is not a function
+get next
+map run [false,true,true]
+get next
+filter run [2,3]
+get next
+return
+take run [1,2]
+get next
+drop run [3]
+get next
+reduce run 6
+get next
+reduce empty ! TypeError Reduce of a done iterator with no initial value
+get next
+return
+some run true
+get next
+return
+every run false
+get next
+return
+find run 2
+get next
+return
+take 0 {"value":"<u>","done":true}
+return
+take nan ! RangeError NaN must be positive
+get next
+return
+helper return before start [{"value":"<u>","done":true},{"value":"<u>","done":true}]
+get next
+helper brand ! TypeError Method Iterator Helper.prototype.next called on incompatible receiver #<Object>
+get next
+return
+running ! TypeError Generator is already running
+flatMap strings ! TypeError Iterator.prototype.flatMap called on non-object
+flatMap string object ["a","b"]
+from prim ! TypeError Iterator.from called on non-object
+from string ["a","b"]
+from array same true
+args0
+wrap next true
+concat [1,2,3]
+concat string ! TypeError Iterator.concat called on non-object
+concat return before [{"value":"<u>","done":true},{"value":"<u>","done":true}]
+concat identity {"value":1,"done":false}
+return
+dispose 
+dispose bad return ! TypeError '1' returned for property 'return' of object '#<Object>' is not a function
+patched next [1,2]
+spread [[1,2],[1],["a","b"],[2,3]]

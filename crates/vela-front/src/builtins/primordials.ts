@@ -14,7 +14,7 @@
 //   any other use of `primordials` gets them all (`allPrimordials`). A name means what
 //   Node's eager copy makes it mean: where two copies give it, the later one.
 // - `globalThis` is the prelude's `globalObject`; the globals Vela does not have yet are
-//   left out (`Proxy`, `Atomics`, `Iterator`,
+//   left out (`Proxy`, `Atomics`,
 //   `escape`, `unescape`, and so the safe classes made from them); `eval` is not there.
 // Part of the prelude, last: after intrinsics.ts, when every built-in is in place and
 // literals have their prototypes.
@@ -313,12 +313,26 @@ const { lazyPrimordial, allPrimordials } = (function makePrimordials(): {
     // `Iterator` global, from an array iterator's prototype chain.
     [
       "IteratorPrototype",
-      () => present("Iterator") ? undefined : Reflect.getPrototypeOf(Reflect.getPrototypeOf((Array.prototype as AnyFunction)[Symbol.iterator]()) as object),
+      () =>
+        present("Iterator")
+          ? (globals.Iterator as AnyFunction).prototype
+          : Reflect.getPrototypeOf(Reflect.getPrototypeOf((Array.prototype as AnyFunction)[Symbol.iterator]()) as object),
+    ],
+    [
+      "IteratorHelperPrototype",
+      () =>
+        present("Iterator")
+          ? Reflect.getPrototypeOf((globals.Iterator as AnyFunction).prototype.drop.call({ next: () => ({ done: true }) }, 0))
+          : undefined,
     ],
     ["MapIteratorPrototype", () => Reflect.getPrototypeOf((new Map() as AnyFunction)[Symbol.iterator]())],
     ["RegExpStringIteratorPrototype", () => Reflect.getPrototypeOf((RegExp.prototype as AnyFunction)[Symbol.matchAll]())],
     ["SetIteratorPrototype", () => Reflect.getPrototypeOf((new Set() as AnyFunction)[Symbol.iterator]())],
     ["StringIteratorPrototype", () => Reflect.getPrototypeOf((String.prototype as AnyFunction)[Symbol.iterator]())],
+    [
+      "WrapForValidIteratorPrototype",
+      () => (present("Iterator") ? Reflect.getPrototypeOf((globals.Iterator as AnyFunction).from({ next() {} })) : undefined),
+    ],
   ];
   for (const [name, makePrototype] of abstractPrototypes) {
     const original = makePrototype() as object | null | undefined;

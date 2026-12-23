@@ -732,6 +732,11 @@ fn bound_constructors_has_instance_error_causes_and_lazy_stacks() {
 }
 
 #[test]
+fn iterator_helpers_match_node() {
+    agree_with_file("iterator_helpers.mjs");
+}
+
+#[test]
 fn using_declarations_and_disposable_stacks() {
     agree("using.mjs", "body,db,da | SuppressedError | x | SuppressedError | y | body | dy,dx | TypeError | TypeError | ret | df | it,d1,it,d2 | true | false | adopt7,defer,du | true | [object DisposableStack] | ReferenceError | stack,message,error,suppressed | 1 | 2 | msg | 3 | true | gbody,dsyncb,async a | deferA,ds | true | symbol");
 }

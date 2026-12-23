@@ -42,6 +42,7 @@ installGlobals({
   Int16Array,
   Int32Array,
   Int8Array,
+  Iterator,
   Map,
   Number,
   Object,
