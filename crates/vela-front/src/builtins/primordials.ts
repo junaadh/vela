@@ -55,14 +55,6 @@ const { lazyPrimordial, allPrimordials } = (function makePrimordials(): {
   const ObjectFreeze = Object.freeze;
   const symbolDescription = (Reflect.getOwnPropertyDescriptor(Symbol.prototype, "description") as PropertyDescriptor)
     .get as AnyFunction;
-  // Vela: a copy as `uncurryThis` makes it, in one function: `bind.bind(call)(fn)` is a
-  // bound `call`, two calls deep, and slow to make. Named and sized as that one is.
-  function uncurry(fn: AnyFunction): AnyFunction {
-    const uncurried = (self: unknown, ...args: unknown[]): unknown => __vela_call(fn, self, ...args);
-    __vela_native("defineProperty", uncurried, "length", 1, 4);
-    __vela_native("defineProperty", uncurried, "name", "bound call", 4);
-    return uncurried;
-  }
   function bindTo(fn: AnyFunction, self: unknown): AnyFunction {
     return __vela_call(bind, fn, self);
   }
@@ -202,7 +194,7 @@ const { lazyPrimordial, allPrimordials } = (function makePrimordials(): {
     if (typeof value !== "function" || group.mode === RENAMED) {
       return value;
     }
-    return group.mode === BOUND ? bindTo(value, group.source) : uncurry(value);
+    return group.mode === BOUND ? bindTo(value, group.source) : uncurry(value as AnyFunction);
   }
 
   // Vela: the names below that Vela does not have yet are skipped.

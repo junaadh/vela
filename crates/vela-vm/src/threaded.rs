@@ -1626,6 +1626,40 @@ handler! {
 }
 
 handler! {
+    /// Makes `cx.call`, a step spent for it, of a primordial: through the leaf of what it
+    /// captured, whose arguments follow the receiver.
+    #[inline(never)]
+    fn op_call_uncurried(code, pc, cx) {
+        let call = cx.call;
+        let heap = &cx.vm.heap;
+        let leaf = heap.uncurried(call.callee).and_then(|method| match method.unpack() {
+            V::Fn(func) => heap.direct(func)?.leaf,
+            V::Closure(index) => heap.direct(heap.closure(index)?.func)?.leaf,
+            _ => None,
+        });
+        let Some(leaf) = leaf else { slow!(op_make_call) };
+        let top = cx.top;
+        let argc = cx.vm.pass_args(cx.program, call.args, cx.base, top);
+        if argc == 0 {
+            refresh!();
+            slow!(op_make_call)
+        }
+        let vm = &mut *cx.vm;
+        let value = leaf(&mut vm.heap, cx.program.pool(), vm.regs[top], &vm.regs[top + 1..top + argc]);
+        refresh!();
+        if value == Val::UNINIT {
+            if let Some(error) = cx.vm.heap.failed.take() {
+                fail!(error)
+            }
+            slow!(op_make_call)
+        }
+        w!(call.dst, value);
+        safepoint!();
+        next!(pc + 1)
+    }
+}
+
+handler! {
     /// Makes `cx.call`, a step spent for it: in Rust for a function that has a way there,
     /// else by entering its code. Its arguments are put in the same place for either.
     #[inline(never)]
@@ -3332,6 +3366,10 @@ handlers! {
             Some(Entry { direct: Direct::Body, .. }) => {
                 cx.call = Call { callee: r!(callee), this: Val::UNDEFINED, args: args + 1, dst, left: false };
                 slow!(op_call_body)
+            }
+            Some(Entry { direct: Direct::Uncurried, .. }) => {
+                cx.call = Call { callee: r!(callee), this: Val::UNDEFINED, args: args + 1, dst, left: false };
+                slow!(op_call_uncurried)
             }
             Some(_) => None,
         };

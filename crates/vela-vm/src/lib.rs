@@ -3680,6 +3680,12 @@ impl Vm {
                 }
                 return Some((target, receiver, count + argc));
             }
+            Direct::Uncurried if argc > 0 => {
+                let method = self.heap.uncurried(callee).filter(|method| method.is_function())?;
+                let receiver = arg(0);
+                self.regs.copy_within(top + 1..top + argc, top);
+                return Some((method, receiver, argc - 1));
+            }
             Direct::Apply => (this, arg(0), arg(1)),
             Direct::ReflectApply => (arg(0), arg(1), arg(2)),
             _ => return None,

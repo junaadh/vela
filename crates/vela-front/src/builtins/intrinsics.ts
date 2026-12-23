@@ -82,6 +82,16 @@ __vela_native("setIntrinsic", 109, regexpMatcher);
 
 // The functions the VM can do itself, in the order of `ALL` in heap/direct.rs.
 const sampleResolving = resolvingFunctions(undefined);
+// A copy as Node's `uncurryThis` makes it, in one function: `bind.bind(call)(fn)` is a
+// bound `call`, two calls deep, and slow to make. Named and sized as that one is.
+// The VM calls `fn` itself (`Direct::Uncurried`).
+function uncurry(fn: Callable): Callable {
+  const uncurried = (self: unknown, ...args: unknown[]): unknown => __vela_call(fn, self, ...args);
+  __vela_native("defineProperty", uncurried, "length", 1, 4);
+  __vela_native("defineProperty", uncurried, "name", "bound call", 4);
+  return uncurried;
+}
+
 const directFunctions: unknown[] = [
   RegExp.prototype.exec,
   RegExp.prototype.test,
@@ -312,5 +322,6 @@ const directFunctions: unknown[] = [
   Object.groupBy,
   String.prototype.matchAll,
   RegExpStringIterator.prototype.next,
+  uncurry(Function.prototype.call),
 ];
 for (let i = 0; i < directFunctions.length; i++) __vela_native("setDirect", i, directFunctions[i]);
