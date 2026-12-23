@@ -1058,6 +1058,8 @@ pub(crate) struct Heap {
     /// The host's handle stack (`api::Cx::push_handle`): values native code holds across
     /// calls into JavaScript. Roots.
     pub(crate) handles: Vec<Val>,
+    /// What the scope closed last held, and where it began ([Heap::close_handles]). Not roots.
+    lapsed: (usize, Vec<Val>),
     /// Which caches of inherited properties still hold.
     chains: Chains,
     /// The lookups all sites share.
@@ -1332,6 +1334,7 @@ impl Heap {
         self.key_atoms.clear();
         self.json_buffers.clear();
         self.handles.clear();
+        self.lapsed.1.clear();
         self.arguments_shapes.clear();
         self.fn_objects.clear();
         self.realm_fns.clear();
@@ -2047,12 +2050,31 @@ impl Heap {
         self.string_prefix(new, total).map(Some)
     }
 
+    /// Cuts the handle stack at `len`. What was above can still be read until the next cut or
+    /// collection: V8 leaves the slots of a closed scope as they are, and addons return values
+    /// they made in one.
+    pub(crate) fn close_handles(&mut self, len: usize) {
+        self.lapsed.0 = len;
+        self.lapsed.1.clear();
+        if let Some(closed) = self.handles.get(len..) {
+            self.lapsed.1.extend_from_slice(closed);
+        }
+        self.handles.truncate(len);
+    }
+
+    /// The value at `index` of a handle stack that was cut below it, if it is still there.
+    #[cold]
+    pub(crate) fn lapsed_handle(&self, index: usize) -> Option<Val> {
+        self.lapsed.1.get(index.checked_sub(self.lapsed.0)?).copied()
+    }
+
     /// Marks everything reachable from `roots` and the globals, frees the rest, and sets
     /// the next trigger. Fails if more than `limit` bytes stay live.
     pub(crate) fn collect(&mut self, roots: &[Val], limit: usize) -> Result<(), RunError> {
         self.key_atoms.clear();
         self.split_cache.clear();
         self.stores.forget_memo();
+        self.lapsed.1.clear();
         self.collections += 1;
         let mut work = roots.to_vec();
         work.extend((0..self.globals).map(Val::cell));

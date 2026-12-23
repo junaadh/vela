@@ -1,0 +1,38 @@
+prototype
+  5  value string "5" 0 length,name,prototype
+  first writable configurable value string "first" 0 length,name,prototype
+  fail enumerable value string "fail" 0 length,name,prototype
+  both configurable get string "" 0 length,name,prototype; set string "" 0 length,name,prototype
+  read enumerable get string "" 0 length,name,prototype
+  value writable 
+  last  value string "last" 0 length,name,prototype
+  constructor writable configurable value string "Thing" 0 length,name,prototype,make,count,Symbol(a description)
+  Symbol(a description)  value string "" 0 length,name,prototype
+  Symbol()  value string "" 0 length,name,prototype
+class
+  length configurable 
+  name configurable 
+  prototype writable 
+  make  value string "" 0 length,name,prototype
+  count  get string "" 0 length,name,prototype
+  Symbol(a description)  value string "" 0 length,name,prototype
+exports
+  Thing writable enumerable configurable value string "Thing" 0 length,name,prototype,make,count,Symbol(a description)
+  plain enumerable value string "" 0 length,name,prototype
+  seen enumerable get string "" 0 length,name,prototype; set string "" 0 length,name,prototype
+  closed  value string "" 0 length,name,prototype
+  closedTwice  value string "" 0 length,name,prototype
+  Nameless writable enumerable configurable value string "" 0 length,name,prototype
+  Own writable enumerable configurable value string "Own" 0 length,name,prototype
+nameless
+  constructor writable configurable value string "" 0 length,name,prototype
+own constructor
+  constructor enumerable value string "constructor" 0 length,name,prototype
+7 7 7 8 7 7 7
+Thing {} [] [ 'fail', 'read' ]
+Error from C
+TypeError Illegal invocation
+7
+TypeError Cannot set property read of it which has only a getter
+{ text: 'still there' } from the outer
+200000

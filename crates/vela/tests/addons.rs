@@ -167,6 +167,13 @@ fn buffers_are_on_the_addons_memory_as_in_node() {
     prints_as_node("buffers");
 }
 
+/// The members of a class, and values returned out of closed handle scopes, as C++ addons do.
+#[cfg(feature = "node")]
+#[test]
+fn classes_and_closed_scopes_are_as_in_node() {
+    prints_as_node("classes");
+}
+
 /// Calls and constructions both ways, what they throw, the stacks they show, and properties
 /// and text read from C, also after a program replaced the globals.
 #[cfg(feature = "node")]

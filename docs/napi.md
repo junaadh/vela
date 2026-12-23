@@ -173,14 +173,16 @@ frameless fast paths, and the checks go on slow paths only.
 - `napi_value` is a place on the VM's handle stack, plus one (so `NULL` is none). Each
   call of a native function opens a scope there for its arguments and what it makes;
   `napi_open_handle_scope` is the stack's length, an escapable scope reserves its first
-  slot for the escaping value. `napi_ref` is an index into the reference table (a count
+  slot for the escaping value. What a scope held when the addon closed it stays readable until
+  the next one closes or a collection (`Cx::close_handles`): V8 leaves the slots as they are,
+  and C++ addons return values made under a `HandleScope` of the same function. `napi_ref` is an index into the reference table (a count
   and a value: rooted, or in a weak slot of the heap, `Cx::weak_root`, at count 0).
 - Native functions are `Cx::new_function` closures: they push the arguments, call the
   addon's callback, then hand back what it returned, or throw the exception it left
   pending (`napi_throw`, or a JavaScript exception a call it made did not clear). A
   Node-API function that may run JavaScript returns `napi_pending_exception` while one
-  is pending, as in Node. Functions made for properties and classes have no name, as
-  Node's.
+  is pending, as in Node. A class's methods are named after their property; accessors, methods
+  under a symbol and functions defined on a plain object have no name, as Node's.
 - The functions are `#[no_mangle] extern "C"` (all 161 that Node 26's headers declare);
   `crates/vela/build.rs` links the `vela` executables, tests and examples so they
   export them (`-export_dynamic` on macOS, `--export-dynamic` on Linux). An embedder's
@@ -205,4 +207,8 @@ frameless fast paths, and the checks go on slow paths only.
 2. With async/await and an event loop: promises, `napi_async_work`, thread-safe
    functions.
 3. (Done 2026-12-23.) Buffers: memory the addon owns, detaching, shared array buffers.
-4. A real napi-rs package from npm.
+4. (Done 2026-12-23.) Real packages, prebuilt for macOS on arm64, as they are on npm. These gave
+   what Node 26 gives in a program that uses them: sharp, lightningcss, oxc-parser,
+   oxc-transform, oxc-resolver, Tailwind's oxide, Rolldown with plugins in JavaScript, Next's
+   SWC, @napi-rs/canvas, @napi-rs/image, takumi, satteri, onnxruntime, koffi, ffi-rs, objc-js,
+   fsevents and node-pty. About fifteen more were loaded only, and export what they do in Node.

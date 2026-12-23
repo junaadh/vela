@@ -246,7 +246,7 @@ pub unsafe extern "C" fn napi_close_handle_scope(env: napi_env, scope: napi_hand
         if start > cx.handles_len() {
             return Err(status(NAPI_HANDLE_SCOPE_MISMATCH));
         }
-        cx.truncate_handles(start);
+        cx.close_handles(start);
         Ok(())
     })
 }
@@ -269,7 +269,7 @@ pub unsafe extern "C" fn napi_close_escapable_handle_scope(env: napi_env, scope:
             return Err(status(NAPI_HANDLE_SCOPE_MISMATCH));
         }
         env.escaped.borrow_mut().remove(&(slot as u32));
-        cx.truncate_handles(slot + 1);
+        cx.close_handles(slot + 1);
         Ok(())
     })
 }
@@ -1299,7 +1299,8 @@ fn define(env: &Env, cx: &mut Cx<'_>, target: Handle, descriptors: &[napi_proper
     define_on(env, cx, target, descriptors, None)
 }
 
-/// [define], the functions it makes checking their receiver inherits from `proto`.
+/// [define], for the prototype `proto` of a class: its methods have their key for a name and
+/// check that their receiver inherits from it, which accessors do not.
 fn define_on(
     env: &Env,
     cx: &mut Cx<'_>,
@@ -1314,8 +1315,11 @@ fn define_on(
             let key = key_named(cx, property.utf8name)?;
             cx.push_handle(key)?
         };
-        // Node names none of the functions it makes for properties.
-        let name = "";
+        // Node names none of the other functions it makes for properties.
+        let name = match cx.as_string(cx.handle_at(key)?)? {
+            Some(key) if proto.is_some() => cx.to_rust_string(key)?,
+            _ => String::new(),
+        };
         let descriptor = cx.new_object()?;
         let flag = |cx: &mut Cx<'_>, name: &str, on: bool| -> Result<()> {
             let value = cx.boolean(on);
@@ -1325,16 +1329,16 @@ fn define_on(
         flag(cx, "configurable", property.attributes & CONFIGURABLE != 0)?;
         if property.getter.is_some() || property.setter.is_some() {
             if property.getter.is_some() {
-                let getter = method(env, cx, name, property.getter, property.data, proto)?;
+                let getter = native_function(env, cx, "", property.getter, property.data)?;
                 cx.set(descriptor, "get", getter)?;
             }
             if property.setter.is_some() {
-                let setter = method(env, cx, name, property.setter, property.data, proto)?;
+                let setter = native_function(env, cx, "", property.setter, property.data)?;
                 cx.set(descriptor, "set", setter)?;
             }
         } else {
             let value = if property.method.is_some() {
-                method(env, cx, name, property.method, property.data, proto)?
+                method(env, cx, &name, property.method, property.data, proto)?
             } else {
                 from_napi(cx, property.value)?
             };
@@ -1553,7 +1557,26 @@ pub unsafe extern "C" fn napi_define_class(
                 .map(|property| napi_property_descriptor { ..*property })
                 .collect()
         };
+        // V8 adds `constructor` to the prototype last, unless a member is it.
+        let key = cx.string("constructor")?;
+        let key = cx.push_handle(key)?;
+        call_builtin(env, cx, Builtin::ReflectDeleteProperty, &[proto, key])?;
         define_on(env, cx, proto, &copy(members), Some(proto))?;
+        let defined = call_builtin(env, cx, Builtin::ObjectHasOwn, &[proto, key])?;
+        if cx.as_bool(cx.handle_at(defined)?)? == Some(false) {
+            let (attributes, value) = (WRITABLE | CONFIGURABLE, (class.0 as usize + 1) as napi_value);
+            let constructor = napi_property_descriptor {
+                utf8name: c"constructor".as_ptr(),
+                name: std::ptr::null_mut(),
+                method: None,
+                getter: None,
+                setter: None,
+                value,
+                attributes,
+                data: std::ptr::null_mut(),
+            };
+            define(env, cx, proto, &[constructor])?;
+        }
         define(env, cx, class, &copy(statics))?;
         write_handle(result, class)
     })

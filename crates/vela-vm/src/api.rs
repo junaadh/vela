@@ -652,7 +652,10 @@ impl<'a> Cx<'a> {
     pub fn handle_at(&self, handle: Handle) -> Result<JsValue, Throw> {
         match self.vm.heap.handles.get(handle.0 as usize) {
             Some(&val) => Ok(self.handle(val)),
-            None => Err(Throw::Vm(RunError::Fault(Fault::HandleOutside))),
+            None => match self.vm.heap.lapsed_handle(handle.0 as usize) {
+                Some(val) => Ok(self.handle(val)),
+                None => Err(Throw::Vm(RunError::Fault(Fault::HandleOutside))),
+            },
         }
     }
 
@@ -664,6 +667,12 @@ impl<'a> Cx<'a> {
     /// Ends the scopes above `len`: their values may be collected.
     pub fn truncate_handles(&mut self, len: usize) {
         self.vm.heap.handles.truncate(len);
+    }
+
+    /// [Cx::truncate_handles] for a scope an addon closes itself: [Cx::handle_at] still finds
+    /// its values until the next one closes or a collection.
+    pub fn close_handles(&mut self, len: usize) {
+        self.vm.heap.close_handles(len);
     }
 
     pub fn undefined(&self) -> JsValue {
